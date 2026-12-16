@@ -270,7 +270,7 @@ namespace EtgMultiplayer
             LogBoth("[source-clock] netGaps=" + sourceClockNetGaps + " sourceStalls=" + sourceClockSourceStalls
                 + " anomalies=" + sourceClockAnomalies + " relocations=" + sourceClockRelocations
                 + " extrapFrames=" + sourceClockExtrapFrames + " holdFrames=" + sourceClockHoldFrames
-                + " recoverFrames=" + sourceClockRecoverFrames + " shapeRejected=" + projectileSnapshotShapeRejected
+                + " recoverFrames=" + sourceClockRecoverFrames + " shapeRejected=" + projectilesState.projectileSnapshotShapeRejected
                 + " legacy=" + (SourceClock.Legacy ? 1 : 0)
                 // #267 F0c/F0f：估计器只读快照 + 逐帧目标冻结/推进计数（零行为、零 wire）。
                 + " offset=" + SourceClock.DiagOffset.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)

@@ -8,7 +8,7 @@ namespace EtgMultiplayer
     {
         private const byte ActiveItemRequestFlagsShieldEnded = 0x40;
 
-        private sealed class ActiveItemShieldWindow
+        internal sealed class ActiveItemShieldWindow
         {
             public uint ordinal;
             public float until;
@@ -39,24 +39,24 @@ namespace EtgMultiplayer
             uint ordinal;
             if (plugin == null || !plugin.activeItemLocalShields.TryGetValue(__instance, out ordinal)) return;
             plugin.activeItemLocalShields.Remove(__instance);
-            if (!plugin.IsClient || !plugin.sessionStarted || ordinal > plugin.activeItemUseOrdinal
-                || ordinal <= plugin.activeItemRestoredOrdinal) return;
+            if (!plugin.IsClient || !plugin.sessionStarted || ordinal > plugin.activeEffectsState.activeItemUseOrdinal
+                || ordinal <= plugin.activeEffectsState.activeItemRestoredOrdinal) return;
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = __instance.PickupObjectId;
             pending.ordinal = ordinal;
             pending.profile = ActiveProfileShield;
             pending.flags = ActiveItemRequestFlagsShieldEnded;
             pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
-            plugin.activeItemPending.Add(pending);
+            plugin.activeEffectsState.activeItemPending.Add(pending);
             plugin.SendActiveItemRequest(pending);
         }
 
         private void ApplyActiveItemShieldWindow(int slot, uint ordinal, float until)
         {
             ActiveItemShieldWindow window;
-            if (!activeItemShieldUntil.TryGetValue(slot, out window) || ordinal > window.ordinal)
+            if (!activeEffectsState.activeItemShieldUntil.TryGetValue(slot, out window) || ordinal > window.ordinal)
             {
-                activeItemShieldUntil[slot] = new ActiveItemShieldWindow { ordinal = ordinal, until = until };
+                activeEffectsState.activeItemShieldUntil[slot] = new ActiveItemShieldWindow { ordinal = ordinal, until = until };
             }
             else if (ordinal == window.ordinal && until == 0f)
             {
@@ -68,7 +68,7 @@ namespace EtgMultiplayer
             byte profile, byte flags, Vector2 point)
         {
             if (profile != ActiveProfileShield || flags != ActiveItemRequestFlagsShieldEnded) return false;
-            if (!IsManagedActiveProfile(item, profile)) { activeItemUseInvalid++; return true; }
+            if (!IsManagedActiveProfile(item, profile)) { activeEffectsState.activeItemUseInvalid++; return true; }
             ApplyActiveItemShieldWindow(slot, ordinal, 0f);
             byte[] answer = BuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
                 ActiveItemResultExecuted, ActiveItemReasonNone);
@@ -83,12 +83,12 @@ namespace EtgMultiplayer
             if (profile != ActiveProfileShield
                 || packet[ActiveItemRequestFlagsOffset] != ActiveItemRequestFlagsShieldEnded) return false;
             if (!IsClient || packet[25] != mySlot || packet[5] != ActiveItemResultExecuted) return true;
-            for (int i = activeItemPending.Count - 1; i >= 0; i--)
+            for (int i = activeEffectsState.activeItemPending.Count - 1; i >= 0; i--)
             {
-                PendingActiveItemRequest pending = activeItemPending[i];
+                PendingActiveItemRequest pending = activeEffectsState.activeItemPending[i];
                 if (pending.itemId == itemId && pending.ordinal == ordinal && pending.profile == profile
                     && pending.flags == ActiveItemRequestFlagsShieldEnded)
-                    activeItemPending.RemoveAt(i);
+                    activeEffectsState.activeItemPending.RemoveAt(i);
             }
             return true;
         }

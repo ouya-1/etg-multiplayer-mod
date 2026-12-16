@@ -97,7 +97,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !hosting || IsClient || shot == null) return;
             if (shot.GetComponent<BeamController>() != null || localPlayerShots.ContainsKey(shot)
-                || hostProjectileIds.ContainsKey(shot) || remoteProjectileIds.ContainsKey(shot)) return;
+                || projectilesState.hostProjectileIds.ContainsKey(shot) || projectilesState.remoteProjectileIds.ContainsKey(shot)) return;
             Gun gun = tentacle != null ? tentacle.Gun : null;
             BeholsterProjectileSource source;
             if (gun == null || !beholsterProjectileSources.TryGetValue(gun.GetInstanceID(), out source)
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
             if (beholsterProjectileCaptureLogs >= 12) return;
             beholsterProjectileCaptureLogs++;
             uint id;
-            hostProjectileIds.TryGetValue(shot, out id);
+            projectilesState.hostProjectileIds.TryGetValue(shot, out id);
             LogBoth("BEHOLSTER-PROJECTILE captured id=" + id + " gun=" + gun.PickupObjectId
                 + " name=" + shot.name + " logs=" + beholsterProjectileCaptureLogs);
         }

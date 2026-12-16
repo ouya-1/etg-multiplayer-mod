@@ -221,7 +221,7 @@ namespace EtgMultiplayer
                     return false;
             }
             Projectile projectile = otherRigidbody.projectile;
-            if (!plugin.IsClient || projectile == null || !plugin.remoteProjectileIds.ContainsKey(projectile)) return true;
+            if (!plugin.IsClient || projectile == null || !plugin.projectilesState.remoteProjectileIds.ContainsKey(projectile)) return true;
             // Replicas retain local player hits, but only the host's bullet may
             // destroy scenery. Skip this contact before native Break sends a request.
             PhysicsEngine.SkipCollision = true;

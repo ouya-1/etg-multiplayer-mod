@@ -28,7 +28,7 @@ namespace EtgMultiplayer
         private uint teleporterTelefragOrdinal;
         private readonly List<ulong> teleporterFlashApplied = new List<ulong>();
 
-        private sealed class TeleporterUse
+        internal sealed class TeleporterUse
         {
             public TeleporterPrototypeItem Item;
             public float DamageCooldown;
@@ -101,7 +101,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient
                 || user != GameManager.Instance.PrimaryPlayer) return true;
             TeleporterUse use;
-            if (plugin.teleporterUses.TryGetValue(plugin.activeItemUseOrdinal, out use) && use.Item == __instance)
+            if (plugin.teleporterUses.TryGetValue(plugin.activeEffectsState.activeItemUseOrdinal, out use) && use.Item == __instance)
                 use.DamageCooldown = __instance.CurrentDamageCooldown;
             return false;
         }

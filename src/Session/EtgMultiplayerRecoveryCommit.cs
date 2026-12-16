@@ -574,9 +574,9 @@ namespace EtgMultiplayer
             // floor or a restarted host owns a different cumulative ledger.
             if (restore.snapshot.floor == restore.floor && restore.snapshot.damageWire == restore.wire)
             {
-                damageCreditAppliedGeneration = restore.snapshot.damageGeneration;
-                damageCreditAppliedTotal = activeItemDamageCreditAppliedTotal = restore.snapshot.damageApplied;
-                damageCreditAppliedSequence = restore.snapshot.damageSequence;
+                activeEffectsState.damageCreditAppliedGeneration = restore.snapshot.damageGeneration;
+                activeEffectsState.damageCreditAppliedTotal = activeEffectsState.activeItemDamageCreditAppliedTotal = restore.snapshot.damageApplied;
+                activeEffectsState.damageCreditAppliedSequence = restore.snapshot.damageSequence;
             }
             restore.completed = true;
             if (restore.positionPending) pendingTeleporterJournalPosition = restore;

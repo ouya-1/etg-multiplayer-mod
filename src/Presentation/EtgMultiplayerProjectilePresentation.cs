@@ -55,7 +55,7 @@ namespace EtgMultiplayer
             projectile.GetComponentsInChildren<TrailController>(true, view.tiledTrails);
             remoteProjectilePresentation.Add(projectile, view);
             uint id;
-            if (remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
+            if (projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
             // ProjectileSpawnedTrailModifier.Update is the native visual-only spawn clock:
             // it reads the current transform/rigidbody and calls SpawnVFX. No combat component
             // is re-enabled. The native audio call is fenced separately below for #334.
@@ -133,8 +133,8 @@ namespace EtgMultiplayer
             uint terminalId;
             if (remoteProjectilePresentationIds.TryGetValue(projectile, out terminalId))
             {
-                if (!remoteProjectiles.TryGetValue(terminalId, out state)
-                    && !preparedProjectiles.TryGetValue(terminalId, out state)) state = null;
+                if (!projectilesState.remoteProjectiles.TryGetValue(terminalId, out state)
+                    && !projectilesState.preparedProjectiles.TryGetValue(terminalId, out state)) state = null;
             }
             Vector3 center = projectile.specRigidbody.UnitCenter.ToVector3ZUp();
             if (state != null && state.terminalCollision != null)

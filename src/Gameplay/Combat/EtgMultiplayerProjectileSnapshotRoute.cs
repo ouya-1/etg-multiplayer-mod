@@ -19,7 +19,7 @@ namespace EtgMultiplayer
             packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
             packet[6] = (byte)count;
             packet[7] = 0x00; // 扫描、OFF、失败重发均复用组片缓冲，显式清标记。
-            ProjectileWire.WriteUInt32(packet, 8, ++projectileSequence);
+            ProjectileWire.WriteUInt32(packet, 8, ++projectilesState.projectileSequence);
             ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, sourceMillis);
             for (int i = 0; i < count; i++)
             {
@@ -32,8 +32,8 @@ namespace EtgMultiplayer
             if (packedLength != 0)
             {
                 int slot = packedLength / 4;
-                byte[] packed = packedProjectileChunks[slot];
-                if (packed == null) packedProjectileChunks[slot] = packed = new byte[packedLength];
+                byte[] packed = projectilesState.packedProjectileChunks[slot];
+                if (packed == null) projectilesState.packedProjectileChunks[slot] = packed = new byte[packedLength];
                 ProjectileWire.PackRecordsInto(packet, ProjectileHeaderSize, mask, packed);
                 packet = packed;
             }
@@ -47,8 +47,8 @@ namespace EtgMultiplayer
 
         private byte[] ProjectileChunkScratch(int count)
         {
-            byte[] packet = projectileChunks[count];
-            if (packet == null) projectileChunks[count] = packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
+            byte[] packet = projectilesState.projectileChunks[count];
+            if (packet == null) projectilesState.projectileChunks[count] = packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
             return packet;
         }
 
@@ -88,7 +88,7 @@ namespace EtgMultiplayer
         {
             if (packet == null || !ShotRecordLayout.IsCompleteProjectileAt(packet, 0, packet.Length))
             {
-                projectileSnapshotShapeRejected++;
+                projectilesState.projectileSnapshotShapeRejected++;
                 return;
             }
             if (packet[6] == 0)
@@ -109,36 +109,36 @@ namespace EtgMultiplayer
             float mappedTime = arrivedAt;
             if (!SourceClock.Legacy)
             {
-                if (!projectileSourceOffset.Observe(sourceMillis, arrivedAt, sequence))
+                if (!projectilesState.projectileSourceOffset.Observe(sourceMillis, arrivedAt, sequence))
                 {
                     sourceClockAnomalies++;
                     return;
                 }
-                mappedTime = projectileSourceOffset.Map(sourceMillis);
+                mappedTime = projectilesState.projectileSourceOffset.Map(sourceMillis);
                 // #246 分类计数：源端停顿与网络缺口分开（只读，有界日志见 SourceClockDiagLog）。
-                byte gapKind = projectileSourceOffset.Classify(sourceMillis, arrivedAt);
+                byte gapKind = projectilesState.projectileSourceOffset.Classify(sourceMillis, arrivedAt);
                 if (gapKind == 1) sourceClockNetGaps++;
                 else if (gapKind == 2) sourceClockSourceStalls++;
             }
-            projectileSnapshotsReceived++;
+            projectilesState.projectileSnapshotsReceived++;
             PruneLateCreateProjectiles();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
                 uint id = BitConverter.ToUInt32(packet, offset);
-                bool tombstoned = removedProjectileIds.Contains(id);
+                bool tombstoned = projectilesState.removedProjectileIds.Contains(id);
                 if (tombstoned)
                 {
-                    projectileTombstoneSkips++;
+                    projectilesState.projectileTombstoneSkips++;
                     if (!explicitBirth) continue;
                 }
-                else if (lateCreateProjectileIds.ContainsKey(id))
+                else if (projectilesState.lateCreateProjectileIds.ContainsKey(id))
                 {
                     // #70: the remove arrived before this create（短命弹：可靠 remove 追上了不可靠的
                     // 首个快照）. The marker is consumed only where the create really materializes (the
                     // pending pass), so a record this run later refuses (kind/queue/template) counts as
                     // an attempt here and is never reported as a recovered create (momus-70b).
-                    projectileLateCreateAttempted++;
+                    projectilesState.projectileLateCreateAttempted++;
                 }
                 // Decode and validate from the packet before touching any state
                 // object, so an existing sample can be updated in place instead
@@ -170,13 +170,13 @@ namespace EtgMultiplayer
                     || stoppingTrailLifetime < 0f) continue;
                 if (tombstoned)
                 {
-                    birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime, explicitBirth);
+                    projectilesState.birthGroupLedger.NoteTombstonedMember(sourceMillis, id, Time.unscaledTime, explicitBirth);
                     continue;
                 }
                 NetworkProjectile previous;
-                bool existed = remoteProjectiles.TryGetValue(id, out previous)
-                    || pendingProjectiles.TryGetValue(id, out previous)
-                    || preparedProjectiles.TryGetValue(id, out previous);
+                bool existed = projectilesState.remoteProjectiles.TryGetValue(id, out previous)
+                    || projectilesState.pendingProjectiles.TryGetValue(id, out previous)
+                    || projectilesState.preparedProjectiles.TryGetValue(id, out previous);
                 if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
                 if (existed && (previous.kind == CorpseProjectileKind || kind == CorpseProjectileKind)
                     && (previous.kind != kind || previous.template != template || previous.module != module
@@ -185,7 +185,7 @@ namespace EtgMultiplayer
                 if (!existed)
                 {
                     state.receivedAt = Time.unscaledTime;
-                    state.clockCalibration = projectileSourceOffset.Recalibrations;
+                    state.clockCalibration = projectilesState.projectileSourceOffset.Recalibrations;
                 }
                 if (!SourceClock.Legacy)
                 {
@@ -194,10 +194,10 @@ namespace EtgMultiplayer
                     bool relocated = (flags & 0x80) != 0;
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !state.clock.Seeded;
-                    if (firstSample) state.clock.Seed(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
-                    if (state.clockCalibration != projectileSourceOffset.Recalibrations)
+                    if (firstSample) state.clock.Seed(SourceClock.InitialDisplayTime(projectilesState.replicaPresentationTime, Time.unscaledTime));
+                    if (state.clockCalibration != projectilesState.projectileSourceOffset.Recalibrations)
                     {
-                        state.clockCalibration = projectileSourceOffset.Recalibrations;
+                        state.clockCalibration = projectilesState.projectileSourceOffset.Recalibrations;
                         state.motion = default(ProjectileMotionHistory);
                         state.clock.Align(Time.unscaledTime - ProjectileMotionHistory.Delay);
                     }
@@ -248,7 +248,7 @@ namespace EtgMultiplayer
                 {
                     // 普通首见不碰组账本（即使同毫秒）；后续更新不清除已有归属。
                     BirthGroupLedger.MemberAction groupAction = explicitBirth
-                        ? birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime, explicitBirth)
+                        ? projectilesState.birthGroupLedger.NoteMember(sourceMillis, id, Time.unscaledTime, explicitBirth)
                         : BirthGroupLedger.MemberAction.Passthrough;
                     if (groupAction == BirthGroupLedger.MemberAction.Claim
                         || groupAction == BirthGroupLedger.MemberAction.Candidate)
@@ -261,8 +261,8 @@ namespace EtgMultiplayer
                         state.birthGroupKey = 0u;
                     }
                 }
-                if (state.projectile == null) pendingProjectiles[id] = state;
-                else if (!preparedProjectiles.ContainsKey(id)) remoteProjectiles[id] = state;
+                if (state.projectile == null) projectilesState.pendingProjectiles[id] = state;
+                else if (!projectilesState.preparedProjectiles.ContainsKey(id)) projectilesState.remoteProjectiles[id] = state;
                 // prepared 成员的逐 tick 更新只原地更新 state，不写 live 两表（§22.1③）。
             }
         }

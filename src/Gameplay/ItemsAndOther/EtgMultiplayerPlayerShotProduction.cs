@@ -572,7 +572,7 @@ namespace EtgMultiplayer
 
         private bool PlayerShotTrackedByWorld(Projectile projectile)
         {
-            return hostProjectileIds.ContainsKey(projectile) || remoteProjectileIds.ContainsKey(projectile);
+            return projectilesState.hostProjectileIds.ContainsKey(projectile) || projectilesState.remoteProjectileIds.ContainsKey(projectile);
         }
 
         // #619：客机在 Past 场景里 0x77 上行一条都没有（w63：A send=8 / B recv=8，B send=0 / A recv=0），

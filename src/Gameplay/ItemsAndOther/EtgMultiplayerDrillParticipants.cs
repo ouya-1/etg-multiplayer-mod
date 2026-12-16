@@ -27,7 +27,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
-            foreach (PendingActiveItemRequest pending in plugin.activeItemPending)
+            foreach (PendingActiveItemRequest pending in plugin.activeEffectsState.activeItemPending)
                 if (pending.profile == ActiveProfileDrill && pending.point == (Vector2)__instance.transform.position)
                     return false;
             foreach (DrillTransitionContext context in plugin.drillClientRooms.Values)

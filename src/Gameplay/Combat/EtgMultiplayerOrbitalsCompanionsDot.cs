@@ -104,7 +104,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || __0 == null) return;
             uint projId = 0U;
-            plugin.remoteProjectileIds.TryGetValue(__0, out projId);
+            plugin.projectilesState.remoteProjectileIds.TryGetValue(__0, out projId);
             if (!MasteryHiddenFloorRules.ShouldSendClientRatPackEatBulletRequest(
                 plugin.IsClient, plugin.sessionStarted, __0.Owner is AIActor, projId))
             {
@@ -131,7 +131,7 @@ namespace EtgMultiplayer
                 return false;
             }
             NetworkProjectile state;
-            if (__instance.hostProjectiles.TryGetValue((uint)id, out state)
+            if (__instance.projectilesState.hostProjectiles.TryGetValue((uint)id, out state)
                 && state != null
                 && state.projectile != null
                 && !(state.projectile.Owner is PlayerController)
@@ -319,7 +319,7 @@ namespace EtgMultiplayer
             if (proj != null)
             {
                 uint projId = 0U;
-                plugin.remoteProjectileIds.TryGetValue(proj, out projId);
+                plugin.projectilesState.remoteProjectileIds.TryGetValue(proj, out projId);
                 if (!MasteryHiddenFloorRules.ShouldSendClientTempOrbitalDestroyBulletRequest(
                     plugin.IsClient,
                     plugin.sessionStarted,
@@ -351,7 +351,7 @@ namespace EtgMultiplayer
                 return false;
             }
             NetworkProjectile state;
-            if (__instance.hostProjectiles.TryGetValue((uint)id, out state)
+            if (__instance.projectilesState.hostProjectiles.TryGetValue((uint)id, out state)
                 && state != null
                 && state.projectile != null
                 && !(state.projectile.Owner is PlayerController)
@@ -518,7 +518,7 @@ namespace EtgMultiplayer
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             bool isLocalProj = ownerProj != null && primary != null && ownerProj.Owner == primary;
             uint projId = 0U;
-            plugin.remoteProjectileIds.TryGetValue(__0, out projId);
+            plugin.projectilesState.remoteProjectileIds.TryGetValue(__0, out projId);
             if (!MasteryHiddenFloorRules.ShouldSendClientHungryEatBulletRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
@@ -551,7 +551,7 @@ namespace EtgMultiplayer
                 return false;
             }
             NetworkProjectile state;
-            if (__instance.hostProjectiles.TryGetValue((uint)id, out state)
+            if (__instance.projectilesState.hostProjectiles.TryGetValue((uint)id, out state)
                 && state != null
                 && state.projectile != null
                 && !(state.projectile.Owner is PlayerController)

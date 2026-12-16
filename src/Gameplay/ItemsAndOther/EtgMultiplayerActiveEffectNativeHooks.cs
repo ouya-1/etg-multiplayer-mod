@@ -117,7 +117,7 @@ namespace EtgMultiplayer
         // take the host slot until its heal runs or the finalizer releases the reservation.
         private bool HostHealHasRoom(HealPlayerItem heal, Guid incarnation)
         {
-            return activeItemUseOrdinal < uint.MaxValue && ActiveItemWireId(heal.PickupObjectId) >= 0
+            return activeEffectsState.activeItemUseOrdinal < uint.MaxValue && ActiveItemWireId(heal.PickupObjectId) >= 0
                 && EnsureActiveItemAnswerRoom(incarnation, ActiveItemAnswerTable(0, incarnation));
         }
 
@@ -137,11 +137,11 @@ namespace EtgMultiplayer
                 && plugin.IsManagedActiveProfile(__instance, ActiveProfileHeal))
             {
                 Guid incarnation = plugin.EnsureLocalIncarnation();
-                if ((plugin.activeItemReservedHeal != null && !ReferenceEquals(plugin.activeItemReservedHeal, __instance))
+                if ((plugin.activeEffectsState.activeItemReservedHeal != null && !ReferenceEquals(plugin.activeEffectsState.activeItemReservedHeal, __instance))
                     || !plugin.HostHealHasRoom(__instance, incarnation)) return false;
-                plugin.activeItemReservedHeal = null;
+                plugin.activeEffectsState.activeItemReservedHeal = null;
                 plugin.AnswerActiveItemUse(0, incarnation, __instance.PickupObjectId,
-                    ++plugin.activeItemUseOrdinal, ActiveProfileHeal, 0, user.CenterPosition,
+                    ++plugin.activeEffectsState.activeItemUseOrdinal, ActiveProfileHeal, 0, user.CenterPosition,
                     user.CenterPosition, ActiveItemResultExecuted, ActiveItemReasonNone);
             }
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
@@ -314,13 +314,13 @@ namespace EtgMultiplayer
                 if (!plugin.hosting || heal == null || heal.PickupObjectId == 412
                     || !plugin.IsManagedActiveProfile(heal, ActiveProfileHeal)) return true;
                 if (heal.IsCurrentlyActive || heal.IsOnCooldown || !heal.CanBeUsed(__0)) return true;
-                if (plugin.activeItemReservedHeal != null
+                if (plugin.activeEffectsState.activeItemReservedHeal != null
                     || !plugin.HostHealHasRoom(heal, plugin.EnsureLocalIncarnation())) return false;
-                plugin.activeItemReservedHeal = heal;
+                plugin.activeEffectsState.activeItemReservedHeal = heal;
                 return true;
             }
             // Do not let a later charge on the same instance race a pending snapshot.
-            foreach (PendingActiveItemRequest request in plugin.activeItemPending)
+            foreach (PendingActiveItemRequest request in plugin.activeEffectsState.activeItemPending)
                 if (request.useBatch != null && ReferenceEquals(request.useBatch.itemRef, __instance)
                     && (request.profile == PendingActiveItemRequest.RoomTarget
                         || request.profile == ActiveProfileStrike || request.profile == ActiveProfileGoopCircle
@@ -331,16 +331,16 @@ namespace EtgMultiplayer
                 return true;
             if (!plugin.IsAnyManagedActiveItem(__instance)) return true;
             if (plugin.clientGameplayReadiness == ClientGameplayReadiness.Ready
-                && plugin.activeItemUseOrdinal < uint.MaxValue)
+                && plugin.activeEffectsState.activeItemUseOrdinal < uint.MaxValue)
                 return true;
             float now = Time.unscaledTime;
-            if (now >= plugin.activeItemBlockedLogAt)
+            if (now >= plugin.activeEffectsState.activeItemBlockedLogAt)
             {
-                plugin.activeItemBlockedLogAt = now + 1f;
+                plugin.activeEffectsState.activeItemBlockedLogAt = now + 1f;
                 plugin.LogBoth("ACTIVE-BLOCK-NOT-READY readiness=" + plugin.clientGameplayReadiness
                     + " mask=" + (int)plugin.clientReadinessBlockMask
                     + " item=" + __instance.PickupObjectId
-                    + " ordinal=" + plugin.activeItemUseOrdinal);
+                    + " ordinal=" + plugin.activeEffectsState.activeItemUseOrdinal);
             }
             return false;
         }
@@ -349,23 +349,23 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            PendingActiveUseBatch batch = plugin.activeItemUseInFlightBatch;
+            PendingActiveUseBatch batch = plugin.activeEffectsState.activeItemUseInFlightBatch;
             if (batch != null && ReferenceEquals(batch.itemRef, __instance))
             {
                 batch.destroyedByThisUse = __result;
-                plugin.activeItemUseInFlightBatch = null;
+                plugin.activeEffectsState.activeItemUseInFlightBatch = null;
             }
         }
 
         public static Exception ActiveItemUseFinalizer(PlayerItem __instance, Exception __exception)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && ReferenceEquals(plugin.activeItemReservedHeal, __instance))
-                plugin.activeItemReservedHeal = null;
-            if (plugin != null && plugin.activeItemUseInFlightBatch != null
-                && ReferenceEquals(plugin.activeItemUseInFlightBatch.itemRef, __instance))
+            if (plugin != null && ReferenceEquals(plugin.activeEffectsState.activeItemReservedHeal, __instance))
+                plugin.activeEffectsState.activeItemReservedHeal = null;
+            if (plugin != null && plugin.activeEffectsState.activeItemUseInFlightBatch != null
+                && ReferenceEquals(plugin.activeEffectsState.activeItemUseInFlightBatch.itemRef, __instance))
             {
-                plugin.activeItemUseInFlightBatch = null;
+                plugin.activeEffectsState.activeItemUseInFlightBatch = null;
             }
             return __exception;
         }

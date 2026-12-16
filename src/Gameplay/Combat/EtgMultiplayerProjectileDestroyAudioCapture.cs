@@ -59,10 +59,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             uint id;
             if (plugin == null || !plugin.hosting || plugin.IsClient || !plugin.sessionStarted
-                || !plugin.hostProjectileIds.TryGetValue(projectile, out id))
+                || !plugin.projectilesState.hostProjectileIds.TryGetValue(projectile, out id))
                 return default(ProjectileDestroyAudioCapture);
             return new ProjectileDestroyAudioCapture {
-                plugin = plugin, projectile = plugin.hostProjectiles[id], epoch = plugin.sessionEpoch,
+                plugin = plugin, projectile = plugin.projectilesState.hostProjectiles[id], epoch = plugin.sessionEpoch,
                 session = plugin.wireSessionId, floor = plugin.hostFloorCounter
             };
         }
@@ -79,7 +79,7 @@ namespace EtgMultiplayer
             if (plugin.sessionEpoch != capture.epoch || plugin.wireSessionId != capture.session
                 || plugin.hostFloorCounter != capture.floor || !plugin.sessionStarted) return playingId;
             capture.projectile.destroyAudioPosted = true;
-            if (plugin.hostProjectiles.Count >= 12
+            if (plugin.projectilesState.hostProjectiles.Count >= 12
                 && !plugin.projectileDestroyAudioSenderLimiter.Allow(
                     ProjectileDestroyAudioBurstLimiter.MonotonicSeconds(), position.x, position.y))
             {

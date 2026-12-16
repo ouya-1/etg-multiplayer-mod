@@ -127,7 +127,7 @@ namespace EtgMultiplayer
                 };
                 plugin.circleBurstHostWaves[__instance] = wave;
             }
-            wave.ProjectileIds.Add(plugin.hostProjectileIds[__1]);
+            wave.ProjectileIds.Add(plugin.projectilesState.hostProjectileIds[__1]);
         }
 
         public static void CircleBurstProjectileDespawned(Projectile __instance)
@@ -402,9 +402,9 @@ namespace EtgMultiplayer
 
         private Projectile CircleBurstRemoteProjectile(uint id)
         {
-            if (removedProjectileIds.Contains(id)) return null;
+            if (projectilesState.removedProjectileIds.Contains(id)) return null;
             NetworkProjectile state;
-            return remoteProjectiles.TryGetValue(id, out state) && state.projectile != null
+            return projectilesState.remoteProjectiles.TryGetValue(id, out state) && state.projectile != null
                 ? state.projectile : null;
         }
 

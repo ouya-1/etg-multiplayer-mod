@@ -352,7 +352,7 @@ namespace EtgMultiplayer
             // attributed to a map (or ruled out) instead of guessed at.  These are sizes, not
             // cumulative counters - a bounded session shows flat numbers here.
             sb.Append(", maps=es" + enemyStates.Count + ":pp" + pendingEnemyPoses.Count
-                + ":ps" + pendingEnemySpawns.Count + ":rp" + remoteProjectiles.Count
+                + ":ps" + pendingEnemySpawns.Count + ":rp" + projectilesState.remoteProjectiles.Count
                 + ":pk" + netPickupsById.Count + ":ts" + teammateShots.Count
                 + ":ms" + missingEnemyIds.Count);
             // #282: 客机 DOWN 期间 0x30 记录只进 pending 却不再 materialize（本地玩家倒地 -> 就绪闸）。
@@ -360,7 +360,7 @@ namespace EtgMultiplayer
             int pendingStuck = 0, pendingAliveStuck = 0;
             {
                 float pendingNow = Time.unscaledTime;
-                foreach (KeyValuePair<uint, NetworkProjectile> pendingEntry in pendingProjectiles)
+                foreach (KeyValuePair<uint, NetworkProjectile> pendingEntry in projectilesState.pendingProjectiles)
                 {
                     NetworkProjectile pendingState = pendingEntry.Value;
                     if (pendingState == null) continue;
@@ -372,7 +372,7 @@ namespace EtgMultiplayer
                 }
             }
             sb.Append(", t282=down" + (localDowned ? 1 : 0) + ":pst" + (pendingStartSeen ? 1 : 0)
-                + ":pend" + pendingProjectiles.Count + ":prep" + preparedProjectiles.Count
+                + ":pend" + projectilesState.pendingProjectiles.Count + ":prep" + projectilesState.preparedProjectiles.Count
                 + ":stuck" + pendingStuck + ":alive" + pendingAliveStuck
                 + ":cg" + workGovernor.CreateGranted(FrameWorkGovernor.CreateClassProjectile)
                 + "/" + workGovernor.CreateDeferredItems(FrameWorkGovernor.CreateClassProjectile)

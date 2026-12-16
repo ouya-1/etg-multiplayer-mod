@@ -819,8 +819,8 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             return hostProjectileReflections.TryGetValue(entry.projectile, out current)
                 && ReferenceEquals(current, entry)
-                && hostProjectileIds.TryGetValue(entry.projectile, out id) && id == entry.id
-                && hostProjectiles.TryGetValue(id, out state)
+                && projectilesState.hostProjectileIds.TryGetValue(entry.projectile, out id) && id == entry.id
+                && projectilesState.hostProjectiles.TryGetValue(id, out state)
                 && ReferenceEquals(state.projectile, entry.projectile);
         }
 
@@ -1165,7 +1165,7 @@ namespace EtgMultiplayer
             if (p == null || NativeReflectionQuarantined(p) || !hosting || IsClient || !sessionStarted
                 || wireSessionId == Guid.Empty || sessionEpoch == 0 || hostFloorCounter <= 0
                 || hostFloorCounter > ushort.MaxValue || LocalOriginBinding() == 0u
-                || !hostProjectileIds.TryGetValue(p, out id) || !hostProjectiles.TryGetValue(id, out world)
+                || !projectilesState.hostProjectileIds.TryGetValue(p, out id) || !projectilesState.hostProjectiles.TryGetValue(id, out world)
                 || !ReferenceEquals(world.projectile, p)) return null;
             HostProjectileReflection entry;
             if (hostProjectileReflections.TryGetValue(p, out entry))
@@ -1196,15 +1196,15 @@ namespace EtgMultiplayer
             if (p == null || !IsClient || !sessionStarted) return ClientReflectionProjection.NotProjection;
             NetworkProjectile state;
             uint tableId;
-            if (remoteProjectileIds.TryGetValue(p, out id))
+            if (projectilesState.remoteProjectileIds.TryGetValue(p, out id))
             {
                 // A real three-table check: the world record must carry the id it
                 // is filed under and point back at the same live object. The old
                 // second lookup of the same key could never disagree with itself.
-                if (!remoteProjectiles.TryGetValue(id, out state) || state == null
+                if (!projectilesState.remoteProjectiles.TryGetValue(id, out state) || state == null
                     || state.id != id || !ReferenceEquals(state.projectile, p)
-                    || !remoteProjectileIds.TryGetValue(p, out tableId) || tableId != id
-                    || removedProjectileIds.Contains(id) || state.reflectionLeaseRetired
+                    || !projectilesState.remoteProjectileIds.TryGetValue(p, out tableId) || tableId != id
+                    || projectilesState.removedProjectileIds.Contains(id) || state.reflectionLeaseRetired
                     || NativeReflectionQuarantined(p))
                     return ClientReflectionProjection.Unavailable;
                 // Register the object in the reflection layer's own memory before
@@ -1274,11 +1274,11 @@ namespace EtgMultiplayer
         {
             if (!IsClient) return;
             MarkLeaseTopologyDirty(0u, null);
-            foreach (KeyValuePair<Projectile, uint> entry in remoteProjectileIds)
+            foreach (KeyValuePair<Projectile, uint> entry in projectilesState.remoteProjectileIds)
             {
                 if (entry.Key == null) continue;
                 NetworkProjectile world;
-                if (!remoteProjectiles.TryGetValue(entry.Value, out world) || world == null
+                if (!projectilesState.remoteProjectiles.TryGetValue(entry.Value, out world) || world == null
                     || world.id != entry.Value
                     || !ReferenceEquals(world.projectile, entry.Key)) continue;
                 clientReflectionSeenProjects[entry.Key] = entry.Value;
@@ -1308,9 +1308,9 @@ namespace EtgMultiplayer
             // shot. Only forget once outside replica spawn and no live or prepared
             // world binding remains.
             NetworkProjectile state;
-            if (spawningRemoteProjectileReplica > 0 || preparedProjectileIds.ContainsKey(p)) return;
-            if (remoteProjectileIds.ContainsKey(p)) return;
-            if (remoteProjectiles.TryGetValue(id, out state) && state != null
+            if (spawningRemoteProjectileReplica > 0 || projectilesState.preparedProjectileIds.ContainsKey(p)) return;
+            if (projectilesState.remoteProjectileIds.ContainsKey(p)) return;
+            if (projectilesState.remoteProjectiles.TryGetValue(id, out state) && state != null
                 && ReferenceEquals(state.projectile, p)) return;
             clientReflectionSeenProjects.Remove(p);
         }
@@ -1330,7 +1330,7 @@ namespace EtgMultiplayer
                 id = remembered;
                 return true;
             }
-            foreach (NetworkProjectile world in remoteProjectiles.Values)
+            foreach (NetworkProjectile world in projectilesState.remoteProjectiles.Values)
             {
                 if (world != null && ReferenceEquals(world.projectile, p) && !world.reflectionLeaseRetired)
                 {
@@ -1338,7 +1338,7 @@ namespace EtgMultiplayer
                     return true;
                 }
             }
-            foreach (KeyValuePair<Projectile, uint> pair in remoteProjectileIds)
+            foreach (KeyValuePair<Projectile, uint> pair in projectilesState.remoteProjectileIds)
             {
                 if (ReferenceEquals(pair.Key, p))
                 {
@@ -1369,7 +1369,7 @@ namespace EtgMultiplayer
         {
             uint id;
             NetworkProjectile state;
-            if (!remoteProjectileIds.TryGetValue(p, out id) || !remoteProjectiles.TryGetValue(id, out state)
+            if (!projectilesState.remoteProjectileIds.TryGetValue(p, out id) || !projectilesState.remoteProjectiles.TryGetValue(id, out state)
                 || state == null || state.reflectionLease == null) return false;
             ReflectionTransportPeer peer = ReflectionLeasePeer(state);
             if (peer == null || peer.delivery == null || !ReflectionTransportPeerCurrent(peer)) return false;
@@ -1793,7 +1793,7 @@ namespace EtgMultiplayer
             NativeReflectionSnapshot applied = null;
             NetworkProjectile predWorld = null;
             ClientReflectionPredictionState priorPred = default(ClientReflectionPredictionState);
-            if (pending != null && remoteProjectiles.TryGetValue(pending.id, out predWorld) && predWorld != null)
+            if (pending != null && projectilesState.remoteProjectiles.TryGetValue(pending.id, out predWorld) && predWorld != null)
             {
                 priorPred = predWorld.reflectionPrediction;
                 predWorld.reflectionPrediction = default(ClientReflectionPredictionState);
@@ -1890,8 +1890,8 @@ namespace EtgMultiplayer
             if (projectile == null || projectile.specRigidbody == null || projectile.baseData == null) return false;
             uint id;
             NetworkProjectile state;
-            if (!remoteProjectileIds.TryGetValue(projectile, out id) || id != pending.id
-                || !remoteProjectiles.TryGetValue(id, out state) || state.id != id
+            if (!projectilesState.remoteProjectileIds.TryGetValue(projectile, out id) || id != pending.id
+                || !projectilesState.remoteProjectiles.TryGetValue(id, out state) || state.id != id
                 || !ReferenceEquals(state.projectile, projectile)) return false;
             ProjectileReflectionObservation observation;
             ProjectileReflectionAgunimState agunim;
@@ -1958,8 +1958,8 @@ namespace EtgMultiplayer
             Projectile projectile = pending.projectile;
             uint id;
             NetworkProjectile state;
-            if (projectile == null || !remoteProjectileIds.TryGetValue(projectile, out id)
-                || id != pending.id || !remoteProjectiles.TryGetValue(id, out state)
+            if (projectile == null || !projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)
+                || id != pending.id || !projectilesState.remoteProjectiles.TryGetValue(id, out state)
                 || !ReferenceEquals(state.projectile, projectile)) return null;
             return CaptureNativeReflectionFrame(projectile, true, encodeLease);
         }
@@ -2121,8 +2121,8 @@ namespace EtgMultiplayer
             // every receiving end treats it as stale, skips materializing it and
             // keeps showing the world layer's pre-reflection numbers. That is
             // exactly how the adopted collision bits used to be lost.
-            entry.appliedWorldSequence = projectileSequence;
-            ReadHostProjectile(hostProjectiles[entry.id]);
+            entry.appliedWorldSequence = projectilesState.projectileSequence;
+            ReadHostProjectile(projectilesState.hostProjectiles[entry.id]);
             return true;
         }
 
@@ -2164,7 +2164,7 @@ namespace EtgMultiplayer
                     if (pendingAborted.endpoint != null)
                         pendingAborted.endpoint.ObserveRejection(pendingAborted.request, TxnState.Aborted, message.ResultHash);
                     NetworkProjectile abortedWorld;
-                    if (remoteProjectiles.TryGetValue(pendingAborted.id, out abortedWorld) && abortedWorld != null)
+                    if (projectilesState.remoteProjectiles.TryGetValue(pendingAborted.id, out abortedWorld) && abortedWorld != null)
                         AbortClientReflectionPrediction(abortedWorld, "host-aborted");
                     else
                     {
@@ -2486,7 +2486,7 @@ namespace EtgMultiplayer
         private Projectile ReflectionProjectileOf(ProjectileReflectionLease lease)
         {
             NetworkProjectile world;
-            if (hostProjectiles.TryGetValue(lease.ProjectileId, out world) && world != null)
+            if (projectilesState.hostProjectiles.TryGetValue(lease.ProjectileId, out world) && world != null)
                 return world.projectile;
             return null;
         }
@@ -2744,7 +2744,7 @@ namespace EtgMultiplayer
                 {
                     currentSlashId = (int)nativeReflectionCaller.deferred.arguments[3];
                 }
-                if (clientId != 0u) remoteProjectiles.TryGetValue(clientId, out predState);
+                if (clientId != 0u) projectilesState.remoteProjectiles.TryGetValue(clientId, out predState);
                 bool duplicatePredictedSlash = predState != null && predState.reflectionPrediction.Active
                     && currentSlashId != 0 && predState.reflectionPrediction.PredictedSlashId == currentSlashId;
                 bool forwarded = false;
@@ -2796,10 +2796,10 @@ namespace EtgMultiplayer
             try
             {
                 uint id;
-                if (!hostProjectileIds.TryGetValue(p, out id))
+                if (!projectilesState.hostProjectileIds.TryGetValue(p, out id))
                 {
                     CaptureEnemyProjectile(p);
-                    if (!hostProjectileIds.TryGetValue(p, out id)) return true;
+                    if (!projectilesState.hostProjectileIds.TryGetValue(p, out id)) return true;
                 }
                 entry = EnsureHostProjectileReflection(p);
                 if (entry == null) return !NativeReflectionQuarantined(p);
@@ -2898,8 +2898,8 @@ namespace EtgMultiplayer
                 entry.applied = successful ? CaptureNativeReflection(entry) : null;
                 if (entry.applied != null)
                 {
-                    entry.appliedWorldSequence = projectileSequence;
-                    ReadHostProjectile(hostProjectiles[entry.id]);
+                    entry.appliedWorldSequence = projectilesState.projectileSequence;
+                    ReadHostProjectile(projectilesState.hostProjectiles[entry.id]);
                 }
                 byte state = entry.endpoint.CompleteExecution(call.grant,
                     entry.applied == null ? 0u : entry.applied.hash);
@@ -2957,10 +2957,10 @@ namespace EtgMultiplayer
 
         private void DestroyUnsettledHostReflection(Projectile projectile)
         {
-            if (cachedOnNetworkProjectileDestroyed != null)
-                projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
-            watchedProjectiles.Remove(projectile);
-            hostProjectileIds.Remove(projectile);
+            if (projectilesState.cachedOnNetworkProjectileDestroyed != null)
+                projectile.OnDestruction -= projectilesState.cachedOnNetworkProjectileDestroyed;
+            projectilesState.watchedProjectiles.Remove(projectile);
+            projectilesState.hostProjectileIds.Remove(projectile);
             projectile.DieInAir(false, false, false, true);
         }
 

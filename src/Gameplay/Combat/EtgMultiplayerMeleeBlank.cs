@@ -53,7 +53,7 @@ namespace EtgMultiplayer
             private void Observe(Projectile projectile)
             {
                 uint id;
-                if (plugin.remoteProjectileIds.TryGetValue(projectile, out id))
+                if (plugin.projectilesState.remoteProjectileIds.TryGetValue(projectile, out id))
                     targets.Add(new KeyValuePair<Projectile, uint>(projectile, id));
                 if (callback != null) callback(projectile);
             }
@@ -86,7 +86,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < capture.targets.Count; i++)
                 {
                     KeyValuePair<Projectile, uint> target = capture.targets[i];
-                    if (!plugin.remoteProjectileIds.ContainsKey(target.Key)) plugin.QueueProjectileContact(target.Value, true);
+                    if (!plugin.projectilesState.remoteProjectileIds.ContainsKey(target.Key)) plugin.QueueProjectileContact(target.Value, true);
                 }
             }
             finally
@@ -120,12 +120,12 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             uint id = 0;
             bool remote = plugin != null && plugin.IsClient && plugin.sessionStarted
-                && plugin.remoteProjectileIds.TryGetValue(projectile, out id);
+                && plugin.projectilesState.remoteProjectileIds.TryGetValue(projectile, out id);
             // Match HandleProjectileContact before mutating the replica: a reflection
             // can remain ownerless even after it stops colliding with players.
             if (remote && !projectile.collidesWithPlayer && projectile.collidesWithEnemies) return;
             projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
-            if (remote && !plugin.remoteProjectileIds.ContainsKey(projectile)) plugin.QueueProjectileContact(id, killedEarly);
+            if (remote && !plugin.projectilesState.remoteProjectileIds.ContainsKey(projectile)) plugin.QueueProjectileContact(id, killedEarly);
         }
     }
 }

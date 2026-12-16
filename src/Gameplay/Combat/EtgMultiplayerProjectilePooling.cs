@@ -194,12 +194,12 @@ namespace EtgMultiplayer
             if (projectile == null) return;
             StopRemoteProjectilePresentation(projectile, false, 0);
             uint previous;
-            if (remoteProjectileIds.TryGetValue(projectile, out previous) && previous != newId)
+            if (projectilesState.remoteProjectileIds.TryGetValue(projectile, out previous) && previous != newId)
             {
                 RetireClientReflectionExecution(projectile);
-                remoteProjectileIds.Remove(projectile);
+                projectilesState.remoteProjectileIds.Remove(projectile);
                 NetworkProjectile stale;
-                if (remoteProjectiles.TryGetValue(previous, out stale)
+                if (projectilesState.remoteProjectiles.TryGetValue(previous, out stale)
                     && ReferenceEquals(stale.projectile, projectile))
                 {
                     // The object is being re-issued, not deleted: drop the live entry
@@ -208,7 +208,7 @@ namespace EtgMultiplayer
                     RetireMineFlayerTrail(previous);
                     ForgetMeduziProjectileVisual(previous);
                     RememberClientReflectionProjection(projectile, previous);
-                    remoteProjectiles.Remove(previous);
+                    projectilesState.remoteProjectiles.Remove(previous);
                 }
             }
         }
@@ -228,11 +228,11 @@ namespace EtgMultiplayer
             {
                 projectile.enabled = true;
                 if (projectile.specRigidbody != null) projectile.specRigidbody.enabled = true;
-                scratchProjectileRigidbodies.Clear();
-                projectile.GetComponentsInChildren<Rigidbody2D>(true, scratchProjectileRigidbodies);
-                for (int i = 0; i < scratchProjectileRigidbodies.Count; i++)
-                    if (scratchProjectileRigidbodies[i] != null) scratchProjectileRigidbodies[i].simulated = true;
-                scratchProjectileRigidbodies.Clear();
+                projectilesState.scratchProjectileRigidbodies.Clear();
+                projectile.GetComponentsInChildren<Rigidbody2D>(true, projectilesState.scratchProjectileRigidbodies);
+                for (int i = 0; i < projectilesState.scratchProjectileRigidbodies.Count; i++)
+                    if (projectilesState.scratchProjectileRigidbodies[i] != null) projectilesState.scratchProjectileRigidbodies[i].simulated = true;
+                projectilesState.scratchProjectileRigidbodies.Clear();
             }
             List<MonoBehaviour> disabled;
             if (pooledDisabledComponents.TryGetValue(projectile, out disabled))

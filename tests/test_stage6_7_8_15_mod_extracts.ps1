@@ -246,21 +246,21 @@ $code = @(
 
     // Minimal Unity and gameplay endpoints for the full TickSend and ApplyRemotePlayerPacket methods.
     class ConfigEntry<T> { public T Value; }
-    class RoomHandler {} class RoomFootprint {} class GenAuthoritySendState {} class SuperhotSample {}
-    class CheckpointSender {} class PlayerViewport {} class TransactionLedger {} class EnvironmentTransactionLedger {}
-    class RemotePoseGate {} class PlayoutClock {} class PlayoutHistory {}
-    class PositionSampleHistory {
+    internal class RoomHandler {} internal class RoomFootprint {} internal class GenAuthoritySendState {} internal class SuperhotSample {}
+    internal class CheckpointSender {} internal class PlayerViewport {} internal class TransactionLedger {} internal class EnvironmentTransactionLedger {}
+    internal class RemotePoseGate {} internal class PlayoutClock {} internal class PlayoutHistory {}
+    internal class PositionSampleHistory {
         public PositionSampleHistory(float dt) {}
         public static bool IsSeqNewer(uint x, uint y) { throw new NotSupportedException(); }
         public void Add(float x, float y, float t, uint s) { throw new NotSupportedException(); }
     }
-    struct Color { public Color(float a, float b, float c, float d) {} }
-    struct Vector2 {
+    internal struct Color { public Color(float a, float b, float c, float d) {} }
+    internal struct Vector2 {
         public static Vector2 zero; public float sqrMagnitude;
         public static Vector2 ClampMagnitude(Vector2 v, float n) { throw new NotSupportedException(); }
         public static Vector2 operator /(Vector2 v, float n) { throw new NotSupportedException(); }
     }
-    struct Vector3 {
+    internal struct Vector3 {
         public float x,y,z; public static Vector3 zero;
         public Vector3(float a, float b, float c) { x=a; y=b; z=c; }
         public static Vector3 operator -(Vector3 a, Vector3 b) { throw new NotSupportedException(); }
@@ -274,17 +274,17 @@ $code = @(
         public static float Round(float x) { return (float)Math.Round(x); }
         public static int RoundToInt(float x) { return (int)Math.Round(x); }
     }
-    class Transform { public Vector3 position, localPosition; }
-    class Renderer { public bool enabled = true; }
-    class tk2dBaseSprite {
+    internal class Transform { public Vector3 position, localPosition; }
+    internal class Renderer { public bool enabled = true; }
+    internal class tk2dBaseSprite {
         public bool FlipX; public Renderer renderer; public Transform transform;
         public T GetComponent<T>() { return default(T); }
     }
-    class tk2dSpriteAnimationClip { public string name; }
-    class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; public int GetClipIdByName(string s) { return -1; } }
-    class tk2dSpriteAnimator { public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; }
-    class Health { public bool IsVulnerable; }
-    class PlayerController {
+    internal class tk2dSpriteAnimationClip { public string name; }
+    internal class tk2dSpriteAnimation { public tk2dSpriteAnimationClip[] clips; public int GetClipIdByName(string s) { return -1; } }
+    internal class tk2dSpriteAnimator { public tk2dSpriteAnimationClip CurrentClip; public tk2dSpriteAnimation Library; public int CurrentFrame; }
+    internal class Health { public bool IsVulnerable; }
+    internal class PlayerController {
         public int characterIdentity; public tk2dBaseSprite sprite; public Health healthHaver;
         public bool IsStealthed, IsUsingAlternateCostume, IsPetting;
         public object gameObject = new object(); public Transform transform = new Transform();
@@ -322,7 +322,7 @@ $code = @(
     void LogPoseAvailability(Peer p, bool on, string why, uint seq) { throw new NotSupportedException(); }
     void Heartbeats() {
         Type peer = typeof(EtgMultiplayerPlugin).GetNestedType("Peer", BindingFlags.NonPublic);
-        Check(peer == typeof(Peer) && peer.IsNestedPrivate && peer.IsSealed &&
+        Check(peer == typeof(Peer) && peer.IsNestedAssembly && peer.IsSealed &&
             peer.FullName == "EtgMultiplayer.EtgMultiplayerPlugin+Peer", "nested peer");
         var h = new PeerHandle { id = 1 };
         var p = new Peer { assignedSlot = 1, rttMs = 41, datagramsSentTo = 7 };

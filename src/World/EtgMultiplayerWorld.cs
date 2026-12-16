@@ -2104,7 +2104,7 @@ namespace EtgMultiplayer
         // Client-side assembly: chunks of one (floor, fingerprint) are collected by
         // part index; only a complete, count-matching, fingerprint-verifying table is
         // installed, so a lost datagram can never half-negotiate the catalog.
-        private sealed class CatalogAssembly
+        internal sealed class CatalogAssembly
         {
             public uint fingerprint;
             public ushort floor;

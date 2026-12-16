@@ -268,9 +268,9 @@ namespace EtgMultiplayer
             uint id;
             return IsClient && state != null && !state.reflectionLeaseRetired
                 && projectile != null && !NativeReflectionQuarantined(projectile)
-                && ReferenceEquals(state.projectile, projectile) && !removedProjectileIds.Contains(state.id)
-                && remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state)
-                && remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id;
+                && ReferenceEquals(state.projectile, projectile) && !projectilesState.removedProjectileIds.Contains(state.id)
+                && projectilesState.remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state)
+                && projectilesState.remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id;
         }
 
         private bool TryGetProjectileReflectionLease(ReflectionTransportPeer peer, NetworkProjectile state,
@@ -343,7 +343,7 @@ namespace EtgMultiplayer
 
         private bool LeaseTopologyChanged(LeaseDiscoveryIndex d)
         {
-            bool dirty = d.topologyDirty || d.count != remoteProjectiles.Count;
+            bool dirty = d.topologyDirty || d.count != projectilesState.remoteProjectiles.Count;
             if (!dirty && d.notices.Count != 0)
             {
                 foreach (uint id in d.notices)
@@ -351,7 +351,7 @@ namespace EtgMultiplayer
                     LeaseNode node;
                     NetworkProjectile state;
                     if (!d.byId.TryGetValue(id, out node)
-                        || !remoteProjectiles.TryGetValue(id, out state)
+                        || !projectilesState.remoteProjectiles.TryGetValue(id, out state)
                         || !SameLeaseBinding(node, state, node.projectile)
                         || !ReflectionLeaseObjectCurrent(state, node.projectile)
                         || !state.reflectionLeaseNativeSource.HasValue
@@ -417,8 +417,8 @@ namespace EtgMultiplayer
                 id = node.id;
                 DetachLeaseBinding(d, node, true);
             }
-            else if (!remoteProjectileIds.TryGetValue(projectile, out id)
-                || !remoteProjectiles.TryGetValue(id, out state)) return;
+            else if (!projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)
+                || !projectilesState.remoteProjectiles.TryGetValue(id, out state)) return;
             if (state != null && state.id == id && ReferenceEquals(state.projectile, projectile))
                 ClearLeaseBindingFields(state, true);
         }
@@ -433,8 +433,8 @@ namespace EtgMultiplayer
             if (leaseDiscovery != null && leaseDiscovery.byObject.TryGetValue(spawn.projectile, out node))
                 spawn.leaseNode = node;
             NetworkProjectile state;
-            if (remoteProjectileIds.TryGetValue(spawn.projectile, out spawn.leaseId)
-                && remoteProjectiles.TryGetValue(spawn.leaseId, out state) && state != null
+            if (projectilesState.remoteProjectileIds.TryGetValue(spawn.projectile, out spawn.leaseId)
+                && projectilesState.remoteProjectiles.TryGetValue(spawn.leaseId, out state) && state != null
                 && ReferenceEquals(state.projectile, spawn.projectile))
             {
                 spawn.leaseWorld = state;
@@ -459,8 +459,8 @@ namespace EtgMultiplayer
             if (birth == null || !IsClient) return;
             uint id;
             NetworkProjectile state;
-            if (!remoteProjectileIds.TryGetValue(projectile, out id)
-                || !remoteProjectiles.TryGetValue(id, out state) || state == null
+            if (!projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)
+                || !projectilesState.remoteProjectiles.TryGetValue(id, out state) || state == null
                 || state.id != id || !ReferenceEquals(state.projectile, projectile)) return;
             if (id == birth.leaseId && ReferenceEquals(state, birth.leaseWorld))
             {
@@ -481,7 +481,7 @@ namespace EtgMultiplayer
         private void NoteProjectileReflectionLeaseDemand(uint id, Projectile projectile)
         {
             NetworkProjectile state;
-            if (!remoteProjectiles.TryGetValue(id, out state) || !ReflectionLeaseObjectCurrent(state, projectile)) return;
+            if (!projectilesState.remoteProjectiles.TryGetValue(id, out state) || !ReflectionLeaseObjectCurrent(state, projectile)) return;
             // A failed construction can leave its attempt on the pending world.
             // The replacement already set its own urgency (possibly flag 0x40
             // alone). Discard only the old stamp before recording fresh demand.
@@ -584,7 +584,7 @@ namespace EtgMultiplayer
         {
             CountLeaseDiscovery(LeaseMetric.Rebuild);
             for (int i = 0; i < d.nodes.Count; i++) d.Unrank(d.nodes[i]);
-            d.count = remoteProjectiles.Count;
+            d.count = projectilesState.remoteProjectiles.Count;
             if (d.count > d.byRank.Length)
             {
                 int capacity = d.byRank.Length;
@@ -597,7 +597,7 @@ namespace EtgMultiplayer
             // The old cursor is a numeric rank, not an ID or a registration ordinal.
             int rank = 0, previous = -1;
             CountLeaseDiscovery(LeaseMetric.Roster);
-            foreach (NetworkProjectile state in remoteProjectiles.Values)
+            foreach (NetworkProjectile state in projectilesState.remoteProjectiles.Values)
             {
                 CountLeaseDiscovery(LeaseMetric.Entry);
                 LeaseNode n = RegisterOrReconcileLeaseNode(d, state);
@@ -822,7 +822,7 @@ namespace EtgMultiplayer
             ProjectileReflectionLease lease = default(ProjectileReflectionLease);
             ProjectileReflectionParticipant holder = default(ProjectileReflectionParticipant);
             NetworkProjectile world;
-            if (hostProjectiles.TryGetValue(query.ProjectileId, out world) && world.projectile != null
+            if (projectilesState.hostProjectiles.TryGetValue(query.ProjectileId, out world) && world.projectile != null
                 && world.projectile.enabled && world.projectile.specRigidbody != null
                 && world.projectile.specRigidbody.enabled && !NativeReflectionQuarantined(world.projectile))
             {

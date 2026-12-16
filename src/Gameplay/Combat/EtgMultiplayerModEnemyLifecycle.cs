@@ -2721,7 +2721,7 @@ namespace EtgMultiplayer
             shooterContactCue.Clear();
             ForceCleanupCheeseWheel(null, null);
             ClearCheeseSuckVisualPool();
-            cheeseConsumedEnemies.Clear();
+            activeEffectsState.cheeseConsumedEnemies.Clear();
             ClearCoopPastDuel();
             playerDustCaptures.Clear();
             playerDustOwner = null;

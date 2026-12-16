@@ -152,7 +152,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.IsClient && plugin.sessionStarted
-                && (plugin.remoteProjectileIds.ContainsKey(projectile) || plugin.preparedProjectileIds.ContainsKey(projectile))) return;
+                && (plugin.projectilesState.remoteProjectileIds.ContainsKey(projectile) || plugin.projectilesState.preparedProjectileIds.ContainsKey(projectile))) return;
             projectile.DieInAir(suppressInAirEffects, allowActorSpawns, allowProjectileSpawns, killedEarly);
         }
 
@@ -668,8 +668,8 @@ namespace EtgMultiplayer
                     new object[] { target.behaviorSpeculator }));
                 affected++;
             }
-            activeItemRadialControlAccepted++;
-            activeItemRadialControlTargets += affected;
+            activeEffectsState.activeItemRadialControlAccepted++;
+            activeEffectsState.activeItemRadialControlTargets += affected;
             return gated > 0 ? (byte)1 : (byte)0;
         }
 
@@ -828,14 +828,14 @@ namespace EtgMultiplayer
         {
             // Only the matched execution invokes this callback. Bank the grant before
             // confirming, even if the original bottle was dropped, filled or destroyed.
-            activeItemFairyGrants++;
+            activeEffectsState.activeItemFairyGrants++;
             CompleteFairyCapture(item as EmptyBottleItem);
         }
 
         private void CompleteFairyCapture(EmptyBottleItem bottle)
         {
             PlayerController owner = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
-            if (activeItemFairyGrants == 0 || owner == null || owner.activeItems == null) return;
+            if (activeEffectsState.activeItemFairyGrants == 0 || owner == null || owner.activeItems == null) return;
             EmptyBottleItem target = null;
             for (int i = 0; i < owner.activeItems.Count; i++)
             {
@@ -846,7 +846,7 @@ namespace EtgMultiplayer
             }
             if (target == null) return;
             target.Contents = EmptyBottleItem.EmptyBottleContents.FAIRY;
-            activeItemFairyGrants--;
+            activeEffectsState.activeItemFairyGrants--;
         }
 
         // Do not remove a replica, predict the bottle contents or roll client loot. Resolve a

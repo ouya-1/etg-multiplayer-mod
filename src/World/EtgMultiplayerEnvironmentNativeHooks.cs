@@ -365,7 +365,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null
                 || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return true;
             Projectile proj = __0.OtherRigidbody.projectile;
-            if (plugin.remoteProjectileIds.ContainsKey(proj)) return false;
+            if (plugin.projectilesState.remoteProjectileIds.ContainsKey(proj)) return false;
             if (plugin.IsClient)
             {
                 PlayerController owner = proj.Owner as PlayerController;
@@ -390,7 +390,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.sessionStarted || __instance == null || __0 == null
                 || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return;
-            if (plugin.remoteProjectileIds.ContainsKey(__0.OtherRigidbody.projectile)) return;
+            if (plugin.projectilesState.remoteProjectileIds.ContainsKey(__0.OtherRigidbody.projectile)) return;
             RoomHandler room = __instance.GetAbsoluteParentRoom();
             if (room == null) return;
             List<PathMover> movers = room.GetComponentsInRoom<PathMover>();
@@ -515,7 +515,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __instance == null || __0 == null
                 || __0.OtherRigidbody == null || __0.OtherRigidbody.projectile == null) return true;
             Projectile proj = __0.OtherRigidbody.projectile;
-            if (plugin.remoteProjectileIds.ContainsKey(proj)) return false;
+            if (plugin.projectilesState.remoteProjectileIds.ContainsKey(proj)) return false;
             if (plugin.IsClient)
             {
                 if (!__state)
@@ -802,7 +802,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             if (__0 == null || __0.projectile == null) return true;
-            if (plugin.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
+            if (plugin.projectilesState.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
             if (plugin.IsClient)
             {
                 if (!__state) plugin.SendEnvironmentTrapRequest(__instance);
@@ -877,7 +877,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __0 == null) return true;
-            if (__0.projectile != null && plugin.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
+            if (__0.projectile != null && plugin.projectilesState.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
             PlayerController p = __0.gameActor as PlayerController;
             if (p != null && IsNetworkGhost(p)) return false;
             if (plugin.IsClient && __0.gameActor is AIActor) return false;

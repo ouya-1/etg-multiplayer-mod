@@ -64,8 +64,8 @@ namespace EtgMultiplayer
         private uint CaptureActiveItemOrdinalReservation()
         {
             uint durable = DurableActiveItemOrdinal();
-            if (durable > activeItemUseOrdinal && durable - activeItemUseOrdinal > 32u) return durable;
-            return (uint)Math.Min(uint.MaxValue, (ulong)activeItemUseOrdinal + 128u);
+            if (durable > activeEffectsState.activeItemUseOrdinal && durable - activeEffectsState.activeItemUseOrdinal > 32u) return durable;
+            return (uint)Math.Min(uint.MaxValue, (ulong)activeEffectsState.activeItemUseOrdinal + 128u);
         }
 
         private static void ValidateClientJournal(ClientRecoveryJournal journal)
@@ -295,9 +295,9 @@ namespace EtgMultiplayer
             if (pendingTeleporterJournalPosition != null)
                 journal.position = pendingTeleporterJournalPosition.snapshot.position;
             journal.damageWire = wire;
-            journal.damageGeneration = damageCreditAppliedGeneration;
-            journal.damageApplied = damageCreditAppliedTotal;
-            journal.damageSequence = damageCreditAppliedSequence;
+            journal.damageGeneration = activeEffectsState.damageCreditAppliedGeneration;
+            journal.damageApplied = activeEffectsState.damageCreditAppliedTotal;
+            journal.damageSequence = activeEffectsState.damageCreditAppliedSequence;
             journal.inventory = CaptureCrestRecoveryInventory(player, out journal.crest);
             journal.gunSoul = CaptureGunSoulRecovery(player, CaptureGunSoulPersonalSequence());
             journal.gunSoulWorldSequence = gunSoulCompletedSequence;
@@ -342,8 +342,8 @@ namespace EtgMultiplayer
                 && wireSessionId == wire && runId == run
                 && participantId == journal.identity && ParticipantForSlot(0) == journal.host
                 && mySlot == journal.slot && sessionEpoch == journal.epoch && myFloor == journal.floor
-                && !applyingDamageCredit && damageCreditAppliedGeneration == journal.damageGeneration
-                && damageCreditAppliedTotal == journal.damageApplied && damageCreditAppliedSequence == journal.damageSequence
+                && !activeEffectsState.applyingDamageCredit && activeEffectsState.damageCreditAppliedGeneration == journal.damageGeneration
+                && activeEffectsState.damageCreditAppliedTotal == journal.damageApplied && activeEffectsState.damageCreditAppliedSequence == journal.damageSequence
                 && wallet.BranchId == branch && wallet.WalletRevision == revision
                 && wallet.InMemoryAppliedCommit == commit && wallet.InMemoryAppliedEarned == cumulative
                 && journal.inventory.currency == currency && consumables.Currency == currency,

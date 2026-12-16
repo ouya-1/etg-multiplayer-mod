@@ -454,7 +454,7 @@ namespace EtgMultiplayer
             RegisterHostProjectile(projectile, TrapOwnerFamily, ForgeHammerProjectileKind,
                 (ushort)entry, (byte)binding.Id, (byte)(binding.Id >> 8));
             uint id;
-            if (hostProjectileIds.TryGetValue(projectile, out id)) binding.ImpactProjectiles.Add(id);
+            if (projectilesState.hostProjectileIds.TryGetValue(projectile, out id)) binding.ImpactProjectiles.Add(id);
             return true;
         }
 

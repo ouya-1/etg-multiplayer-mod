@@ -1646,7 +1646,7 @@ namespace EtgMultiplayer
 
         private void TickMasteryAndHiddenFloor()
         {
-            if (IsClient && sessionStarted && activeItemFairyGrants != 0)
+            if (IsClient && sessionStarted && activeEffectsState.activeItemFairyGrants != 0)
                 CompleteFairyCapture(null);
             TickClientBleed(Time.unscaledTime);
             if (!hosting || !sessionStarted || IsClient) return;

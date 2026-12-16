@@ -43,7 +43,7 @@ namespace EtgMultiplayer
             // MeduziScream1/2 explicitly resolve this component on Projectile.sprite, not the bullet root.
             Projectile projectile = scroll.GetComponentInParent<Projectile>(); uint id;
             if (projectile == null) return;
-            if (!hostProjectileIds.TryGetValue(projectile, out id))
+            if (!projectilesState.hostProjectileIds.TryGetValue(projectile, out id))
             {
                 if (meduziProjectileLogs.Add("uv-unregistered:" + projectile.GetInstanceID()))
                     LogBoth("meduzi uv host unregistered projectile=" + projectile.name + " owner=" + (projectile.Owner == null ? "-" : projectile.Owner.name));
@@ -68,7 +68,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.hosting || plugin.meduziArcReplayDepth > 0 || __instance == null) return;
             Projectile projectile = __instance.GetComponent<Projectile>(); uint id;
             if (projectile == null) return;
-            if (plugin.hostProjectileIds.TryGetValue(projectile, out id))
+            if (plugin.projectilesState.hostProjectileIds.TryGetValue(projectile, out id))
                 plugin.CaptureMeduziProjectileVisual(id, projectile);
             else if (plugin.meduziProjectileLogs.Add("arc-unregistered:" + projectile.GetInstanceID()))
                 plugin.LogBoth("meduzi arc host unregistered projectile=" + projectile.name + " owner=" + (projectile.Owner == null ? "-" : projectile.Owner.name));
@@ -120,7 +120,7 @@ namespace EtgMultiplayer
             if (meduziProjectilePending.Count >= MeduziProjectileVisualLimit && !meduziProjectilePending.ContainsKey(id)) return;
             meduziProjectilePending[id] = packet;
             NetworkProjectile state;
-            if (remoteProjectiles.TryGetValue(id, out state)) ApplyMeduziProjectileVisual(id, state.projectile);
+            if (projectilesState.remoteProjectiles.TryGetValue(id, out state)) ApplyMeduziProjectileVisual(id, state.projectile);
         }
 
         private void ApplyMeduziProjectileVisual(uint id, Projectile projectile)
@@ -205,7 +205,7 @@ namespace EtgMultiplayer
             {
                 uint id = meduziArcScratch[i]; float radius;
                 NetworkProjectile state;
-                if (!remoteProjectiles.TryGetValue(id, out state) || state.projectile == null
+                if (!projectilesState.remoteProjectiles.TryGetValue(id, out state) || state.projectile == null
                     || !meduziArcRadius.TryGetValue(id, out radius))
                 {
                     Projectile orphan;
@@ -253,7 +253,7 @@ namespace EtgMultiplayer
         {
             NetworkProjectile state;
             Projectile tracked;
-            if (remoteProjectiles.TryGetValue(id, out state)) RetireMeduziArc(id, state.projectile);
+            if (projectilesState.remoteProjectiles.TryGetValue(id, out state)) RetireMeduziArc(id, state.projectile);
             else if (meduziArcProjectiles.TryGetValue(id, out tracked)) RetireMeduziArc(id, tracked);
             meduziProjectileSequences.Remove(id); meduziProjectilePending.Remove(id);
             meduziProjectileLatest.Remove(id); meduziArcRadius.Remove(id); meduziArcAge.Remove(id); meduziArcLogs.Remove(id);

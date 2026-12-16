@@ -624,7 +624,7 @@ namespace EtgMultiplayer
                 && observingReflectiveBlanks.Contains(activeHandleSilenceInstance ?? blankDamageSilencer))
             {
                 EtgMultiplayerPlugin observer = Instance;
-                if (observer != null && observer.IsClient && observer.remoteProjectileIds.ContainsKey(projectile))
+                if (observer != null && observer.IsClient && observer.projectilesState.remoteProjectileIds.ContainsKey(projectile))
                     return true;
             }
             if (!projectile.collidesWithPlayer && projectile.collidesWithEnemies)
@@ -632,7 +632,7 @@ namespace EtgMultiplayer
                 if (remoteBlankReflections.Count != 0 && projectile.Owner == null && remoteBlankReflections.Contains(projectile))
                     return true;
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin != null && plugin.IsClient && !plugin.hosting && plugin.remoteProjectileIds.ContainsKey(projectile))
+                if (plugin != null && plugin.IsClient && !plugin.hosting && plugin.projectilesState.remoteProjectileIds.ContainsKey(projectile))
                     return true;
             }
             return false;

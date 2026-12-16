@@ -130,9 +130,9 @@ namespace EtgMultiplayer
                 || !route.Contains(snapshot.Lease))
             { reflectionSnapshotsRejected++; return true; }
             uint id = snapshot.Lease.ProjectileId;
-            if (removedProjectileIds.Contains(id)) return true;
+            if (projectilesState.removedProjectileIds.Contains(id)) return true;
             NetworkProjectile state;
-            if (!remoteProjectiles.TryGetValue(id, out state) && !pendingProjectiles.TryGetValue(id, out state))
+            if (!projectilesState.remoteProjectiles.TryGetValue(id, out state) && !projectilesState.pendingProjectiles.TryGetValue(id, out state))
                 return false;
             ProjectileReflectionReplicaState previous = state.reflection;
             if (previous != null)
@@ -213,8 +213,8 @@ namespace EtgMultiplayer
             uint id;
             NetworkProjectile current;
             return IsClient && !hosting && projectile != null && ReferenceEquals(state.projectile, projectile)
-                && remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id
-                && remoteProjectiles.TryGetValue(id, out current) && ReferenceEquals(current, state)
+                && projectilesState.remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id
+                && projectilesState.remoteProjectiles.TryGetValue(id, out current) && ReferenceEquals(current, state)
                 && !NativeReflectionQuarantined(projectile);
         }
 

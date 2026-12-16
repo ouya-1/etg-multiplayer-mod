@@ -724,7 +724,7 @@ namespace EtgMultiplayer
         {
             if (item != null)
             {
-                bool wasTracked = activeItemLocalCheeses.ContainsKey(item);
+                bool wasTracked = activeEffectsState.activeItemLocalCheeses.ContainsKey(item);
                 if (!item.IsCurrentlyActive && !wasTracked) return;
                 SendCheeseWheelLeaseEnd(item);
                 item.IsCurrentlyActive = false;
@@ -784,7 +784,7 @@ namespace EtgMultiplayer
             else
             {
                 cheeseCleanupScratch.Clear();
-                foreach (CheeseWheelItem tracked in activeItemLocalCheeses.Keys)
+                foreach (CheeseWheelItem tracked in activeEffectsState.activeItemLocalCheeses.Keys)
                 {
                     if (tracked != null) cheeseCleanupScratch.Add(tracked);
                 }
@@ -826,12 +826,12 @@ namespace EtgMultiplayer
             }
             if (!__instance.IsCurrentlyActive)
             {
-                if (plugin.activeItemLocalCheeses.ContainsKey(__instance))
+                if (plugin.activeEffectsState.activeItemLocalCheeses.ContainsKey(__instance))
                 {
                     plugin.SendCheeseWheelLeaseEnd(__instance);
                 }
                 uint ordinal = plugin.SubmitActiveProfile(__instance, ActiveProfileCheeseWheel, __0.CenterPosition, false);
-                if (ordinal != 0) plugin.activeItemLocalCheeses[__instance] = ordinal;
+                if (ordinal != 0) plugin.activeEffectsState.activeItemLocalCheeses[__instance] = ordinal;
             }
             return true;
         }
@@ -1035,7 +1035,7 @@ namespace EtgMultiplayer
                 || !remote.hasPos || remote.floor != hostFloorCounter
                 || !enemyStates.TryGetValue(id, out state) || state == null
                 || state.floor != hostFloorCounter || state.actor == null
-                || cheeseConsumedEnemies.Contains(id)
+                || activeEffectsState.cheeseConsumedEnemies.Contains(id)
                 || ((Vector2)remote.netPos - (Vector2)state.actor.CenterPosition).sqrMagnitude > 4096f)
             {
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
@@ -1058,14 +1058,14 @@ namespace EtgMultiplayer
                 if (!allowPendingGrace) UpdateHostEnvironmentLedger(slot, txn, EnvironmentAckUnknown);
                 return;
             }
-            cheeseConsumedEnemies.Add(id);
+            activeEffectsState.cheeseConsumedEnemies.Add(id);
             int prevSlot = BeginEffectAttributionScope(slot);
             try
             {
                 KeyBulletManController keyMan = state.actor.GetComponent<KeyBulletManController>();
                 if (keyMan != null) keyMan.ForceHandleRewards();
-                bool playAudio = (Time.unscaledTime - hostCheeseLastEatAudioAt) >= CheeseEatAudioMinInterval;
-                if (playAudio) hostCheeseLastEatAudioAt = Time.unscaledTime;
+                bool playAudio = (Time.unscaledTime - activeEffectsState.hostCheeseLastEatAudioAt) >= CheeseEatAudioMinInterval;
+                if (playAudio) activeEffectsState.hostCheeseLastEatAudioAt = Time.unscaledTime;
                 state.actor.EraseFromExistenceWithRewards(!playAudio);
             }
             finally
@@ -1370,7 +1370,7 @@ namespace EtgMultiplayer
             if (plugin == null || __0 == null) return;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             uint projId = 0U;
-            plugin.remoteProjectileIds.TryGetValue(__0, out projId);
+            plugin.projectilesState.remoteProjectileIds.TryGetValue(__0, out projId);
             if (!MasteryHiddenFloorRules.ShouldSendClientBlackRevolverRedirectRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
@@ -1407,7 +1407,7 @@ namespace EtgMultiplayer
                 return false;
             }
             NetworkProjectile state;
-            if (__instance.hostProjectiles.TryGetValue((uint)id, out state)
+            if (__instance.projectilesState.hostProjectiles.TryGetValue((uint)id, out state)
                 && state != null
                 && state.projectile != null
                 && !(state.projectile.Owner is PlayerController)
@@ -1471,7 +1471,7 @@ namespace EtgMultiplayer
             {
                 Projectile proj = StaticReferenceManager.AllProjectiles[i];
                 if (proj == null || proj.Owner != null || !proj.collidesWithPlayer) continue;
-                if (!plugin.remoteProjectileIds.ContainsKey(proj)) continue;
+                if (!plugin.projectilesState.remoteProjectileIds.ContainsKey(proj)) continue;
                 float sqrDist = (proj.transform.position.XY() - center).sqrMagnitude;
                 if (sqrDist < radius)
                 {

@@ -39,7 +39,7 @@ namespace EtgMultiplayer
                 || player.healthHaver == null || player.healthHaver.IsDead)
                 return false;
             if (cheeseSource != null && cheeseOwner == player) return true;
-            if (activeItemLocalCheeses.Count > 0 && player.activeItems != null)
+            if (activeEffectsState.activeItemLocalCheeses.Count > 0 && player.activeItems != null)
             {
                 for (int i = 0; i < player.activeItems.Count; i++)
                 {

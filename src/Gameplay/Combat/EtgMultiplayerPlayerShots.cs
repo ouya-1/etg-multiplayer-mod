@@ -1326,7 +1326,7 @@ namespace EtgMultiplayer
                     // 不回拉、不按距离判；首帧把表现钟锚到本地 goal。
                     // 首样本只做锚定、不做异常判定（首个包延迟大时不会让该 id 永久被丢）。
                     bool firstSample = !shot.clock.Seeded;
-                    if (firstSample) shot.clock.Seed(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
+                    if (firstSample) shot.clock.Seed(SourceClock.InitialDisplayTime(projectilesState.replicaPresentationTime, Time.unscaledTime));
                     if (shot.frame.clockCalibration != playerShotSourceOffset[slot].Recalibrations)
                     {
                         shot.frame.clockCalibration = playerShotSourceOffset[slot].Recalibrations;

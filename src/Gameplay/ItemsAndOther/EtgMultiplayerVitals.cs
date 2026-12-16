@@ -173,7 +173,7 @@ namespace EtgMultiplayer
                 if (plugin == null || !plugin.sessionStarted || gm == null || gm.PrimaryPlayer == null
                     || rigidbodyCollision.OtherRigidbody != gm.PrimaryPlayer.specRigidbody) return;
                 uint id;
-                if (!(plugin.IsClient ? plugin.remoteProjectileIds : plugin.hostProjectileIds).TryGetValue(__instance, out id))
+                if (!(plugin.IsClient ? plugin.projectilesState.remoteProjectileIds : plugin.projectilesState.hostProjectileIds).TryGetValue(__instance, out id))
                     return;
                 ProjectileContactObservation state = new ProjectileContactObservation();
                 state.id = id;
@@ -188,7 +188,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Instance;
                 ProjectileContactObservation state = __state as ProjectileContactObservation;
                 if (plugin == null || state == null) return;
-                if (plugin.IsClient && !plugin.remoteProjectileIds.ContainsKey(__instance))
+                if (plugin.IsClient && !plugin.projectilesState.remoteProjectileIds.ContainsKey(__instance))
                     plugin.QueueProjectileContact(state.id);
             }
 
@@ -273,7 +273,7 @@ namespace EtgMultiplayer
         {
             uint id = BitConverter.ToUInt32(packet, 8);
             NetworkProjectile state;
-            if (hostProjectiles.TryGetValue(id, out state))
+            if (projectilesState.hostProjectiles.TryGetValue(id, out state))
             {
                 bool reflectedFriendly = state.projectile != null
                     && !state.projectile.collidesWithPlayer && state.projectile.collidesWithEnemies;

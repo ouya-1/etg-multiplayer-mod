@@ -81,7 +81,7 @@ namespace EtgMultiplayer
                 return false;
             }
             Projectile proj = (__0 != null && __0.OtherRigidbody != null) ? __0.OtherRigidbody.projectile : null;
-            bool isRemote = plugin != null && proj != null && plugin.remoteProjectileIds.ContainsKey(proj);
+            bool isRemote = plugin != null && proj != null && plugin.projectilesState.remoteProjectileIds.ContainsKey(proj);
             if (MasteryHiddenFloorRules.ShouldSuppressRemoteMirrorCollision(
                 plugin != null && plugin.sessionStarted, isRemote))
             {
@@ -626,7 +626,7 @@ namespace EtgMultiplayer
             }
             Projectile proj = __0 != null ? __0.projectile : null;
             PlayerController owner = proj != null ? proj.Owner as PlayerController : null;
-            bool isLocalPlayerProjectile = proj != null && !plugin.remoteProjectileIds.ContainsKey(proj)
+            bool isLocalPlayerProjectile = proj != null && !plugin.projectilesState.remoteProjectileIds.ContainsKey(proj)
                 && owner != null && !IsNetworkGhost(owner);
             byte action = MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(
                 plugin.IsClient, plugin.sessionStarted, plugin.environmentState.replayingTrap,

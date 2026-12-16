@@ -13,7 +13,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class ActiveItemAnswer
+        internal sealed class ActiveItemAnswer
         {
             // Installed with the native item hooks. Preflight returns null on refusal and never
             // touches the world; only the admitted, once-per-ordinal call invokes the returned action.
@@ -119,14 +119,14 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemSlotReceipts(int slot)
         {
-            activeItemAckPackets.Remove(slot);
-            activeItemAckOrder.Remove(slot);
-            for (int index = activeItemHealAppliedKeys.Count - 1; index >= 0; index--)
-                if ((int)(activeItemHealAppliedKeys[index] >> 32) == slot) activeItemHealAppliedKeys.RemoveAt(index);
-            for (int index = activeItemEscapeAppliedKeys.Count - 1; index >= 0; index--)
-                if ((int)(activeItemEscapeAppliedKeys[index] >> 32) == slot) activeItemEscapeAppliedKeys.RemoveAt(index);
-            for (int index = activeItemRopeAppliedKeys.Count - 1; index >= 0; index--)
-                if ((int)(activeItemRopeAppliedKeys[index] >> 32) == slot) activeItemRopeAppliedKeys.RemoveAt(index);
+            activeEffectsState.activeItemAckPackets.Remove(slot);
+            activeEffectsState.activeItemAckOrder.Remove(slot);
+            for (int index = activeEffectsState.activeItemHealAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeEffectsState.activeItemHealAppliedKeys[index] >> 32) == slot) activeEffectsState.activeItemHealAppliedKeys.RemoveAt(index);
+            for (int index = activeEffectsState.activeItemEscapeAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeEffectsState.activeItemEscapeAppliedKeys[index] >> 32) == slot) activeEffectsState.activeItemEscapeAppliedKeys.RemoveAt(index);
+            for (int index = activeEffectsState.activeItemRopeAppliedKeys.Count - 1; index >= 0; index--)
+                if ((int)(activeEffectsState.activeItemRopeAppliedKeys[index] >> 32) == slot) activeEffectsState.activeItemRopeAppliedKeys.RemoveAt(index);
             for (int index = teleporterFlashApplied.Count - 1; index >= 0; index--)
                 if ((int)(teleporterFlashApplied[index] >> 32) == slot) teleporterFlashApplied.RemoveAt(index);
         }
@@ -153,36 +153,36 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemNextAllowedForSlot(int slot)
         {
-            if (activeItemNextAllowed.Count == 0) return;
-            activeItemRateKeyScratch.Clear();
-            foreach (KeyValuePair<long, float> entry in activeItemNextAllowed)
+            if (activeEffectsState.activeItemNextAllowed.Count == 0) return;
+            activeEffectsState.activeItemRateKeyScratch.Clear();
+            foreach (KeyValuePair<long, float> entry in activeEffectsState.activeItemNextAllowed)
             {
                 if ((int)(entry.Key >> 40) == slot)
-                    activeItemRateKeyScratch.Add(entry.Key);
+                    activeEffectsState.activeItemRateKeyScratch.Add(entry.Key);
             }
-            for (int i = 0; i < activeItemRateKeyScratch.Count; i++)
-                activeItemNextAllowed.Remove(activeItemRateKeyScratch[i]);
-            activeItemRateKeyScratch.Clear();
+            for (int i = 0; i < activeEffectsState.activeItemRateKeyScratch.Count; i++)
+                activeEffectsState.activeItemNextAllowed.Remove(activeEffectsState.activeItemRateKeyScratch[i]);
+            activeEffectsState.activeItemRateKeyScratch.Clear();
         }
 
         private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation)
         {
             Guid bound;
-            if (incarnation == Guid.Empty || (activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation))
+            if (incarnation == Guid.Empty || (activeEffectsState.activeItemAnswerIncarnation.TryGetValue(slot, out bound) && bound != incarnation))
             {
-                if (activeItemAnswerIncarnation.TryGetValue(slot, out bound))
+                if (activeEffectsState.activeItemAnswerIncarnation.TryGetValue(slot, out bound))
                 {
-                    activeItemAnswerIncarnation.Remove(slot);
-                    activeItemAnswers.Remove(bound);
-                    activeItemAnswerOrder.Remove(bound);
+                    activeEffectsState.activeItemAnswerIncarnation.Remove(slot);
+                    activeEffectsState.activeItemAnswers.Remove(bound);
+                    activeEffectsState.activeItemAnswerOrder.Remove(bound);
                 }
-                activeItemWatermarks.Remove(slot);
-                activeItemRetiredBits.Remove(slot);
-                activeItemShieldUntil.Remove(slot);
+                activeEffectsState.activeItemWatermarks.Remove(slot);
+                activeEffectsState.activeItemRetiredBits.Remove(slot);
+                activeEffectsState.activeItemShieldUntil.Remove(slot);
                 RetireCheeseWheelSlot(slot);
                 ClearActiveItemSlotReceipts(slot);
                 ClearActiveItemNextAllowedForSlot(slot);
-                activeItemAnswerSlotRebinds++;
+                activeEffectsState.activeItemAnswerSlotRebinds++;
                 LogBoth("Active-item answer cache rebound: slot " + slot
                     + " changed connection, the previous incarnation's answers and watermark are dropped");
             }
@@ -192,12 +192,12 @@ namespace EtgMultiplayer
         private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
         {
             RetireActiveItemAnswersForRebind(slot, incarnation);
-            activeItemAnswerIncarnation[slot] = incarnation;
+            activeEffectsState.activeItemAnswerIncarnation[slot] = incarnation;
             Dictionary<uint, ActiveItemAnswer> table;
-            if (!activeItemAnswers.TryGetValue(incarnation, out table))
+            if (!activeEffectsState.activeItemAnswers.TryGetValue(incarnation, out table))
             {
                 table = new Dictionary<uint, ActiveItemAnswer>();
-                activeItemAnswers[incarnation] = table;
+                activeEffectsState.activeItemAnswers[incarnation] = table;
             }
             return table;
         }
@@ -224,7 +224,7 @@ namespace EtgMultiplayer
             if (!found) return false;
             table.Remove(victim);
             PruneActiveItemAnswerOrder(incarnation, table);
-            activeItemAnswerEvicted++;
+            activeEffectsState.activeItemAnswerEvicted++;
             LogBoth("Active-item answer record reclaimed: ordinal " + victim
                 + " was confirmed by its initiator");
             return true;
@@ -234,7 +234,7 @@ namespace EtgMultiplayer
         private void PruneActiveItemAnswerOrder(Guid incarnation, Dictionary<uint, ActiveItemAnswer> table)
         {
             Queue<uint> order;
-            if (!activeItemAnswerOrder.TryGetValue(incarnation, out order)) return;
+            if (!activeEffectsState.activeItemAnswerOrder.TryGetValue(incarnation, out order)) return;
             for (int left = order.Count; left > 0; left--)
             {
                 uint ordinal = order.Dequeue();
@@ -247,29 +247,29 @@ namespace EtgMultiplayer
         // before the next answer, so the last recipient cannot starve at low frame rates.
         private void ResendUnconfirmedActiveItemAnswers(float now)
         {
-            activeItemResendScratch.Clear();
-            foreach (Dictionary<uint, ActiveItemAnswer> table in activeItemAnswers.Values)
+            activeEffectsState.activeItemResendScratch.Clear();
+            foreach (Dictionary<uint, ActiveItemAnswer> table in activeEffectsState.activeItemAnswers.Values)
                 foreach (KeyValuePair<uint, ActiveItemAnswer> pair in table)
-                    activeItemResendScratch.Add(pair);
-            for (int left = activeItemResendScratch.Count; left > 0 && activeItemResendsLeft.HasRoom; left--)
+                    activeEffectsState.activeItemResendScratch.Add(pair);
+            for (int left = activeEffectsState.activeItemResendScratch.Count; left > 0 && activeEffectsState.activeItemResendsLeft.HasRoom; left--)
             {
-                if (activeItemResendCursor >= activeItemResendScratch.Count) activeItemResendCursor = 0;
-                KeyValuePair<uint, ActiveItemAnswer> pair = activeItemResendScratch[activeItemResendCursor];
+                if (activeEffectsState.activeItemResendCursor >= activeEffectsState.activeItemResendScratch.Count) activeEffectsState.activeItemResendCursor = 0;
+                KeyValuePair<uint, ActiveItemAnswer> pair = activeEffectsState.activeItemResendScratch[activeEffectsState.activeItemResendCursor];
                 ActiveItemAnswer entry = pair.Value;
                 if (!entry.confirmed && entry.packet != null && now >= entry.nextResendAt)
                 {
                     ActiveItemAnswer.Delivery delivery = SendActiveItemAnswerToConsumers(entry, pair.Key, true);
                     if (delivery.sent != 0)
                     {
-                        activeItemAnswerResends += delivery.sent;
+                        activeEffectsState.activeItemAnswerResends += delivery.sent;
                         if (verboseLogs) LogBoth("Active-item unconfirmed answer re-sent: ordinal " + pair.Key);
                     }
                     if (!delivery.complete) break;
                     entry.nextResendAt = now + ActiveItemAnswerResendInterval;
                 }
-                activeItemResendCursor++;
+                activeEffectsState.activeItemResendCursor++;
             }
-            activeItemResendScratch.Clear();
+            activeEffectsState.activeItemResendScratch.Clear();
         }
 
         private bool TryPeerBySlot(int slot, out Peer peer)
@@ -305,7 +305,7 @@ namespace EtgMultiplayer
                 if (entry.consumerIncarnations.TryGetValue(peer.assignedSlot, out boundConsumer)
                     && peer.incarnationId != boundConsumer)
                 {
-                    activeItemAnswerStaleIdentity++;
+                    activeEffectsState.activeItemAnswerStaleIdentity++;
                     if (!retry) LogBoth("Active-item answer for ordinal " + ordinal + " is not delivered to slot "
                         + peer.assignedSlot + ": a different process holds that seat now");
                     continue;
@@ -316,7 +316,7 @@ namespace EtgMultiplayer
                 {
                     // Charge before transport, including WouldBlock. A direct replay must
                     // not suppress other consumers when the scheduled sweep reaches it.
-                    ActiveItemAnswer.ResendBudget.Charge charge = activeItemResendsLeft.Spend(entry, peer.assignedSlot, ownerOnly);
+                    ActiveItemAnswer.ResendBudget.Charge charge = activeEffectsState.activeItemResendsLeft.Spend(entry, peer.assignedSlot, ownerOnly);
                     if (charge == ActiveItemAnswer.ResendBudget.Charge.Duplicate) continue;
                     if (charge == ActiveItemAnswer.ResendBudget.Charge.Full)
                     {
@@ -331,7 +331,7 @@ namespace EtgMultiplayer
                     delivery.sent++;
                     continue;
                 }
-                activeItemAnswerWouldBlock++;
+                activeEffectsState.activeItemAnswerWouldBlock++;
                 if (!retry || verboseLogs) LogBoth("Active-item answer for ordinal " + ordinal + " was refused by the transport for slot "
                     + peer.assignedSlot + " (" + sent + "); the record is kept and re-sent");
             }
@@ -341,21 +341,21 @@ namespace EtgMultiplayer
             {
                 if (entry.unknown)
                 {
-                    activeItemUseUnprovenReplay++;
-                    activeItemUseIndeterminate++;
-                    activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot=" + entry.ownerSlot;
+                    activeEffectsState.activeItemUseUnprovenReplay++;
+                    activeEffectsState.activeItemUseIndeterminate++;
+                    activeEffectsState.activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot=" + entry.ownerSlot;
                     LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
                         + entry.ownerSlot + " is answered as indeterminate");
                 }
                 else
                 {
-                    activeItemUseDuplicates++;
-                    activeItemUseReplays++;
-                    activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + entry.ownerSlot
+                    activeEffectsState.activeItemUseDuplicates++;
+                    activeEffectsState.activeItemUseReplays++;
+                    activeEffectsState.activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + entry.ownerSlot
                         + " result=" + entry.result + " reason=" + entry.reason
                         + " item=" + entry.itemId + " profile=" + entry.profile;
                     LogBoth("Active-item retransmission replayed from the recorded answer: "
-                        + activeItemUseLastReplay);
+                        + activeEffectsState.activeItemUseLastReplay);
                 }
             }
             return delivery;
@@ -436,7 +436,7 @@ namespace EtgMultiplayer
             answer.requestPoint = requestPoint;
             answer.appliedPoint = answerPoint;
             answer.ownerSlot = slot;
-            answer.generation = activeItemAnswerGeneration;
+            answer.generation = activeEffectsState.activeItemAnswerGeneration;
             // An unknown outcome is recorded with the terminal `Indeterminate` bytes, so a retransmission
             // replays exactly what was sent the first time instead of a claim the authority cannot back.
             answer.packet = BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, answerPoint,
@@ -485,10 +485,10 @@ namespace EtgMultiplayer
                 && reason >= ActiveItemReasonUnknownItem && reason <= ActiveItemReasonProfile)
                 MarkActiveItemRetired(slot, ordinal);
             Queue<uint> order;
-            if (!activeItemAnswerOrder.TryGetValue(incarnation, out order))
+            if (!activeEffectsState.activeItemAnswerOrder.TryGetValue(incarnation, out order))
             {
                 order = new Queue<uint>(ActiveItemAnswerCapacityPerSlot);
-                activeItemAnswerOrder[incarnation] = order;
+                activeEffectsState.activeItemAnswerOrder[incarnation] = order;
             }
             order.Enqueue(ordinal);
         }
@@ -540,11 +540,11 @@ namespace EtgMultiplayer
                 || packet[5] != connection.assignedSlot || BitConverter.ToUInt32(packet, 12) == 0
                 || !IsFinite(BitConverter.ToSingle(packet, 16)) || !IsFinite(BitConverter.ToSingle(packet, 20)))
             {
-                activeItemUseInvalid++;
+                activeEffectsState.activeItemUseInvalid++;
                 return;
             }
             PlayerItem item = ReadActiveItem(BitConverter.ToInt32(packet, 8));
-            if (item == null) { activeItemUseInvalid++; return; }
+            if (item == null) { activeEffectsState.activeItemUseInvalid++; return; }
             int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             Vector2 point = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
@@ -573,7 +573,7 @@ namespace EtgMultiplayer
             if (HandleActiveItemCheeseEndRequest(connection.assignedSlot, source, item, ordinal,
                 profile, requestFlags, point)) return;
             ActiveItemAnswer recorded;
-            if (answers.TryGetValue(ordinal, out recorded) && recorded.generation != activeItemAnswerGeneration)
+            if (answers.TryGetValue(ordinal, out recorded) && recorded.generation != activeEffectsState.activeItemAnswerGeneration)
             {
                 // A record of a previous world generation is not a record of this one.
                 answers.Remove(ordinal);
@@ -591,8 +591,8 @@ namespace EtgMultiplayer
                     // retransmission: answering it with the recorded result would hand the initiator a
                     // result of something it never asked for.  It is deferred instead, so the initiator's
                     // legal pending keeps retrying its own unchanged request and converges on the record.
-                    activeItemUseConflicts++;
-                    activeItemUseLastReplay = "conflict ordinal=" + ordinal + " slot="
+                    activeEffectsState.activeItemUseConflicts++;
+                    activeEffectsState.activeItemUseLastReplay = "conflict ordinal=" + ordinal + " slot="
                         + connection.assignedSlot;
                     LogBoth("Active-item ordinal " + ordinal + " on slot " + connection.assignedSlot
                         + " contradicts the recorded activation; deferred instead of answered");
@@ -603,12 +603,12 @@ namespace EtgMultiplayer
                 return;
             }
             uint watermark;
-            if (activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark
+            if (activeEffectsState.activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark
                 && (ActiveEffectRetirementRules.IsOutside(watermark - ordinal)
-                    || ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)))
+                    || ActiveEffectRetirementRules.IsMarked(activeEffectsState.activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)))
             {
-                activeItemUseUnprovenReplay++;
-                activeItemUseLastReplay = "unproven ordinal=" + ordinal + " slot=" + connection.assignedSlot;
+                activeEffectsState.activeItemUseUnprovenReplay++;
+                activeEffectsState.activeItemUseLastReplay = "unproven ordinal=" + ordinal + " slot=" + connection.assignedSlot;
                 LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
                     + connection.assignedSlot + " is retired or outside the retirement window with no recorded outcome;"
                     + " it is neither executed nor answered as executed");
@@ -620,8 +620,8 @@ namespace EtgMultiplayer
             // authority slow-resends those unconfirmed answers so their initiators can confirm them.
             if (!EnsureActiveItemAnswerRoom(connection.incarnationId, answers))
             {
-                activeItemUseDeferred++;
-                activeItemUseLastReplay = "deferred-full ordinal=" + ordinal + " slot="
+                activeEffectsState.activeItemUseDeferred++;
+                activeEffectsState.activeItemUseLastReplay = "deferred-full ordinal=" + ordinal + " slot="
                     + connection.assignedSlot;
                 LogBoth("Active-item activation deferred: the answer record of slot "
                     + connection.assignedSlot + " is full of unconfirmed results");
@@ -632,16 +632,16 @@ namespace EtgMultiplayer
             // about; the numbers come from this process's own database, never from the wire.
             if (!IsManagedActiveProfile(item, profile))
             {
-                activeItemUseRejected++;
+                activeEffectsState.activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                     "item does not provide profile " + profile + " in this build", detail);
                 return;
             }
             CheeseWheelLease lease;
-            if (profile == ActiveProfileCheeseWheel && cheeseWheelLeases.TryGetValue(connection.assignedSlot, out lease)
+            if (profile == ActiveProfileCheeseWheel && activeEffectsState.cheeseWheelLeases.TryGetValue(connection.assignedSlot, out lease)
                 && lease.sessionEpoch == sessionEpoch && (ordinal <= lease.endedThrough || ordinal <= lease.ordinal))
             {
-                activeItemUseRejected++;
+                activeEffectsState.activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonBusy,
                     "cheese wheel already ended or superseded");
                 return;
@@ -652,7 +652,7 @@ namespace EtgMultiplayer
             Vector2 origin;
             if (!TryCoopPosition(connection.assignedSlot, out origin))
             {
-                activeItemUseRejected++;
+                activeEffectsState.activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonAbsentUser,
                     "the initiator has no replicated position", detail);
                 return;
@@ -665,7 +665,7 @@ namespace EtgMultiplayer
             // measured as "profile=5 item=447 ordinal=5 reason=2 [distance=25 reach=2]").
             if (reach >= 0f && distance > reach)
             {
-                activeItemUseRejected++;
+                activeEffectsState.activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonRange,
                     "distance=" + distance + " reach=" + reach, detail);
                 return;
@@ -674,7 +674,7 @@ namespace EtgMultiplayer
             if (profile == ActiveProfileGoopLine
                 && !PendingActiveItemRequest.ResolveLineAim(requestFlags, detail, point, origin, out effectPoint))
             {
-                activeItemUseRejected++;
+                activeEffectsState.activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
                     ActiveItemReasonRange, "invalid line aim", detail);
                 return;
@@ -715,20 +715,20 @@ namespace EtgMultiplayer
             // (never an accepted use that does nothing).
             if (profile == ActiveProfileEscape)
             {
-                pendingEscapeFrom = null;
-                pendingEscapeTo = null;
+                activeEffectsState.pendingEscapeFrom = null;
+                activeEffectsState.pendingEscapeTo = null;
                 GameManager gmEscape = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler fromRoom = gmEscape != null && gmEscape.Dungeon != null && gmEscape.Dungeon.data != null
                     ? gmEscape.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
                 if (fromRoom == null)
                 {
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         "the initiator is not in a resolvable room");
                     return;
                 }
-                pendingEscapeFrom = fromRoom;
-                pendingEscapeTo = PickTeleporterDestination((TeleporterPrototypeItem)item, fromRoom, requestFlags);
+                activeEffectsState.pendingEscapeFrom = fromRoom;
+                activeEffectsState.pendingEscapeTo = PickTeleporterDestination((TeleporterPrototypeItem)item, fromRoom, requestFlags);
             }
             // Profile 8 needs its creation site resolved before the use is accepted, too: the item's own
             // "enemies in the room" precondition is part of the item's own rule, and an accepted use
@@ -736,8 +736,8 @@ namespace EtgMultiplayer
             // prefab come from the authority's own dungeon and its own copy of the item.
             if (profile == ActiveProfileSummon)
             {
-                pendingSummonPrefab = null;
-                pendingSummonRoom = null;
+                activeEffectsState.pendingSummonPrefab = null;
+                activeEffectsState.pendingSummonRoom = null;
                 SpawnObjectPlayerItem summon = item as SpawnObjectPlayerItem;
                 GameObject prefab = SummonEntityPrefab(summon);
                 GameManager gmSummon = GameManager.HasInstance ? GameManager.Instance : null;
@@ -745,8 +745,8 @@ namespace EtgMultiplayer
                     ? gmSummon.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
                 if (prefab == null || room == null)
                 {
-                    activeItemSummonRefused++;
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemSummonRefused++;
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         prefab == null ? "the item's own spawn prefab is not an entity in this build"
                             : "the initiator is not in a resolvable room");
@@ -755,21 +755,21 @@ namespace EtgMultiplayer
                 if (summon != null && summon.RequireEnemiesInRoom
                     && room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.All) == 0)
                 {
-                    activeItemSummonRefused++;
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemSummonRefused++;
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         "the initiator's room has no enemies and the item requires one");
                     return;
                 }
-                pendingSummonPrefab = prefab;
-                pendingSummonRoom = room;
+                activeEffectsState.pendingSummonPrefab = prefab;
+                activeEffectsState.pendingSummonRoom = room;
             }
             // Profile 9 resolves its cell before the use is accepted, because "the item's own placement
             // rule finds an available cell next to that body" is part of the item's own `CanBeUsed`:
             // accepting a use whose object cannot be created would spend the item for nothing.
             if (profile == ActiveProfileRoomObject)
             {
-                pendingRoomObjectCell = null;
+                activeEffectsState.pendingRoomObjectCell = null;
                 GameManager gmRoom = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler room = gmRoom != null && gmRoom.Dungeon != null && gmRoom.Dungeon.data != null
                     ? gmRoom.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
@@ -777,23 +777,23 @@ namespace EtgMultiplayer
                     ? room.GetNearestAvailableCell(point, IntVector2.One, CellTypes.FLOOR) : null;
                 if (room == null || !cell.HasValue)
                 {
-                    activeItemRoomObjectRefused++;
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemRoomObjectRefused++;
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         room == null ? "the initiator is not in a resolvable room"
                             : "the item's own placement rule finds no available cell at the reported point");
                     return;
                 }
-                pendingRoomObjectCell = cell.Value.ToVector2();
+                activeEffectsState.pendingRoomObjectCell = cell.Value.ToVector2();
             }
             // Profile 10 resolves the item's own destination before the use is accepted, for the same
             // reason profile 7 does: the destination *is* the item's meaning, and the item's own room
             // preconditions are part of its own `CanBeUsed`/`DoEffect`.
             if (profile == ActiveProfileEscapeRope)
             {
-                pendingRopeFrom = null;
-                pendingRopeTo = null;
-                activeItemRopeRule = "none";
+                activeEffectsState.pendingRopeFrom = null;
+                activeEffectsState.pendingRopeTo = null;
+                activeEffectsState.activeItemRopeRule = "none";
                 GameManager gmRope = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler fromRoom = gmRope != null && gmRope.Dungeon != null && gmRope.Dungeon.data != null
                     ? gmRope.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
@@ -801,23 +801,23 @@ namespace EtgMultiplayer
                 RoomHandler toRoom = refusal == null ? ResolveRopeDestination(gmRope, fromRoom) : null;
                 if (fromRoom == null || toRoom == null)
                 {
-                    activeItemRopeRefused++;
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemRopeRefused++;
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         refusal != null ? refusal
                             : fromRoom == null ? "the initiator is not in a resolvable room"
                                 : "the item's own rule resolves no destination on this floor");
                     return;
                 }
-                pendingRopeFrom = fromRoom;
-                pendingRopeTo = toRoom;
+                activeEffectsState.pendingRopeFrom = fromRoom;
+                activeEffectsState.pendingRopeTo = toRoom;
             }
             long rateKey = ActiveItemRateKey(connection.assignedSlot, itemId, profile);
             float allowed;
-            if (activeItemNextAllowed.TryGetValue(rateKey, out allowed)
+            if (activeEffectsState.activeItemNextAllowed.TryGetValue(rateKey, out allowed)
                 && Time.unscaledTime < allowed)
             {
-                activeItemUseRejected++;
+                activeEffectsState.activeItemUseRejected++;
                 RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonBusy,
                     "inside the acceptance interval", detail);
                 return;
@@ -828,7 +828,7 @@ namespace EtgMultiplayer
                 roomEffect = ActiveItemAnswer.prepareRoomEffect(this, connection.assignedSlot, item, origin);
                 if (roomEffect == null)
                 {
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
                         ActiveItemReasonProfile, "no eligible target or current room");
                     return;
@@ -837,9 +837,9 @@ namespace EtgMultiplayer
             MarkActiveItemRetired(connection.assignedSlot, ordinal);
             // Reserve before callbacks. Revival and corpse blast can still prove
             // they did nothing if an earlier use took the last target.
-            activeItemNextAllowed[rateKey] = Time.unscaledTime + ActiveItemMinInterval;
+            activeEffectsState.activeItemNextAllowed[rateKey] = Time.unscaledTime + ActiveItemMinInterval;
             bool needsTarget = profile == ActiveProfileRevive || profile == ActiveProfileCorpseBlast;
-            if (!needsTarget) activeItemUseAccepted++;
+            if (!needsTarget) activeEffectsState.activeItemUseAccepted++;
             // R9.13: the item's own effect is this activation's window.  Everything the game's own
             // damage path credits while this call runs belongs to the initiator's activation; the
             // over-time halves of a family (goop ticks, a summoned entity's shots) run outside it and
@@ -859,7 +859,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                if (needsTarget) activeItemUseAccepted++;
+                if (needsTarget) activeEffectsState.activeItemUseAccepted++;
                 ReportActiveItemUnknown(connection, itemId, ordinal, profile, requestFlags, point,
                     "error=" + error.Message, detail);
                 return;
@@ -869,14 +869,14 @@ namespace EtgMultiplayer
                 // Only a definite no-op is refundable. A partial failure took the unknown path above.
                 if (!appliedOk)
                 {
-                    activeItemNextAllowed.Remove(rateKey);
-                    activeItemUseRejected++;
+                    activeEffectsState.activeItemNextAllowed.Remove(rateKey);
+                    activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
                         ActiveItemReasonProfile, profile == ActiveProfileCorpseBlast
                             ? "no eligible corpse in room" : "no eligible rescuer or revival target");
                     return;
                 }
-                activeItemUseAccepted++;
+                activeEffectsState.activeItemUseAccepted++;
             }
             else if (!appliedOk)
             {
@@ -889,10 +889,10 @@ namespace EtgMultiplayer
                     "the effect was not applied at any point", detail);
                 return;
             }
-            activeItemUseExecuted++;
-            activeItemUseLast = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot="
+            activeEffectsState.activeItemUseExecuted++;
+            activeEffectsState.activeItemUseLast = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot="
                 + connection.assignedSlot + " point=" + point + " applied=" + applied;
-            LogBoth("Active-item use executed: " + activeItemUseLast);
+            LogBoth("Active-item use executed: " + activeEffectsState.activeItemUseLast);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
                 requestFlags, point, detail, applied, ActiveItemResultExecuted, ActiveItemReasonNone);
             if (profile == ActiveProfileEscape)
@@ -919,9 +919,9 @@ namespace EtgMultiplayer
         private void ReportActiveItemUnknown(Peer connection, int itemId, uint ordinal, byte profile,
             byte requestFlags, Vector2 point, string detail, byte profileDetail)
         {
-            activeItemUseUnknown++;
-            activeItemUseIndeterminate++;
-            activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
+            activeEffectsState.activeItemUseUnknown++;
+            activeEffectsState.activeItemUseIndeterminate++;
+            activeEffectsState.activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " slot=" + connection.assignedSlot + " " + detail;
             if (profile == ActiveProfileGoopLine)
                 RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
@@ -930,7 +930,7 @@ namespace EtgMultiplayer
                 RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
                     profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone, true);
             LogBoth("Active-item execution outcome is indeterminate (the damage it already dealt is still"
-                + " credited and no answer claims it ran): " + activeItemUseLastUnknown);
+                + " credited and no answer claims it ran): " + activeEffectsState.activeItemUseLastUnknown);
             // The terminal unknown goes out through the same tracked delivery as every other outcome,
             // so a refused send or a lost datagram is recovered by the slow re-send and the record is
             // released as soon as its initiator confirms it received the unknown.
@@ -970,9 +970,9 @@ namespace EtgMultiplayer
         private void RejectActiveItemUse(Peer connection, int itemId, uint ordinal, byte profile, byte flags,
             Vector2 requestPoint, byte reason, string detail, byte profileDetail = 0)
         {
-            activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
+            activeEffectsState.activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
                 + " reason=" + reason + " [" + detail + "]";
-            LogBoth("Active-item use rejected: " + activeItemUseLastReject);
+            LogBoth("Active-item use rejected: " + activeEffectsState.activeItemUseLastReject);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
                 flags, requestPoint, profileDetail, requestPoint, ActiveItemResultRejected, reason);
         }

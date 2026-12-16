@@ -85,7 +85,7 @@ namespace EtgMultiplayer
                 && state.module == 0 && state.variant == 0 && state.projectile != null
                 && state.projectile.gameObject.activeInHierarchy
                 && state.projectile.specRigidbody != null && state.projectile.specRigidbody.enabled
-                && hostProjectileIds.TryGetValue(state.projectile, out mapped) && mapped == id;
+                && projectilesState.hostProjectileIds.TryGetValue(state.projectile, out mapped) && mapped == id;
         }
 
         private void SampleMineFlayerTrailCaptures()
@@ -96,7 +96,7 @@ namespace EtgMultiplayer
                 MineFlayerTrailCapture capture = pair.Value;
                 NetworkProjectile state;
                 EnemyState owner;
-                if (!hostProjectiles.TryGetValue(pair.Key, out state))
+                if (!projectilesState.hostProjectiles.TryGetValue(pair.Key, out state))
                 {
                     EndMineFlayerTrailCapture(capture);
                     mineFlayerTrailRemoved.Add(pair.Key);
@@ -114,7 +114,7 @@ namespace EtgMultiplayer
             }
             foreach (uint id in mineFlayerTrailRemoved) mineFlayerTrailCaptures.Remove(id);
 
-            foreach (var pair in hostProjectiles)
+            foreach (var pair in projectilesState.hostProjectiles)
             {
                 MineFlayerTrailCapture capture;
                 if (!mineFlayerTrailCaptures.TryGetValue(pair.Key, out capture))

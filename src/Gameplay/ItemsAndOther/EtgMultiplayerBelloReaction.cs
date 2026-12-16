@@ -486,8 +486,8 @@ namespace EtgMultiplayer
                     Projectile prefab = entry.BulletObject.GetComponent<Projectile>();
                     if (prefab != null)
                     {
-                        trapBulletTemplates[resource] = prefab;
-                        trapBulletKinds[resource] = TrapBulletKindBank;
+                        projectilesState.trapBulletTemplates[resource] = prefab;
+                        projectilesState.trapBulletKinds[resource] = TrapBulletKindBank;
                         belloBulletResources.Add(resource);
                     }
                 }

@@ -13,7 +13,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private struct DamageCreditDiagnostic
+        internal struct DamageCreditDiagnostic
         {
             public byte stage, generation, slot;
             public uint sequence;
@@ -56,19 +56,19 @@ namespace EtgMultiplayer
 
         private void RecordDamageCredit(float amount, bool fatal)
         {
-            damageCreditLedgerTotal += amount;
-            damageCreditLedgerEvents++;
-            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 1, events = damageCreditLedgerEvents,
-                total = damageCreditLedgerTotal, delta = amount, fatal = fatal };
+            activeEffectsState.damageCreditLedgerTotal += amount;
+            activeEffectsState.damageCreditLedgerEvents++;
+            activeEffectsState.damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 1, events = activeEffectsState.damageCreditLedgerEvents,
+                total = activeEffectsState.damageCreditLedgerTotal, delta = amount, fatal = fatal };
             // The first events of a session are logged one by one (that is the evidence a fixture
             // reads), and after that only every two-hundredth: a firefight can credit thousands of
             // events and the ledger does not need a log line per bullet.
-            if (damageCreditLedgerEvents <= 40 || damageCreditLedgerEvents % 200 == 0)
+            if (activeEffectsState.damageCreditLedgerEvents <= 40 || activeEffectsState.damageCreditLedgerEvents % 200 == 0)
             {
-                damageCreditLogged++;
+                activeEffectsState.damageCreditLogged++;
                 if (verboseLogs) LogBoth("Damage credit recorded: " + ActiveItemDamageCreditLast);
             }
-            activeItemDamageCreditEvents = damageCreditLedgerEvents;
+            activeEffectsState.activeItemDamageCreditEvents = activeEffectsState.damageCreditLedgerEvents;
         }
 
         // One cumulative update per recipient per interval. For a new mid-floor seat the
@@ -76,35 +76,35 @@ namespace EtgMultiplayer
         private void TickDamageCreditLedger()
         {
             if (!hosting) return;
-            bool advanced = damageCreditLedgerTotal > damageCreditSentTotal;
-            if ((!advanced && damageCreditDirtySlots == 0) || !TransportReady) return;
+            bool advanced = activeEffectsState.damageCreditLedgerTotal > activeEffectsState.damageCreditSentTotal;
+            if ((!advanced && activeEffectsState.damageCreditDirtySlots == 0) || !TransportReady) return;
             // Hold the cumulative flush, not an untargeted packet for later broadcast.
             if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3) return;
             float now = Time.unscaledTime;
-            if (now < damageCreditNextSendAt) return;
-            float delta = damageCreditLedgerTotal - damageCreditSentTotal;
-            damageCreditSentTotal = damageCreditLedgerTotal;
-            damageCreditNextSendAt = now + ActiveDamageCreditInterval;
-            damageCreditSequence++;
-            byte[] packet = damageCreditSend;
+            if (now < activeEffectsState.damageCreditNextSendAt) return;
+            float delta = activeEffectsState.damageCreditLedgerTotal - activeEffectsState.damageCreditSentTotal;
+            activeEffectsState.damageCreditSentTotal = activeEffectsState.damageCreditLedgerTotal;
+            activeEffectsState.damageCreditNextSendAt = now + ActiveDamageCreditInterval;
+            activeEffectsState.damageCreditSequence++;
+            byte[] packet = activeEffectsState.damageCreditSend;
             ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
             word.Put(packet, 0);
             packet[4] = MsgDamageCredit;
-            packet[5] = damageCreditGeneration;
+            packet[5] = activeEffectsState.damageCreditGeneration;
             packet[7] = ProtocolRevision;
-            word.U32 = damageCreditSequence;
+            word.U32 = activeEffectsState.damageCreditSequence;
             word.Put(packet, 8);
-            word.F32 = damageCreditLedgerTotal;
+            word.F32 = activeEffectsState.damageCreditLedgerTotal;
             word.Put(packet, 12);
-            word.I32 = (int)damageCreditLedgerEvents;
+            word.I32 = (int)activeEffectsState.damageCreditLedgerEvents;
             word.Put(packet, 16);
             packet[25] = 0;
-            activeItemDamageCreditSent++;
-            activeItemDamageCreditEvents = damageCreditLedgerEvents;
-            activeItemDamageCreditAmount = delta;
-            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 2, generation = damageCreditGeneration,
-                sequence = damageCreditSequence, events = damageCreditLedgerEvents, total = damageCreditLedgerTotal, delta = delta };
-            if (damageCreditJoinWorld != activeItemAnswerGeneration)
+            activeEffectsState.activeItemDamageCreditSent++;
+            activeEffectsState.activeItemDamageCreditEvents = activeEffectsState.damageCreditLedgerEvents;
+            activeEffectsState.activeItemDamageCreditAmount = delta;
+            activeEffectsState.damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 2, generation = activeEffectsState.damageCreditGeneration,
+                sequence = activeEffectsState.damageCreditSequence, events = activeEffectsState.damageCreditLedgerEvents, total = activeEffectsState.damageCreditLedgerTotal, delta = delta };
+            if (activeEffectsState.damageCreditJoinWorld != activeEffectsState.activeItemAnswerGeneration)
                 BroadcastWorldPacket(packet);
             else
             {
@@ -112,25 +112,25 @@ namespace EtgMultiplayer
                 // cumulative total supersedes (rather than queues behind) its retry.
                 if (advanced)
                     for (int slot = 1; slot <= MaxPeers; slot++)
-                        if (ParticipantForSlot(slot) != Guid.Empty) damageCreditDirtySlots |= 1 << slot;
+                        if (ParticipantForSlot(slot) != Guid.Empty) activeEffectsState.damageCreditDirtySlots |= 1 << slot;
                 foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 {
                     Peer peer = pair.Value;
                     int slot = peer.assignedSlot;
                     if (slot <= 0 || slot > MaxPeers) continue;
                     int bit = 1 << slot;
-                    if (advanced) damageCreditDirtySlots |= bit;
-                    if ((damageCreditDirtySlots & bit) == 0 || peer.lastRx >= PeerTimeout) continue;
+                    if (advanced) activeEffectsState.damageCreditDirtySlots |= bit;
+                    if ((activeEffectsState.damageCreditDirtySlots & bit) == 0 || peer.lastRx >= PeerTimeout) continue;
                     if (!PeerSendable(pair.Key))
                     {
                         if (advanced) NoteUntoleratedDrop(peer, MsgDamageCredit, "damage-credit");
                         continue;
                     }
-                    word.F32 = damageCreditSentTotal - damageCreditJoinTotals[slot];
+                    word.F32 = activeEffectsState.damageCreditSentTotal - activeEffectsState.damageCreditJoinTotals[slot];
                     word.Put(packet, 12);
                     SendResult result = TrySendWorldPacketToPeer(packet, pair.Key);
                     if (result == SendResult.Sent || result == SendResult.BufferConsumed)
-                        damageCreditDirtySlots &= ~bit;
+                        activeEffectsState.damageCreditDirtySlots &= ~bit;
                 }
             }
             if (verboseLogs) LogBoth("Damage credit sent: " + ActiveItemDamageCreditLast);
@@ -141,12 +141,12 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || packet.Length < ActiveItemUseDatagramSize)
             {
-                activeItemDamageCreditIgnored++;
+                activeEffectsState.activeItemDamageCreditIgnored++;
                 return;
             }
             if (packet[7] != ProtocolRevision)
             {
-                activeItemDamageCreditIgnored++;
+                activeEffectsState.activeItemDamageCreditIgnored++;
                 LogBoth("Damage credit refused: revision=" + packet[7] + " this build speaks "
                     + ProtocolRevision);
                 return;
@@ -165,69 +165,69 @@ namespace EtgMultiplayer
             if (verboseLogs)
                 LogBoth("Damage credit received: generation=" + generation + " sequence=" + sequence
                     + " events=" + events + " cumulative=" + total);
-            if (generation == 0 || !IsFinite(total) || total < 0f) { activeItemDamageCreditIgnored++; return; }
+            if (generation == 0 || !IsFinite(total) || total < 0f) { activeEffectsState.activeItemDamageCreditIgnored++; return; }
             if (clientRecoveryRequired && !clientRecoveryApplied)
             {
                 // The native inventory (and therefore its applied total) is not installed yet.
                 // Keep only the newest cumulative update, including across a transport rebind.
-                if (damageCreditPendingWorld == activeItemAnswerGeneration
-                    && (generation == damageCreditPending[5] ? total <= BitConverter.ToSingle(damageCreditPending, 12)
-                        : unchecked((sbyte)(generation - damageCreditPending[5])) <= 0)) return;
-                Array.Copy(packet, damageCreditPending, ActiveItemUseDatagramSize);
-                damageCreditPendingWorld = activeItemAnswerGeneration;
+                if (activeEffectsState.damageCreditPendingWorld == activeEffectsState.activeItemAnswerGeneration
+                    && (generation == activeEffectsState.damageCreditPending[5] ? total <= BitConverter.ToSingle(activeEffectsState.damageCreditPending, 12)
+                        : unchecked((sbyte)(generation - activeEffectsState.damageCreditPending[5])) <= 0)) return;
+                Array.Copy(packet, activeEffectsState.damageCreditPending, ActiveItemUseDatagramSize);
+                activeEffectsState.damageCreditPendingWorld = activeEffectsState.activeItemAnswerGeneration;
                 return;
             }
-            if (generation != damageCreditAppliedGeneration)
+            if (generation != activeEffectsState.damageCreditAppliedGeneration)
             {
                 // The authority dropped its ledger (a new floor, a new session): its totals cannot be
                 // compared with the ones this process already applied, so it starts a fresh one.  This
                 // byte is the difference between "started over" and "an update that is not newer than
                 // what I applied" - without it a receiver would discard every later update forever.
-                if (damageCreditAppliedGeneration != 0 && unchecked((sbyte)(generation - damageCreditAppliedGeneration)) <= 0)
+                if (activeEffectsState.damageCreditAppliedGeneration != 0 && unchecked((sbyte)(generation - activeEffectsState.damageCreditAppliedGeneration)) <= 0)
                 {
-                    activeItemDamageCreditIgnored++;
+                    activeEffectsState.activeItemDamageCreditIgnored++;
                     return;
                 }
-                damageCreditAppliedGeneration = generation;
-                damageCreditAppliedTotal = 0f;
-                damageCreditAppliedSequence = 0;
+                activeEffectsState.damageCreditAppliedGeneration = generation;
+                activeEffectsState.damageCreditAppliedTotal = 0f;
+                activeEffectsState.damageCreditAppliedSequence = 0;
                 if (verboseLogs) LogBoth("Damage credit ledger generation changed: this process starts a fresh ledger at "
                     + generation);
             }
-            float delta = total - damageCreditAppliedTotal;
+            float delta = total - activeEffectsState.damageCreditAppliedTotal;
             // Cumulative totals make the update idempotent: a duplicated datagram and a re-ordered older
             // one both carry nothing this process has not applied yet, and a long gap arrives as one
             // larger difference (the same arithmetic as the event-by-event sum, both clamped at zero).
-            if (!(delta > 0.0001f)) { activeItemDamageCreditIgnored++; return; }
+            if (!(delta > 0.0001f)) { activeEffectsState.activeItemDamageCreditIgnored++; return; }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
             if (local == null || local.IsGhost || local.activeItems == null)
             {
                 if (local != null && local.IsGhost)
                 {
-                    damageCreditAppliedTotal = total;
-                    damageCreditAppliedSequence = sequence;
+                    activeEffectsState.damageCreditAppliedTotal = total;
+                    activeEffectsState.damageCreditAppliedSequence = sequence;
                 }
-                activeItemDamageCreditIgnored++;
+                activeEffectsState.activeItemDamageCreditIgnored++;
                 float now = Time.unscaledTime;
-                if (verboseLogs || now >= damageCreditSkipLogAt)
+                if (verboseLogs || now >= activeEffectsState.damageCreditSkipLogAt)
                 {
                     LogBoth("Active-item damage credit not applied: local=" + (local != null)
                         + " ghost=" + (local != null && local.IsGhost)
-                        + (damageCreditSkipLogSuppressed > 0 ? " suppressed=" + damageCreditSkipLogSuppressed : ""));
-                    damageCreditSkipLogSuppressed = 0;
-                    damageCreditSkipLogAt = now + DamageCreditSkipLogIntervalSeconds;
+                        + (activeEffectsState.damageCreditSkipLogSuppressed > 0 ? " suppressed=" + activeEffectsState.damageCreditSkipLogSuppressed : ""));
+                    activeEffectsState.damageCreditSkipLogSuppressed = 0;
+                    activeEffectsState.damageCreditSkipLogAt = now + DamageCreditSkipLogIntervalSeconds;
                 }
                 else
                 {
-                    damageCreditSkipLogSuppressed++;
+                    activeEffectsState.damageCreditSkipLogSuppressed++;
                 }
                 return;
             }
             // The native chain's own two halves, in the native order: every active item's `DidDamage`
             // (which is where the guard for an item that is currently active lives) and every gun that
             // recharges like an active item.
-            applyingDamageCredit = true;
+            activeEffectsState.applyingDamageCredit = true;
             try
             {
                 for (int i = 0; i < local.activeItems.Count; i++)
@@ -246,13 +246,13 @@ namespace EtgMultiplayer
                         catch (Exception error) { LogBoth("Active-item damage credit gun failed: " + error.Message); }
                     }
             }
-            finally { applyingDamageCredit = false; }
-            damageCreditAppliedTotal = total;
-            damageCreditAppliedSequence = sequence;
-            activeItemDamageCreditAppliedTotal = total;
-            activeItemDamageCreditAppliedAmount += delta;
-            activeItemDamageCreditReceived++;
-            damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 3, slot = mySlot, generation = generation,
+            finally { activeEffectsState.applyingDamageCredit = false; }
+            activeEffectsState.damageCreditAppliedTotal = total;
+            activeEffectsState.damageCreditAppliedSequence = sequence;
+            activeEffectsState.activeItemDamageCreditAppliedTotal = total;
+            activeEffectsState.activeItemDamageCreditAppliedAmount += delta;
+            activeEffectsState.activeItemDamageCreditReceived++;
+            activeEffectsState.damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 3, slot = mySlot, generation = generation,
                 sequence = sequence, events = events, total = total, delta = delta };
             if (verboseLogs)
                 LogBoth("Damage credit applied on this process: " + ActiveItemDamageCreditLast
@@ -286,8 +286,8 @@ namespace EtgMultiplayer
                 if (gun.idleAnimation != "life_orb_full_idle") return;
                 if (gun.GetComponent<LifeOrbGunModifier>() != __instance) return;
                 plugin.weaponsState.lifeOrbStateBits = LifeOrbSoulStateBit; // 0x40 (see the bit table)
-                plugin.lifeOrbStored++;
-                if (plugin.lifeOrbHookLogs++ < 20)
+                plugin.activeEffectsState.lifeOrbStored++;
+                if (plugin.activeEffectsState.lifeOrbHookLogs++ < 20)
                     plugin.LogBoth("lifeorb soul stored on this process: gun=" + gun.PickupObjectId
                         + " fatal=1 state-bit=0x40");
             }
@@ -312,8 +312,8 @@ namespace EtgMultiplayer
                     plugin.QueueGunVfxEvent(___m_gun, GunVfxLifeOrbRelease);
                 if (plugin.weaponsState.lifeOrbStateBits == 0) return;
                 plugin.weaponsState.lifeOrbStateBits = 0;
-                plugin.lifeOrbCleared++;
-                if (plugin.lifeOrbHookLogs++ < 20)
+                plugin.activeEffectsState.lifeOrbCleared++;
+                if (plugin.activeEffectsState.lifeOrbHookLogs++ < 20)
                     plugin.LogBoth("lifeorb soul cleared on this process: disabling="
                         + (disabling ? 1 : 0) + " state-bit=0");
             }
@@ -342,7 +342,7 @@ namespace EtgMultiplayer
                 PendingEnemyHit pending;
                 if (!TryGetAckHit(sequence, out pending)) return;
                 if ((pending.packet[WorldEnvelopeSize + 6] & 0xFC) == EnemyHitNativePlayerLifeOrbBurst) return;
-                if (pending.lifeOrbObserved) { lifeOrbConfirmDedup++; return; }
+                if (pending.lifeOrbObserved) { activeEffectsState.lifeOrbConfirmDedup++; return; }
                 pending.lifeOrbObserved = true;
                 ConfirmLifeOrbHit(data);
             }
@@ -360,15 +360,15 @@ namespace EtgMultiplayer
             int id = BitConverter.ToUInt16(data, 20);
             if (!(applied > 0f) || !IsFinite(applied) || !IsFinite(remaining)) return;
             // Claim the sequence before the modifier can synchronously dispatch another batch.
-            if (LifeOrbAckSeen(sequence)) { lifeOrbConfirmDedup++; return; }
+            if (LifeOrbAckSeen(sequence)) { activeEffectsState.lifeOrbConfirmDedup++; return; }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController local = gm != null ? gm.PrimaryPlayer : null;
             Gun gun = local != null ? local.CurrentGun : null;
-            if (gun == null || gun.PickupObjectId != LifeOrbGunId) { lifeOrbConfirmMissed++; return; }
+            if (gun == null || gun.PickupObjectId != LifeOrbGunId) { activeEffectsState.lifeOrbConfirmMissed++; return; }
             LifeOrbGunModifier modifier = null;
             try { modifier = gun.GetComponent<LifeOrbGunModifier>(); }
             catch (Exception) { }
-            if (modifier == null) { lifeOrbConfirmMissed++; return; }
+            if (modifier == null) { activeEffectsState.lifeOrbConfirmMissed++; return; }
             // momus RF-1: the target is best effort.  A fatal ack often arrives after the 0x1A final
             // state already removed the enemy from enemyStates, and the native handler tolerates a
             // null target (it still stores the soul; the target only feeds its last-target
@@ -382,9 +382,9 @@ namespace EtgMultiplayer
             MethodInfo handler = LifeOrbDealtHandler();
             if (handler == null)
             {
-                if (lifeOrbA2aUnavailable == 0)
+                if (activeEffectsState.lifeOrbA2aUnavailable == 0)
                 {
-                    lifeOrbA2aUnavailable = 1;
+                    activeEffectsState.lifeOrbA2aUnavailable = 1;
                     LogBoth("Life Orb A2a unavailable: LifeOrbGunModifier.HandlePlayerDealtDamage not"
                         + " resolved; confirmed hits are not delivered (B column falls back to"
                         + " UNCOVERED, not to a claimed pass).");
@@ -395,17 +395,17 @@ namespace EtgMultiplayer
             {
                 if (deliverOrbHit != null) deliverOrbHit(modifier, local, applied, fatal, target);
                 else handler.Invoke(modifier, new object[] { local, applied, fatal, target });
-                lifeOrbConfirmDelivered++;
-                if (lifeOrbHookLogs++ < 40)
+                activeEffectsState.lifeOrbConfirmDelivered++;
+                if (activeEffectsState.lifeOrbHookLogs++ < 40)
                     LogBoth("lifeorb confirmed hit delivered: seq=" + sequence + " applied=" + applied
                         + " remaining=" + remaining + " fatal=" + (fatal ? 1 : 0)
                         + " target=" + (target != null));
             }
             catch (Exception error)
             {
-                if (lifeOrbA2aUnavailable == 0)
+                if (activeEffectsState.lifeOrbA2aUnavailable == 0)
                 {
-                    lifeOrbA2aUnavailable = 1;
+                    activeEffectsState.lifeOrbA2aUnavailable = 1;
                     Exception inner = error != null ? error.InnerException : null;
                     LogBoth("Life Orb A2a delivery failed: "
                         + (inner != null ? inner.Message : (error != null ? error.Message : "unknown")));
@@ -416,16 +416,16 @@ namespace EtgMultiplayer
         private bool LifeOrbAckSeen(uint sequence)
         {
             // Hits are numbered per session. ACK 1 can arrive late, even inside ACK 2's callback.
-            if (lifeOrbAckEpoch != sessionEpoch)
+            if (activeEffectsState.lifeOrbAckEpoch != sessionEpoch)
             {
-                Array.Clear(lifeOrbAckRing, 0, lifeOrbAckRing.Length);
-                lifeOrbAckCursor = 0;
-                lifeOrbAckEpoch = sessionEpoch;
+                Array.Clear(activeEffectsState.lifeOrbAckRing, 0, activeEffectsState.lifeOrbAckRing.Length);
+                activeEffectsState.lifeOrbAckCursor = 0;
+                activeEffectsState.lifeOrbAckEpoch = sessionEpoch;
             }
-            for (int i = 0; i < lifeOrbAckRing.Length; i++)
-                if (lifeOrbAckRing[i] == sequence) return true;
-            lifeOrbAckRing[lifeOrbAckCursor] = sequence;
-            lifeOrbAckCursor = (lifeOrbAckCursor + 1) % lifeOrbAckRing.Length;
+            for (int i = 0; i < activeEffectsState.lifeOrbAckRing.Length; i++)
+                if (activeEffectsState.lifeOrbAckRing[i] == sequence) return true;
+            activeEffectsState.lifeOrbAckRing[activeEffectsState.lifeOrbAckCursor] = sequence;
+            activeEffectsState.lifeOrbAckCursor = (activeEffectsState.lifeOrbAckCursor + 1) % activeEffectsState.lifeOrbAckRing.Length;
             return false;
         }
 

@@ -740,7 +740,7 @@ namespace EtgMultiplayer
             if (!recoveryRuntimeEnabled || !IsClient || !sessionStarted)
                 return (IsClient || !hosting) && clientRecoveryPath != null && failedClientRecoveryWrites.ContainsKey(clientRecoveryPath)
                     ? ClientRecoverySaveResult.RetryRequired : ClientRecoverySaveResult.NotRequired;
-            if (applyingRecovery || applyingDamageCredit || npcShopPurchasing != 0 || npcWinchesterRewardAdvancing
+            if (applyingRecovery || activeEffectsState.applyingDamageCredit || npcShopPurchasing != 0 || npcWinchesterRewardAdvancing
                 || (ClientRecoveryBlocked && !(allowDisconnected && sinceLastRx > 2f
                     && !clientRecoveryRequired && !clientHostResumeRequired && !gunSoulWorldRecovering && mySlot > 0))
                 || pendingLocalDrops.Count > 0 || currentFloorDescriptor == null
@@ -1078,10 +1078,10 @@ namespace EtgMultiplayer
                             "Client recovery completion no longer belongs to this owner.");
                         ResetRatMazeRecoveryBaseline();
                         clientRecoveryApplied = true;
-                        if (damageCreditPendingWorld == activeItemAnswerGeneration)
+                        if (activeEffectsState.damageCreditPendingWorld == activeEffectsState.activeItemAnswerGeneration)
                         {
-                            damageCreditPendingWorld = -1;
-                            HandleDamageCredit(damageCreditPending);
+                            activeEffectsState.damageCreditPendingWorld = -1;
+                            HandleDamageCredit(activeEffectsState.damageCreditPending);
                         }
                         clientRecoveryRestores++;
                         recoveryHandshakeTimer = 0f;

@@ -96,7 +96,7 @@ namespace EtgMultiplayer
         private const byte MsgActiveItemUse = 0x5B;
         private const byte MsgActiveItemUsed = 0x5E;
         private const byte MsgDamageCredit = 0x5F;
-        private const int ActiveItemUseDatagramSize = 28;
+        internal const int ActiveItemUseDatagramSize = 28;
 
         [StructLayout(LayoutKind.Explicit)]
         private struct ActiveEffectWord
@@ -144,14 +144,8 @@ namespace EtgMultiplayer
         private const int PendingCheeseEatSlotCapacity = 8;
         private const float CheeseEatAudioMinInterval = 0.06f;
 
-        private readonly Dictionary<int, CheeseWheelLease> cheeseWheelLeases = new Dictionary<int, CheeseWheelLease>();
-        private readonly Dictionary<int, List<PendingCheeseEatRequest>> pendingCheeseEatsBySlot =
-            new Dictionary<int, List<PendingCheeseEatRequest>>();
-        private readonly HashSet<int> cheeseConsumedEnemies = new HashSet<int>();
-        private readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses =
-            new Dictionary<CheeseWheelItem, uint>();
-        private readonly List<int> cheeseEatSlotScratch = new List<int>();
-        private float hostCheeseLastEatAudioAt;
+        private readonly EtgMultiplayerActiveEffectsState activeEffectsState = new EtgMultiplayerActiveEffectsState();
+
         // 反例（`r1-20260917-213806-417`）：主机执行了那次爆炸（fx=2），三个客户端 fx=0——
         // 尸体是没了，但**表现**没有跨端。这条消息把"炸了哪几具"带过去，接收端只重放表现
         // （那件道具自己的特效预制体 + 它自己的震屏设置），不带任何伤害。
@@ -201,11 +195,6 @@ namespace EtgMultiplayer
         private const float ActiveItemAnswerResendInterval = 1f;
         private const int ActiveItemRetryQuota = 8;
         private const int ActiveItemResendQuota = 8;
-        private int activeItemRetryCursor, activeItemResendCursor;
-        private readonly ActiveItemAnswer.ResendBudget activeItemResendsLeft = new ActiveItemAnswer.ResendBudget();
-        private readonly List<KeyValuePair<uint, ActiveItemAnswer>> activeItemResendScratch =
-            new List<KeyValuePair<uint, ActiveItemAnswer>>(ActiveItemAnswerCapacityPerSlot * 4);
-        private HealPlayerItem activeItemReservedHeal;
         // The owner's own cooldown is the real limit; this only bounds a client that reports uses
         // faster than any native cooldown could allow.
         private const float ActiveItemMinInterval = 0.2f;
@@ -215,157 +204,16 @@ namespace EtgMultiplayer
         // The shield sits on the owner's body; the host has no collider for a remote player, so the
         // authoritative block is a radius test around the replicated position.
         private const float ActiveItemShieldBlockRadius = 1.2f;
-
-        private long activeItemUseSent, activeItemUseAccepted, activeItemUseRejected;
-        private long activeItemUseExecuted, activeItemUseDuplicates, activeItemUseInvalid;
-        // R11/C10: the answer for an activation is recorded once and replayed verbatim, so a
-        // retransmission is answered with the authority's *applied* result (for profiles 7/9/10 the
-        // destination the authority itself resolved) instead of the request's own point.  The watermark
-        // alone is not evidence that an ordinal ran, so it is never used to answer "executed".
-        private long activeItemUseReplays, activeItemUseUnprovenReplay, activeItemUseMismatchedReplay;
-        private long activeItemUseUnknown, activeItemAnswerEvicted, activeItemAnswerSlotRebinds;
-        // The result contract's own bookkeeping: admissions refused before anything was executed, answers
-        // the initiator confirmed, slow re-sends under pressure, terminal unknowns, and requests that
-        // contradict a recorded activation.
-        private long activeItemUseDeferred, activeItemAnswerConfirmed, activeItemAnswerResends;
-        private long activeItemUseConflicts, activeItemUseIndeterminate, activeItemAnswerConfirmationsSent;
-        // The client's side of the same contract: answers that kept the pending (deferred) and answers
-        // that ended it as a genuine unknown.
-        private long activeItemUseDeferredAnswers, activeItemUseIndeterminateAnswers;
-        private long activeItemAnswerWouldBlock, activeItemAckRejected, activeItemAnswerAcknowledgements;
-        private long activeItemAnswerReacks, activeItemAckReclaims, activeItemUseUnresolved;
-        // A consumer slot whose bound connection is a *different* process now must not receive an old
-        // result, and a process that is not the bound consumer must not confirm one.
-        private long activeItemAnswerStaleIdentity, activeItemPresentationFailed;
-        private string activeItemUseLastReplay = "none";
-        private string activeItemUseLastUnknown = "none";
-        private long activeItemStrikeSuppressed, activeItemPresentationPlayed, activeItemUseAbandoned;
-        private long activeItemGoopCircleAccepted, activeItemGoopLineAccepted, activeItemStrikeAccepted;
-        private long activeItemRadialControlAccepted, activeItemRadialControlTargets;
-        private long activeItemShieldAccepted, activeItemShieldBlocked;
-        private long activeItemHealAccepted, activeItemHealApplied;
-        private float activeItemHealAmountLast;
         // One application per (initiator slot, activation ordinal) on this process: the activation is
         // announced to every peer, the initiator keeps its native local heal, and retransmissions must
         // not heal a body twice.  The list is bounded and FIFO; ordinals are monotone per session.
         private const int ActiveItemHealKeyCapacity = 64;
-        private readonly List<ulong> activeItemHealAppliedKeys = new List<ulong>();
-        private long activeItemEscapeAccepted, activeItemEscapeApplied;
-        private long activeItemEscapeWorldHalves, activeItemEscapeProjectilesCleared;
-        // The destination the authority picked, as the room's own base position: it is what the answer
-        // carries and what the fixtures compare against each end's real room.
-        private string activeItemEscapeDestination = "none";
-        // The destination the authority picked and the destination this process really applied, as the
-        // room's own base position.  They are profile-specific on purpose: the shared "last accepted"
-        // string belongs to whatever answer arrived last, and a late duplicate answer for an earlier
-        // profile really did overwrite it between the escape's answer and the fixture's read.
-        private Vector2 activeItemEscapeAuthorityRoom;
-        private Vector2 activeItemEscapeAppliedRoom;
-        private readonly List<ulong> activeItemEscapeAppliedKeys = new List<ulong>();
-        // Host-side preflight result for the *current* accepted profile-7 use: the room the initiator is
-        // leaving and the room the authority picked.  Resolved once (the pick consumes randomness) and
-        // consumed by the execute step in the same frame, single-threaded.
-        private RoomHandler pendingEscapeFrom;
-        private RoomHandler pendingEscapeTo;
-        // Profile 8 (spawn-object entity) state.  The wire carries nothing but the item id, the ordinal
-        // and the initiator's own body point: the entity, its position rule, its own lifetime and its
-        // own cleanup all come from this process's copy of the item and this process's world.
-        private GameObject pendingSummonPrefab;
-        private RoomHandler pendingSummonRoom;
-        private readonly List<SummonedEntity> summonedEntities = new List<SummonedEntity>();
-        private long activeItemSummonAccepted, activeItemSummonRefused, activeItemSummonGone;
-        private long activeItemCorpseBlastAccepted, activeItemCorpseBlastExploded;
-        private readonly List<GameObject> corpseBlastScratch = new List<GameObject>(120);
-        private readonly List<Vector2> corpseBlastPoints = new List<Vector2>(120);
-        private readonly List<byte> corpseBlastFlags = new List<byte>(120);
-        private readonly List<Vector2> corpseBlastDirections = new List<Vector2>(120);
-        private long corpseBlastSynergyBullets, corpseBlastSynergyShields;
-        // 两个前置在**权威端**自己那份模板上就可能缺（`ShieldForCrisisStoneSynergy` 是道具预制体上的
-        // 序列化字段、`AIBulletBank` 是组件）：缺了就不是"跑了没效果"，而是"这条分支在这个构建里
-        // 跑不了"，所以分开计数，夹具据此判定前置而不是把 0 当成通过。
-        private long corpseBlastSynergyShieldMissing, corpseBlastSynergyBankMissing;
-        // 补射没能挂上发起者（权威端没有远端玩家的 PlayerController）：伤害是真实的，归属不是。
-        private long corpseBlastSynergyUnattributed;
-        private long corpseBlastSynergyBulletsPresented, corpseBlastSynergyShieldsPresented;
-        private long corpseBlastFxSent, corpseBlastFxPlayed, corpseBlastFxInvalid;
-        private long activeItemSummonAnnounced, activeItemSummonFloorDrops;
-        private string activeItemSummonGuid = "none", activeItemSummonFacts = "none";
-        private Vector2 activeItemSummonAt;
-        private int activeItemSummonSlot = -1;
-        private float activeItemSummonLifetime;
-        // Recomputed from the real ledger every tick (only the host tracks entities, so it stays 0 on a
-        // receiver).  A private field for the same reason as the shield's: the fixture bridge reads
-        // `Instance|NonPublic` members only, and a public one would silently read as absent.
-        private long activeItemSummonLive;
-        // Profile 9 (room object).  The object itself belongs to the environment contract from the
-        // moment it exists - flips, breaks and chest state are that contract's business - so what is
-        // recorded here is the authority's own creation point and the stable environment identity it
-        // was published under, plus the counters the case reads.
-        private long activeItemRoomObjectAccepted, activeItemRoomObjectRefused, activeItemRoomObjectAnnounced;
-        private int activeItemRoomObjectSlot = -1;
-        private Vector2 activeItemRoomObjectAt;
-        private string activeItemRoomObjectFacts = "none";
-        // The cell this accepted profile-9 use resolved to on the authority, consumed by the execute
-        // step in the same frame (single-threaded).
-        private Vector2? pendingRoomObjectCell;
-        // Profile 10 (escape rope).  The item is the escape family's own member - it does *not* derive
-        // from the teleporter, so profile 7 never classified it - and its destination is deterministic:
-        // the floor's shop under the entrance hierarchy, and otherwise the room the user came from.  What
-        // is recorded here is the authority's own decision (the room it resolved and which of the item's
-        // two rules produced it), the world half it ran, and - on the initiator - the room its own body
-        // was really moved to.
-        private long activeItemRopeAccepted, activeItemRopeRefused, activeItemRopeApplied;
-        private long activeItemRopeWorldHalves;
-        private string activeItemRopeDestination = "none";
-        private string activeItemRopeRule = "none";
-        private Vector2 activeItemRopeAuthorityRoom;
-        private Vector2 activeItemRopeAppliedRoom;
-        private readonly List<ulong> activeItemRopeAppliedKeys = new List<ulong>();
-        // Host-side preflight result for the *current* accepted profile-10 use, consumed by the execute
-        // step in the same frame (single-threaded).
-        private RoomHandler pendingRopeFrom;
-        private RoomHandler pendingRopeTo;
-        // R9.13 (plan 12.5): the attribution window and one authoritative execution's credit record.
-        // The window is open only while the item's own effect runs, so what it credits belongs to that
-        // activation and to nothing else; the packet is kept so a replayed request can be answered with
-        // the same credit instead of a second, applied-twice one.
-        // R9.14 (plan 12.5): the authoritative credit ledger.  Every enemy damage event the game
-        // credits in this process adds to it, and the difference between it and the total last sent is
-        // what a tick flush carries.  `damageCreditGeneration` is the ledger's identity: it changes
-        // whenever the ledger is dropped, so a receiver can tell "the authority started over" from "a
-        // total that is not newer than what I applied".
-        private byte damageCreditGeneration = 1, damageCreditAppliedGeneration;
-        private float damageCreditLedgerTotal;
-        private long damageCreditLedgerEvents;
-        private float damageCreditSentTotal;
-        private int damageCreditDirtySlots;
-        private float damageCreditNextSendAt;
-        private uint damageCreditSequence, damageCreditAppliedSequence;
-        // These cuts follow ClearActiveItemState's world, never a transient peer binding.
-        private int damageCreditJoinWorld = -1, damageCreditPendingWorld = -1;
-        private readonly float[] damageCreditJoinTotals = new float[MaxPeers + 1];
-        private readonly byte[] damageCreditSend = new byte[ActiveItemUseDatagramSize];
-        private readonly byte[] damageCreditPending = new byte[ActiveItemUseDatagramSize];
-        private bool applyingDamageCredit;
-        private long damageCreditLogged;
-        // The counter names below keep their R9.13 spelling: the fixtures read them by name, and the
-        // quantities they name (messages sent, events credited, the last update's amount, its record)
-        // are the same evidence under the ledger.
-        private long activeItemDamageCreditSent;
-        // A `long` like its sibling counters: the fixture bridge reads a counter by its declared type,
-        // and a boxed `int` behind a `long` read is not a missing value but a hard cast failure in the
-        // fixture (measured on the authority: `InvalidCastException` raised inside `FieldOr[Int64]`, which
-        // aborted the case body before this stage could even write its own credit record).
-        private long activeItemDamageCreditEvents;
-        private float activeItemDamageCreditAmount;
-
-        private DamageCreditDiagnostic damageCreditDiagnostic;
 
         private string ActiveItemDamageCreditLast
         {
             get
             {
-                DamageCreditDiagnostic value = damageCreditDiagnostic;
+                DamageCreditDiagnostic value = activeEffectsState.damageCreditDiagnostic;
                 if (value.stage == 0) return "none";
                 if (value.stage == 1)
                     return "events=" + value.events + " amount=" + value.delta
@@ -375,42 +223,7 @@ namespace EtgMultiplayer
                     + " events=" + value.events + " cumulative=" + value.total + " delta=" + value.delta;
             }
         }
-        private long activeItemDamageCreditReceived;
-        private float activeItemDamageCreditAppliedAmount;
-        private long activeItemDamageCreditIgnored;
         private const float DamageCreditSkipLogIntervalSeconds = 10f;
-        private float damageCreditSkipLogAt;
-        private int damageCreditSkipLogSuppressed;
-        // Receiver side: the ledger generation this process is applying and the total of it that it
-        // has already applied.  The cumulative message is what makes duplicates harmless; the last
-        // update sequence is kept as evidence, not as a dedupe key.
-        private float activeItemDamageCreditAppliedTotal, damageCreditAppliedTotal;
-        // Diagnostic accessor for the fixtures: the longest shield window any slot still has open, in
-        // seconds (0 when none).  A field, not a property, because the fixture bridge reads fields; it
-        // is recomputed from the real window bookkeeping every tick, and only the host tracks windows,
-        // so on a client it stays 0.  *Private* on purpose: the bridge looks members up with
-        // `Instance|NonPublic`, so a public field is invisible to it and every read of this one returned
-        // the callers' fallback - measured as a shield assertion that passed on its own fallback.
-        private float activeItemShieldRemainingForTest;
-        // slot -> the moment the authoritative shield window ends.  The owner's own shield runs
-        // natively; this is the part the host needs in order to stop *its* projectiles at that body.
-        private readonly Dictionary<int, ActiveItemShieldWindow> activeItemShieldUntil =
-            new Dictionary<int, ActiveItemShieldWindow>();
-        private readonly List<uint> activeItemShieldRemovals = new List<uint>();
-        private string activeItemUseLast = "none", activeItemUseLastReject = "none";
-        // The host's accepted point, kept on every peer so the fixtures can read where the effect was
-        // announced without re-deriving it.
-        private string activeItemUseLastAccepted = "none";
-        private uint activeItemUseOrdinal, activeItemFairyGrants;
-        private uint activeItemRestoredOrdinal;
-        private int activeItemLocalBoundSlot;
-        private byte[] lastActiveItemRequestPacket;
-        // The newest request per profile: one activation can produce more than one (a strike and the
-        // goop of the same item), so "the last request" is not one packet - measured as a dedupe
-        // assertion that sent the wrong profile's bytes 100 times and counted zero replays.
-        private readonly byte[][] lastActiveItemRequestByProfile = new byte[16][];
-        private readonly Dictionary<int, uint> activeItemWatermarks = new Dictionary<int, uint>();
-        private readonly Dictionary<int, ulong> activeItemRetiredBits = new Dictionary<int, ulong>();
         // The recorded answer per (connection incarnation, ordinal).  Keyed by the incarnation and not
         // by the slot alone: a slot can be granted again to another connection, and the new owner's
         // ordinal 1 must never be answered with the previous owner's activation.  A record is released
@@ -418,79 +231,54 @@ namespace EtgMultiplayer
         // so a full record defers the next activation instead of dropping a result nobody confirmed; an
         // ordinal with no record is answered with nothing rather than a claim the authority cannot
         // stand behind (that client has its own bounded retry).
-        private const int ActiveItemAnswerCapacityPerSlot = 32;
-        private readonly Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>> activeItemAnswers =
-            new Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>>();
-        private readonly Dictionary<Guid, Queue<uint>> activeItemAnswerOrder =
-            new Dictionary<Guid, Queue<uint>>();
-        private readonly Dictionary<int, Guid> activeItemAnswerIncarnation = new Dictionary<int, Guid>();
+        internal const int ActiveItemAnswerCapacityPerSlot = 32;
         // The initiator's own copy of the receipts it sent, bounded per owner slot: an answer that is
         // replayed after the pending was already retired (its first receipt was lost) is confirmed
         // again from these exact bytes instead of being applied a second time or left unconfirmed.
         private const int ActiveItemAckCapacityPerSlot = 32;
-        private readonly Dictionary<int, Dictionary<uint, byte[]>> activeItemAckPackets =
-            new Dictionary<int, Dictionary<uint, byte[]>>();
-        private readonly Dictionary<int, Queue<uint>> activeItemAckOrder = new Dictionary<int, Queue<uint>>();
-        // Every world/session generation has its own records: a record from the floor or session that
-        // produced it can never name a destination of the current one.
-        private int activeItemAnswerGeneration;
-        // Keyed per (slot, item, profile): one native activation can submit two parts (a strike and
-        // the goop that belongs to the same item), and a single per-slot interval rejected the second
-        // part of the very same use - measured as "profile=2 item=443 ordinal=2 reason=4 [inside the
-        // acceptance interval]" on a use whose strike had just been accepted.
-        private readonly Dictionary<long, float> activeItemNextAllowed = new Dictionary<long, float>();
 
         private void RestoreActiveItemOrdinal(uint reservedThrough)
         {
-            activeItemUseInFlightBatch = null;
-            activeItemPending.Clear();
-            activeItemLate.Clear();
+            activeEffectsState.activeItemUseInFlightBatch = null;
+            activeEffectsState.activeItemPending.Clear();
+            activeEffectsState.activeItemLate.Clear();
             teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
-            activeItemFairyGrants = 0;
-            activeItemLocalCheeses.Clear();
-            activeItemUseOrdinal = Math.Max(activeItemUseOrdinal, reservedThrough);
-            activeItemRestoredOrdinal = activeItemUseOrdinal;
+            activeEffectsState.activeItemFairyGrants = 0;
+            activeEffectsState.activeItemLocalCheeses.Clear();
+            activeEffectsState.activeItemUseOrdinal = Math.Max(activeEffectsState.activeItemUseOrdinal, reservedThrough);
+            activeEffectsState.activeItemRestoredOrdinal = activeEffectsState.activeItemUseOrdinal;
         }
-
-        private float activeItemBlockedLogAt;
 
         private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal = false)
         {
-            activeItemUseInFlightBatch = null;
-            activeItemPending.Clear();
-            activeItemLate.Clear();
+            activeEffectsState.activeItemUseInFlightBatch = null;
+            activeEffectsState.activeItemPending.Clear();
+            activeEffectsState.activeItemLate.Clear();
             teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
-            activeItemRetryCursor = 0;
+            activeEffectsState.activeItemRetryCursor = 0;
             // A delayed end callback must not close a lease in the new ordinal space.
-            activeItemLocalCheeses.Clear();
-            activeItemFairyGrants = 0;
-            lastActiveItemRequestPacket = null;
-            Array.Clear(lastActiveItemRequestByProfile, 0, lastActiveItemRequestByProfile.Length);
+            activeEffectsState.activeItemLocalCheeses.Clear();
+            activeEffectsState.activeItemFairyGrants = 0;
+            activeEffectsState.lastActiveItemRequestPacket = null;
+            Array.Clear(activeEffectsState.lastActiveItemRequestByProfile, 0, activeEffectsState.lastActiveItemRequestByProfile.Length);
             // A binding retires requests, not the owner's ordinal space. Other consumers
             // still remember (slot, ordinal); keep their receipts here as well.
             if (wireChanged)
             {
-                activeItemAckPackets.Clear();
-                activeItemAckOrder.Clear();
-                activeItemHealAppliedKeys.Clear();
+                activeEffectsState.activeItemAckPackets.Clear();
+                activeEffectsState.activeItemAckOrder.Clear();
+                activeEffectsState.activeItemHealAppliedKeys.Clear();
             }
-            if ((wireChanged || resetOrdinal) && !clientRecoveryRequired) activeItemUseOrdinal = 0u;
-            activeItemRestoredOrdinal = activeItemUseOrdinal;
-            int previousSlot = oldSlot != 0 ? oldSlot : activeItemLocalBoundSlot;
+            if ((wireChanged || resetOrdinal) && !clientRecoveryRequired) activeEffectsState.activeItemUseOrdinal = 0u;
+            activeEffectsState.activeItemRestoredOrdinal = activeEffectsState.activeItemUseOrdinal;
+            int previousSlot = oldSlot != 0 ? oldSlot : activeEffectsState.activeItemLocalBoundSlot;
             if (previousSlot != newSlot && previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
             if (previousSlot != newSlot || wireChanged || (resetOrdinal && !clientRecoveryRequired))
                 ClearActiveItemSlotReceipts(newSlot);
-            activeItemLocalBoundSlot = newSlot;
+            activeEffectsState.activeItemLocalBoundSlot = newSlot;
         }
-
-        private readonly List<long> activeItemRateKeyScratch = new List<long>();
-
-        private readonly List<PendingActiveItemRequest> activeItemPending =
-            new List<PendingActiveItemRequest>(),
-            activeItemLate = new List<PendingActiveItemRequest>(PendingActiveItemRequest.LateCapacity);
-        private PendingActiveUseBatch activeItemUseInFlightBatch;
 
         private void InstallActiveItemHooks(Harmony harmony)
         {
@@ -724,7 +512,7 @@ namespace EtgMultiplayer
                         typeof(EtgMultiplayerPlugin).GetMethod("LifeOrbHitAckPrefix")));
                     lifeOrbInstalled++;
                 }
-                lifeOrbHooked = lifeOrbInstalled;
+                activeEffectsState.lifeOrbHooked = lifeOrbInstalled;
                 LogBoth(lifeOrbInstalled == 3
                     ? "Life Orb observation hooks installed (soul stored + soul cleared + confirmed-hit ack)."
                     : "Life Orb observation hooks PARTIAL: installed=" + lifeOrbInstalled + "/3"
@@ -756,95 +544,77 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemState()
         {
-            activeItemUseInFlightBatch = null;
+            activeEffectsState.activeItemUseInFlightBatch = null;
             PendingActiveUseBatch.armed.Clear();
-            activeItemReservedHeal = null;
-            activeItemRetryCursor = activeItemResendCursor = 0;
-            activeItemFairyGrants = 0;
-            activeItemResendScratch.Clear();
-            activeItemPending.Clear();
-            activeItemLate.Clear();
-            activeItemWatermarks.Clear();
-            activeItemRetiredBits.Clear();
-            cheeseWheelLeases.Clear();
+            activeEffectsState.activeItemReservedHeal = null;
+            activeEffectsState.activeItemRetryCursor = activeEffectsState.activeItemResendCursor = 0;
+            activeEffectsState.activeItemFairyGrants = 0;
+            activeEffectsState.activeItemResendScratch.Clear();
+            activeEffectsState.activeItemPending.Clear();
+            activeEffectsState.activeItemLate.Clear();
+            activeEffectsState.activeItemWatermarks.Clear();
+            activeEffectsState.activeItemRetiredBits.Clear();
+            activeEffectsState.cheeseWheelLeases.Clear();
             // Answers do not survive the floor/session they described: a replayed answer from a
             // previous generation would name a destination that no longer exists.
-            activeItemAnswers.Clear();
-            activeItemAnswerOrder.Clear();
-            activeItemAnswerIncarnation.Clear();
+            activeEffectsState.activeItemAnswers.Clear();
+            activeEffectsState.activeItemAnswerOrder.Clear();
+            activeEffectsState.activeItemAnswerIncarnation.Clear();
             // The initiator's own receipts describe answers of the world that just ended; they are dropped
             // with it so an ordinal of the new generation can never be confirmed by an old claim.
-            activeItemAckPackets.Clear();
-            activeItemAckOrder.Clear();
+            activeEffectsState.activeItemAckPackets.Clear();
+            activeEffectsState.activeItemAckOrder.Clear();
             // The generation moves with the world: a record that described the previous floor or session
             // can never be mistaken for one of this generation (the watermark above moves with it too).
-            activeItemAnswerGeneration++;
-            activeItemUseLastReplay = "none";
-            activeItemUseLastUnknown = "none";
-            activeItemNextAllowed.Clear();
-            activeItemUseLast = "none";
-            activeItemUseLastReject = "none";
-            activeItemUseLastAccepted = "none";
-            activeItemShieldUntil.Clear();
+            activeEffectsState.activeItemAnswerGeneration++;
+            activeEffectsState.activeItemUseLastReplay = "none";
+            activeEffectsState.activeItemUseLastUnknown = "none";
+            activeEffectsState.activeItemNextAllowed.Clear();
+            activeEffectsState.activeItemUseLast = "none";
+            activeEffectsState.activeItemUseLastReject = "none";
+            activeEffectsState.activeItemUseLastAccepted = "none";
+            activeEffectsState.activeItemShieldUntil.Clear();
             activeItemLocalShields.Clear();
-            activeItemShieldRemovals.Clear();
-            activeItemHealAppliedKeys.Clear();
-            activeItemEscapeAppliedKeys.Clear();
-            pendingEscapeFrom = null;
-            pendingEscapeTo = null;
+            activeEffectsState.activeItemShieldRemovals.Clear();
+            activeEffectsState.activeItemHealAppliedKeys.Clear();
+            activeEffectsState.activeItemEscapeAppliedKeys.Clear();
+            activeEffectsState.pendingEscapeFrom = null;
+            activeEffectsState.pendingEscapeTo = null;
             pendingTeleporterResult = TeleporterNone;
             teleporterUses.Clear();
             teleporterFlashApplied.Clear();
-            pendingSummonPrefab = null;
-            pendingSummonRoom = null;
-            pendingRoomObjectCell = null;
-            activeItemRopeAppliedKeys.Clear();
-            pendingRopeFrom = null;
-            pendingRopeTo = null;
-            activeItemRopeRule = "none";
+            activeEffectsState.pendingSummonPrefab = null;
+            activeEffectsState.pendingSummonRoom = null;
+            activeEffectsState.pendingRoomObjectCell = null;
+            activeEffectsState.activeItemRopeAppliedKeys.Clear();
+            activeEffectsState.pendingRopeFrom = null;
+            activeEffectsState.pendingRopeTo = null;
+            activeEffectsState.activeItemRopeRule = "none";
             // The ledger is dropped with the floor it described, and its generation moves so every
             // receiver drops its own applied total with it instead of comparing across the two.
-            damageCreditGeneration++;
-            if (damageCreditGeneration == 0) damageCreditGeneration = 1;
-            damageCreditLedgerTotal = 0f;
-            damageCreditLedgerEvents = 0;
-            damageCreditSentTotal = 0f;
-            damageCreditDirtySlots = 0;
-            damageCreditNextSendAt = 0f;
-            damageCreditSequence = 0;
-            activeItemDamageCreditEvents = 0;
-            activeItemDamageCreditAmount = 0f;
-            activeItemDamageCreditAppliedTotal = 0f;
-            damageCreditAppliedGeneration = 0;
-            damageCreditAppliedTotal = 0f;
-            damageCreditAppliedSequence = 0;
-            damageCreditSkipLogAt = 0f;
-            damageCreditSkipLogSuppressed = 0;
+            activeEffectsState.damageCreditGeneration++;
+            if (activeEffectsState.damageCreditGeneration == 0) activeEffectsState.damageCreditGeneration = 1;
+            activeEffectsState.damageCreditLedgerTotal = 0f;
+            activeEffectsState.damageCreditLedgerEvents = 0;
+            activeEffectsState.damageCreditSentTotal = 0f;
+            activeEffectsState.damageCreditDirtySlots = 0;
+            activeEffectsState.damageCreditNextSendAt = 0f;
+            activeEffectsState.damageCreditSequence = 0;
+            activeEffectsState.activeItemDamageCreditEvents = 0;
+            activeEffectsState.activeItemDamageCreditAmount = 0f;
+            activeEffectsState.activeItemDamageCreditAppliedTotal = 0f;
+            activeEffectsState.damageCreditAppliedGeneration = 0;
+            activeEffectsState.damageCreditAppliedTotal = 0f;
+            activeEffectsState.damageCreditAppliedSequence = 0;
+            activeEffectsState.damageCreditSkipLogAt = 0f;
+            activeEffectsState.damageCreditSkipLogSuppressed = 0;
             // The entities themselves belong to the floor the reset is tearing down; the game destroys
             // them with it.  Only the bookkeeping is dropped, so a ledger entry can never outlive the
             // world it describes (nothing here re-creates an entity, which is also the late-join rule:
             // a joiner sees the entity only while the authority's own actor really exists).
-            summonedEntities.Clear();
-            activeItemSummonLive = 0;
+            activeEffectsState.summonedEntities.Clear();
+            activeEffectsState.activeItemSummonLive = 0;
         }
-
-        // ---- lane #229 (Life Orb, gun 595): soul level observation and A2a confirmed-hit delivery --
-        //
-        // The footer state byte's bit6 (GUN_STATE_FLAGS; the table lives next to lifeOrbStateBits in
-        // EtgMultiplayerWeapons.cs) is this process's own Life Orb soul level.  It is set only after
-        // the native handler really stored a soul (a fatal damage context for this player's held 595
-        // gun) and cleared from ClearSoul - the single native reset path (reload release, OnDisable,
-        // losing/disabled gun) - so the latch equals the native truth without polling private fields
-        // every frame.  It describes the owner's own process only; a teammate's level arrives in the
-        // footer's state byte and is rebuilt by the gun drive.
-        private int lifeOrbHooked;
-        private long lifeOrbStored, lifeOrbCleared;
-        private long lifeOrbConfirmDelivered, lifeOrbConfirmDedup, lifeOrbConfirmMissed;
-        private int lifeOrbA2aUnavailable;
-        private long lifeOrbHookLogs;
-        private readonly uint[] lifeOrbAckRing = new uint[64];
-        private int lifeOrbAckCursor;
-        private uint lifeOrbAckEpoch = 0;
         private static MethodInfo lifeOrbDealtHandler;
         private static bool lifeOrbDealtHandlerResolved;
         private static DeliverOrbHit deliverOrbHit;

@@ -12,20 +12,21 @@ namespace EtgMultiplayer
         private const byte MsgProjectileRemove = 0x31;
         // #246（Revision 135）：0x30 头 12→16B，尾部追加 sourceMillis；[5]=ProtocolRevision、
         // #2311 [7] bit0 只标记出生组片，此时 sourceMillis 为非零 BatchKey。记录 52B。
-        private const int ProjectileHeaderSize = 16;
+        internal const int ProjectileHeaderSize = 16;
         private const int ProjectileSourceOffset = 12;
-        private const int ProjectileRecordSize = 52;
+        internal const int ProjectileRecordSize = 52;
         // #246 native 回归修复：0x30 头 12→16B 后单包 24 记录 = 16 + 24*48 = 1168 > MaxInnerPayload(1164)，
         // 会在 WireProtocol.Write 抛 v18 datagram budget 异常。按预算向下取整 = 23 记录/包
         // 当前 52B 记录取 22 条（16 + 22*52 = 1160 ≤ 1164）；一个采样 tick 的 live 弹丸仍由多包完整覆盖。
-        private const int MaxProjectileSnapshotRecords = 22;
+        internal const int MaxProjectileSnapshotRecords = 22;
         private const float ProjectileSnapshotInterval = 0.05f;
         private const float HostProjectileDriftUnits = 0.18f;
         private const float PendingProjectileExpirySeconds = 2.0f;
         private const float RemoteProjectileExpirySeconds = 10.0f;
         private const float RemoteProjectileExtrapolationLimit = 0.5f;
         private const float HostProjectileKeepaliveSeconds = 0.4f;
-        private readonly Dictionary<AIBulletBank, int> enemyScriptOwners = new Dictionary<AIBulletBank, int>();
+        private readonly EtgMultiplayerProjectilesState projectilesState = new EtgMultiplayerProjectilesState();
+
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
         // ------------------------------------------------------------------
@@ -57,139 +58,29 @@ namespace EtgMultiplayer
         // `ProjectileSnapshotInterval = 0.05s`（本文件）与客户端副本的逐帧刷新。
         // 上一版取 5s（= 25 发），主机一停火本端要哑 5s —— 那 5s 就是"炮口有火花、没有弹"的窗口。
         private const float TrapAuthorityWindowSeconds = 0.8f;
-        private readonly Dictionary<uint, NetworkProjectile> hostProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly Dictionary<uint, NetworkProjectile> remoteProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly Dictionary<Projectile, uint> hostProjectileIds = new Dictionary<Projectile, uint>();
-        private readonly HashSet<int> meduziBankCaptureLogs = new HashSet<int>();
-        private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
-        private readonly Dictionary<uint, NetworkProjectile> pendingProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private HashSet<uint> removedProjectileIds = new HashSet<uint>();
-        // #920 已替代下述 #70 旧策略：可靠 remove 对未知 id 也落永久墓碑，直至清层。
-        // #70 momus-70 B 判定（2026-10-20）：0x31 remove 是 ReliableNoNagle、0x30 create 快照是
-        // UnreliableNoDelay；短命节点只活 3-4 tick（50-66ms），它的 create 可能晚于 remove 到达。
-        // 原实现在确认「这个 id 本端是否真的收到过」之前就写永久墓碑（DestroyRemoteProjectile），
-        // 于是从没创建过的 id 被永久毒化：快照被跳过、create 被拒绝，晚到的 create 永远丢。修法：
-        // remove 只对「本端确实收到过（活/待建）」的 id 落永久墓碑；未知 id 只记入有界的 late-create
-        // 标记（带 2s 超时、256 上限），让晚到 create 恢复一次；id 不复用，永久墓碑仍用于已知 id。
-        private readonly Dictionary<uint, float> lateCreateProjectileIds = new Dictionary<uint, float>();
-        private readonly Queue<uint> lateCreateProjectileOrder = new Queue<uint>();
         private const int LateCreateProjectileCapacity = 256;
         private const float LateCreateProjectileSeconds = 2f;
-        // #70 可观测计数（B 端证据发布，供核墓碑毒化是否消失）：
-        // tombstoneSkips=快照因永久墓碑被跳过；createTombstoneSkips=create 因永久墓碑被拒；
-        // unknownRemovals=remove 落在从未创建过的 id 上；lateCreateAttempted=带标记的快照记录数
-        // （只是尝试，随后可能被 kind/队列/模板拒绝）；lateCreateRecovered=**实际创建成功**的恢复数
-        // （只在 pending pass 创建成功处计数，momus-70b）；lateCreateExpired=带标记但超时未恢复数。
-        private long projectileTombstoneSkips, projectileCreateTombstoneSkips;
-        private long projectileUnknownRemovals, projectileLateCreateAttempted;
-        private long projectileLateCreateRecovered, projectileLateCreateExpired;
-        private readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
-        private readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
-        private readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
         private const int EnemyRescanVisitBudget = 256;
         private const int EnemyRescanLookupBudget = 32;
-        private int enemyRescanFrame = -1, enemyRescanCursor, enemyRescanVisits, enemyRescanLookups;
-        // Reused by the per-tick sync pass instead of allocating every cycle.
-        private readonly List<uint> scratchRemovedProjectiles = new List<uint>();
-        private readonly List<NetworkProjectile> scratchLiveProjectiles = new List<NetworkProjectile>();
-        private readonly List<uint> scratchPendingProjectileIds = new List<uint>();
-        private readonly List<uint> scratchExpiredProjectileIds = new List<uint>();
-        private readonly List<NetworkProjectile> scratchRemoteProjectileStates = new List<NetworkProjectile>();
-        private readonly List<NetworkProjectile> scratchSingleHostProjectile = new List<NetworkProjectile>(1);
-        private readonly List<Rigidbody2D> scratchProjectileRigidbodies = new List<Rigidbody2D>();
-        private readonly List<MonoBehaviour> scratchProjectileBehaviours = new List<MonoBehaviour>();
-        private readonly List<Renderer> scratchProjectileRenderers = new List<Renderer>();
-        private readonly List<Collider> scratchProjectileColliders = new List<Collider>();
-        private readonly Stack<PreparedHideState> preparedHidePool = new Stack<PreparedHideState>();
-        private readonly byte[][] projectileChunks = new byte[MaxProjectileSnapshotRecords + 1][];
-        private readonly byte[][] packedProjectileChunks = new byte[(ProjectileHeaderSize + MaxProjectileSnapshotRecords * ProjectileRecordSize) / 4 + 1][];
-        private readonly byte[] projectileRemovePacket = new byte[12];
-        private readonly byte[] projectileImpactPacket = new byte[28];
-        private readonly byte[] projectileExplosionPacket = new byte[44];
-        private bool remoteProjectileTickActive;
-        private Comparison<uint> pendingProjectileOrder;
-        private uint nextProjectileId;
-        private uint projectileSequence;
-        private float projectileSendTimer;
-        private long projectileSnapshotsReceived;
-        // #246：0x30 的源时钟 offset 按 host 单份（前 8 包取 min、之后常数），以及精确门拒绝计数。
-        private SourceOffsetEstimator projectileSourceOffset;
-        private long projectileSnapshotShapeRejected;
-        // 陷阱/建筑类炮塔弹丸：本端内容指纹索引 + 权威/抑制/重放读数。
-        private readonly Dictionary<uint, Projectile> trapBulletTemplates = new Dictionary<uint, Projectile>();
-        private float trapBulletIndexNextScanAt;
-        private float trapAuthoritySeenAt;
-        private long trapBulletIndexScans, trapBulletIndexEntries, trapBulletIndexMisses;
-        private long hostTrapShots, clientTrapSuppressed, clientTrapReplicas;
-        // 逐发 fail-open：窗口开着但本端解析不出这一发 ⇒ 不抑制（宁可多一发，不要炮塔空转）。
-        private long clientTrapSuppressSkipped;
-        private float trapAuthorityLogAt;
-        private readonly Dictionary<string, float> trapAuthorityLogLast = new Dictionary<string, float>();
-        private long trapAuthorityLogSuppressed;
-        // #73：ProjectileTrapController 的机关弹走它自己的 ProjectileModule，Owner=null 且没有
-        // AIBulletBank，既到不了 EnemyBankProjectileCreated 也过不了 CaptureEnemyProjectile；它的
-        // TriggerTrap 会同步调 SpawnManager.SpawnProjectile（decompiled/ProjectileTrapController.cs:33-58）。
-        // 因此在这个入口置 host 上下文，用同一次调用内的 spawn 后缀捕获真实对象，再复用既有
-        // TrapOwnerFamily 通道（kind=0 + 内容指纹）登记广播；客户端索引追加同一模块的弹 prefab。
-        // 不改 kind/接收校验/0x30/0x31/Revision，也不做客户端本地抑制（D6 修订）。
-        private int trapModuleShotDepth;
-        private int trapModuleShotFrame = -1;
-        private readonly List<Projectile> trapModuleShotSpawns = new List<Projectile>();
-        private readonly List<GameObject> trapModuleShotPrefabs = new List<GameObject>();
-        private readonly List<uint> trapModuleShotHashes = new List<uint>();
-        private long hostTrapModuleShots, clientTrapModuleReplicas;
         // 与内容指纹并行的类别索引：0=bank（炮塔/LotJ/四柱），1=ProjectileTrapController 的模块弹。
         // 只有 bank 类复制体可以更新炮塔 authority 窗口；模块弹不能把炮塔的 fail-open 抑制门撑开。
         private const byte TrapBulletKindBank = 0;
         private const byte TrapBulletKindModule = 1;
-        private readonly Dictionary<uint, byte> trapBulletKinds = new Dictionary<uint, byte>();
         // ------------------------------------------------------------------
         // #248 出生组（0x30 同源帧组）：发送帧批/封口 + 接收账本/两阶段 prepare-commit
         // ------------------------------------------------------------------
-        private static readonly bool birthGroupOff =
+        internal static readonly bool birthGroupOff =
             BirthGroupPolicy.IsOff(Environment.GetEnvironmentVariable(BirthGroupPolicy.OffEnvironmentVariable));
         private static readonly bool birthGroupTrace =
             Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_TRACE") == "1";
         private static readonly bool birthGroupDiag =
             Environment.GetEnvironmentVariable("ETGM_BIRTH_GROUP_DIAG") == "1";
-        private const int BirthGroupTraceCapacity = 4096;
-        private readonly BirthBatchPlan birthBatchPlan = new BirthBatchPlan();
-        private readonly BirthBatchMember[] birthSlots = new BirthBatchMember[BirthGroupPolicy.MaxGroupMembers];
-        private readonly List<BirthBatchMember> birthBatchMembers = new List<BirthBatchMember>();
-        private readonly List<BirthBatchMember> scratchBirthBatchMembers = new List<BirthBatchMember>();
-        private readonly Dictionary<uint, NetworkProjectile> preparedProjectiles = new Dictionary<uint, NetworkProjectile>();
-        private readonly Dictionary<Projectile, uint> preparedProjectileIds = new Dictionary<Projectile, uint>();
-        private readonly Dictionary<uint, PreparedHideState> preparedHideStates = new Dictionary<uint, PreparedHideState>();
-        private readonly BirthGroupLedger birthGroupLedger = new BirthGroupLedger(!birthGroupOff);
-        private readonly List<uint> scratchBirthGroupKeys = new List<uint>();
-        private readonly List<uint> scratchBirthGroupMemberIds = new List<uint>();
-        // #266 W2：Tick 取淘汰成员 id 的复用列表，避免每帧分配。
-        private readonly List<uint> scratchEvictedMemberIds = new List<uint>();
-
-        private readonly List<NetworkProjectile> scratchBirthGroupStates = new List<NetworkProjectile>();
-        private readonly byte[] birthGroupSealScratch = new byte[BirthGroupPolicy.SealPacketSize];
-        private readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[BirthGroupTraceCapacity];
-        private int birthGroupTraceHead, birthGroupTraceCount;
-        private float birthGroupDiagAt;
-        private bool birthGroupScanCapture;
-        // 发送侧计数（[diag] birthgroup send= 1s 汇总 + native 回执）
-        private long birthGroupBatchesSent, birthGroupMembersSent, birthGroupPacketsSent;
-        private long birthGroupSealsSent, birthGroupBytesSent, birthGroupMaxBatch, birthGroupLateCaptures;
-        private long birthGroupFlushFailures, birthGroupFlushAbandoned, birthGroupFallbackFlushes;
-        private long birthGroupOversizeSplits;
-        private float birthGroupLastBatchMillis;
-        // 接收侧计数（封口/组/准备/提交/降级，全部与 missing 分账）
-        private long birthGroupSealsReceived, birthGroupSealsRejected, birthGroupSealLateIgnored;
-        private long birthGroupPrepareFailures, birthGroupPrepareSpreadFrames;
-        private long birthGroupOrphanPreparedMissingProjectiles, birthGroupOrphanPreparedNullStates;
-        private long birthGroupCommitSplitMembers { get { return birthGroupLedger.SplitMembers; } }
-        private long birthGroupCommitSplitFrames { get { return birthGroupLedger.SplitFrames; } }
-        private long birthGroupCommitTombstoned;
-        private double birthGroupCommitEnableTotalMs, birthGroupCommitEnableMaxMs;
-        private long birthGroupCommitFrames;
+        internal const int BirthGroupTraceCapacity = 4096;
+        private long birthGroupCommitSplitMembers { get { return projectilesState.birthGroupLedger.SplitMembers; } }
+        private long birthGroupCommitSplitFrames { get { return projectilesState.birthGroupLedger.SplitFrames; } }
 
         // WD-G2：槽位跨批/跨楼层复用，只保留值和快照字节，不持有 Projectile 或 NetworkProjectile 引用。
-        private sealed class BirthBatchMember
+        internal sealed class BirthBatchMember
         {
             public uint id;
             public int ordinal;
@@ -200,7 +91,7 @@ namespace EtgMultiplayer
 
         // F4/P2：只记录"本端为准备期隐藏而关掉的项"的 was-enabled 值；与
         // BeginDisabledComponentTracking 的跟踪列表互相独立（P2 pin）。
-        private sealed class PreparedHideState
+        internal sealed class PreparedHideState
         {
             public Projectile projectile;
             public readonly List<Renderer> renderers = new List<Renderer>();
@@ -243,7 +134,7 @@ namespace EtgMultiplayer
             public bool Active { get { return Phase != ClientReflectionPredictionPhase.Idle; } }
         }
 
-        private sealed partial class NetworkProjectile
+        internal sealed partial class NetworkProjectile
         {
             public uint id;
             public Projectile projectile;
@@ -410,52 +301,30 @@ namespace EtgMultiplayer
         }
 
         private const int MaxPooledNetworkProjectiles = 512;
-        private readonly Stack<NetworkProjectile> clientProjectileStatePool = new Stack<NetworkProjectile>();
-        private readonly Stack<NetworkProjectile> hostProjectileStatePool = new Stack<NetworkProjectile>();
-        private readonly List<NetworkProjectile> retiredHostProjectileStates = new List<NetworkProjectile>();
-        private int hostProjectileRetirementFrame = -1;
 
-        private sealed class RemoteProjectileExplosion
+        internal sealed class RemoteProjectileExplosion
         {
             public Vector2 position, sourceNormal;
         }
 
-        private sealed class RemoteProjectileCollision
+        internal sealed class RemoteProjectileCollision
         {
             public float x, y, normalX, normalY;
             public Vector2 Contact { get { return new Vector2(x, y); } }
         }
 
-        // Keep plugin field initializers in this partial, in declaration order across all five roles.
         private const float TrapTurretAimStepDegrees = 0.5f;
-        private readonly Dictionary<int, float> cartTurretAimLogAt = new Dictionary<int, float>();
-        private long cartTurretAimWrites;
         // A-2（第 22 轮裁定）：`m_active` 是 `CartTurretController` 的私有闩，客户端复述时用反射写它。
         private static FieldInfo cartTurretActiveField;
         private static FieldInfo cartTurretAwakeField;
 
         // Keep the exact data object we changed: a native reset may replace baseData.
-        private struct ReplicaRangeOverride
+        internal struct ReplicaRangeOverride
         {
             public ProjectileData Data;
             public float Range;
             public bool PendingSpawn;
         }
-
-        private readonly Dictionary<Projectile, ReplicaRangeOverride> replicaRangeOverrides =
-            new Dictionary<Projectile, ReplicaRangeOverride>();
-
-        private readonly Dictionary<uint, List<tk2dSpriteCollectionData>> corpseCollections =
-            new Dictionary<uint, List<tk2dSpriteCollectionData>>();
-        private float nextCorpseCollectionScan;
-
-        // One miss per live borrow. Release at pool boundaries, native destruction
-        // (including unwatched shots) and floor teardown, not at a fixed shot count.
-        private readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
-        private Action<Projectile> cachedOnNetworkProjectileDestroyed;
-
-        private readonly List<uint> scratchPlainRemoveIds = new List<uint>(64);
-        private readonly byte[][] plainProjectileRemovePackets = new byte[65][];
 
         // Positive decisions on the game thread, not per-peer deliveries.
         internal struct EnemySendReasons
@@ -477,43 +346,8 @@ namespace EtgMultiplayer
         // 单帧修正限速（默认开）。ETGM_REPLICA_NO_JUMP_CAP=1 用于同 DLL A/B。
         internal static readonly bool replicaJumpCap =
             Environment.GetEnvironmentVariable("ETGM_REPLICA_NO_JUMP_CAP") != "1";
-        private bool replicaStarveActive;
-        private float replicaStarveSince, replicaStarveMaxAge;
-        private int replicaStarveEvents, replicaStarveFrames, replicaStarveCoalesced, replicaStarveLogs;
-
-        private float replicaPresentationTime = -1f;
-        private bool replicaClockLogged;
-
-        // Plan 6.4/R5 (8.2.4): a bullet that arrives after its owner died must
-        // still resolve its template, and the cache must name the *resource*
-        // rather than the owner.  The key is the content (enemy guid + bullet
-        // index, or gun id + tuple) with field equality; the owner id lives in a
-        // separate association index, so two identical owners share one entry and
-        // an eviction can never drop a template another live owner still needs.
-        private readonly Dictionary<ProjectileResourceKey, Projectile> enemyBulletTemplates =
-            new Dictionary<ProjectileResourceKey, Projectile>();
         private const int EnemyBulletTemplateCapacity = ProjectileTemplateCachePolicy.ResourceCapacity;
-        private long deadOwnerBulletSpawns;
-        private long enemyBulletTemplateEvictions, enemyBulletTemplatePinned;
-        // Resource-keyed telemetry, derived from the authoritative live/pending
-        // maps (never a separately maintained count that can drift or go negative).
-        private long enemyBulletTemplateResources, enemyBulletTemplateLiveRefs, enemyBulletTemplatePendingRefs;
-        private long ownerResourceIndexSize;
-        private readonly Dictionary<int, ProjectileResourceKey> ownerResourceKeys =
-            new Dictionary<int, ProjectileResourceKey>();
         private const int OwnerResourceIndexCapacity = 2048;
-        private readonly int[] scratchResourceOwners = new int[64];
-        // F1: creations that failed after the object existed.  The object is
-        // destroyed, so a retry can succeed without leaving an unregistered,
-        // unstoppable half-created bullet behind.
-        private long projectileCreationFailures;
-        // R5 (plan 8.2.3/8.2.6): the bounded pending path for a spawn whose
-        // template descriptor has not arrived yet.
-        private long pendingProjectileTemplateRetries, pendingProjectileTemplateDrops, pendingProjectileOverflowDrops;
-
-        // The enemy prefab named by the guid, loaded from the database without
-        // instantiating it: used only as a template source for a dead owner's bullets.
-        private readonly Dictionary<string, AIActor> enemyTemplateCache = new Dictionary<string, AIActor>();
 
         // #23 attribution only: ETGM_REPLICA_NO_PROJECTILE=1 stops the native Projectile component on
         // client replicas, and ETGM_REPLICA_NO_ANIMATOR=1 stops their tk2d animator. Both split
@@ -554,7 +388,7 @@ namespace EtgMultiplayer
         internal static long customStartTypeReflections;
 
         // Loop visuals: catalog clips are immutable for one floor.
-        private sealed partial class NetworkProjectile
+        internal sealed partial class NetworkProjectile
         {
             public tk2dSpriteAnimationClip hostLoopAnchor, clientLoopClip;
             public float loopAnimElapsed;
@@ -569,17 +403,6 @@ namespace EtgMultiplayer
         internal static long hostLoopAnimSuppressedResends;
         private static readonly Dictionary<tk2dSpriteAnimationClip, LoopFrames> loopCache =
             new Dictionary<tk2dSpriteAnimationClip, LoopFrames>();
-
-        private readonly Dictionary<ProjectileResourceKey, float> enemyBulletTemplateUse =
-            new Dictionary<ProjectileResourceKey, float>();
-
-        private readonly HashSet<ProjectileResourceKey> scratchReferencedResources =
-            new HashSet<ProjectileResourceKey>();
-        private ProjectileResourceKey[] evictionKeys;
-        private float[] evictionUse;
-        private int[] evictionRefs;
-
-        private bool birthGroupLastCreateDeferred;
 
         private void InstallProjectileHooks(Harmony harmony)
         {
@@ -660,23 +483,23 @@ namespace EtgMultiplayer
             {
                 // F1 兜底：LateUpdate 未执行/异常时在 Tick 入口 flush（有界延迟 <=1 帧）；正常路径空操作。
                 FlushBirthGroupBatch(true);
-                projectileSendTimer -= dt;
-                if (projectileSendTimer <= 0f)
+                projectilesState.projectileSendTimer -= dt;
+                if (projectilesState.projectileSendTimer <= 0f)
                 {
-                    projectileSendTimer = ProjectileSnapshotInterval;
-                    birthGroupScanCapture = true;
+                    projectilesState.projectileSendTimer = ProjectileSnapshotInterval;
+                    projectilesState.birthGroupScanCapture = true;
                     try
                     {
                         RescanEnemyProjectiles();
                     }
-                    finally { birthGroupScanCapture = false; }
+                    finally { projectilesState.birthGroupScanCapture = false; }
                 }
-                scratchRemovedProjectiles.Clear();
-                List<uint> removed = scratchRemovedProjectiles;
-                scratchLiveProjectiles.Clear();
-                List<NetworkProjectile> live = scratchLiveProjectiles;
+                projectilesState.scratchRemovedProjectiles.Clear();
+                List<uint> removed = projectilesState.scratchRemovedProjectiles;
+                projectilesState.scratchLiveProjectiles.Clear();
+                List<NetworkProjectile> live = projectilesState.scratchLiveProjectiles;
                 float now = Time.unscaledTime;
-                foreach (KeyValuePair<uint, NetworkProjectile> entry in hostProjectiles)
+                foreach (KeyValuePair<uint, NetworkProjectile> entry in projectilesState.hostProjectiles)
                 {
                     // #248：本帧未 flush 的出生批成员由 LateUpdate 首发（组包+封口），tick 普通分包不抢先，
                     // 否则收端会先以普通更新包看到新 id、组键不匹配。
@@ -718,7 +541,7 @@ namespace EtgMultiplayer
                         continue;
                     }
                     ReadHostProjectile(entry.Value);
-                    if (HostProjectileNeedsSend(entry.Value, now, hostProjectiles.Count))
+                    if (HostProjectileNeedsSend(entry.Value, now, projectilesState.hostProjectiles.Count))
                     {
                         MarkHostProjectileSent(entry.Value, now);
                         live.Add(entry.Value);
@@ -746,8 +569,8 @@ namespace EtgMultiplayer
 
         private void ClearProjectileState()
         {
-            corpseCollections.Clear();
-            nextCorpseCollectionScan = 0f;
+            projectilesState.corpseCollections.Clear();
+            projectilesState.nextCorpseCollectionScan = 0f;
             ClearProjectileDestroyAudio();
             ClearRemoteProjectilePresentation();
             ClearMineFlayerTrailCaptures();
@@ -756,18 +579,18 @@ namespace EtgMultiplayer
             ClearMineFlayerTrailStreams();
             ClearMineFlayerTrailSender();
             ClearPlayerShotState();
-            foreach (ReplicaRangeOverride saved in replicaRangeOverrides.Values) saved.Data.range = saved.Range;
-            replicaRangeOverrides.Clear();
+            foreach (ReplicaRangeOverride saved in projectilesState.replicaRangeOverrides.Values) saved.Data.range = saved.Range;
+            projectilesState.replicaRangeOverrides.Clear();
             pendingProjectileContacts.Clear();
             localProjectileContacts.Clear();
-            if (cachedOnNetworkProjectileDestroyed != null)
-                foreach (Projectile projectile in watchedProjectiles)
-                    if (projectile != null) projectile.OnDestruction -= cachedOnNetworkProjectileDestroyed;
-            watchedProjectiles.Clear();
-            foreach (KeyValuePair<AIShooter, Action<Projectile>> entry in projectileShooterHooks)
+            if (projectilesState.cachedOnNetworkProjectileDestroyed != null)
+                foreach (Projectile projectile in projectilesState.watchedProjectiles)
+                    if (projectile != null) projectile.OnDestruction -= projectilesState.cachedOnNetworkProjectileDestroyed;
+            projectilesState.watchedProjectiles.Clear();
+            foreach (KeyValuePair<AIShooter, Action<Projectile>> entry in projectilesState.projectileShooterHooks)
                 if (entry.Key != null) entry.Key.PostProcessProjectile -= entry.Value;
-            projectileShooterHooks.Clear();
-            foreach (NetworkProjectile state in remoteProjectiles.Values)
+            projectilesState.projectileShooterHooks.Clear();
+            foreach (NetworkProjectile state in projectilesState.remoteProjectiles.Values)
                 if (state.projectile != null)
                 {
                     RetireMeduziArc(state.id, state.projectile);
@@ -775,52 +598,52 @@ namespace EtgMultiplayer
                         SpawnManager.PoolManager.Remove(state.projectile.transform);
                     UnityEngine.Object.Destroy(state.projectile.gameObject);
                 }
-            remoteProjectiles.Clear();
-            remoteProjectileIds.Clear();
-            unresolvedEnemyProjectiles.Clear();
-            enemyRescanFrame = -1;
-            enemyRescanCursor = enemyRescanVisits = enemyRescanLookups = 0;
+            projectilesState.remoteProjectiles.Clear();
+            projectilesState.remoteProjectileIds.Clear();
+            projectilesState.unresolvedEnemyProjectiles.Clear();
+            projectilesState.enemyRescanFrame = -1;
+            projectilesState.enemyRescanCursor = projectilesState.enemyRescanVisits = projectilesState.enemyRescanLookups = 0;
             ClearMeduziProjectileVisuals();
             loopCache.Clear(); hostLoopAnimSuppressedResends = 0;
-            foreach (Projectile projectile in hostProjectileIds.Keys) ClearHostReflectionFlags(projectile);
-            hostProjectiles.Clear();
-            hostProjectileIds.Clear();
-            retiredHostProjectileStates.Clear();
-            hostProjectileStatePool.Clear();
-            enemyScriptOwners.Clear();
-            enemyTemplateCache.Clear();
+            foreach (Projectile projectile in projectilesState.hostProjectileIds.Keys) ClearHostReflectionFlags(projectile);
+            projectilesState.hostProjectiles.Clear();
+            projectilesState.hostProjectileIds.Clear();
+            projectilesState.retiredHostProjectileStates.Clear();
+            projectilesState.hostProjectileStatePool.Clear();
+            projectilesState.enemyScriptOwners.Clear();
+            projectilesState.enemyTemplateCache.Clear();
             ClearEnemyResourcePrefabCache();
-            meduziBankCaptureLogs.Clear();
-            pendingProjectiles.Clear();
-            clientProjectileStatePool.Clear();
-            ResetFloorProjectileList(scratchLiveProjectiles);
-            ResetFloorProjectileList(scratchRemovedProjectiles);
-            ResetFloorProjectileList(scratchRemoteProjectileStates);
+            projectilesState.meduziBankCaptureLogs.Clear();
+            projectilesState.pendingProjectiles.Clear();
+            projectilesState.clientProjectileStatePool.Clear();
+            ResetFloorProjectileList(projectilesState.scratchLiveProjectiles);
+            ResetFloorProjectileList(projectilesState.scratchRemovedProjectiles);
+            ResetFloorProjectileList(projectilesState.scratchRemoteProjectileStates);
             // Tombstones only accumulate until this reset. The game's Mono has no capacity
             // constructor, and its HashSet.TrimExcess grows the backing arrays instead.
-            if (removedProjectileIds.Count > 1024) removedProjectileIds = new HashSet<uint>();
-            else removedProjectileIds.Clear();
+            if (projectilesState.removedProjectileIds.Count > 1024) projectilesState.removedProjectileIds = new HashSet<uint>();
+            else projectilesState.removedProjectileIds.Clear();
             ClearBirthGroupState();
             ClearPooledProjectileState();
-            lateCreateProjectileIds.Clear();
-            lateCreateProjectileOrder.Clear();
-            projectileTombstoneSkips = 0;
-            projectileSourceOffset.Reset();
-            projectileSnapshotShapeRejected = 0;
+            projectilesState.lateCreateProjectileIds.Clear();
+            projectilesState.lateCreateProjectileOrder.Clear();
+            projectilesState.projectileTombstoneSkips = 0;
+            projectilesState.projectileSourceOffset.Reset();
+            projectilesState.projectileSnapshotShapeRejected = 0;
             // #246：源时钟诊断/TRACE 环随会话清理复位（计数不跨会话累计）。
             sourceClockNetGaps = sourceClockSourceStalls = sourceClockAnomalies = 0;
             sourceClockRelocations = sourceClockExtrapFrames = sourceClockHoldFrames = sourceClockRecoverFrames = 0;
             sourceClockTraceHead = sourceClockTraceCount = 0;
             sourceClockDiagAt = 0f;
-            projectileCreateTombstoneSkips = 0;
-            projectileUnknownRemovals = 0;
-            projectileLateCreateAttempted = 0;
-            projectileLateCreateRecovered = 0;
-            projectileLateCreateExpired = 0;
-            enemyBulletTemplates.Clear();
-            enemyBulletTemplateUse.Clear();
-            scratchReferencedResources.Clear();
-            if (evictionKeys != null) Array.Clear(evictionKeys, 0, evictionKeys.Length);
+            projectilesState.projectileCreateTombstoneSkips = 0;
+            projectilesState.projectileUnknownRemovals = 0;
+            projectilesState.projectileLateCreateAttempted = 0;
+            projectilesState.projectileLateCreateRecovered = 0;
+            projectilesState.projectileLateCreateExpired = 0;
+            projectilesState.enemyBulletTemplates.Clear();
+            projectilesState.enemyBulletTemplateUse.Clear();
+            projectilesState.scratchReferencedResources.Clear();
+            if (projectilesState.evictionKeys != null) Array.Clear(projectilesState.evictionKeys, 0, projectilesState.evictionKeys.Length);
             // R5 (plan 8.2.1): the descriptor catalog is floor scoped.  Clearing it
             // makes the fingerprint change, so peers re-request instead of resolving
             // ids from a table that belongs to the previous floor.
@@ -828,25 +651,25 @@ namespace EtgMultiplayer
             ClearCatalogSendCursors();
             descriptorCatalogFingerprint = 0u;
             catalogAssembly = null;
-            ownerResourceKeys.Clear();
-            ownerResourceIndexSize = 0;
-            trapBulletTemplates.Clear();
-            trapBulletKinds.Clear();
-            trapBulletIndexEntries = 0;
-            trapBulletIndexNextScanAt = 0f;
-            trapAuthoritySeenAt = 0f;
-            trapModuleShotDepth = 0;
-            trapModuleShotFrame = -1;
-            trapModuleShotSpawns.Clear();
-            trapModuleShotPrefabs.Clear();
-            trapModuleShotHashes.Clear();
-            trapAuthorityLogLast.Clear();
-            trapAuthorityLogSuppressed = 0;
-            cartTurretAimLogAt.Clear();
-            enemyBulletTemplateResources = 0;
-            enemyBulletTemplateLiveRefs = 0;
-            enemyBulletTemplatePendingRefs = 0;
-            projectileSendTimer = 0f;
+            projectilesState.ownerResourceKeys.Clear();
+            projectilesState.ownerResourceIndexSize = 0;
+            projectilesState.trapBulletTemplates.Clear();
+            projectilesState.trapBulletKinds.Clear();
+            projectilesState.trapBulletIndexEntries = 0;
+            projectilesState.trapBulletIndexNextScanAt = 0f;
+            projectilesState.trapAuthoritySeenAt = 0f;
+            projectilesState.trapModuleShotDepth = 0;
+            projectilesState.trapModuleShotFrame = -1;
+            projectilesState.trapModuleShotSpawns.Clear();
+            projectilesState.trapModuleShotPrefabs.Clear();
+            projectilesState.trapModuleShotHashes.Clear();
+            projectilesState.trapAuthorityLogLast.Clear();
+            projectilesState.trapAuthorityLogSuppressed = 0;
+            projectilesState.cartTurretAimLogAt.Clear();
+            projectilesState.enemyBulletTemplateResources = 0;
+            projectilesState.enemyBulletTemplateLiveRefs = 0;
+            projectilesState.enemyBulletTemplatePendingRefs = 0;
+            projectilesState.projectileSendTimer = 0f;
             // 2026-10-27（长局卡顿）：客机弹丸反射身份记忆只摘已销毁的实例（见 PruneClientReflectionSeenProjects）。
             PruneClientReflectionSeenProjects();
         }

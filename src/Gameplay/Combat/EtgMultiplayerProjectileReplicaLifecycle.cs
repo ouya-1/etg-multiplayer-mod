@@ -10,51 +10,51 @@ namespace EtgMultiplayer
     {
         private NetworkProjectile RentClientNetworkProjectile()
         {
-            return clientProjectileStatePool.Count > 0 ? clientProjectileStatePool.Pop() : new NetworkProjectile();
+            return projectilesState.clientProjectileStatePool.Count > 0 ? projectilesState.clientProjectileStatePool.Pop() : new NetworkProjectile();
         }
 
         private void ReturnClientNetworkProjectile(NetworkProjectile state)
         {
             if (state == null || !IsClient) return;
             uint id = state.id;
-            if (remoteProjectiles.ContainsKey(id) || pendingProjectiles.ContainsKey(id)
-                || preparedProjectiles.ContainsKey(id) || hostProjectiles.ContainsKey(id))
+            if (projectilesState.remoteProjectiles.ContainsKey(id) || projectilesState.pendingProjectiles.ContainsKey(id)
+                || projectilesState.preparedProjectiles.ContainsKey(id) || projectilesState.hostProjectiles.ContainsKey(id))
                 return;
             state.ResetForPool();
-            if (clientProjectileStatePool.Count < MaxPooledNetworkProjectiles)
-                clientProjectileStatePool.Push(state);
+            if (projectilesState.clientProjectileStatePool.Count < MaxPooledNetworkProjectiles)
+                projectilesState.clientProjectileStatePool.Push(state);
         }
 
         private void AdvanceReplicaPresentationClock()
         {
             if (legacyReplicaClock)
             {
-                if (!replicaClockLogged) { replicaClockLogged = true; LogBoth("REPLICA-CLOCK legacy=1"); }
-                replicaPresentationTime = Time.unscaledTime - ProjectileMotionHistory.Delay;
+                if (!projectilesState.replicaClockLogged) { projectilesState.replicaClockLogged = true; LogBoth("REPLICA-CLOCK legacy=1"); }
+                projectilesState.replicaPresentationTime = Time.unscaledTime - ProjectileMotionHistory.Delay;
                 return;
             }
             float real = Time.unscaledTime;
             if (!IsFinite(real)) return;
             float goal = real - ProjectileMotionHistory.Delay;
-            if (replicaPresentationTime < 0f || replicaPresentationTime > goal + 1f)
+            if (projectilesState.replicaPresentationTime < 0f || projectilesState.replicaPresentationTime > goal + 1f)
             {
-                replicaPresentationTime = goal;
+                projectilesState.replicaPresentationTime = goal;
                 return;
             }
             if (!(BraveTime.DeltaTime > 0f)) return;
-            if (Math.Abs(replicaPresentationTime - goal) > 1f)
+            if (Math.Abs(projectilesState.replicaPresentationTime - goal) > 1f)
             {
-                replicaPresentationTime = goal;
+                projectilesState.replicaPresentationTime = goal;
                 return;
             }
-            float gap = goal - replicaPresentationTime;
-            if (gap <= 0f) { replicaPresentationTime = goal; return; }
+            float gap = goal - projectilesState.replicaPresentationTime;
+            if (gap <= 0f) { projectilesState.replicaPresentationTime = goal; return; }
             float delta = BraveTime.DeltaTime > 0f ? Time.unscaledDeltaTime : 0f;
             if (!IsFinite(delta) || delta < 0f) delta = 0f;
             if (delta > gap) delta = gap;
             float rate = gap > 0.25f ? 2f : 1.15f;
             float step = delta * rate;
-            replicaPresentationTime += step > gap ? gap : step;
+            projectilesState.replicaPresentationTime += step > gap ? gap : step;
         }
 
         private void ReplicaStarveObserve(int starved, float maxAge)
@@ -62,38 +62,38 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (starved > 0)
             {
-                replicaStarveFrames++;
-                if (maxAge > replicaStarveMaxAge) replicaStarveMaxAge = maxAge;
-                if (replicaStarveActive) return;
-                replicaStarveActive = true; replicaStarveSince = now; replicaStarveEvents++;
-                if (replicaStarveLogs < 300)
+                projectilesState.replicaStarveFrames++;
+                if (maxAge > projectilesState.replicaStarveMaxAge) projectilesState.replicaStarveMaxAge = maxAge;
+                if (projectilesState.replicaStarveActive) return;
+                projectilesState.replicaStarveActive = true; projectilesState.replicaStarveSince = now; projectilesState.replicaStarveEvents++;
+                if (projectilesState.replicaStarveLogs < 300)
                 {
-                    replicaStarveLogs++;
+                    projectilesState.replicaStarveLogs++;
                     LogBoth("REPLICA-STARVE begin t=" + now + " starved=" + starved
                         + " ageMs=" + Mathf.RoundToInt(maxAge * 1000f)
                         + " scale=" + Time.timeScale);
                 }
                 return;
             }
-            if (!replicaStarveActive) return;
-            replicaStarveActive = false;
-            if (replicaStarveLogs < 300)
+            if (!projectilesState.replicaStarveActive) return;
+            projectilesState.replicaStarveActive = false;
+            if (projectilesState.replicaStarveLogs < 300)
             {
-                replicaStarveLogs++;
+                projectilesState.replicaStarveLogs++;
                 LogBoth("REPLICA-STARVE end t=" + now
-                    + " durMs=" + Mathf.RoundToInt((now - replicaStarveSince) * 1000f)
-                    + " maxAgeMs=" + Mathf.RoundToInt(replicaStarveMaxAge * 1000f)
-                    + " coalesced=" + replicaStarveCoalesced
-                    + " events=" + replicaStarveEvents + " frames=" + replicaStarveFrames);
+                    + " durMs=" + Mathf.RoundToInt((now - projectilesState.replicaStarveSince) * 1000f)
+                    + " maxAgeMs=" + Mathf.RoundToInt(projectilesState.replicaStarveMaxAge * 1000f)
+                    + " coalesced=" + projectilesState.replicaStarveCoalesced
+                    + " events=" + projectilesState.replicaStarveEvents + " frames=" + projectilesState.replicaStarveFrames);
             }
-            replicaStarveMaxAge = 0f; replicaStarveCoalesced = 0;
+            projectilesState.replicaStarveMaxAge = 0f; projectilesState.replicaStarveCoalesced = 0;
         }
 
         private int ComparePendingProjectiles(uint left, uint right)
         {
             NetworkProjectile a, b;
-            bool hasA = pendingProjectiles.TryGetValue(left, out a);
-            bool hasB = pendingProjectiles.TryGetValue(right, out b);
+            bool hasA = projectilesState.pendingProjectiles.TryGetValue(left, out a);
+            bool hasB = projectilesState.pendingProjectiles.TryGetValue(right, out b);
             if (!hasA || !hasB) return hasA ? -1 : hasB ? 1 : left.CompareTo(right);
             int order = a.receivedAt.CompareTo(b.receivedAt);
             return order != 0 ? order : left.CompareTo(right);
@@ -102,30 +102,30 @@ namespace EtgMultiplayer
         private void TickRemoteProjectiles()
         {
             TickMeduziProjectileVisuals();
-            if (!CanCreateEnemyDummies() || remoteProjectileTickActive) return;
-            remoteProjectileTickActive = true;
+            if (!CanCreateEnemyDummies() || projectilesState.remoteProjectileTickActive) return;
+            projectilesState.remoteProjectileTickActive = true;
             try
             {
                 // #248：先处理组账本（prepare/commit/释放），再走普通 pending。
                 TickBirthGroups();
-                List<uint> queued = scratchPendingProjectileIds;
-                foreach (uint id in pendingProjectiles.Keys) queued.Add(id);
+                List<uint> queued = projectilesState.scratchPendingProjectileIds;
+                foreach (uint id in projectilesState.pendingProjectiles.Keys) queued.Add(id);
                 if (queued.Count > 1)
                 {
-                    if (pendingProjectileOrder == null) pendingProjectileOrder = ComparePendingProjectiles;
-                    queued.Sort(pendingProjectileOrder);
+                    if (projectilesState.pendingProjectileOrder == null) projectilesState.pendingProjectileOrder = ComparePendingProjectiles;
+                    queued.Sort(projectilesState.pendingProjectileOrder);
                 }
                 // P1 pin：容量/TTL/主循环一律按"非组 pending 数"计；held 成员由组账本处理。
-                int nonGroupPending = pendingProjectiles.Count - birthGroupLedger.HeldInPendingCount;
+                int nonGroupPending = projectilesState.pendingProjectiles.Count - projectilesState.birthGroupLedger.HeldInPendingCount;
                 if (nonGroupPending < 0) nonGroupPending = 0;
                 int ordinaryProcessed = 0;
                 for (int i = 0; i < queued.Count && ordinaryProcessed < PendingProjectilePolicy.PendingCapacity; i++)
                 {
                     NetworkProjectile state;
-                    if (!pendingProjectiles.TryGetValue(queued[i], out state)) continue;
-                    if (state.birthGroupKey != 0u || preparedProjectiles.ContainsKey(state.id)) continue;
+                    if (!projectilesState.pendingProjectiles.TryGetValue(queued[i], out state)) continue;
+                    if (state.birthGroupKey != 0u || projectilesState.preparedProjectiles.ContainsKey(state.id)) continue;
                     ordinaryProcessed++;
-                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > PendingProjectileExpirySeconds) { pendingProjectiles.Remove(state.id); ReturnClientNetworkProjectile(state); continue; }
+                    if (state.AdvanceSilence(BraveTime.DeltaTime, Time.frameCount) > PendingProjectileExpirySeconds) { projectilesState.pendingProjectiles.Remove(state.id); ReturnClientNetworkProjectile(state); continue; }
                     // R5 (plan 8.2.3/8.2.6): a snapshot refresh must not extend
                     // the life of a spawn whose template never arrived.  The
                     // window is measured from the first sighting and ends with
@@ -144,42 +144,42 @@ namespace EtgMultiplayer
                         Time.unscaledTime - state.receivedAt, nonGroupPending);
                     if (decision == PendingProjectilePolicy.Decision.DropTemplateMissing)
                     {
-                        pendingProjectiles.Remove(state.id);
-                        pendingProjectileTemplateDrops++;
+                        projectilesState.pendingProjectiles.Remove(state.id);
+                        projectilesState.pendingProjectileTemplateDrops++;
                         // 陷阱家族的 owner 不是敌人 id：它没有"实体 guid 描述符"可要，
                         // 别把它塞进 `missingEnemyIds` 让权威端去查一个不存在的敌人。
                         if (!IsTrapOwner(state.owner)) missingEnemyIds.Add(state.owner);
-                        else trapBulletIndexMisses++;
+                        else projectilesState.trapBulletIndexMisses++;
                         ReturnClientNetworkProjectile(state);
                         continue;
                     }
                     if (decision == PendingProjectilePolicy.Decision.DropOverflow)
                     {
-                        pendingProjectiles.Remove(state.id);
-                        pendingProjectileOverflowDrops++;
+                        projectilesState.pendingProjectiles.Remove(state.id);
+                        projectilesState.pendingProjectileOverflowDrops++;
                         ReturnClientNetworkProjectile(state);
                         continue;
                     }
-                    if (!templateResolved) { pendingProjectileTemplateRetries++; continue; }
+                    if (!templateResolved) { projectilesState.pendingProjectileTemplateRetries++; continue; }
                     // Unresolved templates spend no native creation slot. Refusal
                     // preserves the original arrival time and the latest sample.
                     if (CreateRemoteProjectile(state))
                     {
-                        pendingProjectiles.Remove(state.id);
+                        projectilesState.pendingProjectiles.Remove(state.id);
                         // #70 momus-70b: count the recovery HERE, after the create really materialized,
                         // not at snapshot decode time.
-                        if (lateCreateProjectileIds.Remove(state.id)) projectileLateCreateRecovered++;
+                        if (projectilesState.lateCreateProjectileIds.Remove(state.id)) projectilesState.projectileLateCreateRecovered++;
                     }
                 }
-                List<uint> expired = scratchExpiredProjectileIds;
-                foreach (NetworkProjectile state in remoteProjectiles.Values) scratchRemoteProjectileStates.Add(state);
+                List<uint> expired = projectilesState.scratchExpiredProjectileIds;
+                foreach (NetworkProjectile state in projectilesState.remoteProjectiles.Values) projectilesState.scratchRemoteProjectileStates.Add(state);
                 float nativeDelta = BraveTime.DeltaTime;
                 int starvedNow = 0;
                 float starvedMaxAge = 0f;
-                foreach (NetworkProjectile state in scratchRemoteProjectileStates)
+                foreach (NetworkProjectile state in projectilesState.scratchRemoteProjectileStates)
                 {
                     NetworkProjectile current;
-                    if (!remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
+                    if (!projectilesState.remoteProjectiles.TryGetValue(state.id, out current) || !ReferenceEquals(current, state)) continue;
                     float silence = state.AdvanceSilence(nativeDelta, Time.frameCount);
                     if (state.projectile == null || (state.motion.Count < 1 && silence > PendingProjectileExpirySeconds)
                         || silence > RemoteProjectileExpirySeconds)
@@ -187,7 +187,7 @@ namespace EtgMultiplayer
                     ApplyProjectileVisual(state, nativeDelta);
                     Projectile projectile = state.projectile;
                     TickRemoteProjectilePresentation(projectile, nativeDelta);
-                    if (projectile == null || !remoteProjectiles.TryGetValue(state.id, out current)
+                    if (projectile == null || !projectilesState.remoteProjectiles.TryGetValue(state.id, out current)
                         || !ReferenceEquals(current, state)) continue;
                     if (state.committedFrame == Time.frameCount) continue;
                     // #13: Client optimistic reflection prediction (Hitstop / Flying / timeout rollback).
@@ -197,7 +197,7 @@ namespace EtgMultiplayer
                     if (replicaStarveDiag)
                     {
                         float newest = state.motion.NewestTime;
-                        float age = newest < 0f ? 0f : replicaPresentationTime - newest;
+                        float age = newest < 0f ? 0f : projectilesState.replicaPresentationTime - newest;
                         if (age > 0.002f)
                         {
                             starvedNow++;
@@ -205,7 +205,7 @@ namespace EtgMultiplayer
                         }
                         if (state.motion.coalescedArrivals != 0)
                         {
-                            replicaStarveCoalesced += state.motion.coalescedArrivals;
+                            projectilesState.replicaStarveCoalesced += state.motion.coalescedArrivals;
                             state.motion.coalescedArrivals = 0;
                         }
                     }
@@ -233,7 +233,7 @@ namespace EtgMultiplayer
                     }
                     else
                     {
-                        target = state.motion.TrySample(replicaPresentationTime, out x, out y, out z)
+                        target = state.motion.TrySample(projectilesState.replicaPresentationTime, out x, out y, out z)
                             ? new Vector2(x, y) : (Vector2)state.position;
                     }
                     if (state.reflectionPrediction.Phase == ClientReflectionPredictionPhase.Converging)
@@ -284,7 +284,7 @@ namespace EtgMultiplayer
                     Vector2 hereNow = projectile.transform.position;
                     if (IsFinite(nativeDelta) && nativeDelta > 0.0001f)
                     {
-                        float queryTime = !SourceClock.Legacy ? state.clock.DisplayTime : replicaPresentationTime;
+                        float queryTime = !SourceClock.Legacy ? state.clock.DisplayTime : projectilesState.replicaPresentationTime;
                         Vector2 expected = hereNow + state.clientSmoothVel * nativeDelta;
                         float corrSq = (expected - target).sqrMagnitude;
                         bool sampleReached = state.clientHasPendingSample && queryTime >= state.clientPendingSampleTime;
@@ -321,10 +321,10 @@ namespace EtgMultiplayer
             }
             finally
             {
-                scratchPendingProjectileIds.Clear();
-                scratchExpiredProjectileIds.Clear();
-                scratchRemoteProjectileStates.Clear();
-                remoteProjectileTickActive = false;
+                projectilesState.scratchPendingProjectileIds.Clear();
+                projectilesState.scratchExpiredProjectileIds.Clear();
+                projectilesState.scratchRemoteProjectileStates.Clear();
+                projectilesState.remoteProjectileTickActive = false;
             }
         }
 
@@ -360,25 +360,25 @@ namespace EtgMultiplayer
             ProjectileResourceKey candidate = new ProjectileResourceKey(guid, state.template, state.kind,
                 state.module, state.variant);
             ProjectileResourceKey indexed;
-            if (ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(candidate))
+            if (projectilesState.ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(candidate))
             {
                 key = indexed;
                 return true;
             }
-            if (ownerResourceKeys.Count >= OwnerResourceIndexCapacity && !ownerResourceKeys.ContainsKey(state.owner))
+            if (projectilesState.ownerResourceKeys.Count >= OwnerResourceIndexCapacity && !projectilesState.ownerResourceKeys.ContainsKey(state.owner))
             {
                 // Bounded: the association index is an optimisation, never the
                 // identity.  Dropping the oldest alias cannot change resolution.
                 int count = 0;
-                foreach (int owner in ownerResourceKeys.Keys)
+                foreach (int owner in projectilesState.ownerResourceKeys.Keys)
                 {
-                    scratchResourceOwners[count++] = owner;
-                    if (count == scratchResourceOwners.Length) break;
+                    projectilesState.scratchResourceOwners[count++] = owner;
+                    if (count == projectilesState.scratchResourceOwners.Length) break;
                 }
-                for (int i = 0; i < count; i++) ownerResourceKeys.Remove(scratchResourceOwners[i]);
+                for (int i = 0; i < count; i++) projectilesState.ownerResourceKeys.Remove(projectilesState.scratchResourceOwners[i]);
             }
-            ownerResourceKeys[state.owner] = candidate;
-            ownerResourceIndexSize = ownerResourceKeys.Count;
+            projectilesState.ownerResourceKeys[state.owner] = candidate;
+            projectilesState.ownerResourceIndexSize = projectilesState.ownerResourceKeys.Count;
             key = candidate;
             return true;
         }
@@ -397,14 +397,14 @@ namespace EtgMultiplayer
             ProjectileResourceKey cacheKey;
             bool named = ResolveResourceKey(state, out cacheKey);
             Projectile cached;
-            if (named && enemyBulletTemplates.TryGetValue(cacheKey, out cached) && cached != null) return cached;
+            if (named && projectilesState.enemyBulletTemplates.TryGetValue(cacheKey, out cached) && cached != null) return cached;
             // 陷阱/建筑类炮塔的弹丸（owner 家族 + 32 位内容指纹）。放在敌人那一路**之后**：
             // 万一真有敌人拿到 `0xFFFF` 这个 id，它自己的 bank 解析先跑，只有解析不出来才落到这里。
             if (IsTrapOwner(state.owner))
             {
                 Projectile trapPrefab = LookupTrapBulletPrefab(state);
                 if (trapPrefab == null && EnsureTrapBulletIndex()) trapPrefab = LookupTrapBulletPrefab(state);
-                if (trapPrefab == null) trapBulletIndexMisses++;
+                if (trapPrefab == null) projectilesState.trapBulletIndexMisses++;
                 return trapPrefab;
             }
             if (state.kind == 0)
@@ -431,7 +431,7 @@ namespace EtgMultiplayer
                     // Glitch DoubleBeholster duplicates tentacles. Select the same prefab
                     // the authority selected, not whichever duplicate Unity enumerated first.
                     NetworkProjectile sourceState;
-                    if (hostProjectiles.TryGetValue(state.id, out sourceState))
+                    if (projectilesState.hostProjectiles.TryGetValue(state.id, out sourceState))
                         RememberBulletTemplate(sourceState, overridePrefab);
                 }
                 return overridePrefab;
@@ -447,11 +447,11 @@ namespace EtgMultiplayer
             if (guid == null) guid = DeadEnemyGuid(ownerId);
             if (guid == null) return null;
             AIActor cached;
-            if (enemyTemplateCache.TryGetValue(guid, out cached)) return cached;
+            if (projectilesState.enemyTemplateCache.TryGetValue(guid, out cached)) return cached;
             AIActor prefab = null;
             try { prefab = ResolveEnemyResourcePrefab(guid); } catch { }
             if (prefab == null) return null;
-            enemyTemplateCache[guid] = prefab;
+            projectilesState.enemyTemplateCache[guid] = prefab;
             return prefab;
         }
 
@@ -461,14 +461,14 @@ namespace EtgMultiplayer
         {
             if (state.replicaGeneration != generation || state.id != id || !ReferenceEquals(state.projectile, projectile))
                 return false;
-            var states = staged ? preparedProjectiles : remoteProjectiles;
-            var ids = staged ? preparedProjectileIds : remoteProjectileIds;
+            var states = staged ? projectilesState.preparedProjectiles : projectilesState.remoteProjectiles;
+            var ids = staged ? projectilesState.preparedProjectileIds : projectilesState.remoteProjectileIds;
             NetworkProjectile current;
             uint mapped;
             if (!states.TryGetValue(id, out current) || !ReferenceEquals(current, state)) return false;
             bool paired = ids.TryGetValue(projectile, out mapped) && mapped == id;
-            if (paired && projectile != null && watchedProjectiles.Contains(projectile)
-                && replicaRangeOverrides.ContainsKey(projectile)) return true;
+            if (paired && projectile != null && projectilesState.watchedProjectiles.Contains(projectile)
+                && projectilesState.replicaRangeOverrides.ContainsKey(projectile)) return true;
 
             // Unlink only this stale pair. Never destroy, restart or reset the next borrow.
             states.Remove(id);
@@ -499,9 +499,9 @@ namespace EtgMultiplayer
         private bool CreateRemoteProjectileCore(NetworkProjectile state, bool staged)
         {
             if (auditNoReplicaCreation) return true;
-            if (removedProjectileIds.Contains(state.id))
+            if (projectilesState.removedProjectileIds.Contains(state.id))
             {
-                projectileCreateTombstoneSkips++;
+                projectilesState.projectileCreateTombstoneSkips++;
                 return true;
             }
             // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
@@ -551,11 +551,11 @@ namespace EtgMultiplayer
             if (prefab == null)
             {
                 ProjectileResourceKey key;
-                if (!ResolveResourceKey(state, out key) || !enemyBulletTemplates.TryGetValue(key, out prefab)
+                if (!ResolveResourceKey(state, out key) || !projectilesState.enemyBulletTemplates.TryGetValue(key, out prefab)
                     || prefab == null)
                 {
                     // 陷阱家族的 owner 不是敌人 id（见 `TrapOwnerFamily`）：没有实体描述符可要。
-                    if (IsTrapOwner(state.owner)) trapBulletIndexMisses++;
+                    if (IsTrapOwner(state.owner)) projectilesState.trapBulletIndexMisses++;
                     else missingEnemyIds.Add(state.owner);
                     if (staged) ReleaseBirthGroupMember(state, true);
                     return false;
@@ -566,23 +566,23 @@ namespace EtgMultiplayer
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, createStarted))
             {
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
-                if (staged) birthGroupLastCreateDeferred = true;
+                if (staged) projectilesState.birthGroupLastCreateDeferred = true;
                 return false;
             }
-            if (fromTerminalCache || !liveOwner) deadOwnerBulletSpawns++;
+            if (fromTerminalCache || !liveOwner) projectilesState.deadOwnerBulletSpawns++;
             workGovernor.Enter(FrameWorkGovernor.PhaseCreate, createStarted);
             GameObject go = null;
             uint spawnId = state.id, generation = 0;
             Projectile borrowed = null;
             try
             {
-                if (remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
+                if (projectilesState.remoteProjectiles.ContainsKey(state.id)) DestroyRemoteProjectile(state.id, false);
                 float spawnX, spawnY, spawnZ;
-                Vector3 spawnPosition = state.motion.TrySample(replicaPresentationTime,
+                Vector3 spawnPosition = state.motion.TrySample(projectilesState.replicaPresentationTime,
                     out spawnX, out spawnY, out spawnZ) ? new Vector3(spawnX, spawnY, spawnZ) : state.position;
                 if (!SourceClock.Legacy && state.motion.Count > 0)
                 {
-                    state.clock.Align(SourceClock.InitialDisplayTime(replicaPresentationTime, Time.unscaledTime));
+                    state.clock.Align(SourceClock.InitialDisplayTime(projectilesState.replicaPresentationTime, Time.unscaledTime));
                     state.clock.SampleTarget(ref state.motion, RemoteProjectileExtrapolationLimit,
                         state.velocity.x, state.velocity.y, out spawnX, out spawnY, out spawnZ);
                     spawnPosition = new Vector3(spawnX, spawnY, spawnZ);
@@ -655,13 +655,13 @@ namespace EtgMultiplayer
                 if (staged)
                 {
                     // 准备期不进 live 映射（§22.1①）；反射投影延后到 commit（§19.3-R3）。
-                    preparedProjectiles[state.id] = state;
-                    preparedProjectileIds[projectile] = state.id;
+                    projectilesState.preparedProjectiles[state.id] = state;
+                    projectilesState.preparedProjectileIds[projectile] = state.id;
                 }
                 else
                 {
-                    remoteProjectiles[state.id] = state;
-                    remoteProjectileIds[projectile] = state.id;
+                    projectilesState.remoteProjectiles[state.id] = state;
+                    projectilesState.remoteProjectileIds[projectile] = state.id;
                     RememberClientReflectionProjection(projectile, state.id);
                 }
                 if (!corpse && IsTrapOwner(state.owner) && state.kind != RoomChallengeProjectileKind && state.kind != ForgeHammerProjectileKind)
@@ -669,11 +669,11 @@ namespace EtgMultiplayer
                     // 陷阱家族复制体都计入 materialize 计数（[env-vis trap] 的 hostShots/replicaTotal
                     // 关系式保持成立）；但只有 bank 类（炮塔/LotJ/四柱）才更新炮塔 authority 窗口：
                     // 机关模块弹不是炮塔开火，不能把它的 fail-open 抑制门撑开（#73 D6 修订）。
-                    clientTrapReplicas++;
+                    projectilesState.clientTrapReplicas++;
                     if (TrapBulletKindOf(TrapBulletHash(state)) == TrapBulletKindModule)
-                        clientTrapModuleReplicas++;
+                        projectilesState.clientTrapModuleReplicas++;
                     else
-                        trapAuthoritySeenAt = Time.unscaledTime;
+                        projectilesState.trapAuthoritySeenAt = Time.unscaledTime;
                 }
                 if (!staged)
                 {
@@ -747,9 +747,9 @@ namespace EtgMultiplayer
                 if (auditNoReplicaProjectile) projectile.enabled = false;
                 if (auditNoReplicaRender)
                 {
-                    go.GetComponentsInChildren<Renderer>(true, scratchProjectileRenderers);
-                    for (int i = 0; i < scratchProjectileRenderers.Count; i++) scratchProjectileRenderers[i].enabled = false;
-                    scratchProjectileRenderers.Clear();
+                    go.GetComponentsInChildren<Renderer>(true, projectilesState.scratchProjectileRenderers);
+                    for (int i = 0; i < projectilesState.scratchProjectileRenderers.Count; i++) projectilesState.scratchProjectileRenderers[i].enabled = false;
+                    projectilesState.scratchProjectileRenderers.Clear();
                 }
                 if ((auditNoReplicaProjectile || auditNoReplicaAnimator || auditNoReplicaRender
                     || auditNoReplicaRigidbody) && !auditLogged)
@@ -765,10 +765,10 @@ namespace EtgMultiplayer
                 // skipped and never listed, so a parked object keeps the shape it was
                 // borrowed in instead of having every disabled component switched on.
                 List<MonoBehaviour> disabled = BeginDisabledComponentTracking(projectile);
-                go.GetComponentsInChildren<MonoBehaviour>(true, scratchProjectileBehaviours);
-                for (int index = 0; index < scratchProjectileBehaviours.Count; index++)
+                go.GetComponentsInChildren<MonoBehaviour>(true, projectilesState.scratchProjectileBehaviours);
+                for (int index = 0; index < projectilesState.scratchProjectileBehaviours.Count; index++)
                 {
-                    MonoBehaviour behavior = scratchProjectileBehaviours[index];
+                    MonoBehaviour behavior = projectilesState.scratchProjectileBehaviours[index];
                     if (!(behavior is Projectile) && !(behavior is SpeculativeRigidbody)
                         && !(behavior is tk2dBaseSprite) && behavior.enabled)
                     {
@@ -777,9 +777,9 @@ namespace EtgMultiplayer
                     }
                 }
                 if (auditNoReplicaAnimator)
-                    for (int index = 0; index < scratchProjectileBehaviours.Count; index++)
-                        if (scratchProjectileBehaviours[index] is tk2dSpriteAnimator) scratchProjectileBehaviours[index].enabled = false;
-                scratchProjectileBehaviours.Clear();
+                    for (int index = 0; index < projectilesState.scratchProjectileBehaviours.Count; index++)
+                        if (projectilesState.scratchProjectileBehaviours[index] is tk2dSpriteAnimator) projectilesState.scratchProjectileBehaviours[index].enabled = false;
+                projectilesState.scratchProjectileBehaviours.Clear();
                 if (!ReplicaBorrowCurrent(state, spawnId, generation, projectile, staged)) return false;
                 if (!staged) StartRemoteProjectilePresentation(projectile);
                 if (staged)
@@ -810,27 +810,27 @@ namespace EtgMultiplayer
                 if (auditNoReplicaRigidbody)
                 {
                     projectile.specRigidbody.enabled = false;
-                    go.GetComponentsInChildren<Collider>(true, scratchProjectileColliders);
-                    for (int i = 0; i < scratchProjectileColliders.Count; i++) scratchProjectileColliders[i].enabled = false;
-                    scratchProjectileColliders.Clear();
+                    go.GetComponentsInChildren<Collider>(true, projectilesState.scratchProjectileColliders);
+                    for (int i = 0; i < projectilesState.scratchProjectileColliders.Count; i++) projectilesState.scratchProjectileColliders[i].enabled = false;
+                    projectilesState.scratchProjectileColliders.Clear();
                 }
                 projectile.specRigidbody.Velocity = visualOnlyReplicas ? Vector2.zero : initialVelocity;
                 state.committedFrame = Time.frameCount;
                 if (visualOnlyReplicas)
                 {
                     projectile.specRigidbody.enabled = false;
-                    scratchProjectileRigidbodies.Clear();
-                    go.GetComponentsInChildren<Rigidbody2D>(true, scratchProjectileRigidbodies);
-                    for (int i = 0; i < scratchProjectileRigidbodies.Count; i++)
-                        if (scratchProjectileRigidbodies[i] != null) scratchProjectileRigidbodies[i].simulated = false;
-                    scratchProjectileRigidbodies.Clear();
+                    projectilesState.scratchProjectileRigidbodies.Clear();
+                    go.GetComponentsInChildren<Rigidbody2D>(true, projectilesState.scratchProjectileRigidbodies);
+                    for (int i = 0; i < projectilesState.scratchProjectileRigidbodies.Count; i++)
+                        if (projectilesState.scratchProjectileRigidbodies[i] != null) projectilesState.scratchProjectileRigidbodies[i].simulated = false;
+                    projectilesState.scratchProjectileRigidbodies.Clear();
                     projectile.enabled = false;
                 }
                 return true;
             }
             catch (Exception e)
             {
-                projectileCreationFailures++;
+                projectilesState.projectileCreationFailures++;
                 if (!ReferenceEquals(borrowed, null)
                     && !ReplicaBorrowCurrent(state, spawnId, generation, borrowed, staged)) return false;
                 RestoreProjectileRange(state.projectile);
@@ -840,20 +840,20 @@ namespace EtgMultiplayer
                 {
                     // prepare 失败：不写永久墓碑/不 QueueContact/不登记租约（§19.3-F4/F3）；
                     // F4 隐藏项先恢复，半初始化对象按既有"原生状态未知"口径销毁、不归还池。
-                    preparedProjectiles.Remove(state.id);
+                    projectilesState.preparedProjectiles.Remove(state.id);
                     if (!ReferenceEquals(state.projectile, null))
                     {
-                        preparedProjectileIds.Remove(state.projectile);
+                        projectilesState.preparedProjectileIds.Remove(state.projectile);
                         ForgetPooledProjectileState(state.projectile);
                     }
                     AbandonPreparedHideState(state.id, state.projectile);
                     if (go != null) UnityEngine.Object.Destroy(go);
                     state.projectile = null;
-                    birthGroupPrepareFailures++;
+                    projectilesState.birthGroupPrepareFailures++;
                     return false;
                 }
                 NetworkProjectile current;
-                if (remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
+                if (projectilesState.remoteProjectiles.TryGetValue(state.id, out current) && ReferenceEquals(current, state))
                 {
                     // A half-initialised object must never go back to the pool: its native
                     // state is unknown (Start already threw), so it is destroyed rather
@@ -862,10 +862,10 @@ namespace EtgMultiplayer
                     if (!ReferenceEquals(state.projectile, null))
                     {
                         StopRemoteProjectilePresentation(state.projectile, false, 0);
-                        remoteProjectileIds.Remove(state.projectile);
+                        projectilesState.remoteProjectileIds.Remove(state.projectile);
                         ForgetPooledProjectileState(state.projectile);
                     }
-                    remoteProjectiles.Remove(state.id);
+                    projectilesState.remoteProjectiles.Remove(state.id);
                     if (!ReferenceEquals(state.projectile, null))
                         UnityEngine.Object.Destroy(state.projectile.gameObject);
                 }
@@ -1153,9 +1153,9 @@ namespace EtgMultiplayer
             {
                 uint id = BitConverter.ToUInt32(packet, 8);
                 NetworkProjectile state;
-                if (!remoteProjectiles.TryGetValue(id, out state)
-                    && !pendingProjectiles.TryGetValue(id, out state)
-                    && !preparedProjectiles.TryGetValue(id, out state)) state = null;
+                if (!projectilesState.remoteProjectiles.TryGetValue(id, out state)
+                    && !projectilesState.pendingProjectiles.TryGetValue(id, out state)
+                    && !projectilesState.preparedProjectiles.TryGetValue(id, out state)) state = null;
                 if (state != null && (packet[7] & 56) != 0)
                 {
                     state.terminalCollision = new RemoteProjectileCollision {
@@ -1180,28 +1180,28 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             NetworkProjectile pending = null;
             NetworkProjectile prepared = null;
-            bool known = remoteProjectiles.TryGetValue(id, out state)
-                || pendingProjectiles.TryGetValue(id, out pending)
-                || preparedProjectiles.TryGetValue(id, out prepared);
+            bool known = projectilesState.remoteProjectiles.TryGetValue(id, out state)
+                || projectilesState.pendingProjectiles.TryGetValue(id, out pending)
+                || projectilesState.preparedProjectiles.TryGetValue(id, out prepared);
             if (tombstone)
             {
                 // #920：可靠 remove 是生命周期终点，未知 id 也入墓碑；已结束短命弹不再危险补首显。
                 // 保留已有纯终点效果/投影退休路径，不恢复权威活体；集合沿用楼层/会话清理。
-                removedProjectileIds.Add(id);
-                if (!known) projectileUnknownRemovals++;
+                projectilesState.removedProjectileIds.Add(id);
+                if (!known) projectilesState.projectileUnknownRemovals++;
                 if (pending != null && pending.birthGroupKey != 0u)
-                    birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
+                    projectilesState.birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
                 else if (prepared != null)
                 {
-                    birthGroupLedger.NoteCommitTombstoned(prepared.birthGroupKey, id, Time.unscaledTime);
+                    projectilesState.birthGroupLedger.NoteCommitTombstoned(prepared.birthGroupKey, id, Time.unscaledTime);
                     ReplayPreparedRemoteProjectileTerminal(id, prepared, terminalEffects);
                     AbandonPreparedProjectile(prepared, false);
                 }
             }
             RetireMineFlayerTrail(id);
             ForgetMeduziProjectileVisual(id);
-            pendingProjectiles.Remove(id);
-            if (!known || !remoteProjectiles.TryGetValue(id, out state))
+            projectilesState.pendingProjectiles.Remove(id);
+            if (!known || !projectilesState.remoteProjectiles.TryGetValue(id, out state))
             {
                 ReturnClientNetworkProjectile(pending);
                 return;
@@ -1211,7 +1211,7 @@ namespace EtgMultiplayer
             // the host did tell us about this projectile, so it must remain a
             // retired projection instead of becoming locally authoritative.
             RememberClientReflectionProjection(state.projectile, id);
-            if (!ReferenceEquals(state.projectile, null)) remoteProjectileIds.Remove(state.projectile);
+            if (!ReferenceEquals(state.projectile, null)) projectilesState.remoteProjectileIds.Remove(state.projectile);
             // Issue #25 / g178: hand the object back to the engine pool instead of
             // destroying it.  SpawnManager.Despawn broadcasts OnDespawned (so the native
             // Projectile.OnDespawned -> Cleanup runs and the object is deactivated and
@@ -1227,9 +1227,9 @@ namespace EtgMultiplayer
             {
                 retired.LastReflectedSlashId = 0;
                 retired.IsReflectedBySword = false;
-                if (cachedOnNetworkProjectileDestroyed != null)
-                    retired.OnDestruction -= cachedOnNetworkProjectileDestroyed;
-                watchedProjectiles.Remove(retired);
+                if (projectilesState.cachedOnNetworkProjectileDestroyed != null)
+                    retired.OnDestruction -= projectilesState.cachedOnNetworkProjectileDestroyed;
+                projectilesState.watchedProjectiles.Remove(retired);
             }
             DrawSmoothing.Clear(retired);
             StopRemoteProjectilePresentation(retired, tombstone, terminalEffects);
@@ -1237,7 +1237,7 @@ namespace EtgMultiplayer
             RestoreReusedComponentState(retired);
             if (retired != null && !TryReturnProjectileToPool(retired))
                 UnityEngine.Object.Destroy(retired.gameObject);
-            remoteProjectiles.Remove(id);
+            projectilesState.remoteProjectiles.Remove(id);
             ReturnClientNetworkProjectile(state);
         }
 
@@ -1246,45 +1246,45 @@ namespace EtgMultiplayer
         // pruned lazily so it can never suppress an unrelated later create.
         private void RememberLateCreateProjectile(uint id)
         {
-            projectileUnknownRemovals++;
+            projectilesState.projectileUnknownRemovals++;
             PruneLateCreateProjectiles();
             float existing;
-            if (lateCreateProjectileIds.TryGetValue(id, out existing))
+            if (projectilesState.lateCreateProjectileIds.TryGetValue(id, out existing))
             {
                 // #70 momus-70b: a repeated unknown remove for the same id only refreshes the deadline;
                 // re-enqueueing it would break the queue's deadline order and leave duplicate entries.
-                lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
+                projectilesState.lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
                 return;
             }
             // Strict capacity: dequeue until one entry really leaves the map, so stale/duplicate queue
             // entries can never let the set grow past LateCreateProjectileCapacity.
-            while (lateCreateProjectileIds.Count >= LateCreateProjectileCapacity
-                && lateCreateProjectileOrder.Count > 0)
+            while (projectilesState.lateCreateProjectileIds.Count >= LateCreateProjectileCapacity
+                && projectilesState.lateCreateProjectileOrder.Count > 0)
             {
-                uint oldest = lateCreateProjectileOrder.Dequeue();
-                if (lateCreateProjectileIds.Remove(oldest)) projectileLateCreateExpired++;
+                uint oldest = projectilesState.lateCreateProjectileOrder.Dequeue();
+                if (projectilesState.lateCreateProjectileIds.Remove(oldest)) projectilesState.projectileLateCreateExpired++;
             }
-            lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
-            lateCreateProjectileOrder.Enqueue(id);
+            projectilesState.lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
+            projectilesState.lateCreateProjectileOrder.Enqueue(id);
         }
 
         private void PruneLateCreateProjectiles()
         {
-            if (lateCreateProjectileOrder.Count == 0) return;
+            if (projectilesState.lateCreateProjectileOrder.Count == 0) return;
             float now = Time.unscaledTime;
-            while (lateCreateProjectileOrder.Count > 0)
+            while (projectilesState.lateCreateProjectileOrder.Count > 0)
             {
-                uint head = lateCreateProjectileOrder.Peek();
+                uint head = projectilesState.lateCreateProjectileOrder.Peek();
                 float deadline;
-                if (!lateCreateProjectileIds.TryGetValue(head, out deadline))
+                if (!projectilesState.lateCreateProjectileIds.TryGetValue(head, out deadline))
                 {
-                    lateCreateProjectileOrder.Dequeue();
+                    projectilesState.lateCreateProjectileOrder.Dequeue();
                     continue;
                 }
                 if (deadline > now) break;
-                lateCreateProjectileOrder.Dequeue();
-                lateCreateProjectileIds.Remove(head);
-                projectileLateCreateExpired++;
+                projectilesState.lateCreateProjectileOrder.Dequeue();
+                projectilesState.lateCreateProjectileIds.Remove(head);
+                projectilesState.projectileLateCreateExpired++;
             }
         }
 
@@ -1294,13 +1294,13 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin inst = Instance;
             if (inst == null) return null;
-            return "tombstoneSkips=" + inst.projectileTombstoneSkips
-                + ";createTombstoneSkips=" + inst.projectileCreateTombstoneSkips
-                + ";unknownRemovals=" + inst.projectileUnknownRemovals
-                + ";lateCreateAttempted=" + inst.projectileLateCreateAttempted
-                + ";lateCreateRecovered=" + inst.projectileLateCreateRecovered
-                + ";lateCreateExpired=" + inst.projectileLateCreateExpired
-                + ";lateCreatePending=" + inst.lateCreateProjectileIds.Count;
+            return "tombstoneSkips=" + inst.projectilesState.projectileTombstoneSkips
+                + ";createTombstoneSkips=" + inst.projectilesState.projectileCreateTombstoneSkips
+                + ";unknownRemovals=" + inst.projectilesState.projectileUnknownRemovals
+                + ";lateCreateAttempted=" + inst.projectilesState.projectileLateCreateAttempted
+                + ";lateCreateRecovered=" + inst.projectilesState.projectileLateCreateRecovered
+                + ";lateCreateExpired=" + inst.projectilesState.projectileLateCreateExpired
+                + ";lateCreatePending=" + inst.projectilesState.lateCreateProjectileIds.Count;
         }
 
         private void RememberBulletTemplate(NetworkProjectile state, Projectile prefab)
@@ -1309,8 +1309,8 @@ namespace EtgMultiplayer
             if (prefab == null) return;
             ProjectileResourceKey key;
             if (!ResolveResourceKey(state, out key)) return;
-            if (enemyBulletTemplates.Count >= EnemyBulletTemplateCapacity
-                && !enemyBulletTemplates.ContainsKey(key))
+            if (projectilesState.enemyBulletTemplates.Count >= EnemyBulletTemplateCapacity
+                && !projectilesState.enemyBulletTemplates.ContainsKey(key))
             {
                 // Bounded, but never by deleting half the table (plan 8.2 step 5):
                 // templates a live or pending projectile still needs are pinned, and
@@ -1319,38 +1319,38 @@ namespace EtgMultiplayer
                 // reference counts can never drift or go negative.
                 int liveRefs, pendingRefs;
                 HashSet<ProjectileResourceKey> pinned = ReferencedResourceKeys(out liveRefs, out pendingRefs);
-                if (evictionKeys == null)
+                if (projectilesState.evictionKeys == null)
                 {
-                    evictionKeys = new ProjectileResourceKey[EnemyBulletTemplateCapacity];
-                    evictionUse = new float[EnemyBulletTemplateCapacity];
-                    evictionRefs = new int[EnemyBulletTemplateCapacity];
+                    projectilesState.evictionKeys = new ProjectileResourceKey[EnemyBulletTemplateCapacity];
+                    projectilesState.evictionUse = new float[EnemyBulletTemplateCapacity];
+                    projectilesState.evictionRefs = new int[EnemyBulletTemplateCapacity];
                 }
                 int index = 0;
-                foreach (KeyValuePair<ProjectileResourceKey, Projectile> entry in enemyBulletTemplates)
+                foreach (KeyValuePair<ProjectileResourceKey, Projectile> entry in projectilesState.enemyBulletTemplates)
                 {
                     float used;
-                    if (!enemyBulletTemplateUse.TryGetValue(entry.Key, out used)) used = -1f;
-                    evictionKeys[index] = entry.Key;
-                    evictionUse[index] = used;
-                    evictionRefs[index++] = pinned.Contains(entry.Key) ? 1 : 0;
+                    if (!projectilesState.enemyBulletTemplateUse.TryGetValue(entry.Key, out used)) used = -1f;
+                    projectilesState.evictionKeys[index] = entry.Key;
+                    projectilesState.evictionUse[index] = used;
+                    projectilesState.evictionRefs[index++] = pinned.Contains(entry.Key) ? 1 : 0;
                 }
-                int victim = ProjectileTemplateCachePolicy.SelectVictim(evictionKeys, evictionUse, evictionRefs);
+                int victim = ProjectileTemplateCachePolicy.SelectVictim(projectilesState.evictionKeys, projectilesState.evictionUse, projectilesState.evictionRefs);
                 if (victim < 0)
                 {
                     // The caller already resolved this spawn. Skip caching it, not the spawn.
-                    enemyBulletTemplatePinned++;
+                    projectilesState.enemyBulletTemplatePinned++;
                     return;
                 }
-                ProjectileResourceKey evicted = evictionKeys[victim];
-                enemyBulletTemplates.Remove(evicted);
-                enemyBulletTemplateUse.Remove(evicted);
-                enemyBulletTemplateEvictions++;
+                ProjectileResourceKey evicted = projectilesState.evictionKeys[victim];
+                projectilesState.enemyBulletTemplates.Remove(evicted);
+                projectilesState.enemyBulletTemplateUse.Remove(evicted);
+                projectilesState.enemyBulletTemplateEvictions++;
             }
-            enemyBulletTemplates[key] = prefab;
-            enemyBulletTemplateUse[key] = Time.unscaledTime;
+            projectilesState.enemyBulletTemplates[key] = prefab;
+            projectilesState.enemyBulletTemplateUse[key] = Time.unscaledTime;
             ProjectileResourceKey indexed;
-            if (ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(key))
-                ownerResourceKeys[state.owner] = key;
+            if (projectilesState.ownerResourceKeys.TryGetValue(state.owner, out indexed) && indexed.Equals(key))
+                projectilesState.ownerResourceKeys[state.owner] = key;
             // Telemetry is *not* refreshed here: at this point the state is not yet
             // in remoteProjectiles and the caller has not removed it from
             // pendingProjectiles, so a refresh would publish a half-registered
@@ -1367,34 +1367,34 @@ namespace EtgMultiplayer
         {
             int liveRefs, pendingRefs;
             ReferencedResourceKeys(out liveRefs, out pendingRefs);
-            enemyBulletTemplateResources = enemyBulletTemplates.Count;
-            enemyBulletTemplateLiveRefs = liveRefs;
-            enemyBulletTemplatePendingRefs = pendingRefs;
-            ownerResourceIndexSize = ownerResourceKeys.Count;
+            projectilesState.enemyBulletTemplateResources = projectilesState.enemyBulletTemplates.Count;
+            projectilesState.enemyBulletTemplateLiveRefs = liveRefs;
+            projectilesState.enemyBulletTemplatePendingRefs = pendingRefs;
+            projectilesState.ownerResourceIndexSize = projectilesState.ownerResourceKeys.Count;
         }
 
         // R5 (8.2.5): pinning comes from the maps that own the objects, keyed by
         // resource, so two identical owners pin the same entry once.
         private HashSet<ProjectileResourceKey> ReferencedResourceKeys(out int liveRefs, out int pendingRefs)
         {
-            scratchReferencedResources.Clear();
+            projectilesState.scratchReferencedResources.Clear();
             liveRefs = 0;
             pendingRefs = 0;
-            foreach (KeyValuePair<uint, NetworkProjectile> entry in remoteProjectiles)
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in projectilesState.remoteProjectiles)
             {
                 ProjectileResourceKey key;
-                if (!ResolveResourceKey(entry.Value, out key) || !enemyBulletTemplates.ContainsKey(key)) continue;
-                scratchReferencedResources.Add(key);
+                if (!ResolveResourceKey(entry.Value, out key) || !projectilesState.enemyBulletTemplates.ContainsKey(key)) continue;
+                projectilesState.scratchReferencedResources.Add(key);
                 liveRefs++;
             }
-            foreach (KeyValuePair<uint, NetworkProjectile> entry in pendingProjectiles)
+            foreach (KeyValuePair<uint, NetworkProjectile> entry in projectilesState.pendingProjectiles)
             {
                 ProjectileResourceKey key;
-                if (!ResolveResourceKey(entry.Value, out key) || !enemyBulletTemplates.ContainsKey(key)) continue;
-                scratchReferencedResources.Add(key);
+                if (!ResolveResourceKey(entry.Value, out key) || !projectilesState.enemyBulletTemplates.ContainsKey(key)) continue;
+                projectilesState.scratchReferencedResources.Add(key);
                 pendingRefs++;
             }
-            return scratchReferencedResources;
+            return projectilesState.scratchReferencedResources;
         }
     }
 }

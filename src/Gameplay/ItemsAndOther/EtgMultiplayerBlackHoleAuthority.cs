@@ -88,7 +88,7 @@ namespace EtgMultiplayer
             if (plugin.IsClient)
             {
                 Projectile projectile = other.projectile;
-                if (other.aiActor != null || (projectile != null && plugin.remoteProjectileIds.ContainsKey(projectile))) return false;
+                if (other.aiActor != null || (projectile != null && plugin.projectilesState.remoteProjectileIds.ContainsKey(projectile))) return false;
                 if (remote && (projectile == null || projectile.Owner != GameManager.Instance.PrimaryPlayer)) return false;
             }
             else __state = plugin.BeginEffectAttributionScope(remote ? view.Frame.Slot : 0);

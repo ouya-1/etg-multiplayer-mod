@@ -308,13 +308,13 @@ namespace EtgMultiplayer
             ClearMidRunJoinSlot(slot);
             midRunCatchUpPendingSlots.Add(slot);
             // Only genuine admissions pass here. A reconnect keeps its original cut.
-            if (damageCreditJoinWorld != activeItemAnswerGeneration)
+            if (activeEffectsState.damageCreditJoinWorld != activeEffectsState.activeItemAnswerGeneration)
             {
-                Array.Clear(damageCreditJoinTotals, 0, damageCreditJoinTotals.Length);
-                damageCreditJoinWorld = activeItemAnswerGeneration;
+                Array.Clear(activeEffectsState.damageCreditJoinTotals, 0, activeEffectsState.damageCreditJoinTotals.Length);
+                activeEffectsState.damageCreditJoinWorld = activeEffectsState.activeItemAnswerGeneration;
             }
-            damageCreditJoinTotals[slot] = damageCreditLedgerTotal;
-            damageCreditDirtySlots &= ~(1 << slot);
+            activeEffectsState.damageCreditJoinTotals[slot] = activeEffectsState.damageCreditLedgerTotal;
+            activeEffectsState.damageCreditDirtySlots &= ~(1 << slot);
             RetireActiveItemAnswersForRebind(slot, Guid.Empty);
             LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
         }

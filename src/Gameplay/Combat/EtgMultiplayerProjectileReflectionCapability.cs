@@ -12,7 +12,7 @@ namespace EtgMultiplayer
 
         private void UpdateProjectileReflectionLeasePrefetch()
         {
-            if (!IsClient || remoteProjectiles.Count == 0) return;
+            if (!IsClient || projectilesState.remoteProjectiles.Count == 0) return;
             int frame = UnityEngine.Time.frameCount;
             if (reflectionLeasePrefetchFrame == frame) return;
             reflectionLeasePrefetchFrame = frame;

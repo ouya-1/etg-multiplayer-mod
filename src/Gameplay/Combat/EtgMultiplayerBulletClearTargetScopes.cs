@@ -77,7 +77,7 @@ namespace EtgMultiplayer
                 && plugin.IsClient
                 && plugin.sessionStarted
                 && __instance != null
-                && plugin.remoteProjectileIds.TryGetValue(__instance, out id))
+                && plugin.projectilesState.remoteProjectileIds.TryGetValue(__instance, out id))
             {
                 __state = id;
             }
@@ -89,7 +89,7 @@ namespace EtgMultiplayer
             if (__state != 0u
                 && plugin != null
                 && plugin.IsClient
-                && !plugin.remoteProjectileIds.ContainsKey(__instance))
+                && !plugin.projectilesState.remoteProjectileIds.ContainsKey(__instance))
             {
                 plugin.QueueProjectileContact(__state, killedEarly);
             }
@@ -175,7 +175,7 @@ namespace EtgMultiplayer
             if (MasteryHiddenFloorRules.ShouldScopeClientBeamBulletClear(
                 plugin.IsClient,
                 plugin.sessionStarted,
-                __instance != null && plugin.remoteProjectileIds.ContainsKey(__instance),
+                __instance != null && plugin.projectilesState.remoteProjectileIds.ContainsKey(__instance),
                 primary != null && __0 != null && __0.Owner == primary))
             {
                 clientAuthoritativeBulletClearDepth++;
@@ -236,7 +236,7 @@ namespace EtgMultiplayer
             ProjectileResourceKey key;
             if (prefab == null && __instance.ResolveResourceKey(state, out key))
             {
-                __instance.enemyBulletTemplates.TryGetValue(key, out prefab);
+                __instance.projectilesState.enemyBulletTemplates.TryGetValue(key, out prefab);
             }
             if (prefab == null) return;
             if (MasteryHiddenFloorRules.ShouldRestoreClientShootableEnemyProjectileCollision(
@@ -267,7 +267,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 uint id;
-                if (!plugin.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
+                if (!plugin.projectilesState.remoteProjectileIds.TryGetValue(__instance, out id) || id == 0u) return;
                 SpeculativeRigidbody other = rigidbodyCollision.OtherRigidbody;
                 PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
                 if (primary == null) return;
@@ -310,7 +310,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || __state == null || __state.id == 0u) return;
-            bool destroyed = __instance == null || !plugin.remoteProjectileIds.ContainsKey(__instance);
+            bool destroyed = __instance == null || !plugin.projectilesState.remoteProjectileIds.ContainsKey(__instance);
             if (__state.isBlocker)
             {
                 if (destroyed)
@@ -363,7 +363,7 @@ namespace EtgMultiplayer
             }
             uint projId = unchecked((uint)id);
             NetworkProjectile state;
-            if (__instance.hostProjectiles.TryGetValue(projId, out state)
+            if (__instance.projectilesState.hostProjectiles.TryGetValue(projId, out state)
                 && state != null && state.projectile != null)
             {
                 state.projectile.projectileHitHealth -= damageSteps;

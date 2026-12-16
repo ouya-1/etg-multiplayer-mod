@@ -246,10 +246,10 @@ namespace EtgMultiplayer
         private void TickPlayerCheese()
         {
             TickCheeseSuckVisualPool();
-            if (IsClient && activeItemLocalCheeses.Count > 0)
+            if (IsClient && activeEffectsState.activeItemLocalCheeses.Count > 0)
             {
                 cheeseCleanupScratch.Clear();
-                foreach (KeyValuePair<CheeseWheelItem, uint> kv in activeItemLocalCheeses)
+                foreach (KeyValuePair<CheeseWheelItem, uint> kv in activeEffectsState.activeItemLocalCheeses)
                 {
                     if (kv.Key == null || !kv.Key.IsCurrentlyActive)
                         cheeseCleanupScratch.Add(kv.Key);
@@ -259,7 +259,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < cheeseCleanupScratch.Count; i++)
                     {
                         CheeseWheelItem ended = cheeseCleanupScratch[i];
-                        if (ended == null) activeItemLocalCheeses.Remove(ended);
+                        if (ended == null) activeEffectsState.activeItemLocalCheeses.Remove(ended);
                         else SendCheeseWheelLeaseEnd(ended);
                     }
                     cheeseCleanupScratch.Clear();

@@ -5,7 +5,8 @@ param([switch]$CheckBehavior)
 $ErrorActionPreference = 'Stop'
 $src = (Resolve-Path "$PSScriptRoot/../src").Path
 $files = @(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
-$envFile = Join-Path $src 'EtgMultiplayerEnvironment.cs'
+$envFile = Join-Path $src 'World\EtgMultiplayerEnvironment.cs'
+$envStateFile = Join-Path $src 'World\EtgMultiplayerEnvironmentState.cs'
 # Scan identifiers, not comments, string literals or the separate reset statistic.
 foreach ($file in $files) {
     $code = [IO.File]::ReadAllText($file.FullName)
@@ -14,14 +15,15 @@ foreach ($file in $files) {
     foreach ($token in $tree.GetRoot().DescendantTokens()) {
         if ($token.RawKind -ne [int][SyntaxKind]::IdentifierToken) { continue }
         if ($token.ValueText -ceq 'environmentRequestCounter' -or
-            ($token.ValueText -ceq 'environmentRequestCursor' -and $file.FullName -ne $envFile)) {
+            ($token.ValueText -ceq 'environmentRequestCursor' -and $file.FullName -ne $envFile -and $file.FullName -ne $envStateFile)) {
             $line = $token.GetLocation().GetLineSpan().StartLinePosition.Line + 1
             throw "Counter bypass: $($file.FullName):$line ($token)"
         }
     }
 }
 $envCode = [IO.File]::ReadAllText($envFile)
-if ($envCode -cnotmatch 'private readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor\s*=\s*new EtgMultiplayerEnvTransactionCursor\(\);' -or
+$envStateCode = [IO.File]::ReadAllText($envStateFile)
+if ($envStateCode -cnotmatch 'internal readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor\s*=\s*new EtgMultiplayerEnvTransactionCursor\(\);' -or
     $envCode -cnotmatch 'ResetEnvironmentRequestCursor\(\);') { throw 'Missing cursor owner or floor reset' }
 $pot = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/EtgMultiplayerCursePots.cs'))
 $log = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerRoomDamageControlSummons.cs'))
@@ -32,15 +34,21 @@ if (!$CheckBehavior) { return }
 
 # Compile just the real field, plugin methods and cursor in memory, with checked arithmetic.
 $cursor = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerEnvTransactionCursor.cs'))
-$members = [CSharpSyntaxTree]::ParseText($envCode).GetRoot().DescendantNodes() | Where-Object {
-    ($_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.Text -ceq 'environmentRequestCursor') -or
-    ($_ -is [MethodDeclarationSyntax] -and $_.Identifier.Text -cin
-        'ResolveEnvironmentTransaction','NextEnvironmentRequestId','PeekEnvironmentRequestId','ResetEnvironmentRequestCursor')
+$cursorField = [CSharpSyntaxTree]::ParseText($envStateCode).GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.Text -ceq 'environmentRequestCursor'
+}
+$methods = [CSharpSyntaxTree]::ParseText($envCode).GetRoot().DescendantNodes() | Where-Object {
+    $_ -is [MethodDeclarationSyntax] -and $_.Identifier.Text -cin
+        'ResolveEnvironmentTransaction','NextEnvironmentRequestId','PeekEnvironmentRequestId','ResetEnvironmentRequestCursor'
 }
 $fixture = @"
 namespace EtgMultiplayer {
+    internal sealed class EtgMultiplayerEnvironmentState {
+        $($cursorField -join [Environment]::NewLine)
+    }
     public sealed class CloseoutTest {
-        $($members -join [Environment]::NewLine)
+        private readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
+        $($methods -join [Environment]::NewLine)
         private void Exercise() {
             for (int i = 0; i < 16384; i++) {
                 ResetEnvironmentRequestCursor();

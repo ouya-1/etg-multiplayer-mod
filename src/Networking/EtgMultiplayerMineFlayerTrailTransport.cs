@@ -37,7 +37,7 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted || !CanCreateEnemyDummies()) return;
             MineFlayerTrailWire.Header header;
             if (!MineFlayerTrailWire.TryHeader(data, ProtocolRevision, out header)) return;
-            if (removedProjectileIds.Contains(header.ProjectileId))
+            if (projectilesState.removedProjectileIds.Contains(header.ProjectileId))
             {
                 RetireMineFlayerTrail(header.ProjectileId);
                 return;
@@ -75,7 +75,7 @@ namespace EtgMultiplayer
                 MineFlayerTrailStream stream = pair.Value;
                 MineFlayerTrailWire.Frame frame;
                 float received;
-                if (removedProjectileIds.Contains(id))
+                if (projectilesState.removedProjectileIds.Contains(id))
                 {
                     mineFlayerTrailReplay.Retire(id);
                     mineFlayerTrailStreamRemovals.Add(id);
@@ -93,7 +93,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 NetworkProjectile state;
-                if (!remoteProjectiles.TryGetValue(id, out state))
+                if (!projectilesState.remoteProjectiles.TryGetValue(id, out state))
                 {
                     // A complete visual may precede the projectile descriptor.
                     // Once bound, losing that exact replica is terminal.
