@@ -1490,6 +1490,7 @@ namespace EtgMultiplayer
                 foreach (int slot in remotePlayers.Keys) RemoveDoctorParticipant(slot);
                 ClearGhosts();
                 ClearRemotePlayers();
+                // A link drop retains the local ghost waiter and the journal for authenticated rebind.
                 ResetMidRunJoinState(preserveLocalGhostWait: true);
                 ResetMapTeleportPending();
                 EndClientBossIntro();
@@ -1536,6 +1537,19 @@ namespace EtgMultiplayer
             // 超时保留该连接的最后一份收发诊断。
             if (reason == "expired") DumpLinkLedger(old, reason);
             LogBoth("Connection " + reason + ": " + handle + " slot=" + old.assignedSlot);
+        }
+
+        // The transport owns these leases, not the saved participant or recovery journal.
+        private void ClearClientDisconnectExtras()
+        {
+            clientRecoveryHandshake = null;
+            RetireClientInventoryPreparation(clientInventoryPreparation);
+            ForceCleanupCheeseWheel(null, null);
+            ClearMinigameAuthority(true);
+            if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
+                GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
+            ClearBossCameraLeaseOnDisconnect();
+            ReleaseClientMechCamera();
         }
 
         private void CloseHostPeer(PeerHandle handle, string reason)

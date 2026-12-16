@@ -2217,7 +2217,10 @@ namespace EtgMultiplayer
                 TraceFloorTransition("continuation-prepare");
                 return;
             }
-            if (!PrepareRecoveryForFloorLoad())
+            // The recovery gate owns its inventory credential. Do not start native loading on a
+            // partial or retired preparation, even if the original destination was already ready.
+            FloorDescriptor recoveryDestination = currentFloorDescriptor;
+            if (!PrepareRecoveryForFloorLoad() || !ReferenceEquals(currentFloorDescriptor, recoveryDestination))
             {
                 TraceFloorTransition("recovery-prepare");
                 return;

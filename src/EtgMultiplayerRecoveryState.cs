@@ -111,6 +111,23 @@ namespace EtgMultiplayer
             public readonly List<int> mergedGuns = new List<int>();
         }
 
+        // A credential starts before the first native change. Only its owner can publish it.
+        private enum ClientInventoryPreparationPhase { Restoring, Prepared, Retired }
+
+        private sealed class ClientInventoryPreparation
+        {
+            public PlayerController player;
+            public object inventory, consumables;
+            public ClientRecoveryJournal journal;
+            public FloorDescriptor destination;
+            public Guid wire, run, participant, host;
+            public uint epoch;
+            public byte slot;
+            public int floor;
+            public byte[] bytes;
+            public ClientInventoryPreparationPhase phase;
+        }
+
         private sealed class RecoveryInventory
         {
             public byte character, flags;
