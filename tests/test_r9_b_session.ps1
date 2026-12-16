@@ -28,15 +28,16 @@ Plain (Join-Path $repo 'src')
 $r7 = Join-Path $PSScriptRoot 'test_r7_blanks_sync.ps1'
 Plain $r7
 $stubText = [IO.File]::ReadAllText($r7)
+$gates = & $r7 -ProjectPacketGates
 $inputs = 'Blanks','Protocol','ReliableStream','EffectProfiles' | ForEach-Object { Source $_ }
 $slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
 Plain $slotSource
 $inputs += $slotSource
 $fixture = Part R7 'using System;' 'private void SendWorldPacket('
 $fixture = $fixture.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
-    Replace('__FLIP__',(Part Environment 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
-    Replace('__WHOLE__',(Part Mod 'case MsgBlankUsed:' 'case MsgEnvironmentAck:')).
-    Replace('__RANGE__',(Part SimplePacketRange 'case MsgBlankUsed:' 'case MsgEnvironmentAck:')).
+    Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
+    Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
+    Replace('__PACKET_MEMBERS__',$gates.Members).
     Replace('byte revision = data[offset + 7];','byte revision = data[offset + 7], count = data[offset + 6];')
 $fixture += Part R7 'private static int checks;' 'private byte[] Packet('
 $fixture += Part Identity 'private bool AcceptWireSession(' '// The incarnation of this process'
@@ -277,10 +278,10 @@ $fixture += @'
         }
         public static int Main() {
             try {
-                Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403,"protocol");
+                Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 409,"protocol");
                 Rebind(false); Rebind(true); NestedSend();
                 long bytes = Warm();
-                Console.WriteLine("R9_B_SESSION checks={0} failures=0 warm=10000 allocatedBytes={1} wire=255 compat=403 native=false network=false",checks,bytes);
+                Console.WriteLine("R9_B_SESSION checks={0} failures=0 warm=10000 allocatedBytes={1} wire=255 compat=409 native=false network=false",checks,bytes);
                 return 0;
             } catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         }

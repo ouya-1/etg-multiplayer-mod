@@ -58,13 +58,10 @@ foreach ($m in @($protocol.Members; $units.Mod)) {
 }
 if ($constants.Revision -cne '255' -or $constants.CompatibilityRevision -cne '409' -or
     $constants.PluginVersion -cne '"0.409.1"') { throw 'Protocol or plugin version changed' }
-$complete = $units.Mod | Where-Object { $_.Identifier.ValueText -ceq 'IsCompletePacket' }
-$heartbeat = @($complete.Body.DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and 'case MsgHeartbeat:' -cin @($_.Labels | ForEach-Object ToString)
-})
-if ($heartbeat.Count -ne 1 -or $heartbeat[0].Statements.ToString() -cne 'return data.Length >= PacketSize;') {
-    throw 'Legacy heartbeat must accept a 24-byte base plus optional tails'
-}
+. (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
+$index = New-PacketDomainIndex
+$heartbeat = @(Get-PacketOuterCases $index (Get-PacketDomainValidator $index B01) | Where-Object Name -ceq 'MsgHeartbeat')
+if ($heartbeat.Count -ne 1) { throw 'Expected one heartbeat validator' }
 function Select-Code($unit, $include, $exclude = '') {
     $take = $include.Split(' ')
     $skip = $exclude.Split(' ')
@@ -83,13 +80,15 @@ $base = 'MaxPeers Magic MsgPlayerState MsgHeartbeat MsgIdentity MsgEnemySnap Pac
 $logging = 'Log applicationQuitting fileLog fileLogDirty fileLogFlushIn FileLogFlushSeconds LogBoth LogCritical TickFileLog WriteFileLog FlushFileLog DisableFileLog CloseFileLog NotePeerTrace'
 $types = 'TransportState ChannelId SendResult ReceiveResult DeliveryKind TransportSendPolicy DisconnectReason ITransport IReceiveBacklogProbe ILanDrainReceive IPeerConnectionProbe PeerHandle SteamBackendKind SteamTransportCapabilities'
 $code = @(
-    'using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.IO; using System.Reflection;'
+    'using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.IO; using System.Reflection; using System.Text;'
     Read-Unit ProjectileWire
     Read-Unit TransportPolicy
     'namespace EtgMultiplayer {'
+    $protocol.ToString()
     (Parse-Unit Transport).Members.Members | Where-Object { $_.Identifier.ValueText -cin $types.Split(' ') } | ForEach-Object ToString
     'public partial class EtgMultiplayerPlugin {'
     Select-Code Mod $base
+    New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
     Select-Code ModReceivePump '*' 'IsBudgetExemptDatagram'
     Select-Code ModNetworkHeartbeat '*' 'StartListen ApplyPendingConnectTarget ConnectionText ConnectionMatches'
     Select-Code ModLoggingShutdown $logging
@@ -314,6 +313,16 @@ $code = @(
         byte[] packet = p.heartbeatPacket;
         Check(heartbeatAttempts == 1 && poseTx == 0 && packet.Length == 45 && packet[4] == MsgHeartbeat &&
             BitConverter.ToUInt32(packet,24) == 7 && packet[36] == 1 && DisplayedPingMs(1) == 41, "foyer heartbeat");
+        // Receive validation accepts the legacy base and arbitrary optional tails.
+        Check(PacketSize == 24, "heartbeat base");
+        for (int length = 0; length <= WireProtocol.DatagramBudget + 1; length++) {
+            byte[] beat = new byte[length], padded = new byte[length + 18];
+            Array.Copy(packet, beat, Math.Min(length, packet.Length));
+            Buffer.BlockCopy(beat, 0, padded, 17, length);
+            bool expected = length >= 24;
+            Check(IsCompletePacket(beat) == expected && IsCompletePacket(padded, 17, length) == expected, "heartbeat validity");
+            CheckDomains(beat, padded, 17, expected, false);
+        }
         var client = new EtgMultiplayerPlugin { mySlot = 1 }; client.SetManualPeer(h);
         var remote = new Peer { hasPos = true, poseSeq = 42, lastPacketTime = .25f };
         client.remotePlayers[0] = remote;

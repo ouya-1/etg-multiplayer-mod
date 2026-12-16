@@ -11,6 +11,8 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
+$index = New-PacketDomainIndex
 function Source($name, $rev = '') {
     $file = "src/EtgMultiplayer$name.cs"
     if ($rev) {
@@ -70,7 +72,8 @@ public static class Test {
         Check(bytes==0, label);
     }
     public static int Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403
+        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403, "ad05db88 protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==409
             && WireProtocol.MaxInnerPayload==1164, "wire constants");
         Case("Duplicate + delayed index + Gun Soul history", delegate { Drill.Client.Topology(DrillRoomOperation.Duplicate); });
         Case("Fallback + delayed index + Gun Soul history", delegate { Drill.Client.Topology(DrillRoomOperation.Fallback); });
@@ -310,6 +313,9 @@ public class EtgMultiplayerPlugin {
     bool NativeFloorReady(int descriptor){return true;}
     void MarkHostCommittedRecoveryJournal(Guid g){}
     void SendHeartStorageFull(){}
+    void SendSharedKeySnapshotToPeer(PeerHandle p){}
+    void SendBlankBossCapSnapshotToPeer(PeerHandle p){}
+    int BlankBossFloorCap(){return 0;}
     void BeginDrillRoomReplay(Peer p){}
     void LogHostPeerFloorTiming(int n,float now){}
     void ReplayMeduziCorpseTerminals(int n){}
@@ -413,9 +419,6 @@ function Visual($ns,$rev) {
     $w = Source World $rev
     $f = Source Floors $rev
     $m = Source Mod $rev
-    $range = Source SimplePacketRange $rev
-    $low = Source LowWorldRange $rev
-    $validation = Source PacketValidation $rev
     $impl = $visual.Replace('__REV__',$ns)
     $impl = $impl.Replace('__TICK__',(Slice $f 'byte[] ready = BuildVisualFloorReady();' 'if (mySlot != 0 && !clientRecoveryRequired'))
     if ($u.Contains('public uint[] Bindings')) {
@@ -430,17 +433,26 @@ function Visual($ns,$rev) {
     $impl += Slice $w 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('
     $impl += Slice $u 'private void HandleCompatPersistentVisualUplink(' 'private void TickCompatPersistentVisuals('
     $impl += Member $u 'private void ClearCompatPersistentVisualSlot('
-    $raw = Slice $m 'private static bool IsCompletePacket(byte[] data)' 'case MsgReject:'
-    $impl += (Slice $raw 'private static bool IsCompletePacket(' 'case StateFrameCoalesceWire.Message:') + (Slice $m 'case MsgFloorReady:' 'case MsgReject:')
-    $impl += (Slice $m 'case MsgCompatPersistentVisual:' 'case MsgPlayerBattleStandardState:') + 'default:return false;}}'
-    $impl += Member $validation 'private static bool TryValidatePacketRange('
-    $impl += (Slice $validation 'private static bool TryValidatePacketShape(' 'case ProjectileReflectionTransportWire.Message:') +
-        (Slice $validation 'default:' 'if (opcode < 0xA0)') + 'return false;}}'
-    $impl += (Slice $range 'private static bool TryValidateSimplePacketRange(' 'case MsgRocketAck:') + 'default: valid=false;return false;}}'
-    $impl += (Slice $low 'private static bool TryValidateLowWorldRange(' 'case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:') +
-        (Slice $low 'case MsgCompatPersistentVisual:' 'case CompatWorldPointVfxWire.Message:') + 'default:valid=false;return false;}}'
+    if ($rev) {
+        # Only immutable pre-domain Git peers use their own original validators.
+        $range = Source SimplePacketRange $rev
+        $low = Source LowWorldRange $rev
+        $validation = Source PacketValidation $rev
+        $raw = Slice $m 'private static bool IsCompletePacket(byte[] data)' 'case MsgReject:'
+        $impl += (Slice $raw 'private static bool IsCompletePacket(' 'case StateFrameCoalesceWire.Message:') + (Slice $m 'case MsgFloorReady:' 'case MsgReject:')
+        $impl += (Slice $m 'case MsgCompatPersistentVisual:' 'case MsgPlayerBattleStandardState:') + 'default:return false;}}'
+        $impl += Member $validation 'private static bool TryValidatePacketRange('
+        $impl += (Slice $validation 'private static bool TryValidatePacketShape(' 'case ProjectileReflectionTransportWire.Message:') +
+            (Slice $validation 'default:' 'if (opcode < 0xA0)') + 'return false;}}'
+        $impl += (Slice $range 'private static bool TryValidateSimplePacketRange(' 'case MsgRocketAck:') + 'default: valid=false;return false;}}'
+        $impl += (Slice $low 'private static bool TryValidateLowWorldRange(' 'case ProjectileDescriptorWire.MsgEnemyTerminalDefinition:') +
+            (Slice $low 'case MsgCompatPersistentVisual:' 'case CompatWorldPointVfxWire.Message:') + 'default:valid=false;return false;}}'
+    } else {
+        $impl += Get-B09PacketProjection $index @{ B05='MsgFloorReady'; B03='MsgCompatPersistentVisual' }
+    }
     $impl + '}}' + [char]10 + $v.Substring($v.IndexOf('namespace EtgMultiplayer')).Replace('namespace EtgMultiplayer',"namespace $ns") + [char]10
 }
+$code += (Get-B09Wire403) + [char]10
 $code += Visual 'V1' 'f6cadc0b'
 $code += Visual 'R19' '019f7d0d'
 $code += Visual 'R22' $base
@@ -762,12 +774,12 @@ $code += Slice $gun '[System.Runtime.InteropServices.StructLayout(' 'private boo
 $code += Slice $gun 'private void ReceiveGunSoulWorldFrame(' 'private void ApplyGunSoulWorldRetirement('
 $code += Slice $gun 'private IEnumerator ReplayGunSoulWorldHistory(' 'private void TickGunSoulOnlineRecovery('
 $code += '}}' + [char]10 + (Slice (Source GunSoulResetWire) 'namespace EtgMultiplayer' '// Overlay each scalar') + '}}'
-$units = foreach ($u in 'DrillRoomWire','ProjectileWire') {
+$units = foreach ($u in 'DrillRoomWire','ProjectileWire','PacketSlice') {
     $path = Join-Path $root "src/EtgMultiplayer$u.cs"
     Plain $path
     $path
 }
-$dir = Join-Path $root ('.r22c-' + [guid]::NewGuid().ToString('N'))
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r22c-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'Fixture.cs'
 $dll = Join-Path $dir 'Fixture.dll'
 $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'

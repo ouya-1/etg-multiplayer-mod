@@ -52,14 +52,15 @@ Plain $slotSource
 $inputs += $slotSource
 $r7='test_r7_blanks_sync'
 $r9='test_r9_b_session'
+$gates = & (Join-Path $PSScriptRoot "$r7.ps1") -ProjectPacketGates
 $cs='using System.Runtime.InteropServices;'+(Part $r7 'using System;' 'private class Mapping')
 $cs+=(Part $r7 'private Dictionary<int, TableFlipOrigin>' 'private uint BindPeerOrigin(')
 $cs+=(Part $r7 'private bool IsCoopDown(' 'private void SendWorldPacket(')
 $cs+=(Part $r7 'private static int checks;' 'private byte[] Packet(')
 $cs=$cs.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
-    Replace('__FLIP__',(Part Environment 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
-    Replace('__WHOLE__',(Part Mod 'case MsgBlankUsed:' 'case MsgEnvironmentAck:')).
-    Replace('__RANGE__',(Part SimplePacketRange 'case MsgBlankUsed:' 'case MsgEnvironmentAck:')).
+    Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
+    Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
+    Replace('__PACKET_MEMBERS__',$gates.Members).
     Replace('byte revision = data[offset + 7];','byte revision = data[offset + 7], count = data[offset + 6];').
     Replace('public struct Vector3 {}','public struct Vector3 { public float x,y,z; public static Vector3 zero; }').
     Replace('public static float unscaledTime;','public static float unscaledTime, realtimeSinceStartup;').
@@ -82,7 +83,7 @@ $cs+=Member World 'private SendResult SendWrappedPoseForOrigin('
 $cs+=Member World 'private bool IsWorldSessionEnvelopeReady('
 $cs+=Member World 'private ushort CurrentWorldFloor('
 $cs+=Member World 'private void SendWorldPacket('
-$cs+=Member World 'private void DispatchWorldEnvelope('
+$cs+=Part World 'private void DispatchWorldEnvelope(' '// HandleWorldPacket itself has Harmony prefixes.'
 $cs+=Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
 $cs+=Member Identity 'private uint LocalOriginBinding('
 $cs+=Member Identity 'private uint BindPeerOrigin('
@@ -148,8 +149,9 @@ $cs+=@'
             oc.participantId=c.participantId;
             c.TickParticipantHello(0); oc.OldTickParticipantHello(0);
             byte[] now=c.sent[0], old=oc.sent[0];
+            // Share the fixture compatibility: prove the Blank offer/layout, not a version mismatch.
             Check(now.Length==80 && old.Length==80 && now[4]==MsgHello && now[6]==255
-                && BitConverter.ToInt32(now,60)==403 && BitConverter.ToInt32(old,60)==403,"Hello shape");
+                && BitConverter.ToInt32(now,60)==409 && BitConverter.ToInt32(old,60)==409,"Hello shape");
             Check(c.contentFingerprint==oc.contentFingerprint && c.pickupWireMap.CatalogStamp==oc.pickupWireMap.CatalogStamp,
                 "content/catalog changed");
             h.Gate(now,false,0); oh.Gate(old,true,0);
@@ -182,7 +184,7 @@ $cs+=@'
             Check(!c.TryAdmitSlotAssignment(slot) && c.assignedAdmissionAttempt==Guid.Empty,"unstamped assignment admitted");
             h.StampSessionOffer(slot);
             Check(slot.Length==68 && TeamEntryWire.Valid(slot,255) && TeamEntryWire.Valid(oldSlot,255)
-                && BitConverter.ToInt32(slot,48)==403 && BitConverter.ToInt32(oldSlot,48)==403,"assignment shape");
+                && BitConverter.ToInt32(slot,48)==409 && BitConverter.ToInt32(oldSlot,48)==409,"assignment shape");
             Check(!c.TryAdmitSlotAssignment(oldSlot) && c.assignedAdmissionAttempt==Guid.Empty,
                 "legacy assignment pinned a new client");
             oc.OldSlot(slot); Check(!oc.oldAdmitted,"new assignment entered old client");
@@ -239,7 +241,7 @@ $cs+=@'
                 Check(h.passedGate-before==n && c.retries-retries==n && c.blankAcksReceived-acks==n,"warm path skipped");
             }
             Check(delta==0,"warm bytes: "+delta);
-            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 compat=403 native=false network=false",checks,delta);
+            Console.WriteLine("R12_B_BLANKS checks={0} failures=0 old=6c75d684 mixedRejected=2/2 warm=10000 allocatedBytes={1} wire=255 sharedFixtureCompat=409 native=false network=false",checks,delta);
         }
         static int Main() {
             try { Matrix(); return 0; }

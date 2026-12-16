@@ -1134,13 +1134,27 @@ $integrationChecks = 0
 $mod = Get-Content -LiteralPath $inputs[10].snapshot -Raw
 foreach ($pattern in @(
     'TickDragunIntroCaptures\(\);\s*TickDragunIntroStreams\(\);\s*TickCannonbalrogSmokeCaptures\(\);\s*TickCannonbalrogSmokeStreams\(\);\s*TickCannonbalrogSmokeSender\(\);',
-    'ClearDragunIntroCaptures\(\);\s*ClearDragunIntroStreams\(\);\s*ClearCannonbalrogSmokeCaptures\(\);\s*ClearCannonbalrogSmokeStreams\(\);\s*ClearCannonbalrogSmokeSender\(\);',
-    'else if \(type == CannonbalrogSmokeWire.Message\) \{ if \(IsClient\) HandleCannonbalrogSmoke\(data\); \}',
-    'case CannonbalrogSmokeWire.Message:\s*return CannonbalrogSmokeWire.Validate\(data, ProtocolRevision\);'
+    'ClearDragunIntroCaptures\(\);\s*ClearDragunIntroStreams\(\);\s*ClearCannonbalrogSmokeCaptures\(\);\s*ClearCannonbalrogSmokeStreams\(\);\s*ClearCannonbalrogSmokeSender\(\);'
 )) {
     if ([regex]::Matches($mod, $pattern).Count -ne 1) { throw "Smoke lifecycle integration absent: $pattern" }
     $integrationChecks++
 }
+. (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
+$packetIndex=New-PacketDomainIndex
+$whole=(Get-PacketEntryMembers $packetIndex).Whole
+$dispatch=(Get-TestMember -Index $packetIndex -Id 'M:EtgMultiplayer.EtgMultiplayerPlugin.TryDownBossEffects(System.Byte,System.Byte[])').Source
+if ([regex]::Matches($dispatch,'else if \(type == CannonbalrogSmokeWire\.Message\) \{ if \(IsClient\) HandleCannonbalrogSmoke\(data\); return true; \}').Count -ne 1) {
+    throw 'Smoke client receive route absent'
+}
+if ($whole.Source -cmatch 'case CannonbalrogSmokeWire\.Message:') {
+    if ([regex]::Matches($whole.Source,'case CannonbalrogSmokeWire\.Message:\s*return CannonbalrogSmokeWire\.Validate\(data, ProtocolRevision\);').Count -ne 1) {throw 'Smoke legacy Whole validator absent'}
+} else {
+    $bd=@(Get-PacketOuterCases $packetIndex (Get-PacketDomainValidator $packetIndex B04) | Where-Object Opcode -eq 0xBD)
+    if ($bd.Count -ne 1 -or $bd[0].Section.ToString() -cnotmatch '(?s)if \(entry == PacketEntry\.Whole\).*?CannonbalrogSmokeWire\.Validate\(PacketInput\.Exact\(data, offset, length\), ProtocolRevision\);\s*return true;.*?CannonbalrogSmokeWire\.ValidateRange\(data, offset, length, ProtocolRevision\);\s*return true;') {
+        throw 'Smoke Actors Whole/borrowed routes absent or reordered'
+    }
+}
+$integrationChecks+=2
 $world = Get-Content -LiteralPath $inputs[21].snapshot -Raw
 $policy = Get-Content -LiteralPath $inputs[22].snapshot -Raw
 if ([regex]::Matches($world, '\|\| type == CannonbalrogSmokeWire.Message').Count -ne 1) {

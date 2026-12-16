@@ -43,9 +43,11 @@ $files = foreach ($name in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayer
 $files += (Part Protocol 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate') + '}'
 $peer = Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
 if ((Member Floors 'private void BeginHostFloor(') -notmatch '(?s)ClearEnemies\(\);.*hostFloorCounter = floor.generation;' -or
-    (Member Mod 'private void ClearEnemies(') -notmatch '(?s)ClearEnemyStates\(\);.*ClearPendingEnemyHits\(\);.*nextEnemyId = 0;') {
+    (Member ModEnemyLifecycle 'private void ClearEnemies(') -notmatch '(?s)ClearEnemyStates\(\);.*ClearPendingEnemyHits\(\);.*nextEnemyId = 0;') {
     throw 'Check host floor reset projection'
 }
+. (Join-Path $PSScriptRoot 'test_wf6_enemy_hit_pool.ps1') -ProjectionOnly
+$hit = Get-B10CombatProjection (New-PacketDomainIndex) 0x20
 $members = @(
     Member PlayerShotLease 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
@@ -58,17 +60,23 @@ $members = @(
     Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
     Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Member World 'private void DispatchWorldEnvelope('
+    Member World 'private bool AdmitWorldEnvelope('
+    Member World 'private void DeliverWorldInner('
+    Member World 'private static bool CanBorrowEnvelopeInner('
+    Member World 'private byte[] BorrowEnvelopeInnerBuffer('
+    'static class DoorLockWire {' + ([regex]::Match((Source 'EtgMultiplayerDoorLockWire'), 'public const byte MsgDoorLockRequest\s*=\s*0xA0;').Value) + '}'
+    'static class SharedKeyWire {' + ([regex]::Match((Source 'EtgMultiplayerSharedKeysCore'), 'public const int Size\s*=\s*104;').Value) + '}'
     Member World 'private bool TryGetClientWorldSender('
-    Part World 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
-    Part World 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
-    Part World 'if (packet[4] == MsgBlackHoleState' 'if (packet[4] == MsgInstantSingleVisual)'
-    Part World 'else if (packet[4] == MsgEnemyHit)' 'else if (packet[4] == GripMasterBanishWire.Message)'
+    Part World 'private void HandleClientWorldPacket(' 'if (TryUpBeforeRecovery('
+    Part World 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// A matching route consumes'
+    (Part World 'if (packet[4] == MsgBlackHoleState' 'if (packet[4] == MsgInstantSingleVisual)').Replace('return true;', 'return;')
+    (Part World 'else if (packet[4] == MsgEnemyHit)' 'else if (packet[4] == GripMasterBanishWire.Message)').Substring(5)
     '}'
     'void ClearEnemies() { enemyStates.Clear();'
-    Part Mod 'ClearPendingEnemyHits();' 'currentRoomSealed = false;'
+    Part ModEnemyLifecycle 'ClearPendingEnemyHits();' 'currentRoomSealed = false;'
     '}'
     Member PacketValidation 'private static byte[] CopyPacket('
-    Member LowWorldRange 'private static bool IsCompleteLowEnemyHit('
+    $hit.Hit
     Member FreezeHits 'private static bool FreezeHitPacketValid('
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('

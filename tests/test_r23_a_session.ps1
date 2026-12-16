@@ -10,6 +10,8 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
+$index = New-PacketDomainIndex
 function Unit($name) {
     $leaf = if ($name -eq 'PoseBufferSlot') { "$name.cs" } else { "EtgMultiplayer$name.cs" }
     $file = Join-Path $repo "src/$leaf"
@@ -41,15 +43,15 @@ function Require($name,$pattern) {
 Require Session 'if \(type == MsgHello\)\s*\{\s*HandleSessionHello\(data, from\);'
 Require Session 'if \(type == MsgSlotAssign && !TryAdmitSlotAssignment\(data\)\) return;'
 Require Session 'if \(IsWorldPayload\(type\) && sessionStarted && sessionEpoch != 0\)\s*\{[^}]+unwrappedWorldDrops\+\+;[^}]+return;'
-Require Mod 'else if \(type == WireProtocol.MsgPlayerPoseBatch\)\s*\{\s*HandlePlayerPoseBatch\(data, from\);'
-Require Mod 'if \(IsClient\) DispatchBossFlagProgress\(data\);'
-Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;[\s\S]*currentFloorDescriptor = floor;\s*//[^\r\n]*\s*if \(newSession\) RefreshBossFlagProgressRun\(\);'
+Require ModProtocolIngress 'else if \(type == WireProtocol.MsgPlayerPoseBatch\)\s*\{\s*HandlePlayerPoseBatch\(data, from\);'
+Require ModProtocolIngress 'if \(IsClient\) DispatchBossFlagProgress\(data\);'
+Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;[\s\S]*currentFloorDescriptor = floor;[\s\S]*?if \(newSession\) RefreshBossFlagProgressRun\(\);'
 Require Floors 'bool boundVisuals = pagedVisuals && packet\[7\] == BoundVisualReady;'
 Require World '\|\| type == WireProtocol.MsgPlayerPoseBatch'
 Require World '\|\| innerType == WireProtocol.MsgPlayerPoseBatch'
 $units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
     'PoseBufferSlot','PlayerPoseBatchWire','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
-    'Playout','WorkScheduler','BaselineTransfer','GoopWire' | ForEach-Object { Unit $_ }
+    'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore' | ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((ReadUnit BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $code = @(
@@ -77,6 +79,8 @@ namespace UnityEngine {
 }
 namespace EtgMultiplayer {
 '@
+    Get-B09Wire403
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WeaponRefactorRules').Source
     Member Transport 'public struct PeerHandle' 4
     Member Transport 'public enum SendResult' 4
     Member ProjectileDescriptor 'public static class ContentManifest' 4
@@ -90,7 +94,7 @@ namespace EtgMultiplayer {
         public PlayableCharacters characterIdentity;
         public bool IsTemporaryEeveeForUnlock,IsUsingAlternateCostume,CharacterUsesRandomGuns;
     }
-    public struct QuickRestartOptions {}
+    public struct QuickRestartOptions {public byte ChallengeMode;}
     public class GameManager {
         public static GameManager Instance=new GameManager(); public static bool HasInstance=true;
         public bool IsLoadingLevel;
@@ -244,12 +248,12 @@ namespace EtgMultiplayer {
         SendResult CompleteSendTo(byte[] b,PeerHandle h,TransportSendPolicy p,SendResult result){return result;}
 '@
     Part Weapons 'private const int WeaponSecondaryBlockSize' 'private const int WeaponSecondaryOffset'
-    Part Mod 'private const int PlayerStatePacketSize' 'private uint playerStateSendSeq;'
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.PlayerStatePacketSize').Source
     Member Weapons 'private static bool WeaponFooterValid('
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
-    Member Mod 'private SendResult SendTo('
-    Member Mod 'private SendResult TrySendTo('
+    Member ModSendCoalesce 'private SendResult SendTo('
+    Member ModSendCoalesce 'private SendResult TrySendTo('
     Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
     Member IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent('
     Member IdentityAnnouncements 'private bool IdentityAnnouncementCurrent('
@@ -263,16 +267,11 @@ namespace EtgMultiplayer {
         'private void SendWorldPacket(','private SendResult TrySendWorldPacketToPeer(',
         'private byte[] BorrowEnvelopeInnerBuffer(','private static bool IsCompleteWorldEnvelopeRange(',
         'private static bool TryReadWorldPayload(','private static bool TryPrepareWorldEnvelope(',
-        'private void DispatchWorldEnvelope(') { Member World $signature }
+        'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
+        'private void DeliverWorldInner(') { Member World $signature }
     Member PacketValidation 'private static class CompletePacketScratch'
     Member PacketValidation 'private static byte[] CopyPacket('
-    Member PacketValidation 'private static bool TryValidatePacketRange('
-    Part PacketValidation 'private static bool TryValidatePacketShape(' 'case ProjectileReflectionTransportWire.Message:'
-    Part PacketValidation 'case WireProtocol.MsgPlayerPoseBatch:' 'case MsgEnemySnap:'
-    'case MsgBossFlagProgress: case MsgBossFlagProgressAck: valid=BossFlagProgressPacketValidSlice(new PacketSlice(data,offset,length));return true;default:return false;}}'
-    Part Mod 'private static bool IsCompletePacket(byte[] data)' 'case StateFrameCoalesceWire.Message:'
-    Part Mod 'case MsgPlayerState:' 'case WireProtocol.MsgEnemyHitBatch:'
-    'default:return false;}}'
+    Get-B09PacketProjection $index @{ B02='MsgPlayerState','WireProtocol.MsgPlayerPoseBatch','MsgBossFlagProgress','MsgBossFlagProgressAck' }
 
     # Run real 402 Hello through the pre-seat gate; pin SlotAssign before accepting any wire.
     Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
@@ -301,6 +300,7 @@ namespace EtgMultiplayer {
         Floor currentFloorDescriptor;
         PlayerController networkRestartLockedPlayer;
         bool coordinatedRestart,nextFloorRestartsRun;
+        RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
         void StartSession(bool restart){sessionEpoch++;hostFloorCounter=0;}
         void ClearEnemies(){}
         void ReleaseRecoveryProtection(){}
@@ -418,8 +418,16 @@ namespace EtgMultiplayer {
             var p=h.Join(1);p.participantId=c.participantId;
             byte[] oldHello=c.Hello(),offer=c.Hello(),oldSlot=h.BuildSlotAssignment(p),assignment=h.BuildSlotAssignment(p);
             c.SendTo(offer,c.manualPeer);h.SendTo(assignment,p.handle);
-            Check(offer.Length==80&&(offer[7]&31)==31&&BitConverter.ToInt32(offer,60)==403
-                &&TeamEntryWire.Valid(assignment,255)&&assignment.Length==68,"C402 shape");
+            Check(offer.Length==80&&(offer[7]&31)==31&&BitConverter.ToInt32(offer,60)==409
+                &&TeamEntryWire.Valid(assignment,255)&&assignment.Length==68,"C409 shape");
+            // A current layout carrying the actual prior revision must not admit a seat.
+            var priorHost=new EtgMultiplayerPlugin();var priorPeer=priorHost.Join(1);
+            priorPeer.participantId=c.participantId;
+            byte[] prior=(byte[])offer.Clone();
+            Array.Copy(BitConverter.GetBytes((int)Wire403.CompatibilityRevision),0,prior,60,4);
+            priorHost.HandleSessionHello(prior,priorPeer.handle);
+            Check(BitConverter.ToInt32(prior,60)==403&&priorHost.admitted==0
+                &&priorHost.protocolMismatchRejects==1,"C403 Hello rejected before admission");
             Check(BitConverter.ToUInt64(offer,64)==BitConverter.ToUInt64(oldHello,64)
                 &&BitConverter.ToUInt64(offer,72)!=BitConverter.ToUInt64(oldHello,72),"online layout only");
             h.HandleSessionHello(oldHello,p.handle);
@@ -555,7 +563,8 @@ namespace EtgMultiplayer {
             return bytes;
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403,"revision");
+            Check(Wire403.Revision==255&&Wire403.CompatibilityRevision==403,"ad05db88 revision");
+            Check(WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==409,"revision");
             long bytes=Poses()+Admission()+Rewards()+Fairness();
             return "R23A PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes+
                 " wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision+" nativeUnityExecution=false";
@@ -565,7 +574,7 @@ namespace EtgMultiplayer {
 '@
 )
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$work = Join-Path $PSScriptRoot ('.r23a-'+[Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('.r23a-'+[Guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'R23A.cs'
 $dll = Join-Path $work 'R23A.dll'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP

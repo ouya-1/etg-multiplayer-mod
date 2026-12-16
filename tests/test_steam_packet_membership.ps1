@@ -1,7 +1,8 @@
 param(
     [Alias('SourceDirectory')][string]$Candidate = (Split-Path -Parent $PSScriptRoot),
     [string]$Baseline = '1c294063',
-    [string]$OutputDirectory = ''
+    [string]$OutputDirectory = '',
+    [switch]$HistoricalMembership
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,9 +12,13 @@ $candidateRoot = (Resolve-Path -LiteralPath $Candidate).Path
 if (Test-Path -LiteralPath (Join-Path $candidateRoot 'EtgMultiplayerSteamDirectory.cs')) {
     $candidateRoot = Split-Path -Parent $candidateRoot
 }
-$build = Join-Path $project 'build'
+$build = [IO.Path]::GetTempPath().TrimEnd('\')
+# Existing callers may still request a fresh direct child of build explicitly.
+if ($OutputDirectory -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')) -ieq (Join-Path $project 'build')) {
+    $build = Join-Path $project 'build'
+}
 if (-not $OutputDirectory) {
-    $OutputDirectory = Join-Path $build ('steam-packet-membership-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    $OutputDirectory = Join-Path $build ('steam-packet-membership-' + [guid]::NewGuid().ToString('N'))
 }
 $output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 if ([IO.Path]::GetDirectoryName($output) -ine $build -or (Test-Path -LiteralPath $output)) {
@@ -30,24 +35,29 @@ $owner = (Get-Acl -LiteralPath $output).Owner
 $scratch = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
     issue = 970; candidate = $candidateRoot; baseline = $Baseline; status = 'blocked'
+    membership = if ($HistoricalMembership) { 'd91fc106' } else { 'worktree' }
     candidateRun = $null; baselineRun = $null; sameNormalEventAuthorizationResults = $false
     faultBoundary = $null
     cleanup = 'pending'; error = $null; native = $false; window = $false
     scope = @(
         '真实 IsActualSteamMember 两个重载、IsExpectedSteamMember、IsSteamControlPeer、SteamPacketAuthorized、SteamIsHostSide、OwnSteamId。',
-        '完整真实 SteamLobbySession / SteamParticipantBindings；只有 Steamworks 与 Unity frameCount 是外部替身。',
+        '真实 SteamLobbySession / SteamParticipantBindings；Steamworks、Unity 时钟和非进行中场景为夹具。',
         '每包按 Legacy adapter / Pump / HandlePacket 顺序模拟三次真实授权调用，不是实际完整收包泵。',
-        'RefreshSteamRoster 只执行 steamRosterText 赋值前的真实 prefix；成员 callback 只抽取入口 lobby guard 和真实 RefreshSteamRoster 调用。',
-        'IsCompletePacket 只抽取真实入口 guard、Hello 与 foyer-control switch sections，使用完整真实 FoyerLobbyRules。',
+        'RefreshSteamRoster 取真实 prefix 和成员刷新；callback 取 lobby guard、成员更新与 RefreshSteamRoster，不执行 UI。',
+        '历史端按旧整包入口，候选按真实入口 guard 与 PacketSession 投影，覆盖 Hello、离开和大厅控制，使用完整真实 FoyerLobbyRules。',
         'SDK 次数为离线计数，不是 native 耗时；未用 WINDOW。',
         'partial-prefix SDK 异常单列 observed：修前可能找到 ID 早返 allow，候选完整枚举失败清空后 deny；不纳正常事件等价，不作为性能负控失败。'
     )
 }
 Write-Output "STEAM_PACKET_MEMBERSHIP_OUTPUT $output"
+Write-Output "STEAM_PACKET_SOURCES packet=worktree membership=$($result.membership) baseline=$Baseline"
 
 try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+    . (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
+    $index = New-TestInputIndex -SourceDirectory (Join-Path $candidateRoot 'src')
+    $ownerType = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
     function Get-Node($tree, [string]$kind, [string]$name, [int]$parameters = -1) {
         $nodes = @($tree.DescendantNodes() | Where-Object {
@@ -74,11 +84,15 @@ try {
             'LobbyRules', 'Mod', 'Identity', 'FoyerLobby', 'Protocol', 'ProjectileDescriptor')
         foreach ($name in $names) {
             $file = 'src/EtgMultiplayer' + $name + '.cs'
-            if ($label -eq 'candidate') {
+            # Optional diagnostic only: hold the #970 authorization code fixed,
+            # keeping the current packet guards/rules. Never substitute it on failure.
+            $revision = if ($label -eq 'baseline') { $Baseline }
+                elseif ($HistoricalMembership -and $name -in 'SteamDirectory','SteamBridge','SteamLobby','SteamParticipantBindings','Transport') { 'd91fc106' }
+            if (!$revision) {
                 $text = [IO.File]::ReadAllText((Join-Path $candidateRoot $file))
             } else {
-                $lines = @(& git -C $project show ($Baseline + ':' + $file))
-                if ($LASTEXITCODE -ne 0) { throw "BASELINE_GIT_SHOW_FAILED $file" }
+                $lines = @(& git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $project show --no-textconv --no-ext-diff ($revision + ':' + $file))
+                if ($LASTEXITCODE -ne 0) { throw "BASELINE_GIT_SHOW_FAILED $revision $file" }
                 $text = $lines -join "`n"
             }
             $texts[$name] = $text
@@ -90,7 +104,8 @@ try {
         $pieces = [Collections.Generic.List[string]]::new()
         $pieces.Add('using System; using System.Collections.Generic; using System.Globalization; using Steamworks; using UnityEngine; namespace EtgMultiplayer {')
         $pieces.Add((Get-Node $trees.SteamDirectory 'EnumDeclarationSyntax' 'SteamRoomVisibility').ToString())
-        $pieces.Add('public static class WireProtocol { ' + (Get-Field $trees.Protocol 'Revision') + ' }')
+        $budget = if ($label -eq 'candidate') { (Get-Field $trees.Protocol 'DatagramBudget') + (Get-Field $trees.Protocol 'MsgWorldEnvelope') }
+        $pieces.Add('public static class WireProtocol { ' + (Get-Field $trees.Protocol 'Revision') + $budget + ' }')
         $pieces.Add('public static class ContentManifest { ' + (Get-Field $trees.ProjectileDescriptor 'HelloSize') + ' }')
         $pieces.Add('public partial class EtgMultiplayerPlugin {')
         $pieces.Add((Get-Field $trees.SteamDirectory 'steamParticipantBindings'))
@@ -116,6 +131,17 @@ try {
             $prefix.Add($statement.ToString())
         }
         if (-not $boundaryFound) { throw 'REFRESH_PREFIX_BOUNDARY_NOT_FOUND' }
+        if ($label -eq 'candidate' -and !$HistoricalMembership) {
+            $refreshSnapshot = @($refresh.DescendantNodes() | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
+                    $_.Expression.ToString() -ceq 'RefreshSteamMembership'
+            })
+            if ($refreshSnapshot.Count -ne 1) { throw 'MEMBERSHIP_REFRESH_NOT_UNIQUE' }
+            # UI string initialization may precede the actual membership refresh.
+            if (!(($prefix -join "`n").Contains($refreshSnapshot[0].ToString()))) {
+                $prefix.Add($refreshSnapshot[0].ToString() + ';')
+            }
+        }
         $pieces.Add('private void RefreshSteamRoster() { ' + ($prefix -join "`n") + ' }')
         $callback = Get-Node $trees.SteamBridge 'MethodDeclarationSyntax' 'OnSteamLobbyChatUpdate'
         $refreshCalls = @($callback.DescendantNodes() | Where-Object {
@@ -124,8 +150,14 @@ try {
         if ($callback.Body.Statements[0].GetType().Name -cne 'IfStatementSyntax' -or $refreshCalls.Count -ne 1) {
             throw 'CALLBACK_PROJECTION_SHAPE_CHANGED'
         }
+        # Include production membership invalidations before the original refresh;
+        # unrelated SDK/UI and dungeon work is outside this fixture.
+        $updates = @($callback.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
+            $_.SpanStart -lt $refreshCalls[0].SpanStart -and $_.ToString() -match 'SteamMembership'
+        })
         $pieces.Add('private void OnSteamLobbyChatUpdate(LobbyChatUpdate_t update) { ' +
-            $callback.Body.Statements[0].ToString() + "`n" + $refreshCalls[0].ToString() + ' }')
+            $callback.Body.Statements[0].ToString() + "`n" + ($updates -join "`n") + "`n" + $refreshCalls[0].ToString() + ' }')
 
         $pieces.Add((Get-Field $trees.Mod 'Magic'))
         foreach ($name in @('MsgHello', 'ProtocolRevision')) { $pieces.Add((Get-Field $trees.Identity $name)) }
@@ -133,21 +165,64 @@ try {
             'MsgLobbyFoyerReady', 'MsgLobbyGameplayBegin', 'MsgLobbyKick')) {
             $pieces.Add((Get-Field $trees.FoyerLobby $name))
         }
-        $complete = Get-Node $trees.Mod 'MethodDeclarationSyntax' 'IsCompletePacket'
-        $pieces.Add('private static bool IsCompletePacket(byte[] data) { ' + $complete.Body.Statements[0].ToString() + ' switch (data[4]) {')
-        foreach ($case in @('case MsgHello:', 'case MsgLobbyKick:')) {
-            $sections = @($complete.DescendantNodes() | Where-Object {
-                $_.GetType().Name -ceq 'SwitchSectionSyntax' -and
-                    @($_.Labels | Where-Object { $_.ToString() -ceq $case }).Count -eq 1
-            })
-            if ($sections.Count -ne 1) { throw "PACKET_SECTION_NOT_UNIQUE $case" }
-            $pieces.Add($sections[0].ToString())
+        $control = 'MsgHello','MsgLobbyReady','MsgLobbyState','MsgLobbyAck','MsgLobbyName',
+            'MsgLobbyFoyerReady','MsgLobbyGameplayBegin','MsgLobbyKick'
+        if ($label -eq 'candidate') {
+            foreach ($name in 'MsgLeaveSession','PacketSize','MsgWorldEnvelope') {
+                $pieces.Add((Get-TestMember -Index $index -Id "F:$ownerType.$name").Source)
+            }
+            $pieces.Add((Get-TestMember -Index $index -TypeName $ownerType -Kind Method -Name CopyPacket).Source)
+            $pieces.Add((Get-TestMember -Index $index -Id "T:$ownerType.CompletePacketScratch").Source)
+            $pieces.Add('private static bool IsCompleteWorldEnvelopeRange(byte[] d,int i,int n){throw new Exception("unexpected world envelope");}')
+            $pieces.Add((Get-B09PacketProjection $index @{ B01=$control + 'MsgLeaveSession' } -ControlSlice))
         }
-        $pieces.Add('default: return false; } } } }')
+        if ($label -eq 'candidate' -and !$HistoricalMembership) {
+            foreach ($name in 'RefreshSteamMembership','ExpectedSteamLobbyMember','OwnSteamIdValue','SteamIdText') {
+                $pieces.Add((Get-TestMember -Index $index -TypeName $ownerType -Kind Method -Name $name).Source)
+            }
+            foreach ($name in 'cachedOwnSteamIdText','cachedOwnSteamId','SteamMembershipRefreshSeconds','steamRosterAt') {
+                $pieces.Add((Get-TestMember -Index $index -Id "F:$ownerType.$name").Source)
+            }
+            # The historical fixture provides whole datagrams; pass their exact range to
+            # today's production authorizer on each of the original three calls.
+            $pieces.Add(@'
+private bool SteamPacketAuthorized(string from, byte[] data) {
+    ulong id;
+    return UInt64.TryParse(from, NumberStyles.None, CultureInfo.InvariantCulture, out id)
+        && SteamPacketAuthorized(id, data, 0, data == null ? 0 : data.Length);
+}
+// The fixture has no active dungeon or in-progress run.
+private bool MidRunJoinAllowedInCurrentScene() { return false; }
+private int OccupiedRunSeats() { return 0; }
+private static class Time {
+    public static int frameCount { get { return UnityEngine.Time.frameCount; } set { UnityEngine.Time.frameCount=value; } }
+    public static float unscaledTime { get { return frameCount; } }
+}
+'@)
+        } elseif ($label -eq 'baseline') {
+            # The fixed historical peer has only the whole-array switch.
+            $complete = Get-Node $trees.Mod 'MethodDeclarationSyntax' 'IsCompletePacket' 1
+            $projected = Select-B09Cases @{ Node=$complete } $control
+            foreach ($name in $control) {
+                $labels = @($projected.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.CaseSwitchLabelSyntax] -and $_.Value.ToString() -ceq $name })
+                if ($labels.Count -ne 1) { throw "PACKET_SECTION_NOT_UNIQUE $name" }
+            }
+            $pieces.Add($projected.ToString())
+        }
+        $pieces.Add('} }')
         $generated = Join-Path $output ($label + '-ProductMethods.cs')
         $scratch.Add($generated)
         [IO.File]::WriteAllText($generated, ($pieces -join "`n"), [Text.UTF8Encoding]::new($false))
-        $sources = @($generated, (Join-Path $PSScriptRoot 'SteamPacketMembershipTests.cs'))
+        $fixture = Join-Path $PSScriptRoot 'SteamPacketMembershipTests.cs'
+        if ($label -eq 'candidate' -and !$HistoricalMembership) {
+            # Match the SDK callback fields read by current membership invalidation.
+            $text = [IO.File]::ReadAllText($fixture)
+            $expanded = $text -creplace '(struct LobbyChatUpdate_t\s*\{)', '$1 public ulong m_ulSteamIDUserChanged;'
+            $fixture = Join-Path $output 'candidate-Fixture.cs'
+            $scratch.Add($fixture)
+            [IO.File]::WriteAllText($fixture, $expanded, [Text.UTF8Encoding]::new($false))
+        }
+        $sources = @($generated, $fixture)
         foreach ($name in @('SteamLobby', 'SteamParticipantBindings', 'Transport', 'LobbyRules')) {
             $sourceCopy = Join-Path $output ($label + '-EtgMultiplayer' + $name + '.cs')
             $scratch.Add($sourceCopy)

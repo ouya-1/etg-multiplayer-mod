@@ -29,7 +29,7 @@ foreach ($unit in ($unitsToCompile + @('ModReceivePump','World','Identity','Pack
     $units[$unit] = @($types | ForEach-Object Members)
 }
 $members = @{}
-$targets = (($domains.Values -join ' ') + ' IsCompletePacket').Split(' ')
+$targets = ($domains.Values -join ' ').Split(' ')
 foreach ($unit in $unitsToCompile) {
     foreach ($m in $units[$unit]) {
         if ($m.Identifier.ValueText -cnotin $targets) { continue }
@@ -75,17 +75,15 @@ Check-Order ClearEnemies 'ClearEnemyStates','finalizedHostDeaths.Clear()','nextE
 
 # Verify the reflection contract independently of file placement. Use the real byte[] guard,
 # coalesce/snapshot arms and unknown-type default in the memory projection.
-$whole = $members.IsCompletePacket
-$range = $units.PacketValidation | Where-Object { $_.Identifier.ValueText -ceq 'IsCompletePacket' }
+. (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
+$index = New-PacketDomainIndex
+$entries = Get-PacketEntryMembers $index
+$whole = $entries.Whole.Node
+$range = $entries.Slice.Node
 if ($whole.Modifiers.ToString() -cne 'private static' -or $whole.ReturnType.ToString() -cne 'bool' -or
     $whole.ParameterList.ToString() -cne '(byte[] data)' -or $range.Modifiers.ToString() -cne 'private static' -or
     $range.ParameterList.ToString() -cne '(byte[] data, int offset, int length)') { throw 'Packet overloads' }
-$switch = $whole.Body.Statements[-1]
-if ($switch.Expression.ToString() -cne 'data[4]' -or $switch.Sections[-1].Labels.ToString() -cne 'default:' -or
-    $switch.Sections[-1].Statements.ToString() -cne 'return false;') { throw 'Unknown packet must be refused' }
-$selected = @($switch.Sections | Where-Object { $_.Labels.ToString() -cin 'case MsgEnemySnap:','case StateFrameCoalesceWire.Message:','default:' })
-if ($selected.Count -ne 3) { throw 'Missing packet validators' }
-$validator = $whole.ToString().Replace($switch.ToString(), 'switch (data[4]) { ' + (($selected | ForEach-Object ToString) -join "`n") + ' }')
+$validator = New-B08Projection -Index $index -Codes 0x10,0x2C -ModTest
 function Project($unit, $spec) {
     $names = $spec.Split(' ')
     $seen = @()
@@ -209,10 +207,6 @@ $code = @(
     bool TryDownActionsAndCorpses(byte t,byte[] b,PeerHandle h) { trace.Add("6"); return false; }
     bool TryDownEnemyAndChallenge(byte t,byte[] b) { trace.Add("7"); return false; }
     bool TryDownRunAndEquipment(byte t,byte[] b,PeerHandle h) { trace.Add("8"); return false; }
-    bool TryValidatePacketShape(byte[] d,int off,int len,byte t,out bool valid) {
-        valid=t==MsgEnemySnap && EnemySnapWire.IsCompleteRange(d,off,len,ProtocolRevision);
-        return t==MsgEnemySnap;
-    }
     bool CanBorrowEnvelopeInner(byte t) { return t==MsgEnemySnap; }
     void DispatchClientWorldPacket(byte[] b,PeerHandle h) { trace.Add("down"+h.id+":"+BitConverter.ToUInt32(b,8)); }
     void HandleClientWorldPacket(byte[] b,PeerHandle h) { trace.Add("up"+h.id+":"+BitConverter.ToUInt32(b,8)); }
@@ -233,6 +227,25 @@ $code = @(
         Buffer.BlockCopy(packet,WorldEnvelopeSize,inner,0,inner.Length);
         Check(IsCompletePacket(inner) && IsCompletePacket(snap), "real validator arms");
         Check(!IsCompletePacket(null) && !IsCompletePacket(new byte[0]), "whole-array guard");
+        bool valid;
+        foreach (byte[] sample in new[] { inner, snap }) {
+            byte[] padded = new byte[sample.Length + 19];
+            Buffer.BlockCopy(sample, 0, padded, 17, sample.Length);
+            Check(IsCompletePacket(padded, 17, sample.Length), "real slice overload");
+            CheckDomains(sample, padded, 17, true, true);
+            byte[] header = new byte[8];
+            Buffer.BlockCopy(sample, 0, header, 0, header.Length);
+            Check(!IsCompletePacket(header) && !IsCompletePacket(padded, 17, header.Length)
+                && TryValidatePacketShape(padded, 17, header.Length, header[4], out valid) && !valid,
+                "known, malformed packet must be handled and rejected");
+            CheckDomains(header, padded, 17, false, true);
+        }
+        byte[] unknown = (byte[])snap.Clone();
+        unknown[4] = 0;
+        Check(!IsCompletePacket(unknown) && !IsCompletePacket(unknown, 0, unknown.Length)
+            && !TryValidatePacketShape(unknown, 0, unknown.Length, 0, out valid) && !valid
+            && !ProjectedDomains(unknown, 0, unknown.Length, 0, PacketEntry.Whole, out valid) && !valid,
+            "well-formed header, unknown opcode");
         trace.Clear(); HandleWorldPacket(inner,first); HandleStateCoalescedBatch(inner,second,false);
         Check(string.Join(",",trace)=="down1:1,down1:1,up2:1,up2:1", "split to correct side and source");
         trace.Clear(); HandleWorldPacket(snap,first);

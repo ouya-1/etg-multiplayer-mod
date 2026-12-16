@@ -36,6 +36,19 @@ $world=Source (Unit World)
 $vfx=Source (Unit EnemyVfx)
 $fixture=Source (Join-Path $PSScriptRoot 'test_r29_c_corpses.ps1')
 $stubs=Span $fixture 'using System;' '    const string DeathFxDisplacerGuid'
+. (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
+$idx=New-PacketDomainIndex
+$entry=Get-PacketEntryMembers $idx
+$whole=$entry.Whole.Source.Replace([string][char]13,'')
+if ($whole -cmatch 'case MsgCorpseRemove:') {
+    $fullCases=Span $whole '                case MsgCorpseRemove:' '                case MsgEnemyStatus:'
+    $rangeCases=Span (Source (Unit SimplePacketRange)) '                case MsgCorpseRemove:' '                case MsgCorpseBlastFx:'
+} else {
+    $cases=@(Get-PacketOuterCases $idx (Get-PacketDomainValidator $idx B05) | Where-Object Opcode -in 0x87,0x88,0x89)
+    if ($cases.Count -ne 3) {throw 'Expected actual World corpse branches'}
+    $rangeCases=($cases | ForEach-Object {$_.Section.ToString()}) -join [Environment]::NewLine
+    $fullCases='case MsgCorpseState: case MsgCorpseRemove: case MsgCorpseKick: bool ok; return Range(data,0,data.Length,out ok) && ok;'
+}
 $code=@(
     $stubs.Replace('public static float unscaledTime;', 'public static float unscaledTime,realtimeSinceStartup;')
     Member $world 'private byte[] WrapWithScope('
@@ -49,7 +62,7 @@ $code=@(
     static bool Full(byte[] data){
         switch(data[4]){
 '@
-    Span (Source (Unit Mod)) '                case MsgCorpseRemove:' '                case MsgEnemyStatus:'
+    $fullCases
 @'
         default:return false;}
     }
@@ -57,7 +70,7 @@ $code=@(
         int count=data[offset+6]; byte revision=data[offset+7]; valid=false;
         switch(data[offset+4]){
 '@
-    Span (Source (Unit SimplePacketRange)) '                case MsgCorpseRemove:' '                case MsgCorpseBlastFx:'
+    $rangeCases
 @'
         default:return false;}
     }
@@ -312,7 +325,7 @@ $code=@(
         int port;System.Net.Sockets.SocketError error;string log;
         if(!drop.TryBind(0,1,out port,out error,out log))throw new Exception("stub initialization");
         UdpClient stub=drop.Client;
-        Check(stub!=null&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==403&&CorpseStateSendLimit==60,"stub and protocol");
+        Check(stub!=null&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==409&&CorpseStateSendLimit==60,"stub and protocol");
         Negotiation();Order();Loss();
         long bytes=Warm();
         Check(drop.SendsAttempted>=N&&drop.SendsSent==0&&drop.SendsFailed==0,"actual 100% emulated UDP loss branch, no socket");

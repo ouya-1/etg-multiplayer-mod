@@ -59,9 +59,12 @@ $rules=Src MasteryHiddenFloorRules
 $world=Src World
 $wire=Src Protocol
 $mod=Src Mod
-$clientRange=Src SimplePacketRange $oldClient
-if (!(Part $clientRange 'case MsgEnemyHitAck:' 'case MsgRocketAck:').Contains('valid = length >= PacketSize;') -or
-    !(Part $mod 'case MsgEnemyHitAck:' 'case MsgReject:').Contains('return data.Length >= PacketSize;')) {
+. (Join-Path $PSScriptRoot 'test_wf6_enemy_hit_pool.ps1') -ProjectionOnly
+$ack = Get-B10CombatProjection (New-PacketDomainIndex) 0x21
+$rangeAck = if($oldClient){Part (Src SimplePacketRange $true) 'case MsgEnemyHitAck:' 'case MsgRocketAck:'}else{$ack.Shape.ToString()}
+$wholeAck = $ack.Whole.ToString()
+$wholeExpected = if($ack.Domain){'valid = length >= PacketSize;'}else{'return data.Length >= PacketSize;'}
+if (!$rangeAck.Contains('valid = length >= PacketSize;') -or !$wholeAck.Contains($wholeExpected)){
     throw 'Single ACK validation changed'
 }
 $pieces=@(
@@ -119,8 +122,13 @@ public sealed class EtgMultiplayerPlugin {
     Part $t 'private int applyingHealthHitSlot' 'private void InstallHealthEffectHooks('
     foreach ($name in 'ApplyOwnedHealthEffect','RemoveOwnedHealthEffect','HealthEffectTickPrefix',
               'HealthEffectTickFinalizer','HealthEffectActorDestroyedPrefix') {Member $t $name}
-    Part $a 'private int lifeOrbHooked;' '// The extra member is the footer state byte'
-    foreach ($name in 'LifeOrbHitAckPrefix','ObserveLifeOrbAck','ConfirmLifeOrbHit','LifeOrbAckSeen','LifeOrbDealtHandler') {Member $a $name}
+    if($oldClient){Part $a 'private int lifeOrbHooked;' '// The extra member is the footer state byte'}
+    else{
+        Part $a 'private int lifeOrbHooked;' ([char]10+'    }')
+        Part (Src ActiveEffectFeedback) 'private delegate void DeliverOrbHit(' '// The extra member is the footer state byte'
+    }
+    $lifeOrbSource=if($oldClient){$a}else{Src ActiveEffectFeedback}
+    foreach ($name in 'LifeOrbHitAckPrefix','ObserveLifeOrbAck','ConfirmLifeOrbHit','LifeOrbAckSeen','LifeOrbDealtHandler') {Member $lifeOrbSource $name}
     Part $punch 'private const int PunchoutGunId' 'private void InstallPunchoutStarHooks('
     foreach ($name in 'PunchoutHitAckPrefix','ObservePunchoutAck','BindPunchoutHandler','ConfirmPunchoutHit','PunchoutAckSeen','PunchoutLog') {Member $punch $name}
     Field $callbacks clientHitCallbackAckHistory

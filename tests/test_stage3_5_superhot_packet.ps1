@@ -4,7 +4,7 @@ $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
-# Standalone C# 5 projection: keep both entry guards, the selected production arms and the envelope codec.
+. (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
 function Get-Types([string]$name) {
     $path = Join-Path $src "EtgMultiplayer$name.cs"
     [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot().Members.Members
@@ -12,22 +12,10 @@ function Get-Types([string]$name) {
 function Get-Plugin([string]$name) {
     (Get-Types $name | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
 }
-function Get-Method($members, [string]$name, [string[]]$cases) {
+function Get-Method($members, [string]$name) {
     $methods = @($members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($methods.Count -ne 1) { throw "Expected one $name" }
-    $method = $methods[0]
-    if (!$cases) { return $method.ToString() }
-    $switch = $method.Body.Statements[-1]
-    $arms = foreach ($section in $switch.Sections) {
-        foreach ($label in $section.Labels) {
-            if ($label.Value -and $label.Value.ToString() -cin $cases) { $section.ToString(); break }
-        }
-    }
-    $body = $arms -join [Environment]::NewLine
-    foreach ($helper in $helpers) {
-        if (!$body.Contains("$helper(")) { throw "$name bypasses $helper" }
-    }
-    $method.ToString().Replace($switch.ToString(), "switch ($($switch.Expression)) { $body default: return false; }")
+    $methods[0].ToString()
 }
 
 $mod = Get-Plugin Mod
@@ -49,10 +37,7 @@ $code = @(
         ForEach-Object { $_.ToString() }
     'public sealed class Stage35Superhot {'
     @($mod; $world; $superhot) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin $fields } | ForEach-Object { $_.ToString() }
-    Get-Method $mod IsCompletePacket ($cases + 'MsgWorldEnvelope')
-    Get-Method $packet IsCompletePacket
-    Get-Method $packet TryValidatePacketRange
-    Get-Method $packet TryValidatePacketShape $cases
+    New-B08Projection -Codes 0xD9,0xFE,0x0F -Predicates $helpers
     foreach ($helper in $helpers) { Get-Method $packet $helper }
     Get-Method $world IsCompleteWorldEnvelope
     Get-Method $world IsCompleteWorldEnvelopeRange
@@ -96,6 +81,7 @@ private sealed class Sample
     }
     public void Check()
     {
+        CheckDomains(Data, padded, 17, Expected, Data[4] != MsgWorldEnvelope);
         if (IsCompletePacket(Data) != Expected) throw new Exception(Name + " whole");
         if (IsCompletePacket(zero, 0, Data.Length) != Expected) throw new Exception(Name + " offset=0");
         if (IsCompletePacket(padded, 17, Data.Length) != Expected) throw new Exception(Name + " offset=17");

@@ -21,13 +21,16 @@ $policy = (Read-Source BirthGroupPolicy) -replace '(?m)^using [^;]+;', ''
 $ordinary = One $sender '(?ms)^            ProjectileWire.WriteUInt32\(packet, 0, Magic\);\s+packet\[4\] = MsgProjectileSnapshot;.*?ProjectileSourceOffset, sourceMillis\);'
 $member = One $sender '(?ms)^                    ProjectileWire.WriteUInt32\(packet, 0, Magic\);\s+packet\[4\] = MsgProjectileSnapshot;.*?ProjectileSourceOffset, batchKey\);'
 $handler = One $sender '(?ms)^        private void HandleProjectileSnapshot\(.*?^        }'
+. (Join-Path $PSScriptRoot 'test_wf6_enemy_hit_pool.ps1') -ProjectionOnly
+$projection = Get-B10CombatProjection (New-PacketDomainIndex) 0x30
+$wholeGate = if ($projection.Domain) { $projection.Whole.ToString().Replace('data, offset, length', 'data, 0, data.Length') } else { $projection.Whole.ToString() }
 $flag = One $handler 'bool explicitBirth = [^;]+;'
 $route = One $handler 'BirthGroupLedger\.MemberAction groupAction = [^;]+;'
 $tomb = One $handler 'birthGroupLedger.NoteTombstonedMember\([^;]+\);'
 if (!$handler.Contains('if (!explicitBirth) continue;') -or !$handler.Contains('!ShotRecordLayout.IsCompleteProjectileAt(packet, 0, packet.Length)') -or
     $handler.IndexOf('HandleBirthGroupSeal(packet);') -notin (0..$handler.IndexOf('ProfileEntityRecords(packet[6]);')) -or
-    !(Read-Source PacketValidation).Contains('ShotRecordLayout.IsCompleteProjectileAt(data, offset, length)') -or
-    !(Read-Source Mod).Contains('ShotRecordLayout.IsCompleteProjectileAt(data, 0, data.Length)')) { throw '0x30 receive gates' }
+    !$projection.Shape.ToString().Contains('ShotRecordLayout.IsCompleteProjectileAt(data, offset, length)') -or
+    !$wholeGate.Contains('ShotRecordLayout.IsCompleteProjectileAt(data, 0, data.Length)')) { throw '0x30 receive gates' }
 
 $fixture = @"
 using System.Collections.Generic;

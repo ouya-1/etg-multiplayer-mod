@@ -81,13 +81,13 @@ try {
             'blankRequestsAccepted', 'blankQueueRejects', 'blankExecutions', 'blankReplaySkips', 'blankAckReserveRefusals',
             'blankStaleGenerationRejects', 'blankTransactionCounter', 'blankLastExecutedTxn', 'blankLastTxnExecutions',
             'blankExecutionCounts', 'blankExecutionOrder', 'blankLastReplayedSeq', 'blankLastSeqReplays', 'blankServiceAt',
-            'blankCausalOrderDeferrals', 'blankCausalDiagAt', 'BlankRelayGapGrace', 'blankRelayGapSince', 'blankRelayGapSeq',
+            'blankCausalOrderDeferrals', 'BlankRelayGapGrace', 'blankRelayGapSince', 'blankRelayGapSeq',
             'blankRelayGapsAbandoned', 'blankRelayOwnEchoes', 'currentEnvelopeBinding', 'TickBlankRelayGap',
-            'BlankReceiverForPending', 'BlankIsCausalHead', 'AbortBlankTxn', 'BlankRelay', 'blankRelays', 'BeginBlankRequest',
+            'BlankIsCausalHead', 'AbortBlankTxn', 'BlankRelay', 'blankRelays', 'BeginBlankRequest',
             'lastBlankRequestPacket', 'TickBlankRequests', 'HandleBlankAck', 'DescribeBlank', 'FindPeerBySlot',
             'SendBlankAck', 'BroadcastBlankRelay', 'BuildBlankDatagram', 'WriteBlankCapability', 'ReadBlankCapability',
             'TickDeferredBlanks', 'ExecuteHostBlank', 'ExecuteClientBlankReplay')
-        'EtgMultiplayerMod.cs' = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
+        'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
         'EtgMultiplayerEffectProfiles.cs' = @('BlankCapabilitySlots', 'BlankEffectSpec', 'CollectBlankCapabilityIds', 'ResolveBlankCapability')
         'EtgMultiplayerCombat.cs' = @('applyingEffectAttributionSlot')
         'EtgMultiplayerFreezeHits.cs' = @('applyingFreezeHitSlot')
@@ -120,16 +120,19 @@ try {
             $result.members += "${file}::$name"
         }
     }
-    $shape = Read-Member (Read-Type 'EtgMultiplayerMod.cs') 'IsCompletePacket'
-    $switch = @($shape.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })
-    if ($switch.Count -ne 1) { throw 'Missing unique packet switch.' }
-    $sections = @($switch[0].Sections | Where-Object { $_.Labels.ToString() -cin @('case MsgBlankUsed:', 'case MsgBlankAck:') })
-    if ($sections.Count -ne 2) { throw 'Missing exact Blank/ACK packet shape sections.' }
-    $packetShape = 'private static bool IsCompletePacket(byte[] data) {' + $shape.Body.Statements[0].ToFullString() +
-        'switch (data[4]) {' + (($sections | ForEach-Object ToFullString) -join "`n") + ' default: return false; }}'
+    $gates = & (Join-Path $PSScriptRoot 'test_r7_blanks_sync.ps1') -ProjectPacketGates -ProjectionSourceDirectory $source
+    $packetShape = $gates.Members + 'private static bool IsCompletePacket(byte[] data) {' + $gates.Guard +
+        'switch (data[4]) {' + $gates.Whole + ' default: return false; }}'
+    $result.packetLayout = $gates.Layout
     if ($NegativeControl -eq 'oldfixedshape') {
-        $packetShape = Mutate $packetShape 'data.Length == Math.Max(BlankDatagramSize, BlankCapabilityIdsOffset + data[BlankCapabilityCountOffset] * 4)' 'data.Length == BlankDatagramSize'
-        $result.mutations += 'EtgMultiplayerMod.cs::IsCompletePacket::MsgBlankUsed'
+        if ($gates.Layout -eq 'legacy') {
+            $packetShape = Mutate $packetShape 'data.Length == Math.Max(BlankDatagramSize, BlankCapabilityIdsOffset + data[BlankCapabilityCountOffset] * 4)' 'data.Length == BlankDatagramSize'
+        } else {
+            $anchor = [regex]::Matches($packetShape, 'length == Math\.Max\(BlankDatagramSize,\s*BlankCapabilityIdsOffset \+ data\[offset \+ BlankCapabilityCountOffset\] \* 4\)')
+            if ($anchor.Count -ne 1) { throw 'Domain shape mutation anchor missing or ambiguous.' }
+            $packetShape = Mutate $packetShape $anchor[0].Value 'length == BlankDatagramSize'
+        }
+        $result.mutations += "$($gates.Layout)::MsgBlankUsed"
     }
     $declarations.Add($packetShape)
     if ($NegativeControl -ne 'none' -and $result.mutations.Count -ne 1) { throw 'Expected exactly one product mutation.' }

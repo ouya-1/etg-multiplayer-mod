@@ -16,12 +16,12 @@ if (-not $Out.StartsWith($project + [IO.Path]::DirectorySeparatorChar,
     [StringComparison]::OrdinalIgnoreCase)) { throw 'Test output must stay within the workspace.' }
 if (Test-Path -LiteralPath $Out) { throw "Refusing to overwrite evidence: $Out" }
 
-# Scratch is an exclusive GUID directory under the machine temp root. Every
+# Scratch is an exclusive GUID directory under the workspace root. Every
 # generated artifact -- the extracted world members, the executable, the
 # compiler and runtime logs -- is born and dies inside it, so a run never needs
 # the shared local/ prune entry and never accumulates build residue there. The
 # workspace only receives the lightweight identity/result receipt.
-$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$tempRoot = [IO.Path]::GetFullPath($project)
 $workspace = [IO.Path]::GetFullPath($project)
 $work = Join-Path $tempRoot ('etg-reflection-wire-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $work) { throw "Scratch name collision: $work" }
@@ -62,6 +62,8 @@ try {
     $ranged = Test-Path -LiteralPath $rangePath -PathType Leaf
     if ($ranged) {
         $members += $rangePath
+        $members += @(Get-ReflectionPacketSourceFiles $Source)
+        if (Test-Path (Join-Path $Source 'EtgMultiplayerPacketSlice.cs')) { $complete += (Join-Path $Source 'EtgMultiplayerPacketSlice.cs') }
         $complete += (Join-Path $Source 'EtgMultiplayerStateCoalesce.cs'), (Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs')
     }
     $fixture = Join-Path $PSScriptRoot 'ProjectileReflectionTransportTests.cs'
@@ -72,7 +74,7 @@ try {
         Join-Path $parser "$name.dll"
     })
     $manifest = @(foreach ($path in $complete + $members +
-        @($fixture, $wireFixture, $projection, $PSCommandPath, $csc) + $parsers) {
+        @($fixture, $wireFixture, $projection, (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1'), (Join-Path $project 'tools/test_input_index.ps1'), $PSCommandPath, $csc) + $parsers) {
         $item = Get-Item -LiteralPath $path
         [ordered]@{path=$item.FullName;bytes=$item.Length;sha256=(Get-FileHash -LiteralPath $path).Hash}
     })
@@ -85,7 +87,7 @@ try {
         compilation='Complete reflection product files and projected World envelope/game-send members, including the actual range gate when present'
         boundary='Unity clock, Peer/identity tables, recovery predicates and the physical sender are explicit fixtures. The client Request, the host arbitration handler, the delivery channel and the 0xC1 envelope are the real product paths. The native ReflectBullet body, the authenticated remote transport and four real ends are NOT executed.'
         inputBinding='Direct original inputs with before/after SHA256; only extracted members and the executable are generated'
-        scratchMode='exclusive GUID directory under the machine temp root, removed in finally; the workspace keeps only this receipt'
+        scratchMode='exclusive GUID directory under the workspace root, removed in finally; the workspace keeps only this receipt'
         checks=0;failures=@();invocation=[ordered]@{command=$MyInvocation.Line;cwd=$PWD.Path}
         scratch=$scratch
     }
@@ -128,7 +130,7 @@ try {
             Append-Member $member.File $member.Node.Identifier.ValueText -Node $member.Node
         }
         if ($ranged) {
-            $null = $generated.Append((Get-ReflectionPacketShapeProjection $roots[$rangeName] $roots['EtgMultiplayerWorld.cs'])).Append("`n")
+            $null = $generated.Append((Get-ReflectionPacketShapeProjection $roots)).Append("`n")
         }
         foreach ($name in @('MaxPeers', 'MsgPlayerState', 'MsgEnemyRemove')) {
             Append-Member 'EtgMultiplayerMod.cs' $name 'field'

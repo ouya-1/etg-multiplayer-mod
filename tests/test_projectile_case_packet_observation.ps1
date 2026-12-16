@@ -66,6 +66,8 @@ $rangePath = Join-Path $project "src/$rangeName"
 $ranged = Test-Path -LiteralPath $rangePath -PathType Leaf
 if ($ranged) {
     $memberFiles += $rangePath
+    $memberFiles += @(Get-ReflectionPacketSourceFiles (Join-Path $project 'src'))
+    if (Test-Path (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs')) { $product += (Join-Path $project 'src/EtgMultiplayerPacketSlice.cs') }
     $product += (Join-Path $project 'src/EtgMultiplayerStateCoalesce.cs'), (Join-Path $PSScriptRoot 'ReflectionWorldRangeFixture.cs')
 }
 $observer = Join-Path $PSScriptRoot 'RealPlayProjectilePacketObservation.cs'
@@ -201,7 +203,7 @@ function Test-HostWiring([string]$ProbeHostPath, [string]$CaseHostPath, [string]
         phaseField='projectileCasePhase'; modeProperty='ProjectileCaseMode' }
 }
 
-$paths = @($observer, $fixture, $probeHost, $caseHost, $PSCommandPath, $csc) + $product + $memberFiles +
+$paths = @($observer, $fixture, $probeHost, $caseHost, $PSCommandPath, $csc, $projection, (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1'), (Join-Path $project 'tools/test_input_index.ps1')) + $product + $memberFiles +
     $parsers + $libraries
 $inputs = @($paths | ForEach-Object {
     [ordered]@{ path=$_; bytes=(Get-Item -LiteralPath $_).Length; sha256=(Get-FileHash -LiteralPath $_).Hash }
@@ -328,7 +330,7 @@ try {
         Add-ProductMember $member.File $member.Node.Identifier.ValueText 'method' -Node $member.Node
     }
     if ($ranged) {
-        $null = $worldMembers.Append((Get-ReflectionPacketShapeProjection $roots[$rangeName] $roots['EtgMultiplayerWorld.cs'])).Append("`n")
+        $null = $worldMembers.Append((Get-ReflectionPacketShapeProjection $roots)).Append("`n")
     }
     foreach ($name in @('MaxPeers', 'MsgPlayerState', 'MsgEnemyRemove')) {
         Add-ProductMember 'EtgMultiplayerMod.cs' $name 'field'

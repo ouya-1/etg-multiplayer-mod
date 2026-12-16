@@ -51,11 +51,17 @@ namespace EtgMultiplayer
             random.NextBytes(carrier);
             Buffer.BlockCopy(packet, 0, carrier, offset, packet.Length);
             bool valid;
-            bool handled = TryValidateSimplePacketRange(carrier, offset, packet.Length, packet[4], out valid);
+            bool handled = ProjectedDomains(carrier, offset, packet.Length, packet[4], PacketEntry.Shape, out valid);
             bool expected = Legacy(packet);
             if (!handled || valid != expected)
                 throw new InvalidOperationException("0x" + packet[4].ToString("X2") + " length=" + packet.Length
                     + " offset=" + offset + " old=" + expected + " new=" + valid + " handled=" + handled);
+            if (!ProjectedDomains(packet, 0, packet.Length, packet[4], PacketEntry.Whole, out valid) || valid != expected
+                || !ProjectedDomains(carrier, offset, packet.Length, packet[4], PacketEntry.Slice, out valid) || valid != expected
+                || IsCompletePacket(packet) != expected || IsCompletePacket(carrier, offset, packet.Length) != expected
+                || !TryValidatePacketShape(carrier, offset, packet.Length, packet[4], out valid) || valid != expected)
+                throw new InvalidOperationException("Entry mismatch for 0x" + packet[4].ToString("X2")
+                    + " length=" + packet.Length + " offset=" + offset);
             comparisons++;
         }
 
@@ -109,7 +115,7 @@ namespace EtgMultiplayer
             Random random = new Random(2096);
             List<ArraySegment<byte>> samples = new List<ArraySegment<byte>>();
             HashSet<byte> supported = new HashSet<byte>(Covered);
-            if (supported.Count != Covered.Length) throw new InvalidOperationException("Duplicate case opcode");
+            if (Covered.Length != 61 || supported.Count != Covered.Length) throw new InvalidOperationException("Duplicate case opcode");
             foreach (byte opcode in Covered)
             {
                 byte[] accepted = OldAcceptedSimpleRangeSample(opcode);
@@ -147,22 +153,32 @@ namespace EtgMultiplayer
             {
                 byte[] packet = SimpleRangeSample((byte)opcode, 8);
                 bool valid;
-                bool handled = TryValidateSimplePacketRange(packet, 0, 8, (byte)opcode, out valid);
+                // Scope is the 61-case projection, not all ordinary Shape opcodes.
+                bool handled = ProjectedDomains(packet, 0, 8, (byte)opcode, PacketEntry.Shape, out valid);
                 if (handled != supported.Contains((byte)opcode) || (!handled && valid))
                     throw new InvalidOperationException("Fallback contract for 0x" + opcode.ToString("X2"));
+                handled = TryValidatePacketShape(packet, 0, 8, (byte)opcode, out valid);
+                if (handled != supported.Contains((byte)opcode) || (!handled && valid))
+                    throw new InvalidOperationException("Shape fallback contract for 0x" + opcode.ToString("X2"));
             }
             foreach (ArraySegment<byte> packet in samples)
                 for (int warmup = 0; warmup < 1024; warmup++)
                 {
                     bool valid;
-                    TryValidateSimplePacketRange(packet.Array, packet.Offset, packet.Count, packet.Array[packet.Offset + 4], out valid);
+                    byte opcode = packet.Array[packet.Offset + 4];
+                    ProjectedDomains(packet.Array, packet.Offset, packet.Count, opcode, PacketEntry.Shape, out valid);
+                    TryValidatePacketShape(packet.Array, packet.Offset, packet.Count, opcode, out valid);
+                    IsCompletePacket(packet.Array, packet.Offset, packet.Count);
                 }
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int pass = 0; pass < 4096; pass++)
                 foreach (ArraySegment<byte> packet in samples)
                 {
                     bool valid;
-                    if (!TryValidateSimplePacketRange(packet.Array, packet.Offset, packet.Count, packet.Array[packet.Offset + 4], out valid) || !valid)
+                    byte opcode = packet.Array[packet.Offset + 4];
+                    if (!ProjectedDomains(packet.Array, packet.Offset, packet.Count, opcode, PacketEntry.Shape, out valid) || !valid
+                        || !TryValidatePacketShape(packet.Array, packet.Offset, packet.Count, opcode, out valid) || !valid
+                        || !IsCompletePacket(packet.Array, packet.Offset, packet.Count))
                         throw new InvalidOperationException("Acceptance changed during allocation check");
                 }
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -170,7 +186,7 @@ namespace EtgMultiplayer
             Array.Sort(Covered);
             string[] opcodes = Array.ConvertAll(Covered, opcode => opcode.ToString("X2"));
             return "SIMPLE PACKET RANGE PASS opcodes=" + Covered.Length + " differential=" + comparisons
-                + " allocationBytes=" + allocated + " (" + (4096 * Covered.Length) + " calls)\n" + string.Join(" ", opcodes);
+                + " allocationBytes=" + allocated + " (" + (4096 * Covered.Length) + " calls/path x3)\n" + string.Join(" ", opcodes);
         }
     }
 }

@@ -2,6 +2,8 @@
 # Offline only: compile the complete blank, effect-profile, stream and protocol
 # files. Project just the table replay and two existing blank length gates.
 # Fake Unity/Harmony/transport endpoints; no game binaries, sockets or saves.
+param([switch]$ProjectPacketGates, [switch]$IncludeEnvironmentAck,
+    [string]$ProjectionSourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'))
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $repo 'src'
@@ -28,8 +30,61 @@ function Section([string]$part, [string]$start, [string]$stop) {
 }
 $nativeFlip = Section EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable('
 $originType = Section TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState'
-$wholeGate = Section Mod 'case MsgBlankUsed:' 'case MsgBlankAck:'
-$rangeGate = Section SimplePacketRange 'case MsgBlankUsed:' 'case MsgBlankAck:'
+function Get-BlankGateProjection([string]$directory, [bool]$includeEnvironment) {
+    . (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
+    $index = New-TestInputIndex -SourceDirectory $directory
+    $entries = Get-PacketEntryMembers $index
+    $ops = @(0x80, 0x84)
+    if ($includeEnvironment) { $ops += 0x85 }
+    $newline = [Environment]::NewLine
+    $wholeSwitch = @($entries.Whole.Node.Body.Statements | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] -and $_.Expression.ToString() -ceq 'data[4]'
+    })
+    $whole = @()
+    if ($wholeSwitch.Count) {
+        $whole = @(Get-PacketOuterCases $index $entries.Whole 'data[4]' | Where-Object Opcode -in $ops)
+    }
+    if ($whole.Count -eq $ops.Count) {
+        $argsForRange = @{
+            Index=$index; TypeName='EtgMultiplayer.EtgMultiplayerPlugin'; Kind='Method'; Name='TryValidateSimplePacketRange'
+            ParameterTypes='System.Byte[]','System.Int32','System.Int32','System.Byte','System.Boolean'
+            RefKinds='None','None','None','None','Out'
+        }
+        $legacy = Get-TestMember @argsForRange
+        $range = @(Get-PacketOuterCases $index $legacy | Where-Object Opcode -in $ops)
+        if ($range.Count -ne $ops.Count) { throw 'Legacy Blank range projection incomplete.' }
+        return [pscustomobject]@{
+            Whole = ($whole.Section | ForEach-Object ToFullString) -join $newline
+            Range = ($range.Section | ForEach-Object ToFullString) -join $newline
+            Members = ''
+            Guard = $entries.Whole.Node.Body.Statements[0].ToFullString()
+            Layout = 'legacy'
+        }
+    }
+    if ($whole.Count) { throw 'Mixed old/new Blank routing.' }
+    $cases = @(foreach ($domain in 'B03','B05') {
+        if ($domain -eq 'B05' -and !$includeEnvironment) { continue }
+        $member = Get-PacketDomainValidator $index $domain
+        Get-PacketOuterCases $index $member | Where-Object Opcode -in $ops
+    })
+    if ($cases.Count -ne $ops.Count -or @($cases.Opcode | Sort-Object -Unique).Count -ne $ops.Count) {
+        throw 'Domain Blank projection incomplete or ambiguous.'
+    }
+    $labels = ($cases.Name | ForEach-Object { 'case ' + $_ + ':' }) -join ' '
+    $sections = ($cases.Section | ForEach-Object ToFullString) -join $newline
+    [pscustomobject]@{
+        Whole = $labels + ' bool accepted; return BlankDomainProjection(data,0,data.Length,data[4],PacketEntry.Whole,out accepted) && accepted;'
+        Range = $labels + ' return BlankDomainProjection(data,offset,length,data[offset+4],PacketEntry.Shape,out valid);'
+        Members = 'internal enum PacketEntry { Whole, Slice, Shape } private static bool BlankDomainProjection(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid) { switch(opcode) {' + $sections + ' default: valid=false; return false; }}'
+        Guard = 'if (data == null || data.Length < 8 || BitConverter.ToUInt32(data, 0) != Magic) return false;'
+        Layout = 'six-domain'
+    }
+}
+if ($ProjectPacketGates) {
+    Get-BlankGateProjection $ProjectionSourceDirectory $IncludeEnvironmentAck.IsPresent
+    return
+}
+$gates = Get-BlankGateProjection $src $false
 $inputs = @('Blanks','ReliableStream','EffectProfiles','Protocol') | ForEach-Object { Source $_ }
 $fixture = @'
 using System;
@@ -174,12 +229,13 @@ namespace EtgMultiplayer
     {
         __ORIGIN__
         __FLIP__
+        __PACKET_MEMBERS__
         private static bool Whole(byte[] data) {
             switch(data[4]) { __WHOLE__ default: return false; }
         }
         private static bool Range(byte[] data, int offset, int length, out bool valid) {
             valid = false;
-            byte revision = data[offset + 7];
+            byte revision = data[offset + 7], count = data[offset + 6];
             switch(data[offset + 4]) { __RANGE__ default: return false; }
         }
         private class Peer {
@@ -351,7 +407,7 @@ namespace EtgMultiplayer
             Check(BitConverter.ToUInt32(next, 40) == 1 && BitConverter.ToUInt32(next, 44) == 401,
                 "host must repeat a stable cut for each slot");
             bool rangeValid;
-            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 403 && next.Length == 52
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 409 && next.Length == 52
                 && next[32] == 0 && BitConverter.ToUInt32(next,28) == 0 && Whole(next) && Range(next,0,next.Length,out rangeValid) && rangeValid,
                 "wire shape or revision");
             WireEnvelope envelope; string error;
@@ -600,7 +656,7 @@ namespace EtgMultiplayer
 }
 '@
 $fixture = $fixture.Replace('__ORIGIN__',$originType).Replace('__FLIP__',$nativeFlip).
-    Replace('__WHOLE__',$wholeGate).Replace('__RANGE__',$rangeGate)
+    Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).Replace('__PACKET_MEMBERS__',$gates.Members)
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $work = Join-Path $repo ('.r7-blanks-' + [Guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'Offline.cs'

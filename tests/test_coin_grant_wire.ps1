@@ -18,7 +18,7 @@ function Identity([string]$path) {
     @{path=$file.FullName; size=$file.Length; sha256=(Get-FileHash -LiteralPath $path).Hash}
 }
 $parser = @('Microsoft.CodeAnalysis.dll','Microsoft.CodeAnalysis.CSharp.dll') |
-    ForEach-Object { Join-Path $project "tools/sync_audit/bin/Debug/net8.0/$_" }
+    ForEach-Object { Join-Path $PSHOME $_ }
 foreach ($path in $parser) { Add-Type -Path $path }
 $parser += [System.Collections.Immutable.ImmutableArray].Assembly.Location
 $trees = @{}
@@ -53,14 +53,34 @@ if ($method.Count -ne 1) { throw 'Expected actual IsCompletePacket' }
 $packetNames = if ($AllCoinPackets) {
     @('Spawn','Claim','Grant','Remove','GrantAck','Ledger','Announce','Adopt','Result')
 } else { @('Grant','Ledger') }
+$sourceFileForSections='EtgMultiplayerMod.cs'
+$projectedMethod=$method[0]
+$coinRule=''
+$domainMode=$projectedMethod.ToString() -cnotmatch '\bcase MsgCoinGrant:'
+if ($domainMode) {
+    $sourceFileForSections='EtgMultiplayerPacketEconomy.cs'
+    $path=Join-Path $Source $sourceFileForSections
+    Copy-Item -LiteralPath $path -Destination (Join-Path $out $sourceFileForSections)
+    $sources += Identity $path
+    $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $out $sourceFileForSections)))
+    if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) {throw 'Invalid Economy source'}
+    $nodes=@($tree.GetRoot().DescendantNodes() | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Parent.Identifier.ValueText -ceq 'PacketEconomy'})
+    $validators=@($nodes | Where-Object {$_.Identifier.ValueText -ceq 'TryValidate' -and $_.ParameterList.Parameters.Count -eq 6})
+    $rules=@($nodes | Where-Object {$_.Identifier.ValueText -ceq 'IsCoin' -and $_.ParameterList.Parameters.Count -eq 4})
+    if ($validators.Count -ne 1 -or $rules.Count -ne 1) {throw 'Expected Economy validator and actual coin predicate'}
+    $projectedMethod=$validators[0]
+    $coinRule=RecordNode $rules[0] $sourceFileForSections
+}
 $sections = foreach ($kind in $packetNames) {
     $name = "MsgCoin$kind"
-    $section = @($method[0].DescendantNodes() | Where-Object {
+    $section = @($projectedMethod.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
         @($_.Labels | Where-Object { $_.Value -and $_.Value.ToString() -eq $name }).Count -eq 1 })
     if ($section.Count -ne 1 -or $section[0].Labels.Count -ne 1) { throw "Expected one owned switch branch: $name" }
-    RecordNode $section[0] 'EtgMultiplayerMod.cs'
+    RecordNode $section[0] $sourceFileForSections
 }
+$shapePrelude=if ($domainMode) {'int offset=0, length=data.Length; bool valid=false;'} else {''}
+$shapeReturn=if ($domainMode) {'return valid;'} else {''}
 $fields = foreach ($kind in $packetNames) {
     Field 'EtgMultiplayerCurrency.cs' "MsgCoin$kind"
     Field 'EtgMultiplayerCurrency.cs' "Coin${kind}PacketSize"
@@ -86,7 +106,8 @@ internal static class GrantWireProbe {
 $($fields -join "`n")
 $binding
 $namespaceHelper
-private static bool Shape(byte[] data) { switch(data[4]) { $($sections -join "`n") default: return false; } }
+$coinRule
+private static bool Shape(byte[] data) { $shapePrelude switch(data[4]) { $($sections -join [Environment]::NewLine) default: return false; } $shapeReturn }
 private static int checks, failures;
 private static void Check(byte type, int size, byte version, bool expected, string name, bool zero = false) {
     byte[] data = new byte[size]; data[4] = type; data[5] = version;

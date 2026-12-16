@@ -10,7 +10,7 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
-. (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 $sources = foreach ($file in Get-EtgmSourceFile (Join-Path $root 'src')) {
     $path = (Get-TestInputPlainItem $file.FullName).FullName
     @{ Path=$path; Text=[IO.File]::ReadAllText($path) }
@@ -291,13 +291,7 @@ namespace EtgMultiplayer {
         'private void DispatchWorldEnvelope(','private bool AdmitWorldEnvelope(',
         'private void DeliverWorldInner(') { Member World $signature }
     Member PacketValidation 'private static byte[] CopyPacket('
-    Member PacketValidation 'private static bool TryValidatePacketRange('
-    Part PacketValidation 'private static bool TryValidatePacketShape(' 'int header = offset + 6;'
-    Part PacketValidation 'if (opcode >= 0xE0)' 'return TryValidateHighWorldRange('
-    'throw new Exception();}'
-    Part TopWorldRange 'private static bool TryValidateTopWorldRange(' 'case GripMasterBanishWire.Message:'
-    Part TopWorldRange 'case MsgBossFlagProgress:' 'case ChallengeRoomWire.Message:'
-    'default: throw new Exception();}}'
+    Get-B09PacketProjection $index @{ B02='MsgBossFlagProgress','MsgBossFlagProgressAck' } -RangeOnly
     Member Mod 'private static byte[] BuildPacket('
     Member Mod 'private static void WritePacketHeader('
     Member ModSendCoalesce 'private SendResult SendTo('
@@ -541,7 +535,7 @@ namespace EtgMultiplayer {
 '@
 )
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$work = Join-Path $PSScriptRoot ('.r24b-'+[Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('.r24b-'+[Guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'R24B.cs'
 $dll = Join-Path $work 'R24B.dll'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP

@@ -4,25 +4,15 @@ $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
-# Project just the production guards and switch arms under test, without loading Unity or a plugin DLL.
+. (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
 function Get-Types([string]$name) {
     $file = Join-Path $src "EtgMultiplayer$name.cs"
     [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file)).GetRoot().Members.Members
 }
-function Get-Method($members, [string]$name, [string[]]$cases) {
+function Get-Method($members, [string]$name) {
     $methods = @($members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($methods.Count -ne 1) { throw "Expected one $name" }
-    $method = $methods[0]
-    if (!$cases) { return $method.ToString() }
-    $switch = $method.Body.Statements[-1]
-    $arms = foreach ($case in $cases) {
-        $selected = @($switch.Sections | Where-Object { $_.Labels.ToString() -ceq "case ${case}:" })
-        if ($selected.Count -ne 1) { throw "Expected one $name case $case" }
-        $selected[0].ToString()
-    }
-    $body = $arms -join [Environment]::NewLine
-    if ($body -notmatch '\bIsCompleteRoomStatePacket\(') { throw "$name bypasses the shared predicate" }
-    $method.ToString().Replace($switch.ToString(), "switch ($($switch.Expression)) { $body default: return false; }")
+    $methods[0].ToString()
 }
 
 $mod = (Get-Types Mod | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }).Members
@@ -39,10 +29,7 @@ $code = @(
     'public static class Stage31RoomState {'
     @($mod; $rooms; $world) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin 'Magic','MsgRoomState','RoomRecordSize','MsgWorldEnvelope','MsgPlayerState' } |
         ForEach-Object { $_.ToString() }
-    Get-Method $mod IsCompletePacket MsgRoomState,MsgWorldEnvelope
-    Get-Method $packet IsCompletePacket
-    Get-Method $packet TryValidatePacketRange
-    Get-Method $packet TryValidatePacketShape MsgRoomState
+    New-B08Projection -Codes 0x74,0x0F -Predicates 'IsCompleteRoomStatePacket'
     Get-Method $packet IsCompleteRoomStatePacket
     Get-Method $world IsCompleteWorldEnvelope
     Get-Method $world IsCompleteWorldEnvelopeRange
@@ -87,6 +74,7 @@ private sealed class Sample
     }
     public void Check()
     {
+        CheckDomains(Whole, padded, 17, Expected, Whole[4] != MsgWorldEnvelope);
         if (IsCompletePacket(Whole) != Expected) throw new Exception(Name + " whole");
         if (IsCompletePacket(zero, 0, Whole.Length) != Expected) throw new Exception(Name + " offset=0");
         if (IsCompletePacket(padded, 17, Whole.Length) != Expected) throw new Exception(Name + " offset=17");

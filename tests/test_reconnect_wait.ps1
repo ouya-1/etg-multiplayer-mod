@@ -1,9 +1,182 @@
 #requires -Version 7
 # In-memory product slices; no game launch, sockets, reports or file output.
-param([string]$LifecycleRevision)
+# Shared only by the six B09 fixtures. Importing the projection does not run
+# ReconnectWaitTests, and normal invocation always runs the test.
+param([string]$LifecycleRevision, [switch]$B09Projection)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
+
+# Keep the entire validator around its outer switch (guards, setup and default),
+# but include only the requested labels, including grouped sections exactly once.
+function Select-B09Cases($member, [string[]]$names) {
+    $method = $member.Node
+    $switches = @($method.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })
+    if ($switches.Count -ne 1) { throw "Expected one outer switch: $($member.Id)" }
+    $dispatch = $switches[0]
+    $sections = [Activator]::CreateInstance($dispatch.Sections.GetType())
+    foreach ($section in $dispatch.Sections) {
+        $labels = [Activator]::CreateInstance($section.Labels.GetType())
+        foreach ($label in $section.Labels) {
+            if ($label -is [Microsoft.CodeAnalysis.CSharp.Syntax.DefaultSwitchLabelSyntax] -or $label.Value.ToString() -cin $names) {
+                $labels = $labels.Add($label)
+            }
+        }
+        if ($labels.Count) { $sections = $sections.Add($section.WithLabels($labels)) }
+    }
+    $method.WithBody($method.Body.WithStatements($method.Body.Statements.Replace($dispatch, $dispatch.WithSections($sections))))
+}
+
+# While both forms exist, compare the target domain with the active old cases.
+# Once the outer switch disappears, take the actual entry methods and their
+# shared dispatch helpers instead. Never look for deleted range files then.
+function Get-B09PacketProjection($Index, [hashtable]$Targets, [switch]$WholeOnly, [switch]$RangeOnly, [switch]$ControlSlice) {
+    $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
+    $entry = Get-PacketEntryMembers $Index
+    $legacy = @($entry.Whole.Node.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })
+    $names = @()
+    $ops = @()
+    $domains = @()
+    $pieces = @(
+        (Get-TestMember -Index $Index -Id "T:$type.PacketEntry").Source
+        foreach ($id in $Targets.Keys) {
+            $validator = Get-PacketDomainValidator $Index $id
+            $cases = @(Get-PacketOuterCases $Index $validator)
+            $mapped = @(Get-PacketDomainMap -Domain $id).Opcode
+            foreach ($name in $Targets[$id]) {
+                $row = @($cases | Where-Object Name -CEQ $name)
+                if ($row.Count -ne 1 -or $row[0].Opcode -notin $mapped) { throw "Missing or misplaced $id $name" }
+                $names += $name
+                $ops += $row[0].Opcode
+            }
+            $domain = $validator.Node.Parent.Identifier.ValueText
+            $domains += $domain
+            $node = Select-B09Cases $validator $Targets[$id]
+            "private static class $domain { $node }"
+        }
+    )
+    $inputMethods = @()
+    if ($Targets.B02 -or $Targets.B05) { $inputMethods += 'Slice' }
+    if ($ControlSlice) { $inputMethods += 'Exact' }
+    if ($inputMethods.Count) {
+        $pieces += 'private static class PacketInput {'
+        foreach ($name in $inputMethods) {
+            $pieces += (Get-TestMember -Index $Index -TypeName "$type+PacketInput" -Kind Method -Name $name).Source
+        }
+        $pieces += '}'
+    }
+    if ($legacy.Count) {
+        $old = Get-PacketLegacyCases $Index
+        foreach ($op in $ops) {
+            if ($old.Whole[$op].Name -cnotin $names) { throw "Whole case mismatch for $op" }
+        }
+        $calls = ($domains | ForEach-Object { "$_.TryValidate(data, offset, length, opcode, entry, out valid)" }) -join ' || '
+        $pieces += "private static bool Projected(byte[] data, int offset, int length, byte opcode, PacketEntry entry, out bool valid) { return $calls; }"
+        if (!$RangeOnly) {
+            $whole = Select-B09Cases $entry.Whole $names
+            $pieces += $whole.WithIdentifier([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::Identifier('LegacyWhole')).ToString()
+            $guard = @($whole.Body.Statements | Where-Object { $_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] }) -join "`n"
+            if (!$guard) { throw 'Missing whole header guard' }
+            $pieces += @"
+private static bool IsCompletePacket(byte[] data) {
+    $guard
+    bool valid;
+    bool handled = Projected(data, 0, data.Length, data[4], PacketEntry.Whole, out valid);
+    if ((handled && valid) != LegacyWhole(data)) throw new Exception("legacy/domain whole disagreement");
+    return handled && valid;
+}
+"@
+        }
+        if (!$WholeOnly) {
+            $pieces += $entry.Range.Source
+            if ($ControlSlice) {
+                # These control messages bypass Shape and fall back to Whole before B12.
+                foreach ($op in $ops) { if ($old.Shape.ContainsKey($op)) { throw "Unexpected control Shape: $op" } }
+                $pieces += $entry.Slice.Source
+                $pieces += 'private static bool TryValidatePacketShape(byte[] d,int i,int n,byte op,out bool valid){valid=false;return false;}'
+            } else {
+                $sections = foreach ($op in $ops) {
+                    $case = $old.Shape[$op]
+                    if (!$case -or $case.Name -cnotin $names) { throw "Missing Shape for $op" }
+                    "case $($case.Name): " + ($case.Section.Statements -join "`n")
+                }
+                $locals = foreach ($op in $ops) {
+                    foreach ($stmt in $old.Shape[$op].Member.Node.Body.Statements) {
+                        if ($stmt -is [Microsoft.CodeAnalysis.CSharp.Syntax.LocalDeclarationStatementSyntax]) {
+                            $stmt.ToString()
+                        }
+                    }
+                }
+                $pieces += @"
+private static bool LegacyShape(byte[] data,int offset,int length,byte opcode,out bool valid) {
+    $(($locals | Select-Object -Unique) -join "`n")
+    switch (opcode) {
+        $($sections -join "`n")
+        default: valid=false;return false;
+    }
+}
+private static bool TryValidatePacketShape(byte[] data,int offset,int length,byte opcode,out bool valid) {
+    bool old, slice;
+    bool handled = Projected(data,offset,length,opcode,PacketEntry.Shape,out valid);
+    if (LegacyShape(data,offset,length,opcode,out old) != handled || valid != old ||
+        Projected(data,offset,length,opcode,PacketEntry.Slice,out slice) != handled || slice != valid)
+        throw new Exception("legacy/domain shape or slice disagreement");
+    return handled;
+}
+"@
+            }
+        }
+    } else {
+        $pending = [Collections.Generic.Queue[object]]::new()
+        if (!$RangeOnly) { $pending.Enqueue($entry.Whole) }
+        if (!$WholeOnly) { $pending.Enqueue($entry.Range) }
+        if ($ControlSlice) { $pending.Enqueue($entry.Slice) }
+        $seen = @{}
+        while ($pending.Count) {
+            $method = $pending.Dequeue()
+            if ($seen[$method.Id]) { continue }
+            $seen[$method.Id] = $true
+            $pieces += $method.Source
+            foreach ($call in $method.Node.DescendantNodes()) {
+                if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { continue }
+                if ($call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
+                    $name = $call.Expression.Identifier.ValueText
+                    $pending.Enqueue((Get-TestMember -Index $Index -TypeName $type -Kind Method -Name $name))
+                }
+            }
+        }
+        # Excluded domains have no selected labels in this narrowly scoped fixture.
+        foreach ($id in 'B01','B02','B03','B04','B05','B06') {
+            if ($Targets.ContainsKey($id)) { continue }
+            $other = Get-PacketDomainValidator $Index $id
+            $domain = $other.Node.Parent.Identifier.ValueText
+            $pieces += "private static class $domain { internal static bool TryValidate(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid){valid=false;return false;} }"
+        }
+    }
+    $pieces -join "`n"
+}
+
+# R17/R22/R23 pinned 403 at ad05db88. Keep that exact historical check
+# independent of the equally strict live 409 check (local Git only).
+function Get-B09Wire403 {
+    $source = & git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root show --no-textconv --no-ext-diff ad05db88:src/EtgMultiplayerProtocol.cs
+    if ($LASTEXITCODE) { throw 'Missing local 403 protocol (ad05db88)' }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($source -join "`n")).GetRoot()
+    $fields = foreach ($name in 'Revision','CompatibilityRevision') {
+        $field = @($tree.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $_.Parent.Identifier.ValueText -ceq 'WireProtocol' -and $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+        })
+        if ($field.Count -ne 1) { throw "Missing or ambiguous 403 $name" }
+        $field[0].ToString()
+    }
+    "internal static class Wire403 { $($fields -join [char]10) }"
+}
+
+if ($B09Projection) {
+    if ($MyInvocation.InvocationName -ne '.') { throw 'Dot-source the projection helpers' }
+    return
+}
 $src = Get-TestInputPlainItem (Join-Path $root 'src')
 $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
@@ -64,16 +237,8 @@ $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;'
     'T:EtgMultiplayerMod.DifficultyRewardsPolicy'
 )
 
-# Keep the real byte[] overload's guards, roster case and default rejection.
-$shape = (Get-TestMember -Index $index -Id "M:$type.IsCompletePacket(System.Byte[])").Node
-$dispatch = $shape.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] }
-$roster = @($dispatch.Sections | Where-Object { $_.Labels.Value.Identifier.ValueText -ccontains 'MsgRoster' })
-$reject = @($dispatch.Sections | Where-Object { $_.Labels.Keyword.ValueText -ccontains 'default' })
-if ($roster.Count -ne 1 -or $reject.Count -ne 1) { throw 'Missing roster shape' }
-$sections = [Activator]::CreateInstance($dispatch.Sections.GetType())
-$onlyRoster = $dispatch.WithSections($sections.Add($roster[0]).Add($reject[0]))
-$validator = $shape.WithBody($shape.Body.WithStatements($shape.Body.Statements.Replace($dispatch, $onlyRoster)))
-$product = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator.ToString()
+$validator = Get-B09PacketProjection $index @{ B01='MsgRoster' } -WholeOnly
+$product = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator
 
 # Complete the external doubles in memory only. The field-rescue call uses the
 # original fixture's restore counter and input/health effects, never a new receipt.
