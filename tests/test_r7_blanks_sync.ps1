@@ -26,7 +26,7 @@ function Section([string]$part, [string]$start, [string]$stop) {
     if ($b -lt 0) { throw "Missing: $stop" }
     return $s.Substring($a, $b - $a)
 }
-$nativeFlip = Section Environment 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable('
+$nativeFlip = Section EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable('
 $originType = Section TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState'
 $wholeGate = Section Mod 'case MsgBlankUsed:' 'case MsgBlankAck:'
 $rangeGate = Section SimplePacketRange 'case MsgBlankUsed:' 'case MsgBlankAck:'

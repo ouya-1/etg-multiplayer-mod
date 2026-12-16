@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src'
 $wire = Get-Content "$src/EtgMultiplayerProjectileWire.cs" -Raw
 $protocol = Get-Content "$src/EtgMultiplayerProtocol.cs" -Raw
-$sender = Get-Content "$src/EtgMultiplayerProjectiles.cs" -Raw
+$sender = Get-Content "$src/EtgMultiplayerProjectileSnapshotRoute.cs" -Raw
 # Compile the production packing branch and actual envelope validator/decoder, without Unity.
 $layout = [regex]::Match($protocol,'(?ms)^    internal static class ShotRecordLayout\b.*?^    }').Value
 $branch = [regex]::Match($sender,'(?ms)^            int packedLength = ProjectileWire.GetPackedRecordsLength\(packet, ProjectileHeaderSize, out mask\);.*?(?=^            BroadcastProjectilePacket\(packet\);)').Value

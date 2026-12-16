@@ -21,11 +21,20 @@ function Builders($name) {
     $currency = Source Currency $before
     "class $name {"
     Slice $currency 'private const byte MsgCoinSpawn =' 'private const byte CoinPhaseGrounded'
-    Slice (Source CoinNamespace $before) 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
+    $stamp = Source CoinNamespace $before
+    if ($stamp.Contains('private static void CoinNamespaceWrite64(')) {
+        Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace ='
+    }
+    Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
     if (!$before) {
         Slice (Source Combat $false) '// Native byte order, like BitConverter' '// Sequential Guid matches'
     }
-    Slice $currency 'private byte[] BuildCoinSpawn(' '// ---- per-frame maintenance'
+    if ($before) {
+        Slice $currency 'private byte[] BuildCoinSpawn(' '// ---- per-frame maintenance'
+    } else {
+        $packets = Source CurrencyPacketAdapters $false
+        Slice $packets 'private byte[] BuildCoinSpawn(' ([char]10 + '    }')
+    }
     @'
     const uint Magic = 0x4D475445;
     const byte ProtocolRevision = 255;

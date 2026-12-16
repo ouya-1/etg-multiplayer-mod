@@ -12,7 +12,7 @@ function One([string]$source, [string]$pattern) {
 }
 
 # Compile the real writer branches and routing decision, not a second copy of the bit tests.
-$sender = Read-Source Projectiles
+$sender = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
 $protocol = Read-Source Protocol
 $layout = One $protocol '(?ms)^    internal static class ShotRecordLayout\b.*?^    }'
 $constants = [regex]::Matches($protocol,'public const (?:uint Magic|byte Revision|int EnvelopeSize) = [^;]+;').Value -join [Environment]::NewLine

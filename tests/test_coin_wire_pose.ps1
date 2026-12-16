@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build/coin-wire-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
-$body = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerCurrency.cs'))
+$body = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
 
 function Get-Block([string]$Text, [string]$Header) {
     $at = $Text.IndexOf($Header)

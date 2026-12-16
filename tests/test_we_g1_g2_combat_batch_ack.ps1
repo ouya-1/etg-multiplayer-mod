@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src'
 $combat = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerCombat.cs')
-$effects = Get-Content -Raw -LiteralPath (Join-Path $src 'EtgMultiplayerActiveEffects.cs')
+$effects = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain ActiveEffects
 . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
 $callbackInputs = @(Get-EtgmSourceFile $src)
 function Read-UniqueCallbackSource([string]$Name) {

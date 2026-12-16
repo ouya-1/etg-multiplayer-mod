@@ -21,6 +21,9 @@ try {
 
 function Get-SourceText([string]$file) {
     if (-not $isBaseline) {
+        if ($file -cmatch '^EtgMultiplayer(Weapons|Projectiles)\.cs$') {
+            return & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain $Matches[1]
+        }
         return [IO.File]::ReadAllText((Join-Path $src $file))
     }
     $lines = & git -C $rootPath show ($BaselineCommit + ':src/' + $file)

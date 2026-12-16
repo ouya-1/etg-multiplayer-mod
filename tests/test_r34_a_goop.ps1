@@ -35,7 +35,8 @@ function Unit($name) {
         $lines = git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=NUL -C $root show "HEAD:$relative"
         if ($LASTEXITCODE) {throw "git show: $relative"}
         $src=$lines -join [Environment]::NewLine
-    } else { $src=[IO.File]::ReadAllText($p) }
+    } elseif ($name -eq 'Goop') { $src = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop }
+    else { $src=[IO.File]::ReadAllText($p) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($src,$opt)
     foreach ($e in $tree.GetDiagnostics()) {if ($e.Severity -eq 'Error') {throw "$name syntax: $e"}}
     $tree.GetRoot().Members[0].Members
@@ -482,7 +483,7 @@ try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Join-Path $root 'src/EtgMultiplayerGoopReplayTimingRules.cs')
     if ($LASTEXITCODE) {throw "R34A compiler exit $LASTEXITCODE"}
     Plain $exe
     & $exe

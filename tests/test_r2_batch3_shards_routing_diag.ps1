@@ -14,7 +14,7 @@ try {
 
     $shardSrc = Join-Path $root 'src/EtgMultiplayerEnemyShardFx.cs'
     $bossSrc  = Join-Path $root 'src/EtgMultiplayerBosses.cs'
-    $envSrc   = Join-Path $root 'src/EtgMultiplayerEnvironment.cs'
+    $envSrc   = Join-Path $root 'src/EtgMultiplayerEnvironmentIdentityIndex.cs'
     $beamSrc  = Join-Path $root 'src/EtgMultiplayerMimicBeam.cs'
     $beamWire = Join-Path $root 'src/EtgMultiplayerMimicBeamWire.cs'
     $projWire = Join-Path $root 'src/EtgMultiplayerProjectileWire.cs'

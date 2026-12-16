@@ -29,7 +29,10 @@ $exe = Join-Path $out 'GoopCellCaptureTests.exe'
 $framework = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319"
 # The static assertions read these product sources at run time: argv[0] Goop.cs (retry span) and
 # argv[1] the native adapter (the four-class done contract).
-$productSource = Join-Path $source 'EtgMultiplayerGoop.cs'
+$productPaths = & $extractor -Source $source -Domain Goop -PathsOnly
+# The fixture also checks hook text on disk. Give it the same complete current domain.
+$productSource = Join-Path $out 'GoopDomain.txt'
+[IO.File]::WriteAllText($productSource, (& $extractor -Source $source -Domain Goop))
 $adapterSource = Join-Path $source 'EtgMultiplayerGoopNativeAdapter.cs'
 
 $memberSelection = @{
@@ -40,7 +43,7 @@ $memberSelection = @{
         'GoopTransformCirclePrefix', 'goopPrimitiveChanged', 'GoopPrimitiveBurnOutcome', 'goopPrimitiveBurnEvidence',
         'GoopOp', 'goopGlobalClearWatermark', 'goopSuspendedHostFloods', 'goopPublishingFlood', 'GoopObserveHostFlood',
         'goopFloodPool', 'ResetGoopFloods',
-        'GoopHostRequestSlots',
+        'GoopHostRequestSlots', 'goopDeferredLiveFrom', 'GoopLiveLimit', 'goopFreeCells',
         'goopProactiveCutPending', 'goopProactiveCutAt', 'goopProactiveCutFloor',
         'GoopCellRefreshKey', 'goopCellRefreshSentAt',
         'goopCellRefreshExpiry', 'GoopCellRefreshCooldownSeconds', 'ShouldThrottleGoopCellRefresh',
@@ -67,7 +70,7 @@ if (!$NativeTransformSource) {
 }
 if (Test-Path -LiteralPath (Join-Path $source 'EtgMultiplayerGoopCausality.cs')) {
     $memberSelection['EtgMultiplayerGoopCausality.cs'] = @('goopApplyingOpId', 'goopApplyingCreation',
-        'GoopCellCreation', 'goopCellCreations', 'GoopHasNewerCellCreation')
+        'GoopCellCreation', 'goopCellCreations', 'GoopHasNewerCellCreation', 'GoopCausalAddPrefix')
 }
 $observedAdd = [IO.File]::ReadAllText($productSource).Contains('struct GoopAddObservation')
 $typed = [IO.File]::ReadAllText($adapterSource).Contains('goopNativeAdapterReady')
@@ -105,6 +108,9 @@ if ($NativeTransformSource) {
         $arguments += Join-Path $source "EtgMultiplayer$component.cs"
     }
 }
+if (Test-Path (Join-Path $source 'EtgMultiplayerGoopReplayTimingRules.cs')) {
+    $arguments += Join-Path $source 'EtgMultiplayerGoopReplayTimingRules.cs'
+}
 if ($observedAdd) { $arguments += '/define:GOOP_OBSERVED_ADD' }
 if ($typed) { $arguments += '/define:GOOP_TYPED_ADAPTER' }
 if ([IO.File]::ReadAllText($productSource).Contains('goopCellAddFrame')) {
@@ -128,7 +134,7 @@ $result = [ordered]@{
     expectCurrentFailure = [bool]$ExpectCurrentFailure
     compileExit = 0
     runExit = $runExit
-    source = @($wire, $productSource, $adapterSource, $fixture, $members, $PSCommandPath, $extractor, $csc)
+    source = @($wire, $productSource, $adapterSource, $fixture, $members, $PSCommandPath, $extractor, $csc) + $productPaths
     command = @($csc) + $arguments
     runCommand = @($exe) + $runArguments
     failures = @($runLines | Where-Object { $_ -match '^FAIL ' }).Count

@@ -2,7 +2,7 @@
 # Offline probe: compile the actual capture/scan paths with game and transport stubs.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$source = Get-Content -LiteralPath (Join-Path $root 'src/EtgMultiplayerProjectiles.cs') -Raw
+$source = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
 function Slice([string]$from, [string]$to) {
     $i = $source.IndexOf($from, [StringComparison]::Ordinal)
     if ($i -lt 0) { throw "Missing $from" }

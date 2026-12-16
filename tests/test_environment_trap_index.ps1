@@ -25,7 +25,8 @@ foreach ($mode in $modes) {
         $modeNames = $names
         $defines = @('-define:ENV_TRAP_BASELINE')
     } else {
-        Copy-Item -LiteralPath (Join-Path $source 'EtgMultiplayerEnvironment.cs') -Destination $envPath
+        $paths = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $source -Domain Environment -PathsOnly
+        Copy-Item -LiteralPath $paths -Destination $modeDir
         $modeNames = $names + $candidateNames
         $defines = @()
     }

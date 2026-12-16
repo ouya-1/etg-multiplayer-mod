@@ -21,6 +21,7 @@ function Read-Part([string]$Text, [string]$Pattern) {
 
 try {
     $weapons = Read-Product 'EtgMultiplayerWeapons.cs'
+    if (!$SourceRevision) { $weapons += [Environment]::NewLine + (Read-Product 'EtgMultiplayerWeaponDescriptorWire.cs') }
     $companions = Read-Product 'EtgMultiplayerCompanions.cs'
     $vitals = Read-Product 'EtgMultiplayerVitals.cs'
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'HotWireWriterTests.cs'))

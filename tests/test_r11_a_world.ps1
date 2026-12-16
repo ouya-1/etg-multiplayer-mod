@@ -18,7 +18,11 @@ function Source([string]$name) {
 }
 $cache = @{}
 function Code([string]$name) {
-    if (!$cache.ContainsKey($name)) { $cache[$name] = [IO.File]::ReadAllText((Source $name)) }
+    if (!$cache.ContainsKey($name)) {
+        $cache[$name] = if ($name -in 'Environment','Goop') {
+            & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $repo 'src') -Domain $name
+        } else { [IO.File]::ReadAllText((Source $name)) }
+    }
     return $cache[$name]
 }
 function Part($name,$start,$stop) {

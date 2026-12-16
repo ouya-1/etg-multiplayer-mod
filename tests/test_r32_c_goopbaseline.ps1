@@ -28,10 +28,10 @@ function Consts($text, $names) {
 }
 $terrain = ReadFile (Join-Path $PSScriptRoot 'test_r29_a_goopnativeadapter.ps1')
 $items = ReadFile (Join-Path $PSScriptRoot 'test_r29_b_playerexplosiondam.ps1')
-$a = Source ActiveEffects
+$a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
 $b = Source GoopBaseline
 $n = Source GoopNativeAdapter
-$g = Source Goop
+$g = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop
 $wire = Join-Path $root 'src/EtgMultiplayerGoopWire.cs'
 Plain $wire
 $code = @(
@@ -110,8 +110,10 @@ public class EtgMultiplayerPlugin {
     Consts (Source FriendshipCookie) 'ActiveProfileRevive'
     Span $a '        private long activeItemUseSent,' '        private float activeItemHealAmountLast'
     Span $a '        private long activeItemCorpseBlastAccepted' '        private long activeItemSummonAnnounced'
-    Span $a '        private string activeItemUseLast =' '        private void ClearActiveItemSlotReceipts('
-    Span $a '        private sealed class PendingActiveItemRequest' '        private void InstallActiveItemHooks('
+    Span $a '        private string activeItemUseLast =' '        private void RestoreActiveItemOrdinal('
+    Span $a '        private sealed class ActiveItemAnswer' '        private void ClearActiveItemSlotReceipts('
+    Span $a '        private sealed class PendingActiveItemRequest' '        private void SendActiveItemRequest('
+    Span $a '        private readonly List<PendingActiveItemRequest> activeItemPending' '        private void InstallActiveItemHooks('
     Span $a '        private void RememberActiveItemAnswer(' '        // The two answers that carry no outcome'
     foreach ($p in 'private void CollectCorpseBlastTargets(', 'private int ExplodeCorpsesInRoom(', 'private void SendCorpseBlastFx(',
         'public static bool ActiveItemCorpseBlastPrefix(', 'private bool AnyCorpseInUserRoom(', 'private PlayerController LocalOwnerForActiveItem(',
@@ -309,7 +311,7 @@ try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Join-Path $root 'src/EtgMultiplayerGoopReplayTimingRules.cs') (Join-Path $root 'src/EtgMultiplayerActiveEffectRetirementRules.cs')
     if ($LASTEXITCODE) {throw "R32C compile failed: $LASTEXITCODE"}
     Plain $exe
     & $exe

@@ -21,7 +21,8 @@ function Block([string]$source, [string]$signature, [int]$indent = 8) {
     One $source ('^' + $pad + [regex]::Escape($signature) + '\b.*?^' + $pad + '\}')
 }
 
-$sender = Read-Source Projectiles
+$sender = (Read-Source Projectiles) + [Environment]::NewLine +
+    (Read-Source ProjectileSnapshotRoute) + [Environment]::NewLine + (Read-Source ProjectileBirthRuntime)
 $policy = Read-Source BirthGroupPolicy
 $protocol = Read-Source Protocol
 $production = @(

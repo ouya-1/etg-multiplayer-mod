@@ -7,13 +7,16 @@ $ErrorActionPreference = 'Stop'
 # #382: coin baseline pose contract. Slices the product's builder/installer by brace matching;
 # the real income/terminal ledgers are compiled from src; no Unity start.
 $project = Split-Path -Parent $PSScriptRoot
-if (-not $CurrencySource) { $CurrencySource = Join-Path $project 'src/EtgMultiplayerCurrency.cs' }
+$current = !$CurrencySource
+if ($current) { $CurrencySource = Join-Path $project 'src/EtgMultiplayerCurrency.cs' }
 $CurrencySource = [IO.Path]::GetFullPath($CurrencySource)
 $income = Join-Path $project 'src/EtgMultiplayerIncome.cs'
 $metaRules = Join-Path $project 'src/EtgMultiplayerMetaCoinRules.cs'
 $run = Join-Path $project ('build/coin-baseline-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $null = New-Item -ItemType Directory -Path $run
-$body = [IO.File]::ReadAllText($CurrencySource)
+$body = if ($current) {
+    & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
+} else { [IO.File]::ReadAllText($CurrencySource) }
 
 function Get-Block([string]$Text, [string]$Header) {
     $at = $Text.IndexOf($Header)

@@ -19,7 +19,7 @@ function Members($source, [string[]]$names) {
 }
 $motion = Read-Source 'ProjectileMotion'
 $lease = Read-Source 'PlayerShotLease'
-$weapons = Read-Source 'Weapons'
+$weapons = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Weapons
 $loop = Read-Source 'GunPresentation'
 $child = Read-Source 'GunChildPresentation'
 # Expose just the private ring operations to this assembly; leave their bodies unchanged.

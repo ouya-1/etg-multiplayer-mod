@@ -1,7 +1,7 @@
 # Offline regression for #2404. Compile the actual publisher, state codec and
 # breakable replay path against a recording MajorBreakable, without Unity DLLs.
 $ErrorActionPreference = 'Stop'
-$src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerEnvironment.cs'))
+$src = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 function Section([string]$from, [string]$until, [string]$code = $src) {
     $a = $code.IndexOf($from, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing section: $from" }
@@ -12,7 +12,7 @@ function Section([string]$from, [string]$until, [string]$code = $src) {
 
 # Omit dispatch to unrelated custom wire formats and trap/column replay.
 # Keep packet validation, revision handling and the complete breakable branch.
-$path = Section 'public static void MajorDamagePostfix(' 'private Component FindEnvironmentObject('
+$path = Section 'public static void MajorDamagePostfix(' 'private bool ReadFoldingTableSource('
 $path = $path.Replace((Section 'if (IsClient && packet.Length >= RatTrapdoorWire.Header' 'if (!IsClient || (packet.Length != EnvironmentPacketSize' $path), '')
 $path = $path.Replace((Section 'if (packet[25] == RatMazeWire.EnvironmentKind)' 'int id = BitConverter.ToInt32(packet, 8);' $path), '')
 $path = $path.Replace((Section 'if (kind == EnvironmentChest && packet[24] == EnvironmentChestCarried)' 'if (target == null) target = FindEnvironmentObject(' $path), '')

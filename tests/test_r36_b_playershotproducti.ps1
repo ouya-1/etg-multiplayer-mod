@@ -52,8 +52,8 @@ function Probe($name,$code,$units) {
 # Borrow fixture C# text only; do not execute earlier runners.
 $stub=Read (Join-Path $PSScriptRoot 'PlayerShotModelTests.cs')
 $prior=Read (Join-Path $PSScriptRoot 'test_r31_b_playershots.ps1')
-$mod=Read (Unit Mod)
-$net=Read (Unit Projectiles)
+$mod=Read (Unit ModSendCoalesce)
+$net=Read (Unit ProjectileNativeCapture)
 $shots=Read (Unit PlayerShots)
 $wire=Read (Unit Protocol)
 $producer=Candidate PlayerShotProduction

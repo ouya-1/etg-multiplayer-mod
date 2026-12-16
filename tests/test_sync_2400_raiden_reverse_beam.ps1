@@ -72,6 +72,7 @@ $paths = @(
     Slice $s 'private readonly Dictionary<int, ShadowPeerRig> shadowPeers' 'internal static bool IsShadowPlayer'
     Slice $s 'private static void ForceDestroyShadowBeamRecursive' 'private static bool HasLiveActiveBeam'
     Slice $guns 'private const ushort NoRemoteGun' '// 12 bytes:'
+    Slice (ReadText "$src/EtgMultiplayerWeaponDescriptorWire.cs") 'private ushort ToWireGunId(' 'internal sealed class RemoteWeaponDescriptor'
     Slice $shots 'private static ulong PlayerShotKey' 'private NetworkProjectile DescribeGunShot'
     Slice $shots 'private Projectile ResolvePlayerShotPrefab' 'private NetworkProjectile DescribePlayerShot'
     Slice $f 'private sealed class NetworkProjectile' 'private sealed class Peer'

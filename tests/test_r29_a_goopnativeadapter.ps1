@@ -18,7 +18,10 @@ $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageV
 function Unit($name) {
     $file = Join-Path $root "src/EtgMultiplayer$name.cs"
     Plain $file
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file), $opt)
+    $text = if ($name -in 'Goop','Projectiles') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain $name
+    } else { [IO.File]::ReadAllText($file) }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $opt)
     $bad = $tree.GetDiagnostics() | Where-Object Severity -eq Error
     if ($bad) { throw "$name syntax: $bad" }
     $tree.GetRoot().Members[0]
@@ -97,7 +100,7 @@ static class WireProtocol {
     Pick ($proto.Members | Where-Object { $_.Identifier.ValueText -ceq 'EnvelopeCodec' }) 'ReadGuid'
     '}'
     Pick (Unit ProjectileReflectionHandoff) 'ProjectileReflectionParticipant ProjectileReflectionLease ProjectileReflectionRequest ProjectileReflectionGrant'
-    foreach ($s in 'GoopWire','BirthGroupPolicy','ProjectileReflectionDelivery','ProjectileReflectionTransportWire',
+    foreach ($s in 'GoopWire','GoopReplayTimingRules','BirthGroupPolicy','ProjectileReflectionDelivery','ProjectileReflectionTransportWire',
         'ProjectileReflectionMessages','ProjectileReflectionObservation','ProjectileReflectionState','ProjectileReflectionReplicaState') {
         (Unit $s).Members | ForEach-Object { $_.ToString() }
     }

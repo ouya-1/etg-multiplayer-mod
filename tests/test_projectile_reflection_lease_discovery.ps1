@@ -44,7 +44,7 @@ $parts = @(
     '} public partial class EtgMultiplayerPlugin {'
     # Run the real pool prefix before the native birth hooks. Only this callback
     # is projected from the world layer; unrelated housekeeping is stubbed.
-    $world = Source (Join-Path $project 'src/EtgMultiplayerProjectiles.cs')
+    $world = Source (Join-Path $project 'src/EtgMultiplayerProjectileNativeCapture.cs')
     $plugin = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($world).GetRoot().Members[0].Members[0]
     Pick $plugin @('NetworkProjectileReused')
     Pick (ReflectionUnit Replicas).Members[0] @('LeaseSnapshotChanged','LeaseReplicaMaterialized',

@@ -8,7 +8,10 @@ foreach ($dll in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
 
 function Read-Unit($name) {
     $path = Join-Path $src "EtgMultiplayer$name.cs"
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path))
+    $text = if ($name -eq 'Projectiles') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
+    } else { [IO.File]::ReadAllText($path) }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) { throw "Parse failed: $name" }
     $tree.GetRoot().Members[0]
 }

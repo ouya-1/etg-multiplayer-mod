@@ -17,6 +17,7 @@ $csc = Join-Path $framework 'csc.exe'
 $units = 'Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','BaselineTransfer','CompatCustomGoop' |
     ForEach-Object { $p = Join-Path $src "EtgMultiplayer$_.cs"; CheckPath $p; $p }
 
+if (!$BeforeR8A) { $units += Join-Path $src 'EtgMultiplayerGoopReplayTimingRules.cs' }
 function Before([string]$part) {
     $lines = git --no-optional-locks -C $repo show "5c9a31a7:src/EtgMultiplayer$part.cs"
     if ($LASTEXITCODE) { throw "Missing 5c9a31a7 $part" }
@@ -518,7 +519,9 @@ $found = @{}
 foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality') {
     $path = Join-Path $src "EtgMultiplayer$part.cs"
     CheckPath $path
-    $text = if ($BeforeR8A) { Before $part } else { [IO.File]::ReadAllText($path) }
+    $text = if ($BeforeR8A) { Before $part }
+        elseif ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Goop }
+        else { [IO.File]::ReadAllText($path) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$cs5)
     foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$part $err" } }
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }

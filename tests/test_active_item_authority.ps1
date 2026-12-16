@@ -330,6 +330,10 @@ try {
 
     # Every input identity is captured once, here, and reused by the report - the finally block must
     # never have to read a file to describe what ran.
+    $retirementSource = Join-Path $sourceRoot 'EtgMultiplayerActiveEffectRetirementRules.cs'
+    $loggingSource = Join-Path $sourceRoot 'EtgMultiplayerModLoggingShutdown.cs'
+    $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
+    $inputPaths += @($retirementSource, $loggingSource | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
     $extractIdentity = Identity $extractor
@@ -638,7 +642,7 @@ try {
             $stressMembers = @('ActiveItemUsePrefix', 'ActiveItemHealPrefix', 'HostHealHasRoom',
                 'activeItemBlockedLogAt', 'IsAnyManagedActiveItem', 'CollectCorpseBlastTargets', 'corpseBlastScratch')
         }
-        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections', 'System.Runtime.InteropServices') -Members @{
+        $selection = @{
             'EtgMultiplayerActiveEffects.cs' = @(
                 'ActiveEffectWord', 'ActiveItemRetryQuota', 'ActiveItemResendQuota', 'activeItemRetryCursor',
                 'activeItemResendsLeft', 'activeItemResendScratch', 'activeItemReservedHeal', 'PruneActiveItemAnswerOrder',
@@ -747,6 +751,11 @@ try {
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
+        if (Test-Path -LiteralPath $loggingSource -PathType Leaf) {
+            $selection['EtgMultiplayerMod.cs'] = @('Magic', 'MaxPeers')
+            $selection['EtgMultiplayerModLoggingShutdown.cs'] = @('verboseLogs')
+        }
+        $extract = & $extractor -Source $sourceRoot -Out $members -Usings @('System.Collections', 'System.Runtime.InteropServices') -Members $selection
         $extractIdentity = Identity $members
         if (-not $extractIdentity.readable) { throw "EXTRACTION: the member tree was not written: $members" }
         $roslynUsed = @([AppDomain]::CurrentDomain.GetAssemblies() |
@@ -754,7 +763,7 @@ try {
             ForEach-Object { Identity $_.Location })
 
         # ---- pins: the fixture's stubs must describe the same wire the product uses -------------
-        $productText = [IO.File]::ReadAllText($product)
+        $productText = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $sourceRoot -Domain ActiveEffects
         $memberText = [IO.File]::ReadAllText($members)
         $fixtureText = [IO.File]::ReadAllText($fixture)
         $protocolText = [IO.File]::ReadAllText($protocolSource)
@@ -765,6 +774,20 @@ try {
         $admissionBeforeExecution = [bool]($admissionIndex -ge 0 -and $executionIndex -gt $admissionIndex)
         $legacyRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\)'
         $windowRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\s*&& \(watermark - ordinal >= 64\s*\|\| \(activeItemRetiredBits\[connection\.assignedSlot\] & \(1UL << \(int\)\(watermark - ordinal\)\)\) != 0\)\)'
+        $bitCheck = '(activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0'
+        $ageCheck = 'watermark - ordinal >= 64'
+        $splitRetirement = $memberText.Contains('ActiveEffectRetirementRules.')
+        if ($splitRetirement) {
+            $retirementText = [IO.File]::ReadAllText($retirementSource)
+            if (!$retirementText.Contains('return age >= 64u;') -or
+                !$retirementText.Contains('return !IsOutside(age) && (retired & (1UL << (int)age)) != 0;')) {
+                throw 'Retirement window thresholds or bitmap check changed'
+            }
+            $ageCheck = 'ActiveEffectRetirementRules.IsOutside(watermark - ordinal)'
+            $bitCheck = 'ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)'
+            $windowRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\s*&& \(' +
+                [regex]::Escape($ageCheck) + '\s*\|\| ' + [regex]::Escape($bitCheck) + '\)\)'
+        }
         $hasRetiredBits = $memberText -match 'Dictionary<int, ulong> activeItemRetiredBits'
         $legacyRetirement = -not $hasRetiredBits -and $memberText -match $legacyRetirementGuard
         $windowRetirement = $hasRetiredBits -and $memberText -match $windowRetirementGuard -and
@@ -1017,6 +1040,7 @@ try {
             $exe = Join-Path $buildRoot ($name + '.exe')
             $arguments = @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
+            if ($splitRetirement) { $arguments += $retirementSource }
             $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
             if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
             if ($memberText.Contains('private int ActiveItemWireId(')) {
@@ -1183,13 +1207,13 @@ try {
                 }
                 [ordered]@{
                     name = 'reverted-retired-bit-check'
-                    from = [regex]::Escape('(activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0')
+                    from = [regex]::Escape($bitCheck)
                     to = 'false'
                     targets = @('i914-reclaimed-retired-bits-prevent-second-execution')
                 }
                 [ordered]@{
                     name = 'reverted-retirement-age63'
-                    from = [regex]::Escape('watermark - ordinal >= 64')
+                    from = [regex]::Escape($ageCheck)
                     to = 'watermark - ordinal >= 63'
                     targets = @('i914-age63-hole-executes')
                 }
@@ -1207,7 +1231,7 @@ try {
                 }
                 [ordered]@{
                     name = 'reverted-retirement-age-limit'
-                    from = [regex]::Escape('watermark - ordinal >= 64')
+                    from = [regex]::Escape($ageCheck)
                     to = 'false'
                     targets = @('i914-age65-hole-cannot-alias-an-unretired-bit')
                 }

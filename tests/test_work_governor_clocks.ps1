@@ -35,7 +35,15 @@ $msExpect = @{ 'EtgMultiplayerMod.cs'=26; 'EtgMultiplayerWorld.cs'=9; 'EtgMultip
 $secExpect = @{ 'EtgMultiplayerGoopBaseline.cs'=3 }
 $methods = 'BeginFrame|EndFrame|Enter|Exit|RemainingMsAt|TryReserveWorkFor|TryReserveWork|NoteStreamWaiting|NoteStreamDeferred|StreamWaitMs'
 
-$sources = @($wired | ForEach-Object { Join-Path $srcRoot $_ })
+# Keep the original two-clock budget for the whole C5 domain, but retain
+# per-file hashes and physical file/line coordinates at every call site.
+$projectileFiles = @(
+    'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerProjectileNativeCapture.cs',
+    'EtgMultiplayerProjectileTrapBridge.cs', 'EtgMultiplayerProjectileSnapshotRoute.cs',
+    'EtgMultiplayerProjectileReplicaLifecycle.cs', 'EtgMultiplayerProjectileBirthRuntime.cs'
+)
+$physical = @($wired | Where-Object { $_ -ne 'EtgMultiplayerProjectiles.cs' }) + $projectileFiles
+$sources = @($physical | ForEach-Object { Join-Path $srcRoot $_ })
 $sources += Join-Path $srcRoot 'EtgMultiplayerWorkScheduler.cs'
 $sources += Join-Path $PSScriptRoot 'WorkGovernorClockTests.cs'
 $sources += $PSCommandPath
@@ -124,18 +132,19 @@ function Get-Callsites([string]$path) {
 }
 
 $calls = @()
-foreach ($file in $wired) { $calls += Get-Callsites (Join-Path $project ('src\' + $file)) }
+foreach ($file in $physical) { $calls += Get-Callsites (Join-Path $project ('src\' + $file)) }
 $float = @($calls | Where-Object kind -eq 'FLOAT')
 $unknown = @($calls | Where-Object kind -eq 'UNKNOWN')
 $sec = @($calls | Where-Object kind -eq 'SEC')
 $perFile = @()
 foreach ($file in $wired) {
-    $text = Get-Content -LiteralPath (Join-Path $project ('src\' + $file)) -Raw
+    $files = if ($file -eq 'EtgMultiplayerProjectiles.cs') { $projectileFiles } else { $file }
+    $text = ($files | ForEach-Object { Get-Content -LiteralPath (Join-Path $srcRoot $_) -Raw }) -join [Environment]::NewLine
     $msCount = ([regex]::Matches($text, [regex]::Escape($msCanon))).Count
     $secCount = ([regex]::Matches($text, [regex]::Escape($secCanon))).Count
     $rtss = ([regex]::Matches($text, 'realtimeSinceStartup')).Count
     $perFile += [pscustomobject]@{ file=$file; preciseMs=$msCount; preciseSeconds=$secCount; floatClockRefs=$rtss
-        callsites=@($calls | Where-Object file -eq $file).Count; expectedMs=$msExpect[$file]; expectedSeconds=([int]$secExpect[$file]) }
+        files=@($files); callsites=@($calls | Where-Object { $_.file -in $files }).Count; expectedMs=$msExpect[$file]; expectedSeconds=([int]$secExpect[$file]) }
 }
 $calls | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'callsites.json') -Encoding utf8
 $perFile | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'source-contract.json') -Encoding utf8

@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $path = 'src/EtgMultiplayerCurrency.cs'
 $old = git -C $root show "0e123062:$path"
 if ($LASTEXITCODE) { throw 'Missing 0e123062 baseline' }
-$new = Get-Content -Raw (Join-Path $root $path)
+$new = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCurrencyDurability.cs')
 $combat = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCombat.cs')
 
 function Extract($text, $pattern) {

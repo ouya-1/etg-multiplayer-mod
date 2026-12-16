@@ -1,0 +1,562 @@
+#requires -Version 7.0
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
+$root = Split-Path -Parent $PSScriptRoot
+$commit = git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $root rev-parse --verify "$Baseline^{commit}"
+if ($LASTEXITCODE -or $commit -cne '68f9f7f98818be122b3e271238a0345cee4ea23c') { throw 'Expected frozen baseline 68f9f7f9' }
+$ops = @(Get-PacketDomainMap -Domain B03).Opcode
+if ($ops.Count -ne 42) { throw 'B03 must own 42 opcodes' }
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$old = New-PacketDomainIndex -Baseline $Baseline
+$routes = Get-PacketLegacyCases $old
+$labels = foreach ($op in $ops) {
+    $row = $routes.Whole[$op]
+    if (!$row -or ([bool]$routes.Shape[$op] -ne ($op -notin 0x39,0x3A))) { throw "Missing baseline route $op" }
+    $row.Name
+}
+$now = New-PacketDomainIndex
+$validator = Get-PacketDomainValidator $now B03
+$actual = @(Get-PacketOuterCases $now $validator)
+if (($actual.Opcode | Sort-Object) -join ',' -cne ($ops -join ',')) { throw 'Wrong PacketCombat ownership' }
+
+# Keep the legacy dispatch chain including its original guards, grouped statements,
+# range buckets and defaults. Drop only the other domains' labels.
+function Select-CombatSwitch($Member, $Table) {
+    $switch = @($Member.Node.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })
+    if ($switch.Count -ne 1) { throw "Unrecognized dispatch: $($Member.Id)" }
+    $node = $switch[0]
+    $keep = foreach ($op in ($ops + 0x2C)) {
+        $case = $Table[$op]
+        if ($case -and $case.Member.Path -ceq $Member.Path -and $case.Member.Start -eq $Member.Start) { $case.Name }
+    }
+    $body = foreach ($section in $node.Sections) {
+        if ($section.Labels[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.DefaultSwitchLabelSyntax]) {
+            $section.ToString()
+            continue
+        }
+        $selected = @($section.Labels | Where-Object { $_.Value.ToString() -cin $keep })
+        if ($selected.Count) {
+            foreach ($label in $selected) { $label.ToString() }
+            $section.Statements.ToString()
+        }
+    }
+    $Member.Source.Substring(0,$node.OpenBraceToken.Span.End - $Member.Start)
+    $body
+    $Member.Source.Substring($node.CloseBraceToken.Span.Start - $Member.Start)
+}
+
+function Get-CombatProjection($Index, [bool]$Legacy) {
+    # No game assembly: use the same external enum boundary as test_r36_a_combat.
+    # All wire predicates, including the inner 0x20 check in 0x39, are production code.
+    if ($Legacy) { 'namespace Before {' } else { 'namespace After {' }
+    'enum DamageCategory { Unstoppable = 4 }'
+    $types = @'
+WireProtocol PacketSlice ShotRecordLayout EnvelopeCodec WireEnvelope ProjectileWire
+StateFrameCoalesceWire ChannelId DeliveryKind TransportLane TransportPolicySource TransportOpcodePolicy EtgMultiplayerTransportPolicy
+ProjectileResourceKey ProjectileDescriptorWire ProjectileDescriptorWire2 ProjectileDescriptorCatalog
+InstantSlowWire InstantSlowFrame ICompatAttachedVfxResolver CompatAttachedVfxWire
+CompatProjectileImpactVfxKind CompatProjectileImpactVfxEvent CompatProjectileImpactVfxRules CompatProjectileImpactVfxWire
+CompatExploderVfxWire ICompatVisualAssetResolver CompatPersistentVisualAssetRegistry CompatPersistentVisualRecord
+CompatPersistentVisualWire CompatWorldPointVfxWire ProjectileDestroyAudioWire BigShotgunWire BigShotgunFrame
+CompatBeamMeshWire EnemyLaserWire DaggerReticleWire MimicBeamVertex AuthoredAudioDeliveryWire
+ProjectileReflectionParticipant ProjectileReflectionLease ProjectileReflectionDeliveryRoute
+ProjectileReflectionDeliveryWire ProjectileReflectionTransportWire GhostShotIntent GhostShotFrame GhostShotTerminal
+GhostShotWire ChallengeFriendlyFireWire
+'@
+    foreach ($type in ($types.Trim() -split '\s+')) { (Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$type").Source }
+    # Exclude the Unity scene structs and writers, not the validation methods.
+    foreach ($type in 'BlackHolePresentationWire','InstantSingleVisualWire','ProjectileReflectionObservationCodec') {
+        $owner = Get-TestMember -Index $Index -Id "T:EtgMultiplayer.$type"
+        "internal static class $type {"
+        $wanted = if ($type -eq 'ProjectileReflectionObservationCodec') { 'Hash' } else { 'Valid','ValidRange' }
+        foreach ($m in $owner.Node.Members) {
+            if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) {
+                if ($m.Identifier.ValueText -cin $wanted) { $m.ToString() }
+            } elseif ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                $type -ne 'ProjectileReflectionObservationCodec') { $m.ToString() }
+        }
+        '}'
+    }
+
+    # Counting entry visits distinguishes frame decoding from range validation
+    # even when both return the same bool for a particular fragment.
+    $beam = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.MimicBeamWire'
+    $valid = Get-TestMember -Index $Index -TypeName EtgMultiplayer.MimicBeamWire -Kind Method -Name Valid
+    $beam.Source.Insert($valid.Node.Body.OpenBraceToken.Span.End - $beam.Start,'FrameVisits++;').Insert(
+        $beam.Node.OpenBraceToken.Span.End - $beam.Start,'internal static int FrameVisits;')
+
+    'public partial class EtgMultiplayerPlugin {'
+    $query = @{ Index=$Index; TypeName=$plugin; Kind='Method' }
+    $fields = @'
+Magic PacketSize MaxPeers ProtocolRevision MsgPlayerState MsgWorldEnvelope
+EnemyHitInstantSingle EnemyHitBlackHoleNova EnemyHitNativeBlueGuon EnemyHitWolf EnemyHitNativePlayerExplosion
+EnemyHitFreeze EnemyHitDevolver EnemyHitNativePlayerSword DirectGunStatus hit32 MaxHitAckRecords
+PlayerShotHeaderSize PlayerShotRecordSize PlayerMeshHeaderSize PlayerMeshChunkVertices MaxPlayerMeshVertices
+PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffset BlankCapabilityIdsOffset
+'@
+    $members = foreach ($field in (($fields.Trim() -split '\s+') + @($labels | Where-Object { $_ -notmatch '\.' }))) {
+        "F:$plugin.$field"
+    }
+    $members += "T:$plugin.CompletePacketScratch"
+    $methods = @(
+        'CopyPacket','IsFinite','FreezeHitPacketValid','IsCompleteProjectileRemoveRange','IsCompletePlayerShotPacket',
+        'IsCompleteRocketPacketSlice','IsCompletePlayerMeshSlice','ReadBatchHit','ValidHitHeader',
+        'ValidateEnemyHitBatchPacket','ValidateEnemyHitBatchAckRange','TryReadWorldPayload',
+        'IsCompleteWorldEnvelopeRange','TryPrepareWorldEnvelope','TryValidatePacketRange'
+    )
+    if ($Legacy) {
+        $methods += 'DevolverHitPacketValid','IsCompleteLowEnemyHit','ValidateEnemyHitBatchAckPacket',
+            'IsCompleteRocketPacket','IsCompletePlayerMesh'
+    } else {
+        $members += "T:$plugin.PacketEntry","T:$plugin.PacketInput","T:$plugin.PacketCombat"
+    }
+    foreach ($name in $methods) { $members += (Get-TestMember @query -Name $name).Id }
+    (New-TestProjection -Index $Index -MemberIds $members).Code
+
+    # IsWorldPayload is a disjunction of opcode tests. Retain its actual B03 and
+    # aggregate terms, and verify all 42 are present before using the envelopes.
+    $world = Get-TestMember @query -Name IsWorldPayload
+    $names = $labels + 'StateFrameCoalesceWire.Message'
+    $tests = @($world.Node.Body.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax] -and
+        $_.OperatorToken.Text -eq '==' -and $_.Left.ToString() -ceq 'type' -and $_.Right.ToString() -cin $names
+    } | ForEach-Object { $_.ToString() })
+    if (($tests | Sort-Object -Unique).Count -ne 43) { throw 'Unexpected world payload whitelist' }
+    'private static bool IsWorldPayload(byte type) { return ' + ($tests -join ' || ') + '; }'
+
+    if ($Legacy) {
+        Select-CombatSwitch $routes.Members.Whole $routes.Whole
+        $routes.Members.Slice.Source
+        Select-CombatSwitch $routes.Members.Shape $routes.Shape
+        foreach ($part in 'SimplePacket','LowWorld','MidWorld','BWorld','HighWorld','TopWorld') {
+            Select-CombatSwitch (Get-TestMember @query -Name "TryValidate$($part)Range") $routes.Shape
+        }
+        @'
+        internal static bool Whole(byte[] d) { return IsCompletePacket(d); }
+        internal static bool Slice(byte[] d, int o, int n) { return IsCompletePacket(d, o, n); }
+'@
+    } else {
+        # B12 will wire the shared entry points. Here only the outer header guard
+        # precedes the real candidate validator, also for nested batch records.
+        'private static bool IsCompletePacket(byte[] data) {'
+        $routes.Members.Whole.Node.Body.Statements[0].ToString()
+        @'
+            bool valid;
+            return PacketCombat.TryValidate(data, 0, data.Length, data[4], PacketEntry.Whole, out valid) && valid;
+        }
+        private static bool TryValidatePacketShape(byte[] d, int o, int n, byte op, out bool valid)
+        {
+            // The outer aggregate belongs to B01. Its members still reach B03.
+            if (op == StateFrameCoalesceWire.Message)
+            {
+                valid = StateFrameCoalesceWire.IsValidPacket(d, o, n);
+                return true;
+            }
+            return PacketCombat.TryValidate(d, o, n, op, PacketEntry.Shape, out valid);
+        }
+        internal static bool Probe(byte[] d, int o, int n, PacketEntry entry, out bool valid)
+        {
+            return PacketCombat.TryValidate(d, o, n, d[o + 4], entry, out valid);
+        }
+'@
+    }
+    @'
+        internal static bool Shape(byte[] d, int o, int n, out bool valid)
+        {
+            return TryValidatePacketShape(d, o, n, d[o + 4], out valid);
+        }
+
+        internal static int World(byte[] d, int o, int n, out byte[] owned)
+        {
+            WireEnvelope envelope;
+            int count;
+            var parts = new StateFrameCoalesceWire.CoalescedSubPacket[2];
+            bool pure = IsCompleteWorldEnvelopeRange(d, o, n);
+            bool prepared = TryPrepareWorldEnvelope(d, o, n, parts, out envelope, out owned, out count);
+            for (int i = 0; prepared && i < count; i++)
+            {
+                bool valid;
+                if (!Shape(d, parts[i].Offset, parts[i].Length, out valid) || !valid)
+                    throw new Exception("unexpected aggregate member");
+            }
+            return (pure ? 1 : 0) | (prepared ? 2 : 0) | (owned == null ? 0 : 4) | (count << 3);
+        }
+    }
+}
+'@
+}
+
+$prefix = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Old = Before.EtgMultiplayerPlugin;
+using New = After.EtgMultiplayerPlugin;
+using Entry = After.EtgMultiplayerPlugin.PacketEntry;
+'@
+$code = @($prefix; Get-CombatProjection $old $true; Get-CombatProjection $now $false)
+$code += 'static class CombatTest { static readonly byte[] Ops = new byte[] { ' + ($ops -join ',') + ' };'
+$code += @'
+    static readonly int[] Coverage = new int[256];
+    static readonly Guid Session = new Guid("11111111-2222-3333-4444-555555555555");
+    static int samples, worlds, checks, ownership, beamChecks;
+    static string context;
+
+    static void Expect(bool ok, string reason)
+    {
+        if (!ok) throw new Exception(context + " " + reason);
+        checks++;
+    }
+
+    static byte[] P(int op, int size, params int[] edits)
+    {
+        byte[] p = new byte[size];
+        BitConverter.GetBytes(Before.WireProtocol.Magic).CopyTo(p, 0);
+        p[4] = (byte)op;
+        p[7] = 255;
+        for (int i = 0; i < edits.Length; i += 2) p[edits[i]] = (byte)edits[i + 1];
+        return p;
+    }
+
+    static byte[] Edit(byte[] p, int index, int value)
+    {
+        byte[] copy = (byte[])p.Clone();
+        copy[index] = (byte)value;
+        return copy;
+    }
+
+    static byte[] Scalar(byte[] p, int at, float value)
+    {
+        BitConverter.GetBytes(value).CopyTo(p, at);
+        return p;
+    }
+
+    static byte[] Pad(byte[] p, int offset, int tail)
+    {
+        byte[] b = new byte[offset + p.Length + tail];
+        for (int i = 0; i < b.Length; i++) b[i] = 0xA5;
+        p.CopyTo(b, offset);
+        return b;
+    }
+
+    static void World(byte[] p, int? expected)
+    {
+        if (p.Length > Before.WireProtocol.MaxInnerPayload) return;
+        byte[] envelope = Before.EnvelopeCodec.Write(p, Before.WireProtocol.ScopeOf(p[4]), 1, 1, Session, 1);
+        byte[] a, b;
+        byte[] d = Pad(envelope, 17, 9);
+        int prior = Old.World(d, 17, envelope.Length, out a);
+        int next = New.World(d, 17, envelope.Length, out b);
+        Expect(prior == next, "envelope, prepare, ownership or batch count");
+        if (expected.HasValue) Expect(prior == expected.Value, "historical envelope=" + prior);
+        if (a != null)
+        {
+            Expect(a.Length == p.Length && b.Length == p.Length, "owned length");
+            for (int i = 0; i < p.Length; i++)
+                if (a[i] != p[i] || b[i] != p[i]) throw new Exception(context + " owned content");
+        }
+        worlds++;
+    }
+
+    static void Compare(byte[] p, bool? expected = null, int? envelope = null)
+    {
+        byte op = p[4];
+        int n = p.Length;
+        context = string.Format("sample={0} op=0x{1:X2} length={2} header={3:X2}/{4:X2}/{5:X2}",
+            ++samples, op, n, p[5], p[6], p[7]);
+        bool valid;
+        Before.MimicBeamWire.FrameVisits = After.MimicBeamWire.FrameVisits = 0;
+        bool whole = Old.Whole(p);
+        Expect(New.Probe(p, 0, n, Entry.Whole, out valid) && valid == whole, "Whole");
+        if (expected.HasValue) Expect(whole == expected.Value, "unexpected baseline Whole");
+        Coverage[op] |= whole ? 1 : 2;
+
+        // Slice is still Slice on an exact array. Also exercise both zero-offset
+        // and nonzero-offset borrowed storage with nonzero guard bytes.
+        for (int layout = 0; layout < 3; layout++)
+        {
+            int offset = layout == 2 ? 17 : 0;
+            byte[] data = layout == 0 ? p : Pad(p, offset, 13);
+            bool slice = Old.Slice(data, offset, n);
+            Expect(New.Probe(data, offset, n, Entry.Slice, out valid) && valid == slice, "Slice " + layout);
+            Coverage[op] |= slice ? 4 : 8;
+            bool oldValid;
+            bool handled = Old.Shape(data, offset, n, out oldValid);
+            bool after = New.Probe(data, offset, n, Entry.Shape, out valid);
+            Expect(handled == after && oldValid == valid, "Shape handled/valid " + layout);
+            if (op == 0x39 || op == 0x3A) Expect(!after && !valid, "special leaked into Shape");
+            else
+            {
+                Expect(handled, "legacy Shape not reached");
+                Coverage[op] |= oldValid ? 16 : 32;
+            }
+        }
+        World(p, envelope);
+        if (op == 0xBA)
+        {
+            Expect(Before.MimicBeamWire.FrameVisits == 1 && After.MimicBeamWire.FrameVisits == 1,
+                "exactly Whole must decode a frame");
+            beamChecks++;
+        }
+    }
+
+    static void Seed(byte[] p, int expectedEnvelope = 3)
+    {
+        Compare(p, true, expectedEnvelope);
+        byte[] shorter = new byte[p.Length - 1];
+        Array.Copy(p, shorter, shorter.Length);
+        Compare(shorter, false);
+        Compare(Pad(p, 0, 1));
+        for (int i = 5; i < p.Length; i++) Compare(Edit(p, i, p[i] ^ 255));
+    }
+
+    static byte[] Batch(params byte[][] hits)
+    {
+        int size = 8;
+        foreach (byte[] hit in hits) size += hit.Length + 1;
+        byte[] p = P(0x39, size, 5,1, 6,hits.Length);
+        int cursor = 8;
+        foreach (byte[] hit in hits)
+        {
+            p[cursor++] = (byte)hit.Length;
+            hit.CopyTo(p, cursor);
+            cursor += hit.Length;
+        }
+        return p;
+    }
+
+    static byte[] Aggregate(byte[] a, byte[] b)
+    {
+        byte[] p = P(0x2C, 12 + a.Length + b.Length, 5,1, 6,2, 7,0);
+        BitConverter.GetBytes((ushort)a.Length).CopyTo(p, 8);
+        a.CopyTo(p, 10);
+        BitConverter.GetBytes((ushort)b.Length).CopyTo(p, 10 + a.Length);
+        b.CopyTo(p, 12 + a.Length);
+        return p;
+    }
+
+    static void CheckOwners()
+    {
+        for (int op = 0; op <= 255; op++)
+        {
+            context = "owner 0x" + op.ToString("X2");
+            byte[] sample = P(op, 8);
+            foreach (Entry e in new Entry[] { Entry.Whole, Entry.Slice, Entry.Shape })
+            {
+                bool valid;
+                bool owned = Array.IndexOf(Ops, (byte)op) >= 0
+                    && (e != Entry.Shape || (op != 0x39 && op != 0x3A));
+                Expect(New.Probe(sample, 0, 8, e, out valid) == owned && (owned || !valid), e.ToString());
+                ownership++;
+            }
+        }
+    }
+
+    static void Hits()
+    {
+        Seed(P(0x20, 32));
+        Seed(P(0x21, 24));
+        Compare(P(0x21, 1201), true);
+        foreach (int size in new int[] { 31, 32, 35, 36, 48, 52, 72 })
+            for (int flags = 0; flags < 256; flags++) Compare(P(0x20, size, 6,flags));
+        Compare(P(0x20, 52, 6,0x30, 32,8), true);
+        Compare(P(0x20, 52, 6,0x30, 32,8, 35,1), false);
+        Compare(P(0x20, 52, 6,4, 32,1), true);
+        Compare(P(0x20, 52, 6,4, 32,1, 48,1), false);
+        Compare(P(0x20, 72, 6,0x2C, 32,3, 33,3, 52,9), true);
+        Compare(P(0x20, 72, 6,0x2C, 52,8), false);
+        Compare(P(0x20, 1152, 6,0x2C), true);
+        Compare(P(0x20, 1172, 6,0x2C), false);
+        Compare(P(0x20, 1152, 6,0x28), true);
+        Compare(P(0x20, 1168, 6,0x28), false);
+
+        byte[] hit = Scalar(P(0x20, 32, 5,1, 7,0, 12,1), 16, 1f);
+        byte[] ack = P(0x3A, 22, 6,1, 8,1);
+        Seed(Batch(hit), 6);  // Pure envelope declines; preparation owns a copy.
+        Seed(ack);            // The ACK takes the borrowed-range fast path.
+        Compare(Batch(hit, P(0x20, 36, 5,1, 6,0x3C, 7,0, 12,2),
+            P(0x20, 52, 5,1, 6,0x2C, 7,0, 12,3)), true, 6);
+        Compare(Batch(Edit(hit, 0, 0)), false, 4);
+        Compare(Batch(Edit(hit, 5, 2)), false, 4);
+        Compare(Batch(Edit(hit, 12, 0)), false, 4);
+        Compare(Batch(Edit(hit, 7, 5)), false, 4);
+        Compare(P(0x39, 1201, 5,1, 6,1), false);
+        foreach (int count in new int[] { 0, 1, 64, 65 })
+        {
+            byte[] a = P(0x3A, 8 + 14 * count, 6,count);
+            for (int i = 8; i < a.Length; i += 14) a[i] = 1;
+            Compare(a, count > 0 && count <= 64);
+        }
+        foreach (float f in new float[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+        {
+            Compare(Scalar(P(0x20, 36, 6,0x3C), 32, f), false);
+            Compare(Scalar(P(0x20, 52, 6,0x2C, 32,3), 40, f), false);
+            Compare(Scalar(Batch(hit), 25, f), false, 4);
+            Compare(Scalar((byte[])ack.Clone(), 12, f), false, 0);
+        }
+    }
+
+    static void Shots()
+    {
+        byte[] enemy = P(0x30, 68, 5,255, 6,1, 7,0);
+        byte[] player = P(0x77, 76, 5,3, 6,1, 8,1, 16,1);
+        Seed(enemy);
+        Seed(player);
+        Compare(P(0x30, 16, 5,255, 7,0, 9,2, 12,1), true);
+        Compare(P(0x30, 16, 5,255, 7,0, 8,1, 9,2, 12,1), false);
+        Compare(P(0x30, 1160, 5,255, 6,22, 7,1, 12,1), true);
+        Compare(P(0x30, 1212, 5,255, 6,23, 7,0), false);
+        Compare(P(0x77, 1064, 6,20, 8,1, 16,1), true);
+        Compare(P(0x77, 1116, 6,21, 8,1, 16,1), false);
+        Seed(P(0x78, 28, 6,1, 8,1, 16,1));
+        Compare(P(0x78, 984, 6,240, 8,1, 16,1), true);
+        Compare(P(0x78, 988, 6,241, 8,1, 16,1), false);
+        World(Aggregate(enemy, player), 19); // pure, prepared, two borrowed slices
+        foreach (byte[] first in new byte[][] { enemy, player })
+        {
+            byte[] packed = Pad(first, 0, 2);
+            packed[6] = 0x82;
+            packed[first.Length] = packed[first.Length + 1] = 0;
+            Compare(packed, false, 3);
+            Compare(Edit(packed, 6, 0x81), false, 0);
+            Compare(Edit(packed, packed.Length - 1, 0x20), false, 0);
+            World(Aggregate(packed, player), 0);
+        }
+
+        Seed(P(0x31, 12, 6,1, 7,0));
+        Compare(P(0x31, 8, 7,0), true);
+        Compare(P(0x31, 16, 6,2, 7,0), true);
+        foreach (int n in new int[] { 12, 28, 44 })
+            for (int flags = 0; flags <= 255; flags++) Compare(P(0x31, n, 6,1, 7,flags));
+        Compare(P(0x31, 44, 6,1, 7,1, 12,1), false);
+        Compare(Scalar(P(0x31, 44, 6,1, 7,1), 40, float.NaN), false);
+        Compare(Scalar(P(0x31, 28, 6,1, 7,8), 12, float.PositiveInfinity), false);
+        Seed(P(0x32, 24));
+        Seed(P(0x33, 24));
+    }
+
+    static void MeshAndBeam()
+    {
+        Seed(P(0x79, 80, 6,1, 20,4));
+        Compare(P(0x79, 120, 6,4, 26,4), true);
+        Compare(P(0x79, 120, 6,4, 26,76, 28,72), true);
+        Compare(P(0x79, 120, 6,4, 26,76, 28,71), false);
+        Seed(P(0x7A, 12, 6,1));
+        Compare(P(0x7A, 968, 6,240), true);
+        Compare(P(0x7A, 972, 6,241), false);
+        Seed(Scalar(P(0xB0, 60, 8,1), 40, 1f));
+        Seed(P(0xB1, 16, 8,1));
+        Seed(P(0xBA, 104, 6,255, 7,1, 8,1));
+        var frame = new Before.MimicBeamWire.Frame { Sequence = 1, Collection = 1, Flags = 1,
+            Vertices = new Before.MimicBeamVertex[48], Indices = new ushort[72] };
+        for (int i = 0; i < 2; i++)
+        {
+            byte[] fragment = Before.MimicBeamWire.Encode(frame, 255, i);
+            Compare(fragment, true, 3);
+            Compare(Edit(fragment, 94, 1), false, 0);
+            Compare(Edit(fragment, 80, 2), false, 0);
+            Compare(Edit(fragment, fragment.Length - 2, 48), false, 0);
+            Compare(Edit(fragment, 119, 128), false, 0);
+        }
+    }
+
+    static void OtherPackets()
+    {
+        Seed(P(0x15, 16, 5,255, 8,1));
+        Seed(P(0x16, 14, 5,255));
+        Seed(P(0x17, 16, 5,255, 9,1));
+        Compare(P(0x17, 86, 5,255, 9,1, 21,64), true);
+        Compare(P(0x17, 87, 5,255, 9,1, 21,65), false);
+        Seed(P(0x23, 32, 8,1));
+        Seed(P(0x2E, 68, 6,255, 7,0, 8,1));
+        Seed(P(0x2F, 16, 6,255, 7,0, 8,1));
+        Compare(P(0x2F, 28, 6,255, 7,1, 8,1, 20,1, 24,1), true);
+        Seed(P(0x36, 48, 6,1, 8,1, 16,1, 20,1));
+        Seed(P(0x3B, 104, 5,1, 8,56, 9,3, 11,3, 12,1, 40,97, 41,58, 42,98));
+        Seed(P(0x3C, 48, 6,1, 8,1, 12,1));
+        Seed(P(0x3D, 44, 5,255, 8,1));
+        Seed(P(0x3E, 16, 6,255, 7,2, 12,1));
+        Seed(P(0x3F, 35, 5,1, 8,1, 28,3, 32,97, 33,58, 34,98));
+        Seed(P(0x67, 24, 6,1, 8,1));
+        Seed(P(0x6E, 88, 8,1, 12,1, 20,1));
+        Seed(P(0x71, 81, 68,1));
+        Seed(P(0x72, 208, 68,96, 70,32));
+        Seed(P(0x73, 24));
+        Seed(P(0x80, 52));
+        foreach (int count in new int[] { 0, 1, 4, 5, 255 })
+        {
+            int size = Math.Max(52, 36 + count * 4);
+            Compare(P(0x80, size, 32,count), true);
+            Compare(P(0x80, size - 1, 32,count), false);
+            Compare(P(0x80, size + 1, 32,count), false);
+        }
+        Seed(P(0x84, 16, 6,2));
+        Compare(P(0x84, 16, 6,3), false);
+        Seed(P(0xBF, 32, 16,1));
+        Compare(P(0xBF, 84, 8,1, 16,1, 24,1, 32,1, 40,1, 48,1, 58,1, 64,1, 66,1, 80,65, 82,66), true);
+        Seed(P(0xC0, 32, 8,2, 16,1));
+        Compare(P(0xC0, 40, 8,2, 16,1, 32,1), true);
+        Seed(P(0xC1, 40, 5,1, 6,1, 8,1, 16,1, 32,1, 36,1));
+        Seed(P(0xE2, 20, 5,255, 7,0, 8,1, 12,1));
+        Seed(Scalar(P(0xE3, 44, 5,255, 6,1, 7,0, 12,1, 20,1, 24,1), 40, 1.5f));
+        Seed(P(0xE4, 28, 5,255, 7,0, 12,1, 16,1));
+        Seed(P(0xEF, 108, 6,1));
+        Compare(P(0xEF, 363, 39,255), true);
+        Seed(P(0xFF, 60));
+    }
+
+    static int Main()
+    {
+        try
+        {
+            CheckOwners();
+            Hits();
+            Shots();
+            MeshAndBeam();
+            OtherPackets();
+            foreach (byte op in Ops)
+            {
+                context = "coverage 0x" + op.ToString("X2");
+                Expect(Coverage[op] == (op == 0x39 || op == 0x3A ? 15 : 63), "need both outcomes at every owned entry");
+            }
+            Console.WriteLine("PASS B03 opcodes={0} Whole={0} Slice={0} Shape=40+2-declined samples={1} checks={2}",
+                Ops.Length, samples, checks);
+            Console.WriteLine("ownership={0} envelopePairs={1} beamPathChecks={2} layouts=exact/0+tail/17+tail CLR={3}",
+                ownership, worlds, beamChecks, Environment.Version);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(context + ": " + e);
+            return 1;
+        }
+    }
+}
+'@
+
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+$workbase = (Get-TestInputPlainItem (Split-Path -Parent $root)).FullName
+$scratch = Join-Path $workbase ("etgm-B03-$PID-" + [guid]::NewGuid().ToString('N'))
+$src = Join-Path $scratch 'CombatTest.cs'
+$exe = Join-Path $scratch 'CombatTest.exe'
+$saveTemp, $saveTmp = $env:TEMP, $env:TMP
+$null = New-Item -ItemType Directory -Path $scratch
+try {
+    $env:TEMP = $env:TMP = $scratch
+    [IO.File]::WriteAllLines($src, [string[]]$code, [Text.UTF8Encoding]::new($true))
+    Write-Host "B03 baseline=$commit compiler=$csc /langversion:5"
+    & $csc /nologo /langversion:5 /optimize+ /target:exe /out:$exe $src
+    if ($LASTEXITCODE) { throw "csc failed: $LASTEXITCODE" }
+    & $exe
+    if ($LASTEXITCODE) { throw "B03 differential failed: $LASTEXITCODE" }
+} finally {
+    $env:TEMP, $env:TMP = $saveTemp, $saveTmp
+    foreach ($file in $src,$exe) {
+        if (Test-Path -LiteralPath $file) { [IO.File]::Delete((Get-TestInputPlainItem $file).FullName) }
+    }
+    [IO.Directory]::Delete((Get-TestInputPlainItem $scratch).FullName)
+}

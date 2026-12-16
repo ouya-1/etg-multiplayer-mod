@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 $policy = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerBirthGroupPolicy.cs'))
-$projectiles = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerProjectiles.cs'))
+$projectiles = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
 $world = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerWorld.cs'))
 
 function Get-Fragment([string]$source, [string]$pattern) {

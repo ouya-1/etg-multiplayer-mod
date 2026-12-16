@@ -7,7 +7,7 @@ function Part($src,$first,$next) {
     if ($j -lt 0) { throw $next }
     $src.Substring($i,$j-$i)
 }
-$a=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerActiveEffects.cs"
+$a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
 $t=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerTeleporterPrototype.cs"
 $m=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerPlayerMeshes.cs"
 $d=Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerRemoteDispersal.cs"

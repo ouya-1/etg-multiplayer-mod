@@ -342,7 +342,10 @@ $code = if ($BeforeR28B) {
     $lines = git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=NUL -C $root show '169d3f88486ceba3cd55c489b0b9ea13083e6bf9:src/EtgMultiplayerGoop.cs'
     if ($LASTEXITCODE) { throw 'Missing R28B baseline 169d3f88' }
     $lines -join [Environment]::NewLine
-} else { [IO.File]::ReadAllText($goop) }
+} else {
+    $units += Join-Path $src 'EtgMultiplayerGoopReplayTimingRules.cs'
+    & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Goop
+}
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$options)
 foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$err" } }
 $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }

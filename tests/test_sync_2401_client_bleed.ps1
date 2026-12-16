@@ -27,7 +27,8 @@ $mastery = @(
     Read-Source 'src/EtgMultiplayerClientBleedEffects.cs'
     Read-Source 'src/EtgMultiplayerStatusMorphKillSynergies.cs'
 ) -join [Environment]::NewLine
-$environment = Read-Source 'src/EtgMultiplayerEnvironment.cs'
+$environment = (Read-Source 'src/EtgMultiplayerEnvironment.cs') + [Environment]::NewLine +
+    (Read-Source 'src/EtgMultiplayerEnvironmentRequests.cs')
 $ledger = Plain (Join-Path $root 'src/EtgMultiplayerTransactionLedger.cs')
 $protocol = Read-Source 'src/EtgMultiplayerProtocol.cs'
 if ($protocol -notmatch 'CompatibilityRevision\s*=\s*409;') { throw 'Expected working compatibility 409' }

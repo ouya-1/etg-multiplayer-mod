@@ -13,7 +13,7 @@ if ($Variant -eq 'Baseline') {
     $lines = @(& git -C $root show ($Baseline + ':src/EtgMultiplayerEnvironment.cs'))
     if ($LASTEXITCODE -ne 0) { throw 'BASELINE_SOURCE_UNREADABLE' }
     $source = $lines -join "`n"
-} else { $source = [IO.File]::ReadAllText((Join-Path $root 'src/EtgMultiplayerEnvironment.cs')) }
+} else { $source = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Domain Environment }
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
 if (@($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' }).Count -gt 0) { throw 'PRODUCT_SOURCE_SYNTAX_ERROR' }
 function Method([string]$name) {

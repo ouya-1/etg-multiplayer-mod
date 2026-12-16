@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$source = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerEnvironment.cs')
+$source = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 foreach ($gate in @('if (done) ConfirmEnvironmentApplied(packet);','if (old.terminalApplied && revision == old.revision',
     'if (terminal && AllTerminalPeersApplied(state)) continue;', 'terminal && state.publishedAudience != terminalAudience',
     'Array.Clear(terminalPeers, 0, terminalPeers.Length);','terminalPeers[i].owner == connection',
@@ -8,12 +8,17 @@ foreach ($gate in @('if (done) ConfirmEnvironmentApplied(packet);','if (old.term
 }
 # Exercise production receipt methods in memory with stand-ins for Unity and transport.
 $start = $source.IndexOf('private const byte EnvironmentAppliedReceipt')
-$end = $source.IndexOf('private void HandleEnvironmentRequest(', $start)
-$logic = $source.Substring($start, $end - $start)
+$fieldEnd = $source.IndexOf('private const float TrapIndexRefreshSeconds', $start)
+$methods = $source.IndexOf('private sealed class EnvironmentReceipts', $fieldEnd)
+$end = $source.IndexOf('private void HandleEnvironmentRequest(', $methods)
+$logic = $source.Substring($start, $fieldEnd - $start) + $source.Substring($methods, $end - $methods)
+$rules = Get-Content -Raw (Join-Path $PSScriptRoot '../src/EtgMultiplayerEnvironmentRefactorRules.cs')
 Add-Type -TypeDefinition @"
 using System;
 using System.Collections.Generic;
 using PeerHandle = System.Int32;
+using EtgMultiplayer;
+$rules
 public class ReceiptTest {
     const byte MaxPeers=3, EnvironmentMinor=1, EnvironmentMajor=2, EnvironmentObject=3,
         EnvironmentColumn=12, EnvironmentPedestal=24, EnvironmentChest=5, EnvironmentTrap=6,

@@ -1,6 +1,6 @@
 #requires -Version 7
 $ErrorActionPreference='Stop'
-$s=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerActiveEffects.cs')
+$s = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
 function Part($a,$b){
     $i=$s.IndexOf($a)
     if($i -lt 0){throw $a}
@@ -14,7 +14,7 @@ $replay=Part 'if (replayedReceipt != null)' 'bool terminal = ordinaryRejection'
 $check=Part 'if (terminal && (packet[ActiveItemRequestFlagsOffset]' 'if (!terminal && (retired'
 $tick=Part 'private void ResendUnconfirmedActiveItemAnswers(' 'private bool TryPeerBySlot('
 $send=Part 'private ActiveItemAnswer.Delivery SendActiveItemAnswerToConsumers(' '// A profile whose meaning includes'
-$model=Part 'private sealed class ActiveItemAnswer' '// Every world/session generation'
+$model=Part 'private sealed class ActiveItemAnswer' 'private static long ActiveItemRateKey('
 $model=$model.Substring($model.IndexOf('public byte[] packet;'))
 $constants = [regex]::Matches($s,'private const (?:int|byte|float) (?:ActiveItem(?:ProfileOffset|RequestFlagsOffset|ResendQuota|RequestFlagsReceipt|ResultExecuted|ResultRejected|ReasonIndeterminate|ReceiptRejected|AnswerResendInterval)|ActiveProfile(?:GoopLine|Drill|CorpseBlast)|CorpseBlastRequestShoot) = [^;]+;').Value -join [Environment]::NewLine
 Add-Type -CompilerOptions '/langversion:5','/nowarn:0649' -TypeDefinition @"

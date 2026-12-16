@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot
 $path = 'src/EtgMultiplayerCurrency.cs'
 $old = (git -C $root show "273e062c:$path") -join "`n"
 if ($LASTEXITCODE -ne 0) { throw 'Missing 273e062c baseline' }
-$new = Get-Content (Join-Path $root $path) -Raw
+$new = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
 if ([regex]::Matches($old, 'BitConverter\.GetBytes').Count -ne 20 -or $new.Contains('BitConverter.GetBytes')) {
     throw 'Expected 20 -> 0 BitConverter.GetBytes calls'
 }

@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$p = Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerProjectiles.cs"
+$p = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
 $w = Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/EtgMultiplayerWorld.cs"
 function Extract($src, $begin, $end) {
     $i = $src.IndexOf($begin)
@@ -8,7 +8,7 @@ function Extract($src, $begin, $end) {
     $src.Substring($i, $j-$i)
 }
 $fast = Extract $p 'private bool TryFindEnemyActor(' 'private void ObserveEnemyShooter('
-$slow = Extract $p 'private bool ScanProjectileOwner(' '// The guid that names a kind-0 resource'
+$slow = Extract $p 'private bool ScanProjectileOwner(' 'private string ResourceGuidFor('
 $world = Extract $w 'private sealed class EnemyActorIdentity' 'private bool TryGetEnemyStateByActor('
 $lookup = Extract $w 'private bool TryGetEnemyStateByActor(' 'return enemyStatesByActor.TryGetValue(actor, out state);'
 $lookup += 'return enemyStatesByActor.TryGetValue(actor, out state);'

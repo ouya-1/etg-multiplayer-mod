@@ -1,27 +1,86 @@
 param(
     [Parameter(Mandatory)][string]$Source,
-    [Parameter(Mandatory)][string]$Out,
-    [Parameter(Mandatory)][hashtable]$Members,
-    [string[]]$Usings = @()
+    [Parameter(Mandatory,ParameterSetName='Extract')][string]$Out,
+    [Parameter(Mandatory,ParameterSetName='Extract')][hashtable]$Members,
+    [Parameter(ParameterSetName='Extract')][string[]]$Usings = @(),
+    [Parameter(Mandatory,ParameterSetName='Domain')][string]$Domain,
+    [Parameter(ParameterSetName='Domain')][switch]$PathsOnly
 )
 $ErrorActionPreference = 'Stop'
 $roslyn = $PSHOME
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Add-Type -Path (Join-Path $roslyn "$name.dll")
 }
+# Only the six split partials, never an open-ended prefix glob (e.g. GoopWire).
+# A standalone pre-split input or pinned control still consists of its original file.
+$parts = @{
+    Environment = 'EnvironmentRequests','EnvironmentNativeHooks','EnvironmentIdentityIndex','EnvironmentSceneObjects','EnvironmentReplayViews'
+    Weapons = 'WeaponDescriptorWire','WeaponRemoteOperation','WeaponRemoteVisual','WeaponNativeVfx','WeaponReloadScene','WeaponLifeOrb'
+    ActiveEffects = 'ActiveEffectAuthority','ActiveEffectProtocol','ActiveEffectNativeHooks','ActiveEffectWorld','ActiveEffectFeedback'
+    Goop = 'GoopDefinitionsSync','GoopCaptureHooks','GoopLiveJournal','GoopReplayApply','GoopRecovery'
+    Projectiles = 'ProjectileNativeCapture','ProjectileTrapBridge','ProjectileSnapshotRoute','ProjectileReplicaLifecycle','ProjectileBirthRuntime'
+    Currency = 'CurrencyClaims','CurrencyWorldView','CurrencyAnnounceRuntime','CurrencyBaseline','CurrencyDurability','CurrencyPacketAdapters'
+}
+function Domain-Paths([string]$File) {
+    $key = $File -creplace '^EtgMultiplayer(\w+)\.cs$', '$1'
+    $siblings = @(foreach ($part in $parts[$key]) {
+        $path = Join-Path $Source "EtgMultiplayer$part.cs"
+        if (Test-Path -LiteralPath $path -PathType Leaf) { $path }
+    })
+    if ($siblings.Count -and $siblings.Count -ne $parts[$key].Count) {
+        throw "Incomplete split domain: $File"
+    }
+    foreach ($path in @((Join-Path $Source $File)) + $siblings) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Not a plain source file: $path"
+        }
+        $path
+    }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'Domain') {
+    if (!$parts.ContainsKey($Domain)) { throw "Unknown product domain: $Domain" }
+    $paths = @(Domain-Paths "EtgMultiplayer$Domain.cs")
+    if ($PathsOnly) { return $paths }
+    # Legacy span readers expect one plugin declaration. Join only the actual
+    # class bodies. The normal extractor below retains per-file coordinates.
+    $bodies = foreach ($path in $paths) {
+        $text = [IO.File]::ReadAllText($path)
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
+        $plugin = @($tree.GetRoot().Members.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+        })
+        if ($plugin.Count -ne 1 -or $tree.GetRoot().ContainsDiagnostics) { throw "Invalid partial: $path" }
+        $start = $plugin[0].OpenBraceToken.Span.End
+        $end = $plugin[0].CloseBraceToken.Span.Start
+        if ($path -eq $paths[0]) {
+            $prefix = $text.Substring(0, $start)
+            $suffix = $text.Substring($end)
+        }
+        $text.Substring($start, $end - $start)
+    }
+    return $prefix + ($bodies -join [Environment]::NewLine) + $suffix
+}
+
 if (Test-Path -LiteralPath $Out) { throw "Extraction target exists: $Out" }
 $declarations = [Collections.Generic.List[string]]::new()
 $identity = @()
 foreach ($file in ($Members.Keys | Sort-Object)) {
     $seenNodes = [Collections.Generic.HashSet[string]]::new()
-    $path = Join-Path $Source $file
-    $text = [IO.File]::ReadAllText($path)
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
-    $root = $tree.GetRoot()
+    $candidates = foreach ($path in Domain-Paths $file) {
+        $text = [IO.File]::ReadAllText($path)
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $null, $path)
+        $tree.GetRoot().Members.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+        } | ForEach-Object { $_.Members }
+    }
     foreach ($name in $Members[$file]) {
         $optional = $name.StartsWith('?')
         $name = $name.TrimStart('?')
-        $nodes = @($root.DescendantNodes() | Where-Object {
+        $nodes = @($candidates | Where-Object {
             $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax] -and
             (($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
@@ -32,7 +91,9 @@ foreach ($file in ($Members.Keys | Sort-Object)) {
         if ($optional -and $nodes.Count -eq 0) { continue }
         if ($nodes.Count -eq 0) { throw "Expected one product member: $file $name; found 0" }
         foreach ($node in $nodes) {
-        $nodeKey = "$($node.FullSpan.Start):$($node.FullSpan.Length)"
+        $tree = $node.GetLocation().SourceTree
+        $path = $tree.FilePath
+        $nodeKey = "$($path):$($node.FullSpan.Start):$($node.FullSpan.Length)"
         if (-not $seenNodes.Add($nodeKey)) { continue }
         $declarations.Add($node.ToFullString())
         $identity += [ordered]@{

@@ -1,6 +1,6 @@
 #requires -Version 7.0
 $ErrorActionPreference='Stop'
-$s=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerActiveEffects.cs')
+$s = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
 function Span($a,$b) {
     $i=$s.IndexOf($a)
     if($i -lt 0){throw $a}

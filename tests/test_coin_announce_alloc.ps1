@@ -6,6 +6,8 @@ $old = git -C $root show "2b829084:$path"
 if ($LASTEXITCODE) { throw 'Missing 2b829084 baseline' }
 $old = $old -join "`n"
 $new = Get-Content -Raw (Join-Path $root $path)
+$runtime = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCurrencyAnnounceRuntime.cs')
+$rules = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCoinAnnounceRingRules.cs')
 function Slice([string]$text, $start, $end) {
     $a = $text.IndexOf($start, [StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $start" }
@@ -18,8 +20,12 @@ function Builder($text) {
 }
 $combat = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCombat.cs')
 $stamp = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCoinNamespace.cs')
-$stampMethod = Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
+$stampMethod = (Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace =') +
+    (Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket(')
 $before = (Builder $old).Replace('BuildCoinAnnounce(', 'Before(')
+$beforeRing = Slice $old 'private const uint CoinTokenRingMod =' '// Recovery file kind for the income journal'
+$ring = Slice $rules 'internal static class CoinAnnounceRingRules' ([char]10 + '}')
+$builder = Slice $runtime 'private byte[] BuildCoinAnnounce(' 'private void RecordHostRecentTeamMint('
 $code = @"
 using System;
 public class CoinAnnounceCheck {
@@ -28,11 +34,12 @@ public class CoinAnnounceCheck {
     const ulong coinNamespace = 0xfedcba9876543210UL;
     $(Slice $new 'private const byte MsgCoinAnnounce =' ';');
     $(Slice $new 'private const int CoinAnnouncePacketSize =' ';');
-    $(Slice $new 'private const uint CoinTokenRingMod =' '// Recovery file kind')
+    $beforeRing
+    $ring
     $(Slice $combat '// Native byte order, like BitConverter' '// Sequential Guid matches')
     $stampMethod
     $before
-    $(Builder $new)
+    $builder
 
     struct Vector2 { public float x, y; }
     class Transform { public Vector2 position; }

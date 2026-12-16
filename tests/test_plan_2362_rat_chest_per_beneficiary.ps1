@@ -13,7 +13,7 @@ function Extract([string]$text, [string]$pattern) {
 function Member([string]$text, [string]$name) {
     Extract $text ("^        (?:private|public|partial) [^\r\n(]*\b$name\b[^;{]*\r?\n        \{.*?^        \}")
 }
-$environment = Source 'Environment'
+$environment = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 $world = Source 'WorldLoot'
 $pickups = Source 'Pickups'
 $creation = Extract (Member $pickups 'CreateOwnedSharedPickup') 'DebrisObject debris;.*?finally \{ spawningSharedPickup = false; \}'

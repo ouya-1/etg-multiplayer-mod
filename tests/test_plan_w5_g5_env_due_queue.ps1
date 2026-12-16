@@ -1,5 +1,5 @@
 $ErrorActionPreference='Stop'
-$s=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerEnvironment.cs"
+$s = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 function Slice($a,$b){
  $i=$s.IndexOf($a);$j=$s.IndexOf($b,$i)
  if($i -lt 0 -or $j -le $i){throw $a}
@@ -7,7 +7,8 @@ function Slice($a,$b){
 }
 $state=Slice 'private sealed class EnvironmentState' 'private readonly Dictionary<int, uint> tableRevisions'
 $ledger=Slice 'private readonly EnvironmentLedger environmentStates' 'private readonly Dictionary<int, byte[]> pendingEnvironmentStates'
-$peer=Slice 'private const byte EnvironmentAppliedReceipt' 'private static long TerminalStamp'
+$peer=(Slice 'private const byte EnvironmentAppliedReceipt' 'private const float TrapIndexRefreshSeconds') +
+    (Slice 'private sealed class EnvironmentReceipts' 'private static long TerminalStamp')
 $refresh=Slice 'private void RefreshTerminalPeers()' 'private bool AllTerminalPeersApplied'
 $audience=Slice '            RefreshTerminalPeers();' '            // Keys are append-only'
 $loop=Slice '            EnvironmentDue due = environmentStates.due;' '                if (state.convergenceRevision'

@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }
-$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/EtgMultiplayerProjectiles.cs'
-$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($source))
+$source = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
 $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 function Member([string]$name) {
     $match = @($plugin.Members | Where-Object {

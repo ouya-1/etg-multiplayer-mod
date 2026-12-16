@@ -23,7 +23,7 @@ function Slice($s,$a,$b) {
     $s.Substring($i,$j-$i)
 }
 $shots = Read 'src/EtgMultiplayerPlayerShots.cs'
-$mod = Read 'src/EtgMultiplayerMod.cs'
+$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
 if ($Baseline) {
     $env:GIT_NO_LAZY_FETCH = '1'
     $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv HEAD:src/EtgMultiplayerPlayerShots.cs
@@ -32,7 +32,7 @@ if ($Baseline) {
     Write-Host 'NEGATIVE CONTROL: HEAD'
 }
 $stub = Read 'tests/PlayerShotModelTests.cs'
-$net = Read 'src/EtgMultiplayerProjectiles.cs'
+$net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
 $cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
 $cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')

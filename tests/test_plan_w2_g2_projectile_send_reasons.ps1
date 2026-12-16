@@ -1,20 +1,25 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
-$e = Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerProjectiles.cs"
+$e = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
+$rules = Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerProjectileCorrectionRules.cs"
 $p = Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerPlayerShots.cs"
 function Section($src,$start,$end) {
     $i=$src.IndexOf($start)
     $src.Substring($i,$src.IndexOf($end,$i)-$i)
 }
 $constants = ([regex]::Matches($e+"\n"+$p,'(?:internal|private) const (?:float|int) (?:HostProjectile(?:DriftUnits|KeepaliveSeconds|Density\w+Threshold|\w+Interval)|PlayerShotModelVelocity(?:Absolute|Fraction)) = [^;]+;').Value -join "`n")
-$enemy=Section $e 'internal static float HostProjectileMinCorrectionInterval' 'private static void MarkHostProjectileSent'
+$enemy=(Section $e 'internal struct EnemySendReasons' 'internal static void ResetEnemySendReasons') +
+    [regex]::Match($e,'internal static void ResetEnemySendReasons[^}]+}').Value +
+    (Section $e 'private static bool HostProjectileNeedsSend(' 'private static void MarkHostProjectileSent')
 $player=Section $p 'private enum PlayerShotSendDecision' 'private static int PlayerShotModelColorKey'
-$loopCache=Section $e 'private sealed class LoopFrames' 'private static bool EqualLoopCollider'
+$loopCache=Section $e 'private sealed class LoopFrames' 'private readonly Dictionary<ProjectileResourceKey, float> enemyBulletTemplateUse'
 $loop=Section $e 'private static bool LoopSpriteDirty(' 'private static void AcceptLoopSnapshot('
 $code=@"
 using System;
 using System.Collections.Generic;
 using Vector2 = System.Numerics.Vector2;
+using EtgMultiplayer;
+$rules
 public static class ReasonTest {
 $constants
 const float PlayerShotModelMinCorrection=0.5f;
@@ -38,6 +43,10 @@ $loopCache
 $loop
 $($enemy.Replace('.sqrMagnitude','.LengthSquared()'))
 $player
+// Keep the frozen call site below unchanged when the implementation moves.
+static float HostProjectileMinCorrectionInterval(int count) {
+    return ProjectileCorrectionRules.HostProjectileMinCorrectionInterval(count);
+}
 // Frozen pre-instrumentation methods.
         private static PlayerShotSendDecision OldDecidePlayerShotSend(PlayerShotSendState state)
         {

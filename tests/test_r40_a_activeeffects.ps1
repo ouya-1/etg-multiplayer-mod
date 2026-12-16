@@ -6,7 +6,7 @@ function Slice($s,$a,$b){
     if ($i -lt 0 -or $j -lt 0){throw $a}
     $s.Substring($i,$j-$i)
 }
-$a=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerActiveEffects.cs"
+$a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
 $t=Get-Content -Raw "$PSScriptRoot/../src/EtgMultiplayerTeleporterPrototype.cs"
 if (!$a.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')){throw 'pending answer eviction'}
 $escape=Slice $a 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"

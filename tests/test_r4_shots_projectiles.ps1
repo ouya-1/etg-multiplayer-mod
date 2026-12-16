@@ -6,7 +6,9 @@ foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }
 function Read-Plugin([string]$name) {
-    $code = [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs"))
+    $code = if ($name -in 'Projectiles','Weapons') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain $name
+    } else { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs")) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code)
     $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 }

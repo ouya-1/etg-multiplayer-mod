@@ -11,7 +11,7 @@ function Get-One([string]$source, [string]$pattern) {
     if ($found.Count -ne 1) { throw "Expected one match for $pattern, found $($found.Count)" }
     $found[0].Value
 }
-$p = Read-Source 'Projectiles'
+$p = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
 # Extract complete members, not a second implementation of the routing decisions.
 $members = @(
     foreach ($name in @('RemoveHostProjectile','HandleProjectileRemove','DestroyRemoteProjectile',

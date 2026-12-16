@@ -1,0 +1,136 @@
+#requires -Version 7.0
+param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
+$repo=Split-Path $PSScriptRoot -Parent
+$base=New-PacketDomainIndex -Baseline $Baseline
+$now=New-PacketDomainIndex
+$legacy=Get-PacketLegacyCases $base
+$validator=Get-PacketDomainValidator $now B05
+$from=@(Get-PacketOuterCases $now $validator)
+$want=@(Get-PacketDomainMap -Domain B05 | ForEach-Object Opcode)
+if ($from.Count -ne 39 -or @(Compare-Object ($want | Sort-Object) ($from.Opcode | Sort-Object)).Count) {
+    throw 'World ownership differs from the B05 opcode map'
+}
+foreach($record in $from | Where-Object {$_.Opcode -in 0x0B,0x0F}){
+    if($record.Section.ToString() -notmatch 'if \(entry == PacketEntry\.Shape\) return false;'){
+        throw "Special case $($record.Opcode) incorrectly handles ordinary Shape"
+    }
+}
+'B05_OWNERSHIP PASS opcodes=39 specialShapeUnhandled=2'
+
+# Compile the real pinned switch sections and candidate sections for these routes.
+# Whole, offset-zero Shape, and nonzero slices are checked independently.
+$exec=@(Expand-PacketOpcodes '0C 12 48-49 4C-4F 6C 74 7C 85-8A 8C-8D A0-A3 DD EC EE F9')
+$index=@{}; foreach($case in $from) {$index[$case.Opcode]=$case}
+function Cases($table) {
+    foreach($op in $exec){
+        $r=$table[$op]; if(!$r){throw "Missing 0x$('{0:X2}' -f $op)"}
+        ("case 0x{0:X2}: {{ " -f $op)+(($r.Section.Statements | ForEach-Object ToString) -join [char]10)+' }'
+    }
+}
+$owner='EtgMultiplayer.EtgMultiplayerPlugin'
+$members=@()
+foreach($field in 'Magic','ProtocolRevision','PacketSize','MaxPeers','EnvironmentAckBusy',
+    'CorpseMaxRecordsPerPacket','CorpseRemovalMaxPerPacket','CorpseRecordSize','CorpseKickRecordSize',
+    'CorpseBlastFxHeader','CorpseBlastFxMaxPoints','CorpseBlastFxPointSize','MineCartPacketSize','MineCartOpBoard',
+    'MineCartOpPose','MineCartKindState','MineCartRiderCountOffset','MineCartCapacity','MineCartDriverOffset',
+    'MineCartNoDriver','RoomStateHeader','RoomStateEntrySize','MaxRoomStatesPerPacket'){
+    try {$members+=(Get-TestMember -Index $base -TypeName $owner -Kind Field -Name $field).Source}
+    catch {if($field -notin 'RoomStateHeader','RoomStateEntrySize','MaxRoomStatesPerPacket'){throw}}
+}
+$room=Get-TestMember -Index $base -TypeName $owner -Kind Method -Name IsCompleteRoomStatePacket
+foreach($id in [regex]::Matches($room.Source,'\b[A-Z][\w]+\b') | ForEach-Object Value | Sort-Object -Unique){
+    $present=$members -match ('\b'+$id+'\b')
+    if($present -or $id -eq 'IsCompleteRoomStatePacket'){continue}
+    $members+=(Get-TestMember -Index $base -TypeName $owner -Kind Field -Name $id).Source
+}
+$members+=$room.Source
+$members+=(Get-TestMember -Index $base -TypeName $owner -Kind Method -Name IsCompleteTableFlipSlice).Source
+$nested='EtgMultiplayer.EtgMultiplayerPlugin+PacketWorld'
+$newFlip=(Get-TestMember -Index $now -TypeName $nested -Kind Method -Name IsCompleteTableFlipSlice).Source
+$beforeSwitch=@($validator.Node.Body.Statements | Select-Object -First ($validator.Node.Body.Statements.Count-1) | ForEach-Object ToString)
+$beforeSwitch=$beforeSwitch.Replace('PacketInput.Slice(data, offset, length)','new PacketSlice(data, offset, length)')
+$prefix=@'
+using System;
+namespace EtgMultiplayer {
+public sealed class WorldDifferential {
+ private enum PacketEntry { Whole, Slice, Shape }
+ private static int diagnostics;
+ private static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float x, float y, int n) {
+  if (source != "wire-range") throw new Exception("diagnostic route"); diagnostics++;
+ }
+'@
+$run=@'
+ private static void SetMagic(byte[] b) { Buffer.BlockCopy(BitConverter.GetBytes(Magic),0,b,0,4); }
+ private static int checks, accepted;
+ private static void Expect(bool ok,string why) { if(!ok)throw new Exception(why); checks++; }
+ private static void Compare(byte[] exact) {
+  byte op=exact[4]; int n=exact.Length;
+  bool v, old, claimed;
+  diagnostics=0; old=LegacyWhole(exact); int logs=diagnostics;
+  diagnostics=0; claimed=Current.Try(exact,0,n,op,PacketEntry.Whole,out v);
+  Expect(claimed && v==old && diagnostics==logs,"Whole 0x"+op.ToString("X2")+" len="+n);
+  if(v)accepted++;
+  byte[] guarded=new byte[n+29]; for(int i=0;i<guarded.Length;i++)guarded[i]=0xD3;
+  Buffer.BlockCopy(exact,0,guarded,11,n);
+  diagnostics=0; bool handled=LegacyShape(guarded,11,n,op,out old);logs=diagnostics;
+  diagnostics=0; claimed=Current.Try(guarded,11,n,op,PacketEntry.Slice,out v);
+  Expect(handled && claimed && v==old && diagnostics==logs,"Slice 0x"+op.ToString("X2")+" len="+n);
+  diagnostics=0; bool expected=LegacyShape(exact,0,n,op,out old); logs=diagnostics;
+  diagnostics=0; claimed=Current.Try(exact,0,n,op,PacketEntry.Shape,out v);
+  Expect(expected && claimed && v==old && diagnostics==logs,"Shape 0x"+op.ToString("X2")+" len="+n);
+ }
+ public static void Main() {
+  byte[] ops={__OPS__};
+  Random rng=new Random(2489);
+  foreach(byte op in ops) {
+   for(int n=8;n<=280;n++){
+    for(int j=0;j<5;j++){
+     byte[] b=new byte[n];
+     if(j==4)rng.NextBytes(b);
+     SetMagic(b); b[4]=op;
+     b[5]=ProtocolRevision; b[6]=(byte)(j==1?1:j==2?255:j==3?7:0); b[7]=ProtocolRevision;
+     Compare(b);
+    }
+   }
+  }
+  byte[] table=new byte[32];SetMagic(table);table[4]=0x7C;table[7]=ProtocolRevision;table[27]=255;
+  Compare(table);bool v;
+  Expect(Current.Try(table,0,table.Length,0x7C,PacketEntry.Whole,out v)&&v,"positive table flip");
+  table[28]=1;Compare(table);
+  Expect(Current.Try(table,0,table.Length,0x7C,PacketEntry.Whole,out v)&&!v,"ownerless flip cannot carry binding");
+  Expect(accepted>0,"non-vacuous positives");
+  Console.WriteLine("B05_DIFF PASS opcodes="+ops.Length+" checks="+checks+" wholeAccepted="+accepted+" offsets=0/11");
+ }
+}
+}
+'@
+$run=$run.Replace('__OPS__',($exec -join ','))
+$src = (@($prefix) + $members + @('private static bool LegacyWhole(byte[] data) { switch(data[4]) {') +
+    @(Cases $legacy.Whole) + @('default: return false; } }',
+    'private static bool LegacyShape(byte[] data,int offset,int length,byte opcode,out bool valid) { valid=false; int header=offset+6; byte count=data[header]; byte revision=data[offset+7]; PacketSlice packet=new PacketSlice(data,offset,length); switch(opcode){') +
+    @(Cases $legacy.Shape) + @('default: return false; } }',
+    'private static class Current {',$newFlip,
+    'internal static bool Try(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid) {') +
+    $beforeSwitch + @('switch(opcode){') + @(Cases $index) + @('default: return false; } } }',$run)) -join [char]10
+$workspace=Get-Item -LiteralPath $repo
+for($dir=$workspace;$null -ne $dir;$dir=$dir.Parent){if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse scratch path'}}
+$scratch=Join-Path $repo ('.b05-packet-'+[Guid]::NewGuid().ToString('N'))
+if(Test-Path -LiteralPath $scratch){throw 'scratch already exists'}
+$null=New-Item -ItemType Directory -Path $scratch
+try {
+    $env:TEMP=$scratch; $env:TMP=$scratch
+    $cs=Join-Path $scratch 'WorldDifferential.cs'
+    $exe=Join-Path $scratch 'WorldDifferential.exe'
+    [IO.File]::WriteAllText($cs,$src,[Text.UTF8Encoding]::new($true))
+    $wire=@('PacketSlice','Protocol','GoopWire','ForgeHammerWire','CrestOfferingWire','DoorLockWire','SharedKeysCore','DifficultyRules','MapTeleportWire','ChallengeRoomWire','ChallengePlaceableWire','ChallengeCircleWire','MinigameAuthorityWire','ReliableStream') |
+        ForEach-Object { Join-Path $repo "src/EtgMultiplayer$_.cs" }
+    $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $csc /nologo /langversion:5 /optimize+ /warn:0 ("/out:"+$exe) $cs @wire
+    if($LASTEXITCODE){throw "C#5 compile failed: $LASTEXITCODE"}
+    & $exe
+    if($LASTEXITCODE){throw "B05 differential failed: $LASTEXITCODE"}
+} finally {
+    Remove-Item -LiteralPath $scratch -Recurse -Force
+}

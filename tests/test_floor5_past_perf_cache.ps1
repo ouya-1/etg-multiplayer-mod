@@ -17,7 +17,9 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
 function Get-Members([string]$FilePath, [string]$ClassName, [string[]]$Names) {
-    $text = [IO.File]::ReadAllText($FilePath)
+    $text = if ([IO.Path]::GetFileName($FilePath) -eq 'EtgMultiplayerEnvironment.cs') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Split-Path $FilePath) -Domain Environment
+    } else { [IO.File]::ReadAllText($FilePath) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     $cls = @($tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $ClassName

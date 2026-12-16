@@ -15,7 +15,10 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 function TypeOf($file, $name = 'EtgMultiplayerPlugin') {
     $f = Join-Path $src "EtgMultiplayer$file.cs"
     CheckPath $f
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($f))
+    $text = if ($file -eq 'Weapons') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Weapons
+    } else { [IO.File]::ReadAllText($f) }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     $hits = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($hits.Count -ne 1) { throw "Expected one $name in $file" }
     $hits[0]
@@ -91,6 +94,7 @@ $fixture = @'
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using EtgMultiplayer;
 public class EtgMultiplayerPlugin {
     static EtgMultiplayerPlugin Instance;
     const int N=8192;
@@ -519,7 +523,7 @@ try {
     CheckPath $dir
     $env:TEMP = $env:TMP = $dir
     [IO.File]::WriteAllLines($source,[string[]](@($fixture) + $members + @('}')),[Text.UTF8Encoding]::new($true))
-    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $source
+    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $source (Join-Path $src 'EtgMultiplayerWeaponRefactorRules.cs')
     if ($LASTEXITCODE -ne 0) { throw "C#5 compile failed: $LASTEXITCODE" }
     $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
     $failed = $asm.GetType('EtgMultiplayerPlugin',$true)::Run()

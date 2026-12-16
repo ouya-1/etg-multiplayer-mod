@@ -18,10 +18,14 @@ function Slice([string]$text, $start, $end) {
 }
 function Builder($name) {
     $before = $name -eq 'Before'
-    $currency = Source Currency $before
+    $currency = if ($before) { Source Currency $true } else { Source CurrencyBaseline $false }
     "class $name {"
     Slice (Source Income $before) 'public static class CoinTerminalState' '// The result of a claim,'
-    Slice (Source CoinNamespace $before) 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
+    $stamp = Source CoinNamespace $before
+    if ($stamp.Contains('private static void CoinNamespaceWrite64(')) {
+        Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace ='
+    }
+    Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
     Slice (Source Combat $before) '// Native byte order, like BitConverter' '// Sequential Guid matches'
     Slice $currency 'private byte[] BuildCoinBaseline(' 'private void SendIncomeBaseline('
     @'

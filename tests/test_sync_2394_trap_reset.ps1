@@ -11,7 +11,7 @@ function Read-Member([string]$file, [string]$signature) {
     $result[0].Value
 }
 $gate = Read-Member 'src/EtgMultiplayerChallengePlaceables.cs' 'public static bool RoomChallengeTrapNearRoom('
-$regular = Read-Member 'src/EtgMultiplayerEnvironment.cs' 'private bool IsRegularBasicTrap('
+$regular = Read-Member 'src/EtgMultiplayerEnvironmentNativeHooks.cs' 'private bool IsRegularBasicTrap('
 
 # Compile just the production predicates, with the native private/protected state boundary.
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"

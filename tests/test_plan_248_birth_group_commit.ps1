@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 $policy = Get-Content -LiteralPath (Join-Path $src 'EtgMultiplayerBirthGroupPolicy.cs') -Raw -Encoding UTF8
-$projectiles = Get-Content -LiteralPath (Join-Path $src 'EtgMultiplayerProjectiles.cs') -Raw -Encoding UTF8
+$projectiles = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
 function Slice([string]$start,[string]$end) {
     $a = $projectiles.IndexOf($start,[StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $start" }

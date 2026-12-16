@@ -35,8 +35,9 @@ if ($Baseline) {
 }
 $stub = Read 'tests/PlayerShotModelTests.cs'
 $prior = Read 'tests/test_r31_b_playershots.ps1'
-$net = Read 'src/EtgMultiplayerProjectiles.cs'
-$mod = Read 'src/EtgMultiplayerMod.cs'
+$net = (Read 'src/EtgMultiplayerProjectiles.cs') + [Environment]::NewLine +
+    (Read 'src/EtgMultiplayerProjectileNativeCapture.cs')
+$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
 $ff = Read 'src/EtgMultiplayerChallengeFriendlyFire.cs'
 $native = Read 'src/EtgMultiplayerProjectileReflectionNative.cs'

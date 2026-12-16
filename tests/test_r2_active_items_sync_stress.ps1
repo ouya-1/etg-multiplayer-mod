@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 # Use the same unmodified Roslyn product spans, .NET Framework /langversion:5 compiler,
 # Unity stand-ins, in-memory transports and guarded scratch cleanup as the authority suite.
 if (-not $EmitFixture) {
-    $product = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'src/EtgMultiplayerActiveEffects.cs')
+    $product = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'src/EtgMultiplayerActiveEffectWorld.cs')
     $collect = [regex]::Match($product, '(?ms)^        private void CollectCorpseBlastTargets\(.*?^        \}')
     $blast = [regex]::Match($product, '(?ms)^        private int ExplodeCorpsesInRoom\(.*?^        \}')
     if (!$collect.Success -or !$blast.Success -or !$blast.Value.Contains('CollectCorpseBlastTargets(') -or

@@ -287,7 +287,9 @@ $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
 foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality','Identity','Mod') {
-    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline','GoopNativeAdapter') { Before $part } else { [IO.File]::ReadAllText((Source $part)) }
+    $code = if ($BeforeR12C -and $part -in 'Goop','GoopBaseline','GoopNativeAdapter') { Before $part }
+        elseif ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop }
+        else { [IO.File]::ReadAllText((Source $part)) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$cs5)
     foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$part $err" } }
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
@@ -311,6 +313,7 @@ foreach ($field in $fields) {
 }
 $units = @('Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','CompatCustomGoop' |
     ForEach-Object { Source $_ })
+if (!$BeforeR12C) { $units += Source GoopReplayTimingRules }
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $dir = Join-Path $repo ('.r12c-' + [Guid]::NewGuid().ToString('N'))
 $inputFile = Join-Path $dir 'Fixture.cs'

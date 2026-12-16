@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $path = 'src/EtgMultiplayerCurrency.cs'
 $old = git -C $root show "3aaa082c:$path"
 if ($LASTEXITCODE) { throw 'Missing 3aaa082c baseline' }
-$new = Get-Content -Raw (Join-Path $root $path)
+$new = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
 $combat = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCombat.cs')
 $income = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerIncome.cs')
 $stamp = Get-Content -Raw (Join-Path $root 'src/EtgMultiplayerCoinNamespace.cs')
@@ -20,7 +20,8 @@ function Builder($text) {
     Slice $text 'private byte[] BuildCoinResult(' 'private byte[] BuildClaimAnswer('
 }
 $before = (Builder ($old -join "`n")).Replace('BuildCoinResult(', 'Before(')
-$stampMethod = Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
+$stampMethod = (Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace =') +
+    (Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket(')
 $code = @"
 using System;
 public class CoinResultCheck {

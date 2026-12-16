@@ -19,7 +19,7 @@ $exe = Join-Path $out 'CompatChestReconnectTests.exe'
 $mutated = Join-Path $out 'MutatedChestReconnect.cs'
 
 $hasProduct = Test-Path -LiteralPath $productFile
-$envText = [IO.File]::ReadAllText($envFile)
+$envText = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Environment
 $floorsText = [IO.File]::ReadAllText($floorsFile)
 $protoText = [IO.File]::ReadAllText($protoFile)
 $wiringPresent = $envText.Contains('NotifyCompatChestReconnectOpenChanged') `

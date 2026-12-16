@@ -32,8 +32,8 @@ if ($Baseline) {
 }
 $stub = Read 'tests/PlayerShotModelTests.cs'
 $prior = Read 'tests/test_r31_b_playershots.ps1'
-$mod = Read 'src/EtgMultiplayerMod.cs'
-$net = Read 'src/EtgMultiplayerProjectiles.cs'
+$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
+$net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
 $shots = Read 'src/EtgMultiplayerPlayerShots.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
 # Reuse C# setup text only, not earlier PowerShell runners or their assertions.

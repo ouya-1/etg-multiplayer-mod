@@ -19,6 +19,7 @@ function Slice([string]$text, $start, $end) {
 function Sender($name) {
     $before = $name -eq 'Before'
     $fx = Source ActiveEffects $before
+    if (!$before) { $fx += [Environment]::NewLine + (Source ActiveEffectWorld $false) }
     $corpse = Source Corpses $before
     "class $name : Fixture {"
     Slice $fx 'private const byte MsgCorpseBlastFx =' 'private const byte ActiveItemResultRejected'

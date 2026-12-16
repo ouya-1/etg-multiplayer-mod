@@ -31,7 +31,8 @@ foreach ($file in $files) {
         $id = $token.ValueText
         if ($id -cnotin 'environmentRequestCounter','ResolveEnvironmentTransaction') { continue }
         $node = $token.Parent
-        if ($file.Name -ceq 'EtgMultiplayerEnvironment.cs') {
+        # Original domain-internal calls moved with these two partials.
+        if ($file.Name -cin 'EtgMultiplayerEnvironment.cs','EtgMultiplayerEnvironmentRequests.cs','EtgMultiplayerEnvironmentSceneObjects.cs') {
             if ($node -is [MethodDeclarationSyntax]) { $wrapper = $node.ToString() }
             if ($node -is [VariableDeclaratorSyntax]) { $field = $node.Parent.Parent.ToString() }
             continue

@@ -6,7 +6,9 @@ $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
 function SourceType($file, $name = 'EtgMultiplayerPlugin') {
-    $source = [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$file.cs"))
+    $source = if ($file -eq 'Weapons') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Weapons
+    } else { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$file.cs")) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
     $hit = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($hit.Count -ne 1) { throw "Expected one $name in $file" }

@@ -9,7 +9,7 @@ $null = New-Item -ItemType Directory -Path $run
 Write-Output "FORGE-HAMMER-PRODUCT-OUTPUT $run"
 $files = @('src\EtgMultiplayerForgeHammer.cs', 'src\EtgMultiplayerForgeHammerWire.cs', 'tests\ForgeHammerProductTests.cs', 'src\EtgMultiplayerProjectileWire.cs') |
     ForEach-Object { Join-Path $project $_ }
-$projectileSource = Join-Path $project 'src\EtgMultiplayerProjectiles.cs'
+$projectileSource = Join-Path $project 'src\EtgMultiplayerProjectileSnapshotRoute.cs'
 $projectileBody = [IO.File]::ReadAllText($projectileSource)
 $writer = [regex]::Matches($projectileBody, '(?ms)^        private void WriteProjectileRecord\([^)]*\).*?^        \}')
 if ($writer.Count -ne 1) { throw 'Expected one actual 0x30 record writer' }

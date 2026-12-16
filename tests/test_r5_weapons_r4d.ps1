@@ -5,7 +5,9 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 function Read-Plugin($name) {
-    $text = [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs"))
+    $text = if ($name -eq 'Weapons') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Weapons
+    } else { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs")) }
     [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot().Members[0].Members[0]
 }
 function Pick($type, [string[]]$names) {

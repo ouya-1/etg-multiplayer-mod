@@ -1,7 +1,9 @@
 $ErrorActionPreference='Stop'
-$src=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../src/EtgMultiplayerProjectiles.cs')
+$src = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Projectiles
 $start=$src.IndexOf('// Loop visuals:')
-$code=$src.Substring($start,$src.IndexOf('// End loop visuals.')-$start)
+$end=$src.IndexOf('private readonly Dictionary<ProjectileResourceKey, float> enemyBulletTemplateUse',$start)
+$methods=$src.IndexOf('private static bool EqualLoopCollider(')
+$code=$src.Substring($start,$end-$start) + $src.Substring($methods,$src.IndexOf('// End loop visuals.',$methods)-$methods)
 foreach($pin in 'AcceptLoopSnapshot(state, spriteId);','ApplyProjectileVisual(state, nativeDelta);','ApplyLoopSprite(state, loopDelta);','LoopSpriteDirty(state, drift, now)','state.hostLoopAnchor = HostLoop(state);','loopCache.Clear();'){
  if(!$src.Contains($pin)){throw "missing: $pin"}
 }

@@ -3,7 +3,7 @@ $root = Split-Path $PSScriptRoot
 $file = 'src/EtgMultiplayerActiveEffects.cs'
 $before = (git -C $root show "a8f2adfe:$file") -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot read baseline' }
-$after = (Get-Content -Raw (Join-Path $root $file)).Replace("`r",'')
+$after = (& (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects).Replace("`r",'')
 if ([regex]::Matches($before,'BitConverter\.GetBytes\(').Count -ne 14 -or
     $after.Contains('BitConverter.GetBytes(')) { throw 'Unexpected allocation sites' }
 

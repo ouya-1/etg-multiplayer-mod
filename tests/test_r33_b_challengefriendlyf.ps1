@@ -117,10 +117,10 @@ public class SpeculativeRigidbody {
     $code = @(
         'using System.Text; using System.Runtime.InteropServices;'
         $head
-        Part (Source Projectiles) 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
+        Part (Source ProjectileNativeCapture) 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
         Part $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
         Part $stub 'private void LogBoth(' 'private static EtgMultiplayerPlugin SeparateClient('
-        (Part (Source Mod) 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';'
+        (Part (Source ModSendCoalesce) 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';'
         Part $shots 'private const byte MsgPlayerShots' 'private void InstallPlayerShotHooks('
         Part $shots 'private static ulong PlayerShotKey(' 'private struct RemoteCasingTrigger'
         $shots.Substring($shots.IndexOf('private void RelayPlayerShotPacket('))
@@ -417,7 +417,7 @@ function Reflection {
         Pick ProjectileReflectionTransport @('ReleaseLeaseChannel','ReflectionTransportDue','ReflectionTransportInbound',
             'ReflectionTransportTickBudget','PeekProjectileReflectionMessage','ConsumeProjectileReflectionMessage',
             'ArbitrateProjectileReflectionRequest','QueueProjectileReflectionMessage')
-        Part (Source Projectiles) 'private void ApplyProjectileVisual(' 'ApplyMeduziProjectileVisual(state.id, projectile);'
+        Part (Source ProjectileReplicaLifecycle) 'private void ApplyProjectileVisual(' 'ApplyMeduziProjectileVisual(state.id, projectile);'
         '}'
         $engine
         Part (Source ProjectileReflectionTransport) 'ReflectionTransportInbound inbound;' 'now = Time.unscaledTime;'

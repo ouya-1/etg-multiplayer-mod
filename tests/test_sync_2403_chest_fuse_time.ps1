@@ -1,6 +1,6 @@
 # Issue 2403. Exercise the real packet builder, receive/duplicate paths, hooks and replay with offline Unity stubs.
 $ErrorActionPreference = 'Stop'
-$src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\EtgMultiplayerEnvironment.cs'))
+$src = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 function Member([string]$signature) {
     $m = [regex]::Match($src, '(?ms)^        ' + [regex]::Escape($signature) + '.*?^        \}')
     if (!$m.Success) { throw "Missing source member: $signature" }

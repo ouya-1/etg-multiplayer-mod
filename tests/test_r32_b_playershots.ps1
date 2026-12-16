@@ -32,8 +32,8 @@ if ($Baseline) { Write-Host 'NEGATIVE CONTROL: HEAD (both shot sources)' }
 $shots = Candidate 'src/EtgMultiplayerPlayerShots.cs'
 $producer = Candidate 'src/EtgMultiplayerPlayerShotProduction.cs'
 $stub = Read 'tests/PlayerShotModelTests.cs'
-$net = Read 'src/EtgMultiplayerProjectiles.cs'
-$mod = Read 'src/EtgMultiplayerMod.cs'
+$net = Read 'src/EtgMultiplayerProjectileNativeCapture.cs'
+$mod = Read 'src/EtgMultiplayerModSendCoalesce.cs'
 $wire = Read 'src/EtgMultiplayerProtocol.cs'
 $cs = 'using System.Text;' + [char]10 + (Slice $stub 'using System;' 'internal static class CompatShotShell')
 $cs = $cs.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')

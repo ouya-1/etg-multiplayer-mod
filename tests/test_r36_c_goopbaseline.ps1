@@ -24,7 +24,8 @@ foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Unit($name) {
     $relative="src/EtgMultiplayer$name.cs"
-    $src=Read (Join-Path $root $relative)
+    $src = if ($name -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Goop }
+           else { Read (Join-Path $root $relative) }
     if ($Before -and $name -cin 'GoopBaseline','GoopNativeAdapter','ShooterContactCue','EnemyStatus') {
         $env:GIT_NO_LAZY_FETCH='1'
         $lines=git --no-optional-locks -c core.fsmonitor=false --no-pager -C $root show --no-textconv --no-ext-diff "HEAD:$relative"
@@ -435,7 +436,7 @@ try {
     $env:TMP=$env:TEMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Join-Path $root 'src/EtgMultiplayerGoopReplayTimingRules.cs')
     if ($LASTEXITCODE) {throw "R36C compiler exit $LASTEXITCODE"}
     Plain $exe
     & $exe

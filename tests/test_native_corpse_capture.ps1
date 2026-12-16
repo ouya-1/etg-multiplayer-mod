@@ -14,8 +14,9 @@ if ([IO.Path]::GetDirectoryName($run) -ne $tempRoot) { throw 'OUTPUT_NOT_TEMP_CH
 if (Test-Path -LiteralPath $run) { throw 'OUTPUT_NOT_FRESH' }
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs
+$capture = if ($Revision) { 'EtgMultiplayerProjectiles.cs' } else { 'EtgMultiplayerProjectileNativeCapture.cs' }
 foreach ($name in @('EtgMultiplayerNativeCorpseCapture.cs', 'EtgMultiplayerCorpses.cs', 'EtgMultiplayerEntityIds.cs',
-    'EtgMultiplayerProjectiles.cs', 'EtgMultiplayerMod.cs')) {
+    $capture, 'EtgMultiplayerMod.cs')) {
     if ($Revision) {
         $content = @(& git -C $project show "${Revision}:src/$name")
         if ($LASTEXITCODE -ne 0) { throw "Cannot read product revision: $name" }
@@ -42,7 +43,7 @@ function Read-Method([string]$text, [string]$signature) {
     $text.Substring($start, $end - $start)
 }
 $corpses = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerCorpses.cs'))
-$projectiles = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerProjectiles.cs'))
+$projectiles = [IO.File]::ReadAllText((Join-Path $inputs $capture))
 $main = [IO.File]::ReadAllText((Join-Path $inputs 'EtgMultiplayerMod.cs'))
 $methods = @(
     (Read-Method $corpses 'private void NoteCorpseClaim(ushort entityId, Vector2 at)'),
