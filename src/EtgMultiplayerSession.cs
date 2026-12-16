@@ -48,7 +48,6 @@ namespace EtgMultiplayer
         private uint lastRosterRevision;
         private uint lastRosterEpoch;
         private bool hasRosterRevision;
-        private uint sessionEpoch;
         private bool followingHostLoad;
 
         private static bool IsPlayerPacket(byte type)

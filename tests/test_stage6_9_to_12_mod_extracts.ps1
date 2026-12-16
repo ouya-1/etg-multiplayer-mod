@@ -2,6 +2,8 @@
 # #2471/#2472. Check the real partials, then run selected C# 5 members with memory-only endpoints.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
+. (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$authority = Get-SessionAuthorityProjection $src
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $offline = $options.WithPreprocessorSymbols([string[]]@('ETGM_DIFFICULTY_OFFLINE_TEST'))
@@ -104,11 +106,13 @@ $code = @(
     foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','SampleHistory','EnemyGunPoseWire','EnemySnapWire','EntityIds') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
+    $authority.Core
     'namespace EtgMultiplayer {'
     (Parse-Unit Protocol).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' } | ForEach-Object ToString
     'public partial class EtgMultiplayerPlugin {'
+    $authority.Members
     $validator
-    Project Mod 'PluginVersion Magic MsgHeartbeat MsgSlotAssign MsgLeaveSession MsgEnemySnap MsgFloorSync MsgSessionStart PacketSize BuildPacket WritePacketHeader MaxPeers Instance packetsOut localSessionLeftNatively nativeSessionExitTeardownPending NativeLeaveSendCount myFloor hostFloorCounter sessionStarted EnemySnapFlagGunHidden EnemySnapFlagHandHidden EnemySnapFlagGone EnemySnapFlagInactive EnemySnapFlagEngaged'
+    Project Mod 'PluginVersion Magic MsgHeartbeat MsgSlotAssign MsgLeaveSession MsgEnemySnap MsgFloorSync MsgSessionStart PacketSize BuildPacket WritePacketHeader MaxPeers Instance packetsOut localSessionLeftNatively nativeSessionExitTeardownPending NativeLeaveSendCount EnemySnapFlagGunHidden EnemySnapFlagHandHidden EnemySnapFlagGone EnemySnapFlagInactive EnemySnapFlagEngaged'
     Project ModReceivePump 'InnerTypeOf'
     Project World 'MsgWorldEnvelope WorldEnvelopeSize envelopeRejects'
     Project Identity 'MsgHello ProtocolRevision'
@@ -135,9 +139,9 @@ $code = @(
     readonly PeerHandle first = new PeerHandle { id=1 }, second = new PeerHandle { id=2 };
     readonly List<string> trace = new List<string>();
     ITransport activeTransport;
-    bool IsClient, hosting, HasManualPeer, TransportReady = true, profileEnabled;
+    bool IsClient, HasManualPeer, TransportReady = true, profileEnabled;
     long nativeLeaveSendsBlocked;
-    uint sessionEpoch=23, currentEnvelopeBinding=7;
+    uint currentEnvelopeBinding=7;
     Guid wireSessionId = Guid.NewGuid();
     PeerHandle manualPeer;
     uint LocalOriginBinding() { return 7; }
@@ -168,6 +172,7 @@ $code = @(
     }
     readonly MemoryTransport transport = new MemoryTransport();
     EtgMultiplayerPlugin() {
+        SeedSessionAuthority(epoch:23);
         activeTransport=transport;
         manualPeer=first;
         peers[first]=new Peer { handle=first };
@@ -215,7 +220,7 @@ $code = @(
         transport.single=SendResult.WouldBlock;
         Check(SendTo(snap,first)==SendResult.WouldBlock && sendWouldBlock==1 && lastStateBackpressureAt==4, "state pressure clock");
         transport.single=SendResult.Sent;
-        hostFloorCounter=5;
+        SeedSessionAuthority(hostFloor:5);
         Check(TryCoalesceWorldSend(snap,first) && TryCoalesceWorldSend(snap,first), "coalesce two snapshots");
         FlushStateCoalescer();
         byte[] packet=transport.copy;
@@ -257,10 +262,10 @@ $code = @(
         Check(string.Join("",trace)=="floor", "floor descriptor priority");
         trace.Clear(); HandleWorldPacket(BuildPacket(MsgHeartbeat,0,Vector3.zero),first);
         Check(string.Join("",trace)=="12345678", "full downlink order");
-        IsClient=true; sessionStarted=true; remotePlayers[0]=peers[first];
+        IsClient=true; SeedSessionAuthority(started:true); remotePlayers[0]=peers[first];
         Check(CurrentConsumableHost(first) && !CurrentConsumableHost(second), "bound host only");
         currentEnvelopeBinding=0; Check(!CurrentConsumableHost(first),"binding required");
-        myFloor=6;
+        SeedSessionAuthority(floor:6);
         transport.a=SendResult.Dropped; transport.b=SendResult.BufferConsumed;
         TryCoalesceWorldSend(snap,first); TryCoalesceWorldSend(snap,second);
         trace.Clear(); FlushStateCoalescer();
@@ -291,7 +296,7 @@ $code = @(
         Check(NextSessionEpoch(0,0)==1 && NextSessionEpoch(500,100)==501 && NextSessionEpoch(500,500)==501,"restored epoch");
         Check(NextSessionEpoch(uint.MaxValue,0)==1 && NextSessionEpoch(0xfffffff0,7)==7 && NextSessionEpoch(1,0x80000001)==2,"epoch wrap and half range");
         Check(DerivedSeed(11,2)==15849 && DerivedSeed(int.MaxValue,1)==7918, "seed stride and sign");
-        Instance=this; hosting=true; sessionStarted=true;
+        Instance=this; SeedSessionAuthority(host:true, started:true);
         bool state=false;
         GameManager.IsReturningToFoyerWithPlayer=true;
         Check(LoadNextLevelHook(ref state) && !state && string.Join("",trace)=="flush","native return passes through");
@@ -302,7 +307,7 @@ $code = @(
         Check(LoadNextLevelHook(ref state) && state && nativeFloorLoadDepth==1,"host begins once");
         LoadNextLevelPostfix(state);
         Check(string.Join(",",trace)=="checkpoint,begin,after","host native phase order");
-        hosting=false; IsClient=true; state=false;
+        SeedSessionAuthority(host:false); IsClient=true; state=false;
         Check(!LoadNextLevelHook(ref state),"client waits for host");
         followingHostLoad=coordinatedRestart=true; clientLoadingFloor=new FloorDescriptor { seed=317 };
         Check(LoadNextLevelHook(ref state) && GameManager.Instance.seed==317, "follow authoritative seed");

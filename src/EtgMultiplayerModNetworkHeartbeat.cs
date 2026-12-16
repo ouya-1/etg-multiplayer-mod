@@ -458,8 +458,6 @@ namespace EtgMultiplayer
         private int boundPort = -1;
         private LinkState link = LinkState.Idle;
         private string linkError = "";
-        private bool hosting;               // host: session opened
-        private byte mySlot;                // 0 = host, or unassigned client
 
         private bool IsClient
         {

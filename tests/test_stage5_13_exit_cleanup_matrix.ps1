@@ -3,7 +3,8 @@
 # saves, sockets or game assemblies. Unity, I/O and gameplay services are spies.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$authority = Get-SessionAuthorityProjection (Join-Path $root 'src')
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -ReferencePath ([Net.IPEndPoint].Assembly.Location) -VirtualSource @(
     @{ Path = 'VectorSignature.cs'; Text = 'namespace UnityEngine { public struct Vector3 {} }' }
@@ -31,7 +32,7 @@ $fields = @(
     'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt'
     'coordinatedRestart pendingFoyerRestart enteringFoyerRestart foyerRestartSequence appliedFoyerRestartSequence'
     'foyerRestartPacket foyerRestartRemaining foyerRestartRetryAt recoveringIntoFoyer foyerRecoveryCharacter foyerRecoverySlot foyerRecoveryHost'
-    'sessionStarted hosting mySlot myFloor hostFloorCounter pendingStartSeen startLoadTimer followLoadTimer manualPeer HasManualPeer'
+    'pendingStartSeen startLoadTimer followLoadTimer manualPeer HasManualPeer'
     'steamJoining steamJoinLobbyTarget networkMenuView networkMenuBackFrame teamRoomJoined teamLeaveConfirmUntil clientTeamEntryGranted'
 ) -split ' '
 $product = New-TestProjection -Index $index -MemberIds @(
@@ -48,6 +49,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using EtgMultiplayer;
 
 public sealed class Stage513
 {
@@ -79,7 +81,6 @@ public sealed class Stage513
     const string LocalMenu = "steam:leave-multiplayer unpause menu:ready";
 
     Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid(), admissionAttemptId;
-    uint sessionEpoch = 12;
     bool settlementPending, settlementFinalized, hasPendingRoomSeal = true, gunslingerRelayPending = true;
     bool isActiveAndEnabled = true, SteamHasLobby, steamBridgeInstalled = true, listenFailed;
     bool recoveryRuntimeEnabled = true, connectionFromBrowser, browserCreatingRoom, NormalLichParadoxReached;
@@ -107,11 +108,11 @@ public sealed class Stage513
         GameManager.Instance = new GameManager();
         GameManager.IsReturningToBreach = Foyer.DoMainMenu = Dungeonator.Dungeon.IsGenerating = false;
         Time.unscaledTime = 10f; Time.realtimeSinceStartup = 0;
-        sessionStarted = pendingStartSeen = true;
+        SeedSessionAuthority(started:true, host:host, epoch:12);
+        pendingStartSeen = true;
         startLoadTimer = followLoadTimer = 1f;
-        hosting = host;
         var old = Add(7, host ? 1 : 0);
-        if (!host) { SetManualPeer(old.handle); mySlot = 1; }
+        if (!host) { SetManualPeer(old.handle); SeedSessionAuthority(slot:1); }
         activeTransport = udpTransport;
     }
     struct Vector3 { public float x,y,z; public static Vector3 zero; }
@@ -309,8 +310,9 @@ public sealed class Stage513
         foreach (bool remote in new bool[] {false,true}) {
             for (int mask = 0; mask < 32; mask++) {
                 p = new Stage513(false);
-                p.sessionStarted = (mask & 1) != 0; p.settlementPending = (mask & 2) != 0;
-                p.settlementFinalized = (mask & 4) != 0; p.myFloor = mask & 8; p.hostFloorCounter = mask & 16;
+                p.SeedSessionAuthority(started:(mask & 1) != 0, floor:mask & 8, hostFloor:mask & 16);
+                p.settlementPending = (mask & 2) != 0;
+                p.settlementFinalized = (mask & 4) != 0;
                 if (remote) { p.HandleRemoteLeave(); p.TickRemoteLeave(); }
                 else p.LeaveMultiplayerToMainMenu();
                 string trace = ((mask & 1) != 0 ? Saved : "flush ") + "dump ";
@@ -326,7 +328,7 @@ public sealed class Stage513
             p.LeaveMultiplayerToMainMenu(); p.LeaveMultiplayerToMainMenu(); p.HandleRemoteLeave();
             p.Expect("notify before deferred pump " + kind, Saved + "dump " + Sent + "pump pump");
             Check(p.leavingSession && p.localSessionLeftNatively && !p.remoteLeavePending && p.scheduled == 1, "deferred reentry");
-            p.sessionStarted = false;
+            p.SeedSessionAuthority(started:false);
             Time.realtimeSinceStartup = .149f;
             Check(p.routine.MoveNext(), "wait before 150ms");
             Time.realtimeSinceStartup = .15f;
@@ -370,7 +372,7 @@ public sealed class Stage513
             c = new Stage513(false);
             c.HandleRemoteLeave(); c.remoteLeaveRetryAt = 20f;
             if (i == 0) c.wireSessionId = Guid.NewGuid();
-            if (i == 1) c.sessionEpoch++;
+            if (i == 1) c.SeedSessionAuthority(epoch:unchecked(c.sessionEpoch + 1));
             if (i == 2) c.SetManualPeer(new PeerHandle { id=8 });
             if (i == 3) c.peers[c.manualPeer] = new Peer { handle=c.manualPeer };
             if (i == 4) c.peers.Clear();
@@ -408,7 +410,7 @@ public sealed class Stage513
         p.steamLobby.Phase = SteamLobbyPhase.Idle;
         Check(p.BeginClientConnection("127.0.0.1:7") && p.sessionStarted && p.wireSessionId == wire, "same room preserves run");
         p.Expect("same target reconnect", "flush online-write reconnect");
-        p.sessionStarted = false;
+        p.SeedSessionAuthority(started:false);
         Check(p.BeginClientConnection("127.0.0.1:7") && p.wireSessionId == wire, "same target pre-run");
         p.Expect("pre-run retry", "peers enemies prepare7");
 
@@ -426,13 +428,13 @@ public sealed class Stage513
         p.LeaveNetworkSession("panel-stop", true);
         p.Expect("panel stop sends assigned seats only", Sent + "send9 send9 send9 " + Reset + "steam:panel-stop");
         p = new Stage513(true);
-        p.sessionStarted = false; Foyer.DoMainMenu = true;
+        p.SeedSessionAuthority(started:false); Foyer.DoMainMenu = true;
         p.LeaveTeamRoom();
         p.Expect("leave needs confirmation", "");
         p.LeaveTeamRoom();
         p.Expect("explicit team leave", Sent + Reset + "steam:team-leave view:Choose");
         p = new Stage513(false);
-        p.sessionStarted = false; Foyer.DoMainMenu = true;
+        p.SeedSessionAuthority(started:false); Foyer.DoMainMenu = true;
         p.HandleRemoteLeave();
         Check(p.TickRemoteLeave() && p.networkMenuStatus.Text == p.linkError && !p.reopenNetworkMenuAfterLeave, "host disband notice");
         p.Expect("host disband does not echo or reload", "flush " + Reset + "steam:team-leave view:Choose");
@@ -449,7 +451,7 @@ public sealed class Stage513
             Check(!p.connectionFromBrowser && !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNotice == "old",
                 "cancel clears join only " + i);
         }
-        p = new Stage513(true); p.sessionStarted = false; p.hosting = false;
+        p = new Stage513(true); p.SeedSessionAuthority(started:false, host:false);
         p.StartHostSession("local");
         p.Expect("open room", "peers enemies team");
     }
@@ -460,7 +462,7 @@ public sealed class Stage513
         Guid wire = p.wireSessionId;
         var seat = p.peers[new PeerHandle { id=7 }];
         p.foyerRestartSequence = 255; p.NormalLichParadoxReached = p.SteamHasLobby = true;
-        p.myFloor = p.hostFloorCounter = 4; p.pendingAcks = true;
+        p.SeedSessionAuthority(floor:4, hostFloor:4); p.pendingAcks = true;
         p.RestartToFoyer(); p.RestartToFoyer();
         Check(p.scheduled == 1 && p.sessionStarted && p.events.Count == 0, "one reward wait before broadcast");
         p.pendingAcks = false;
@@ -491,7 +493,7 @@ public sealed class Stage513
         c.Expect("client consumes sequence once", FoyerReset + "lobby heart unpause quick0");
         Check(c.HasManualPeer && c.mySlot == 1 && !c.sessionStarted && !c.pendingFoyerRestart, "client retains binding");
 
-        c = new Stage513(false); c.sessionStarted = false;
+        c = new Stage513(false); c.SeedSessionAuthority(started:false);
         GameManager.Instance.IsFoyer = true; GameManager.Instance.PrimaryPlayer = null;
         c.pendingClientJournal.identity = c.participantId; c.pendingClientJournal.slot = c.mySlot;
         c.HandleRestartFoyerPacket(p.broadcast,c.manualPeer);
@@ -511,7 +513,7 @@ public sealed class Stage513
         Time.unscaledTime += 3f;
         Check(!p.routine.MoveNext(), "reward timeout resumes pause without another wait");
         p.Expect("pause remains disconnect after ACK wait", "flush dump " + Sent + Local + "delete " + LocalMenu);
-        p = new Stage513(true); p.pendingAcks = true; p.RestartToFoyer(); p.sessionEpoch++;
+        p = new Stage513(true); p.pendingAcks = true; p.RestartToFoyer(); p.SeedSessionAuthority(epoch:unchecked(p.sessionEpoch + 1));
         Check(!p.routine.MoveNext() && p.events.Count == 0, "epoch change cancels pending restart");
 
         p = new Stage513(true);
@@ -535,5 +537,7 @@ public sealed class Stage513
     }
 }
 '@
-Add-Type -TypeDefinition ($fixture.Replace('/* PRODUCT */', $product.Code)) -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
+$projected = $product.Code + [Environment]::NewLine + $authority.Members
+$code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core
+Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
 [Stage513]::Run()

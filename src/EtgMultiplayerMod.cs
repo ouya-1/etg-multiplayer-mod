@@ -399,11 +399,8 @@ namespace EtgMultiplayer
         // co-op session: shared seeds make both machines generate identical floors
         public static EtgMultiplayerPlugin Instance;
         private int hostSeed;               // session root seed (host-decided)
-        private int hostFloorCounter;       // host: floors entered this session
-        private int myFloor;                // client: last floor number told by host
         private int sessionSeedCache;       // client: latest seed received from host
         private int lastFollowedFloor;      // client: highest floor we already followed
-        private bool sessionStarted;        // host pressed [开始联机游戏] / client got SESSION_START
         private bool pendingStartSeen;      // client: start arrived before we were in the foyer
         private float startLoadTimer = -1f; // delayed LoadNextLevel (session start, host)
         private float followLoadTimer = -1f;// delayed LoadNextLevel (client follow)
@@ -1055,7 +1052,7 @@ namespace EtgMultiplayer
                     }
                     else if (string.Compare(a, "-etgm-autohost", true) == 0)
                     {
-                        hosting = true;
+                        sessionAuthority.EnableAutoHost();
                     }
                     else if (string.Compare(a, "-etgm-godmode", true) == 0 && i + 1 < args.Length)
                     {

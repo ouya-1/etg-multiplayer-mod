@@ -2,7 +2,8 @@
 # #2450 / #2451. Run in a fresh pwsh. In-memory C# 5 slices; no game, transport or disk output.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$authority = Get-SessionAuthorityProjection (Join-Path $root 'src')
 $files = 'Lifecycle BossRevival HeroSacrifice Session Mod ModNetworkHeartbeat ModSendCoalesce ModProtocolIngress Transport Identity Combat Pickups FoyerLobby HostContinuation DifficultyRewards'
 $index = New-TestInputIndex -SourceFiles @(foreach ($file in $files.Split(' ')) {
     Join-Path $root "src/EtgMultiplayer$file.cs"
@@ -16,7 +17,7 @@ $fields = @(
     'coopProtectedPlayer coopProtectedPlayerId wipeHoldSeconds gameOverRequested victorySettlementRequested suppressWipeDeathAnimation'
     'bossRevival bossNativeRevival bossRevivingPlayer bossRevivalAborted'
     'bossMetaRewardDedup MaxPeers PeerTimeout FloorLoadPeerTimeout peers participants remotePlayers pendingTransportRecovery'
-    'peerAnnounceTimer peerSeatsReleased peerLeaveRequests sessionStarted hosting mySlot hostFloorCounter lastSentIdentity'
+    'peerAnnounceTimer peerSeatsReleased peerLeaveRequests lastSentIdentity'
     'hitHistories deferredHostHitQueues deferredHostHitCount deferredHostHitCursor rosterRevision hasRosterRevision'
     'DropReceiptWindowSize dropReceiptWindows pickupOutcomes pickupOutcomeCapacityBlocked LobbyReconnectHoldSeconds'
     'lobbyHolds lobbyHoldMask lobbyHoldSeconds lobbyMembers lobbyEpoch lobbyNames lobbyReturning lobbyRemovedIdentities lobbyRemovedSteamIds'
@@ -49,6 +50,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Net;
+using EtgMultiplayer;
 
 public sealed class Stage556
 {
@@ -217,7 +219,7 @@ public sealed class Stage556
         Console.WriteLine("PASS " + name + " checks=" + (checks-before));
     }
     Stage556() {
-        hosting = sessionStarted = true; hostFloorCounter = 3; peerAnnounceTimer = 20f;
+        SeedSessionAuthority(started:true, host:true, hostFloor:3); peerAnnounceTimer = 20f;
         pickupOutcomes[1] = new PickupOutcome(); pickupOutcomeCapacityBlocked = true;
     }
     CoopLife DirtyFloor() {
@@ -259,7 +261,8 @@ public sealed class Stage556
             && h.cloneCancels == 0 && h.localCloneSlot == 2 && h.teamCloneSlot == 2, "no session-only cleanup");
         h.PrepareCoopFloorLoad(4);
         Check(l.lifeRevision == 11 && h.restored == 0, "second load is not a new revival");
-        var c = new Stage556 { IsClient=true, hosting=false, localMidRunGhostWaiting=true, localDowned=true };
+        var c = new Stage556 { IsClient=true, localMidRunGhostWaiting=true, localDowned=true };
+        c.SeedSessionAuthority(host:false);
         l = c.DirtyFloor();
         c.PrepareCoopFloorLoad(4);
         Check(l.lifeRevision == 10 && l.downed && l.revivedDeaths == 1 && l.revival == CoopRevivalKind.Ordinary, "no client authority");
@@ -387,7 +390,7 @@ public sealed class Stage556
     }
     static void Lobby() {
         Time.unscaledTime = 100;
-        var h = new Stage556 { sessionStarted=false, lobbyEpoch=1 };
+        var h = new Stage556 { lobbyEpoch=1 }; h.SeedSessionAuthority(started:false);
         var a = h.Seat(1); var handle = a.handle;
         a.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
         h.Retired(a, handle); h.Retained(a);
@@ -396,19 +399,20 @@ public sealed class Stage556
         Check(h.participants.ContainsKey(a.participantId) && h.steamReleases == 0, "hold before deadline");
         Time.unscaledTime = 130f; h.UpdateLobbyHolds();
         Check(h.lobbyHolds.Count == 0 && h.steamReleases == 1 && h.participants.Count == 0, "hold expires");
-        h = new Stage556 { sessionStarted=false, lobbyEpoch=1 }; a = h.Seat(1);
+        h = new Stage556 { lobbyEpoch=1 }; h.SeedSessionAuthority(started:false); a = h.Seat(1);
         h.RemoveLobbyMember(1, Guid.NewGuid());
         Check(h.peers.Count == 1 && h.removalQueued == 0, "identity mismatch");
         h.RemoveLobbyMember(1, a.participantId);
         h.Retired(a, a.handle); h.Released(a);
         Check(h.removalQueued == 1 && h.activeTransport.closed == 0 && h.lobbyHolds.Count == 0, "kick retains only acknowledgement route");
-        h = new Stage556 { sessionStarted=false }; a = h.Seat(1);
+        h = new Stage556(); h.SeedSessionAuthority(started:false); a = h.Seat(1);
         var history = h.hitHistories[a]; a.lastRx = 7.75f; h.TickPeerMaintenance(.25f);
         Check(h.participants.Count == 0 && h.steamReleases == 1 && history.queued.Count == 0
             && !h.hitHistories.ContainsKey(a) && h.peerSeatsReleased == 0, "unheld pre-lobby route");
     }
     static void Client() {
-        var c = new Stage556 { IsClient=true, hosting=false, mySlot=1, localMidRunGhostWaiting=true, hasRosterRevision=true };
+        var c = new Stage556 { IsClient=true, localMidRunGhostWaiting=true, hasRosterRevision=true };
+        c.SeedSessionAuthority(host:false, slot:1);
         var host = c.Seat(0); c.coopSignals.Add(2); host.lastRx = 7.75f;
         c.TickPeerMaintenance(.25f);
         c.Retired(host, host.handle);
@@ -454,6 +458,8 @@ $seams = @(
         'RemoveRemoteTarget ReleasePresentation DestroyShadowPeer RetirePlayerCheeseGhost RetirePlayerCardboardGhost ReleaseGhostMinimapForSlot'
     ).Split(' ')) { "void $name(int slot) {}" }
 ) -join [Environment]::NewLine
-$code = $fixture.Replace('/* PRODUCT */',$product.Code).Replace('/* PEER */',$peer.Code).Replace('/* SEAMS */',$seams)
+$projected = $product.Code + [Environment]::NewLine + $authority.Members
+$code = $fixture.Replace('/* PRODUCT */',$projected).Replace('/* PEER */',$peer.Code).Replace('/* SEAMS */',$seams) +
+    [Environment]::NewLine + $authority.Core
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
 [Stage556]::Run()

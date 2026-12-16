@@ -2,6 +2,8 @@
 # #2470, #2458. C# 5 production members, virtual time and in-memory endpoints only.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
+. (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$authority = Get-SessionAuthorityProjection $src
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Read-Unit($unit) { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$unit.cs")) }
@@ -76,17 +78,19 @@ function Select-Code($unit, $include, $exclude = '') {
 $base = 'MaxPeers Magic MsgPlayerState MsgHeartbeat MsgIdentity MsgEnemySnap PacketSize HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize ' +
     'FlagFlipX FlagBodyHidden FlagStealthed FlagAltCostume FlagMetalSkin FlagPetting FlagPilotPose EnemyOutageHoldSlack EnemyOutageRecoveryGrace ' +
     'HasHeartbeatDatagramCount HasHeartbeatPing ReplicaHeldByOutage RemotePoseFresh WritePacketHeader OnApplicationQuit OnDestroy ' +
-    'packetsOut barePoseRejects poseTx poseGate envelopedPosePacketsOut localSessionLeftNatively myFloor hostFloorCounter sessionStarted'
+    'packetsOut barePoseRejects poseTx poseGate envelopedPosePacketsOut localSessionLeftNatively'
 $logging = 'Log applicationQuitting fileLog fileLogDirty fileLogFlushIn FileLogFlushSeconds LogBoth LogCritical TickFileLog WriteFileLog FlushFileLog DisableFileLog CloseFileLog NotePeerTrace'
 $types = 'TransportState ChannelId SendResult ReceiveResult DeliveryKind TransportSendPolicy DisconnectReason ITransport IReceiveBacklogProbe ILanDrainReceive IPeerConnectionProbe PeerHandle SteamBackendKind SteamTransportCapabilities'
 $code = @(
     'using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.IO; using System.Reflection; using System.Text;'
     Read-Unit ProjectileWire
     Read-Unit TransportPolicy
+    $authority.Core
     'namespace EtgMultiplayer {'
     $protocol.ToString()
     (Parse-Unit Transport).Members.Members | Where-Object { $_.Identifier.ValueText -cin $types.Split(' ') } | ForEach-Object ToString
     'public partial class EtgMultiplayerPlugin {'
+    $authority.Members
     Select-Code Mod $base
     New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
     Select-Code ModReceivePump '*' 'IsBudgetExemptDatagram'
@@ -226,8 +230,8 @@ $code = @(
         var interrupted = new ReceivedPacket(); steamSocketsTransport.queue.Enqueue(interrupted);
         throwInHandler = true; PumpReceive();
         Check(interrupted.releases == 1, "finally");
-        hosting = true; Check(!UseUdpTransport() && activeTransport == steamSocketsTransport, "bound transport");
-        hosting = false; Check(UseUdpTransport() && UseHybridHostTransport() && UsesUdpTransport && UsesSteamTransport, "hybrid");
+        SeedSessionAuthority(host:true); Check(!UseUdpTransport() && activeTransport == steamSocketsTransport, "bound transport");
+        SeedSessionAuthority(host:false); Check(UseUdpTransport() && UseHybridHostTransport() && UsesUdpTransport && UsesSteamTransport, "hybrid");
         Check(IsSteamPeerHandle(old.peer) && PeerOriginOf(keep.peer) == PeerTransportOrigin.Lan, "origin");
     }
 
@@ -287,7 +291,6 @@ $code = @(
     bool ClientUplinkMuted, pendingStartSeen, verboseLogs;
     Guid participantId;
     float identityAnnounceTimer, followLoadTimer;
-    uint sessionEpoch;
     const ushort NoRemoteGun = 0;
     // Only the pose prefix is exercised. Footers and actual transport submission are seams.
     const int OverrideAnimNone = 0, PlayerStatePacketSize = PacketSize + 8;
@@ -306,7 +309,7 @@ $code = @(
         var h = new PeerHandle { id = 1 };
         var p = new Peer { assignedSlot = 1, rttMs = 41, datagramsSentTo = 7 };
         peers.Add(h, p);
-        hosting = true; cfgSendRateHz = new ConfigEntry<float> { Value = 4f };
+        SeedSessionAuthority(host:true); cfgSendRateHz = new ConfigEntry<float> { Value = 4f };
         Time.unscaledTime = Time.realtimeSinceStartup = 1f;
         TickSend(.125f); Check(heartbeatAttempts == 0 && poseTx == 0, "send not due");
         TickSend(.125f);
@@ -323,7 +326,7 @@ $code = @(
             Check(IsCompletePacket(beat) == expected && IsCompletePacket(padded, 17, length) == expected, "heartbeat validity");
             CheckDomains(beat, padded, 17, expected, false);
         }
-        var client = new EtgMultiplayerPlugin { mySlot = 1 }; client.SetManualPeer(h);
+        var client = new EtgMultiplayerPlugin(); client.SeedSessionAuthority(slot:1); client.SetManualPeer(h);
         var remote = new Peer { hasPos = true, poseSeq = 42, lastPacketTime = .25f };
         client.remotePlayers[0] = remote;
         foreach (int length in new int[] { 24, 27, 28, 35, 36, 44, 45 }) {
