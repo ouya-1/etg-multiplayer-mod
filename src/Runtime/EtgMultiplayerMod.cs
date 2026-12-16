@@ -279,7 +279,7 @@ namespace EtgMultiplayer
         }
 
         private const int WindowId = 0x474D;
-        private const int MaxPeers = 3; // + host = 4 players
+        internal const int MaxPeers = 3; // + host = 4 players
         private const byte FlagFlipX = 0x01;      // PLAYER_STATE [6] flags bit
         // R8.4: the two presentation bits the shooter's own game is the only authority on.  The
         // flags byte already exists, so this is not a layout change; a peer that does not know the
@@ -701,7 +701,7 @@ namespace EtgMultiplayer
             TryInstallStartupHook("InstallInstantSingleVisualHooks", () => InstallInstantSingleVisualHooks(h));
             try { InstallCompatProjectileImpactVfxHooks(h); }
             catch (Exception ex) { LogBoth("CompatProjectileImpactVfx hooks failed: " + ex.Message); }
-            try { InstallGunPresentationHooks(h); remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
+            try { InstallGunPresentationHooks(h); weaponsState.remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
             catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
             try { InstallBigShotgunPresentationHooks(h); }
             catch (Exception e) { LogBoth("Big Shotgun presentation hooks failed: " + e); }

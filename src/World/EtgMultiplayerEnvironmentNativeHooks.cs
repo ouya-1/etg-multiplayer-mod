@@ -16,15 +16,15 @@ namespace EtgMultiplayer
         public static void TablePlayerFlipPrefix(FlippableCover __instance, SpeculativeRigidbody flipperRigidbody, out FlippableCover __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null ? plugin.playerTableFlipSource : null;
+            __state = plugin != null ? plugin.environmentState.playerTableFlipSource : null;
             if (plugin == null || !plugin.sessionStarted) return;
-            plugin.playerTableFlipSource = flipperRigidbody.gameActor is PlayerController ? __instance : null;
+            plugin.environmentState.playerTableFlipSource = flipperRigidbody.gameActor is PlayerController ? __instance : null;
         }
 
         public static void TablePlayerFlipFinalizer(FlippableCover __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.playerTableFlipSource = __state;
+            if (plugin != null) plugin.environmentState.playerTableFlipSource = __state;
         }
 
         // R9.9b: a client still never decides the table's state in its own world, but the flip its own
@@ -38,14 +38,14 @@ namespace EtgMultiplayer
             // Freeze the network identity before native flip/push changes the pose.
             TableId(__instance);
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTableFlip) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTableFlip) return true;
             if (!plugin.IsClient)
             {
                 plugin.CaptureTableFlipOrigin(__instance);
                 return true;
             }
             if (__instance == null || __instance.IsFlipped) return true;
-            plugin.SendEnvironmentFlipRequest(__instance, (byte)flipDirection, plugin.playerTableFlipSource == __instance);
+            plugin.SendEnvironmentFlipRequest(__instance, (byte)flipDirection, plugin.environmentState.playerTableFlipSource == __instance);
             return false;
         }
 
@@ -291,7 +291,7 @@ namespace EtgMultiplayer
                 return false;
             }
             if (!plugin.IsRegularBasicTrap(__instance)) return true;
-            if (plugin.replayingTrap) return true;
+            if (plugin.environmentState.replayingTrap) return true;
             if (__0 != null)
             {
                 PlayerController actor = __0.gameActor as PlayerController;
@@ -309,7 +309,7 @@ namespace EtgMultiplayer
         public static void BasicTrapTriggerTrapPostfix(BasicTrapController __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || !__state || !plugin.IsRegularBasicTrap(__instance)) return;
             if (ChallengeTrapPhase != null && Convert.ToInt32(ChallengeTrapPhase.GetValue(__instance)) != 0)
             {
@@ -374,9 +374,9 @@ namespace EtgMultiplayer
                     int key = __instance.GetInstanceID();
                     float lastAt;
                     float now = Time.unscaledTime;
-                    if (!plugin.mineCartSwitchRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.15f)
+                    if (!plugin.environmentState.mineCartSwitchRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.15f)
                     {
-                        plugin.mineCartSwitchRequestAt[key] = now;
+                        plugin.environmentState.mineCartSwitchRequestAt[key] = now;
                         plugin.SendEnvironmentTrapRequest(__instance);
                     }
                 }
@@ -422,7 +422,7 @@ namespace EtgMultiplayer
             if (plugin.IsClient)
             {
                 // Keep the native prefab, but never advance its gameplay countdown on a network replay.
-                EnvironmentState state = plugin.lightingClientChest;
+                EnvironmentState state = plugin.environmentState.lightingClientChest;
                 if (state != null && state.fuseChest == __instance)
                     __result = PlayClientChestFuse(state, __instance.extantFuse);
             }
@@ -470,7 +470,7 @@ namespace EtgMultiplayer
             {
                 int id = EnvironmentId(EnvironmentChest, chest);
                 EnvironmentState state;
-                if (id > 0 && environmentStates.TryGetValue(id, out state)
+                if (id > 0 && environmentState.environmentStates.TryGetValue(id, out state)
                     && state.lastStatus == EnvironmentChestFuseLit)
                 {
                     if (chest.IsBroken) { state.destroyed = true; state.lastStatus = EnvironmentBroken; }
@@ -495,7 +495,7 @@ namespace EtgMultiplayer
         public static bool ChestExplodeInSadnessPrefix(Chest __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.replayingChestFuse
+            if (plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.environmentState.replayingChestFuse
                 || __instance == null || IsNpcPersonalReward(__instance)) return true;
             return false;
         }
@@ -526,9 +526,9 @@ namespace EtgMultiplayer
                         int key = __instance.GetInstanceID();
                         float lastAt;
                         float now = Time.unscaledTime;
-                        if (!plugin.flamePipeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
+                        if (!plugin.environmentState.flamePipeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
                         {
-                            plugin.flamePipeRequestAt[key] = now;
+                            plugin.environmentState.flamePipeRequestAt[key] = now;
                             plugin.SendEnvironmentTrapRequest(__instance);
                         }
                     }
@@ -560,9 +560,9 @@ namespace EtgMultiplayer
                     int key = __instance.GetInstanceID();
                     float lastAt;
                     float now = Time.unscaledTime;
-                    if (!plugin.flamePipeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
+                    if (!plugin.environmentState.flamePipeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.25f)
                     {
-                        plugin.flamePipeRequestAt[key] = now;
+                        plugin.environmentState.flamePipeRequestAt[key] = now;
                         plugin.SendEnvironmentTrapRequest(__instance);
                     }
                 }
@@ -580,7 +580,7 @@ namespace EtgMultiplayer
         {
             __state = __instance != null && __instance.m_flipped;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             if (__0 == null || IsNetworkGhost(__0)) return false;
             if (plugin.IsClient)
             {
@@ -597,7 +597,7 @@ namespace EtgMultiplayer
         public static void BrazierInteractPostfix(BrazierController __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __state || __instance == null) return;
             if (__instance.m_flipped)
             {
@@ -610,7 +610,7 @@ namespace EtgMultiplayer
         {
             __state = __instance != null && __instance.specRigidbody != null && __instance.specRigidbody.enabled;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             if (__0 == null || IsNetworkGhost(__0)) return false;
             if (plugin.IsClient && __state)
             {
@@ -626,7 +626,7 @@ namespace EtgMultiplayer
         public static void BrazierCollisionPostfix(BrazierController __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || !__state || __instance == null) return;
             if (__instance.specRigidbody == null || !__instance.specRigidbody.enabled)
                 plugin.PublishBrazierState(__instance, BrazierActionBreak, true);
@@ -668,9 +668,9 @@ namespace EtgMultiplayer
                     int key = __instance.GetInstanceID();
                     float lastAt;
                     float now = Time.unscaledTime;
-                    if (!plugin.alarmMushroomRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
+                    if (!plugin.environmentState.alarmMushroomRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
                     {
-                        plugin.alarmMushroomRequestAt[key] = now;
+                        plugin.environmentState.alarmMushroomRequestAt[key] = now;
                         plugin.SendEnvironmentTrapRequest(__instance);
                     }
                 }
@@ -756,10 +756,10 @@ namespace EtgMultiplayer
             int key = __instance.GetInstanceID();
             int eaten = __instance.m_itemsEaten;
             int prev = 0;
-            plugin.hostBabyDragunEatenPublished.TryGetValue(key, out prev);
+            plugin.environmentState.hostBabyDragunEatenPublished.TryGetValue(key, out prev);
             if (eaten > prev)
             {
-                plugin.hostBabyDragunEatenPublished[key] = eaten;
+                plugin.environmentState.hostBabyDragunEatenPublished[key] = eaten;
                 plugin.PublishBabyDragunJailState(__instance, eaten, false);
             }
         }
@@ -777,7 +777,7 @@ namespace EtgMultiplayer
         {
             __state = __instance != null && __instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             if (__0 == null || IsNetworkGhost(__0)) return false;
             if (plugin.IsClient)
             {
@@ -790,7 +790,7 @@ namespace EtgMultiplayer
         public static void SimpleSecretSwitchInteractPostfix(SimpleSecretRoomTrigger __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __state || __instance == null) return;
             if (__instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen)
                 plugin.PublishSimpleSecretSwitch(__instance);
@@ -800,7 +800,7 @@ namespace EtgMultiplayer
         {
             __state = __instance != null && __instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             if (__0 == null || __0.projectile == null) return true;
             if (plugin.remoteProjectileIds.ContainsKey(__0.projectile)) return false;
             if (plugin.IsClient)
@@ -814,7 +814,7 @@ namespace EtgMultiplayer
         public static void SimpleSecretSwitchTriggerPostfix(SimpleSecretRoomTrigger __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __state || __instance == null) return;
             if (__instance.referencedSecretRoom != null && __instance.referencedSecretRoom.IsOpen)
                 plugin.PublishSimpleSecretSwitch(__instance);
@@ -837,7 +837,7 @@ namespace EtgMultiplayer
         {
             __state = InteractableDoorIsOpen(__instance);
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             if (__0 == null || IsNetworkGhost(__0)) return false;
             if (plugin.IsClient)
             {
@@ -850,7 +850,7 @@ namespace EtgMultiplayer
         public static void InteractableDoorInteractPostfix(InteractableDoorController __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __state || __instance == null) return;
             if (InteractableDoorIsOpen(__instance)) plugin.PublishInteractableDoor(__instance);
         }
@@ -858,7 +858,7 @@ namespace EtgMultiplayer
         public static void InteractableDoorOpenPostfix(InteractableDoorController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __instance == null) return;
             if (InteractableDoorIsOpen(__instance)) plugin.PublishInteractableDoor(__instance);
         }
@@ -866,7 +866,7 @@ namespace EtgMultiplayer
         public static void ComplexSecretDoorOpenPostfix(SecretRoomManager __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __instance == null || !__instance.IsOpen
                 || __instance.revealStyle != SecretRoomManager.SecretRoomRevealStyle.ComplexPuzzle) return;
             ComplexSecretRoomTrigger trigger = FindComplexSecretTriggerForRoom(__instance);
@@ -899,7 +899,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __instance == null) return;
             int id = EnvironmentId(EnvironmentTrap, __instance);
             int gen = 0;
-            if (id > 0) plugin.invisibleBridgeGeneration.TryGetValue(id, out gen);
+            if (id > 0) plugin.environmentState.invisibleBridgeGeneration.TryGetValue(id, out gen);
             int floorSeed = (plugin.currentFloorDescriptor != null && plugin.currentFloorDescriptor.seed != 0)
                 ? plugin.currentFloorDescriptor.seed
                 : (plugin.sessionSeedCache != 0 ? plugin.sessionSeedCache : unchecked((int)plugin.sessionEpoch));
@@ -923,9 +923,9 @@ namespace EtgMultiplayer
                 int key = __instance.GetInstanceID();
                 float lastAt;
                 float now = Time.unscaledTime;
-                if (!plugin.invisibleBridgeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
+                if (!plugin.environmentState.invisibleBridgeRequestAt.TryGetValue(key, out lastAt) || now - lastAt >= 0.5f)
                 {
-                    plugin.invisibleBridgeRequestAt[key] = now;
+                    plugin.environmentState.invisibleBridgeRequestAt[key] = now;
                     plugin.SendEnvironmentTrapRequest(__instance);
                 }
                 return false;
@@ -967,14 +967,14 @@ namespace EtgMultiplayer
         {
             __state = __instance != null && __instance.m_isBroken;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap || __instance == null) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap || __instance == null) return true;
             return !plugin.IsClient;
         }
 
         public static void GungeonEggHatchPostfix(GungeonEggItem __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap
                 || __state || __instance == null) return;
             if (__instance.m_isBroken)
                 plugin.PublishGungeonEggHatched(__instance);
@@ -984,7 +984,7 @@ namespace EtgMultiplayer
         {
             __state = __instance != null && !__instance.m_isCrushing;
             EtgMultiplayerPlugin plugin = Instance;
-            if (__instance == null || plugin == null || !plugin.sessionStarted || plugin.replayingTrap)
+            if (__instance == null || plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap)
                 return true;
             if (plugin.IsClient)
             {
@@ -999,7 +999,7 @@ namespace EtgMultiplayer
         public static void CrushDoorTriggerPostfix(ForgeCrushDoorController __instance, bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap) return;
+            if (plugin == null || plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap) return;
             if (__instance == null || !__state) return;
             if (__instance.m_isCrushing) plugin.PublishTrapTriggered(__instance);
         }

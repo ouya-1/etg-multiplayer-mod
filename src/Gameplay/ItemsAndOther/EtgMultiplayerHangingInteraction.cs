@@ -32,7 +32,7 @@ namespace EtgMultiplayer
             int id = BitConverter.ToInt32(packet, 8);
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state) && state.terminalTrigger)
+            if (environmentState.environmentStates.TryGetValue(id, out state) && state.terminalTrigger)
                 return EnvironmentAckApplied;
             HangingObjectController hanging = FindHanging(id, position);
             if (hanging == null) return EnvironmentAckUnknown;

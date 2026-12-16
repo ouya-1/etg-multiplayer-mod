@@ -113,7 +113,7 @@ namespace EtgMultiplayer
             try
             {
                 if (!sessionStarted) return;
-                if (remoteGunVisuals.Count == 0 && remoteGunChildPresentations.Count > 0)
+                if (weaponsState.remoteGunVisuals.Count == 0 && remoteGunChildPresentations.Count > 0)
                 {
                     RetireAllRemoteGunChildPresentations("visuals-gone");
                     return;
@@ -121,7 +121,7 @@ namespace EtgMultiplayer
                 Peer peer = WeaponOwnerForSlot(slot);
                 if (peer == null) { RetireRemoteGunChildPresentation(slot); return; }
                 RemoteGunVisual visual;
-                if (!remoteGunVisuals.TryGetValue(slot, out visual)
+                if (!weaponsState.remoteGunVisuals.TryGetValue(slot, out visual)
                     || visual.go == null || visual.body == null)
                 {
                     RetireRemoteGunChildPresentation(slot);
@@ -259,7 +259,7 @@ namespace EtgMultiplayer
                 int victim = -1;
                 foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in remoteGunChildPresentations)
                 {
-                    if (!remoteGunVisuals.ContainsKey(pair.Key)) { victim = pair.Key; break; }
+                    if (!weaponsState.remoteGunVisuals.ContainsKey(pair.Key)) { victim = pair.Key; break; }
                 }
                 if (victim < 0)
                 {

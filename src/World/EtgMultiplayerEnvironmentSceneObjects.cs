@@ -19,10 +19,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, pipe);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = pipe.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -40,10 +40,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, brazier);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = brazier.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.lastStatus == EnvironmentTriggered && state.switchDirection == action && state.terminalTrigger == terminal)
                 return;
@@ -65,10 +65,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, sw);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = sw.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             state.kind = EnvironmentTrap;
             state.position = sw.transform.position;
@@ -87,10 +87,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, trap);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = trap.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             state.kind = EnvironmentTrap;
             state.position = trap.transform.position;
@@ -110,7 +110,7 @@ namespace EtgMultiplayer
         public static bool HangingObjectTriggerPrefix(HangingObjectController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingTrap) return true;
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingTrap) return true;
             return !plugin.IsClient;
         }
 
@@ -135,10 +135,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, hanging);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = hanging.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -146,7 +146,7 @@ namespace EtgMultiplayer
             state.position = hanging.transform.position;
             state.revision++;
             if (state.revision == 0) state.revision = 1;
-            hangingTriggerPublishes++;
+            environmentState.hangingTriggerPublishes++;
             if (verboseLogs)
                 EnvironmentLogThrottled("hanging-trigger", "Environment publish id=" + id + " kind=" + EnvironmentTrap
                     + " triggered(hanging) revision=" + state.revision + " index=" + index);
@@ -162,7 +162,7 @@ namespace EtgMultiplayer
                 hangingFallInteracted = AccessTools.Method(typeof(HangingObjectController), "TriggerFallInteracted");
             if (hangingFallInteracted == null) return false;
             hangingFallInteracted.Invoke(hanging, null);
-            hangingTriggerReplays++;
+            environmentState.hangingTriggerReplays++;
             return true;
         }
 
@@ -172,10 +172,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, sw);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = sw.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -193,10 +193,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, mushroom);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = mushroom.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -215,10 +215,10 @@ namespace EtgMultiplayer
             if (id <= 0) return;
             byte action = EncodeBabyDragunJailAction(itemsEaten, released);
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = jail.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.lastStatus == EnvironmentTriggered && state.switchDirection == action && state.terminalTrigger == released)
                 return;
@@ -314,10 +314,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, door);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = door.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -340,13 +340,13 @@ namespace EtgMultiplayer
             if (door == null) return false;
             if (!InteractableDoorIsOpen(door))
             {
-                bool prev = replayingTrap;
-                replayingTrap = true;
+                bool prev = environmentState.replayingTrap;
+                environmentState.replayingTrap = true;
                 try
                 {
                     door.Open();
                 }
-                finally { replayingTrap = prev; }
+                finally { environmentState.replayingTrap = prev; }
             }
             else if (door.specRigidbody != null && door.specRigidbody.enabled)
             {
@@ -361,10 +361,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, trigger);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = trigger.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -400,10 +400,10 @@ namespace EtgMultiplayer
             if (trigger.parentRoom != null) trigger.parentRoom.DeregisterInteractable(trigger);
             if (!trigger.referencedSecretRoom.IsOpen)
             {
-                bool prev = replayingTrap;
-                replayingTrap = true;
+                bool prev = environmentState.replayingTrap;
+                environmentState.replayingTrap = true;
                 try { trigger.referencedSecretRoom.OpenDoor(); }
-                finally { replayingTrap = prev; }
+                finally { environmentState.replayingTrap = prev; }
             }
             return true;
         }
@@ -414,15 +414,15 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, bridge);
             if (id <= 0) return;
             int prev = 0;
-            invisibleBridgeGeneration.TryGetValue(id, out prev);
+            environmentState.invisibleBridgeGeneration.TryGetValue(id, out prev);
             int next = (prev + 1) % InvisibleBridgeGenMod;
-            invisibleBridgeGeneration[id] = next;
+            environmentState.invisibleBridgeGeneration[id] = next;
             bridge.RegenerateBridge();
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = bridge.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             state.kind = EnvironmentTrap;
             state.position = bridge.transform.position;
@@ -440,10 +440,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, egg);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = egg.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.terminalTrigger) return;
             state.terminalTrigger = true;
@@ -466,8 +466,8 @@ namespace EtgMultiplayer
         {
             if (bridge == null) return false;
             int curGen = 0;
-            if (invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
-            invisibleBridgeGeneration[id] = gen;
+            if (environmentState.invisibleBridgeGeneration.TryGetValue(id, out curGen) && curGen == gen) return true;
+            environmentState.invisibleBridgeGeneration[id] = gen;
             bridge.RegenerateBridge();
             return true;
         }
@@ -495,11 +495,11 @@ namespace EtgMultiplayer
             if (egg.m_isBroken) return true;
             try
             {
-                replayingTrap = true;
+                environmentState.replayingTrap = true;
                 egg.HatchToDragun();
                 return true;
             }
-            finally { replayingTrap = false; }
+            finally { environmentState.replayingTrap = false; }
         }
 
         private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position, float lookupRefreshAt = float.NaN)
@@ -605,10 +605,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentChest, chest);
             if (id <= 0 || IsChestCarrySourceTerminal(id)) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentChest, position = chest.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.lastStatus == status) return;
             if (!ShouldApplyChestFuseTransition(chest.IsBroken && status != EnvironmentChestFuseExploded,
@@ -653,10 +653,10 @@ namespace EtgMultiplayer
                 if (chest.IsBroken || chest.IsOpen || chest.pickedUp) return true;
                 chest.m_hasBeenCheckedForFuses = true;
                 if (chest.extantFuse != null) return true;
-                lightingClientChest = environmentStates[id];
-                lightingClientChest.fuseChest = chest;
+                environmentState.lightingClientChest = environmentState.environmentStates[id];
+                environmentState.lightingClientChest.fuseChest = chest;
                 try { chest.TriggerCountdownTimer(); }
-                finally { lightingClientChest = null; }
+                finally { environmentState.lightingClientChest = null; }
                 AkSoundEngine.PostEvent("Play_OBJ_fuse_loop_01", chest.gameObject);
                 return true;
             }
@@ -670,12 +670,12 @@ namespace EtgMultiplayer
             chest.ForceKillFuse();
             try
             {
-                replayingChestFuse = true;
+                environmentState.replayingChestFuse = true;
                 chest.ExplodeInSadness();
                 return chest.IsBroken;
             }
             catch (Exception e) { LogBoth("Chest fuse explode replay failed: " + e.Message); return false; }
-            finally { replayingChestFuse = false; }
+            finally { environmentState.replayingChestFuse = false; }
         }
 
         private static bool TryStartCrushDoor(ForgeCrushDoorController door)
@@ -708,7 +708,7 @@ namespace EtgMultiplayer
             int lookupId = id;
             int hops = 0;
             int aliased;
-            while (hops < 4 && chestIdAliases.TryGetValue(lookupId, out aliased) && aliased > 0 && aliased != lookupId)
+            while (hops < 4 && environmentState.chestIdAliases.TryGetValue(lookupId, out aliased) && aliased > 0 && aliased != lookupId)
             {
                 lookupId = aliased;
                 hops++;
@@ -725,7 +725,7 @@ namespace EtgMultiplayer
 
             // L0: BossRewardChest instance + TruthChest
             EnvironmentState envState;
-            if (environmentStates.TryGetValue(lookupId, out envState)
+            if (environmentState.environmentStates.TryGetValue(lookupId, out envState)
                 && envState.bossRewardChestInstance != null)
             {
                 return envState.bossRewardChestInstance;
@@ -775,8 +775,8 @@ namespace EtgMultiplayer
                     if (actualId > 0)
                     {
                         resolvedId = actualId;
-                        chestIdAliases[id] = actualId;
-                        if (lookupId != id) chestIdAliases[lookupId] = actualId;
+                        environmentState.chestIdAliases[id] = actualId;
+                        if (lookupId != id) environmentState.chestIdAliases[lookupId] = actualId;
                     }
                     LogChestDiagThrottled("l2", "[chest-diag][host] L2 unique-neighbor id=" + id
                         + " -> resolvedId=" + resolvedId + " pos=" + position);
@@ -814,7 +814,7 @@ namespace EtgMultiplayer
                 return EnvironmentAckBusy;
             }
             int instId = chest.GetInstanceID();
-            if (!hostOpeningChestInstances.Add(instId))
+            if (!environmentState.hostOpeningChestInstances.Add(instId))
             {
                 reason = ChestRejectReason.Busy;
                 LogChestDiagThrottled("busy", "[chest-diag][host] reject id=" + resolvedId + " reason=Busy");
@@ -905,10 +905,10 @@ namespace EtgMultiplayer
                 if (chest.IsGlitched)
                 {
                     EnvironmentState glitchState;
-                    if (!environmentStates.TryGetValue(resolvedId, out glitchState))
+                    if (!environmentState.environmentStates.TryGetValue(resolvedId, out glitchState))
                     {
                         glitchState = new EnvironmentState { id = resolvedId, kind = EnvironmentChest, position = chest.transform.position };
-                        environmentStates[resolvedId] = glitchState;
+                        environmentState.environmentStates[resolvedId] = glitchState;
                     }
                     glitchState.lastStatus = EnvironmentOpened;
                     glitchState.revision++;
@@ -926,7 +926,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                hostOpeningChestInstances.Remove(instId);
+                environmentState.hostOpeningChestInstances.Remove(instId);
             }
         }
 
@@ -950,7 +950,7 @@ namespace EtgMultiplayer
         private static bool ShouldReplaceWholeRatChest(PlayerController player, int pickupId, Chest chest)
         {
             if (pickupId > 0 && Instance != null && Instance.sessionStarted && !Instance.IsClient
-                && !Instance.replayingEnvironment && FixedRatChestPiece(chest) == pickupId
+                && !Instance.environmentState.replayingEnvironment && FixedRatChestPiece(chest) == pickupId
                 && NpcPersonalSource(chest) == null)
                 return false;
             return player.HasPickupID(pickupId);
@@ -1011,7 +1011,7 @@ namespace EtgMultiplayer
         {
             __state = new SharedKeyTxOutcome();
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.replayingEnvironment
+            if (plugin == null || !plugin.sessionStarted || plugin.environmentState.replayingEnvironment
                 || __instance == null || NpcPersonalSource(__instance) != null) return true;
             if (!plugin.IsClient)
             {
@@ -1037,7 +1037,7 @@ namespace EtgMultiplayer
                 plugin.LogChestDiagThrottled("client-term", "[chest-diag][client] blocked terminal id=" + id);
                 return false;
             }
-            foreach (ChestKeyEscrow escrow in plugin.chestKeyEscrows.Values)
+            foreach (ChestKeyEscrow escrow in plugin.environmentState.chestKeyEscrows.Values)
             {
                 if (escrow.id == id)
                 {
@@ -1076,11 +1076,11 @@ namespace EtgMultiplayer
             }
 
             if (id <= 0 || !plugin.ChestRequestConnectionReady
-                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
+                || plugin.environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
             {
                 plugin.LogChestDiagThrottled("client-conn", "[chest-diag][client] blocked id=" + id
                     + " connReady=" + plugin.ChestRequestConnectionReady
-                    + " queue=" + plugin.pendingEnvironmentSends.Count);
+                    + " queue=" + plugin.environmentState.pendingEnvironmentSends.Count);
                 return false;
             }
             Vector2 position = __instance.transform.position;
@@ -1089,12 +1089,12 @@ namespace EtgMultiplayer
             byte[] pkt = plugin.BuildEnvironmentRequestPacket(id, EnvironmentChest, 1f, position, txn);
             bool hasPaidKey = !phantomLock;
             pkt[6] = hasPaidKey ? (byte)1 : (byte)0;
-            plugin.pendingEnvironmentSends.Add(pkt);
-            plugin.environmentSendsPaced++;
+            plugin.environmentState.pendingEnvironmentSends.Add(pkt);
+            plugin.environmentState.environmentSendsPaced++;
             if (hasPaidKey)
             {
                 // For ordinary keys retain only the in-flight request marker.
-                plugin.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = ratKey ? payer : null,
+                plugin.environmentState.chestKeyEscrows.Add(txn, new ChestKeyEscrow { id = id, payer = ratKey ? payer : null,
                     ratKey = ratKey, queuedAt = Time.unscaledTime });
                 if (ratKey) payer.ResourcefulRatKeys--;
             }
@@ -1108,7 +1108,7 @@ namespace EtgMultiplayer
 
         private bool HasChestKeyEscrow(uint txn)
         {
-            return chestKeyEscrows.ContainsKey(txn);
+            return environmentState.chestKeyEscrows.ContainsKey(txn);
         }
 
         private bool TrySendQueuedEnvironmentRequest(byte[] packet)
@@ -1140,7 +1140,7 @@ namespace EtgMultiplayer
                 return true;
             }
             if (plugin.IsChestCarrySourceTerminal(EnvironmentId(EnvironmentChest, __instance))) return false;
-            if (plugin.replayingEnvironment) return true;
+            if (plugin.environmentState.replayingEnvironment) return true;
             if (!plugin.IsClient)
             {
                 // OpenChestForClient also passes PrimaryPlayer. Never let that proxy
@@ -1150,10 +1150,10 @@ namespace EtgMultiplayer
                 plugin.UpdateCoopChestMode();
                 int id = EnvironmentId(EnvironmentChest, __instance);
                 EnvironmentState state;
-                if (!plugin.environmentStates.TryGetValue(id, out state))
+                if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
                 {
                     state = new EnvironmentState { id = id, kind = EnvironmentChest, position = __instance.transform.position };
-                    plugin.environmentStates[id] = state;
+                    plugin.environmentState.environmentStates[id] = state;
                 }
                 state.chestRevival = plugin.coopChestMode && !__instance.IsGlitched
                     && __instance.ChestIdentifier == Chest.SpecialChestIdentifier.NORMAL;
@@ -1166,14 +1166,14 @@ namespace EtgMultiplayer
             }
             int clientOpenId = EnvironmentId(EnvironmentChest, __instance);
             float openUntil;
-            if (plugin.pendingUnlockedChestOpens.TryGetValue(clientOpenId, out openUntil)
+            if (plugin.environmentState.pendingUnlockedChestOpens.TryGetValue(clientOpenId, out openUntil)
                 && Time.unscaledTime < openUntil)
                 return false;
             if (!CompatCustomChestAdapters.AllowsClientOpen(__instance, __0)) return false;
             if (clientOpenId <= 0 || !plugin.ChestRequestConnectionReady
-                || plugin.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
+                || plugin.environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity)
                 return false;
-            plugin.pendingUnlockedChestOpens[clientOpenId] = Time.unscaledTime + 1.5f;
+            plugin.environmentState.pendingUnlockedChestOpens[clientOpenId] = Time.unscaledTime + 1.5f;
             plugin.SendEnvironmentRequest(__instance, EnvironmentChest, 1f);
             return false;
         }
@@ -1187,11 +1187,11 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentChest, __instance);
             if (id <= 0 || plugin.IsChestCarrySourceTerminal(id)) return;
             EnvironmentState state;
-            if (!plugin.environmentStates.TryGetValue(id, out state))
+            if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentChest,
                     position = __instance.transform.position };
-                plugin.environmentStates[id] = state;
+                plugin.environmentState.environmentStates[id] = state;
             }
             state.revision++;
             if (state.revision == 0) state.revision = 1;
@@ -1204,7 +1204,7 @@ namespace EtgMultiplayer
 
         private bool TryReplayChestMimicTransformed(int id, Vector2 position)
         {
-            if (completedMimicChestSources.Contains(id)) return true;
+            if (environmentState.completedMimicChestSources.Contains(id)) return true;
             if (IsChestCarrySourceTerminal(id)) return true;
             Chest chest = FindTruthChest(id) ?? FindChestCarrySource(id, position);
             if (chest == null) return false;
@@ -1230,7 +1230,7 @@ namespace EtgMultiplayer
                 if (room != null && room.IsRegistered(chest)) room.DeregisterInteractable(chest);
                 chest.DeregisterChestOnMinimap();
                 UnityEngine.Object.Destroy(chest.gameObject);
-                completedMimicChestSources.Add(id);
+                environmentState.completedMimicChestSources.Add(id);
             }
             catch (Exception) { return false; }
             return true;
@@ -1255,7 +1255,7 @@ namespace EtgMultiplayer
 
         private bool TryReplayPedestalMimicTransformed(int id, Vector2 position)
         {
-            if (completedMimicPedestalSources.Contains(id)) return true;
+            if (environmentState.completedMimicPedestalSources.Contains(id)) return true;
             RewardPedestal pedestal = FindNativeRewardPedestal(id);
             if (pedestal == null) return false;
             try
@@ -1279,7 +1279,7 @@ namespace EtgMultiplayer
                 RoomHandler room = pedestal.transform.position.GetAbsoluteRoom();
                 if (room != null && room.IsRegistered(pedestal)) room.DeregisterInteractable(pedestal);
                 UnityEngine.Object.Destroy(pedestal.gameObject);
-                completedMimicPedestalSources.Add(id);
+                environmentState.completedMimicPedestalSources.Add(id);
             }
             catch (Exception) { return false; }
             return true;
@@ -1299,9 +1299,9 @@ namespace EtgMultiplayer
             }
             if (chest.pickedUp && chest.IsOpen) return true;
             EnvironmentState chestState;
-            environmentStates.TryGetValue(id, out chestState);
+            environmentState.environmentStates.TryGetValue(id, out chestState);
             if (chestState == null && resolvedId > 0 && resolvedId != id)
-                environmentStates.TryGetValue(resolvedId, out chestState);
+                environmentState.environmentStates.TryGetValue(resolvedId, out chestState);
             bool isCoopChest = chestState != null && chestState.coopChest;
             bool isChestRevival = chestState != null && chestState.chestRevival;
             if (ChangeCoopChest(chest, isCoopChest).routine != null) return false;

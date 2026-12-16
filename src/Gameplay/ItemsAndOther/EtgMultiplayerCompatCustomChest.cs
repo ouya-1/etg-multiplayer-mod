@@ -503,7 +503,7 @@ namespace EtgMultiplayer
                 ?? FindChestCarrySource(state.ChestId, new Vector2(state.X, state.Y));
             if (chest == null) return false;
             EnvironmentState envState;
-            if (environmentStates.TryGetValue(state.ChestId, out envState) && envState.coopChest)
+            if (environmentState.environmentStates.TryGetValue(state.ChestId, out envState) && envState.coopChest)
                 return false;
             string resolvedOpenAnim;
             if (!CompatCustomChestVisualApplier.ApplyShellVisual(chest, def, state.IsOpen, true, out resolvedOpenAnim))

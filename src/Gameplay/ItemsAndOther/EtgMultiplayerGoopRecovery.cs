@@ -11,7 +11,7 @@ namespace EtgMultiplayer
         // TickGoopBaselineCut owns the snapshot cut, TickGoopDefinitions owns the cached table
         // broadcast and TickGoopResend owns the replay datagram build, so the receive pump
         // is never held by a snapshot.
-        private struct GoopHostRequestWork
+        internal struct GoopHostRequestWork
         {
             public Peer peer;
             public int slot;
@@ -29,16 +29,16 @@ namespace EtgMultiplayer
 
         private void TickGoopWatermark()
         {
-            if (hostFloorCounter <= 0 || sessionEpoch == 0 || Time.unscaledTime < goopWatermarkAt) return;
-            goopWatermarkAt = Time.unscaledTime + 1f;
-            if (goopWatermarkPacket == null)
-                goopWatermarkPacket = GoopWire.BuildRequest((ushort)hostFloorCounter, 0,
+            if (hostFloorCounter <= 0 || sessionEpoch == 0 || Time.unscaledTime < goopState.goopWatermarkAt) return;
+            goopState.goopWatermarkAt = Time.unscaledTime + 1f;
+            if (goopState.goopWatermarkPacket == null)
+                goopState.goopWatermarkPacket = GoopWire.BuildRequest((ushort)hostFloorCounter, 0,
                     GoopWire.RequestWantReplay, ProtocolRevision);
             // Operation ids span floors, but old-floor gaps cannot be replayed
             // here. An empty journal means this floor has no published ops.
-            ulong head = goopJournal.Count == 0 ? 0UL : nextGoopOpId - 1UL;
-            GoopWire.WriteUInt32(goopWatermarkPacket, 8, (uint)Math.Min(head, uint.MaxValue));
-            BroadcastWorldPacket(goopWatermarkPacket);
+            ulong head = goopState.goopJournal.Count == 0 ? 0UL : goopState.nextGoopOpId - 1UL;
+            GoopWire.WriteUInt32(goopState.goopWatermarkPacket, 8, (uint)Math.Min(head, uint.MaxValue));
+            BroadcastWorldPacket(goopState.goopWatermarkPacket);
         }
 
         private void HandleGoopWatermark(byte[] packet)
@@ -48,20 +48,20 @@ namespace EtgMultiplayer
             ushort floor;
             GoopWireError error;
             if (!GoopWire.TryReadRequest(packet, ProtocolRevision, out floor, out published, out want, out error)
-                || want != GoopWire.RequestWantReplay || floor != myFloor || published < goopWatermarkThrough)
+                || want != GoopWire.RequestWantReplay || floor != myFloor || published < goopState.goopWatermarkThrough)
                 return;
-            goopWatermarkThrough = published;
-            if (clientGoopBaselineId != 0 || goopSnapshotRequired) return;
+            goopState.goopWatermarkThrough = published;
+            if (clientGoopBaselineId != 0 || goopState.goopSnapshotRequired) return;
             if (GoopCut() < published)
             {
                 // Allow queued or reordered live packets a short head start.
                 // Later announcements never postpone an outstanding repair.
-                if (!goopBaselineTailPending && !goopRepairPending && goopUnresolvedOpIds.Count == 0)
-                    goopRepairNextAt = Math.Max(goopRepairNextAt, Time.unscaledTime + 0.25f);
-                goopBaselineTailPending = true;
+                if (!goopState.goopBaselineTailPending && !goopState.goopRepairPending && goopState.goopUnresolvedOpIds.Count == 0)
+                    goopState.goopRepairNextAt = Math.Max(goopState.goopRepairNextAt, Time.unscaledTime + 0.25f);
+                goopState.goopBaselineTailPending = true;
             }
-            else if (published == 0 || !goopTransformBaselineCut.HasValue || published >= goopTransformBaselineCut.Value)
-                goopBaselineTailPending = false;
+            else if (published == 0 || !goopState.goopTransformBaselineCut.HasValue || published >= goopState.goopTransformBaselineCut.Value)
+                goopState.goopBaselineTailPending = false;
         }
 
         // D2 (#253): record one "the table is really missing" episode.  The 2s debounce keeps a
@@ -70,19 +70,19 @@ namespace EtgMultiplayer
         private void NoteGoopDefinitionNeed()
         {
             float now = Time.unscaledTime;
-            if (!goopDefinitionTableNeed || now - goopDefinitionNeedAt > 2f)
-                goopDefinitionNeedEpisodes++;
-            goopDefinitionTableNeed = true;
-            goopDefinitionNeedAt = now;
+            if (!goopState.goopDefinitionTableNeed || now - goopState.goopDefinitionNeedAt > 2f)
+                goopState.goopDefinitionNeedEpisodes++;
+            goopState.goopDefinitionTableNeed = true;
+            goopState.goopDefinitionNeedAt = now;
         }
 
         // D2 (#253): the Definitions want bit, consumed on use.  The request itself is unchanged
         // (14 bytes, offset 13 still 0), so the revision stays whatever the GO base carries.
         private byte GoopDefinitionWant()
         {
-            if (!goopDefinitionTableNeed) return 0;
-            goopDefinitionTableNeed = false;
-            goopDefinitionAsks++;
+            if (!goopState.goopDefinitionTableNeed) return 0;
+            goopState.goopDefinitionTableNeed = false;
+            goopState.goopDefinitionAsks++;
             return GoopWire.RequestWantDefinitions;
         }
 
@@ -91,14 +91,14 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
             if (currentFloorDescriptor == null || clientLoadingFloor != null
                 || pendingStartSeen || followLoadTimer >= 0f) return;
-            if (myFloor <= 0 || myFloor == goopRequestedFloor) return;
-            goopRequestedFloor = myFloor;
+            if (myFloor <= 0 || myFloor == goopState.goopRequestedFloor) return;
+            goopState.goopRequestedFloor = myFloor;
             // Replay + the negotiated table: a client that loads the floor after the host's
             // one-shot table send has no way to resolve any op - but only an end that has
             // evidence it lacks the table asks for it (:dr <= :drs <= :dmn).
-            if (goopDefinitions.Count == 0) NoteGoopDefinitionNeed();
+            if (goopState.goopDefinitions.Count == 0) NoteGoopDefinitionNeed();
             byte want = (byte)(GoopWire.RequestWantReplay | GoopDefinitionWant());
-            if (goopBaselineRequested && GoopBaselineWantAllowed(Time.unscaledTime)) want |= GoopWire.RequestWantBaseline;
+            if (goopState.goopBaselineRequested && GoopBaselineWantAllowed(Time.unscaledTime)) want |= GoopWire.RequestWantBaseline;
             SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
         }
 
@@ -117,15 +117,15 @@ namespace EtgMultiplayer
                 && (clientGoopBaselinePhase == GoopBaselinePhaseInstalling
                     || clientGoopBaselinePhase == GoopBaselinePhaseCommitting))
             {
-                goopRepairBaselineAckWhileBusy++;
+                goopState.goopRepairBaselineAckWhileBusy++;
                 return false;
             }
-            if (now - goopBaselineRequestedAt < GoopBaselineRepeatSeconds)
+            if (now - goopState.goopBaselineRequestedAt < GoopBaselineRepeatSeconds)
             {
-                goopBaselineRequestsSuppressed++;
+                goopState.goopBaselineRequestsSuppressed++;
                 return false;
             }
-            goopBaselineRequestedAt = now;
+            goopState.goopBaselineRequestedAt = now;
             return true;
         }
 
@@ -136,10 +136,10 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
             // P0-1: a fresh escalation should ask promptly, so the throttle is armed
             // to "long ago" whenever the baseline want transitions from off to on.
-            if (!goopBaselineRequested) goopBaselineRequestedAt = -1000f;
-            goopBaselineRequested = true;
-            goopRepairNoProgress = 0;
-            goopRepairSnapshotWait = 0;
+            if (!goopState.goopBaselineRequested) goopState.goopBaselineRequestedAt = -1000f;
+            goopState.goopBaselineRequested = true;
+            goopState.goopRepairNoProgress = 0;
+            goopState.goopRepairSnapshotWait = 0;
             RequestGoopReplay(reason);
         }
 
@@ -148,17 +148,17 @@ namespace EtgMultiplayer
         // it, and the cut can move past it.
         private void SettleGoopOp(ulong opId)
         {
-            if (!goopUnresolvedAsks.Remove(opId)) return;
-            goopUnresolvedOpIds.Remove(opId);
-            goopExpiredReplaySettled++;
+            if (!goopState.goopUnresolvedAsks.Remove(opId)) return;
+            goopState.goopUnresolvedOpIds.Remove(opId);
+            goopState.goopExpiredReplaySettled++;
             // A settle is new information: the host has just said this id needs no delivery, so the
             // covered prefix can move and the next request can ask for a cut the journal now covers.
             // D1: the settle is progress, so the no-progress counter restarts; only when something is
             // still missing is there anything to ask for (otherwise the snapshot want goes with it).
-            if (goopUnresolvedOpIds.Count > 0)
+            if (goopState.goopUnresolvedOpIds.Count > 0)
             {
-                goopRepairNoProgress = 0;
-                goopRepairPending = true;
+                goopState.goopRepairNoProgress = 0;
+                goopState.goopRepairPending = true;
             }
             else GoopRepairSettled();
         }
@@ -171,51 +171,51 @@ namespace EtgMultiplayer
         // that is trying to close the same gap, so it starves the very channel it was meant to unblock.
         private void GoopRepairSettled()
         {
-            goopRepairNoProgress = 0;
-            goopRepairSnapshotWait = 0;
+            goopState.goopRepairNoProgress = 0;
+            goopState.goopRepairSnapshotWait = 0;
             // Settling an unrelated op gap cannot supply the missing baseline End.
-            if (clientGoopBaselineId != 0 && goopBaselineRequested) return;
-            goopRepairPending = goopSnapshotRequired;
-            goopBaselineRequested = goopSnapshotRequired;
+            if (clientGoopBaselineId != 0 && goopState.goopBaselineRequested) return;
+            goopState.goopRepairPending = goopState.goopSnapshotRequired;
+            goopState.goopBaselineRequested = goopState.goopSnapshotRequired;
         }
 
         private void PublishGoopBaselineCut(ulong opCut)
         {
             ResetGoopFloods(); // pre-install writes must never reach the restored terrain
-            goopTransformBaselineCut = opCut;
-            goopCellBurns.Clear();
-            if (goopRestoredBurnId == clientGoopBaselineId)
+            goopState.goopTransformBaselineCut = opCut;
+            goopState.goopCellBurns.Clear();
+            if (goopState.goopRestoredBurnId == clientGoopBaselineId)
             {
-                foreach (var pair in goopRestoredBurns)
+                foreach (var pair in goopState.goopRestoredBurns)
                 {
                     GoopTransformTiming.Burn burn = pair.Value;
                     burn.burnOpId = opCut;
-                    goopCellBurns[pair.Key] = burn;
+                    goopState.goopCellBurns[pair.Key] = burn;
                 }
             }
-            goopRestoredBurns.Clear();
-            goopTransformOwners.Clear();
+            goopState.goopRestoredBurns.Clear();
+            goopState.goopTransformOwners.Clear();
             goopCellCreations.Clear();
-            for (int remaining = pendingGoopOps.Count; remaining > 0; remaining--)
+            for (int remaining = goopState.pendingGoopOps.Count; remaining > 0; remaining--)
             {
-                PendingGoopOp pending = pendingGoopOps.Dequeue();
-                if (pending.op.opId > opCut) pendingGoopOps.Enqueue(pending);
+                PendingGoopOp pending = goopState.pendingGoopOps.Dequeue();
+                if (pending.op.opId > opCut) goopState.pendingGoopOps.Enqueue(pending);
             }
             // Installation replaces terrain, so pre-cut operations must never replay it.
             // Post-cut traffic is requested afresh after the install barrier releases.
-            appliedGoopOpPrefix = opCut;
-            goopCutApplied = opCut;
-            goopNextExpectedOpId = opCut + 1UL;
-            appliedGoopOpIds.Clear();
-            appliedGoopOpOrder.Clear();
-            goopUnresolvedOpIds.Clear();
-            goopUnresolvedAsks.Clear();
-            goopSnapshotRequired = false;
-            goopBaselineRequested = false;
-            goopRepairNoProgress = 0;
-            goopRepairSnapshotWait = 0;
-            goopWatermarkThrough = 0;
-            goopBaselineTailPending = true;
+            goopState.appliedGoopOpPrefix = opCut;
+            goopState.goopCutApplied = opCut;
+            goopState.goopNextExpectedOpId = opCut + 1UL;
+            goopState.appliedGoopOpIds.Clear();
+            goopState.appliedGoopOpOrder.Clear();
+            goopState.goopUnresolvedOpIds.Clear();
+            goopState.goopUnresolvedAsks.Clear();
+            goopState.goopSnapshotRequired = false;
+            goopState.goopBaselineRequested = false;
+            goopState.goopRepairNoProgress = 0;
+            goopState.goopRepairSnapshotWait = 0;
+            goopState.goopWatermarkThrough = 0;
+            goopState.goopBaselineTailPending = true;
             RequestGoopReplay("baseline-tail");
         }
 
@@ -238,43 +238,43 @@ namespace EtgMultiplayer
             // 而 cut 是唯一能指名要 id 的通道（见 `GoopCut()`/`BuildRequest`）。已应用的 id 由**调用方**
             // 用 `IsGoopOpApplied` 过滤掉：把一个已应用的 id 记成缺口，等于让 cut 永远停在它下面
             // （它的重放只会被判重），那种洞谁也填不上。
-            if (!stamped && opId <= goopCutApplied) return;
+            if (!stamped && opId <= goopState.goopCutApplied) return;
             // The ask ledger already indexes every tracked hole. Check duplicates
             // before capacity, including repeated refusals while the window is full.
-            if (!goopUnresolvedAsks.ContainsKey(opId))
+            if (!goopState.goopUnresolvedAsks.ContainsKey(opId))
             {
-                if (goopUnresolvedOpIds.Count >= GoopUnresolvedCapacity)
+                if (goopState.goopUnresolvedOpIds.Count >= GoopUnresolvedCapacity)
                 {
-                    goopUnresolvedDropped++;
+                    goopState.goopUnresolvedDropped++;
                     // Several small gaps or a dependent op after exactly 512
                     // holes can overflow without tripping the single-gap gate.
-                    if (!goopSnapshotRequired)
+                    if (!goopState.goopSnapshotRequired)
                     {
-                        goopSnapshotRequired = true;
+                        goopState.goopSnapshotRequired = true;
                         RequestGoopBaseline("unresolved-capacity");
                     }
                     return;
                 }
-                goopUnresolvedOpIds.Add(opId);
-                goopUnresolvedAsks.Add(opId, 0);
+                goopState.goopUnresolvedOpIds.Add(opId);
+                goopState.goopUnresolvedAsks.Add(opId, 0);
             }
-            goopRepairPending = true;
-            if (string.IsNullOrEmpty(goopRepairReason)) goopRepairReason = "new-gap";
+            goopState.goopRepairPending = true;
+            if (string.IsNullOrEmpty(goopState.goopRepairReason)) goopState.goopRepairReason = "new-gap";
         }
 
         private ulong MinGoopUnresolved()
         {
             ulong lowest = ulong.MaxValue;
-            for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
-                if (goopUnresolvedOpIds[i] < lowest) lowest = goopUnresolvedOpIds[i];
+            for (int i = 0; i < goopState.goopUnresolvedOpIds.Count; i++)
+                if (goopState.goopUnresolvedOpIds[i] < lowest) lowest = goopState.goopUnresolvedOpIds[i];
             return lowest;
         }
 
         private void RequestGoopReplay(string reason)
         {
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
-            goopRepairPending = true;
-            if (string.IsNullOrEmpty(goopRepairReason)) goopRepairReason = reason;
+            goopState.goopRepairPending = true;
+            if (string.IsNullOrEmpty(goopState.goopRepairReason)) goopState.goopRepairReason = reason;
         }
 
         // Bounded repair: while the covered prefix is broken, ask for the table
@@ -303,15 +303,15 @@ namespace EtgMultiplayer
         // from the floor that produced it (a teardown is counted in ClearGoopState instead).
         private void CheckGoopRepairResidual()
         {
-            if (!goopRepairResidualPending) return;
-            if (!sessionStarted || myFloor <= 0) { goopRepairResidualPending = false; return; }
-            if (myFloor == goopRepairResidualFloor) return;
-            goopRepairResidualPending = false;
-            goopRepairResidualFloorEnds++;
-            LogBoth("Goop repair residual at floor end: unresolved=" + goopRepairResidualUnresolved
-                + " cut=" + goopRepairResidualCut + " expected=" + goopRepairResidualExpected
-                + " floor=" + goopRepairResidualFloor + " epoch=" + goopRepairResidualEpoch
-                + " wire=" + goopRepairResidualWire.ToString("X8"));
+            if (!goopState.goopRepairResidualPending) return;
+            if (!sessionStarted || myFloor <= 0) { goopState.goopRepairResidualPending = false; return; }
+            if (myFloor == goopState.goopRepairResidualFloor) return;
+            goopState.goopRepairResidualPending = false;
+            goopState.goopRepairResidualFloorEnds++;
+            LogBoth("Goop repair residual at floor end: unresolved=" + goopState.goopRepairResidualUnresolved
+                + " cut=" + goopState.goopRepairResidualCut + " expected=" + goopState.goopRepairResidualExpected
+                + " floor=" + goopState.goopRepairResidualFloor + " epoch=" + goopState.goopRepairResidualEpoch
+                + " wire=" + goopState.goopRepairResidualWire.ToString("X8"));
         }
 
         private void TickGoopRepair()
@@ -322,56 +322,56 @@ namespace EtgMultiplayer
             // D2: a rejected Begin/chunk is evidence the op stream cannot be followed from the
             // journal (the same reason the unknown-definition branch asks), so it re-arms the
             // table ask; the 2s debounce keeps one rejected baseline from counting as many.
-            if (goopBaselineShapeRejects != goopDefinitionShapeSeen)
+            if (goopBaselineShapeRejects != goopState.goopDefinitionShapeSeen)
             {
-                goopDefinitionShapeSeen = goopBaselineShapeRejects;
+                goopState.goopDefinitionShapeSeen = goopBaselineShapeRejects;
                 NoteGoopDefinitionNeed();
             }
             // Ops deferred because this end was still loading the level are the *only* thing that can
             // pin the cut at that moment (`:gl`), and every frame spent waiting is a frame in which
             // the host's journal may trim past them.  The moment the floor is live, ask again instead
             // of waiting for the 0.5 s cadence or for the stall detector to escalate.
-            if (goopDeferredPrompt && !(GameManager.Instance != null && GameManager.Instance.IsLoadingLevel))
+            if (goopState.goopDeferredPrompt && !(GameManager.Instance != null && GameManager.Instance.IsLoadingLevel))
             {
-                goopDeferredPrompt = false;
-                goopRepairPending = true;
-                goopRepairNoProgress = 0;
-                goopRepairNextAt = 0f;
+                goopState.goopDeferredPrompt = false;
+                goopState.goopRepairPending = true;
+                goopState.goopRepairNoProgress = 0;
+                goopState.goopRepairNextAt = 0f;
             }
             // A trigger can overtake its live packet. Re-check the observed
             // watermark after draining instead of requesting a redundant replay.
-            if (goopBaselineTailPending && goopWatermarkThrough != 0 && GoopCut() >= goopWatermarkThrough
-                && (!goopTransformBaselineCut.HasValue || goopWatermarkThrough >= goopTransformBaselineCut.Value))
-                goopBaselineTailPending = false;
-            if (!goopRepairPending && !goopBaselineTailPending && goopUnresolvedOpIds.Count == 0) return;
+            if (goopState.goopBaselineTailPending && goopState.goopWatermarkThrough != 0 && GoopCut() >= goopState.goopWatermarkThrough
+                && (!goopState.goopTransformBaselineCut.HasValue || goopState.goopWatermarkThrough >= goopState.goopTransformBaselineCut.Value))
+                goopState.goopBaselineTailPending = false;
+            if (!goopState.goopRepairPending && !goopState.goopBaselineTailPending && goopState.goopUnresolvedOpIds.Count == 0) return;
             if (myFloor <= 0) return;
             float now = Time.unscaledTime;
-            if (now < goopRepairNextAt) return;
+            if (now < goopState.goopRepairNextAt) return;
             bool busy = clientGoopBaselineId != 0 && clientGoopBaselinePhase != GoopBaselinePhaseIdle;
             // S1 (D1): while a snapshot is in flight, or the gap-capacity flag raised one, a replay
             // cannot apply - every op would be refused by the snapshot gate above.  Only the
             // baseline channel is asked, and only within its 1.5s window, so one episode cannot
             // turn into a request storm. An unconfirmed host transfer can coalesce
             // every ask for 30s. A sent request is not evidence of a replacement.
-            if (busy || goopSnapshotRequired)
+            if (busy || goopState.goopSnapshotRequired)
             {
-                goopRepairPending = true;
-                goopRepairNextAt = now + GoopReplayRequestSeconds;
-                if (goopRepairSnapshotWait >= GoopRepairSnapshotWaitCap)
+                goopState.goopRepairPending = true;
+                goopState.goopRepairNextAt = now + GoopReplayRequestSeconds;
+                if (goopState.goopRepairSnapshotWait >= GoopRepairSnapshotWaitCap)
                 {
-                    goopRepairSnapshotWait = 0;
-                    goopRepairNoProgress = 0;
-                    if (goopSnapshotRequired) goopBaselineRequested = true;
+                    goopState.goopRepairSnapshotWait = 0;
+                    goopState.goopRepairNoProgress = 0;
+                    if (goopState.goopSnapshotRequired) goopState.goopBaselineRequested = true;
                     return;
                 }
-                if (!goopBaselineRequested) return;
-                goopRepairSnapshotWait++;
+                if (!goopState.goopBaselineRequested) return;
+                goopState.goopRepairSnapshotWait++;
                 if (!GoopBaselineWantAllowed(now))
                 {
-                    goopRepairWaits++;
+                    goopState.goopRepairWaits++;
                     return;
                 }
-                goopReplayRequests++;
+                goopState.goopReplayRequests++;
                 byte wantBusy = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
                 SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, GoopCut(), wantBusy, ProtocolRevision), manualPeer);
                 return;
@@ -381,126 +381,126 @@ namespace EtgMultiplayer
             // replaying cannot help, and the host's real cells are the only answer left.
             ulong lowest = MinGoopUnresolved();
             uint cut = GoopCut();
-            bool changed = lowest != goopRepairSigLowest || cut != goopRepairSigCut
-                || goopNextExpectedOpId != goopRepairSigExpected
-                || goopUnresolvedOpIds.Count != goopRepairSigCount;
+            bool changed = lowest != goopState.goopRepairSigLowest || cut != goopState.goopRepairSigCut
+                || goopState.goopNextExpectedOpId != goopState.goopRepairSigExpected
+                || goopState.goopUnresolvedOpIds.Count != goopState.goopRepairSigCount;
             if (changed)
             {
-                goopRepairSigLowest = lowest;
-                goopRepairSigCut = cut;
-                goopRepairSigExpected = goopNextExpectedOpId;
-                goopRepairSigCount = goopUnresolvedOpIds.Count;
-                goopRepairNoProgress = 0;
+                goopState.goopRepairSigLowest = lowest;
+                goopState.goopRepairSigCut = cut;
+                goopState.goopRepairSigExpected = goopState.goopNextExpectedOpId;
+                goopState.goopRepairSigCount = goopState.goopUnresolvedOpIds.Count;
+                goopState.goopRepairNoProgress = 0;
             }
-            else if (!goopBaselineTailPending || goopUnresolvedOpIds.Count != 0) goopRepairNoProgress++;
+            else if (!goopState.goopBaselineTailPending || goopState.goopUnresolvedOpIds.Count != 0) goopState.goopRepairNoProgress++;
             int capped = 0;
-            for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
+            for (int i = 0; i < goopState.goopUnresolvedOpIds.Count; i++)
             {
                 byte asked;
-                if (goopUnresolvedAsks.TryGetValue(goopUnresolvedOpIds[i], out asked)
+                if (goopState.goopUnresolvedAsks.TryGetValue(goopState.goopUnresolvedOpIds[i], out asked)
                     && asked >= GoopRepairAskPerIdCap) capped++;
             }
-            goopRepairAskCapped = capped;
-            if (goopUnresolvedOpIds.Count > 0 && cut == goopRepairLastCut) goopRepairStalls++;
+            goopState.goopRepairAskCapped = capped;
+            if (goopState.goopUnresolvedOpIds.Count > 0 && cut == goopState.goopRepairLastCut) goopState.goopRepairStalls++;
             else
             {
-                goopRepairStalls = 0;
-                goopRepairStallLogged = false;
-                goopRepairWaitLogged = false;
+                goopState.goopRepairStalls = 0;
+                goopState.goopRepairStallLogged = false;
+                goopState.goopRepairWaitLogged = false;
             }
-            goopRepairLastCut = cut;
-            bool escalate = goopRepairNoProgress >= GoopRepairNoProgressLimit
-                || (goopUnresolvedOpIds.Count > 0 && capped >= goopUnresolvedOpIds.Count)
-                || goopRepairStalls >= GoopRepairStallLimit;
+            goopState.goopRepairLastCut = cut;
+            bool escalate = goopState.goopRepairNoProgress >= GoopRepairNoProgressLimit
+                || (goopState.goopUnresolvedOpIds.Count > 0 && capped >= goopState.goopUnresolvedOpIds.Count)
+                || goopState.goopRepairStalls >= GoopRepairStallLimit;
             if (escalate)
             {
-                bool stallEvent = goopRepairStalls >= GoopRepairStallLimit;
-                goopBaselineRequested = true;
-                goopRepairEscalations++;
-                goopRepairSnapshotWait = 0;
+                bool stallEvent = goopState.goopRepairStalls >= GoopRepairStallLimit;
+                goopState.goopBaselineRequested = true;
+                goopState.goopRepairEscalations++;
+                goopState.goopRepairSnapshotWait = 0;
                 if (stallEvent)
                 {
-                    goopRepairStallEvents++;
-                    goopRepairStallAt = now;
-                    if (!goopRepairStallLogged)
+                    goopState.goopRepairStallEvents++;
+                    goopState.goopRepairStallAt = now;
+                    if (!goopState.goopRepairStallLogged)
                     {
-                        goopRepairStallLogged = true;
-                        LogBoth("Goop replay stalled at cut=" + cut + " for " + goopRepairStalls
-                            + " attempts (unresolved=" + goopUnresolvedOpIds.Count
-                            + " expected=" + goopNextExpectedOpId
+                        goopState.goopRepairStallLogged = true;
+                        LogBoth("Goop replay stalled at cut=" + cut + " for " + goopState.goopRepairStalls
+                            + " attempts (unresolved=" + goopState.goopUnresolvedOpIds.Count
+                            + " expected=" + goopState.goopNextExpectedOpId
                             + "): asking for the host's real cells instead");
                     }
                 }
-                goopRepairPending = true;
-                goopRepairNextAt = now;      // same tick: the baseline-only request goes out here
+                goopState.goopRepairPending = true;
+                goopState.goopRepairNextAt = now;      // same tick: the baseline-only request goes out here
                 if (GoopBaselineWantAllowed(now))
                 {
                     byte wantEscalated = (byte)(GoopWire.RequestWantBaseline | GoopDefinitionWant());
-                    goopReplayRequests++;
+                    goopState.goopReplayRequests++;
                     SendWorldPacket(GoopWire.BuildRequest((ushort)myFloor, cut, wantEscalated, ProtocolRevision), manualPeer);
                     // C10: the escalation ask is the evidence a stall line is paired with; the normal
                     // replay path has its own line but this branch used to send silently.
-                    goopRepairWaitLogged = false;
-                    LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
-                        + " unresolved=" + goopUnresolvedOpIds.Count + " want=" + wantEscalated
+                    goopState.goopRepairWaitLogged = false;
+                    LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopState.goopNextExpectedOpId
+                        + " unresolved=" + goopState.goopUnresolvedOpIds.Count + " want=" + wantEscalated
                         + " stall=" + (stallEvent ? 1 : 0));
                     if (stallEvent)
                     {
-                        long stallMs = (long)((now - goopRepairStallAt) * 1000f);
-                        if (stallMs > goopRepairStallToAskMaxMs) goopRepairStallToAskMaxMs = stallMs;
+                        long stallMs = (long)((now - goopState.goopRepairStallAt) * 1000f);
+                        if (stallMs > goopState.goopRepairStallToAskMaxMs) goopState.goopRepairStallToAskMaxMs = stallMs;
                     }
                 }
                 else
                 {
-                    goopRepairWaits++;
-                    if (!goopRepairWaitLogged)
+                    goopState.goopRepairWaits++;
+                    if (!goopState.goopRepairWaitLogged)
                     {
-                        goopRepairWaitLogged = true;
-                        LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopNextExpectedOpId
-                            + " unresolved=" + goopUnresolvedOpIds.Count + " wait=1 stall=" + (stallEvent ? 1 : 0));
+                        goopState.goopRepairWaitLogged = true;
+                        LogBoth("Goop repair escalate (stall): cut=" + cut + " expected=" + goopState.goopNextExpectedOpId
+                            + " unresolved=" + goopState.goopUnresolvedOpIds.Count + " wait=1 stall=" + (stallEvent ? 1 : 0));
                     }
                 }
                 return;
             }
             // Replay: ask for every hole (the host answers with the ids above the cut), counting the
             // per-id asks so one id cannot be asked for more than GoopRepairAskPerIdCap times.
-            goopRepairNextAt = now + GoopReplayRequestSeconds;
-            goopReplayRequests++;
+            goopState.goopRepairNextAt = now + GoopReplayRequestSeconds;
+            goopState.goopReplayRequests++;
             long maxAsk = 0;
-            for (int i = 0; i < goopUnresolvedOpIds.Count; i++)
+            for (int i = 0; i < goopState.goopUnresolvedOpIds.Count; i++)
             {
-                ulong id = goopUnresolvedOpIds[i];
+                ulong id = goopState.goopUnresolvedOpIds[i];
                 byte asked;
-                goopUnresolvedAsks.TryGetValue(id, out asked);
-                if (asked < GoopRepairAskPerIdCap) { asked++; goopUnresolvedAsks[id] = asked; }
+                goopState.goopUnresolvedAsks.TryGetValue(id, out asked);
+                if (asked < GoopRepairAskPerIdCap) { asked++; goopState.goopUnresolvedAsks[id] = asked; }
                 if (asked > maxAsk) maxAsk = asked;
             }
-            if (maxAsk > goopRepairAskMax) goopRepairAskMax = maxAsk;
+            if (maxAsk > goopState.goopRepairAskMax) goopState.goopRepairAskMax = maxAsk;
             byte want = (byte)(GoopWire.RequestWantReplay | GoopDefinitionWant());
             // A receiver whose cut is older than the journal, or one told to start
             // from the host's real cells, asks for the baseline instead of a replay
             // it can no longer follow (plan 7.3).  P0-1: the baseline want bit is
             // rate-limited so a stall cannot turn the host into a snapshot pump.
-            if (goopBaselineRequested && GoopBaselineWantAllowed(now)) want |= GoopWire.RequestWantBaseline;
+            if (goopState.goopBaselineRequested && GoopBaselineWantAllowed(now)) want |= GoopWire.RequestWantBaseline;
             SendResult result = TrySendWorldPacketToPeer(
                 GoopWire.BuildRequest((ushort)myFloor, GoopCut(), want, ProtocolRevision), manualPeer);
             // A baseline-tail request has no holes to wake it again after local backpressure.
-            goopRepairPending = result != SendResult.Sent && result != SendResult.BufferConsumed;
-            if (goopRepairPending && (want & GoopWire.RequestWantDefinitions) != 0)
+            goopState.goopRepairPending = result != SendResult.Sent && result != SendResult.BufferConsumed;
+            if (goopState.goopRepairPending && (want & GoopWire.RequestWantDefinitions) != 0)
             {
-                goopDefinitionTableNeed = true;
-                if (goopDefinitionAsks > 0) goopDefinitionAsks--;
+                goopState.goopDefinitionTableNeed = true;
+                if (goopState.goopDefinitionAsks > 0) goopState.goopDefinitionAsks--;
             }
             // Local acceptance is not coverage. Wait for the next host head;
             // a mixed-version host without announcements gets a slow re-poll.
-            if (!goopRepairPending && goopBaselineTailPending && goopUnresolvedOpIds.Count == 0
-                && GoopCut() >= goopWatermarkThrough)
-                goopRepairNextAt = now + GoopBaselineRepeatSeconds;
-            if (goopReplayRequests <= 3 || goopReplayRequests % 10 == 0)
-                LogBoth("Goop repair " + goopReplayRequests + " (" + goopRepairReason + "): cut=" + GoopCut()
-                    + " expected=" + goopNextExpectedOpId + " unresolved=" + goopUnresolvedOpIds.Count
-                    + " gaps=" + goopGapDetected);
-            if (!goopRepairPending && goopUnresolvedOpIds.Count == 0) goopRepairReason = "";
+            if (!goopState.goopRepairPending && goopState.goopBaselineTailPending && goopState.goopUnresolvedOpIds.Count == 0
+                && GoopCut() >= goopState.goopWatermarkThrough)
+                goopState.goopRepairNextAt = now + GoopBaselineRepeatSeconds;
+            if (goopState.goopReplayRequests <= 3 || goopState.goopReplayRequests % 10 == 0)
+                LogBoth("Goop repair " + goopState.goopReplayRequests + " (" + goopState.goopRepairReason + "): cut=" + GoopCut()
+                    + " expected=" + goopState.goopNextExpectedOpId + " unresolved=" + goopState.goopUnresolvedOpIds.Count
+                    + " gaps=" + goopState.goopGapDetected);
+            if (!goopState.goopRepairPending && goopState.goopUnresolvedOpIds.Count == 0) goopState.goopRepairReason = "";
         }
 
         // The covered range is the contiguous prefix, not the newest id: after a
@@ -510,9 +510,9 @@ namespace EtgMultiplayer
         {
             // A dropped hole is not in the list. Until the host replaces the
             // terrain, only the proved prefix can be advertised as covered.
-            if (goopSnapshotRequired) return (uint)Math.Min(appliedGoopOpPrefix, uint.MaxValue);
-            ulong newest = goopCutApplied;
-            if (goopUnresolvedOpIds.Count > 0)
+            if (goopState.goopSnapshotRequired) return (uint)Math.Min(goopState.appliedGoopOpPrefix, uint.MaxValue);
+            ulong newest = goopState.goopCutApplied;
+            if (goopState.goopUnresolvedOpIds.Count > 0)
             {
                 ulong lowest = MinGoopUnresolved();
                 newest = lowest > 0 ? lowest - 1UL : 0UL;

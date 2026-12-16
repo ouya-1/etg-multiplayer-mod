@@ -22,7 +22,7 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentDragunBridge, __instance);
             if (id <= 0) return;
             EnvironmentState state;
-            if (plugin.environmentStates.TryGetValue(id, out state))
+            if (plugin.environmentState.environmentStates.TryGetValue(id, out state))
             {
                 if (state.kind != EnvironmentDragunBridge || state.terminalTrigger) return;
             }
@@ -30,7 +30,7 @@ namespace EtgMultiplayer
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentDragunBridge,
                     position = __instance.transform.position };
-                plugin.environmentStates[id] = state;
+                plugin.environmentState.environmentStates[id] = state;
             }
             state.terminalTrigger = true;
             state.revision++;
@@ -102,7 +102,7 @@ namespace EtgMultiplayer
         private void TickClientDragunBridge()
         {
             // Keep terminal state until the native placeable finishes Start; floor reset clears this ledger.
-            foreach (KeyValuePair<int, EnvironmentState> entry in environmentStates)
+            foreach (KeyValuePair<int, EnvironmentState> entry in environmentState.environmentStates)
             {
                 EnvironmentState state = entry.Value;
                 if (state.kind == EnvironmentDragunBridge && !state.terminalTrigger)

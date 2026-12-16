@@ -179,7 +179,7 @@ namespace EtgMultiplayer
                 {
                     if (record.muzzlePool != null || record.sharedVfxDeferred) return;
                     GunVisualResource resource;
-                    if (!gunVisualResources.TryGetValue(peer.remoteGunId, out resource)
+                    if (!weaponsState.gunVisualResources.TryGetValue(peer.remoteGunId, out resource)
                         || resource.nativeGun == null || !resource.nativeGun.usesContinuousMuzzleFlash) return;
                     ProjectileModule module = resource.nativeGun.DefaultModule;
                     if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Beam) return;

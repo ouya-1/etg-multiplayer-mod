@@ -107,7 +107,7 @@ namespace EtgMultiplayer
 
         private void RequestBigShotgun(BigShotgunController controller, AIActor target, Gun gun, int id)
         {
-            if (!TransportReady || !HasManualPeer || pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity
+            if (!TransportReady || !HasManualPeer || environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity
                 || bigShotgunClientTargets.Contains(id)) return;
             PlayerController owner = (PlayerController)gun.CurrentOwner;
             Transform copy = (Transform)BigShotgunCreateCopy.Invoke(controller, new object[] { target });
@@ -231,11 +231,11 @@ namespace EtgMultiplayer
         private void RetireBigShotgunRequests()
         {
             if (pendingBigShotgun.Count == 0) return;
-            for (int i = pendingEnvironmentSends.Count - 1; i >= 0; i--)
-                if (pendingEnvironmentSends[i][25] == BigShotgunEnvironmentKind) pendingEnvironmentSends.RemoveAt(i);
+            for (int i = environmentState.pendingEnvironmentSends.Count - 1; i >= 0; i--)
+                if (environmentState.pendingEnvironmentSends[i][25] == BigShotgunEnvironmentKind) environmentState.pendingEnvironmentSends.RemoveAt(i);
             foreach (KeyValuePair<uint, PendingBigShotgun> entry in pendingBigShotgun)
             {
-                pendingEnvironmentRequests.Remove(entry.Key);
+                environmentState.pendingEnvironmentRequests.Remove(entry.Key);
                 bigShotgunClientTargets.Remove(entry.Value.Enemy);
                 if (entry.Value.Copy != null) DestroyBigShotgunSnapshot(entry.Value.Copy);
             }

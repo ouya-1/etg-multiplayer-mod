@@ -2883,9 +2883,9 @@ namespace EtgMultiplayer
             enemyBodyDiagReported.Clear();
             viewportRejectLogAt.Clear();
             viewportGateLogAt.Clear();
-            environmentLogLast.Clear();
+            environmentState.environmentLogLast.Clear();
             chestCarryLogLast.Clear();
-            environmentLogSuppressed = chestCarryLogSuppressed = 0;
+            environmentState.environmentLogSuppressed = chestCarryLogSuppressed = 0;
         }
     }
 }

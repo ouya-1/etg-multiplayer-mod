@@ -107,7 +107,7 @@ namespace EtgMultiplayer
                     break;
             }
             if (customId <= 0 || !TransportReady || !HasManualPeer) return false;
-            if (pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
+            if (environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
             if (!IsFinite(position.x) || !IsFinite(position.y)) return false;
             uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentTrapRequestPacket(customId, position, txn, direction);
@@ -119,7 +119,7 @@ namespace EtgMultiplayer
             // Dispatch may reject a terminal request before registering it or pacing it.
             if (direction == SupplyDropTrapAction || direction == RemoteMineDetonateTrapAction
                 || direction == ClientBleedStatusTrapAction)
-                return pendingEnvironmentRequests.ContainsKey(txn) || pendingEnvironmentSends.Contains(packet);
+                return environmentState.pendingEnvironmentRequests.ContainsKey(txn) || environmentState.pendingEnvironmentSends.Contains(packet);
             return true;
         }
 

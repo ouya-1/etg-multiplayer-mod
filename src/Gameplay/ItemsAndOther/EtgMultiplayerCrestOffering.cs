@@ -132,7 +132,7 @@ namespace EtgMultiplayer
                     expiresAt = Time.unscaledTime + EnvironmentRequestTotalTimeout, queued = true };
                 crestOfferings.Add(frame.operation, transaction);
                 crestOfferingEpoch = sessionEpoch;
-                if (frame.floor != hostFloorCounter || pendingHostEnvironmentCount >= PendingHostRequestCapacity
+                if (frame.floor != hostFloorCounter || environmentState.pendingHostEnvironmentCount >= PendingHostRequestCapacity
                     || connection.environmentInFlight >= PendingHostRequestPerConnection)
                 {
                     RejectCrestOffering(transaction);
@@ -144,7 +144,7 @@ namespace EtgMultiplayer
                     connectionGeneration = connection.connectionGeneration, receivedAt = Time.unscaledTime };
                 HostEnvironmentQueueFor(connection).requests.Enqueue(request);
                 connection.environmentInFlight++;
-                pendingHostEnvironmentCount++;
+                environmentState.pendingHostEnvironmentCount++;
             }
             else if (frame.command == CrestOfferingCommand.Query)
             {

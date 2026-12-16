@@ -12,7 +12,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class RemoteLifeOrbState
+        internal sealed class RemoteLifeOrbState
         {
             public bool level;
             public GameObject overhead;
@@ -36,20 +36,20 @@ namespace EtgMultiplayer
         private RemoteLifeOrbState LifeOrbStateFor(int slot)
         {
             RemoteLifeOrbState state;
-            if (remoteLifeOrbStates.TryGetValue(slot, out state) && state != null) return state;
-            if (remoteLifeOrbStates.Count > MaxPeers)
+            if (weaponsState.remoteLifeOrbStates.TryGetValue(slot, out state) && state != null) return state;
+            if (weaponsState.remoteLifeOrbStates.Count > MaxPeers)
             {
-                List<int> stale = new List<int>(remoteLifeOrbStates.Keys);
+                List<int> stale = new List<int>(weaponsState.remoteLifeOrbStates.Keys);
                 for (int i = 0; i < stale.Count; i++)
                 {
                     RemoteLifeOrbState old;
-                    if (!remoteLifeOrbStates.TryGetValue(stale[i], out old)) continue;
+                    if (!weaponsState.remoteLifeOrbStates.TryGetValue(stale[i], out old)) continue;
                     RetireLifeOrbState(old);
-                    remoteLifeOrbStates.Remove(stale[i]);
+                    weaponsState.remoteLifeOrbStates.Remove(stale[i]);
                 }
             }
             state = new RemoteLifeOrbState();
-            remoteLifeOrbStates[slot] = state;
+            weaponsState.remoteLifeOrbStates[slot] = state;
             return state;
         }
 
@@ -65,7 +65,7 @@ namespace EtgMultiplayer
                 && (peer.remoteOperationFlags & FlagLifeOrbRelease) != 0 && peer.poseGate.Watermark.HasPoseSeq
                 && (!peer.hasLifeOrbReleasePose || peer.lastLifeOrbReleasePose != peer.poseGate.Watermark.PoseSeq);
             state.samples++;
-            lifeOrbSamples++;
+            weaponsState.lifeOrbSamples++;
             if (release)
             {
                 peer.hasLifeOrbReleasePose = true;
@@ -88,10 +88,10 @@ namespace EtgMultiplayer
             if (modifier == null || modifier.OverheadVFX == null)
             {
                 state.missed++;
-                lifeOrbMissed++;
-                if (!lifeOrbTemplateMissingLogged)
+                weaponsState.lifeOrbMissed++;
+                if (!weaponsState.lifeOrbTemplateMissingLogged)
                 {
-                    lifeOrbTemplateMissingLogged = true;
+                    weaponsState.lifeOrbTemplateMissingLogged = true;
                     LogBoth("lifeorb template unavailable: gun=" + peer.remoteGunId
                         + " modifier=" + (modifier != null)
                         + " (template prefab/modifier not resolved on this process)");
@@ -99,7 +99,7 @@ namespace EtgMultiplayer
                 return;
             }
             tk2dBaseSprite body = BodySpriteFor(slot, visual.body);
-            if (body == null) { state.missed++; lifeOrbMissed++; return; }
+            if (body == null) { state.missed++; weaponsState.lifeOrbMissed++; return; }
             GameObject spawned = null;
             try
             {
@@ -108,7 +108,7 @@ namespace EtgMultiplayer
                 // center plus the offset, parent it to the actor, lift it 0.2, attach the renderer
                 // to the body sprite for depth and quantise the local position to 1/16.
                 spawned = SpawnManager.SpawnVFX(modifier.OverheadVFX);
-                if (spawned == null) { state.missed++; lifeOrbMissed++; return; }
+                if (spawned == null) { state.missed++; weaponsState.lifeOrbMissed++; return; }
                 tk2dBaseSprite vfx = spawned.GetComponent<tk2dBaseSprite>();
                 Vector3 position = body.WorldCenter.ToVector3ZUp() + Vector3.up;
                 if (vfx != null) vfx.PlaceAtPositionByAnchor(position, tk2dBaseSprite.Anchor.MiddleCenter);
@@ -128,15 +128,15 @@ namespace EtgMultiplayer
                 state.overhead = spawned;
                 state.overheadSprite = vfx;
                 state.shown++;
-                lifeOrbShown++;
+                weaponsState.lifeOrbShown++;
                 LogLifeOrb("show", slot, state);
             }
             catch (Exception error)
             {
                 if (spawned != null) DespawnLifeOrbVfx(spawned);
                 state.missed++;
-                lifeOrbMissed++;
-                if (++lifeOrbLogs <= 20)
+                weaponsState.lifeOrbMissed++;
+                if (++weaponsState.lifeOrbLogs <= 20)
                     LogBoth("lifeorb show failed: " + (error != null ? error.Message : "unknown"));
             }
         }
@@ -152,7 +152,7 @@ namespace EtgMultiplayer
                 if (anchor == null)
                 {
                     state.missed++;
-                    lifeOrbMissed++;
+                    weaponsState.lifeOrbMissed++;
                 }
                 else
                 {
@@ -164,13 +164,13 @@ namespace EtgMultiplayer
                         // offset (never the muzzle offset #217's fire anchor prefers).
                         SpawnManager.SpawnVFX(modifier.OnBurstGunVFX, anchor.position, Quaternion.identity);
                         state.released++;
-                        lifeOrbReleased++;
+                        weaponsState.lifeOrbReleased++;
                     }
                     catch (Exception error)
                     {
                         state.missed++;
-                        lifeOrbMissed++;
-                        if (++lifeOrbLogs <= 20)
+                        weaponsState.lifeOrbMissed++;
+                        if (++weaponsState.lifeOrbLogs <= 20)
                             LogBoth("lifeorb burst failed: " + (error != null ? error.Message : "unknown"));
                     }
                 }
@@ -211,8 +211,8 @@ namespace EtgMultiplayer
         private void RetireRemoteLifeOrb(int slot)
         {
             RemoteLifeOrbState state;
-            if (!remoteLifeOrbStates.TryGetValue(slot, out state)) return;
-            remoteLifeOrbStates.Remove(slot);
+            if (!weaponsState.remoteLifeOrbStates.TryGetValue(slot, out state)) return;
+            weaponsState.remoteLifeOrbStates.Remove(slot);
             RetireLifeOrbState(state);
         }
 
@@ -238,7 +238,7 @@ namespace EtgMultiplayer
                 catch (Exception) { }
                 DespawnLifeOrbVfx(state.overhead);
                 state.retired++;
-                lifeOrbRetired++;
+                weaponsState.lifeOrbRetired++;
             }
             state.overhead = null;
             state.overheadSprite = null;
@@ -261,7 +261,7 @@ namespace EtgMultiplayer
 
         private void LogLifeOrb(string what, int slot, RemoteLifeOrbState state)
         {
-            if (++lifeOrbLogs > 40) return;
+            if (++weaponsState.lifeOrbLogs > 40) return;
             LogBoth("lifeorb slot=" + slot + " level=" + (state != null && state.level ? 1 : 0)
                 + " show=" + (state != null ? state.shown : 0)
                 + " release=" + (state != null ? state.released : 0)
@@ -273,8 +273,8 @@ namespace EtgMultiplayer
 
         private string DescribeLifeOrb()
         {
-            return " lifeorb=show" + lifeOrbShown + ":rel" + lifeOrbReleased + ":ret" + lifeOrbRetired
-                + ":miss" + lifeOrbMissed + ":smp" + lifeOrbSamples + ":st" + remoteLifeOrbStates.Count;
+            return " lifeorb=show" + weaponsState.lifeOrbShown + ":rel" + weaponsState.lifeOrbReleased + ":ret" + weaponsState.lifeOrbRetired
+                + ":miss" + weaponsState.lifeOrbMissed + ":smp" + weaponsState.lifeOrbSamples + ":st" + weaponsState.remoteLifeOrbStates.Count;
         }
     }
 }

@@ -1069,9 +1069,9 @@ namespace EtgMultiplayer
             GameActorEffect typed = null;
             try
             {
-                for (int i = 0; i < goopDefinitions.Count; i++)
+                for (int i = 0; i < goopState.goopDefinitions.Count; i++)
                 {
-                    GoopDefinition definition = goopDefinitions[i];
+                    GoopDefinition definition = goopState.goopDefinitions[i];
                     if (definition == null) continue;
                     GameActorEffect[] candidates = { definition.fireEffect, definition.HealthModifierEffect,
                         definition.SpeedModifierEffect, definition.CharmModifierEffect,

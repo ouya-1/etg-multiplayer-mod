@@ -184,8 +184,8 @@ namespace EtgMultiplayer
                         && module.shootStyle != ProjectileModule.ShootStyle.Automatic)
                     || gun.HasShootStyle(ProjectileModule.ShootStyle.Charged)
                     || gun.HasShootStyle(ProjectileModule.ShootStyle.Beam)) return;
-                if (gun == player.CurrentGun) plugin.primaryShot.Note(gun);
-                else if (gun == player.CurrentSecondaryGun) plugin.secondaryShot.Note(gun);
+                if (gun == player.CurrentGun) plugin.weaponsState.primaryShot.Note(gun);
+                else if (gun == player.CurrentSecondaryGun) plugin.weaponsState.secondaryShot.Note(gun);
             }
         }
 

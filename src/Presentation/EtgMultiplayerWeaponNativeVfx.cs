@@ -13,7 +13,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
 
-        private struct GunVfxEvent
+        internal struct GunVfxEvent
         {
             public Gun gun;
             public byte kind;
@@ -26,21 +26,21 @@ namespace EtgMultiplayer
         private byte DrainGunVfxEvents(Gun gunInHand, byte phase)
         {
             byte flags = 0;
-            gunVfxOverrideAddress = 0u;
+            weaponsState.gunVfxOverrideAddress = 0u;
             if (gunInHand == null)
             {
-                if (gunVfxEvents.Count > 0)
+                if (weaponsState.gunVfxEvents.Count > 0)
                 {
-                    gunVfxDropped += gunVfxEvents.Count;
-                    gunVfxEvents.Clear();
+                    weaponsState.gunVfxDropped += weaponsState.gunVfxEvents.Count;
+                    weaponsState.gunVfxEvents.Clear();
                 }
                 // #228 G-1: an empty hand cannot name a gun, so a pending reload-scene event for
                 // the previous gun must never survive into the next gun's footer sample.
-                if (reloadScenePendingBits != 0)
+                if (weaponsState.reloadScenePendingBits != 0)
                 {
-                    gunVfxDropped++;
-                    reloadScenePendingGun = null;
-                    reloadScenePendingBits = 0;
+                    weaponsState.gunVfxDropped++;
+                    weaponsState.reloadScenePendingGun = null;
+                    weaponsState.reloadScenePendingBits = 0;
                 }
                 return 0;
             }
@@ -50,19 +50,19 @@ namespace EtgMultiplayer
             bool deferFire = false;
             bool lifeOrbRelease = false;
             bool queuedFire = false;
-            foreach (GunVfxEvent captured in gunVfxEvents)
+            foreach (GunVfxEvent captured in weaponsState.gunVfxEvents)
                 if (object.ReferenceEquals(captured.gun, gunInHand)
                     && (captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
                         || captured.kind == GunVfxFireCritical || captured.kind == GunVfxFireOverride))
                 { queuedFire = true; break; }
             int drained = 0;
-            int pending = gunVfxEvents.Count;
+            int pending = weaponsState.gunVfxEvents.Count;
             while (pending-- > 0)
             {
-                GunVfxEvent captured = gunVfxEvents.Dequeue();
+                GunVfxEvent captured = weaponsState.gunVfxEvents.Dequeue();
                 if (!object.ReferenceEquals(captured.gun, gunInHand))
                 {
-                    gunVfxDropped++;
+                    weaponsState.gunVfxDropped++;
                     continue;
                 }
                 bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
@@ -70,17 +70,17 @@ namespace EtgMultiplayer
                 if (drained >= GunVfxEventsPerSample
                     || (captured.kind == GunVfxLifeOrbRelease && (phase == PhaseFire || queuedFire || lifeOrbRelease))
                     || (isFire && (deferFire || (fireCount > 0 && (captured.kind != fireKind
-                        || captured.overrideAddress != gunVfxOverrideAddress)))))
+                        || captured.overrideAddress != weaponsState.gunVfxOverrideAddress)))))
                 {
                     if (isFire) deferFire = true;
-                    gunVfxEvents.Enqueue(captured);
+                    weaponsState.gunVfxEvents.Enqueue(captured);
                     continue;
                 }
                 drained++;
                 if (isFire)
                 {
                     fireKind = captured.kind;
-                    gunVfxOverrideAddress = captured.overrideAddress;
+                    weaponsState.gunVfxOverrideAddress = captured.overrideAddress;
                 }
                 switch (captured.kind)
                 {
@@ -109,8 +109,8 @@ namespace EtgMultiplayer
                 // still written only by UpdateOperation, so their meaning is unchanged.
                 if (phase != PhaseReload)
                 {
-                    localOperationId++;
-                    if (localOperationId == 0) localOperationId = 1;
+                    weaponsState.localOperationId++;
+                    if (weaponsState.localOperationId == 0) weaponsState.localOperationId = 1;
                 }
             }
             // bit5 only says "this reload used the empty pool": a normal reload (or the empty-pool
@@ -123,23 +123,23 @@ namespace EtgMultiplayer
             // the event waits for a later sample instead of corrupting the count.  Only the two
             // pending fields are referenced here; the bit arithmetic uses literals because this
             // member is part of the extracted offline product subset (whitelist stays minimal).
-            if (reloadScenePendingBits != 0)
+            if (weaponsState.reloadScenePendingBits != 0)
             {
-                if (!object.ReferenceEquals(reloadScenePendingGun, gunInHand))
+                if (!object.ReferenceEquals(weaponsState.reloadScenePendingGun, gunInHand))
                 {
                     // #228 G-1: the captured gun left the hand before its event could be written;
                     // the footer cannot name it any more, so the event is dropped (counted on the
                     // existing bounded drop counter) instead of being drawn on the wrong gun.
-                    gunVfxDropped++;
-                    reloadScenePendingGun = null;
-                    reloadScenePendingBits = 0;
+                    weaponsState.gunVfxDropped++;
+                    weaponsState.reloadScenePendingGun = null;
+                    weaponsState.reloadScenePendingBits = 0;
                 }
                 else if (phase == PhaseFire || fireCount > 0)
                 {
                     // RF-2: a fire sample owns bit6/7 as the #217 shot count.  The event keeps
                     // waiting (counted via the extracted-visible deferred counter) for the next
                     // non-fire sample instead of corrupting the count.
-                    reloadSceneDeferred++;
+                    weaponsState.reloadSceneDeferred++;
                 }
                 else
                 {
@@ -147,9 +147,9 @@ namespace EtgMultiplayer
                     // bits may be set on the same sample by design (independent bits, independent
                     // receiver dispatch); the old "both bits = anomaly / only bit6" wording is
                     // void and must not be reintroduced.
-                    flags |= (byte)(reloadScenePendingBits << 6);
-                    reloadScenePendingGun = null;
-                    reloadScenePendingBits = 0;
+                    flags |= (byte)(weaponsState.reloadScenePendingBits << 6);
+                    weaponsState.reloadScenePendingGun = null;
+                    weaponsState.reloadScenePendingBits = 0;
                 }
             }
             return flags;
@@ -160,10 +160,10 @@ namespace EtgMultiplayer
             byte flags = 0;
             if (secondaryInHand == null)
             {
-                if (secondaryGunVfxEvents.Count > 0)
+                if (weaponsState.secondaryGunVfxEvents.Count > 0)
                 {
-                    gunVfxDropped += secondaryGunVfxEvents.Count;
-                    secondaryGunVfxEvents.Clear();
+                    weaponsState.gunVfxDropped += weaponsState.secondaryGunVfxEvents.Count;
+                    weaponsState.secondaryGunVfxEvents.Clear();
                 }
                 return 0;
             }
@@ -172,13 +172,13 @@ namespace EtgMultiplayer
             byte fireKind = 0;
             bool deferFire = false;
             int drained = 0;
-            int pending = secondaryGunVfxEvents.Count;
+            int pending = weaponsState.secondaryGunVfxEvents.Count;
             while (pending-- > 0)
             {
-                GunVfxEvent captured = secondaryGunVfxEvents.Dequeue();
+                GunVfxEvent captured = weaponsState.secondaryGunVfxEvents.Dequeue();
                 if (!object.ReferenceEquals(captured.gun, secondaryInHand))
                 {
-                    gunVfxDropped++;
+                    weaponsState.gunVfxDropped++;
                     continue;
                 }
                 bool isFire = captured.kind == GunVfxFireNormal || captured.kind == GunVfxFireFinal
@@ -187,7 +187,7 @@ namespace EtgMultiplayer
                     || (isFire && (deferFire || (fireCount > 0 && captured.kind != fireKind))))
                 {
                     if (isFire) deferFire = true;
-                    secondaryGunVfxEvents.Enqueue(captured);
+                    weaponsState.secondaryGunVfxEvents.Enqueue(captured);
                     continue;
                 }
                 drained++;
@@ -211,8 +211,8 @@ namespace EtgMultiplayer
                 flags |= (byte)(((count - 1) & 3) << 6);
                 if (phase != PhaseReload)
                 {
-                    localSecondaryOperationId++;
-                    if (localSecondaryOperationId == 0) localSecondaryOperationId = 1;
+                    weaponsState.localSecondaryOperationId++;
+                    if (weaponsState.localSecondaryOperationId == 0) weaponsState.localSecondaryOperationId = 1;
                 }
             }
             if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
@@ -258,7 +258,7 @@ namespace EtgMultiplayer
                         uint address = 0u;
                         if (kind == GunVfxFireOverride && !plugin.TryGunVfxOverrideAddress(gun, __instance, out address))
                         {
-                            plugin.gunVfxDropped++;
+                            plugin.weaponsState.gunVfxDropped++;
                             return;
                         }
                         plugin.QueueGunVfxEvent(gun, kind, address);
@@ -392,38 +392,38 @@ namespace EtgMultiplayer
         private void QueueGunVfxEvent(Gun gun, byte kind, uint overrideAddress = 0u)
         {
             if (gun == null || kind == 0) return;
-            while (gunVfxEvents.Count >= GunVfxEventQueueCapacity)
+            while (weaponsState.gunVfxEvents.Count >= GunVfxEventQueueCapacity)
             {
-                gunVfxEvents.Dequeue();
-                gunVfxDropped++;
-                gunVfxOverCap++;
+                weaponsState.gunVfxEvents.Dequeue();
+                weaponsState.gunVfxDropped++;
+                weaponsState.gunVfxOverCap++;
             }
-            gunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = overrideAddress });
-            gunVfxCaptured++;
+            weaponsState.gunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = overrideAddress });
+            weaponsState.gunVfxCaptured++;
         }
 
         private void QueueSecondaryGunVfxEvent(Gun gun, byte kind)
         {
             if (gun == null || kind == 0) return;
-            while (secondaryGunVfxEvents.Count >= GunVfxEventQueueCapacity)
+            while (weaponsState.secondaryGunVfxEvents.Count >= GunVfxEventQueueCapacity)
             {
-                secondaryGunVfxEvents.Dequeue();
-                gunVfxDropped++;
-                gunVfxOverCap++;
+                weaponsState.secondaryGunVfxEvents.Dequeue();
+                weaponsState.gunVfxDropped++;
+                weaponsState.gunVfxOverCap++;
             }
-            secondaryGunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = 0u });
-            gunVfxCaptured++;
+            weaponsState.secondaryGunVfxEvents.Enqueue(new GunVfxEvent { gun = gun, kind = kind, overrideAddress = 0u });
+            weaponsState.gunVfxCaptured++;
         }
 
         // ---- replay side -----------------------------------------------------------------
 
-        private struct RemoteGunVfxRoot
+        internal struct RemoteGunVfxRoot
         {
             public GameObject instance;
             public bool continuous;
         }
 
-        private sealed class RemoteGunVfxLease
+        internal sealed class RemoteGunVfxLease
         {
             public GameObject go;
             public Transform muzzleAnchor;
@@ -466,7 +466,7 @@ namespace EtgMultiplayer
             GameObject root = SpawnManager.SpawnVFX(prefab, position, rotation, ignoresPools);
             if (root == null) return null;
             EtgMultiplayerPlugin plugin = Instance;
-            RemoteGunVfxLease lease = plugin.remoteGunVfxLeases[scope.slot];
+            RemoteGunVfxLease lease = plugin.weaponsState.remoteGunVfxLeases[scope.slot];
             EndGunVfxLease(root); // a recycled instance starts a new borrow
             plugin.PruneGunVfxRoots(lease);
             while (lease.spawned.Count >= GunVfxLeaseCapacity)
@@ -476,11 +476,11 @@ namespace EtgMultiplayer
                 if (lease.continuousRoots < lease.spawned.Count)
                     while (lease.spawned[oldest].continuous) oldest++;
                 plugin.RemoveGunVfxRoot(lease, oldest, true);
-                plugin.gunVfxOverCap++;
+                plugin.weaponsState.gunVfxOverCap++;
             }
             lease.spawned.Add(new RemoteGunVfxRoot { instance = root, continuous = scope.continuous });
             if (scope.continuous) lease.continuousRoots++;
-            plugin.remoteGunVfxOwners[root] = lease;
+            plugin.weaponsState.remoteGunVfxOwners[root] = lease;
             return root;
         }
 
@@ -488,7 +488,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             RemoteGunVfxLease lease;
-            if (plugin == null || instance == null || !plugin.remoteGunVfxOwners.TryGetValue(instance, out lease)) return;
+            if (plugin == null || instance == null || !plugin.weaponsState.remoteGunVfxOwners.TryGetValue(instance, out lease)) return;
             for (int i = lease.spawned.Count - 1; i >= 0; i--)
                 if (ReferenceEquals(lease.spawned[i].instance, instance))
                 {
@@ -503,7 +503,7 @@ namespace EtgMultiplayer
             lease.spawned.RemoveAt(index);
             if (root.continuous) lease.continuousRoots--;
             // Unlink first: Despawn itself invokes the pool boundary hooks.
-            remoteGunVfxOwners.Remove(root.instance);
+            weaponsState.remoteGunVfxOwners.Remove(root.instance);
             if (despawn && root.instance != null && root.instance.activeSelf) DespawnGunVfx(root.instance);
         }
 
@@ -549,19 +549,19 @@ namespace EtgMultiplayer
         private void ObserveRemoteMuzzlePhases(Peer peer, RemoteSecondarySample secondary)
         {
             int slot = peer.assignedSlot;
-            if (remoteGunVfxLeases.Count == 0 || !ReferenceEquals(peer, WeaponOwnerForSlot(slot))) return;
+            if (weaponsState.remoteGunVfxLeases.Count == 0 || !ReferenceEquals(peer, WeaponOwnerForSlot(slot))) return;
             RemoteGunVfxLease lease;
             RemoteGunVisual visual;
-            if (remoteGunVfxLeases.TryGetValue(slot, out lease) && (lease.continuousRoots != 0 || lease.alternateMuzzle))
+            if (weaponsState.remoteGunVfxLeases.TryGetValue(slot, out lease) && (lease.continuousRoots != 0 || lease.alternateMuzzle))
             {
-                if (!remoteGunVisuals.TryGetValue(slot, out visual) || visual.gunId != peer.remoteGunId
+                if (!weaponsState.remoteGunVisuals.TryGetValue(slot, out visual) || visual.gunId != peer.remoteGunId
                     || (peer.remoteGunState & (16 | 32)) != 0 || !WeaponDescriptorOriginCurrent(peer, visual.origin))
                     StopContinuousMuzzle(lease);
                 else UpdateMuzzlePhase(lease, peer.remotePhase, peer.remoteOperationId);
             }
-            if (remoteGunVfxLeases.TryGetValue(~slot, out lease) && lease.continuousRoots != 0)
+            if (weaponsState.remoteGunVfxLeases.TryGetValue(~slot, out lease) && lease.continuousRoots != 0)
             {
-                if (!secondary.present || !remoteSecondaryGunVisuals.TryGetValue(slot, out visual)
+                if (!secondary.present || !weaponsState.remoteSecondaryGunVisuals.TryGetValue(slot, out visual)
                     || !WeaponDescriptorOriginCurrent(peer, visual.origin)
                     || (secondary.versioned && !secondary.Matches(visual.origin)))
                     StopContinuousMuzzle(lease);
@@ -596,7 +596,7 @@ namespace EtgMultiplayer
                 Peer peer = WeaponOwnerForSlot(slot);
                 if (peer == null) return;
                 RemoteGunVisual visual;
-                if (!remoteGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
+                if (!weaponsState.remoteGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
                 // #227: rebuild the gun's native child presentation (Tachyon 562 idle VFX,
                 // Gunderfury 732 tier idle VFX, Planet 597 particle system) from the receiver's
                 // own gun template.  This per-drawn-frame hook runs after the :1854-1865 sprite
@@ -621,7 +621,7 @@ namespace EtgMultiplayer
                     lease.lastFireFlags = fireFlags;
                     lease.lastFireOverrideAddress = peer.remoteMuzzleOverrideAddress;
                     visual.lastFirePoseSequence = peer.poseGate.Watermark.PoseSeq;
-                    remoteGunVisuals[slot] = visual;
+                    weaponsState.remoteGunVisuals[slot] = visual;
                     ReplayRemoteGunFire(peer, lease, slot, angle, visual.footerMirrored, fireFlags, firing);
                 }
                 // A continuous native pool fires once. A later accepted pose can overwrite that
@@ -631,7 +631,7 @@ namespace EtgMultiplayer
                     && (flags & FlagFireCaptured) == 0 && lease.continuousRoots == 0 && !lease.alternateMuzzle)
                 {
                     GunVisualResource resource;
-                    Gun template = gunVisualResources.TryGetValue(peer.remoteGunId, out resource) ? resource.nativeGun : null;
+                    Gun template = weaponsState.gunVisualResources.TryGetValue(peer.remoteGunId, out resource) ? resource.nativeGun : null;
                     if (template != null && template.usesContinuousMuzzleFlash
                         && ClassifyGunVfxPool(template, template.muzzleFlashEffects) == GunVfxFireNormal)
                         ReplayRemoteGunFire(peer, lease, slot, angle, visual.footerMirrored, 0, true, template);
@@ -667,9 +667,9 @@ namespace EtgMultiplayer
                 Peer peer = WeaponOwnerForSlot(slot);
                 if (peer == null) return;
                 RemoteGunVisual visual;
-                if (!remoteSecondaryGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
+                if (!weaponsState.remoteSecondaryGunVisuals.TryGetValue(slot, out visual) || visual.go == null || visual.body == null) return;
                 RemoteSecondarySample sample;
-                if (!remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.Matches(DescriptorFor(slot))) return;
+                if (!weaponsState.remoteSecondarySamples.TryGetValue(slot, out sample) || !sample.Matches(DescriptorFor(slot))) return;
                 int leaseKey = ~slot;
                 RemoteGunVfxLease lease = RemoteGunVfxLeaseFor(leaseKey, visual.go);
                 if (lease == null) return;
@@ -685,7 +685,7 @@ namespace EtgMultiplayer
                     lease.lastFireOperationId = sample.operationId;
                     if (template != null)
                         ReplayRemoteGunFire(peer, lease, leaseKey, angle, visual.mirrored, sample.operationFlags, firing, template);
-                    else gunVfxDropped++;
+                    else weaponsState.gunVfxDropped++;
                 }
                 if (sample.phase == PhaseReload && sample.operationId != 0
                     && (lease.lastReloadOperationId == 0
@@ -694,14 +694,14 @@ namespace EtgMultiplayer
                     lease.lastReloadOperationId = sample.operationId;
                     if (template != null)
                         ReplayRemoteGunReload(peer, lease, leaseKey, angle, visual.mirrored, sample.operationFlags, template);
-                    else gunVfxDropped++;
+                    else weaponsState.gunVfxDropped++;
                     try { StartRemoteReloadCasings(slot, peer, true, visual.gunId, sample.operationId); }
                     catch (Exception error)
                     {
-                        remoteReloadCancelSkips++;
+                        weaponsState.remoteReloadCancelSkips++;
                         if (TakeRemoteReloadLog())
                             LogBoth("[casing] reload cancel slot=" + slot + " op=" + sample.operationId
-                                + " gun=" + visual.gunId + " cancel=" + remoteReloadCancelSkips
+                                + " gun=" + visual.gunId + " cancel=" + weaponsState.remoteReloadCancelSkips
                                 + " cause=exception " + error.Message);
                     }
                 }
@@ -713,7 +713,7 @@ namespace EtgMultiplayer
             bool mirrored, byte flags, bool firing, Gun templateOverride = null)
         {
             Gun template = templateOverride != null ? templateOverride : GunTemplateFor(peer);
-            if (template == null) { gunVfxDropped++; return; }
+            if (template == null) { weaponsState.gunVfxDropped++; return; }
             bool final = (flags & FlagFinalPool) != 0;
             bool critical = (flags & FlagCriticalPool) != 0;
             VFXPool pool = template.muzzleFlashEffects;
@@ -728,16 +728,16 @@ namespace EtgMultiplayer
                 if (source == null || !TryGunShotModule(source, (byte)(address >> 16), out module)
                     || module == null || module.chargeProjectiles == null
                     || chargeIndex >= module.chargeProjectiles.Count)
-                { gunVfxDropped++; return; }
+                { weaponsState.gunVfxDropped++; return; }
                 ProjectileModule.ChargeProjectile charge = module.chargeProjectiles[chargeIndex];
-                if (charge == null || !charge.UsesOverrideMuzzleFlashVfxPool) { gunVfxDropped++; return; }
+                if (charge == null || !charge.UsesOverrideMuzzleFlashVfxPool) { weaponsState.gunVfxDropped++; return; }
                 pool = charge.OverrideMuzzleFlashVfxPool;
             }
             else if (critical && GunVfxPoolUsable(template.CriticalMuzzleFlashEffects))
                 pool = template.CriticalMuzzleFlashEffects;
             else if (!critical && final && GunVfxPoolUsable(template.finalMuzzleFlashEffects))
                 pool = template.finalMuzzleFlashEffects;
-            if (!GunVfxPoolUsable(pool)) { gunVfxDropped++; return; }
+            if (!GunVfxPoolUsable(pool)) { weaponsState.gunVfxDropped++; return; }
             bool continuous = template.usesContinuousMuzzleFlash && ReferenceEquals(pool, template.muzzleFlashEffects);
             // A selected final/critical/charge pool owns this hold even as shot IDs advance.
             if (firing && template.usesContinuousMuzzleFlash) lease.alternateMuzzle = !continuous;
@@ -749,7 +749,7 @@ namespace EtgMultiplayer
                 if (lease.continuousRoots != 0) return;
             }
             Transform anchor = RemoteGunVfxMuzzleAnchor(lease, template, mirrored);
-            if (anchor == null) { gunVfxDropped++; return; }
+            if (anchor == null) { weaponsState.gunVfxDropped++; return; }
             int count = continuous ? 1 : ((flags & FlagShotCountMask) >> 6) + 1;
             if (count < 1) count = 1;
             if (count > GunVfxEventsPerSample) count = GunVfxEventsPerSample;
@@ -768,9 +768,9 @@ namespace EtgMultiplayer
                     Vector3 position = anchor.position - new Vector3(0f, 0f, 0.1f);
                     pool.SpawnAtPosition(position, zRotation, anchor, Vector2.zero, Vector2.zero,
                         -0.05f, keepReferences: !continuous, spawnMethod: GunVfxRootSpawn);
-                    gunVfxSpawned++;
-                    if (critical && !final) gunVfxCriticalSpawned++;
-                    else if (final && !critical) gunVfxFinalSpawned++;
+                    weaponsState.gunVfxSpawned++;
+                    if (critical && !final) weaponsState.gunVfxCriticalSpawned++;
+                    else if (final && !critical) weaponsState.gunVfxFinalSpawned++;
                 }
                 try { pool.RemoveDespawnedVfx(); } catch (Exception) { }
             }
@@ -784,7 +784,7 @@ namespace EtgMultiplayer
             bool mirrored, byte flags, Gun templateOverride = null)
         {
             Gun template = templateOverride != null ? templateOverride : GunTemplateFor(peer);
-            if (template == null) { gunVfxDropped++; return; }
+            if (template == null) { weaponsState.gunVfxDropped++; return; }
             bool empty = (flags & FlagEmptyReload) != 0;
             // decompiled/Gun.cs:4980: emptyReloadEffects only when the clip is empty *and* the pool
             // is not None; otherwise reloadEffects (the receiver repeats the same fallback).
@@ -792,11 +792,11 @@ namespace EtgMultiplayer
             if (empty && GunVfxPoolUsable(template.emptyReloadEffects))
                 pool = template.emptyReloadEffects;
             if (pool == null || pool.type == VFXPoolType.None) return;
-            if (!GunVfxPoolUsable(pool)) { gunVfxDropped++; return; }
+            if (!GunVfxPoolUsable(pool)) { weaponsState.gunVfxDropped++; return; }
             Transform templateAnchor = template.reloadOffset;
-            if (templateAnchor == null) { gunVfxDropped++; return; }
+            if (templateAnchor == null) { weaponsState.gunVfxDropped++; return; }
             Transform anchor = RemoteGunVfxReloadAnchor(lease, templateAnchor, mirrored);
-            if (anchor == null) { gunVfxDropped++; return; }
+            if (anchor == null) { weaponsState.gunVfxDropped++; return; }
             // decompiled/Gun.cs:4978-4985: zRotation = gun angle + the offset's own z rotation, or
             // gun angle - 180 - it when the player sprite is flipped; the offset is unscaled for
             // the spawn and mirrored on x afterwards.
@@ -813,9 +813,9 @@ namespace EtgMultiplayer
                 pool.SpawnAtPosition(anchor.position, zRotation, anchor, Vector2.zero, Vector2.zero,
                     0.0375f, keepReferences: true, spawnMethod: GunVfxRootSpawn);
                 if (mirrored) anchor.localScale = new Vector3(-1f, 1f, 1f);
-                gunVfxSpawned++;
-                gunVfxReloadSpawned++;
-                if (empty) gunVfxEmptySpawned++;
+                weaponsState.gunVfxSpawned++;
+                weaponsState.gunVfxReloadSpawned++;
+                if (empty) weaponsState.gunVfxEmptySpawned++;
                 try { pool.RemoveDespawnedVfx(); } catch (Exception) { }
             }
             finally
@@ -878,24 +878,24 @@ namespace EtgMultiplayer
         private RemoteGunVfxLease RemoteGunVfxLeaseFor(int slot, GameObject go)
         {
             RemoteGunVfxLease lease;
-            if (remoteGunVfxLeases.TryGetValue(slot, out lease) && lease != null)
+            if (weaponsState.remoteGunVfxLeases.TryGetValue(slot, out lease) && lease != null)
             {
                 if (object.ReferenceEquals(lease.go, go)) return lease;
                 // The visual was rebuilt without a dispose of its predecessor: no old lease may
                 // follow the new object.
                 RetireGunVfxLease(lease);
             }
-            if (remoteGunVfxLeases.Count >= GunVisualCacheCapacity)
+            if (weaponsState.remoteGunVfxLeases.Count >= GunVisualCacheCapacity)
             {
-                foreach (KeyValuePair<int, RemoteGunVfxLease> kv in remoteGunVfxLeases)
+                foreach (KeyValuePair<int, RemoteGunVfxLease> kv in weaponsState.remoteGunVfxLeases)
                 {
                     if (kv.Key >= 0) RetireRemoteReloadSceneTransient(kv.Key);
                     RetireGunVfxLease(kv.Value);
                 }
-                remoteGunVfxLeases.Clear();
+                weaponsState.remoteGunVfxLeases.Clear();
             }
             lease = new RemoteGunVfxLease { go = go };
-            remoteGunVfxLeases[slot] = lease;
+            weaponsState.remoteGunVfxLeases[slot] = lease;
             return lease;
         }
 
@@ -915,8 +915,8 @@ namespace EtgMultiplayer
                 RetireRemoteLifeOrb(slot);
             }
             RemoteGunVfxLease lease;
-            if (!remoteGunVfxLeases.TryGetValue(slot, out lease)) return;
-            remoteGunVfxLeases.Remove(slot);
+            if (!weaponsState.remoteGunVfxLeases.TryGetValue(slot, out lease)) return;
+            weaponsState.remoteGunVfxLeases.Remove(slot);
             RetireGunVfxLease(lease);
         }
 
@@ -940,15 +940,15 @@ namespace EtgMultiplayer
             {
                 if (SpawnManager.Instance != null) instance.transform.parent = SpawnManager.Instance.VFX;
                 SpawnManager.Despawn(instance);
-                gunVfxRetired++;
+                weaponsState.gunVfxRetired++;
             }
             catch (Exception) { }
         }
 
         private void LogGunVfxFailure(string where, Exception error)
         {
-            gunVfxDropped++;
-            if (++gunVfxLogs > 12) return;
+            weaponsState.gunVfxDropped++;
+            if (++weaponsState.gunVfxLogs > 12) return;
             LogBoth("gun vfx " + where + " failed: " + (error != null ? error.Message : "unknown"));
         }
     }

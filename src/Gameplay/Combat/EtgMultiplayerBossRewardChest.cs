@@ -57,10 +57,10 @@ namespace EtgMultiplayer
             bool locked = coop ? (bool)AccessTools.Field(typeof(Chest), "m_cachedLockedState").GetValue(chest) : chest.IsLocked;
             int id = EnvironmentId(EnvironmentChest, chest);
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentChest, position = position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             state.bossRewardChest = new ShrineChestResult { prefab = kind,
                 lootKind = (chest.lootTable != null && chest.lootTable.lootTable == rewards.GunsLootTable) ? (byte)1 : (byte)2,
@@ -83,7 +83,7 @@ namespace EtgMultiplayer
 
         private bool TryReplayBossRewardChestBirth(int id)
         {
-            EnvironmentState state = environmentStates[id];
+            EnvironmentState state = environmentState.environmentStates[id];
             if (state.bossRewardChest == null || state.bossRewardChestSpawned
                 || state.lastStatus == EnvironmentChestCarried) return true;
             if (ClientRecoveryEnvironmentHeld() || !EnvironmentSceneReady()) return false;
@@ -101,7 +101,7 @@ namespace EtgMultiplayer
             state.bossRewardChestSpawned = true;
             EnvironmentState major;
             int majorId = EnvironmentId(EnvironmentMajor, chest.majorBreakable);
-            if (environmentStates.TryGetValue(majorId, out major))
+            if (environmentState.environmentStates.TryGetValue(majorId, out major))
                 DeferEnvironmentReplay(majorId, BuildEnvironmentStatePacket(major, major.lastStatus));
             return true;
         }
@@ -110,7 +110,7 @@ namespace EtgMultiplayer
         {
             EnvironmentState state;
             return chest != null && chest.TemporarilyUnopenable
-                && environmentStates.TryGetValue(EnvironmentId(EnvironmentChest, chest), out state)
+                && environmentState.environmentStates.TryGetValue(EnvironmentId(EnvironmentChest, chest), out state)
                 && state.bossRewardChest != null;
         }
     }

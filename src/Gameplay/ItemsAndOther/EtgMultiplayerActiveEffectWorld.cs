@@ -1447,8 +1447,8 @@ namespace EtgMultiplayer
             {
                 if (list[i].txn == txn || list[i].enemyId == enemyId)
                 {
-                    if (resolvingEnvironmentTrap != null && resolvingEnvironmentTrap.txn == txn)
-                        resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
+                    if (environmentState.resolvingEnvironmentTrap != null && environmentState.resolvingEnvironmentTrap.txn == txn)
+                        environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
                     return true;
                 }
             }
@@ -1460,8 +1460,8 @@ namespace EtgMultiplayer
                 expiresAt = Time.unscaledTime + PendingCheeseEatGraceSeconds,
                 epoch = sessionEpoch
             });
-            if (resolvingEnvironmentTrap != null && resolvingEnvironmentTrap.txn == txn)
-                resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
+            if (environmentState.resolvingEnvironmentTrap != null && environmentState.resolvingEnvironmentTrap.txn == txn)
+                environmentState.resolvingEnvironmentTrap.trapDeferredToExternalQueue = true;
             return true;
         }
 

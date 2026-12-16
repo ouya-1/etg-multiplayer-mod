@@ -241,7 +241,7 @@ namespace EtgMultiplayer
                 byte[] packet;
                 if (!replay.pending.TryGetValue(replay.revision + 1, out packet)) continue;
                 HandleSellPitState(packet);
-                EnvironmentState state = environmentStates[pair.Key];
+                EnvironmentState state = environmentState.environmentStates[pair.Key];
                 if (!state.terminalTrigger) ApplySellPitState(state);
                 if (!state.terminalTrigger) continue;
                 replay.revision++;

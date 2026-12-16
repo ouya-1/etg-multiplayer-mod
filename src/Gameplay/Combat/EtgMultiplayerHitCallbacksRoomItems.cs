@@ -219,7 +219,7 @@ namespace EtgMultiplayer
             GameObject rack = MagazineRackInstanceField != null
                 ? MagazineRackInstanceField.GetValue(__instance) as GameObject : null;
             if (!MasteryHiddenFloorRules.ShouldSyncMagazineRackUse(
-                plugin.sessionStarted, plugin.replayingTrap, rack != null))
+                plugin.sessionStarted, plugin.environmentState.replayingTrap, rack != null))
             {
                 return;
             }

@@ -7,7 +7,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private struct GoopDefinitionKey : IEquatable<GoopDefinitionKey>
+        internal struct GoopDefinitionKey : IEquatable<GoopDefinitionKey>
         {
             public readonly string Name;
             public readonly ulong Content;
@@ -124,7 +124,7 @@ namespace EtgMultiplayer
 
         private CompatCustomGoopRegistry ActiveCustomGoops()
         {
-            return goopCustomRegistry ?? CompatApi.CustomGoops;
+            return goopState.goopCustomRegistry ?? CompatApi.CustomGoops;
         }
 
         // Custom definitions bind by stable registration key, never by a local
@@ -303,40 +303,40 @@ namespace EtgMultiplayer
             }
             GoopDefinitionKey identity = new GoopDefinitionKey(name, contentHash);
             ushort index;
-            if (goopDefinitionIndex.TryGetValue(identity, out index)) return index;
-            if (goopDefinitions.Count >= GoopWire.MaxDefinitions) return 0xFFFF;
-            index = (ushort)goopDefinitions.Count;
-            goopDefinitions.Add(definition);
-            goopRegisteredDefinitionKeys.Add(identity);
-            goopDefinitionIndex[identity] = index;
-            goopDefinitionByName[name] = definition;
-            goopDefinitionsDirty = true;
+            if (goopState.goopDefinitionIndex.TryGetValue(identity, out index)) return index;
+            if (goopState.goopDefinitions.Count >= GoopWire.MaxDefinitions) return 0xFFFF;
+            index = (ushort)goopState.goopDefinitions.Count;
+            goopState.goopDefinitions.Add(definition);
+            goopState.goopRegisteredDefinitionKeys.Add(identity);
+            goopState.goopDefinitionIndex[identity] = index;
+            goopState.goopDefinitionByName[name] = definition;
+            goopState.goopDefinitionsDirty = true;
             return index;
         }
 
         private GoopDefinition GoopDefinitionByIndex(ushort index)
         {
-            if (index >= goopDefinitions.Count) return null;
-            List<GoopDefinitionKey> keys = goopReceivedDefinitionKeys.Count != 0
-                ? goopReceivedDefinitionKeys : goopRegisteredDefinitionKeys;
+            if (index >= goopState.goopDefinitions.Count) return null;
+            List<GoopDefinitionKey> keys = goopState.goopReceivedDefinitionKeys.Count != 0
+                ? goopState.goopReceivedDefinitionKeys : goopState.goopRegisteredDefinitionKeys;
             if (index >= keys.Count) return null;
-            GoopDefinition definition = goopDefinitions[index];
+            GoopDefinition definition = goopState.goopDefinitions[index];
             GoopDefinitionKey identity = keys[index];
             if (definition == null) return null;
             if (CompatCustomGoopRegistry.IsWireKey(identity.Name))
                 return ActiveCustomGoops().MatchesWireIdentity(definition, identity.Name, identity.Content)
                     ? definition : null;
             if (VerifyGoopDefinitionForFrame(definition).Equals(identity)) return definition;
-            if (goopReceivedDefinitionKeys.Count != 0) goopDefinitionCatalogRefreshPending = true;
+            if (goopState.goopReceivedDefinitionKeys.Count != 0) goopDefinitionCatalogRefreshPending = true;
             return null;
         }
 
         private byte[] BuildGoopDefinitionTable()
         {
             List<GoopDefinitionWire> table = new List<GoopDefinitionWire>();
-            for (int i = 0; i < goopDefinitions.Count; i++)
+            for (int i = 0; i < goopState.goopDefinitions.Count; i++)
             {
-                GoopDefinitionKey identity = goopRegisteredDefinitionKeys[i];
+                GoopDefinitionKey identity = goopState.goopRegisteredDefinitionKeys[i];
                 GoopDefinitionWire entry = new GoopDefinitionWire();
                 entry.index = (ushort)i;
                 entry.name = identity.Name;
@@ -357,17 +357,17 @@ namespace EtgMultiplayer
             GoopWireError error;
             if (!GoopWire.ValidateDefinitions(packet, ProtocolRevision, out table, out error))
             {
-                goopInvalidDrops++;
+                goopState.goopInvalidDrops++;
                 NoteGoopDefinitionNeed();
                 return;
             }
-            if (table.Count < goopReceivedDefinitionKeys.Count) { goopInvalidDrops++; return; }
+            if (table.Count < goopState.goopReceivedDefinitionKeys.Count) { goopState.goopInvalidDrops++; return; }
             for (int i = 0; i < table.Count; i++)
             {
                 GoopDefinitionKey identity = new GoopDefinitionKey(table[i].name, table[i].contentHash);
-                if (table[i].index != i || (i < goopReceivedDefinitionKeys.Count
-                    && !goopReceivedDefinitionKeys[i].Equals(identity)))
-                { goopInvalidDrops++; return; }
+                if (table[i].index != i || (i < goopState.goopReceivedDefinitionKeys.Count
+                    && !goopState.goopReceivedDefinitionKeys[i].Equals(identity)))
+                { goopState.goopInvalidDrops++; return; }
             }
             List<GoopDefinition> resolved = new List<GoopDefinition>(table.Count);
             for (int i = 0; i < table.Count; i++)
@@ -379,13 +379,13 @@ namespace EtgMultiplayer
                         ActiveCustomGoops().TryResolveWireEntry(table[i].name, table[i].contentHash, out customDef);
                     if (customStatus == CompatCustomGoopResolveResult.InvalidKey)
                     {
-                        goopInvalidDrops++;
+                        goopState.goopInvalidDrops++;
                         NoteGoopDefinitionNeed();
                         return;
                     }
                     if (customStatus == CompatCustomGoopResolveResult.HashMismatch)
                     {
-                        goopDefinitionMismatches++;
+                        goopState.goopDefinitionMismatches++;
                         NoteGoopDefinitionNeed();
                         LogBoth("Goop definition table refused: custom gameplay/hash version mismatch for '" + table[i].name + "'");
                         return;
@@ -393,9 +393,9 @@ namespace EtgMultiplayer
                     if (customStatus == CompatCustomGoopResolveResult.Unregistered)
                     {
                         resolved.Add(null);
-                        if (goopDefinitionResolveMisses < 8)
+                        if (goopState.goopDefinitionResolveMisses < 8)
                         {
-                            goopDefinitionResolveMisses++;
+                            goopState.goopDefinitionResolveMisses++;
                             LogBoth("Goop definition table entry UNREGISTERED custom key: index=" + i.ToString()
                                 + " key='" + table[i].name + "' entries=" + table.Count.ToString());
                         }
@@ -408,7 +408,7 @@ namespace EtgMultiplayer
                 {
                     // Same name, different content: refuse the whole table rather
                     // than blend two definitions.
-                    goopDefinitionMismatches++;
+                    goopState.goopDefinitionMismatches++;
                     NoteGoopDefinitionNeed();
                     LogBoth("Goop definition table refused: missing fingerprint for '" + table[i].name + "'");
                     return;
@@ -423,9 +423,9 @@ namespace EtgMultiplayer
                     // 却把 index 0 解析成 null ⇒ 所有引用该 index 的格/操作被拒（实测 `ops35/11 skip24 unk16`），
                     // 毒池因此在客户端永不出现。把**未解析项的原始名字**记下来（限量，避免 11 次表重复刷屏），
                     // 才能区分"名字对但本端没有该定义"与"名字/指纹传输有损"。
-                    if (goopDefinitionResolveMisses < 8)
+                    if (goopState.goopDefinitionResolveMisses < 8)
                     {
-                        goopDefinitionResolveMisses++;
+                        goopState.goopDefinitionResolveMisses++;
                         LogBoth("Goop definition table entry UNRESOLVED: index=" + i.ToString()
                             + " name='" + table[i].name + "' hash=" + table[i].contentHash.ToString()
                             + " entries=" + table.Count.ToString());
@@ -434,21 +434,21 @@ namespace EtgMultiplayer
                 }
                 resolved.Add(definition);
             }
-            goopDefinitions.Clear();
-            goopDefinitions.AddRange(resolved);
-            goopReceivedDefinitionKeys.Clear();
-            goopDefinitionIndex.Clear();
-            goopDefinitionByName.Clear();
+            goopState.goopDefinitions.Clear();
+            goopState.goopDefinitions.AddRange(resolved);
+            goopState.goopReceivedDefinitionKeys.Clear();
+            goopState.goopDefinitionIndex.Clear();
+            goopState.goopDefinitionByName.Clear();
             for (int i = 0; i < table.Count; i++)
             {
                 GoopDefinitionKey identity = new GoopDefinitionKey(table[i].name, table[i].contentHash);
-                goopReceivedDefinitionKeys.Add(identity);
-                goopDefinitionIndex[identity] = (ushort)i;
-                if (resolved[i] != null) goopDefinitionByName[table[i].name] = resolved[i];
+                goopState.goopReceivedDefinitionKeys.Add(identity);
+                goopState.goopDefinitionIndex[identity] = (ushort)i;
+                if (resolved[i] != null) goopState.goopDefinitionByName[table[i].name] = resolved[i];
             }
-            goopDefinitionsDirty = false;
-            goopDefinitionTablesReceived++;
-            goopDefinitionTableNeed = false;
+            goopState.goopDefinitionsDirty = false;
+            goopState.goopDefinitionTablesReceived++;
+            goopState.goopDefinitionTableNeed = false;
             // E6 修复（2026-09-19）：表就绪后若"分片已挂载、但 Begin 从未被接受"（`clientGoopBaselineId == 0`），
             // 说明此前每一次基线传输的 Begin 都被**缺表检查**挡掉了（`HandleGoopBaselineBegin` 的
             // `goopDefinitions.Count == 0` 分支只请求"表/重放"，不会让主机再发一次 Begin）。
@@ -459,7 +459,7 @@ namespace EtgMultiplayer
             // 不会造成 P0-1 的快照风暴），让主机重发 Begin + 分片后能真正组装。
             if (clientGoopBaselineId == 0 && clientGoopBaselineParts.Count > 0)
             {
-                goopBaselineRequested = true;
+                goopState.goopBaselineRequested = true;
                 RequestGoopReplay("baseline-begin-missing");
             }
         }
@@ -473,42 +473,42 @@ namespace EtgMultiplayer
             if (!hosting) return;
             // #256: the handler only marks the need.  The table bytes are built once per version and
             // the same datagram answers every peer that asks while the version is current.
-            if (!goopDefinitionsDirty && !goopDefinitionResendPending) return;
-            if (goopDefinitions.Count == 0) { goopDefinitionResendPending = false; return; }
-            bool wasDirty = goopDefinitionsDirty;
+            if (!goopState.goopDefinitionsDirty && !goopState.goopDefinitionResendPending) return;
+            if (goopState.goopDefinitions.Count == 0) { goopState.goopDefinitionResendPending = false; return; }
+            bool wasDirty = goopState.goopDefinitionsDirty;
             BroadcastWorldPacket(GoopDefinitionTableBytesOrBuild());
-            if (wasDirty) goopDefinitionTablesSent++;
-            if (goopDefinitionResendPending)
+            if (wasDirty) goopState.goopDefinitionTablesSent++;
+            if (goopState.goopDefinitionResendPending)
             {
-                goopDefinitionResends++;
-                goopDefinitionResendPending = false;
+                goopState.goopDefinitionResends++;
+                goopState.goopDefinitionResendPending = false;
             }
         }
 
         private void TickGoopDefinitionCatalog()
         {
-            if (!RefreshGoopDefinitionCatalog() || goopReceivedDefinitionKeys.Count == 0) return;
-            goopDefinitionByName.Clear();
-            for (int i = 0; i < goopReceivedDefinitionKeys.Count; i++)
+            if (!RefreshGoopDefinitionCatalog() || goopState.goopReceivedDefinitionKeys.Count == 0) return;
+            goopState.goopDefinitionByName.Clear();
+            for (int i = 0; i < goopState.goopReceivedDefinitionKeys.Count; i++)
             {
-                GoopDefinitionKey key = goopReceivedDefinitionKeys[i];
-                GoopDefinition definition = goopDefinitions[i];
+                GoopDefinitionKey key = goopState.goopReceivedDefinitionKeys[i];
+                GoopDefinition definition = goopState.goopDefinitions[i];
                 if (!CompatCustomGoopRegistry.IsWireKey(key.Name))
                 {
                     GoopDefinitionCache.TryGetValue(key, out definition);
-                    goopDefinitions[i] = definition;
+                    goopState.goopDefinitions[i] = definition;
                 }
-                if (definition != null) goopDefinitionByName[key.Name] = definition;
+                if (definition != null) goopState.goopDefinitionByName[key.Name] = definition;
             }
         }
 
         private byte[] GoopDefinitionTableBytesOrBuild()
         {
-            if (goopDefinitionTableBytes != null && !goopDefinitionsDirty) return goopDefinitionTableBytes;
-            goopDefinitionTableBytes = BuildGoopDefinitionTable();
-            goopDefinitionsDirty = false;
-            goopDefinitionTablesBuilt++;
-            return goopDefinitionTableBytes;
+            if (goopState.goopDefinitionTableBytes != null && !goopState.goopDefinitionsDirty) return goopState.goopDefinitionTableBytes;
+            goopState.goopDefinitionTableBytes = BuildGoopDefinitionTable();
+            goopState.goopDefinitionsDirty = false;
+            goopState.goopDefinitionTablesBuilt++;
+            return goopState.goopDefinitionTableBytes;
         }
     }
 }

@@ -35,8 +35,8 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                plugin.reloadSceneDropped++;
-                if (plugin.reloadSceneLogs++ < ReloadSceneLogLimit)
+                plugin.weaponsState.reloadSceneDropped++;
+                if (plugin.weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
                     plugin.LogBoth("RELOADSCENE capture-failed kind=spawn-on-reload error=" + e.Message);
             }
         }
@@ -52,8 +52,8 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                plugin.reloadSceneDropped++;
-                if (plugin.reloadSceneLogs++ < ReloadSceneLogLimit)
+                plugin.weaponsState.reloadSceneDropped++;
+                if (plugin.weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
                     plugin.LogBoth("RELOADSCENE capture-failed kind=shovel-dig error=" + e.Message);
             }
         }
@@ -68,41 +68,41 @@ namespace EtgMultiplayer
             {
                 // RF-8(ii): the footer's primary block is the only place the event bits ride;
                 // a secondary hand's reload scene is not covered by this ticket.
-                if (object.ReferenceEquals(gun, player.CurrentSecondaryGun)) reloadSceneDropped++;
+                if (object.ReferenceEquals(gun, player.CurrentSecondaryGun)) weaponsState.reloadSceneDropped++;
                 return;
             }
             if (!gun.IsReloading)
             {
-                localOperationId++;
-                if (localOperationId == 0) localOperationId = 1;
+                weaponsState.localOperationId++;
+                if (weaponsState.localOperationId == 0) weaponsState.localOperationId = 1;
             }
-            if (reloadScenePendingGun != null && !object.ReferenceEquals(reloadScenePendingGun, gun))
+            if (weaponsState.reloadScenePendingGun != null && !object.ReferenceEquals(weaponsState.reloadScenePendingGun, gun))
             {
                 // The previous pending event belongs to a gun that is no longer in hand; the
                 // footer cannot name it, so it is dropped instead of drawn on the wrong gun.
-                reloadScenePendingDropped++;
-                reloadScenePendingGun = null;
-                reloadScenePendingBits = 0;
+                weaponsState.reloadScenePendingDropped++;
+                weaponsState.reloadScenePendingGun = null;
+                weaponsState.reloadScenePendingBits = 0;
             }
-            if ((reloadScenePendingBits & pendingBit) != 0)
+            if ((weaponsState.reloadScenePendingBits & pendingBit) != 0)
             {
-                reloadSceneCoalesced++;
+                weaponsState.reloadSceneCoalesced++;
             }
             else
             {
-                reloadScenePendingBits |= pendingBit;
-                reloadScenePendingGun = gun;
-                reloadSceneCaptured++;
+                weaponsState.reloadScenePendingBits |= pendingBit;
+                weaponsState.reloadScenePendingGun = gun;
+                weaponsState.reloadSceneCaptured++;
             }
             // RF-6: both ends stamp the same machine clock so the fixture can join the source
             // capture and the receiver spawn by utcTicks.
-            if (reloadSceneLogs++ < ReloadSceneLogLimit)
+            if (weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
                 LogBoth("RELOADSCENE side=sender utcTicks=" + DateTime.UtcNow.Ticks
                     + " t=" + Time.unscaledTime.ToString("F3", CultureInfo.InvariantCulture)
                     + " case=" + ReloadSceneCaseFor(gun.PickupObjectId)
                     + " gun=" + gun.PickupObjectId + " kind=" + kind
-                    + " reloading=" + gun.IsReloading + " anchor=native opId=" + localOperationId
-                    + " pending=" + reloadScenePendingBits);
+                    + " reloading=" + gun.IsReloading + " anchor=native opId=" + weaponsState.localOperationId
+                    + " pending=" + weaponsState.reloadScenePendingBits);
         }
 
         // ---- #228 reload-scene replay ------------------------------------------------------
@@ -130,7 +130,7 @@ namespace EtgMultiplayer
             public Vector3 scale;
         }
 
-        private sealed class RemoteReloadSceneEntry
+        internal sealed class RemoteReloadSceneEntry
         {
             public int slot;
             public bool placed;               // Amp/Shield copy (kept across a gun switch)
@@ -159,7 +159,7 @@ namespace EtgMultiplayer
         {
             if (!WeaponRefactorRules.TryRecordReloadSceneSequence(ref lastPoseSequence, poseSequence))
             {
-                reloadSceneDedup++;
+                weaponsState.reloadSceneDedup++;
                 return false;
             }
             return true;
@@ -195,13 +195,13 @@ namespace EtgMultiplayer
         {
             if (!ReloadSceneEventFresh(ref lease.lastReloadSceneSpawnPoseSequence,
                 peer.poseGate.Watermark.PoseSeq)) return;
-            reloadSceneRecv++;
+            weaponsState.reloadSceneRecv++;
             Gun template = GunTemplateFor(peer);
             SpawnObjectOnReloadPressed trigger = template != null
                 ? template.GetComponent<SpawnObjectOnReloadPressed>() : null;
             if (trigger == null || trigger.SpawnObject == null)
             {
-                reloadSceneNoRef++;
+                weaponsState.reloadSceneNoRef++;
                 LogReloadScene("receiver", slot, template != null ? template.PickupObjectId : 0,
                     "spawn-on-reload", "none", null);
                 return;
@@ -213,21 +213,21 @@ namespace EtgMultiplayer
                 // Native branch: Object.Instantiate on a Projectile prefab.  Everything after the
                 // shot boundary belongs to the projectile channel (#23); this ticket only records
                 // the handoff and never duplicates the projectile on the receiver.
-                reloadSceneHandoff++;
+                weaponsState.reloadSceneHandoff++;
                 LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "handoff", prefab);
                 return;
             }
             if (trigger.tossForce > 0f)
             {
                 // Debris/toss branch (not bound on the three ticket guns): no visual replay.
-                reloadSceneDropped++;
+                weaponsState.reloadSceneDropped++;
                 LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "unsupported-toss", prefab);
                 return;
             }
             ReloadSceneSnapshot snapshot = CaptureReloadSceneSnapshot(lease, template, visual);
             if (!snapshot.valid)
             {
-                reloadSceneNoRef++;
+                weaponsState.reloadSceneNoRef++;
                 LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "no-anchor", prefab);
                 return;
             }
@@ -241,12 +241,12 @@ namespace EtgMultiplayer
         {
             if (!ReloadSceneEventFresh(ref lease.lastReloadSceneDigPoseSequence,
                 peer.poseGate.Watermark.PoseSeq)) return;
-            reloadSceneRecv++;
+            weaponsState.reloadSceneRecv++;
             Gun template = GunTemplateFor(peer);
             ShovelGunModifier dig = template != null ? template.GetComponent<ShovelGunModifier>() : null;
             if (dig == null || dig.HoleVFX == null)
             {
-                reloadSceneNoRef++;
+                weaponsState.reloadSceneNoRef++;
                 LogReloadScene("receiver", slot, template != null ? template.PickupObjectId : 0,
                     "shovel-dig", "none", null);
                 return;
@@ -312,9 +312,9 @@ namespace EtgMultiplayer
             // anchor (exact, follows the moving ghost).
             RemoteGunVisual liveVisual;
             RemoteGunVfxLease liveLease;
-            if (remoteGunVisuals.TryGetValue(slot, out liveVisual) && liveVisual.go != null
+            if (weaponsState.remoteGunVisuals.TryGetValue(slot, out liveVisual) && liveVisual.go != null
                 && liveVisual.gunId == gunId
-                && remoteGunVfxLeases.TryGetValue(slot, out liveLease) && liveLease != null
+                && weaponsState.remoteGunVfxLeases.TryGetValue(slot, out liveLease) && liveLease != null
                 && liveLease.go != null && object.ReferenceEquals(liveLease.go, liveVisual.go)
                 && liveLease.barrelAnchor != null)
             {
@@ -351,7 +351,7 @@ namespace EtgMultiplayer
         private void ReplayRemoteReloadScenePlacedObject(Peer peer, int slot, RemoteGunVisual visual)
         {
             Gun template = GunTemplateFor(peer);
-            if (template == null) { reloadSceneNoRef++; return; }
+            if (template == null) { weaponsState.reloadSceneNoRef++; return; }
             GameObject prefab = template.ObjectToInstantiateOnReload;
             if (prefab == null) return;
             // Native CreateAmp (:3714-3743): a live BreakableShieldController copy is kept, a
@@ -359,7 +359,7 @@ namespace EtgMultiplayer
             bool shield = prefab.GetComponent<BreakableShieldController>() != null;
             if (shield && FindRemoteReloadScenePlaced(slot, template.PickupObjectId, true) != null)
             {
-                reloadSceneKept++;
+                weaponsState.reloadSceneKept++;
                 LogReloadScene("receiver", slot, template.PickupObjectId, "placed-object", "kept", prefab);
                 return;
             }
@@ -368,7 +368,7 @@ namespace EtgMultiplayer
             if (previous != null)
             {
                 RetireRemoteReloadSceneEntry(slot, previous);
-                reloadSceneReplaced++;
+                weaponsState.reloadSceneReplaced++;
             }
             GameObject ghost = visual.body;
             Vector3 position = ReloadScenePlacedPosition(slot, ghost, shield);
@@ -382,13 +382,13 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                reloadSceneDropped++;
-                if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                weaponsState.reloadSceneDropped++;
+                if (weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
                     LogBoth("RELOADSCENE clone-failed gun=" + template.PickupObjectId
                         + " error=" + e.Message);
                 return;
             }
-            if (holder == null) { reloadSceneDropped++; return; }
+            if (holder == null) { weaponsState.reloadSceneDropped++; return; }
             RemoteReloadSceneEntry entry = new RemoteReloadSceneEntry();
             entry.slot = slot;
             entry.placed = true;
@@ -407,7 +407,7 @@ namespace EtgMultiplayer
             entry.idleClip = idleClip;
             TrackRemoteReloadScene(slot, entry);
             StartCoroutine(DriveRemoteReloadScenePlaced(entry));
-            reloadSceneSpawned++;
+            weaponsState.reloadSceneSpawned++;
             LogReloadScene("receiver", slot, template.PickupObjectId, "placed-object",
                 shield ? "shield" : "amp", prefab);
         }
@@ -474,7 +474,7 @@ namespace EtgMultiplayer
             {
                 if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
                 {
-                    reloadSceneDropped++;
+                    weaponsState.reloadSceneDropped++;
                     yield break;
                 }
                 elapsed += BraveTime.DeltaTime;
@@ -482,7 +482,7 @@ namespace EtgMultiplayer
             }
             if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
             {
-                reloadSceneDropped++;
+                weaponsState.reloadSceneDropped++;
                 yield break;
             }
             Vector3 position;
@@ -492,7 +492,7 @@ namespace EtgMultiplayer
             if (!ResolveReloadSceneAnchor(slot, gunId, snapshot, ghost, out position, out rotation,
                 out scale, out anchorKind))
             {
-                reloadSceneDropped++;
+                weaponsState.reloadSceneDropped++;
                 LogReloadScene("receiver", slot, gunId, "spawn-on-reload", "missing-anchor", prefab);
                 yield break;
             }
@@ -517,13 +517,13 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                reloadSceneDropped++;
-                if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                weaponsState.reloadSceneDropped++;
+                if (weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
                     LogBoth("RELOADSCENE spawn-failed gun=" + gunId + " error=" + e.Message);
                 if (instance != null) UnityEngine.Object.Destroy(instance);
                 yield break;
             }
-            reloadSceneSpawned++;
+            weaponsState.reloadSceneSpawned++;
             RemoteReloadSceneEntry entry = new RemoteReloadSceneEntry();
             entry.slot = slot;
             entry.placed = false;
@@ -563,7 +563,7 @@ namespace EtgMultiplayer
             {
                 if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
                 {
-                    reloadSceneDropped++;
+                    weaponsState.reloadSceneDropped++;
                     yield break;
                 }
                 elapsed += BraveTime.DeltaTime;
@@ -571,7 +571,7 @@ namespace EtgMultiplayer
             }
             if (!ReloadSceneRoutineCurrent(startEpoch, startWire, startFloor, slot, startBinding))
             {
-                reloadSceneDropped++;
+                weaponsState.reloadSceneDropped++;
                 yield break;
             }
             Vector3 position;
@@ -581,7 +581,7 @@ namespace EtgMultiplayer
             if (!ResolveReloadSceneAnchor(slot, gunId, snapshot, ghost, out position, out rotation,
                 out scale, out anchorKind))
             {
-                reloadSceneDropped++;
+                weaponsState.reloadSceneDropped++;
                 LogReloadScene("receiver", slot, gunId, "shovel-dig", "missing-anchor", holeVfx);
                 yield break;
             }
@@ -595,18 +595,18 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                reloadSceneDropped++;
-                if (reloadSceneLogs++ < ReloadSceneLogLimit)
+                weaponsState.reloadSceneDropped++;
+                if (weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
                     LogBoth("RELOADSCENE dig-failed gun=" + gunId + " error=" + e.Message);
                 yield break;
             }
             if (instance == null)
             {
-                reloadSceneDropped++;
+                weaponsState.reloadSceneDropped++;
                 LogReloadScene("receiver", slot, gunId, "shovel-dig", "spawn-returned-null", holeVfx);
                 yield break;
             }
-            reloadSceneSpawned++;
+            weaponsState.reloadSceneSpawned++;
             RemoteReloadSceneEntry entry = new RemoteReloadSceneEntry();
             entry.slot = slot;
             entry.placed = false;
@@ -790,10 +790,10 @@ namespace EtgMultiplayer
         {
             if (entry == null) return;
             List<RemoteReloadSceneEntry> list;
-            if (!remoteReloadScenes.TryGetValue(slot, out list) || list == null)
+            if (!weaponsState.remoteReloadScenes.TryGetValue(slot, out list) || list == null)
             {
                 list = new List<RemoteReloadSceneEntry>();
-                remoteReloadScenes[slot] = list;
+                weaponsState.remoteReloadScenes[slot] = list;
             }
             while (list.Count >= RemoteReloadSceneCapacity)
             {
@@ -808,14 +808,14 @@ namespace EtgMultiplayer
         {
             if (entry == null) return;
             List<RemoteReloadSceneEntry> list;
-            if (remoteReloadScenes.TryGetValue(slot, out list) && list != null) list.Remove(entry);
+            if (weaponsState.remoteReloadScenes.TryGetValue(slot, out list) && list != null) list.Remove(entry);
         }
 
         private void RetireRemoteReloadSceneEntry(int slot, RemoteReloadSceneEntry entry)
         {
             if (entry == null) return;
             List<RemoteReloadSceneEntry> list;
-            if (remoteReloadScenes.TryGetValue(slot, out list) && list != null) list.Remove(entry);
+            if (weaponsState.remoteReloadScenes.TryGetValue(slot, out list) && list != null) list.Remove(entry);
             if (entry.holder != null)
             {
                 try
@@ -824,7 +824,7 @@ namespace EtgMultiplayer
                     else UnityEngine.Object.Destroy(entry.holder);
                 }
                 catch (Exception) { }
-                reloadSceneRetired++;
+                weaponsState.reloadSceneRetired++;
             }
             entry.holder = null;
         }
@@ -832,7 +832,7 @@ namespace EtgMultiplayer
         private RemoteReloadSceneEntry FindRemoteReloadScenePlaced(int slot, int gunId, bool shield)
         {
             List<RemoteReloadSceneEntry> list;
-            if (!remoteReloadScenes.TryGetValue(slot, out list) || list == null) return null;
+            if (!weaponsState.remoteReloadScenes.TryGetValue(slot, out list) || list == null) return null;
             for (int i = 0; i < list.Count; i++)
             {
                 RemoteReloadSceneEntry entry = list[i];
@@ -850,7 +850,7 @@ namespace EtgMultiplayer
         private void RetireRemoteReloadSceneTransient(int slot)
         {
             List<RemoteReloadSceneEntry> list;
-            if (!remoteReloadScenes.TryGetValue(slot, out list) || list == null) return;
+            if (!weaponsState.remoteReloadScenes.TryGetValue(slot, out list) || list == null) return;
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 RemoteReloadSceneEntry entry = list[i];
@@ -861,7 +861,7 @@ namespace EtgMultiplayer
         private void LogReloadScene(string side, int slot, int gunId, string kind, string anchor,
             GameObject prefab)
         {
-            if (reloadSceneLogs++ >= ReloadSceneLogLimit) return;
+            if (weaponsState.reloadSceneLogs++ >= ReloadSceneLogLimit) return;
             // RF-6: both ends stamp DateTime.UtcNow.Ticks (same machine clock in the fixture), so
             // the source capture line and the receiver spawn line can be joined across processes.
             LogBoth("RELOADSCENE side=" + side + " utcTicks=" + DateTime.UtcNow.Ticks

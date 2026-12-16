@@ -93,7 +93,7 @@ namespace EtgMultiplayer
         private static bool ClientMirrorInteractPrefix(MirrorController __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingEnvironment
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingEnvironment
                 || __instance == null)
             {
                 return true;
@@ -403,7 +403,7 @@ namespace EtgMultiplayer
         private static bool ClientChestFuseTimeoutPrefix(Chest __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.sessionStarted && plugin.IsClient && !plugin.replayingChestFuse
+            if (plugin != null && plugin.sessionStarted && plugin.IsClient && !plugin.environmentState.replayingChestFuse
                 && __instance != null && !IsNpcPersonalReward(__instance))
             {
                 plugin.clientChestFuseTimedOut.Add(__instance.GetInstanceID());
@@ -528,7 +528,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || !MasteryHiddenFloorRules.ShouldForwardTablePitFallPose(
-                plugin.sessionStarted, fellInPit, __instance.IsFlipped, plugin.replayingTableFlip))
+                plugin.sessionStarted, fellInPit, __instance.IsFlipped, plugin.environmentState.replayingTableFlip))
             {
                 return;
             }
@@ -540,8 +540,8 @@ namespace EtgMultiplayer
             int id = TableId(__instance);
             byte direction;
             uint revision;
-            if (id > 0 && plugin.tableDirections.TryGetValue(id, out direction)
-                && plugin.tableRevisions.TryGetValue(id, out revision))
+            if (id > 0 && plugin.environmentState.tableDirections.TryGetValue(id, out direction)
+                && plugin.environmentState.tableRevisions.TryGetValue(id, out revision))
             {
                 plugin.SendTablePushReport(id, direction, revision, TableWorldPosition(__instance));
             }
@@ -564,8 +564,8 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            bool prev = plugin.replayingTableFlip;
-            plugin.replayingTableFlip = true;
+            bool prev = plugin.environmentState.replayingTableFlip;
+            plugin.environmentState.replayingTableFlip = true;
             try
             {
                 MasteryFlippableCheckPitMethod.Invoke(table, new object[] { IntVector2.Zero });
@@ -573,7 +573,7 @@ namespace EtgMultiplayer
             catch { }
             finally
             {
-                plugin.replayingTableFlip = prev;
+                plugin.environmentState.replayingTableFlip = prev;
             }
         }
 
@@ -594,7 +594,7 @@ namespace EtgMultiplayer
             bool broken = GungeonEggBrokenField != null && (bool)GungeonEggBrokenField.GetValue(__instance);
             bool pickedUp = MasteryGungeonEggPickedUpField != null && (bool)MasteryGungeonEggPickedUpField.GetValue(__instance);
             if (!MasteryHiddenFloorRules.ShouldSendClientGungeonEggHatchRequest(
-                plugin.IsClient, plugin.sessionStarted, plugin.replayingTrap, broken, pickedUp))
+                plugin.IsClient, plugin.sessionStarted, plugin.environmentState.replayingTrap, broken, pickedUp))
             {
                 return true;
             }
@@ -612,7 +612,7 @@ namespace EtgMultiplayer
         private static bool ClientGungeonEggTriggerRequestPrefix(GungeonEggItem __instance, SpeculativeRigidbody __0)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || __instance == null || !plugin.IsClient || !plugin.sessionStarted || plugin.replayingTrap)
+            if (plugin == null || __instance == null || !plugin.IsClient || !plugin.sessionStarted || plugin.environmentState.replayingTrap)
             {
                 return true;
             }
@@ -629,7 +629,7 @@ namespace EtgMultiplayer
             bool isLocalPlayerProjectile = proj != null && !plugin.remoteProjectileIds.ContainsKey(proj)
                 && owner != null && !IsNetworkGhost(owner);
             byte action = MasteryHiddenFloorRules.ClassifyClientGungeonEggTrigger(
-                plugin.IsClient, plugin.sessionStarted, plugin.replayingTrap,
+                plugin.IsClient, plugin.sessionStarted, plugin.environmentState.replayingTrap,
                 __instance.enabled, broken, pickedUp, pointOnFire, isLocalPlayerProjectile,
                 GungeonEggHatchTrapAction, GungeonEggShootTrapAction);
             if (action == 0) return true;

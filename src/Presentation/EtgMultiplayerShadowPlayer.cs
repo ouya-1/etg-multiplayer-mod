@@ -178,7 +178,7 @@ namespace EtgMultiplayer
             if (op == 0 || (p.remoteGunState & ShadowShotBit) == 0)
                 return;
             RemoteGunOperation record;
-            if (!remoteGunOperations.TryGetValue(s, out record)
+            if (!weaponsState.remoteGunOperations.TryGetValue(s, out record)
                 || !ReferenceEquals(record.owner, p)
                 || record.originBinding != p.originBinding
                 || record.epoch != sessionEpoch || record.wireSession != wireSessionId
@@ -1896,7 +1896,7 @@ namespace EtgMultiplayer
                 float rad = degrees * Mathf.Deg2Rad;
                 RemoteGunVisual visual;
                 Dictionary<int, RemoteGunVisual> visuals = isSecondary
-                    ? remoteSecondaryGunVisuals : remoteGunVisuals;
+                    ? weaponsState.remoteSecondaryGunVisuals : weaponsState.remoteGunVisuals;
                 bool mirrored = visuals.TryGetValue(slot, out visual) && visual.drawReady && visual.gunId == gun.PickupObjectId
                     ? visual.mirrored : MirrorGun(gun.sprite != null && gun.sprite.FlipY, degrees);
                 if (gun.preventRotation || gun.usesDirectionalIdleAnimations) mirrored = false;
@@ -2149,7 +2149,7 @@ namespace EtgMultiplayer
 
             ushort secondaryGunId = NoRemoteGun;
             RemoteSecondarySample secSample = default(RemoteSecondarySample);
-            bool hasSecSample = remoteSecondarySamples.TryGetValue(slot, out secSample) && secSample.Matches(desc);
+            bool hasSecSample = weaponsState.remoteSecondarySamples.TryGetValue(slot, out secSample) && secSample.Matches(desc);
             if (hasSecSample) secondaryGunId = desc.secondaryGunId;
             if (rig.secondaryGunId != secondaryGunId)
                 EquipShadowGun(rig, secondaryGunId, true);
@@ -2224,7 +2224,7 @@ namespace EtgMultiplayer
                 if (hidden.renderer != null) hidden.renderer.enabled = true;
             hiddenShadowPrimaryBeams.Clear();
             Array.Clear(primaryInbox, 0, primaryInbox.Length);
-            primaryShot = secondaryShot = default(ShadowShotPulse);
+            weaponsState.primaryShot = weaponsState.secondaryShot = default(ShadowShotPulse);
             shadowDriveErrorGunIds.Clear();
             if (!sessionStarted)
             {

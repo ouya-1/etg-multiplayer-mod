@@ -54,18 +54,18 @@ namespace EtgMultiplayer
             if (kind == EnvironmentChest)
             {
                 int chestId;
-                if (chestFrozenIdByInstance.TryGetValue(instance, out chestId) && chestId > 0)
+                if (environmentState.chestFrozenIdByInstance.TryGetValue(instance, out chestId) && chestId > 0)
                 {
-                    environmentFrozenIdHits++;
+                    environmentState.environmentFrozenIdHits++;
                     return chestId;
                 }
                 return 0;
             }
             FrozenEnvironmentId frozen;
-            if (environmentFrozenIdByInstance.TryGetValue(instance, out frozen)
+            if (environmentState.environmentFrozenIdByInstance.TryGetValue(instance, out frozen)
                 && frozen != null && frozen.kind == kind && frozen.id > 0)
             {
-                environmentFrozenIdHits++;
+                environmentState.environmentFrozenIdHits++;
                 return frozen.id;
             }
             return 0;
@@ -112,22 +112,22 @@ namespace EtgMultiplayer
             int instance = component.GetInstanceID();
             if (kind == EnvironmentChest)
             {
-                if (chestFrozenIdByInstance.ContainsKey(instance)) return;
+                if (environmentState.chestFrozenIdByInstance.ContainsKey(instance)) return;
                 int chestId = ComputeEnvironmentId(EnvironmentChest, component);
-                if (chestId > 0) chestFrozenIdByInstance[instance] = chestId;
+                if (chestId > 0) environmentState.chestFrozenIdByInstance[instance] = chestId;
                 return;
             }
-            if (environmentFrozenIdByInstance.ContainsKey(instance)) return;
-            if (environmentFrozenIdByInstance.Count >= EnvironmentFrozenIdCapacity)
+            if (environmentState.environmentFrozenIdByInstance.ContainsKey(instance)) return;
+            if (environmentState.environmentFrozenIdByInstance.Count >= EnvironmentFrozenIdCapacity)
             {
                 // 有界：溢出就整体丢弃（下一次重建会重新冻结），并把这件事计数出来。
-                environmentFrozenIdByInstance.Clear();
-                environmentFrozenIdOverflows++;
+                environmentState.environmentFrozenIdByInstance.Clear();
+                environmentState.environmentFrozenIdOverflows++;
             }
             FrozenEnvironmentId frozen = new FrozenEnvironmentId();
             frozen.kind = kind;
             frozen.id = ComputeEnvironmentId(kind, component);
-            environmentFrozenIdByInstance[instance] = frozen;
+            environmentState.environmentFrozenIdByInstance[instance] = frozen;
         }
 
         internal void ReFreezeEnvironmentChestId(Chest chest)
@@ -135,13 +135,13 @@ namespace EtgMultiplayer
             if (chest == null || chest.transform == null || IsNpcPersonalReward(chest)) return;
             int instance = chest.GetInstanceID();
             int oldId = 0;
-            chestFrozenIdByInstance.TryGetValue(instance, out oldId);
+            environmentState.chestFrozenIdByInstance.TryGetValue(instance, out oldId);
             int newId = ComputeEnvironmentId(EnvironmentChest, chest);
             if (newId <= 0) return;
-            chestFrozenIdByInstance[instance] = newId;
+            environmentState.chestFrozenIdByInstance[instance] = newId;
             if (oldId > 0 && oldId != newId)
             {
-                chestIdAliases[oldId] = newId;
+                environmentState.chestIdAliases[oldId] = newId;
                 LogChestDiagThrottled("alias", "[chest-diag][freeze] alias " + oldId + " -> " + newId
                     + " pos=" + chest.transform.position);
             }
@@ -151,7 +151,7 @@ namespace EtgMultiplayer
                 int majorId = ComputeEnvironmentId(EnvironmentMajor, chest.majorBreakable);
                 if (majorId > 0)
                 {
-                    environmentFrozenIdByInstance[majorInst] = new FrozenEnvironmentId
+                    environmentState.environmentFrozenIdByInstance[majorInst] = new FrozenEnvironmentId
                     {
                         kind = EnvironmentMajor,
                         id = majorId
@@ -179,15 +179,15 @@ namespace EtgMultiplayer
         // 重建时清掉"这一层已经不存在"的冻结项：用重建后的活体集合做差集，不去碰已销毁的引用。
         private void PruneFrozenEnvironmentIds(byte kind)
         {
-            environmentFrozenIdKeyScratch.Clear();
-            foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentFrozenIdByInstance)
+            environmentState.environmentFrozenIdKeyScratch.Clear();
+            foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentState.environmentFrozenIdByInstance)
                 if (pair.Value != null && pair.Value.kind == kind
-                    && !environmentFrozenIdLiveScratch.Contains(pair.Key))
-                    environmentFrozenIdKeyScratch.Add(pair.Key);
-            for (int i = 0; i < environmentFrozenIdKeyScratch.Count; i++)
+                    && !environmentState.environmentFrozenIdLiveScratch.Contains(pair.Key))
+                    environmentState.environmentFrozenIdKeyScratch.Add(pair.Key);
+            for (int i = 0; i < environmentState.environmentFrozenIdKeyScratch.Count; i++)
             {
-                environmentFrozenIdByInstance.Remove(environmentFrozenIdKeyScratch[i]);
-                environmentFrozenIdPruned++;
+                environmentState.environmentFrozenIdByInstance.Remove(environmentState.environmentFrozenIdKeyScratch[i]);
+                environmentState.environmentFrozenIdPruned++;
             }
         }
 
@@ -221,9 +221,9 @@ namespace EtgMultiplayer
             if (plugin == null) return ComputeEnvironmentId(EnvironmentTableSpawn, cover);
             int instance = cover.GetInstanceID();
             int id;
-            if (plugin.environmentTableIdByInstance.TryGetValue(instance, out id)) return id;
+            if (plugin.environmentState.environmentTableIdByInstance.TryGetValue(instance, out id)) return id;
             id = ComputeEnvironmentId(EnvironmentTableSpawn, cover);
-            if (id > 0) plugin.environmentTableIdByInstance[instance] = id;
+            if (id > 0) plugin.environmentState.environmentTableIdByInstance[instance] = id;
             return id;
         }
 
@@ -472,30 +472,30 @@ namespace EtgMultiplayer
         // 若到 `EnvironmentIdsWarmDeadlineSeconds` 还没齐（预算一直被占）⇒ 带 `skipped=budget` 照打一次。
         private void WarmEnvironmentKindsForIdsDump()
         {
-            if (environmentIdsDumped || !environmentIdsWarmPending) return;
+            if (environmentState.environmentIdsDumped || !environmentState.environmentIdsWarmPending) return;
             float now = Time.unscaledTime;
-            if (environmentIdsWarmDeadline <= 0f)
+            if (environmentState.environmentIdsWarmDeadline <= 0f)
             {
-                environmentIdsWarmDeadline = now + EnvironmentIdsWarmDeadlineSeconds;
+                environmentState.environmentIdsWarmDeadline = now + EnvironmentIdsWarmDeadlineSeconds;
                 return;
             }
-            if (now >= environmentIdsWarmDeadline)
+            if (now >= environmentState.environmentIdsWarmDeadline)
             {
-                environmentIdsDumped = true;
-                environmentIdsWarmPending = false;
-                environmentIdsDumpSkips++;
+                environmentState.environmentIdsDumped = true;
+                environmentState.environmentIdsWarmPending = false;
+                environmentState.environmentIdsDumpSkips++;
                 DumpEnvironmentIds(true);
                 return;
             }
             for (byte kind = EnvironmentMinor; kind <= EnvironmentObject; kind++)
             {
-                if ((environmentKindsRebuiltMask & (byte)(1 << kind)) != 0) continue;
+                if ((environmentState.environmentKindsRebuiltMask & (byte)(1 << kind)) != 0) continue;
                 bool budgetBlocked;
                 if (EnvironmentIndexRebuild(kind, 0f, out budgetBlocked) || budgetBlocked)
                     return;   // 本 tick 只做一类；被预算挡下也一样，下一 tick 继续
             }
             // 三类都已在掩码里（ENV-IDS 已在重建内部打过）。
-            environmentIdsWarmPending = false;
+            environmentState.environmentIdsWarmPending = false;
         }
 
         // R4 诊断（第 22 轮）：本层三类（锅/大件/可破坏物）都重建过之后，打**一次**有界 ENV-IDS 转储：
@@ -507,11 +507,11 @@ namespace EtgMultiplayer
         // 只遍历 ENV-IDS 同一时刻已经建好的列表，**不新增场景扫描**；掩码没齐（预算跳过）时照实写明。
         private void ProbeEnvironmentDestructibles()
         {
-            if (environmentProbeDumped) return;
-            environmentProbeDumped = true;
+            if (environmentState.environmentProbeDumped) return;
+            environmentState.environmentProbeDumped = true;
             StringBuilder sb = new StringBuilder();
             sb.Append("ENV-PROBE floor=").Append(myFloor);
-            if ((environmentKindsRebuiltMask & 0x0e) != 0x0e)
+            if ((environmentState.environmentKindsRebuiltMask & 0x0e) != 0x0e)
             {
                 sb.Append(" skipped=budget");
                 LogBoth(sb.ToString());
@@ -533,7 +533,7 @@ namespace EtgMultiplayer
         // 是本层唯一一次独立场景扫描（ENV-IDS 那三条列表读不到这个类）。
         private void AppendEnvironmentProbeColumns(StringBuilder sb)
         {
-            environmentProbeEntryScratch.Clear();
+            environmentState.environmentProbeEntryScratch.Clear();
             BreakableColumn[] columns = null;
             try { columns = FindObjectsOfType<BreakableColumn>(); }
             catch { columns = null; }
@@ -550,28 +550,28 @@ namespace EtgMultiplayer
                     tk2dBaseSprite sprite = column.sprite;
                     if (sprite != null) spriteId = sprite.spriteId.ToString();
                     string entry = column.name + "@" + placed.x + "," + placed.y + ":" + spriteId;
-                    if (environmentProbeEntryScratch.Contains(entry)) continue;
-                    if (environmentProbeEntryScratch.Count < EnvironmentProbePerKindCap)
-                        environmentProbeEntryScratch.Add(entry);
+                    if (environmentState.environmentProbeEntryScratch.Contains(entry)) continue;
+                    if (environmentState.environmentProbeEntryScratch.Count < EnvironmentProbePerKindCap)
+                        environmentState.environmentProbeEntryScratch.Add(entry);
                 }
             }
             sb.Append(" col=").Append(total).Append(" [");
-            for (int i = 0; i < environmentProbeEntryScratch.Count; i++)
+            for (int i = 0; i < environmentState.environmentProbeEntryScratch.Count; i++)
             {
                 if (i > 0) sb.Append(',');
-                sb.Append(environmentProbeEntryScratch[i]);
+                sb.Append(environmentState.environmentProbeEntryScratch[i]);
             }
-            if (environmentProbeEntryScratch.Count >= EnvironmentProbePerKindCap)
+            if (environmentState.environmentProbeEntryScratch.Count >= EnvironmentProbePerKindCap)
                 sb.Append("...<截断> n=").Append(total);
             sb.Append(']');
         }
 
         private void AppendEnvironmentProbeKind(StringBuilder sb, string label, EnvironmentProbeKind kind)
         {
-            environmentProbeNameScratch.Clear();
+            environmentState.environmentProbeNameScratch.Clear();
             int total = 0;
-            int count = kind == EnvironmentProbeKind.Minor ? minorList.Count
-                : kind == EnvironmentProbeKind.Major ? majorList.Count : breakableList.Count;
+            int count = kind == EnvironmentProbeKind.Minor ? environmentState.minorList.Count
+                : kind == EnvironmentProbeKind.Major ? environmentState.majorList.Count : environmentState.breakableList.Count;
             for (int i = 0; i < count; i++)
             {
                 string name = null;
@@ -579,36 +579,36 @@ namespace EtgMultiplayer
                 Component component = null;
                 if (kind == EnvironmentProbeKind.Minor)
                 {
-                    MinorBreakable item = minorList[i];
+                    MinorBreakable item = environmentState.minorList[i];
                     component = item;
                     if (item != null) { name = item.name; type = "MinorBreakable"; }
                 }
                 else if (kind == EnvironmentProbeKind.Major)
                 {
-                    MajorBreakable item = majorList[i];
+                    MajorBreakable item = environmentState.majorList[i];
                     component = item;
                     if (item != null) { name = item.name; type = "MajorBreakable"; }
                 }
                 else
                 {
-                    BreakableObject item = breakableList[i];
+                    BreakableObject item = environmentState.breakableList[i];
                     component = item;
                     if (item != null) { name = item.name; type = item.GetType().Name; }
                 }
                 if (component == null) continue;
                 total++;
                 string entry = name + "(" + type + ")";
-                if (environmentProbeNameScratch.Contains(entry)) continue;
-                if (environmentProbeNameScratch.Count < EnvironmentProbePerKindCap)
-                    environmentProbeNameScratch.Add(entry);
+                if (environmentState.environmentProbeNameScratch.Contains(entry)) continue;
+                if (environmentState.environmentProbeNameScratch.Count < EnvironmentProbePerKindCap)
+                    environmentState.environmentProbeNameScratch.Add(entry);
             }
             sb.Append(' ').Append(label).Append('=').Append(total).Append(" [");
-            for (int i = 0; i < environmentProbeNameScratch.Count; i++)
+            for (int i = 0; i < environmentState.environmentProbeNameScratch.Count; i++)
             {
                 if (i > 0) sb.Append(',');
-                sb.Append(environmentProbeNameScratch[i]);
+                sb.Append(environmentState.environmentProbeNameScratch[i]);
             }
-            if (environmentProbeNameScratch.Count >= EnvironmentProbePerKindCap)
+            if (environmentState.environmentProbeNameScratch.Count >= EnvironmentProbePerKindCap)
                 sb.Append("...<截断> n=").Append(total);
             sb.Append(']');
         }
@@ -619,18 +619,18 @@ namespace EtgMultiplayer
             sb.Append("ENV-IDS floor=").Append(myFloor);
             for (byte kind = EnvironmentMinor; kind <= EnvironmentObject; kind++)
             {
-                environmentIdsDumpScratch.Clear();
-                foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentFrozenIdByInstance)
+                environmentState.environmentIdsDumpScratch.Clear();
+                foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentState.environmentFrozenIdByInstance)
                     if (pair.Value != null && pair.Value.kind == kind && pair.Value.id > 0)
-                        environmentIdsDumpScratch.Add(pair.Value.id);
-                environmentIdsDumpScratch.Sort();
-                int total = environmentIdsDumpScratch.Count;
+                        environmentState.environmentIdsDumpScratch.Add(pair.Value.id);
+                environmentState.environmentIdsDumpScratch.Sort();
+                int total = environmentState.environmentIdsDumpScratch.Count;
                 int shown = total <= EnvironmentIdsDumpPerKindCap ? total : EnvironmentIdsDumpPerKindCap;
                 sb.Append(" k").Append(kind).Append('=').Append(total).Append(" [");
                 for (int i = 0; i < shown; i++)
                 {
                     if (i > 0) sb.Append(',');
-                    sb.Append(environmentIdsDumpScratch[i]);
+                    sb.Append(environmentState.environmentIdsDumpScratch[i]);
                 }
                 if (shown < total) sb.Append("...<截断> n=").Append(total);
                 sb.Append(']');
@@ -649,13 +649,13 @@ namespace EtgMultiplayer
             ProfileLookup();
             // 诊断（第 22 轮）：本次查找是谁发起的（ENV-MISS 里打 src=…），用于把"同一个 id 反复 miss"
             // 直接定位到调用者，而不用再靠排除法。
-            environmentResolveSource = source;
+            environmentState.environmentResolveSource = source;
             // 这一次查找的现场（给 `LogEnvironmentResolveMiss` 读）：列表里有多少活体、最近的活体多远、
             // 索引里那个 id 是否曾因"活体不符"被剔除。都是标量写入，不分配。
-            environmentResolveListLive = 0;
-            environmentResolveNearestX1000 = -1;
-            environmentResolveIndexStale = false;
-            environmentResolveCacheExpired = false;
+            environmentState.environmentResolveListLive = 0;
+            environmentState.environmentResolveNearestX1000 = -1;
+            environmentState.environmentResolveIndexStale = false;
+            environmentState.environmentResolveCacheExpired = false;
             // A recent miss is cached briefly so a retry storm cannot rescan
             // the whole scene for an object that no longer exists.  The entry
             // expires so an object created later is still discoverable.  Table
@@ -664,21 +664,21 @@ namespace EtgMultiplayer
             if (kind != EnvironmentTableSpawn)
             {
                 float missingUntil;
-                if (environmentIndexMissingUntil.TryGetValue(id, out missingUntil))
+                if (environmentState.environmentIndexMissingUntil.TryGetValue(id, out missingUntil))
                 {
-                    if (Time.unscaledTime < missingUntil) { environmentIndexMisses++; return null; }
-                    environmentResolveCacheExpired = true;
-                    environmentIndexMissingUntil.Remove(id);
+                    if (Time.unscaledTime < missingUntil) { environmentState.environmentIndexMisses++; return null; }
+                    environmentState.environmentResolveCacheExpired = true;
+                    environmentState.environmentIndexMissingUntil.Remove(id);
                 }
             }
 
             Component indexed;
-            if (environmentIndex.TryGetValue(id, out indexed))
+            if (environmentState.environmentIndex.TryGetValue(id, out indexed))
             {
-                if (IsLiveEnvironmentTarget(indexed, id, kind)) { environmentIndexHits++; return indexed; }
-                environmentIndex.Remove(id);
-                environmentIndexStale++;
-                environmentResolveIndexStale = true;   // 诊断：这个 id 曾进过索引、但被判"活体不符"
+                if (IsLiveEnvironmentTarget(indexed, id, kind)) { environmentState.environmentIndexHits++; return indexed; }
+                environmentState.environmentIndex.Remove(id);
+                environmentState.environmentIndexStale++;
+                environmentState.environmentResolveIndexStale = true;   // 诊断：这个 id 曾进过索引、但被判"活体不符"
             }
             if (indexedOnly) return null;
 
@@ -688,7 +688,7 @@ namespace EtgMultiplayer
             if (found != null)
             {
                 IndexEnvironmentObject(id, found);
-                environmentIndexHits++;
+                environmentState.environmentIndexHits++;
                 return found;
             }
 
@@ -704,7 +704,7 @@ namespace EtgMultiplayer
                 if (found != null)
                 {
                     IndexEnvironmentObject(id, found);
-                    environmentIndexHits++;
+                    environmentState.environmentIndexHits++;
                     return found;
                 }
             }
@@ -713,17 +713,17 @@ namespace EtgMultiplayer
                 // Out of frame budget, not a miss: leave the request pending so
                 // the next frame can still resolve it, and do not poison the
                 // negative cache with an answer we never looked for.
-                environmentIndexMisses++;
+                environmentState.environmentIndexMisses++;
                 return null;
             }
 
             if (kind != EnvironmentTableSpawn)
             {
-                if (environmentIndexMissingUntil.Count >= EnvironmentMissingCacheCapacity)
-                    environmentIndexMissingUntil.Clear();
-                environmentIndexMissingUntil[id] = Time.unscaledTime + EnvironmentMissingCacheSeconds;
+                if (environmentState.environmentIndexMissingUntil.Count >= EnvironmentMissingCacheCapacity)
+                    environmentState.environmentIndexMissingUntil.Clear();
+                environmentState.environmentIndexMissingUntil[id] = Time.unscaledTime + EnvironmentMissingCacheSeconds;
             }
-            environmentIndexMisses++;
+            environmentState.environmentIndexMisses++;
             LogEnvironmentResolveMiss(id, kind, position);
             return null;
         }
@@ -747,74 +747,74 @@ namespace EtgMultiplayer
             BreakableObject breakable = __instance as BreakableObject;
             FlippableCover table = __instance as FlippableCover;
             if (minor == null && major == null && breakable == null && table == null) return;
-            if (!plugin.environmentSceneObjects.Add(__instance)) return;
-            if (minor != null) plugin.minorList.Add(minor);
-            else if (major != null) plugin.majorList.Add(major);
-            else if (breakable != null) plugin.breakableList.Add(breakable);
-            else plugin.tableList.Add(table);
-            plugin.environmentIndexMissingUntil.Clear();
+            if (!plugin.environmentState.environmentSceneObjects.Add(__instance)) return;
+            if (minor != null) plugin.environmentState.minorList.Add(minor);
+            else if (major != null) plugin.environmentState.majorList.Add(major);
+            else if (breakable != null) plugin.environmentState.breakableList.Add(breakable);
+            else plugin.environmentState.tableList.Add(table);
+            plugin.environmentState.environmentIndexMissingUntil.Clear();
         }
 
         private bool EnvironmentIndexRebuild(byte kind, float cooldown, out bool budgetBlocked)
         {
             budgetBlocked = false;
-            if (kind >= environmentKindWarm.Length) return false;
+            if (kind >= environmentState.environmentKindWarm.Length) return false;
             float now = Time.unscaledTime;
-            if (now < environmentKindNextRebuildAt[kind]) return false;
+            if (now < environmentState.environmentKindNextRebuildAt[kind]) return false;
             if (!EnvironmentScanAllowed())
             {
                 budgetBlocked = true;
                 return false;
             }
-            environmentKindNextRebuildAt[kind] = now + cooldown;
-            bool cold = !environmentKindWarm[kind];
-            environmentKindWarm[kind] = true;
-            environmentIndexRebuilds++;
-            environmentSceneObjects.RemoveWhere(item => item == null);
-            if (cold) environmentIndexScans++;
+            environmentState.environmentKindNextRebuildAt[kind] = now + cooldown;
+            bool cold = !environmentState.environmentKindWarm[kind];
+            environmentState.environmentKindWarm[kind] = true;
+            environmentState.environmentIndexRebuilds++;
+            environmentState.environmentSceneObjects.RemoveWhere(item => item == null);
+            if (cold) environmentState.environmentIndexScans++;
             if (kind == EnvironmentMinor)
             {
-                if (cold) CollectEnvironmentSceneObjects(minorList);
-                minorList.RemoveAll(item => item == null);
-                environmentFrozenIdLiveScratch.Clear();
-                foreach (MinorBreakable item in minorList)
+                if (cold) CollectEnvironmentSceneObjects(environmentState.minorList);
+                environmentState.minorList.RemoveAll(item => item == null);
+                environmentState.environmentFrozenIdLiveScratch.Clear();
+                foreach (MinorBreakable item in environmentState.minorList)
                     if (item != null)
                     {
-                        environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
+                        environmentState.environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
                         FreezeEnvironmentId(EnvironmentMinor, item);
                     }
                 PruneFrozenEnvironmentIds(EnvironmentMinor);
             }
             else if (kind == EnvironmentMajor)
             {
-                if (cold) CollectEnvironmentSceneObjects(majorList);
-                majorList.RemoveAll(item => item == null);
-                environmentFrozenIdLiveScratch.Clear();
-                foreach (MajorBreakable item in majorList)
+                if (cold) CollectEnvironmentSceneObjects(environmentState.majorList);
+                environmentState.majorList.RemoveAll(item => item == null);
+                environmentState.environmentFrozenIdLiveScratch.Clear();
+                foreach (MajorBreakable item in environmentState.majorList)
                     if (item != null)
                     {
-                        environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
+                        environmentState.environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
                         FreezeEnvironmentId(EnvironmentMajor, item);
                     }
                 PruneFrozenEnvironmentIds(EnvironmentMajor);
             }
             else if (kind == EnvironmentObject)
             {
-                if (cold) CollectEnvironmentSceneObjects(breakableList);
-                breakableList.RemoveAll(item => item == null);
-                environmentFrozenIdLiveScratch.Clear();
-                foreach (BreakableObject item in breakableList)
+                if (cold) CollectEnvironmentSceneObjects(environmentState.breakableList);
+                environmentState.breakableList.RemoveAll(item => item == null);
+                environmentState.environmentFrozenIdLiveScratch.Clear();
+                foreach (BreakableObject item in environmentState.breakableList)
                     if (item != null)
                     {
-                        environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
+                        environmentState.environmentFrozenIdLiveScratch.Add(item.GetInstanceID());
                         FreezeEnvironmentId(EnvironmentObject, item);
                     }
                 PruneFrozenEnvironmentIds(EnvironmentObject);
             }
             else if (kind == EnvironmentTableSpawn)
             {
-                if (cold) CollectEnvironmentSceneObjects(tableList);
-                tableList.RemoveAll(item => item == null);
+                if (cold) CollectEnvironmentSceneObjects(environmentState.tableList);
+                environmentState.tableList.RemoveAll(item => item == null);
             }
             // R6-P14 (plan 9.4 step 6 "index updates by dirty marks, not full walks"):
             // the same single scene walk that fills the list also seeds the id -> object
@@ -823,11 +823,11 @@ namespace EtgMultiplayer
             // room lookup - for every element.  Measured list-walk items are reported next
             // to the seeded entries, so the saving is a number, not a claim.
             // R4 诊断：本层该 kind 的冻结表刚建齐 —— 三类都重建过之后打一次 ENV-IDS（每层一次）。
-            environmentKindsRebuiltMask |= (byte)(1 << kind);
-            if (!environmentIdsDumped && (environmentKindsRebuiltMask & 0x0e) == 0x0e)
+            environmentState.environmentKindsRebuiltMask |= (byte)(1 << kind);
+            if (!environmentState.environmentIdsDumped && (environmentState.environmentKindsRebuiltMask & 0x0e) == 0x0e)
             {
-                environmentIdsDumped = true;
-                environmentIdsWarmPending = false;
+                environmentState.environmentIdsDumped = true;
+                environmentState.environmentIdsWarmPending = false;
                 DumpEnvironmentIds(false);
             }
             SeedEnvironmentKindIndex(kind);
@@ -836,30 +836,30 @@ namespace EtgMultiplayer
 
         private void CollectEnvironmentSceneObjects<T>(List<T> target) where T : Component
         {
-            foreach (T item in target) environmentSceneObjects.Remove(item);
+            foreach (T item in target) environmentState.environmentSceneObjects.Remove(item);
             target.Clear();
             GameManager gm = GameManager.Instance;
             if (gm != null && gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null)
                 foreach (RoomHandler room in gm.Dungeon.data.rooms)
                     if (room.hierarchyParent != null)
                         foreach (T item in room.hierarchyParent.GetComponentsInChildren<T>(true))
-                            if (item != null && environmentSceneObjects.Add(item)) target.Add(item);
+                            if (item != null && environmentState.environmentSceneObjects.Add(item)) target.Add(item);
             foreach (T item in UnityEngine.Object.FindObjectsOfType<T>())
-                if (item != null && environmentSceneObjects.Add(item)) target.Add(item);
+                if (item != null && environmentState.environmentSceneObjects.Add(item)) target.Add(item);
         }
 
         private void FreezeGeneratedEnvironmentIdentities()
         {
             // Native Break may move a prop before its postfix publishes. Register the
             // completed scene, including inactive rooms, before gameplay can do that.
-            CollectEnvironmentSceneObjects(minorList);
-            CollectEnvironmentSceneObjects(majorList);
-            CollectEnvironmentSceneObjects(breakableList);
-            CollectEnvironmentSceneObjects(tableList);
-            foreach (MinorBreakable item in minorList) FreezeEnvironmentId(EnvironmentMinor, item);
-            foreach (MajorBreakable item in majorList) FreezeEnvironmentId(EnvironmentMajor, item);
-            foreach (BreakableObject item in breakableList) FreezeEnvironmentId(EnvironmentObject, item);
-            foreach (FlippableCover item in tableList) TableId(item);
+            CollectEnvironmentSceneObjects(environmentState.minorList);
+            CollectEnvironmentSceneObjects(environmentState.majorList);
+            CollectEnvironmentSceneObjects(environmentState.breakableList);
+            CollectEnvironmentSceneObjects(environmentState.tableList);
+            foreach (MinorBreakable item in environmentState.minorList) FreezeEnvironmentId(EnvironmentMinor, item);
+            foreach (MajorBreakable item in environmentState.majorList) FreezeEnvironmentId(EnvironmentMajor, item);
+            foreach (BreakableObject item in environmentState.breakableList) FreezeEnvironmentId(EnvironmentObject, item);
+            foreach (FlippableCover item in environmentState.tableList) TableId(item);
             if (StaticReferenceManager.AllChests != null)
             {
                 for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
@@ -868,14 +868,14 @@ namespace EtgMultiplayer
             RewardPedestal[] pedestals = UnityEngine.Object.FindObjectsOfType<RewardPedestal>();
             for (int i = 0; i < pedestals.Length; i++)
                 FreezeEnvironmentId(EnvironmentPedestal, pedestals[i]);
-            environmentIndexMissingUntil.Clear();
+            environmentState.environmentIndexMissingUntil.Clear();
             for (byte kind = EnvironmentMinor; kind <= EnvironmentTableSpawn; kind++)
             {
-                environmentKindWarm[kind] = true;
+                environmentState.environmentKindWarm[kind] = true;
                 SeedEnvironmentKindIndex(kind);
             }
-            LogBoth("DUNGEON-OBJECTS registered minor=" + minorList.Count + " major=" + majorList.Count
-                + " breakable=" + breakableList.Count + " tables=" + tableList.Count);
+            LogBoth("DUNGEON-OBJECTS registered minor=" + environmentState.minorList.Count + " major=" + environmentState.majorList.Count
+                + " breakable=" + environmentState.breakableList.Count + " tables=" + environmentState.tableList.Count);
         }
 
         private void SeedEnvironmentKindIndex(byte kind)
@@ -883,45 +883,45 @@ namespace EtgMultiplayer
             int seeded = 0;
             if (kind == EnvironmentMinor)
             {
-                for (int i = 0; i < minorList.Count; i++)
+                for (int i = 0; i < environmentState.minorList.Count; i++)
                 {
-                    MinorBreakable item = minorList[i];
+                    MinorBreakable item = environmentState.minorList[i];
                     if (item == null) continue;
                     if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
                 }
             }
             else if (kind == EnvironmentMajor)
             {
-                for (int i = 0; i < majorList.Count; i++)
+                for (int i = 0; i < environmentState.majorList.Count; i++)
                 {
-                    MajorBreakable item = majorList[i];
+                    MajorBreakable item = environmentState.majorList[i];
                     if (item == null || IsExcludedMajorBreakable(item)) continue;
                     if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
                 }
             }
             else if (kind == EnvironmentObject)
             {
-                for (int i = 0; i < breakableList.Count; i++)
+                for (int i = 0; i < environmentState.breakableList.Count; i++)
                 {
-                    BreakableObject item = breakableList[i];
+                    BreakableObject item = environmentState.breakableList[i];
                     if (item == null) continue;
                     if (IndexEnvironmentObject(EnvironmentId(kind, item), item)) seeded++;
                 }
             }
             else if (kind == EnvironmentTableSpawn)
             {
-                for (int i = 0; i < tableList.Count; i++)
+                for (int i = 0; i < environmentState.tableList.Count; i++)
                 {
-                    FlippableCover item = tableList[i];
+                    FlippableCover item = environmentState.tableList[i];
                     if (item == null) continue;
                     if (IndexEnvironmentObject(TableId(item), item))
                     {
-                        environmentTableIdByInstance[item.GetInstanceID()] = TableId(item);
+                        environmentState.environmentTableIdByInstance[item.GetInstanceID()] = TableId(item);
                         seeded++;
                     }
                 }
             }
-            environmentIdIndexSeeded += seeded;
+            environmentState.environmentIdIndexSeeded += seeded;
         }
 
         // 解析失败**为什么**失败：每个 id 只记一行、全局最多 `EnvironmentMissLogCap` 行。
@@ -932,20 +932,20 @@ namespace EtgMultiplayer
         //   listLive=0       ⇒ 同类活体一个都没有；nearest=none ⇒ 3 单位内没有活体。
         private void LogEnvironmentResolveMiss(int id, byte kind, Vector2 position)
         {
-            environmentResolveMisses++;
-            if (environmentMissLoggedIds.Count >= EnvironmentMissLogCap || environmentMissLoggedIds.Contains(id)) return;
-            environmentMissLoggedIds.Add(id);
+            environmentState.environmentResolveMisses++;
+            if (environmentState.environmentMissLoggedIds.Count >= EnvironmentMissLogCap || environmentState.environmentMissLoggedIds.Contains(id)) return;
+            environmentState.environmentMissLoggedIds.Add(id);
             EnvironmentState state;
-            bool ledgerDestroyed = environmentStates.TryGetValue(id, out state) && state != null && state.destroyed;
+            bool ledgerDestroyed = environmentState.environmentStates.TryGetValue(id, out state) && state != null && state.destroyed;
             // 诊断修正（第 20 轮）：旧字段读的是"尾部分支刚写进缓存"，恒为 1、没有信息量；
             // 真正要报的是"这条 id 曾有过负缓存条目、但已经过期"（= 重试间隔超过 0.5s 的缓存窗口）。
-            bool cacheExpired = environmentResolveCacheExpired;
-            float nearest = environmentResolveNearestX1000 < 0 ? -1f : environmentResolveNearestX1000 / 1000f;
-            LogBoth("ENV-MISS id=" + id + " kind=" + kind + " src=" + EnvironmentSourceName(environmentResolveSource)
+            bool cacheExpired = environmentState.environmentResolveCacheExpired;
+            float nearest = environmentState.environmentResolveNearestX1000 < 0 ? -1f : environmentState.environmentResolveNearestX1000 / 1000f;
+            LogBoth("ENV-MISS id=" + id + " kind=" + kind + " src=" + EnvironmentSourceName(environmentState.environmentResolveSource)
                 + " ledgerDestroyed=" + (ledgerDestroyed ? 1 : 0)
-                + " indexStale=" + (environmentResolveIndexStale ? 1 : 0)
+                + " indexStale=" + (environmentState.environmentResolveIndexStale ? 1 : 0)
                 + " cacheExpired=" + (cacheExpired ? 1 : 0)
-                + " listLive=" + environmentResolveListLive + " nearest="
+                + " listLive=" + environmentState.environmentResolveListLive + " nearest="
                 + (nearest < 0f ? "none" : nearest.ToString("0.###")));
             DumpEnvironmentIdDetail(id, kind, position);
         }
@@ -961,41 +961,41 @@ namespace EtgMultiplayer
         // 上限：调用点已按 id 限流（`environmentMissLoggedIds`，每层 ≤8 条），且本函数不分配新集合。
         private void DumpEnvironmentIdDetail(int missId, byte kind, Vector2 position)
         {
-            environmentIdDetailDumps++;
-            environmentIdDetailSeen.Clear();
-            environmentIdDetailDupes.Clear();
+            environmentState.environmentIdDetailDumps++;
+            environmentState.environmentIdDetailSeen.Clear();
+            environmentState.environmentIdDetailDupes.Clear();
             int live = 0, liveFrozen = 0, frozenForKind = 0, sameId = 0, near = 0;
-            foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentFrozenIdByInstance)
+            foreach (KeyValuePair<int, FrozenEnvironmentId> pair in environmentState.environmentFrozenIdByInstance)
                 if (pair.Value != null && pair.Value.kind == kind && pair.Value.id > 0) frozenForKind++;
             StringBuilder sb = new StringBuilder(160);
             if (kind == EnvironmentMinor)
             {
-                for (int i = 0; i < minorList.Count; i++)
-                    NoteEnvironmentIdDetail(minorList[i], missId, kind, position, sb,
+                for (int i = 0; i < environmentState.minorList.Count; i++)
+                    NoteEnvironmentIdDetail(environmentState.minorList[i], missId, kind, position, sb,
                         ref live, ref liveFrozen, ref sameId, ref near);
             }
             else if (kind == EnvironmentMajor)
             {
-                for (int i = 0; i < majorList.Count; i++)
-                    NoteEnvironmentIdDetail(majorList[i], missId, kind, position, sb,
+                for (int i = 0; i < environmentState.majorList.Count; i++)
+                    NoteEnvironmentIdDetail(environmentState.majorList[i], missId, kind, position, sb,
                         ref live, ref liveFrozen, ref sameId, ref near);
             }
             else if (kind == EnvironmentObject)
             {
-                for (int i = 0; i < breakableList.Count; i++)
-                    NoteEnvironmentIdDetail(breakableList[i], missId, kind, position, sb,
+                for (int i = 0; i < environmentState.breakableList.Count; i++)
+                    NoteEnvironmentIdDetail(environmentState.breakableList[i], missId, kind, position, sb,
                         ref live, ref liveFrozen, ref sameId, ref near);
             }
             else if (kind == EnvironmentTableSpawn)
             {
-                for (int i = 0; i < tableList.Count; i++)
-                    NoteEnvironmentIdDetail(tableList[i], missId, kind, position, sb,
+                for (int i = 0; i < environmentState.tableList.Count; i++)
+                    NoteEnvironmentIdDetail(environmentState.tableList[i], missId, kind, position, sb,
                         ref live, ref liveFrozen, ref sameId, ref near);
             }
             LogBoth("ENV-IDS-DETAIL floor=" + myFloor + " kind=" + kind + " missId=" + missId
                 + " missAt=(" + position.x.ToString("0.#") + "," + position.y.ToString("0.#") + ")"
                 + " live=" + live + " frozen=" + frozenForKind + " liveFrozen=" + liveFrozen
-                + " sameId=" + sameId + " dups=" + environmentIdDetailDupes.Count
+                + " sameId=" + sameId + " dups=" + environmentState.environmentIdDetailDupes.Count
                 + " near8=[" + sb.ToString() + "]");
         }
 
@@ -1008,12 +1008,12 @@ namespace EtgMultiplayer
             if (item == null || item.transform == null) return;
             live++;
             FrozenEnvironmentId frozen;
-            if (environmentFrozenIdByInstance.TryGetValue(item.GetInstanceID(), out frozen)
+            if (environmentState.environmentFrozenIdByInstance.TryGetValue(item.GetInstanceID(), out frozen)
                 && frozen != null && frozen.kind == kind && frozen.id > 0) liveFrozen++;
             int id = EnvironmentId(kind, item);
             if (id == missId) sameId++;
-            if (!environmentIdDetailSeen.Add(id) && !environmentIdDetailDupes.Contains(id))
-                environmentIdDetailDupes.Add(id);
+            if (!environmentState.environmentIdDetailSeen.Add(id) && !environmentState.environmentIdDetailDupes.Contains(id))
+                environmentState.environmentIdDetailDupes.Add(id);
             Vector3 p = item.transform.position;
             if (((Vector2)p - position).sqrMagnitude > EnvironmentIdDetailNearSq) return;
             if (near >= EnvironmentIdDetailNearCap) return;
@@ -1024,50 +1024,50 @@ namespace EtgMultiplayer
 
         private Component SearchEnvironmentLists(int id, byte kind, Vector2 position)
         {
-            if (kind >= environmentKindWarm.Length || !environmentKindWarm[kind]) return null;
+            if (kind >= environmentState.environmentKindWarm.Length || !environmentState.environmentKindWarm[kind]) return null;
             if (kind == EnvironmentMinor)
             {
                 // Frozen IDs survive native drift. A missing prop must never
                 // resolve to its neighbor; distance is diagnostic only.
                 float distance = 3f;
-                for (int i = 0; i < minorList.Count; i++)
+                for (int i = 0; i < environmentState.minorList.Count; i++)
                 {
-                    MinorBreakable item = minorList[i];
-                    if (item == null) { environmentSceneObjects.Remove(item); minorList.RemoveAt(i--); continue; }
-                    environmentListWalkItems++;
+                    MinorBreakable item = environmentState.minorList[i];
+                    if (item == null) { environmentState.environmentSceneObjects.Remove(item); environmentState.minorList.RemoveAt(i--); continue; }
+                    environmentState.environmentListWalkItems++;
                     if (EnvironmentId(kind, item) == id) return item;
                     if (!item.enabled || item.IsBroken) continue;
-                    environmentResolveListLive++;
+                    environmentState.environmentResolveListLive++;
                     float d = ((Vector2)item.transform.position - position).sqrMagnitude;
                     if (d <= distance * distance)
                     {
                         distance = Mathf.Sqrt(d);
-                        environmentResolveNearestX1000 = (int)(distance * 1000f);
+                        environmentState.environmentResolveNearestX1000 = (int)(distance * 1000f);
                     }
                 }
                 return null;
             }
             if (kind == EnvironmentMajor)
             {
-                for (int i = 0; i < majorList.Count; i++)
+                for (int i = 0; i < environmentState.majorList.Count; i++)
                 {
-                    MajorBreakable item = majorList[i];
-                    if (item == null) { environmentSceneObjects.Remove(item); majorList.RemoveAt(i--); continue; }
+                    MajorBreakable item = environmentState.majorList[i];
+                    if (item == null) { environmentState.environmentSceneObjects.Remove(item); environmentState.majorList.RemoveAt(i--); continue; }
                     if (IsExcludedMajorBreakable(item)) continue;
-                    environmentListWalkItems++;
-                    environmentResolveListLive++;
+                    environmentState.environmentListWalkItems++;
+                    environmentState.environmentResolveListLive++;
                     if (EnvironmentId(kind, item) == id) return item;
                 }
                 return null;
             }
             if (kind == EnvironmentObject)
             {
-                for (int i = 0; i < breakableList.Count; i++)
+                for (int i = 0; i < environmentState.breakableList.Count; i++)
                 {
-                    BreakableObject item = breakableList[i];
-                    if (item == null) { environmentSceneObjects.Remove(item); breakableList.RemoveAt(i--); continue; }
-                    environmentListWalkItems++;
-                    environmentResolveListLive++;
+                    BreakableObject item = environmentState.breakableList[i];
+                    if (item == null) { environmentState.environmentSceneObjects.Remove(item); environmentState.breakableList.RemoveAt(i--); continue; }
+                    environmentState.environmentListWalkItems++;
+                    environmentState.environmentResolveListLive++;
                     if (EnvironmentId(kind, item) == id) return item;
                 }
                 return null;
@@ -1080,13 +1080,13 @@ namespace EtgMultiplayer
                 FlippableCover nearest = null;
                 FlippableCover anyMatch = null;
                 float distance = float.MaxValue;
-                for (int i = 0; i < tableList.Count; i++)
+                for (int i = 0; i < environmentState.tableList.Count; i++)
                 {
-                    FlippableCover cover = tableList[i];
-                    if (cover == null) { environmentSceneObjects.Remove(cover); tableList.RemoveAt(i--); continue; }
+                    FlippableCover cover = environmentState.tableList[i];
+                    if (cover == null) { environmentState.environmentSceneObjects.Remove(cover); environmentState.tableList.RemoveAt(i--); continue; }
                     // 诊断修正（第 20 轮）：桌分支此前不给 `listLive` 计数 ⇒ ENV-MISS 里桌类恒报 0。
                     // （`environmentListWalkItems` 在桌分支依旧不计：那是既有读数口径，不改。）
-                    environmentResolveListLive++;
+                    environmentState.environmentResolveListLive++;
                     if (TableId(cover) != id) continue;
                     if (anyMatch == null) anyMatch = cover;
                     float d = ((Vector2)cover.transform.position - position).sqrMagnitude;
@@ -1121,8 +1121,8 @@ namespace EtgMultiplayer
         private bool IndexEnvironmentObject(int id, Component component)
         {
             if (id <= 0 || component == null) return false;
-            if (environmentIndex.Count >= EnvironmentIndexCapacity) environmentIndex.Clear();
-            environmentIndex[id] = component;
+            if (environmentState.environmentIndex.Count >= EnvironmentIndexCapacity) environmentState.environmentIndex.Clear();
+            environmentState.environmentIndex[id] = component;
             return true;
         }
 
@@ -1132,39 +1132,39 @@ namespace EtgMultiplayer
         // (counted as environmentIndexStale) and the new id waited for a scene rebuild.
         private string DescribeEnvironmentIndex()
         {
-            return "hit" + environmentIndexHits + "/ms" + environmentIndexMisses + "/st" + environmentIndexStale
-                + ":rb" + environmentIndexRebuilds + "/sc" + environmentIndexScans
-                + ":seed" + environmentIdIndexSeeded + ":walk" + environmentListWalkItems
-                + ":tre" + environmentTableReindexes
-                + ":live" + environmentIndex.Count
+            return "hit" + environmentState.environmentIndexHits + "/ms" + environmentState.environmentIndexMisses + "/st" + environmentState.environmentIndexStale
+                + ":rb" + environmentState.environmentIndexRebuilds + "/sc" + environmentState.environmentIndexScans
+                + ":seed" + environmentState.environmentIdIndexSeeded + ":walk" + environmentState.environmentListWalkItems
+                + ":tre" + environmentState.environmentTableReindexes
+                + ":live" + environmentState.environmentIndex.Count
                 // 身份锚定的读数：`fz` = 本层冻结了几个对象、`fzHit` = 有多少次命中冻结值、
                 // `fzP` = 重建时清掉多少、`fzOv` = 容量溢出次数（应为 0）、`rmiss` = 解析 miss 次数。
-                + ":fz" + environmentFrozenIdByInstance.Count + "/" + environmentFrozenIdHits
-                + ":fzP" + environmentFrozenIdPruned + ":fzOv" + environmentFrozenIdOverflows
-                + ":rmiss" + environmentResolveMisses
+                + ":fz" + environmentState.environmentFrozenIdByInstance.Count + "/" + environmentState.environmentFrozenIdHits
+                + ":fzP" + environmentState.environmentFrozenIdPruned + ":fzOv" + environmentState.environmentFrozenIdOverflows
+                + ":rmiss" + environmentState.environmentResolveMisses
                 // 第 20 轮新增：`trk` = 推桌上报器迁移过的键数（R1 生效的直接证据）、
                 // `rgive` = 排队重放被掐掉的热循环次数（R3）。
-                + ":trk" + tableReKeys + ":rgive" + environmentReplaysGaveUp
+                + ":trk" + tableReKeys + ":rgive" + environmentState.environmentReplaysGaveUp
                 // 第 22 轮：`tfr` = 排空循环里被改写 id 后成功处理的翻桌包数（R4b 生效的直接证据）、
                 // `tfg` = 翻桌包被放弃的条数（R4c）。
-                + ":tfr" + tableFlipsReKeyed + ":tfg" + tableFlipsGaveUp
+                + ":tfr" + tableFlipsReKeyed + ":tfg" + environmentState.tableFlipsGaveUp
                 // 第 22 轮：`idsSkip` = 因为扫描预算一直不够而"带 skipped=budget 照打"的层数。
-                + ":idsSkip" + environmentIdsDumpSkips
+                + ":idsSkip" + environmentState.environmentIdsDumpSkips
                 // 第 26 轮：**环境请求（client→host）链路**的定向读数 —— 用于定位"客户端打碎物件在某端不收敛"
                 // （environment 档稳定红）。`rsnd`=重发次数、`rept`=过期次数、`rack`=收到 ACK 次数、
                 // `runk`=host 回 Unknown、`radm`=host 受理并应用（含去重）、`rdup`=重复请求数、`rackS`=host 发出 ACK 数。
-                + ":r" + environmentRequestRetries + ":rept" + environmentRequestExpired
-                + ":rq" + environmentRequestsApplied + ":rdup" + environmentRequestDuplicates
-                + ":radm" + environmentRequestsDeferred + ":runk" + environmentRequestUnknown
-                + ":rack" + environmentRequestAcks + ":rackS" + environmentAcksSent
+                + ":r" + environmentState.environmentRequestRetries + ":rept" + environmentState.environmentRequestExpired
+                + ":rq" + environmentState.environmentRequestsApplied + ":rdup" + environmentState.environmentRequestDuplicates
+                + ":radm" + environmentState.environmentRequestsDeferred + ":runk" + environmentState.environmentRequestUnknown
+                + ":rack" + environmentState.environmentRequestAcks + ":rackS" + environmentState.environmentAcksSent
                 // 第 26 轮追加：把 Unknown 的**两个来源**分开 —— `runkN`=受理期"查不到/已终态"直接回 Unknown
                 // （`ReplyEnvironmentTerminalState` 的非终态分支，`environmentUnknownReplies`）、
                 // `rstale`=隔离重检（epoch/floor/generation 不匹配）、`rnoWork`=受理期"无需干活"命中次数。
-                + ":runkN" + environmentUnknownReplies + ":rnwBusy" + environmentResolveBusyReplies + ":idd" + environmentIdDetailDumps + ":rstale" + environmentRequestsStale
-                + ":rnoWork" + environmentTerminalAtAdmission
+                + ":runkN" + environmentState.environmentUnknownReplies + ":rnwBusy" + environmentState.environmentResolveBusyReplies + ":idd" + environmentState.environmentIdDetailDumps + ":rstale" + environmentState.environmentRequestsStale
+                + ":rnoWork" + environmentState.environmentTerminalAtAdmission
                 // 第 26 轮：`rnwMiss` = `AnswersWithoutWork` 因**负缓存**命中的次数（对象其实还在、只是漂移）
                 // —— 若这数 >0 且 Unknown 与之吻合，即坐实"漂移物体被毒化"这条根因。
-                + ":rnwMiss" + environmentNoWorkMissingCache;
+                + ":rnwMiss" + environmentState.environmentNoWorkMissingCache;
         }
 
         private void ReindexTableAfterMove(FlippableCover cover)
@@ -1172,7 +1172,7 @@ namespace EtgMultiplayer
             if (cover == null) return;
             int id = TableId(cover);
             // Movement does not invalidate identity. Refresh only the lookup entry.
-            if (id > 0 && IndexEnvironmentObject(id, cover)) environmentTableReindexes++;
+            if (id > 0 && IndexEnvironmentObject(id, cover)) environmentState.environmentTableReindexes++;
         }
     }
 }

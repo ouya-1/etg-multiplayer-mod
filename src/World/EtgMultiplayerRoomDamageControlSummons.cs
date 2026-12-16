@@ -1949,7 +1949,7 @@ namespace EtgMultiplayer
                 && (primary.CurrentRoom == __1
                     || ((Vector2)primary.CenterPosition - __0).sqrMagnitude <= 4096f);
             if (!MasteryHiddenFloorRules.ShouldSendClientRadialSlowRequest(
-                plugin.IsClient, plugin.sessionStarted, plugin.replayingTrap, __1 != null, withinRange))
+                plugin.IsClient, plugin.sessionStarted, plugin.environmentState.replayingTrap, __1 != null, withinRange))
             {
                 return;
             }

@@ -54,10 +54,10 @@ namespace EtgMultiplayer
             plugin.hostShopStealableState[id] = stealable;
             byte action = stealable ? ShopStealableOnTrapAction : ShopStealableOffTrapAction;
             EnvironmentState state;
-            if (!plugin.environmentStates.TryGetValue(id, out state))
+            if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = __instance.transform.position };
-                plugin.environmentStates[id] = state;
+                plugin.environmentState.environmentStates[id] = state;
             }
             state.kind = EnvironmentTrap;
             state.position = __instance.transform.position;

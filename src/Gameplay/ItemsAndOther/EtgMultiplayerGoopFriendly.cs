@@ -86,7 +86,7 @@ namespace EtgMultiplayer
             friendlyGoopDoers.Clear();
             goopHostHadActiveCells = false;
             goopZeroCheckAt = 0f;
-            goopLastZeroCheckProactiveOffers = goopBaselineProactiveOffers;
+            goopLastZeroCheckProactiveOffers = goopState.goopBaselineProactiveOffers;
         }
 
         private void TickGoopPostBurstConvergence()
@@ -104,15 +104,15 @@ namespace EtgMultiplayer
             }
             if (!goopHostHadActiveCells) return;
             goopHostHadActiveCells = false;
-            if (goopBaselineProactiveOffers != goopLastZeroCheckProactiveOffers
+            if (goopState.goopBaselineProactiveOffers != goopLastZeroCheckProactiveOffers
                 && goopCutStage == GoopCutStageIdle
-                && !goopProactiveCutPending
-                && goopBatch.Count == 0
-                && now - goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
+                && !goopState.goopProactiveCutPending
+                && goopState.goopBatch.Count == 0
+                && now - goopState.goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
             {
-                goopLastZeroCheckProactiveOffers = goopBaselineProactiveOffers;
-                goopBaselineProactiveAt = now;
-                goopBaselineProactiveOffers++;
+                goopLastZeroCheckProactiveOffers = goopState.goopBaselineProactiveOffers;
+                goopState.goopBaselineProactiveAt = now;
+                goopState.goopBaselineProactiveOffers++;
                 LogBoth("Goop drained to zero after burst: offering 0-cell convergence baseline");
                 QueueGoopProactiveCutOffer();
             }
@@ -137,9 +137,9 @@ namespace EtgMultiplayer
             var map = GoopNativeCells(manager);
             DeadlyDeadlyGoopManager.GoopPositionData resident;
             if (map == null || !map.TryGetValue(cell, out resident) || resident == null
-                || (goopAddObservation.refreshed != null && !ReferenceEquals(resident, goopAddObservation.refreshed))) return;
+                || (goopState.goopAddObservation.refreshed != null && !ReferenceEquals(resident, goopState.goopAddObservation.refreshed))) return;
             bool friendly = hosting ? goopFriendlyAuthorDepth > 0 : goopApplyingFriendly;
-            goopAddObservation.ownershipChanged = SetFriendlyGoopCell(manager, cell, friendly);
+            goopState.goopAddObservation.ownershipChanged = SetFriendlyGoopCell(manager, cell, friendly);
         }
 
         private void TrackFriendlyGoopCellRemove(DeadlyDeadlyGoopManager manager, IntVector2 cell)

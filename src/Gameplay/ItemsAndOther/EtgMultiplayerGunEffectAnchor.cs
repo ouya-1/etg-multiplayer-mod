@@ -10,7 +10,7 @@ namespace EtgMultiplayer
             anchor = null;
             visible = false;
             RemoteGunVisual visual;
-            var visuals = secondary ? remoteSecondaryGunVisuals : remoteGunVisuals;
+            var visuals = secondary ? weaponsState.remoteSecondaryGunVisuals : weaponsState.remoteGunVisuals;
             if (!visuals.TryGetValue(slot, out visual) || visual.go == null || visual.sprite == null
                 || !visual.drawReady || visual.gunId != gunId) return false;
             anchor = visual.go.transform;

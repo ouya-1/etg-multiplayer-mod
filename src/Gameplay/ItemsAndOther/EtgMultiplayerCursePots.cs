@@ -159,7 +159,7 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentMinor, minor);
             if (!cursePotStates.Remove(id)) return;
             ClearPendingEnvironmentRequestsForObject(id);
-            pendingEnvironmentSends.RemoveAll(delegate(byte[] packet)
+            environmentState.pendingEnvironmentSends.RemoveAll(delegate(byte[] packet)
             {
                 return packet[25] == EnvironmentCursePot && BitConverter.ToInt32(packet, 8) == id;
             });

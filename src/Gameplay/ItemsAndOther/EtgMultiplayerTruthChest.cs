@@ -55,7 +55,7 @@ namespace EtgMultiplayer
         private byte ApplyTruthChestRequest(int id)
         {
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state)
+            if (environmentState.environmentStates.TryGetValue(id, out state)
                 && (state.destroyed || state.lastStatus == EnvironmentOpened
                     || state.lastStatus == EnvironmentChestCarried))
             {
@@ -78,10 +78,10 @@ namespace EtgMultiplayer
         {
             int id = EnvironmentId(EnvironmentChest, chest);
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentChest, position = chest.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             if (state.lastStatus == EnvironmentChestCarried) return;
             state.truthChest = true;
@@ -130,7 +130,7 @@ namespace EtgMultiplayer
             if (chest == null || !chest.IsTruthChest || chest.IsBroken) return;
             int id = EnvironmentId(EnvironmentChest, chest);
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state)
+            if (environmentState.environmentStates.TryGetValue(id, out state)
                 && (state.lastStatus == EnvironmentTruthChestUnsealed || state.lastStatus == EnvironmentOpened))
                 ApplyTruthChestUnseal(chest);
         }

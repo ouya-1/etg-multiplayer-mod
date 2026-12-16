@@ -81,7 +81,7 @@ namespace EtgMultiplayer
         {
             Gun gun = owner == null ? null : (hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun);
             TalkingGunWire.Frame frame = new TalkingGunWire.Frame { Slot = IsClient ? mySlot : (byte)0,
-                Flags = hand == 0 ? (byte)0 : TalkingGunWire.Secondary, EquipmentRevision = localEquipmentRevision };
+                Flags = hand == 0 ? (byte)0 : TalkingGunWire.Secondary, EquipmentRevision = weaponsState.localEquipmentRevision };
             TalkingGunSource source;
             if (gun != null && talkingGunSources.TryGetValue(gun, out source) && source.Box != null
                 && source.Modifier.talkPoint.gameObject.activeInHierarchy)

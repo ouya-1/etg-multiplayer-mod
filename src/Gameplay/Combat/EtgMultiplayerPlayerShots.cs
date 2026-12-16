@@ -1420,10 +1420,10 @@ namespace EtgMultiplayer
             bool secondary = body.remoteGunId != gunId && descriptor != null
                 && (descriptor.secondaryFlags & 1) != 0 && descriptor.secondaryGunId == gunId;
             RemoteSecondarySample sample;
-            bool sampled = remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor);
+            bool sampled = weaponsState.remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(descriptor);
             RemoteGunVisual visual;
             GameObject mount;
-            if ((secondary ? remoteSecondaryGunVisuals : remoteGunVisuals).TryGetValue(slot, out visual)
+            if ((secondary ? weaponsState.remoteSecondaryGunVisuals : weaponsState.remoteGunVisuals).TryGetValue(slot, out visual)
                 && visual.go != null && visual.gunId == gunId) mount = visual.go;
             else ghosts.TryGetValue(slot, out mount); // The fallback body can also be replaced during the wait.
             return new RemoteCasingTrigger {
@@ -1592,13 +1592,13 @@ namespace EtgMultiplayer
                 catch (Exception) { local = Vector3.zero; source = "none"; }
             }
             RemoteGunVisual visual;
-            if (secondaryHand != true && remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
+            if (secondaryHand != true && weaponsState.remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
             {
                 Transform root = visual.go.transform;
                 position = root.position + root.rotation * local;
                 return true;
             }
-            if (secondaryHand != false && remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
+            if (secondaryHand != false && weaponsState.remoteSecondaryGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.gunId == gunId)
             {
                 Transform root = visual.go.transform;
                 position = root.position + root.rotation * local;
@@ -1610,7 +1610,7 @@ namespace EtgMultiplayer
                 Peer peer = WeaponOwnerForSlot(slot);
                 Vector2 offset = peer != null ? peer.remoteGunOffset : Vector2.zero;
                 RemoteSecondarySample sample;
-                if (secondaryHand == true && remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(DescriptorFor(slot)))
+                if (secondaryHand == true && weaponsState.remoteSecondarySamples.TryGetValue(slot, out sample) && sample.Matches(DescriptorFor(slot)))
                     offset = sample.offset;
                 Vector3 rootPosition = ghost.transform.position + new Vector3(offset.x, offset.y, 0f);
                 position = rootPosition + Quaternion.Euler(0f, 0f, aimAngle) * local;

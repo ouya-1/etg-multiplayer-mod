@@ -23,20 +23,20 @@ namespace EtgMultiplayer
         // whose object is already terminal never reaches this queue at all.
         private void TickHostEnvironmentRequests(bool crestOnly = false)
         {
-            int attempts = Math.Min(HostEnvironmentRequestsPerFrame, pendingHostEnvironmentCount);
+            int attempts = Math.Min(HostEnvironmentRequestsPerFrame, environmentState.pendingHostEnvironmentCount);
             for (int budget = 0; budget < attempts; budget++)
             {
-                if (pendingHostEnvironmentCount == 0) return;
+                if (environmentState.pendingHostEnvironmentCount == 0) return;
                 HostEnvironmentQueue queue = null;
                 PendingEnvironmentRequest crestRequest = null;
                 int scanned = 0;
-                int total = pendingHostEnvironmentRequests.Count;
+                int total = environmentState.pendingHostEnvironmentRequests.Count;
                 while (scanned <= total && queue == null)
                 {
-                    if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
-                        pendingHostEnvironmentCursor = 0;
-                    if (pendingHostEnvironmentRequests.Count == 0) break;
-                    HostEnvironmentQueue candidate = pendingHostEnvironmentRequests[pendingHostEnvironmentCursor];
+                    if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
+                        environmentState.pendingHostEnvironmentCursor = 0;
+                    if (environmentState.pendingHostEnvironmentRequests.Count == 0) break;
+                    HostEnvironmentQueue candidate = environmentState.pendingHostEnvironmentRequests[environmentState.pendingHostEnvironmentCursor];
                     if (candidate.requests.Count > 0)
                     {
                         if (!crestOnly) { queue = candidate; break; }
@@ -48,26 +48,26 @@ namespace EtgMultiplayer
                             else candidate.requests.Enqueue(candidateRequest);
                         }
                         if (crestRequest != null) { queue = candidate; break; }
-                        pendingHostEnvironmentCursor++;
+                        environmentState.pendingHostEnvironmentCursor++;
                         scanned++;
                         continue;
                     }
-                    pendingHostEnvironmentRequests.RemoveAt(pendingHostEnvironmentCursor);
-                    if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
-                        pendingHostEnvironmentCursor = 0;
+                    environmentState.pendingHostEnvironmentRequests.RemoveAt(environmentState.pendingHostEnvironmentCursor);
+                    if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
+                        environmentState.pendingHostEnvironmentCursor = 0;
                     scanned++;
                 }
                 if (queue == null) return;
                 PendingEnvironmentRequest request = crestRequest ?? queue.requests.Dequeue();
-                pendingHostEnvironmentCount--;
-                pendingHostEnvironmentCursor++;
-                if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
-                    pendingHostEnvironmentCursor = 0;
+                environmentState.pendingHostEnvironmentCount--;
+                environmentState.pendingHostEnvironmentCursor++;
+                if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
+                    environmentState.pendingHostEnvironmentCursor = 0;
                 // The retained Peer can be rebound in place. Do not settle an old
                 // request (even as Unknown) against the new ledger or its in-flight count.
                 if (request.bigShotgunBinding != 0u && !CurrentBigShotgunOwner(request, queue.connection))
                 {
-                    environmentRequestsStale++;
+                    environmentState.environmentRequestsStale++;
                     continue;
                 }
                 // Isolation re-check at apply time: a request admitted before a floor
@@ -78,7 +78,7 @@ namespace EtgMultiplayer
                         && (queue.connection == null
                             || queue.connection.connectionGeneration != request.connectionGeneration)))
                 {
-                    environmentRequestsStale++;
+                    environmentState.environmentRequestsStale++;
                     if (queue.connection != null && queue.connection.environmentInFlight > 0)
                         queue.connection.environmentInFlight--;
                     if (request.crestOffering != null)
@@ -110,7 +110,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
                     {
                         queue.requests.Enqueue(request);
-                        pendingHostEnvironmentCount++;
+                        environmentState.pendingHostEnvironmentCount++;
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -131,7 +131,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
                     {
                         queue.requests.Enqueue(request);
-                        pendingHostEnvironmentCount++;
+                        environmentState.pendingHostEnvironmentCount++;
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -145,7 +145,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
                     {
                         queue.requests.Enqueue(request);
-                        pendingHostEnvironmentCount++;
+                        environmentState.pendingHostEnvironmentCount++;
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -160,7 +160,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy)
                     {
                         queue.requests.Enqueue(request);
-                        pendingHostEnvironmentCount++;
+                        environmentState.pendingHostEnvironmentCount++;
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -211,7 +211,7 @@ namespace EtgMultiplayer
                     if (!TryApplyQueuedEnvironmentTrapRequest(request, queue.connection.environmentLedger))
                     {
                         queue.requests.Enqueue(request);
-                        pendingHostEnvironmentCount++;
+                        environmentState.pendingHostEnvironmentCount++;
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -232,15 +232,15 @@ namespace EtgMultiplayer
 
         private void ResetEnvironmentScanBudget()
         {
-            environmentScansThisFrame = 0;
-            environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
+            environmentState.environmentScansThisFrame = 0;
+            environmentState.environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
         }
 
         // Remaining allowance for the dedicated replay paths; the general queue has its own drain budget.
         private bool EnvironmentReplayAllowed()
         {
-            if (environmentReplaysThisFrame <= 0 || !EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
-            environmentReplaysThisFrame--;
+            if (environmentState.environmentReplaysThisFrame <= 0 || !EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
+            environmentState.environmentReplaysThisFrame--;
             return true;
         }
 
@@ -252,28 +252,28 @@ namespace EtgMultiplayer
 
         private void DeferEnvironmentReplay(int id, byte[] packet, bool readyForUpdate = false)
         {
-            if (!pendingEnvironmentReplays.ContainsKey(id) && pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
-            if (!pendingEnvironmentReplays.ContainsKey(id)) environmentReplaysDeferred++;
-            pendingEnvironmentReplays[id] = (byte[])packet.Clone();
-            pendingEnvironmentReplayDeferredAt[id] = Time.unscaledTime;
+            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id) && environmentState.pendingEnvironmentReplays.Count >= EnvironmentIndexCapacity) return;
+            if (!environmentState.pendingEnvironmentReplays.ContainsKey(id)) environmentState.environmentReplaysDeferred++;
+            environmentState.pendingEnvironmentReplays[id] = (byte[])packet.Clone();
+            environmentState.pendingEnvironmentReplayDeferredAt[id] = Time.unscaledTime;
             // R3：记这一次尝试。首次排队开始一个"重放 episode"，随后的重排继续累加。
             int replayAttempts;
-            if (!pendingEnvironmentReplayAttempts.TryGetValue(id, out replayAttempts))
+            if (!environmentState.pendingEnvironmentReplayAttempts.TryGetValue(id, out replayAttempts))
             {
                 replayAttempts = 0;
-                pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;
+                environmentState.pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;
             }
-            pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;
-            pendingEnvironmentReplayAt[id] = Time.unscaledTime + (readyForUpdate ? 0f : EnvironmentReplayRetrySeconds);
-            if (pendingEnvironmentReplayAttempts[id] >= EnvironmentReplayMaxAttempts)
-                pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
+            environmentState.pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;
+            environmentState.pendingEnvironmentReplayAt[id] = Time.unscaledTime + (readyForUpdate ? 0f : EnvironmentReplayRetrySeconds);
+            if (environmentState.pendingEnvironmentReplayAttempts[id] >= EnvironmentReplayMaxAttempts)
+                environmentState.pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
             // Isolation identity at admission: the drain re-checks it before
             // replaying, so a packet parked before a floor change or a new
             // session can never be applied to the next world (review P1-02).
-            pendingEnvironmentReplayEpoch[id] = sessionEpoch;
-            pendingEnvironmentReplayFloor[id] = myFloor;
-            if (pendingEnvironmentReplays.Count > environmentReplaysPendingMax)
-                environmentReplaysPendingMax = pendingEnvironmentReplays.Count;
+            environmentState.pendingEnvironmentReplayEpoch[id] = sessionEpoch;
+            environmentState.pendingEnvironmentReplayFloor[id] = myFloor;
+            if (environmentState.pendingEnvironmentReplays.Count > environmentState.environmentReplaysPendingMax)
+                environmentState.environmentReplaysPendingMax = environmentState.pendingEnvironmentReplays.Count;
         }
 
         // 终态另走低频重放。普通状态至少给满时间和次数，再结束这一轮。
@@ -281,25 +281,25 @@ namespace EtgMultiplayer
         {
             int attempts;
             float first;
-            if (!pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)) return false;
-            if (!pendingEnvironmentReplayFirstAt.TryGetValue(id, out first)) return false;
+            if (!environmentState.pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)) return false;
+            if (!environmentState.pendingEnvironmentReplayFirstAt.TryGetValue(id, out first)) return false;
             if (attempts < EnvironmentReplayMaxAttempts) return false;
             return Time.unscaledTime - first >= EnvironmentReplayAttemptWindowSeconds;
         }
 
         private void EnvironmentReplayEpisodeClear(int id)
         {
-            pendingEnvironmentReplayAttempts.Remove(id);
-            pendingEnvironmentReplayFirstAt.Remove(id);
+            environmentState.pendingEnvironmentReplayAttempts.Remove(id);
+            environmentState.pendingEnvironmentReplayFirstAt.Remove(id);
         }
 
         private void ClearPendingEnvironmentReplay(int id)
         {
-            pendingEnvironmentReplays.Remove(id);
-            pendingEnvironmentReplayAt.Remove(id);
-            pendingEnvironmentReplayDeferredAt.Remove(id);
-            pendingEnvironmentReplayEpoch.Remove(id);
-            pendingEnvironmentReplayFloor.Remove(id);
+            environmentState.pendingEnvironmentReplays.Remove(id);
+            environmentState.pendingEnvironmentReplayAt.Remove(id);
+            environmentState.pendingEnvironmentReplayDeferredAt.Remove(id);
+            environmentState.pendingEnvironmentReplayEpoch.Remove(id);
+            environmentState.pendingEnvironmentReplayFloor.Remove(id);
             EnvironmentReplayEpisodeClear(id);
         }
 
@@ -308,36 +308,36 @@ namespace EtgMultiplayer
         // of landing in one.
         private void DrainEnvironmentReplays(int budget)
         {
-            if (ClientRecoveryEnvironmentHeld() || pendingEnvironmentReplays.Count == 0) return;
-            while (budget > 0 && pendingEnvironmentReplays.Count > 0)
+            if (ClientRecoveryEnvironmentHeld() || environmentState.pendingEnvironmentReplays.Count == 0) return;
+            while (budget > 0 && environmentState.pendingEnvironmentReplays.Count > 0)
             {
                 int id = 0;
                 bool ready = false;
-                foreach (int key in pendingEnvironmentReplays.Keys)
+                foreach (int key in environmentState.pendingEnvironmentReplays.Keys)
                 {
                     float due;
-                    if (pendingEnvironmentReplayAt.TryGetValue(key, out due) && Time.unscaledTime < due) continue;
+                    if (environmentState.pendingEnvironmentReplayAt.TryGetValue(key, out due) && Time.unscaledTime < due) continue;
                     id = key;
                     ready = true;
                     break;
                 }
                 if (!ready) return;
-                byte[] packet = pendingEnvironmentReplays[id];
-                pendingEnvironmentReplays.Remove(id);
-                pendingEnvironmentReplayAt.Remove(id);
-                pendingEnvironmentReplayDeferredAt.Remove(id);
+                byte[] packet = environmentState.pendingEnvironmentReplays[id];
+                environmentState.pendingEnvironmentReplays.Remove(id);
+                environmentState.pendingEnvironmentReplayAt.Remove(id);
+                environmentState.pendingEnvironmentReplayDeferredAt.Remove(id);
                 uint pendingEpoch;
                 int pendingFloor;
-                pendingEnvironmentReplayEpoch.TryGetValue(id, out pendingEpoch);
-                pendingEnvironmentReplayFloor.TryGetValue(id, out pendingFloor);
-                pendingEnvironmentReplayEpoch.Remove(id);
-                pendingEnvironmentReplayFloor.Remove(id);
+                environmentState.pendingEnvironmentReplayEpoch.TryGetValue(id, out pendingEpoch);
+                environmentState.pendingEnvironmentReplayFloor.TryGetValue(id, out pendingFloor);
+                environmentState.pendingEnvironmentReplayEpoch.Remove(id);
+                environmentState.pendingEnvironmentReplayFloor.Remove(id);
                 budget--;
                 // Isolation re-check: a replay parked before the floor changed
                 // must be dropped, not applied to the new floor's objects.
                 if (pendingEpoch != sessionEpoch || pendingFloor != myFloor)
                 {
-                    environmentReplaysStale++;
+                    environmentState.environmentReplaysStale++;
                     EnvironmentReplayEpisodeClear(id);
                     continue;
                 }
@@ -347,7 +347,7 @@ namespace EtgMultiplayer
                 if (kind == EnvironmentChest && !TryReplayBossRewardChestBirth(id)) done = false;
                 else if (status == EnvironmentSpawned && kind == EnvironmentChest) done = true;
                 else if (status == EnvironmentSpawned && kind == EnvironmentTableSpawn)
-                    done = TrySpawnFoldingTable(environmentStates[id]);
+                    done = TrySpawnFoldingTable(environmentState.environmentStates[id]);
                 else if (status == EnvironmentOpened && kind == EnvironmentChest)
                     done = TryReplayChestOpen(id, new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)));
                 else if (status == EnvironmentAlive && kind == EnvironmentMajor)
@@ -366,20 +366,20 @@ namespace EtgMultiplayer
                             || (kind == EnvironmentChest && (status == EnvironmentChestCarried
                                 || status == EnvironmentChestMimicTransformed || (packet[27] & 12) != 0))
                             || (kind == EnvironmentPedestal && status == EnvironmentBroken))
-                        && pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
+                        && environmentState.pendingEnvironmentReplayAttempts.TryGetValue(id, out attempts)
                         && attempts >= EnvironmentReplayMaxAttempts)
                     {
                         // Host snapshots repeat the same revision, so dropping an unresolved
                         // break here would make it permanently invisible to the deduplicator.
                         DeferEnvironmentReplay(id, packet);
-                        pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
+                        environmentState.pendingEnvironmentReplayAt[id] = Time.unscaledTime + EnvironmentTerminalReplayRetrySeconds;
                     }
                     else if (EnvironmentReplayEpisodeExhausted(id))
                     {
                         // R3：掐掉热循环（计数 + 首批 8 条一行日志，之后只计数）。
                         EnvironmentReplayEpisodeClear(id);
                         EnvironmentState unresolved;
-                        if (environmentStates.TryGetValue(id, out unresolved))
+                        if (environmentState.environmentStates.TryGetValue(id, out unresolved))
                         {
                             int shift = unresolved.snapshotReplayCycles < 4 ? unresolved.snapshotReplayCycles : 4;
                             float backoff = EnvironmentTerminalReplayRetrySeconds * (1 << shift);
@@ -388,10 +388,10 @@ namespace EtgMultiplayer
                             unresolved.snapshotReplayCycles++;
                             unresolved.replayOnSnapshotAt = Time.unscaledTime + backoff;
                         }
-                        environmentReplaysGaveUp++;
-                        if (environmentReplaysGiveUpLogged < EnvironmentReplayGiveUpLogCap)
+                        environmentState.environmentReplaysGaveUp++;
+                        if (environmentState.environmentReplaysGiveUpLogged < EnvironmentReplayGiveUpLogCap)
                         {
-                            environmentReplaysGiveUpLogged++;
+                            environmentState.environmentReplaysGiveUpLogged++;
                             LogBoth("ENV-REPLAY-GIVEUP id=" + id + " kind=" + kind + " status=" + status
                                 + " attempts=" + EnvironmentReplayMaxAttempts);
                         }
@@ -406,26 +406,26 @@ namespace EtgMultiplayer
 
         private bool EnvironmentScanAllowed()
         {
-            if (environmentScansThisFrame >= EnvironmentScansPerFrame)
+            if (environmentState.environmentScansThisFrame >= EnvironmentScansPerFrame)
             {
-                environmentScanBudgetHits++;
+                environmentState.environmentScanBudgetHits++;
                 return false;
             }
-            environmentScansThisFrame++;
+            environmentState.environmentScansThisFrame++;
             return true;
         }
 
         private void EnvironmentLogThrottled(string channel, string message)
         {
             float last;
-            if (environmentLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
+            if (environmentState.environmentLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
-                environmentLogSuppressed++;
+                environmentState.environmentLogSuppressed++;
                 return;
             }
-            environmentLogLast[channel] = Time.unscaledTime;
-            LogBoth(message + (environmentLogSuppressed > 0 ? " (+" + environmentLogSuppressed + " suppressed)" : ""));
-            environmentLogSuppressed = 0;
+            environmentState.environmentLogLast[channel] = Time.unscaledTime;
+            LogBoth(message + (environmentState.environmentLogSuppressed > 0 ? " (+" + environmentState.environmentLogSuppressed + " suppressed)" : ""));
+            environmentState.environmentLogSuppressed = 0;
         }
 
         // B-1（第 22 轮裁定）：`PathingTrapController` 读数 —— 本端每 2s 一行（口径同 `[env-vis trap]`，
@@ -435,18 +435,18 @@ namespace EtgMultiplayer
         private void LogPathingTrapVis()
         {
             if (!verboseLogs || !sessionStarted) return;
-            if (Time.unscaledTime - pathingTrapVisAt < 2f) return;
-            pathingTrapVisAt = Time.unscaledTime;
+            if (Time.unscaledTime - environmentState.pathingTrapVisAt < 2f) return;
+            environmentState.pathingTrapVisAt = Time.unscaledTime;
             Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
             if (dungeon == null || Dungeon.IsGenerating) return;
-            if (!ReferenceEquals(pathingTrapVisDungeon, dungeon) || pathingTrapVisCache == null)
+            if (!ReferenceEquals(environmentState.pathingTrapVisDungeon, dungeon) || environmentState.pathingTrapVisCache == null)
             {
-                pathingTrapVisDungeon = dungeon;
-                pathingTrapVisCache = UnityEngine.Object.FindObjectsOfType<PathingTrapController>();
+                environmentState.pathingTrapVisDungeon = dungeon;
+                environmentState.pathingTrapVisCache = UnityEngine.Object.FindObjectsOfType<PathingTrapController>();
             }
-            for (int i = 0; i < pathingTrapVisCache.Length; i++)
+            for (int i = 0; i < environmentState.pathingTrapVisCache.Length; i++)
             {
-                PathingTrapController trap = pathingTrapVisCache[i];
+                PathingTrapController trap = environmentState.pathingTrapVisCache[i];
                 if (trap == null) continue;
                 PathMover mover = trap.GetComponent<PathMover>();
                 if (mover == null) continue;
@@ -462,8 +462,9 @@ namespace EtgMultiplayer
                     + " nodes=" + (mover.Path != null && mover.Path.nodes != null ? mover.Path.nodes.Count : 0));
             }
         }
-        private sealed class EnvironmentReceipts
+        internal sealed class EnvironmentReceipts
         {
+            internal const int SlotCount = MaxPeers + 1;
             public Peer owner;
             public uint binding;
             public Guid attempt;
@@ -496,35 +497,35 @@ namespace EtgMultiplayer
 
         private void RefreshTerminalPeers()
         {
-            for (int i = 1; i < terminalPeers.Length; i++)
-                if (terminalPeers[i] != null) terminalPeers[i].active = false;
+            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
+                if (environmentState.terminalPeers[i] != null) environmentState.terminalPeers[i].active = false;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
             {
                 Peer peer = pair.Value;
                 int slot = peer.assignedSlot;
                 if (slot <= 0 || slot > MaxPeers || peer.lastRx >= PeerTimeout || !PeerSendable(pair.Key)) continue;
-                EnvironmentReceipts entry = terminalPeers[slot];
+                EnvironmentReceipts entry = environmentState.terminalPeers[slot];
                 bool recovering = peer.recoveryRequired || peer.hostResumeRequired;
                 if (entry == null || entry.owner != peer || entry.binding != peer.originBinding
                     || entry.attempt != peer.admissionAttempt || entry.recovering != recovering)
                 {
-                    terminalPeers[slot] = entry = new EnvironmentReceipts { owner = peer, binding = peer.originBinding,
+                    environmentState.terminalPeers[slot] = entry = new EnvironmentReceipts { owner = peer, binding = peer.originBinding,
                         attempt = peer.admissionAttempt, recovering = recovering };
-                    terminalAudience++;
+                    environmentState.terminalAudience++;
                 }
                 entry.active = true;
             }
-            for (int i = 1; i < terminalPeers.Length; i++)
-                if (terminalPeers[i] != null && !terminalPeers[i].active) terminalPeers[i] = null;
+            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
+                if (environmentState.terminalPeers[i] != null && !environmentState.terminalPeers[i].active) environmentState.terminalPeers[i] = null;
         }
 
         private bool AllTerminalPeersApplied(EnvironmentState state)
         {
             long stamp = TerminalStamp(state.kind, state.lastStatus, state.revision);
             bool any = false;
-            for (int i = 1; i < terminalPeers.Length; i++)
+            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
             {
-                EnvironmentReceipts entry = terminalPeers[i];
+                EnvironmentReceipts entry = environmentState.terminalPeers[i];
                 if (entry == null) continue;
                 long confirmed;
                 if (entry.recovering || !entry.applied.TryGetValue(state.id, out confirmed) || confirmed != stamp)
@@ -538,12 +539,12 @@ namespace EtgMultiplayer
         {
             int slot = connection.assignedSlot;
             if (slot <= 0 || slot > MaxPeers || packet[5] != slot) return;
-            EnvironmentReceipts entry = terminalPeers[slot];
+            EnvironmentReceipts entry = environmentState.terminalPeers[slot];
             if (entry == null || entry.owner != connection || entry.binding != connection.originBinding
                 || entry.attempt != connection.admissionAttempt || entry.recovering) return;
             EnvironmentState state;
             int id = BitConverter.ToInt32(packet, 8);
-            if (!environmentStates.TryGetValue(id, out state) || !IsReceiptTerminal(state)
+            if (!environmentState.environmentStates.TryGetValue(id, out state) || !IsReceiptTerminal(state)
                 || state.revision != BitConverter.ToUInt32(packet, 12)
                 || state.kind != packet[26] || state.lastStatus != packet[27]) return;
             entry.applied[id] = TerminalStamp(state.kind, state.lastStatus, state.revision);
@@ -553,7 +554,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !IsReceiptTerminal(packet[25], packet[24])) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
+            if (!environmentState.environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
                 || state.revision != BitConverter.ToUInt32(packet, 12)
                 || state.kind != packet[25] || state.lastStatus != packet[24]) return;
             state.terminalApplied = true;
@@ -675,12 +676,12 @@ namespace EtgMultiplayer
             {
                 if (known != TransactionLedger.Unknown)
                 {
-                    environmentRequestDuplicates++;
+                    environmentState.environmentRequestDuplicates++;
                     SendEnvironmentAck(source: connection.handle, status: known, txn: txn, id: id, applied: 0f);
                 }
                 else
                 {
-                    environmentRequestsStale++;
+                    environmentState.environmentRequestsStale++;
                     SendEnvironmentAck(source: connection.handle, status: EnvironmentAckUnknown, txn: txn, id: id, applied: 0f);
                 }
                 return;
@@ -698,19 +699,19 @@ namespace EtgMultiplayer
             if (!fireplace && !kickable && !torch && !demonFace && !truthChest && !blockner && !bigShotgun && !crest && !ratTrapdoor && !hanging
                 && EnvironmentRequestAnswersWithoutWork(id, kind))
             {
-                environmentTerminalAtAdmission++;
+                environmentState.environmentTerminalAtAdmission++;
                 byte answer = ReplyEnvironmentTerminalState(id, txn, connection.handle);
                 if (answer != EnvironmentAckBusy) ledger.Update(txn, answer);
                 return;
             }
-            if (pendingHostEnvironmentCount >= PendingHostRequestCapacity
+            if (environmentState.pendingHostEnvironmentCount >= PendingHostRequestCapacity
                 || connection.environmentInFlight >= PendingHostRequestPerConnection)
             {
-                environmentQueueRejects++;
+                environmentState.environmentQueueRejects++;
                 SendEnvironmentAck(source: connection.handle, status: EnvironmentAckBusy, txn: txn, id: id, applied: 0f);
                 return;
             }
-            environmentRequestsDeferred++;
+            environmentState.environmentRequestsDeferred++;
             connection.environmentInFlight++;
             ledger.Admit(txn, EnvironmentAckBusy);
             PendingEnvironmentRequest pending = new PendingEnvironmentRequest();
@@ -727,34 +728,34 @@ namespace EtgMultiplayer
             pending.source = connection.handle;
             HostEnvironmentQueue queue = HostEnvironmentQueueFor(connection);
             queue.requests.Enqueue(pending);
-            pendingHostEnvironmentCount++;
+            environmentState.pendingHostEnvironmentCount++;
         }
 
         // Drops a departing connection's queued environment requests.
         private void DiscardHostEnvironmentQueue(Peer connection)
         {
-            for (int i = 1; i < terminalPeers.Length; i++)
-                if (terminalPeers[i] != null && terminalPeers[i].owner == connection) terminalPeers[i] = null;
+            for (int i = 1; i < environmentState.terminalPeers.Length; i++)
+                if (environmentState.terminalPeers[i] != null && environmentState.terminalPeers[i].owner == connection) environmentState.terminalPeers[i] = null;
             cursePotReportLedgers.Remove(connection);
-            for (int i = pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
+            for (int i = environmentState.pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {
-                if (pendingHostEnvironmentRequests[i].connection != connection) continue;
-                pendingHostEnvironmentCount -= pendingHostEnvironmentRequests[i].requests.Count;
-                if (pendingHostEnvironmentCount < 0) pendingHostEnvironmentCount = 0;
-                pendingHostEnvironmentRequests.RemoveAt(i);
-                if (pendingHostEnvironmentCursor >= pendingHostEnvironmentRequests.Count)
-                    pendingHostEnvironmentCursor = 0;
+                if (environmentState.pendingHostEnvironmentRequests[i].connection != connection) continue;
+                environmentState.pendingHostEnvironmentCount -= environmentState.pendingHostEnvironmentRequests[i].requests.Count;
+                if (environmentState.pendingHostEnvironmentCount < 0) environmentState.pendingHostEnvironmentCount = 0;
+                environmentState.pendingHostEnvironmentRequests.RemoveAt(i);
+                if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
+                    environmentState.pendingHostEnvironmentCursor = 0;
             }
         }
 
         private HostEnvironmentQueue HostEnvironmentQueueFor(Peer connection)
         {
-            for (int i = 0; i < pendingHostEnvironmentRequests.Count; i++)
-                if (pendingHostEnvironmentRequests[i].connection == connection)
-                    return pendingHostEnvironmentRequests[i];
+            for (int i = 0; i < environmentState.pendingHostEnvironmentRequests.Count; i++)
+                if (environmentState.pendingHostEnvironmentRequests[i].connection == connection)
+                    return environmentState.pendingHostEnvironmentRequests[i];
             HostEnvironmentQueue queue = new HostEnvironmentQueue();
             queue.connection = connection;
-            pendingHostEnvironmentRequests.Add(queue);
+            environmentState.pendingHostEnvironmentRequests.Add(queue);
             return queue;
         }
 
@@ -765,8 +766,8 @@ namespace EtgMultiplayer
         private void LogChestDiagThrottled(string tag, string message)
         {
             float now = Time.unscaledTime;
-            if (now < chestDiagLogAt) return;
-            chestDiagLogAt = now + 0.35f;
+            if (now < environmentState.chestDiagLogAt) return;
+            environmentState.chestDiagLogAt = now + 0.35f;
             LogBoth(message);
         }
 
@@ -774,7 +775,7 @@ namespace EtgMultiplayer
             byte rejectReason = 0, int resolvedId = 0)
         {
             if (source.IsValid == false) return;
-            PendingEnvironmentRequest request = resolvingEnvironmentTrap;
+            PendingEnvironmentRequest request = environmentState.resolvingEnvironmentTrap;
             if (request != null && request.txn == txn && request.source.Equals(source))
             {
                 if (status == EnvironmentAckBusy && !(Time.unscaledTime < request.receivedAt + EnvironmentRequestTotalTimeout))
@@ -792,7 +793,7 @@ namespace EtgMultiplayer
             packet[20] = rejectReason;
             ProjectileWire.WriteUInt32(packet, 21, unchecked((uint)resolvedId));
             SendWorldPacket(packet, source);
-            environmentAcksSent++;
+            environmentState.environmentAcksSent++;
         }
 
         // The authoritative half of a client's table flip.  The host resolves the table in its own world,
@@ -834,7 +835,7 @@ namespace EtgMultiplayer
             }
             if (!flipInReach)
             {
-                environmentFlipRejects++;
+                environmentState.environmentFlipRejects++;
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return EnvironmentAckUnknown;
             }
@@ -854,7 +855,7 @@ namespace EtgMultiplayer
                 table.ForceSetFlipper(gm != null ? gm.PrimaryPlayer : null);
                 if (packet[27] != 0) table.ForceBlank(2f);
                 table.Flip((DungeonData.Direction)direction);
-                environmentFlipsApplied++;
+                environmentState.environmentFlipsApplied++;
                 LogBoth("Environment flip request applied: id=" + id + " slot=" + slot + " direction="
                     + direction + " at " + table.transform.position);
             }
@@ -877,16 +878,16 @@ namespace EtgMultiplayer
             int id = BitConverter.ToInt32(packet, 8);
             environmentActorSlot = request.slot;
             environmentActorExpiresAt = now + 4f;
-            PendingEnvironmentRequest previous = resolvingEnvironmentTrap;
+            PendingEnvironmentRequest previous = environmentState.resolvingEnvironmentTrap;
             request.trapAck = EnvironmentAckBusy;
-            resolvingEnvironmentTrap = request;
+            environmentState.resolvingEnvironmentTrap = request;
             try
             {
                 ApplyEnvironmentTrapRequest(id, request.slot, request.txn, request.source,
                     new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20)),
                     packet[EnvironmentFlipDirectionOffset], packet, now < deadline);
             }
-            finally { resolvingEnvironmentTrap = previous; }
+            finally { environmentState.resolvingEnvironmentTrap = previous; }
             if (request.trapDeferredToExternalQueue)
             {
                 return true;
@@ -951,7 +952,7 @@ namespace EtgMultiplayer
             {
                 EnvironmentState known;
                 if (retryOnIndexMiss && lookupRefreshAt == trapIndexRefreshAt && trapIndexDungeon != null
-                    && (!environmentStates.TryGetValue(id, out known) || !known.destroyed)) return;
+                    && (!environmentState.environmentStates.TryGetValue(id, out known) || !known.destroyed)) return;
                 ReplyEnvironmentTerminalState(id, txn, source);
                 return;
             }
@@ -1066,13 +1067,13 @@ namespace EtgMultiplayer
                     && (reason == ChestRejectReason.None
                         || reason == ChestRejectReason.NotFound
                         || reason == ChestRejectReason.Terminal)
-                    && environmentStates.TryGetValue(resolvedId > 0 ? resolvedId : id, out state)
+                    && environmentState.environmentStates.TryGetValue(resolvedId > 0 ? resolvedId : id, out state)
                     && (state.destroyed || state.lastStatus == EnvironmentOpened || state.lastStatus == EnvironmentChestCarried))
                 {
                     return ReplyEnvironmentTerminalState(resolvedId > 0 ? resolvedId : id, txn, source);
                 }
                 SendEnvironmentAck(source, answer, txn, id, 0f, (byte)reason, resolvedId);
-                if (answer == EnvironmentAckApplied) environmentRequestsApplied++;
+                if (answer == EnvironmentAckApplied) environmentState.environmentRequestsApplied++;
                 return answer;
             }
             Component target = FindEnvironmentObject(id, kind, position, EnvironmentSourceHostRequest);
@@ -1135,7 +1136,7 @@ namespace EtgMultiplayer
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return EnvironmentAckUnknown;
             }
-            environmentRequestsApplied++;
+            environmentState.environmentRequestsApplied++;
             SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, applied);
             return EnvironmentAckApplied;
         }
@@ -1151,7 +1152,7 @@ namespace EtgMultiplayer
             if (kind == EnvironmentChest) return IsChestCarrySourceTerminal(id);
             if (kind == EnvironmentTableSpawn) return false;
             Component indexed;
-            if (environmentIndex.TryGetValue(id, out indexed))
+            if (environmentState.environmentIndex.TryGetValue(id, out indexed))
             {
                 MinorBreakable minor = indexed as MinorBreakable;
                 if (minor != null) return minor.IsBroken;
@@ -1160,10 +1161,10 @@ namespace EtgMultiplayer
                 return false;
             }
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state) && state.destroyed) return true;
+            if (environmentState.environmentStates.TryGetValue(id, out state) && state.destroyed) return true;
             float missingUntil;
-            if (environmentIndexMissingUntil.TryGetValue(id, out missingUntil)
-                && Time.unscaledTime < missingUntil) { environmentNoWorkMissingCache++; return true; }
+            if (environmentState.environmentIndexMissingUntil.TryGetValue(id, out missingUntil)
+                && Time.unscaledTime < missingUntil) { environmentState.environmentNoWorkMissingCache++; return true; }
             return false;
         }
 
@@ -1176,7 +1177,7 @@ namespace EtgMultiplayer
         private byte ReplyEnvironmentTerminalState(int id, uint txn, PeerHandle source)
         {
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state) && !state.destroyed)
+            if (environmentState.environmentStates.TryGetValue(id, out state) && !state.destroyed)
             {
                 if (state.lastStatus == EnvironmentOpened || state.lastStatus == EnvironmentChestCarried)
                 {
@@ -1184,14 +1185,14 @@ namespace EtgMultiplayer
                     SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
                     return EnvironmentAckTerminal;
                 }
-                environmentUnknownReplies++;
+                environmentState.environmentUnknownReplies++;
                 EnvironmentLogThrottled("unknown-reply", "Environment request for a non-terminal missing id=" + id);
                 SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return EnvironmentAckUnknown;
             }
             if (state != null)
             {
-                environmentTerminalReplies++;
+                environmentState.environmentTerminalReplies++;
                 PublishEnvironmentState(state, EnvironmentBroken);
                 SendEnvironmentAck(source, EnvironmentAckTerminal, txn, id, 0f);
                 return EnvironmentAckTerminal;
@@ -1205,7 +1206,7 @@ namespace EtgMultiplayer
             // "台账里已有 destroyed 记录"完全一致（Terminal + 广播），请求方据此按既有重放路径把本端
             // 那具也碎掉。**不减任何断言、不放松任何门**：只是把"已知已碎"这件事如实告知请求方。
             Component indexedBroken;
-            if (environmentIndex.TryGetValue(id, out indexedBroken) && EnvironmentIndexedTerminal(indexedBroken))
+            if (environmentState.environmentIndex.TryGetValue(id, out indexedBroken) && EnvironmentIndexedTerminal(indexedBroken))
             {
                 EnvironmentState synthesized = new EnvironmentState();
                 synthesized.id = id;
@@ -1214,8 +1215,8 @@ namespace EtgMultiplayer
                 synthesized.destroyed = true;
                 synthesized.lastStatus = EnvironmentBroken;
                 synthesized.revision = 1;
-                environmentStates[id] = synthesized;
-                environmentTerminalReplies++;
+                environmentState.environmentStates[id] = synthesized;
+                environmentState.environmentTerminalReplies++;
                 EnvironmentLogThrottled("synthesized-terminal", "Environment synthesized terminal id=" + id
                     + " kind=" + synthesized.kind + " txn=" + txn + " revision=" + synthesized.revision);
                 PublishEnvironmentState(synthesized, EnvironmentBroken);
@@ -1232,7 +1233,7 @@ namespace EtgMultiplayer
             // **这不是放松门**：不猜"哪一具"是对的（那是选项 A/B 的判定，仍需用户裁定），
             // 只是不把"暂时找不到"当成"永久不存在"。诊断计数器 `environmentResolveBusyReplies`
             // 与既有 `environmentUnknownReplies` 分开记，便于对比重试是否真救回。
-            environmentResolveBusyReplies++;
+            environmentState.environmentResolveBusyReplies++;
             EnvironmentLogThrottled("resolve-busy", "Environment request for an id not resolvable this frame=" + id);
             SendEnvironmentAck(source, EnvironmentAckBusy, txn, id, 0f);
             return EnvironmentAckBusy;
@@ -1313,7 +1314,7 @@ namespace EtgMultiplayer
             uint txn = ResolveEnvironmentTransaction();
             byte[] packet = BuildEnvironmentFlipRequestPacket(id, direction, position, txn, playerMicroBlank);
             packet[28] = ReferenceEquals(TableNativeFlipper.GetValue(cover), GameManager.Instance.PrimaryPlayer) ? (byte)1 : (byte)0;
-            environmentFlipRequests++;
+            environmentState.environmentFlipRequests++;
             DispatchEnvironmentRequest(packet, id, txn);
         }
 
@@ -1343,7 +1344,7 @@ namespace EtgMultiplayer
             byte kind = packet[25];
             EnvironmentState state;
             return kind >= EnvironmentMinor && kind <= EnvironmentObject
-                && environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
+                && environmentState.environmentStates.TryGetValue(BitConverter.ToInt32(packet, 8), out state)
                 && state.kind == kind && state.destroyed && state.revision != 0;
         }
 
@@ -1358,28 +1359,28 @@ namespace EtgMultiplayer
             }
             float now = Time.unscaledTime;
             RefillEnvironmentSendTokens(now);
-            if (environmentSendTokens >= 1f)
+            if (environmentState.environmentSendTokens >= 1f)
             {
-                environmentSendTokens -= 1f;
+                environmentState.environmentSendTokens -= 1f;
                 SendWorldPacket(packet, manualPeer);
                 RegisterEnvironmentRequest(packet, id, txn, now);
             }
-            else if (pendingEnvironmentSends.Count < PendingEnvironmentSendsCapacity)
+            else if (environmentState.pendingEnvironmentSends.Count < PendingEnvironmentSendsCapacity)
             {
                 // Spread over the next few frames instead of overflowing the
                 // host's admission queue in one burst.
-                pendingEnvironmentSends.Add(packet);
-                environmentSendsPaced++;
+                environmentState.pendingEnvironmentSends.Add(packet);
+                environmentState.environmentSendsPaced++;
             }
         }
 
         private void RefillEnvironmentSendTokens(float now)
         {
-            if (environmentSendTokenAt <= 0f) environmentSendTokenAt = now;
-            float elapsed = Mathf.Max(0f, now - environmentSendTokenAt);
-            environmentSendTokenAt = now;
-            environmentSendTokens = Mathf.Min(EnvironmentSendBurst,
-                environmentSendTokens + elapsed * EnvironmentSendRatePerSecond);
+            if (environmentState.environmentSendTokenAt <= 0f) environmentState.environmentSendTokenAt = now;
+            float elapsed = Mathf.Max(0f, now - environmentState.environmentSendTokenAt);
+            environmentState.environmentSendTokenAt = now;
+            environmentState.environmentSendTokens = Mathf.Min(EnvironmentSendBurst,
+                environmentState.environmentSendTokens + elapsed * EnvironmentSendRatePerSecond);
         }
 
         // Fire-and-forget loses actions under packet loss; retry until the
@@ -1397,35 +1398,35 @@ namespace EtgMultiplayer
             pending.firstSentAt = now;
             pending.nextRetryAt = now + EnvironmentRequestRetryInterval;
             pending.attempts = 1;
-            pendingEnvironmentRequests[txn] = pending;
+            environmentState.pendingEnvironmentRequests[txn] = pending;
         }
 
         private void TickEnvironmentSends(byte onlyKind = 0)
         {
-            if (!IsClient || pendingEnvironmentSends.Count == 0) return;
+            if (!IsClient || environmentState.pendingEnvironmentSends.Count == 0) return;
             float now = Time.unscaledTime;
             RefillEnvironmentSendTokens(now);
-            for (int index = 0; environmentSendTokens >= 1f && index < pendingEnvironmentSends.Count;)
+            for (int index = 0; environmentState.environmentSendTokens >= 1f && index < environmentState.pendingEnvironmentSends.Count;)
             {
-                byte[] packet = pendingEnvironmentSends[index];
+                byte[] packet = environmentState.pendingEnvironmentSends[index];
                 if (onlyKind != 0 && packet[25] != onlyKind) { index++; continue; }
                 if (IsKnownUnknownBreakableRequest(packet))
                 {
-                    pendingEnvironmentSends.RemoveAt(index);
+                    environmentState.pendingEnvironmentSends.RemoveAt(index);
                     continue;
                 }
                 if (IsTerminalEnvironmentRequest(packet))
                 {
-                    pendingEnvironmentSends.RemoveAt(index);
+                    environmentState.pendingEnvironmentSends.RemoveAt(index);
                     if (packet[25] == EnvironmentChest)
                         SettleChestKey(BitConverter.ToUInt32(packet, 12), EnvironmentAckTerminal);
                     EnvironmentLogThrottled("terminal-send-suppressed", "Environment terminal suppress source=dequeue id="
                         + BitConverter.ToInt32(packet, 8) + " txn=" + BitConverter.ToUInt32(packet, 12));
                     continue;
                 }
-                environmentSendTokens -= 1f;
+                environmentState.environmentSendTokens -= 1f;
                 if (!TrySendQueuedEnvironmentRequest(packet)) { index++; continue; }
-                pendingEnvironmentSends.RemoveAt(index);
+                environmentState.pendingEnvironmentSends.RemoveAt(index);
                 RegisterEnvironmentRequest(packet, BitConverter.ToInt32(packet, 8),
                     BitConverter.ToUInt32(packet, 12), now);
             }
@@ -1478,7 +1479,7 @@ namespace EtgMultiplayer
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = Time.unscaledTime + EnvironmentRequestRetryInterval;
             pending.attempts = 1;
-            pendingEnvironmentRequests[txn] = pending;
+            environmentState.pendingEnvironmentRequests[txn] = pending;
         }
 
         private void HandleEnvironmentAck(byte[] packet)
@@ -1491,12 +1492,12 @@ namespace EtgMultiplayer
             int resolvedId = BitConverter.ToInt32(packet, 21);
             ClientEnvironmentRequest pending;
             if (status == EnvironmentAckBusy) return;
-            if (!pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
-            pendingEnvironmentRequests.Remove(txn);
-            pendingUnlockedChestOpens.Remove(pending.id);
-            if (resolvedId > 0) pendingUnlockedChestOpens.Remove(resolvedId);
+            if (!environmentState.pendingEnvironmentRequests.TryGetValue(txn, out pending)) return;
+            environmentState.pendingEnvironmentRequests.Remove(txn);
+            environmentState.pendingUnlockedChestOpens.Remove(pending.id);
+            if (resolvedId > 0) environmentState.pendingUnlockedChestOpens.Remove(resolvedId);
             if (pending.packet[25] == EnvironmentChest && resolvedId > 0 && resolvedId != pending.id)
-                chestIdAliases[resolvedId] = pending.id;
+                environmentState.chestIdAliases[resolvedId] = pending.id;
             SettleChestKey(txn, status);
             if (pending.packet[25] == EnvironmentChest && status != EnvironmentAckApplied)
             {
@@ -1507,14 +1508,14 @@ namespace EtgMultiplayer
             if (IsNpcPersonalVariantPacket(pending.packet)) CompleteNpcPersonalVariant(txn, status);
             if (status == EnvironmentAckApplied || status == EnvironmentAckTerminal)
             {
-                environmentRequestAcks++;
+                environmentState.environmentRequestAcks++;
                 return;
             }
             // Unknown: the host does not know the object and has no terminal
             // record.  Fail the request now instead of retrying to the deadline.
             ClearPredictedCheeseEat(pending.packet, pending.id);
             RecordKnownUnknownBreakable(pending.packet, pending.id);
-            environmentRequestUnknown++;
+            environmentState.environmentRequestUnknown++;
             EnvironmentLogThrottled("unknown", "Environment request for unknown id=" + pending.id
                 + " was rejected by the host (txn=" + txn + ")");
         }
@@ -1535,21 +1536,21 @@ namespace EtgMultiplayer
             byte kind = packet[25];
             if (!IsBreakableEnvironmentKind(kind)) return;
             long key = UnknownBreakableKey(kind, id);
-            if (clientKnownUnknownBreakables.ContainsKey(key) || clientKnownUnknownBreakables.Count < 4096)
-                clientKnownUnknownBreakables[key] = Time.unscaledTime + UnknownBreakableCooldownSeconds;
+            if (environmentState.clientKnownUnknownBreakables.ContainsKey(key) || environmentState.clientKnownUnknownBreakables.Count < 4096)
+                environmentState.clientKnownUnknownBreakables[key] = Time.unscaledTime + UnknownBreakableCooldownSeconds;
         }
 
         private bool IsKnownUnknownBreakableRequest(byte[] packet)
         {
-            if (packet == null || packet.Length <= 25 || clientKnownUnknownBreakables.Count == 0) return false;
+            if (packet == null || packet.Length <= 25 || environmentState.clientKnownUnknownBreakables.Count == 0) return false;
             byte kind = packet[25];
             if (!IsBreakableEnvironmentKind(kind)) return false;
             long key = UnknownBreakableKey(kind, BitConverter.ToInt32(packet, 8));
             float until;
-            if (!clientKnownUnknownBreakables.TryGetValue(key, out until)) return false;
+            if (!environmentState.clientKnownUnknownBreakables.TryGetValue(key, out until)) return false;
             if (Time.unscaledTime >= until)
             {
-                clientKnownUnknownBreakables.Remove(key);
+                environmentState.clientKnownUnknownBreakables.Remove(key);
                 return false;
             }
             return true;
@@ -1557,9 +1558,9 @@ namespace EtgMultiplayer
 
         private void ClearPendingEnvironmentRequestsForObject(int id, byte status = 0)
         {
-            List<uint> answered = environmentAnsweredScratch;
+            List<uint> answered = environmentState.environmentAnsweredScratch;
             answered.Clear();
-            foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in pendingEnvironmentRequests)
+            foreach (KeyValuePair<uint, ClientEnvironmentRequest> request in environmentState.pendingEnvironmentRequests)
                 if (request.Value.id == id && !IsNpcPersonalVariantPacket(request.Value.packet)
                     && request.Value.packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(request.Key)
@@ -1568,19 +1569,19 @@ namespace EtgMultiplayer
                     answered.Add(request.Key);
                 }
             int clearedQueued = 0;
-            for (int i = pendingEnvironmentSends.Count - 1; i >= 0; i--)
+            for (int i = environmentState.pendingEnvironmentSends.Count - 1; i >= 0; i--)
             {
-                byte[] packet = pendingEnvironmentSends[i];
+                byte[] packet = environmentState.pendingEnvironmentSends[i];
                 if (BitConverter.ToInt32(packet, 8) == id
                     && packet[25] != BigShotgunEnvironmentKind
                     && !HasChestKeyEscrow(BitConverter.ToUInt32(packet, 12))
                     && (status != 0 ? packet[24] == status : IsTerminalEnvironmentRequest(packet)))
                 {
-                    pendingEnvironmentSends.RemoveAt(i);
+                    environmentState.pendingEnvironmentSends.RemoveAt(i);
                     clearedQueued++;
                 }
             }
-            for (int i = 0; i < answered.Count; i++) pendingEnvironmentRequests.Remove(answered[i]);
+            for (int i = 0; i < answered.Count; i++) environmentState.pendingEnvironmentRequests.Remove(answered[i]);
             if (clearedQueued > 0)
                 EnvironmentLogThrottled("terminal-queue-cleared", "Environment terminal clear id=" + id
                     + " queued=" + clearedQueued + " sent=" + answered.Count);
@@ -1599,7 +1600,7 @@ namespace EtgMultiplayer
             if (onlyKind == 0) CancelUnsentChestKeys(now);
             TickEnvironmentSends(onlyKind);
             List<uint> expired = null;
-            foreach (KeyValuePair<uint, ClientEnvironmentRequest> entry in pendingEnvironmentRequests)
+            foreach (KeyValuePair<uint, ClientEnvironmentRequest> entry in environmentState.pendingEnvironmentRequests)
             {
                 ClientEnvironmentRequest request = entry.Value;
                 if (onlyKind != 0 && request.packet[25] != onlyKind) continue;
@@ -1620,22 +1621,22 @@ namespace EtgMultiplayer
                 float backoff = Mathf.Min(1.6f,
                     EnvironmentRequestRetryInterval * Mathf.Pow(1.6f, request.attempts - 1));
                 request.nextRetryAt = now + backoff;
-                environmentRequestRetries++;
+                environmentState.environmentRequestRetries++;
                 ProfileRetry();
                 SendWorldPacket(request.packet, manualPeer);
             }
             if (expired == null) return;
             for (int i = 0; i < expired.Count; i++)
             {
-                ClientEnvironmentRequest request = pendingEnvironmentRequests[expired[i]];
-                pendingEnvironmentRequests.Remove(expired[i]);
+                ClientEnvironmentRequest request = environmentState.pendingEnvironmentRequests[expired[i]];
+                environmentState.pendingEnvironmentRequests.Remove(expired[i]);
                 ClearPredictedCheeseEat(request.packet, request.id);
                 SettleChestKey(request.txn, 0);
                 if (request.packet[25] == BigShotgunEnvironmentKind) CompleteBigShotgun(request.txn, 0);
                 if (IsNpcPersonalVariantPacket(request.packet)) CompleteNpcPersonalVariant(request.txn, 0);
                 // A request that ran out of time is a failure, not a success:
                 // count it and report it without pretending the host answered.
-                environmentRequestExpired++;
+                environmentState.environmentRequestExpired++;
                 EnvironmentLogThrottled("expired", "Environment request expired without a host response, id="
                     + request.id + " txn=" + request.txn + " attempts=" + request.attempts);
             }

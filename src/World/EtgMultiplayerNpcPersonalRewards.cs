@@ -431,7 +431,7 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NpcPersonalNativeGlitch = AccessTools.Field(typeof(Chest), "m_isGlitchChest");
         private static readonly FieldInfo NpcPersonalUnopenable = AccessTools.Field(typeof(Chest), "m_temporarilyUnopenable");
 
-        private sealed class NpcPersonalVariant
+        internal sealed class NpcPersonalVariant
         {
             public uint request;
             public int source;
@@ -488,7 +488,7 @@ namespace EtgMultiplayer
         {
             NpcPersonalRewardSource source = NpcPersonalSource(chest);
             if (source.variantRequest != 0 || !TransportReady || !HasManualPeer
-                || pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
+                || environmentState.pendingEnvironmentSends.Count >= PendingEnvironmentSendsCapacity) return false;
             int count = contents == null ? 0 : contents.Count;
             if (NpcPersonalVariantHeader + count * 2 > WireProtocol.MaxInnerPayload)
                 throw new InvalidOperationException("Personal chest contents exceed the environment request payload.");
@@ -568,7 +568,7 @@ namespace EtgMultiplayer
                     variant.request, variant.source, 0f);
                 return;
             }
-            if (pendingHostEnvironmentCount >= PendingHostRequestCapacity
+            if (environmentState.pendingHostEnvironmentCount >= PendingHostRequestCapacity
                 || connection.environmentInFlight >= PendingHostRequestPerConnection)
             {
                 SendEnvironmentAck(connection.handle, EnvironmentAckBusy, variant.request, variant.source, 0f);
@@ -580,7 +580,7 @@ namespace EtgMultiplayer
                 personalVariant = variant, packet = (byte[])packet.Clone(), slot = connection.assignedSlot, txn = variant.request,
                 floor = hostFloorCounter, epoch = sessionEpoch, connectionGeneration = connection.connectionGeneration,
                 receivedAt = Time.unscaledTime, source = connection.handle });
-            pendingHostEnvironmentCount++;
+            environmentState.pendingHostEnvironmentCount++;
         }
 
         private NpcPersonalVariant ReadNpcPersonalVariant(byte[] packet)
@@ -671,11 +671,11 @@ namespace EtgMultiplayer
                 if (id > 0 && !plugin.IsChestCarrySourceTerminal(id))
                 {
                     EnvironmentState state;
-                    if (!plugin.environmentStates.TryGetValue(id, out state))
+                    if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
                     {
                         state = new EnvironmentState { id = id, kind = EnvironmentChest,
                             position = __instance.transform.position };
-                        plugin.environmentStates[id] = state;
+                        plugin.environmentState.environmentStates[id] = state;
                     }
                     state.revision++;
                     if (state.revision == 0) state.revision = 1;

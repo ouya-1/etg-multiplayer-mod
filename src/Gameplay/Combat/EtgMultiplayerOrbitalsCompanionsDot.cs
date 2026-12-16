@@ -402,7 +402,7 @@ namespace EtgMultiplayer
             if (!MasteryHiddenFloorRules.ShouldSendClientCompanionRadialIgniteRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
-                plugin.replayingTrap,
+                plugin.environmentState.replayingTrap,
                 __0 != null,
                 withinRange,
                 __2))

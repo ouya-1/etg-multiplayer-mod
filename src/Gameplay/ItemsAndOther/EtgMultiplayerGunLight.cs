@@ -89,7 +89,7 @@ namespace EtgMultiplayer
         private GunLightWire.Frame CaptureGunLight(PlayerController owner, Gun gun, bool secondary)
         {
             GunLightWire.Frame frame = new GunLightWire.Frame { Flags = secondary ? GunLightWire.Secondary : (byte)0,
-                GunId = ushort.MaxValue, EquipmentRevision = localEquipmentRevision };
+                GunId = ushort.MaxValue, EquipmentRevision = weaponsState.localEquipmentRevision };
             if (gun == null || gun.light == null || !gun.transform.IsChildOf(owner.transform)) return frame;
             frame.GunId = ToWireGunId(gun.PickupObjectId);
             if (frame.GunId == NoRemoteGun) return frame;

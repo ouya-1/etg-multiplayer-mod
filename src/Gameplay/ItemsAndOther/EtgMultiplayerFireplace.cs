@@ -184,9 +184,9 @@ namespace EtgMultiplayer
         {
             if (!TransportReady || !HasManualPeer) return;
             int id = EnvironmentId(FireplaceWire.EnvironmentKind, fireplace);
-            foreach (ClientEnvironmentRequest pending in pendingEnvironmentRequests.Values)
+            foreach (ClientEnvironmentRequest pending in environmentState.pendingEnvironmentRequests.Values)
                 if (pending.id == id) return;
-            foreach (byte[] pending in pendingEnvironmentSends)
+            foreach (byte[] pending in environmentState.pendingEnvironmentSends)
                 if (BitConverter.ToInt32(pending, 8) == id) return;
             uint txn = ResolveEnvironmentTransaction();
             Vector3 position = fireplace.transform.position;

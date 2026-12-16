@@ -41,7 +41,7 @@ namespace EtgMultiplayer
             environmentColumnPublishes = 0;
             environmentColumnReplays = 0;
             environmentColumnReadFailures = 0;
-            environmentColumnRegressions = 0;
+            environmentState.environmentColumnRegressions = 0;
         }
 
         // Mirrors the native TankTreader projectile-prefix guard.
@@ -62,7 +62,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !plugin.IsClient) return true;
-            if (plugin.replayingEnvironment) return true;
+            if (plugin.environmentState.replayingEnvironment) return true;
             if (__instance == null || otherRigidbody == null || otherRigidbody.projectile == null) return true;
             if (!IsTankTreaderColumnProjectile(otherRigidbody.name)) return true;
             return false;
@@ -132,10 +132,10 @@ namespace EtgMultiplayer
             if (id <= 0) return;
             byte status = state >= NativeColumnDestroyed ? EnvironmentBroken : EnvironmentColumnCracked;
             EnvironmentState entry;
-            if (!environmentStates.TryGetValue(id, out entry))
+            if (!environmentState.environmentStates.TryGetValue(id, out entry))
             {
                 entry = new EnvironmentState { id = id, kind = EnvironmentColumn, position = column.transform.position };
-                environmentStates[id] = entry;
+                environmentState.environmentStates[id] = entry;
             }
             // Terminal: once destroyed (irreversible), never re-publish.
             if (entry.destroyed) return;
@@ -174,10 +174,10 @@ namespace EtgMultiplayer
             if (status != EnvironmentColumnCracked && status != EnvironmentBroken) return false;
             if (ReadColumnState(column) == NativeColumnUnknown) return false;
             if (status == EnvironmentColumnCracked && NativeColumnSpawnFlakes == null) return false;
-            bool previousReplayFlag = replayingEnvironment;
+            bool previousReplayFlag = environmentState.replayingEnvironment;
             try
             {
-                replayingEnvironment = true;
+                environmentState.replayingEnvironment = true;
                 if (status == EnvironmentColumnCracked)
                     ReplayColumnCrackedVisual(column);
                 else
@@ -190,7 +190,7 @@ namespace EtgMultiplayer
                 LogBoth("Column replay failed: " + error.Message);
                 return false;
             }
-            finally { replayingEnvironment = previousReplayFlag; }
+            finally { environmentState.replayingEnvironment = previousReplayFlag; }
         }
 
         // SpawnFlakes only schedules the authored puff and flake sprites.

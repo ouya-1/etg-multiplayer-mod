@@ -20,7 +20,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private const ushort NoRemoteGun = 0xffff;
+        internal const ushort NoRemoteGun = 0xffff;
 
         // 12 bytes: the plan's 8 bytes plus the hand offset.  The offset is not an extra
         // decoration - the ghost carries no animation-driven hand anchor (MakeGhost strips every
@@ -65,7 +65,8 @@ namespace EtgMultiplayer
         // while the authority's own body had it).  Alpha 0 means "no flat override" (the game's own
         // `baseFlatColorOverride` default is (0,0,0,0)).
         private const int FlatColorOffset = WeaponFooterOffset + 20;
-        private const byte PhaseIdle = 0, PhaseFire = 1, PhaseReload = 2, PhaseCharge = 3;
+        internal const byte PhaseIdle = 0;
+        private const byte PhaseFire = 1, PhaseReload = 2, PhaseCharge = 3;
         private const byte PhaseThrowPrep = 4, PhaseThrownOut = 5, PhaseTransform = 6, PhaseSlash = 7;
 
         // Plan 11.3 descriptor (message 0x14): the low-frequency equipment record.  Fixed size so
@@ -106,24 +107,18 @@ namespace EtgMultiplayer
                 return null;
             }
         }
-        private bool localAimDeadzoneLatched;
-        private bool localAimAngleInitialized;
-        private float localAimLatchedDegrees;
-        private int localAimLatchedGunId = -1;
-        private bool localPrimaryHandOffsetLatched;
-        private Vector2 localLastPrimaryHandOffset;
-        private bool localSecondaryHandOffsetLatched;
-        private Vector2 localLastSecondaryHandOffset;
+
+        private readonly EtgMultiplayerWeaponsState weaponsState = new EtgMultiplayerWeaponsState();
 
         private void ResetLocalAimDeadzoneState()
         {
-            localAimDeadzoneLatched = false;
-            localAimAngleInitialized = false;
-            localAimLatchedGunId = -1;
-            localPrimaryHandOffsetLatched = false;
-            localLastPrimaryHandOffset = Vector2.zero;
-            localSecondaryHandOffsetLatched = false;
-            localLastSecondaryHandOffset = Vector2.zero;
+            weaponsState.localAimDeadzoneLatched = false;
+            weaponsState.localAimAngleInitialized = false;
+            weaponsState.localAimLatchedGunId = -1;
+            weaponsState.localPrimaryHandOffsetLatched = false;
+            weaponsState.localLastPrimaryHandOffset = Vector2.zero;
+            weaponsState.localSecondaryHandOffsetLatched = false;
+            weaponsState.localLastSecondaryHandOffset = Vector2.zero;
         }
 
         private bool IsLocalKbmAimDeadzoneActive(PlayerController player, Vector2 aimPoint,
@@ -134,13 +129,13 @@ namespace EtgMultiplayer
             if (player == null || !player.IsPrimaryPlayer || player.forceAimPoint.HasValue
                 || player is PlayerSpaceshipController)
             {
-                localAimDeadzoneLatched = false;
+                weaponsState.localAimDeadzoneLatched = false;
                 return false;
             }
             BraveInput input;
             if (!TryGetBraveInput(player, out input) || !input.IsKeyboardAndMouse())
             {
-                localAimDeadzoneLatched = false;
+                weaponsState.localAimDeadzoneLatched = false;
                 return false;
             }
             if (player.specRigidbody != null && player.specRigidbody.HitboxPixelCollider != null)
@@ -149,18 +144,18 @@ namespace EtgMultiplayer
                 center = player.CenterPosition;
             delta = aimPoint - center;
             float sqr = delta.sqrMagnitude;
-            if (localAimDeadzoneLatched)
+            if (weaponsState.localAimDeadzoneLatched)
             {
                 if (sqr >= KbmAimDeadzoneOutSqr)
                 {
-                    localAimDeadzoneLatched = false;
+                    weaponsState.localAimDeadzoneLatched = false;
                     return false;
                 }
                 return true;
             }
             if (sqr <= KbmAimDeadzoneInSqr)
             {
-                localAimDeadzoneLatched = true;
+                weaponsState.localAimDeadzoneLatched = true;
                 return true;
             }
             return false;
@@ -168,33 +163,33 @@ namespace EtgMultiplayer
 
         private float ResolveStabilizedAimDegrees(PlayerController player, Vector2 aimPoint, int currentGunId)
         {
-            if (currentGunId != localAimLatchedGunId)
+            if (currentGunId != weaponsState.localAimLatchedGunId)
             {
-                localAimDeadzoneLatched = false;
-                localPrimaryHandOffsetLatched = false;
-                localSecondaryHandOffsetLatched = false;
-                localAimLatchedGunId = currentGunId;
+                weaponsState.localAimDeadzoneLatched = false;
+                weaponsState.localPrimaryHandOffsetLatched = false;
+                weaponsState.localSecondaryHandOffsetLatched = false;
+                weaponsState.localAimLatchedGunId = currentGunId;
             }
             Vector2 center, delta;
-            if (IsLocalKbmAimDeadzoneActive(player, aimPoint, out center, out delta) && localAimAngleInitialized)
-                return localAimLatchedDegrees;
+            if (IsLocalKbmAimDeadzoneActive(player, aimPoint, out center, out delta) && weaponsState.localAimAngleInitialized)
+                return weaponsState.localAimLatchedDegrees;
             if (delta.sqrMagnitude < 1e-6f)
             {
                 Vector3 c = player.CenterPosition;
                 delta = aimPoint - new Vector2(c.x, c.y);
             }
-            if (delta.sqrMagnitude < 1e-6f && localAimAngleInitialized)
-                return localAimLatchedDegrees;
+            if (delta.sqrMagnitude < 1e-6f && weaponsState.localAimAngleInitialized)
+                return weaponsState.localAimLatchedDegrees;
             float degrees = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
             if (degrees < 0f) degrees += 360f;
-            localAimLatchedDegrees = degrees;
-            localAimAngleInitialized = true;
+            weaponsState.localAimLatchedDegrees = degrees;
+            weaponsState.localAimAngleInitialized = true;
             return degrees;
         }
 
         private Vector2 StabilizeLocalHandOffset(Vector2 sampled, ref bool latched, ref Vector2 lastOffset)
         {
-            if (localAimDeadzoneLatched && latched)
+            if (weaponsState.localAimDeadzoneLatched && latched)
             {
                 // Suppress sudden horizontal cross-center jitter while the cursor is inside the deadzone.
                 if ((sampled.x > 0.05f && lastOffset.x < -0.05f) || (sampled.x < -0.05f && lastOffset.x > 0.05f))
@@ -212,19 +207,19 @@ namespace EtgMultiplayer
             PlayerController player = __instance.CurrentOwner as PlayerController;
             if (player == null || !player.IsPrimaryPlayer || IsShadowPlayer(player)) return;
             int gunId = player.CurrentGun != null ? player.CurrentGun.PickupObjectId : __instance.PickupObjectId;
-            if (gunId != mod.localAimLatchedGunId)
+            if (gunId != mod.weaponsState.localAimLatchedGunId)
             {
-                mod.localAimDeadzoneLatched = false;
-                mod.localPrimaryHandOffsetLatched = false;
-                mod.localSecondaryHandOffsetLatched = false;
-                mod.localAimLatchedGunId = gunId;
+                mod.weaponsState.localAimDeadzoneLatched = false;
+                mod.weaponsState.localPrimaryHandOffsetLatched = false;
+                mod.weaponsState.localSecondaryHandOffsetLatched = false;
+                mod.weaponsState.localAimLatchedGunId = gunId;
             }
             Vector2 center, delta;
             if (mod.IsLocalKbmAimDeadzoneActive(player, new Vector2(ownerAimPoint.x, ownerAimPoint.y), out center, out delta))
             {
-                if (mod.localAimAngleInitialized)
+                if (mod.weaponsState.localAimAngleInitialized)
                 {
-                    float rad = mod.localAimLatchedDegrees * Mathf.Deg2Rad;
+                    float rad = mod.weaponsState.localAimLatchedDegrees * Mathf.Deg2Rad;
                     ownerAimPoint = new Vector3(center.x + Mathf.Cos(rad) * 2.0f,
                         center.y + Mathf.Sin(rad) * 2.0f, ownerAimPoint.z);
                 }
@@ -233,8 +228,8 @@ namespace EtgMultiplayer
             {
                 float degrees = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
                 if (degrees < 0f) degrees += 360f;
-                mod.localAimLatchedDegrees = degrees;
-                mod.localAimAngleInitialized = true;
+                mod.weaponsState.localAimLatchedDegrees = degrees;
+                mod.weaponsState.localAimAngleInitialized = true;
             }
         }
 
@@ -242,15 +237,15 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin mod = Instance;
             if (mod == null || __instance == null || !__instance.IsPrimaryPlayer || IsShadowPlayer(__instance)) return;
-            if (!mod.localAimDeadzoneLatched || !mod.localAimAngleInitialized || __instance.forceAimPoint.HasValue) return;
-            gunAngle = mod.localAimLatchedDegrees;
+            if (!mod.weaponsState.localAimDeadzoneLatched || !mod.weaponsState.localAimAngleInitialized || __instance.forceAimPoint.HasValue) return;
+            gunAngle = mod.weaponsState.localAimLatchedDegrees;
             if (PlayerSetCurrentGunAngleDelegate != null)
             {
-                PlayerSetCurrentGunAngleDelegate(__instance, mod.localAimLatchedDegrees);
+                PlayerSetCurrentGunAngleDelegate(__instance, mod.weaponsState.localAimLatchedDegrees);
             }
             else if (PlayerCurrentGunAngleField != null)
             {
-                try { PlayerCurrentGunAngleField.SetValue(__instance, mod.localAimLatchedDegrees); }
+                try { PlayerCurrentGunAngleField.SetValue(__instance, mod.weaponsState.localAimLatchedDegrees); }
                 catch (Exception) { }
             }
         }
@@ -259,14 +254,13 @@ namespace EtgMultiplayer
         // this process actually draws against, whether the teammate's gun exists and from which native
         // sprite.  It is throttled per slot so a gated/unresolved gun cannot flood the log.
         private const float RemoteGunLogSeconds = 5f;
-        private readonly Dictionary<int, float> remoteGunLogAt = new Dictionary<int, float>();
 
         private void LogRemoteGun(int slot, Peer peer, string reason)
         {
             if (!verboseLogs) return;
             float last;
-            if (remoteGunLogAt.TryGetValue(slot, out last) && Time.unscaledTime - last < RemoteGunLogSeconds) return;
-            remoteGunLogAt[slot] = Time.unscaledTime;
+            if (weaponsState.remoteGunLogAt.TryGetValue(slot, out last) && Time.unscaledTime - last < RemoteGunLogSeconds) return;
+            weaponsState.remoteGunLogAt[slot] = Time.unscaledTime;
             string collection = "";
             string sprite = "";
             bool visible = false;
@@ -274,7 +268,7 @@ namespace EtgMultiplayer
             try
             {
                 RemoteGunVisual visual;
-                if (remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.sprite != null)
+                if (weaponsState.remoteGunVisuals.TryGetValue(slot, out visual) && visual.go != null && visual.sprite != null)
                 {
                     tk2dBaseSprite drawn = visual.sprite;
                     tk2dSpriteCollectionData data = drawn.Collection;
@@ -299,58 +293,16 @@ namespace EtgMultiplayer
                 + " bound=" + (bound ? "true" : "false")
                 + " reason=" + reason);
         }
-
-        private readonly Dictionary<int, RemoteGunVisual> remoteGunVisuals = new Dictionary<int, RemoteGunVisual>();
-        // Plan #215 C2.1: one operation record per slot, bounded by the slot namespace
-        // (0..MaxPeers); an origin change replaces the record, it is never appended beside a key.
-        private readonly Dictionary<int, RemoteGunOperation> remoteGunOperations =
-            new Dictionary<int, RemoteGunOperation>();
         // The window a Fire phase gets to be accompanied by a 0x77 shot on this receiver.  It only
         // measures the diagnostic counter below; the receiver never synthesizes fire from a phase.
         private const float RemoteGunFireSampleWindow = 0.25f;
-        // #225: the second gun of a native dual pair is its own visual line.  Kept here (not on Peer)
-        // so Mod.cs's pose/peer records and the primary gun drive stay byte-for-byte unchanged.
-        private readonly Dictionary<int, RemoteGunVisual> remoteSecondaryGunVisuals =
-            new Dictionary<int, RemoteGunVisual>();
-        private readonly Dictionary<int, RemoteSecondarySample> remoteSecondarySamples =
-            new Dictionary<int, RemoteSecondarySample>();
-        private readonly List<int> scratchSecondaryGunSlots = new List<int>();
-        private readonly Dictionary<ushort, GunVisualResource> gunVisualResources = new Dictionary<ushort, GunVisualResource>();
         // Offset quantisation: 1/256 of a world unit is far below one screen pixel at the game's
         // camera scale, and it keeps the two axes inside one int16 each.
         private const float HandOffsetScale = 256f;
-        private ushort lastLocalGunId = NoRemoteGun;
-        private tk2dSpriteCollectionData lastLocalGunCollection;
-        private long localGunSwitches;
-        // #225: the descriptor-level identity of the secondary gun as last written.  A change here
-        // (including pair appear/disappear) is what forces a descriptor on its own; the per-sample
-        // sprite is not identity and must not churn the equipment revision.
-        private ushort lastLocalSecondaryGunId = NoRemoteGun;
-        private ushort lastLocalSecondaryBaseSprite;
-        private ushort lastLocalSecondaryCollectionHash;
-        private ushort lastLocalSecondaryContentHash;
-        private byte lastLocalSecondaryClipCount;
-        private bool lastLocalSecondaryPresent;
-        private long localSecondarySwitches;
-        private long secondaryPresenceSamples;
-        private long secondaryFooterMisses;
-        private long remoteSecondarySamplesReceived;
-        private long remoteSecondaryVisualsCreated, remoteSecondaryVisualsDisposed, remoteSecondaryRetired;
-        private long remoteSecondaryAwaitingDescriptor, remoteSecondarySpriteUpdates, remoteSecondarySpriteFallbacks;
-        private long remoteSecondaryCollectionMismatches;
-        private long remoteGunVisualsCreated, remoteGunVisualsDisposed, remoteGunFooterMisses;
-        private long remoteGunOutOfHandFrames;
-        private long remoteGunSpriteUpdates, remoteGunSpriteFallbacks;
-        // Plan #215 C2.3 diagnostics: operation segments rebuilt from the footer, stale operation
-        // ids dropped as delayed traffic, records replaced by an origin change, reload windows
-        // opened, and Fire phases that arrived without a matching 0x77 shot.  The last number is
-        // diagnostic only (momus 口径): it is never read by a pass/failure decision.
-        private long remoteGunOperationSegments, remoteGunOperationStale, remoteGunOperationResets;
-        private long remoteGunReloadWindows, remoteGunEmptyGuardedSamples;
         // Descriptor accounting: what the receiver actually did with the low-frequency record.
         // A missing atlas can be observed on both hands every render frame.
         // Snapshot numbers now; format only when DescribeRemoteGuns is read.
-        private struct DescriptorRefusal
+        internal struct DescriptorRefusal
         {
             public string label, missing;
             public ushort gun, hash, local, sprite;
@@ -361,60 +313,27 @@ namespace EtgMultiplayer
                 return label == null ? "" : label + gun + " remote" + hash + " local" + local + " sprite" + sprite;
             }
         }
-        private DescriptorRefusal descriptorLastRefusal;
-        private long descriptorAccepted, descriptorStale, descriptorHashMismatch, descriptorGated,
-            descriptorRequestsSent, descriptorRequestsAnswered, descriptorRefused;
-        // A record whose atlas this process cannot resolve is not drawable; a record whose *id* is
-        // unknown here but whose atlas exists is (the mod-asset case).  Both are counted, and the
-        // atlas lookup behind the second one is cached, so the search runs at most once per atlas.
-        private long descriptorCollectionUnresolved, descriptorResolvedByHash, descriptorDrawnFromHash,
-            collectionIndexBuilds;
-        private readonly Dictionary<ushort, GunVisualResource> gunVisualResourcesByHash =
-            new Dictionary<ushort, GunVisualResource>();
-        private readonly List<tk2dSpriteCollectionData> collectionIndex = new List<tk2dSpriteCollectionData>();
-        // 同一枪 id 下原生允许的另一种图集形态（TransformGunSynergyProcessor 换图集但保留 id），
-        // key=((ulong)gunId<<16)|atlasHash，与 gunVisualResourcesByHash 一样有界、命中时复验。
-        private readonly Dictionary<ulong, GunVisualResource> provenFormGunVisuals =
-            new Dictionary<ulong, GunVisualResource>();
-        private readonly HashSet<ulong> provenFormGunVisualMisses = new HashSet<ulong>();
-        private bool collectionIndexReady;
         private const int GunVisualCacheCapacity = 128;
         private const float GunAtlasRetrySeconds = 1f;
         private const float GunAtlasPositiveRecheckSeconds = 30f;
-        private float gunAtlasRetryAt, gunAtlasPositiveRecheckAt;
-        private ushort localEquipmentRevision = 1;
-        private float descriptorResendAt;
-        private float weaponFailureLogAt;
-        private readonly byte[] weaponDescriptorScratchA = new byte[WeaponDescriptorSize];
-        private readonly byte[] weaponDescriptorScratchB = new byte[WeaponDescriptorSize];
-        private bool weaponDescriptorUseB;
-        private int weaponDescriptorFailStreak;
-        private int weaponDescriptorFailSuppressed;
-        private bool weaponDescriptorHadFailure;
         private const float DescriptorRetryMinSeconds = 0.25f;
         private const float DescriptorRetryMaxSeconds = 4.0f;
-        private readonly Dictionary<int, RemoteWeaponDescriptor> remoteGunDescriptors =
-            new Dictionary<int, RemoteWeaponDescriptor>();
-        private readonly Dictionary<int, RemoteWeaponDescriptor> remoteWeaponDescriptorHeads =
-            new Dictionary<int, RemoteWeaponDescriptor>();
-        private byte[] lastBuiltWeaponDescriptor;
-        private readonly List<int> scratchGunSlots = new List<int>();
 
         private void InvalidateLocalWeaponDescriptorPublication()
         {
-            lastBuiltWeaponDescriptor = null;
-            descriptorResendAt = 0f;
-            weaponDescriptorFailStreak = 0;
-            weaponDescriptorFailSuppressed = 0;
-            weaponDescriptorHadFailure = false;
-            lastLocalGunId = NoRemoteGun;
-            lastLocalGunCollection = null;
-            lastLocalSecondaryPresent = false;
-            lastLocalSecondaryGunId = NoRemoteGun;
-            lastLocalSecondaryBaseSprite = 0;
-            lastLocalSecondaryCollectionHash = 0;
-            lastLocalSecondaryContentHash = 0;
-            lastLocalSecondaryClipCount = 0;
+            weaponsState.lastBuiltWeaponDescriptor = null;
+            weaponsState.descriptorResendAt = 0f;
+            weaponsState.weaponDescriptorFailStreak = 0;
+            weaponsState.weaponDescriptorFailSuppressed = 0;
+            weaponsState.weaponDescriptorHadFailure = false;
+            weaponsState.lastLocalGunId = NoRemoteGun;
+            weaponsState.lastLocalGunCollection = null;
+            weaponsState.lastLocalSecondaryPresent = false;
+            weaponsState.lastLocalSecondaryGunId = NoRemoteGun;
+            weaponsState.lastLocalSecondaryBaseSprite = 0;
+            weaponsState.lastLocalSecondaryCollectionHash = 0;
+            weaponsState.lastLocalSecondaryContentHash = 0;
+            weaponsState.lastLocalSecondaryClipCount = 0;
         }
 
         private void ResetLocalWeaponSendState()
@@ -438,16 +357,6 @@ namespace EtgMultiplayer
         // despawn this slot's effects.  The key includes the slot for exactly that reason: two
         // teammates holding the same gun must not share one clone.
         private const int ChargeCloneCapacity = 128;
-        private readonly Dictionary<ChargePoolKey, VFXPool> remoteChargePools =
-            new Dictionary<ChargePoolKey, VFXPool>();
-        private readonly Dictionary<int, RemoteChargeState> remoteChargeStates =
-            new Dictionary<int, RemoteChargeState>();
-        private readonly List<int> scratchChargeSlots = new List<int>();
-        private long remoteChargeStarts, remoteChargeLevelChanges, remoteChargeSpawns,
-            remoteChargeRetires, remoteChargeUnresolved, remoteChargeErrors;
-        private byte remoteChargeLastFlags;
-        private Vector2 remoteChargeLastAnchorOffset;
-        private string remoteChargeLastRetire = "";
 
         // ---- send side -------------------------------------------------------------------
 
@@ -487,7 +396,7 @@ namespace EtgMultiplayer
             byte phase = PhaseIdle;
             byte phaseFlags = 0;
             Gun gunInHand = null, secondaryInHand = null;
-            ushort primaryBefore = localOperationId, secondaryBefore = localSecondaryOperationId;
+            ushort primaryBefore = weaponsState.localOperationId, secondaryBefore = weaponsState.localSecondaryOperationId;
             bool secondaryPresent = false;
             ushort secondaryGunId = NoRemoteGun;
             ushort secondaryBaseSprite = 0;
@@ -529,7 +438,7 @@ namespace EtgMultiplayer
                     Vector3 rootPos = player.transform.position;
                     handOffset = StabilizeLocalHandOffset(
                         new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y),
-                        ref localPrimaryHandOffsetLatched, ref localLastPrimaryHandOffset);
+                        ref weaponsState.localPrimaryHandOffsetLatched, ref weaponsState.localLastPrimaryHandOffset);
                     tk2dBaseSprite gunSprite = gun.sprite;
                     if (gunSprite != null)
                     {
@@ -538,8 +447,8 @@ namespace EtgMultiplayer
                     }
                     phase = GunPhase(gun, player);
                     phase = SlashPhase(phase, gun);    // #223: legal Hero Sword swing window (7)
-                    phaseFlags = UpdateOperation(phase, gun, ref localOperationId,
-                        ref lastLocalPhase, ref localPhaseStartedAt);
+                    phaseFlags = UpdateOperation(phase, gun, ref weaponsState.localOperationId,
+                        ref weaponsState.lastLocalPhase, ref weaponsState.localPhaseStartedAt);
                 }
                 else
                 {
@@ -588,7 +497,7 @@ namespace EtgMultiplayer
                     Vector3 rootPos = player.transform.position;
                     secondaryHandOffset = StabilizeLocalHandOffset(
                         new Vector2(gunPos.x - rootPos.x, gunPos.y - rootPos.y),
-                        ref localSecondaryHandOffsetLatched, ref localLastSecondaryHandOffset);
+                        ref weaponsState.localSecondaryHandOffsetLatched, ref weaponsState.localLastSecondaryHandOffset);
                     tk2dBaseSprite secondarySprite = secondary.sprite;
                     if (secondarySprite != null)
                     {
@@ -601,8 +510,8 @@ namespace EtgMultiplayer
                     }
                     secondaryContentHash = GunContentHash(secondary, secondaryGunId);
                     secondaryPhase = GunPhase(secondary, player, true);
-                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref localSecondaryOperationId,
-                        ref lastSecondaryPhase, ref secondaryPhaseStartedAt);
+                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref weaponsState.localSecondaryOperationId,
+                        ref weaponsState.lastSecondaryPhase, ref weaponsState.secondaryPhaseStartedAt);
                 }
                 secondarySampled = true;
             }
@@ -618,19 +527,19 @@ namespace EtgMultiplayer
             // frame. Suppress secondary presence unless its descriptor-level identity matches the
             // last announced pair so B's pose/sprite can never be rendered under A's descriptor.
             if (!primarySampled && secondaryPresent
-                && !(lastLocalSecondaryPresent
-                    && secondaryGunId == lastLocalSecondaryGunId
-                    && secondaryCollectionHash == lastLocalSecondaryCollectionHash
-                    && secondaryContentHash == lastLocalSecondaryContentHash
-                    && secondaryClipCount == lastLocalSecondaryClipCount
-                    && lastBuiltWeaponDescriptor != null
-                    && lastBuiltWeaponDescriptor.Length == WeaponDescriptorSize
-                    && lastBuiltWeaponDescriptor[7] == WeaponDescriptorKindGun
-                    && lastBuiltWeaponDescriptor[57] == 1
-                    && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 40) == secondaryGunId
-                    && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 44) == secondaryCollectionHash
-                    && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 46) == secondaryContentHash
-                    && lastBuiltWeaponDescriptor[56] == secondaryClipCount))
+                && !(weaponsState.lastLocalSecondaryPresent
+                    && secondaryGunId == weaponsState.lastLocalSecondaryGunId
+                    && secondaryCollectionHash == weaponsState.lastLocalSecondaryCollectionHash
+                    && secondaryContentHash == weaponsState.lastLocalSecondaryContentHash
+                    && secondaryClipCount == weaponsState.lastLocalSecondaryClipCount
+                    && weaponsState.lastBuiltWeaponDescriptor != null
+                    && weaponsState.lastBuiltWeaponDescriptor.Length == WeaponDescriptorSize
+                    && weaponsState.lastBuiltWeaponDescriptor[7] == WeaponDescriptorKindGun
+                    && weaponsState.lastBuiltWeaponDescriptor[57] == 1
+                    && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 40) == secondaryGunId
+                    && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 44) == secondaryCollectionHash
+                    && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 46) == secondaryContentHash
+                    && weaponsState.lastBuiltWeaponDescriptor[56] == secondaryClipCount))
             {
                 secondaryPresent = false;
                 secondaryInHand = null;
@@ -639,20 +548,20 @@ namespace EtgMultiplayer
                 secondaryPhaseFlags = 0;
             }
             bool channelReady = IsWorldSessionEnvelopeReady();
-            gunSwitchedThisSample = false;
+            weaponsState.gunSwitchedThisSample = false;
             bool secondarySwitchedThisSample = false;
             if (channelReady && primarySampled && secondarySampled
-                && (gunId != lastLocalGunId || collection != lastLocalGunCollection))
+                && (gunId != weaponsState.lastLocalGunId || collection != weaponsState.lastLocalGunCollection))
             {
                 // A new gun - or the same gun drawn from another atlas - is a switch, and only a
                 // switch makes the receiver build a new object.  Sprite changes within one gun are
                 // written into the existing object instead.
-                lastLocalGunId = gunId;
-                lastLocalGunCollection = collection;
-                localGunSwitches++;
-                localEquipmentRevision++;
-                if (localEquipmentRevision == 0) localEquipmentRevision = 1;
-                gunSwitchedThisSample = true;
+                weaponsState.lastLocalGunId = gunId;
+                weaponsState.lastLocalGunCollection = collection;
+                weaponsState.localGunSwitches++;
+                weaponsState.localEquipmentRevision++;
+                if (weaponsState.localEquipmentRevision == 0) weaponsState.localEquipmentRevision = 1;
+                weaponsState.gunSwitchedThisSample = true;
             }
             // lane #217: the native VFXPool calls captured since the previous sample ride the
             // phase-flag bits nothing wrote before (plan §2.1).  Calls captured for a gun that is
@@ -660,41 +569,41 @@ namespace EtgMultiplayer
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
             secondaryPhaseFlags |= DrainSecondaryGunVfxEvents(secondaryInHand, secondaryPhase);
-            state |= primaryShot.Sample(gunInHand, phase, ref localOperationId, primaryBefore);
-            secondaryState |= secondaryShot.Sample(secondaryInHand, secondaryPhase, ref localSecondaryOperationId, secondaryBefore);
-            ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, gunVfxOverrideAddress);
+            state |= weaponsState.primaryShot.Sample(gunInHand, phase, ref weaponsState.localOperationId, primaryBefore);
+            secondaryState |= weaponsState.secondaryShot.Sample(secondaryInHand, secondaryPhase, ref weaponsState.localSecondaryOperationId, secondaryBefore);
+            ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, weaponsState.gunVfxOverrideAddress);
             // #225: SameWeaponIdentity only names primary bytes, so a secondary-only identity change
             // (other gun, atlas, content, clip, or the pair appearing/disappearing) has to move the
             // equipment revision explicitly or the receiver would never receive the new record.
             // A swap changes the primary too, so the revision is bumped once per sample.
             if (channelReady && primarySampled && secondarySampled
-                && (secondaryPresent != lastLocalSecondaryPresent || secondaryGunId != lastLocalSecondaryGunId
-                || secondaryCollectionHash != lastLocalSecondaryCollectionHash
-                || secondaryContentHash != lastLocalSecondaryContentHash
-                || secondaryClipCount != lastLocalSecondaryClipCount))
+                && (secondaryPresent != weaponsState.lastLocalSecondaryPresent || secondaryGunId != weaponsState.lastLocalSecondaryGunId
+                || secondaryCollectionHash != weaponsState.lastLocalSecondaryCollectionHash
+                || secondaryContentHash != weaponsState.lastLocalSecondaryContentHash
+                || secondaryClipCount != weaponsState.lastLocalSecondaryClipCount))
             {
-                lastLocalSecondaryPresent = secondaryPresent;
-                lastLocalSecondaryGunId = secondaryGunId;
-                lastLocalSecondaryBaseSprite = secondaryBaseSprite;
-                lastLocalSecondaryCollectionHash = secondaryCollectionHash;
-                lastLocalSecondaryContentHash = secondaryContentHash;
-                lastLocalSecondaryClipCount = secondaryClipCount;
-                localSecondarySwitches++;
-                if (!gunSwitchedThisSample)
+                weaponsState.lastLocalSecondaryPresent = secondaryPresent;
+                weaponsState.lastLocalSecondaryGunId = secondaryGunId;
+                weaponsState.lastLocalSecondaryBaseSprite = secondaryBaseSprite;
+                weaponsState.lastLocalSecondaryCollectionHash = secondaryCollectionHash;
+                weaponsState.lastLocalSecondaryContentHash = secondaryContentHash;
+                weaponsState.lastLocalSecondaryClipCount = secondaryClipCount;
+                weaponsState.localSecondarySwitches++;
+                if (!weaponsState.gunSwitchedThisSample)
                 {
-                    localEquipmentRevision++;
-                    if (localEquipmentRevision == 0) localEquipmentRevision = 1;
+                    weaponsState.localEquipmentRevision++;
+                    if (weaponsState.localEquipmentRevision == 0) weaponsState.localEquipmentRevision = 1;
                 }
                 secondarySwitchedThisSample = true;
             }
-            if (secondaryPresent) secondaryPresenceSamples++;
+            if (secondaryPresent) weaponsState.secondaryPresenceSamples++;
             ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 1, gunId);
             ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 3, (ushort)Mathf.Clamp(spriteId, 0, 65535));
             ProjectileWire.WriteUInt16(pkt, WeaponFooterOffset + 5, angle);
             // bit6 = LifeOrb soul level (lifeOrbStateBits; see the GUN_STATE_FLAGS table above the
             // field's declaration in the lane #229 block).  An older receiver only masks 16|32 and
             // reads bit6 as "no soul"; an older sender leaves it clear.
-            pkt[WeaponFooterOffset + 7] = (byte)(state | lifeOrbStateBits);
+            pkt[WeaponFooterOffset + 7] = (byte)(state | weaponsState.lifeOrbStateBits);
             pkt[OverrideColorOffset] = (byte)Mathf.Clamp(Mathf.RoundToInt(overrideColor.r * 255f), 0, 255);
             pkt[OverrideColorOffset + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(overrideColor.g * 255f), 0, 255);
             pkt[OverrideColorOffset + 2] = (byte)Mathf.Clamp(Mathf.RoundToInt(overrideColor.b * 255f), 0, 255);
@@ -706,7 +615,7 @@ namespace EtgMultiplayer
             WriteQuantised(pkt, WeaponFooterOffset + 8, handOffset.x);
             WriteQuantised(pkt, WeaponFooterOffset + 10, handOffset.y);
             pkt[WeaponPhaseOffset] = phase;
-            ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1, localOperationId);
+            ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1, weaponsState.localOperationId);
             pkt[WeaponPhaseOffset + 3] = phaseFlags;
             // The secondary block is cleared even though the pose buffer is new: an unchanged
             // buffer must never resurrect a pair the shooter already broke.
@@ -720,14 +629,14 @@ namespace EtgMultiplayer
                 WriteQuantised(pkt, WeaponSecondaryOffset + 6, secondaryHandOffset.x);
                 WriteQuantised(pkt, WeaponSecondaryOffset + 8, secondaryHandOffset.y);
                 pkt[WeaponSecondaryOffset + 10] = secondaryPhase;
-                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 11, localSecondaryOperationId);
+                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 11, weaponsState.localSecondaryOperationId);
                 pkt[WeaponSecondaryOffset + 13] = secondaryPhaseFlags;
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
             // cannot draw before it arrives, so it must not be left to a slow periodic tick alone.
             bool overrideActive = (phaseFlags & RemoteSecondarySample.PrimaryOverride) == RemoteSecondarySample.PrimaryOverride;
             if (channelReady && primarySampled && secondarySampled
-                && (Time.unscaledTime >= descriptorResendAt || gunSwitchedThisSample || secondarySwitchedThisSample
+                && (Time.unscaledTime >= weaponsState.descriptorResendAt || weaponsState.gunSwitchedThisSample || secondarySwitchedThisSample
                     || (secondaryPresent && overrideActive)))
                 SendWeaponDescriptor(BitConverter.ToUInt32(pkt, 28));
 
@@ -738,7 +647,7 @@ namespace EtgMultiplayer
             if (channelReady && secondaryPresent && !overrideActive)
             {
                 pkt[WeaponSecondaryOffset] |= RemoteSecondarySample.Versioned;
-                ProjectileWire.WriteUInt16(pkt, WeaponMuzzleOverrideOffset, localEquipmentRevision);
+                ProjectileWire.WriteUInt16(pkt, WeaponMuzzleOverrideOffset, weaponsState.localEquipmentRevision);
                 ProjectileWire.WriteUInt16(pkt, WeaponMuzzleOverrideOffset + 2, secondaryGunId);
             }
         }
@@ -746,12 +655,6 @@ namespace EtgMultiplayer
         // Repeat the event ID, not the trigger level. If another native operation owns the ID,
         // its reload/charge/VFX must never be relabelled as a retransmission of this shot.
         private const byte ShadowShotBit = 0x80;
-        private ShadowShotPulse primaryShot, secondaryShot;
-        private ushort localOperationId;
-        private ushort localSecondaryOperationId;
-        private byte lastLocalPhase = PhaseIdle;
-        private byte lastSecondaryPhase = PhaseIdle;
-        private bool gunSwitchedThisSample;
 
         // ---- #223 Hero Sword slash witness ------------------------------------------------
         // Native facts only: the gun is a sword (Gun.IsHeroSword) and its own animator is
@@ -775,12 +678,6 @@ namespace EtgMultiplayer
         // bit (bit1) and opens the next operation (bit0); that extra op-id increment is normal
         // and is supporting evidence only.
         private const float SlashLatchSeconds = 0.25f;   // >= HandleSlash's 0.2s window; >= 4 samples at 20Hz
-        private Gun localSwordGun;
-        private bool localSwordAnimWasPlaying;
-        private float localSlashLatchUntil;
-        private bool localSlashUnobservableLogged;
-
-        private float localPhaseStartedAt, secondaryPhaseStartedAt;
 
         private const float DescriptorResendSeconds = 2f;
 
@@ -802,14 +699,14 @@ namespace EtgMultiplayer
             {
                 // A build with a different pose layout: keep the body pose (which is validated
                 // separately) and show no gun rather than a wrong one.
-                remoteGunFooterMisses++;
+                weaponsState.remoteGunFooterMisses++;
                 peer.remoteGunId = NoRemoteGun;
                 ObservePrimary(peer, data != null && data.Length >= 24 ? BitConverter.ToUInt16(data, 22) : (ushort)0);
                 // #225: an invalid footer carries no trustworthy secondary block either.  The old
                 // pair must not stay on screen behind a refused sample, so it is dropped here
                 // instead of waiting for the next accepted footer.
-                secondaryFooterMisses++;
-                remoteSecondarySamples.Remove(peer.assignedSlot);
+                weaponsState.secondaryFooterMisses++;
+                weaponsState.remoteSecondarySamples.Remove(peer.assignedSlot);
                 DisposeRemoteSecondaryGunVisual(peer.assignedSlot, "footer-invalid");
                 return;
             }
@@ -853,7 +750,7 @@ namespace EtgMultiplayer
                 int reloadSlot = peer.assignedSlot;
                 RemoteGunOperation active;
                 if (peer.remotePhase == PhaseReload && peer.remoteGunId != NoRemoteGun
-                    && remoteGunOperations.TryGetValue(reloadSlot, out active)
+                    && weaponsState.remoteGunOperations.TryGetValue(reloadSlot, out active)
                     && active.operationId == peer.remoteOperationId)
                 {
                     // Never let a presentation failure escape into pose ingestion: the
@@ -861,11 +758,11 @@ namespace EtgMultiplayer
                     try { StartRemoteReloadCasings(reloadSlot, peer); }
                     catch (Exception error)
                     {
-                        remoteReloadCancelSkips++;
+                        weaponsState.remoteReloadCancelSkips++;
                         if (TakeRemoteReloadLog())
                             LogBoth("[casing] reload cancel slot=" + reloadSlot
                                 + " op=" + peer.remoteOperationId + " gun=" + peer.remoteGunId
-                                + " cancel=" + remoteReloadCancelSkips + " cause=exception "
+                                + " cancel=" + weaponsState.remoteReloadCancelSkips + " cause=exception "
                                 + error.Message);
                     }
                 }
@@ -876,7 +773,7 @@ namespace EtgMultiplayer
             secondary.present = (data[WeaponSecondaryOffset] & 1) != 0;
             if (secondary.present)
             {
-                remoteSecondarySamplesReceived++;
+                weaponsState.remoteSecondarySamplesReceived++;
                 secondary.owner = peer;
                 secondary.binding = peer.originBinding;
                 secondary.epoch = sessionEpoch;
@@ -904,16 +801,12 @@ namespace EtgMultiplayer
                 if ((secondary.state & (16 | 32)) != 0 || secondary.phase == PhaseThrownOut)
                     secondary.present = false;
             }
-            remoteSecondarySamples[peer.assignedSlot] = secondary;
+            weaponsState.remoteSecondarySamples[peer.assignedSlot] = secondary;
             // Several accepted poses can precede one draw. Don't lose the stop between two bursts.
             ObserveRemoteMuzzlePhases(peer, secondary);
         }
-        private readonly RemoteReloadOrigin[] remoteReloadOrigins = new RemoteReloadOrigin[MaxPeers + 1];
         private const int RemoteReloadLogLimit = 60;
         private const float RemoteReloadLogSeconds = 1f;
-        private int remoteReloadLogs;
-        private float remoteReloadLogAt;
-        private long remoteReloadShells, remoteReloadClips, remoteReloadCancelSkips, remoteReloadNoConfig;
 
         // ---- lane #217: gun presentation VFX (plan §2.1/§7) ------------------------------
         //
@@ -989,69 +882,15 @@ namespace EtgMultiplayer
         private const int GunVfxEventQueueCapacity = 16;
         private const int GunVfxEventsPerSample = 4;
         private const int GunVfxLeaseCapacity = 64;
-
-        private readonly Queue<GunVfxEvent> gunVfxEvents = new Queue<GunVfxEvent>();
-        private readonly Queue<GunVfxEvent> secondaryGunVfxEvents = new Queue<GunVfxEvent>();
-        private uint gunVfxOverrideAddress;
-        // Bounded diagnostics: every count is written here and printed by DescribeRemoteGuns.
-        private long gunVfxCaptured;
-        private long gunVfxSpawned;
-        private long gunVfxFinalSpawned;
-        private long gunVfxCriticalSpawned;
-        private long gunVfxReloadSpawned;
-        private long gunVfxEmptySpawned;
-        private long gunVfxRetired;
-        private long gunVfxDropped;
-        private long gunVfxOverCap;
-        // #228 reload-scene wire pending slot.  The native trigger hooks only set these two
-        // fields; DrainGunVfxEvents (extracted product subset) publishes them into the footer
-        // on the first non-fire sample and clears them.  Only one gun can be pending at a time:
-        // a pending event for a gun that has already left the hand is dropped, because the
-        // footer cannot name a gun that is not the current one.
-        private Gun reloadScenePendingGun;
-        private byte reloadScenePendingBits;
-        // #228 reload-scene evidence counters.  Sender side: captured (native trigger hook) and
-        // coalesced (a second event of the same kind while one is still pending).  Receiver
-        // side: received events, template/prefab misses, spawned copies, replacements, kept
-        // live shields, handoffs to the projectile channel, deduplicated re-samples, dropped
-        // and retired copies.  None of these is referenced from extracted code (the offline
-        // product subset only sees the two pending fields above).
-        private long reloadSceneCaptured;
-        // RF-2 deferred count is incremented inside DrainGunVfxEvents, so this name must be part
-        // of the extracted member whitelist together with the two pending fields (3 names total).
-        private long reloadSceneDeferred;
-        private long reloadSceneCoalesced;
-        private long reloadScenePendingDropped;
-        private long reloadSceneRecv;
-        private long reloadSceneSpawned;
-        private long reloadSceneReplaced;
-        private long reloadSceneKept;
-        private long reloadSceneHandoff;
-        private long reloadSceneNoRef;
-        private long reloadSceneDedup;
-        private long reloadSceneDropped;
-        private long reloadSceneRetired;
-        private long reloadSceneLogs;
-        // #228 receiver peers: transient VFX copies live with the gun visual lease, placed
-        // object copies (Amp/Shield) are per-slot and outlive a gun switch, so they use their
-        // own bounded list per slot.
-        private readonly Dictionary<int, List<RemoteReloadSceneEntry>> remoteReloadScenes =
-            new Dictionary<int, List<RemoteReloadSceneEntry>>();
         private const int RemoteReloadSceneCapacity = 32;
-
-        // The extracted members call only these two seams; InstallGunPresentationHooks wires them
-        // to the native implementations below (the module that owns the offline product subset has
-        // no VFXPool/SpawnManager stand-ins, so the native calls cannot live in extracted code).
-        private Action<int> remoteGunVfxReplay;
-        private Action<int> remoteGunVfxRetire;
 
         // ---- capture side ----------------------------------------------------------------
 
         private void InstallGunPresentationHooks(Harmony harmony)
         {
             if (harmony == null) return;
-            remoteGunVfxReplay = ReplayRemoteGunVfx;
-            remoteGunVfxRetire = RetireRemoteGunVfx;
+            weaponsState.remoteGunVfxReplay = ReplayRemoteGunVfx;
+            weaponsState.remoteGunVfxRetire = RetireRemoteGunVfx;
             try
             {
                 var poolCall = AccessTools.Method(typeof(VFXPool), "SpawnAtPosition", new Type[] {
@@ -1144,38 +983,7 @@ namespace EtgMultiplayer
         private const int ReloadSceneLogLimit = 512;
 
         [ThreadStatic] private static GunVfxSpawnScope gunVfxSpawnScope;
-        private readonly Dictionary<int, RemoteGunVfxLease> remoteGunVfxLeases =
-            new Dictionary<int, RemoteGunVfxLease>();
-        private readonly Dictionary<GameObject, RemoteGunVfxLease> remoteGunVfxOwners =
-            new Dictionary<GameObject, RemoteGunVfxLease>();
-        private long gunVfxLogs;
-
-        // ---- lane #229: Life Orb (gun 595) soul level, OverheadVFX and OnBurstGunVFX ---------
-        //
-        // GUN_STATE_FLAGS - the footer's state byte at WeaponFooterOffset + 7 (WeaponFooterOffset
-        // is PacketSize + 8, the byte is written right after the aim angle):
-        //   bit0 0x01 firing               (GunStateFlags)
-        //   bit1 0x02 reloading            (GunStateFlags)
-        //   bit2 0x04 charging             (GunStateFlags)
-        //   bit3 0x08 dodge-rolling        (GunStateFlags)
-        //   bit4 0x10 holstered / no gun   (GunStateFlags)
-        //   bit5 0x20 gun not in hand      (GunStateFlags)
-        //   bit6 0x40 LifeOrb soul level   1 = a soul is stored (full idle), 0 = none
-        //                                  (*this ticket*; set/cleared only by the local
-        //                                  LifeOrbGunModifier observation hooks in
-        //                                  EtgMultiplayerActiveEffects.cs, written here)
-        //   bit7 0x80 actual projectile shot (operation ID), never a held trigger or a VFX pool
-        //
-        // The level describes the sender's own local gun at this sample. Compatibility 290
-        // carries the independent release pulse in phaseFlags bit7; this state byte and all
-        // footer offsets retain their layout.
-        private byte lifeOrbStateBits;
         private const byte LifeOrbSoulStateBit = 0x40;
         private const ushort LifeOrbGunId = 595;
-        private readonly Dictionary<int, RemoteLifeOrbState> remoteLifeOrbStates =
-            new Dictionary<int, RemoteLifeOrbState>();
-        private long lifeOrbShown, lifeOrbReleased, lifeOrbRetired, lifeOrbMissed, lifeOrbSamples;
-        private long lifeOrbLogs;
-        private bool lifeOrbTemplateMissingLogged;
     }
 }

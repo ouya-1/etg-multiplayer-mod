@@ -56,7 +56,7 @@ namespace EtgMultiplayer
             public bool lifespanOverridden;
         }
 
-        private static readonly IntVector2EqualityComparer GoopCellComparer = new IntVector2EqualityComparer();
+        internal static readonly IntVector2EqualityComparer GoopCellComparer = new IntVector2EqualityComparer();
         private static bool goopNativeAdapterReady;
         private long goopNativeInstalls, goopNativeInstallCells;
         // #254: host-side native entry counts for the four per-cell classes, plus the AddGoopPoints
@@ -408,12 +408,12 @@ namespace EtgMultiplayer
                 if (authoritative && clientGoopBaselineId != 0u && (originallyLit || data.lifespanOverridden)
                     && !def.usesLifespan && def.ignitionChangesLifetime)
                 {
-                    if (goopRestoredBurnId != clientGoopBaselineId)
+                    if (goopState.goopRestoredBurnId != clientGoopBaselineId)
                     {
-                        goopRestoredBurns.Clear();
-                        goopRestoredBurnId = clientGoopBaselineId;
+                        goopState.goopRestoredBurns.Clear();
+                        goopState.goopRestoredBurnId = clientGoopBaselineId;
                     }
-                    goopRestoredBurns[cell] = GoopTransformTiming.Burn.FromLife(manager, 0UL,
+                    goopState.goopRestoredBurns[cell] = GoopTransformTiming.Burn.FromLife(manager, 0UL,
                         clientGoopBaselineSnapshotTick, originalLife, originallyLit);
                 }
             }
@@ -593,16 +593,16 @@ namespace EtgMultiplayer
         {
             var map = GoopNativeCells(manager);
             if (map == null || !map.ContainsKey(cell)) return false;
-            bool previousApplying = applyingNetworkGoop;
+            bool previousApplying = goopState.applyingNetworkGoop;
             bool previousInstalling = goopNativeInstalling;
-            applyingNetworkGoop = goopNativeInstalling = true;
-            goopCellReplayGuard++;
+            goopState.applyingNetworkGoop = goopNativeInstalling = true;
+            goopState.goopCellReplayGuard++;
             try { manager.RemoveGoopedPosition(cell); }
             finally
             {
-                if (goopCellReplayGuard > 0) goopCellReplayGuard--;
+                if (goopState.goopCellReplayGuard > 0) goopState.goopCellReplayGuard--;
                 goopNativeInstalling = previousInstalling;
-                applyingNetworkGoop = previousApplying;
+                goopState.applyingNetworkGoop = previousApplying;
             }
             map = GoopNativeCells(manager);
             if (map == null || map.ContainsKey(cell)) return false;
@@ -686,23 +686,23 @@ namespace EtgMultiplayer
         private void ClearGoopNativeCells(DeadlyDeadlyGoopManager manager)
         {
             // A reset also retires clocks for cells already removed by local decay.
-            if (goopCellBurns.Count != 0)
+            if (goopState.goopCellBurns.Count != 0)
             {
                 var retired = new List<IntVector2>();
-                foreach (var pair in goopCellBurns)
+                foreach (var pair in goopState.goopCellBurns)
                     if (ReferenceEquals(pair.Value.manager, manager)) retired.Add(pair.Key);
-                foreach (var cell in retired) goopCellBurns.Remove(cell);
+                foreach (var cell in retired) goopState.goopCellBurns.Remove(cell);
             }
             var cells = GoopNativeCells(manager);
             if (cells == null || cells.Count == 0) return;
             List<IntVector2> keys = new List<IntVector2>(cells.Keys);
-            goopCellReplayGuard++;
+            goopState.goopCellReplayGuard++;
             try
             {
                 for (int i = 0; i < keys.Count; i++)
                     manager.RemoveGoopedPosition(keys[i]);
             }
-            finally { if (goopCellReplayGuard > 0) goopCellReplayGuard--; }
+            finally { if (goopState.goopCellReplayGuard > 0) goopState.goopCellReplayGuard--; }
             friendlyGoopCells.Remove(manager);
         }
 
@@ -851,13 +851,13 @@ namespace EtgMultiplayer
                 state = default(GoopTransformWrite);
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null) return true;
-                GoopTransformFlood flood = kind == GoopWire.OpElectrifyCircle ? plugin.goopTransformFlood : null;
+                GoopTransformFlood flood = kind == GoopWire.OpElectrifyCircle ? plugin.goopState.goopTransformFlood : null;
                 // Gate the visit before the missing-timer fast path: an eternal
                 // operation has a lease but deliberately no countdown to clamp.
                 if (flood != null && !flood.IsCurrent(plugin)) return false;
-                GoopTransformTiming timing = flood == null ? plugin.goopTransformTiming : flood.timing;
+                GoopTransformTiming timing = flood == null ? plugin.goopState.goopTransformTiming : flood.timing;
                 if (timing.manager == null || timing.kind != kind || !ReferenceEquals(manager, timing.manager)) return true;
-                if (timing.generation != plugin.goopTransformGeneration || plugin.goopNativeInstalling) return false;
+                if (timing.generation != plugin.goopState.goopTransformGeneration || plugin.goopNativeInstalling) return false;
                 var map = GoopNativeCells(manager);
                 DeadlyDeadlyGoopManager.GoopPositionData data;
                 if (map == null || !map.TryGetValue(cell, out data) || data == null) return true;
@@ -877,7 +877,7 @@ namespace EtgMultiplayer
                 if (kind == GoopWire.OpIgniteCircle)
                 {
                     GoopTransformTiming.Burn burn;
-                    if (plugin.goopCellBurns.TryGetValue(cell, out burn))
+                    if (plugin.goopState.goopCellBurns.TryGetValue(cell, out burn))
                     {
                         if (burn.burnOpId >= timing.opId) return false;
                         // A snapshot can still show a longer life. Apply the owner's
@@ -888,7 +888,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    if (!plugin.goopTransformOwners.TryGetValue(cell, out state.owners)
+                    if (!plugin.goopState.goopTransformOwners.TryGetValue(cell, out state.owners)
                         || !ReferenceEquals(state.owners.data, data)) state.owners = new Owners { data = data };
                     bool freeze = kind == GoopWire.OpFreezeCircle;
                     ulong previous = freeze ? state.owners.freeze : state.owners.charge;
@@ -911,7 +911,7 @@ namespace EtgMultiplayer
                 if (__state.data == null) return;
                 GoopTransformTiming timing = __state.timing;
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin == null || timing.generation != plugin.goopTransformGeneration) return;
+                if (plugin == null || timing.generation != plugin.goopState.goopTransformGeneration) return;
                 var data = __state.data;
                 float remaining = timing.Remaining();
                 if (__state.priorLimit < remaining) remaining = Math.Max(0f, __state.priorLimit);
@@ -919,7 +919,7 @@ namespace EtgMultiplayer
                 {
                     if (!data.IsFrozen) return;
                     __state.owners.freeze = timing.opId;
-                    plugin.goopTransformOwners[__0] = __state.owners;
+                    plugin.goopState.goopTransformOwners[__0] = __state.owners;
                     if (data.remainingFreezeTimer <= remaining) return;
                     data.remainingFreezeTimer = remaining;
                     if (remaining <= 0f) data.IsFrozen = false;
@@ -928,7 +928,7 @@ namespace EtgMultiplayer
                 {
                     if (!data.IsElectrified) return;
                     __state.owners.charge = timing.opId;
-                    plugin.goopTransformOwners[__0] = __state.owners;
+                    plugin.goopState.goopTransformOwners[__0] = __state.owners;
                     if (data.remainingElectrifiedTime <= remaining) return;
                     data.remainingElectrifiedTime = remaining;
                     if (remaining <= 0f)
@@ -948,7 +948,7 @@ namespace EtgMultiplayer
                 }
                 plugin.MarkGoopCellDirty(timing.manager, __0);
                 plugin.goopReplayAgedCells++;
-                if (!timing.counted) plugin.goopFloodPool.CountAged(plugin, timing.opId);
+                if (!timing.counted) plugin.goopState.goopFloodPool.CountAged(plugin, timing.opId);
             }
         }
 
@@ -1163,11 +1163,11 @@ namespace EtgMultiplayer
                     LogBoth("Goop capture selftest" + tag + "=0 (no goop manager with cells)");
                 return false;
             }
-            if (goopCellSelfTestCellValid) free = goopCellSelfTestCell;
+            if (goopState.goopCellSelfTestCellValid) free = goopState.goopCellSelfTestCell;
             // ④ AddGoopPoints: the beam's own entry, one point, a radius its bitmap turns into at least
             // the centre cell (RoundToInt(0.6) = 1).  Only while the class is missing; the cell it
             // creates is remembered so ②/③ retry against it instead of opening a new one.
-            if (goopCellInjectedAdd == 0)
+            if (goopState.goopCellInjectedAdd == 0)
             {
                 if (!haveFree)
                 {
@@ -1181,10 +1181,10 @@ namespace EtgMultiplayer
                     manager.AddGoopPoints(points, grid * 0.6f, Vector2.zero, 0f);
                     if (GoopNativeCellExists(manager, free))
                     {
-                        goopCellInjectedAdd++;
-                        goopCellInjected++;
-                        goopCellSelfTestCell = free;
-                        goopCellSelfTestCellValid = true;
+                        goopState.goopCellInjectedAdd++;
+                        goopState.goopCellInjected++;
+                        goopState.goopCellSelfTestCell = free;
+                        goopState.goopCellSelfTestCellValid = true;
                         LogBoth("Goop capture selftest ④ AddCell" + tag + " cell=" + free.x + "," + free.y);
                     }
                     else if (SelfTestAttemptShouldLog())
@@ -1194,7 +1194,7 @@ namespace EtgMultiplayer
             // ① IgniteCell: an independent manager with an ignitable definition and the first cell
             // that is not already burning (the transition the capture de-duplicates on).  Only while
             // the class is missing; every attempt re-scans, so a later floor can still land it.
-            if (goopCellInjectedIgnite == 0)
+            if (goopState.goopCellInjectedIgnite == 0)
             {
                 bool ignitable = false, ignited = false;
                 for (int i = 0; i < all.Count && !ignited; i++)
@@ -1218,8 +1218,8 @@ namespace EtgMultiplayer
                         GoopNativeCellState(candidate, cell, out exists, out onFire);
                         if (onFire)
                         {
-                            goopCellInjectedIgnite++;
-                            goopCellInjected++;
+                            goopState.goopCellInjectedIgnite++;
+                            goopState.goopCellInjected++;
                             ignited = true;
                             LogBoth("Goop capture selftest ① IgniteCell" + tag + " cell=" + cell.x + "," + cell.y);
                         }
@@ -1232,15 +1232,15 @@ namespace EtgMultiplayer
                     LogBoth("Goop capture selftest ① FAIL :injNoIgnitable" + tag);
             }
             // ② RemoveGoopedPosition: the cell ④ created, reused across attempts (a no-op when ④ missed).
-            if (goopCellInjectedRemove == 0)
+            if (goopState.goopCellInjectedRemove == 0)
             {
-                if (goopCellSelfTestCellValid && GoopNativeCellExists(manager, free))
+                if (goopState.goopCellSelfTestCellValid && GoopNativeCellExists(manager, free))
                 {
                     manager.RemoveGoopedPosition(free);
                     if (!GoopNativeCellExists(manager, free))
                     {
-                        goopCellInjectedRemove++;
-                        goopCellInjected++;
+                        goopState.goopCellInjectedRemove++;
+                        goopState.goopCellInjected++;
                         LogBoth("Goop capture selftest ② RemoveCell" + tag + " cell=" + free.x + "," + free.y);
                     }
                     else if (SelfTestAttemptShouldLog())
@@ -1251,20 +1251,20 @@ namespace EtgMultiplayer
             }
             // ③ ForceClearGoopsInCell: once per run, called with the sample cell's key as its argument
             // (the op carries that argument verbatim and replays the same call).
-            if (goopCellInjectedForceClear == 0)
+            if (goopState.goopCellInjectedForceClear == 0)
             {
-                IntVector2 target = goopCellSelfTestCellValid ? free : corner;
+                IntVector2 target = goopState.goopCellSelfTestCellValid ? free : corner;
                 DeadlyDeadlyGoopManager.ForceClearGoopsInCell(target);
-                goopCellInjectedForceClear++;
-                goopCellInjected++;
+                goopState.goopCellInjectedForceClear++;
+                goopState.goopCellInjected++;
                 LogBoth("Goop capture selftest ③ ForceClear" + tag + " cell=" + target.x + "," + target.y);
             }
-            bool complete = goopCellInjectedAdd > 0 && goopCellInjectedRemove > 0
-                && goopCellInjectedIgnite > 0 && goopCellInjectedForceClear > 0;
+            bool complete = goopState.goopCellInjectedAdd > 0 && goopState.goopCellInjectedRemove > 0
+                && goopState.goopCellInjectedIgnite > 0 && goopState.goopCellInjectedForceClear > 0;
             if (complete)
-                LogBoth("Goop capture selftest done" + tag + "=" + goopCellInjected
-                    + " classes=" + (goopCellInjectedAdd > 0 ? 1 : 0) + (goopCellInjectedRemove > 0 ? 1 : 0)
-                    + (goopCellInjectedIgnite > 0 ? 1 : 0) + (goopCellInjectedForceClear > 0 ? 1 : 0));
+                LogBoth("Goop capture selftest done" + tag + "=" + goopState.goopCellInjected
+                    + " classes=" + (goopState.goopCellInjectedAdd > 0 ? 1 : 0) + (goopState.goopCellInjectedRemove > 0 ? 1 : 0)
+                    + (goopState.goopCellInjectedIgnite > 0 ? 1 : 0) + (goopState.goopCellInjectedForceClear > 0 ? 1 : 0));
             return complete;
         }
 

@@ -63,9 +63,9 @@ namespace EtgMultiplayer
             if ((bool)demonFaceWaterDrunk.GetValue(face) || !plugin.EnvironmentSceneReady()
                 || !plugin.TransportReady || !plugin.HasManualPeer) return;
             int id = EnvironmentId(DemonFaceWaterWire.EnvironmentKind, face);
-            foreach (ClientEnvironmentRequest pending in plugin.pendingEnvironmentRequests.Values)
+            foreach (ClientEnvironmentRequest pending in plugin.environmentState.pendingEnvironmentRequests.Values)
                 if (pending.id == id) return;
-            foreach (byte[] pending in plugin.pendingEnvironmentSends)
+            foreach (byte[] pending in plugin.environmentState.pendingEnvironmentSends)
                 if (BitConverter.ToInt32(pending, 8) == id) return;
             uint transaction = plugin.ResolveEnvironmentTransaction();
             Vector3 position = face.transform.position;
@@ -84,10 +84,10 @@ namespace EtgMultiplayer
 
         private void PublishDemonFaceWater(DemonFaceController face, int id)
         {
-            if (environmentStates.ContainsKey(id)) return;
+            if (environmentState.environmentStates.ContainsKey(id)) return;
             EnvironmentState state = new EnvironmentState { id = id, kind = DemonFaceWaterWire.EnvironmentKind,
                 revision = 1, position = face.transform.position, terminalTrigger = true };
-            environmentStates[id] = state;
+            environmentState.environmentStates[id] = state;
             PublishEnvironmentState(state, EnvironmentTriggered);
         }
 
@@ -111,7 +111,7 @@ namespace EtgMultiplayer
         {
             if (value.Request) return;
             ClearPendingEnvironmentRequestsForObject(value.Id);
-            environmentStates[value.Id] = new EnvironmentState { id = value.Id, kind = DemonFaceWaterWire.EnvironmentKind,
+            environmentState.environmentStates[value.Id] = new EnvironmentState { id = value.Id, kind = DemonFaceWaterWire.EnvironmentKind,
                 revision = value.Sequence, position = new Vector2(value.X, value.Y),
                 lastStatus = EnvironmentTriggered, terminalTrigger = true };
             TickDemonFaceWater();
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
                 }
                 if (IsClient)
                 {
-                    if (environmentStates.ContainsKey(binding.Id)) demonFaceWaterDrunk.SetValue(binding.Face, true);
+                    if (environmentState.environmentStates.ContainsKey(binding.Id)) demonFaceWaterDrunk.SetValue(binding.Face, true);
                 }
                 else if (hosting && (bool)demonFaceWaterDrunk.GetValue(binding.Face))
                     PublishDemonFaceWater(binding.Face, binding.Id);

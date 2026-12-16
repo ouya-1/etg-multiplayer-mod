@@ -256,9 +256,9 @@ namespace EtgMultiplayer
         private void SendKickableRequest(KickableBinding binding)
         {
             if (!TransportReady || !HasManualPeer) return;
-            foreach (ClientEnvironmentRequest pending in pendingEnvironmentRequests.Values)
+            foreach (ClientEnvironmentRequest pending in environmentState.pendingEnvironmentRequests.Values)
                 if (pending.id == binding.id) return;
-            foreach (byte[] pending in pendingEnvironmentSends)
+            foreach (byte[] pending in environmentState.pendingEnvironmentSends)
                 if (BitConverter.ToInt32(pending, 8) == binding.id) return;
             uint txn = ResolveEnvironmentTransaction();
             Vector3 position = binding.item.transform.position;

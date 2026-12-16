@@ -285,7 +285,7 @@ namespace EtgMultiplayer
                 // the bit tracks the state the game's own gun is drawing.
                 if (gun.idleAnimation != "life_orb_full_idle") return;
                 if (gun.GetComponent<LifeOrbGunModifier>() != __instance) return;
-                plugin.lifeOrbStateBits = LifeOrbSoulStateBit; // 0x40 (see the bit table)
+                plugin.weaponsState.lifeOrbStateBits = LifeOrbSoulStateBit; // 0x40 (see the bit table)
                 plugin.lifeOrbStored++;
                 if (plugin.lifeOrbHookLogs++ < 20)
                     plugin.LogBoth("lifeorb soul stored on this process: gun=" + gun.PickupObjectId
@@ -310,8 +310,8 @@ namespace EtgMultiplayer
                     && ___m_gun.PickupObjectId == LifeOrbGunId && ___m_gun.CurrentOwner == player
                     && player.CurrentGun == ___m_gun)
                     plugin.QueueGunVfxEvent(___m_gun, GunVfxLifeOrbRelease);
-                if (plugin.lifeOrbStateBits == 0) return;
-                plugin.lifeOrbStateBits = 0;
+                if (plugin.weaponsState.lifeOrbStateBits == 0) return;
+                plugin.weaponsState.lifeOrbStateBits = 0;
                 plugin.lifeOrbCleared++;
                 if (plugin.lifeOrbHookLogs++ < 20)
                     plugin.LogBoth("lifeorb soul cleared on this process: disabling="

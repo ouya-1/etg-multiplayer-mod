@@ -523,7 +523,7 @@ namespace EtgMultiplayer
             if (room == null || room.area == null || NetworkRoomKey(room.area.basePosition) != state.RoomKey)
                 return false;
             EnvironmentState envState;
-            if (environmentStates.TryGetValue(state.ChestId, out envState) && envState.coopChest)
+            if (environmentState.environmentStates.TryGetValue(state.ChestId, out envState) && envState.coopChest)
                 return false;
 
             CompatChestReconnectShellDef def;

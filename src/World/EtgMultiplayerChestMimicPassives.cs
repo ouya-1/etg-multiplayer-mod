@@ -100,11 +100,11 @@ namespace EtgMultiplayer
                 if (id > 0)
                 {
                     EnvironmentState state;
-                    if (!plugin.environmentStates.TryGetValue(id, out state))
+                    if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
                     {
                         state = new EnvironmentState { id = id, kind = EnvironmentPedestal,
                             position = __instance.transform.position };
-                        plugin.environmentStates[id] = state;
+                        plugin.environmentState.environmentStates[id] = state;
                     }
                     state.kind = EnvironmentPedestal;
                     state.revision++;
@@ -162,10 +162,10 @@ namespace EtgMultiplayer
             int id = EnvironmentId(EnvironmentTrap, chest);
             if (id <= 0) return;
             EnvironmentState state;
-            if (!environmentStates.TryGetValue(id, out state))
+            if (!environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentTrap, position = chest.transform.position };
-                environmentStates[id] = state;
+                environmentState.environmentStates[id] = state;
             }
             state.kind = EnvironmentTrap;
             state.position = chest.transform.position;
@@ -181,7 +181,7 @@ namespace EtgMultiplayer
                 && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
             EtgMultiplayerPlugin plugin = Instance;
             if (__state && plugin != null && plugin.IsClient && plugin.sessionStarted
-                && !plugin.replayingTrap && !plugin.replayingEnvironment
+                && !plugin.environmentState.replayingTrap && !plugin.environmentState.replayingEnvironment
                 && GameManager.HasInstance && GameManager.Instance != null
                 && !GameManager.Instance.IsLoadingLevel && !Dungeon.IsGenerating)
             {
@@ -195,7 +195,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && !plugin.IsClient && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
-                plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
+                plugin.sessionStarted, plugin.environmentState.replayingTrap, plugin.environmentState.replayingEnvironment,
                 __state, __instance != null && !__instance.IsLocked && !__instance.IsLockBroken))
             {
                 plugin.PublishChestStateTrap(__instance, ChestLockUnlockTrapAction);
@@ -208,7 +208,7 @@ namespace EtgMultiplayer
                 && !__instance.pickedUp && !IsNpcPersonalReward(__instance);
             EtgMultiplayerPlugin plugin = Instance;
             if (__state && plugin != null && plugin.IsClient && plugin.sessionStarted
-                && !plugin.replayingTrap && !plugin.replayingEnvironment
+                && !plugin.environmentState.replayingTrap && !plugin.environmentState.replayingEnvironment
                 && GameManager.HasInstance && GameManager.Instance != null
                 && !GameManager.Instance.IsLoadingLevel && !Dungeon.IsGenerating)
             {
@@ -222,7 +222,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && !plugin.IsClient && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
-                plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
+                plugin.sessionStarted, plugin.environmentState.replayingTrap, plugin.environmentState.replayingEnvironment,
                 __state, __instance != null && __instance.IsLockBroken))
             {
                 plugin.PublishChestStateTrap(__instance, ChestLockBreakTrapAction);
@@ -244,7 +244,7 @@ namespace EtgMultiplayer
                 && (bool)MasteryChestSecretRainbowRevealedField.GetValue(__instance);
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && MasteryHiddenFloorRules.ShouldSyncChestStateTrap(
-                plugin.sessionStarted, plugin.replayingTrap, plugin.replayingEnvironment,
+                plugin.sessionStarted, plugin.environmentState.replayingTrap, plugin.environmentState.replayingEnvironment,
                 __state, nowRevealed))
             {
                 if (plugin.IsClient) plugin.SendEnvironmentTrapRequest(__instance, ChestSecretRainbowRevealTrapAction);
@@ -319,8 +319,8 @@ namespace EtgMultiplayer
                 __result = false;
                 return false;
             }
-            bool prev = __instance.replayingTrap;
-            __instance.replayingTrap = true;
+            bool prev = __instance.environmentState.replayingTrap;
+            __instance.environmentState.replayingTrap = true;
             try
             {
                 if (action == 1 && (chest.IsLocked || chest.IsLockBroken || chest.IsSealed))
@@ -340,7 +340,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                __instance.replayingTrap = prev;
+                __instance.environmentState.replayingTrap = prev;
             }
             __result = true;
             return false;
@@ -554,12 +554,12 @@ namespace EtgMultiplayer
             if (!MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(
                 plugin.IsClient,
                 plugin.sessionStarted,
-                plugin.replayingEnvironment,
+                plugin.environmentState.replayingEnvironment,
                 plugin.clientLocalGunDepletionChestIds.Contains(chestInstanceId)))
             {
                 return;
             }
-            plugin.replayingEnvironment = true;
+            plugin.environmentState.replayingEnvironment = true;
             __state = true;
         }
 
@@ -568,7 +568,7 @@ namespace EtgMultiplayer
             if (!__state) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            plugin.replayingEnvironment = false;
+            plugin.environmentState.replayingEnvironment = false;
             if (__instance != null)
             {
                 plugin.clientLocalGunDepletionChestIds.Remove(__instance.GetInstanceID());

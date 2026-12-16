@@ -38,9 +38,9 @@ namespace EtgMultiplayer
         {
             int resolvedId = ResolveChestIdAlias(id);
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state)
+            if (environmentState.environmentStates.TryGetValue(id, out state)
                 && state.kind == EnvironmentChest && state.lastStatus == EnvironmentChestCarried) return true;
-            if (resolvedId != id && environmentStates.TryGetValue(resolvedId, out state)
+            if (resolvedId != id && environmentState.environmentStates.TryGetValue(resolvedId, out state)
                 && state.kind == EnvironmentChest && state.lastStatus == EnvironmentChestCarried) return true;
             foreach (PendingChestCarry pending in pendingChestCarries.Values)
                 if ((pending.sourceId == id || pending.sourceId == resolvedId) && pending.sourceAccepted) return true;
@@ -50,7 +50,7 @@ namespace EtgMultiplayer
         private Chest FindChestCarrySource(int id, Vector2 position)
         {
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state) && state.bossRewardChestInstance != null)
+            if (environmentState.environmentStates.TryGetValue(id, out state) && state.bossRewardChestInstance != null)
                 return state.bossRewardChestInstance;
             Chest closest = null;
             float bestSqr = float.MaxValue;
@@ -90,7 +90,7 @@ namespace EtgMultiplayer
             ChestTeleporterItem item)
         {
             EnvironmentState state;
-            environmentStates.TryGetValue(record.sourceId, out state);
+            environmentState.environmentStates.TryGetValue(record.sourceId, out state);
             uint revision = state == null ? 1u : state.revision + 1u;
             if (revision == 0u) revision = 1u;
             state = new EnvironmentState {
@@ -101,7 +101,7 @@ namespace EtgMultiplayer
                 bossRewardChestSpawned = state != null && state.bossRewardChestSpawned,
                 bossRewardChestInstance = state == null ? null : state.bossRewardChestInstance
             };
-            environmentStates[state.id] = state;
+            environmentState.environmentStates[state.id] = state;
             RetireChestCarrySource(source, item);
             PublishEnvironmentState(state, EnvironmentChestCarried);
         }
@@ -119,7 +119,7 @@ namespace EtgMultiplayer
 
         private bool TryReplayChestCarrySource(int id, Vector2 position)
         {
-            EnvironmentState state = environmentStates[id];
+            EnvironmentState state = environmentState.environmentStates[id];
             if (state.chestCarryApplied) return true;
             PendingChestCarry pending;
             if (state.chestCarrySlot == mySlot && pendingChestCarries.TryGetValue(state.chestCarryToken, out pending)
@@ -147,7 +147,7 @@ namespace EtgMultiplayer
             {
                 if (record.sourceId == 0 || record.sourceFloor != hostFloorCounter) continue;
                 EnvironmentState state;
-                if (environmentStates.TryGetValue(record.sourceId, out state)
+                if (environmentState.environmentStates.TryGetValue(record.sourceId, out state)
                     && state.lastStatus == EnvironmentChestCarried)
                     PublishEnvironmentState(state, EnvironmentChestCarried);
             }

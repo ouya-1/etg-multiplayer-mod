@@ -64,10 +64,10 @@ namespace EtgMultiplayer
             if (__instance.pickedUp) return;
             int id = EnvironmentId(EnvironmentMajor, __instance.majorBreakable);
             EnvironmentState state;
-            if (!plugin.environmentStates.TryGetValue(id, out state))
+            if (!plugin.environmentState.environmentStates.TryGetValue(id, out state))
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentMajor, position = __instance.transform.position };
-                plugin.environmentStates[id] = state;
+                plugin.environmentState.environmentStates[id] = state;
             }
             state.chestRevival = plugin.coopChestMode;
         }
@@ -212,7 +212,7 @@ namespace EtgMultiplayer
         public static bool ShouldSkipReplayedChestRewards(Chest chest)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin != null && plugin.sessionStarted && plugin.IsClient && plugin.replayingEnvironment
+            return plugin != null && plugin.sessionStarted && plugin.IsClient && plugin.environmentState.replayingEnvironment
                 && !plugin.replayingCoopChestBreak && !IsNpcPersonalReward(chest);
         }
 

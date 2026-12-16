@@ -299,14 +299,14 @@ namespace EtgMultiplayer
         {
             int id = EnvironmentId(EnvironmentSellPit, seller);
             EnvironmentState state;
-            if (environmentStates.TryGetValue(id, out state))
+            if (environmentState.environmentStates.TryGetValue(id, out state))
             {
                 if (state.hitPoints >= phase) return;
             }
             else
             {
                 state = new EnvironmentState { id = id, kind = EnvironmentSellPit, position = seller.transform.position };
-                environmentStates.Add(id, state);
+                environmentState.environmentStates.Add(id, state);
             }
             state.revision++;
             state.hitPoints = phase;
@@ -324,12 +324,12 @@ namespace EtgMultiplayer
             if (id <= 0 || revision == 0 || packet[24] != EnvironmentTriggered || !IsFinite(position.x) || !IsFinite(position.y)
                 || (phase != 1f && phase != 2f && phase != 3f)) return;
             EnvironmentState previous;
-            if (environmentStates.TryGetValue(id, out previous) && unchecked((int)(revision - previous.revision)) <= 0) return;
+            if (environmentState.environmentStates.TryGetValue(id, out previous) && unchecked((int)(revision - previous.revision)) <= 0) return;
             // New bindings receive a terminal snapshot, not the live opening animation.
             if (packet[4] != MsgSellControl && phase == 3f) sellPitApplied[id] = 2;
             EnvironmentState state = new EnvironmentState { id = id, kind = EnvironmentSellPit, revision = revision,
                 position = position, hitPoints = phase, lastStatus = EnvironmentTriggered };
-            environmentStates[id] = state;
+            environmentState.environmentStates[id] = state;
             ApplySellPitState(state);
         }
 
