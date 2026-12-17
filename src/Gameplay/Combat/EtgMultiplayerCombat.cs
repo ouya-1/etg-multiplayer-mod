@@ -3154,9 +3154,7 @@ namespace EtgMultiplayer
             ResetVitalsSession();
             spiceStageSync.ResetSession();
             foreach (Peer peer in peers.Values) { peer.spiceStage = 0; peer.spiceSequence = 0; }
-            cloverReportSequence = 0;
-            cloverReportTimer = 0f;
-            generationRemoteClover = false;
+            cloverGenerationReport.ResetSession();
             foreach (Peer peer in peers.Values)
             {
                 peer.hasClover = peer.hasChestFriendship = peer.hasBankBag = false;

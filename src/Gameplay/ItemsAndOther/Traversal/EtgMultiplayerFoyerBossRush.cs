@@ -32,7 +32,35 @@ namespace EtgMultiplayer
         private static readonly MethodInfo RushRotateRightMethod = AccessTools.Method(typeof(ShortcutElevatorController), "RotateRight", new Type[] { typeof(PressurePlate) });
         private static readonly FieldInfo OptionsLastShortcutTargetField = AccessTools.Field(typeof(GameOptions), "lastUsedShortcutTarget");
 
-        private ShortcutElevatorController foyerRushElevator;
+        private sealed class FoyerRushPlatformCore
+        {
+            private ShortcutElevatorController observedElevator;
+            private SpeculativeRigidbody observedFloor;
+
+            internal ShortcutElevatorController Elevator { get { return observedElevator; } }
+            internal SpeculativeRigidbody Floor { get { return observedFloor; } }
+
+            internal void ObserveHostEntrance(ShortcutElevatorController elevator, SpeculativeRigidbody floor)
+            {
+                observedElevator = elevator;
+                observedFloor = floor;
+            }
+
+            internal void RestoreAfterReadyReset(ShortcutElevatorController elevator, SpeculativeRigidbody floor)
+            {
+                observedElevator = elevator;
+                observedFloor = floor;
+            }
+
+            internal void ClearEntrance()
+            {
+                observedElevator = null;
+                observedFloor = null;
+            }
+        }
+
+        private readonly FoyerRushPlatformCore foyerRushPlatform = new FoyerRushPlatformCore();
+        private ShortcutElevatorController foyerRushElevator { get { return foyerRushPlatform.Elevator; } }
         private sealed class FoyerBossRushDisplayState
         {
             internal ShortcutElevatorController foyerShortcutController;
@@ -48,7 +76,7 @@ namespace EtgMultiplayer
         }
 
         private readonly FoyerBossRushDisplayState foyerBossRushDisplayState = new FoyerBossRushDisplayState();
-        private SpeculativeRigidbody foyerRushFloor;
+        private SpeculativeRigidbody foyerRushFloor { get { return foyerRushPlatform.Floor; } }
         private ShortcutDefinition? foyerRushSelection;
         private bool foyerRushFrozen;
 
@@ -597,8 +625,7 @@ namespace EtgMultiplayer
         {
             foyerRushFrozen = false;
             foyerRushSelection = null;
-            foyerRushElevator = null;
-            foyerRushFloor = null;
+            foyerRushPlatform.ClearEntrance();
             foyerBossRushDisplayState.foyerShortcutController = null;
             foyerBossRushDisplayState.suppressClientShortcutStartRotate = false;
             foyerBossRushDisplayState.hostFoyerShortcutSeq = 0;
@@ -620,8 +647,7 @@ namespace EtgMultiplayer
             if (otherSpecRigidbody == null || otherSpecRigidbody.GetComponent<PlayerController>() != gm.PrimaryPlayer) return false;
             if (!plugin.sessionStarted && plugin.lobbyStage == 0)
             {
-                plugin.foyerRushElevator = __instance;
-                plugin.foyerRushFloor = sourceSpecRigidbody;
+                plugin.foyerRushPlatform.ObserveHostEntrance(__instance, sourceSpecRigidbody);
             }
             if (__instance != plugin.foyerRushElevator || sourceSpecRigidbody != plugin.foyerRushFloor) return false;
             // Only the original collision may start the native coroutine, after the shared prepare commits.

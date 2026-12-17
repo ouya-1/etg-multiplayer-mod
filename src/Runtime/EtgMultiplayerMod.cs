@@ -1824,8 +1824,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    teamVitalsBottom = 0f;
-                    pingVisibleMask = 0;
+                    teamVitalsLayout.ClearPanel();
                     DrawDropInfoPanel();
                 }
                 coopCommsHud.Draw(this); // World and expanded-map HUD; pause and menus are gated separately.

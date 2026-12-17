@@ -553,7 +553,7 @@ namespace EtgMultiplayer
                 if (!IsFinite(life.ghostSpeed) || life.ghostSpeed <= 0.01f)
                     life.ghostSpeed = 7f * GhostMovementMultiplier;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonMidRunWait);
-                coopLifeSendTimer = 0f;
+                coopLifeReplication.RequestBroadcast();
             }
             midRunCatchUpState.BeginWait(slot);
             LogBoth("MIDRUN-GHOST-WAIT: slot=" + slot + " floor=" + hostFloorCounter + " anchor=" + life.anchor);
@@ -596,7 +596,7 @@ namespace EtgMultiplayer
             if (!localDowned && life.downed && life.reason == LifeReasonMidRunWait && life.anchorFloor == myFloor)
             {
                 RecoverCoopPitFall(player);
-                localDownAnchor = life.anchor;
+                coopLifeReplication.AnchorDownedPlayerAt(life.anchor);
                 Vector2 spawnPos = SafeHotJoinWarpPosition(life.anchor);
                 if (spawnPos != Vector2.zero && (spawnPos - player.CenterPosition).sqrMagnitude > 1f)
                     player.WarpToPoint(spawnPos, false, true);

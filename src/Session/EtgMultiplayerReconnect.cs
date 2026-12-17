@@ -1157,12 +1157,13 @@ namespace EtgMultiplayer
             if (result != ClientRecoverySaveResult.Failed && failedClientRecoveryWrites.Count > 0)
                 foreach (string path in new List<string>(failedClientRecoveryWrites.Keys))
                     RetryFailedClientRecoveryWrite(path);
-            if (currencyState.incomePersistPending || currencyState.failedIncomeJournalBytes != null) currencyState.incomePersistAt = 0f;
+            if (currencyState.incomePersistPending || currencyState.failedIncomeJournalBytes != null)
+                currencyState.incomeBaselinePersistence.MakePersistDue();
             TickIncomePersist(Time.unscaledTime);
             WaitForIncomeRecoveryWrite();
             if (currencyState.incomePersistPending && currencyState.incomePersistAttempts == 0)
             {
-                currencyState.incomePersistAt = 0f;
+                currencyState.incomeBaselinePersistence.MakePersistDue();
                 TickIncomePersist(Time.unscaledTime);
                 WaitForIncomeRecoveryWrite();
             }

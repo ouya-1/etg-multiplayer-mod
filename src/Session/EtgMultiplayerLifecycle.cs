@@ -134,18 +134,18 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
         private readonly Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
         private readonly Dictionary<int, uint> rescueSequences = new Dictionary<int, uint>();
-        private uint coopLifeRevision;
+        private readonly CoopLifeReplicationCore coopLifeReplication = new CoopLifeReplicationCore();
         private uint receivedCoopLifeRevision;
         private bool hasCoopLifeRevision;
-        private uint localRescueSequence;
+        private uint localRescueSequence { get { return coopLifeReplication.RescueSequence; } }
         private int localRescueTarget = -1;
         private float rescueSendTimer;
-        private float coopLifeSendTimer;
+
         private readonly EtgMultiplayerLocalLifeState localLifeState = new EtgMultiplayerLocalLifeState(LifePhaseAlive);
         private bool localDowned { get { return localLifeState.Downed; } }
         private byte localLifePhase { get { return localLifeState.Phase; } }
         private float localRecoveryStart { get { return localLifeState.RecoveryStart; } }
-        private Vector2 localDownAnchor;
+        private Vector2 localDownAnchor { get { return coopLifeReplication.DownAnchor; } }
         // R10.1: the camera feedback counter is deliberately local: it counts what
         // *this* process applied to its own camera, never what the record asked for.
         private long coopReviveCameraFeedback;
@@ -552,7 +552,6 @@ namespace EtgMultiplayer
 
         private bool gameOverRequested;
         private bool victorySettlementRequested;
-        private bool suppressWipeDeathAnimation;
 
         partial void OnCustomVictorySettlementCleanup();
 
@@ -688,7 +687,7 @@ namespace EtgMultiplayer
             if (localDowned || settlementFinalized || player == null || !player.healthHaver.IsDead) return;
             RecoverCoopPitFall(player);
             if (IsClient) ForceCleanupCheeseWheel(player, null);
-            localDownAnchor = player.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+            coopLifeReplication.AnchorDownedPlayerAt(player.specRigidbody.GetUnitCenter(ColliderType.HitBox));
             ProtectCoopPlayer(player);
             SetLocalDowned(true);
             if (recordDeath) localVitals.deaths++;
@@ -932,7 +931,7 @@ namespace EtgMultiplayer
                 SetLifePhase(life, down ? LifePhaseDowned : LifePhaseAlive,
                     down ? LifeReasonLethal : LifeReasonNone);
                 if (down) heroSacrificeFlow.RecordDown(slot);
-                coopLifeSendTimer = 0f;
+                coopLifeReplication.RequestBroadcast();
             }
             else if (down && deaths > life.revivedDeaths && !life.downed)
             {
@@ -943,7 +942,7 @@ namespace EtgMultiplayer
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonLethal);
                 heroSacrificeFlow.RecordDown(slot);
-                coopLifeSendTimer = 0f;
+                coopLifeReplication.RequestBroadcast();
             }
             else if (!down && life.phase == LifePhaseReviveCommitted && life.committedPublished)
             {
@@ -953,7 +952,7 @@ namespace EtgMultiplayer
                 // commit and the recovery are therefore each a published phase, and the *next*
                 // report closes the episode.
                 SetLifePhase(life, LifePhaseRecovering, LifeReasonCommitted);
-                coopLifeSendTimer = 0f;
+                coopLifeReplication.RequestBroadcast();
             }
             else if (!down && LifeIsDown(life.phase) && life.reason != LifeReasonMidRunWait)
             {
@@ -962,7 +961,7 @@ namespace EtgMultiplayer
                 // carried the body).  It cannot steal a rescue's episode, because CommitCoopRevival
                 // moves the phase out of the downed set before the owner reports anything.
                 SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
-                coopLifeSendTimer = 0f;
+                coopLifeReplication.RequestBroadcast();
             }
             // The end of the recovery window is *not* driven by another report from the owner: a
             // client's vitals sequence only advances when something changes, so the "no longer
@@ -986,7 +985,7 @@ namespace EtgMultiplayer
                 life.anchor = targetPos;
                 life.anchorFloor = hostFloorCounter;
                 if (++life.lifeRevision == 0u) life.lifeRevision = 1u;
-                if (slot == 0) localDownAnchor = targetPos;
+                if (slot == 0) coopLifeReplication.AnchorDownedPlayerAt(targetPos);
                 List<int> staleRescuers = null;
                 foreach (KeyValuePair<int, RescueChannel> kv in rescueChannels)
                 {
@@ -999,7 +998,7 @@ namespace EtgMultiplayer
                         CancelRescueChannel(staleRescuers[i], LifeReasonRescuerLost);
                 changed = true;
             }
-            if (changed) coopLifeSendTimer = 0f;
+            if (changed) coopLifeReplication.RequestBroadcast();
         }
 
         private void RestoreCoopPlayer(bool heal, bool fieldRescue = false)
@@ -1076,7 +1075,7 @@ namespace EtgMultiplayer
             }
             if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
             ghostFormPlayer = null;
-            localDownAnchor = Vector2.zero;
+            coopLifeReplication.ClearDownAnchor();
             localGhostSpeed = 0f;
             if (heal)
             {
@@ -1452,7 +1451,7 @@ namespace EtgMultiplayer
             localRescueTarget = target;
             int death = target >= 0 ? GetCoopLife(target).deaths : 0;
             byte[] pulse = BuildPacket(MsgRescuePulse, mySlot, Vector3.zero);
-            LifecycleWord.Write(pulse, 8, ++localRescueSequence);
+            LifecycleWord.Write(pulse, 8, coopLifeReplication.NextRescuePulseSequence());
             pulse[12] = target >= 0 ? (byte)target : (byte)255;
             LifecycleWord.Write(pulse, 16, death);
             if (IsClient) SendWorldPacket(pulse, manualPeer);
@@ -1533,7 +1532,7 @@ namespace EtgMultiplayer
             }
             if (target.rescuer >= 0 || target.phase == LifePhaseCancelled) return;
             SetLifePhase(target, LifePhaseCancelled, reason);
-            coopLifeSendTimer = 0f;
+            coopLifeReplication.RequestBroadcast();
             LogBoth("Rescue CANCELLED target=" + channel.target + " death=" + channel.death
                 + " rescuer=" + rescuer + " reason=" + reason);
         }
@@ -1651,7 +1650,7 @@ namespace EtgMultiplayer
                 else if (target.phase != LifePhaseReviving && LifeIsDown(target.phase))
                 {
                     SetLifePhase(target, LifePhaseReviving, LifeReasonProgress);
-                    coopLifeSendTimer = 0f;
+                    coopLifeReplication.RequestBroadcast();
                 }
             }
 
@@ -1742,7 +1741,7 @@ namespace EtgMultiplayer
             packet[5] = coopChestMode ? (byte)1 : (byte)0;
             packet[6] = 4;
             packet[7] = settlementFinalized ? (byte)2 : settlementPending ? (byte)1 : (byte)0;
-            LifecycleWord.Write(packet, 8, ++coopLifeRevision);
+            LifecycleWord.Write(packet, 8, coopLifeReplication.NextPacketRevision());
             LifecycleWord.Write(packet, 12, hostFloorCounter);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -1788,7 +1787,7 @@ namespace EtgMultiplayer
             if (hosting && !IsClient && sessionStarted)
             {
                 BroadcastRunPacket(BuildCoopLifePacket());
-                coopLifeSendTimer = 0.1f;
+                coopLifeReplication.RestartBroadcastInterval();
             }
         }
 
@@ -1853,7 +1852,7 @@ namespace EtgMultiplayer
             CoopLife syncedLocal;
             if (localDowned && coopLives.TryGetValue(mySlot, out syncedLocal) && syncedLocal.downed
                 && syncedLocal.anchor != Vector2.zero)
-                localDownAnchor = syncedLocal.anchor;
+                coopLifeReplication.AnchorDownedPlayerAt(syncedLocal.anchor);
             SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor);
             terminalSettlementPhase = packet[7];
             if (terminalSettlementPhase == 1 && !settlementFinalized && !settlementPending
@@ -1903,11 +1902,8 @@ namespace EtgMultiplayer
             if (reconnectWait.Slot != 0)
             {
                 // A returning client still needs the host's life snapshot for its recovery handshake.
-                if (hosting && !IsClient && (coopLifeSendTimer -= dt) <= 0f)
-                {
-                    coopLifeSendTimer = 0.1f;
+                if (hosting && !IsClient && coopLifeReplication.TryTakeBroadcastTick(dt))
                     BroadcastCoopLife();
-                }
                 return; // Rescue progress, wipe hold and revival transitions are gameplay, not keepalives.
             }
             ApplyHostDirectedGhostWait();
@@ -1927,7 +1923,7 @@ namespace EtgMultiplayer
                 {
                     byte nextReason = life.reason == LifeReasonMidRunWait ? LifeReasonMidRunWait : LifeReasonCommitted;
                     SetLifePhase(life, LifePhaseRecovering, nextReason);
-                    coopLifeSendTimer = 0f;
+                    coopLifeReplication.RequestBroadcast();
                 }
                 else if (life.phase == LifePhaseRecovering
                     && life.revival != CoopRevivalKind.HeroSacrifice
@@ -1940,16 +1936,12 @@ namespace EtgMultiplayer
                     // same constant and reports the native invulnerability state as it runs; the
                     // authority closes the published phase once that window has really elapsed.
                     SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
-                    coopLifeSendTimer = 0f;
+                    coopLifeReplication.RequestBroadcast();
                 }
             }
             TickHostRescues(dt);
-            coopLifeSendTimer -= dt;
-            if (coopLifeSendTimer <= 0f)
-            {
-                coopLifeSendTimer = 0.1f;
+            if (coopLifeReplication.TryTakeBroadcastTick(dt))
                 BroadcastCoopLife();
-            }
         }
 
         // Unity 停止协程、释放场景对象时可能抛异常；日志本身也不能截断后续清理。
@@ -2010,10 +2002,10 @@ namespace EtgMultiplayer
             RunCleanupStepIsolated(phase, "ClearGhostExploration", delegate { ClearGhostExploration(); });
             RunCleanupStepIsolated(phase, "ghostExploredRooms", ghostExploredRooms.Clear);
             RunCleanupStepIsolated(phase, "ClearRevivalTraversalTrace", ClearRevivalTraversalTrace);
-            localDownAnchor = Vector2.zero;
+            coopLifeReplication.ClearDownAnchor();
             localGhostSpeed = 0f;
             wipeHoldSeconds = 0f;
-            coopLifeSendTimer = 0f;
+            coopLifeReplication.RequestBroadcast();
             RunCleanupStepIsolated(phase, "rescueChannels", rescueChannels.Clear);
             localRescueTarget = -1;
 
@@ -2085,9 +2077,11 @@ namespace EtgMultiplayer
             coopLives.Clear();
             gameOverRequested = false;
             victorySettlementRequested = false;
-            suppressWipeDeathAnimation = false;
+            coopLifeReplication.EndSettlementKneel();
             rescueSequences.Clear();
-            coopLifeRevision = receivedCoopLifeRevision = localRescueSequence = 0;
+            coopLifeReplication.ResetSessionRescueSequence();
+            receivedCoopLifeRevision = 0;
+            coopLifeReplication.ResetSessionLifeRevision();
             hasCoopLifeRevision = false;
             rescueSendTimer = 0f;
             ResetSettlement();

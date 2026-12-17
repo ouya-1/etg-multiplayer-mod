@@ -1080,10 +1080,10 @@ namespace EtgMultiplayer
                 if (GameUIRoot.HasInstance) GameUIRoot.Instance.ToggleUICamera(true);
                 GameManager.IsCoopPast = next.isCoopPast;
                 GameManager.IsGunslingerPast = next.isGunslingerPast;
-                pendingArkReset = next.isGunslingerPast ? (byte)2 : (byte)1;
+                floorArrival.QueueArkReset(next.isGunslingerPast);
                 if (gm.PrimaryPlayer != null)
                 {
-                    ResetArkPlayer(gm.PrimaryPlayer, pendingArkReset);
+                    ResetArkPlayer(gm.PrimaryPlayer, floorArrival.ArkReset);
                     if (seqPastInputLocked)
                     {
                         gm.PrimaryPlayer.SetInputOverride("seq_past_transition");
@@ -1257,7 +1257,7 @@ namespace EtgMultiplayer
             {
                 preArkLoadoutSnapshot = null;
                 preArkLoadoutClearedByPriorPast = false;
-                cachedParadoxInfiniteStarterGunId = -1;
+                floorArrival.ForgetPastStarterGun();
             }
         }
     }

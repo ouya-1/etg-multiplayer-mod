@@ -85,14 +85,15 @@ namespace EtgMultiplayer
         private PlayerController networkRestartLockedPlayer;
         private const byte MsgFloorReady = 0x0C;
         private const string LobbyLoadInput = "etgm-lobby-load";
-        private byte lobbyLoadMembers, lobbyLoadAcks;
+        private readonly FloorArrivalHandoffCore floorArrival = new FloorArrivalHandoffCore();
+        private byte lobbyLoadMembers { get { return floorArrival.LobbyMembers; } }
+        private byte lobbyLoadAcks;
         // #12-D3：席位绑定 —— 一份就绪回执只对产出它的「参与者身份 + 连接句柄」这一对有效。
         // 同槽位换了身份、或同一身份换了连接（端点迁移/重连），旧回执与旧 ACK 一律不继承。
         private readonly Guid[] lobbyLoadReadyOwner = new Guid[MaxPeers + 1];
         private readonly PeerHandle[] lobbyLoadReadyHandle = new PeerHandle[MaxPeers + 1];
         private readonly uint[] lobbyLoadReadyOrigin = new uint[MaxPeers + 1];
-        private bool lobbyGameplayBeginSeen, lobbyGameplayBegun;
-        private float lobbyLoadDeadline, lobbyLoadStartedAt;
+        private bool lobbyGameplayBegun;
         private PlayerController lobbyLoadLockedPlayer;
         private static readonly FieldInfo NativeNextFloor = typeof(GameManager).GetField("nextLevelIndex",
             BindingFlags.Instance | BindingFlags.NonPublic);
@@ -103,11 +104,8 @@ namespace EtgMultiplayer
         private const float ClientFloorWaitSeconds = 180f;
         private FloorDescriptor clientFloorWait;
         private bool hostFloorLoading;
-        private byte pendingArkReset;
         private byte clientArkReset;
-        private int nativeFloorLoadDepth;
         private float floorReadySendTimer;
-        private bool hasPendingRoomSeal;
         private bool pendingRoomSealed;
         private long nativeDescriptorLoads;
         private int floorTimingHostFloor = -1;
@@ -591,7 +589,6 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private int cachedParadoxInfiniteStarterGunId = -1;
 
         public static bool FoyerGungeonDoorTriggeredPrefix()
         {
@@ -604,7 +601,7 @@ namespace EtgMultiplayer
         private void CaptureParadoxInfiniteStarterGun(PlayerController player)
         {
             if (player == null || player.characterIdentity != PlayableCharacters.Eevee) return;
-            if (cachedParadoxInfiniteStarterGunId >= 0) return;
+            if (floorArrival.StarterGunId >= 0) return;
             if (player.inventory != null && player.inventory.AllGuns != null)
             {
                 for (int i = 0; i < player.inventory.AllGuns.Count; i++)
@@ -612,7 +609,7 @@ namespace EtgMultiplayer
                     Gun gun = player.inventory.AllGuns[i];
                     if (gun != null && gun.InfiniteAmmo && (gun.PreventStartingOwnerFromDropping || !gun.CanBeDropped))
                     {
-                        cachedParadoxInfiniteStarterGunId = gun.PickupObjectId;
+                        floorArrival.RememberStarterGun(gun.PickupObjectId);
                         return;
                     }
                 }
@@ -624,7 +621,7 @@ namespace EtgMultiplayer
                     Gun prefab = PickupObjectDatabase.GetById(preArkLoadoutSnapshot.guns[i].pickupId) as Gun;
                     if (prefab != null && prefab.InfiniteAmmo && (prefab.PreventStartingOwnerFromDropping || !prefab.CanBeDropped))
                     {
-                        cachedParadoxInfiniteStarterGunId = prefab.PickupObjectId;
+                        floorArrival.RememberStarterGun(prefab.PickupObjectId);
                         return;
                     }
                 }
@@ -658,7 +655,7 @@ namespace EtgMultiplayer
                 plugin.CaptureParadoxInfiniteStarterGun(GameManager.Instance.PrimaryPlayer);
             if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient)
             {
-                plugin.pendingArkReset = isGunslingerPast ? (byte)2 : (byte)1;
+                plugin.floorArrival.QueueArkReset(isGunslingerPast);
                 if (!isGunslingerPast) plugin.preArkLoadoutClearedByPriorPast = true;
             }
         }
@@ -756,14 +753,14 @@ namespace EtgMultiplayer
                 plugin.DeferNativeFloorRequest(DeferredFloorCustomLevel, 0f, custom);
             if (plugin.IsClient) return plugin.followingHostLoad;
             plugin.NotifyHostCustomLevelLoadedForSequentialPast(custom);
-            if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
+            if (!plugin.hosting || plugin.floorArrival.NativeLoadDepth > 0) return true;
             if (plugin.hostFloorLoading) return false;
             FloorDescriptor floor = plugin.hostContinuationPending && custom == ResourcefulRatScene
                 ? plugin.continuingHostCheckpoint.floor : plugin.DescribeNativeDestination(custom, false);
             if (floor == null) return true;
             if (plugin.TryBeginHostCheckpoint(floor, false, custom)) return false;
             plugin.BeginHostFloor(floor);
-            plugin.nativeFloorLoadDepth++;
+            plugin.floorArrival.EnterNativeLoad();
             __state = true;
             return true;
         }
@@ -777,7 +774,7 @@ namespace EtgMultiplayer
 
         public static Exception NativeFloorLoadFinalizer(bool __state, Exception __exception)
         {
-            if (__state && Instance != null && Instance.nativeFloorLoadDepth > 0) Instance.nativeFloorLoadDepth--;
+            if (__state && Instance != null) Instance.floorArrival.FinishNativeLoad();
             return __exception;
         }
 
@@ -835,7 +832,7 @@ namespace EtgMultiplayer
             floor.restart = nextFloorRestartsRun;
             floor.cloneSlot = teamCloneSlot;
             floor.pastMode = (byte)((GameManager.IsCoopPast ? 1 : 0) | (GameManager.IsGunslingerPast ? 2 : 0));
-            floor.arkReset = pendingArkReset;
+            floor.arkReset = floorArrival.ArkReset;
             if (gm.CurrentGameMode == GameManager.GameMode.SHORTCUT && floor.customFloorKey == null)
             {
                 floor.shortcutFloor = (byte)gm.LastShortcutFloorLoaded;
@@ -893,7 +890,7 @@ namespace EtgMultiplayer
             // `DelayedLoad*_CR` 自己的前置条件（decompiled/GameManager.cs:1907、:1922）：
             // 已经在加载时这次请求根本不会走到 `LoadNextLevel`/`LoadCustomLevel`，
             // 前移出去等于让客机等一个永远不会开始的目的地（180 秒预算到期即退会话）。
-            if (gm == null || gm.IsLoadingLevel || gm.IsFoyer || hostFloorLoading || nativeFloorLoadDepth > 0) return;
+            if (gm == null || gm.IsLoadingLevel || gm.IsFoyer || hostFloorLoading || floorArrival.NativeLoadDepth > 0) return;
             // Boss Rush 的目的地不来自 `dungeonFloors[nextLevelIndex]`，而是
             // `LoadCustomFlowForDebug` 的路由表（EtgMultiplayerBossRushFloors.cs:26 的
             // `BossRushRoutes.TryDescribe`）。用 `DescribeNativeDestination` 前移会广播一个
@@ -1065,7 +1062,7 @@ namespace EtgMultiplayer
             floor.rainbow = floor.difficultyRules.HasFlag(RunDifficultyRules.FlagRainbow);
             floor.noFriendlyGoopDamage = !FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
             RequireRatSolution(floor);
-            pendingArkReset = 0;
+            floorArrival.ClearArkReset();
             PrepareCoopFloorLoad(floor.generation);
             ResetLayoutForHostFloor();
             nextFloorRestartsRun = false;
@@ -1429,11 +1426,8 @@ namespace EtgMultiplayer
             BeginClientFloorTiming(floor);
             if (lobbyFirstLoad)
             {
-                lobbyLoadMembers = floor.lobbyMembers;
                 lobbyGameplayBegun = false;
-                lobbyGameplayBeginSeen = mySlot > 0 && (floor.lobbyMembers & (1 << mySlot)) == 0;
-                lobbyLoadDeadline = Time.unscaledTime + 120f;
-                lobbyLoadStartedAt = Time.unscaledTime;
+                floorArrival.RestoreLobby(floor.lobbyMembers, mySlot, Time.unscaledTime);
             }
             else if (floor.generation > 1 && lobbyLoadMembers != 0 && !lobbyGameplayBegun)
             {
@@ -1442,7 +1436,7 @@ namespace EtgMultiplayer
                 lobbyGameplayBegun = true;
                 ReleaseLobbyLoadInput();
                 LogBoth("LOBBY GAMEPLAY_BEGIN client epoch=" + sessionEpoch
-                    + " via=descriptor gen=" + floor.generation + " beginSeen=" + lobbyGameplayBeginSeen);
+                    + " via=descriptor gen=" + floor.generation + " beginSeen=" + floorArrival.GameplayBeginSeen);
             }
             HoldLobbyLoadInput();
             sessionAuthority.PublishClientFloor(floor.generation);
@@ -1479,7 +1473,7 @@ namespace EtgMultiplayer
             followLoadTimer = 0f;
             pendingStartSeen = gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel;
             floorReadySendTimer = 0f;
-            hasPendingRoomSeal = false;
+            floorArrival.DiscardRoomSeal();
             ResetPitSweepFloorState(false);
             InvalidateRemoteFloorPosition();
             BeginFloorTransitionTrace(floor);
@@ -1632,18 +1626,18 @@ namespace EtgMultiplayer
             {
                 // Mid-run joiner on floor 1: do not wait for historical MsgLobbyGameplayBegin,
                 // but still wait for full ExplicitFloorRecoveryReady before unlocking.
-                lobbyGameplayBeginSeen = true;
+                floorArrival.ObserveGameplayBegin();
             }
             if (!lobbyGameplayBegun) HoldLobbyLoadInput();
             if (IsClient)
             {
-                if (!lobbyGameplayBegun && Time.unscaledTime >= lobbyLoadDeadline)
+                if (!lobbyGameplayBegun && Time.unscaledTime >= floorArrival.LobbyDeadline)
                 {
                     LogBoth("LOBBY LOAD_TIMEOUT: host begin not received; leaving session.");
                     LeaveMultiplayerToMainMenu();
                     return;
                 }
-                if (lobbyGameplayBeginSeen && !lobbyGameplayBegun
+                if (floorArrival.GameplayBeginSeen && !lobbyGameplayBegun
                     && ExplicitFloorRecoveryReady()
                     && !clientHostResumeRequired && !clientRecoveryRequired)
                 {
@@ -1665,7 +1659,7 @@ namespace EtgMultiplayer
             byte departedLobbyMembers = (byte)(lobbyLoadMembers & ~reservedLobbyMembers);
             if (departedLobbyMembers != 0)
             {
-                lobbyLoadMembers &= reservedLobbyMembers;
+                floorArrival.RetainReservedSeats(reservedLobbyMembers);
                 lobbyLoadAcks &= lobbyLoadMembers;
                 for (int slot = 1; slot <= MaxPeers; slot++)
                     if ((departedLobbyMembers & (1 << slot)) != 0)
@@ -1707,7 +1701,7 @@ namespace EtgMultiplayer
                     floorsState.lobbyBeginBroadcastAt = 0f;
                     LogBoth("LOBBY GAMEPLAY_BEGIN host epoch=" + sessionEpoch);
                 }
-                else if (Time.unscaledTime >= lobbyLoadDeadline)
+                else if (Time.unscaledTime >= floorArrival.LobbyDeadline)
                 {
                     if (GameManager.Instance.IsLoadingLevel)
                     {
@@ -1739,7 +1733,7 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted || currentFloorDescriptor == null
                 || currentFloorDescriptor.generation != 1 || myFloor != 1
                 || BitConverter.ToUInt32(packet, 8) != sessionEpoch) return;
-            lobbyGameplayBeginSeen = true;
+            floorArrival.ObserveGameplayBegin();
         }
 
         private void DrawLobbyLoadNotice()
@@ -1752,7 +1746,7 @@ namespace EtgMultiplayer
                 text = (lastFollowedFloor != 1
                     ? MenuText("LOADING FIRST FLOOR", "正在加载首层")
                     : MenuText("WAITING FOR PARTY", "等待全队加载完成"))
-                    + (Time.unscaledTime - lobbyLoadStartedAt > 45f
+                    + (Time.unscaledTime - floorArrival.LobbyStartedAt > 45f
                         ? MenuText("  SLOW", "  加载较慢") : "");
             else
             {
@@ -1762,7 +1756,7 @@ namespace EtgMultiplayer
                         loaded |= (byte)(1 << peer.assignedSlot);
                 byte present = (byte)(loaded & lobbyLoadMembers);
                 // 设计 §8：45 秒软提醒（不是假进度），并点名还没就绪的成员。
-                string slow = Time.unscaledTime - lobbyLoadStartedAt > 45f
+                string slow = Time.unscaledTime - floorArrival.LobbyStartedAt > 45f
                     ? MenuText("  SLOW", "  加载较慢") : "";
                 text = MenuText("LOADING PARTY ", "全队加载中 ")
                     + FoyerLobbyRules.Count(present)
@@ -2133,9 +2127,8 @@ namespace EtgMultiplayer
                 if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 clientFloorWait = null;
                 pendingStartSeen = false;
-                if (hasPendingRoomSeal)
+                if (floorArrival.TakeRoomSeal())
                 {
-                    hasPendingRoomSeal = false;
                     HandleRoomSeal(BuildPacket(MsgRoomSeal, 0, Vector3.zero, pendingRoomSealed ? (byte)1 : (byte)0));
                 }
                 floorReadySendTimer -= dt;
@@ -2473,15 +2466,18 @@ namespace EtgMultiplayer
             ClearGenAuthority();
             ReleaseNetworkRestartInput();
             ReleaseLobbyLoadInput();
-            lobbyLoadMembers = lobbyLoadAcks = 0;
+            lobbyLoadAcks = 0;
+            floorArrival.ReleaseLobbySeats();
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 lobbyLoadReadyOwner[slot] = Guid.Empty;
                 lobbyLoadReadyHandle[slot] = default(PeerHandle);
                 lobbyLoadReadyOrigin[slot] = 0u;
             }
-            lobbyGameplayBegun = lobbyGameplayBeginSeen = false;
-            lobbyLoadDeadline = floorsState.lobbyBeginBroadcastAt = 0f;
+            floorArrival.ForgetGameplayBegin();
+            lobbyGameplayBegun = false;
+            floorsState.lobbyBeginBroadcastAt = 0f;
+            floorArrival.CloseLobbyWindow();
             CancelCheckpointTransactions();
             currentFloorDescriptor = null;
             clientLoadingFloor = null;
@@ -2491,10 +2487,9 @@ namespace EtgMultiplayer
             floorsState.clientFloorWaitStartedAt = 0f;
             floorsState.clientFloorNativeWaitStarted = floorsState.clientFloorWaitFailed = false;
             hostFloorLoading = false;
-            nativeFloorLoadDepth = 0;
-            pendingArkReset = 0;
+            floorArrival.ResetNativeHandoff();
             clientArkReset = 0;
-            hasPendingRoomSeal = false;
+            floorArrival.DiscardRoomSeal();
             floorReadySendTimer = 0f;
             // 前移广播的幂等键与 FLOOR-TIMING 锚点跟着世代一起清，避免下一会话拿旧世代复用。
             floorsState.earlyDescriptorFloor = -1;

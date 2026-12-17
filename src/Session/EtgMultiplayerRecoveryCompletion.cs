@@ -113,7 +113,7 @@ namespace EtgMultiplayer
                 completedEpoch = clientRecoveryCompletedEpoch, hostCompletedEpoch = clientHostResumeCompletedEpoch,
                 downed = localDowned, phase = localLifePhase, recoveryStart = localRecoveryStart,
                 sendTimer = vitalsSendTimer, debug = DebugModeEnabled, godMode = DebugGodModeSelected,
-                godMember = godModePlayers.Contains(player), suppressAnimation = suppressWipeDeathAnimation,
+                godMember = godModePlayers.Contains(player), suppressAnimation = coopLifeReplication.WipeDeathAnimationSuppressed,
                 forceZero = player.ForceZeroHealthState, nativeHealth = health.GetCurrentHealth(),
                 nativeArmor = health.Armor, nativeMaximum = health.GetMaxHealth(),
                 nativeDamage = health.PreventAllDamage };
@@ -170,7 +170,7 @@ namespace EtgMultiplayer
                 && localRecoveryStart.Equals(completion.recoveryStart) && vitalsSendTimer.Equals(completion.sendTimer)
                 && DebugModeEnabled == completion.debug && DebugGodModeSelected == completion.godMode
                 && godModePlayers.Contains(player) == completion.godMember
-                && suppressWipeDeathAnimation == completion.suppressAnimation
+                && coopLifeReplication.WipeDeathAnimationSuppressed == completion.suppressAnimation
                 && !settlementPending && !settlementFinalized,
                 "Recovery managed state changed during completion.");
             if (completion.journalReceipt != null)
@@ -245,7 +245,7 @@ namespace EtgMultiplayer
                 : player.sprite != null ? player.sprite.color : Color.white;
             if (completion.nextDowned)
             {
-                localDownAnchor = life.anchor;
+                coopLifeReplication.AnchorDownedPlayerAt(life.anchor);
                 localGhostSpeed = ResolveValidGhostSpeed(life.ghostSpeed, player);
                 RecoverCoopPitFall(player);
                 if (!completion.downed || !ownsSnapshot || !player.IsGhost) ApplyCoopDowningNative(player, validate);
@@ -339,7 +339,8 @@ namespace EtgMultiplayer
         {
             RequireClientRecoveryCompletion(completion);
             nextHitSequence = completion.nextHit; nextDropId = completion.nextDrop;
-            localRescueSequence = completion.nextRescue; nextPlayerShotId = completion.nextShot;
+            coopLifeReplication.ResumeRescueSequence(completion.nextRescue);
+            nextPlayerShotId = completion.nextShot;
             nextPlayerMeshId = completion.nextMesh;
             localVitals.sequence = completion.after.sequence; localVitals.flags = completion.after.flags;
             localVitals.health = completion.after.health; localVitals.maximum = completion.after.maximum;
@@ -351,7 +352,7 @@ namespace EtgMultiplayer
             if (completion.journalReceipt != null) localGunSoulWaiting = (completion.after.flags & 32) != 0;
             if (completion.nextDowned)
             {
-                localDownAnchor = completion.lifeBefore.anchor;
+                coopLifeReplication.AnchorDownedPlayerAt(completion.lifeBefore.anchor);
                 localGhostSpeed = ResolveValidGhostSpeed(completion.lifeBefore.ghostSpeed, completion.player);
                 localMidRunGhostWaiting = completion.lifeBefore.downed
                     && completion.lifeBefore.reason == LifeReasonMidRunWait

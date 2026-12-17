@@ -19,6 +19,32 @@ namespace EtgMultiplayer
             internal float nextPingProbeAt;
         }
 
+        private sealed class TeamVitalsLayoutCore
+        {
+            private float teamVitalsBottom;
+            private int pingVisibleMask;
+
+            internal float Bottom { get { return teamVitalsBottom; } }
+            internal int VisiblePingMask { get { return pingVisibleMask; } }
+
+            internal void ClearPanel()
+            {
+                teamVitalsBottom = 0f;
+                pingVisibleMask = 0;
+            }
+
+            internal void MarkPingRowVisible(int slot)
+            {
+                pingVisibleMask |= 1 << slot;
+            }
+
+            internal void PublishPanelBottom(bool occupiesLeftTopColumn, float heightInViewport)
+            {
+                teamVitalsBottom = occupiesLeftTopColumn ? Mathf.Max(0f, heightInViewport) : 0f;
+            }
+        }
+
+        private readonly TeamVitalsLayoutCore teamVitalsLayout = new TeamVitalsLayoutCore();
         private readonly HudState hudState = new HudState();
         private GUIStyle teamNameStyle;
         private GUIStyle teamValueStyle;
@@ -136,10 +162,11 @@ namespace EtgMultiplayer
         // "两个方框上下排列"）；没画过时为 0。
         internal float TeamVitalsBottom()
         {
-            return teamVitalsBottom;
+            return teamVitalsLayout.Bottom;
         }
 
-        private float teamVitalsBottom;
+        // Four-player HUD and cleanup probes look up the old name as a field or getter.
+        private float teamVitalsBottom { get { return TeamVitalsBottom(); } }
 
         // Native controls use tile scaling and animated motion groups. Their
         // actual IMGUI-space bounds include the rows below the hearts too.
@@ -190,18 +217,17 @@ namespace EtgMultiplayer
             return Mathf.Clamp(hudScale, 1f, 2.25f);
         }
 
-        private int pingVisibleMask;
-
         private void LogPingRows()
         {
             if (!verboseLogs || Time.unscaledTime < hudState.nextPingProbeAt) return;
             hudState.nextPingProbeAt = Time.unscaledTime + 5f;
+            int visibleMask = teamVitalsLayout.VisiblePingMask;
             LogBoth("HUD-PING role=" + (IsClient ? "client" : "host")
-                + " s0=" + ((pingVisibleMask & 1) != 0 ? hudState.pingRowText[0] : "--")
-                + " s1=" + ((pingVisibleMask & 2) != 0 ? hudState.pingRowText[1] : "--")
-                + " s2=" + ((pingVisibleMask & 4) != 0 ? hudState.pingRowText[2] : "--")
-                + " s3=" + ((pingVisibleMask & 8) != 0 ? hudState.pingRowText[3] : "--")
-                + " visible=" + pingVisibleMask + " own=" + mySlot
+                + " s0=" + ((visibleMask & 1) != 0 ? hudState.pingRowText[0] : "--")
+                + " s1=" + ((visibleMask & 2) != 0 ? hudState.pingRowText[1] : "--")
+                + " s2=" + ((visibleMask & 4) != 0 ? hudState.pingRowText[2] : "--")
+                + " s3=" + ((visibleMask & 8) != 0 ? hudState.pingRowText[3] : "--")
+                + " visible=" + visibleMask + " own=" + mySlot
                 + " local[" + PingText(LocalPingMs(0)) + "," + PingText(LocalPingMs(1)) + ","
                 + PingText(LocalPingMs(2)) + "," + PingText(LocalPingMs(3)) + "]"
                 + " table[" + PingText(DisplayedPingMs(0)) + "," + PingText(DisplayedPingMs(1)) + ","
@@ -227,8 +253,7 @@ namespace EtgMultiplayer
 
         private void DrawTeamVitals()
         {
-            teamVitalsBottom = 0f;
-            pingVisibleMask = 0;
+            teamVitalsLayout.ClearPanel();
             if (!sessionStarted || !GameManager.HasInstance || playerVitals.Count == 0) return;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || GameManager.IsBossIntro
@@ -373,7 +398,7 @@ namespace EtgMultiplayer
                     hudState.pingRowProbe[slot] = latencyMs;
                     hudState.pingRowText[slot] = PingText(latencyMs);
                 }
-                pingVisibleMask |= 1 << slot;
+                teamVitalsLayout.MarkPingRowVisible(slot);
                 Color beforeLatency = GUI.color;
                 GUI.color = latencyMs < 0f
                     ? new Color(0.65f, 0.65f, 0.65f)
@@ -403,7 +428,7 @@ namespace EtgMultiplayer
             bool occupiesLeftTopColumn = !string.Equals(dock, "BottomLeft", System.StringComparison.OrdinalIgnoreCase)
                 && startX < viewport.x + 260f * scale
                 && startY < viewport.y + viewport.height * 0.55f;
-            teamVitalsBottom = occupiesLeftTopColumn ? Mathf.Max(0f, y - viewport.y) : 0f;
+            teamVitalsLayout.PublishPanelBottom(occupiesLeftTopColumn, y - viewport.y);
             // #362：全部可见行取值之后再记一行，避免第一行触发限速日志时后几行还是上一帧的值。
             LogPingRows();
         }

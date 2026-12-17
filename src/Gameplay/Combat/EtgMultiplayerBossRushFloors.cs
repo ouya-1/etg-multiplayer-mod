@@ -21,7 +21,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (plugin.IsClient) return plugin.followingHostLoad;
-            if (!plugin.hosting || plugin.nativeFloorLoadDepth > 0) return true;
+            if (!plugin.hosting || plugin.floorArrival.NativeLoadDepth > 0) return true;
             byte mode = (byte)__instance.CurrentGameMode;
             int next;
             if (!BossRushRoutes.TryDescribe(mode, flowpath, dungeonPrefab, sceneName, out next)) return true;
@@ -36,7 +36,7 @@ namespace EtgMultiplayer
             floor.difficultyRules = plugin.LockOrGetFloorDifficulty(floor.epoch, (uint)floor.generation);
             if (plugin.TryBeginHostCheckpoint(floor, false, sceneName)) return false;
             plugin.BeginHostFloor(floor);
-            plugin.nativeFloorLoadDepth++;
+            plugin.floorArrival.EnterNativeLoad();
             __state = true;
             return true;
         }

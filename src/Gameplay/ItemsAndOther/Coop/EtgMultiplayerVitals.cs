@@ -827,7 +827,7 @@ namespace EtgMultiplayer
             {
                 life.revival = CoopRevivalKind.Ordinary;
                 if (!LifeIsDown(life.phase)) SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
-                coopLifeSendTimer = 0f;
+                coopLifeReplication.RequestBroadcast();
             }
             statsRevision++;
             MarkStatsBroadcastDirty();

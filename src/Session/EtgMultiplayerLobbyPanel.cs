@@ -506,7 +506,7 @@ namespace EtgMultiplayer
             if (!steamBoardCache.TryBeginBuild(networkMenu)) return;
             steamBoardCache.InstallNotice(CreateNetworkMenuLabel("EtgmTeamNotice"));
             // 复制房间号：房间号 19 位数字没法口述/手抄，一键进系统剪贴板（Win32 优先）。
-            networkSteamCopyButton = CreateNetworkMenuButton("EtgmSteamCopy", delegate
+            networkMenuJoinView.InstallCopyButton(CreateNetworkMenuButton("EtgmSteamCopy", delegate
             {
                 if (networkMenuView != NetworkMenuView.Steam || !TeamRoomOpen()) return;
                 ScanFoyerLanAddresses();
@@ -514,7 +514,7 @@ namespace EtgMultiplayer
                     : IsClient ? ipField : foyerLanAddresses.Count > 0 ? foyerLanAddresses[foyerLanIndex] + ":" + boundPort : "";
                 if (address.Length > 0 && ClipboardBridge.SetText(address))
                     steamBoardCopyFeedbackUntil = Time.unscaledTime + 2f;
-            });
+            }));
             networkLanCopyButton = CreateNetworkMenuButton("EtgmLanCopy", delegate
             {
                 if (networkMenuView != NetworkMenuView.Steam || !TeamRoomOpen()) return;

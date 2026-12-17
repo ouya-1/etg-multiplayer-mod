@@ -48,8 +48,28 @@ namespace EtgMultiplayer
         // 两件事的共同点是**同帧大量 Wwise PostEvent**，而 `PostAuthoredAudio` 是每个 PostEvent
         // 都要走的 Harmony 钩子（还会沿 transform 父链找 NativeEnemyQuarantine）。
         // 下面把钩子耗时按帧累计，并在长帧里记录"该帧钩子占多少"。
-        internal long aaHookTicks;
-        internal int aaHookCalls;
+        private sealed class AuthoredAudioHookSampleCore
+        {
+            private long aaHookTicks;
+            private int aaHookCalls;
+
+            internal long Ticks { get { return aaHookTicks; } }
+            internal int Calls { get { return aaHookCalls; } }
+
+            internal void BeginFrame()
+            {
+                aaHookTicks = 0;
+                aaHookCalls = 0;
+            }
+
+            internal void RecordCall(long elapsedTicks)
+            {
+                aaHookTicks += elapsedTicks;
+                aaHookCalls++;
+            }
+        }
+
+        private readonly AuthoredAudioHookSampleCore authoredAudioHookSample = new AuthoredAudioHookSampleCore();
         private long aaWinCalls, aaWinTicks;
         private float aaWinWorstFrameMs, aaWinWorstHookMs;
         private int aaWinWorstCalls;
@@ -99,8 +119,7 @@ namespace EtgMultiplayer
             AllocSelfTest();
             AllocHookCamera();
             allocAttributionState.aaFrameStartRealtime = Time.realtimeSinceStartup;
-            aaHookTicks = 0;
-            aaHookCalls = 0;
+            authoredAudioHookSample.BeginFrame();
             AllocRecorderFrameBegin(Time.realtimeSinceStartup);
             allocAttributionState.allocT0 = Time.realtimeSinceStartup;
             allocMarkA = AllocNow();
@@ -214,14 +233,14 @@ namespace EtgMultiplayer
             allocAttributionState.allocGcPrev = gcNow;
             float now = Time.unscaledTime;
             float frameMs = (Time.realtimeSinceStartup - allocAttributionState.aaFrameStartRealtime) * 1000f;
-            double hookMs = aaHookTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            aaWinCalls += aaHookCalls;
-            aaWinTicks += aaHookTicks;
+            double hookMs = authoredAudioHookSample.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            aaWinCalls += authoredAudioHookSample.Calls;
+            aaWinTicks += authoredAudioHookSample.Ticks;
             if (frameMs > aaWinWorstFrameMs)
             {
                 aaWinWorstFrameMs = frameMs;
                 aaWinWorstHookMs = (float)hookMs;
-                aaWinWorstCalls = aaHookCalls;
+                aaWinWorstCalls = authoredAudioHookSample.Calls;
             }
             AllocRecorderFrameEnd(prevD, mod, pre, mid, tail, Time.unscaledDeltaTime * 1000f, gcDelta, now);
             allocMarkPreRender = -1;

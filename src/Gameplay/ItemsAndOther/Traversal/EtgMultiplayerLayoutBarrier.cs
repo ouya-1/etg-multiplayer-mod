@@ -330,13 +330,13 @@ namespace EtgMultiplayer
             if (!IsClient) generationSpiceStage = (byte)SpiceLootCount(GameManager.Instance.PrimaryPlayer, false);
             if (!IsClient)
             {
-                generationRemoteClover = RemoteTeamHasClover();
+                cloverGenerationReport.OpenGenerationSnapshot(RemoteTeamHasClover());
                 if (hostContinuationPending && continuingHostCheckpoint != null)
                     foreach (KeyValuePair<int, CheckpointPlayer> player in continuingHostCheckpoint.players)
                         if (player.Key != 0)
                             foreach (RecoveryEquipment item in player.Value.inventory.passives)
                                 if (PickupObjectDatabase.GetById(item.state.pickupId) is SevenLeafCloverItem)
-                                    generationRemoteClover = true;
+                                    cloverGenerationReport.IncludeCheckpointClover();
             }
             generationAssemblyWindow.Open();
             genDiagSeen.Clear();

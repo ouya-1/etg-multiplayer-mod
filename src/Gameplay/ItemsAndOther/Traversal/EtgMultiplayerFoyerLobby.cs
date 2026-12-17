@@ -953,8 +953,7 @@ namespace EtgMultiplayer
                     SpeculativeRigidbody platform = foyerRushFrozen ? foyerRushFloor : null;
                     CancelLobbyStart();
                     ResetLobbyReadiness();
-                    foyerRushElevator = elevator;
-                    foyerRushFloor = platform;
+                    foyerRushPlatform.RestoreAfterReadyReset(elevator, platform);
                     lobbyStartSuppressed = true;
                     lobbyStartRefusal = refusal;
                     rejectedConfigRevision = lobbyConfigRevision;

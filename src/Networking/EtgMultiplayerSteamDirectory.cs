@@ -590,8 +590,8 @@ namespace EtgMultiplayer
                     SteamRoomListing room = ReadDirectoryRoom(data.m_ulSteamIDLobby);
                     if (room == null || !room.Joinable) { directoryError = MenuText("Room is full, seat not reserved, or incompatible.", "房间已满、未保留你的席位或版本不兼容。"); return; }
                     if (!BeginSteamJoinLobby(id)) { directoryError = steamError; return; }
-                    steamJoining = true; steamJoinLobbyTarget = id;
-                    connectionFromBrowser = true;
+                    networkMenuJoinView.SteamJoinAccepted(id);
+                    networkMenuJoinView.MarkDirectoryOrigin();
                     joinClock.BeginAttempt(Time.unscaledTime);
                     SetNetworkMenuView(NetworkMenuView.Connecting);
                     return;

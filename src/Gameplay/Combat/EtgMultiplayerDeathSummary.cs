@@ -896,15 +896,15 @@ namespace EtgMultiplayer
                     player.healthHaver.ForceSetCurrentHealth(0f);
                     player.healthHaver.Armor = 0f;
                 }
-                suppressWipeDeathAnimation = true;
+                coopLifeReplication.BeginSettlementKneel();
                 ApplyLocalDowning(player, true);
-                suppressWipeDeathAnimation = false;
+                coopLifeReplication.EndSettlementKneel();
                 deathSummaryOpenReport = localDowned ? "custom" : "custom-not-downed";
                 return localDowned;
             }
             catch (Exception ex)
             {
-                suppressWipeDeathAnimation = false;
+                coopLifeReplication.EndSettlementKneel();
                 deathSummaryOpenReport = "custom-failed: " + ex.GetType().Name;
                 LogBoth("Custom settlement downing failed: " + ex.GetType().Name + " " + ex.Message);
                 return false;

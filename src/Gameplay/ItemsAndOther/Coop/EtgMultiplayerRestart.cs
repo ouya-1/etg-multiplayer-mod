@@ -249,7 +249,7 @@ namespace EtgMultiplayer
             sessionAuthority.ClearFloors();
             pendingStartSeen = false;
             followLoadTimer = startLoadTimer = -1f;
-            hasPendingRoomSeal = false;
+            floorArrival.DiscardRoomSeal();
         }
 
         private void EnterFoyerRestart()

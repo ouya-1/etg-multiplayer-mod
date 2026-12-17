@@ -1284,7 +1284,7 @@ namespace EtgMultiplayer
             }
             npcGunslingTasks.Clear();
             localNpcGunslingTarget = null;
-            challengeSnapshotSequence = receivedChallengeSnapshot = 0;
+            challengeClock.ClearNetworkSnapshots();
             ClearNetworkChallengeRooms();
             ClearRoomChallengePlaceables();
             ClearForgeHammers();

@@ -29,9 +29,8 @@ namespace EtgMultiplayer
         private const byte ChestFriendshipHoldingFlag = 2;
         private const byte BankBagHoldingFlag = 4;
         private const byte RewardPassiveHoldingMask = CloverHoldingFlag | ChestFriendshipHoldingFlag | BankBagHoldingFlag;
-        private uint cloverReportSequence;
-        private float cloverReportTimer;
-        private bool generationRemoteClover;
+        private readonly CloverGenerationReportCore cloverGenerationReport = new CloverGenerationReportCore();
+        private bool generationRemoteClover { get { return cloverGenerationReport.RemoteForGeneration; } }
 
         private void InstallCloverHooks(Harmony harmony)
         {
@@ -66,23 +65,22 @@ namespace EtgMultiplayer
                         break;
                     }
                 }
-            if (++cloverReportSequence == 0) cloverReportSequence++;
+            uint sequence = cloverGenerationReport.BeginReport();
             byte[] packet = new byte[12];
             new CloverNative32 { Value = Magic }.CopyTo(packet, 0);
             packet[4] = MsgCloverReport;
             packet[5] = mySlot;
             packet[6] = held;
             packet[7] = ProtocolRevision;
-            new CloverNative32 { Value = cloverReportSequence }.CopyTo(packet, 8);
+            new CloverNative32 { Value = sequence }.CopyTo(packet, 8);
             SendWorldPacket(packet, manualPeer);
-            cloverReportTimer = 0.5f;
+            cloverGenerationReport.ReportSent();
         }
 
         private void TickClover(float dt)
         {
             if (!IsClient || !sessionStarted) return;
-            cloverReportTimer -= dt;
-            if (cloverReportTimer <= 0f) PublishCloverReport();
+            if (cloverGenerationReport.AdvanceReportTimer(dt)) PublishCloverReport();
         }
 
         private void HandleCloverReport(byte[] packet, Peer peer)

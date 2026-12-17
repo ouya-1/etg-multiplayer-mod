@@ -81,15 +81,16 @@ namespace EtgMultiplayer
         internal uint nextCoinClaimId = 1;
 
         internal ulong localCoinSourceEventId = 1UL;
-        internal Guid incomeBaselineId = Guid.Empty;
+        internal readonly IncomeBaselinePersistenceCore incomeBaselinePersistence = new IncomeBaselinePersistenceCore();
+        internal Guid incomeBaselineId { get { return incomeBaselinePersistence.BaselineId; } }
         // The income branch is a *host-published* namespace, not a per-process
         // derivation: every grant, ACK and baseline names this branch, and a
         // commit from anything else is refused.  A client learns it from the
         // baseline install; until then it has none and asks for one.
-        internal Guid incomeBranchAuthority = Guid.Empty;
+        internal Guid incomeBranchAuthority { get { return incomeBaselinePersistence.BranchAuthority; } }
         internal bool incomePersistPending { get { return coinIncomeProgress.IncomePersistPending; } }
         internal int incomePersistAttempts { get { return coinIncomeProgress.IncomePersistAttempts; } }
-        internal float incomePersistAt;
+        internal float incomePersistAt { get { return incomeBaselinePersistence.PersistAt; } }
         internal RecoveryFileWriter.Write incomeRecoveryWrite;
         internal byte[] writingIncomePayload, failedIncomeJournalBytes;
         internal string failedIncomeJournalPath;

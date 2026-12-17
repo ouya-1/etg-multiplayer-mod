@@ -104,7 +104,7 @@ namespace EtgMultiplayer
             WalletApplication wallet = LocalWallet();
             currencyState.coinIncomeProgress.CaptureWatermark(wallet.InMemoryAppliedCommit, wallet.InMemoryAppliedEarned);
             if (!currencyState.incomePersistPending && !currencyState.coinIncomeProgress.IncomePersistInFlight)
-                currencyState.incomePersistAt = Math.Max(currencyState.incomePersistAt, Time.unscaledTime + RecoveryPersistSeconds);
+                currencyState.incomeBaselinePersistence.DeferFirstPersist(Time.unscaledTime, RecoveryPersistSeconds);
             currencyState.coinIncomeProgress.QueuePersist();
         }
 
@@ -136,7 +136,7 @@ namespace EtgMultiplayer
                 currencyState.incomeRecoveryWrite = recoveryFileWriter.Enqueue(currencyState.failedIncomeJournalPath, RecoveryKindIncome, currencyState.writingIncomePayload);
             }
             currencyState.coinIncomeProgress.BeginPersist();
-            currencyState.incomePersistAt = now + RecoveryPersistSeconds;
+            currencyState.incomeBaselinePersistence.ScheduleAfterStart(now, RecoveryPersistSeconds);
         }
 
         private void WaitForIncomeRecoveryWrite()
@@ -161,8 +161,8 @@ namespace EtgMultiplayer
                 currencyState.failedIncomeJournalBranch = currencyState.writingIncomeBranch;
                 currencyState.incomePersistFailures++;
                 currencyState.coinIncomeProgress.RecordPersistFailure();
-                currencyState.incomePersistAt = now + IncomePersistRetrySeconds
-                    * (currencyState.incomePersistAttempts > IncomePersistMaxAttempts ? 4f : 1f);
+                currencyState.incomeBaselinePersistence.ScheduleAfterFailure(now, IncomePersistRetrySeconds,
+                    currencyState.incomePersistAttempts, IncomePersistMaxAttempts);
             }
             else
             {

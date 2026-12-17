@@ -450,7 +450,8 @@ namespace EtgMultiplayer
                         recoveryRequired = true, hostResumeRequired = true
                     };
                 }
-                statsRevision = vitalsRevision = coopLifeRevision = 1;
+                coopLifeReplication.BeginHostContinuation();
+                statsRevision = vitalsRevision = 1;
                 connectionState.SetLinkWithError(LinkState.Listening, "");
                 checkpointHandoff.ClearError();
                 LogBoth("Host continuation opened: epoch=" + epoch + " checkpoint=" + checkpoint.id

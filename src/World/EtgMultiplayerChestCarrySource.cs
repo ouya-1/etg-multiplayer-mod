@@ -164,8 +164,7 @@ namespace EtgMultiplayer
             hostCarryResolvedOrder.Clear();
             hostCarryResolvePackets.Clear();
             hostCarryResolvePacketOrder.Clear();
-            chestCarryFloor = -1;
-            chestCarryPlanAt = 0f;
+            chestCarryFloorPlan.ClearHostRecords();
         }
 
         private void ClearChestCarrySources()

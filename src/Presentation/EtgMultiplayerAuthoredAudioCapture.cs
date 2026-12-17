@@ -744,8 +744,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.IsClient && IsQuarantinedAuthoredAudioSource(source))
             {
-                plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
-                plugin.aaHookCalls++;
+                plugin.authoredAudioHookSample.RecordCall(System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart);
                 return 0;
             }
             // 客机不产生 authored audio，CaptureAuthoredAudioOrigin() 在客机上恒为 default。
@@ -756,8 +755,7 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.IsClient && authoredAudioFastClient)
             {
                 uint clientPlayingId = AkSoundEngine.PostEvent(eventName, emitter);
-                plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
-                plugin.aaHookCalls++;
+                plugin.authoredAudioHookSample.RecordCall(System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart);
                 return clientPlayingId;
             }
             AuthoredAudioOrigin origin = plugin == null ? default(AuthoredAudioOrigin) : plugin.CaptureAuthoredAudioOrigin();
@@ -799,8 +797,7 @@ namespace EtgMultiplayer
                 if (journal != null) journal.Cancel(sequence);
                 if (plugin != null)
                 {
-                    plugin.aaHookTicks += System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart;
-                    plugin.aaHookCalls++;
+                    plugin.authoredAudioHookSample.RecordCall(System.Diagnostics.Stopwatch.GetTimestamp() - audioHookStart);
                 }
             }
             if (plugin != null && owner.state == null && authoredAudioNativePlaybackDepth == 0

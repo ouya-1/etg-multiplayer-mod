@@ -2881,7 +2881,7 @@ namespace EtgMultiplayer
             viewportGateLogAt.Clear();
             environmentState.environmentLogLast.Clear();
             chestCarryLogLast.Clear();
-            environmentState.environmentLogSuppressed = chestCarryLogSuppressed = 0;
+            environmentState.environmentLogSuppressed = chestCarryFloorPlan.ClearSuppressedLogs();
         }
     }
 }

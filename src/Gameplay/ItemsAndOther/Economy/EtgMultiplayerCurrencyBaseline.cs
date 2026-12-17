@@ -145,7 +145,7 @@ namespace EtgMultiplayer
             // From here on this process speaks the host's income namespace, and
             // so does its wallet: a wallet that kept a locally derived branch
             // would refuse every commit the host mints under its own branch.
-            currencyState.incomeBranchAuthority = branch;
+            currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(branch);
             // Invalidate the previous namespace before publishing the new income
             // and coin installs. A later Tick must not cancel this very baseline.
             BeginRecoveryBarrier("income-baseline", (ushort)(IsClient ? myFloor : hostFloorCounter));
@@ -168,7 +168,7 @@ namespace EtgMultiplayer
                     // the baseline is adopted and never credited again.
                     wallet.Reset(participantId, branch);
                     wallet.AdoptPendingBaseline(commitSeq, cumulative, baselineIdFrom(branch, commitSeq, cumulative));
-                    currencyState.incomeBaselineId = wallet.PendingBaselineId;
+                    currencyState.incomeBaselinePersistence.AdoptWalletBaseline(wallet);
                     currencyState.InstallIncome();
                     currencyState.incomeBaselineRelabels++;
                     InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
@@ -214,8 +214,8 @@ namespace EtgMultiplayer
                     currencyState.coinIncomeProgress.RecordAppliedDelta(result.Delta);
                 }
             }
-            currencyState.incomeBaselineId = baselineIdFrom(branch, commitSeq, cumulative);
-            wallet.AdoptPendingBaseline(commitSeq, cumulative, currencyState.incomeBaselineId);
+            currencyState.incomeBaselinePersistence.InstallPublishedWatermark(wallet, commitSeq, cumulative,
+                baselineIdFrom(branch, commitSeq, cumulative));
             currencyState.InstallIncome();
             currencyState.incomeBaselineInstalls++;
             InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates, crossBranch);
@@ -503,8 +503,7 @@ namespace EtgMultiplayer
         {
             WalletApplication wallet = LocalWallet();
             wallet.AdoptBaseline(commitSeq, cumulative, baselineIdFrom(wallet.BranchId, commitSeq, cumulative));
-            currencyState.incomeBaselineId = wallet.PendingBaselineId;
-            currencyState.incomeBranchAuthority = wallet.BranchId;
+            currencyState.incomeBaselinePersistence.AdoptLocalIdentity(wallet);
             currencyState.InstallLocal();
         }
 
@@ -515,7 +514,7 @@ namespace EtgMultiplayer
         {
             WaitForIncomeRecoveryWrite();
             currencyState.coinIncomeProgress.ResetPersistWork();
-            currencyState.incomePersistAt = 0f;
+            currencyState.incomeBaselinePersistence.MakePersistDue();
             currencyState.coinIncomeProgress.ClearContinuationWatermark();
             currencyState.incomeLedger.Reset(branch);
             currencyState.incomeLedger.CommitSeq = commitSeq;

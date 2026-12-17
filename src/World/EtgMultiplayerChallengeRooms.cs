@@ -109,10 +109,7 @@ namespace EtgMultiplayer
             new Dictionary<ChallengeManager, ChallengeRoomGroup>();
         private readonly Dictionary<int, ChallengeParticipant> challengeOwnerProfiles = new Dictionary<int, ChallengeParticipant>();
         private readonly Dictionary<object, RoomHandler> challengeBossRooms = new Dictionary<object, RoomHandler>();
-        private uint challengeSnapshotSequence;
-        private uint receivedChallengeSnapshot;
-        private uint challengeOwnerSequence;
-        private float challengeSnapshotTimer;
+        private readonly ChallengeSnapshotClockCore challengeClock = new ChallengeSnapshotClockCore();
 
         private static readonly Type[] RoomChallengeTypes =
         {
@@ -448,7 +445,7 @@ namespace EtgMultiplayer
                 challengeRoomGroups.Remove(NetworkRoomKey(group.Room.area.basePosition));
                 UnityEngine.Object.Destroy(group.Manager.gameObject);
             }
-            challengeSnapshotTimer = 0f;
+            challengeClock.RequestSnapshot();
         }
 
         private static readonly PlayerController[] EmptyRoomSubscribers = new PlayerController[0];
@@ -518,7 +515,7 @@ namespace EtgMultiplayer
             {
                 challengeRoomCache.challengeSnapshotDungeon = currentDungeon;
                 challengeRoomCache.challengeSnapshotWasActive = false;
-                challengeSnapshotTimer = 0f;
+                challengeClock.RequestSnapshot();
             }
             int mode = CaptureRecoveryChallengeMode();
             byte persistent = activeFloorDifficultyRules.ChallengeMode;
@@ -640,7 +637,7 @@ namespace EtgMultiplayer
                             if (!OwnerRoomChallenge(binding.Modifier)) StartBoundRoomChallenge(binding);
                             else if (binding.Modifier is BooRoomChallengeModifier) binding.Modifier.enabled = true;
                         }
-                        challengeSnapshotTimer = 0f;
+                        challengeClock.RequestSnapshot();
                     }
                 }
                 foreach (ChallengeRoomGroup group in challengeRoomGroups.Values)
@@ -656,20 +653,12 @@ namespace EtgMultiplayer
                 {
                     challengeRoomCache.challengeSnapshotDungeon = manager.Dungeon;
                     challengeRoomCache.challengeSnapshotWasActive = false;
-                    challengeSnapshotTimer = 0f;
+                    challengeClock.RequestSnapshot();
                 }
-                if (mode != (int)ChallengeModeType.None)
-                {
-                    challengeRoomCache.challengeSnapshotWasActive = true;
-                    challengeSnapshotTimer = Math.Min(challengeSnapshotTimer, 0.25f);
-                }
-                if (!challengeRoomCache.challengeSnapshotWasActive) return;
-                challengeSnapshotTimer -= dt;
-                if (challengeSnapshotTimer <= 0f)
-                {
-                    challengeSnapshotTimer = mode == (int)ChallengeModeType.None ? 2f : 0.25f;
+                bool active = mode != (int)ChallengeModeType.None;
+                if (active) challengeRoomCache.challengeSnapshotWasActive = true;
+                if (challengeRoomCache.challengeSnapshotWasActive && challengeClock.TickSnapshot(dt, active))
                     BroadcastRoomChallengeSnapshot();
-                }
                 return;
             }
             if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0 && localNpcGunslingTarget == null)
@@ -687,7 +676,7 @@ namespace EtgMultiplayer
                     localNpcGunslingTarget = null;
                 if (player.CurrentRoom != null)
                     SendWorldPacket(ChallengeRoomWire.WriteEvent(ChallengeRoomWire.OwnerProfile,
-                        NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, ++challengeOwnerSequence,
+                        NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, challengeClock.NextOwnerEvent(),
                         (ushort)player.inventory.AllGuns.Count,
                         Time.realtimeSinceStartup - player.RealtimeEnteredCurrentRoom, 0f,
                         localNpcGunslingTarget == null ? 0 : NetworkRoomKey(localNpcGunslingTarget.area.basePosition)), manualPeer);
@@ -705,8 +694,9 @@ namespace EtgMultiplayer
             challengeBossRooms.Clear();
             challengeWaveSequences.Clear();
             challengeWorldEventSequence = 0;
-            challengeOwnerSequence = 0;
-            challengeSnapshotTimer = challengeRoomCache.challengeProfileTimer = 0f;
+            challengeClock.ClearOwnerEvents();
+            challengeRoomCache.challengeProfileTimer = 0f;
+            challengeClock.RequestSnapshot();
             Dungeon currentDungeon = sessionStarted && GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
             if (currentDungeon == null || challengeRoomCache.challengeSnapshotDungeon == null
                 || !object.ReferenceEquals(challengeRoomCache.challengeSnapshotDungeon, currentDungeon))
@@ -747,7 +737,7 @@ namespace EtgMultiplayer
                 group.ForceStopped = false;
                 Instance.StopRoomChallengeGroup(group, false);
             }
-            Instance.challengeSnapshotTimer = 0f;
+            Instance.challengeClock.RequestSnapshot();
             return false;
         }
 
@@ -818,7 +808,7 @@ namespace EtgMultiplayer
             if (Instance == null || !Instance.sessionStarted || value) return;
             ChallengeRoomGroup group;
             if (Instance.challengeManagerBindings.TryGetValue(__instance, out group) && group.ForceStopped)
-                Instance.challengeSnapshotTimer = 0f;
+                Instance.challengeClock.RequestSnapshot();
         }
 
         public static bool RoomChallengeEnemyDamagePrefix(ChallengeModifier __instance, HealthHaver enemyHealth)

@@ -906,11 +906,10 @@ namespace EtgMultiplayer
             currencyState.rejectedCoinRefs.Clear();
             currencyState.announceWindows.Clear();
             currencyState.ClearIncome();
-            currencyState.incomeBaselineId = Guid.Empty;
-            currencyState.incomeBranchAuthority = Guid.Empty;
+            currencyState.incomeBaselinePersistence.ClearIncomeIdentity();
             currencyState.SetWalletRestored(false);
             currencyState.coinIncomeProgress.ResetPersistWork();
-            currencyState.incomePersistAt = 0f;
+            currencyState.incomeBaselinePersistence.MakePersistDue();
             currencyState.coinIncomeProgress.ResetBaselineRequest();
             currencyState.coinSnapshotAt = 0f;
             ResetCoinBaselineTransfers();

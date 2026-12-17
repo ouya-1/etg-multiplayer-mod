@@ -38,7 +38,7 @@ namespace EtgMultiplayer
             if (IsClient) return;
             if (!coopChestMode) return;
             SetCoopChestMode(false);
-            coopLifeSendTimer = 0f;
+            coopLifeReplication.RequestBroadcast();
         }
 
         private void SetCoopChestMode(bool enabled)

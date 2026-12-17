@@ -61,7 +61,17 @@ namespace EtgMultiplayer
             internal GunSoulResetWire.Frame Reset;
         }
         private readonly Queue<HeldPlayerItemPoof> heldPlayerItemPoofs = new Queue<HeldPlayerItemPoof>();
-        private uint playerItemPoofNextSeq;
+        // 实例期内共用序号；被校验拒绝的记录也消耗序号，只有入队后才累计捕获数。
+        private sealed class ItemPoofCaptureCounterCore
+        {
+            private uint playerItemPoofNextSeq;
+            private long playerItemPoofCaptured;
+
+            internal uint AllocateSequence() { return ++playerItemPoofNextSeq; }
+            internal void RecordEnqueued() { playerItemPoofCaptured++; }
+        }
+
+        private readonly ItemPoofCaptureCounterCore itemPoofCaptureCounter = new ItemPoofCaptureCounterCore();
         private sealed class PlayerItemPoofDisplayState
         {
             internal long playerItemPoofUnidentified, playerItemPoofQueueFull;
@@ -72,7 +82,6 @@ namespace EtgMultiplayer
         }
 
         private readonly PlayerItemPoofDisplayState playerItemPoofDisplayState = new PlayerItemPoofDisplayState();
-        private long playerItemPoofCaptured;
         private long playerItemPoofSendNotConnected;
         private static bool playerItemPoofHooksReady;
         private static MethodInfo playerItemPoofEffectMethod;
@@ -135,7 +144,7 @@ namespace EtgMultiplayer
             }
             PlayerItemPoofWire.Record record;
             record.itemId = (uint)itemId;
-            record.eventSeq = ++playerItemPoofNextSeq;
+            record.eventSeq = itemPoofCaptureCounter.AllocateSequence();
             record.field = field;
             record.x = position.x;
             record.y = position.y;
@@ -146,7 +155,7 @@ namespace EtgMultiplayer
                 return;
             }
             playerItemPoofQueue.Enqueue(record);
-            playerItemPoofCaptured++;
+            itemPoofCaptureCounter.RecordEnqueued();
             PlayerItemPoofLog("capture item=" + itemId + " field=" + field + " seq=" + record.eventSeq
                 + " at=" + record.x.ToString("0.000") + "," + record.y.ToString("0.000"));
         }

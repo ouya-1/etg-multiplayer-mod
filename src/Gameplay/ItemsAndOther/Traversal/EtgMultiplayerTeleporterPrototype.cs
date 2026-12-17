@@ -250,10 +250,10 @@ namespace EtgMultiplayer
             {
                 Vector3 at = effect.transform.position;
                 plugin.playerItemPoofQueue.Enqueue(new PlayerItemPoofWire.Record {
-                    itemId = (uint)item.PickupObjectId, eventSeq = ++plugin.playerItemPoofNextSeq,
+                    itemId = (uint)item.PickupObjectId, eventSeq = plugin.itemPoofCaptureCounter.AllocateSequence(),
                     field = "TelefragVFXPrefab", x = at.x, y = at.y, z = at.z
                 });
-                plugin.playerItemPoofCaptured++;
+                plugin.itemPoofCaptureCounter.RecordEnqueued();
             }
             return effect;
         }

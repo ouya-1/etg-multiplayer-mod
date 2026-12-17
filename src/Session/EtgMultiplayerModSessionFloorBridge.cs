@@ -46,7 +46,7 @@ namespace EtgMultiplayer
             if (IsClient && currentFloorDescriptor != null
                 && (clientLoadingFloor != null || followLoadTimer >= 0f || pendingStartSeen))
             {
-                hasPendingRoomSeal = true;
+                floorArrival.QueueRoomSeal();
                 pendingRoomSealed = data[6] == 1;
                 return;
             }
@@ -119,12 +119,12 @@ namespace EtgMultiplayer
             if (inst != null && inst.IsClient && inst.sessionStarted && !inst.followingHostLoad) return false;
             if (inst != null && inst.IsClient && inst.coordinatedRestart && inst.clientLoadingFloor != null)
                 inst.InitializeSeed(inst.clientLoadingFloor.seed);
-            if (inst != null && inst.hosting && !inst.IsClient && inst.sessionStarted && inst.nativeFloorLoadDepth == 0)
+            if (inst != null && inst.hosting && !inst.IsClient && inst.sessionStarted && inst.floorArrival.NativeLoadDepth == 0)
             {
                 if (inst.hostFloorLoading) return false;
                 if (inst.TryBeginHostCheckpoint(inst.DescribeNativeDestination(null, true), true, null)) return false;
                 inst.OnBeforeLoadNextLevel();
-                inst.nativeFloorLoadDepth++;
+                inst.floorArrival.EnterNativeLoad();
                 __state = true;
             }
             return true;
@@ -352,10 +352,7 @@ namespace EtgMultiplayer
             else lockedRunDifficultyRules = activeFloorDifficultyRules = startingRules;
             LockOrGetFloorDifficulty(sessionEpoch, 1u);
             ClearTimedOutFloorGate();
-            lobbyLoadMembers = startingMembers;
-            if (FoyerLobbyRules.Count(lobbyLoadMembers) < 2) lobbyLoadMembers = 0;
-            lobbyLoadDeadline = Time.unscaledTime + 120f;
-            lobbyLoadStartedAt = Time.unscaledTime;
+            floorArrival.OpenHostLobby(startingMembers, Time.unscaledTime);
             sessionAuthority.ResetHostFloorCounter();
             ResetSharedKeysForNewRun();
             ResetBlankBossCapForNewRun();

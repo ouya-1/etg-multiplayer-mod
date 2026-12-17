@@ -427,7 +427,7 @@ namespace EtgMultiplayer
             if (lobbyLoadMembers != 0 && !lobbyGameplayBegun
                 && mySlot > 0 && (lobbyLoadMembers & (1 << mySlot)) == 0)
             {
-                lobbyGameplayBeginSeen = true;
+                floorArrival.ObserveGameplayBegin();
             }
             if (clientHotJoinWarpPending && currentFloorDescriptor != null
                 && currentFloorDescriptor.generation == 1 && mySlot > 0

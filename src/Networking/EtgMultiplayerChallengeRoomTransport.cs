@@ -30,7 +30,7 @@ namespace EtgMultiplayer
                     ZoneProgress = group.ZoneProgress, ZonePositions = boxes, ZoneOccupied = group.ZoneOccupied
                 });
             }
-            BroadcastWorldPacket(ChallengeRoomWire.WriteSnapshot(++challengeSnapshotSequence,
+            BroadcastWorldPacket(ChallengeRoomWire.WriteSnapshot(challengeClock.NextSnapshot(),
                 (byte)CaptureRecoveryChallengeMode(), records));
         }
 
@@ -62,9 +62,9 @@ namespace EtgMultiplayer
             }
             if (packet[5] != ChallengeRoomWire.Snapshot || !CanCreateEnemyDummies()) return;
             uint snapshot = BitConverter.ToUInt32(packet, 8);
-            if (snapshot <= receivedChallengeSnapshot || !hasLockedFloorDifficulty
+            if (challengeClock.IsStaleSnapshot(snapshot) || !hasLockedFloorDifficulty
                 || !DifficultyModesPolicy.ShouldAcceptChallengeSnapshot(activeFloorDifficultyRules.ChallengeMode, packet[7])) return;
-            if (packet[7] == (byte)ChallengeModeType.None) receivedChallengeSnapshot = snapshot;
+            if (packet[7] == (byte)ChallengeModeType.None) challengeClock.AcceptSnapshot(snapshot);
             if (CaptureRecoveryChallengeMode() != packet[7])
             {
                 ChallengeManager.ChallengeModeType = (ChallengeModeType)packet[7];
@@ -87,7 +87,7 @@ namespace EtgMultiplayer
                 foreach (ushort modifier in record.Modifiers) if (modifier >= catalog.Count) return;
                 rooms.Add(record.Room, room);
             }
-            receivedChallengeSnapshot = snapshot;
+            challengeClock.AcceptSnapshot(snapshot);
             foreach (ChallengeRoomGroup group in new List<ChallengeRoomGroup>(challengeRoomGroups.Values))
             {
                 ChallengeRoomWire.GroupRecord record = records.Find(entry => entry.Room == NetworkRoomKey(group.Room.area.basePosition));
@@ -155,7 +155,7 @@ namespace EtgMultiplayer
                 return;
             }
             SendWorldPacket(ChallengeRoomWire.WriteEvent(kind, NetworkRoomKey(binding.Group.Room.area.basePosition),
-                binding.Group.Generation, ++challengeOwnerSequence, binding.CatalogId, point.x, point.y), manualPeer);
+                binding.Group.Generation, challengeClock.NextOwnerEvent(), binding.CatalogId, point.x, point.y), manualPeer);
         }
 
         private void ApplyOwnerRoomChallengeEvent(ChallengeBinding binding, byte kind, Vector2 point)

@@ -176,7 +176,8 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private enum NetworkMenuView { Closed, Choose, Steam, SteamCreate, SteamBrowser, Join, Connecting }
-        private MainMenuFoyerController networkMainMenu;
+        private readonly NetworkMenuJoinViewCore networkMenuJoinView = new NetworkMenuJoinViewCore();
+        private MainMenuFoyerController networkMainMenu { get { return networkMenuJoinView.MainMenu; } }
         private dfPanel networkMenu;
         private dfLabel networkMenuTitle, networkAddressLabel, networkMenuStatus;
         private dfButton networkHostButton, networkJoinButton, networkConnectButton, networkBackButton;
@@ -196,7 +197,7 @@ namespace EtgMultiplayer
         // 复制房间号：Steam 房间号 19 位数字没法口述/手抄，一键进系统剪贴板。
         // 它是四格大厅的一颗 dfGUI 按钮（2026-09-19 起大厅整页原生控件）；
         // 剪贴板写不进时 ClipboardBridge 以 Win32 为准重试（Unity setter 静默不生效）。
-        private dfButton networkSteamCopyButton;
+        private dfButton networkSteamCopyButton { get { return networkMenuJoinView.CopyButton; } }
         private float steamBoardCopyFeedbackUntil;
         private sealed class MenuTailState
         {
@@ -208,10 +209,9 @@ namespace EtgMultiplayer
             internal char addressClipboardKind;
         }
         private readonly MenuTailState menuTailState = new MenuTailState();
-        private bool steamJoining;
+        private bool steamJoining { get { return networkMenuJoinView.Joining; } }
         private bool browserCreatingRoom;
-        private bool connectionFromBrowser;
-        private string steamJoinLobbyTarget = "";
+        private bool connectionFromBrowser { get { return networkMenuJoinView.FromBrowser; } }
         // Steam P2P 连接页的超时：打洞+握手+元数据校验比 IP 直连慢，20 秒后明说超时
         // （而不是像旧版那样永远显示"正在连接"）。
         private const float SteamJoinTimeoutSeconds = 20f;
@@ -477,7 +477,7 @@ namespace EtgMultiplayer
             if (networkMainMenu != menu)
             {
                 ClearNativeNetworkMenu();
-                networkMainMenu = menu;
+                networkMenuJoinView.BindMainMenu(menu);
             }
             SyncUiLanguageState();
             dfButton entry = menu.XboxLiveButton;
@@ -1161,7 +1161,7 @@ namespace EtgMultiplayer
         private void BeginMenuJoining()
         {
             if (networkMenuView != NetworkMenuView.Join) return;
-            connectionFromBrowser = false;
+            networkMenuJoinView.ClearBrowserOrigin();
             string target = networkAddressInput.Text == null ? "" : networkAddressInput.Text.Trim();
             // R13（计划 16.2 第 1 条）：同一个地址框既收主机地址，也收 Steam 房间号。
             // 判据是纯函数 `SteamJoinTargets.Classify`（离线合同套件里逐条测过）。
@@ -1191,8 +1191,7 @@ namespace EtgMultiplayer
                         : string.IsNullOrEmpty(steamError) ? MenuText("STEAM JOIN UNAVAILABLE", "Steam 加入不可用") : steamError;
                     return;
                 }
-                steamJoining = true;
-                steamJoinLobbyTarget = target;
+                networkMenuJoinView.SteamJoinAccepted(target);
                 joinClock.BeginAttempt(Time.unscaledTime);
                 SetNetworkMenuView(NetworkMenuView.Connecting);
                 return;
@@ -1202,7 +1201,7 @@ namespace EtgMultiplayer
                 networkMenuStatus.Text = linkError;
                 return;
             }
-            steamJoining = false;
+            networkMenuJoinView.DirectJoinAccepted();
             joinClock.BeginAttempt(Time.unscaledTime);
             SetNetworkMenuView(NetworkMenuView.Connecting);
         }
@@ -1271,7 +1270,7 @@ namespace EtgMultiplayer
                 LogBoth("Cannot enter the foyer: the main menu controller was not found.");
                 return;
             }
-            networkMainMenu = menu;
+            networkMenuJoinView.BindMainMenu(menu);
             GameManager.Instance.CurrentGameType = GameManager.GameType.SINGLE_PLAYER;
             GameManager.Instance.InjectedFlowPath = null;
             AccessTools.Method(typeof(MainMenuFoyerController), "NewGameInternal").Invoke(menu, null);
@@ -1303,7 +1302,7 @@ namespace EtgMultiplayer
             {
                 CancelPendingMenuJoin();
                 SetNetworkMenuView(connectionFromBrowser ? NetworkMenuView.SteamBrowser : NetworkMenuView.Join);
-                connectionFromBrowser = false;
+                networkMenuJoinView.ClearBrowserOrigin();
             }
             else if (networkMenuView == NetworkMenuView.Join) SetNetworkMenuView(NetworkMenuView.Choose);
             else if (networkMenuView == NetworkMenuView.SteamCreate)
@@ -1505,10 +1504,10 @@ namespace EtgMultiplayer
             if (menuTailState.networkInputMaterial != null) UnityEngine.Object.Destroy(menuTailState.networkInputMaterial);
             networkMenu = null;
             menuTailState.networkInputMaterial = null;
-            networkMainMenu = null;
+            networkMenuJoinView.ReleaseMainMenu();
             // 大厅控件挂在 networkMenu 下，面板销毁后要重建（懒建标志一并复位）。
             steamBoardCache.ClearForRebuild();
-            networkSteamCopyButton = null;
+            networkMenuJoinView.ReleaseCopyButton();
             networkSteamRoomNameInput = null;
             networkSteamRoomRows = null;
             browserControls.ClearForRebuild();

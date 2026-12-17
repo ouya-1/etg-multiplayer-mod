@@ -145,13 +145,11 @@ namespace EtgMultiplayer
         private readonly HashSet<long> chestCarryResolvedKeys = new HashSet<long>();
         private readonly List<long> chestCarryResolvedOrder = new List<long>();
 
-        private int chestCarryFloor = -1;
-        private float chestCarryPlanAt;
+        private readonly ChestCarryFloorPlanCore chestCarryFloorPlan = new ChestCarryFloorPlanCore();
 
         private long chestCarryFailed;
 
         private readonly Dictionary<string, float> chestCarryLogLast = new Dictionary<string, float>();
-        private long chestCarryLogSuppressed;
 
         private void InstallChestCarryHooks(Harmony harmony)
         {
@@ -286,8 +284,8 @@ namespace EtgMultiplayer
             {
                 RegisterHostLocalCarry(item, chestCarryScratch, doubleTeleporters);
                 // 续局/重连时当前层已经加载好，所以要**当层**把缓存的箱子放出来（原生在同一处立刻重放）。
-                chestCarryFloor = hostFloorCounter;
-                chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
+                chestCarryFloorPlan.RecordHostFloor(hostFloorCounter);
+                chestCarryFloorPlan.ScheduleFloorPlan(Time.unscaledTime);
             }
         }
 
@@ -312,8 +310,8 @@ namespace EtgMultiplayer
                 chestCarryState.chestCarryReannouncePending = true;
                 return;
             }
-            chestCarryFloor = hostFloorCounter;
-            chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
+            chestCarryFloorPlan.RecordHostFloor(hostFloorCounter);
+            chestCarryFloorPlan.ScheduleFloorPlan(Time.unscaledTime);
             List<CachedChestData> chestos = ChestCarryChestos(item);
             if (chestos == null || chestos.Count == 0) return;
             chestCarryScratch.Clear();
@@ -805,8 +803,8 @@ namespace EtgMultiplayer
             if (source != null)
                 PublishChestCarrySource(source, sourceRecord, slot, token,
                     (ChestTeleporterItem)PickupObjectDatabase.GetById(573));
-            else if (chestCarryPlanAt <= 0f)
-                chestCarryPlanAt = Time.unscaledTime + ChestCarryFloorPlanDelay;
+            else if (chestCarryFloorPlan.IsIdle)
+                chestCarryFloorPlan.ScheduleFloorPlan(Time.unscaledTime);
             SendChestCarryAck(connection.handle, token, ChestCarryWire.AckRegistered, ChestCarryWire.ReasonNone, entry.records);
             ChestCarryLog("register", "CHESTCARRY: announce token=" + token + " slot=" + slot + " count="
                 + records.Count + " syn=" + (entry.doubleTeleporters ? 1 : 0) + " chests=["
@@ -908,16 +906,16 @@ namespace EtgMultiplayer
         private void TickChestCarryPlan()
         {
             float now = Time.unscaledTime;
-            if (chestCarryFloor != hostFloorCounter)
+            if (!chestCarryFloorPlan.IsHostFloor(hostFloorCounter))
             {
-                chestCarryFloor = hostFloorCounter;
-                chestCarryPlanAt = now + ChestCarryFloorPlanDelay;
+                chestCarryFloorPlan.RecordHostFloor(hostFloorCounter);
+                chestCarryFloorPlan.ScheduleFloorPlan(now);
             }
-            if (chestCarryPlanAt <= 0f) return;   // 本层已经排空过：失败项等下一次换层（原生 `failedList` 同语义）
-            if (now < chestCarryPlanAt) return;
+            if (chestCarryFloorPlan.IsIdle) return;   // 本层已经排空过：失败项等下一次换层（原生 `failedList` 同语义）
+            if (chestCarryFloorPlan.IsWaiting(now)) return;
             if (Dungeon.IsGenerating)
             {
-                chestCarryPlanAt = now + 0.25f;
+                chestCarryFloorPlan.DeferForGeneration(now);
                 return;
             }
             foreach (Peer peer in peers.Values)
@@ -955,7 +953,7 @@ namespace EtgMultiplayer
                 }
                 i++;
             }
-            if (passComplete) chestCarryPlanAt = 0f;
+            if (passComplete) chestCarryFloorPlan.CompleteTraversal();
         }
 
         private static long ChestCarryKey(int slot, uint token)
@@ -1208,12 +1206,12 @@ namespace EtgMultiplayer
             float last;
             if (chestCarryLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
-                chestCarryLogSuppressed++;
+                chestCarryFloorPlan.CountSuppressedLog();
                 return;
             }
             chestCarryLogLast[channel] = Time.unscaledTime;
-            LogBoth(message + (chestCarryLogSuppressed > 0 ? " (+" + chestCarryLogSuppressed + " suppressed)" : ""));
-            chestCarryLogSuppressed = 0;
+            LogBoth(message + chestCarryFloorPlan.SuppressionSuffix);
+            chestCarryFloorPlan.ClearSuppressedLogs();
         }
 
     }

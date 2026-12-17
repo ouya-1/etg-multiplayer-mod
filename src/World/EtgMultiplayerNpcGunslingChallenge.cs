@@ -99,7 +99,7 @@ namespace EtgMultiplayer
                 ChallengeManager.ChallengeModeType = ChallengeModeType.GunslingKingTemporary;
                 ChallengeManager.Instance.GunslingTargetRoom = target;
                 target.IsGunslingKingChallengeRoom = true;
-                challengeSnapshotTimer = 0f;
+                challengeClock.RequestSnapshot();
                 return;
             }
         }

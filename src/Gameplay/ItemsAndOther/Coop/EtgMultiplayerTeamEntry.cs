@@ -159,7 +159,7 @@ namespace EtgMultiplayer
         private void ShowTeamRoom()
         {
             if (networkMainMenu == null)
-                networkMainMenu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+                networkMenuJoinView.BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());
             if (networkMainMenu == null) return;
             teamEntry.JoinRoom(IsClient ? mySlot : 0);
             if (networkMenu == null) CreateNativeNetworkMenu(networkMainMenu);
@@ -196,7 +196,7 @@ namespace EtgMultiplayer
                 || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
                 || !LobbyAdmissionsClear()) return false;
             if (networkMainMenu == null)
-                networkMainMenu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
+                networkMenuJoinView.BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());
             if (networkMainMenu == null) return false;
             // The menu-to-character-select permission is independent of the later
             // dungeon StartCommit. Repeated slot assignments repair a lost grant.
@@ -223,8 +223,7 @@ namespace EtgMultiplayer
 
         private void ClearPendingSteamJoin()
         {
-            steamJoining = false;
-            steamJoinLobbyTarget = "";
+            networkMenuJoinView.ClearSteamJoin();
         }
 
         // Room leave, panel stop and replacement are immediate. Notify the old
