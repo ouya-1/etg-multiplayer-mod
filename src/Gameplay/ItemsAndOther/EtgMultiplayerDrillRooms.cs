@@ -155,7 +155,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             DrillTransitionContext context = new DrillTransitionContext {
                 Item = __instance, Source = __0, Chest = __1, Dungeon = GameManager.Instance.Dungeon,
-                RemoteRequested = __instance == plugin.pendingRemoteDrillItem,
+                RemoteRequested = plugin.drillRequest.MatchesRemote(__instance),
                 ChestId = EnvironmentId(EnvironmentChest, __1), OriginalChestParent = __1.transform.parent,
                 OriginalChestPosition = __1.transform.position,
                 Operation = __originalMethod.Name == "HandleSeamlessTransitionToCombatRoom"
@@ -173,7 +173,7 @@ namespace EtgMultiplayer
                         Identity = peer.participantId, OriginalPosition = peer.netPos, Position = peer.netPos
                     };
             DrillTransitionIterator wrapped = new DrillTransitionIterator(plugin, context, __result);
-            wrapped.OwnsItem = __instance == plugin.pendingRemoteDrillItem;
+            wrapped.OwnsItem = plugin.drillRequest.MatchesRemote(__instance);
             plugin.drillTransitions.Add(wrapped);
             __result = wrapped;
         }
@@ -682,8 +682,7 @@ namespace EtgMultiplayer
                 transition.Dispose();
             }
             drillTransitions.Clear();
-            pendingRemoteDrillItem = null;
-            pendingDrillRequestChest = null;
+            drillRequest.Clear();
             foreach (Peer peer in peers.Values)
             {
                 peer.drillRoomReplayCursor = 0;

@@ -139,7 +139,7 @@ namespace EtgMultiplayer
         private static void MeduziCaptureBodyEnd(AIAnimator animator, string name, bool result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (!result || plugin == null || !plugin.hosting || plugin.meduziAnimationReplayDepth > 0) return;
+            if (!result || plugin == null || !plugin.hosting || plugin.meduziReplayCore.IsReplaying) return;
             int id;
             if (!plugin.TryGetMeduziBodyActor(animator, out id)) return;
             plugin.SendMeduziAnimation(id, MeduziPresentationWire.BodyEnd, 0, 0f, name);
@@ -147,7 +147,7 @@ namespace EtgMultiplayer
         private static void MeduziCaptureBodyProperty(AIAnimator animator, int kind, string name)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || plugin.meduziAnimationReplayDepth > 0) return;
+            if (plugin == null || !plugin.hosting || plugin.meduziReplayCore.IsReplaying) return;
             int id;
             if (!plugin.TryGetMeduziBodyActor(animator, out id)) return;
             if (kind == MeduziPresentationWire.BodyFacing)
@@ -289,8 +289,7 @@ namespace EtgMultiplayer
             ReleaseMeduziRootAudio(id);
             meduziBodyReplays.Remove(id);
             meduziPendingBody.Remove(id);
-            meduziUnderwaterSamples.Remove(id);
-            meduziUnitySamples.Remove(id);
+            meduziReplayCore.Drop(id);
         }
 
         private bool ApplyMeduziRootFrame(int id, EnemyState state, tk2dSpriteAnimator root,
@@ -367,7 +366,7 @@ namespace EtgMultiplayer
                 MeduziAnimationSample sample = new MeduziAnimationSample {
                     kind = kind, receivedAt = Time.unscaledTime,
                     name = MeduziUnderwaterName(actor, kind) };
-                meduziUnderwaterSamples[id] = sample;
+                meduziReplayCore.StoreUnderwater(id, sample);
                 TryApplyMeduziAnimation(id, actor, sample);
                 return;
             }
@@ -379,20 +378,20 @@ namespace EtgMultiplayer
                 for (int i = 0; i < animator.OtherVFX.Count; i++)
                     if (BossChildrenWire.Key(animator.OtherVFX[i].name) == key) vfxName = animator.OtherVFX[i].name;
                 if (vfxName == null) return;
-                meduziAnimationReplayDepth++;
+                meduziReplayCore.EnterReplay();
                 try
                 {
                     if (kind == MeduziPresentationWire.VfxPlay) animator.PlayVfx(vfxName);
                     else animator.StopVfx(vfxName);
                 }
-                finally { meduziAnimationReplayDepth--; }
+                finally { meduziReplayCore.ExitReplay(); }
                 for (int i = 0; i < animator.OtherVFX.Count; i++)
                     if (animator.OtherVFX[i].name == vfxName)
                         LogBoth("meduzi vfx client id=" + id + " kind=" + kind + " name=" + vfxName
                             + " live=" + MeduziVfxLiveCount(animator.OtherVFX[i].vfxPool));
                 return;
             }
-            meduziAnimationReplayDepth++;
+            meduziReplayCore.EnterReplay();
             try
             {
                 if (kind == MeduziPresentationWire.BodyFacing)
@@ -448,7 +447,7 @@ namespace EtgMultiplayer
             {
                 if (meduziBodyErrors.Add(id * 32 + kind)) LogBoth("meduzi body replay failed id=" + id + " " + exception);
             }
-            finally { meduziAnimationReplayDepth--; }
+            finally { meduziReplayCore.ExitReplay(); }
         }
         private void MeduziBodyMissing(int id, int kind, uint key)
         {

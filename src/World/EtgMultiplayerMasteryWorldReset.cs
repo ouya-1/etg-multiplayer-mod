@@ -15,11 +15,7 @@ namespace EtgMultiplayer
             fireplaceExtinguishRequestAt.Clear();
             clientChestFuseTimedOut.Clear();
             gungeonEggRequestAt.Clear();
-            remoteMimicPassiveTrackedFloor = int.MinValue;
-            remoteMimicRingHeldOnFloor = false;
-            remoteMimicToothHeldOnFloor = false;
-            clientMimicChestBrokenFloor = int.MinValue;
-            clientMimicChestBrokenIds.Clear();
+            chestMimicFloor.ResetMimics();
         }
 
         private void ClearMasteryWorldReplicas()
@@ -35,8 +31,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryGunDepletionChests()
         {
-            clientLocalGunDepletionChestFloor = int.MinValue;
-            clientLocalGunDepletionChestIds.Clear();
+            chestMimicFloor.ResetLocalChests();
         }
 
         private void ClearMasteryEmergencyCrate()

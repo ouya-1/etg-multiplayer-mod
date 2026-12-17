@@ -141,6 +141,7 @@ namespace EtgMultiplayer {
     Member Identity 'private bool RecoveryIdentityMatches('
     Member Identity 'private Guid ParticipantForSlot('
     Member Currency 'private void OnIncomeRecoveryCancelled('
+    Member IdentityRosterCore 'private sealed class IdentityRosterCore'
     Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
     Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
     Slice ActiveEffects 'private byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
@@ -214,7 +215,7 @@ namespace EtgMultiplayer {
             mySlot=data[5];
         }
         void Identity(int slot,Guid id,uint binding){
-            EnsureIdentityAnnouncementNamespace();identityRosterMask=15;hasRosterRevision=true;
+            EnsureIdentityAnnouncementNamespace();identityRosterCore.SetMask(15);hasRosterRevision=true;
             var p=new byte[IdentityAnnouncementSize];ReconnectWrite(p,0,Magic);p[4]=MsgIdentity;p[5]=(byte)slot;p[7]=Revision;
             id.ToByteArray().CopyTo(p,8);ReconnectWrite(p,24,binding);wireSessionId.ToByteArray().CopyTo(p,28);
             ReconnectWrite(p,44,sessionEpoch);ReconnectWrite(p,48,++identityAnnouncementSequence);ReconnectWrite(p,52,lastRosterRevision);
@@ -654,7 +655,7 @@ namespace EtgMultiplayer {
             peer.transportRecoveryPending=true;deny("transport pending");peer.transportRecoveryPending=false;
             peer.participantId=Guid.NewGuid();deny("wrong transport host");peer.participantId=Guid.Empty;
             host.participantId=Guid.NewGuid();deny("wrong host");host.participantId=journal.host;
-            c.identityRosterMask=0;deny("unadmitted host");c.identityRosterMask=15;
+            c.identityRosterCore.SetMask(0);deny("unadmitted host");c.identityRosterCore.SetMask(15);
             c.participantId=Guid.NewGuid();deny("participant");c.participantId=journal.identity;
             c.wireSessionId=Guid.NewGuid();deny("wire");c.wireSessionId=journal.damageWire;
             c.runId=Guid.NewGuid();deny("run");c.runId=receipt.run;

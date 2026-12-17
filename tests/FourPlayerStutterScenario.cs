@@ -2755,12 +2755,12 @@ public sealed partial class FourPlayerScenario
             + " memMidMB=" + (stutterMemMidMB / 1048576L)
             + " memEndMB=" + ((double)GC.GetTotalMemory(false) / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)
             // Receive-tail attribution: how many frames spent over 2.5ms in the
-            // pump, and the single most expensive datagram handler (outer type
+            // pump, and the single most expensive datagram handler (inner type
             // byte).  Plan 11.4 allows individual overruns with clear
             // attribution, so the gate's tail must be explainable.
-            + " slowRecv=" + Field<long>("perfSlowReceiveFrames")
-            + " worstHandler=" + Field<double>("perfWorstHandlerMs").ToString("0.00")
-            + "@0x" + Field<byte>("perfWorstHandlerType").ToString("X2")
+            + " slowRecv=" + NestedProperty<long>("receiveLatencyCore", "SlowFrames")
+            + " worstHandler=" + NestedProperty<double>("receiveLatencyCore", "WorstMs").ToString("0.00")
+            + "@0x" + NestedProperty<byte>("receiveLatencyCore", "WorstType").ToString("X2")
             // B1 (plan 6.1): samples dropped per entity because their sequence
             // was not newer.  Reported so a soak shows the ordering rule working
             // (and, in the capacity tier, the cache lifecycle counters).

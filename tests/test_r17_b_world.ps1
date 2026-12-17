@@ -10,8 +10,10 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Unit($name) {
-    $path = Join-Path $root "src/$name.cs"
+    $path = $byLeaf.get_Item("$name.cs")
     Plain $path
     $path
 }
@@ -197,6 +199,7 @@ public partial class EtgMultiplayerPlugin {
     Member PlayerShotLease 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
+    Member IdentityRosterCore 'private sealed class IdentityRosterCore'
     Slice $id 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
     Member IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent('
     Member IdentityAnnouncements 'private bool IdentityAnnouncementCurrent('
@@ -235,7 +238,9 @@ public partial class EtgMultiplayerPlugin {
     Peer Admit(byte slot,uint binding) {
         var p=new Peer{assignedSlot=slot,originBinding=binding,floor=myFloor,hasIdentity=true};
         remotePlayers[slot]=p;
-        identityRosterMask|=(byte)(1<<slot);
+        byte mask=(byte)(1<<slot);
+        for(int i=0;i<=MaxPeers;i++) if(identityRosterCore.Contains(i)) mask|=(byte)(1<<i);
+        identityRosterCore.SetMask(mask);
         identityAnnouncements[slot]=new IdentityAnnouncementCursor{slot=slot,binding=binding,participant=p.participantId,
             wire=wireSessionId,epoch=sessionEpoch,client=true,localSlot=mySlot,host=manualPeer,localBinding=localOriginBinding,
             source=peers[manualPeer],player=p};

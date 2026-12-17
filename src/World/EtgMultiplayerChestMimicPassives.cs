@@ -41,19 +41,7 @@ namespace EtgMultiplayer
 
         private const byte ChestSecretRainbowRevealTrapAction = 0xF8;
 
-        private int remoteMimicPassiveTrackedFloor = int.MinValue;
-
-        private bool remoteMimicRingHeldOnFloor;
-
-        private bool remoteMimicToothHeldOnFloor;
-
-        private int clientMimicChestBrokenFloor = int.MinValue;
-
-        private readonly HashSet<int> clientMimicChestBrokenIds = new HashSet<int>();
-
-        private int clientLocalGunDepletionChestFloor = int.MinValue;
-
-        private readonly HashSet<int> clientLocalGunDepletionChestIds = new HashSet<int>();
+        private readonly ChestMimicFloorCore chestMimicFloor = new ChestMimicFloorCore();
 
         private static void HostChestMimicPrefirePrefix(Chest __instance, out bool __state)
         {
@@ -421,20 +409,14 @@ namespace EtgMultiplayer
             if (IsClient || !hosting || !sessionStarted) return;
             bool isGenerating = Dungeon.IsGenerating || generationAssemblyOpen;
             if (isGenerating) return;
-            if (remoteMimicPassiveTrackedFloor != hostFloorCounter)
-            {
-                remoteMimicPassiveTrackedFloor = hostFloorCounter;
-                remoteMimicRingHeldOnFloor = false;
-                remoteMimicToothHeldOnFloor = false;
-            }
+            chestMimicFloor.EnsureHostFloor(hostFloorCounter);
             bool ringNow = RemoteTeamHoldsSharedPassiveType(typeof(MimicRingItem));
             bool toothNow = RemoteTeamHoldsSharedPassiveType(typeof(MimicToothNecklaceItem));
             bool triggerRing = MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(
-                true, sessionStarted, isGenerating, remoteMimicRingHeldOnFloor, ringNow);
+                true, sessionStarted, isGenerating, chestMimicFloor.RingHeld, ringNow);
             bool triggerTooth = MasteryHiddenFloorRules.ShouldReevaluateChestsForRemoteMimicPassive(
-                true, sessionStarted, isGenerating, remoteMimicToothHeldOnFloor, toothNow);
-            remoteMimicRingHeldOnFloor = ringNow;
-            remoteMimicToothHeldOnFloor = toothNow;
+                true, sessionStarted, isGenerating, chestMimicFloor.ToothHeld, toothNow);
+            chestMimicFloor.RecordHeld(ringNow, toothNow);
             if (!triggerRing && !triggerTooth) return;
             if (StaticReferenceManager.AllChests == null) return;
             for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
@@ -459,20 +441,16 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !sessionStarted || st == null || st.actor == null)
                 return;
-            if (clientMimicChestBrokenFloor != myFloor)
-            {
-                clientMimicChestBrokenFloor = myFloor;
-                clientMimicChestBrokenIds.Clear();
-            }
+            chestMimicFloor.EnsureBrokenFloor(myFloor);
             int actorId = st.actor.GetInstanceID();
-            bool already = clientMimicChestBrokenIds.Contains(actorId);
+            bool already = chestMimicFloor.HasBroken(actorId);
             PlayerController primary = GameManager.HasInstance && GameManager.Instance != null
                 ? GameManager.Instance.PrimaryPlayer : null;
             if (MasteryHiddenFloorRules.ShouldTriggerClientMimicOnChestBroken(
                 IsClient, sessionStarted, st.actor.IsMimicEnemy,
                 primary != null, primary != null && primary.OnChestBroken != null, already))
             {
-                clientMimicChestBrokenIds.Add(actorId);
+                chestMimicFloor.MarkBroken(actorId);
                 primary.OnChestBroken(primary, null);
             }
             if (st.actor.IsMimicEnemy)
@@ -517,11 +495,7 @@ namespace EtgMultiplayer
                 return true;
             }
             if (!GameManager.HasInstance || GameManager.Instance.RewardManager == null) return true;
-            if (plugin.clientLocalGunDepletionChestFloor != plugin.myFloor)
-            {
-                plugin.clientLocalGunDepletionChestFloor = plugin.myFloor;
-                plugin.clientLocalGunDepletionChestIds.Clear();
-            }
+            plugin.chestMimicFloor.EnsureLocalFloor(plugin.myFloor);
             IntVector2 cell = room.GetBestRewardLocation(IntVector2.One * 3, RoomHandler.RewardLocationStyle.PlayerCenter);
             Chest chest = GameManager.Instance.RewardManager.SpawnTotallyRandomChest(cell);
             if (chest != null)
@@ -533,7 +507,7 @@ namespace EtgMultiplayer
                 if (personal == null) personal = chest.gameObject.AddComponent<NpcPersonalRewardSource>();
                 personal.player = owner;
                 personal.owner = Guid.Empty;
-                plugin.clientLocalGunDepletionChestIds.Add(chest.GetInstanceID());
+                plugin.chestMimicFloor.TrackLocal(chest.GetInstanceID());
             }
             if (owner.inventory != null) owner.inventory.RemoveGunFromInventory(gun);
             UnityEngine.Object.Destroy(gun.gameObject);
@@ -545,17 +519,13 @@ namespace EtgMultiplayer
             __state = false;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return;
-            if (plugin.clientLocalGunDepletionChestFloor != plugin.myFloor)
-            {
-                plugin.clientLocalGunDepletionChestFloor = plugin.myFloor;
-                plugin.clientLocalGunDepletionChestIds.Clear();
-            }
+            plugin.chestMimicFloor.EnsureLocalFloor(plugin.myFloor);
             int chestInstanceId = __instance.GetInstanceID();
             if (!MasteryHiddenFloorRules.ShouldBypassHostChestOpenForClientLocalChest(
                 plugin.IsClient,
                 plugin.sessionStarted,
                 plugin.environmentState.replayingEnvironment,
-                plugin.clientLocalGunDepletionChestIds.Contains(chestInstanceId)))
+                plugin.chestMimicFloor.IsLocal(chestInstanceId)))
             {
                 return;
             }
@@ -571,7 +541,7 @@ namespace EtgMultiplayer
             plugin.environmentState.replayingEnvironment = false;
             if (__instance != null)
             {
-                plugin.clientLocalGunDepletionChestIds.Remove(__instance.GetInstanceID());
+                plugin.chestMimicFloor.ForgetLocal(__instance.GetInstanceID());
             }
         }
     }

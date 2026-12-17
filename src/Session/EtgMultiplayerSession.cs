@@ -1195,20 +1195,19 @@ namespace EtgMultiplayer
             uint revision = BitConverter.ToUInt32(packet, 8);
             if (hasRosterRevision && lastRosterEpoch == epoch
                 && (unchecked((int)(revision - lastRosterRevision)) < 0
-                    || (revision == lastRosterRevision && packet[6] != identityRosterMask))) return;
+                    || (revision == lastRosterRevision && !identityRosterCore.MatchesMask(packet[6])))) return;
             Peer rosterSource;
             if (!peers.TryGetValue(manualPeer, out rosterSource) || rosterSource == null) return;
             Guid wire = wireSessionId;
             PeerHandle host = manualPeer;
             byte localSlot = mySlot;
             uint localBinding = localOriginBinding;
-            object lease = new object();
-            identityRosterLease = lease;
+            object lease = identityRosterCore.BeginLease();
             hasRosterRevision = true;
             lastRosterEpoch = epoch;
             lastRosterRevision = revision;
             int mask = packet[6];
-            identityRosterMask = packet[6];
+            identityRosterCore.SetMask(packet[6]);
             reconnectWait.Accept(this, packet);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -1216,7 +1215,7 @@ namespace EtgMultiplayer
                 if (!IsClient || wireSessionId != wire || !manualPeer.Equals(host)
                     || mySlot != localSlot || localOriginBinding != localBinding
                     || (sessionStarted ? sessionEpoch : 0u) != epoch
-                    || !object.ReferenceEquals(identityRosterLease, lease)
+                    || !identityRosterCore.IsCurrent(lease)
                     || !peers.TryGetValue(host, out currentSource)
                     || !object.ReferenceEquals(currentSource, rosterSource)) return;
                 if (slot == mySlot && mySlot > 0) continue;

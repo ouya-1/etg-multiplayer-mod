@@ -5,10 +5,12 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex $src
 function SourceType($file, $name = 'EtgMultiplayerPlugin') {
     $source = if ($file -eq 'Weapons') {
         & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Weapons
-    } else { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$file.cs")) }
+    } else { [IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$file.cs")) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
     $hit = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($hit.Count -ne 1) { throw "Expected one $name in $file" }
@@ -41,8 +43,9 @@ $members = @(
             }
         }
     }
+    Pick (SourceType IdentityRosterCore) 'IdentityRosterCore'
     Pick (SourceType IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
-        'identityRosterMask','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
+        'identityRosterCore','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
     Pick (SourceType Weapons) @(
         'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','DisposeRemoteGunVisual',
         'PruneRemoteGunVisuals','PruneRemoteGunOperations','RemoteWeaponDescriptor','RemoteGunVisual',

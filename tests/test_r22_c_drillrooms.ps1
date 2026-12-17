@@ -20,7 +20,7 @@ function Source($name, $rev = '') {
         if ($LASTEXITCODE) { throw "Missing local $rev $file" }
         return $lines -join [char]10
     }
-    $p = Join-Path $root $file
+    $p = $currentFiles["EtgMultiplayer$name.cs"]
     Plain $p
     [IO.File]::ReadAllText($p).Replace([string][char]13,'')
 }
@@ -34,6 +34,8 @@ function Slice($s,$a,$b) {
 function Member($s,$a) { (Slice $s $a ([char]10 + '        }')) + [char]10 + '        }' + [char]10 }
 $env:GIT_NO_LAZY_FETCH = '1'
 $base = if ($Baseline) { '019f7d0d' } else { '' }
+$currentFiles = @{}
+foreach ($file in Get-EtgmSourceFile (Join-Path $root 'src')) { $currentFiles.Add($file.Name,$file.FullName) }
 $protocol = Source Protocol
 $floor = Source Floors $base
 $drill = Source DrillRooms $base
@@ -619,8 +621,7 @@ public class Client {
     object clientCheckpointBarrier;
     byte mySlot=1;
     Guid participantId=Guid.NewGuid();
-    PaydayDrillItem pendingRemoteDrillItem;
-    Chest pendingDrillRequestChest;
+__DRILL_REQUEST__
     ClientJournalRestore pendingTeleporterJournalPosition;
     GunSoulResetPlan gunSoulReset;
     void TickTeleporterJournalPosition(){}
@@ -763,6 +764,13 @@ __GATE__
         });
     }
 '@
+$request = if ($Baseline) {
+    'PaydayDrillItem pendingRemoteDrillItem; Chest pendingDrillRequestChest;'
+} else {
+    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.DrillRequestCore').Source +
+    (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.drillRequest').Source
+}
+$code = $code.Replace('__DRILL_REQUEST__',$request)
 $code = $code.Replace('__GATE__',(Slice $reconnect 'uint? topologyCut = GunSoulWorldRecoveryTopologyCut;' 'bool worldReady = floorReady'))
 $code += Slice $drill 'private sealed class DrillTransitionContext' 'private sealed class DrillTransitionIterator'
 $code += Slice $drill 'private static readonly MethodInfo DrillExpandRoom' 'private void InstallDrillRoomHooks('
@@ -774,32 +782,7 @@ $code += Slice $gun '[System.Runtime.InteropServices.StructLayout(' 'private boo
 $code += Slice $gun 'private void ReceiveGunSoulWorldFrame(' 'private void ApplyGunSoulWorldRetirement('
 $code += Slice $gun 'private IEnumerator ReplayGunSoulWorldHistory(' 'private void TickGunSoulOnlineRecovery('
 $code += '}}' + [char]10 + (Slice (Source GunSoulResetWire) 'namespace EtgMultiplayer' '// Overlay each scalar') + '}}'
-$units = foreach ($u in 'DrillRoomWire','ProjectileWire','PacketSlice') {
-    $path = Join-Path $root "src/EtgMultiplayer$u.cs"
-    Plain $path
-    $path
-}
-$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r22c-' + [guid]::NewGuid().ToString('N'))
-$cs = Join-Path $dir 'Fixture.cs'
-$dll = Join-Path $dir 'Fixture.dll'
-$fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$temp,$tmp = $env:TEMP,$env:TMP
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    Plain $dir
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($cs,$code,[Text.UTF8Encoding]::new($true))
-    & "$fw/csc.exe" /nologo /noconfig /langversion:5 /optimize+ /target:library /utf8output /nowarn:0649,0414,0169,0162 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$dll" $cs @units
-    if ($LASTEXITCODE) { throw "csc /langversion:5 failed: $LASTEXITCODE" }
-    Plain $dll
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $type = $assembly.GetType('Test',$true)
-    if ($type::Run() -ne 0) { throw 'R22C failed' }
-} finally {
-    $env:TEMP,$env:TMP = $temp,$tmp
-    Plain $dir
-    foreach ($p in $cs,$dll) {
-        if (Test-Path -LiteralPath $p) { Plain $p; [IO.File]::Delete($p) }
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+. (Join-Path $PSScriptRoot 'test_track_q3_sites.ps1') -ProjectionOnly
+$assembly = New-DrillAssembly @($code,(Source DrillRoomWire),(Source ProjectileWire),(Source PacketSlice))
+$type = $assembly.GetType('Test',$true)
+if ($type::Run() -ne 0) { throw 'R22C failed' }

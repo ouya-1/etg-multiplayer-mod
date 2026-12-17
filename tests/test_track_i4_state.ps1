@@ -25,6 +25,29 @@ function Members($type,$box,$prefix) {
         $m.ToString().Replace($prefix+'.','').Replace([string][char]13,'')
     }
 }
+# Reverse only Q2's declaration, scan reset and eight log reads for the I4/P1 gate.
+function ConvertFrom-Q2Highlight([string]$source) {
+    $lf=[char]10
+    $source=$source.Replace([string][char]13,'')
+    $owner='private readonly PickupHighlightScanCore pickupHighlightScanCore = new PickupHighlightScanCore();'
+    $init="float reach = PickupHighlightRadius * PickupHighlightRadius;$lf            int hits = 0;"
+    $expected="pickupHighlightScanCore.BeginScan();$lf            $init"
+    $prior="pickupHighlightDebrisSeen = 0;$lf            pickupHighlightScans++;$lf            $init" +
+        "$lf            pickupHighlightGroundSeen = pickupHighlightPedestalSeen = pickupHighlightShopSeen = 0;" +
+        "$lf            pickupHighlightPedestalHits = pickupHighlightShopHits = pickupHighlightChildGunHits = 0;"
+    $edits=[ordered]@{ $owner='private long pickupHighlightScans, pickupHighlightDebrisSeen;'; $expected=$prior }
+    $keys=[ordered]@{ scans='Scans'; debris='DebrisSeen'; srcGround='GroundSeen'; srcPedestal='PedestalSeen';
+        srcShop='ShopSeen'; hitPedestal='PedestalHits'; hitShop='ShopHits'; hitChildGun='ChildGunHits' }
+    foreach($key in $keys.Keys){
+        $prefix='+ " '+$key+'=" + pickupHighlight'
+        $edits[$prefix+'ScanCore.'+$keys[$key]]=$prefix+$keys[$key]
+    }
+    foreach($from in $edits.Keys){
+        if([regex]::Matches($source,[regex]::Escape($from)).Count -ne 1){throw "Unexpected Q2 projection site: $from"}
+        $source=$source.Replace($from,$edits[$from])
+    }
+    return $source
+}
 function Test-I4([switch]$Historical) {
 $probe=@'
 using System;
@@ -54,6 +77,10 @@ for($i=0;$i -lt $names.Count;$i++){
         $snapshot=git -C $repo show "ac2ac2143113a650751ae152c129841ad94aa7e5:$path"
         if($LASTEXITCODE){throw "Missing I4 snapshot: $path"}
         $current=$snapshot -join [char]10
+    }
+    elseif($name -ceq 'PickupHighlight'){
+        'Q2: reverse-projecting PickupHighlight for historical I4+P1 totals'
+        $current=ConvertFrom-Q2Highlight $current
     }
     $extra=0
     if(!$Historical){$extra=[int](@{Stats=13;Magnificence=8;HeartStorage=7}[$name])}

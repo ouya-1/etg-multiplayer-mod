@@ -13,9 +13,11 @@ function ReadText($p) {
     Plain $p
     [IO.File]::ReadAllText($p)
 }
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 $cache = @{}
 function Source($name) {
-    if (!$cache.ContainsKey($name)) { $cache[$name] = ReadText "$repo/src/EtgMultiplayer$name.cs" }
+    if (!$cache.ContainsKey($name)) { $cache[$name] = ReadText ($byLeaf.get_Item("EtgMultiplayer$name.cs")) }
     $cache[$name]
 }
 function Slice($s,$from,$until) {
@@ -74,6 +76,7 @@ $world = @(
     Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot'
     Slice $a 'static int checks;' 'void Receive(byte[] data,PeerHandle source)'
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
+    Method IdentityRosterCore 'private sealed class IdentityRosterCore'
     Slice (Source IdentityAnnouncements) 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
     Method Identity 'private static Guid ReadParticipantId('
     Method Session 'private void ApplyRoster('
@@ -169,7 +172,7 @@ $world = @(
 '@
 ) -join [Environment]::NewLine
 $units = foreach ($n in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority','BlackHolePresentationWire',
-    'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot') { (Join-Path $repo "src\$n.cs") }
+    'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot') { $byLeaf.get_Item("$n.cs") }
 Probe Identity $world $units
 
 # Select product members from the authority suite's literal manifest, never execute it.

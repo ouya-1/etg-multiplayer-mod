@@ -681,7 +681,7 @@ namespace EtgMultiplayer
             }
             if (profile == ActiveProfileDrill)
             {
-                pendingDrillRequestChest = null;
+                drillRequest.ClearRequestChest();
                 Peer remote;
                 RoomHandler room = remotePlayers.TryGetValue(connection.assignedSlot, out remote)
                     ? ResolveRemoteRoom(remote) : null;
@@ -700,10 +700,10 @@ namespace EtgMultiplayer
                             || chest.IsLockBroken || chest.IsMimic) continue;
                         float maximum = chest.GetOverrideMaxDistance();
                         if (chest.GetDistanceToPoint(origin) < (maximum > 0f ? maximum : 1f))
-                            pendingDrillRequestChest = chest;
+                            drillRequest.SelectChest(chest);
                         break;
                     }
-                if (pendingDrillRequestChest == null)
+                if (drillRequest.RequestChest == null)
                 {
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point,
                         ActiveItemReasonProfile, "the original drill chest/range/room rule refused the request");

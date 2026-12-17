@@ -641,7 +641,7 @@ namespace EtgMultiplayer
             {
                 if (profile == ActiveProfileDrill)
                 {
-                    StartRequestedDrill((PaydayDrillItem)item, pendingDrillRequestChest);
+                    StartRequestedDrill((PaydayDrillItem)item, drillRequest.RequestChest);
                     return point;
                 }
                 if (profile == ActiveProfileStrike)

@@ -11,8 +11,10 @@ function Plain([string]$path) {
 }
 Plain $PSCommandPath
 Plain (Join-Path $repo 'src')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 function Unit([string]$name) {
-    $path = Join-Path $repo "src/$name.cs"
+    $path = $byLeaf.get_Item("$name.cs")
     Plain $path
     return $path
 }
@@ -23,7 +25,8 @@ function Part($name,$from,$until) {
     if ($start -lt 0 -or $stop -le $start) { throw "Missing $name $from" }
     $text.Substring($start,$stop-$start)
 }
-$units = 'EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot' | ForEach-Object { Unit $_ }
+$units = 'EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot',
+    'EtgMultiplayerIdentityRosterCore' | ForEach-Object { Unit $_ }
 $cs = @'
 using System;
 using System.Net;
@@ -164,7 +167,7 @@ namespace EtgMultiplayer {
 $cs += Part Protocol 'public static class WireProtocol' '// Immutable identity of one host'
 $cs += Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4：**进程级**'
 $cs += 'public partial class EtgMultiplayerPlugin {'
-$cs += Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private Guid identityAnnouncementWire'
+$cs += Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
 $cs += Part IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent' 'private bool IdentityAnnouncementNewer'
 $cs += Part IdentityAnnouncements 'private bool IdentityAnnouncementCurrent' 'private void RetireRemoteIdentity'
 $cs += Part PlayerShotLease 'private Peer PlayerShotPeer' 'private bool PlayerShotOwnerContextCurrent'
@@ -189,7 +192,8 @@ $cs += @'
     List<CheeseWheelItem> cheeseCleanupScratch=new List<CheeseWheelItem>();
     bool IsClient,hosting,sessionStarted=true,ClientRecoveryBlocked,hasRosterRevision=true;
     uint localOriginBinding=22,currentEnvelopeBinding=77,sessionEpoch=1,lastRosterEpoch=1;
-    byte mySlot,identityRosterMask=15;
+    byte mySlot;
+    EtgMultiplayerPlugin() { identityRosterCore.SetMask(15); }
     int myFloor=5,hostFloorCounter=5;
     Guid wireSessionId=Guid.NewGuid();
     PeerHandle manualPeer=new PeerHandle { id=9 };

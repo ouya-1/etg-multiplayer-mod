@@ -95,6 +95,7 @@ $code = @(
     Read-Unit TransportPolicy
     $authority.Core
     Read-Unit ConnectionStateCore
+    Read-Unit ReceiveLatencyCore
     'namespace EtgMultiplayer {'
     $protocol.ToString()
     (Parse-Unit Transport).Members.Members | Where-Object { $_.Identifier.ValueText -cin $types.Split(' ') } | ForEach-Object ToString
@@ -160,8 +161,8 @@ $code = @(
     bool ParticipantSlotReserved(int slot) { return false; }
     bool LobbySeatHeld(int slot) { return false; }
     bool authorized = true, throwInHandler, profileEnabled;
-    long steamUnexpectedPeers, perfSlowReceiveFrames;
-    double perfWorstHandlerMs; byte perfWorstHandlerType;
+    long steamUnexpectedPeers;
+    readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();
     readonly List<byte[]> handled = new List<byte[]>();
     bool SteamPeerPacketAuthorized(PeerHandle h, byte[] data, int o, int n) { return authorized; }
     // Only opaque, deferrable work items; gameplay opcode policy and dispatch are outside this fixture.

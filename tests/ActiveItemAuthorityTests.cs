@@ -578,7 +578,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, DrillTransitionContext> drillHostRooms = new Dictionary<int, DrillTransitionContext>();
         private readonly Dictionary<int, DrillTransitionContext> drillClientRooms = new Dictionary<int, DrillTransitionContext>();
-        private Chest pendingDrillRequestChest;
+        // Drill request state is projected with the authority; only world execution is stubbed.
         private RoomHandler ResolveRemoteRoom(Peer peer) { return peer.Room; }
         private void StartRequestedDrill(PaydayDrillItem item, Chest chest)
         {

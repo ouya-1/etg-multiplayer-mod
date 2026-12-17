@@ -21,8 +21,7 @@ namespace EtgMultiplayer
         private readonly uint[] retiredIdentityBindings = new uint[MaxPeers + 1];
         private Guid identityAnnouncementWire;
         private uint identityAnnouncementSequence;
-        private byte identityRosterMask;
-        private object identityRosterLease;
+        private readonly IdentityRosterCore identityRosterCore = new IdentityRosterCore();
 
         private void ResetIdentityAnnouncements()
         {
@@ -30,8 +29,7 @@ namespace EtgMultiplayer
             Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
             Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
             identityAnnouncementSequence = 0;
-            identityRosterMask = 0;
-            identityRosterLease = null;
+            identityRosterCore.Reset();
             hasRosterRevision = false;
         }
 
@@ -43,8 +41,7 @@ namespace EtgMultiplayer
             Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
             Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
             identityAnnouncementSequence = 0;
-            identityRosterMask = 0;
-            identityRosterLease = null;
+            identityRosterCore.Reset();
             hasRosterRevision = false;
             return true;
         }
@@ -74,7 +71,7 @@ namespace EtgMultiplayer
             if (IsClient)
                 return mySlot > 0 && localOriginBinding != 0u && source.handle.Equals(manualPeer)
                     && hasRosterRevision && lastRosterEpoch == cursor.epoch
-                    && (identityRosterMask & (1 << cursor.slot)) != 0;
+                    && identityRosterCore.Contains(cursor.slot);
             return hosting && source.contentVerified && !source.recoveryRequired
                 && source.assignedSlot == cursor.slot && source.originBinding == cursor.binding
                 && source.participantId == cursor.participant;

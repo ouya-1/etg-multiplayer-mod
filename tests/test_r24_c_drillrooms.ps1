@@ -323,12 +323,16 @@ public partial class Client {
         var resume=c.Packet(Op.ParticipantRestore,Locked,Inside|State.Shrink|State.CameraHeld);
         c.Step(resume);
         Check(c.gm.MainCameraController.manual && c.gm.PrimaryPlayer.held,"restore holds");
+        var item=new PaydayDrillItem(); var box=new Chest();
+        c.drillRequest.SelectChest(box); c.drillRequest.BeginRemoteInvoke(item);
         c.ReleaseDrillRoomsOnDisconnect(); c.ReleaseDrillRoomsOnDisconnect();
+        Check(c.drillRequest.MatchesRemote(item) && c.drillRequest.RequestChest==box,"disconnect retains request");
         Audio(1,1,"disconnect once");
         Check(!c.room.LocalParticipating && !c.gm.MainCameraController.manual && !c.gm.PrimaryPlayer.held,"release holds");
         c.Step(resume);
         Audio(2,1,"reconnect same context");
         c.ClearDrillRooms(); c.ClearDrillRooms();
+        Check(!c.drillRequest.MatchesRemote(item) && c.drillRequest.RequestChest==null,"floor clear releases request");
         Audio(2,2,"floor clear once");
     }
     static void Host() {
@@ -367,7 +371,7 @@ public partial class Client {
         catch(Exception ex) {failures++; Console.WriteLine("{0} FAIL: {1}",name,ex.Message);}
     }
     public static int Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"e1154440 wire");
         Case("Late enter",delegate{Late(Op.Duplicate,false);});
         Case("Late restore",delegate{Late(Op.Fallback,true);});
         Case("Locked return",delegate{Exit(false);});
@@ -396,33 +400,14 @@ $code += Slice $rooms 'private sealed class DrillTransitionContext' 'private sea
 $code += Slice $rooms 'private static readonly MethodInfo DrillExpandRoom' 'private void InstallDrillRoomHooks('
 $code += Slice $rooms 'private void HandleDrillRoomEvent(' 'private void BeginDrillRoomReplay('
 $code += Slice $rooms 'private bool DrillRoomRecoveryActive(' 'static partial void OnDrillObstacleReinitialized('
+$code += Slice (ReadSource 'EtgMultiplayerDrillRequestCore.cs') 'private sealed class DrillRequestCore' ([char]10 + '    }')
 $code += Slice $participants 'private sealed class DrillParticipant' 'public static bool DrillChestInteractPrefix('
 $code += Slice $participants 'private void ApplyDrillParticipant(' 'public static float DrillParticipantsDistance('
 $code += Slice (ReadSource 'EtgMultiplayerRooms.cs') 'private static int NetworkRoomKey(' '// 0 = no remote seal observed'
 $code += Slice (ReadSource 'EtgMultiplayerFloors.cs') '[System.Runtime.InteropServices.StructLayout(' 'partial void CheckClientPlayerReadyForFloorLoad('
 $code += '}}'
 
-$dir = Join-Path $root ('.r24c-' + [guid]::NewGuid().ToString('N'))
-$cs = Join-Path $dir 'Replay.cs'
-$dll = Join-Path $dir 'Replay.dll'
-$fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$temp,$tmp = $env:TEMP,$env:TMP
-New-Item -Path $dir -ItemType Directory -ErrorAction Stop | Out-Null
-try {
-    Plain $dir
-    $env:TEMP = $env:TMP = $dir
-    [IO.File]::WriteAllText($cs,$code,[Text.UTF8Encoding]::new($true))
-    & "$fw/csc.exe" /nologo /noconfig /langversion:5 /optimize+ /target:library /utf8output /nowarn:0649,0414,0169,0162 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$dll" $cs $wire
-    if ($LASTEXITCODE) { throw "csc /langversion:5 failed: $LASTEXITCODE" }
-    Plain $dll
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $type = $assembly.GetType('Drill.Client',$true)
-    if ($type::Run() -ne 0) { throw 'R24C failed' }
-} finally {
-    $env:TEMP,$env:TMP = $temp,$tmp
-    Plain $dir
-    foreach ($file in $cs,$dll) {
-        if (Test-Path -LiteralPath $file) { Plain $file; [IO.File]::Delete($file) }
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+. (Join-Path $PSScriptRoot 'test_track_q3_sites.ps1') -ProjectionOnly
+$assembly = New-DrillAssembly @($code,[IO.File]::ReadAllText($wire))
+$type = $assembly.GetType('Drill.Client',$true)
+if ($type::Run() -ne 0) { throw 'R24C failed' }

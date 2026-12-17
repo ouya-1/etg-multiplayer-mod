@@ -33,10 +33,6 @@ namespace EtgMultiplayer
     // 三处都**只读**：不写可见性、不改价格、不触发交互、不改拾取归属；本文件零协议、零广播。
     public partial class EtgMultiplayerPlugin
     {
-        // 一次扫描里从哪些来源收到了候选（窗口行读数用；也用来证明某个来源"当场确实找过"）。
-        private long pickupHighlightGroundSeen, pickupHighlightPedestalSeen, pickupHighlightShopSeen;
-        private long pickupHighlightPedestalHits, pickupHighlightShopHits, pickupHighlightChildGunHits;
-
         private static readonly FieldInfo PedestalDisplaySprite =
             AccessTools.Field(typeof(RewardPedestal), "m_itemDisplaySprite");
 
@@ -49,7 +45,7 @@ namespace EtgMultiplayer
             try { debris = StaticReferenceManager.AllDebris; }
             catch (Exception) { return; }
             if (debris == null) return;
-            pickupHighlightDebrisSeen = debris.Count;
+            pickupHighlightScanCore.SetDebrisCount(debris.Count);
             for (int i = 0; i < debris.Count; i++)
             {
                 DebrisObject d = debris[i];
@@ -84,7 +80,7 @@ namespace EtgMultiplayer
                     // 才去看子物体，避免把纯残渣的子物体也算成候选。
                     pickup = ChildPickupOf(d);
                     if (pickup == null) continue;
-                    pickupHighlightChildGunHits++;
+                    pickupHighlightScanCore.NoteChildGun();
                 }
                 if (!PickupHighlightIncludeCurrency && pickup is CurrencyPickup) continue;
                 if (!pickup.gameObject.activeInHierarchy) continue;
@@ -108,7 +104,7 @@ namespace EtgMultiplayer
                     d.GetInstanceID(), squared);
                 hits++;
             }
-            pickupHighlightGroundSeen += hits;
+            pickupHighlightScanCore.AddGroundHits(hits);
         }
 
         private static tk2dBaseSprite ChildDrawnSpriteOf(Transform root)
@@ -187,7 +183,7 @@ namespace EtgMultiplayer
                 ? PedestalDisplaySprite.GetValue(pedestal) as tk2dBaseSprite : null;
             // 显示 sprite 还没建出来 = 这一帧画面上没有那件东西；兜底支持 3D 子渲染器道具（如 Orange）。
             if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shown.transform, shown.renderer))) return;
-            pickupHighlightPedestalSeen++;
+            pickupHighlightScanCore.SeePedestal();
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
             if (squared > reach) return;
@@ -196,7 +192,7 @@ namespace EtgMultiplayer
             // 内容来自 `contents`，可见性与位置来自台上的展示 sprite；候选身份是台子（两座台子同款时不会并成一件）。
             AddPickupHighlightCandidate(contents, shown, pedestal, pedestal.GetInstanceID(), squared);
             hits++;
-            pickupHighlightPedestalHits++;
+            pickupHighlightScanCore.HitPedestal();
         }
 
         // #296：商店货架。`ShopItemController.item` 是货，`sprite` 是摆出来的样子；
@@ -211,7 +207,7 @@ namespace EtgMultiplayer
             if (item == null || item.sprite == null) return;
             tk2dBaseSprite shown = shopItem.sprite;
             if (shown == null || (!PickupHighlightDrawn(shown) && !HasDrawnChildRenderer(shown.transform, shown.renderer))) return;
-            pickupHighlightShopSeen++;
+            pickupHighlightScanCore.SeeShop();
             Vector2 where = shown.WorldCenter;
             float squared = (position - where).sqrMagnitude;
             if (squared > reach) return;
@@ -220,7 +216,7 @@ namespace EtgMultiplayer
             // 内容来自 `item`，可见性与位置来自货位自己的 sprite；候选身份是货位（同款在两格卖是两件）。
             AddPickupHighlightCandidate(item, shown, shopItem, shopItem.GetInstanceID(), squared);
             hits++;
-            pickupHighlightShopHits++;
+            pickupHighlightScanCore.HitShop();
         }
 
         // 可见性判据与地面路径**逐条相同**（见文件头"可见"的口径）：renderer 在、alpha 不透明。

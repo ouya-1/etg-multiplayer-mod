@@ -432,11 +432,7 @@ namespace EtgMultiplayer
             double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
             if (profileEnabled) ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
             byte bufferedType = InnerTypeOf(buffered, bufferedOffset, bufferedCount);
-            if (bufferedMs > perfWorstHandlerMs)
-            {
-                perfWorstHandlerMs = bufferedMs;
-                perfWorstHandlerType = bufferedType;
-            }
+            receiveLatencyCore.ObserveHandler(bufferedMs, bufferedType);
             PerfFrameItem(bufferedMs);
             if (bufferedMs > 20.0)
                 LogBoth("SLOW PACKET (deferred) outer=0x"
@@ -653,11 +649,7 @@ namespace EtgMultiplayer
             // over-budget work.
             PerfFrameItem(handleMs);
             if (profileEnabled) ProfileDatagram(data, offset, count, handlerStartTicks, receivedTicks);
-            if (handleMs > perfWorstHandlerMs)
-            {
-                perfWorstHandlerMs = handleMs;
-                perfWorstHandlerType = innerType;
-            }
+            receiveLatencyCore.ObserveHandler(handleMs, innerType);
             if (handleMs > 2.0 && slowHandlerSamples.Count < 8)
                 slowHandlerSamples.Add(handleMs.ToString("0.00") + "@0x"
                     + innerType.ToString("X2") + " len=" + count);
@@ -708,7 +700,7 @@ namespace EtgMultiplayer
             // this is the plan's "主线程收包处理" gate.
             double frameReceiveMs = ProfileSeconds(profileClock.ElapsedTicks - pumpStartTicks) * 1000.0;
             PerfReceive(frameReceiveMs);
-            if (frameReceiveMs > 2.5) perfSlowReceiveFrames++;
+            receiveLatencyCore.ObserveFrame(frameReceiveMs);
         }
     }
 }

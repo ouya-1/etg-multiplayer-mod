@@ -895,17 +895,27 @@ public sealed partial class RealPlayProbe
         }
     }
 
+    private static long PickupScanReading(object scan, string name)
+    {
+        if (scan == null) throw new MissingMemberException(typeof(EtgMultiplayerPlugin).FullName, "pickupHighlightScanCore");
+        PropertyInfo query = scan.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
+        if (query == null || !query.CanRead || query.PropertyType != typeof(long))
+            throw new MissingMemberException(scan.GetType().FullName, name);
+        return (long)query.GetValue(scan, null);
+    }
+
     // #375「主机、客机**各自**靠近」判据的只读出口：两端都按产品自己的窗口读数
     //（`PICKUP-HIGHLIGHT win=…` 那一行）与选中候选记一笔。夹具只读字段，不碰任何判定。
     private void PickupSweepHighlight(string phase, float startedAt)
     {
         try
         {
-            long ground = PickupSweepField<long>("pickupHighlightGroundSeen", -1L);
-            long pedestal = PickupSweepField<long>("pickupHighlightPedestalSeen", -1L);
-            long shop = PickupSweepField<long>("pickupHighlightShopSeen", -1L);
-            long childGun = PickupSweepField<long>("pickupHighlightChildGunHits", -1L);
-            long scans = PickupSweepField<long>("pickupHighlightScans", -1L);
+            object scan = Field<object>("pickupHighlightScanCore");
+            long ground = PickupScanReading(scan, "GroundSeen");
+            long pedestal = PickupScanReading(scan, "PedestalSeen");
+            long shop = PickupScanReading(scan, "ShopSeen");
+            long childGun = PickupScanReading(scan, "ChildGunHits");
+            long scans = PickupScanReading(scan, "Scans");
             int selection = PickupSweepField<int>("pickupHighlightSelection", -1);
             bool manual = PickupSweepField<bool>("pickupHighlightManual", false);
             string selected = "-";
@@ -937,8 +947,8 @@ public sealed partial class RealPlayProbe
             names.Append(']');
             Log("PICKUP-HIGHLIGHT-SWEEP " + phase + " t=" + (Time.realtimeSinceStartup - startedAt).ToString("F2", CultureInfo.InvariantCulture)
                 + " role=" + role + " scans=" + scans + " srcGround=" + ground + " srcPedestal=" + pedestal
-                + " srcShop=" + shop + " hitPedestal=" + PickupSweepField<long>("pickupHighlightPedestalHits", -1L)
-                + " hitShop=" + PickupSweepField<long>("pickupHighlightShopHits", -1L)
+                + " srcShop=" + shop + " hitPedestal=" + PickupScanReading(scan, "PedestalHits")
+                + " hitShop=" + PickupScanReading(scan, "ShopHits")
                 + " hitChildGun=" + childGun + " candidates=" + (list == null ? -1 : list.Count)
                 + " selection=" + selection + " manual=" + manual + " selected=" + selected
                 + " nearCoins=" + PickupSweepCoinsWithin(2.5f)

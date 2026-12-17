@@ -43,9 +43,11 @@ if ($partialSymbols.Count) {
         }
     }
 }
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Unit($name) {
     $leaf = if ($name -eq 'PoseBufferSlot') { "$name.cs" } else { "EtgMultiplayer$name.cs" }
-    $path = Join-Path $root "src/$leaf"
+    $path = $byLeaf.get_Item($leaf)
     Plain $path
     $path
 }
@@ -82,7 +84,7 @@ if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBoss
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
 $units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
-    'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore' |
+    'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore' |
     ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((Source BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique

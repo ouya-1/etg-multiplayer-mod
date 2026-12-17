@@ -20,8 +20,7 @@ namespace EtgMultiplayer
             public bool ReturnPending;
         }
 
-        private PaydayDrillItem pendingRemoteDrillItem;
-        private Chest pendingDrillRequestChest;
+        private readonly DrillRequestCore drillRequest = new DrillRequestCore();
 
         public static bool DrillChestInteractPrefix(Chest __instance)
         {
@@ -71,12 +70,12 @@ namespace EtgMultiplayer
             MethodInfo transition = AccessTools.Method(typeof(PaydayDrillItem),
                 room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.REWARD
                     ? "HandleSeamlessTransitionToCombatRoom" : "HandleTransitionToFallbackCombatRoom");
-            pendingRemoteDrillItem = item;
+            drillRequest.BeginRemoteInvoke(item);
             IEnumerator routine;
             try { routine = (IEnumerator)transition.Invoke(item, new object[] { room, chest }); }
-            finally { pendingRemoteDrillItem = null; }
+            finally { drillRequest.EndRemoteInvoke(); }
             GameManager.Instance.Dungeon.StartCoroutine(routine);
-            pendingDrillRequestChest = null;
+            drillRequest.ClearRequestChest();
         }
 
         public static IEnumerable<CodeInstruction> DrillParticipantTranspiler(IEnumerable<CodeInstruction> original)

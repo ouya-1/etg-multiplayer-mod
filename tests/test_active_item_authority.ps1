@@ -756,6 +756,12 @@ try {
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
+        if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
+            $selection['EtgMultiplayerDrillRequestCore.cs'] = @('DrillRequestCore')
+            $selection['EtgMultiplayerDrillParticipants.cs'] = @('drillRequest')
+        } else {
+            $selection['EtgMultiplayerDrillParticipants.cs'] = @('pendingDrillRequestChest')
+        }
         if ($loggingSource.Count) {
             $selection['EtgMultiplayerMod.cs'] = @('Magic', 'MaxPeers')
             $selection['EtgMultiplayerModLoggingShutdown.cs'] = @('verboseLogs')

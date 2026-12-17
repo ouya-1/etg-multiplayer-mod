@@ -49,6 +49,9 @@ $cs = @(
     'namespace EtgMultiplayer {'
     (Slice (Read-Unit Transport) 'public enum TransportState' 'public struct TransportSendPolicy')
     'public class Regression2363 {'
+    ([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit ReceiveLatencyCore), $options).
+        GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReceiveLatencyCore' }).ToString()
+    'readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();'
     (Pump-Members MaxDatagramsPerFrame currentDatagramQueueDelay)
     (Pump-Members DeferredDatagram receivePreferDeferred)
     (Pump-Members ClearDeferredDatagrams)
@@ -110,8 +113,8 @@ $cs = @(
     long receiveFatal,receiveRejected,receivePhys,receiveStaged,receiveStagedFrames,packetsIn;
     long goopChunkReadFromSocket,snapReadFromSocket,goopChunkBacklogDrops,goopBaselineBacklogDrops;
     long goopOpBacklogDrops,goopChunkPumpDeferred,goopChunkHandedToPacket,pumpFramesWithLeftover;
-    long pumpLeftoverPeak,pumpLeftoverEpochPeak,goopChunkPumpLeftover,perfSlowReceiveFrames;
-    bool profileEnabled; double perfWorstHandlerMs; byte perfWorstHandlerType;
+    long pumpLeftoverPeak,pumpLeftoverEpochPeak,goopChunkPumpLeftover;
+    bool profileEnabled;
     void ProfileDatagram(byte[] b,int o,int c,long start,long ticks){}
     void PerfFrameItem(double t){} void ProfileKernelPendingBytes(int n){}
     void ProfileDeferred(){} void PerfReceiveBytes(int n){} void PerfReceive(double ms){}

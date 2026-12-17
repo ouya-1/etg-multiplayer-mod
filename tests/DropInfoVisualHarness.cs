@@ -410,14 +410,24 @@ public sealed class DropInfoVisualHarness : BaseUnityPlugin
         catch (Exception) { return "?"; }
     }
 
+    private static long PickupScanReading(object scan, string name)
+    {
+        if (scan == null) throw new MissingMemberException(typeof(EtgMultiplayerPlugin).FullName, "pickupHighlightScanCore");
+        PropertyInfo query = scan.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
+        if (query == null || !query.CanRead || query.PropertyType != typeof(long))
+            throw new MissingMemberException(scan.GetType().FullName, name);
+        return (long)query.GetValue(scan, null);
+    }
+
     private string SourceReadings()
     {
-        return "srcGround=" + Field<long>("pickupHighlightGroundSeen")
-            + " srcPedestal=" + Field<long>("pickupHighlightPedestalSeen")
-            + " srcShop=" + Field<long>("pickupHighlightShopSeen")
-            + " hitPedestal=" + Field<long>("pickupHighlightPedestalHits")
-            + " hitShop=" + Field<long>("pickupHighlightShopHits")
-            + " hitChildGun=" + Field<long>("pickupHighlightChildGunHits")
+        object scan = FieldObject("pickupHighlightScanCore");
+        return "srcGround=" + PickupScanReading(scan, "GroundSeen")
+            + " srcPedestal=" + PickupScanReading(scan, "PedestalSeen")
+            + " srcShop=" + PickupScanReading(scan, "ShopSeen")
+            + " hitPedestal=" + PickupScanReading(scan, "PedestalHits")
+            + " hitShop=" + PickupScanReading(scan, "ShopHits")
+            + " hitChildGun=" + PickupScanReading(scan, "ChildGunHits")
             + " candidates=" + CandidateCount() + " selectedName=" + SelectedDisplayName() + " " + CandidateList();
     }
 

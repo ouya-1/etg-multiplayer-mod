@@ -112,6 +112,7 @@ function Session-Probe {
         # R26 literal fields are per plugin instance, including the two split state projections.
         'Mod currencyState { get { return this; } }'
         'Mod activeEffectsState { get { return this; } }'
+        Pick IdentityRosterCore 'IdentityRosterCore'
         Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
         Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
         Slice ActiveEffectsState 'internal byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'

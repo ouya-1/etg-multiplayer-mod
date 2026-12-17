@@ -11,14 +11,20 @@ $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLangu
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 
 # Get each projection's own dependencies. Never check out the baseline over the worktree.
+$oldPaths = @(git --no-optional-locks -C $repo ls-tree -r --name-only $commit -- src)
+if ($LASTEXITCODE) { throw "Unable to enumerate $commit" }
+$oldLayout = !($oldPaths -like '*/EtgMultiplayerReceiveLatencyCore.cs')
+$newFiles = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter '*.cs')
 function Unit($name) {
-    $relative = "src/EtgMultiplayer$name.cs"
-    if (!$revision -and $name -eq 'ModReceivePump') {
-        $pump = @(Get-ChildItem -LiteralPath (Join-Path $repo 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModReceivePump.cs')
-        if ($pump.Count -ne 1) { throw "Expected one EtgMultiplayerModReceivePump.cs, found $($pump.Count)" }
-        return [IO.File]::ReadAllText($pump[0].FullName)
+    $leaf = "EtgMultiplayer$name.cs"
+    if (!$revision) {
+        $files = $newFiles.Where({ $_.Name -ceq $leaf })
+        if ($files.Count -ne 1 -or $files[0].LinkType) { throw "Expected one regular $leaf under src" }
+        return [IO.File]::ReadAllText($files[0].FullName)
     }
-    if (!$revision) { return [IO.File]::ReadAllText((Join-Path $repo $relative)) }
+    $paths = @($oldPaths -clike "*/$leaf")
+    if ($paths.Count -ne 1) { throw "Expected one $leaf in $revision" }
+    $relative = $paths[0]
     $lines = git --no-optional-locks -C $repo cat-file blob "${revision}:$relative"
     if ($LASTEXITCODE) { throw "Missing $relative in $revision" }
     $lines -join [Environment]::NewLine
@@ -71,6 +77,12 @@ function Dependencies {
     Members RocketSync MsgRocketEnd
     Members EnemyShardFx MsgEnemyShardBurst
     Members Profiler ProfileSeconds
+    if ($revision -and $oldLayout) {
+        Members Profiler 'perfSlowReceiveFrames perfWorstHandlerMs perfWorstHandlerType'
+    } else {
+        Members ReceiveLatencyCore ReceiveLatencyCore
+        Members Profiler receiveLatencyCore
+    }
     Members ModNetworkHeartbeat ('TransportKind activeTransportKind activeTransport boundReceiveTransport ' +
         'udpTransport hybridHostTransport UsesSteamTransport UsesUdpTransport IsSteamPeerHandle TransportReady')
     '}}'
@@ -123,9 +135,7 @@ public partial class EtgMultiplayerPlugin {
     readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
     class Peer {}
     bool IsClient, listenFailed, profileEnabled = true, authorized = true;
-    long steamUnexpectedPeers, perfSlowReceiveFrames, bytes;
-    double perfWorstHandlerMs;
-    byte perfWorstHandlerType;
+    long steamUnexpectedPeers, bytes;
     int attemptsSeen, remainingSeen, processedSeen, finished, logs, drops;
     int handlerUs, pendingUs;
     Exception handlerFault, deferFault;
@@ -274,8 +284,8 @@ public partial class EtgMultiplayerPlugin {
             deferredDrainedPackets, deferredDrainedBytes, deferredQueueBytes, pumpDeferred, pumpOverflow, pumpOverflowBytes,
             pumpHardStop, goopChunkPumpDeferred, goopChunkBacklogDrops, goopBaselineBacklogDrops, goopOpBacklogDrops,
             pumpFramesWithLeftover, pumpLeftoverPeak, pumpLeftoverEpochPeak, goopChunkPumpLeftover,
-            receivePreferDeferred, udpClientReceiveLimited, perfWorstHandlerType, perfWorstHandlerMs.ToString("R"),
-            perfSlowReceiveFrames, string.Join(",", slowHandlerSamples), released.Count, finished);
+            receivePreferDeferred, udpClientReceiveLimited, receiveLatencyCore.WorstType, receiveLatencyCore.WorstMs.ToString("R"),
+            receiveLatencyCore.SlowFrames, string.Join(",", slowHandlerSamples), released.Count, finished);
     }
     void Done() {
         ClearDeferredDatagrams();
@@ -483,7 +493,18 @@ public partial class EtgMultiplayerPlugin {
         p.Park(p.Packet()); p.Frame();
         Check(p.logs == 3 && p.slowHandlerSamples.Count == 8, "independent deferred logging");
         p.handlerUs = 20000; p.profileEnabled = false; p.Park(p.Packet()); p.Frame();
-        Check(p.logs == 3 && p.perfSlowReceiveFrames == 12, "strict deferred log threshold");
+        Check(p.logs == 3 && p.receiveLatencyCore.SlowFrames == 12, "strict deferred log threshold");
+        p.Done();
+
+        // Binary-exact durations on both clocks. Profiling off must not disable attribution.
+        p = new EtgMultiplayerPlugin { profileEnabled = false, handlerUs = 15625 };
+        p.Add(p.Packet(State, true)); p.Frame();
+        Check(p.receiveLatencyCore.WorstMs == 15.625 && p.receiveLatencyCore.WorstType == State, "immediate inner type");
+        p.Park(p.Packet(Bulk, true)); p.Frame();
+        Check(p.receiveLatencyCore.WorstMs == 15.625 && p.receiveLatencyCore.WorstType == State, "first on tie");
+        p.handlerUs = 31250; p.Park(p.Packet(Bulk, true)); p.Frame();
+        Check(p.receiveLatencyCore.WorstMs == 31.25 && p.receiveLatencyCore.WorstType == Bulk &&
+            p.receiveLatencyCore.SlowFrames == 3, "deferred inner type");
         p.Done();
     }
     public static int Main() {
@@ -503,12 +524,19 @@ function Run-Projection($revision) {
     $pump = Observe (Unit ModReceivePump) 'while \(processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame\)\s*\{' $probe
     $pump = Observe $pump '(?=udpClientReceiveLimited = udpClient &&)' $probe
     $transport = Observe (Unit Transport) '(?=if \(Owner != null\) Owner.RecycleReceivedPacket\(this\);)' 'EtgMultiplayerPlugin.RecordRelease(this);'
+    # Only the pre-Q7 fixture reads the three original profiler fields.
+    $trace = $fixture
+    if ($revision -and $oldLayout) {
+        $trace = $fixture.Replace('receiveLatencyCore.SlowFrames', 'perfSlowReceiveFrames').
+            Replace('receiveLatencyCore.WorstMs', 'perfWorstHandlerMs').
+            Replace('receiveLatencyCore.WorstType', 'perfWorstHandlerType')
+    }
     $sources = @{
         'Pump.cs' = $pump
         'Transport.cs' = $transport
         'Policy.cs' = Unit TransportPolicy
         'Dependencies.cs' = (Dependencies) -join [Environment]::NewLine
-        'Trace.cs' = $fixture
+        'Trace.cs' = $trace
     }
     $paths = foreach ($key in $sources.Keys) {
         $file = Join-Path $scratch $key

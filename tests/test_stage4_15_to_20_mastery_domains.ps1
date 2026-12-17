@@ -29,7 +29,7 @@ if($template -match 'ClearClientBleed|ClearMasteryStatus|ClearMasteryOrbital|loc
 # Expand only direct calls in the real entry point. Reject dead branches, omitted
 # delegates, duplicate clears and reordering across the World/Combat/Item boundary.
 . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
-$units = foreach ($name in 'MasteryHiddenFloor','MasteryWorldReset','MasteryCombatReset','MasteryItemReset') {
+$units = foreach ($name in 'MasteryHiddenFloor','MasteryWorldReset','MasteryCombatReset','MasteryItemReset','ChestMimicFloorCore') {
     @{ Path="EtgMultiplayer$name.cs"; Text=(Source $name) }
 }
 $index = New-TestInputIndex -VirtualSource $units
@@ -42,7 +42,12 @@ $delegates = 'ClearMasteryGunslingCaches','ClearMasteryBlinkIterators','ClearMas
 $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
     $call = $stmt.ToString()
     if ($call -cmatch '^(\w+)\(\);$' -and $Matches[1] -cin $delegates) {
-        ResetBody $Matches[1] | ForEach-Object ToString
+        foreach ($inner in ResetBody $Matches[1]) {
+            $line = $inner.ToString()
+            if ($line -cmatch '^chestMimicFloor\.(ResetMimics|ResetLocalChests)\(\);$') {
+                ResetBody "ChestMimicFloorCore.$($Matches[1])" | ForEach-Object ToString
+            } else { $line }
+        }
     } else { $call }
 })
 $expected = @"

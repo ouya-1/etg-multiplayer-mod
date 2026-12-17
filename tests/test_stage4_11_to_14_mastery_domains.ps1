@@ -24,6 +24,8 @@ $room=Source RoomDamageControlSummons
 $send=Source EnvActionSendSynergies
 $sustained=Source ItemSustainedTxns
 $chest=Source ChestMimicPassives
+$mimicCore=(MatchOne (Source ChestMimicFloorCore) '(?ms)^        private sealed class ChestMimicFloorCore\s*\{.*?^        \}').Value
+$mimicField=(MatchOne $chest '(?m)^        private readonly ChestMimicFloorCore chestMimicFloor = new ChestMimicFloorCore\(\);').Value
 $rules=Source MasteryHiddenFloorRules
 $environment=Source Environment
 foreach($name in 'ApplyManagedRadialSlow','HostRadialSlowNewEnemiesRoutine','ClientActiveSummonLifespanRoutine','ApplyBracketKeyTrapPrefix'){
@@ -89,11 +91,13 @@ $constants
  bool IsClient=true,sessionStarted=true;
  sealed class EnvironmentFixtureState { public bool replayingEnvironment; }
  readonly EnvironmentFixtureState environmentState=new EnvironmentFixtureState();
- int myFloor=1,clientLocalGunDepletionChestFloor=1,replayedMagazineRackFloor=int.MinValue,hostFloorCounter=1;
+$mimicCore
+$mimicField
+ int myFloor=1,replayedMagazineRackFloor=int.MinValue,hostFloorCounter=1;
  static int clientProjectileRoomTargetsDepth;
  static GameObject prefab=new GameObject();
  static GameObject ResolveMagazineRackPrefab(){return prefab;}
- readonly HashSet<int> replayedMagazineRackIds=new HashSet<int>(), clientLocalGunDepletionChestIds=new HashSet<int>();
+ readonly HashSet<int> replayedMagazineRackIds=new HashSet<int>();
  readonly Dictionary<int,float> localMagazineRackIds=new Dictionary<int,float>();
  readonly Dictionary<int,int> hostRelodestoneTokens=new Dictionary<int,int>(),hostFortuneFavorTokens=new Dictionary<int,int>();
  readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
@@ -125,11 +129,11 @@ $members
     p.hostRelodestoneTokens[1]++;p.hostFortuneFavorTokens[1]++;
     Check(!p.Relodestone(1,9)&&!p.Fortune(1,20)&&p.Relodestone(1,10)&&p.Fortune(1,21),"old token stops without replacing new token");
     p.remotePlayers[1].floor=2;Check(!p.Relodestone(1,10)&&!p.Fortune(1,21),"stale-floor effect stops");
-    var chest=new Chest();p.clientLocalGunDepletionChestFloor=p.myFloor;p.clientLocalGunDepletionChestIds.Add(9);
+    var chest=new Chest();p.chestMimicFloor.EnsureLocalFloor(p.myFloor);p.chestMimicFloor.TrackLocal(9);
     bool state;ClientLocalGunDepletionChestOpenPrefix(chest,out state);
     Check(state&&p.environmentState.replayingEnvironment,"tracked local chest bypasses host Open route");
     ClientLocalGunDepletionChestOpenFinalizer(chest,state);
-    Check(!p.environmentState.replayingEnvironment&&!p.clientLocalGunDepletionChestIds.Contains(9),"local chest marker is one-shot and restored");
+    Check(!p.environmentState.replayingEnvironment&&!p.chestMimicFloor.IsLocal(9),"local chest marker is one-shot and restored");
     ClientLocalGunDepletionChestOpenPrefix(chest,out state);
     Check(!state&&!p.environmentState.replayingEnvironment,"other chest follows host request path");
     Console.WriteLine("PASS Stage 4.11–4.14: {0} C#5 product-slice checks",checks);

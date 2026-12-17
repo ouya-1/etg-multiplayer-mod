@@ -53,7 +53,7 @@ Require World '\|\| type == WireProtocol.MsgPlayerPoseBatch'
 Require World '\|\| innerType == WireProtocol.MsgPlayerPoseBatch'
 $units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
     'PoseBufferSlot','PlayerPoseBatchWire','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
-    'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore' | ForEach-Object { Unit $_ }
+    'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore' | ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((ReadUnit BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $code = @(
@@ -185,7 +185,10 @@ namespace EtgMultiplayer {
             Peer p=new Peer{handle=h,assignedSlot=slot,originBinding=(uint)(4000+slot)};
             if(hosting)peers.Add(h,p);
             Peer v=new Peer{handle=h,assignedSlot=slot,originBinding=p.originBinding,participantId=p.participantId};
-            remotePlayers.Add(slot,v);identityRosterMask|=(byte)(1<<slot);
+            remotePlayers.Add(slot,v);
+            byte mask=(byte)(1<<slot);
+            for(int i=0;i<=MaxPeers;i++) if(identityRosterCore.Contains(i)) mask|=(byte)(1<<i);
+            identityRosterCore.SetMask(mask);
             identityAnnouncements[slot]=new IdentityAnnouncementCursor{wire=wireSessionId,epoch=sessionStarted?sessionEpoch:0,
                 binding=p.originBinding,slot=slot,participant=p.participantId,player=v,source=IsClient?peers[manualPeer]:p,
                 localSlot=mySlot,localBinding=localOriginBinding,client=IsClient,host=manualPeer};

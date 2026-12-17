@@ -158,7 +158,7 @@ namespace EtgMultiplayer
         }
         private readonly PickupHighlightLocalState pickupHighlightLocalState = new PickupHighlightLocalState();
         private long pickupHighlightApplied, pickupHighlightCycles;
-        private long pickupHighlightScans, pickupHighlightDebrisSeen;
+        private readonly PickupHighlightScanCore pickupHighlightScanCore = new PickupHighlightScanCore();
 
         private void TickPickupHighlight()
         {
@@ -227,12 +227,9 @@ namespace EtgMultiplayer
         private void CollectPickupHighlightCandidates(Vector2 position, RoomHandler room)
         {
             pickupHighlightCandidates.Clear();
-            pickupHighlightDebrisSeen = 0;
-            pickupHighlightScans++;
+            pickupHighlightScanCore.BeginScan();
             float reach = PickupHighlightRadius * PickupHighlightRadius;
             int hits = 0;
-            pickupHighlightGroundSeen = pickupHighlightPedestalSeen = pickupHighlightShopSeen = 0;
-            pickupHighlightPedestalHits = pickupHighlightShopHits = pickupHighlightChildGunHits = 0;
             // #375：三条来源共用下面这一套半径/可见性/同房间/排序，不再各写一遍。
             // 地面（含 #294 的"碎片父级 + 子级 Gun"）、奖励台（#295）、商店（#296）。
             CollectGroundPickupCandidates(position, room, reach, ref hits);
@@ -589,16 +586,16 @@ namespace EtgMultiplayer
                 + " cycles=" + pickupHighlightCycles
                 + " miss=" + pickupHighlightLocalState.pickupHighlightMissing
                 + " disabled=" + pickupHighlightLocalState.pickupHighlightDisabled
-                + " scans=" + pickupHighlightScans
+                + " scans=" + pickupHighlightScanCore.Scans
                 + " hitPeak=" + pickupHighlightLocalState.pickupHighlightHitPeak
-                + " debris=" + pickupHighlightDebrisSeen
+                + " debris=" + pickupHighlightScanCore.DebrisSeen
                 // #375：三条来源各自的命中最多个数，用来看清「这一次是谁进来的」。
-                + " srcGround=" + pickupHighlightGroundSeen
-                + " srcPedestal=" + pickupHighlightPedestalSeen
-                + " srcShop=" + pickupHighlightShopSeen
-                + " hitPedestal=" + pickupHighlightPedestalHits
-                + " hitShop=" + pickupHighlightShopHits
-                + " hitChildGun=" + pickupHighlightChildGunHits);
+                + " srcGround=" + pickupHighlightScanCore.GroundSeen
+                + " srcPedestal=" + pickupHighlightScanCore.PedestalSeen
+                + " srcShop=" + pickupHighlightScanCore.ShopSeen
+                + " hitPedestal=" + pickupHighlightScanCore.PedestalHits
+                + " hitShop=" + pickupHighlightScanCore.ShopHits
+                + " hitChildGun=" + pickupHighlightScanCore.ChildGunHits);
             pickupHighlightLocalState.pickupHighlightHitPeak = 0;
         }
     }

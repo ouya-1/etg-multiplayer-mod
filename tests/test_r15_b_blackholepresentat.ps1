@@ -15,8 +15,10 @@ function ReadFile($path) {
     Plain $path
     [IO.File]::ReadAllText($path)
 }
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 function Unit($name) {
-    $path = Join-Path $repo "src/$name.cs"
+    $path = $byLeaf.get_Item("$name.cs")
     Plain $path
     $path
 }
@@ -188,7 +190,7 @@ $cheese = @(
     $peer
     Slice (Source Protocol) 'public static class WireProtocol' '// Immutable identity of one host'
     'public partial class EtgMultiplayerPlugin {'
-    Slice $id 'private sealed class IdentityAnnouncementCursor' 'private Guid identityAnnouncementWire'
+    Slice $id 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
     Slice $id 'private bool IdentityAnnouncementContextCurrent' 'private bool IdentityAnnouncementNewer'
     Slice $id 'private bool IdentityAnnouncementCurrent' 'private void RetireRemoteIdentity'
     (Slice $b 'const int MaxPeers=3;' 'static void Routes()').Replace('class Peer {','class Peer : Pose {')
@@ -388,7 +390,8 @@ try {
         'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot')
 } catch { Write-Warning $_; $failed++ }
 try {
-    Probe 'Cheese' $cheese @('EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot')
+    Probe 'Cheese' $cheese @('EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire',
+        'PoseBufferSlot','EtgMultiplayerIdentityRosterCore')
 } catch { Write-Warning $_; $failed++ }
 if ($failed) { throw "R15B failed probes=$failed" }
 'R15B failures=0 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'

@@ -27,6 +27,7 @@ $null = New-Item -ItemType Directory -Path $run
 $files = @(
     Resolve-EtgmSrc 'EtgMultiplayerMod.cs'
     Resolve-EtgmSrc 'EtgMultiplayerProfiler.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerReceiveLatencyCore.cs'
     Resolve-EtgmSrc 'EtgMultiplayerWorkScheduler.cs'
     Join-Path $project 'tests/WorkGovernorReportingTests.cs'
     Join-Path $project 'tests/test_work_governor_reporting.ps1'
@@ -55,21 +56,34 @@ function Method([string]$Text, [string]$Name, [switch]$Optional) {
     if ($depth -ne 0) { throw "Unbalanced method $Name" }
     return $Text.Substring($match.Index, $end - $match.Index)
 }
-function Generate([string]$ModText, [string]$ProfilerText) {
-    $update = Method $ModText 'Update'
-    $tail = [regex]::Match($update, '(?s)// R6 \(plan 9\.2\.1/9\.2\.2\):.*?TickLog\(dt\);')
-    if (-not $tail.Success) { throw 'Missing actual Update reporting tail' }
+# The gameplay tail marks a pending sample. It is reported by the next
+# ProfileBeginFrame, not by ProfileFrame itself. Project that boundary as well.
+$update = Method $mod 'Update'
+$tail = [regex]::Match($update, '(?s)// R6 \(plan 9\.2\.1/9\.2\.2\):.*?ProfileFrame\(Time\.realtimeSinceStartup - profileFrameStart\);')
+$begin = [regex]::Match($update, 'ProfileBeginFrame\(dt\);')
+if (!$tail.Success -or !$begin.Success -or $begin.Index -ge $tail.Index) { throw 'Missing actual Update reporting boundary' }
+$boundary = $tail.Value + [Environment]::NewLine + $begin.Value
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$latency = [IO.File]::ReadAllText((Join-Path $run 'EtgMultiplayerReceiveLatencyCore.cs'))
+$core = ([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($latency, $options).
+    GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReceiveLatencyCore' }).ToString()
+$owner = [regex]::Match($profiler, 'private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore\(\);')
+if (!$owner.Success) { throw 'Missing receive latency owner' }
+$template = $template.Replace('/* RECEIVE_LATENCY */', $core + [Environment]::NewLine + $owner.Value)
+function Generate([string]$UpdateBoundary, [string]$ProfilerText) {
     $constants = foreach ($name in @('PerfBuckets', 'FrameSeriesCapacity', 'PerfFrameBucketMs',
         'PerfReceiveBucketMs', 'PerfDelayBucketMs', 'PerfFrameWorkBurstMs', 'PerfReportSeconds')) {
         $constant = [regex]::Matches($ProfilerText, "private const (?:int|double) $name = [^;]+;")
         if ($constant.Count -ne 1) { throw "Missing or duplicated report constant: $name" }
         $constant[0].Value
     }
-    $methods = @('PerfBucket', 'PerfQuantile', 'PerfReset', 'PerfFrame', 'PerfLine', 'ProfileFrame') |
+    $methods = @('PerfBucket', 'PerfQuantile', 'PerfReset', 'PerfFrame', 'PerfLine', 'ProfileFrame',
+        'ProfileBeginFrame', 'CompleteProfileFrame') |
         ForEach-Object { Method $ProfilerText $_ }
     $cache = Method $ProfilerText 'PerfSetWorkGovernorLine' -Optional
     if ($cache) { $cache += "`nprivate string workGovernorLine = `"`";" }
-    return $template.Replace('/* METHODS */', ($methods -join "`n")).Replace('/* UPDATE_TAIL */', $tail.Value).
+    return $template.Replace('/* METHODS */', ($methods -join "`n")).Replace('/* UPDATE_TAIL */', $UpdateBoundary).
         Replace('/* REPORT_CONSTANTS */', ($constants -join "`n")).Replace('/* LEGACY_CACHE */', $cache)
 }
 $instrumented = $governor.Replace("public string ReportLine()`r`n        {",
@@ -81,9 +95,9 @@ if ($instrumented -eq $governor) {
 if ($instrumented -eq $governor) { throw 'Missing report instrumentation anchor' }
 $instrumentedPath = Join-Path $run 'InstrumentedGovernor.cs'
 [IO.File]::WriteAllText($instrumentedPath, $instrumented)
-function Invoke-Case([string]$Name, [string]$ModText, [string]$ProfilerText) {
+function Invoke-Case([string]$Name, [string]$UpdateBoundary, [string]$ProfilerText) {
     $generated = Join-Path $run "$Name.cs"
-    [IO.File]::WriteAllText($generated, (Generate $ModText $ProfilerText))
+    [IO.File]::WriteAllText($generated, (Generate $UpdateBoundary $ProfilerText))
     $exe = Join-Path $run "$Name.exe"
     $compile = @(& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /langversion:5 "/out:$exe" $generated $instrumentedPath 2>&1)
     $compile | Set-Content -LiteralPath (Join-Path $run "$Name.compile.log") -Encoding utf8
@@ -97,18 +111,18 @@ function Invoke-Case([string]$Name, [string]$ModText, [string]$ProfilerText) {
     return [pscustomobject]@{name=$Name; exitCode=$exit; checks=[int]$summary[0].Groups[1].Value;
         failures=[int]$summary[0].Groups[2].Value; output=$text}
 }
-$baseline = Invoke-Case 'baseline' $mod $profiler
+$baseline = Invoke-Case 'baseline' $boundary $profiler
 $baseline | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'baseline.json') -Encoding utf8
 if ($baseline.exitCode -ne 0 -or $baseline.failures -ne 0) { throw "Reporting baseline failed`n$($baseline.output)" }
 Write-Host $baseline.output
-$update = Method $mod 'Update'
 $line = Method $profiler 'PerfLine'
 $wiring = @(
     @{ name='no-update-formatting'; pass=($update -notmatch 'ReportLine\(|PerfLine\(|PerfSetWorkGovernorLine\(') },
     @{ name='no-cached-report'; pass=($profiler -notmatch '\bworkGovernorLine\b|\bPerfSetWorkGovernorLine\b') },
     @{ name='single-report-consumer'; pass=([regex]::Matches($profiler, 'workGovernor\.ReportLine\(\)').Count -eq 1 -and
         [regex]::Matches($line, 'workGovernor\.ReportLine\(\)').Count -eq 1) },
-    @{ name='close-before-profile'; pass=($update.IndexOf('workGovernor.EndFrame(') -lt $update.IndexOf('ProfileFrame(')) }
+    @{ name='close-before-profile'; pass=($boundary.Contains('workGovernor.EndFrame(') -and
+        $boundary.IndexOf('workGovernor.EndFrame(') -lt $boundary.IndexOf('ProfileFrame(')) }
 )
 foreach ($case in $wiring) { if (-not $case.pass) { throw "Reporting wiring failed: $($case.name)" } }
 function Once([string]$Text, [string]$From, [string]$To) {
@@ -116,7 +130,7 @@ function Once([string]$Text, [string]$From, [string]$To) {
     return $Text.Replace($From, $To)
 }
 $endFrame = 'workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);'
-$profile = 'ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);'
+$profile = $begin.Value
 $report = 'line.Append(" | ").Append(workGovernor.ReportLine());'
 $mutations = @(
     @{name='per-frame-report'; target='mod'; from=$endFrame; to="$endFrame workGovernor.ReportLine();"; fail='first frame does not format'},
@@ -132,10 +146,11 @@ $mutations = @(
     @{name='drop-frame-samples'; target='profiler'; from='perfFrameSamples++;'; to='if (perfReportAlways) perfFrameSamples++;'; fail='disabled reports preserve frame accounting and log tick'},
     @{name='drop-ring-samples'; target='profiler'; from='runFrameTotal++;'; to='if (perfReportAlways) runFrameTotal++;'; fail='disabled reports preserve frame accounting and log tick'},
     @{name='no-reset-window'; target='profiler'; from="            perfWindowStart = -1.0;"; to=''; fail='reset boundary remains quiet'},
+    @{name='stale-latency'; target='profiler'; from='receiveLatencyCore.Reset();'; to=''; fail='reset clears receive latency'},
     @{name='wrong-governor'; target='profiler'; from=$report; to='line.Append(" | ").Append(new FrameWorkGovernor().ReportLine());'; fail='report includes current closed frame'}
 )
 $results = foreach ($mutation in $mutations) {
-    $m = $mod; $p = $profiler
+    $m = $boundary; $p = $profiler
     if ($mutation.target -eq 'mod') {
         $m = Once $m $mutation.from $mutation.to
         if ($mutation.secondFrom) { $m = Once $m $mutation.secondFrom $mutation.secondTo }

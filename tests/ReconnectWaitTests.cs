@@ -66,10 +66,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid,Peer> participants=new Dictionary<Guid,Peer>(); private readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
         private readonly IdentityAnnouncementCursor[] identityAnnouncements=new IdentityAnnouncementCursor[4]; private readonly uint[] retiredIdentityBindings=new uint[4];
         private uint identityAnnouncementSequence,sessionEpoch=11,localOriginBinding=1;
-        private Guid identityAnnouncementWire,wireSessionId,participantId=Guid.NewGuid(); private object identityRosterLease;
-        private byte mySlot,identityRosterMask,lastSentIdentity=255,lobbyLoadMembers;
+        private Guid identityAnnouncementWire,wireSessionId,participantId=Guid.NewGuid();
+        private byte mySlot,lastSentIdentity=255,lobbyLoadMembers;
         private bool IsClient,hosting=true,sessionStarted=true,clientRecoveryRequired,clientHostResumeRequired,localSessionLeftNatively,pendingFoyerRestart,gameOverRequested,settlementPending,settlementFinalized,settlementVisible,lobbyGameplayBegun;
-        private bool personalPauseActive,localDowned,hostFloorLoading,established=true;
+        private bool personalPauseActive,hostFloorLoading,established=true;
         private int hostFloorCounter=2,myFloor=2,manualPeer=90,localBossBoardingKey; private uint peerLeaveRequests;
         private float noticeClickBlockUntil,peerAnnounceTimer; private int assignmentSends;
         private object currentFloorDescriptor=new object(); private PlayerController recoveryProtectedPlayer,lobbyLoadLockedPlayer,personalPausePlayer,panelInputLockedPlayer;
@@ -82,7 +82,7 @@ namespace EtgMultiplayer
         private void ApplyHeroSacrificePause(){} private bool RosterAllDead(){return false;} private bool LocalVitalsReady(){return true;}
         private object RunHeroSacrifice(PlayerController p){throw new Exception("not hero");} private object RunCookieRevival(PlayerController p){throw new Exception("not cookie");}
         private object RunChestRevival(PlayerController p,Vector2 at,bool chest){throw new Exception("not chest");} private object RunBossRevival(PlayerController p){throw new Exception("not boss");} private void StartCoroutine(object routine){throw new Exception("not scheduled");}
-        private void RestoreCoopPlayer(bool restore){restores++;localDowned=false;gm.PrimaryPlayer.healthHaver.hp=1;gm.PrimaryPlayer.ClearInputOverride("down");}
+        private void RestoreCoopPlayer(bool restore){restores++;SetLocalDowned(false);gm.PrimaryPlayer.healthHaver.hp=1;gm.PrimaryPlayer.ClearInputOverride("down");}
         private void BeginRevivalTraversalTrace(){} private void TraceSettlementVisible(){} private void UpdateLocalRecovery(){} private void TickCoopStrandedGunHide(){} private void TickCoopDodgeEndGunHide(){} private void TickRevivalTraversalTrace(){}
         private void TickLocalRescueInput(float dt){} private void TickTeamWipeRelease(float dt){wipeTicks++;} private void TickHostRescues(float dt){rescueTicks++;} private void UpdateCoopChestMode(){} private void BroadcastCoopLife(){lifeSends++;}
         private byte[] last, heartbeat;
@@ -107,7 +107,6 @@ namespace EtgMultiplayer
         private SendResult SendTo(byte[] p,PeerHandle h){if(p.Length>4 && p[4]==MsgHeartbeat)heartbeat=p;else assignmentSends++;return SendResult.Sent;} private byte[] BuildIdentityPacket(int i,byte c,Guid g){return null;}
         private void BroadcastPacket(byte[] p){last=p;} private void BroadcastSessionState(){} private void LogBoth(string text){}
         private object networkMenu;
-        private string linkError;
         private bool reopenNetworkMenuAfterLeave;
         private static Exception UnexpectedLeave(){return new InvalidOperationException("host-leave dispatch is outside the wait fixture");}
         private bool FlushRecoveryWrites(bool durable,bool allowDisconnected){throw UnexpectedLeave();}
@@ -169,7 +168,7 @@ namespace EtgMultiplayer
             a.recoveryRequired=false;h.Tick();c.Rx(h.last);
             Check(h.Rate()==.5f&&c.Rate()==.25f&&h.ParticipantSlotReserved(3),"original target ready releases both, not held by another offline person");
             // P3 is still online but down. Its committed rescue predates the pause for missing P4.
-            c.participantId=survivor.participantId;c.localDowned=true;c.localVitals.deaths=1;c.gm.PrimaryPlayer.SetInputOverride("down");
+            c.participantId=survivor.participantId;c.SetLocalDowned(true);c.localVitals.deaths=1;c.gm.PrimaryPlayer.SetInputOverride("down");
             CoopLife life=h.GetCoopLife(c.mySlot);life.deaths=life.revivedDeaths=1;life.reviveFloor=2;life.anchor=new Vector2(9,8);
             SetLifePhase(life,LifePhaseReviveCommitted,LifeReasonCommitted);byte[] receipt=h.BuildCoopLifePacket();
             h.Draw("Pause for P4 · name3");c.Rx(h.last);c.HandleCoopLife(receipt);

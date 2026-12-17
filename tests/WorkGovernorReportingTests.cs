@@ -17,6 +17,7 @@ namespace GovernorReportingTests
     public sealed class GameManager
     {
         public static GameManager Instance = new GameManager();
+        public static bool HasInstance { get { return Instance != null; } }
         public bool IsLoadingLevel;
     }
     public sealed class Clock
@@ -27,6 +28,15 @@ namespace GovernorReportingTests
     public sealed class Probe
     {
         /* REPORT_CONSTANTS */
+        /* RECEIVE_LATENCY */
+        private sealed class ProfilerState
+        {
+            public bool profileFramePending, profileFrameLoading;
+            public double profilePendingSeconds;
+            public long runFramesOver100;
+        }
+        private readonly ProfilerState profilerState = new ProfilerState();
+        private bool verboseLogs;
         private readonly FrameWorkGovernor workGovernor = new FrameWorkGovernor();
         private readonly Clock profileClock = new Clock();
         private bool profileEnabled = true, perfReportAlways = true, loadingActive, perfLastFrameCpuValid;
@@ -34,17 +44,16 @@ namespace GovernorReportingTests
         private double perfLastFrameCpuMs, perfFramePluginMs, perfCpuMaxMs;
         private int perfLastGc0, perfLastFrameGc0;
         private long perfCpuSamples, perfGc0Total, perfGcStalls, perfGcWithWorkStalls, perfDescheduledStalls;
-        private long perfStallsAttributed, perfStallsOther, perfSlowReceiveFrames;
+        private long perfStallsAttributed, perfStallsOther;
         private readonly long[] perfCpuHistogram = new long[PerfBuckets], perfFrameHistogram = new long[PerfBuckets];
         private readonly long[] perfReceiveHistogram = new long[PerfBuckets], perfDelayHistogram = new long[PerfBuckets];
         private readonly long[] perfFrameWorkHistogram = new long[PerfBuckets], perfPluginHistogram = new long[PerfBuckets];
         private long perfFrameSamples, perfFrameOver50, perfFrameOver100, perfReceiveSamples;
         private long perfDelaySamples, perfPluginSamples, perfFrameWorkSamples, perfFrameItems, perfFrameItemsPeak;
         private long perfFrameOverBudgetFrames, perfFrameGcOver, perfFrameExplainedOver, perfItemClassOverflow;
-        private double perfFrameMaxMs, perfReceiveMaxMs, perfReceiveTotalMs, perfWorstHandlerMs, perfDelayMaxMs;
+        private double perfFrameMaxMs, perfReceiveMaxMs, perfReceiveTotalMs, perfDelayMaxMs;
         private double perfPluginMaxMs, perfFrameWorkMaxMs, perfFrameWorkMs, perfFrameWorstItemMs, perfFrameItemsMs;
         private double perfFrameOverBudgetMaxMs, perfSingleItemMaxMs;
-        private byte perfWorstHandlerType;
         private readonly List<object> slowHandlerSamples = new List<object>(), profileFramePhases = new List<object>();
         private double loadingSpanMs, profileLoadMs, profileFrameMaxMs;
         private uint perfFrameId, loadingBeginFrame, loadingEndFrame;
@@ -85,6 +94,11 @@ namespace GovernorReportingTests
         private void LogRunFrameStats() { statsCalls++; }
         private void DumpFrameSeries() { dumpCalls++; }
         private void TickLog(float dt) { tickLogCalls++; }
+        private void AllocFrameEnd() { }
+        private void ProfileMark(string phase) { }
+        private void ClearCombatProfileFrame() { }
+        private void ReportWorldTickSection(double window) { }
+        private void ReportTickSections(double window) { }
         private void ResetPerfCpuSample() { perfLastFrameCpuValid = false; }
         private void PerfCpu(double value) { }
         private void PerfPlugin(double value) { }
@@ -101,7 +115,6 @@ namespace GovernorReportingTests
             profileClock.Seconds = now;
             Time.unscaledTime = Time.realtimeSinceStartup = (float)now;
             GameManager.Instance.IsLoadingLevel = loading;
-            profileRealFrameMs = milliseconds;
             double profileFrameStart = Time.realtimeSinceStartup - 0.001;
             float dt = (float)(milliseconds / 1000);
             workGovernor.BeginFrame(profileFrameStart * 1000);
@@ -170,7 +183,11 @@ namespace GovernorReportingTests
             p = new Probe();
             p.Frame(0, false, 16);
             p.Frame(30, false, 16);
+            p.receiveLatencyCore.ObserveHandler(4.0, 19);
+            p.receiveLatencyCore.ObserveFrame(4.0);
             p.PerfReset();
+            Check(p.receiveLatencyCore.WorstMs == 0.0 && p.receiveLatencyCore.WorstType == 0 &&
+                p.receiveLatencyCore.SlowFrames == 0, "reset clears receive latency");
             p.Frame(31, false, 16);
             Check(p.reportCallsOnFrames == 1 && p.ReportCount == 1 && p.perfFrameSamples == 1,
                 "reset starts new quiet window");
@@ -225,7 +242,8 @@ namespace GovernorReportingTests
             p = new Probe();
             p.Frame(100, false, 60);
             p.Frame(130, false, 120);
-            Check(p.perfFrameOver50 == 2 && p.perfFrameOver100 == 1 && p.perfFrameMaxMs == 120,
+            // The production frame delta enters ProfileBeginFrame as float seconds.
+            Check(p.perfFrameOver50 == 2 && p.perfFrameOver100 == 1 && p.perfFrameMaxMs == (double)0.120f * 1000.0,
                 "long frames remain visible");
             p = new Probe();
             p.Frame(100, false, 16);

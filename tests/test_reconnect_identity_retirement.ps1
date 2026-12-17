@@ -19,8 +19,10 @@ try {
     foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $PSHOME $assembly)
     }
+    . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+    if (-not $SourceRevision) { $byLeaf = Get-H2UnitIndex $sourceRoot }
     function Read-Product([string]$File) {
-        if (-not $SourceRevision) { return [IO.File]::ReadAllText((Join-Path $sourceRoot $File)) }
+        if (-not $SourceRevision) { return [IO.File]::ReadAllText($byLeaf.get_Item($File)) }
         $lines = @(& git -C (Split-Path -Parent $sourceRoot) show "${SourceRevision}:src/$File")
         if ($LASTEXITCODE -ne 0) { throw "Cannot read ${SourceRevision}:src/$File" }
         return $lines -join [Environment]::NewLine
@@ -62,6 +64,10 @@ try {
         'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
         'EtgMultiplayerBlanks.cs' = @('FindPeerBySlot')
     }
+    # Pre-Q8 overlays still carry the mask and lease in IdentityAnnouncements itself.
+    if ((Read-Product 'EtgMultiplayerIdentityAnnouncements.cs').Contains('IdentityRosterCore')) {
+        $specifications['EtgMultiplayerIdentityRosterCore.cs'] = @('IdentityRosterCore')
+    }
     # -SourceRevision can still point to a pre-extraction or pre-authority tree.
     $heartbeat = if ((Read-Product 'EtgMultiplayerMod.cs') -cmatch 'private\s+PeerHandle\s+manualPeer\s*;') {
         'EtgMultiplayerMod.cs'
@@ -75,7 +81,9 @@ try {
         $specifications['EtgMultiplayerSession.cs'] += 'sessionEpoch'
     } else {
         . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-        $authorityRoot = $sourceRoot
+        if (-not $SourceRevision) {
+            $authorityRoot = Split-Path -Parent ($byLeaf.get_Item('EtgMultiplayerSessionAuthorityCore.cs'))
+        }
         if ($SourceRevision) {
             $authorityRoot = $outputRoot
             foreach ($file in 'EtgMultiplayerSessionAuthorityCore.cs','EtgMultiplayerSessionAuthorityAccess.cs') {

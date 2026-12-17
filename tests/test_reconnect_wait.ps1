@@ -211,7 +211,7 @@ $fields = @(
     'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt RecoveryPersistSeconds'
     'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked midRunHydrateLockedPlayer MidRunHydrateInput'
     'localGhostSpeed ghostExploredRooms coopLives coopLifeSendTimer coopLifeRevision receivedCoopLifeRevision hasCoopLifeRevision'
-    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback localRecoveryStart localLifePhase activeFloorDifficultyRules'
+    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState activeFloorDifficultyRules'
     'MsgCoopLife CoopLifeRecordSize RecoverySeconds'
     'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
     'LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering'
@@ -228,6 +228,20 @@ $methods = @(
 ) -split ' '
 $ids = @(
     foreach ($field in $fields) { "F:$type.$field" }
+    # A historical lifecycle overlay can still supply the original scalar fields.
+    if ($LifecycleRevision -and [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId(
+        "F:$type.localDowned", $index.Compilation).Length) {
+        "F:$type.localDowned"
+        "F:$type.localLifePhase"
+        "F:$type.localRecoveryStart"
+    } else {
+        "F:$type.localLifeState"
+        "P:$type.localDowned"
+        "P:$type.localLifePhase"
+        "P:$type.localRecoveryStart"
+    }
+    "T:$type.IdentityRosterCore"
+    "F:$type.identityRosterCore"
     "T:$type.ReconnectWait"
     "T:$type.SessionWireBits"
     "T:$type.CoopLife"
@@ -238,6 +252,9 @@ $ids = @(
     }
 )
 $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;' -MemberIds @(
+    'T:EtgMultiplayer.EtgMultiplayerLocalLifeState'
+    'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore'
+    'T:EtgMultiplayer.LinkState'
     'T:EtgMultiplayer.ProjectileWire'
     'T:EtgMultiplayer.ReadinessPolicy'
     'T:EtgMultiplayer.DifficultyPresetId'

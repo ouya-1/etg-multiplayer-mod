@@ -21,13 +21,11 @@ namespace EtgMultiplayer
         }
         // A Unity sample is consumed once, never converted into a per-frame Animation.Play.
         // Water transitions have their own slot so a shot cannot erase a running dive/surface.
-        private readonly Dictionary<int, MeduziAnimationSample> meduziUnderwaterSamples = new Dictionary<int, MeduziAnimationSample>();
-        private readonly Dictionary<int, MeduziAnimationSample> meduziUnitySamples = new Dictionary<int, MeduziAnimationSample>();
+        private readonly MeduziReplayCore meduziReplayCore = new MeduziReplayCore();
         private readonly Dictionary<int, uint> meduziAnimationSequences = new Dictionary<int, uint>();
         private readonly Dictionary<int, uint> meduziCommandSequences = new Dictionary<int, uint>();
         private readonly HashSet<int> meduziAnimationLogs = new HashSet<int>();
-        private readonly List<int> meduziAnimationExpired = new List<int>();
-        private int meduziAnimationReplayDepth;
+
 
         private sealed class MeduziUnityPoseState
         {
@@ -61,7 +59,7 @@ namespace EtgMultiplayer
         {
             actor = null; id = -1;
             EtgMultiplayerPlugin plugin = Instance;
-            if (animator == null || plugin == null || !plugin.sessionStarted || plugin.meduziAnimationReplayDepth > 0) return false;
+            if (animator == null || plugin == null || !plugin.sessionStarted || plugin.meduziReplayCore.IsReplaying) return false;
             actor = animator.GetComponent<AIActor>();
             return actor != null && actor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833"
                 && plugin.TryFindEnemyActor(actor, out id);
@@ -86,7 +84,7 @@ namespace EtgMultiplayer
         public static void MeduziUnityAnimationSamplePostfix(UnityEngine.Object __instance, GameObject __0, float __1)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || plugin.meduziAnimationReplayDepth > 0 || __instance == null || __0 == null) return;
+            if (plugin == null || !plugin.hosting || plugin.meduziReplayCore.IsReplaying || __instance == null || __0 == null) return;
             AIActor actor = __0.GetComponentInParent<AIActor>();
             int id;
             if (actor == null || actor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833" || !plugin.TryFindEnemyActor(actor, out id)) return;
@@ -107,7 +105,7 @@ namespace EtgMultiplayer
         private static void MeduziCaptureAiAnimation(AIAnimator animator, string name, int kind, bool suppressHitStates, bool played)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || plugin.meduziAnimationReplayDepth > 0 || animator == null || name == null) return;
+            if (plugin == null || !plugin.hosting || plugin.meduziReplayCore.IsReplaying || animator == null || name == null) return;
             AIActor actor = animator.GetComponent<AIActor>(); int id;
             if (actor == null || actor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833" || !plugin.TryFindEnemyActor(actor, out id)) return;
             // This hook also sees idle, death and other AIAnimator users.  Accept only the
@@ -205,7 +203,7 @@ namespace EtgMultiplayer
                 kind = kind, direction = packet[15], time = BitConverter.ToSingle(packet, 16),
                 receivedAt = Time.unscaledTime,
                 name = MeduziUnityName(packet[15]) };
-            meduziUnitySamples[id] = sample;
+            meduziReplayCore.StoreUnity(id, sample);
             AIActor actor;
             if (TryGetBossChildrenActor(id, out actor) && actor != null)
                 TryApplyMeduziAnimation(id, actor, sample);
@@ -231,7 +229,7 @@ namespace EtgMultiplayer
             if (actor == null || actor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833") return false;
             // Expiry drops an unavailable sample; it does not cause a periodic replay.
             if (Time.unscaledTime - sample.receivedAt > 5f) { sample.completed = true; return false; }
-            meduziAnimationReplayDepth++;
+            meduziReplayCore.EnterReplay();
             try
             {
                 if (sample.kind == MeduziPresentationWire.UnityAnimation)
@@ -277,46 +275,16 @@ namespace EtgMultiplayer
                     LogBoth("meduzi animation replay failed: " + exception);
                 return false;
             }
-            finally { meduziAnimationReplayDepth--; }
+            finally { meduziReplayCore.ExitReplay(); }
         }
 
         private void TickMeduziAnimations()
         {
-            TickMeduziAnimationSamples(meduziUnderwaterSamples);
-            TickMeduziAnimationSamples(meduziUnitySamples);
+            meduziReplayCore.TickUnderwater(this);
+            meduziReplayCore.TickUnity(this);
             TickMeduziBodyAnimations();
         }
 
-        private void TickMeduziAnimationSamples(Dictionary<int, MeduziAnimationSample> samples)
-        {
-            foreach (KeyValuePair<int, MeduziAnimationSample> entry in samples)
-            {
-                int id = entry.Key;
-                MeduziAnimationSample sample = entry.Value;
-                AIActor actor;
-                if (!TryGetBossChildrenActor(id, out actor) || actor == null) continue;
-                // This is only a bounded pending-application retry.  Once applied, the native
-                // AIAnimator advances on its own; no PlayUntil* call occurs in this loop.
-                if (!sample.applied) TryApplyMeduziAnimation(id, actor, sample);
-                if (sample.kind != MeduziPresentationWire.UnityAnimation)
-                {
-                    tk2dSpriteAnimator animator = actor.spriteAnimator;
-                    string clip = animator == null || animator.CurrentClip == null ? null : animator.CurrentClip.name;
-                    bool playing = animator != null && animator.IsPlaying(sample.name);
-                    if (sample.applied && clip == sample.name) sample.observedClip = true;
-                    if (sample.applied && sample.observedClip && !playing) sample.completed = true;
-                    if (MeduziAnimationTraceEnabled && Time.unscaledTime - sample.lastTraceAt >= 0.05f)
-                    {
-                        sample.lastTraceAt = Time.unscaledTime;
-                        LogMeduziBodyFrame(id, actor, sample, playing);
-                    }
-                }
-                if (sample.completed || Time.unscaledTime - sample.receivedAt > 5f)
-                    meduziAnimationExpired.Add(id);
-            }
-            for (int i = 0; i < meduziAnimationExpired.Count; i++) samples.Remove(meduziAnimationExpired[i]);
-            meduziAnimationExpired.Clear();
-        }
 
         private void LogMeduziBodyFrame(int id, AIActor actor, MeduziAnimationSample sample)
         {
@@ -385,9 +353,9 @@ namespace EtgMultiplayer
 
         private void ClearMeduziAnimations()
         {
-            meduziUnderwaterSamples.Clear(); meduziUnitySamples.Clear(); meduziAnimationSequences.Clear();
+            meduziReplayCore.ClearSamples(); meduziAnimationSequences.Clear();
             meduziCommandSequences.Clear();
-            meduziAnimationLogs.Clear(); meduziAnimationExpired.Clear(); meduziUnityPoses.Clear();
+            meduziAnimationLogs.Clear(); meduziReplayCore.ClearExpired(); meduziUnityPoses.Clear();
             ClearMeduziBodyAnimations();
         }
     }

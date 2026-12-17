@@ -339,9 +339,7 @@ namespace EtgMultiplayer
         // handler seen.  The plan allows individual overruns "with clear
         // attribution", so the tail of the receive distribution must be
         // explainable rather than mysterious.
-        private long perfSlowReceiveFrames;
-        private double perfWorstHandlerMs;
-        private byte perfWorstHandlerType;
+        private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();
         private long perfDelaySamples;
         private double perfDelayMaxMs;
         private long perfPluginSamples;
@@ -489,9 +487,7 @@ namespace EtgMultiplayer
             perfReceiveSamples = 0;
             perfReceiveMaxMs = 0.0;
             perfReceiveTotalMs = 0.0;
-            perfSlowReceiveFrames = 0;
-            perfWorstHandlerMs = 0.0;
-            perfWorstHandlerType = 0;
+            receiveLatencyCore.Reset();
             slowHandlerSamples.Clear();
             perfDelaySamples = 0;
             perfDelayMaxMs = 0.0;

@@ -6,12 +6,14 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Source($file, $name = 'EtgMultiplayerPlugin', $old = $false) {
     $path = "src/EtgMultiplayer$file.cs"
     if ($old) {
         $raw = (git --no-pager --no-optional-locks -C $root show "023f45f6:$path") -join [Environment]::NewLine
         if ($LASTEXITCODE) { throw "Missing mixed-version baseline: $path" }
-    } else { $raw = [IO.File]::ReadAllText((Join-Path $root $path)) }
+    } else { $raw = [IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$file.cs")) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($raw)
     $type = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name })
     if ($type.Count -ne 1) { throw "Missing $name in $path" }
@@ -68,8 +70,9 @@ $members = @(
     Pick $rooms CaptureGunSoulTopology
     Pick (Source GunSoulWorld) @('GunSoulActiveEnemies','GunSoulRoomShouldReset')
     Pick (Source GunSoulWorldRecovery) @('GunSoulLivePlayerReady','CopyGunSoulFrame')
+    Pick (Source IdentityRosterCore) 'IdentityRosterCore'
     Pick (Source IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
-        'identityRosterMask','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
+        'identityRosterCore','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
     Pick (Source Lifecycle) CoopSlotConnected
     Pick (Source Blanks) FindPeerBySlot
     Pick $drill @('drillRoomHistory','pendingDrillRoomEvents','drillRoomSentSequence',
