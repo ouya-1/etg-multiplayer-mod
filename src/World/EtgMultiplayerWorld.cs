@@ -1128,7 +1128,7 @@ namespace EtgMultiplayer
                 byte[] other = nestedHitReceive[slot];
                 envelopeBorrowBuffers[n] = other != null && other.Length == n ? other : null;
             }
-            HitTicket previous = currentHitAck;
+            HitTicket previous = combatHitScope.Ack;
             byte[] previousBatch = currentHitAckBatch;
             HitTicket[] owners = null;
             int depth = hitAckScratchDepth;
@@ -1138,7 +1138,7 @@ namespace EtgMultiplayer
                 currentHitAckBatch = batch ? data : null;
                 if (batch)
                 {
-                    currentHitAck = default(HitTicket);
+                    combatHitScope.BeginBatchAck();
                     if (hitAckOwners.Count == depth) hitAckOwners.Add(new HitTicket[MaxHitAckRecords]);
                     if (nestedHitAckScratch.Count < depth) nestedHitAckScratch.Add(new byte[24]);
                     owners = hitAckOwners[depth];
@@ -1147,12 +1147,12 @@ namespace EtgMultiplayer
                         owners[i] = CaptureHitAck(BitConverter.ToUInt32(data, 8 + 14 * i));
                     ++hitAckScratchDepth;
                 }
-                else currentHitAck = CaptureHitAck(BitConverter.ToUInt32(data, 8));
+                else combatHitScope.BeginAck(CaptureHitAck(BitConverter.ToUInt32(data, 8)));
                 HandleWorldPacket(data, from);
             }
             finally
             {
-                currentHitAck = previous;
+                combatHitScope.RestoreAck(previous);
                 currentHitAckBatch = previousBatch;
                 hitAckScratchDepth = depth;
                 if (owners != null) Array.Clear(owners, 0, count);

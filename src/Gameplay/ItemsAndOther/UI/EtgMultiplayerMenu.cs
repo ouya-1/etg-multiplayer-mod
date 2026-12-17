@@ -1507,12 +1507,7 @@ namespace EtgMultiplayer
             menuTailState.networkInputMaterial = null;
             networkMainMenu = null;
             // 大厅控件挂在 networkMenu 下，面板销毁后要重建（懒建标志一并复位）。
-            steamBoardControlsBuilt = false;
-            steamBoardSlotBg = null;
-            steamBoardSlotIcon = null;
-            steamBoardSlotName = null;
-            steamBoardSlotRole = null;
-            teamRoomNotice = null;
+            steamBoardCache.ClearForRebuild();
             networkSteamCopyButton = null;
             networkSteamRoomNameInput = null;
             networkSteamRoomRows = null;

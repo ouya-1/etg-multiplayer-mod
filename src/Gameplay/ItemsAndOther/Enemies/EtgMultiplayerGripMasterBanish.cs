@@ -453,10 +453,9 @@ namespace EtgMultiplayer
             owned.Player.CurrentInputState = owned.Input;
             if (owned.Origin != null && owned.Origin != owned.Player.CurrentRoom && owned.Origin.IsSealed)
             {
-                bool wasApplying = applyingNetworkRoom;
-                applyingNetworkRoom = true;
+                bool wasApplying = networkRoomLedger.BeginApply();
                 try { owned.Origin.UnsealRoom(); }
-                finally { applyingNetworkRoom = wasApplying; }
+                finally { networkRoomLedger.RestoreApply(wasApplying); }
             }
             if (gripMasterBanishTailState.ownedGripMasterBanish != owned || !sessionStarted) yield break;
             owned.Finished = true;

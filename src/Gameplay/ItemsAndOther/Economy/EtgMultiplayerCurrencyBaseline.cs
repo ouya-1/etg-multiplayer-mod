@@ -36,7 +36,7 @@ namespace EtgMultiplayer
                 currencyState.coinIncomeProgress.RecordStaleBranch();
                 return;
             }
-            if (generation < coinNamespace && LocalWallet().BranchId.Equals(branch)) return;
+            if (generation < coinNamespaceInstall.Active && LocalWallet().BranchId.Equals(branch)) return;
             ulong commitSeq = BitConverter.ToUInt64(packet, 22);
             long cumulative = BitConverter.ToInt64(packet, 30);
             uint cutRevision = BitConverter.ToUInt32(packet, 38);
@@ -65,13 +65,13 @@ namespace EtgMultiplayer
             // The branch is the host's to name: the wire session, epoch and floor
             // were already checked by the envelope gate, and adopting this branch
             // is what makes every later grant and ACK address one namespace.
-            installingCoinNamespace = generation;
+            coinNamespaceInstall.BeginClientInstall(generation);
             try
             {
                 InstallIncomeBaseline(commitSeq, cumulative, cutRevision, packet, offset, terminalCount,
                     coinOffset, coinCount, branch);
             }
-            finally { installingCoinNamespace = 0; }
+            finally { coinNamespaceInstall.EndClientInstall(); }
         }
 
         private static bool ValidateLiveCoinBaselineRows(byte[] packet, int coinOffset, int coinCount)
@@ -247,7 +247,7 @@ namespace EtgMultiplayer
                 if (BitConverter.ToUInt16(packet, at + 32) == (ushort)(IsClient ? myFloor : hostFloorCounter))
                     liveIds.Add(BitConverter.ToUInt32(packet, at));
             }
-            CoinTerminalLedger source = (replaceCoinNamespace || installingCoinNamespace > coinNamespace)
+            CoinTerminalLedger source = coinNamespaceInstall.NeedsReplacement(replaceCoinNamespace)
                 ? new CoinTerminalLedger() : currencyState.coinTerminals;
             return source.TryPrepareBaseline(terminals, liveIds, cutRevision,
                 coinSnapshotApplying ? (uint?)coinSnapshotRevisionBoundary : null, out prepared);
@@ -264,10 +264,8 @@ namespace EtgMultiplayer
             try
             {
                 currencyState.coinTerminals.InstallPreparedBaseline(prepared);
-                replacingCoinNamespace = replaceCoinNamespace || installingCoinNamespace > coinNamespace;
-                if (replacingCoinNamespace)
+                if (coinNamespaceInstall.ApplyPreparedClientNamespace(replaceCoinNamespace))
                 {
-                    coinNamespace = installingCoinNamespace > 0 ? installingCoinNamespace : 1;
                     currencyState.clientClaims.Clear();
                     foreach (AnnouncedCoin announced in currencyState.announcedCoins.Values)
                     {
@@ -288,7 +286,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                replacingCoinNamespace = false;
+                coinNamespaceInstall.EndCoinStateInstall();
                 // A previously ready barrier is latched; incomplete replacement
                 // must revoke it as well as clearing the per-domain flags.
                 if (!currencyState.liveCoinsInstalled && recoveryReadiness.GameplayAllowed)
@@ -333,12 +331,12 @@ namespace EtgMultiplayer
                 // Baselines are sequenced against each other. For an equal
                 // revision the snapshot follows the spawn, but a newer spawn
                 // may already have arrived while this snapshot was in flight.
-                bool keepPose = !replacingCoinNamespace && existing != null && existing.revision > revision;
+                bool keepPose = !coinNamespaceInstall.IsReplacing && existing != null && existing.revision > revision;
                 if (keepPose) revision = existing.revision;
                 bool suppressMeta = MetaCoinRules.ShouldSuppressClientMetaReplica(currencyState.localCollectedMetaCoins.Contains(coinId));
                 // Native meta pickup removes the display, not its grounded row.
                 // Keep its newer pose clock, but still validate and admit the row.
-                if (suppressMeta && !replacingCoinNamespace && revision != 0u)
+                if (suppressMeta && !coinNamespaceInstall.IsReplacing && revision != 0u)
                     revision = Math.Max(revision, currencyState.coinTerminals.RevisionOf(coinId));
                 if (!currencyState.coinTerminals.InstallGroundedPose(coinId, revision))
                 {
@@ -411,7 +409,7 @@ namespace EtgMultiplayer
             {
                 if (pair.Value.phase != CoinPhaseGrounded) continue;
                 if (keep.Contains(pair.Key)) continue;
-                if (!replacingCoinNamespace && coinSnapshotApplying
+                if (!coinNamespaceInstall.IsReplacing && coinSnapshotApplying
                     && pair.Value.revision > coinSnapshotRevisionBoundary) continue;
                 if (stale == null) stale = new List<uint>();
                 stale.Add(pair.Key);
@@ -488,7 +486,7 @@ namespace EtgMultiplayer
                 new StatsBytes { U16 = remainCs }.Put16(packet, offset + 34);
                 offset += CoinBaselineCoinSize;
             }
-            new StatsBytes { U64 = generation == 0 ? coinNamespace : generation }.Put64(packet, offset);
+            new StatsBytes { U64 = generation == 0 ? coinNamespaceInstall.Active : generation }.Put64(packet, offset);
             return packet;
         }
 

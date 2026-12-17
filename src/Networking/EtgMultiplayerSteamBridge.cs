@@ -31,8 +31,8 @@ namespace EtgMultiplayer
         private CSteamID steamHostId;
         private string steamContentHash = "";
         private string steamLastEvent = "none";
-        private string steamLastEnterDetail = "none";
-        private string steamError = "";
+        private readonly SteamRoomDispositionCore steamRoomDisposition = new SteamRoomDispositionCore();
+        private string steamError { get { return steamRoomDisposition.Error; } }
         private string steamAvailabilityReason = "";
 
         private sealed class SteamBridgeState
@@ -91,7 +91,7 @@ namespace EtgMultiplayer
         public long steamPacketsAccepted, steamPacketsRefusedOversize;
         public long steamHostSessions, steamClientBridgesPending;
         // R13.3：业务层之前被 roster 闸门挡下的 Steam 包数（名册外/身份不明）。
-        public long steamUnexpectedPeers;
+        public long steamUnexpectedPeers { get { return steamRoomDisposition.UnexpectedPeers; } }
 
         private static readonly string[] SteamProbeArgs = new string[] { "-etgm-steam-probe" };
         private readonly SteamLobbyCalls<LobbyCreated_t> steamPendingCreates = new SteamLobbyCalls<LobbyCreated_t>();
@@ -173,7 +173,6 @@ namespace EtgMultiplayer
         private SteamSocketsNative steamSocketsNative;
         private ulong steamSocketsContextToken;
         private string steamSocketsFailure = "";
-        private bool pendingSteamRemovedReturnToMenu;
         // 计划 6.2–6.6：Sockets 会话流程的记账。虚拟端口是**两端约定值**、不是 UDP 端口
         // （bridge 头文件写明它不参与 UDP 绑定），本端固定 17（计划 6.2 的建议值）。
         private const int SteamSocketsVirtualPort = 17;
@@ -438,7 +437,7 @@ namespace EtgMultiplayer
             if (steamSocketsTransport != null)
             {
                 try { steamSocketsTransport.Dispose(); }
-                catch (Exception error) { steamError = error.Message; }
+                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
                 steamSocketsTransport = null;
             }
             if (steamSocketsNative != null)
@@ -455,12 +454,12 @@ namespace EtgMultiplayer
                     catch (Exception error)
                     {
                         steamBridgeState.steamSocketsFaulted = true;
-                        steamError = error.Message;
+                        steamRoomDisposition.RecordError(error.Message);
                     }
                     steamSocketsContextToken = 0UL;
                 }
                 try { steamSocketsNative.Dispose(); }
-                catch (Exception error) { steamError = error.Message; }
+                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
                 steamSocketsNative = null;
             }
             steamBridgeState.steamSocketsProbeSummary = "";
@@ -517,13 +516,13 @@ namespace EtgMultiplayer
             // 计划 7.4：正在离开时不再发起新连接（离场/被踢之后的自动重连由恢复流程决定，不由这里抢先）。
             if (steamLobby != null && steamLobby.Phase == SteamLobbyPhase.Leaving)
             {
-                steamError = "the Steam session is leaving; refusing a new connect attempt.";
+                steamRoomDisposition.RecordError("the Steam session is leaving; refusing a new connect attempt.");
                 return false;
             }
             if (!UseSteamTransport()) return false;
             if (steamSocketsTransport == null)
             {
-                steamError = "Steam sockets transport unavailable.";
+                steamRoomDisposition.RecordError("Steam sockets transport unavailable.");
                 SetSteamEvent("transport-not-selected");
                 return false;
             }
@@ -532,14 +531,14 @@ namespace EtgMultiplayer
                 steamSocketsFlow = new SteamConnectFlow(SteamSocketsConnectTimeoutSeconds);
             if (steamSocketsFlow.HasActiveAttempt)
             {
-                steamError = "a Steam connect attempt is already in flight.";
+                steamRoomDisposition.RecordError("a Steam connect attempt is already in flight.");
                 return false;
             }
             string error = "";
             bool allowIce = SteamSocketsRoomPolicy.AllowFriendIce(steamLobbyId, new CSteamID(host), true);
             if (!steamSocketsRoomPolicy.Configure(steamSocketsTransport, allowIce, out error))
             {
-                steamError = error;
+                steamRoomDisposition.RecordError(error);
                 return false;
             }
             steamSocketsOperation++;
@@ -547,7 +546,7 @@ namespace EtgMultiplayer
             long attempt = steamSocketsFlow.Begin(host, steamSocketsOperation, recovering, out error);
             if (attempt == 0L)
             {
-                steamError = "Steam connect was not started: " + error;
+                steamRoomDisposition.RecordError("Steam connect was not started: " + error);
                 return false;
             }
             steamSocketsAttempt = attempt;
@@ -556,14 +555,14 @@ namespace EtgMultiplayer
                 attempt, out pending, out error))
             {
                 steamSocketsFlow.Fail(attempt, "connect-refused");
-                steamError = "Steam connect failed: " + error;
+                steamRoomDisposition.RecordError("Steam connect failed: " + error);
                 return false;
             }
             // 计划 7.1：拿到有效句柄才记 deadline，此时仍在 Connecting，**不**算完成。
             if (!steamSocketsFlow.RecordPeer(attempt, pending, Time.realtimeSinceStartup, out error))
             {
                 steamSocketsFlow.Fail(attempt, "peer-not-recorded");
-                steamError = "Steam connect failed: " + error;
+                steamRoomDisposition.RecordError("Steam connect failed: " + error);
                 return false;
             }
             // R05（细则 §6.1）：完成绑定必须核验"连到的就是这个 host"，所以发起时先记下预期值。
@@ -589,7 +588,7 @@ namespace EtgMultiplayer
                 : "Steam connect failed: " + reason;
             if (recovering)
             {
-                steamError = message;
+                steamRoomDisposition.RecordError(message);
                 // D1-P0-3: invalidate cached lobby membership and request fresh lobby data so asymmetric
                 // host-side member-left is detected on the next reconnect tick instead of looping socket-only.
                 steamMembershipRefreshAt = -1f;
@@ -610,7 +609,7 @@ namespace EtgMultiplayer
             }
             if (steamLobby != null) steamLobby.NoteTransportOpened(false, reason);
             LeaveSteamLobby(reason);
-            steamError = message;
+            steamRoomDisposition.RecordError(message);
             SetSteamEvent("transport-failed:" + reason);
             LogBoth(steamError);
         }
@@ -679,7 +678,7 @@ namespace EtgMultiplayer
                             && !GameManager.Instance.IsFoyer)
                         {
                             if (GameManager.Instance.IsLoadingLevel)
-                                pendingSteamRemovedReturnToMenu = true;
+                                steamRoomDisposition.DeferMenuReturn();
                             else
                             {
                                 if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
@@ -690,7 +689,7 @@ namespace EtgMultiplayer
                     }
                 }
                 UninstallSteamBridge();
-                steamError = error;
+                steamRoomDisposition.RecordError(error);
                 SetSteamEvent("sockets-pump-failed");
                 LogBoth("Steam sockets pump failed; the sockets backend stays latched off until an explicit retry "
                     + "or a mod reload: " + error);
@@ -1032,7 +1031,7 @@ namespace EtgMultiplayer
             // 唯一例外是 `RetryFaultedSteamSockets()` 先清闩锁再调用。
             if (steamBridgeState.steamSocketsFaulted)
             {
-                steamError = "Steam sockets backend is faulted; an explicit retry or a mod reload is required.";
+                steamRoomDisposition.RecordError("Steam sockets backend is faulted; an explicit retry or a mod reload is required.");
                 SetSteamEvent("sockets-faulted");
                 return;
             }
@@ -1077,7 +1076,7 @@ namespace EtgMultiplayer
                     + " callbacks=lobby-created/lobby-enter/join-requested/rich-presence-join/chat-update"
                     + (SelectedSteamBackendKind() == SteamBackendKind.Sockets
                         ? "+sockets-context" : "/p2p-request/p2p-fail"));
-                steamError = "";
+                steamRoomDisposition.ClearError();
             }
             catch (Exception error)
             {
@@ -1087,7 +1086,7 @@ namespace EtgMultiplayer
                 steamBridgeInstalled = true;
                 if (steamAvailabilityReason != SteamGameBridge.InstallFailure) steamAvailabilityReason = "bridge-install-failed";
                 steamBridgeState.steamAvailabilityRetryAt = Time.unscaledTime + 5f;
-                steamError = SteamAvailabilityDetail();
+                steamRoomDisposition.RecordError(SteamAvailabilityDetail());
                 SetSteamEvent("install-failed:" + error.Message);
                 LogBoth("Steam lobby bridge install failed: " + error.Message);
             }
@@ -1098,7 +1097,7 @@ namespace EtgMultiplayer
             cachedOwnSteamId = 0UL;
             cachedOwnSteamIdText = "";
             try { steamRoomPresence.Uninstall(); }
-            catch (Exception error) { steamError = error.Message; }
+            catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
             CancelSteamMembershipRecovery();
             CancelSteamDirectory();
             directoryLocations.Dispose();
@@ -1112,13 +1111,13 @@ namespace EtgMultiplayer
                 if (steamBridgeState.steamSessionRequest != null) steamBridgeState.steamSessionRequest.Unregister();
                 if (steamBridgeState.steamSessionFail != null) steamBridgeState.steamSessionFail.Unregister();
             }
-            catch (Exception error) { steamError = error.Message; }
+            catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
             steamBridgeState.steamJoinRequested = null; steamBridgeState.steamChatUpdate = null;
             steamBridgeState.steamSessionRequest = null; steamBridgeState.steamSessionFail = null;
             // Sockets 后端关闭 context，但已验证的 DLL 保持进程常驻。
             // 计划 7.4 第 7 步：逐步隔离——某一步抛异常不许跳过后面的清理。
             try { UninstallSteamSocketsBackend(); }
-            catch (Exception error) { steamError = error.Message; }
+            catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
             if (steamTransport != null)
             {
                 if (ReferenceEquals(activeTransport, steamTransport))
@@ -1127,7 +1126,7 @@ namespace EtgMultiplayer
                     activeTransportKind = TransportKind.None;
                 }
                 try { steamTransport.Dispose(); }
-                catch (Exception error) { steamError = error.Message; }
+                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
                 steamTransport = null;
             }
             // R05（细则 §6.1）：卸载 = 这一局彻底结束，绑定与在途尝试的 host/peer 一并清零。
@@ -1159,18 +1158,18 @@ namespace EtgMultiplayer
             if (steamLobby == null) return false;
             if (!steamLobby.SteamEntryAvailable)
             {
-                steamError = SteamAvailabilityDetail();
+                steamRoomDisposition.RecordError(SteamAvailabilityDetail());
                 SetSteamEvent("unavailable");
                 return false;
             }
             if (visibility == SteamRoomVisibility.Unselected || SteamRoomText.Clean(name, 64).Length == 0)
-            { steamError = MenuText("Choose public or friends only.", "请选择公开或仅好友可见。"); return false; }
+            { steamRoomDisposition.RecordError(MenuText("Choose public or friends only.", "请选择公开或仅好友可见。")); return false; }
             if (visibility == SteamRoomVisibility.Public && SelectedSteamBackendKind() != SteamBackendKind.Sockets)
-            { steamError = MenuText("Legacy P2P supports friends-only rooms.", "Legacy P2P 仅支持好友房。"); return false; }
+            { steamRoomDisposition.RecordError(MenuText("Legacy P2P supports friends-only rooms.", "Legacy P2P 仅支持好友房。")); return false; }
             if (hosting || HasManualPeer || sessionStarted || steamPendingCreates.Count >= 4
                 || steamLobby.Phase != SteamLobbyPhase.Idle) return false;
             uint content = LocalContentFingerprint();
-            if (content == 0) { steamError = MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。"); return false; }
+            if (content == 0) { steamRoomDisposition.RecordError(MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。")); return false; }
             steamContentHash = content.ToString("X8", CultureInfo.InvariantCulture);
             steamRoomName = SteamRoomText.Clean(name, 64);
             steamRoomVisibility = visibility;
@@ -1195,7 +1194,7 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 if (result != null) result.Cancel();
-                steamError = error.Message;
+                steamRoomDisposition.RecordError(error.Message);
                 steamLobby.HandleLobbyCreated(steamOperation, false, "");
                 SetSteamEvent("create-call-failed:" + error.Message);
                 return false;
@@ -1227,7 +1226,7 @@ namespace EtgMultiplayer
             if (!PublishSteamMetadata(steamLobbyId))
             {
                 LeaveSteamLobby("publish-failed");
-                steamError = MenuText("Room publication failed. Please retry.", "房间发布失败，请重试。");
+                steamRoomDisposition.RecordError(MenuText("Room publication failed. Please retry.", "房间发布失败，请重试。"));
                 return;
             }
             SetSteamEvent("lobby-ready");
@@ -1287,7 +1286,7 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 steamMetadataFailed++;
-                steamError = error.Message;
+                steamRoomDisposition.RecordError(error.Message);
                 SetSteamEvent("metadata-exception:" + error.Message);
                 return false;
             }
@@ -1367,11 +1366,11 @@ namespace EtgMultiplayer
 
         public bool BeginSteamJoinLobby(string lobbyId)
         {
-            steamError = ""; // 重试先清掉上一次的失败提示
+            steamRoomDisposition.ClearError(); // 重试先清掉上一次的失败提示
             InstallSteamBridge();
             if (steamLobby == null || !steamLobby.SteamEntryAvailable)
             {
-                steamError = SteamAvailabilityDetail();
+                steamRoomDisposition.RecordError(SteamAvailabilityDetail());
                 SetSteamEvent("unavailable");
                 return false;
             }
@@ -1384,13 +1383,13 @@ namespace EtgMultiplayer
                 || !SteamJoinTargets.IsLobbySteamId(parsed)
                 || !(targetLobby = new CSteamID(parsed)).IsLobby())
             {
-                steamError = MenuText("Invalid Steam room ID. Paste a Steam lobby ID (not a user SteamID).",
-                    "无效的 Steam 房间号，请粘贴 Steam 房间 ID（而非个人 SteamID）。");
+                steamRoomDisposition.RecordError(MenuText("Invalid Steam room ID. Paste a Steam lobby ID (not a user SteamID).",
+                    "无效的 Steam 房间号，请粘贴 Steam 房间 ID（而非个人 SteamID）。"));
                 SetSteamEvent("bad-lobby-id");
                 return false;
             }
             uint content = LocalContentFingerprint();
-            if (content == 0) { steamError = MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。"); return false; }
+            if (content == 0) { steamRoomDisposition.RecordError(MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。")); return false; }
             steamContentHash = content.ToString("X8", CultureInfo.InvariantCulture);
             steamOperation = steamLobby.BeginJoinLobby(value);
             SteamLobbyCalls<LobbyEnter_t>.Slot result = null;
@@ -1409,7 +1408,7 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 if (result != null) result.Cancel();
-                steamError = error.Message;
+                steamRoomDisposition.RecordError(error.Message);
                 steamLobby.HandleLobbyEnter(steamOperation, false, "", "", 0,
                     WireProtocol.CompatibilityRevision, RecoveryFormat, steamContentHash, ActiveSteamTransportCapability);
                 SetSteamEvent("join-call-failed:" + error.Message);
@@ -1432,8 +1431,7 @@ namespace EtgMultiplayer
             string lobbyId = result.m_ulSteamIDLobby.ToString(CultureInfo.InvariantCulture);
             string metadata = ok ? SteamMatchmaking.GetLobbyData(lobby, SteamLobbyMetadata.Key) : "";
             int members = ok ? SteamMatchmaking.GetNumLobbyMembers(lobby) : 0;
-            steamLastEnterDetail = "response=" + result.m_EChatRoomEnterResponse + " locked="
-                + (result.m_bLocked ? 1 : 0) + " io=" + (ioFailure ? 1 : 0) + " members=" + members;
+            steamRoomDisposition.RecordEnterResult(result.m_EChatRoomEnterResponse, result.m_bLocked, ioFailure, members);
             LogBoth("Steam lobby enter callback: response=" + result.m_EChatRoomEnterResponse + " io=" + ioFailure
                 + " lobby=" + lobbyId + " members=" + members + " gen=" + steamOperation);
             if (steamLobby == null) return;
@@ -1442,7 +1440,7 @@ namespace EtgMultiplayer
             {
                 SteamMatchmaking.LeaveLobby(lobby);
                 steamLobby.Leave("authority-or-discovery-invalid");
-                steamError = MenuText("Room unavailable or incompatible.", "房间已失效、权限不足或版本不兼容。");
+                steamRoomDisposition.RecordError(MenuText("Room unavailable or incompatible.", "房间已失效、权限不足或版本不兼容。"));
                 return;
             }
             int lobbyCap = ok ? SteamMatchmaking.GetLobbyMemberLimit(lobby) : 0;
@@ -1515,17 +1513,17 @@ namespace EtgMultiplayer
         // 清掉上一局状态，然后由既有的 Hello/握手链路接管（与 IP 路径同一套业务层）。
         private void BeginSteamClientSession(CSteamID host)
         {
-            pendingSteamRemovedReturnToMenu = false;
+            steamRoomDisposition.ClearDeferredMenuReturn();
             if (!UseSteamTransport())
             {
-                steamError = "Steam transport unavailable.";
+                steamRoomDisposition.RecordError("Steam transport unavailable.");
                 SetSteamEvent("transport-not-selected");
                 return;
             }
             PeerHandle target = steamTransport.HandleFor(host);
             if (!target.IsValid)
             {
-                steamError = "Steam peer handle unavailable.";
+                steamRoomDisposition.RecordError("Steam peer handle unavailable.");
                 SetSteamEvent("transport-no-handle");
                 return;
             }
@@ -1551,14 +1549,14 @@ namespace EtgMultiplayer
         // 默认开启 Steam + 局域网双通道（Hybrid），若 UDP 不可用则自动退回纯 Steam。
         private bool BeginSteamHostSession()
         {
-            pendingSteamRemovedReturnToMenu = false;
+            steamRoomDisposition.ClearDeferredMenuReturn();
             if (hosting && UsesSteamTransport) return true;
             if (!UseHybridHostTransport()) return false;
             string listenError = "";
             if (!BeginSteamHostListener(out listenError))
             {
                 // 计划 6.2：创建失败 ⇒ 不显示房间可加入、不留下 half-open 的主机状态。
-                steamError = "Steam host session refused: " + listenError;
+                steamRoomDisposition.RecordError("Steam host session refused: " + listenError);
                 SetSteamEvent("host-listen-failed");
                 LogBoth(steamError);
                 return false;
@@ -1611,11 +1609,11 @@ namespace EtgMultiplayer
                 case SteamJoinDecision.RequiresExplicitLeave:
                     SetSteamNotice(MenuText("Already in a session: leave multiplayer before accepting an invite.",
                         "已在一局里：请先退出联机再接受邀请。"), 10f);
-                    steamError = MenuText("Leave the current session before accepting an invite.",
-                        "\u5df2\u5728\u4e00\u5c40\u91cc\uff1a\u8bf7\u5148\u9000\u51fa\u8054\u673a\u518d\u63a5\u53d7\u9080\u8bf7\u3002");
+                    steamRoomDisposition.RecordError(MenuText("Leave the current session before accepting an invite.",
+                        "\u5df2\u5728\u4e00\u5c40\u91cc\uff1a\u8bf7\u5148\u9000\u51fa\u8054\u673a\u518d\u63a5\u53d7\u9080\u8bf7\u3002"));
                     break;
                 case SteamJoinDecision.RefusedUnavailable:
-                    steamError = MenuText("Steam is unavailable.", "Steam \u4e0d\u53ef\u7528\u3002");
+                    steamRoomDisposition.RecordError(MenuText("Steam is unavailable.", "Steam \u4e0d\u53ef\u7528\u3002"));
                     break;
                 default:
                     // 排队成功：告诉玩家"邀请收到了、正在进入房间"，而不是让邀请石沉大海。
@@ -1661,14 +1659,14 @@ namespace EtgMultiplayer
                     ReleaseRecoveryProtection();
                     ResetLocalSessionState();
                     LeaveSteamLobby("removed-from-lobby");
-                    steamError = MenuText("Removed from the Steam room.", "已被移出 Steam 房间。");
+                    steamRoomDisposition.RecordError(MenuText("Removed from the Steam room.", "已被移出 Steam 房间。"));
                     connectionState.SetLinkError(MenuText("Removed from the Steam room.", "已被移出 Steam 房间。"));
                     if (wasInRun && GameManager.HasInstance && GameManager.Instance != null
                         && !GameManager.Instance.IsFoyer)
                     {
                         if (GameManager.Instance.IsLoadingLevel)
                         {
-                            pendingSteamRemovedReturnToMenu = true;
+                            steamRoomDisposition.DeferMenuReturn();
                         }
                         else
                         {
@@ -1708,7 +1706,7 @@ namespace EtgMultiplayer
                     LogBoth("Steam lobby owner changed to " + ownerId + "; gameplay authority kept=" + authorityKept);
                 }
             }
-            catch (Exception error) { steamError = error.Message; }
+            catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
         }
 
         public bool SteamInviteFriends()
@@ -1726,7 +1724,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                steamError = error.Message;
+                steamRoomDisposition.RecordError(error.Message);
                 SetSteamEvent("invite-failed:" + error.Message);
                 return false;
             }
@@ -1877,7 +1875,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                steamError = error.Message;
+                steamRoomDisposition.RecordError(error.Message);
                 steamRosterText = "";
             }
         }
@@ -1981,7 +1979,7 @@ namespace EtgMultiplayer
         // 只对"已经有房间"的会话有效；没有房间时明确说清楚，而不是静默失败。
         public bool SteamInviteFromGame()
         {
-            steamError = "";
+            steamRoomDisposition.ClearError();
             if (!SteamHasLobby)
             {
                 SetSteamNotice(MenuText("No Steam room in this session.",
@@ -2010,7 +2008,7 @@ namespace EtgMultiplayer
         public void LeaveSteamLobby(string reason)
         {
             CancelSteamMembershipRecovery();
-            steamError = ""; // 主动离开不是错误；catch 里的真异常仍会写回
+            steamRoomDisposition.ClearError(); // 主动离开不是错误；catch 里的真异常仍会写回
             if (steamLobby == null) return;
             ClearSteamParticipantBindings();
             // 计划 7.4 第 2 步：本地权限在上一步**已经**撤销，不等任何 Lobby 回执；主机离场前再尽量
@@ -2018,7 +2016,7 @@ namespace EtgMultiplayer
             if (steamLobbyId.m_SteamID != 0UL && SteamIsHostSide())
             {
                 try { SteamMatchmaking.SetLobbyJoinable(steamLobbyId, false); }
-                catch (Exception error) { steamError = error.Message; }
+                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
                 // Steam may transfer this lobby to another owner when we leave.
                 try { SteamMatchmaking.DeleteLobbyData(steamLobbyId, SteamLobbyMetadata.PingLocationKey); }
                 catch (Exception) { } // Removing display data must never prevent LeaveLobby.
@@ -2026,12 +2024,12 @@ namespace EtgMultiplayer
             // 计划 7.4 第 7 步：清理逐步隔离——前一步抛异常不允许跳过后面的清理。
             // 先关传输会话再退 Steam Lobby，减少对端先收到 LobbyChatUpdate_t 拒收尾包的竞态。
             try { CloseSteamTransportSessions(); }
-            catch (Exception error) { steamError = error.Message; }
+            catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
             try
             {
                 if (steamLobbyId.m_SteamID != 0UL) SteamMatchmaking.LeaveLobby(steamLobbyId);
             }
-            catch (Exception error) { steamError = error.Message; }
+            catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
             steamLeaves++;
             steamLobbyId = default(CSteamID);
             steamOperation = -1;
@@ -2085,7 +2083,7 @@ namespace EtgMultiplayer
                 {
                     if (GameManager.Instance.IsLoadingLevel)
                     {
-                        pendingSteamRemovedReturnToMenu = true;
+                        steamRoomDisposition.DeferMenuReturn();
                     }
                     else
                     {
@@ -2150,12 +2148,12 @@ namespace EtgMultiplayer
 
         private void TickSteamBridge(float dt)
         {
-            if (pendingSteamRemovedReturnToMenu && sessionStarted)
-                pendingSteamRemovedReturnToMenu = false;
-            if (pendingSteamRemovedReturnToMenu && !sessionStarted && GameManager.HasInstance && GameManager.Instance != null
+            if (steamRoomDisposition.MenuReturnPending && sessionStarted)
+                steamRoomDisposition.ClearDeferredMenuReturn();
+            if (steamRoomDisposition.MenuReturnPending && !sessionStarted && GameManager.HasInstance && GameManager.Instance != null
                 && !GameManager.Instance.IsLoadingLevel)
             {
-                pendingSteamRemovedReturnToMenu = false;
+                steamRoomDisposition.ClearDeferredMenuReturn();
                 if (!GameManager.Instance.IsFoyer)
                 {
                     if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
@@ -2181,7 +2179,7 @@ namespace EtgMultiplayer
             if (steamOperationDeadline > 0f && Time.unscaledTime >= steamOperationDeadline)
             {
                 LeaveSteamLobby("operation-timeout");
-                steamError = MenuText("Steam request timed out. Please retry.", "Steam 请求超时，请重试。");
+                steamRoomDisposition.RecordError(MenuText("Steam request timed out. Please retry.", "Steam 请求超时，请重试。"));
             }
             SteamQueueColdStartInvite();
             ConsumeSteamDecisions();
@@ -2314,8 +2312,8 @@ namespace EtgMultiplayer
             if (SteamIsHostSide()) return;
             if (!IsActualSteamMember(steamLobby.HostSteamId))
             {
-                steamError = MenuText("Waiting for the original room host.",
-                    "正在等待原房主恢复连接。");
+                steamRoomDisposition.RecordError(MenuText("Waiting for the original room host.",
+                    "正在等待原房主恢复连接。"));
                 double next;
                 if (!steamLobby.BeginReconnect(now, out next)) LeaveSteamLobby("reconnect-exhausted");
                 return;
@@ -2380,13 +2378,13 @@ namespace EtgMultiplayer
                     string error;
                     if (steamTransport != null) steamTransport.Accept(request.m_steamIDRemote, out error);
                 }
-                catch (Exception error) { steamError = error.Message; }
+                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
                 steamPacketsAccepted++;
                 SetSteamEvent("p2p-session-accepted");
                 LogBoth("Steam P2P session request accepted from " + sender);
                 return;
             }
-            steamError = "unexpected-peer:" + sender;
+            steamRoomDisposition.RecordError("unexpected-peer:" + sender);
             SetSteamEvent("p2p-session-refused");
             LogBoth("Steam P2P session request REFUSED from " + sender
                 + " (not in the expected roster of this lobby).");
@@ -2413,7 +2411,7 @@ namespace EtgMultiplayer
             // （已进局的 P2P 断开由断线/恢复横幅负责，不在这里重复弹）。
             string reason = MenuText("Steam P2P connection failed (error " + failure.m_eP2PSessionError + ").",
                 "Steam P2P 连接失败（错误 " + failure.m_eP2PSessionError + "）。");
-            steamError = reason;
+            steamRoomDisposition.RecordError(reason);
             if (!sessionStarted) SetSteamNotice(reason, 8f);
         }
 
@@ -2663,7 +2661,7 @@ namespace EtgMultiplayer
                 {
                     RegisterSteamProbe("join-missing-phase", SteamLobbySession.PhaseName(steamLobby.Phase));
                     RegisterSteamProbe("join-missing-reason", steamLobby.LastReason);
-                    RegisterSteamProbe("join-missing-detail", steamLastEnterDetail);
+                    RegisterSteamProbe("join-missing-detail", steamRoomDisposition.LastEnterDetail);
                     FinishSteamProbe("done");
                 }
                 return;

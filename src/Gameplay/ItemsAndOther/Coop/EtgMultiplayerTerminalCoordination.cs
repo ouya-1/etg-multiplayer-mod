@@ -93,7 +93,7 @@ namespace EtgMultiplayer
                     convictEndingReplay = null;
                 }
             }
-            if (finalSettlementPacket != null && !settlementFinalized) ApplyReceivedSettlement();
+            if (settlementDisplay.HasPacket && !settlementFinalized) ApplyReceivedSettlement();
         }
 
         private void TickTerminalCoordination()
@@ -111,9 +111,7 @@ namespace EtgMultiplayer
             terminalSettlementPhase = 0;
             if (IsClient)
             {
-                finalSettlementPacket = null;
-                settlementPending = false;
-                settlementFinalized = false;
+                settlementDisplay.ResetClientTerminal();
             }
         }
     }

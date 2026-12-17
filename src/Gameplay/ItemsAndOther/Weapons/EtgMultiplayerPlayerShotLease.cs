@@ -24,7 +24,44 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PlayerShotOwnerLease> playerShotOwners =
             new Dictionary<int, PlayerShotOwnerLease>();
         private object playerShotLifetime = new object();
-        private PlayerShotOwnerLease localPlayerShotOwner;
+        private readonly PlayerShotSourceClockCore playerShotSourceClock = new PlayerShotSourceClockCore();
+        private PlayerShotOwnerLease localPlayerShotOwner { get { return playerShotSourceClock.LocalLease; } }
+
+        private sealed class PlayerShotSourceClockCore
+        {
+            private PlayerShotOwnerLease localPlayerShotOwner;
+            private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies, sourceClockRelocations;
+
+            internal PlayerShotOwnerLease LocalLease { get { return localPlayerShotOwner; } }
+            internal long NetGaps { get { return sourceClockNetGaps; } }
+            internal long SourceStalls { get { return sourceClockSourceStalls; } }
+            internal long Anomalies { get { return sourceClockAnomalies; } }
+            internal long Relocations { get { return sourceClockRelocations; } }
+
+            internal void BindLocalLease(Guid session, uint epoch, int floor, int slot, uint binding,
+                object lifetime, bool client, PeerHandle host)
+            {
+                localPlayerShotOwner = new PlayerShotOwnerLease { session = session, epoch = epoch,
+                    floor = floor, slot = slot, binding = binding, lifetime = lifetime, client = client, host = host };
+            }
+
+            internal void RevokeLocalLease() { localPlayerShotOwner = null; }
+
+            internal void RecordGap(byte kind)
+            {
+                if (kind == 1) sourceClockNetGaps++;
+                else if (kind == 2) sourceClockSourceStalls++;
+            }
+
+            internal void RecordAnomaly() { sourceClockAnomalies++; }
+            internal void RecordRelocation() { sourceClockRelocations++; }
+
+            internal void ResetCounters()
+            {
+                sourceClockNetGaps = sourceClockSourceStalls = sourceClockAnomalies = 0;
+                sourceClockRelocations = 0;
+            }
+        }
 
         private static bool IsCompletePlayerShotPacket(byte[] data, bool ending, int offset = 0, int length = -1)
         {
@@ -176,9 +213,8 @@ namespace EtgMultiplayer
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
             pendingPlayerShotEnds.Clear();
-            localPlayerShotOwner = new PlayerShotOwnerLease { session = wireSessionId,
-                epoch = sessionEpoch, floor = floor, slot = slot, binding = binding,
-                lifetime = playerShotLifetime, client = IsClient, host = manualPeer };
+            playerShotSourceClock.BindLocalLease(wireSessionId, sessionEpoch, floor, slot, binding,
+                playerShotLifetime, IsClient, manualPeer);
             playerShotTimer = 0f;
             return true;
         }
@@ -236,8 +272,6 @@ namespace EtgMultiplayer
         private const int SourceClockTraceCapacity = 512;
         private readonly EtgMultiplayerSourceClockDiagnosticsCore sourceClockDiagnostics =
             new EtgMultiplayerSourceClockDiagnosticsCore(SourceClockTraceCapacity);
-        private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies;
-        private long sourceClockRelocations;
 
         private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
             float displayTime, byte mode, byte flags)
@@ -260,8 +294,8 @@ namespace EtgMultiplayer
             if (!SourceClock.Diag) return;
             float now = Time.unscaledTime;
             if (!sourceClockDiagnostics.TryBeginLog(now)) return;
-            LogBoth("[source-clock] netGaps=" + sourceClockNetGaps + " sourceStalls=" + sourceClockSourceStalls
-                + " anomalies=" + sourceClockAnomalies + " relocations=" + sourceClockRelocations
+            LogBoth("[source-clock] netGaps=" + playerShotSourceClock.NetGaps + " sourceStalls=" + playerShotSourceClock.SourceStalls
+                + " anomalies=" + playerShotSourceClock.Anomalies + " relocations=" + playerShotSourceClock.Relocations
                 + " extrapFrames=" + sourceClockDiagnostics.ExtrapFrames + " holdFrames=" + sourceClockDiagnostics.HoldFrames
                 + " recoverFrames=" + sourceClockDiagnostics.RecoverFrames + " shapeRejected=" + projectilesState.projectileSnapshotShapeRejected
                 + " legacy=" + (SourceClock.Legacy ? 1 : 0)

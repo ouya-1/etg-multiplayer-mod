@@ -472,7 +472,7 @@ namespace EtgMultiplayer
                     CompleteGunSoulWorldRecovery();
                     ReleaseRecoveryProtection();
                     MarkClientRecoveryDirty();
-                    clientRecoveryTimer = 0f;
+                    clientRecoveryProgress.RequestPersistence();
                 }
                 return;
             }

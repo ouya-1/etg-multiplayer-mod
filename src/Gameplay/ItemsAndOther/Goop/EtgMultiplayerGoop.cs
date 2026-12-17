@@ -529,9 +529,9 @@ namespace EtgMultiplayer
         {
             ClearGoopBaselineSender();
             AbandonGoopBaselineAssembly();
-            clientGoopBaselineNewestId = 0;
+            baselineReceipts.ClearClientFloor();
             clientGoopBaselineVerifiedIds.Clear();
-            goopBaselineAppliedReceipt = null;
+            baselineReceipts.ForgetApplied();
             goopBaselineSentAggregates.Clear();
             goopBaselineSentOrder.Clear();
         }
@@ -549,9 +549,9 @@ namespace EtgMultiplayer
             goopState.Capture.ResetOpIds();
             goopState.appliedGoopOpIds.Clear();
             goopState.appliedGoopOpOrder.Clear();
-            hostGoopBaselineId = 0;
+            baselineReceipts.ResetHostSession();
             goopState.Capture.ResetWireSequences();
-            goopBaselineAppliedReceipt = null;
+            baselineReceipts.ForgetApplied();
             goopState.Capture.ForgetLiveSequence();
             goopState.Repair.DiscardResidual();
         }

@@ -1066,8 +1066,7 @@ namespace EtgMultiplayer
                 ClearBossDeathView();
                 ClearCoopPastDuel();
                 victorySettlementRequested = false;
-                settlementPending = false;
-                settlementFinalized = false;
+                settlementDisplay.BeginNextPast();
 
                 BraveCameraUtility.OverrideAspect = null;
                 if (Minimap.HasInstance && Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = false;

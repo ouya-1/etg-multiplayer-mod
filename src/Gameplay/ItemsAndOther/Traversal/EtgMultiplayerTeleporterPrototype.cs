@@ -178,11 +178,10 @@ namespace EtgMultiplayer
                 && target.area.PrototypeRoomNormalSubcategory == PrototypeDungeonRoom.RoomNormalSubCategory.COMBAT)
                 && !target.area.IsProceduralRoom) yield break;
             if (!target.HasActiveEnemies(RoomHandler.ActiveEnemyType.All)) yield break;
-            int previousSlot = applyingEffectSlot;
-            string previousCause = applyingEffectCause;
+            CombatHitScopeCore.EffectFrame previousEffect = combatHitScope.CaptureEffect();
             uint previousOrdinal = teleporterTelefragOrdinal;
-            applyingEffectSlot = slot;
-            applyingEffectCause = "profile=7 item=" + item.PickupObjectId + " ordinal=" + ordinal;
+            combatHitScope.BeginEffect(slot);
+            combatHitScope.DescribeEffect("profile=7 item=" + item.PickupObjectId + " ordinal=" + ordinal);
             teleporterTelefragOrdinal = ordinal;
             try
             {
@@ -190,8 +189,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                applyingEffectSlot = previousSlot;
-                applyingEffectCause = previousCause;
+                combatHitScope.RestoreEffect(previousEffect);
                 teleporterTelefragOrdinal = previousOrdinal;
             }
         }

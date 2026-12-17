@@ -59,9 +59,9 @@ namespace EtgMultiplayer
                 Dungeonator.RoomHandler room = (gm != null && gm.PrimaryPlayer != null) ? gm.PrimaryPlayer.CurrentRoom : null;
                 if (room != null)
                 {
-                    applyingNetworkRoom = true;
+                    networkRoomLedger.BeginApply();
                     try { if (sealedNow) room.SealRoom(); else room.UnsealRoom(); }
-                    finally { applyingNetworkRoom = false; }
+                    finally { networkRoomLedger.RestoreApply(false); }
                 }
                 LogBoth("Host " + (sealedNow ? "SEALED" : "UNSEALED") + " the room - following.");
             }

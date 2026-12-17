@@ -1239,13 +1239,12 @@ namespace EtgMultiplayer
             {
                 if (!playerShotSourceOffset[slot].Observe(sourceMillis, receivedAt, sequence))
                 {
-                    sourceClockAnomalies++;
+                    playerShotSourceClock.RecordAnomaly();
                     return false;
                 }
                 // #246 分类计数：源端停顿与网络缺口分开（只读；有界日志见 SourceClockDiagLog）。
                 byte gapKind = playerShotSourceOffset[slot].Classify(sourceMillis, receivedAt);
-                if (gapKind == 1) sourceClockNetGaps++;
-                else if (gapKind == 2) sourceClockSourceStalls++;
+                playerShotSourceClock.RecordGap(gapKind);
                 mappedSource = playerShotSourceOffset[slot].Map(sourceMillis);
             }
             acceptedRows.receivedAt = receivedAt;
@@ -1343,7 +1342,7 @@ namespace EtgMultiplayer
                     if (!firstSample && SourceClock.IsFutureSampleAnomaly(mappedSource, shot.clock.DisplayTime, receivedAt))
                     {
                         shot.clock.Anomaly();
-                        sourceClockAnomalies++;
+                        playerShotSourceClock.RecordAnomaly();
                         continue;
                     }
                 }
@@ -2510,7 +2509,7 @@ namespace EtgMultiplayer
             playerShotOwners.Clear();
             // #246：会话/owner 变更后源时钟 offset 必须重新播种（前 8 包）。
             for (int i = 0; i < playerShotSourceOffset.Length; i++) playerShotSourceOffset[i].Reset();
-            localPlayerShotOwner = null;
+            playerShotSourceClock.RevokeLocalLease();
             localPlayerShots.Clear();
             pendingPlayerShotReplays.Clear();
             ClearAllEndedTeammateShots();

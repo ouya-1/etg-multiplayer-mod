@@ -210,7 +210,7 @@ namespace EtgMultiplayer
                 }
             }
             activeZoomLeases = 0;
-            bossCombatViewLeaseApplied = false;
+            bossRoomViewLease.ResetCombatView();
             clientMechCameraApplied = false;
             cameraZoomState.hasAppliedZoomLease = false;
             cameraZoomState.hasAppliedCurrentZoomLease = false;

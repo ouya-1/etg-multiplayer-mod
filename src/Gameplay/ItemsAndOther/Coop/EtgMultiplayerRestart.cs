@@ -207,9 +207,7 @@ namespace EtgMultiplayer
             checkpointNativeRestores.Clear();
             ResetClientHostContinuation();
             clientRecoveryGate.DiscardJournal();
-            clientRecoveryApplied = recoverySelectingCharacter = false;
-            clientRecoveryGate.ClearRequirement();
-            clientRecoveryCompletedEpoch = 0;
+            clientRecoveryProgress.Retire(clientRecoveryGate.ClearRequirement);
             clientJournalRestores.Clear();
             clientRecoveryCompletions.Clear();
             ClearClientInventoryPreparation();

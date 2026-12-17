@@ -604,7 +604,7 @@ namespace EtgMultiplayer
             if (IsSteamPeerHandle(endpoint)
                 && !BindSteamParticipant(endpoint, identity, assignedSlot))
             {
-                steamUnexpectedPeers++;
+                steamRoomDisposition.NoteUnexpectedPeer();
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
                 LogBoth("Steam hello refused: sender is not bound to the lobby roster.");
                 return;

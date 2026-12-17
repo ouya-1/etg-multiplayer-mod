@@ -111,14 +111,13 @@ namespace EtgMultiplayer
             {
                 if (!projectilesState.projectileSourceOffset.Observe(sourceMillis, arrivedAt, sequence))
                 {
-                    sourceClockAnomalies++;
+                    playerShotSourceClock.RecordAnomaly();
                     return;
                 }
                 mappedTime = projectilesState.projectileSourceOffset.Map(sourceMillis);
                 // #246 分类计数：源端停顿与网络缺口分开（只读，有界日志见 SourceClockDiagLog）。
                 byte gapKind = projectilesState.projectileSourceOffset.Classify(sourceMillis, arrivedAt);
-                if (gapKind == 1) sourceClockNetGaps++;
-                else if (gapKind == 2) sourceClockSourceStalls++;
+                playerShotSourceClock.RecordGap(gapKind);
             }
             projectilesState.projectileSnapshotsReceived++;
             PruneLateCreateProjectiles();
@@ -205,14 +204,14 @@ namespace EtgMultiplayer
                     {
                         state.clock.Relocate(Time.unscaledTime - ProjectileMotionHistory.Delay);
                         state.relocateFrame = true;
-                        sourceClockRelocations++;
+                        playerShotSourceClock.RecordRelocation();
                     }
                     else if (!firstSample)
                     {
                         if (SourceClock.IsFutureSampleAnomaly(mappedTime, state.clock.DisplayTime, arrivedAt))
                         {
                             state.clock.Anomaly();
-                            sourceClockAnomalies++;
+                            playerShotSourceClock.RecordAnomaly();
                             continue;
                         }
                     }

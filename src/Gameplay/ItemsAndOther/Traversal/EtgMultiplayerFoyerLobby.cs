@@ -203,10 +203,8 @@ namespace EtgMultiplayer
             lobbyMembership.ClearHostLoss();
             foyerLobbyCollapsed = true;
             pendingRuleEditMenu = false;
-            teamEntryCommitted = clientTeamEntryGranted = false;
-            teamLeaveConfirmUntil = 0f;
-            teamRoomJoined = false;
-            teamOwnSlot = 0;
+            clientTeamEntryGranted = false;
+            teamEntry.ResetForLobbyReturn();
             Array.Clear(lobbyAcknowledgedRequests, 0, lobbyAcknowledgedRequests.Length);
             lobbyLocalCharacter = 255;
             foyerLanScanned = false;
@@ -798,7 +796,8 @@ namespace EtgMultiplayer
         {
             if (sessionStarted || lobbyReturning || hostContinuationPending || pendingRuleEditMenu) return;
             pendingRuleEditMenu = true;
-            teamEntryCommitted = clientTeamEntryGranted = false;
+            clientTeamEntryGranted = false;
+            teamEntry.RevokeEntry();
             lobbyReadyDesired = false;
             lobbyReadiness.LeaveForRuleEdit();
             if (hosting && !IsClient)

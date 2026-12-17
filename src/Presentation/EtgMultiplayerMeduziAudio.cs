@@ -72,12 +72,12 @@ namespace EtgMultiplayer
             origin.createdMs = unchecked((uint)Environment.TickCount);
             Vector3 position = emitter.transform.position;
             origin.x = position.x; origin.y = position.y; origin.z = position.z; origin.positionKnown = true;
-            ulong sequence = authoredAudioSequence == ulong.MaxValue ? 0UL : ++authoredAudioSequence;
+            ulong sequence = authoredAudioPostScope.NextSequence();
             if (owner.state != null && emitterOwner.lease != null) authoredAudioJournal.Reserve(sequence);
-            authoredAudioPostsInFlight++;
+            authoredAudioPostScope.BeginPost();
             try { ObserveAuthoredAudio(origin, state, emitter, bank, 4, 0u, owner, emitterOwner, sequence,
                 AuthoredAudioDeliveryWire.Switch); }
-            finally { authoredAudioPostsInFlight--; if (owner.state != null && emitterOwner.lease != null) authoredAudioJournal.Cancel(sequence); }
+            finally { authoredAudioPostScope.EndPost(); if (owner.state != null && emitterOwner.lease != null) authoredAudioJournal.Cancel(sequence); }
             if (bank.aiActor.EnemyGuid == "c367f00240a64d5d9f3c26484dc35833")
                 LogBoth("meduzi bank audio host kind=switch state=" + state);
         }

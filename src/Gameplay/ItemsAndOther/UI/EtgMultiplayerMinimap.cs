@@ -359,7 +359,7 @@ namespace EtgMultiplayer
 
         private void ReleaseAbandonedBossIntroMinimap()
         {
-            if (bossIntroMinimap == null) return;
+            if (!bossRoomViewLease.HasIntroMinimap) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (!MinimapCoopRules.ShouldReleaseAbandonedBossIntroMinimap(
                 true, clientBossIntro, sessionStarted,
@@ -367,9 +367,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            try { bossIntroMinimap.TemporarilyPreventMinimap = bossSavedPreventMinimap; }
-            catch (Exception) { }
-            bossIntroMinimap = null;
+            bossRoomViewLease.AbandonIntroMinimap();
         }
 
         private static Vector3 QuantiseMinimapOffset(Vector3 offset)

@@ -1683,11 +1683,7 @@ namespace EtgMultiplayer
                     else if (!enabled && godModePlayers.Remove(p))
                     {
                         bool protectedElsewhere = localDowned && coopProtection.ReleaseGodMode(p);
-                        if (p == recoveryProtectedPlayer)
-                        {
-                            recoverySavedPreventDamage = false;
-                            protectedElsewhere = true;
-                        }
+                        if (clientRecoveryProgress.ReleaseGodMode(p)) protectedElsewhere = true;
                         if (!protectedElsewhere) p.healthHaver.PreventAllDamage = false;
                         LogBoth("GodMode: released player " + i + " invulnerability.");
                     }

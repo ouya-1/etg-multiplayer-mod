@@ -27,16 +27,11 @@ namespace EtgMultiplayer
         }
 
         // ---- 大厅控件（CreateNativeNetworkMenu 里懒建一次）------------------------
-        private dfTextureSprite[] steamBoardSlotBg;
-        private dfTextureSprite[] steamBoardSlotIcon;
-        private dfLabel[] steamBoardSlotName;
-        private dfLabel[] steamBoardSlotRole;
-        private dfLabel teamRoomNotice;
+        private readonly SteamBoardControlCacheCore steamBoardCache = new SteamBoardControlCacheCore();
         private dfButton networkMidRunJoinButton;
         private dfButton networkFriendlyGoopButton;
         private dfButton networkLanCopyButton;
         private dfButton networkLanSwitchButton;
-        private bool steamBoardControlsBuilt;
         // 单设备预览：cfgDebugFakeJoin 打开后 F7/F8 增减假人格子（只改显示，不进会话）。
         private int steamBoardFakeCount;
 
@@ -508,10 +503,8 @@ namespace EtgMultiplayer
 
         private void EnsureSteamBoardControls()
         {
-            if (steamBoardControlsBuilt || networkMenu == null) return;
-            steamBoardControlsBuilt = true;
-            teamRoomNotice = CreateNetworkMenuLabel("EtgmTeamNotice");
-            teamRoomNotice.IsVisible = false;
+            if (!steamBoardCache.TryBeginBuild(networkMenu)) return;
+            steamBoardCache.InstallNotice(CreateNetworkMenuLabel("EtgmTeamNotice"));
             // 复制房间号：房间号 19 位数字没法口述/手抄，一键进系统剪贴板（Win32 优先）。
             networkSteamCopyButton = CreateNetworkMenuButton("EtgmSteamCopy", delegate
             {
@@ -544,10 +537,7 @@ namespace EtgMultiplayer
             networkLanSwitchButton.IsVisible = false;
             EnsureMidRunJoinButton();
             EnsureRuleCard();
-            steamBoardSlotBg = new dfTextureSprite[SteamLobbySession.Capacity];
-            steamBoardSlotIcon = new dfTextureSprite[SteamLobbySession.Capacity];
-            steamBoardSlotName = new dfLabel[SteamLobbySession.Capacity];
-            steamBoardSlotRole = new dfLabel[SteamLobbySession.Capacity];
+            steamBoardCache.AllocateSlots();
             lobbyPanelState.steamBoardCards = new LobbyFrame[SteamLobbySession.Capacity];
             lobbyPanelState.steamBoardSlotStrip = new dfTextureSprite[SteamLobbySession.Capacity];
             lobbyPanelState.steamBoardChipBg = new dfTextureSprite[SteamLobbySession.Capacity];
@@ -560,7 +550,7 @@ namespace EtgMultiplayer
                     UiTheme.SurfaceRaised, true);
                 LobbyShowFrame(card, false);
                 lobbyPanelState.steamBoardCards[slot] = card;
-                steamBoardSlotBg[slot] = card.Fill;
+                steamBoardCache.InstallBackground(slot, card.Fill);
                 dfTextureSprite strip = LobbyImage(networkMenu, "EtgmBoardSlotStrip" + slot,
                     Texture2D.whiteTexture, UiTheme.Border);
                 strip.IsVisible = false;
@@ -580,17 +570,17 @@ namespace EtgMultiplayer
                 icon.IsInteractive = icon.CanFocus = false;
                 icon.IsVisible = false;
                 icon.Size = new Vector2(20f, 20f);
-                steamBoardSlotIcon[slot] = icon;
+                steamBoardCache.InstallIcon(slot, icon);
                 dfLabel name = CreateNetworkMenuLabel("EtgmBoardSlotName" + slot);
                 name.WordWrap = false;
                 name.TextAlignment = TextAlignment.Center;
                 name.VerticalAlignment = dfVerticalAlignment.Middle;
                 name.IsVisible = false;
-                steamBoardSlotName[slot] = name;
+                steamBoardCache.InstallName(slot, name);
                 dfLabel role = CreateNetworkMenuLabel("EtgmBoardSlotRole" + slot);
                 role.WordWrap = false;
                 role.IsVisible = false;
-                steamBoardSlotRole[slot] = role;
+                steamBoardCache.InstallRole(slot, role);
             }
         }
 
@@ -624,7 +614,7 @@ namespace EtgMultiplayer
                 CloseRuleDialog(false);
                 ShowRuleCard(false);
             }
-            if (teamRoomNotice != null) teamRoomNotice.IsVisible = false;
+            steamBoardCache.HideNotice();
             if (networkMidRunJoinButton != null && networkMenuView != NetworkMenuView.SteamCreate
                 && networkMenuView != NetworkMenuView.Choose)
                 networkMidRunJoinButton.IsVisible = false;
@@ -632,9 +622,7 @@ namespace EtgMultiplayer
             if (networkLanCopyButton != null) networkLanCopyButton.IsVisible = false;
             if (networkLanSwitchButton != null) networkLanSwitchButton.IsVisible = false;
             lobbyPanelState.steamBoardUsingFallback = false;
-            if (steamBoardSlotBg != null)
-                for (int slot = 0; slot < steamBoardSlotBg.Length; slot++)
-                    if (steamBoardSlotBg[slot] != null) steamBoardSlotBg[slot].IsVisible = false;
+            steamBoardCache.HideBackgrounds();
             if (lobbyPanelState.steamBoardCards != null)
                 foreach (LobbyFrame card in lobbyPanelState.steamBoardCards) LobbyShowFrame(card, false);
             if (lobbyPanelState.steamBoardSlotStrip != null)
@@ -646,15 +634,7 @@ namespace EtgMultiplayer
             if (lobbyPanelState.steamBoardChipText != null)
                 foreach (dfLabel chip in lobbyPanelState.steamBoardChipText)
                     if (chip != null) chip.IsVisible = false;
-            if (steamBoardSlotName != null)
-                for (int slot = 0; slot < steamBoardSlotName.Length; slot++)
-                    if (steamBoardSlotName[slot] != null) steamBoardSlotName[slot].IsVisible = false;
-            if (steamBoardSlotIcon != null)
-                foreach (dfTextureSprite icon in steamBoardSlotIcon)
-                    if (icon != null) icon.IsVisible = false;
-            if (steamBoardSlotRole != null)
-                foreach (dfLabel role in steamBoardSlotRole)
-                    if (role != null) role.IsVisible = false;
+            steamBoardCache.HideSlotLabelsAndIcons();
             if (networkSteamMembers != null) networkSteamMembers.IsVisible = false;
         }
 
@@ -688,8 +668,8 @@ namespace EtgMultiplayer
             }
             // 状态行每帧跟着名单走（成员进出/假人开关都会改变人数，切页时只刷一次不够）。
             if (networkSteamStatus != null) networkSteamStatus.Text = BoardSubtitle();
-            teamRoomNotice.Text = TeamRoomNoticeText();
-            teamRoomNotice.IsVisible = teamRoomNotice.Text.Length > 0;
+            steamBoardCache.Notice.Text = TeamRoomNoticeText();
+            steamBoardCache.Notice.IsVisible = steamBoardCache.Notice.Text.Length > 0;
             // 单设备预览：只有配置文件显式打开 Debug.SteamBoardFakeJoin 才响应（默认关）。
             if (cfgDebugFakeJoin != null && cfgDebugFakeJoin.Value)
             {
@@ -756,10 +736,10 @@ namespace EtgMultiplayer
             LobbyPlace(networkSteamStatus, x, 510, width, 44, s);
             LobbyLabelStyle(networkSteamStatus, 16);
             networkSteamStatus.WordWrap = true;
-            LobbyPlace(teamRoomNotice, x, 558, width, page.Bottom - LobbyGap - 558, s);
-            LobbyLabelStyle(teamRoomNotice, 16);
-            teamRoomNotice.WordWrap = true;
-            teamRoomNotice.Color = LobbyCoral;
+            LobbyPlace(steamBoardCache.Notice, x, 558, width, page.Bottom - LobbyGap - 558, s);
+            LobbyLabelStyle(steamBoardCache.Notice, 16);
+            steamBoardCache.Notice.WordWrap = true;
+            steamBoardCache.Notice.Color = LobbyCoral;
 
             float rightX = page.RightX + LobbyGap, rightWidth = page.RightWidth - 2 * LobbyGap;
             LobbyPlaceFrame(menuDetailFrame, page.RightX, LobbyHeader + LobbyGap, page.RightWidth,
@@ -790,18 +770,18 @@ namespace EtgMultiplayer
         // 右卡四席按卡片宽度伸缩，最下方为邀请 / 网卡操作保留一行。
         private void UpdateSteamBoardSlots(LobbyLayout page, float s)
         {
-            if (networkMenu == null || steamBoardSlotBg == null) return;
+            if (networkMenu == null || !steamBoardCache.HasSlots) return;
             LobbyBoardEntry[] entries = TeamRoomEntries();
             lobbyPanelState.steamBoardUsingFallback = false;
             if (networkSteamMembers != null) networkSteamMembers.IsVisible = false;
             float cellW = (page.RightWidth - 2 * LobbyGap) * s;
-            for (int slot = 0; slot < steamBoardSlotBg.Length; slot++)
+            for (int slot = 0; slot < steamBoardCache.SlotCount; slot++)
             {
                 LobbyBoardEntry entry = entries != null && slot < entries.Length
                     ? entries[slot] : default(LobbyBoardEntry);
-                dfTextureSprite icon = steamBoardSlotIcon[slot];
-                dfLabel name = steamBoardSlotName[slot];
-                dfLabel role = steamBoardSlotRole[slot];
+                dfTextureSprite icon = steamBoardCache.IconAt(slot);
+                dfLabel name = steamBoardCache.NameAt(slot);
+                dfLabel role = steamBoardCache.RoleAt(slot);
                 float x = (page.RightX + LobbyGap) * s;
                 float y = (160f + slot * 98f) * s;
                 // 卡片 = SurfaceRaised 底 + 1 像素 Border 描边；本机玩家的卡描边换成黄铜，空位用更暗的 Surface。

@@ -334,7 +334,7 @@ namespace EtgMultiplayer
                         midRunOpen, totalMembers, SteamLobbySession.Capacity)
                         || SteamMatchmaking.SetLobbyJoinable(steamLobbyId, true));
             }
-            catch (Exception e) { steamError = e.Message; return false; }
+            catch (Exception e) { steamRoomDisposition.RecordError(e.Message); return false; }
         }
 
         private bool ChangeSteamVisibility(SteamRoomVisibility next)
@@ -345,7 +345,7 @@ namespace EtgMultiplayer
                 || lobbyStage != 0 || lobbyReturning) return false;
             if (next == SteamRoomVisibility.Public && SelectedSteamBackendKind() == SteamBackendKind.LegacyP2P)
             {
-                steamError = MenuText("Legacy P2P supports friends-only rooms.", "Legacy P2P 仅支持好友房。");
+                steamRoomDisposition.RecordError(MenuText("Legacy P2P supports friends-only rooms.", "Legacy P2P 仅支持好友房。"));
                 return false;
             }
             // A friend can already be connecting before the host sees its first callback.
@@ -353,11 +353,11 @@ namespace EtgMultiplayer
             if (next == SteamRoomVisibility.Public && steamRoomVisibility == SteamRoomVisibility.Friends
                 && SelectedSteamBackendKind() == SteamBackendKind.Sockets)
             {
-                steamError = MenuText("To make a public Sockets room, leave this friends-only room and create a new public room.",
-                    "要开公开房，请退出当前 Sockets 好友房，再新建公开房。");
+                steamRoomDisposition.RecordError(MenuText("To make a public Sockets room, leave this friends-only room and create a new public room.",
+                    "要开公开房，请退出当前 Sockets 好友房，再新建公开房。"));
                 return false;
             }
-            steamError = "";
+            steamRoomDisposition.ClearError();
             try
             {
                 if (!SteamMatchmaking.SetLobbyJoinable(steamLobbyId, false)) return false;
@@ -375,11 +375,11 @@ namespace EtgMultiplayer
                     return true;
                 }
                 // Keep the confirmed SDK type, even when metadata publication fails.
-                steamError = MenuText("Visibility changed, but publication failed. Room is closed to new joins.",
-                    "可见性已更改，但发布失败，已暂停新成员加入。");
+                steamRoomDisposition.RecordError(MenuText("Visibility changed, but publication failed. Room is closed to new joins.",
+                    "可见性已更改，但发布失败，已暂停新成员加入。"));
                 return false;
             }
-            catch (Exception e) { steamError = e.Message; return false; }
+            catch (Exception e) { steamRoomDisposition.RecordError(e.Message); return false; }
         }
 
         private bool SteamVisibilityChangeAvailable()
@@ -423,7 +423,7 @@ namespace EtgMultiplayer
             recovering = SteamRejoinRules.IsRecoveryPhase(phase)
                 && SteamRejoinRules.Contains(members, OwnSteamId());
             if (!recovering && phase == "in_run" && midRunAllowed && memberCap > 0 && effectiveCount < memberCap)
-                steamLastEnterDetail += " midrun=1";
+                steamRoomDisposition.MarkMidRunEntry();
             ulong host;
             return SteamTransportCapabilities.SupportsVisibility(meta.TransportCapability, visibility)
                 && (visibility == "public" || recovering || (ulong.TryParse(owner, out host)
@@ -644,7 +644,7 @@ namespace EtgMultiplayer
             steamRoomPublicationAt = steamDirectoryTailState.directoryMarkerAt = steamDifficultyRetryAt = 0f;
             steamPublishedDifficulty = byte.MaxValue;
             try { steamRoomPresence.Clear(); }
-            catch (Exception e) { steamError = e.Message; }
+            catch (Exception e) { steamRoomDisposition.RecordError(e.Message); }
         }
     }
 }

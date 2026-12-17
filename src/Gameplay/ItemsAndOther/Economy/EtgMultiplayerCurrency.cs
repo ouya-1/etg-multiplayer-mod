@@ -883,9 +883,7 @@ namespace EtgMultiplayer
         private void ResetIncomeState()
         {
             WaitForIncomeRecoveryWrite();
-            coinNamespace = 1;
-            installingCoinNamespace = 0;
-            replacingCoinNamespace = false;
+            coinNamespaceInstall.ResetIncome();
             // A new run/branch: the ledger, the wallets and the terminal memory
             // all restart from the new branch, and the live coins are cleared
             // with the floor they stood on.

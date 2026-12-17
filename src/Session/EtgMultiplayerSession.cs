@@ -359,7 +359,7 @@ namespace EtgMultiplayer
             connectionState.SetLinkError(rejectError);
             if (loadingLevel)
             {
-                pendingSteamRemovedReturnToMenu = true;
+                steamRoomDisposition.DeferMenuReturn();
             }
             else if (inDungeon)
             {

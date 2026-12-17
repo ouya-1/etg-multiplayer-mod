@@ -71,15 +71,12 @@ namespace EtgMultiplayer
         private SaveManager.SaveSlot? recoverySaveSlot;
         private ClientRecoveryJournal availableClientJournal;
         private byte[] lastClientJournalBytes, bufferedClientJournal;
-        private bool clientRecoveryApplied, recoverySelectingCharacter;
         private Foyer recoveryFlagSearchFoyer;
         private ClientRecoveryJournal recoveryFlagSearchJournal;
         private float recoveryFlagSearchAt;
-        private bool clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
+        private bool clientRecoveryInventoryPrepared;
         private ClientInventoryPreparation clientInventoryPreparation, clientInventoryPreparationInFlight;
-        private uint clientRecoveryCompletedEpoch;
         private uint clientGunSoulRecoverySequence;
-        private float clientRecoveryTimer, recoveryHandshakeTimer;
         private bool clientRecoveryDirty;
         private bool clientRecoveryReloadRequired;
         private readonly Dictionary<string, byte[]> failedClientRecoveryWrites = new Dictionary<string, byte[]>();
@@ -95,10 +92,7 @@ namespace EtgMultiplayer
             internal long recoveryCeaseSkipped, recoveryCeaseFailures;
         }
         private readonly ReconnectTailState reconnectTailState = new ReconnectTailState();
-        private PlayerController recoveryProtectedPlayer;
-        private bool recoverySavedPreventDamage;
         private long clientRecoveryWrites, clientRecoveryRestores;
-        private byte[] pendingRecoveryHandshakePacket;
         private PeerHandle pendingRecoveryHandshakePeer;
 
         private sealed class ClientRecoveryHandshake
@@ -282,9 +276,7 @@ namespace EtgMultiplayer
             availableClientJournal = null;
             clientRecoveryReloadRequired = false;
             lastClientJournalBytes = bufferedClientJournal = null;
-            clientRecoveryApplied = recoverySelectingCharacter = false;
-            clientRecoveryGate.ClearRequirement();
-            clientRecoveryCompletedEpoch = 0;
+            clientRecoveryProgress.Retire(clientRecoveryGate.ClearRequirement);
             ClearClientInventoryPreparation();
             clientJournalRestores.Clear();
             clientRecoveryCompletions.Clear();
@@ -386,10 +378,11 @@ namespace EtgMultiplayer
             ResetClientHostContinuation();
             ReleaseRecoveryProtection();
             clientRecoveryGate.DiscardJournal();
-            clientRecoveryApplied = recoverySelectingCharacter = false;
-            clientRecoveryGate.ClearRequirement();
-            ClearClientInventoryPreparation();
-            clientRecoveryCompletedEpoch = 0;
+            clientRecoveryProgress.Retire(delegate
+            {
+                clientRecoveryGate.ClearRequirement();
+                ClearClientInventoryPreparation();
+            });
             lastClientJournalBytes = null;
             if (clientRecoveryPath != null && (clientRecoveryReloadRequired || availableClientJournal == null
                 || failedClientRecoveryWrites.ContainsKey(clientRecoveryPath)))
@@ -421,9 +414,7 @@ namespace EtgMultiplayer
             if (recoveryProtectedPlayer != player)
             {
                 ReleaseRecoveryProtection();
-                recoveryProtectedPlayer = player;
-                recoverySavedPreventDamage = coopProtectedPlayer == player
-                    ? coopSavedPreventDamage : player.healthHaver.PreventAllDamage;
+                clientRecoveryProgress.Protect(player, coopProtectedPlayer, coopSavedPreventDamage);
             }
             player.SetInputOverride(RecoveryInput);
             player.healthHaver.PreventAllDamage = true;
@@ -464,8 +455,7 @@ namespace EtgMultiplayer
 
         private void ReleaseRecoveryProtection()
         {
-            PlayerController player = recoveryProtectedPlayer;
-            recoveryProtectedPlayer = null;
+            PlayerController player = clientRecoveryProgress.ReleaseProtection();
             if (player == null) return;
             player.ClearInputOverride(RecoveryInput);
             if (player.healthHaver != null)
@@ -616,11 +606,12 @@ namespace EtgMultiplayer
             {
                 ResetNpcContributions();
                 ResetNpcWinchesterGames();
-                clientRecoveryApplied = recoverySelectingCharacter = false;
-                clientRecoveryGate.ClearRequirement();
-                ClearClientInventoryPreparation();
-                clientRecoveryGate.DiscardJournal();
-                clientRecoveryCompletedEpoch = 0;
+                clientRecoveryProgress.Retire(delegate
+                {
+                    clientRecoveryGate.ClearRequirement();
+                    ClearClientInventoryPreparation();
+                    clientRecoveryGate.DiscardJournal();
+                });
                 ResetClientHostContinuation();
                 ReleaseRecoveryProtection();
             }
@@ -768,14 +759,14 @@ namespace EtgMultiplayer
                     reconnectTailState.writingClientJournalBytes = payload;
                     reconnectTailState.clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
                     clientRecoveryDirty = false;
-                    clientRecoveryTimer = RecoveryPersistSeconds;
+                    clientRecoveryProgress.DeferPersistence();
                     return CompleteClientRecoveryWrite(waitForWrite) ? ClientRecoverySaveResult.Durable
                         : reconnectTailState.clientRecoveryWrite != null ? ClientRecoverySaveResult.Pending : ClientRecoverySaveResult.Failed;
                 }
                 availableClientJournal = journal.ended ? null : journal;
                 AcknowledgeDurablePickupGrants(journal);
                 clientRecoveryDirty = false;
-                clientRecoveryTimer = RecoveryPersistSeconds;
+                clientRecoveryProgress.DeferPersistence();
                 recoveryError = "";
                 return ClientRecoverySaveResult.Durable;
             }
@@ -791,7 +782,7 @@ namespace EtgMultiplayer
                         reconnectTailState.writingClientJournalBytes = payload;
                         reconnectTailState.clientRecoveryWrite = recoveryFileWriter.Enqueue(clientRecoveryPath, 2, payload);
                         clientRecoveryDirty = false;
-                        clientRecoveryTimer = RecoveryPersistSeconds;
+                        clientRecoveryProgress.DeferPersistence();
                         return CompleteClientRecoveryWrite(waitForWrite) ? ClientRecoverySaveResult.Durable
                             : reconnectTailState.clientRecoveryWrite != null ? ClientRecoverySaveResult.Pending : ClientRecoverySaveResult.Failed;
                     }
@@ -835,7 +826,7 @@ namespace EtgMultiplayer
 
         private void SelectRecoveredCharacter()
         {
-            if (pendingClientJournal == null || recoverySelectingCharacter || Foyer.DoMainMenu
+            if (pendingClientJournal == null || clientRecoveryProgress.SelectingCharacter || Foyer.DoMainMenu
                 || Foyer.Instance == null || GameManager.Instance.PrimaryPlayer != null) return;
             float now = Time.unscaledTime;
             if (recoveryFlagSearchFoyer == Foyer.Instance && ReferenceEquals(recoveryFlagSearchJournal, pendingClientJournal)
@@ -859,7 +850,7 @@ namespace EtgMultiplayer
                 return;
             }
             FoyerCharacterSelectFlag selected = Foyer.Instance.CurrentSelectedCharacterFlag;
-            recoverySelectingCharacter = true;
+            clientRecoveryProgress.BeginCharacterSelection();
             // 大厅里已经选过（玩家手动点了别的角色）但与存档不符：强制纠正回断线前的角色，
             // 与主机权威保持一致；否则进关时 ApplyRecoveryInventory 会因为角色不符整包中止。
             if (selected != null && selected != saved)
@@ -884,7 +875,7 @@ namespace EtgMultiplayer
             recoveryFlagSearchAt = 0f;
             clientGunSoulRecoverySequence = 0;
             clientRecoveryInventoryPrepared = false;
-            clientRecoveryArkFactoryReset = false;
+            clientRecoveryProgress.ClearInventoryPreparation();
             clientInventoryPreparation = null;
         }
 
@@ -1001,7 +992,7 @@ namespace EtgMultiplayer
                 }
                 RequireRecovery(ClientInventoryPreparationMatches(prepared, journal, player),
                     "Recovery preparation changed during native inventory restoration.");
-                if (arkFactoryReset) clientRecoveryArkFactoryReset = true;
+                if (arkFactoryReset) clientRecoveryProgress.RecordArkFactoryReset();
                 prepared.phase = ClientInventoryPreparationPhase.Prepared;
                 clientRecoveryInventoryPrepared = true;
                 LogBoth("Client recovery inventory prepared before native floor transition: "
@@ -1083,14 +1074,14 @@ namespace EtgMultiplayer
                         RequireRecovery(ClientJournalRestoreCommitted(pendingClientJournal),
                             "Client recovery completion no longer belongs to this owner.");
                         ResetRatMazeRecoveryBaseline();
-                        clientRecoveryApplied = true;
+                        clientRecoveryProgress.AcceptJournalRestore();
                         if (activeEffectsState.damageCreditPendingWorld == activeEffectsState.activeItemAnswerGeneration)
                         {
                             activeEffectsState.damageCreditPendingWorld = -1;
                             HandleDamageCredit(activeEffectsState.damageCreditPending);
                         }
                         clientRecoveryRestores++;
-                        recoveryHandshakeTimer = 0f;
+                        clientRecoveryProgress.RequestHandshake();
                         TickGunSoulRecoveryWorld();
                     }
                     catch (Exception error) { SetRecoveryError("Client restore failed: " + error.Message); return; }
@@ -1102,7 +1093,7 @@ namespace EtgMultiplayer
                 // Installation, rebind, handshake send and ACK still compare the frozen payload.
                 if (!ClientJournalRestoreCommitted(pendingClientJournal, false) && !TryRebindClientJournal(pendingClientJournal))
                 {
-                    clientRecoveryApplied = false;
+                    clientRecoveryProgress.RejectJournalReceipt();
                     SetRecoveryError("Client recovery receipt no longer belongs to this owner.");
                     return;
                 }
@@ -1141,12 +1132,7 @@ namespace EtgMultiplayer
                     gunSoulWorldOnlineStartSequence = latestWorldResult.sequence;
                 }
                 if (!ApplyRatMazeBaseline()) return;
-                recoveryHandshakeTimer -= dt;
-                if (recoveryHandshakeTimer <= 0f)
-                {
-                    recoveryHandshakeTimer = 0.3f;
-                    SendClientRecoveryHandshake();
-                }
+                if (clientRecoveryProgress.TakeHandshakeRetry(dt)) SendClientRecoveryHandshake();
                 return;
             }
             if (pendingClientJournal != null && pendingClientJournal.epoch != sessionEpoch)
@@ -1156,10 +1142,9 @@ namespace EtgMultiplayer
 
         private void TickClientRecoveryPersistence(float dt)
         {
-            clientRecoveryTimer -= dt;
-            if (clientRecoveryTimer > 0f) return;
+            if (!clientRecoveryProgress.IsPersistenceDue(dt)) return;
             clientRecoveryDirty = true;
-            clientRecoveryTimer = RecoveryPersistSeconds;
+            clientRecoveryProgress.DeferPersistence();
             SaveClientRecovery(false);
         }
 
@@ -1195,9 +1180,11 @@ namespace EtgMultiplayer
 
         private void TickPendingRecoveryHandshake()
         {
-            byte[] packet = pendingRecoveryHandshakePacket;
-            if (packet == null) return;
-            pendingRecoveryHandshakePacket = null;
+            clientRecoveryProgress.DispatchPendingHandshake(this);
+        }
+
+        private void ProcessPendingRecoveryHandshake(byte[] packet)
+        {
             if (!ClientRecoveryHandshakeMatches(packet, pendingRecoveryHandshakePeer)) return;
             CompleteClientRecoveryHandshake(packet, pendingRecoveryHandshakePeer);
             if (!clientRecoveryRequired && !clientHostResumeRequired) RepublishLocalDoctorPresentation();
@@ -1231,7 +1218,7 @@ namespace EtgMultiplayer
                     || !(clientRecoveryRequired && clientRecoveryApplied
                         || clientHostResumeRequired && clientHostResumeApplied)
                     || !ClientRecoveryHandshakeMatches(packet, source)) return;
-                pendingRecoveryHandshakePacket = packet;
+                clientRecoveryProgress.StageHandshake(packet);
                 pendingRecoveryHandshakePeer = source;
                 return;
             }

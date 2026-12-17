@@ -592,8 +592,7 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 // A partially constructed pad must not abort the room-state pass.
-                if (Time.unscaledTime < nextTeleporterReconcileLogAt) return;
-                nextTeleporterReconcileLogAt = Time.unscaledTime + 5f;
+                if (!networkRoomLedger.TryLogTeleporterReconcile()) return;
                 LogBoth("Map teleporter not ready: " + error.Message);
             }
         }

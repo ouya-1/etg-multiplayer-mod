@@ -275,7 +275,7 @@ namespace EtgMultiplayer
             if (!SteamPeerPacketAuthorized(from, data, offset, count))
             {
                 pumpUnattributed++;
-                steamUnexpectedPeers++;
+                steamRoomDisposition.NoteUnexpectedPeer();
                 return false;
             }
             return true;

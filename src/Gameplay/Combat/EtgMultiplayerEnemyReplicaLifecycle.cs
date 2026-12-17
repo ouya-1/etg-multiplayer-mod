@@ -102,11 +102,10 @@ namespace EtgMultiplayer
             {
                 if (__instance.aiActor != null && __instance.aiActor.ParentRoom != null)
                 {
-                    plugin.hostBossPitTilesRoom = __instance.aiActor.ParentRoom.area.basePosition;
-                    plugin.hostBossPitTilesBlocked = true;
+                    plugin.bossRoomViewLease.BlockPitTiles(__instance.aiActor.ParentRoom.area.basePosition);
                 }
             }
-            else plugin.hostBossPitTilesBlocked = false;
+            else plugin.bossRoomViewLease.UnblockPitTiles();
         }
 
         public static GameObject ReplicaStatueDestroyTarget(BossStatueDeathController owner)

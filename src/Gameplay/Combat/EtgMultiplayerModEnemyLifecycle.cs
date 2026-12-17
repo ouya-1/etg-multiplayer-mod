@@ -2810,7 +2810,7 @@ namespace EtgMultiplayer
             pendingClientRoomClearBirths.Clear();
             pendingClientRoomClearTerminals.Clear();
             pendingClientRoomClearKeys.Clear();
-            latestClientRoomSequence = clientRoomClearCycle = 0;
+            networkRoomLedger.ResetClientRoomEvidence();
             pendingEnemyPoses.Clear();
             missingEnemyIds.Clear();
             removedEnemyIds.Clear();

@@ -80,7 +80,7 @@ namespace EtgMultiplayer
                 origin.positionKnown = true;
             }
             catch (Exception) { origin.positionKnown = false; }
-            ulong sequence = authoredAudioSequence == ulong.MaxValue ? 0UL : ++authoredAudioSequence;
+            ulong sequence = authoredAudioPostScope.NextSequence();
             AuthoredAudioJournal<AuthoredAudioObservation> journal = authoredAudioJournal;
             if (journal != null && owner.state != null && emitterOwner.lease != null)
                 journal.Reserve(sequence);
@@ -94,7 +94,7 @@ namespace EtgMultiplayer
             // owner.state 与 emitter 租约都在。不过它就不是"捕获成功"，
             // 日志与计数都必须照实为 0（独立核验指出的陷阱：先前在 Observe 之前无条件自增）。
             if (!AuthoredAudioObservationAdmitted(observation)) { dragunThunderSkipped++; return; }
-            authoredAudioPostsInFlight++;
+            authoredAudioPostScope.BeginPost();
             try
             {
                 ObserveAuthoredAudio(origin, DragunThunderEvent, emitter, actor, 3, 0u, owner, emitterOwner,
@@ -102,7 +102,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                authoredAudioPostsInFlight--;
+                authoredAudioPostScope.EndPost();
                 if (journal != null) journal.Cancel(sequence);
             }
             dragunThunderCaptured++;

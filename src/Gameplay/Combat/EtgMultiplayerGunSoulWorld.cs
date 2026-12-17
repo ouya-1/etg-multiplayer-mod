@@ -146,8 +146,7 @@ namespace EtgMultiplayer
             GunSoulResetPlan plan = plugin.gunSoulReset;
             if (plan.roomsApplied) return;
             plan.roomsApplied = true;
-            bool previous = plugin.applyingNetworkRoom;
-            plugin.applyingNetworkRoom = true;
+            bool previous = plugin.networkRoomLedger.BeginApply();
             try
             {
                 while (plan.stepCursor < plan.steps.Count)
@@ -158,7 +157,7 @@ namespace EtgMultiplayer
                         .ResetPredefinedRoomLikeDarkSouls();
                 }
             }
-            finally { plugin.applyingNetworkRoom = previous; }
+            finally { plugin.networkRoomLedger.RestoreApply(previous); }
         }
 
         public static GameObject GunSoulResetPlaceable(DungeonPlaceable placeable, RoomHandler room,

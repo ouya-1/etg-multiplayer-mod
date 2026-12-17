@@ -633,10 +633,9 @@ namespace EtgMultiplayer
             // （爆炸、打击、护盾/补射……）因此有**显式因果**：`BeforeEnemyDamage` 先看这里，
             // 再退回那条"最近 4 秒谁按过 Blank"的窗口启发式。try/finally 保证异常路径也复位，
             // 否则一次抛出的激活会把后面所有伤害都记到它头上。
-            int previousEffectSlot = applyingEffectSlot;
-            string previousEffectCause = applyingEffectCause;
-            applyingEffectSlot = slot;
-            applyingEffectCause = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal;
+            CombatHitScopeCore.EffectFrame previousEffect = combatHitScope.CaptureEffect();
+            combatHitScope.BeginEffect(slot);
+            combatHitScope.DescribeEffect("profile=" + profile + " item=" + itemId + " ordinal=" + ordinal);
             try
             {
                 if (profile == ActiveProfileDrill)
@@ -911,8 +910,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                applyingEffectSlot = previousEffectSlot;
-                applyingEffectCause = previousEffectCause;
+                combatHitScope.RestoreEffect(previousEffect);
             }
         }
 

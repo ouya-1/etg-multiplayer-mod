@@ -27,7 +27,6 @@ namespace EtgMultiplayer
         // trust an empty roster once ObserveNetworkRooms has produced one.  Before the
         // first observation - or while that path is not running - the trim fails open.
         private bool enemyScopeRosterObserved;
-        private float nextTeleporterReconcileLogAt;
         // Revealing a room can reenter the receiver. Reuse one offset table per active depth.
         private readonly List<Dictionary<int, int>> roomPageOffsets = new List<Dictionary<int, int>>();
         private int roomPageDepth;
@@ -95,14 +94,11 @@ namespace EtgMultiplayer
 
         private readonly RoomsState roomsState = new RoomsState();
 
-        private uint latestClientRoomSequence, clientRoomClearCycle;
+        private readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore();
         private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
-        private uint roomStateSequence;
         private bool publishingNetworkRoom;
         private float roomStateTimer;
         private float roomObservationTimer;
-        private bool applyingNetworkRoom;
-        private int remoteRoomEntryDepth;
         private long remoteRoomEntries;
 
         private sealed class NetworkRoom
@@ -380,7 +376,7 @@ namespace EtgMultiplayer
         public static bool ClientRoomMutationGuard()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.applyingNetworkRoom;
+            return plugin == null || !plugin.sessionStarted || !plugin.IsClient || plugin.networkRoomLedger.IsApplying;
         }
 
         public static void KeepOccupiedRoomActive(RoomHandler __instance, ref bool active)
@@ -449,7 +445,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted
-                || plugin.applyingNetworkRoom) return true;
+                || plugin.networkRoomLedger.IsApplying) return true;
             if (plugin.BossAssemblyHolding(__instance)) { __result = false; return false; }
             NetworkRoom state;
             if (!plugin.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out state))
@@ -472,12 +468,11 @@ namespace EtgMultiplayer
                 if (!IsPermanentSecretRoom(__instance) && plugin.ghostExploredRooms.Add(__instance))
                     plugin.PublishNetworkRoom(__instance);
             }
-            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.applyingNetworkRoom
+            if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || plugin.networkRoomLedger.IsApplying
                 || p == null || gm == null || gm.PrimaryPlayer != p || p.CurrentRoom != __instance) return;
             if (gm.Dungeon != null && gm.Dungeon.data != null && gm.Dungeon.data.rooms != null)
             {
-                bool wasApplying = plugin.applyingNetworkRoom;
-                plugin.applyingNetworkRoom = true;
+                bool wasApplying = plugin.networkRoomLedger.BeginApply();
                 try
                 {
                     List<RoomHandler> allRooms = gm.Dungeon.data.rooms;
@@ -496,7 +491,7 @@ namespace EtgMultiplayer
                         }
                     }
                 }
-                finally { plugin.applyingNetworkRoom = wasApplying; }
+                finally { plugin.networkRoomLedger.RestoreApply(wasApplying); }
             }
             plugin.pendingClientRoomEntry = __instance;
             plugin.lastClientDoorState = null;
@@ -601,13 +596,13 @@ namespace EtgMultiplayer
                     roomsState.scratchRoomList.Add(previous);
             if (roomsState.scratchRoomList.Count > 0)
             {
-                remoteRoomEntryDepth++;
+                networkRoomLedger.EnterRemoteEntry();
                 try
                 {
                     for (int i = 0; i < roomsState.scratchRoomList.Count; i++)
                         NativeRoomExited.Invoke(roomsState.scratchRoomList[i], new object[] { gm.PrimaryPlayer });
                 }
-                finally { remoteRoomEntryDepth--; }
+                finally { networkRoomLedger.LeaveRemoteEntry(); }
             }
             HashSet<RoomHandler> entered = roomsState.scratchEnteredRooms;
             entered.Clear();
@@ -717,7 +712,7 @@ namespace EtgMultiplayer
                         if (intro == null || intro.triggerType != GenericIntroDoer.TriggerType.BossTriggerZone) continue;
                         ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
                         if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
-                        remoteRoomEntryDepth++;
+                        networkRoomLedger.EnterRemoteEntry();
                         hostTriggeredBossIntros.Add(actor.GetInstanceID());
                         try
                         {
@@ -726,7 +721,7 @@ namespace EtgMultiplayer
                             intro.TriggerSequence(hp);
                             zone.HasTriggered = true;
                         }
-                        finally { remoteRoomEntryDepth--; }
+                        finally { networkRoomLedger.LeaveRemoteEntry(); }
                         break;
                     }
                 }
@@ -758,7 +753,7 @@ namespace EtgMultiplayer
                     if (!isHeli && !(isMultiPhase && localDowned)) continue;
                     ObjectVisibilityManager visibility = intro.GetComponent<ObjectVisibilityManager>();
                     if (visibility != null) visibility.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
-                    remoteRoomEntryDepth++;
+                    networkRoomLedger.EnterRemoteEntry();
                     hostTriggeredBossIntros.Add(actor.GetInstanceID());
                     try
                     {
@@ -766,7 +761,7 @@ namespace EtgMultiplayer
                         if (hp == null || hp.CurrentRoom != room || localDowned) intro.SkipWalkIn();
                         intro.TriggerSequence(hp);
                     }
-                    finally { remoteRoomEntryDepth--; }
+                    finally { networkRoomLedger.LeaveRemoteEntry(); }
                     break;
                 }
             }
@@ -853,14 +848,14 @@ namespace EtgMultiplayer
             publishingNetworkRoom = true;
             try
             {
-                byte[] packet = BuildRoomStatePacket(null, 0, 1, roomStateSequence + 1, !nested, room);
+                byte[] packet = BuildRoomStatePacket(null, 0, 1, networkRoomLedger.PeekNextHostSequence(), !nested, room);
                 int key = NetworkRoomKey(room.area.basePosition);
                 int signature = BitConverter.ToInt32(packet, 16); // flags, logical door revision, live RoomClear count
                 int previous;
                 // Only hook publications are deduped; periodic floor snapshots still repair loss.
                 if (publishedRoomSignatures.TryGetValue(key, out previous) && previous == signature) return;
                 publishedRoomSignatures[key] = signature;
-                roomStateSequence++;
+                networkRoomLedger.AdvanceHostSequence();
                 BroadcastWorldPacket(packet);
             }
             finally { publishingNetworkRoom = nested; }
@@ -901,8 +896,7 @@ namespace EtgMultiplayer
                     return;
                 }
 
-                if (latestClientRoomSequence == 0 || unchecked((int)(sequence - latestClientRoomSequence)) > 0)
-                    latestClientRoomSequence = sequence;
+                networkRoomLedger.ObserveClientSequence(sequence);
                 foreach (KeyValuePair<int, int> pair in incoming)
                 {
                     NetworkRoom previous;
@@ -977,7 +971,7 @@ namespace EtgMultiplayer
 
         private ClientRoomClearBirthStamp CaptureClientRoomClearBirth(Vector3 position)
         {
-            var stamp = new ClientRoomClearBirthStamp { roomBirthSeq = latestClientRoomSequence, cycle = clientRoomClearCycle };
+            var stamp = new ClientRoomClearBirthStamp { roomBirthSeq = networkRoomLedger.LatestClientSequence, cycle = networkRoomLedger.ClientClearCycle };
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating || gm.IsFoyer
                 || pendingStartSeen || followLoadTimer >= 0f || gm.Dungeon == null || gm.Dungeon.data == null) return stamp;
@@ -1080,7 +1074,7 @@ namespace EtgMultiplayer
             witness.live = 0;
             witness.birthAfterSequence = 0;
             witness.lastClearSequence = state.sequence;
-            witness.cycle = ++clientRoomClearCycle;
+            witness.cycle = networkRoomLedger.AdvanceClientClearCycle();
             return true;
         }
 
@@ -1169,7 +1163,7 @@ namespace EtgMultiplayer
                         for (int i = 0; i < map.roomsContainingTeleporters.Count; i++)
                             ReconcileRoomMapTeleport(map.roomsContainingTeleporters[i], 0);
                     }
-                    uint sequence = ++roomStateSequence;
+                    uint sequence = networkRoomLedger.AdvanceHostSequence();
                     for (int i = 0; i < rooms.Count; i += 128)
                         BroadcastWorldPacket(BuildRoomStatePacket(rooms, i, Math.Min(128, rooms.Count - i), sequence, true));
                 }
@@ -1181,7 +1175,7 @@ namespace EtgMultiplayer
             {
                 roomStateTimer = 0.35f;
                 List<RoomHandler> rooms = gm.Dungeon.data.rooms;
-                uint sequence = ++roomStateSequence;
+                uint sequence = networkRoomLedger.AdvanceHostSequence();
                 for (int index = 0; index < rooms.Count; index += 128)
                     SendWorldPacket(BuildRoomStatePacket(rooms, index, Math.Min(128, rooms.Count - index), sequence, true), manualPeer);
             }
@@ -1197,7 +1191,7 @@ namespace EtgMultiplayer
                 awakeNetworkRooms.Add(gm.PrimaryPlayer.CurrentRoom);
                 foreach (RoomHandler neighbor in gm.PrimaryPlayer.CurrentRoom.connectedRooms) awakeNetworkRooms.Add(neighbor);
             }
-            applyingNetworkRoom = true;
+            networkRoomLedger.BeginApply();
             try
             {
                 foreach (RoomHandler room in gm.Dungeon.data.rooms)
@@ -1275,7 +1269,7 @@ namespace EtgMultiplayer
                 currentRoomSealed = gm.PrimaryPlayer.CurrentRoom != null && gm.PrimaryPlayer.CurrentRoom.IsSealed;
                 foreach (RoomHandler room in awakeNetworkRooms) room.SetRoomActive(true);
             }
-            finally { applyingNetworkRoom = false; }
+            finally { networkRoomLedger.RestoreApply(false); }
             TickBossWalls();
         }
 
@@ -1317,7 +1311,7 @@ namespace EtgMultiplayer
             occupiedNetworkRooms.Clear();
             awakeNetworkRooms.Clear();
             mapPadBindings.Clear(); // Flush ready, deferred and negative discoveries together.
-            nextTeleporterReconcileLogAt = 0f;
+            networkRoomLedger.ResetTeleporterLog();
             admittedCombatRooms.Clear();
             deferredRoomEngagement.Clear();
             finishedRoomEngagement.Clear();
@@ -1326,7 +1320,7 @@ namespace EtgMultiplayer
             clientRoomClearEnemyRooms.Clear();
             clientRoomClearWitnesses.Clear();
             nativeCombatDeathOwners.Clear();
-            roomStateSequence = 0;
+            networkRoomLedger.ResetHostSequence();
             roomStateTimer = roomObservationTimer = 0f;
         }
 

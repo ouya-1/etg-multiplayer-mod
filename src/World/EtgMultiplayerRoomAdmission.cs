@@ -127,8 +127,7 @@ namespace EtgMultiplayer
             bool hostClearAndOpen = !hostSealed && !live && (state.remoteDoorRevision & 1) == 0;
             if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && !combatCleared && !hostClearAndOpen)) return;
 
-            bool wasApplying = applyingNetworkRoom;
-            applyingNetworkRoom = true;
+            bool wasApplying = networkRoomLedger.BeginApply();
             try
             {
                 if (shouldSeal) room.SealRoom(); else room.UnsealRoom();
@@ -136,7 +135,7 @@ namespace EtgMultiplayer
                 LogBoth("Client " + (shouldSeal ? "sealed" : "unsealed") + " own room " + room.GetRoomName()
                     + " (entry=" + onEntry + ", hostSealed=" + hostSealed + ", live=" + state.enemies + ")");
             }
-            finally { applyingNetworkRoom = wasApplying; }
+            finally { networkRoomLedger.RestoreApply(wasApplying); }
         }
 
         private bool CanEngageNetworkRoom(RoomHandler room)

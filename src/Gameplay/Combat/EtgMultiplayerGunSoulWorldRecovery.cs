@@ -515,7 +515,7 @@ namespace EtgMultiplayer
                 gunSoulWorldState.gunSoulOnlineRevival = null;
                 localGunSoulWaiting = false;
                 if (coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID())
-                    recoverySavedPreventDamage = coopSavedPreventDamage;
+                    clientRecoveryProgress.InheritCoopProtection(coopSavedPreventDamage);
                 coopProtection.ClearIdentity();
                 SetLocalDowned(false);
                 localCloneWaiting = false;

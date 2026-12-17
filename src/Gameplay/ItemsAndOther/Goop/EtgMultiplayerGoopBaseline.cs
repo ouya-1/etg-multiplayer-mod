@@ -43,7 +43,7 @@ namespace EtgMultiplayer
             public List<GoopCellRecord> cells;
         }
 
-        private uint hostGoopBaselineId;
+        private readonly GoopBaselineReceiptCore baselineReceipts = new GoopBaselineReceiptCore();
         private uint clientGoopBaselineId;
         private uint clientGoopBaselineSnapshotTick, clientGoopBaselineBeginTick;
         private float clientGoopBaselineSampleAt, clientGoopBaselineExtraAge;
@@ -105,7 +105,6 @@ namespace EtgMultiplayer
             float life = GoopAgeCountdown(original, elapsed, frozen, freeze, fade, charge, true);
             return life == float.MaxValue ? life : writeAt + life;
         }
-        private uint clientGoopBaselineNewestId;
         private ulong clientGoopBaselineOpCut, clientGoopBaselineDefinitionHash;
         private uint clientGoopBaselineDecodedCells;
         private uint clientGoopBaselineReceivedCells;
@@ -239,7 +238,6 @@ namespace EtgMultiplayer
         private long goopBaselineRefusedReports, goopBaselineRetiredRefusals;
         // Only the last successful install can answer a repeat End. Never
         // reconstruct a receipt from the new assembly or publish its cut twice.
-        private byte[] goopBaselineAppliedReceipt;
         private PeerHandle goopBaselineAppliedPeer;
         private uint goopBaselineAppliedEpoch;
         private float goopBaselineReplyAt;
@@ -251,7 +249,7 @@ namespace EtgMultiplayer
         private void ClearPendingGoopBaselineRefusal()
         {
             // TryAdmitSlotAssignment also calls this when the origin binding changes.
-            goopBaselineAppliedReceipt = null;
+            baselineReceipts.ForgetApplied();
             pendingGoopBaselineRefuseId = 0u;
             pendingGoopBaselineRefuseFloor = 0;
             pendingGoopBaselineRefuseHash = 0u;
@@ -1032,7 +1030,7 @@ namespace EtgMultiplayer
             }
             goopBaselineServedAt = now;
             goopCutStage = GoopCutStageCollect;
-            goopCutId = ++hostGoopBaselineId;
+            goopCutId = baselineReceipts.OpenHostCut();
             goopCutFloor = GoopTransferFloor;
             goopCutDefFingerprint = GoopDefinitionTableFingerprint();
             goopCutRequesterSlot = slot;
@@ -1700,10 +1698,10 @@ namespace EtgMultiplayer
             if (roomCell == null)
             {
                 goopBaselineState.goopBaselineRoomFallbacks++;
-                if (goopBaselineState.goopBaselineRoomFallbackLoggedCut != hostGoopBaselineId)
+                if (goopBaselineState.goopBaselineRoomFallbackLoggedCut != baselineReceipts.HostCutId)
                 {
-                    goopBaselineState.goopBaselineRoomFallbackLoggedCut = hostGoopBaselineId;
-                    LogBoth("Goop baseline room-less cell cut=" + hostGoopBaselineId
+                    goopBaselineState.goopBaselineRoomFallbackLoggedCut = baselineReceipts.HostCutId;
+                    LogBoth("Goop baseline room-less cell cut=" + baselineReceipts.HostCutId
                         + " native=" + cell.x + "," + cell.y + " tile=" + position.x + "," + position.y
                         + " floor=" + GoopTransferFloor + " inBounds=" + (inBounds ? 1 : 0)
                         + ": roomId 0 (fallbacks=" + goopBaselineState.goopBaselineRoomFallbacks + ")");
@@ -2226,8 +2224,8 @@ namespace EtgMultiplayer
             ulong opCut = GoopWire.ReadUInt64(packet, 28);
             ulong definitionHash = GoopWire.ReadUInt64(packet, 16);
             uint decodedCells = GoopWire.ReadUInt32(packet, 24);
-            uint advance = unchecked(baselineId - clientGoopBaselineNewestId);
-            if (opCut < goopState.Capture.AppliedGoopOpPrefix || (clientGoopBaselineNewestId != 0
+            uint advance = unchecked(baselineId - baselineReceipts.NewestClientId);
+            if (opCut < goopState.Capture.AppliedGoopOpPrefix || (baselineReceipts.NewestClientId != 0
                 && advance >= 0x80000000u))
             {
                 goopBaselineStaleDrops++;
@@ -2303,7 +2301,7 @@ namespace EtgMultiplayer
             goopBaselineKeepForId = 0;
             // Only the first accepted Begin anchors this ID. A duplicate
             // cannot renew the timers, including during a repair retry.
-            if (baselineId != clientGoopBaselineNewestId)
+            if (baselineId != baselineReceipts.NewestClientId)
             {
                 clientGoopBaselineSampleAt = BraveTime.ScaledTimeSinceStartup;
                 clientGoopBaselineBeginTick = tick;
@@ -2311,7 +2309,7 @@ namespace EtgMultiplayer
             }
             clientGoopBaselineId = baselineId;
             clientGoopBaselineSnapshotTick = clientGoopBaselineBeginTick;
-            clientGoopBaselineNewestId = baselineId;
+            baselineReceipts.AcceptBegin(baselineId);
             clientGoopBaselineOpCut = opCut;
             clientGoopBaselineDefinitionHash = definitionHash;
             clientGoopBaselineDecodedCells = decodedCells;
@@ -2532,19 +2530,20 @@ namespace EtgMultiplayer
 
         private void HandleGoopBaselineEnd(byte[] packet)
         {
-            byte[] receipt = goopBaselineAppliedReceipt;
-            if (clientGoopBaselineId == 0 && receipt != null)
+            var lastApplied = baselineReceipts.LastApplied;
+            if (clientGoopBaselineId == 0 && lastApplied.HasValue)
             {
+                var receipt = lastApplied.Value;
                 GoopWireError error;
                 if (goopBaselineRepliesLeft > 0 && Time.unscaledTime >= goopBaselineReplyAt
                     && IsClient && HasManualPeer && manualPeer.Equals(goopBaselineAppliedPeer)
-                    && sessionEpoch == goopBaselineAppliedEpoch && myFloor == GoopWire.ReadUInt16(receipt, 10)
+                    && sessionEpoch == goopBaselineAppliedEpoch && myFloor == receipt.Floor
                     && IsWorldSessionEnvelopeReady() && GoopWire.ValidateBaselineEnd(packet, ProtocolRevision,
-                        GoopWire.ReadUInt32(receipt, 6), GoopWire.ReadUInt32(receipt, 16), out error))
+                        receipt.BaselineId, receipt.AggregateHash, out error))
                 {
                     goopBaselineRepliesLeft--;
                     goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
-                    SendWorldPacket(receipt, manualPeer);
+                    SendWorldPacket(receipt.BuildPacket(), manualPeer);
                     goopBaselineAppliedReports++;
                 }
                 return;
@@ -3644,13 +3643,13 @@ namespace EtgMultiplayer
             }
             // The baseline is published: report it so the host knows this receiver is at the
             // snapshot, and only then accept live deltas.
-            goopBaselineAppliedReceipt = GoopWire.BuildBaselineApplied(clientGoopBaselineId, (ushort)myFloor,
+            var receipt = baselineReceipts.RecordApplied(clientGoopBaselineId, (ushort)myFloor,
                 (int)clientGoopBaselineInstallExpected, clientGoopBaselineHash, ProtocolRevision);
             goopBaselineAppliedPeer = manualPeer;
             goopBaselineAppliedEpoch = (uint)sessionEpoch;
             goopBaselineReplyAt = Time.unscaledTime + GoopReplayRequestSeconds;
             goopBaselineRepliesLeft = BaselineTransferTracker.MaxEndProbes;
-            SendWorldPacket(goopBaselineAppliedReceipt, manualPeer);
+            SendWorldPacket(receipt.BuildPacket(), manualPeer);
             goopBaselineApplied++;
             goopBaselineAppliedReports++;
             clientGoopBaselineHash = 0;

@@ -565,8 +565,7 @@ namespace EtgMultiplayer
             if (settlementStarted && !nativeVictoryPage) return;
             victorySettlementRequested = true;
             bool customPage = reason == 3 || !nativeVictoryPage;
-            nativeDeathPageOwnsSettlement = !customPage;
-            settlementVisible = customPage;
+            settlementDisplay.SelectResultPage(customPage);
             panelOpen = false;
             deathSummaryOpenReport = reason == 3 ? "custom-coop-past-duel"
                 : nativeVictoryPage ? "native-victory" : "custom-victory";
@@ -587,7 +586,7 @@ namespace EtgMultiplayer
                 if (!IsClient) BeginSettlement(reason);
                 else
                 {
-                    settlementPending = true;
+                    settlementDisplay.AwaitHostPacket();
                     LogBoth("Victory page intercepted on client; waiting for host settlement.");
                 }
                 LogBoth(reason == 3
@@ -627,8 +626,7 @@ namespace EtgMultiplayer
             }
             gameOverRequested = true;
             lifecycleTailState.gameOverRequests++;
-            nativeDeathPageOwnsSettlement = false;
-            settlementVisible = true;
+            settlementDisplay.SelectResultPage(true);
             panelOpen = false;
             if (personalPauseActive) HandoffPersonalPause();
             deathSummaryOpenReport = "custom-game-over";
@@ -1859,12 +1857,11 @@ namespace EtgMultiplayer
             SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor);
             terminalSettlementPhase = packet[7];
             if (terminalSettlementPhase == 1 && !settlementFinalized && !settlementPending
-                && finalSettlementPacket == null
+                && !settlementDisplay.HasPacket
                 && (!ClientEndingReplayRequired || victorySettlementRequested || RosterAllDead()))
             {
                 if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
-                settlementPending = true;
-                settlementVisible = !nativeDeathPageOwnsSettlement;
+                settlementDisplay.BeginDisplay();
                 panelOpen = false;
             }
             ApplyHeroSacrificePause();

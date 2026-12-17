@@ -378,9 +378,9 @@ namespace EtgMultiplayer
             restore.identity = identity;
             restore.identityBinding = identity.originBinding;
             restore.identityGeneration = identity.connectionGeneration;
-            pendingRecoveryHandshakePacket = null;
+            clientRecoveryProgress.DiscardHandshake();
             clientRecoveryGate.InvalidateHandshake(); // SendClientRecoveryHandshake mints a fresh nonce.
-            recoveryHandshakeTimer = 0f;
+            clientRecoveryProgress.RequestHandshake();
             return true;
         }
 

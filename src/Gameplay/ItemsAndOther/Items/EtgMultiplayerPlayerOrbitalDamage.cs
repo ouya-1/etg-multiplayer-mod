@@ -76,9 +76,9 @@ namespace EtgMultiplayer
                 return;
             }
             int previous = plugin.applyingHitSlot;
-            plugin.applyingHitSlot = 0;
+            plugin.combatHitScope.BeginHit(0);
             try { room.ApplyActionToNearbyEnemies(position, radius, action); }
-            finally { plugin.applyingHitSlot = previous; }
+            finally { plugin.combatHitScope.RestoreHit(previous); }
         }
     }
 }

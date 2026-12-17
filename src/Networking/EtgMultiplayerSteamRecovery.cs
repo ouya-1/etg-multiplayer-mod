@@ -20,14 +20,14 @@ namespace EtgMultiplayer
         private void RetrySteamMembershipRecovery(string reason)
         {
             CancelSteamMembershipRecovery();
-            steamError = reason;
+            steamRoomDisposition.RecordError(reason);
             if (steamLobby == null) return;
             double delay;
             if (!steamLobby.BeginReconnect(Time.realtimeSinceStartup, out delay))
             {
                 LeaveSteamLobby("membership-recovery-exhausted");
-                steamError = MenuText("Could not recover room membership. The original host must keep your seat.",
-                    "无法恢复房间成员关系，请确认原房主仍保留你的席位。");
+                steamRoomDisposition.RecordError(MenuText("Could not recover room membership. The original host must keep your seat.",
+                    "无法恢复房间成员关系，请确认原房主仍保留你的席位。"));
             }
         }
 
@@ -65,8 +65,8 @@ namespace EtgMultiplayer
                         "房间尚未确认保留席位，正在重试。"));
                     return;
                 }
-                steamError = MenuText("Restoring membership in the original Steam room.",
-                    "正在恢复原 Steam 房间成员关系。");
+                steamRoomDisposition.RecordError(MenuText("Restoring membership in the original Steam room.",
+                    "正在恢复原 Steam 房间成员关系。"));
                 call = steamPendingJoins.Reserve(delegate(LobbyEnter_t result, bool io)
                 {
                     bool stale = steamMembershipRecovery != call || steamLobby != session
@@ -94,7 +94,7 @@ namespace EtgMultiplayer
                     }
                     steamMembershipRefreshAt = -1f;
                     RefreshSteamRoster();
-                    steamError = "";
+                    steamRoomDisposition.ClearError();
                     helloTimer = 0f;
                     LogBoth("Steam room membership restored; resuming the existing participant.");
                 });

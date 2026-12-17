@@ -252,7 +252,7 @@ namespace EtgMultiplayer
                 origin.positionKnown = true;
             }
             catch (Exception) { origin.positionKnown = false; }
-            ulong sequence = authoredAudioSequence == ulong.MaxValue ? 0UL : ++authoredAudioSequence;
+            ulong sequence = authoredAudioPostScope.NextSequence();
             AuthoredAudioJournal<AuthoredAudioObservation> journal = authoredAudioJournal;
             if (journal != null && emitterOwner.lease != null) journal.Reserve(sequence);
             AuthoredAudioObservation observation = new AuthoredAudioObservation { sequence = sequence,
@@ -262,14 +262,14 @@ namespace EtgMultiplayer
                 createdMs = origin.createdMs, x = origin.x, y = origin.y, z = origin.z,
                 positionKnown = origin.positionKnown };
             if (!AuthoredAudioObservationAdmitted(observation)) { enemyScriptAudioSkipped++; return; }
-            authoredAudioPostsInFlight++;
+            authoredAudioPostScope.BeginPost();
             try
             {
                 ObserveAuthoredAudio(origin, eventName, emitter, actor, 3, 0u, owner, emitterOwner, sequence);
             }
             finally
             {
-                authoredAudioPostsInFlight--;
+                authoredAudioPostScope.EndPost();
                 if (journal != null) journal.Cancel(sequence);
             }
             enemyScriptAudioCaptured++;

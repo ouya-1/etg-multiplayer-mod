@@ -213,7 +213,7 @@ namespace EtgMultiplayer
             PlayerController player = completion.player;
             Action validate = delegate { RequireClientRecoveryCompletion(completion); };
             if (authoritative != null
-                && !clientRecoveryArkFactoryReset
+                && !clientRecoveryProgress.ArkFactoryReset
                 && clientGunSoulRecoverySequence == 0
                 && unchecked((int)(authoritative.sequence - completion.before.sequence)) > 0)
             {
@@ -371,7 +371,7 @@ namespace EtgMultiplayer
                         BeginLocalRecoveryAt(completion.completedAt);
                 }
             }
-            recoveryProtectedPlayer = null;
+            clientRecoveryProgress.ReleaseProtection();
             if (completion.debug && completion.godMode) godModePlayers.Add(completion.player);
             if (completion.journalReceipt != null) clientJournalRestores.Remove(completion.player);
             ClearClientInventoryPreparation();
@@ -381,7 +381,7 @@ namespace EtgMultiplayer
                 clientHostResumeRequired = false;
                 checkpointHandoff.CompleteClientResume(sessionEpoch);
             }
-            clientRecoveryCompletedEpoch = sessionEpoch;
+            clientRecoveryProgress.PublishCompletion(sessionEpoch);
             RequireRecovery(clientRecoveryGate.TryConsumePublishedHandshake(completion.handshake), "client recovery publication owner");
             CompleteGunSoulWorldRecovery();
             vitalsSendTimer = 0f;

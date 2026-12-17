@@ -70,8 +70,7 @@ namespace EtgMultiplayer
         private void PublishPressureDoorTerminal(DungeonDoorController door, PressureDoorTerminal terminal)
         {
             terminal.value.Held = !PressureDoorNativeOpen(door);
-            terminal.value.Sequence = ++roomStateSequence;
-            if (terminal.value.Sequence == 0) terminal.value.Sequence = ++roomStateSequence;
+            terminal.value.Sequence = networkRoomLedger.AdvancePressureDoorSequence();
             Dungeonator.RoomHandler first = door.upstreamRoom;
             Dungeonator.RoomHandler second = door.downstreamRoom;
             if (first == null) { first = second; second = null; }

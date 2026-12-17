@@ -2268,7 +2268,7 @@ namespace EtgMultiplayer
                     if (gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES)
                         CapturePreArkLoadoutSnapshot();
                     ResetArkPlayer(arkPlayer, arkReset);
-                    if (clientRecoveryRequired && arkReset == 1) clientRecoveryArkFactoryReset = true;
+                    if (clientRecoveryRequired && arkReset == 1) clientRecoveryProgress.RecordArkFactoryReset();
                 }
                 ClearStalePlayerSupportingPlatforms(gm, null, true);
                 if (currentFloorDescriptor.restart)

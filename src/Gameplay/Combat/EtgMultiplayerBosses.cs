@@ -149,15 +149,12 @@ namespace EtgMultiplayer
         private bool bossHostSpotlight;
         private bool bossHostBlankLimited;
         private bool clientBossBlankLimitApplied;
-        private bool hostBossPitTilesBlocked;
-        private IntVector2 hostBossPitTilesRoom;
-        private bool bossCombatViewLeaseApplied;
+        private readonly BossRoomViewLeaseCore bossRoomViewLease = new BossRoomViewLeaseCore();
+        private bool bossCombatViewLeaseApplied { get { return bossRoomViewLease.CombatViewApplied; } }
         private GameObject dragunClientHeadFocus;
         private CameraController dragunClientHeadCamera;
         private int dragunClientHeadId = -1;
         private RoomHandler bossPitTilesAppliedRoom;
-        private Minimap bossIntroMinimap;
-        private bool bossSavedPreventMinimap;
         // Pack both signed IDs without loss; no Unity references survive the frame.
         private static long BossBarKey(int id, int instance)
         {
@@ -779,11 +776,11 @@ namespace EtgMultiplayer
             if (anyHostSpotlight) packet[5] |= BossPacketFlagHostSpotlight;
             if (SilencerInstance.s_MaxRadiusLimiter.HasValue && SilencerInstance.s_MaxRadiusLimiter.Value > 0f)
                 packet[5] |= BossPacketFlagHostBlankLimited;
-            if (hostBossPitTilesBlocked)
+            if (bossRoomViewLease.PitTilesBlocked)
             {
                 for (int i = 0; i < frames.Count; i++)
                 {
-                    if (frames[i].room == hostBossPitTilesRoom)
+                    if (frames[i].room == bossRoomViewLease.PitTilesRoom)
                     {
                         packet[5] |= BossPacketFlagHostPitTilesBlocked;
                         break;
@@ -1991,13 +1988,7 @@ namespace EtgMultiplayer
             gm.MainCameraController.SetManualControl(true, false);
             GameUIRoot.Instance.HideCoreUI("etgm-boss-intro");
             GameUIRoot.Instance.ToggleLowerPanels(false, false, "etgm-boss-intro");
-            bossIntroMinimap = Minimap.Instance;
-            if (bossIntroMinimap != null)
-            {
-                bossSavedPreventMinimap = bossIntroMinimap.TemporarilyPreventMinimap;
-                bossIntroMinimap.ToggleMinimap(false);
-                bossIntroMinimap.TemporarilyPreventMinimap = true;
-            }
+            bossRoomViewLease.BeginIntroMinimap(Minimap.Instance);
         }
 
         private void EndClientBossIntro()
@@ -2028,9 +2019,7 @@ namespace EtgMultiplayer
             ResetClientMeduziIntroEpisode();
             LogBoth("BOSS-CLIENT-INTRO-END t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
-            if (bossIntroMinimap != null)
-                bossIntroMinimap.TemporarilyPreventMinimap = bossSavedPreventMinimap;
-            bossIntroMinimap = null;
+            bossRoomViewLease.EndIntroMinimap();
             BraveTime.ClearMultiplier(gameObject);
             GameManager.IsBossIntro = false;
             GameManager gm = GameManager.Instance;
@@ -2417,8 +2406,7 @@ namespace EtgMultiplayer
             ClearClientDemonWallPlay();
             ClearClientBossArenaPlay();
             ClearClientBossBlankLimiter();
-            hostBossPitTilesBlocked = false;
-            hostBossPitTilesRoom = IntVector2.Zero;
+            bossRoomViewLease.ClearBossPitTiles();
         }
 
         internal bool IsClientOfficegeonBossDefeated(Dungeonator.RoomHandler room)
@@ -2698,9 +2686,8 @@ namespace EtgMultiplayer
                 && (Mathf.Abs(frame.zoomTarget - 1f) > 0.01f || bossesState.bossHostLockToRoom);
             if (wantView)
             {
-                if (!bossCombatViewLeaseApplied)
+                if (bossRoomViewLease.TryAcquireCombatView())
                 {
-                    bossCombatViewLeaseApplied = true;
                     AcquireZoomLease(ZoomLeaseBossCombat, camera);
                     bossesState.bossCombatViewSavedZoom = LocalZoomBaselineTarget();
                     bossesState.bossCombatViewSavedLockToRoom = camera.LockToRoom;
@@ -2744,8 +2731,7 @@ namespace EtgMultiplayer
         private void ReleaseBossCombatViewLease(GameManager gm, bool yieldedToOtherOwner)
         {
             ClearDragunHeadFocus();
-            if (!bossCombatViewLeaseApplied) return;
-            bossCombatViewLeaseApplied = false;
+            if (!bossRoomViewLease.TryReleaseCombatView()) return;
             CameraController camera = (gm != null) ? gm.MainCameraController : null;
             ReleaseZoomLease(ZoomLeaseBossCombat, camera, false, yieldedToOtherOwner);
             if (yieldedToOtherOwner || camera == null) return;

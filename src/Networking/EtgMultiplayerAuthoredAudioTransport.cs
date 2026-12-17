@@ -314,7 +314,7 @@ namespace EtgMultiplayer
             foreach (AuthoredAudioPeerDelivery peer in authoredAudioPeers.Values)
                 TickAuthoredAudioEmitterLifecycle(peer);
             // Native callbacks can reenter the update loop while an earlier invocation is reserved.
-            if (authoredAudioPostsInFlight == 0)
+            if (!authoredAudioPostScope.HasPostsInFlight)
                 for (int i = 0; i < 32; i++)
                 {
                     ulong sequence;
@@ -431,7 +431,7 @@ namespace EtgMultiplayer
                     if (!ended)
                     {
                         // Newer sampled positions must not overtake reserved or undelivered events.
-                        if (authoredAudioPostsInFlight != 0 || authoredAudioJournal.Count != 0)
+                        if (authoredAudioPostScope.HasPostsInFlight || authoredAudioJournal.Count != 0)
                         { peer.lifecycle.Enqueue(id); continue; }
                         try
                         {
@@ -458,7 +458,7 @@ namespace EtgMultiplayer
                     changed = ended;
                     if (!ended && tracked.sourceKind != AuthoredAudioSourceDuck)
                     {
-                        if (authoredAudioPostsInFlight != 0 || authoredAudioJournal.Count != 0)
+                        if (authoredAudioPostScope.HasPostsInFlight || authoredAudioJournal.Count != 0)
                         { peer.lifecycle.Enqueue(id); continue; }
                         GameObject gunObject = AuthoredAudioGunObject(tracked.gun.gun);
                         if (gunObject == null) ended = true;
@@ -691,7 +691,7 @@ namespace EtgMultiplayer
             authoredAudioTransportState.authoredAudioUplinkLifecycle.Clear();
             authoredAudioTransportState.authoredAudioUplinkWire = Guid.Empty;
             authoredAudioTransportState.authoredAudioUplinkEpoch = 0;
-            authoredAudioUplinkBinding = 0;
+            authoredAudioPostScope.ClearUplinkBinding();
             authoredAudioTransportState.authoredAudioUplinkFloor = 0;
             authoredAudioTransportState.authoredAudioUplinkSlot = 0;
         }
@@ -704,7 +704,7 @@ namespace EtgMultiplayer
             { ClearAuthoredAudioUplinkSend(); return false; }
             // ACKs can reach this path before the capture tick notices the new assignment.
             if (authoredAudioTransportState.authoredAudioUplinkScopeSet && (authoredAudioTransportState.authoredAudioUplinkWire != wireSessionId
-                || authoredAudioUplinkBinding != localOriginBinding
+                || !authoredAudioPostScope.MatchesUplinkBinding(localOriginBinding)
                 || authoredAudioTransportState.authoredAudioUplinkEpoch != sessionEpoch || authoredAudioTransportState.authoredAudioUplinkFloor != myFloor
                 || authoredAudioTransportState.authoredAudioUplinkSlot != slot || !authoredAudioTransportState.authoredAudioUplinkHost.Equals(manualPeer)))
                 ClearAuthoredAudioUplinkSend();
@@ -716,7 +716,7 @@ namespace EtgMultiplayer
             }
             authoredAudioTransportState.authoredAudioUplinkWire = wireSessionId;
             authoredAudioTransportState.authoredAudioUplinkEpoch = sessionEpoch;
-            authoredAudioUplinkBinding = localOriginBinding;
+            authoredAudioPostScope.BindUplink(localOriginBinding);
             authoredAudioTransportState.authoredAudioUplinkFloor = myFloor;
             authoredAudioTransportState.authoredAudioUplinkSlot = slot;
             authoredAudioTransportState.authoredAudioUplinkHost = manualPeer;
@@ -726,7 +726,7 @@ namespace EtgMultiplayer
         {
             if (!EnsureAuthoredAudioUplinkScope()) return;
             TickAuthoredAudioUplinkLifecycle();
-            if (authoredAudioPostsInFlight == 0)
+            if (!authoredAudioPostScope.HasPostsInFlight)
                 for (int i = 0; i < 32; i++)
                 {
                     ulong sequence;
@@ -789,7 +789,7 @@ namespace EtgMultiplayer
                 object key = authoredAudioTransportState.authoredAudioUplinkLifecycle.Dequeue();
                 AuthoredAudioUplinkTracked tracked;
                 if (!authoredAudioUplinkTracked.TryGetValue(key, out tracked)) continue;
-                if (authoredAudioPostsInFlight != 0 || authoredAudioJournal.Count != 0)
+                if (authoredAudioPostScope.HasPostsInFlight || authoredAudioJournal.Count != 0)
                 { authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                 AuthoredAudioDeliveryWire.Frame frame = tracked.frame;
                 bool ended = !AuthoredAudioGunSourceCurrent(tracked.gun), changed = ended;

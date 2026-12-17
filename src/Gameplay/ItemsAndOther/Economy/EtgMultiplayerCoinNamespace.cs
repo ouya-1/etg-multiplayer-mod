@@ -33,15 +33,63 @@ namespace EtgMultiplayer
             packet[offset + 7] = bytes.b7;
         }
 
-        private ulong coinNamespace = 1;
-        private ulong installingCoinNamespace;
-        private bool replacingCoinNamespace;
+        private readonly CoinNamespaceInstallCore coinNamespaceInstall = new CoinNamespaceInstallCore();
+
+        private sealed class CoinNamespaceInstallCore
+        {
+            private ulong coinNamespace = 1;
+            private ulong installingCoinNamespace;
+            private bool replacingCoinNamespace;
+
+            public ulong Active { get { return coinNamespace; } }
+            public bool IsReplacing { get { return replacingCoinNamespace; } }
+
+            public void CommitPreparedHostRollover()
+            {
+                coinNamespace++;
+            }
+
+            public void BeginClientInstall(ulong generation)
+            {
+                installingCoinNamespace = generation;
+            }
+
+            public bool NeedsReplacement(bool force)
+            {
+                return force || installingCoinNamespace > coinNamespace;
+            }
+
+            public bool ApplyPreparedClientNamespace(bool force)
+            {
+                replacingCoinNamespace = NeedsReplacement(force);
+                if (replacingCoinNamespace)
+                    coinNamespace = installingCoinNamespace > 0 ? installingCoinNamespace : 1;
+                return replacingCoinNamespace;
+            }
+
+            public void EndCoinStateInstall()
+            {
+                replacingCoinNamespace = false;
+            }
+
+            public void EndClientInstall()
+            {
+                installingCoinNamespace = 0;
+            }
+
+            public void ResetIncome()
+            {
+                coinNamespace = 1;
+                installingCoinNamespace = 0;
+                replacingCoinNamespace = false;
+            }
+        }
 
         private byte[] StampCoinPacket(byte[] payload, ulong generation = 0)
         {
             byte[] packet = new byte[payload.Length + 8];
             Buffer.BlockCopy(payload, 0, packet, 0, payload.Length);
-            CoinNamespaceWrite64(packet, payload.Length, generation == 0 ? coinNamespace : generation);
+            CoinNamespaceWrite64(packet, payload.Length, generation == 0 ? coinNamespaceInstall.Active : generation);
             return packet;
         }
 
@@ -69,13 +117,13 @@ namespace EtgMultiplayer
             if (!UnpackCoinPacket(ref packet, out generation)) return false;
             // Income acknowledgements remain branch/participant/incarnation scoped.
             // A receiver on an older coin namespace must still be able to request repair.
-            if (acknowledgement || generation == coinNamespace) return true;
+            if (acknowledgement || generation == coinNamespaceInstall.Active) return true;
             if (hosting)
             {
                 if (peer != null) QueueCoinBaseline(peer);
                 return false;
             }
-            if (generation < coinNamespace)
+            if (generation < coinNamespaceInstall.Active)
             {
                 if (packet[4] != MsgCoinGrant || packet.Length != CoinGrantPacketSize) return false;
                 WalletApplication wallet = LocalWallet();
@@ -105,7 +153,7 @@ namespace EtgMultiplayer
         private bool TryRolloverHostCoins()
         {
             if (!hosting || !sessionStarted || hostFloorCounter < 1 || hostFloorCounter > ushort.MaxValue
-                || !currencyState.coinTerminals.RevisionExhausted || coinNamespace == ulong.MaxValue
+                || !currencyState.coinTerminals.RevisionExhausted || coinNamespaceInstall.Active == ulong.MaxValue
                 || coinBaselineSequence == ulong.MaxValue || currencyState.worldCoins.Count > 1024) return false;
             CoinTerminalLedger replacement = CoinTerminalLedger.CreateNamespace();
             // Revision one represents retired IDs from the previous namespace.
@@ -137,13 +185,13 @@ namespace EtgMultiplayer
             foreach (uint id in currencyState.pendingCoinExpirations)
                 if (!grounded.Contains(id) || currencyState.worldCoins[id].phase != CoinPhaseExpired) return false;
 
-            byte[] payload = BuildCoinBaseline(replacement, coinNamespace + 1);
+            byte[] payload = BuildCoinBaseline(replacement, coinNamespaceInstall.Active + 1);
             if (!CoinBaselineWire.ValidPayload(payload)) return false;
             CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
                 coinBaselineSequence + 1, hostFloorCounter, revision - 1);
             // The immutable replacement exists before any live authority is changed.
             currencyState.coinTerminals.InstallPreparedBaseline(replacement);
-            coinNamespace++;
+            coinNamespaceInstall.CommitPreparedHostRollover();
             coinBaselineSequence++;
             foreach (WorldCoin coin in new List<WorldCoin>(currencyState.worldCoins.Values))
             {

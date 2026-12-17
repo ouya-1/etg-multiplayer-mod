@@ -6,11 +6,12 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private bool teamEntryCommitted;
+        private readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();
+        private bool teamEntryCommitted { get { return teamEntry.Committed; } }
+        private float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
+        private bool teamRoomJoined { get { return teamEntry.RoomJoined; } }
+        private int teamOwnSlot { get { return teamEntry.OwnSlot; } }
         private bool clientTeamEntryGranted;
-        private float teamLeaveConfirmUntil;
-        private bool teamRoomJoined;
-        private int teamOwnSlot;
 
         private bool TeamRoomOpen()
         {
@@ -114,7 +115,7 @@ namespace EtgMultiplayer
             if (!TeamRoomOpen()) return;
             if (IsClient)
             {
-                if (mySlot > 0) teamOwnSlot = mySlot;
+                teamEntry.ObserveClientSlot(mySlot);
                 if (TeamHostDisconnected())
                 {
                     if (lobbyHostLostAt < 0f) lobbyMembership.BeginHostLoss(Time.unscaledTime);
@@ -160,8 +161,7 @@ namespace EtgMultiplayer
             if (networkMainMenu == null)
                 networkMainMenu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
             if (networkMainMenu == null) return;
-            teamRoomJoined = true;
-            teamOwnSlot = IsClient ? mySlot : 0;
+            teamEntry.JoinRoom(IsClient ? mySlot : 0);
             if (networkMenu == null) CreateNativeNetworkMenu(networkMainMenu);
             SetNativeMenuButtonsVisible(false);
             networkMenu.IsVisible = true;
@@ -200,7 +200,7 @@ namespace EtgMultiplayer
             if (networkMainMenu == null) return false;
             // The menu-to-character-select permission is independent of the later
             // dungeon StartCommit. Repeated slot assignments repair a lost grant.
-            teamEntryCommitted = true;
+            teamEntry.CommitEntry();
             foyerLobbyCollapsed = true;
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 if (pair.Value.assignedSlot > 0 && pair.Value.contentVerified)
@@ -215,7 +215,7 @@ namespace EtgMultiplayer
             if (!TeamRoomOpen()) return;
             if (Time.unscaledTime > teamLeaveConfirmUntil)
             {
-                teamLeaveConfirmUntil = Time.unscaledTime + 3;
+                teamEntry.BeginLeaveConfirmation(Time.unscaledTime);
                 return;
             }
             CloseTeamRoom("", true);

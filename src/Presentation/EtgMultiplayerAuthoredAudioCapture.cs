@@ -101,17 +101,37 @@ namespace EtgMultiplayer
             public Guid wire;
         }
 
+        private sealed class AuthoredAudioPostScopeCore
+        {
+            private int authoredAudioPostsInFlight;
+            private ulong authoredAudioSequence;
+            private uint authoredAudioUplinkBinding;
+
+            internal bool HasPostsInFlight { get { return authoredAudioPostsInFlight != 0; } }
+            internal void BeginPost() { authoredAudioPostsInFlight++; }
+            internal void EndPost() { authoredAudioPostsInFlight--; }
+
+            internal ulong NextSequence()
+            {
+                // Zero signals exhaustion; never wrap back to a previously issued sequence.
+                return authoredAudioSequence == ulong.MaxValue ? 0UL : ++authoredAudioSequence;
+            }
+
+            internal bool MatchesUplinkBinding(uint originBinding) { return authoredAudioUplinkBinding == originBinding; }
+            internal void BindUplink(uint originBinding) { authoredAudioUplinkBinding = originBinding; }
+            internal void ClearUplinkBinding() { authoredAudioUplinkBinding = 0; }
+        }
+
         private static readonly MethodInfo AuthoredAudioNativePost = AccessTools.Method(
             typeof(AkSoundEngine), "PostEvent", new Type[] { typeof(string), typeof(GameObject) });
         private AuthoredAudioObservation[] authoredAudioObservations;
         private AuthoredAudioJournal<AuthoredAudioObservation> authoredAudioJournal
             = new AuthoredAudioJournal<AuthoredAudioObservation>();
         private int authoredAudioObservationHead, authoredAudioObservationCount;
-        private int authoredAudioPostsInFlight;
-        private ulong authoredAudioSequence;
+        private readonly AuthoredAudioPostScopeCore authoredAudioPostScope = new AuthoredAudioPostScopeCore();
         private long authoredAudioObserved, authoredAudioReplaced, authoredAudioRefused;
         private object authoredAudioCaptureLease = new object();
-        private uint authoredAudioCaptureEpoch, authoredAudioUplinkBinding;
+        private uint authoredAudioCaptureEpoch;
         private int authoredAudioCaptureFloor;
         private Guid authoredAudioCaptureWire;
         private bool authoredAudioCaptureReady;
@@ -294,7 +314,7 @@ namespace EtgMultiplayer
         {
             if (!__runOriginal || authoredAudioNativePlaybackDepth != 0) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostsInFlight != 0) return;
+            if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostScope.HasPostsInFlight) return;
             string eventName = __0;
             GameObject emitter = __1;
             if (string.IsNullOrEmpty(eventName) || emitter == null || eventName.Length > AuthoredAudioNameLimit) return;
@@ -305,7 +325,7 @@ namespace EtgMultiplayer
         {
             if (authoredAudioNativePlaybackDepth != 0) return;
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostsInFlight != 0) return;
+            if (plugin == null || !authoredAudioGunHooksReady || plugin.authoredAudioPostScope.HasPostsInFlight) return;
             string group = __0;
             string state = __1;
             GameObject emitter = __2;
@@ -360,7 +380,7 @@ namespace EtgMultiplayer
             }
             catch (Exception) { positionKnown = false; }
             if (!positionKnown) return;
-            ulong sequence = authoredAudioSequence == ulong.MaxValue ? 0UL : ++authoredAudioSequence;
+            ulong sequence = authoredAudioPostScope.NextSequence();
             AuthoredAudioGunSource source = AuthoredAudioGunSourceOf(tenure);
             bool admitted = source.gun != null && source.emitterLease != null && sequence != 0
                 && authoredAudioJournal.Reserve(sequence);
@@ -577,10 +597,10 @@ namespace EtgMultiplayer
             {
                 // The uplink can Open before the first capture. A new binding, even on the
                 // same slot, must retire its retries without resetting a normal cold Open.
-                if (authoredAudioUplinkBinding != localOriginBinding)
+                if (!authoredAudioPostScope.MatchesUplinkBinding(localOriginBinding))
                 {
                     ClearAuthoredAudioUplinkSend();
-                    authoredAudioUplinkBinding = localOriginBinding;
+                    authoredAudioPostScope.BindUplink(localOriginBinding);
                 }
                 // Only the host refreshes capture in EnsureAuthoredAudioDeliveryScope.
                 // Fence pending records before the client pump, even on ticks without posts.
@@ -755,13 +775,12 @@ namespace EtgMultiplayer
                 }
                 catch (Exception) { origin.positionKnown = false; }
             // Native callbacks can post another event before this call returns.
-            ulong sequence = origin.plugin == null || plugin.authoredAudioSequence == ulong.MaxValue
-                ? 0UL : ++plugin.authoredAudioSequence;
+            ulong sequence = origin.plugin == null ? 0UL : plugin.authoredAudioPostScope.NextSequence();
             AuthoredAudioJournal<AuthoredAudioObservation> journal = origin.plugin == null
                 ? null : plugin.authoredAudioJournal;
             if (journal != null && owner.state != null && emitterOwner.lease != null)
                 journal.Reserve(sequence);
-            if (origin.plugin != null) origin.plugin.authoredAudioPostsInFlight++;
+            if (origin.plugin != null) origin.plugin.authoredAudioPostScope.BeginPost();
             uint playingId;
             try
             {
@@ -776,7 +795,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (origin.plugin != null) origin.plugin.authoredAudioPostsInFlight--;
+                if (origin.plugin != null) origin.plugin.authoredAudioPostScope.EndPost();
                 if (journal != null) journal.Cancel(sequence);
                 if (plugin != null)
                 {
@@ -785,7 +804,7 @@ namespace EtgMultiplayer
                 }
             }
             if (plugin != null && owner.state == null && authoredAudioNativePlaybackDepth == 0
-                && authoredAudioGunHooksReady && plugin.authoredAudioPostsInFlight == 0
+                && authoredAudioGunHooksReady && !plugin.authoredAudioPostScope.HasPostsInFlight
                 && !string.IsNullOrEmpty(eventName) && emitter != null && eventName.Length <= AuthoredAudioNameLimit)
                 plugin.AuthoredAudioObserveGunPost(eventName, emitter);
             return playingId;
@@ -1007,7 +1026,7 @@ namespace EtgMultiplayer
                 ClearAuthoredAudioCapture();
                 return new AuthoredAudioObservation[0];
             }
-            if (authoredAudioPostsInFlight != 0) return new AuthoredAudioObservation[0];
+            if (authoredAudioPostScope.HasPostsInFlight) return new AuthoredAudioObservation[0];
             AuthoredAudioObservation[] copy = new AuthoredAudioObservation[authoredAudioObservationCount];
             for (int i = 0; i < copy.Length; i++)
                 copy[i] = authoredAudioObservations[(authoredAudioObservationHead + i) % AuthoredAudioObservationCapacity];

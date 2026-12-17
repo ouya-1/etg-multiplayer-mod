@@ -179,7 +179,7 @@ namespace EtgMultiplayer
             RequireCheckpointNativeRestore(restore, false);
             ((HealthHaver)restore.health).PreventAllDamage = protect;
             RequireCheckpointNativeRestore(restore, false);
-            recoveryProtectedPlayer = null;
+            clientRecoveryProgress.ReleaseProtection();
         }
 
         private bool HostResumeRosterPending
@@ -874,12 +874,7 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            recoveryHandshakeTimer -= dt;
-            if (recoveryHandshakeTimer <= 0f)
-            {
-                recoveryHandshakeTimer = 0.3f;
-                SendClientRecoveryHandshake();
-            }
+            if (clientRecoveryProgress.TakeHandshakeRetry(dt)) SendClientRecoveryHandshake();
         }
 
         private void ResetClientHostContinuation()

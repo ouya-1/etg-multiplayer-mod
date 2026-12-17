@@ -233,16 +233,52 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PlayerRunStats> settlementStats = new Dictionary<int, PlayerRunStats>();
         private readonly Dictionary<int, Guid> settlementIdentities = new Dictionary<int, Guid>();
         private readonly Dictionary<int, uint> finalReadyVitals = new Dictionary<int, uint>();
-        private bool settlementPending;
-        private bool settlementFinalized;
-        private bool settlementVisible;
-        private bool nativeDeathPageOwnsSettlement;
+        private sealed class SettlementDisplayStateCore
+        {
+            private bool pending, finalized, visible, nativePage;
+            private byte[] packet;
+
+            internal bool Pending { get { return pending; } }
+            internal bool Finalized { get { return finalized; } }
+            internal bool Visible { get { return visible; } }
+            internal bool NativePage { get { return nativePage; } }
+            internal bool HasPacket { get { return packet != null; } }
+
+            internal void AwaitHostPacket() { pending = true; }
+            internal void BeginDisplay() { pending = true; RefreshPageVisibility(); }
+            internal void CommitFinalRows() { pending = false; finalized = true; }
+            internal void RefreshPageVisibility() { visible = !nativePage; }
+            internal void SelectResultPage(bool customPage) { nativePage = !customPage; visible = customPage; }
+            internal void ReleaseNativePage() { nativePage = false; }
+            internal void Hide() { visible = false; }
+            internal void TogglePendingPage()
+            {
+                if (nativePage) Hide();
+                else if (pending && !finalized) visible = !visible;
+            }
+
+            // The receive buffer and send callback both belong to the caller.
+            // Keep the accepted bytes immutable across retries and corrections.
+            internal void CacheFinalPacket(byte[] bytes) { packet = (byte[])bytes.Clone(); }
+            internal byte[] CopyFinalPacket() { return packet == null ? null : (byte[])packet.Clone(); }
+            internal void ForgetFinalPacket() { packet = null; }
+
+            internal void BeginNextPast() { pending = false; finalized = false; }
+            internal void ResetClientTerminal() { ForgetFinalPacket(); BeginNextPast(); }
+            internal void ResetDisplayFlags() { pending = finalized = visible = false; }
+        }
+
+        private readonly SettlementDisplayStateCore settlementDisplay = new SettlementDisplayStateCore();
+        private bool settlementPending { get { return settlementDisplay.Pending; } }
+        private bool settlementFinalized { get { return settlementDisplay.Finalized; } }
+        private bool settlementVisible { get { return settlementDisplay.Visible; } }
+        private bool nativeDeathPageOwnsSettlement { get { return settlementDisplay.NativePage; } }
         private byte settlementReason;
         private byte settlementConnectedMask;
         private uint settlementRevision;
         // R11（计划 14.3.3）：冻结记录集的校验和，以及两侧各自拒绝/不一致的计数。
         private uint settlementChecksum;
-        private byte[] finalSettlementPacket;
+        private byte[] finalSettlementPacket { get { return settlementDisplay.CopyFinalPacket(); } }
         // ---- R12（计划 14.4）结算视图：view-model 只在一组输入变化时重建 ----
         // 输入 = 冻结表 revision/是否已冻结、页签、排序键与方向、选中的玩家、窗口宽度档、
         // 四席显示名、完整性标志、历史参与者与世界未归属量。读数与字符串都在重建时算一次，
@@ -665,11 +701,10 @@ namespace EtgMultiplayer
         {
             if (IsClient || settlementPending || settlementFinalized) return;
             if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
-            settlementPending = true;
             // BeginSettlement is also reached from the host-only fallback when
             // the native result book already owns the screen.  Preserve that
             // ownership instead of popping the custom page over it.
-            settlementVisible = !nativeDeathPageOwnsSettlement;
+            settlementDisplay.BeginDisplay();
             panelOpen = false;
             settlementReason = reason;
             scoreboardState.closingStableSince = -1f;
@@ -809,12 +844,12 @@ namespace EtgMultiplayer
             LogRunStatsShares();
             settlementRevision = statsRevision + 1;
             if (settlementRevision == 0) settlementRevision = 1;
-            settlementPending = false;
-            settlementFinalized = true;
-            settlementVisible = !nativeDeathPageOwnsSettlement;
+            settlementDisplay.CommitFinalRows();
+            settlementDisplay.RefreshPageVisibility();
             RecordLocalSettlementDeath();
-            finalSettlementPacket = BuildSettlementPacket();
-            settlementChecksum = SettlementChecksum(finalSettlementPacket);
+            byte[] frozenPacket = BuildSettlementPacket();
+            settlementDisplay.CacheFinalPacket(frozenPacket);
+            settlementChecksum = SettlementChecksum(frozenPacket);
             EndHostCheckpoint();
             SendSettlementWithEquipment(BroadcastRunPacket);
             BroadcastCoopLife();
@@ -974,7 +1009,7 @@ namespace EtgMultiplayer
             if (preset > (byte)DifficultyPresetId.Custom || (modes & ~31) != 0
                 || (modes & challenges) == challenges || packet[90] != 0 || packet[91] != 0) return;
             if (revision == 0) return;
-            if (finalSettlementPacket != null)
+            if (settlementDisplay.HasPacket)
             {
                 // 同一版重传：原样回 ACK。**版本前进**则是计划 14.3.5 的显式补正——收下新版，
                 // 旧版作废（表头坐标、校验和、逐槽数字整张换掉），再回 ACK。
@@ -1000,7 +1035,7 @@ namespace EtgMultiplayer
                 identities[slot] = ReadParticipantId(packet, offset + SettlementIdentityOffset);
             }
             if (incoming.Count != 4) return;
-            if (finalSettlementPacket != null)
+            if (settlementDisplay.HasPacket)
             {
                 scoreboardState.settlementCorrectionsApplied++;
                 LogBoth("Settlement correction applied: revision " + settlementRevision + " -> " + revision
@@ -1033,7 +1068,7 @@ namespace EtgMultiplayer
             settlementIncompleteBacklog = BitConverter.ToUInt32(packet, SettlementBacklogOffset);
             settlementUnconfirmedSlots = packet[SettlementUnconfirmedOffset];
             settlementMissingSlots = packet[SettlementMissingOffset];
-            finalSettlementPacket = packet;
+            settlementDisplay.CacheFinalPacket(packet);
             scoreboardState.remoteRoomLedgerRevision = -1; // 不同局可能复用同一版号；只在真正接纳新表后失效。
             SendSettlementAck();
             if (settlementReason == 2) ReceiveHostVictoryOutcome();
@@ -1046,12 +1081,11 @@ namespace EtgMultiplayer
 
         private void ApplyReceivedSettlement()
         {
-            settlementPending = false;
-            settlementFinalized = true;
+            settlementDisplay.CommitFinalRows();
             if (settlementReason == 1) RequestCoopGameOver();
             else if (settlementReason == 3) ApplyClientCoopPastDuelSettlement();
             if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
-            settlementVisible = !nativeDeathPageOwnsSettlement;
+            settlementDisplay.RefreshPageVisibility();
             panelOpen = false;
             RecordLocalSettlementDeath();
         }
@@ -1147,8 +1181,9 @@ namespace EtgMultiplayer
             // 补正表在 3 秒里每一拍重发一次，让丢包也能补上（表本身是幂等的：同一 revision 再来
             // 一次只会回一个 ACK）。
             scoreboardState.settlementCorrectionResendUntil = Time.unscaledTime + 3f;
-            finalSettlementPacket = BuildSettlementPacket();
-            settlementChecksum = SettlementChecksum(finalSettlementPacket);
+            byte[] frozenPacket = BuildSettlementPacket();
+            settlementDisplay.CacheFinalPacket(frozenPacket);
+            settlementChecksum = SettlementChecksum(frozenPacket);
             scoreboardState.settlementAckMismatch = 0;
         }
 
@@ -1245,7 +1280,7 @@ namespace EtgMultiplayer
                 FreezeLocalRunControls();
             if (IsClient)
             {
-                if ((!settlementPending && terminalSettlementPhase == 0) || settlementFinalized || finalSettlementPacket != null
+                if ((!settlementPending && terminalSettlementPhase == 0) || settlementFinalized || settlementDisplay.HasPacket
                     || !LocalVitalsReady()
                     || pendingEnemyHits.Count != 0 || pendingProjectileContacts.Count != 0) return;
                 scoreboardState.finalReadySendTimer -= dt;
@@ -1332,7 +1367,7 @@ namespace EtgMultiplayer
 
         private void HideSettlement()
         {
-            settlementVisible = false;
+            settlementDisplay.Hide();
         }
 
         private void ToggleNetworkUi()
@@ -1340,7 +1375,7 @@ namespace EtgMultiplayer
             // 原生死亡页接管后，结算层是单向交棒；按键不能把自绘结算重新打开叠在原生页上。
             if (nativeDeathPageOwnsSettlement)
             {
-                settlementVisible = false;
+                settlementDisplay.Hide();
                 return;
             }
             // 结算一冻结，这张表就是这一局的最终结果页：面板键既不能把它关掉（结果页消失），
@@ -1349,7 +1384,7 @@ namespace EtgMultiplayer
             // finalized=True frame=6118`），同一段 30 行之后的判据（自绘结算必须可见、
             // 且是唯一的结果界面）随即失败——同一段里两句互相矛盾的断言就是这么被拉开的。
             if (settlementFinalized) return;
-            if (settlementPending) settlementVisible = !settlementVisible;
+            if (settlementPending) settlementDisplay.TogglePendingPage();
             else
             {
                 panelOpen = !panelOpen;
@@ -1362,10 +1397,10 @@ namespace EtgMultiplayer
         {
             ResetTerminalCoordination();
             ClearSettlementIconCache();
-            settlementPending = settlementFinalized = settlementVisible = false;
+            settlementDisplay.ResetDisplayFlags();
             scoreboardState.settlementDeathRecorded = false;
             // 新一局重新允许显示（这一局是否交棒给原生页由全灭那一刻决定）。
-            nativeDeathPageOwnsSettlement = false;
+            settlementDisplay.ReleaseNativePage();
             scoreboardState.settlementPortraits.Clear();
             settlementReason = settlementConnectedMask = 0;
             settlementRevision = scoreboardState.closingStatsRevision = 0;
@@ -1381,7 +1416,7 @@ namespace EtgMultiplayer
             scoreboardState.settlementDrainStarted = -1f;
             scoreboardState.closingStableSince = -1f;
             scoreboardState.settlementSendTimer = scoreboardState.finalReadySendTimer = 0f;
-            finalSettlementPacket = null;
+            settlementDisplay.ForgetFinalPacket();
             settlementStats.Clear();
             settlementIdentities.Clear();
             finalReadyVitals.Clear();

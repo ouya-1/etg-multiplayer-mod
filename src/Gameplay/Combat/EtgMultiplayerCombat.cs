@@ -127,7 +127,8 @@ namespace EtgMultiplayer
         private readonly HashSet<PlayerController> godModePlayers = new HashSet<PlayerController>();
         private bool? godModeOverride;
         private uint nextHitSequence;
-        private int applyingHitSlot = -1;
+        private readonly CombatHitScopeCore combatHitScope = new CombatHitScopeCore();
+        private int applyingHitSlot { get { return combatHitScope.HitSlot; } }
         private readonly string[] hitSourceBySlot = new string[MaxPeers + 1];
         // Attribution-only channel for native effects that must not lift the
         // settlement damage gate (Big Shotgun erasure).
@@ -618,8 +619,7 @@ namespace EtgMultiplayer
         // R11（计划 14.1）：权威端正在替哪个参与者跑效果，以及那段因果是什么。它只在
         // `ExecuteAuthoritativeActiveProfile` 的同步执行期间有效（try/finally 复位），
         // 所以它描述的是"这一笔伤害确实由这个参与者的这次激活引起"，而不是时间窗口里的猜测。
-        private int applyingEffectSlot = -1;
-        private string applyingEffectCause = "none";
+        private int applyingEffectSlot { get { return combatHitScope.EffectSlot; } }
         // 显式因果归到参与者账上的伤害（与窗口启发式分开计数，便于逐端对照）。
         private double effectAttributedDamage;
         // 归属不到的伤害：world/unknown。计划 14.2 的恒等式把它算在左边第二项，
@@ -837,7 +837,6 @@ namespace EtgMultiplayer
         private ulong hitLease, hitGeneration;
         private readonly List<HitTicket> initialHitOrder = new List<HitTicket>(HitCapacity);
         private readonly List<HitTicket> hitDiscard = new List<HitTicket>(HitCapacity);
-        private HitTicket currentHitAck;
         private PendingEnemyHit firstRetry, lastRetry;
 
         // Dictionary buckets can be reused in the reverse of admission order.
@@ -903,7 +902,7 @@ namespace EtgMultiplayer
 
         private bool TryGetAckHit(uint sequence, out PendingEnemyHit hit)
         {
-            if (sequence == currentHitAck.sequence && IsCurrentHit(currentHitAck, out hit) && HitSessionMatches(hit))
+            if (sequence == combatHitScope.Ack.sequence && IsCurrentHit(combatHitScope.Ack, out hit) && HitSessionMatches(hit))
                 return true;
             hit = null;
             return false;
@@ -1543,8 +1542,8 @@ namespace EtgMultiplayer
             {
                 int offset = 8 + 14 * i;
                 if (owners[i].sequence != BitConverter.ToUInt32(data, offset)) continue;
-                HitTicket previous = currentHitAck;
-                currentHitAck = owners[i];
+                HitTicket previous = combatHitScope.Ack;
+                combatHitScope.BeginAck(owners[i]);
                 try
                 {
                     ReadHitAckRecord(data, offset, scratch);
@@ -1554,7 +1553,7 @@ namespace EtgMultiplayer
                     ReadHitAckRecord(data, offset, scratch);
                     HandleEnemyHitAck(scratch);
                 }
-                finally { currentHitAck = previous; }
+                finally { combatHitScope.RestoreAck(previous); }
             }
         }
 
@@ -1958,7 +1957,7 @@ namespace EtgMultiplayer
                 float before = health.GetCurrentHealth();
                 combatState.preHitHealth = before;
                 int previousSlot = applyingHitSlot;
-                applyingHitSlot = connection.assignedSlot;
+                combatHitScope.BeginHit(connection.assignedSlot);
                 long inlineApplyStart = profileClock.ElapsedTicks;
                 try
                 {
@@ -1975,7 +1974,7 @@ namespace EtgMultiplayer
                     if (nativeInstantSingle && swordForce != 0f && enemy.actor.knockbackDoer)
                         enemy.actor.knockbackDoer.ApplyKnockback(direction, swordForce);
                 }
-                finally { applyingHitSlot = previousSlot; }
+                finally { combatHitScope.RestoreHit(previousSlot); }
                 remaining = health.GetCurrentHealth();
                 combatState.postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
@@ -2087,7 +2086,7 @@ namespace EtgMultiplayer
                     HealthHaver health = enemy.actor.healthHaver;
                     float before = health.GetCurrentHealth();
                     int previousSlot = applyingHitSlot;
-                    applyingHitSlot = hit.connection != null ? hit.connection.assignedSlot : -1;
+                    combatHitScope.BeginHit(hit.connection != null ? hit.connection.assignedSlot : -1);
                     long deferredApplyStart = profileClock.ElapsedTicks;
                     try
                     {
@@ -2106,7 +2105,7 @@ namespace EtgMultiplayer
                         if (nativeInstantSingle && hit.swordForce != 0f && enemy.actor.knockbackDoer)
                             enemy.actor.knockbackDoer.ApplyKnockback(hit.direction, hit.swordForce);
                     }
-                    finally { applyingHitSlot = previousSlot; }
+                    finally { combatHitScope.RestoreHit(previousSlot); }
                     // P1-1: only the native call is the "ApplyDamage" half; the index/query
                     // half is the whole deferred item minus this call.
                     remaining = health.GetCurrentHealth();
@@ -2203,11 +2202,11 @@ namespace EtgMultiplayer
         // instead of a fixture-side dictionary removal.
         private void HandleEnemyHitAck(byte[] data)
         {
-            if (currentHitAck.sequence != 0)
+            if (combatHitScope.Ack.sequence != 0)
             {
-                PendingEnemyHit owner = currentHitAck.owner;
+                PendingEnemyHit owner = combatHitScope.Ack.owner;
                 if (owner != null && owner.confirmSharkImpact != null) owner.confirmSharkImpact(data);
-                RetireIfCurrent(currentHitAck);
+                RetireIfCurrent(combatHitScope.Ack);
                 return;
             }
             // Queue receipts have no terminal owner, including in the three
@@ -3197,8 +3196,7 @@ namespace EtgMultiplayer
             combatState.statsDepartureFlagUpdates = 0;
             // R11：因果上下文与两个归属桶都属于这一段会话，不能跨层/跨会话留下。
             ResetEffectAttributionScope();
-            applyingEffectSlot = -1;
-            applyingEffectCause = "none";
+            combatHitScope.ResetEffect();
             effectAttributedDamage = 0d;
             combatState.effectAttributedDamageEvents = 0;
             worldUnknownDamage = 0d;

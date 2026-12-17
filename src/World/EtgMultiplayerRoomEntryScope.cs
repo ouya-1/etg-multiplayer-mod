@@ -48,9 +48,9 @@ namespace EtgMultiplayer
             AssertRemoteRoomEntryPrefixFirst();
             RemoteRoomEntryToken previous = pendingRemoteRoomEntry;
             pendingRemoteRoomEntry = new RemoteRoomEntryToken { room = room, player = player };
-            remoteRoomEntryDepth++;
+            networkRoomLedger.EnterRemoteEntry();
             try { NativeRoomEntered.Invoke(room, new object[] { player }); }
-            finally { pendingRemoteRoomEntry = previous; remoteRoomEntryDepth--; }
+            finally { pendingRemoteRoomEntry = previous; networkRoomLedger.LeaveRemoteEntry(); }
         }
 
         // Claim exactly the requested invocation, before any original entry code.
@@ -95,7 +95,7 @@ namespace EtgMultiplayer
         {
             // Boss-trigger forwarding also owns a depth, but a real OnEntered
             // nested inside it must retain its original behavior.
-            return activeNativeRoomEntry != null ? activeNativeRoomEntry.remote : remoteRoomEntryDepth > 0;
+            return activeNativeRoomEntry != null ? activeNativeRoomEntry.remote : networkRoomLedger.InRemoteEntry;
         }
 
         private static bool RoomEntryMember(object operand, string type, string name)
