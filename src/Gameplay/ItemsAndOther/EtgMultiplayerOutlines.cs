@@ -97,6 +97,16 @@ namespace EtgMultiplayer
 
         private const float OutlineCpuBudgetMs = 0.2f;
 
+        // FlashOnHit holds m_isFlashing through a 0.2s cooldown, but clears
+        // the actor override when it restores the outline. Neither flag alone
+        // identifies the white phase: the actor flag can be set before any hit.
+        private static bool LocalOutlineInHitFlash(PlayerController player)
+        {
+            if (!player.OverrideColorOverridden) return false;
+            HealthHaver health = player.healthHaver;
+            return health != null && health.m_isFlashing;
+        }
+
         // Borrow only the native NORMAL child. Never enable the local body or
         // touch its shader, shared atlas, or Eevee's four directional outlines.
         private void TickLocalOutline()
@@ -117,7 +127,7 @@ namespace EtgMultiplayer
             }
             // FlashOnHit interpolates the outline itself. Never capture white as
             // the native colour or write over an in-progress flash.
-            if (player.OverrideColorOverridden) { localOutlineFlashing = true; return; }
+            if (LocalOutlineInHitFlash(player)) { localOutlineFlashing = true; return; }
             bool afterFlash = localOutlineFlashing;
             localOutlineFlashing = false;
             int slot = client ? mySlot : 0;
@@ -165,7 +175,7 @@ namespace EtgMultiplayer
             if (ReferenceEquals(localOutlineOwner, null)) return;
             if (localOutline.Matches())
             {
-                bool flashing = localOutlineOwner != null && localOutlineOwner.OverrideColorOverridden;
+                bool flashing = localOutlineOwner != null && LocalOutlineInHitFlash(localOutlineOwner);
                 if (flashing || localOutline.material.GetColor(RemoteOverrideColorId) == localOutline.color)
                 {
                     if (localOutlineOwner != null && localOutlineOwner.healthHaver != null)

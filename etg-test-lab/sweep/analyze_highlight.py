@@ -37,6 +37,18 @@ def rgba(value):
             and all(type(n) in (float, int) and isfinite(n) and 0 <= n <= 1 for n in value))
 
 
+def check_tint(body, slot, active, native, stage, local, label, issues):
+    # native is PlayerController.outlineColor, not the outline material.
+    if (local and stage == "flash_off") or not (local or active):
+        return
+    if not isinstance(body, dict) or not rgba(body.get("rgba")) or not body.get("material"):
+        note(issues, "YELLOW", f"{label}: no material color readback")
+        return
+    wanted = color(slot) if active else native
+    if body.get("slot") != slot or any(abs(a - b) > .005 for a, b in zip(body["rgba"], wanted)):
+        note(issues, "RED", f"{label}: slot tint or native color not restored")
+
+
 def check_body(body, slot, active, native, stage, local, label, issues):
     if not isinstance(body, dict):
         note(issues, "YELLOW", f"{label}: missing body")
@@ -60,16 +72,14 @@ def check_body(body, slot, active, native, stage, local, label, issues):
         note(issues, "RED", f"{label}: body visibility")
     if body["edgeVisible"] != (body["bodyVisible"] and (local or active)):
         note(issues, "RED", f"{label}: edge visibility")
-    if not (local and stage == "flash_off") and (local or active):
-        wanted = color(slot) if active else native
-        if rgba(wanted) and any(abs(a - b) > .005 for a, b in zip(body["rgba"], wanted)):
-            note(issues, "RED", f"{label}: slot tint or native color not restored")
+    check_tint(body, slot, active, native, stage, local, label, issues)
     return body["body"], body["edge"], body["material"]
 
 
 def check_role(rows, role, reload, issues, *, headless=False):
     samples = [r for r in rows if r["type"] == "po_highlight"]
     required = ("reload",) if reload else STAGES
+    readback = any(r["payload"].get(side) is not None for r in samples for side in ("local", "remote"))
     names = [r["payload"].get("stage") for r in samples]
     if any(k not in required for k in names) or names != [k for k in required if k in names]:
         note(issues, "RED", f"{role}: duplicate, unexpected or reordered stages")
@@ -128,11 +138,14 @@ def check_role(rows, role, reload, issues, *, headless=False):
                 note(issues, "YELLOW", f"{at}: no serialized preference receipt")
             elif saved != f"{int(self_on)}{int(team_on)}":
                 note(issues, "RED", f"{at}: persistence mismatch")
-        if headless:
+        if headless and not readback:
             continue
         ids = {}
         for side, local, enabled in (("local", True, self_on), ("remote", False, team_on)):
             slot = 0 if host == local else 1
+            if headless:
+                check_tint(p.get(side), slot, enabled, native, stage, local, at + ":" + side, issues)
+                continue
             identity = check_body(p.get(side), slot, enabled, native, stage, local, at + ":" + side, issues)
             if identity is None:
                 continue
@@ -160,6 +173,7 @@ def check_role(rows, role, reload, issues, *, headless=False):
                 result.update(warmSamples=count, coldFrames=cold, warmP95Ms=p95)
                 if p95 > .2:
                     note(issues, "RED", f"{role}: warm p95 {p95} ms > 0.2 ms")
+    result["materialReadback"] = readback
     result["stages"] = names
     return result
 
@@ -204,8 +218,8 @@ def analyze(directory, reload_dir=None):
             old, new = first["roles"][role].get("saved"), second["roles"][role].get("saved")
             if old and new and old != new:
                 note(issues, "RED", f"{role}: serialized values changed on reload")
-    scope = ("headless logic only: toggles, swap, disable during flash and persistence; "
-             "no renderer, material or timing checks" if first["mode"] == "headless" else
+    scope = ("headless logic and material colors where recorded; "
+             "no renderer visibility or timing checks" if first["mode"] == "headless" else
              "desktop two-player body, material and warm timing checks")
     return {"status": po_status(issues), "mode": first["mode"], "issues": issues, "exercise": first, "reload": second,
             "scope": f"STRICT per-stage, {scope}. Not a pixel test. Fresh isolated process imports two "

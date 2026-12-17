@@ -128,6 +128,7 @@ static class SpriteOutlineManager {
 enum PlayableCharacters { Pilot,Eevee }
 class HealthHaver {
     public Color saved; public Material flashing;
+    public bool m_isFlashing;
     public void UpdateCachedOutlineColor(Material m, Color c){if(m==flashing)saved=c;}
 }
 class PlayerController {
@@ -481,7 +482,7 @@ public partial class EtgMultiplayerPlugin {
         return player.sprite.transform.child.sprite;
     }
     static void Flash(PlayerController player,Material m){
-        player.OverrideColorOverridden=true;
+        player.OverrideColorOverridden=true; player.healthHaver.m_isFlashing=true;
         player.healthHaver.flashing=m; player.healthHaver.saved=m.color; m.color=Color.white;
     }
     static void EndFlash(PlayerController player,Material m){
@@ -522,6 +523,12 @@ public partial class EtgMultiplayerPlugin {
         }
         link=LinkState.Connecting;TickLocalOutline();Check(m.color==player.outlineColor,"disconnected restore");
         link=LinkState.Connected;
+        player.OverrideColorOverridden=true;
+        TickLocalOutline();
+        Check(m.color==SlotOutlineColor(3),"persistent non-hit override must not block client tint");
+        cfgHighlightSelf.Value=false;TickLocalOutline();
+        Check(m.color==player.outlineColor && player.OverrideColorOverridden,"non-hit override must not block restore");
+        cfgHighlightSelf.Value=true;
         body=new tk2dBaseSprite();
         Time.unscaledTime=.11f;view.hurtBlinkUntil=.85f;
         ApplyPresentation(1,body.gameObject,peer,view,true,true,false,true);
@@ -534,7 +541,11 @@ public partial class EtgMultiplayerPlugin {
         ApplyPresentation(1,body.gameObject,peer,view,true,false,true,true);
         Check(body.renderer.enabled && rim.enabled,"downed not auto-hidden");
         Flash(player,m);TickLocalOutline();Check(m.color==Color.white,"defer first bind during flash");
-        EndFlash(player,m); TickLocalOutline();Check(m.color==SlotOutlineColor(3),"bind after flash");
+        EndFlash(player,m); TickLocalOutline();
+        Check(player.healthHaver.m_isFlashing && m.color==SlotOutlineColor(3),"bind before flash cooldown ends");
+        cfgHighlightSelf.Value=false;TickLocalOutline();
+        Check(m.color==player.outlineColor,"disable during cooldown restores immediately");
+        player.healthHaver.m_isFlashing=false;cfgHighlightSelf.Value=true;TickLocalOutline();
         Flash(player,m); TickLocalOutline();cfgHighlightSelf.Value=false;TickLocalOutline();
         Check(m.color==Color.white && player.healthHaver.saved==player.outlineColor,"disable during flash");
         EndFlash(player,m);TickLocalOutline();Check(m.color==player.outlineColor,"native after flash");
@@ -577,6 +588,7 @@ public partial class EtgMultiplayerPlugin {
     long WarmOutline(){
         PlayerController player=GameManager.Instance.PrimaryPlayer=new PlayerController();
         Material native=AddNative(player).renderer.sharedMaterial;
+        player.OverrideColorOverridden=true;
         BindHighlights(); cfgHighlightSelf.Value=true;cfgHighlightTeammates.Value=true;
         tk2dBaseSprite normal=new tk2dBaseSprite(),eevee=new tk2dBaseSprite(),missing=new tk2dBaseSprite();
         Peer peer=new Peer{assignedSlot=1};

@@ -262,6 +262,26 @@ class HighlightTests(unittest.TestCase):
         self.assertEqual(self.score(reload_change=mixed)["status"], "INVALID")
         self.assertEqual(self.score(lambda r, s, m: event(s, "po_start").update(graphics=False))["status"], "INVALID")
 
+    def test_headless_material_tint_not_native_base(self):
+        def materials(role, stream, run):
+            for row in stream:
+                if row["type"] == "po_highlight":
+                    p = row["payload"]
+                    sample = outline_sample(p["stage"], role)
+                    p.update(local=sample["local"], remote=sample["remote"], overrideColor=role == "client")
+        result = self.score(materials, headless=True)
+        self.assertEqual(result["status"], "GREEN", result["issues"])
+        self.assertTrue(result["exercise"]["roles"]["client"]["materialReadback"])
+        for stage, side in (("swap", "local"), ("both_on", "local"), ("warm", "local"),
+                            ("costume", "local"), ("original", "local"), ("defaults", "remote")):
+            def black(role, stream, run):
+                materials(role, stream, run)
+                if role == "client":
+                    p = event(stream, "po_highlight", stage)
+                    p[side]["rgba"] = p["native"]
+            with self.subTest(stage=stage, side=side):
+                self.assertEqual(self.score(black, headless=True)["status"], "RED")
+
     def test_headless_requires_logic_and_reload(self):
         for stage, change in (("both_off", dict(team=True)), ("swap", dict(self=True)),
                               ("flash_off", dict(self=True)), ("saved", dict(saved="11"))):
