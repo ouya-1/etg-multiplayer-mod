@@ -11,10 +11,16 @@ function Plain([string]$p) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$byLeaf = @{}
+foreach ($file in Get-EtgmSourceFile (Join-Path $repo 'src')) {
+    if ($byLeaf.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
+    $byLeaf[$file.Name] = $file.FullName
+}
 function Source([string]$name) {
-    $path = Join-Path $repo "src/EtgMultiplayer$name.cs"
-    Plain $path
-    return $path
+    $leaf = if ($name -eq 'PoseBufferSlot') { 'PoseBufferSlot.cs' } else { "EtgMultiplayer$name.cs" }
+    if (!$byLeaf.ContainsKey($leaf)) { throw "Missing source: $leaf" }
+    (Get-TestInputPlainItem $byLeaf[$leaf]).FullName
 }
 $cache = @{}
 function Code([string]$name) {
@@ -41,9 +47,16 @@ function Member($name,$signature) {
 }
 $inputs = 'Protocol','ReliableStream','TransactionLedger','GoopWire','PacketSlice','BaselineTransfer',
     'WorkScheduler','TeamEntryWire','CompatCatalogHello','ProjectileWire' | ForEach-Object { Source $_ }
-$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
-Plain $slotSource
-$inputs += $slotSource
+$inputs += Source PoseBufferSlot
+$inputs += Source SessionAuthorityCore
+$inputs += Source ConnectionStateCore
+$inputs += Source ClientRecoveryGateCore
+function Field($name,$id) {
+    $pattern = '(?m)^        (?:internal|private|public) [^;{}\r\n]*\b' + [regex]::Escape($id) + '\b[^;{}]*;'
+    $found = [regex]::Matches((Code $name),$pattern)
+    if ($found.Count -ne 1) { throw "Missing/ambiguous field: $name.$id" }
+    $found[0].Value + [Environment]::NewLine
+}
 $cs = @'
 using System;
 using System.Net;
@@ -53,12 +66,12 @@ namespace EtgMultiplayer {
 '@
 $cs += Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
 $cs += @'
-public class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin {
     const int MaxPeers=3, PacketSize=24, GoopHostRequestSlots=MaxPeers+1;
     const byte MsgSlotAssign=3, MsgGoopBaselineApplied=GoopWire.MsgGoopBaselineApplied,
         MsgActiveItemUse=0x5b, MsgPlayerViewport=0x7b, ProtocolRevision=WireProtocol.Revision;
     const uint Magic=WireProtocol.Magic;
-    class Peer {
+    internal class Peer {
         public PeerHandle handle = new PeerHandle { id=8 };
         public Guid incarnationId=Guid.NewGuid(), participantId=Guid.NewGuid();
         public uint originBinding, connectionGeneration=3;
@@ -72,7 +85,8 @@ public class EtgMultiplayerPlugin {
     bool hosting=true,sessionStarted=true;
     bool IsClient { get { return !hosting; } }
     bool HasManualPeer { get { return IsClient; } }
-    byte mySlot;
+    readonly SessionAuthorityCore sessionAuthority = new SessionAuthorityCore();
+    byte mySlot { get { return sessionAuthority.MySlot; } }
     int myFloor=1,hostFloorCounter=1;
     uint sessionEpoch=7, localOriginBinding, currentEnvelopeBinding, connectionNonce;
     Guid wireSessionId=Guid.NewGuid(), localIncarnationId, admissionAttemptId=Guid.NewGuid(), participantId;
@@ -119,20 +133,18 @@ public class EtgMultiplayerPlugin {
     void ClearLocalActiveItemBinding(int a,int b,bool c,bool d){activeResets++;}
     void RemoveRemotePlayer(int slot){}
     void TryMatchCrossTransportClientJournal(){}
-    bool clientHostResumeRequired,clientRecoveryRequired,lobbyGameplayBegun,lobbyGameplayBeginSeen,clientHotJoinWarpPending;
+    bool clientHostResumeRequired,pendingRuleEditMenu,lobbyGameplayBegun,lobbyGameplayBeginSeen,clientHotJoinWarpPending;
     uint clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch,clientReadyAdvertisedEpoch;
     int lastSentIdentity,lobbyLoadMembers,clientHotJoinWarpFloor,clientReadyAdvertisedFloor,clientFloorWaitSlot;
-    object pendingClientJournal;
+    class ClientRecoveryJournal {}
+    class ClientRecoveryHandshake {}
     class Lobby {public void NoteSessionEstablished(){} public void NoteBaselineInstalled(){}}
     Lobby steamLobby;
     class Floor { public uint epoch; public int generation,lobbyMembers;}
     Floor currentFloorDescriptor,clientFloorWait;
     PeerHandle clientFloorWaitHost;
     Guid clientFloorWaitWire;
-    enum LinkState {Connecting,Connected}
-    LinkState link;
-    string linkError;
-    float sinceLastRx;
+    readonly EtgMultiplayerConnectionStateCore connectionState = new EtgMultiplayerConnectionStateCore();
     int srcMismatch,srcMismatchChunk,poseDropClientNotHost,envelopeOriginRejects;
     // Outbox creation and retry use the real Blank code; capability content and send are inert.
     class GameManager { public static bool HasInstance; public static GameManager Instance; public object PrimaryPlayer; }
@@ -142,7 +154,7 @@ public class EtgMultiplayerPlugin {
     const float BlankRequestRetryInterval=.4f,BlankRequestDeadline=3;
     int[] CollectBlankCapabilityIds(object who,out uint r){r=0;return null;}
     byte[] BuildBlankDatagram(Vector2 c,float r,float t,bool s,bool w,bool b,uint txn,bool x,int y,bool z) {
-        byte[] p=new byte[28]; ProjectileWire.WriteUInt32(p,24,txn);return p;
+        byte[] p=new byte[52]; ProjectileWire.WriteUInt32(p,24,txn);return p;
     }
     void WriteBlankCapability(byte[] p,uint r,int[] ids){}
     string DescribeBlank(bool a,bool b,bool c){return "";}
@@ -156,6 +168,9 @@ $cs += Member Identity 'private bool AcceptWireSession('
 $cs += Member Identity 'private uint BindPeerOrigin('
 $cs += Member Identity 'private byte[] BuildSlotAssignment('
 $cs += Member Session 'private void StampSessionOffer('
+$cs += Member Session 'private void ApplyAdmittedSlot('
+$cs += Field Blanks BlankFlagBossManual
+$cs += Member Blanks 'internal static void WriteBlankBossMarker('
 $cs += Member Mod 'private static byte[] BuildPacket('
 $cs += Member Mod 'private static void WritePacketHeader('
 $cs += Part Session 'private Guid assignedAdmissionAttempt;' 'private void HandlePacket(byte[] data, PeerHandle from)'
@@ -183,14 +198,14 @@ $cs += @'
     // Unrelated environment kinds cannot succeed in this fixture.
     const byte EnvironmentTruthChestUnsealed=8,EnvironmentHangingRequest=9,EnvironmentCursePot=13,EnvironmentAppliedReceipt=254;
     const float EnvironmentRequestTotalTimeout=5,FireplacePositionWaitSeconds=1;
-    class CrestOfferingFrame {public int operation;}
+    internal class CrestOfferingFrame {public int operation;}
     class CrestOfferingTransaction {}
     Dictionary<int,CrestOfferingTransaction> crestOfferings=new Dictionary<int,CrestOfferingTransaction>();
     void BeginCrestOffering(CrestOfferingTransaction t,int s){throw Other();}
     void RejectCrestOffering(CrestOfferingTransaction t){throw Other();}
-    class NpcPersonalVariant {public int source;}
-    struct TorchEvent {public int Slot,Id; public bool Request; public uint Revision; public float X,Y;}
-    struct DemonFaceWaterEvent {public int Slot,Id; public bool Request; public uint Sequence; public float X,Y;}
+    internal class NpcPersonalVariant {public int source;}
+    internal struct TorchEvent {public int Slot,Id; public bool Request; public uint Revision; public float X,Y;}
+    internal struct DemonFaceWaterEvent {public int Slot,Id; public bool Request; public uint Sequence; public float X,Y;}
     struct CrestDoorEvent {public int Id;public uint Sequence;public float X,Y;}
     struct FireplaceEvent {public int Slot;}
     struct KickableEvent {public int Slot;}
@@ -230,7 +245,8 @@ $cs += @'
     void PerfBusinessApplied(float t,string s){}
     int acks,answer;
     void SendEnvironmentAck(PeerHandle source,byte status,uint txn,int id,float applied){acks++;answer=status;}
-    List<byte[]> pendingEnvironmentSends=new List<byte[]>();
+    readonly EnvironmentFixture environmentState = new EnvironmentFixture();
+    readonly GoopFixture goopState = new GoopFixture();
     class Transform {}
     int destroyed;
     void DestroyBigShotgunSnapshot(Transform copy){destroyed++;}
@@ -250,8 +266,21 @@ $cs += @'
     void EraseBigShotgunEnemy(AIActor a,bool b,int slot){applied++;if(onApply!=null) onApply();}
 '@
 $cs += Part Environment 'private const byte MsgEnvironmentState' '// R87:'
-$cs += Part Environment 'private sealed class ClientEnvironmentRequest' 'private struct ChestKeyEscrow'
-$cs += Part Environment 'private sealed class PendingEnvironmentRequest' 'private int environmentScansThisFrame'
+foreach ($type in 'ClientEnvironmentRequest','PendingEnvironmentRequest','HostEnvironmentQueue') {
+    $cs += Member Environment "internal sealed class $type"
+}
+foreach ($id in 'PendingHostRequestCapacity','PendingHostRequestPerConnection','HostEnvironmentRequestsPerFrame',
+    'MsgEnvironmentAck','EnvironmentAckApplied','EnvironmentAckTerminal','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable') {
+    $cs += Field Environment $id
+}
+$cs += Field TrailsGoopCollisionFx CheeseWheelEatEnemyTrapAction
+$cs += 'class EnvironmentFixture {' + [Environment]::NewLine
+foreach ($id in 'pendingEnvironmentSends','pendingEnvironmentRequests','pendingHostEnvironmentRequests',
+    'pendingHostEnvironmentCount','pendingHostEnvironmentCursor','environmentRequestsDeferred','environmentRequestDuplicates',
+    'environmentQueueRejects','environmentTerminalAtAdmission','environmentRequestsStale','environmentRequestsApplied') {
+    $cs += Field EnvironmentState $id
+}
+$cs += '}' + [Environment]::NewLine
 $cs += Member Environment 'private void HandleEnvironmentRequest('
 $cs += Member Environment 'private HostEnvironmentQueue HostEnvironmentQueueFor('
 $cs += Member Environment 'private void TickHostEnvironmentRequests('
@@ -265,7 +294,8 @@ $cs += @'
     List<byte[]> goopBaselineLastDatagrams=new List<byte[]>();
     uint goopBaselineLastId;
 '@
-$cs += Part Goop 'private struct GoopLiveCoverage' 'private readonly List<GoopOp> goopBatch'
+$cs += Member Goop 'internal struct GoopLiveCoverage'
+$cs += 'class GoopFixture {' + (Field GoopState goopLiveCoverage) + '}'
 $cs += Part GoopBaseline 'private long goopBaselineInstalledCells' 'private void QueueOrSendGoopBaselineRefusal('
 $cs += Part GoopBaseline 'private sealed class GoopChargeRepair' 'private void QueueGoopChargeRepair('
 $cs += Member GoopBaseline 'private void NoteGoopChargeTransfer('
@@ -317,10 +347,15 @@ $cs += Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycl
 $cs += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
 $cs += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
 $cs += Member World 'private void DispatchWorldEnvelope('
+$cs += Member World 'private bool AdmitWorldEnvelope('
+$cs += Member World 'private void DeliverWorldInner('
 $cs += Member World 'private bool TryGetClientWorldSender('
-$cs += Part World 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
+$cs += 'class DoorLockWire {' + (Field DoorLockWire MsgDoorLockRequest) + '}'
+$cs += 'class SharedKeyWire {' + (Field SharedKeysCore Size) + '}'
+$cs += Part World 'private bool TryUpBeforeRecovery(' 'if (packet[4] == CrestOfferingWire.Message'
 $cs += Part World 'if (packet[4] == MsgGoopBaselineApplied)' '// Receiver storage ACKs'
-$cs += Part World 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
+$cs += 'return false; }'
+$cs += Part World 'private void HandleClientWorldPacket(' '// A matching route consumes'
 $cs += Part World 'if (packet[4] == MsgEnvironmentState) HandleEnvironmentRequest(packet, connection);' '// D27'
 $cs += @'
     }
@@ -345,15 +380,15 @@ $cs += @'
         h.Receive(h.Wrap(ActionPacket(41,0,2),B),p.handle);
         h.TickHostEnvironmentRequests();
         Check(h.applied==0 && h.acks==0 && p.environmentLedger.Count==0 && p.environmentInFlight==0
-            && h.pendingHostEnvironmentCount==0,"old first arrival or wrong slot reached admission");
+            && h.environmentState.pendingHostEnvironmentCount==0,"old first arrival or wrong slot reached admission");
         h.Receive(live,p.handle);
-        PendingEnvironmentRequest q=h.pendingHostEnvironmentRequests[0].requests.Peek();
+        PendingEnvironmentRequest q=h.environmentState.pendingHostEnvironmentRequests[0].requests.Peek();
         Check(q.bigShotgunBinding==B && q.connectionGeneration==p.connectionGeneration &&
             p.environmentLedger.StatusOf(41)==EnvironmentAckBusy && p.environmentInFlight==1,"admission capture");
         h.Receive(old,p.handle);
-        Check(h.acks==0 && h.environmentRequestDuplicates==0,"old duplicate queried current ledger");
+        Check(h.acks==0 && h.environmentState.environmentRequestDuplicates==0,"old duplicate queried current ledger");
         h.Receive(live,p.handle);
-        Check(h.acks==1 && h.answer==EnvironmentAckBusy && h.pendingHostEnvironmentCount==1,"valid duplicate");
+        Check(h.acks==1 && h.answer==EnvironmentAckBusy && h.environmentState.pendingHostEnvironmentCount==1,"valid duplicate");
         h.Receive(h.Wrap(ActionPacket(42,1,1),A),p.handle); // intervening borrowed buffer
         h.TickHostEnvironmentRequests();
         Check(h.applied==1 && h.bigShotgunConsumedEnemies.Contains(0) && p.environmentInFlight==0
@@ -370,7 +405,7 @@ $cs += @'
             if(mode==3)h.peers.Remove(p.handle);
             if(mode==4)h.peers[p.handle]=new Peer {originBinding=A};
             h.TickHostEnvironmentRequests();
-            Check(h.applied==0 && h.acks==0 && h.environmentRequestsStale==1 && h.pendingHostEnvironmentCount==0
+            Check(h.applied==0 && h.acks==0 && h.environmentState.environmentRequestsStale==1 && h.environmentState.pendingHostEnvironmentCount==0
                 && p.environmentLedger.StatusOf(41)==EnvironmentAckTerminal && p.environmentInFlight==9,
                 "deferred owner changed: "+mode);
         }
@@ -398,43 +433,43 @@ $cs += @'
         c.pendingBigShotgun[4]=new PendingBigShotgun {Enemy=2,Copy=new Transform()};
         c.pendingBigShotgun[5]=new PendingBigShotgun {Enemy=3,Copy=new Transform()};
         c.bigShotgunClientTargets.Add(2);c.bigShotgunClientTargets.Add(3);c.bigShotgunClientTargets.Add(7);
-        c.pendingEnvironmentRequests.Add(4,new ClientEnvironmentRequest());
-        c.pendingEnvironmentRequests.Add(8,new ClientEnvironmentRequest());
-        c.pendingEnvironmentSends.Add(ActionPacket(5,3,1));
-        c.pendingEnvironmentSends.Add(new byte[40]);
+        c.environmentState.pendingEnvironmentRequests.Add(4,new ClientEnvironmentRequest());
+        c.environmentState.pendingEnvironmentRequests.Add(8,new ClientEnvironmentRequest());
+        c.environmentState.pendingEnvironmentSends.Add(ActionPacket(5,3,1));
+        c.environmentState.pendingEnvironmentSends.Add(new byte[40]);
         c.pendingGoopBaselineRefuseId=5;
-        c.mySlot=0;c.admissionAttemptId=Guid.NewGuid();
+        c.sessionAuthority.ReleaseSlot();c.admissionAttemptId=Guid.NewGuid();
         c.Slot(old,from);
         Check(c.mySlot==0 && c.blankPendingRequests.Count==1 && c.pendingBigShotgun.Count==2,"retired attempt replayed");
         seat.originBinding=B;seat.stablePoof=true;
         byte[] live=h.OfferSlot(seat);c.Slot(live,from);
         Check(c.mySlot==1 && c.localOriginBinding==B && c.barriers==2 && c.blankPendingRequests.Count==0 &&
             c.blankTransactionCounter==0 && c.pendingGoopBaselineRefuseId==0,"legitimate same-session rebind");
-        Check(c.pendingBigShotgun.Count==0 && c.destroyed==2 && c.pendingEnvironmentRequests.Count==1 &&
-            c.pendingEnvironmentRequests.ContainsKey(8) && c.pendingEnvironmentSends.Count==1 &&
-            c.pendingEnvironmentSends[0][25]==0 && c.bigShotgunClientTargets.SetEquals(new int[]{7}),"old retry ownership");
+        Check(c.pendingBigShotgun.Count==0 && c.destroyed==2 && c.environmentState.pendingEnvironmentRequests.Count==1 &&
+            c.environmentState.pendingEnvironmentRequests.ContainsKey(8) && c.environmentState.pendingEnvironmentSends.Count==1 &&
+            c.environmentState.pendingEnvironmentSends[0][25]==0 && c.bigShotgunClientTargets.SetEquals(new int[]{7}),"old retry ownership");
         c.BeginBlankRequest(new Vector2(),1,1,false,true,true);
         PendingBlankRequest token=c.blankPendingRequests[1];
-        c.sinceLastRx=3;c.peers[from].lastRx=3;c.pendingGoopBaselineRefuseId=6;
+        c.connectionState.SetSinceLastRx(3);c.peers[from].lastRx=3;c.pendingGoopBaselineRefuseId=6;
         byte[] foreign=(byte[])live.Clone(); Guid.NewGuid().ToByteArray().CopyTo(foreign,24);
         byte[] wrongSlot=(byte[])live.Clone();wrongSlot[5]=2;
         c.Slot(old,from);c.Slot(foreign,from);c.Slot(wrongSlot,from);
-        Check(c.sinceLastRx==3 && c.peers[from].lastRx==3 && c.peers[from].stablePoof && c.mySlot==1 &&
+        Check(c.connectionState.SinceLastRx==3 && c.peers[from].lastRx==3 && c.peers[from].stablePoof && c.mySlot==1 &&
             c.pendingGoopBaselineRefuseId==6 && c.localOriginBinding==B && c.wireSessionId==h.wireSessionId &&
             c.barriers==2 && c.activeResets==2 && c.cleared==1 && c.reset==1,"stale assignment mutated state");
         c.Slot(live,from);
-        Check(c.sinceLastRx==0 && c.blankTransactionCounter==1 && c.blankPendingRequests[1]==token &&
+        Check(c.connectionState.SinceLastRx==0 && c.blankTransactionCounter==1 && c.blankPendingRequests[1]==token &&
             c.lastBlankRequestPacket==token.packet && token.binding==B && c.pendingGoopBaselineRefuseId==6,"duplicate reset");
         Time.unscaledTime=token.nextRetryAt;c.TickBlankRequests();
         Check(c.blankRequestRetries==1 && c.lastSend==token.packet && token.attempts==2,"new Blank cannot retry");
         seat.originBinding=C;c.Slot(h.OfferSlot(seat),from);
         Check(c.localOriginBinding==C && c.barriers==3 && c.blankPendingRequests.Count==0,"host-only forward rebind");
-        c.mySlot=0;c.admissionAttemptId=Guid.NewGuid();Guid previous=h.wireSessionId;
+        c.sessionAuthority.ReleaseSlot();c.admissionAttemptId=Guid.NewGuid();Guid previous=h.wireSessionId;
         h.wireSessionId=Guid.NewGuid();seat.originBinding=1;c.Slot(h.OfferSlot(seat),from);
         Check(c.wireSessionId==h.wireSessionId && c.localOriginBinding==1 && c.cleared==2,"new attempt/new wire");
         c.BeginBlankRequest(new Vector2(),1,1,false,true,true);c.Slot(live,from);
         Check(c.wireSessionId!=previous && c.cleared==2 && c.blankPendingRequests.Count==1,"old wire rollback");
-        c.mySlot=0;c.admissionAttemptId=Guid.NewGuid();
+        c.sessionAuthority.ReleaseSlot();c.admissionAttemptId=Guid.NewGuid();
         c.Slot(live,from);
         Check(c.mySlot==0 && c.wireSessionId==h.wireSessionId && c.cleared==2 &&
             c.blankPendingRequests.Count==1,"retired wire won the next reconnect");
@@ -455,7 +490,7 @@ $cs += @'
         NoteGoopChargeTransfer(p,Id,goopBaselineLastDatagrams);
         baselineTransfers.NoteAccepted(slot,2);
         if(finish)baselineTransfers.NoteAccepted(slot,3);
-        Check(baselineTransfers.IsUnconfirmed(slot)==finish && goopLiveCoverage[slot].offeredCut==700
+        Check(baselineTransfers.IsUnconfirmed(slot)==finish && goopState.goopLiveCoverage[slot].offeredCut==700
             && goopChargeRepairs[slot].offered==Id,"offer shape");
     }
     static void GoopCase(){
@@ -468,24 +503,24 @@ $cs += @'
         h.Offer(p,true);p.lastRx=4;
         h.Receive(old,p.handle);h.Receive(oldRefused,p.handle);
         h.Receive(h.Wrap(applied,0),p.handle);h.Receive(h.Wrap(refused,0),p.handle);
-        Check(h.baselineTransfers.IsUnconfirmed(1) && h.goopLiveCoverage[1].confirmed==0 &&
+        Check(h.baselineTransfers.IsUnconfirmed(1) && h.goopState.goopLiveCoverage[1].confirmed==0 &&
             h.goopChargeRepairs[1]!=null && h.goopBaselineAppliedReports==0 && h.goopBaselineRefusedReports==0 &&
             p.lastRx==4 && h.baselineTransfers.SnapshotBytes>0,"retired receipt granted credit or refused");
         h.Receive(h.Wrap(GoopWire.BuildBaselineApplied(Id,1,0,Hash+1,ProtocolRevision),B),p.handle);
         h.Receive(h.Wrap(GoopWire.BuildBaselineApplied(Id,2,0,Hash,ProtocolRevision),B),p.handle);
         h.Receive(h.Wrap(GoopWire.BuildBaselineRefused(Id+1,1,Hash,ProtocolRevision),B),p.handle);
-        Check(h.baselineTransfers.IsUnconfirmed(1) && h.goopLiveCoverage[1].confirmed==0,"wrong aggregate/floor/id");
+        Check(h.baselineTransfers.IsUnconfirmed(1) && h.goopState.goopLiveCoverage[1].confirmed==0,"wrong aggregate/floor/id");
         h.Receive(h.Wrap(applied,B),p.handle);
-        Check(h.baselineTransfers.ActiveCount==0 && h.goopLiveCoverage[1].confirmed==700 && h.goopChargeRepairs[1]==null
+        Check(h.baselineTransfers.ActiveCount==0 && h.goopState.goopLiveCoverage[1].confirmed==700 && h.goopChargeRepairs[1]==null
             && h.goopBaselineRetiredReports==1 && h.baselineTransfers.AppliedReports==1,"current receipt during recovery");
         p.originBinding=C;p.incarnationId=Guid.NewGuid();h.Offer(p,false);
         h.Receive(h.Wrap(applied,C),p.handle);h.Receive(h.Wrap(refused,B),p.handle);
-        Check(h.baselineTransfers.ActiveCount==1 && h.goopLiveCoverage[1].confirmed==0 &&
+        Check(h.baselineTransfers.ActiveCount==1 && h.goopState.goopLiveCoverage[1].confirmed==0 &&
             h.goopChargeRepairs[1]!=null,"unfinished or stale refusal retired");
         h.Receive(h.Wrap(refused,C),p.handle);
         Check(h.baselineTransfers.ActiveCount==0 && h.baselineTransfers.SnapshotBytes==0 &&
             h.goopBaselineRetiredRefusals==1 && h.baselineTransfers.RefusedReports==1 &&
-            h.goopLiveCoverage[1].confirmed==0 && h.goopChargeRepairs[1]!=null,"current refusal credited installation");
+            h.goopState.goopLiveCoverage[1].confirmed==0 && h.goopChargeRepairs[1]!=null,"current refusal credited installation");
     }
     // Includes decode and real dispatch for stale/duplicate world traffic, plus
     // validated, already-owned SlotAssign buffers. New requests allocate their
@@ -515,8 +550,8 @@ $cs += @'
                 h.Receive(applied,from);h.Receive(refused,from);h.Receive(mismatch,from);
             }
             delta=GC.GetAllocatedBytesForCurrentThread()-start;
-            Check(h.acks-before==n && h.applied==1 && h.pendingHostEnvironmentCount==0 &&
-                h.baselineTransfers.IsUnconfirmed(1) && h.goopLiveCoverage[1].confirmed==0 &&
+            Check(h.acks-before==n && h.applied==1 && h.environmentState.pendingHostEnvironmentCount==0 &&
+                h.baselineTransfers.IsUnconfirmed(1) && h.goopState.goopLiveCoverage[1].confirmed==0 &&
                 c.blankPendingRequests.Count==1 && c.barriers==1 && c.localOriginBinding==B,"warm traffic state");
         }
         Check(delta==0,"allocated bytes "+delta);
@@ -524,9 +559,9 @@ $cs += @'
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"wire");
             EnvironmentCase();AssignmentCase();GoopCase();long bytes=Warm();
-            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=403 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
+            Console.WriteLine("R11A checks={0} failures=0 warm=8192 allocatedBytes={1} wire=255 compat=410 slotBytes=68 nativeUnityExecution=false network=false",checks,bytes);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R11A checks={0} failures=1: {1}",checks,e);return 1;}
     }

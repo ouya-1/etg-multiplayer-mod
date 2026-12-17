@@ -10,10 +10,16 @@ function Plain([string]$path) {
         if ($p.PSIsContainer) { $p = $p.Parent } else { $p = $p.Directory }
     }
 }
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$byLeaf = @{}
+foreach ($file in Get-EtgmSourceFile (Join-Path $repo 'src')) {
+    if ($byLeaf.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
+    $byLeaf[$file.Name] = $file.FullName
+}
 function Source([string]$name) {
-    $path = Join-Path $repo "src/EtgMultiplayer$name.cs"
-    Plain $path
-    return $path
+    $leaf = if ($name -eq 'PoseBufferSlot') { 'PoseBufferSlot.cs' } else { "EtgMultiplayer$name.cs" }
+    if (!$byLeaf.ContainsKey($leaf)) { throw "Missing source: $leaf" }
+    (Get-TestInputPlainItem $byLeaf[$leaf]).FullName
 }
 function Part([string]$name, [string]$start, [string]$stop) {
     $s = if ($name -eq 'R7') { $stubText } else { [IO.File]::ReadAllText((Source $name)) }
@@ -30,12 +36,13 @@ Plain $r7
 $stubText = [IO.File]::ReadAllText($r7)
 $gates = & $r7 -ProjectPacketGates
 $inputs = 'Blanks','Protocol','ReliableStream','EffectProfiles' | ForEach-Object { Source $_ }
-$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
-Plain $slotSource
-$inputs += $slotSource
+$inputs += Source PoseBufferSlot
+$inputs += Source EffectAttributionState
+$inputs += Source EnvironmentAttributionCore
 $fixture = Part R7 'using System;' 'private void SendWorldPacket('
 $fixture = $fixture.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
     Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
+    Replace('__EFFECT_SCOPE__',(Part Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
     Replace('__PACKET_MEMBERS__',$gates.Members).
     Replace('byte revision = data[offset + 7];','byte revision = data[offset + 7], count = data[offset + 6];')

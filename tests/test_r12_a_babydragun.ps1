@@ -3,9 +3,16 @@
 # endpoints and the call from HandleClientWorldPacket to its postfix.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-function Product($name) {
-    $path = Join-Path $root "src/EtgMultiplayer$name.cs"
-    if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link: $path" }
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$byLeaf = @{}
+foreach ($file in Get-EtgmSourceFile (Join-Path $root 'src')) {
+    if ($byLeaf.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
+    $byLeaf[$file.Name] = $file.FullName
+}
+function Product([string]$name) {
+    $leaf = if ($name -eq 'PoseBufferSlot') { 'PoseBufferSlot.cs' } else { "EtgMultiplayer$name.cs" }
+    if (!$byLeaf.ContainsKey($leaf)) { throw "Missing source: $leaf" }
+    $path = (Get-TestInputPlainItem $byLeaf[$leaf]).FullName
     [IO.File]::ReadAllText($path).Replace("`r`n","`n")
 }
 function Slice($file, $start, $end) {
@@ -30,9 +37,7 @@ $wire = foreach ($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsW
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate') + '}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
-$slotSource = Join-Path $root 'src/PoseBufferSlot.cs'
-if ((Get-Item -LiteralPath $slotSource).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link: $slotSource" }
-$wire += [IO.File]::ReadAllText($slotSource)
+$wire += Product PoseBufferSlot
 $parts = @(
     (Slice $c 'private const byte MsgCompanionState' 'private const string CompanionVariantItem')
     (Slice $c 'private sealed class CompanionCursor' 'private sealed class OwnedHover')
@@ -48,6 +53,12 @@ $parts = @(
     (Slice (Product BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress')
     (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
     (Block $w 'private void DispatchWorldEnvelope(')
+    (Block $w 'private bool AdmitWorldEnvelope(')
+    (Block $w 'private void DeliverWorldInner(')
+    (Block (Product ModReplicaPlayback) 'private static bool IsReplicaLoopSectionStartValid(')
+    ([regex]::Match((Product DoorLockWire),'const byte MsgDoorLockRequest = [^;]+;').Value.Insert(0,'class DoorLockWire { public ')+'}')
+    ([regex]::Match((Product SharedKeysCore).Split('public static class SharedKeyWire')[-1],'const int Size = [^;]+;').Value.Insert(0,'class SharedKeyWire { public ')+'}')
+    'void DriveClone820(CompanionProxy proxy){throw new Exception("Unexpected clone");}'
     (Block $w 'private bool TryGetClientWorldSender(')
 )
 $fixture = @'
@@ -591,16 +602,18 @@ namespace EtgMultiplayer {
             catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
         static void Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
             var enemy=new GameObject();
             var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
             Cancellation();Paging();Delivery();Warm();
-            Console.WriteLine("PASS R12A checks={0} failures=0 wire=255 compat=403 offline=true",checks);
+            Console.WriteLine("PASS R12A checks={0} failures=0 wire=255 compat=410 offline=true",checks);
         }
 '@
+$fixture = $fixture.Replace('class tk2dSpriteAnimationClip {}','class tk2dSpriteAnimationClip { public enum WrapMode{Once,LoopSection} public WrapMode wrapMode; public int loopStart; public object[] frames; }')
+$wire += 'class HoveringGunController {} class KageBunshinController {}'
 $code = $fixture + "`n" + ($parts -join "`n") + "`n    }`n}`n" + ($wire -join "`n")
 # Both compilations use strict C# 5. The framework pass exercises the real csc
 # target; GC.GetAllocatedBytesForCurrentThread is measured on CoreCLR only.

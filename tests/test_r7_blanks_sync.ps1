@@ -15,11 +15,7 @@ function Assert-PlainPath([string]$path) {
 }
 Assert-PlainPath $PSScriptRoot
 Assert-PlainPath $src
-function Source([string]$part) {
-    $file = Join-Path $src "EtgMultiplayer$part.cs"
-    Assert-PlainPath $file
-    return $file
-}
+
 function Section([string]$part, [string]$start, [string]$stop) {
     $s = [IO.File]::ReadAllText((Source $part))
     $a = $s.IndexOf($start, [StringComparison]::Ordinal)
@@ -28,8 +24,7 @@ function Section([string]$part, [string]$start, [string]$stop) {
     if ($b -lt 0) { throw "Missing: $stop" }
     return $s.Substring($a, $b - $a)
 }
-$nativeFlip = Section EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable('
-$originType = Section TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState'
+
 function Get-BlankGateProjection([string]$directory, [bool]$includeEnvironment) {
     . (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
     $index = New-TestInputIndex -SourceDirectory $directory
@@ -84,8 +79,21 @@ if ($ProjectPacketGates) {
     Get-BlankGateProjection $ProjectionSourceDirectory $IncludeEnvironmentAck.IsPresent
     return
 }
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$byLeaf = @{}
+foreach ($file in Get-EtgmSourceFile $src) {
+    if ($byLeaf.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
+    $byLeaf[$file.Name] = $file.FullName
+}
+function Source([string]$name) {
+    $leaf = "EtgMultiplayer$name.cs"
+    if (!$byLeaf.ContainsKey($leaf)) { throw "Missing source: $leaf" }
+    (Get-TestInputPlainItem $byLeaf[$leaf]).FullName
+}
+$nativeFlip = Section EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable('
+$originType = Section TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState'
 $gates = Get-BlankGateProjection $src $false
-$inputs = @('Blanks','ReliableStream','EffectProfiles','Protocol') | ForEach-Object { Source $_ }
+$inputs = @('Blanks','ReliableStream','EffectProfiles','Protocol','EffectAttributionState','EnvironmentAttributionCore') | ForEach-Object { Source $_ }
 $fixture = @'
 using System;
 using System.Collections;
@@ -248,7 +256,12 @@ namespace EtgMultiplayer
         private Mapping pickupWireMap = new Mapping();
         private Dictionary<int, TableFlipOrigin> tableFlipOrigins = new Dictionary<int, TableFlipOrigin>();
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
-        private readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+        private sealed class ProjectileFixture {
+            internal readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
+        }
+        private readonly ProjectileFixture projectilesState = new ProjectileFixture();
+        private sealed class EnvironmentFixture { internal bool replayingTableFlip; }
+        private readonly EnvironmentFixture environmentState = new EnvironmentFixture();
         private readonly Dictionary<SilencerInstance, int> duelBlankerSlots = new Dictionary<SilencerInstance, int>();
         private readonly List<string> slowHandlerSamples = new List<string>();
         private readonly List<byte[]> sent = new List<byte[]>();
@@ -259,10 +272,11 @@ namespace EtgMultiplayer
         private const uint Magic = WireProtocol.Magic;
         private const float PeerTimeout = 8f;
         private int sessionSeedCache = 1, myFloor = 1, hostFloorCounter = 1;
-        private int applyingEffectAttributionSlot = -1, applyingFreezeHitSlot = -1;
+        __EFFECT_SCOPE__
+        private int applyingFreezeHitSlot = -1;
         private uint sessionEpoch = 5, localOriginBinding = 101;
         private Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();
-        private bool IsClient, hosting, localDowned, replayingTableFlip, HasManualPeer = true, sessionStarted = true;
+        private bool IsClient, hosting, localDowned, HasManualPeer = true, sessionStarted = true;
         private byte mySlot;
         private PeerHandle manualPeer = new PeerHandle { id = 9 };
         private static Guid DeriveGuid(string value) { return Guid.NewGuid(); }
@@ -435,7 +449,7 @@ namespace EtgMultiplayer
             h.BeginBlankFloorNamespace(1,2); h.hostFloorCounter = 2;
             Check(h.blankRelays.Count == 0 && BitConverter.ToUInt32(h.Broadcast(1),44) == 1,
                 "prior audience or relay leaked to new floor");
-            Console.WriteLine("PASS 3 #2 before #1, late cut 401, legacy gates and wire 255/402");
+            Console.WriteLine("PASS 3 #2 before #1, late cut 401, legacy gates and wire 255/410");
         }
 
         private static void Rearm() {
@@ -511,7 +525,7 @@ namespace EtgMultiplayer
 
             EtgMultiplayerPlugin c = Scene(2);
             Projectile tracked = new Projectile(), local = new Projectile();
-            c.remoteProjectileIds.Add(tracked,7);
+            c.projectilesState.remoteProjectileIds.Add(tracked,7);
             bool safeDuringCall = false;
             SilencerInstance.during = delegate { safeDuringCall = BlankSkipsProjectile(tracked); };
             c.HandleBlankRelay(reflected);
@@ -544,9 +558,12 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin h = Scene(0);
             Peer a = h.Join(1);
             ReliableTransactionReceiver ledger = h.BlankReceiverFor(a);
+            h.environmentAttribution.Set(2, Time.unscaledTime - 0.75f);
+            EnvironmentAttributionCore.Snapshot before = h.environmentAttribution.Capture();
             h.Request(a,1); GameObject.FailSetup = true; h.TickDeferredBlanks();
+            EnvironmentAttributionCore.Snapshot after = h.environmentAttribution.Capture();
             Check(ledger.StateOfSequence(1) == TxnState.Aborted && h.LastStatus() == BlankAckRejected
-                && h.blankExecutions == 0 && h.blankRelays.Count == 0 && h.environmentActorSlot == -1,
+                && h.blankExecutions == 0 && h.blankRelays.Count == 0 && after.Slot == before.Slot && after.ExpiresAt == before.ExpiresAt,
                 "pre-effect failure committed");
             h.Request(a,2); SilencerInstance.ThrowAfterStart = true; h.TickDeferredBlanks();
             Check(ledger.StateOfSequence(2) == TxnState.Indeterminate && ledger.IndeterminateCount == 1
@@ -602,7 +619,7 @@ namespace EtgMultiplayer
             TableBlankPostfix(item,null);
             Check(c.sent.Count == 2 && c.remoteBlankTable == null, "local callback leaked suppression across yield");
             Time.unscaledTime = 4f;
-            Check(!r.MoveNext() && c.sent.Count == 2 && c.remoteBlankTable == null && !c.replayingTableFlip,
+            Check(!r.MoveNext() && c.sent.Count == 2 && c.remoteBlankTable == null && !c.environmentState.replayingTableFlip,
                 "delayed remote blank bounced after timer would expire");
             IEnumerator completion = Delayed(item);
             TableBlankRoutinePostfix(new object[] { remote },ref completion);
@@ -656,6 +673,7 @@ namespace EtgMultiplayer
 }
 '@
 $fixture = $fixture.Replace('__ORIGIN__',$originType).Replace('__FLIP__',$nativeFlip).
+    Replace('__EFFECT_SCOPE__',(Section Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).Replace('__PACKET_MEMBERS__',$gates.Members)
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $work = Join-Path $repo ('.r7-blanks-' + [Guid]::NewGuid().ToString('N'))

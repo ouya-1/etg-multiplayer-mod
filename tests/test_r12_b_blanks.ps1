@@ -13,10 +13,16 @@ function Plain([string]$path) {
 Plain $PSCommandPath
 Plain (Join-Path $repo 'src')
 Plain (Join-Path $repo '.git')
-function Source($name) {
-    $path = Join-Path $repo "src/EtgMultiplayer$name.cs"
-    Plain $path
-    return $path
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$byLeaf = @{}
+foreach ($file in Get-EtgmSourceFile (Join-Path $repo 'src')) {
+    if ($byLeaf.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
+    $byLeaf[$file.Name] = $file.FullName
+}
+function Source([string]$name) {
+    $leaf = if ($name -eq 'PoseBufferSlot') { 'PoseBufferSlot.cs' } else { "EtgMultiplayer$name.cs" }
+    if (!$byLeaf.ContainsKey($leaf)) { throw "Missing source: $leaf" }
+    (Get-TestInputPlainItem $byLeaf[$leaf]).FullName
 }
 $cache=@{}
 foreach ($stub in 'test_r7_blanks_sync','test_r9_b_session') {
@@ -47,9 +53,9 @@ function Member($name,$signature) {
 }
 $inputs='Blanks','Protocol','ReliableStream','EffectProfiles','ProjectileWire','TeamEntryWire',
     'CompatCatalogHello','CompatWireMap','CompatPickups','CompatDiscovery' | ForEach-Object {Source $_}
-$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
-Plain $slotSource
-$inputs += $slotSource
+$inputs += Source PoseBufferSlot
+$inputs += Source EffectAttributionState
+$inputs += Source EnvironmentAttributionCore
 $r7='test_r7_blanks_sync'
 $r9='test_r9_b_session'
 $gates = & (Join-Path $PSScriptRoot "$r7.ps1") -ProjectPacketGates
@@ -59,6 +65,7 @@ $cs+=(Part $r7 'private bool IsCoopDown(' 'private void SendWorldPacket(')
 $cs+=(Part $r7 'private static int checks;' 'private byte[] Packet(')
 $cs=$cs.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
     Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
+    Replace('__EFFECT_SCOPE__',(Part Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
     Replace('__PACKET_MEMBERS__',$gates.Members).
     Replace('byte revision = data[offset + 7];','byte revision = data[offset + 7], count = data[offset + 6];').
@@ -88,6 +95,8 @@ $cs+=Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots
 $cs+=Member Identity 'private uint LocalOriginBinding('
 $cs+=Member Identity 'private uint BindPeerOrigin('
 $cs+=Part Identity 'private CompatPickupWireMap pickupWireMap;' 'private uint LocalContentFingerprint('
+$cs+=Part OldIdentity 'private bool contentFingerprintReady;' 'private uint contentFingerprint;'
+$cs+=Part OldIdentity 'private string contentFingerprintDetail =' 'private bool contentGateReadyLogged;'
 $cs+=Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
 $cs+=Part Session 'private const byte MsgReject =' '// 0..10 are stock'
 $cs+=Member Mod 'private static byte[] BuildPacket('
