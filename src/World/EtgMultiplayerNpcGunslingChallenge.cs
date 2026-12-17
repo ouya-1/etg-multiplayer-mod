@@ -6,14 +6,15 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private RoomHandler localNpcGunslingTarget;
+        private readonly NpcGunslingTargetRoomCore npcGunslingTargetRoom = new NpcGunslingTargetRoomCore();
+        private RoomHandler localNpcGunslingTarget { get { return npcGunslingTargetRoom.Current; } }
         private Dungeon gunslingNpcCacheDungeon;
         private TalkDoerLite[] gunslingNpcCache;
         private float gunslingNpcNextEmptyScanAt;
 
         private void ClearGunslingNpcCache()
         {
-            localNpcGunslingTarget = null;
+            npcGunslingTargetRoom.Clear();
             gunslingNpcCacheDungeon = null;
             gunslingNpcCache = null;
             gunslingNpcNextEmptyScanAt = 0f;
@@ -30,9 +31,8 @@ namespace EtgMultiplayer
         public static void NpcGunslingChallengeEntered(CheckGunslingChallengeComplete __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted
-                || __instance.ChallengeType != GunslingChallengeType.DAISUKE_CHALLENGES) return;
-            plugin.localNpcGunslingTarget = __instance.ChallengeRoom;
+            if (plugin == null || !plugin.sessionStarted) return;
+            plugin.npcGunslingTargetRoom.ObserveNetworkEntry(__instance);
         }
 
         private void AcceptNpcGunslingTarget(int targetKey)
@@ -105,5 +105,29 @@ namespace EtgMultiplayer
         }
 
         partial void CheckNpcRoomExplored(RoomHandler room, ref bool explored);
+
+        private sealed class NpcGunslingTargetRoomCore
+        {
+            private RoomHandler localNpcGunslingTarget;
+            internal RoomHandler Current { get { return localNpcGunslingTarget; } }
+
+            internal void ObserveNetworkEntry(CheckGunslingChallengeComplete challenge)
+            {
+                if (challenge.ChallengeType == GunslingChallengeType.DAISUKE_CHALLENGES)
+                    localNpcGunslingTarget = challenge.ChallengeRoom;
+            }
+
+            internal void RetireIfRoomCleared()
+            {
+                if (localNpcGunslingTarget != null
+                    && !localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+                    Clear();
+            }
+
+            internal void Clear()
+            {
+                localNpcGunslingTarget = null;
+            }
+        }
     }
 }

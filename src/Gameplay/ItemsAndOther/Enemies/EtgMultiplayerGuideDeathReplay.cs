@@ -45,7 +45,33 @@ namespace EtgMultiplayer
             public bool PreventPausing;
         }
 
-        private GuideEndingReplayLease guideEndingReplay;
+        // StartGuideEndingReplay admits only a client with an empty slot before preparing the driver.
+        private sealed class GuideEndingReplayLeaseCore
+        {
+            private GuideEndingReplayLease guideEndingReplay;
+            internal GuideEndingReplayLease Current { get { return guideEndingReplay; } }
+
+            internal void StartPrepared(EtgMultiplayerPlugin plugin, GuideEndingReplayLease lease)
+            {
+                // StartCoroutine may advance the iterator immediately; it must see its own lease.
+                guideEndingReplay = lease;
+                plugin.guideDeathReplayTailState.guideEndingReplays++;
+                lease.Coroutine = plugin.StartCoroutine(plugin.RunGuideEndingReplay(lease));
+            }
+
+            internal void AbortIfCurrent(GuideEndingReplayLease lease)
+            {
+                if (guideEndingReplay == lease) ReleaseCurrent();
+            }
+
+            internal void ReleaseCurrent()
+            {
+                guideEndingReplay = null;
+            }
+        }
+
+        private readonly GuideEndingReplayLeaseCore guideEndingLease = new GuideEndingReplayLeaseCore();
+        private GuideEndingReplayLease guideEndingReplay { get { return guideEndingLease.Current; } }
         private int guideEndingMoveNextDepth;
         private long guideEndingCompleted;
         private static readonly MethodInfo GuideEndingRoutine = typeof(GuidePastController).GetMethod(
@@ -315,9 +341,7 @@ namespace EtgMultiplayer
                 () => Time.unscaledTime, () => Time.timeScale,
                 instruction => lease.UnityResumed && ReferenceEquals(lease.ResumedInstruction, instruction),
                 180f, 900f, instruction => instruction is Coroutine);
-            guideEndingReplay = lease;
-            guideDeathReplayTailState.guideEndingReplays++;
-            lease.Coroutine = StartCoroutine(RunGuideEndingReplay(lease));
+            guideEndingLease.StartPrepared(this, lease);
             LogBoth("guide client native ending replay started: writes=host-only replay=" + guideDeathReplayTailState.guideEndingReplays);
         }
 
@@ -401,7 +425,7 @@ namespace EtgMultiplayer
             if (completed) TryCompleteClientVictory();
             else
             {
-                if (guideEndingReplay == lease) guideEndingReplay = null;
+                guideEndingLease.AbortIfCurrent(lease);
                 guideDeathReplayTailState.guideEndingAborted++;
                 RestoreGuideEnding(lease);
                 terminalReplaySettlement.AbortReplay();
@@ -462,13 +486,13 @@ namespace EtgMultiplayer
             if (lease.Finished)
             {
                 RestoreGuideEnding(lease);
-                guideEndingReplay = null;
+                guideEndingLease.ReleaseCurrent();
                 return;
             }
             lease.Driver.Abort();
             if (lease.Coroutine != null) StopCoroutine(lease.Coroutine);
             FinishGuideEndingReplay(lease, BossNativePresentationDriver.Exit.Aborted);
-            guideEndingReplay = null;
+            guideEndingLease.ReleaseCurrent();
             terminalReplaySettlement.ClearReplayAbort();
         }
     }

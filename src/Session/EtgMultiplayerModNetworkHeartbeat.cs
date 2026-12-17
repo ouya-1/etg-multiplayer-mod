@@ -575,7 +575,46 @@ namespace EtgMultiplayer
         // 用户现场"队友一直闪烁"的归因（有界计数器，见 `MsgPlayerState` 的采样处）：
         // 发出过多少条"我的身体被原生藏起来了"的包，其中多少条当时本端处于无敌帧。
         private long bodyHiddenSamples, bodyHiddenInvulnSamples;
-        private byte lastSentIdentity = 255;
+        private sealed class HeartbeatIdentityAnnouncementCore
+        {
+            private byte lastSentIdentity = byte.MaxValue;
+            private float identityAnnounceTimer;
+
+            internal byte LastAnnouncedIdentity { get { return lastSentIdentity; } }
+
+            internal void AdvanceTime(float dt)
+            {
+                identityAnnounceTimer += dt;
+            }
+
+            internal bool TryBeginAnnouncement(byte type, byte identity, out bool changed)
+            {
+                if (type == MsgPlayerState && identity != byte.MaxValue
+                    && (identity != lastSentIdentity || identityAnnounceTimer >= 1f))
+                {
+                    identityAnnounceTimer = 0f;
+                    changed = identity != lastSentIdentity;
+                    lastSentIdentity = identity;
+                    return true;
+                }
+                changed = false;
+                return false;
+            }
+
+            internal void ResetForSlotChange()
+            {
+                lastSentIdentity = byte.MaxValue;
+            }
+
+            internal bool TryGetForReplay(out byte identity)
+            {
+                identity = lastSentIdentity;
+                return identity != byte.MaxValue;
+            }
+        }
+
+        private readonly HeartbeatIdentityAnnouncementCore heartbeatIdentity = new HeartbeatIdentityAnnouncementCore();
+        private byte lastSentIdentity { get { return heartbeatIdentity.LastAnnouncedIdentity; } }
         private Vector3 lastLocalPos = Vector3.zero;
         private bool lastLocalValid;
 
@@ -619,7 +658,7 @@ namespace EtgMultiplayer
                 return;
             }
             sendAccumulator += dt;
-            identityAnnounceTimer += dt;
+            heartbeatIdentity.AdvanceTime(dt);
             gameplayHeartbeatTimer += dt;
 
             // Host that has not opened the session stays silent (clients keep
@@ -767,11 +806,9 @@ namespace EtgMultiplayer
                 else SendHeartbeatBatch(pos, flags, clipIdx, frameIdx, sprX);
 
                 // announce our character whenever it changes (ghost rebuild hook)
-                if (type == MsgPlayerState && ident != byte.MaxValue && (ident != lastSentIdentity || identityAnnounceTimer >= 1f))
+                bool changed;
+                if (heartbeatIdentity.TryBeginAnnouncement(type, ident, out changed))
                 {
-                    identityAnnounceTimer = 0f;
-                    bool changed = ident != lastSentIdentity;
-                    lastSentIdentity = ident;
                     byte[] idPkt = BuildIdentityPacket(mySlot, ident, participantId);
                     for (int i = 0; i < sendTargets.Count; i++) SendTo(idPkt, sendTargets[i]);
                     if (changed) LogBoth("Announced identity " + ident);

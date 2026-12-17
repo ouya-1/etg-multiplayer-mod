@@ -171,7 +171,7 @@ namespace EtgMultiplayer
             packet[4] = kind == MeduziPresentationWire.UnityAnimation
                 ? MsgMeduziAnimation : MeduziPresentationWire.EventMessage;
             packet[7] = ProtocolRevision;
-            new MeduziAnimationBytes { U = ++meduziSequence }.Write4(packet, 8);
+            new MeduziAnimationBytes { U = meduziEventSequenceCore.Next() }.Write4(packet, 8);
             new MeduziAnimationBytes { H = (ushort)id }.Write2(packet, 12);
             packet[14] = (byte)kind; packet[15] = (byte)direction;
             new MeduziAnimationBytes { F = time }.Write4(packet, 16);

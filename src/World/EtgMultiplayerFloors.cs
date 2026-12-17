@@ -1417,10 +1417,7 @@ namespace EtgMultiplayer
             ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
             // Capture the outgoing character while the restart input lock still owns it.
             if (newSession) RefreshBossFlagProgressRun();
-            if (floor.noFriendlyGoopDamage)
-                lobbyRules = (byte)(lobbyRules & ~FoyerLobbyRules.RuleFriendlyGoopDamage);
-            else
-                lobbyRules = (byte)(lobbyRules | FoyerLobbyRules.RuleFriendlyGoopDamage);
+            lobbyRuleSnapshot.ApplyFloorGoopPolicy(floor.noFriendlyGoopDamage);
             clientArkReset = arkReset;
             // FLOOR-TIMING：客机收到描述符的时刻（全部既有判据都已经过了才会走到这里）。
             BeginClientFloorTiming(floor);

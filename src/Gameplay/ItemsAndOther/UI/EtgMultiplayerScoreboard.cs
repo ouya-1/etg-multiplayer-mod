@@ -358,7 +358,45 @@ namespace EtgMultiplayer
             public bool frozen;
         }
 
-        private SettlementViewModel settlementView;
+        private sealed class SettlementViewCacheCore
+        {
+            private SettlementViewModel settlementView;
+
+            internal void Ensure(EtgMultiplayerPlugin game)
+            {
+                var inputs = game.SettlementViewInputs();
+                if (settlementView != null && settlementView.inputs.Equals(inputs)) return;
+                settlementView = game.SettlementBuildView(inputs);
+                game.scoreboardState.settlementViewModelBuilds++;
+            }
+
+            internal void Invalidate() { settlementView = null; }
+
+            internal void SelectSlot(EtgMultiplayerPlugin game, int delta)
+            {
+                if (settlementView == null || settlementView.rows.Count == 0) return;
+                int index = 0;
+                for (int i = 0; i < settlementView.rows.Count; i++)
+                    if (settlementView.rows[i].slot == game.settlementSelectedSlot) index = i;
+                index = (index + delta + settlementView.rows.Count) % settlementView.rows.Count;
+                game.settlementSelectedSlot = settlementView.rows[index].slot;
+            }
+
+            internal void PrepareItemIcons(EtgMultiplayerPlugin game)
+            {
+                if (settlementView == null) return;
+                for (int i = 0; i < settlementView.rows.Count; i++)
+                {
+                    List<int> items = settlementView.rows[i].items;
+                    for (int j = 0; j < items.Count; j++) game.PrepareSettlementItemIcon(items[j]);
+                }
+            }
+
+            internal void DrawDifficulty(EtgMultiplayerPlugin game) { game.DrawDeathSummaryDifficulty(settlementView); }
+            internal void DrawTeam(EtgMultiplayerPlugin game) { game.DrawTeamSettlement(settlementView); }
+        }
+
+        private readonly SettlementViewCacheCore settlementViewCache = new SettlementViewCacheCore();
         private int settlementTab;
         private int settlementSort;
         private bool settlementSortDescending;
@@ -1422,7 +1460,7 @@ namespace EtgMultiplayer
             finalReadyVitals.Clear();
             scoreboardState.settlementAcknowledged.Clear();
             scoreboardState.runStartUnscaled = -1f;
-            settlementView = null;
+            settlementViewCache.Invalidate();
             settlementTab = 0;
             settlementSort = 0;
             settlementSortDescending = false;
@@ -1444,10 +1482,7 @@ namespace EtgMultiplayer
 
         private void SettlementEnsureView()
         {
-            var inputs = SettlementViewInputs();
-            if (settlementView != null && settlementView.inputs.Equals(inputs)) return;
-            settlementView = SettlementBuildView(inputs);
-            scoreboardState.settlementViewModelBuilds++;
+            settlementViewCache.Ensure(this);
         }
 
         private string SettlementShortName(string name)
@@ -2052,12 +2087,7 @@ namespace EtgMultiplayer
         private void SettlementSelectSlot(int delta)
         {
             SettlementEnsureView();
-            if (settlementView == null || settlementView.rows.Count == 0) return;
-            int index = 0;
-            for (int i = 0; i < settlementView.rows.Count; i++)
-                if (settlementView.rows[i].slot == settlementSelectedSlot) index = i;
-            index = (index + delta + settlementView.rows.Count) % settlementView.rows.Count;
-            settlementSelectedSlot = settlementView.rows[index].slot;
+            settlementViewCache.SelectSlot(this, delta);
         }
 
         private static string SettlementNumber(double value)
@@ -2482,22 +2512,18 @@ namespace EtgMultiplayer
 
         private void PrepareSettlementItemIcons()
         {
-            if (settlementView == null) return;
-            for (int i = 0; i < settlementView.rows.Count; i++)
-            {
-                List<int> items = settlementView.rows[i].items;
-                for (int j = 0; j < items.Count; j++)
-                {
-                    int pickupId = items[j];
-                    SettlementIcon icon;
-                    if (settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon)
-                        && icon != null && icon.texture != null) continue;
-                    if (settlementIcons.ContainsKey(pickupId) || scoreboardState.settlementIconMissing.Contains(pickupId)) continue;
-                    icon = ResolvePickupIcon(pickupId);
-                    settlementIcons[pickupId] = icon;
-                    if (icon == null) scoreboardState.settlementIconMissing.Add(pickupId);
-                }
-            }
+            settlementViewCache.PrepareItemIcons(this);
+        }
+
+        private void PrepareSettlementItemIcon(int pickupId)
+        {
+            SettlementIcon icon;
+            if (settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon)
+                && icon != null && icon.texture != null) return;
+            if (settlementIcons.ContainsKey(pickupId) || scoreboardState.settlementIconMissing.Contains(pickupId)) return;
+            icon = ResolvePickupIcon(pickupId);
+            settlementIcons[pickupId] = icon;
+            if (icon == null) scoreboardState.settlementIconMissing.Add(pickupId);
         }
 
         private float SettlementPanelScale()
@@ -2565,7 +2591,7 @@ namespace EtgMultiplayer
                 if (settlementFinalized && deathSummaryPages.Bound)
                 {
                     SettlementEnsureView();
-                    DrawDeathSummaryDifficulty(settlementView);
+                    settlementViewCache.DrawDifficulty(this);
                 }
                 return;
             }
@@ -2605,9 +2631,8 @@ namespace EtgMultiplayer
             // 与按键接管。先前把整段（含视图构建）一起停掉，结果是 `CheckRoomLedger` 读到空视图
             // 直接 NRE（实测 `r1-20260918-200519-917`：A 端 `scenario exception`）。
             SettlementEnsureView();
-            SettlementViewModel view = settlementView;
             scoreboardState.settlementViewModelDraws++;
-            DrawTeamSettlement(view);
+            settlementViewCache.DrawTeam(this);
             return;
         }
 

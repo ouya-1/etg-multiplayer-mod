@@ -330,11 +330,7 @@ namespace EtgMultiplayer
 
         private void ClearCoopPastDuel()
         {
-            if (coopPastExitWaitRoutine != null)
-            {
-                StopCoroutine(coopPastExitWaitRoutine);
-                coopPastExitWaitRoutine = null;
-            }
+            coopPastRewardExitWait.StopForDuelReset(this);
             if (coopPastDuelActive || coopPastDuelInputLocked || coopPastDuelCameraManual)
             {
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -1695,12 +1691,12 @@ namespace EtgMultiplayer
             {
                 if (!sessionStarted || sessionEpoch != startEpoch)
                 {
-                    coopPastExitWaitRoutine = null;
+                    coopPastRewardExitWait.FinishWait();
                     yield break;
                 }
                 yield return null;
             }
-            coopPastExitWaitRoutine = null;
+            coopPastRewardExitWait.FinishWait();
             if (!sessionStarted || sessionEpoch != startEpoch) yield break;
             if (unconfirmed > 0 && GameUIRoot.HasInstance && GameUIRoot.Instance != null
                 && GameUIRoot.Instance.notificationController != null)

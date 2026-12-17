@@ -671,9 +671,7 @@ namespace EtgMultiplayer
             {
                 challengeRoomCache.challengeProfileTimer = 0.1f;
                 PlayerController player = manager.PrimaryPlayer;
-                if (localNpcGunslingTarget != null
-                    && !localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
-                    localNpcGunslingTarget = null;
+                npcGunslingTargetRoom.RetireIfRoomCleared();
                 if (player.CurrentRoom != null)
                     SendWorldPacket(ChallengeRoomWire.WriteEvent(ChallengeRoomWire.OwnerProfile,
                         NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, challengeClock.NextOwnerEvent(),

@@ -327,7 +327,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || currentFloorDescriptor == null) return;
             genDiagOpen = false;
-            if (!IsClient) generationSpiceStage = (byte)SpiceLootCount(GameManager.Instance.PrimaryPlayer, false);
+            if (!IsClient) generationSpice.CaptureHost((byte)SpiceLootCount(GameManager.Instance.PrimaryPlayer, false));
             if (!IsClient)
             {
                 cloverGenerationReport.OpenGenerationSnapshot(RemoteTeamHasClover());

@@ -223,7 +223,7 @@ namespace EtgMultiplayer
             Dictionary<string, string> snapshot = new Dictionary<string, string>(generationAssemblyWindow.HostReadCount);
             generationAssemblyWindow.CopyHostReadsTo(snapshot);
             snapshot[DungeonLayoutKey] = hostLayoutSnapshot.EncodeForPublication();
-            snapshot[GenerationSpiceKey] = generationSpiceStage.ToString(CultureInfo.InvariantCulture);
+            snapshot[GenerationSpiceKey] = generationSpice.Stage.ToString(CultureInfo.InvariantCulture);
             generationAuthorityTailState.hostGenAuthorityEncoded = EncodeGenAuthoritySnapshot(snapshot);
             hostGenAuthorityFloor = floor;
             generationAuthorityTailState.hostGenAuthorityKeys = generationAssemblyWindow.HostReadCount;
@@ -461,8 +461,7 @@ namespace EtgMultiplayer
             if (currentFloorDescriptor == null || !DungeonLayoutCodec.ValidatePayload(bytes, epoch, floor,
                 currentFloorDescriptor.seed, currentFloorDescriptor.scene, out failure)
                 || !clientGenAuthority.TryGetValue(GenerationSpiceKey, out spice)
-                || !byte.TryParse(spice, NumberStyles.None, CultureInfo.InvariantCulture, out generationSpiceStage)
-                || generationSpiceStage > 4)
+                || !generationSpice.TryApplyClientSnapshot(spice))
             {
                 clientGenAuthority.Clear();
                 clientGenAuthComplete = false;

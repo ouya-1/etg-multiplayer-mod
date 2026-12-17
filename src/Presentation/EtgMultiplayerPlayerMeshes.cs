@@ -125,7 +125,28 @@ namespace EtgMultiplayer
         // Shared across wire kinds. An end can precede even the first generic receiver.
         private readonly HashSet<ulong> endedPlayerMeshes = new HashSet<ulong>();
         private CompatBeamMeshReceiver genericBeamReceiver;
-        private uint nextPlayerMeshId, playerMeshSequence;
+        private sealed class PlayerMeshIdCursorCore
+        {
+            private uint nextPlayerMeshId;
+
+            internal uint CurrentId { get { return nextPlayerMeshId; } }
+
+            internal uint AllocateMeshId()
+            {
+                unchecked
+                {
+                    if (++nextPlayerMeshId == 0) ++nextPlayerMeshId;
+                    return nextPlayerMeshId;
+                }
+            }
+
+            // The staged maximum is published only after the recovery snapshot is revalidated.
+            internal void PublishRecoveredId(uint recoveredId) { nextPlayerMeshId = recoveredId; }
+        }
+
+        private readonly PlayerMeshIdCursorCore playerMeshIdCursor = new PlayerMeshIdCursorCore();
+        private uint nextPlayerMeshId { get { return playerMeshIdCursor.CurrentId; } }
+        private uint playerMeshSequence;
         private float playerMeshTimer;
         private long playerMeshFramesReceived, playerMeshBytesSent;
         private static readonly List<int> playerMeshIndices = new List<int>();
@@ -1285,8 +1306,7 @@ namespace EtgMultiplayer
                 frame.shot.kind = description.kind; frame.shot.template = description.template;
                 frame.shot.module = description.module; frame.shot.variant = description.variant;
             }
-            frame.shot.id = ++nextPlayerMeshId;
-            if (frame.shot.id == 0) frame.shot.id = ++nextPlayerMeshId;
+            frame.shot.id = playerMeshIdCursor.AllocateMeshId();
             if (captured == null) captured = new LocalPlayerMesh();
             captured.projectile = projectile;
             captured.sprite = sprite;

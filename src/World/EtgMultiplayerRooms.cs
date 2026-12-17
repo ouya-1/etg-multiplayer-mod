@@ -1270,7 +1270,7 @@ namespace EtgMultiplayer
                 if (task.king != null) NpcGunslingFsmDestroyed(task.king);
             }
             npcGunslingTasks.Clear();
-            localNpcGunslingTarget = null;
+            npcGunslingTargetRoom.Clear();
             challengeClock.ClearNetworkSnapshots();
             ClearNetworkChallengeRooms();
             ClearRoomChallengePlaceables();

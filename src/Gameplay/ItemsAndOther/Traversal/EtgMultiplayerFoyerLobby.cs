@@ -70,9 +70,9 @@ namespace EtgMultiplayer
         private RunDifficultyRules lobbyDifficulty { get { return lobbyReadiness.Difficulty; } }
 
         private uint lobbyStartId, lobbySeenRevision, lobbyRequestId, lobbyRetiredEpoch;
-        // 设计 §5.2：房主可编辑房间规则（首版一条：同角色策略），随快照作为权威状态下发；
-        // 默认允许重复角色，与首版原有行为一致。
-        private byte lobbyRules = FoyerLobbyRules.DefaultRules;
+        // The authoritative lobby snapshot defaults to allowing duplicate characters and friendly goop damage.
+        private readonly LobbyRuleSnapshotCore lobbyRuleSnapshot = new LobbyRuleSnapshotCore();
+        private byte lobbyRules { get { return lobbyRuleSnapshot.Rules; } }
         private uint lobbyConfigRevision;
         private uint challengeCommitEpoch, challengeCommitStartId;
         private bool lobbyStartSuppressed;
@@ -185,7 +185,7 @@ namespace EtgMultiplayer
             lobbyStartRefusal = null;
             lobbyReadiness.ClearFoyerSeats();
             lobbyMembership.ClearMembers();
-            lobbyRules = FoyerLobbyRules.DefaultRules;
+            lobbyRuleSnapshot.ResetForLobby();
             lobbyReadiness.ForgetDifficulty();
             lobbyConfigRevision = 0;
             lobbyConflictMask = 0;
@@ -229,7 +229,7 @@ namespace EtgMultiplayer
             ResetFoyerLobby();
             if (preserveRules)
             {
-                lobbyRules = savedLobbyRules;
+                lobbyRuleSnapshot.ApplySnapshot(savedLobbyRules);
                 lobbyReadiness.ApplyHostEdit(savedDifficulty);
                 lobbyConfigRevision = savedConfigRevision;
                 lobbyReadiness.ConfirmRestoredRules();
@@ -463,7 +463,7 @@ namespace EtgMultiplayer
         private void ToggleFriendlyGoopDamageRule()
         {
             if (!CanLocalHostEditLobbyDifficulty()) return;
-            lobbyRules = FoyerLobbyRules.ToggleFriendlyGoopDamage(lobbyRules);
+            lobbyRuleSnapshot.ToggleFriendlyGoopDamage();
             bool enabled = FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules);
             LogBoth("LOBBY-RULE: friendlyGoopDamage=" + (enabled ? "1" : "0"));
             CommitLobbyRuleChange();
@@ -479,7 +479,7 @@ namespace EtgMultiplayer
                         "出发/返回过程中不能修改规则"));
                 return;
             }
-            lobbyRules = FoyerLobbyRules.ToggleSameCharacter(lobbyRules);
+            lobbyRuleSnapshot.ToggleSameCharacter();
             NoteLobbyEvent(MenuText("Room rules changed: same character ", "房间规则已修改：重复角色 ")
                 + (FoyerLobbyRules.SameCharacterAllowed(lobbyRules)
                     ? MenuText("allowed", "允许") : MenuText("forbidden", "禁止"))
@@ -741,7 +741,7 @@ namespace EtgMultiplayer
             lobbyStartId = BitConverter.ToUInt32(packet, 20);
             lobbyHoldMask = packet[140];
             for (int slot = 1; slot <= MaxPeers; slot++) lobbyHoldSeconds[slot] = packet[140 + slot];
-            lobbyRules = packet[144];
+            lobbyRuleSnapshot.ApplySnapshot(packet[144]);
             lobbySteamOriginMask = packet[145];
             if (rulesChanged)
             {
@@ -1133,7 +1133,7 @@ namespace EtgMultiplayer
                 }
                 else lobbyConflictMask = 0;
                 // Readiness is physical presence at the entrance, not a UI toggle.
-                lobbyRules |= FoyerLobbyRules.RuleSameCharacter;
+                lobbyRuleSnapshot.AllowSameCharacterForAssembly();
                 byte assembled = FoyerAssemblyMask();
                 if (lobbyStartSuppressed)
                 {
@@ -1356,6 +1356,27 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { return null; }
+        }
+    }
+
+    internal sealed class LobbyRuleSnapshotCore
+    {
+        private byte lobbyRules = FoyerLobbyRules.DefaultRules;
+
+        internal byte Rules { get { return lobbyRules; } }
+
+        internal void ResetForLobby() { lobbyRules = FoyerLobbyRules.DefaultRules; }
+        internal void ApplySnapshot(byte rules) { lobbyRules = rules; }
+        internal void ToggleFriendlyGoopDamage() { lobbyRules = FoyerLobbyRules.ToggleFriendlyGoopDamage(lobbyRules); }
+        internal void ToggleSameCharacter() { lobbyRules = FoyerLobbyRules.ToggleSameCharacter(lobbyRules); }
+        internal void AllowSameCharacterForAssembly() { lobbyRules |= FoyerLobbyRules.RuleSameCharacter; }
+
+        internal void ApplyFloorGoopPolicy(bool noFriendlyGoopDamage)
+        {
+            if (noFriendlyGoopDamage)
+                lobbyRules = (byte)(lobbyRules & ~FoyerLobbyRules.RuleFriendlyGoopDamage);
+            else
+                lobbyRules = (byte)(lobbyRules | FoyerLobbyRules.RuleFriendlyGoopDamage);
         }
     }
 }

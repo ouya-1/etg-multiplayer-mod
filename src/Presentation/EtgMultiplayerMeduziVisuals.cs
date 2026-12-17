@@ -12,7 +12,21 @@ namespace EtgMultiplayer
     {
         private const byte MsgMeduziVisual = MeduziPresentationWire.StateMessage;
         private const byte MsgMeduziEvent = MeduziPresentationWire.EventMessage;
-        private uint meduziSequence;
+        // All Meduzi event families share one wrapping wire sequence per plugin instance.
+        private sealed class MeduziEventSequenceCore
+        {
+            private uint lastMeduziEventSequence;
+
+            internal uint Current { get { return lastMeduziEventSequence; } }
+
+            internal uint Next()
+            {
+                return unchecked(++lastMeduziEventSequence);
+            }
+        }
+
+        private readonly MeduziEventSequenceCore meduziEventSequenceCore = new MeduziEventSequenceCore();
+        private uint meduziSequence { get { return meduziEventSequenceCore.Current; } }
 
         [StructLayout(LayoutKind.Explicit)]
         private struct MeduziWord
@@ -219,7 +233,7 @@ namespace EtgMultiplayer
             byte[] packet = new byte[MeduziPresentationWire.StateSize];
             WriteMeduzi(packet, 0, MeduziPresentationWire.Magic);
             packet[4] = MeduziPresentationWire.StateMessage; packet[7] = ProtocolRevision;
-            WriteMeduzi(packet, 8, ++meduziSequence);
+            WriteMeduzi(packet, 8, meduziEventSequenceCore.Next());
             WriteMeduzi(packet, 12, (ushort)id);
             packet[14] = flags; packet[15] = state;
             WriteMeduzi(packet, 16, shadow);
@@ -479,7 +493,7 @@ namespace EtgMultiplayer
             byte[] packet = new byte[MeduziPresentationWire.EventSize];
             WriteMeduzi(packet, 0, MeduziPresentationWire.Magic);
             packet[4] = MeduziPresentationWire.EventMessage; packet[7] = ProtocolRevision;
-            WriteMeduzi(packet, 8, ++meduziSequence);
+            WriteMeduzi(packet, 8, meduziEventSequenceCore.Next());
             WriteMeduzi(packet, 12, (ushort)id);
             packet[14] = MeduziPresentationWire.StoneDistortion;
             WriteMeduzi(packet, 16, duration);

@@ -2050,7 +2050,7 @@ namespace EtgMultiplayer
             PrepareCoopFloorLoad(nextFloor: null);
 
             // 清局才归还本地身体并丢弃本局的记录和结算。
-            receivedGhostShotSequence = 0;
+            ghostShotReceiveSequence.ResetForNewRun();
             ClearGhostMinimapIcons();
             if (coopProtectedPlayer != null) RestoreCoopPlayer(coopProtectedPlayer.healthHaver.IsDead);
             else if (GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null

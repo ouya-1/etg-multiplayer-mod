@@ -102,7 +102,7 @@ namespace EtgMultiplayer
             byte[] packet = new byte[MeduziPresentationWire.ProjectileSize];
             ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
             packet[4] = MsgMeduziProjectileVisual; packet[7] = ProtocolRevision;
-            ProjectileWire.WriteUInt32(packet, 8, ++meduziSequence);
+            ProjectileWire.WriteUInt32(packet, 8, meduziEventSequenceCore.Next());
             ProjectileWire.WriteUInt32(packet, 12, id);
             packet[16] = kind; packet[17] = reset;
             ProjectileWire.WriteSingle(packet, 20, a);

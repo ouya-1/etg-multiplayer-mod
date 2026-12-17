@@ -100,7 +100,7 @@ namespace EtgMultiplayer
                 if (guideEndingReplay != null)
                 {
                     guideEndingCompleted++;
-                    guideEndingReplay = null;
+                    guideEndingLease.ReleaseCurrent();
                 }
                 if (convictEndingReplay != null)
                 {

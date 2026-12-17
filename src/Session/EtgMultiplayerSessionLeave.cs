@@ -16,11 +16,7 @@ namespace EtgMultiplayer
         // connected return. The coroutine resumes the original path with the wait skipped.
         private bool DeferExitForRewardAcks(bool toFoyer)
         {
-            int unconfirmed;
-            if (!HasPendingCoopPastRewardAcks(out unconfirmed)) return false;
-            if (coopPastExitWaitRoutine == null)
-                coopPastExitWaitRoutine = StartCoroutine(WaitCoopPastRewardsThenExitCR(toFoyer));
-            return true;
+            return coopPastRewardExitWait.DeferIfPending(this, toFoyer);
         }
 
         private void NotifyManualPeerOfLeave(byte[] leave)

@@ -342,7 +342,7 @@ namespace EtgMultiplayer
             pickupGrantAndIdentity.RestoreDropId(completion.nextDrop);
             coopLifeReplication.ResumeRescueSequence(completion.nextRescue);
             playerShotLifecycleCounters.ResumeRecoveredId(completion.nextShot);
-            nextPlayerMeshId = completion.nextMesh;
+            playerMeshIdCursor.PublishRecoveredId(completion.nextMesh);
             localVitals.sequence = completion.after.sequence; localVitals.flags = completion.after.flags;
             localVitals.health = completion.after.health; localVitals.maximum = completion.after.maximum;
             localVitals.armor = completion.after.armor; localVitals.damageTaken = completion.after.damageTaken;

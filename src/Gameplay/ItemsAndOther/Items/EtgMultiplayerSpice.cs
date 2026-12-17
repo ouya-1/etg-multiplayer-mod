@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
@@ -33,7 +34,26 @@ namespace EtgMultiplayer
         private const byte MsgSpiceState = 0xEB;
         private const string GenerationSpiceKey = "P:Spice";
         private readonly SpiceStageSyncCore spiceStageSync = new SpiceStageSyncCore();
-        private byte generationSpiceStage;
+        private readonly GenerationSpiceStageCore generationSpice = new GenerationSpiceStageCore();
+
+        private sealed class GenerationSpiceStageCore
+        {
+            private byte generationSpiceStage;
+
+            public byte Stage { get { return generationSpiceStage; } }
+
+            public void CaptureHost(byte teamStage)
+            {
+                generationSpiceStage = teamStage;
+            }
+
+            public bool TryApplyClientSnapshot(string text)
+            {
+                // Match the original out-field write even when parsing or range validation fails.
+                return byte.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out generationSpiceStage)
+                    && generationSpiceStage <= 4;
+            }
+        }
 
         private sealed class SpiceStageSyncCore
         {
@@ -95,7 +115,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return player.spiceCount;
             if (secondary) return 0;
-            if (plugin.generationAssemblyOpen) return plugin.generationSpiceStage;
+            if (plugin.generationAssemblyOpen) return plugin.generationSpice.Stage;
             if (plugin.IsClient) return plugin.spiceStageSync.Stage;
             int count = Math.Min(4, GameManager.Instance.PrimaryPlayer.spiceCount);
             foreach (Peer peer in plugin.peers.Values)

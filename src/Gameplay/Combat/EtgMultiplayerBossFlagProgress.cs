@@ -10,6 +10,32 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private sealed class CoopPastRewardExitWaitCore
+        {
+            private Coroutine coopPastExitWaitRoutine;
+
+            internal bool DeferIfPending(EtgMultiplayerPlugin owner, bool toFoyer)
+            {
+                int unconfirmed;
+                if (!owner.HasPendingCoopPastRewardAcks(out unconfirmed)) return false;
+                if (coopPastExitWaitRoutine == null)
+                    coopPastExitWaitRoutine = owner.StartCoroutine(owner.WaitCoopPastRewardsThenExitCR(toFoyer));
+                return true;
+            }
+
+            internal void FinishWait()
+            {
+                coopPastExitWaitRoutine = null;
+            }
+
+            internal void StopForDuelReset(EtgMultiplayerPlugin owner)
+            {
+                if (coopPastExitWaitRoutine == null) return;
+                owner.StopCoroutine(coopPastExitWaitRoutine);
+                FinishWait();
+            }
+        }
+
         [StructLayout(LayoutKind.Explicit)]
         private struct BossFlagProgressBytes
         {
@@ -40,7 +66,7 @@ namespace EtgMultiplayer
         private const byte CoopPastCultistRewardProgress = 12;
         private readonly HashSet<uint> pendingCoopPastRewardEvents = new HashSet<uint>();
         private readonly HashSet<uint> pendingGunslingerProgress = new HashSet<uint>();
-        private Coroutine coopPastExitWaitRoutine;
+        private readonly CoopPastRewardExitWaitCore coopPastRewardExitWait = new CoopPastRewardExitWaitCore();
         private const float BossFlagProgressRetryInterval = 0.35f;
         private static readonly HashSet<GungeonFlags> sharedBossFlags = new HashSet<GungeonFlags> {
             GungeonFlags.TUTORIAL_KILLED_MANFREDS_RIVAL,

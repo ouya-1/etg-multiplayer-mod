@@ -5,11 +5,22 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class FreezeHitAttributionSlotCore
+    {
+        private int applyingFreezeHitSlot = -1;
+
+        internal int Current { get { return applyingFreezeHitSlot; } }
+
+        internal void EnterSource(int sourceSlot) { applyingFreezeHitSlot = sourceSlot; }
+        internal void EnterHost() { applyingFreezeHitSlot = 0; }
+        internal void Restore(int previousSlot) { applyingFreezeHitSlot = previousSlot; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private const byte EnemyHitFreeze = 0x2C;
         private const byte DirectGunStatus = 9; // Ordinary projectile's authored charm or cheese.
-        private int applyingFreezeHitSlot = -1;
+        private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();
         private readonly Dictionary<RuntimeGameActorEffectData, Guid> freezeHitOwners =
             new Dictionary<RuntimeGameActorEffectData, Guid>();
 
@@ -55,7 +66,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || !plugin.sessionStarted || !(effectData.actor is AIActor)) return;
-            Guid owner = plugin.CaptureStatusParticipant(plugin.applyingFreezeHitSlot);
+            Guid owner = plugin.CaptureStatusParticipant(plugin.freezeHitAttribution.Current);
             if (owner != Guid.Empty) plugin.freezeHitOwners.Add(effectData, owner);
         }
 
@@ -281,14 +292,14 @@ namespace EtgMultiplayer
                         : ResolveHealthEffect(action.source, action.kind == 5 || action.kind == 7);
                     if (effect != null)
                     {
-                        int previousFreeze = applyingFreezeHitSlot;
+                        int previousFreeze = freezeHitAttribution.Current;
                         int previousHealth = statusDamageScope.HealthHitSlot;
-                        if (action.kind <= 2) applyingFreezeHitSlot = slot;
+                        if (action.kind <= 2) freezeHitAttribution.EnterSource(slot);
                         else statusDamageScope.EnterHealthHit(slot);
                         try { actor.ApplyEffect(effect, action.partial); }
                         finally
                         {
-                            applyingFreezeHitSlot = previousFreeze;
+                            freezeHitAttribution.Restore(previousFreeze);
                             statusDamageScope.RestoreHealthHit(previousHealth);
                         }
                     }

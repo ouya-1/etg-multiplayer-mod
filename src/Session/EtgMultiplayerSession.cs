@@ -40,7 +40,6 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private int requestedListenPort;
-        private float identityAnnounceTimer;
         private uint lastRosterRevision;
         private uint lastRosterEpoch;
         private bool followingHostLoad;
@@ -407,7 +406,7 @@ namespace EtgMultiplayer
             if (mySlot != data[5])
             {
                 sessionAuthority.AssignSlot(data[5]);
-                lastSentIdentity = 255;
+                heartbeatIdentity.ResetForSlotChange();
                 RemoveRemotePlayer(mySlot);
                 LogBoth("Host assigned us slot " + mySlot);
             }
@@ -1401,7 +1400,7 @@ namespace EtgMultiplayer
             ClearGhosts();
             ClearRemotePlayers();
             sessionAuthority.ReleaseSlot();
-            lastSentIdentity = 255;
+            heartbeatIdentity.ResetForSlotChange();
             rosterAnnouncements.InvalidateReceivedRoster();
             rosterAnnouncements.AdvanceMembershipRevision();
             ClearPingSnapshot();
@@ -1602,8 +1601,9 @@ namespace EtgMultiplayer
                     SendTo(BuildSlotAssignment(connection.Value), connection.Key);
             }
             BroadcastRoster();
-            if (lastSentIdentity != 255)
-                BroadcastPacket(BuildIdentityPacket(0, lastSentIdentity, participantId));
+            byte announcedIdentity;
+            if (heartbeatIdentity.TryGetForReplay(out announcedIdentity))
+                BroadcastPacket(BuildIdentityPacket(0, announcedIdentity, participantId));
             foreach (KeyValuePair<int, Peer> player in remotePlayers)
                 if (player.Value.hasIdentity)
                     BroadcastPacket(BuildIdentityPacket(player.Key, player.Value.charIdentity, player.Value.participantId));

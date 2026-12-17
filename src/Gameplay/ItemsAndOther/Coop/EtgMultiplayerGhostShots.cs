@@ -56,7 +56,33 @@ namespace EtgMultiplayer
         }
 
         private readonly GhostShotState ghostShotState = new GhostShotState();
-        private uint receivedGhostShotSequence;
+        private readonly GhostShotReceiveSequenceCore ghostShotReceiveSequence = new GhostShotReceiveSequenceCore();
+
+        private sealed class GhostShotReceiveSequenceCore
+        {
+            private uint receivedGhostShotSequence;
+            internal uint Current { get { return receivedGhostShotSequence; } }
+
+            internal bool TryReceiveState(uint sequence, GhostShotState state)
+            {
+                if (sequence != receivedGhostShotSequence && !SourceTickCodec.IsNewer(sequence, receivedGhostShotSequence)) return false;
+                if (sequence != receivedGhostShotSequence) state.clientEndedGhostShotSeq.Clear();
+                receivedGhostShotSequence = sequence;
+                state.receivedGhostShotSequenceKnown = true;
+                return true;
+            }
+
+            internal void ObserveEnd(uint sequence, GhostShotState state)
+            {
+                if (!SourceTickCodec.IsNewer(sequence, receivedGhostShotSequence)) return;
+                state.clientEndedGhostShotSeq.Clear();
+                receivedGhostShotSequence = sequence;
+                state.receivedGhostShotSequenceKnown = true;
+            }
+
+            // Floor cleanup forgets which samples were seen, but retains the run watermark.
+            internal void ResetForNewRun() { receivedGhostShotSequence = 0; }
+        }
 
         private void TickGhostShots(float deltaTime)
         {
@@ -309,10 +335,7 @@ namespace EtgMultiplayer
         private void HandleGhostShotState(byte[] packet)
         {
             uint sequence = BitConverter.ToUInt32(packet, 8);
-            if (sequence != receivedGhostShotSequence && !SourceTickCodec.IsNewer(sequence, receivedGhostShotSequence)) return;
-            if (sequence != receivedGhostShotSequence) ghostShotState.clientEndedGhostShotSeq.Clear();
-            receivedGhostShotSequence = sequence;
-            ghostShotState.receivedGhostShotSequenceKnown = true;
+            if (!ghostShotReceiveSequence.TryReceiveState(sequence, ghostShotState)) return;
             int count = BitConverter.ToUInt16(packet, 6);
             for (int index = 0; index < count; index++)
             {
@@ -346,13 +369,8 @@ namespace EtgMultiplayer
         private void HandleGhostShotEnd(byte[] packet)
         {
             GhostShotTerminal terminal = GhostShotWire.ReadEnd(packet);
-            if (SourceTickCodec.IsNewer(terminal.SampleSequence, receivedGhostShotSequence))
-            {
-                ghostShotState.clientEndedGhostShotSeq.Clear();
-                receivedGhostShotSequence = terminal.SampleSequence;
-                ghostShotState.receivedGhostShotSequenceKnown = true;
-            }
-            if (IsClient && terminal.SampleSequence == receivedGhostShotSequence)
+            ghostShotReceiveSequence.ObserveEnd(terminal.SampleSequence, ghostShotState);
+            if (IsClient && terminal.SampleSequence == ghostShotReceiveSequence.Current)
             {
                 ghostShotState.receivedGhostShotSequenceKnown = true;
                 ghostShotState.clientEndedGhostShotSeq[terminal.Id] = terminal.SampleSequence;
@@ -379,7 +397,7 @@ namespace EtgMultiplayer
             }
             UnityEngine.Object.Destroy(shot.material);
             ghostShotState.ghostShots.Remove(shot.frame.Id);
-            if (IsClient) ghostShotState.clientEndedGhostShotSeq[shot.frame.Id] = receivedGhostShotSequence;
+            if (IsClient) ghostShotState.clientEndedGhostShotSeq[shot.frame.Id] = ghostShotReceiveSequence.Current;
             if (hosting && !IsClient && sessionStarted)
                 BroadcastWorldPacket(GhostShotWire.BuildEnd(ProtocolRevision, new GhostShotTerminal {
                     SampleSequence = ++ghostShotState.ghostShotSampleSequence, Id = shot.frame.Id, Outcome = outcome,
@@ -410,7 +428,7 @@ namespace EtgMultiplayer
                 // A pose/seat refresh alone is not a new stream. Keep one watermark per
                 // remote seat until its binding, identity or episode changes (or full reset).
                 if (slot == 0 || IsClient) ghostShotState.ghostShotEmitters.Remove(slot);
-                if (IsClient && ghostShotState.receivedGhostShotSequenceKnown) ghostShotState.clientSlotClearedSeq[slot] = receivedGhostShotSequence;
+                if (IsClient && ghostShotState.receivedGhostShotSequenceKnown) ghostShotState.clientSlotClearedSeq[slot] = ghostShotReceiveSequence.Current;
             }
             if (slot < 0 || slot == (IsClient ? mySlot : 0)) ghostShotState.nextLocalGhostShotAt = 0f;
             if (slot < 0 || ghostShotState.ghostShots.Count == 0) ghostShotState.ghostShotSendTimer = 0f;

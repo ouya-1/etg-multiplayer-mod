@@ -396,7 +396,7 @@ namespace EtgMultiplayer
                 if (checkpoint.DifficultyMigratedFromLegacy)
                     LogBoth(MenuText("Legacy checkpoint migrated to Normal; original kept. Saved players: ",
                         "旧版检查点已迁移为普通难度，原档已保留。存档参战人数：") + checkpoint.DifficultyRules.ActiveFloorPlayerCount);
-                lobbyRules = checkpoint.lobbyRules;
+                lobbyRuleSnapshot.ApplySnapshot(checkpoint.lobbyRules);
                 EnsureHostDeathHooks();
                 sessionAuthority.RestoreHost();
                 OnCultistSessionJoinedInFoyer();

@@ -686,8 +686,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || !plugin.sessionStarted || user == null
                 || user != GameManager.Instance.PrimaryPlayer) return;
-            __state = new int[] { plugin.BeginEffectAttributionScope(0), plugin.applyingFreezeHitSlot };
-            plugin.applyingFreezeHitSlot = 0;
+            __state = new int[] { plugin.BeginEffectAttributionScope(0), plugin.freezeHitAttribution.Current };
+            plugin.freezeHitAttribution.EnterHost();
         }
 
         public static void BlankNativeAttributionFinalizer(object __state)
@@ -695,7 +695,7 @@ namespace EtgMultiplayer
             if (__state == null) return;
             int[] previous = (int[])__state;
             Instance.EndEffectAttributionScope(previous[0]);
-            Instance.applyingFreezeHitSlot = previous[1];
+            Instance.freezeHitAttribution.Restore(previous[1]);
         }
 
         // The standalone blank-stream fixtures also compile this file without the runtime module.
@@ -1513,13 +1513,13 @@ namespace EtgMultiplayer
         // This is also the entry point for the secret-wall wake hook.
         private BlankEffectOutcome ExecuteHostBlank(PendingBlankReplay pending)
         {
-            int previousFreeze = applyingFreezeHitSlot;
+            int previousFreeze = freezeHitAttribution.Current;
             EnvironmentAttributionCore.Snapshot previousActor = environmentAttribution.Capture();
             environmentAttribution.Set(pending.slot, Time.unscaledTime);
             int previousAttribution = BeginEffectAttributionScope(pending.slot);
             try
             {
-                applyingFreezeHitSlot = pending.slot;
+                freezeHitAttribution.EnterSource(pending.slot);
                 BlankEffectOutcome outcome = ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius,
                     pending.silent, pending.breaksWalls, pending.breaksObjects, true, pending.capability, pending.slot);
                 if (outcome == BlankEffectOutcome.FailedBeforeEffect)
@@ -1529,7 +1529,7 @@ namespace EtgMultiplayer
             finally
             {
                 EndEffectAttributionScope(previousAttribution);
-                applyingFreezeHitSlot = previousFreeze;
+                freezeHitAttribution.Restore(previousFreeze);
             }
         }
 

@@ -273,10 +273,10 @@ namespace EtgMultiplayer
             }
             if (!plugin.IsClient)
             {
-                int previous = plugin.applyingFreezeHitSlot;
-                plugin.applyingFreezeHitSlot = 0;
+                int previous = plugin.freezeHitAttribution.Current;
+                plugin.freezeHitAttribution.EnterHost();
                 try { actor.ApplyEffect(effect, sourcePartialAmount, sourceProjectile); }
-                finally { plugin.applyingFreezeHitSlot = previous; }
+                finally { plugin.freezeHitAttribution.Restore(previous); }
                 return;
             }
             int id;

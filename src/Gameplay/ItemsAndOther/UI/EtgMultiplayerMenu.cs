@@ -266,7 +266,7 @@ namespace EtgMultiplayer
                 if (changed && Instance != null)
                 {
                     Instance.keyConflictScanAt = 0f;
-                    Instance.settlementView = null;
+                    Instance.settlementViewCache.Invalidate();
                 }
             }
         }

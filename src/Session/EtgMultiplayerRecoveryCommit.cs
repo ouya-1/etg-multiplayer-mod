@@ -9,7 +9,22 @@ namespace EtgMultiplayer
         private const int ClientJournalRestoreCapacity = 8;
         private readonly Dictionary<PlayerController, ClientJournalRestore> clientJournalRestores =
             new Dictionary<PlayerController, ClientJournalRestore>();
-        private bool clientJournalRestoreActive;
+        private readonly ClientJournalRestoreGuardCore clientJournalRestoreGuard = new ClientJournalRestoreGuardCore();
+        private bool clientJournalRestoreActive { get { return clientJournalRestoreGuard.Active; } }
+
+        private sealed class ClientJournalRestoreGuardCore
+        {
+            private bool journalRestoreInProgress;
+            internal bool Active { get { return journalRestoreInProgress; } }
+
+            internal void Enter()
+            {
+                RequireRecovery(!journalRestoreInProgress, "Client journal restoration is already in progress.");
+                journalRestoreInProgress = true;
+            }
+
+            internal void Clear() { journalRestoreInProgress = false; }
+        }
 
         private sealed class ClientJournalRestore
         {
@@ -589,8 +604,7 @@ namespace EtgMultiplayer
 
         private void RestoreClientJournalTransaction(ClientRecoveryJournal journal)
         {
-            RequireRecovery(!clientJournalRestoreActive, "Client journal restoration is already in progress.");
-            clientJournalRestoreActive = true;
+            clientJournalRestoreGuard.Enter();
             ClientJournalRestore restore = null;
             try
             {
@@ -655,7 +669,7 @@ namespace EtgMultiplayer
                 }
                 throw;
             }
-            finally { clientJournalRestoreActive = false; }
+            finally { clientJournalRestoreGuard.Clear(); }
         }
     }
 }
