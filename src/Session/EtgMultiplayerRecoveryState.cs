@@ -55,7 +55,18 @@ namespace EtgMultiplayer
         private const ushort ClientJournalFormat = 20;
         private static readonly FieldInfo RecoverySelectedItem = typeof(PlayerController).GetField(
             "m_selectedItemIndex", BindingFlags.Instance | BindingFlags.NonPublic);
-        private bool applyingRecovery;
+        private readonly RecoveryApplyScopeCore recoveryApplyScope = new RecoveryApplyScopeCore();
+        private bool applyingRecovery { get { return recoveryApplyScope.IsApplying; } }
+
+        private sealed class RecoveryApplyScopeCore
+        {
+            private bool applyingRecovery;
+
+            internal bool IsApplying { get { return applyingRecovery; } }
+            internal void BeginApply() { applyingRecovery = true; }
+            internal void RestoreApply(bool previous) { applyingRecovery = previous; }
+        }
+
         private static bool recoveryChallengeNoneKnown;
         private static int recoveryChallengeChangeDepth;
         private readonly List<PlayerController> recoveryInventoryQuarantine = new List<PlayerController>();
@@ -546,7 +557,7 @@ namespace EtgMultiplayer
             pickupsLocalState.spawn.Enter();
             pickupStateReplay.BeginReplay();
             pickupGrantAndIdentity.BeginGrant();
-            applyingRecovery = true;
+            recoveryApplyScope.BeginApply();
             MidGameSaveData.IsInitializingPlayerData = EncounterTrackable.SuppressNextNotification = true;
             suppressEncounterRecordDepth++;
             suppressEncounterNotifyDepth++;
@@ -659,7 +670,7 @@ namespace EtgMultiplayer
                     if (suppressRecoveryCustomNotifyDepth > 0) suppressRecoveryCustomNotifyDepth--;
                     if (suppressEncounterNotifyDepth > 0) suppressEncounterNotifyDepth--;
                     if (suppressEncounterRecordDepth > 0) suppressEncounterRecordDepth--;
-                    applyingRecovery = oldRecovery;
+                    recoveryApplyScope.RestoreApply(oldRecovery);
                     pickupGrantAndIdentity.RestoreGrant(oldGrant);
                     pickupStateReplay.RestoreReplay(oldState);
                     pickupsLocalState.spawn.Restore(oldSpawn);

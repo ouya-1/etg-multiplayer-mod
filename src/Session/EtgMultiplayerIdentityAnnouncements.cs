@@ -20,7 +20,26 @@ namespace EtgMultiplayer
             new IdentityAnnouncementCursor[MaxPeers + 1];
         private readonly uint[] retiredIdentityBindings = new uint[MaxPeers + 1];
         private Guid identityAnnouncementWire;
-        private uint identityAnnouncementSequence;
+        private sealed class IdentityAnnouncementSequenceCore
+        {
+            private uint lastIdentityAnnouncementSequence;
+
+            internal uint AdvanceForPacket()
+            {
+                unchecked
+                {
+                    lastIdentityAnnouncementSequence++;
+                    if (lastIdentityAnnouncementSequence == 0u) lastIdentityAnnouncementSequence++;
+                    return lastIdentityAnnouncementSequence;
+                }
+            }
+
+            internal void Reset()
+            {
+                lastIdentityAnnouncementSequence = 0u;
+            }
+        }
+        private readonly IdentityAnnouncementSequenceCore identityAnnouncementSequenceCore = new IdentityAnnouncementSequenceCore();
         private readonly IdentityRosterCore identityRosterCore = new IdentityRosterCore();
 
         private void ResetIdentityAnnouncements()
@@ -28,7 +47,7 @@ namespace EtgMultiplayer
             identityAnnouncementWire = Guid.Empty;
             Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
             Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
-            identityAnnouncementSequence = 0;
+            identityAnnouncementSequenceCore.Reset();
             identityRosterCore.Reset();
             rosterAnnouncements.InvalidateReceivedRoster();
         }
@@ -40,7 +59,7 @@ namespace EtgMultiplayer
             identityAnnouncementWire = wireSessionId;
             Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
             Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
-            identityAnnouncementSequence = 0;
+            identityAnnouncementSequenceCore.Reset();
             identityRosterCore.Reset();
             rosterAnnouncements.InvalidateReceivedRoster();
             return true;

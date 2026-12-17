@@ -404,7 +404,7 @@ namespace EtgMultiplayer
                 if (guideEndingReplay == lease) guideEndingReplay = null;
                 guideDeathReplayTailState.guideEndingAborted++;
                 RestoreGuideEnding(lease);
-                clientEndingReplayAborted = true;
+                terminalReplaySettlement.AbortReplay();
                 TryCompleteClientVictory();
             }
             LogBoth("guide client native ending replay finished: exit=" + exit
@@ -469,7 +469,7 @@ namespace EtgMultiplayer
             if (lease.Coroutine != null) StopCoroutine(lease.Coroutine);
             FinishGuideEndingReplay(lease, BossNativePresentationDriver.Exit.Aborted);
             guideEndingReplay = null;
-            clientEndingReplayAborted = false;
+            terminalReplaySettlement.ClearReplayAbort();
         }
     }
 }

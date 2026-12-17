@@ -209,7 +209,7 @@ namespace EtgMultiplayer
             sharedKeyOrders.Clear();
             sharedKeyLeases.Clear();
             sharedKeyShrines.Clear();
-            sharedShrineRoll = null;
+            shrineRollContext.Clear();
             sharedKeysLocalState.sharedKeyAvailability.Clear();
             sharedKeysLocalState.sharedKeyProbe = sharedKeysLocalState.sharedKeyProbePending = 0;
             sharedKeyReplaying = null;

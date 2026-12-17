@@ -33,7 +33,22 @@ namespace EtgMultiplayer
         private readonly Dictionary<ushort, ForgeHammerBinding> forgeHammerIds =
             new Dictionary<ushort, ForgeHammerBinding>();
         private readonly List<byte> forgeHammerTargets = new List<byte>(4);
-        private ushort nextForgeHammerId;
+        private readonly ForgeHammerIdCursorCore forgeHammerIdCursor = new ForgeHammerIdCursorCore();
+
+        private sealed class ForgeHammerIdCursorCore
+        {
+            private ushort nextForgeHammerId;
+
+            internal ushort NextId()
+            {
+                unchecked { return ++nextForgeHammerId; }
+            }
+
+            internal void Reset()
+            {
+                nextForgeHammerId = 0;
+            }
+        }
 
         private void InstallForgeHammerHooks(Harmony harmony)
         {
@@ -268,7 +283,7 @@ namespace EtgMultiplayer
         {
             if (binding.Id == 0)
             {
-                binding.Id = ++nextForgeHammerId;
+                binding.Id = forgeHammerIdCursor.NextId();
                 forgeHammerIds.Add(binding.Id, binding);
             }
             ForgeHammerController hammer = binding.Hammer;
@@ -489,7 +504,7 @@ namespace EtgMultiplayer
             forgeHammers.Clear();
             forgeHammerIds.Clear();
             forgeHammerTargets.Clear();
-            nextForgeHammerId = 0;
+            forgeHammerIdCursor.Reset();
         }
 
         static partial void OnForgeHammerObstacleReinitialized(SpeculativeRigidbody obstacle);

@@ -477,7 +477,7 @@ namespace EtgMultiplayer
             if (plugin.droppingGunSoulIntoPile) return true;
             if (__0 is Gun && ReadShareKey(false) && (plugin.shareKeyConsumed || plugin.PrivatePickupToShare() != null))
             {
-                plugin.shareKeyConsumed = true;
+                plugin.pickupShareInputLatch.ConsumePress();
                 return false;
             }
             try
@@ -2271,7 +2271,7 @@ namespace EtgMultiplayer
             pickupSpawnCursor = 0;
             pickupOutcomeCursor = 0;
             publishedPickupIds.Clear();
-            shareKeyConsumed = false;
+            pickupShareInputLatch.ReleasePress();
             pickupSnapshotTimer = 0f;
             ClearWorldLootState();
             ResetNpcRewardOrigins();

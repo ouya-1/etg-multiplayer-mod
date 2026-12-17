@@ -58,7 +58,7 @@ namespace EtgMultiplayer
                 if (observedGunSoulBonfire == fire) return;
                 observedGunSoulBonfire = fire;
                 RoomHandler room = fire.transform.position.GetAbsoluteRoom();
-                if (!plugin.IsClient) { plugin.networkGunSoulBonfire = room; return; }
+                if (!plugin.IsClient) { plugin.gunSoulBonfireHandle.Remember(room); return; }
                 ++localBonfireSequence;
                 QueueNotification(room.area.basePosition);
             }
@@ -118,7 +118,16 @@ namespace EtgMultiplayer
         private readonly GunSoulBonfireRecoveryCore bonfireRecovery = new GunSoulBonfireRecoveryCore();
         private int localGunSoulCursedMaximum { get { return bonfireRecovery.CursedMaximum; } }
         private uint gunSoulSequence;
-        private RoomHandler networkGunSoulBonfire;
+        private readonly GunSoulBonfireHandleCore gunSoulBonfireHandle = new GunSoulBonfireHandleCore();
+
+        private sealed class GunSoulBonfireHandleCore
+        {
+            private RoomHandler networkGunSoulBonfire;
+            internal RoomHandler Current { get { return networkGunSoulBonfire; } }
+            internal void Remember(RoomHandler room) { networkGunSoulBonfire = room; }
+            internal void Clear() { networkGunSoulBonfire = null; }
+        }
+
         private float gunSoulSendAt;
         private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();
         private readonly Dictionary<int, uint> gunSoulBonfireReceipts = new Dictionary<int, uint>();
@@ -216,7 +225,7 @@ namespace EtgMultiplayer
             if (unchecked((int)(sequence - previous)) > 0)
             {
                 gunSoulBonfireReceipts[slot] = sequence;
-                networkGunSoulBonfire = room;
+                gunSoulBonfireHandle.Remember(room);
             }
             byte[] ack = new byte[12];
             new GunSoulResetBytes { Word = unchecked((uint)(Magic)) }.Put32(ack, 0);

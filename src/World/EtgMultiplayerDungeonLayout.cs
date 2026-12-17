@@ -15,10 +15,30 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const string DungeonLayoutKey = "DL:1";
-        private byte[] hostDungeonLayout;
+        private readonly HostDungeonLayoutSnapshotCore hostLayoutSnapshot = new HostDungeonLayoutSnapshotCore();
         private readonly EtgMultiplayerHostDungeonLayoutStampCore hostLayoutStamp =
             new EtgMultiplayerHostDungeonLayoutStampCore();
         private long dungeonLayoutsCaptured, dungeonLayoutsReplayed;
+
+        private sealed class HostDungeonLayoutSnapshotCore
+        {
+            private byte[] hostDungeonLayout;
+
+            internal bool HasSnapshot { get { return hostDungeonLayout != null; } }
+
+            internal void VerifyAndCapture(byte[] snapshot, DungeonData decoded, FloorDescriptor floor, string flow)
+            {
+                byte[] roundtrip = DungeonLayoutCodec.Encode(decoded, floor.epoch, floor.generation,
+                    floor.seed, floor.scene, flow);
+                if (!DungeonLayoutCodec.EqualBytes(snapshot, roundtrip))
+                    throw new InvalidDataException("Dungeon layout roundtrip differs.");
+                // Encode returns a fresh buffer: retain the verified bytes without sharing the caller's array.
+                hostDungeonLayout = roundtrip;
+            }
+
+            internal string EncodeForPublication() { return Convert.ToBase64String(hostDungeonLayout); }
+            internal void Clear() { hostDungeonLayout = null; }
+        }
 
         private void InstallDungeonLayoutHooks(Harmony harmony)
         {
@@ -71,11 +91,7 @@ namespace EtgMultiplayer
             // layout. Missing references must fail before any client receives a snapshot.
             DungeonData check = DungeonLayoutCodec.Decode(snapshot, floor.epoch, floor.generation,
                 floor.seed, floor.scene, false);
-            byte[] roundtrip = DungeonLayoutCodec.Encode(check, floor.epoch, floor.generation,
-                floor.seed, floor.scene, flow);
-            if (!DungeonLayoutCodec.EqualBytes(snapshot, roundtrip))
-                throw new InvalidDataException("Dungeon layout roundtrip differs.");
-            hostDungeonLayout = snapshot;
+            hostLayoutSnapshot.VerifyAndCapture(snapshot, check, floor, flow);
             hostLayoutStamp.Capture(floor.generation, floor.epoch, floor.seed);
             dungeonLayoutsCaptured++;
             LogBoth("DUNGEON-LAYOUT CAPTURE floor=" + floor.generation + " seed=" + floor.seed

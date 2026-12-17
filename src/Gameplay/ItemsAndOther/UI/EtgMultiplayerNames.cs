@@ -43,7 +43,7 @@ namespace EtgMultiplayer
         private float playerNameSendTimer;
         private bool playerNameAnnounced;
         private readonly Dictionary<int, string> playerNames = new Dictionary<int, string>();
-        private float noticeClickBlockUntil;
+        private readonly NoticeClickBlockClockCore noticeClickBlockClock = new NoticeClickBlockClockCore();
 
         // ---------- name acquisition (Steam persona or fallback) ----------
 
@@ -258,6 +258,22 @@ namespace EtgMultiplayer
 
         // ---------- shared notice overlay (#9 disconnect, #2 rescue hint) ----------
 
+        // The two notice overlays share one unscaled-time deadline per plugin instance.
+        private sealed class NoticeClickBlockClockCore
+        {
+            private float noticeClickBlockUntil;
+
+            internal bool IsBlocked(float now)
+            {
+                return now < noticeClickBlockUntil;
+            }
+
+            internal void BlockAfterExitClick(float now)
+            {
+                noticeClickBlockUntil = now + 1f;
+            }
+        }
+
         private bool SessionOverlayAllowed()
         {
             GameManager gm = GameManager.Instance;
@@ -266,7 +282,7 @@ namespace EtgMultiplayer
 
         private void DrawNotices()
         {
-            if (!SessionOverlayAllowed() || Time.unscaledTime < noticeClickBlockUntil) return;
+            if (!SessionOverlayAllowed() || noticeClickBlockClock.IsBlocked(Time.unscaledTime)) return;
             List<int> waiting = null;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -291,7 +307,7 @@ namespace EtgMultiplayer
                 width * 0.5f, 28f * scale), MenuText("Leave Session", "退出联机"),
                 Mathf.Max(13, Mathf.RoundToInt(13f * scale))))
             {
-                noticeClickBlockUntil = Time.unscaledTime + 1f;
+                noticeClickBlockClock.BlockAfterExitClick(Time.unscaledTime);
                 LeaveMultiplayerToMainMenu();
             }
         }

@@ -95,7 +95,7 @@ namespace EtgMultiplayer
                     if (choices == 0) return false;
                 }
                 int generation = ActiveFloor(p);
-                if (generation == 0 || p.IsBlockingOverlayUiOpen() || Time.unscaledTime < p.noticeClickBlockUntil
+                if (generation == 0 || p.IsBlockingOverlayUiOpen() || p.noticeClickBlockClock.IsBlocked(Time.unscaledTime)
                     || (Slot == 0 && !NativeFloorReady(p.currentFloorDescriptor))) return false;
                 float scale = p.HudScale();
                 float width = Mathf.Min(460f * scale, Screen.width - 40f * scale);
@@ -134,7 +134,7 @@ namespace EtgMultiplayer
                 if (UiSkin.DrawButton(new Rect(box.x + width * 0.25f, y, width * 0.5f, 28f * scale),
                     MenuText("Leave Session", "退出联机"), font))
                 {
-                    p.noticeClickBlockUntil = Time.unscaledTime + 1f;
+                    p.noticeClickBlockClock.BlockAfterExitClick(Time.unscaledTime);
                     p.LeaveMultiplayerToMainMenu();
                 }
                 return true;

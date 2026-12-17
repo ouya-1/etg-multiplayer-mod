@@ -423,7 +423,7 @@ namespace EtgMultiplayer
                 gunSoulReset = null;
                 plugin.localGunSoulWaiting = false;
                 plugin.bonfireRecovery.ForgetObservation();
-                plugin.networkGunSoulBonfire = null;
+                plugin.gunSoulBonfireHandle.Clear();
                 plugin.bonfireRecovery.DiscardNotification();
                 plugin.gunSoulBonfireReceipts.Clear();
                 plugin.gunSoulVisitedRooms.Clear();
@@ -757,7 +757,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null || plugin.gunSoulResetOwnership.gunSoulReset == null || !plugin.gunSoulResetOwnership.gunSoulReset.running) return data.Entrance;
                 if (!plugin.IsClient)
-                    plugin.gunSoulResetOwnership.gunSoulReset.target = plugin.networkGunSoulBonfire ?? data.Entrance;
+                    plugin.gunSoulResetOwnership.gunSoulReset.target = plugin.gunSoulBonfireHandle.Current ?? data.Entrance;
                 return plugin.gunSoulResetOwnership.gunSoulReset.target;
             }
 

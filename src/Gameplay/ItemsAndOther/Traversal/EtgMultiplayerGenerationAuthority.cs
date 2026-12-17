@@ -145,7 +145,7 @@ namespace EtgMultiplayer
         private void ClearGenAuthority()
         {
             generationAssemblyWindow.Reset();
-            hostDungeonLayout = null;
+            hostLayoutSnapshot.Clear();
             hostLayoutStamp.Reset();
             clientGenAuthority.Clear();
             clientGenAuthorityFloor = -1;
@@ -208,7 +208,7 @@ namespace EtgMultiplayer
         // 主机在本层诊断关窗（ready）时调用：把 genDiagSeen 编码存为待下发快照，并启动对该层的轮发。
         private void CaptureHostGenAuthoritySnapshot(int floor, Dictionary<string, string> seen, string inputs)
         {
-            if (hostDungeonLayout == null || hostLayoutStamp.Floor != floor
+            if (!hostLayoutSnapshot.HasSnapshot || hostLayoutStamp.Floor != floor
                 || hostLayoutStamp.Epoch != sessionEpoch || currentFloorDescriptor == null
                 || hostLayoutStamp.Seed != currentFloorDescriptor.seed)
             {
@@ -222,7 +222,7 @@ namespace EtgMultiplayer
             }
             Dictionary<string, string> snapshot = new Dictionary<string, string>(generationAssemblyWindow.HostReadCount);
             generationAssemblyWindow.CopyHostReadsTo(snapshot);
-            snapshot[DungeonLayoutKey] = Convert.ToBase64String(hostDungeonLayout);
+            snapshot[DungeonLayoutKey] = hostLayoutSnapshot.EncodeForPublication();
             snapshot[GenerationSpiceKey] = generationSpiceStage.ToString(CultureInfo.InvariantCulture);
             generationAuthorityTailState.hostGenAuthorityEncoded = EncodeGenAuthoritySnapshot(snapshot);
             hostGenAuthorityFloor = floor;

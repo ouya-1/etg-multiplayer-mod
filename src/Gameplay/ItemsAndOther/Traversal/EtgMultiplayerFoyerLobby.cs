@@ -192,8 +192,9 @@ namespace EtgMultiplayer
             lobbyReturning = false;
             lobbyReadiness.RetireReadyRequest();
             lobbyBroadcastAt = 0f;
-            foyerGateDiagnosticAt = lobbyStartDiagnosticAt = lobbyReadyEpochDiagnosticAt =
+            lobbyStartDiagnosticAt = lobbyReadyEpochDiagnosticAt =
                 foyerReadyEpochDiagnosticAt = lobbyStateEpochDiagnosticAt = 0f;
+            foyerGateDiagnostics.ResetForLobby();
             lobbyNames.Clear();
             foyerLobbyEvents.Clear();
             lobbyHolds.Clear();

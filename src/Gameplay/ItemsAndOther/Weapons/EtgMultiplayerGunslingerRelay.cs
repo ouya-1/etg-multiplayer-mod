@@ -9,11 +9,21 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float GunslingerRelayAckSeconds = 3f;
-        private bool gunslingerRelayPending, gunslingerRelayStarting;
+        private readonly GunslingerRelayPendingCore relayAckWait = new GunslingerRelayPendingCore();
+        private bool gunslingerRelayPending { get { return relayAckWait.IsPending; } }
+        private bool gunslingerRelayStarting;
         private WireSessionKey gunslingerRelayRun;
         private float gunslingerRelayDeadline;
         private QuickRestartOptions gunslingerRelayOptions;
         private RunDifficultyRules gunslingerRelayRules;
+
+        private sealed class GunslingerRelayPendingCore
+        {
+            private bool gunslingerRelayPending;
+            public bool IsPending { get { return gunslingerRelayPending; } }
+            public void BeginAckWait() { gunslingerRelayPending = true; }
+            public void EndAckWait() { gunslingerRelayPending = false; }
+        }
 
         private void InstallGunslingerRelayHooks(Harmony harmony)
         {
@@ -51,7 +61,7 @@ namespace EtgMultiplayer
             plugin.gunslingerRelayRun = plugin.bossFlagProgressRun;
             plugin.gunslingerRelayDeadline = UnityEngine.Time.unscaledTime + GunslingerRelayAckSeconds;
             plugin.gunslingerRelayOptions = options;
-            plugin.gunslingerRelayPending = true;
+            plugin.relayAckWait.BeginAckWait();
         }
 
         private void TickGunslingerRelay()
@@ -60,7 +70,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || IsClient || !hosting
                 || !gunslingerRelayRun.Equals(new WireSessionKey(wireSessionId, sessionEpoch)))
             {
-                gunslingerRelayPending = false;
+                relayAckWait.EndAckWait();
                 return;
             }
             if (!GameManager.HasInstance || GameManager.Instance.IsLoadingLevel) return;
@@ -72,7 +82,7 @@ namespace EtgMultiplayer
             }
             GameManager manager = GameManager.Instance;
             QuickRestartOptions options = gunslingerRelayOptions;
-            gunslingerRelayPending = false;
+            relayAckWait.EndAckWait();
             ReleaseRecoveryProtection();
             ClearEnemies();
             ResetNpcContributions();

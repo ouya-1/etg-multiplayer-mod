@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net;
 using Dungeonator;
@@ -12,8 +12,18 @@ namespace EtgMultiplayer
         private const byte MsgPickupShareResult = 0x59;
         private const float PickupShareRadius = 2.5f;
         private readonly HashSet<int> publishedPickupIds = new HashSet<int>();
-        private bool shareKeyConsumed;
+        private readonly PickupShareInputLatchCore pickupShareInputLatch = new PickupShareInputLatchCore();
+        private bool shareKeyConsumed { get { return pickupShareInputLatch.IsConsumed; } }
         private long pickupSharesCommitted;
+
+        private sealed class PickupShareInputLatchCore
+        {
+            private bool shareKeyConsumed;
+
+            internal bool IsConsumed { get { return shareKeyConsumed; } }
+            internal void ConsumePress() { shareKeyConsumed = true; }
+            internal void ReleasePress() { shareKeyConsumed = false; }
+        }
 
         private static bool ReadShareKey(bool pressedThisFrame)
         {
@@ -83,11 +93,11 @@ namespace EtgMultiplayer
 
         private void TickPickupSharingInput()
         {
-            if (!ReadShareKey(false)) shareKeyConsumed = false;
+            if (!ReadShareKey(false)) pickupShareInputLatch.ReleasePress();
             if (!ReadShareKey(true) || !CanUsePickupSharing()) return;
             NetPickup entry = PrivatePickupToShare();
             if (entry == null) return;
-            shareKeyConsumed = true;
+            pickupShareInputLatch.ConsumePress();
             RequestPickupSharing(entry.netId);
         }
 

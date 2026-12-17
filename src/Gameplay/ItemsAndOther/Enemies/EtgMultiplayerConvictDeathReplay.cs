@@ -445,7 +445,7 @@ namespace EtgMultiplayer
                 convictEndingLease.AbortIfCurrent(lease);
                 convictDeathReplayTailState.convictEndingAborted++;
                 RestoreConvictEnding(lease);
-                clientEndingReplayAborted = true;
+                terminalReplaySettlement.AbortReplay();
                 TryCompleteClientVictory();
             }
             LogBoth("convict client native ending replay finished: exit=" + exit
@@ -528,7 +528,7 @@ namespace EtgMultiplayer
             if (lease.Coroutine != null) StopCoroutine(lease.Coroutine);
             FinishConvictEndingReplay(lease, BossNativePresentationDriver.Exit.Aborted);
             convictEndingLease.ReleaseCurrent();
-            clientEndingReplayAborted = false;
+            terminalReplaySettlement.ClearReplayAbort();
         }
     }
 }

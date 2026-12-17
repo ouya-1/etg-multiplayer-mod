@@ -520,7 +520,7 @@ namespace EtgMultiplayer
             List<RoomHandler> bonfired = (List<RoomHandler>)GunSoulBonfiredRooms.GetValue(null);
             List<GameObject> created = new List<GameObject>();
             bool previousRecovery = applyingRecovery;
-            applyingRecovery = true;
+            recoveryApplyScope.BeginApply();
             try
             {
                 for (int index = pending.piles.Count - 1; index >= 0; index--)
@@ -605,7 +605,7 @@ namespace EtgMultiplayer
                 foreach (GameObject value in created) UnityEngine.Object.Destroy(value);
                 SetRecoveryError("Gun Soul world recovery failed: " + error.Message);
             }
-            finally { applyingRecovery = previousRecovery; }
+            finally { recoveryApplyScope.RestoreApply(previousRecovery); }
         }
 
         private void ClearGunSoulRecoveryWorld()

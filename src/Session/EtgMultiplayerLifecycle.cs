@@ -1846,7 +1846,7 @@ namespace EtgMultiplayer
                 && syncedLocal.anchor != Vector2.zero)
                 coopLifeReplication.AnchorDownedPlayerAt(syncedLocal.anchor);
             SetCoopChestMode(packet[5] == 1 && chestFloor == myFloor);
-            terminalSettlementPhase = packet[7];
+            terminalReplaySettlement.AcceptLifecyclePhase(packet[7]);
             if (terminalSettlementPhase == 1 && !settlementFinalized && !settlementPending
                 && !settlementDisplay.HasPacket
                 && (!ClientEndingReplayRequired || victorySettlementRequested || RosterAllDead()))

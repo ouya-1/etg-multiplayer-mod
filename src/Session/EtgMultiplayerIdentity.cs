@@ -284,9 +284,7 @@ namespace EtgMultiplayer
             IdentityWireBits.Write(packet, 24, binding);
             Array.Copy(wireSessionId.ToByteArray(), 0, packet, 28, 16);
             IdentityWireBits.Write(packet, 44, sessionStarted ? sessionEpoch : 0u);
-            identityAnnouncementSequence++;
-            if (identityAnnouncementSequence == 0u) identityAnnouncementSequence++;
-            IdentityWireBits.Write(packet, 48, identityAnnouncementSequence);
+            IdentityWireBits.Write(packet, 48, identityAnnouncementSequenceCore.AdvanceForPacket());
             IdentityWireBits.Write(packet, 52, IsClient ? lastRosterRevision : rosterRevision);
             return packet;
         }

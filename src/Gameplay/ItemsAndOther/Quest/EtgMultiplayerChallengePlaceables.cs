@@ -90,7 +90,7 @@ namespace EtgMultiplayer
                 item.Hammer.PlacedPosition = location + item.Room.area.basePosition;
                 RegisterForgeHammer(item.Hammer, item.Room, true);
                 ForgeHammerBinding hammer = forgeHammers[item.Hammer];
-                hammer.Id = ++nextForgeHammerId;
+                hammer.Id = forgeHammerIdCursor.NextId();
                 forgeHammerIds.Add(hammer.Id, hammer);
                 item.Record.HammerId = hammer.Id;
                 item.Hammer.Activate();

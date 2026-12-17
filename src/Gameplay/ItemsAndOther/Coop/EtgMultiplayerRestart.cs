@@ -50,7 +50,7 @@ namespace EtgMultiplayer
 
         private void ResetFoyerRestartSession()
         {
-            gunslingerRelayPending = false;
+            relayAckWait.EndAckWait();
             enteringFoyerRestart = recoveringIntoFoyer = false;
             restartFlags.ClearFoyerRequest();
             foyerRestartSequence = appliedFoyerRestartSequence = 0;
@@ -258,7 +258,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
             bool keepCharacterEntry = gm.IsFoyer && gm.PrimaryPlayer == null;
-            gunslingerRelayPending = false;
+            relayAckWait.EndAckWait();
             if (GameManager.LastUsedPlayerPrefab != null
                 && GameManager.LastUsedPlayerPrefab.GetComponent<PlayerController>().characterIdentity == PlayableCharacters.Gunslinger
                 && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))

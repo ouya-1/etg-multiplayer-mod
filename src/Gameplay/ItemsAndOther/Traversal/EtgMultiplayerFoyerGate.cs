@@ -4,11 +4,31 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class FoyerGateDiagnosticCadenceCore
+    {
+        private float foyerGateDiagnosticAt;
+
+        internal bool TryReserveRefusal(float now)
+        {
+            if (now >= foyerGateDiagnosticAt)
+            {
+                foyerGateDiagnosticAt = now + 1f;
+                return true;
+            }
+            return false;
+        }
+
+        internal void ResetForLobby()
+        {
+            foyerGateDiagnosticAt = 0f;
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private FoyerGungeonDoor foyerPartyDoor;
         private float foyerGateScanTimer;
-        private float foyerGateDiagnosticAt;
+        private readonly FoyerGateDiagnosticCadenceCore foyerGateDiagnostics = new FoyerGateDiagnosticCadenceCore();
         private long foyerGateStarts;
 
         private void InstallFoyerGateHooks(Harmony harmony)
@@ -116,9 +136,8 @@ namespace EtgMultiplayer
                 && required >= 2 && LobbyAdmissionsClear() && LobbyCharactersKnown()
                 && (lobbyFoyerMask & lobbyMembers) == lobbyMembers && LobbyExclusiveWorkClear())
                 RequestLobbyStart();
-            else if (Time.unscaledTime >= foyerGateDiagnosticAt)
+            else if (foyerGateDiagnostics.TryReserveRefusal(Time.unscaledTime))
             {
-                foyerGateDiagnosticAt = Time.unscaledTime + 1f;
                 LogBoth("Foyer gate refused: present=" + present + " required=" + required
                     + " admissions=" + LobbyAdmissionsClear() + " chars=" + LobbyCharactersKnown()
                     + " foyer=" + lobbyFoyerMask + " members=" + lobbyMembers + " epoch=" + lobbyEpoch

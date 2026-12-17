@@ -7,9 +7,24 @@ namespace EtgMultiplayer
         private bool hostVictoryReceived;
         private float clientEndingStartDeadline;
         private bool clientVictoryPageOpening;
-        private bool clientEndingReplayAborted;
+        private readonly TerminalReplaySettlementCore terminalReplaySettlement = new TerminalReplaySettlementCore();
         private byte[][] hostVictoryOutcomePackets;
-        private byte terminalSettlementPhase;
+        private bool clientEndingReplayAborted { get { return terminalReplaySettlement.ReplayAborted; } }
+        private byte terminalSettlementPhase { get { return terminalReplaySettlement.Phase; } }
+
+        private sealed class TerminalReplaySettlementCore
+        {
+            private bool clientEndingReplayAborted;
+            private byte terminalSettlementPhase;
+
+            internal bool ReplayAborted { get { return clientEndingReplayAborted; } }
+            internal byte Phase { get { return terminalSettlementPhase; } }
+
+            internal void AbortReplay() { clientEndingReplayAborted = true; }
+            internal void ClearReplayAbort() { clientEndingReplayAborted = false; }
+            internal void AcceptLifecyclePhase(byte phase) { terminalSettlementPhase = phase; }
+            internal void ResetSettlementPhase() { terminalSettlementPhase = 0; }
+        }
 
         private bool ClientEndingReplayRequired
         {
@@ -60,7 +75,7 @@ namespace EtgMultiplayer
                 {
                     if (guideEndingReplay != null || convictEndingReplay != null
                         || Time.unscaledTime < clientEndingStartDeadline || !GameManager.HasInstance) return;
-                    clientEndingReplayAborted = true;
+                    terminalReplaySettlement.AbortReplay();
                     ClearBossDeathView();
                     ClearPastScene();
                     GameManager manager = GameManager.Instance;
@@ -106,9 +121,9 @@ namespace EtgMultiplayer
             hostVictoryReceived = false;
             clientEndingStartDeadline = 0f;
             clientVictoryPageOpening = false;
-            clientEndingReplayAborted = false;
+            terminalReplaySettlement.ClearReplayAbort();
             hostVictoryOutcomePackets = null;
-            terminalSettlementPhase = 0;
+            terminalReplaySettlement.ResetSettlementPhase();
             if (IsClient)
             {
                 settlementDisplay.ResetClientTerminal();

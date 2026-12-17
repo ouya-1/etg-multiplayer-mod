@@ -16,8 +16,27 @@ namespace EtgMultiplayer
 
         private static PickupObject activeConsumablePickupVfx;
         private static PlayerController activeConsumablePickupPlayer;
-        private uint consumablePickupVfxSequence, consumablePickupVfxSeen;
-        private bool hasConsumablePickupVfxSeen;
+        private uint consumablePickupVfxSequence;
+        private readonly ConsumablePickupVfxSeenCore consumablePickupVfxGate = new ConsumablePickupVfxSeenCore();
+
+        private sealed class ConsumablePickupVfxSeenCore
+        {
+            private bool hasConsumablePickupVfxSeen;
+            private uint consumablePickupVfxSeen;
+
+            internal bool TryAccept(uint sequence)
+            {
+                if (hasConsumablePickupVfxSeen && unchecked((int)(sequence - consumablePickupVfxSeen)) <= 0) return false;
+                hasConsumablePickupVfxSeen = true;
+                consumablePickupVfxSeen = sequence;
+                return true;
+            }
+
+            internal void Reset()
+            {
+                hasConsumablePickupVfxSeen = false;
+            }
+        }
 
         private void InstallConsumablePickupVfxHooks(Harmony harmony)
         {
@@ -95,10 +114,7 @@ namespace EtgMultiplayer
         private void HandleConsumablePickupVfx(byte[] packet)
         {
             ConsumablePickupVfxEvent value = ConsumablePickupVfxWire.Read(packet);
-            if (hasConsumablePickupVfxSeen && unchecked((int)(value.Sequence - consumablePickupVfxSeen)) <= 0)
-                return;
-            hasConsumablePickupVfxSeen = true;
-            consumablePickupVfxSeen = value.Sequence;
+            if (!consumablePickupVfxGate.TryAccept(value.Sequence)) return;
             if (value.Slot != mySlot) ReplayConsumablePickupVfx(value);
         }
 

@@ -791,7 +791,7 @@ namespace EtgMultiplayer
 
             if (!frame.Visible || frame.Values == null || frame.Values.Length < 4)
             {
-                clientEndingReplayAborted = false;
+                terminalReplaySettlement.ClearReplayAbort();
                 if (transitionId == 0 || transitionId == seqPastState.clientSeqActiveTransitionId)
                 {
                     if (transitionId != 0)
@@ -839,12 +839,12 @@ namespace EtgMultiplayer
             if (convictEndingReplay != null)
             {
                 ClearConvictReplays();
-                clientEndingReplayAborted = true;
+                terminalReplaySettlement.AbortReplay();
             }
             if (guideEndingReplay != null)
             {
                 ClearGuideReplays();
-                clientEndingReplayAborted = true;
+                terminalReplaySettlement.AbortReplay();
             }
 
             int nextSlot = Mathf.RoundToInt(frame.Values[0]);
