@@ -165,11 +165,7 @@ namespace EtgMultiplayer
             {
                 // The native inventory (and therefore its applied total) is not installed yet.
                 // Keep only the newest cumulative update, including across a transport rebind.
-                if (activeEffectsState.damageCreditPendingWorld == activeEffectsState.activeItemAnswerGeneration
-                    && (generation == activeEffectsState.damageCreditPending[5] ? total <= BitConverter.ToSingle(activeEffectsState.damageCreditPending, 12)
-                        : unchecked((sbyte)(generation - activeEffectsState.damageCreditPending[5])) <= 0)) return;
-                Array.Copy(packet, activeEffectsState.damageCreditPending, ActiveItemUseDatagramSize);
-                activeEffectsState.damageCreditPendingWorld = activeEffectsState.activeItemAnswerGeneration;
+                activeEffectsState.BufferRecoveryDamageCredit(packet, generation, total);
                 return;
             }
             if (generation != activeEffectsState.damageCreditAppliedGeneration)

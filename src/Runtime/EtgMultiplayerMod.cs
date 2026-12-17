@@ -346,10 +346,10 @@ namespace EtgMultiplayer
         private bool panelOpen;
         private const string NetworkPanelInputSource = "etgm_network_panel";
         private PlayerController panelInputLockedPlayer;
-        private int panelEscapeConsumedFrame = -1;
+        private readonly LobbyPanelInputSessionCore lobbyPanelInput = new LobbyPanelInputSessionCore();
         // 版本角标在左下角时面板不能压过去（EtgMultiplayerVersionBadge.cs 的角标宽度上限约 400）。
         private const float ScreenshotPanelMaxWidth = 418f;
-        private string ipField = "127.0.0.1";
+        private string ipField { get { return lobbyPanelInput.Address; } }
         private long packetsOut;
 
         private bool wantWindow, wantWindowPosition;
@@ -1041,7 +1041,7 @@ namespace EtgMultiplayer
                             // 句柄要等 UDP adapter 绑定之后才能分配（`StartListen` 在 `ParseArgs` 之后），
                             // 所以这里只记下目标；绑定成功后再由 `ApplyPendingConnectTarget` 变成对端。
                             pendingConnectEndpoint = target;
-                            ipField = target.Address.ToString();
+                            lobbyPanelInput.UseCommandLineTarget(target);
                             connectionState.SetLink(LinkState.Connecting);
                         }
                         else Log.LogWarning("-etgm-connect requires an IPv4 address or IPv4:port; ignoring invalid target.");

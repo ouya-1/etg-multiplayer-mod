@@ -165,7 +165,7 @@ namespace EtgMultiplayer
             nativeCorpseOwners.Remove(owner.entity);
             for (int i = corpseClaims.Count - 1; i >= 0; i--)
                 if (corpseClaims[i].entityId == owner.entity) corpseClaims.RemoveAt(i);
-            corpseClaimsBound++;
+            corpseClaimBindingCounter.RecordSuccessfulBinding();
             if (++nativeCorpsesCaptured <= 32)
                 LogBoth("Native corpse captured enemy=" + owner.entity + " instance=" + instance
                     + " debris=" + (corpse.GetComponent<DebrisObject>() != null)

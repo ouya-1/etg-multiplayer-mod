@@ -1075,11 +1075,8 @@ namespace EtgMultiplayer
                             "Client recovery completion no longer belongs to this owner.");
                         ResetRatMazeRecoveryBaseline();
                         clientRecoveryProgress.AcceptJournalRestore();
-                        if (activeEffectsState.damageCreditPendingWorld == activeEffectsState.activeItemAnswerGeneration)
-                        {
-                            activeEffectsState.damageCreditPendingWorld = -1;
+                        if (activeEffectsState.ClaimRecoveryDamageCredit())
                             HandleDamageCredit(activeEffectsState.damageCreditPending);
-                        }
                         clientRecoveryRestores++;
                         clientRecoveryProgress.RequestHandshake();
                         TickGunSoulRecoveryWorld();

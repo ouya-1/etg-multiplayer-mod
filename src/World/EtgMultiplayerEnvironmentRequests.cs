@@ -415,12 +415,12 @@ namespace EtgMultiplayer
             float last;
             if (environmentState.environmentLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
-                environmentState.environmentLogSuppressed++;
+                environmentState.logSuppression.CountSuppressedLog();
                 return;
             }
             environmentState.environmentLogLast[channel] = Time.unscaledTime;
-            LogBoth(message + (environmentState.environmentLogSuppressed > 0 ? " (+" + environmentState.environmentLogSuppressed + " suppressed)" : ""));
-            environmentState.environmentLogSuppressed = 0;
+            LogBoth(message + environmentState.logSuppression.SuppressionSuffix);
+            environmentState.logSuppression.LogEmitted();
         }
 
         // B-1（第 22 轮裁定）：`PathingTrapController` 读数 —— 本端每 2s 一行（口径同 `[env-vis trap]`，

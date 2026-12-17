@@ -16,7 +16,8 @@ namespace EtgMultiplayer
         private int nextGunSoulPileRecoveryId;
         private bool gunSoulRecoveryPickupActive;
         private PendingGunSoulRecoveryWorld pendingGunSoulRecoveryWorld;
-        private GunSoulRecoveryRevival gunSoulRecoveryRevival, startingGunSoulRecoveryRevival;
+        private readonly GunSoulRecoveryRevivalGateCore gunSoulRevivalGate = new GunSoulRecoveryRevivalGateCore();
+        private GunSoulRecoveryRevival gunSoulRecoveryRevival { get { return gunSoulRevivalGate.Persistent; } }
 
         private sealed class GunSoulRecovery
         {
@@ -162,10 +163,7 @@ namespace EtgMultiplayer
         public static void GunSoulRecoveryResurrectionPostfix(PlayerController __instance, ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            GunSoulRecoveryRevival revival = plugin == null ? null : plugin.startingGunSoulRecoveryRevival;
-            if (revival == null || revival.player != __instance) return;
-            revival.resurrection = new GunSoulRecoveryNativeIterator(plugin, revival, __result);
-            __result = revival.resurrection;
+            if (plugin != null) plugin.gunSoulRevivalGate.ObserveResurrection(plugin, __instance, ref __result);
         }
 
         public static void GunSoulRecoveryDeathPostfix(PlayerController __instance)
@@ -418,25 +416,13 @@ namespace EtgMultiplayer
                     if (requestedSequence <= saved.personalSequence) return true;
                     GameManager manager = GameManager.Instance;
                     PlayerController player = manager.PrimaryPlayer;
-                    revival = new GunSoulRecoveryRevival {
-                        player = player, data = manager.Dungeon.data, saved = saved,
-                        deaths = journalDeaths, floor = journalFloor, epoch = sessionEpoch,
-                        sequence = requestedSequence, position = requestedPosition };
-                    gunSoulRecoveryRevival = revival;
+                    revival = gunSoulRevivalGate.BeginJournalRevival(player, manager.Dungeon.data, saved,
+                        journalDeaths, journalFloor, sessionEpoch, requestedSequence, requestedPosition);
                     ProtectForRecovery();
                     bool ownsSnapshot = coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID();
                     RestoreCoopPlayerNative(player, false, ownsSnapshot, true, coopSavedCollisions, coopSavedColor, null);
                     RestoreCoopStatusLayer(player);
-                    PlayerController previousPlayer = cookieRevivingPlayer;
-                    GunSoulRecoveryRevival previousRevival = startingGunSoulRecoveryRevival;
-                    cookieRevivingPlayer = player;
-                    startingGunSoulRecoveryRevival = revival;
-                    try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                    finally
-                    {
-                        cookieRevivingPlayer = previousPlayer;
-                        startingGunSoulRecoveryRevival = previousRevival;
-                    }
+                    gunSoulRevivalGate.ContinueJournalReset(this, player, revival);
                     RequireRecovery(revival.resurrection != null, "Gun Soul native resurrection was not observed.");
                 }
                 if (revival.failed || !revival.resurrection.completed) return false;
@@ -478,15 +464,7 @@ namespace EtgMultiplayer
 
         private void ClearGunSoulRecoveryRevival()
         {
-            GunSoulRecoveryRevival revival = gunSoulRecoveryRevival;
-            gunSoulRecoveryRevival = null;
-            if (revival == null) return;
-            foreach (GunSoulRecoveryNativeIterator routine in new[] { revival.resurrection, revival.landing })
-            {
-                if (routine == null) continue;
-                if (revival.player != null) revival.player.StopCoroutine(routine);
-                routine.Dispose();
-            }
+            gunSoulRevivalGate.ClearRevival();
         }
 
         private PendingGunSoulRecoveryWorld CurrentGunSoulRecoveryWorld()

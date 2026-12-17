@@ -10,10 +10,20 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private int goopFriendlyAuthorDepth;
-        private bool goopApplyingFriendly;
+        private readonly FriendlyGoopReplayGuardCore friendlyGoopReplayGuard = new FriendlyGoopReplayGuardCore();
         private readonly Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>> friendlyGoopCells =
             new Dictionary<DeadlyDeadlyGoopManager, HashSet<IntVector2>>();
         private readonly HashSet<GoopDoer> friendlyGoopDoers = new HashSet<GoopDoer>();
+
+        private sealed class FriendlyGoopReplayGuardCore
+        {
+            private bool goopApplyingFriendly;
+
+            internal bool ApplyingFriendly { get { return goopApplyingFriendly; } }
+            internal void EnterOp(bool friendlySource) { goopApplyingFriendly = friendlySource; }
+            internal void RestoreAfterOp(bool previousFriendly) { goopApplyingFriendly = previousFriendly; }
+            internal void ClearFloor() { goopApplyingFriendly = false; }
+        }
 
         private sealed class FriendlyGoopCoroutineWrapper : IEnumerator, IDisposable
         {
@@ -81,7 +91,7 @@ namespace EtgMultiplayer
         private void ClearFriendlyGoopFloorState()
         {
             goopFriendlyAuthorDepth = 0;
-            goopApplyingFriendly = false;
+            friendlyGoopReplayGuard.ClearFloor();
             friendlyGoopCells.Clear();
             friendlyGoopDoers.Clear();
             goopHostHadActiveCells = false;
@@ -137,7 +147,7 @@ namespace EtgMultiplayer
             DeadlyDeadlyGoopManager.GoopPositionData resident;
             if (map == null || !map.TryGetValue(cell, out resident) || resident == null
                 || (goopState.Capture.AddObservation.refreshed != null && !ReferenceEquals(resident, goopState.Capture.AddObservation.refreshed))) return;
-            bool friendly = hosting ? goopFriendlyAuthorDepth > 0 : goopApplyingFriendly;
+            bool friendly = hosting ? goopFriendlyAuthorDepth > 0 : friendlyGoopReplayGuard.ApplyingFriendly;
             goopState.Capture.TrackOwnership(this, manager, cell, friendly);
         }
 

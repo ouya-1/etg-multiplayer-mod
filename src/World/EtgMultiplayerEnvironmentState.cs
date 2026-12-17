@@ -241,7 +241,7 @@ namespace EtgMultiplayer
         internal long environmentIndexMisses;
         internal long environmentIndexStale;
         internal readonly Dictionary<string, float> environmentLogLast = new Dictionary<string, float>();
-        internal long environmentLogSuppressed;
+        internal readonly EnvironmentLogSuppressionCore logSuppression = new EnvironmentLogSuppressionCore();
 
         // Per-floor cached object lists.  FindObjectsOfType walks the whole
         // scene graph (~4.6ms per call measured on a live floor), so lookups
@@ -396,5 +396,20 @@ namespace EtgMultiplayer
             environmentIdsWarmDeadline = 0f;
             environmentProbeDumped = false;
         }
+    }
+
+    internal sealed class EnvironmentLogSuppressionCore
+    {
+        private long environmentLogSuppressed;
+
+        internal void CountSuppressedLog() { environmentLogSuppressed++; }
+
+        internal string SuppressionSuffix
+        {
+            get { return environmentLogSuppressed > 0 ? " (+" + environmentLogSuppressed + " suppressed)" : ""; }
+        }
+
+        internal void LogEmitted() { environmentLogSuppressed = 0; }
+        internal void ResetAfterChestClear(long remaining) { environmentLogSuppressed = remaining; }
     }
 }

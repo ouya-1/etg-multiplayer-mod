@@ -1225,7 +1225,7 @@ namespace EtgMultiplayer
 
         private bool TryConsumeNetworkPanelEscape()
         {
-            if (panelEscapeConsumedFrame == Time.frameCount) return true;
+            if (lobbyPanelInput.WasEscapeConsumed(Time.frameCount)) return true;
             if (!panelOpen || nativeRebindTarget >= 0) return false;
             bool escPressed = Input.GetKeyDown(KeyCode.Escape)
                 || (BraveInput.PlayerlessInstance != null
@@ -1233,7 +1233,7 @@ namespace EtgMultiplayer
                     && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed);
             if (!escPressed) return false;
             panelOpen = false;
-            panelEscapeConsumedFrame = Time.frameCount;
+            lobbyPanelInput.ConsumeEscape(Time.frameCount);
             SyncNetworkPanelInputLock();
             LogBoth("network panel closed by escape");
             return true;
@@ -1375,7 +1375,7 @@ namespace EtgMultiplayer
             {
                 GUILayout.Space(6);
                 GUILayout.Label(MenuText("Host IP or IP:Port", "主机 IP 或 IP:端口"));
-                ipField = GUILayout.TextField(ipField, 64);
+                lobbyPanelInput.AcceptPanelEdit(GUILayout.TextField(ipField, LobbyPanelInputSessionCore.PanelAddressLimit));
                 if (GUILayout.Button(MenuText("Connect", "连接")) && !listenFailed)
                     BeginClientConnection(ipField);
             }

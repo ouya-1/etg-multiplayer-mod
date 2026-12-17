@@ -247,10 +247,42 @@ namespace EtgMultiplayer
         }
 
         // These cuts follow ClearActiveItemState's world, never a transient peer binding.
-        internal int damageCreditJoinWorld = -1, damageCreditPendingWorld = -1;
+        internal int damageCreditJoinWorld = -1;
+        private readonly ActiveEffectDamageCreditWorldCore pendingDamageCreditWorld = new ActiveEffectDamageCreditWorldCore();
         internal readonly float[] damageCreditJoinTotals = new float[EtgMultiplayerPlugin.MaxPeers + 1];
         internal readonly byte[] damageCreditSend = new byte[EtgMultiplayerPlugin.ActiveItemUseDatagramSize];
         internal readonly byte[] damageCreditPending = new byte[EtgMultiplayerPlugin.ActiveItemUseDatagramSize];
+        internal void BufferRecoveryDamageCredit(byte[] packet, byte generation, float total)
+        {
+            pendingDamageCreditWorld.BufferLatest(activeItemAnswerGeneration, packet, generation, total, damageCreditPending);
+        }
+
+        internal bool ClaimRecoveryDamageCredit()
+        {
+            return pendingDamageCreditWorld.ClaimReplay(activeItemAnswerGeneration);
+        }
+
+        private sealed class ActiveEffectDamageCreditWorldCore
+        {
+            private int damageCreditPendingWorld = -1;
+
+            internal void BufferLatest(int world, byte[] packet, byte generation, float total, byte[] pending)
+            {
+                if (damageCreditPendingWorld == world
+                    && (generation == pending[5] ? total <= BitConverter.ToSingle(pending, 12)
+                        : unchecked((sbyte)(generation - pending[5])) <= 0)) return;
+                Array.Copy(packet, pending, EtgMultiplayerPlugin.ActiveItemUseDatagramSize);
+                damageCreditPendingWorld = world;
+            }
+
+            internal bool ClaimReplay(int world)
+            {
+                if (damageCreditPendingWorld != world) return false;
+                damageCreditPendingWorld = -1;
+                return true;
+            }
+        }
+
         internal bool applyingDamageCredit;
         internal long damageCreditLogged;
         // The counter names below keep their R9.13 spelling: the fixtures read them by name, and the

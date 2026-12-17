@@ -795,8 +795,8 @@ namespace EtgMultiplayer
                             {
                                 ApplyCardItemsText(equipmentStats, incoming.equipText);
                                 equipmentStats.revision++;
-                                statsRevision++;
-                                MarkStatsBroadcastDirty();
+                                combatProgress.RecordStatsChange();
+                                combatProgress.MarkStatsBroadcastDirty();
                                 localVitalsCheckpoint.RecordAcceptedChange();
                                 vitalsBroadcastTimer = 0f;
                             }
@@ -845,8 +845,8 @@ namespace EtgMultiplayer
                 if (!LifeIsDown(life.phase)) SetLifePhase(life, LifePhaseAlive, LifeReasonRecovered);
                 coopLifeReplication.RequestBroadcast();
             }
-            statsRevision++;
-            MarkStatsBroadcastDirty();
+            combatProgress.RecordStatsChange();
+            combatProgress.MarkStatsBroadcastDirty();
             localVitalsCheckpoint.RecordAcceptedChange();
             vitalsBroadcastTimer = 0f;
         }

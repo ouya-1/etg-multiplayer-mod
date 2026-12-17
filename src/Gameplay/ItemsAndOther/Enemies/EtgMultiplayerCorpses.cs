@@ -240,7 +240,17 @@ namespace EtgMultiplayer
             public float at;
         }
 
-        private long corpseClaimsBound, corpseKicksReported, corpseKicksReceived, corpseKicksApplied,
+        // Lifetime diagnostic: floor/session cleanup retires bindings, not their count.
+        private sealed class CorpseClaimBindingCounterCore
+        {
+            private long completedCorpseClaimBindings;
+            public long Bound { get { return completedCorpseClaimBindings; } }
+            public void RecordSuccessfulBinding() { completedCorpseClaimBindings++; }
+        }
+
+        private readonly CorpseClaimBindingCounterCore corpseClaimBindingCounter = new CorpseClaimBindingCounterCore();
+        private long corpseClaimsBound { get { return corpseClaimBindingCounter.Bound; } }
+        private long corpseKicksReported, corpseKicksReceived, corpseKicksApplied,
             corpseKicksDeduped, corpseDyingSamplesApplied;
 
         // 权威端在装配死亡描述时调用（策略为 CorpseAuthoritative 的那一具）。
@@ -387,7 +397,7 @@ namespace EtgMultiplayer
                     corpseObjectByEntity[claim.entityId] = match.body;
                     RegisterGullOutroSource(claim.entityId, match.body);
                     corpseClaims.RemoveAt(c);
-                    corpseClaimsBound++;
+                    corpseClaimBindingCounter.RecordSuccessfulBinding();
                 }
             }
             // 移除：绑定的那一具"没了"（被销毁，或被移出注册表）就排队一条移除发给其余端。

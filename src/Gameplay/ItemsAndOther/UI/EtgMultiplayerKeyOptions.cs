@@ -260,7 +260,7 @@ namespace EtgMultiplayer
                 if (key >= KeyCode.Mouse0 && key <= KeyCode.Mouse6) continue;
                 if (key == KeyCode.Escape)
                 {
-                    panelEscapeConsumedFrame = Time.frameCount;
+                    lobbyPanelInput.ConsumeEscape(Time.frameCount);
                     multiplayerOptionsMenu.ClearModalKeyBindingDialog(null, null);
                 }
                 else

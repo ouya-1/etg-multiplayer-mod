@@ -33,7 +33,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient || !plugin.hosting) return;
             plugin.drillRoomHistory.Add(new DrillRoomEvent {
-                Operation = DrillRoomOperation.CreepyEye, Sequence = ++plugin.drillRoomSentSequence,
+                Operation = DrillRoomOperation.CreepyEye, Sequence = plugin.drillRoomSequence.NextForEvent(),
                 TargetX = __result.area.basePosition.x, TargetY = __result.area.basePosition.y,
                 Width = __result.area.dimensions.x, Height = __result.area.dimensions.y
             });

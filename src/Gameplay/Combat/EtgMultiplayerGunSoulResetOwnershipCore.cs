@@ -146,21 +146,10 @@ namespace EtgMultiplayer
                     if (plugin.IsClient)
                     {
                         plugin.ClearGunSoulRecoveryRevival();
-                        plugin.gunSoulRecoveryRevival = new GunSoulRecoveryRevival {
-                            player = player, data = GameManager.Instance.Dungeon.data,
-                            deaths = plan.frame.deaths, floor = plugin.myFloor, epoch = plugin.sessionEpoch,
-                            sequence = plan.frame.sequence };
+                        plugin.gunSoulRevivalGate.BeginSelectedClientRevival(player, GameManager.Instance.Dungeon.data,
+                            plan.frame.deaths, plugin.myFloor, plugin.sessionEpoch, plan.frame.sequence);
                     }
-                    PlayerController previousPlayer = plugin.cookieRevivingPlayer;
-                    GunSoulRecoveryRevival previousRevival = plugin.startingGunSoulRecoveryRevival;
-                    plugin.cookieRevivingPlayer = player;
-                    plugin.startingGunSoulRecoveryRevival = plugin.IsClient ? plugin.gunSoulRecoveryRevival : null;
-                    try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
-                    finally
-                    {
-                        plugin.cookieRevivingPlayer = previousPlayer;
-                        plugin.startingGunSoulRecoveryRevival = previousRevival;
-                    }
+                    plugin.gunSoulRevivalGate.ContinueSelectedReset(plugin, player);
                     player.CurrentInputState = PlayerInputState.NoInput;
                 }
                 plan.localReady = !plugin.bonfireRecovery.HasPending;

@@ -1436,10 +1436,7 @@ namespace EtgMultiplayer
             playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
             playerItemPoofQueue.Clear();
             ResetCompatWorldPointVfxState(true);
-            kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
-                + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
-            kickableKickAudioQueue.Clear();
-            kickableKickAudioPending = null;
+            kickableAudioDelivery.RetireUndelivered();
         }
 
         // 调用方已摘除连接。先退队列、账本与绑定，再清表现；不能在退命中队列前移走其历史。

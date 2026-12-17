@@ -126,7 +126,8 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
         private readonly HashSet<PlayerController> godModePlayers = new HashSet<PlayerController>();
         private bool? godModeOverride;
-        private uint nextHitSequence;
+        private readonly CombatReplicationProgressCore combatProgress = new CombatReplicationProgressCore();
+        private uint nextHitSequence { get { return combatProgress.HitSequence; } }
         private readonly CombatHitScopeCore combatHitScope = new CombatHitScopeCore();
         private int applyingHitSlot { get { return combatHitScope.HitSlot; } }
         private readonly string[] hitSourceBySlot = new string[MaxPeers + 1];
@@ -642,14 +643,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, PlayerRunStats> participantHistory = new Dictionary<Guid, PlayerRunStats>();
         private readonly Dictionary<int, Guid> statsSlotOwners = new Dictionary<int, Guid>();
         private long statsInheritanceBlocked, statsIdentitiesSent, statsIdentitiesApplied;
-        private uint statsRevision;
+        private uint statsRevision { get { return combatProgress.StatsRevision; } }
         private uint receivedStatsRevision;
         private bool hasReceivedStats;
-        private float statsTimer;
-        private void MarkStatsBroadcastDirty()
-        {
-            if (statsTimer > 0.25f) statsTimer = 0.25f;
-        }
+
         private long enemyHitsReported;
         private long enemyHitsApplied;
         // R12（计划 14.3.3）：会话内单调 tick（每帧 +1，只在一局里递增），冻结结算把它记成
@@ -1236,8 +1233,8 @@ namespace EtgMultiplayer
                 effectAttributedDamage += applied;
                 combatState.effectAttributedDamageEvents++;
             }
-            statsRevision++;
-            MarkStatsBroadcastDirty();
+            combatProgress.RecordStatsChange();
+            combatProgress.MarkStatsBroadcastDirty();
         }
 
         private bool BeforeEnemyDamage(HealthHaver health, float damage, Vector2 direction, string source,
@@ -1389,9 +1386,7 @@ namespace EtgMultiplayer
                 damageTypes = (CoreDamageTypes)((int)damageTypes | EnemyHitCorpse);
             int kind = nativePlayerDamageFlags & 0xFC;
             bool held = ShouldHoldPlayerExplosionHit(kind) || ShouldHoldWolfHit(kind) || ShouldHoldDevolverHit(kind);
-            uint sequence;
-            do { sequence = unchecked(++nextHitSequence); }
-            while (sequence == 0 || pendingEnemyHits.ContainsKey(sequence));
+            uint sequence = combatProgress.AllocateHit(pendingEnemyHits);
 
             PendingEnemyHit pending = ReserveHit(sequence, held);
             HitTicket ticket = new HitTicket(pending);
@@ -2236,12 +2231,10 @@ namespace EtgMultiplayer
             if (IsClient) TickPendingEnemyHits();
             else if (hosting && sessionStarted && !settlementFinalized)
             {
-                statsTimer -= dt;
-                if (statsTimer <= 0f)
+                if (combatProgress.TakeSnapshotIfDue(dt, StatsSnapshotSeconds))
                 {
                     // R11（计划 14.3.1）：目标约 1 Hz，且只发**变化过**的记录（每若干拍来一次全量，
                     // 让丢包只会晚一拍、不会永久留一个旧值）。
-                    statsTimer = StatsSnapshotSeconds;
                     BroadcastRunStats();
                 }
             }
@@ -2257,7 +2250,7 @@ namespace EtgMultiplayer
             {
                 stats = new PlayerRunStats();
                 runStats[slot] = stats;
-                statsRevision++;
+                combatProgress.RecordStatsChange();
             }
             // R12（计划 14.3.2）：记录归**身份**所有，槽位只是显示位置。座位换了主人
             // （解析出来的身份和记录自己的身份不一样）时，旧记录搬进历史并保留，新主人拿一条
@@ -2269,12 +2262,12 @@ namespace EtgMultiplayer
                 stats = new PlayerRunStats();
                 runStats[slot] = stats;
                 statsInheritanceBlocked++;
-                statsRevision++;
+                combatProgress.RecordStatsChange();
             }
             if (owner != Guid.Empty && stats.participantId != owner)
             {
                 stats.participantId = owner;
-                statsRevision++;
+                combatProgress.RecordStatsChange();
             }
             stats.slot = slot;
             // 离局保留：身份还认得出、座位不在了，记录照样留着（`departed` 只描述状态，
@@ -2284,7 +2277,7 @@ namespace EtgMultiplayer
             if (stats.departed != !present)
             {
                 stats.departed = !present;
-                statsRevision++;
+                combatProgress.RecordStatsChange();
             }
             if (stats.participantId != Guid.Empty)
             {
@@ -2300,7 +2293,7 @@ namespace EtgMultiplayer
             if (character != 255 && stats.character != character)
             {
                 stats.character = character;
-                statsRevision++;
+                combatProgress.RecordStatsChange();
             }
             return stats;
         }
@@ -2452,7 +2445,7 @@ namespace EtgMultiplayer
                 if (health.IsBoss) share.bossDamage += applied;
             }
             roomLedgerEvents++;
-            statsRevision++;
+            combatProgress.RecordStatsChange();
         }
 
         private static RoomLedgerShare RoomShareFor(PlayerRunStats stats, string room)
@@ -2497,8 +2490,8 @@ namespace EtgMultiplayer
                 killer.kills++;
                 killer.revision++;
                 if (killer.retired) statsRetiredDirty = true;
-                statsRevision++;
-                MarkStatsBroadcastDirty();
+                combatProgress.RecordStatsChange();
+                combatProgress.MarkStatsBroadcastDirty();
             }
             if (verboseLogs || killer == null || health.IsBoss)
                 LogBoth("STATS-DEATH floor=" + enemy.floor + " native=" + health.GetInstanceID()
@@ -2566,7 +2559,7 @@ namespace EtgMultiplayer
                 if (killer.retired) statsRetiredDirty = true;
             }
             roomLedgerEvents++;
-            statsRevision++;
+            combatProgress.RecordStatsChange();
         }
 
         // 冻结：把房间账也拍一张只读快照，冻结之后结算面板读的就是它（和统计表一个纪律）。
@@ -2603,7 +2596,7 @@ namespace EtgMultiplayer
                 if (stats == null || stats.participantId == Guid.Empty) continue;
                 if (!CoopSlotConnected(slot)) continue;
                 stats.participation += delta;
-                statsRevision++;
+                combatProgress.RecordStatsChange();
             }
         }
 
@@ -3181,10 +3174,9 @@ namespace EtgMultiplayer
             statsSlotOwners.Clear();
             statsLastSentRevision.Clear();
             combatState.statsLastSentEquipRevision.Clear();
-            nextHitSequence = 0;
-            statsRevision = 0;
+            combatProgress.ResetSessionCounters();
             hasReceivedStats = false;
-            statsTimer = 0f;
+            combatProgress.ScheduleImmediateSnapshot();
             combatState.statsSendScratch.Clear();
             combatState.statsRecordScratch.Clear();
             combatState.statsSnapshotTick = 0;

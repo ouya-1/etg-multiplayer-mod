@@ -1,0 +1,187 @@
+#requires -Version 7.0
+# #2728: product AST, real queue/encoder/decoder, in-memory transport outcomes only.
+$ErrorActionPreference = 'Stop'
+$src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
+$libs = @('Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp' | ForEach-Object { Join-Path $PSHOME "$_.dll" })
+foreach ($lib in $libs) { Add-Type -Path $lib }
+Add-Type -ReferencedAssemblies ($libs + @('System.Runtime','System.Linq','System.Collections','System.Collections.Immutable')) -CompilerOptions '/langversion:5','/nowarn:1701,1702' -TypeDefinition @'
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+public static class W904Audit {
+    const string Core="KickableAudioPendingDeliveryCore", Main="World/EtgMultiplayerKickableKickAudio.cs", File="World/EtgMultiplayerKickableAudioPendingDeliveryCore.cs";
+    const string P="kickableKickAudioPending", L="kickableKickAudioSendNotConnected";
+    public static List<string> Plugin=new List<string>();
+    public static string Wire,Result,Clear;
+    static HashSet<string> fields=new HashSet<string>();
+    static int cores, owners;
+    static bool Target(string s){return s==P || s==L;}
+    static void Check(bool b,string s){if(!b)throw new Exception(s);}
+    static string Flat(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
+    static TypeDeclarationSyntax TypeOf(SyntaxNode n){return n.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();}
+    public static void Scan(string file,string text) {
+        var root=CSharpSyntaxTree.ParseText(text,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
+        foreach(var trivia in root.DescendantTrivia().Where(t=>t.IsKind(SyntaxKind.DisabledTextTrivia)))
+            Check(!trivia.ToString().Contains(P) && !trivia.ToString().Contains(L),"conditional target reference "+file);
+        foreach(var t in root.DescendantNodes().OfType<TypeDeclarationSyntax>()){
+            string n=t.Identifier.ValueText;
+            if(n==Core){
+                Check(file==File && t.Modifiers.ToString()=="private sealed" && TypeOf(t).Identifier.ValueText=="EtgMultiplayerPlugin","unexpected core");
+                ++cores;Plugin.Add(t.ToString());
+                foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()){
+                    Check(new[]{"bool","void"}.Contains(m.ReturnType.ToString()) && !m.ParameterList.Parameters.Any(a=>a.Modifiers.Any()),"mutable return/byref command");
+                }
+                Check(!t.Members.OfType<PropertyDeclarationSyntax>().Any() && !t.Members.OfType<IndexerDeclarationSyntax>().Any(),"mutable accessors");
+                var retire=t.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="RetireUndelivered");
+                Check(retire.Body.Statements.Select(Flat).SequenceEqual(new[]{"kickableKickAudioSendNotConnected+=kickableKickAudioQueue.Count+(kickableKickAudioPending==null?0:kickableKickAudioPending.count);","kickableKickAudioQueue.Clear();","kickableKickAudioPending=null;"}),"reset order");
+            }
+            if(n=="KickAudioState" && file==Main)Plugin.Add(t.ToString());
+            if(n=="KickableKickAudioWire" && file=="Networking/EtgMultiplayerKickableKickAudioWire.cs")Wire=t.ToString();
+            foreach(var f in t.Members.OfType<FieldDeclarationSyntax>()){
+                if(n==Core)Check(f.Modifiers.Any(SyntaxKind.PrivateKeyword) && !f.Modifiers.Any(SyntaxKind.StaticKeyword),"exposed core storage");
+                foreach(var v in f.Declaration.Variables){
+                    string k=v.Identifier.ValueText;
+                    if(Target(k))Check(file==File && n==Core && f.Modifiers.ToString()=="private" && f.Declaration.Type.ToString()==(k==P?"KickableKickAudioPending":"long") && fields.Add(k),"external or duplicate storage: "+k);
+                    if(k=="kickableAudioDelivery"){
+                        Check(n=="EtgMultiplayerPlugin" && file==Main && Flat(f)=="privatereadonlyKickableAudioPendingDeliveryCorekickableAudioDelivery=newKickableAudioPendingDeliveryCore();","not per-instance");
+                        owners++;Plugin.Add(f.ToString());
+                    }
+                    if(file==Main && (k=="kickAudio" || k=="KickableKickAudioQueueLimit"))Plugin.Add(f.ToString());
+                }
+            }
+            if(n=="EtgMultiplayerPlugin")
+                foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()){
+                    string k=m.Identifier.ValueText;
+                    if(file==Main && (k=="CaptureKickableKickAudio" || k=="TickKickableKickAudio"))Plugin.Add(m.ToString());
+                    if(file=="Session/EtgMultiplayerSession.cs" && k=="ClearRemotePlayers"){
+                        var st=m.Body.Statements.Last();Check(Flat(st)=="kickableAudioDelivery.RetireUndelivered();","ClearRemotePlayers retirement"); Clear=st.ToString();
+                    }
+                }
+        }
+        foreach(var e in root.DescendantNodes().OfType<EnumDeclarationSyntax>())if(file=="Networking/EtgMultiplayerTransport.cs" && e.Identifier.ValueText=="SendResult")Result=e.ToString();
+        foreach(var v in root.DescendantNodes().OfType<IdentifierNameSyntax>().Where(x=>Target(x.Identifier.ValueText))){
+            Check(!v.Ancestors().OfType<ArgumentSyntax>().Any(a=>a.RefKindKeyword.RawKind!=0) && !v.Ancestors().Any(a=>a is RefExpressionSyntax || a.IsKind(SyntaxKind.AddressOfExpression)),"ref/out escape: "+file);
+            Check(file==File && TypeOf(v).Identifier.ValueText==Core,"external target reference: "+file);
+        }
+    }
+    public static void Finish(){Check(cores==1 && owners==1 && fields.SetEquals(new[]{P,L}) && Wire!=null && Result!=null && Clear!=null && Plugin.Count==7,"incomplete product projection");}
+}
+'@
+$files=@(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+foreach($f in $files){
+    [W904Audit]::Scan([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/'),[IO.File]::ReadAllText($f.FullName))
+}
+[W904Audit]::Finish()
+$neg=0
+foreach($case in @(
+    @('kickableKickAudioPending = null;', 'external target reference:'),
+    @('++this.kickableKickAudioSendNotConnected;', 'external target reference:'),
+    @('M(ref kickableKickAudioSendNotConnected);', 'ref/out escape:'),
+    @('M(out x.kickableKickAudioPending);', 'ref/out escape:')
+)){
+    try{[W904Audit]::Scan('negative.cs',"class Bad { void M() { $($case[0]) } }")}
+    catch{if(!$_.Exception.ToString().Contains($case[1])){throw};$neg++}
+}
+if($neg -ne 4){throw "missed negative control: $neg/4"}
+
+$model = @'
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.InteropServices;
+namespace EtgMultiplayer {
+static class WireProtocol {public const uint Magic=0x4D475445;public const int MaxInnerPayload=1164;}
+'@ + [char]10 + [W904Audit]::Wire + [char]10 + [W904Audit]::Result + [char]10 + 'public partial class EtgMultiplayerPlugin {' + [char]10 + ([W904Audit]::Plugin -join [char]10) + [char]10 + 'void ClearForFixture(){' + [W904Audit]::Clear + '}' + [char]10 + @'
+    const byte ProtocolRevision=255; const float PeerTimeout=8f;
+    bool hosting=true, IsClient, sessionStarted=true, TransportReady=true, bufferOK=true;
+    uint sessionEpoch=1; int hostFloorCounter=1; Guid wireSessionId=Guid.NewGuid();
+    class Frame{public int phase;} class Reset{public bool worldStarted=true;public Frame frame=new Frame();}
+    Reset gunSoulReset;
+    struct PeerHandle {public int id;}
+    class Peer {public int assignedSlot;public float lastRx; public bool ready=true;public SendResult result;}
+    Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
+    Peer PeerAt(int n){return peers[new PeerHandle{id=n}];}
+    void AddPeer(int n,SendResult r){peers.Add(new PeerHandle{id=n}, new Peer{assignedSlot=n,result=r});}
+    bool PeerSendable(PeerHandle h){return peers[h].ready;}
+    List<string> deliveries=new List<string>();int bufferedCalls;
+    bool BroadcastWorldPacket(byte[] b){bufferedCalls++;return bufferOK;}
+    SendResult TrySendWorldPacketToPeer(byte[] b,PeerHandle t){
+        byte owner;KickableKickAudioWire.Record[] rec;
+        if(!KickableKickAudioWire.TryRead(b,ProtocolRevision,out owner,out rec) || owner!=0)throw new Exception("bad real wire");
+        deliveries.Add(t.id+":"+String.Join(",",rec.Select(r=>r.eventSeq.ToString())));return peers[t].result;
+    }
+    class KickableBinding {public int id;}void KickableKickAudioLog(string s){}
+    void Capture(int n){for(int i=0;i<n;i++)CaptureKickableKickAudio(new KickableBinding{id=123},0);}
+    object F(string name){return kickableAudioDelivery.GetType().GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(kickableAudioDelivery);}
+    long Lost(){return (long)F("kickableKickAudioSendNotConnected");}object Pending(){return F("kickableKickAudioPending");}
+    int Queued(){return ((Queue<KickableKickAudioWire.Record>)F("kickableKickAudioQueue")).Count;}
+    int PendingCount(){var p=Pending();return p==null?0:(int)p.GetType().GetField("count").GetValue(p);}
+    static int checks;static void Check(bool ok,string n){if(!ok)throw new Exception(n);checks++;}
+    void State(int q,int p,long lost,string n){Check(Queued()==q && PendingCount()==p && (p!=0 || Pending()==null) && Lost()==lost,n);}
+    static EtgMultiplayerPlugin Backlog(){
+        var h=new EtgMultiplayerPlugin();h.AddPeer(1,SendResult.NotConnected);h.AddPeer(2,SendResult.WouldBlock);
+        h.Capture(2);h.TickKickableKickAudio();h.Capture(1);h.State(1,2,0,"backlog");return h;
+    }
+    static void Resets(){
+        for(int mode=0;mode<9;mode++){
+            var a=Backlog();int attempts=a.deliveries.Count;
+            switch(mode){
+                case 0:a.sessionEpoch++;break;
+                case 1:a.wireSessionId=Guid.NewGuid();break;
+                case 2:a.hostFloorCounter++;break;
+                case 3:a.hosting=false;break;
+                case 4:a.IsClient=true;break;
+                case 5:a.sessionStarted=false;break;
+                case 6:a.sessionEpoch=a.kickAudio.kickableKickAudioEpoch=0;break;
+                case 7:a.wireSessionId=a.kickAudio.kickableKickAudioSession=Guid.Empty;break;
+            }
+            if(mode==8)a.ClearForFixture();else a.TickKickableKickAudio();
+            a.State(0,0,3,"reset "+mode);a.TickKickableKickAudio();a.ClearForFixture();
+            Check(a.Lost()==3 && a.deliveries.Count==attempts,"reset once "+mode);
+        }
+        var x=Backlog();x.hostFloorCounter++;x.Capture(1);
+        x.State(1,0,3,"scope retirement before new capture");x.ClearForFixture();x.State(0,0,4,"cumulative not reset");
+    }
+    static void Mixed(){
+        var a=new EtgMultiplayerPlugin();var b=Backlog();
+        a.State(0,0,0,"defaults");Check(!Object.ReferenceEquals(a.kickableAudioDelivery,b.kickableAudioDelivery),"separate instances");
+        a.AddPeer(1,SendResult.Sent);a.AddPeer(2,SendResult.WouldBlock);a.AddPeer(3,SendResult.NotConnected);
+        a.Capture(2);a.TickKickableKickAudio();a.Capture(1);
+        a.State(1,2,0,"old batch retained");Check(a.kickAudio.kickableKickAudioSent==2 && a.kickAudio.kickableKickAudioSendFailed==0 && a.kickAudio.kickableKickAudioSendAttempts==6,"result accounting");
+        a.gunSoulReset=new Reset();a.TickKickableKickAudio();Check(a.deliveries.Count==3 && a.bufferedCalls==0,"barrier holds partial batch");
+        a.gunSoulReset.frame.phase=3;a.PeerAt(3).lastRx=PeerTimeout;a.TickKickableKickAudio();
+        a.State(1,2,2,"invalid target settled while another is pending");
+        Check(a.deliveries.Count(d=>d=="1:1,2")==1 && a.deliveries.Count(d=>d=="3:1,2")==1 && a.deliveries.Count(d=>d=="2:1,2")==2,"no replay for accepted/invalid");
+        a.TransportReady=false;a.TickKickableKickAudio();a.TransportReady=true;a.PeerAt(2).ready=false;a.TickKickableKickAudio();
+        Check(a.deliveries.Count==4,"not sendable does not consume");
+        a.PeerAt(2).ready=true;a.PeerAt(2).result=SendResult.Failed;a.TickKickableKickAudio();
+        a.State(1,2,2,"failure retry");Check(a.kickAudio.kickableKickAudioSendFailed==2,"per-record failure");
+        a.PeerAt(2).result=SendResult.BufferConsumed;a.TickKickableKickAudio();a.State(1,0,2,"buffer consumed resolves old only");
+        Check(!a.deliveries.Any(d=>d.EndsWith(":3")) && a.kickAudio.kickableKickAudioSent==4,"old batch first");
+        a.TickKickableKickAudio();a.State(0,0,2,"new batch sent");
+        Check(a.deliveries.Count(d=>d=="1:3")==1 && a.deliveries.Count(d=>d=="2:3")==1 && a.kickAudio.kickableKickAudioSent==6,"fresh valid recipients");
+        b.State(1,2,0,"independent state");b.ClearForFixture();a.State(0,0,2,"independent retirement");
+    }
+    static void BufferAndCapacity(){
+        var a=new EtgMultiplayerPlugin();a.Capture(2);a.TickKickableKickAudio();a.State(0,0,2,"no recipients");
+        a.gunSoulReset=new Reset();a.Capture(2);a.bufferOK=false;a.TickKickableKickAudio();a.State(0,0,4,"buffer rejected");
+        a.Capture(1);a.bufferOK=true;a.TickKickableKickAudio();Check(a.bufferedCalls==2 && a.kickAudio.kickableKickAudioBuffered==1 && a.kickAudio.kickableKickAudioSent==0 && a.Lost()==4,"buffered not sent");
+        var q=new EtgMultiplayerPlugin();q.AddPeer(1,SendResult.Sent);q.Capture(33);q.State(32,0,0,"queue-only overflow");
+        q.TickKickableKickAudio();Check(q.deliveries.Single()=="1:"+String.Join(",",Enumerable.Range(2,32)),"evict oldest queued");
+        var p=new EtgMultiplayerPlugin();p.AddPeer(1,SendResult.Sent);p.AddPeer(2,SendResult.WouldBlock);
+        p.Capture(2);p.TickKickableKickAudio();p.Capture(31);p.State(31,1,0,"trim old batch");
+        p.PeerAt(2).result=SendResult.Sent;p.TickKickableKickAudio();
+        Check(p.deliveries.Count==3 && p.deliveries.Contains("2:2") && p.kickAudio.kickableKickAudioQueueFull==1,"trimmed real packet only to remaining recipient");
+        var z=Backlog();z.Capture(31);z.State(32,0,0,"last pending record evicted");
+        Check(z.kickAudio.kickableKickAudioQueueFull==2,"eviction count");
+    }
+    public static int Run(){Resets();Mixed();BufferAndCapacity();return checks;}
+}}
+'@
+Add-Type -TypeDefinition $model -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+$count=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+Write-Output ("PASS #2728: src={0}; privateFields=2; externalReferences=0; externalWrites=0; refOut=0; mutableEscapes=0; negative={1}/4; CSharp5 in-memory checks={2}" -f $files.Count,$neg,$count)

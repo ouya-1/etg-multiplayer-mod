@@ -1810,7 +1810,7 @@ namespace EtgMultiplayer
             {
                 receipt.floor = myFloor;
                 receipt.dungeon = GameManager.Instance.Dungeon;
-                receipt.generation = pickupAcquisitionGeneration;
+                receipt.generation = pickupAcquisitionClock.Capture();
             }
             return TryAcquireSharedEquipment(state, pickup, player);
         }
@@ -2224,7 +2224,7 @@ namespace EtgMultiplayer
         private void ClearFloorPickupAcquisitions()
         {
             if (!IsClient) { ClearPickupAcquisitions(); return; }
-            pickupAcquisitionGeneration++;
+            pickupAcquisitionClock.InvalidateReceipts();
             List<PickupState> discard = null;
             foreach (KeyValuePair<PickupState, PickupAcquisition> entry in pickupAcquisitions)
             {

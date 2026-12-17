@@ -359,13 +359,13 @@ namespace EtgMultiplayer
             bool previous = goopState.applyingNetworkGoop;
             ulong previousOp = goopApplyingOpId;
             bool previousCreation = goopApplyingCreation;
-            bool previousFriendly = goopApplyingFriendly;
+            bool previousFriendly = friendlyGoopReplayGuard.ApplyingFriendly;
             goopState.Capture.EnterReplay();
             goopApplyingOpId = op.opId;
             GoopAddObservation previousAdd = goopState.Capture.AddObservation;
             goopApplyingCreation = creation;
             if (creation) goopState.Capture.BeginCreationReplay();
-            goopApplyingFriendly = op.friendlySource;
+            friendlyGoopReplayGuard.EnterOp(op.friendlySource);
             try
             {
                 goopState.Capture.BeginTransformReplay(finiteTransform || observeOilAdd
@@ -436,7 +436,7 @@ namespace EtgMultiplayer
                 goopState.Capture.RestoreReplay(previousAdd, previousTiming, previous);
                 goopApplyingOpId = previousOp;
                 goopApplyingCreation = previousCreation;
-                goopApplyingFriendly = previousFriendly;
+                friendlyGoopReplayGuard.RestoreAfterOp(previousFriendly);
             }
             MarkGoopOpApplied(op.opId);
             // #254: per-kind receive accounting, and the client-side effect check the run table uses

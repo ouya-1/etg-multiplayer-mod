@@ -182,7 +182,7 @@ namespace EtgMultiplayer
                 || (BraveInput.PlayerlessInstance != null && BraveInput.PlayerlessInstance.ActiveActions != null
                     && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed)))
             {
-                panelEscapeConsumedFrame = Time.frameCount;
+                lobbyPanelInput.ConsumeEscape(Time.frameCount);
                 CloseRuleDialog(true);
             }
         }

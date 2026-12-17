@@ -143,7 +143,19 @@ namespace EtgMultiplayer
             = new Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity>();
         private bool authoredAudioSackEnabled = false;
         private readonly AuthoredAudioDeliveryInbox authoredAudioInbox = new AuthoredAudioDeliveryInbox();
-        private bool authoredAudioDeliveryNeedsBaseline;
+        private sealed class AuthoredAudioBaselineDebtCore
+        {
+            private bool authoredAudioDeliveryNeedsBaseline;
+            internal bool NeedsBaseline { get { return authoredAudioDeliveryNeedsBaseline; } }
+
+            internal void RequireBaseline() { authoredAudioDeliveryNeedsBaseline = true; }
+            internal void ObserveSource(bool needsBaseline)
+            {
+                if (needsBaseline) RequireBaseline();
+            }
+        }
+
+        private readonly AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt = new AuthoredAudioBaselineDebtCore();
         private bool authoredAudioHostDeliveryBusy;
         private Guid authoredAudioDeliveryWire;
         private uint authoredAudioDeliveryEpoch;
@@ -198,7 +210,7 @@ namespace EtgMultiplayer
             authoredAudioTransportState.authoredAudioDeliveryScopeSet = false;
             authoredAudioDeliveryLease = new object();
             authoredAudioDeliveryCaptureLease = null;
-            authoredAudioDeliveryNeedsBaseline = true;
+            authoredAudioBaselineDebt.RequireBaseline();
             ClearAuthoredAudioPlayback();
         }
         private bool EnsureAuthoredAudioDeliveryScope()
@@ -211,7 +223,7 @@ namespace EtgMultiplayer
                 if (authoredAudioTransportState.authoredAudioDeliveryScopeSet || authoredAudioTransportState.authoredAudioUplinkScopeSet) ClearAuthoredAudioTransport();
                 else
                 {
-                    authoredAudioDeliveryNeedsBaseline = true;
+                    authoredAudioBaselineDebt.RequireBaseline();
                     DrainAuthoredAudioPlaybackCleanup();
                 }
                 return false;
@@ -297,20 +309,20 @@ namespace EtgMultiplayer
                     expired.Add(pair.Key);
             }
             foreach (PeerHandle key in expired)
-            { authoredAudioPeers.Remove(key); authoredAudioDeliveryNeedsBaseline = true; }
+            { authoredAudioPeers.Remove(key); authoredAudioBaselineDebt.RequireBaseline(); }
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
             {
                 if (pair.Value.assignedSlot <= 0 || pair.Value.assignedSlot > AuthoredAudioPeerLimit
                     || pair.Value.lastRx > PeerTimeout || authoredAudioPeers.ContainsKey(pair.Key)) continue;
                 if (authoredAudioPeers.Count >= AuthoredAudioPeerLimit || authoredAudioTransportState.authoredAudioNextStream == ulong.MaxValue)
-                { authoredAudioDeliveryNeedsBaseline = true; continue; }
+                { authoredAudioBaselineDebt.RequireBaseline(); continue; }
                 authoredAudioPeers.Add(pair.Key, new AuthoredAudioPeerDelivery {
                     connection = pair.Value, binding = pair.Value.originBinding,
                     sender = new AuthoredAudioDeliverySender(++authoredAudioTransportState.authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled) });
-                authoredAudioDeliveryNeedsBaseline = true;
+                authoredAudioBaselineDebt.RequireBaseline();
             }
             PruneAuthoredAudioLeaseIdentities();
-            authoredAudioDeliveryNeedsBaseline |= authoredAudioJournal.NeedsBaseline;
+            authoredAudioBaselineDebt.ObserveSource(authoredAudioJournal.NeedsBaseline);
             foreach (AuthoredAudioPeerDelivery peer in authoredAudioPeers.Values)
                 TickAuthoredAudioEmitterLifecycle(peer);
             // Native callbacks can reenter the update loop while an earlier invocation is reserved.
@@ -323,7 +335,7 @@ namespace EtgMultiplayer
                     if (!AuthoredAudioObservationCurrent(observation)
                         || authoredAudioPeers.Count == 0)
                     {
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                         authoredAudioJournal.Acknowledge(sequence);
                         continue;
                     }
@@ -342,7 +354,7 @@ namespace EtgMultiplayer
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!TryMakeAuthoredAudioDelivery(observation, out frame))
                     {
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                         authoredAudioJournal.Acknowledge(sequence);
                         continue;
                     }
@@ -440,7 +452,7 @@ namespace EtgMultiplayer
                             Vector3 position = tracked.emitter.emitter.transform.position;
                             if (!AuthoredAudioDeliveryWire.Finite(position.x) || !AuthoredAudioDeliveryWire.Finite(position.y)
                                 || !AuthoredAudioDeliveryWire.Finite(position.z))
-                            { authoredAudioDeliveryNeedsBaseline = true; peer.lifecycle.Enqueue(id); continue; }
+                            { authoredAudioBaselineDebt.RequireBaseline(); peer.lifecycle.Enqueue(id); continue; }
                             changed = AuthoredAudioPositionTracker.Moved(frame, position);
                             if (changed)
                             {
@@ -449,7 +461,7 @@ namespace EtgMultiplayer
                             }
                         }
                         catch
-                        { authoredAudioDeliveryNeedsBaseline = true; peer.lifecycle.Enqueue(id); continue; }
+                        { authoredAudioBaselineDebt.RequireBaseline(); peer.lifecycle.Enqueue(id); continue; }
                     }
                 }
                 else
@@ -471,7 +483,7 @@ namespace EtgMultiplayer
                                 Vector3 position = gunObject.transform.position;
                                 if (!AuthoredAudioDeliveryWire.Finite(position.x) || !AuthoredAudioDeliveryWire.Finite(position.y)
                                     || !AuthoredAudioDeliveryWire.Finite(position.z))
-                                { authoredAudioDeliveryNeedsBaseline = true; peer.lifecycle.Enqueue(id); continue; }
+                                { authoredAudioBaselineDebt.RequireBaseline(); peer.lifecycle.Enqueue(id); continue; }
                                 changed = AuthoredAudioPositionTracker.Moved(frame, position);
                                 if (changed)
                                 {
@@ -480,7 +492,7 @@ namespace EtgMultiplayer
                                 }
                             }
                             catch
-                            { authoredAudioDeliveryNeedsBaseline = true; peer.lifecycle.Enqueue(id); continue; }
+                            { authoredAudioBaselineDebt.RequireBaseline(); peer.lifecycle.Enqueue(id); continue; }
                         }
                     }
                 }
@@ -641,7 +653,7 @@ namespace EtgMultiplayer
                     && acceptedStream == authoredAudioInbox.Stream)
                     TrySendAuthoredAudioAck(authoredAudioInbox, sequence, manualPeer);
             }
-            authoredAudioDeliveryNeedsBaseline |= authoredAudioInbox.NeedsBaseline;
+            authoredAudioBaselineDebt.ObserveSource(authoredAudioInbox.NeedsBaseline);
         }
         private void FlushAuthoredAudioAck(AuthoredAudioDeliveryInbox inbox, PeerHandle target)
         {
@@ -734,7 +746,7 @@ namespace EtgMultiplayer
                     if (!authoredAudioJournal.TryPeek(out sequence, out observation)) break;
                     if (!AuthoredAudioObservationCurrent(observation))
                     {
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                         authoredAudioJournal.Acknowledge(sequence);
                         continue;
                     }
@@ -742,7 +754,7 @@ namespace EtgMultiplayer
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!TryMakeAuthoredAudioDelivery(observation, out frame))
                     {
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                         authoredAudioJournal.Acknowledge(sequence);
                         continue;
                     }
@@ -751,7 +763,7 @@ namespace EtgMultiplayer
                     byte[] packet = AuthoredAudioDeliveryWire.Encode(frame, ProtocolRevision);
                     if (packet == null || !authoredAudioUplinkSender.EnqueueOwned(packet))
                     {
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                         break;
                     }
                     TrackAuthoredAudioUplinkObservation(observation, frame);
@@ -773,7 +785,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (authoredAudioUplinkTracked.Count >= AuthoredAudioPlaybackEmitterLimit)
-            { authoredAudioDeliveryNeedsBaseline = true; return; }
+            { authoredAudioBaselineDebt.RequireBaseline(); return; }
             tracked = new AuthoredAudioUplinkTracked { frame = frame, gun = observation.gunSource, emitter = observation.emitter };
             tracked.position.Observe(Time.realtimeSinceStartup);
             authoredAudioUplinkTracked.Add(key, tracked);
@@ -806,7 +818,7 @@ namespace EtgMultiplayer
                             Vector3 position = gunObject.transform.position;
                             if (!AuthoredAudioDeliveryWire.Finite(position.x) || !AuthoredAudioDeliveryWire.Finite(position.y)
                                 || !AuthoredAudioDeliveryWire.Finite(position.z))
-                            { authoredAudioDeliveryNeedsBaseline = true; authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                            { authoredAudioBaselineDebt.RequireBaseline(); authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                             changed = AuthoredAudioPositionTracker.Moved(frame, position);
                             if (changed)
                             {
@@ -815,7 +827,7 @@ namespace EtgMultiplayer
                             }
                         }
                         catch
-                        { authoredAudioDeliveryNeedsBaseline = true; authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                        { authoredAudioBaselineDebt.RequireBaseline(); authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                     }
                 }
                 if (changed)
@@ -825,7 +837,7 @@ namespace EtgMultiplayer
                     frame.Sequence = authoredAudioUplinkSender.NextSequence;
                     byte[] packet = AuthoredAudioDeliveryWire.Encode(frame, ProtocolRevision);
                     if (packet == null || !authoredAudioUplinkSender.EnqueueOwned(packet))
-                    { authoredAudioDeliveryNeedsBaseline = true; if (!ended) authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                    { authoredAudioBaselineDebt.RequireBaseline(); if (!ended) authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                     tracked.frame = frame;
                 }
                 if (ended) authoredAudioUplinkTracked.Remove(key);
@@ -869,7 +881,7 @@ namespace EtgMultiplayer
                 endpoint = new AuthoredAudioUplinkEndpoint { handle = connection.handle,
                     connection = connection, slot = connection.assignedSlot, binding = connection.originBinding };
                 authoredAudioUplinks.Add(connection.handle, endpoint);
-                authoredAudioDeliveryNeedsBaseline = true;
+                authoredAudioBaselineDebt.RequireBaseline();
             }
             ulong oldStream = endpoint.inbox.Stream;
             ulong sequence;
@@ -891,7 +903,7 @@ namespace EtgMultiplayer
                 }
                 TrySendAuthoredAudioAck(endpoint.inbox, sequence, connection.handle);
             }
-            authoredAudioDeliveryNeedsBaseline |= endpoint.inbox.NeedsBaseline;
+            authoredAudioBaselineDebt.ObserveSource(endpoint.inbox.NeedsBaseline);
         }
         private void RetireAuthoredAudioUplink(PeerHandle handle)
         {
@@ -900,7 +912,7 @@ namespace EtgMultiplayer
             authoredAudioUplinks.Remove(handle);
             RetireAuthoredAudioRelays(endpoint);
             ClearAuthoredAudioUplinkLane(endpoint.lane);
-            authoredAudioDeliveryNeedsBaseline = true;
+            authoredAudioBaselineDebt.RequireBaseline();
         }
         private void RetireAuthoredAudioRelays(AuthoredAudioUplinkEndpoint endpoint)
         {
@@ -966,7 +978,7 @@ namespace EtgMultiplayer
                     ulong broken = packet.Length >= 32 ? BitConverter.ToUInt64(packet, 24) : 0UL;
                     if (broken != 0) endpoint.inbox.Retire(endpoint.inbox.Stream, broken);
                     endpoint.relayed.Clear();
-                    authoredAudioDeliveryNeedsBaseline = true;
+                    authoredAudioBaselineDebt.RequireBaseline();
                     continue;
                 }
                 // The uplink carries only this client's own gun/duck channel; the slot is the
@@ -975,7 +987,7 @@ namespace EtgMultiplayer
                 {
                     endpoint.inbox.Retire(endpoint.inbox.Stream, frame.Sequence);
                     endpoint.relayed.Remove(frame.Sequence);
-                    authoredAudioDeliveryNeedsBaseline = true;
+                    authoredAudioBaselineDebt.RequireBaseline();
                     continue;
                 }
                 if (!endpoint.relayed.ContainsKey(frame.Sequence))
@@ -999,7 +1011,7 @@ namespace EtgMultiplayer
                     ClearAuthoredAudioUplinkLane(endpoint.lane);
                     endpoint.inbox.Retire(endpoint.inbox.Stream, frame.Sequence);
                     endpoint.relayed.Remove(frame.Sequence);
-                    authoredAudioDeliveryNeedsBaseline = true;
+                    authoredAudioBaselineDebt.RequireBaseline();
                     processed++;
                     continue;
                 }
@@ -1057,7 +1069,7 @@ namespace EtgMultiplayer
             {
                 // A frame whose identity cannot be re-written under the host namespace (stale
                 // slot, hand-built peer) is not relayable; drop it instead of stalling the head.
-                authoredAudioDeliveryNeedsBaseline = true;
+                authoredAudioBaselineDebt.RequireBaseline();
                 relayed = true;
                 return true;
             }

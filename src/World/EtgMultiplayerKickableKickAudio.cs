@@ -30,16 +30,7 @@ namespace EtgMultiplayer
         private const int KickableKickAudioQueueLimit = 32;
         private const int KickableKickAudioLogLimit = 40;
 
-        private readonly Queue<KickableKickAudioWire.Record> kickableKickAudioQueue
-            = new Queue<KickableKickAudioWire.Record>();
-        private sealed class KickableKickAudioPending
-        {
-            public KickableKickAudioWire.Record[] records;
-            public int start, count;
-            public byte[] packet;
-            public readonly List<PeerHandle> targets = new List<PeerHandle>();
-        }
-        private KickableKickAudioPending kickableKickAudioPending;
+        private readonly KickableAudioPendingDeliveryCore kickableAudioDelivery = new KickableAudioPendingDeliveryCore();
 
         private sealed class KickAudioState
         {
@@ -60,7 +51,6 @@ namespace EtgMultiplayer
         private readonly KickAudioState kickAudio = new KickAudioState();
 
         private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
-        private long kickableKickAudioSendNotConnected;
 
         // 主机侧：`KickableInteractPrefix` 在 return true 之前对两种真实来源各调一次
         // （主机自己踢 = slot 0，代远端踢 = 请求者 slot）。原生 PostEvent 随后在主机本机照响一次，
@@ -76,22 +66,7 @@ namespace EtgMultiplayer
                 kickAudio.kickableKickAudioNoBinding++;
                 return;
             }
-            int pendingCount = kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count;
-            if (kickableKickAudioQueue.Count + pendingCount >= KickableKickAudioQueueLimit)
-            {
-                // 已接受的目标不回退；容量溢出仍淘汰最旧的待发事件。
-                if (pendingCount > 0)
-                {
-                    KickableKickAudioPending pending = kickableKickAudioPending;
-                    pending.start++;
-                    pending.count--;
-                    if (pending.count == 0) kickableKickAudioPending = null;
-                    else pending.packet = KickableKickAudioWire.Build(0, pending.records,
-                        pending.start, pending.count, ProtocolRevision);
-                }
-                else kickableKickAudioQueue.Dequeue();
-                kickAudio.kickableKickAudioQueueFull++;
-            }
+            if (kickableAudioDelivery.MakeRoomForCapture()) kickAudio.kickableKickAudioQueueFull++;
             KickableKickAudioWire.Record record;
             record.kickId = (uint)binding.id;
             record.eventSeq = ++kickAudio.kickableKickAudioNextSeq;
@@ -101,7 +76,7 @@ namespace EtgMultiplayer
                 kickAudio.kickableKickAudioNoBinding++;
                 return;
             }
-            kickableKickAudioQueue.Enqueue(record);
+            kickableAudioDelivery.Enqueue(record);
             kickAudio.kickableKickAudioCaptured++;
             KickableKickAudioLog("capture kick=" + record.kickId + " seq=" + record.eventSeq
                 + " requester=" + record.requesterSlot);
@@ -113,82 +88,12 @@ namespace EtgMultiplayer
             if (kickAudio.kickableKickAudioEpoch != sessionEpoch || kickAudio.kickableKickAudioSession != wireSessionId
                 || kickAudio.kickableKickAudioFloor != hostFloorCounter)
             {
-                kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
-                    + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
-                kickableKickAudioQueue.Clear();
-                kickableKickAudioPending = null;
+                kickableAudioDelivery.RetireUndelivered();
                 kickAudio.kickableKickAudioEpoch = sessionEpoch;
                 kickAudio.kickableKickAudioSession = wireSessionId;
                 kickAudio.kickableKickAudioFloor = hostFloorCounter;
             }
-            if (kickableKickAudioQueue.Count == 0 && kickableKickAudioPending == null) return;
-            if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0
-                || wireSessionId == Guid.Empty)
-            {
-                kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
-                    + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
-                kickableKickAudioQueue.Clear();
-                kickableKickAudioPending = null;
-                return;
-            }
-            bool buffering = gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3;
-            // 不能直发越过 GunSoul 屏障，也不能将部分已接受的旧批次交给全体广播重发。
-            if (buffering && kickableKickAudioPending != null) return;
-            if (kickableKickAudioPending == null)
-            {
-                int count = kickableKickAudioQueue.Count < KickableKickAudioWire.MaxRecords
-                    ? kickableKickAudioQueue.Count : KickableKickAudioWire.MaxRecords;
-                KickableKickAudioWire.Record[] records = new KickableKickAudioWire.Record[count];
-                for (int i = 0; i < count; i++) records[i] = kickableKickAudioQueue.Dequeue();
-                byte[] packet = KickableKickAudioWire.Build(0, records, 0, count, ProtocolRevision);
-                if (packet == null)
-                {
-                    kickAudio.kickableKickAudioSendFailed += count;
-                    return;
-                }
-                if (buffering)
-                {
-                    // 保持既有 reset 暂存/phase3 flush 语义；暂存成功不是 SDK 接受。
-                    if (BroadcastWorldPacket(packet)) kickAudio.kickableKickAudioBuffered += count;
-                    else kickableKickAudioSendNotConnected += count;
-                    return;
-                }
-                KickableKickAudioPending pending = new KickableKickAudioPending {
-                    records = records, count = count, packet = packet };
-                if (TransportReady)
-                    foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
-                        if (pair.Value.assignedSlot > 0 && pair.Value.lastRx < PeerTimeout && PeerSendable(pair.Key))
-                            pending.targets.Add(pair.Key);
-                if (pending.targets.Count == 0)
-                {
-                    kickableKickAudioSendNotConnected += count;
-                    return;
-                }
-                kickableKickAudioPending = pending;
-            }
-            KickableKickAudioPending batch = kickableKickAudioPending;
-            for (int i = batch.targets.Count - 1; i >= 0; i--)
-            {
-                PeerHandle target = batch.targets[i];
-                Peer peer;
-                if (!peers.TryGetValue(target, out peer) || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout)
-                {
-                    kickableKickAudioSendNotConnected += batch.count;
-                    batch.targets.RemoveAt(i);
-                    continue;
-                }
-                if (!TransportReady || !PeerSendable(target)) continue;
-                kickAudio.kickableKickAudioSendAttempts += batch.count;
-                SendResult result = TrySendWorldPacketToPeer(batch.packet, target);
-                if (result == SendResult.Sent || result == SendResult.BufferConsumed)
-                {
-                    kickAudio.kickableKickAudioSent += batch.count;
-                    batch.targets.RemoveAt(i);
-                }
-                else if (result != SendResult.WouldBlock && result != SendResult.NotConnected)
-                    kickAudio.kickableKickAudioSendFailed += batch.count;
-            }
-            if (batch.targets.Count == 0) kickableKickAudioPending = null;
+            kickableAudioDelivery.Deliver(this);
         }
 
         private void HandleKickableKickAudio(byte[] data)

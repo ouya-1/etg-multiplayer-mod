@@ -1678,8 +1678,7 @@ namespace EtgMultiplayer
                 PlayerRunStats reviveRecord = GetRunStats(rescuer);
                 reviveRecord.revives++;
                 reviveRecord.revision++;
-                statsRevision++;
-                statsTimer = 0f;
+                combatProgress.RecordRevival();
             }
             if (slot == 0) ApplyLocalCoopRevival();
             BroadcastCoopLife();

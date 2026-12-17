@@ -570,7 +570,7 @@ namespace EtgMultiplayer
             currencyState.SetWalletRestored(true);
             currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch);
             pickupGrantAndIdentity.RestoreDropId(restore.snapshot.nextDrop);
-            nextHitSequence = restore.snapshot.hitSequence;
+            combatProgress.RestorePublishedHitSequence(restore.snapshot.hitSequence);
             localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);
             restore.player.DeathsThisRun = localVitals.deaths;
             RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);

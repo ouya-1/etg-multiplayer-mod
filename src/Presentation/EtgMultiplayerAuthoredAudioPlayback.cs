@@ -251,7 +251,7 @@ namespace EtgMultiplayer
                     catch
                     {
                         authoredAudioPlaybackFailures++;
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                     }
                 }
             }
@@ -502,7 +502,7 @@ namespace EtgMultiplayer
                 {
                     // A lifecycle frame for an emitter this side never built is not applicable
                     // here, and the receiver says so instead of letting it block the stream.
-                    authoredAudioDeliveryNeedsBaseline = true;
+                    authoredAudioBaselineDebt.RequireBaseline();
                     return ConsumeAuthoredAudioPlayback(stream, frame, held);
                 }
                 if (authoredAudioPlaybackEmitters.Count + authoredAudioPlaybackCleanup.Count
@@ -548,7 +548,7 @@ namespace EtgMultiplayer
                 // The emitter this side built no longer matches the frame's wire identity. The
                 // published contract keeps that frame where it is (it is not posted), and a held
                 // frame keeps its place the same way, so nothing is dropped here either.
-                authoredAudioDeliveryNeedsBaseline = true;
+                authoredAudioBaselineDebt.RequireBaseline();
                 if (held) ReholdAuthoredAudioPlayback(frame.EmitterLease, packet);
                 return false;
             }
@@ -709,7 +709,7 @@ namespace EtgMultiplayer
                         && !AuthoredAudioPlaybackRetry(attempted)
                         && HoldAuthoredAudioPlayback(stream, head, stuck)) DelayAuthoredAudioHold(head.EmitterLease);
                 }
-                authoredAudioDeliveryNeedsBaseline = true;
+                authoredAudioBaselineDebt.RequireBaseline();
                 EnsureAuthoredAudioDeliveryScope();
             }
             finally
@@ -769,7 +769,7 @@ namespace EtgMultiplayer
                     catch
                     {
                         lane.failures++;
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                     }
                 }
             }
@@ -825,7 +825,7 @@ namespace EtgMultiplayer
                 {
                     if (frame.Kind != AuthoredAudioDeliveryWire.Event && frame.Kind != AuthoredAudioDeliveryWire.Switch)
                     {
-                        authoredAudioDeliveryNeedsBaseline = true;
+                        authoredAudioBaselineDebt.RequireBaseline();
                         consumed = true;
                         return true;
                     }
@@ -850,7 +850,7 @@ namespace EtgMultiplayer
                 if (emitter.ownerLease != frame.OwnerLease || emitter.ownerId != frame.OwnerId
                     || emitter.guid != frame.Guid)
                 {
-                    authoredAudioDeliveryNeedsBaseline = true;
+                    authoredAudioBaselineDebt.RequireBaseline();
                     return false;
                 }
                 if (frame.Kind == AuthoredAudioDeliveryWire.End)
@@ -907,7 +907,7 @@ namespace EtgMultiplayer
             catch
             {
                 lane.failures++;
-                authoredAudioDeliveryNeedsBaseline = true;
+                authoredAudioBaselineDebt.RequireBaseline();
                 // Sticky consumption: once this frame committed to the native PostEvent it must
                 // never be re-posted, even if that call threw (a retry could double the sound).
                 // Failures before the commit stay retryable and hit the bounded head retry above.

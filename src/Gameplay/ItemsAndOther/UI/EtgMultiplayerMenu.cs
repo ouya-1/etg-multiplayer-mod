@@ -803,7 +803,7 @@ namespace EtgMultiplayer
             LobbyInputStyle(networkAddressInput);
             networkAddressInput.Pivot = dfPivotPoint.TopLeft;
             networkAddressInput.Padding = new RectOffset(12, 12, 9, 6);
-            networkAddressInput.MaxLength = 64;
+            networkAddressInput.MaxLength = LobbyPanelInputSessionCore.PanelAddressLimit;
             networkAddressInput.SelectOnFocus = true;
             networkAddressInput.Text = ipField;
             networkAddressInput.IsInteractive = true;
@@ -1153,7 +1153,7 @@ namespace EtgMultiplayer
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);
             helloTimer = 0f;
-            ipField = address.Trim();
+            lobbyPanelInput.RecordConnectionAddress(address);
             LogBoth("Connecting to " + ConnectionText(handle) + " over udp ...");
             return true;
         }

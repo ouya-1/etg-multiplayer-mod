@@ -10,6 +10,15 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class DrillRoomSentSequenceCore
+    {
+        private uint drillRoomSentSequence;
+
+        internal uint Current { get { return drillRoomSentSequence; } }
+        internal uint NextForEvent() { return unchecked(++drillRoomSentSequence); }
+        internal void ResetForRoomClear() { drillRoomSentSequence = 0; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private sealed class DrillTransitionContext
@@ -115,7 +124,9 @@ namespace EtgMultiplayer
         private readonly List<DrillRoomEvent> drillRoomHistory = new List<DrillRoomEvent>();
         private readonly List<DrillTransitionContext> drillRoomStates = new List<DrillTransitionContext>();
         private DrillRoomEvent? drillReplayCreation;
-        private uint drillRoomSentSequence, drillRoomAppliedSequence;
+        private readonly DrillRoomSentSequenceCore drillRoomSequence = new DrillRoomSentSequenceCore();
+        private uint drillRoomSentSequence { get { return drillRoomSequence.Current; } }
+        private uint drillRoomAppliedSequence;
 
         private void InstallDrillRoomHooks(Harmony harmony)
         {
@@ -228,7 +239,7 @@ namespace EtgMultiplayer
                 if (previous.ChestX == value.ChestX && previous.ChestY == value.ChestY
                     && previous.ChestZ == value.ChestZ && previous.ChestFlags == value.ChestFlags) return;
             }
-            value.Sequence = ++drillRoomSentSequence;
+            value.Sequence = drillRoomSequence.NextForEvent();
             context.LastChestState = value;
             if (value.Operation == DrillRoomOperation.ChestState && (flags & DrillChestFlags.InTarget) == 0
                 && (flags & DrillChestFlags.SourceRegistered) != 0) context.Completed = true;
@@ -322,7 +333,7 @@ namespace EtgMultiplayer
                     || (member.State & DrillParticipantState.InTarget) == 0 && !member.ReturnPending) continue;
                 DrillRoomEvent restore = context.LastChestState.Value;
                 restore.Operation = DrillRoomOperation.ParticipantRestore;
-                restore.Sequence = ++drillRoomSentSequence;
+                restore.Sequence = drillRoomSequence.NextForEvent();
                 restore.Slot = (byte)peer.assignedSlot;
                 restore.Participant = member.Identity;
                 restore.ParticipantState = member.State;
@@ -702,7 +713,8 @@ namespace EtgMultiplayer
             nextDrillChestRetry = 0f;
             activeDrillTransition = null;
             drillReplayCreation = null;
-            drillRoomSentSequence = drillRoomAppliedSequence = 0;
+            drillRoomAppliedSequence = 0;
+            drillRoomSequence.ResetForRoomClear();
         }
 
         static partial void OnDrillObstacleReinitialized(SpeculativeRigidbody obstacle);

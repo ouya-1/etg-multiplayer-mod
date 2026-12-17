@@ -23,10 +23,24 @@ namespace EtgMultiplayer
             public bool attempted, busy, consumed, inserted, random, completed, rejected, allowRandom, masteryAttempted;
         }
 
+        private sealed class PickupAcquisitionGenerationCore
+        {
+            private uint pickupAcquisitionGeneration;
+
+            public uint Capture() { return pickupAcquisitionGeneration; }
+
+            public bool Matches(uint captured) { return captured == pickupAcquisitionGeneration; }
+
+            public void InvalidateReceipts()
+            {
+                unchecked { pickupAcquisitionGeneration++; }
+            }
+        }
+
         [ThreadStatic] private static PickupAcquisition pickupAcquisition;
         private readonly Dictionary<PickupState, PickupAcquisition> pickupAcquisitions
             = new Dictionary<PickupState, PickupAcquisition>();
-        private uint pickupAcquisitionGeneration;
+        private readonly PickupAcquisitionGenerationCore pickupAcquisitionClock = new PickupAcquisitionGenerationCore();
         private bool pickupAcquisitionReady;
 
         private void InstallPickupAcquisitionHooks(Harmony harmony)
@@ -50,7 +64,7 @@ namespace EtgMultiplayer
         private bool PickupAcquisitionCurrent(PickupAcquisition attempt)
         {
             return Instance == this && sessionStarted && attempt.epoch == sessionEpoch
-                && attempt.generation == pickupAcquisitionGeneration
+                && pickupAcquisitionClock.Matches(attempt.generation)
                 && attempt.floor == (IsClient ? myFloor : hostFloorCounter)
                 && GameManager.HasInstance && ReferenceEquals(attempt.dungeon, GameManager.Instance.Dungeon)
                 && attempt.player != null && ReferenceEquals(attempt.inventory, attempt.player.inventory);
@@ -58,7 +72,7 @@ namespace EtgMultiplayer
 
         private void ClearPickupAcquisitions()
         {
-            pickupAcquisitionGeneration++;
+            pickupAcquisitionClock.InvalidateReceipts();
             pickupAcquisitions.Clear();
         }
 
@@ -85,7 +99,7 @@ namespace EtgMultiplayer
             {
                 if (pickupAcquisitions.Count >= 512) return false;
                 attempt = new PickupAcquisition { plugin = this, state = state, player = player,
-                    inventory = player.inventory, epoch = sessionEpoch, generation = pickupAcquisitionGeneration,
+                    inventory = player.inventory, epoch = sessionEpoch, generation = pickupAcquisitionClock.Capture(),
                     floor = IsClient ? myFloor : hostFloorCounter, dungeon = GameManager.Instance.Dungeon };
                 pickupAcquisitions.Add(state, attempt);
             }

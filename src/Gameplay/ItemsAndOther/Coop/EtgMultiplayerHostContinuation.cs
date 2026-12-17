@@ -452,7 +452,7 @@ namespace EtgMultiplayer
                 }
                 coopLifeReplication.BeginHostContinuation();
                 localVitalsCheckpoint.BeginHostContinuation();
-                statsRevision = 1;
+                combatProgress.BeginHostContinuation();
                 connectionState.SetLinkWithError(LinkState.Listening, "");
                 checkpointHandoff.ClearError();
                 LogBoth("Host continuation opened: epoch=" + epoch + " checkpoint=" + checkpoint.id

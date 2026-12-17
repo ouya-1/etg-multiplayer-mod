@@ -296,12 +296,12 @@ namespace EtgMultiplayer
             try
             {
                 CommitBirthGroupBatch(key, now, releaseUnprepared, ref frameCommitted);
-                queued = pendingTier0LeaseFlush;
+                queued = tier0LeaseFlush.CaptureAfterCommit();
             }
             finally
             {
                 deferTier0LeaseFlush = nested;
-                if (!nested) pendingTier0LeaseFlush = null;
+                tier0LeaseFlush.LeaveBirthBatch(nested);
             }
             // Only the client's current authority can receive lease queries.
             // A send can re-enter: finish the ledger and leave the batch first.
