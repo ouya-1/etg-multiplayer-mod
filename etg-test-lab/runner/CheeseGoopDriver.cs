@@ -15,6 +15,98 @@ public sealed partial class EtgLabDriver
         if (!goopRun.MoveNext()) Done();
     }
 
+    ulong goopCut;
+    static readonly string[] GoopParticles = { "m_fireSystem", "m_fireIntroSystem", "m_fireOutroSystem", "m_elecSystem" };
+
+    // Outside the measured window only. The native adapter removes neighbours, global ownership,
+    // burn clocks and dirty meshes on BOTH ends, without publishing thousands of new clear ops.
+    static bool GoopDry(EtgMultiplayerPlugin mod, object state, PlayerController p)
+    {
+        if ((int)Member(Member(state, "goopFloodPool"), "active") != 0
+            || (byte)Member(mod, "clientGoopBaselinePhase") != 0) return false;
+        bool dry = true;
+        var burns = (IDictionary)Member(state, "goopCellBurns");
+        var remove = typeof(EtgMultiplayerPlugin).GetMethod("GoopNativeRemoveCell", Instance);
+        foreach (var m in StaticReferenceManager.AllGoops)
+        {
+            if (m == null) continue;
+            var cells = (IDictionary)Member(m, "m_goopedCells");
+            if (cells.Count != 0)
+            {
+                dry = false;
+                foreach (var key in cells.Keys.Cast<IntVector2>().ToArray())
+                    CheckSyn((bool)remove.Invoke(mod, new object[] { m, key }), "native goop cleanup failed");
+            }
+            // Decay can leave oil clocks after the cell is gone. Only call the manager reset
+            // once empty: its bulk removal alone does not pass the client write gate.
+            if (burns.Count != 0)
+            {
+                dry = false;
+                typeof(EtgMultiplayerPlugin).GetMethod("ClearGoopNativeCells", Instance).Invoke(mod, new object[] { m });
+            }
+            // The lab references UnityEngine.CoreModule, not ParticleSystemModule.
+            foreach (string field in GoopParticles)
+            {
+                var fx = (UnityEngine.Object)Member(m, field);
+                if (fx == null || (int)Member(fx, "particleCount") == 0) continue;
+                dry = false;
+                fx.GetType().GetMethod("Clear", Type.EmptyTypes).Invoke(fx, null);
+            }
+            if ((bool)Member(m, "m_isPlayingFireAudio")) dry = false;
+        }
+        if (p.IsOnFire || p.CurrentFireMeterValue > 0)
+        {
+            p.IsOnFire = false;
+            p.CurrentFireMeterValue = 0;
+            dry = false;
+        }
+        return dry && burns.Count == 0 && DeadlyDeadlyGoopManager.allGoopPositionMap.Count == 0;
+    }
+
+    IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag)
+    {
+        object state = Member(mod, "goopState");
+        var cut = typeof(EtgMultiplayerPlugin).GetMethod("GoopCut", Instance);
+        for (int round = 0; ; ++round)
+        {
+            int serial = (int)PickupProbe("GroundActivity");
+            double since = SynNow;
+            float sim = BraveTime.ScaledTimeSinceStartup;
+            while (true)
+            {
+                CheckSyn(SynNow < sweepDeadline, tag + ": goop did not settle");
+                bool drained = role == "host"
+                    ? ((ICollection)Member(state, "goopBatch")).Count == 0
+                        && (ulong)Member(state, "goopDeferredLiveFrom") == 0 && !(bool)Member(state, "goopReplayJobActive")
+                    : ((ICollection)Member(state, "pendingGoopOps")).Count == 0
+                        && ((ICollection)Member(state, "goopUnresolvedOpIds")).Count == 0
+                        && !(bool)Member(state, "goopSnapshotRequired");
+                int now = (int)PickupProbe("GroundActivity");
+                if (!GoopDry(mod, state, p) || !drained || now != serial)
+                {
+                    serial = now;
+                    since = SynNow;
+                    sim = BraveTime.ScaledTimeSinceStartup;
+                }
+                else if (SynNow - since >= .65 && BraveTime.ScaledTimeSinceStartup - sim >= .65f) break;
+                yield return null;
+            }
+            // A quiet receive queue alone does not prove the final datagram has arrived.
+            goopCut = role == "host" ? (ulong)Member(state, "nextGoopOpId") - 1UL : (uint)cut.Invoke(mod, null);
+            string prefix = tag + ".dry." + round + ".";
+            OwnFile(prefix + role, goopCut.ToString(Invariant));
+            string other = role == "host" ? "client" : "host";
+            string peer;
+            while ((peer = PickupRead(prefix + other)) == null) yield return null;
+            if (peer != goopCut.ToString(Invariant)) continue;
+            // Both must retry the round if either side saw a straggler while waiting.
+            bool quiet = serial == (int)PickupProbe("GroundActivity") && GoopDry(mod, state, p);
+            OwnFile(prefix + "ready." + role, SynBool(quiet));
+            while ((peer = PickupRead(prefix + "ready." + other)) == null) yield return null;
+            if (quiet && peer == "true") yield break;
+        }
+    }
+
     IEnumerator GoopRounds(EtgMultiplayerPlugin mod, PlayerController p)
     {
         foreach (object tick in ReadClientSlot(mod)) yield return null;
@@ -40,8 +132,9 @@ public sealed partial class EtgLabDriver
                 if (test == 132) partner = inv.AddGunToInventory((Gun)PickupObjectDatabase.GetById(196), false);
                 p.stats.RecalculateStats(p,false,false);
             }
-            double due = SynNow + .65;
-            while (SynNow < due) yield return null;
+            foreach (object tick in GoopQuiet(mod, p, tag)) yield return null;
+            head += ",\"cut\":" + goopCut.ToString(Invariant);
+            double due;
             bool valid = !local || (gun != null && gun == p.CurrentGun && !before.Contains(gun)
                 && (int)EffectiveMethod.Invoke(mod,new object[]{gun}) == id
                 && p.ActiveExtraSynergies.Contains(132) == (test == 132));
@@ -69,11 +162,12 @@ public sealed partial class EtgLabDriver
             if (test == 196 && local && valid)
             {
                 // #196 is clipless. Follow PlayerController's key path even on a rejected reload.
+                bool unlit = (bool)PickupProbe("GroundUnlit");
                 bool full = gun.ClipShotsRemaining == gun.CurrentAmmo;
-                bool reload = gun.Reload();
-                bool dispatch = gun.OnReloadPressed != null;
+                bool reload = unlit && p.CurrentGun == gun && gun.Reload();
+                bool dispatch = unlit && p.CurrentGun == gun && gun.OnReloadPressed != null;
                 if (dispatch) gun.OnReloadPressed(p, gun, true);
-                EmitEvent("goop_key",head + ",\"full\":" + SynBool(full) + ",\"reload\":" + SynBool(reload)
+                EmitEvent("goop_key",head + ",\"unlit\":" + SynBool(unlit) + ",\"full\":" + SynBool(full) + ",\"reload\":" + SynBool(reload)
                     + ",\"pressed\":" + SynBool(dispatch) + "}");
             }
             foreach (object tick in RegressionBarrier(tag+".press")) yield return null;
@@ -88,5 +182,6 @@ public sealed partial class EtgLabDriver
             EmitEvent("goop_end",head + ",\"cleaned\":" + SynBool(inv.AllGuns.SequenceEqual(before)) + "}");
             foreach (object tick in RegressionBarrier(tag+".end")) yield return null;
         }
+        foreach (object tick in GoopQuiet(mod, p, "goop_final")) yield return null;
     }
 }

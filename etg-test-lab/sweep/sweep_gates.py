@@ -232,7 +232,7 @@ def validate_duo(run, rows, launcher_exit, scenario, *, require_launcher=True):
     return issues
 
 
-# Wave-2 desktop scenarios share the same runner/sequence contract. INVALID is
+# Wave-2 scenarios share the same runner/sequence contract. INVALID is
 # reserved for a failed setup (not a verdict on product behaviour).
 def po_status(issues):
     rank = {**RANK, "INVALID": 3}
@@ -257,10 +257,11 @@ def po_load(directory, scenario):
     except (ValueError, OSError, RecursionError) as exc:
         note(issues, "YELLOW" if isinstance(exc, FileNotFoundError) else "INVALID", f"run.json: {exc}")
         return {}, {r: [] for r in ROLES}, {r: {} for r in ROLES}, issues
-    if (run.get("scenario") != scenario or run.get("mode") != "desktop"
+    headless = scenario == "highlight" and run.get("mode") == "headless"
+    if (run.get("scenario") != scenario or (not headless and run.get("mode") != "desktop")
             or not integral(run.get("seed"), 1) or run.get("runnerError") not in ("", None)
             or not integral(run.get("residualEtgCount")) or run["residualEtgCount"]):
-        note(issues, "INVALID", "runner, seed, desktop or process cleanup")
+        note(issues, "INVALID", "runner, seed, mode or process cleanup")
     if not all(k in run for k in ("runnerError", "startedAtUtc", "finishedAtUtc", "candidateDll")):
         note(issues, "YELLOW", "incomplete runner receipt")
     for role in ROLES:
@@ -292,21 +293,24 @@ def po_load(directory, scenario):
             note(issues, "INVALID", f"{role}: wrong probe")
         if not start:
             continue
-        if not all(k in start for k in ("run", "receipt", "seed", "graphics", "width", "height", "fps",
-                                        "vSync", "players", "preset", "character", "difficulty", "mode", "gun",
-                                        "cpu", "gpu", "wire")):
+        required = ("run", "receipt", "seed", "graphics", "fps", "vSync", "players", "preset",
+                    "character", "difficulty", "mode", "gun", "cpu", "wire")
+        if not headless:
+            required += ("width", "height", "gpu")
+        if not all(k in start for k in required):
             note(issues, "YELLOW", f"{role}: incomplete setup")
             continue
+        display_ok = (start["graphics"] is False if headless else
+                      start["graphics"] is True and start["gpu"] and (start["width"], start["height"]) == (1280, 720))
         bits = str(start["receipt"]).split("|")
         scene = ["tt_cathedral", "4"] if scenario == "old_king_perf" else ["tt_castle", "1"]
         if (not re.fullmatch("[0-9a-f]{32}", str(start["run"])) or len(bits) != 6 or bits[:2] != scene
                 or not all(re.fullmatch(r"[1-9]\d*", bits[k]) for k in (2, 4, 5))
-                or not re.fullmatch(r"-?\d+", bits[3]) or start["graphics"] is not True
+                or not re.fullmatch(r"-?\d+", bits[3]) or not display_ok
                 or start["seed"] != run["seed"] or start["players"] != 2 or start["preset"] != 0
-                or not all(start[k] for k in ("cpu", "gpu", "difficulty"))
+                or not start["cpu"] or not start["difficulty"]
                 or start["character"] != ("Pilot" if role == "host" else "Soldier")
-                or not integral(start["gun"]) or (start["width"], start["height"], start["fps"], start["vSync"])
-                != (1280, 720, 60, 0)):
+                or not integral(start["gun"]) or (start["fps"], start["vSync"]) != (60, 0)):
             note(issues, "INVALID", f"{role}: identity/display/difficulty fixture")
     for k in ("run", "mode", "previousRun", "receipt", "seed", "wire", "cpu", "gpu", "difficulty"):
         if k in starts["host"] and k in starts["client"] and starts["host"][k] != starts["client"][k]:
@@ -401,6 +405,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     hits = [r for r in by_role[peer] if r["type"] == "client_sync_witness"]
     muzzle_routes = ("muzzle_lease", "muzzle_beam")
     muzzle_hits = [r for r in hits if r["payload"].get("route") in muzzle_routes]
+    leased = any(r["payload"]["route"] == "muzzle_lease" for r in muzzle_hits)
     fire = samples(peer, "fire", 0)
     # BSG fires on release. Keep the hold and first post-stop flight separate;
     # neither a retry nor the peer tail can supply the missing presentation.
@@ -433,6 +438,7 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
     if not integral(epoch, 1) or epoch > 2:
         warn("BAD_QUIET_EPOCH", red=True)
         epoch = 1
+    flight = fire + samples(peer, "drain", epoch)
     revoked = [r["payload"].get("epoch") for r in by_role[actor] if r["type"] == "quiet_revoked"]
     quiet = only(actor, "owner_quiet", epoch)
     settle = samples(actor, "settle", epoch)
@@ -485,14 +491,16 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             warn("CONTINUOUS_MUZZLE_UNBOUND", peer)
         # A non-drawing native shot is lifecycle evidence, NOT visual evidence.
         # Require the remote hand's actual drawable effect in addition to the shot.
-        if not muzzle_hits or end_sample.get("muzzleSeen") is not True:
+        if (not muzzle_hits or end_sample.get("muzzleSeen") is not True
+                or (leased and not any(x["payload"].get("continuous") is True
+                                       and integral(x["payload"].get("muzzle"), 1) for x in fire))):
             warn("CONTINUOUS_MUZZLE_UNSEEN", peer)
         elif tail_start and muzzle_hits[0]["seq"] >= tail_start["seq"]:
             warn("LATE_MUZZLE_ONLY", peer)
         else:
             proof["muzzle"] = dict(muzzle_hits[0]["payload"], seq=muzzle_hits[0]["seq"])
         source = end_sample.get("sourceShot")
-        native = [x for x in fire + samples(peer, "drain", epoch)
+        native = [x for x in flight
                   if type(source) is int and source != 0 and type(x["payload"].get("sourceShot")) is int
                   and x["payload"]["sourceShot"] == source
                   and x["payload"].get("gunBound") is True and integral(x["payload"].get("shadow"), 1)
@@ -529,11 +537,15 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             warn("DUPLICATE_REMOTE_WITNESS", peer, hit, True)
         seen.add(key)
         visuals.add(q["visualId"])
-    # The two continuous guns can have a non-drawing native projectile.
-    # Keep their independent muzzle checks and require its bound identity.
-    if gun in (177, 345) and not seen and "sourceShot" in proof:
+    # The probe retains one sourceShot for a non-drawing stream, not one per
+    # birth. A lease alongside discrete shots (e.g. #345) never excuses a gap.
+    non_drawing = gun in (177, 345) and not seen and all(
+        x["payload"].get(k) == 0 for x in flight for k in ("drawable", "shot77", "mesh79"))
+    if non_drawing and "sourceShot" in proof:
         seen.add(("shadow_projectile", proof["sourceShot"]["entityId"]))
-    proof["conservation"] = {"ownerBirths": births, "stopBirths": at_stop,
+    lease_only = non_drawing and leased
+    proof["conservation"] = {"mode": "muzzle_lease" if lease_only else "per_entity",
+                             "ownerBirths": births, "stopBirths": at_stop,
                              "remoteEntities": len(seen), "remoteVisuals": len(visuals)}
     if quiet and quiet["payload"].get("valid") is not True:
         warn("OWNER_BIRTHS_UNVERIFIED", actor, quiet)
@@ -543,12 +555,12 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         warn("SHOT_COUNT_UNPROVEN", actor)
     elif at_stop > births:
         warn("OWNER_BIRTH_COUNT_RESET", actor, quiet, True)
-    elif len(seen) != births:
-        warn("SHOT_COUNT_MISMATCH", peer, red=bool(seen))
+    elif not lease_only and len(seen) != births:
+        warn("SHOT_COUNT_MISMATCH", peer, red=bool(seen) or "sourceShot" in proof)
     elif visuals and len(visuals) < births:
         warn("REUSED_OR_DUPLICATE_REMOTE_VISUAL", peer)
     if integral(births, 1):
-        for row in fire + samples(peer, "drain", epoch):
+        for row in flight:
             counts = [row["payload"].get(k) for k in ("shadow", "shot77", "mesh79")]
             if all(integral(n) for n in counts) and sum(counts) > births:
                 warn("REMOTE_PEAK_EXCEEDS_BIRTHS", peer, row, True)

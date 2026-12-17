@@ -15,6 +15,7 @@ import analyze_highlight as highlight
 import analyze_old_king_perf as king
 import analyze_play_stutter as stutter
 import sweep_gates as gates
+import test_regression_5bugs as reg5
 
 
 def archive(files):
@@ -81,7 +82,7 @@ def outline_sample(stage, role):
     return r
 
 
-def duo(root, mode, mutate=None):
+def duo(root, mode, mutate=None, *, headless=False):
     scenario = "highlight" if mode in ("exercise", "reload") else "old_king_perf"
     old = scenario == "old_king_perf"
     run = dict(scenario=scenario, mode="desktop", seed=10, runnerError=None, residualEtgCount=0,
@@ -123,6 +124,12 @@ def duo(root, mode, mutate=None):
                 if stage == "flash_off":
                     add("po_flash", {"whenDisabled": True})
         add("driver_milestone", dict(stage="scenario_done", detail=scenario))
+        if headless:
+            run["mode"] = "headless"
+            event(stream, "po_start").update(graphics=False, gpu="", width=0, height=0)
+            for row in stream:
+                if row["type"] == "po_highlight":
+                    row["payload"].update(local=None, remote=None, warmMs=[])
         if mutate:
             mutate(role, stream, run)
         files[str(root / f"{role}.events.ndjson")] = "\n".join(map(json.dumps, stream)) + "\n"
@@ -230,9 +237,9 @@ class KingTests(unittest.TestCase):
 
 
 class HighlightTests(unittest.TestCase):
-    def score(self, change=None, reload_change=None):
-        files = duo(Path("one"), "exercise", change)
-        files.update(duo(Path("two"), "reload", reload_change))
+    def score(self, change=None, reload_change=None, *, headless=False):
+        files = duo(Path("one"), "exercise", change, headless=headless)
+        files.update(duo(Path("two"), "reload", reload_change, headless=headless))
         with archive(files):
             return highlight.analyze(Path("one"), Path("two"))
 
@@ -241,6 +248,30 @@ class HighlightTests(unittest.TestCase):
         self.assertEqual(result["status"], "GREEN", result["issues"])
         self.assertEqual(result["exercise"]["roles"]["host"]["warmP95Ms"], .2)
         self.assertEqual(highlight.color(3), [.55, .45 * .55, .7 * .55, 1.])
+
+    def test_headless_logic_only(self):
+        result = self.score(headless=True)
+        self.assertEqual(result["status"], "GREEN", result["issues"])
+        self.assertEqual(result["mode"], "headless")
+        self.assertIn("Not a pixel test", result["scope"])
+        self.assertNotIn("warmP95Ms", result["exercise"]["roles"]["host"])
+
+        def mixed(role, stream, run):
+            run["mode"] = "headless"
+            event(stream, "po_start")["graphics"] = False
+        self.assertEqual(self.score(reload_change=mixed)["status"], "INVALID")
+        self.assertEqual(self.score(lambda r, s, m: event(s, "po_start").update(graphics=False))["status"], "INVALID")
+
+    def test_headless_requires_logic_and_reload(self):
+        for stage, change in (("both_off", dict(team=True)), ("swap", dict(self=True)),
+                              ("flash_off", dict(self=True)), ("saved", dict(saved="11"))):
+            with self.subTest(stage=stage):
+                result = self.score(lambda r, s, m: event(s, "po_highlight", stage).update(change), headless=True)
+                self.assertEqual(result["status"], "RED")
+        result = self.score(lambda r, s, m: event(s, "po_flash").update(whenDisabled=False), headless=True)
+        self.assertEqual(result["status"], "INVALID")
+        result = self.score(reload_change=lambda r, s, m: event(s, "po_highlight").update(saved="11"), headless=True)
+        self.assertEqual(result["status"], "RED")
 
     def test_toggle_flash_stealth_down_recovery(self):
         for stage, field, value in (("reverse", "team", True), ("swap", "self", True),
@@ -401,6 +432,50 @@ def gun_rows(actor="host", births=2, hits=2):
 
 
 class ConservationTests(unittest.TestCase):
+    def leased(self, actor="host", births=21, gun=177):
+        rows = {r: reg5.numbered(r, [("client_sync_capability", reg5.READY), *reg5.gun_leg(r, gun, actor)])
+                for r in gates.ROLES}
+        for kind in ("gun_stop", "owner_quiet"):
+            event(rows[actor], kind)["births"] = births
+        return rows
+
+    def test_lease_not_one_witness_per_birth(self):
+        for actor, births in (("host", 21), ("client", 24)):
+            result = gates.grade_projectile_tail(self.leased(actor, births), 177, actor, regression=True)
+            self.assertEqual(result["status"], "GREEN", result["issues"])
+            count = result["witness"]["conservation"]
+            self.assertEqual((count["mode"], count["ownerBirths"], count["remoteEntities"]),
+                             ("muzzle_lease", births, 1))
+
+    def test_lease_requires_positive_continuous_fire(self):
+        for field, value in (("muzzle", 0), ("continuous", False)):
+            rows = self.leased()
+            next(r["payload"] for r in rows["client"] if r["payload"].get("phase") == "fire")[field] = value
+            result = gates.grade_projectile_tail(rows, 177, "host", regression=True)
+            self.assertEqual(result["status"], "YELLOW")
+            self.assertIn("CONTINUOUS_MUZZLE_UNSEEN", str(result["issues"]))
+
+    def test_lease_cannot_be_inferred_from_census(self):
+        rows = self.leased()
+        rows["client"] = [r for r in rows["client"] if r["type"] != "client_sync_witness"]
+        result = gates.grade_projectile_tail(rows, 177, "host", regression=True)
+        self.assertNotEqual(result["status"], "GREEN")
+        self.assertIn("CONTINUOUS_MUZZLE_UNSEEN", str(result["issues"]))
+
+    def test_lease_does_not_mask_discrete_loss(self):
+        for route in ("shot77", "shadow_projectile", None):
+            rows = self.leased(gun=345, births=7)
+            stream = [(r["type"], r["payload"]) for r in rows["client"]]
+            i = next(i for i, (kind, _) in enumerate(stream) if kind == "client_sync_witness")
+            if route:
+                stream.insert(i, ("client_sync_witness", dict(stream[i][1], route=route, entityId=1, visualId=-9)))
+            else:
+                next(p for _, p in stream if p.get("phase") == "fire")["drawable"] = 1
+            rows["client"] = reg5.numbered("client", stream)
+            result = gates.grade_projectile_tail(rows, 345, "host", regression=True)
+            self.assertEqual(result["status"], "RED")
+            self.assertIn("SHOT_COUNT_MISMATCH", str(result["issues"]))
+
     def test_both_directions(self):
         for role in gates.ROLES:
             result = gates.grade_projectile_tail(gun_rows(role), 10, role)

@@ -1,4 +1,4 @@
-"""Score real bound bodies/materials. Private preferences never cross the wire.
+"""Score highlight logic in both modes, plus bound bodies/materials on desktop.
 This is NOT a pixel test or a Unity Profiler allocation measurement.
 """
 import argparse
@@ -67,7 +67,7 @@ def check_body(body, slot, active, native, stage, local, label, issues):
     return body["body"], body["edge"], body["material"]
 
 
-def check_role(rows, role, reload, issues):
+def check_role(rows, role, reload, issues, *, headless=False):
     samples = [r for r in rows if r["type"] == "po_highlight"]
     required = ("reload",) if reload else STAGES
     names = [r["payload"].get("stage") for r in samples]
@@ -122,6 +122,14 @@ def check_role(rows, role, reload, issues):
         if (p["deaths"], p["revived"]) != ((1, 0) if stage == "down" else
                                            (1, 1) if stage in ("revived", "saved") else (0, 0)):
             note(issues, "RED", f"{at}: stale or repeated down/revive receipt")
+        if stage in ("saved", "reload"):
+            saved = result["saved"] = p.get("saved")
+            if not saved:
+                note(issues, "YELLOW", f"{at}: no serialized preference receipt")
+            elif saved != f"{int(self_on)}{int(team_on)}":
+                note(issues, "RED", f"{at}: persistence mismatch")
+        if headless:
+            continue
         ids = {}
         for side, local, enabled in (("local", True, self_on), ("remote", False, team_on)):
             slot = 0 if host == local else 1
@@ -135,13 +143,7 @@ def check_role(rows, role, reload, issues):
             previous[side] = identity
         if len(ids) == 2 and any(a == b for a, b in zip(ids["local"], ids["remote"])):
             note(issues, "RED", f"{at}: aliased local and remote binding")
-        if stage in ("saved", "reload"):
-            saved = result["saved"] = p.get("saved")
-            if not saved:
-                note(issues, "YELLOW", f"{at}: no serialized preference receipt")
-            elif saved != f"{int(self_on)}{int(team_on)}":
-                note(issues, "RED", f"{at}: persistence mismatch")
-    if not reload and "both_on" in series and "warm" in series:
+    if not headless and not reload and "both_on" in series and "warm" in series:
         a, b = series["both_on"], series["warm"]
         values = b.get("warmMs")
         if not isinstance(values, list) or any(not integral(p.get(k)) for p in (a, b)
@@ -165,19 +167,20 @@ def check_role(rows, role, reload, issues):
 def evaluate(path, reload=False):
     run, rows, starts, issues = po_load(path, "highlight")
     roles = {}
+    mode = run.get("mode")
     expected_mode = "reload" if reload else "exercise"
     for role in ROLES:
         if reload and not starts[role].get("previousRun"):
             note(issues, "YELLOW", f"{role}: missing source run")
         if "mode" in starts[role] and starts[role]["mode"] != expected_mode:
             note(issues, "INVALID", f"{role}: expected {expected_mode}")
-        roles[role] = check_role(rows[role], role, reload, issues)
+        roles[role] = check_role(rows[role], role, reload, issues, headless=mode == "headless")
     rooms = {r["room"] for stream in rows.values() for r in stream
              if r["type"] == "po_highlight" and isinstance(r.get("room"), str)}
     if len(rooms) > 1:
         note(issues, "INVALID", "unpaired room")
     return {"status": po_status(issues), "issues": issues, "roles": roles, "run": starts["host"].get("run"),
-            "previousRun": starts["host"].get("previousRun"),
+            "mode": mode, "previousRun": starts["host"].get("previousRun"),
             "candidate": run.get("candidateDll"), "seed": run.get("seed")}
 
 
@@ -193,16 +196,21 @@ def analyze(directory, reload_dir=None):
             note(issues, "INVALID", "reload did not use the measured first run")
         if first["run"] and first["run"] == second["run"]:
             note(issues, "INVALID", "same process run receipt")
+        if first["mode"] != second["mode"]:
+            note(issues, "INVALID", "reload used different runner mode")
         if (first["candidate"], first["seed"]) != (second["candidate"], second["seed"]):
             note(issues, "INVALID", "reload used different candidate or seed")
         for role in ROLES:
             old, new = first["roles"][role].get("saved"), second["roles"][role].get("saved")
             if old and new and old != new:
                 note(issues, "RED", f"{role}: serialized values changed on reload")
-    return {"status": po_status(issues), "issues": issues, "exercise": first, "reload": second,
-            "scope": "STRICT per-stage, desktop two-player materials only. Fresh isolated process imports two "
+    scope = ("headless logic only: toggles, swap, disable during flash and persistence; "
+             "no renderer, material or timing checks" if first["mode"] == "headless" else
+             "desktop two-player body, material and warm timing checks")
+    return {"status": po_status(issues), "mode": first["mode"], "issues": issues, "exercise": first, "reload": second,
+            "scope": f"STRICT per-stage, {scope}. Not a pixel test. Fresh isolated process imports two "
                      "saved UI keys then Config.Reload; not pre-Awake startup, F9 input, disconnect/reconnect, "
-                     "four-player pixels, or Unity Profiler allocation proof."}
+                     "four-player or Unity Profiler allocation proof."}
 
 
 def main():

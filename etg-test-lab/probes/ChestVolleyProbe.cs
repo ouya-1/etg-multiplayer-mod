@@ -91,6 +91,9 @@ public sealed partial class RuntimeDiffProbe
         p.cvFrames = 0;
         p.cvShots.Clear();
         p.cvFields = fields;
+        // Observe the same per-projectile callback as the driver's birth counter.
+        // LastProjectile's setter alone can miss the whole discharge on Mono.
+        if (local) gun.PostProcessProjectile += p.CvBirth;
         p.Add("volley_armed", fields + ",\"local\":" + Yes(local) + ",\"gunObject\":" + Num(gun.GetInstanceID()) + "}");
         return true;
     }
@@ -98,9 +101,15 @@ public sealed partial class RuntimeDiffProbe
     static void CvGenerated(Gun __instance, Projectile __0, bool __runOriginal)
     {
         var p = active;
-        if (p == null || p.cvFields == null || !__runOriginal || __instance != p.cvGun || __0 == null) return;
-        try { p.CvNative(__0); }
-        catch (Exception e) { p.Warn("volley_birth", e); }
+        if (p == null || p.cvFields == null || !__runOriginal || __instance != p.cvGun) return;
+        p.CvBirth(__0);
+    }
+
+    void CvBirth(Projectile projectile)
+    {
+        if (projectile == null) return;
+        try { CvNative(projectile); } // Both hooks may see the same live object.
+        catch (Exception e) { Warn("volley_birth", e); }
     }
 
     void CvNative(Projectile projectile)
@@ -251,6 +260,7 @@ public sealed partial class RuntimeDiffProbe
     internal static void CvClose()
     {
         var p = active;
+        if (p != null && p.cvLocal && p.cvGun != null) p.cvGun.PostProcessProjectile -= p.CvBirth;
         if (p == null || p.cvFields == null || !p.cvReady) throw new InvalidOperationException("Volley probe failed");
         p.CvSample();
         foreach (CvShot s in p.cvShots)

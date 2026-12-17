@@ -235,6 +235,35 @@ class VolleyContract(unittest.TestCase):
         self.assertEqual(len(result["cases"]), 12)
         self.assertEqual(sum(len(c["pairs"]) for c in result["cases"]), 18)
 
+    def test_trigger_counts_cannot_replace_actor_projectiles(self):
+        # Archive failure: all 18 callbacks counted, but only observers emitted shots.
+        logs = volley_logs()
+        for role, rows in logs.items():
+            for event in find(rows, "volley_shot", source="native"):
+                rows.remove(event)
+            for event in find(rows, "volley_census", actor=role):
+                event["payload"]["count"] = 0
+        cases = self.check(logs, "YELLOW")["cases"]
+        self.assertEqual(sum(c["observer"] for c in cases), 18)
+        for case in cases:
+            self.assertEqual(case["issues"], {"YELLOW": [f"native births 0/{case['expected']}"]})
+
+    def test_actor_duplicate_and_motion_evidence(self):
+        for actor in volley.ROLES:
+            tag = f"{actor}_241_with"
+            logs = volley_logs()
+            rows = logs[actor]
+            shot = find(rows, "volley_shot", caseId=tag)[0]
+            rows.insert(rows.index(shot), dict(shot))
+            find(rows, "volley_census", caseId=tag)[0]["payload"]["count"] += 1
+            self.check(logs, "RED")
+            for mutation, status in ((dict(moveX=0, moveY=0), "YELLOW"),
+                                     (dict(moveX=-1, moveY=0), "RED"),
+                                     (dict(visibleSamples=0), "RED"), (dict(retired=-1), "YELLOW")):
+                logs = volley_logs()
+                find(logs[actor], "volley_shot", caseId=tag)[0]["payload"].update(mutation)
+                self.check(logs, status)
+
     def test_two_or_three_to_one(self):
         for owner, peer in (("host", "client"), ("client", "host")):
             for item in (287, 241):

@@ -2,9 +2,11 @@
 param(
     [string]$CandidateDll = '',
     [ValidateRange(1,2147483647)][int]$Seed = 892748981,
-    [ValidateRange(1,3600)][int]$TimeoutSec = 180
+    [ValidateRange(1,3600)][int]$TimeoutSec = 180,
+    [ValidateSet('desktop','headless')][string]$Mode = 'desktop'
 )
 $ErrorActionPreference = 'Stop'
+$Mode = $Mode.ToLowerInvariant()
 $lab = Split-Path -Parent $PSScriptRoot
 $runner = Join-Path $lab 'run_e2e_duo.ps1'
 $stamp = 'highlight_' + [guid]::NewGuid().ToString('N')
@@ -14,7 +16,7 @@ $previousRun = $env:ETG_LAB_HIGHLIGHT_PREVIOUS
 
 function Invoke-Highlight([string]$Tag) {
     $out = Join-Path $lab "runs\$($stamp)_$Tag"
-    & $runner -Scenario highlight -Mode desktop -SkipCompare -CandidateDll $CandidateDll `
+    & $runner -Scenario highlight -Mode $Mode -SkipCompare -CandidateDll $CandidateDll `
         -Seed $Seed -TimeoutSec $TimeoutSec -OutDir $out | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "INVALID: duo exit $LASTEXITCODE ($out)" }
     $run = Get-Content -LiteralPath (Join-Path $out 'run.json') -Raw | ConvertFrom-Json
