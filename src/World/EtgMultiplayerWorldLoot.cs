@@ -557,21 +557,20 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient || room == null)
                 return room == null ? null : room.SpawnRoomRewardChest(chestCollection, pos);
-            bool previousAuthoring = plugin.authoringShrineChest;
-            byte previousPrefab = plugin.authoredShrineChestPrefab;
-            plugin.authoringShrineChest = true;
-            plugin.authoredShrineChestPrefab = 0;
+            EtgMultiplayerShrineChestCaptureCore capture = plugin.shrineChestCapture;
+            bool previousAuthoring = capture.IsAuthoring;
+            byte previousPrefab = capture.PrefabKind;
+            capture.Begin();
             Chest chest;
             byte kind;
             try
             {
                 chest = room.SpawnRoomRewardChest(chestCollection, pos);
-                kind = plugin.authoredShrineChestPrefab;
+                kind = capture.PrefabKind;
             }
             finally
             {
-                plugin.authoringShrineChest = previousAuthoring;
-                plugin.authoredShrineChestPrefab = previousPrefab;
+                capture.Restore(previousAuthoring, previousPrefab);
             }
             if (chest != null && kind >= 1 && kind <= 7 && GameManager.HasInstance && GameManager.Instance.RewardManager != null)
                 plugin.RecordBossRewardChest(ShrineChestPrefab(GameManager.Instance.RewardManager, kind), chest, chest.transform.position);
@@ -602,21 +601,20 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient || rewards == null)
                 return rewards == null ? null : rewards.SpawnRewardChestAt(position, overrideGunVsItemChance, excludedQuality);
-            bool previousAuthoring = plugin.authoringShrineChest;
-            byte previousPrefab = plugin.authoredShrineChestPrefab;
-            plugin.authoringShrineChest = true;
-            plugin.authoredShrineChestPrefab = 0;
+            EtgMultiplayerShrineChestCaptureCore capture = plugin.shrineChestCapture;
+            bool previousAuthoring = capture.IsAuthoring;
+            byte previousPrefab = capture.PrefabKind;
+            capture.Begin();
             Chest chest;
             byte kind;
             try
             {
                 chest = rewards.SpawnRewardChestAt(position, overrideGunVsItemChance, excludedQuality);
-                kind = plugin.authoredShrineChestPrefab;
+                kind = capture.PrefabKind;
             }
             finally
             {
-                plugin.authoringShrineChest = previousAuthoring;
-                plugin.authoredShrineChestPrefab = previousPrefab;
+                capture.Restore(previousAuthoring, previousPrefab);
             }
             if (chest != null && kind >= 1 && kind <= 7)
             {

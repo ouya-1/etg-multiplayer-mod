@@ -44,22 +44,29 @@ namespace EtgMultiplayer
             public ParticleSystem system;
             public TreadnaughtPresentationWire.Particle part;
         }
-        private readonly Dictionary<int, TreadnaughtOwner> treadnaughtOwners = new Dictionary<int, TreadnaughtOwner>();
-        private readonly Dictionary<int, TreadnaughtView> treadnaughtViews = new Dictionary<int, TreadnaughtView>();
-        private readonly List<int> treadnaughtIds = new List<int>();
-        private readonly Dictionary<ulong, TreadnaughtParticle> treadnaughtLocalParticles = new Dictionary<ulong, TreadnaughtParticle>();
-        private readonly List<TreadnaughtPresentationWire.Particle> treadnaughtLocalParts = new List<TreadnaughtPresentationWire.Particle>();
-        private readonly Dictionary<uint, tk2dSprite> treadnaughtSpriteSources = new Dictionary<uint, tk2dSprite>();
-        private readonly Dictionary<uint, tk2dSpriteCollectionData> treadnaughtSpriteCollections = new Dictionary<uint, tk2dSpriteCollectionData>();
-        private readonly Dictionary<uint, Material> treadnaughtSpriteMaterials = new Dictionary<uint, Material>();
-        private readonly List<uint> treadnaughtStaleSpriteKeys = new List<uint>();
-        private readonly TreadnaughtPresentationWire.Replay treadnaughtReplay = new TreadnaughtPresentationWire.Replay();
+
+        private sealed class TreadnaughtPresentationState
+        {
+            internal readonly Dictionary<int, TreadnaughtOwner> treadnaughtOwners = new Dictionary<int, TreadnaughtOwner>();
+            internal readonly Dictionary<int, TreadnaughtView> treadnaughtViews = new Dictionary<int, TreadnaughtView>();
+            internal readonly List<int> treadnaughtIds = new List<int>();
+            internal readonly Dictionary<ulong, TreadnaughtParticle> treadnaughtLocalParticles = new Dictionary<ulong, TreadnaughtParticle>();
+            internal readonly List<TreadnaughtPresentationWire.Particle> treadnaughtLocalParts = new List<TreadnaughtPresentationWire.Particle>();
+            internal readonly Dictionary<uint, tk2dSprite> treadnaughtSpriteSources = new Dictionary<uint, tk2dSprite>();
+            internal readonly Dictionary<uint, tk2dSpriteCollectionData> treadnaughtSpriteCollections = new Dictionary<uint, tk2dSpriteCollectionData>();
+            internal readonly Dictionary<uint, Material> treadnaughtSpriteMaterials = new Dictionary<uint, Material>();
+            internal readonly List<uint> treadnaughtStaleSpriteKeys = new List<uint>();
+            internal readonly TreadnaughtPresentationWire.Replay treadnaughtReplay = new TreadnaughtPresentationWire.Replay();
+            internal object treadnaughtGeneration = new object();
+            internal uint treadnaughtSequence;
+            internal float treadnaughtLogAt;
+            internal int treadnaughtTx, treadnaughtRx, treadnaughtApply, treadnaughtMissing, treadnaughtStale;
+            internal int treadnaughtFlyer, treadnaughtPop, treadnaughtParticles;
+        }
+
+        private readonly TreadnaughtPresentationState treadnaughtState = new TreadnaughtPresentationState();
+
         private static readonly FieldInfo TreadnaughtExhaust = AccessTools.Field(typeof(TankTreaderController), "m_exhaustParticleSystems");
-        private object treadnaughtGeneration = new object();
-        private uint treadnaughtSequence;
-        private float treadnaughtLogAt;
-        private int treadnaughtTx, treadnaughtRx, treadnaughtApply, treadnaughtMissing, treadnaughtStale;
-        private int treadnaughtFlyer, treadnaughtPop, treadnaughtParticles;
         [ThreadStatic] private static TreadnaughtOwner treadnaughtScope;
         [ThreadStatic] private static bool treadnaughtPoolScope;
 
@@ -88,13 +95,13 @@ namespace EtgMultiplayer
         }
         private void TreadnaughtRejected(string reason)
         {
-            if (++treadnaughtMissing <= 12) LogBoth("TREADNAUGHT-VISUAL missing=" + treadnaughtMissing + " reason=" + reason);
+            if (++treadnaughtState.treadnaughtMissing <= 12) LogBoth("TREADNAUGHT-VISUAL missing=" + treadnaughtState.treadnaughtMissing + " reason=" + reason);
         }
         private bool TreadnaughtCurrent(TreadnaughtOwner owner)
         {
             EnemyState state;
             return owner != null && !IsClient && hosting && sessionStarted && CanCreateEnemyDummies()
-                && object.ReferenceEquals(owner.generation, treadnaughtGeneration) && owner.floor == hostFloorCounter
+                && object.ReferenceEquals(owner.generation, treadnaughtState.treadnaughtGeneration) && owner.floor == hostFloorCounter
                 && !IsEnemyTombstoned(owner.id) && enemyStates.TryGetValue(owner.id, out state)
                 && state.actor == owner.actor && state.floor == owner.floor && owner.controller != null;
         }
@@ -105,12 +112,12 @@ namespace EtgMultiplayer
             TankTreaderController controller = state.actor.GetComponent<TankTreaderController>();
             if (controller == null) return null;
             TreadnaughtOwner owner;
-            if (treadnaughtOwners.TryGetValue(id, out owner) && owner.actor == state.actor
-                && owner.controller == controller && object.ReferenceEquals(owner.generation, treadnaughtGeneration)) return owner;
-            if (!treadnaughtOwners.ContainsKey(id) && treadnaughtOwners.Count >= TreadnaughtPresentationWire.MaxOwners)
+            if (treadnaughtState.treadnaughtOwners.TryGetValue(id, out owner) && owner.actor == state.actor
+                && owner.controller == controller && object.ReferenceEquals(owner.generation, treadnaughtState.treadnaughtGeneration)) return owner;
+            if (!treadnaughtState.treadnaughtOwners.ContainsKey(id) && treadnaughtState.treadnaughtOwners.Count >= TreadnaughtPresentationWire.MaxOwners)
             { TreadnaughtRejected("owner-capacity"); return null; }
-            treadnaughtOwners[id] = owner = new TreadnaughtOwner { id = id, actor = state.actor,
-                controller = controller, floor = state.floor, generation = treadnaughtGeneration };
+            treadnaughtState.treadnaughtOwners[id] = owner = new TreadnaughtOwner { id = id, actor = state.actor,
+                controller = controller, floor = state.floor, generation = treadnaughtState.treadnaughtGeneration };
             return owner;
         }
         private static void TreadnaughtPopIteratorPostfix(TankTreaderController __instance, ref IEnumerator __result)
@@ -217,7 +224,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || instance == null) return;
-            foreach (TreadnaughtOwner owner in plugin.treadnaughtOwners.Values)
+            foreach (TreadnaughtOwner owner in plugin.treadnaughtState.treadnaughtOwners.Values)
                 owner.sources.RemoveAll(delegate(TreadnaughtSource source) {
                     return source.instance == instance || source.sprite == null;
                 });
@@ -407,13 +414,13 @@ namespace EtgMultiplayer
                         || !object.ReferenceEquals(collection, sprite.Collection)) { TreadnaughtRejected("host-sprite-resource"); return; }
                     sprites.Add(part);
                 }
-            if (++treadnaughtSequence == 0) treadnaughtSequence++;
-            var frame = new TreadnaughtPresentationWire.Frame { Enemy = (ushort)owner.id, Sequence = treadnaughtSequence,
+            if (++treadnaughtState.treadnaughtSequence == 0) treadnaughtState.treadnaughtSequence++;
+            var frame = new TreadnaughtPresentationWire.Frame { Enemy = (ushort)owner.id, Sequence = treadnaughtState.treadnaughtSequence,
                 Particles = particles, Sprites = sprites.ToArray(), PathCount = (ushort)particles.Length };
             frame.PathHash = TreadnaughtPresentationWire.PathsHash(frame.Particles);
             byte[] packet = TreadnaughtPresentationWire.Encode(frame, ProtocolRevision);
             if (packet == null) { TreadnaughtRejected("host-invalid-frame"); return; }
-            if (BroadcastWorldPacket(packet)) { owner.sentAt = Time.unscaledTime; treadnaughtTx++; }
+            if (BroadcastWorldPacket(packet)) { owner.sentAt = Time.unscaledTime; treadnaughtState.treadnaughtTx++; }
         }
         private void HandleTreadnaughtPresentation(byte[] packet)
         {
@@ -422,13 +429,13 @@ namespace EtgMultiplayer
             if (!TreadnaughtPresentationWire.TryRead(packet, ProtocolRevision, out frame)
                 || IsEnemyTombstoned(frame.Enemy) || !enemyStates.TryGetValue(frame.Enemy, out state)
                 || state.actor == null || state.floor != myFloor) { TreadnaughtRejected("receive-owner-or-wire"); return; }
-            if (!treadnaughtReplay.Accept(frame, Time.unscaledTime, false)) return;
-            treadnaughtRx++;
+            if (!treadnaughtState.treadnaughtReplay.Accept(frame, Time.unscaledTime, false)) return;
+            treadnaughtState.treadnaughtRx++;
             TreadnaughtView view;
-            if (!treadnaughtViews.TryGetValue(frame.Enemy, out view) || view.actor != state.actor)
+            if (!treadnaughtState.treadnaughtViews.TryGetValue(frame.Enemy, out view) || view.actor != state.actor)
             {
                 DestroyTreadnaughtView(frame.Enemy);
-                treadnaughtViews[frame.Enemy] = new TreadnaughtView { actor = state.actor, floor = state.floor, generation = treadnaughtGeneration };
+                treadnaughtState.treadnaughtViews[frame.Enemy] = new TreadnaughtView { actor = state.actor, floor = state.floor, generation = treadnaughtState.treadnaughtGeneration };
             }
         }
         private static bool TreadnaughtMapContains(List<TreadnaughtParticle> map, ParticleSystem system)
@@ -464,28 +471,28 @@ namespace EtgMultiplayer
                 if (!view.particles.Contains(item.system)) view.particles.Add(item.system);
             if (map.Count != frame.PathCount)
             { HideTreadnaught(view); TreadnaughtRejected("client-particle-count"); return false; }
-            treadnaughtLocalParticles.Clear();
-            treadnaughtLocalParts.Clear();
+            treadnaughtState.treadnaughtLocalParticles.Clear();
+            treadnaughtState.treadnaughtLocalParts.Clear();
             foreach (TreadnaughtParticle item in map)
-            { treadnaughtLocalParticles[((ulong)item.part.Path << 16) | item.part.Component] = item; treadnaughtLocalParts.Add(item.part); }
-            if (TreadnaughtPresentationWire.PathsHash(treadnaughtLocalParts.ToArray()) != frame.PathHash)
+            { treadnaughtState.treadnaughtLocalParticles[((ulong)item.part.Path << 16) | item.part.Component] = item; treadnaughtState.treadnaughtLocalParts.Add(item.part); }
+            if (TreadnaughtPresentationWire.PathsHash(treadnaughtState.treadnaughtLocalParts.ToArray()) != frame.PathHash)
             { HideTreadnaught(view); TreadnaughtRejected("client-path-hash"); return false; }
             foreach (TreadnaughtPresentationWire.Particle part in frame.Particles)
             {
                 TreadnaughtParticle item;
-                if (!treadnaughtLocalParticles.TryGetValue(((ulong)part.Path << 16) | part.Component, out item) || item.part.Resource != part.Resource
+                if (!treadnaughtState.treadnaughtLocalParticles.TryGetValue(((ulong)part.Path << 16) | part.Component, out item) || item.part.Resource != part.Resource
                     || ((part.Flags & TreadnaughtPresentationWire.Active) != 0 && !item.system.gameObject.activeInHierarchy))
                 { HideTreadnaught(view); TreadnaughtRejected("client-particle-resource"); return false; }
             }
-            treadnaughtSpriteSources.Clear();
-            treadnaughtSpriteCollections.Clear();
-            treadnaughtSpriteMaterials.Clear();
+            treadnaughtState.treadnaughtSpriteSources.Clear();
+            treadnaughtState.treadnaughtSpriteCollections.Clear();
+            treadnaughtState.treadnaughtSpriteMaterials.Clear();
             foreach (TreadnaughtPresentationWire.Sprite part in frame.Sprites)
             {
                 tk2dSprite source; tk2dSpriteCollectionData collection; Material material;
                 if (!TreadnaughtResolveSprite(controller, part, out source, out collection, out material))
                 { HideTreadnaught(view); TreadnaughtRejected("client-sprite-resource"); return false; }
-                treadnaughtSpriteSources[part.Id] = source; treadnaughtSpriteCollections[part.Id] = collection; treadnaughtSpriteMaterials[part.Id] = material;
+                treadnaughtState.treadnaughtSpriteSources[part.Id] = source; treadnaughtState.treadnaughtSpriteCollections[part.Id] = collection; treadnaughtState.treadnaughtSpriteMaterials[part.Id] = material;
             }
             // Validate the entire snapshot before touching any view. On a rejected
             // resource, stop even previously managed emitters, never partially draw.
@@ -495,7 +502,7 @@ namespace EtgMultiplayer
             view.particles.Clear();
             foreach (TreadnaughtPresentationWire.Particle part in frame.Particles)
             {
-                ParticleSystem system = treadnaughtLocalParticles[((ulong)part.Path << 16) | part.Component].system;
+                ParticleSystem system = treadnaughtState.treadnaughtLocalParticles[((ulong)part.Path << 16) | part.Component].system;
                 bool active = (part.Flags & TreadnaughtPresentationWire.Active) != 0;
                 ParticleSystem.EmissionModule emission = system.emission;
                 emission.enabled = active && (part.Flags & TreadnaughtPresentationWire.Emission) != 0;
@@ -513,11 +520,11 @@ namespace EtgMultiplayer
                     sprite = go.AddComponent<tk2dSprite>();
                     sprite.renderer.enabled = false; view.sprites[part.Id] = sprite;
                 }
-                sprite.SetSprite(treadnaughtSpriteCollections[part.Id], part.Frame);
+                sprite.SetSprite(treadnaughtState.treadnaughtSpriteCollections[part.Id], part.Frame);
                 sprite.usesOverrideMaterial = (part.Flags & 8) != 0;
-                sprite.renderer.sharedMaterial = sprite.usesOverrideMaterial ? treadnaughtSpriteMaterials[part.Id] : sprite.CurrentSprite.materialInst;
+                sprite.renderer.sharedMaterial = sprite.usesOverrideMaterial ? treadnaughtState.treadnaughtSpriteMaterials[part.Id] : sprite.CurrentSprite.materialInst;
                 sprite.gameObject.layer = part.Layer;
-                sprite.ignoresTiltworldDepth = treadnaughtSpriteSources[part.Id].ignoresTiltworldDepth;
+                sprite.ignoresTiltworldDepth = treadnaughtState.treadnaughtSpriteSources[part.Id].ignoresTiltworldDepth;
                 sprite.transform.position = new Vector3(part.X, part.Y, part.Z);
                 sprite.transform.rotation = Quaternion.Euler(0, 0, part.Angle);
                 // PopHatchCR scales the detached flying hatch uniformly, not the pooled pop VFX.
@@ -530,21 +537,21 @@ namespace EtgMultiplayer
                 sprite.UpdateZDepthAttached(part.Z + part.Height, part.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = true;
             }
-            treadnaughtStaleSpriteKeys.Clear();
+            treadnaughtState.treadnaughtStaleSpriteKeys.Clear();
             foreach (uint key in view.sprites.Keys)
-                if (!treadnaughtSpriteSources.ContainsKey(key)) treadnaughtStaleSpriteKeys.Add(key);
-            for (int i = 0; i < treadnaughtStaleSpriteKeys.Count; i++)
+                if (!treadnaughtState.treadnaughtSpriteSources.ContainsKey(key)) treadnaughtState.treadnaughtStaleSpriteKeys.Add(key);
+            for (int i = 0; i < treadnaughtState.treadnaughtStaleSpriteKeys.Count; i++)
             {
-                uint key = treadnaughtStaleSpriteKeys[i];
+                uint key = treadnaughtState.treadnaughtStaleSpriteKeys[i];
                 DestroyTreadnaughtSprite(view.sprites[key]);
                 view.sprites.Remove(key);
                 view.meshes.Remove(key);
             }
             if (view.sequence != frame.Sequence)
             {
-                treadnaughtApply++; treadnaughtParticles += frame.Particles.Length;
+                treadnaughtState.treadnaughtApply++; treadnaughtState.treadnaughtParticles += frame.Particles.Length;
                 foreach (TreadnaughtPresentationWire.Sprite part in frame.Sprites)
-                    if (part.Kind == TreadnaughtPresentationWire.Flyer) treadnaughtFlyer++; else treadnaughtPop++;
+                    if (part.Kind == TreadnaughtPresentationWire.Flyer) treadnaughtState.treadnaughtFlyer++; else treadnaughtState.treadnaughtPop++;
                 view.sequence = frame.Sequence;
             }
             view.stale = false; return true;
@@ -570,9 +577,9 @@ namespace EtgMultiplayer
         private void DestroyTreadnaughtView(int id)
         {
             TreadnaughtView view;
-            if (treadnaughtViews.TryGetValue(id, out view))
+            if (treadnaughtState.treadnaughtViews.TryGetValue(id, out view))
             { HideTreadnaught(view); foreach (tk2dSprite sprite in view.sprites.Values) DestroyTreadnaughtSprite(sprite); }
-            treadnaughtViews.Remove(id);
+            treadnaughtState.treadnaughtViews.Remove(id);
         }
         private void TickTreadnaughtPresentation(float dt)
         {
@@ -581,26 +588,26 @@ namespace EtgMultiplayer
             if (!IsClient)
             {
                 if (!hosting) { ClearTreadnaughtPresentation(); return; }
-                if (!HasLiveBosses && treadnaughtOwners.Count == 0) return;
+                if (!HasLiveBosses && treadnaughtState.treadnaughtOwners.Count == 0) return;
                 foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
                     try { TrackTreadnaught(pair.Key, pair.Value); }
                     catch (Exception e) { TreadnaughtRejected("track-" + e.Message); }
-                treadnaughtIds.Clear();
-                treadnaughtIds.AddRange(treadnaughtOwners.Keys);
-                foreach (int id in treadnaughtIds)
+                treadnaughtState.treadnaughtIds.Clear();
+                treadnaughtState.treadnaughtIds.AddRange(treadnaughtState.treadnaughtOwners.Keys);
+                foreach (int id in treadnaughtState.treadnaughtIds)
                 {
-                    TreadnaughtOwner owner = treadnaughtOwners[id];
+                    TreadnaughtOwner owner = treadnaughtState.treadnaughtOwners[id];
                     if (!TreadnaughtCurrent(owner)) { DropTreadnaughtPresentation(id); continue; }
                     try { SampleTreadnaught(owner); }
                     catch (Exception e) { TreadnaughtRejected("sample-" + e.Message); }
                 }
             }
             else
-                foreach (KeyValuePair<ushort, TreadnaughtPresentationWire.Replay.Entry> pair in treadnaughtReplay.Entries)
+                foreach (KeyValuePair<ushort, TreadnaughtPresentationWire.Replay.Entry> pair in treadnaughtState.treadnaughtReplay.Entries)
                 {
                     TreadnaughtView view; EnemyState state;
-                    if (!treadnaughtViews.TryGetValue(pair.Key, out view)) continue;
-                    if (view.generation != treadnaughtGeneration || view.floor != myFloor || IsEnemyTombstoned(pair.Key)
+                    if (!treadnaughtState.treadnaughtViews.TryGetValue(pair.Key, out view)) continue;
+                    if (view.generation != treadnaughtState.treadnaughtGeneration || view.floor != myFloor || IsEnemyTombstoned(pair.Key)
                         || !enemyStates.TryGetValue(pair.Key, out state) || state.actor != view.actor || state.floor != myFloor)
                     { DestroyTreadnaughtView(pair.Key); continue; }
                     bool alive = state.visible && state.actor != null && state.actor.gameObject.activeInHierarchy
@@ -608,41 +615,41 @@ namespace EtgMultiplayer
                     if (!alive || !TreadnaughtPresentationWire.Fresh(pair.Value.At, Time.unscaledTime))
                     {
                         HideTreadnaught(view);
-                        if (!view.stale) { view.stale = true; treadnaughtStale++; }
+                        if (!view.stale) { view.stale = true; treadnaughtState.treadnaughtStale++; }
                         continue;
                     }
                     if (!view.stale && view.sequence == pair.Value.Frame.Sequence) continue;
                     try { DrawTreadnaught(pair.Key, view, pair.Value.Frame); }
                     catch (Exception e) { HideTreadnaught(view); TreadnaughtRejected("draw-" + e.Message); }
                 }
-            if (verboseLogs && Time.unscaledTime >= treadnaughtLogAt && (treadnaughtTx + treadnaughtRx + treadnaughtMissing > 0))
+            if (verboseLogs && Time.unscaledTime >= treadnaughtState.treadnaughtLogAt && (treadnaughtState.treadnaughtTx + treadnaughtState.treadnaughtRx + treadnaughtState.treadnaughtMissing > 0))
             {
-                treadnaughtLogAt = Time.unscaledTime + 1;
-                LogBoth("TREADNAUGHT-VISUAL tx=" + treadnaughtTx + " rx=" + treadnaughtRx + " apply=" + treadnaughtApply
-                    + " missing=" + treadnaughtMissing + " stale=" + treadnaughtStale + " flyer=" + treadnaughtFlyer
-                    + " pop=" + treadnaughtPop + " particles=" + treadnaughtParticles);
+                treadnaughtState.treadnaughtLogAt = Time.unscaledTime + 1;
+                LogBoth("TREADNAUGHT-VISUAL tx=" + treadnaughtState.treadnaughtTx + " rx=" + treadnaughtState.treadnaughtRx + " apply=" + treadnaughtState.treadnaughtApply
+                    + " missing=" + treadnaughtState.treadnaughtMissing + " stale=" + treadnaughtState.treadnaughtStale + " flyer=" + treadnaughtState.treadnaughtFlyer
+                    + " pop=" + treadnaughtState.treadnaughtPop + " particles=" + treadnaughtState.treadnaughtParticles);
             }
         }
         private void DropTreadnaughtPresentation(int id)
         {
             TreadnaughtOwner owner;
-            if (treadnaughtOwners.TryGetValue(id, out owner)) owner.sources.Clear();
-            treadnaughtOwners.Remove(id); DestroyTreadnaughtView(id);
-            if (id >= 0 && id <= ushort.MaxValue) treadnaughtReplay.Remove((ushort)id);
+            if (treadnaughtState.treadnaughtOwners.TryGetValue(id, out owner)) owner.sources.Clear();
+            treadnaughtState.treadnaughtOwners.Remove(id); DestroyTreadnaughtView(id);
+            if (id >= 0 && id <= ushort.MaxValue) treadnaughtState.treadnaughtReplay.Remove((ushort)id);
         }
         private void ClearTreadnaughtPresentation()
         {
-            treadnaughtIds.Clear();
-            treadnaughtIds.AddRange(treadnaughtViews.Keys);
-            foreach (int id in treadnaughtIds) DestroyTreadnaughtView(id);
-            foreach (TreadnaughtOwner owner in treadnaughtOwners.Values) owner.sources.Clear();
-            treadnaughtOwners.Clear(); treadnaughtReplay.Clear(); treadnaughtGeneration = new object();
-            treadnaughtLocalParticles.Clear();
-            treadnaughtLocalParts.Clear();
-            treadnaughtSpriteSources.Clear();
-            treadnaughtSpriteCollections.Clear();
-            treadnaughtSpriteMaterials.Clear();
-            treadnaughtStaleSpriteKeys.Clear();
+            treadnaughtState.treadnaughtIds.Clear();
+            treadnaughtState.treadnaughtIds.AddRange(treadnaughtState.treadnaughtViews.Keys);
+            foreach (int id in treadnaughtState.treadnaughtIds) DestroyTreadnaughtView(id);
+            foreach (TreadnaughtOwner owner in treadnaughtState.treadnaughtOwners.Values) owner.sources.Clear();
+            treadnaughtState.treadnaughtOwners.Clear(); treadnaughtState.treadnaughtReplay.Clear(); treadnaughtState.treadnaughtGeneration = new object();
+            treadnaughtState.treadnaughtLocalParticles.Clear();
+            treadnaughtState.treadnaughtLocalParts.Clear();
+            treadnaughtState.treadnaughtSpriteSources.Clear();
+            treadnaughtState.treadnaughtSpriteCollections.Clear();
+            treadnaughtState.treadnaughtSpriteMaterials.Clear();
+            treadnaughtState.treadnaughtStaleSpriteKeys.Clear();
             // Keep the monotonic watermark across a transient dummy/session gate.
             // The world envelope already separates worlds; a local Clear must not
             // make same-world peers reject every subsequent low sequence.

@@ -34,25 +34,56 @@ namespace EtgMultiplayer
         private string steamLastEnterDetail = "none";
         private string steamError = "";
         private string steamAvailabilityReason = "";
-        private float steamNextStatusAt;
-        // R13.2：`+connect_lobby` 的冷启动打算（游戏外点"加入游戏"）、房间成员列表缓存、
-        // 以及给玩家看的一次性提示。三者都只在菜单/覆盖层读，不参与任何权威判定。
-        private string steamColdStartLobby = "";
-        private bool steamColdStartQueued;
+
+        private sealed class SteamBridgeState
+        {
+            internal float steamNextStatusAt;
+            // R13.2：`+connect_lobby` 的冷启动打算（游戏外点"加入游戏"）、房间成员列表缓存、
+            // 以及给玩家看的一次性提示。三者都只在菜单/覆盖层读，不参与任何权威判定。
+            internal string steamColdStartLobby = "";
+            internal bool steamColdStartQueued;
+            internal int steamRosterCount;
+            internal List<SteamRosterMember> steamRosterMembers = new List<SteamRosterMember>();
+            internal string steamNoticeShownFor = "";
+            // 回调句柄：装一次、卸一次（计划 16.3 "Leave 释放回调/owned 状态"）。
+            internal Callback<GameLobbyJoinRequested_t> steamJoinRequested;
+            internal Callback<LobbyChatUpdate_t> steamChatUpdate;
+            internal Callback<P2PSessionRequest_t> steamSessionRequest;
+            internal Callback<P2PSessionConnectFail_t> steamSessionFail;
+            internal string pendingSteamMenuAction = "";
+            internal bool steamProbeRequestFlag, steamProbeRequestChecked;
+            internal float steamAvailabilityRetryAt;
+            internal readonly SteamRelayWarmup steamRelayWarmup = new SteamRelayWarmup();
+            internal bool steamStartupChecked;
+            internal string steamProbeStage = "idle";
+            internal float steamProbeTimer;
+            internal long steamProbeStep;
+            internal bool steamProbeDone;
+            internal string steamProbeLobby = "";
+            internal readonly List<string> steamProbeLines = new List<string>();
+            internal SteamP2PTransport steamProbeTransport;
+            internal string steamSocketsDetail = "";
+            internal string steamSocketsProbeSummary = "";
+            internal double steamLastFlowAt = -1d;
+            internal long steamCallbackGaps;
+            internal double steamWorstCallbackGapSeconds;
+            // R01：泵故障的全局闩锁。一旦置位，本进程内不再自动安装 Sockets 后端——重装只会拿到
+            // 同一个损坏状态并再次失败，形成每帧卸载/重装抖动。只有显式用户动作
+            // `RetryFaultedSteamSockets()`（或重启 Mod）才能清除。普通远端断开**不**设置它。
+            internal bool steamSocketsFaulted;
+            // 好友从游戏外加入（好友列表/邀请/`+connect_lobby`）时不经过网络菜单，所以
+            // "连接成功后进前厅"这一步必须由 Steam 这条链自己完成，否则玩家连上了却停在主菜单。
+            internal float steamClientEnterAt = -1f;
+            internal bool steamHostReadyLogged;
+        }
+
+        private readonly SteamBridgeState steamBridgeState = new SteamBridgeState();
+
         private string steamRosterText = "";
-        private int steamRosterCount;
-        private List<SteamRosterMember> steamRosterMembers = new List<SteamRosterMember>();
         private float steamRosterAt = -1f;
         private string steamNotice = "";
         private float steamNoticeUntil;
-        private string steamNoticeShownFor = "";
-
-        // 回调句柄：装一次、卸一次（计划 16.3 "Leave 释放回调/owned 状态"）。
-        private Callback<GameLobbyJoinRequested_t> steamJoinRequested;
         private readonly SteamRoomPresence steamRoomPresence = new SteamRoomPresence();
-        private Callback<LobbyChatUpdate_t> steamChatUpdate;
-        private Callback<P2PSessionRequest_t> steamSessionRequest;
-        private Callback<P2PSessionConnectFail_t> steamSessionFail;
 
         // 诊断读数：谁被派发了、谁迟到了、谁被拒了。前四项一起构成"回调泵真的在跑"的证据。
         public long steamCallbacks, steamCreateResults, steamEnterResults, steamInvites;
@@ -64,12 +95,6 @@ namespace EtgMultiplayer
         public long steamUnexpectedPeers;
 
         private static readonly string[] SteamProbeArgs = new string[] { "-etgm-steam-probe" };
-
-        private string pendingSteamMenuAction = "";
-        private bool steamProbeRequestFlag, steamProbeRequestChecked;
-        private float steamAvailabilityRetryAt;
-        private readonly SteamRelayWarmup steamRelayWarmup = new SteamRelayWarmup();
-        private bool steamStartupChecked;
         private readonly SteamLobbyCalls<LobbyCreated_t> steamPendingCreates = new SteamLobbyCalls<LobbyCreated_t>();
         private readonly SteamLobbyCalls<LobbyEnter_t> steamPendingJoins = new SteamLobbyCalls<LobbyEnter_t>();
 
@@ -140,13 +165,6 @@ namespace EtgMultiplayer
             }
         }
         private float steamOperationDeadline;
-        private string steamProbeStage = "idle";
-        private float steamProbeTimer;
-        private long steamProbeStep;
-        private bool steamProbeDone;
-        private string steamProbeLobby = "";
-        private readonly List<string> steamProbeLines = new List<string>();
-        private SteamP2PTransport steamProbeTransport;
 
         // ---- SteamNetworkingSockets 后端（计划 6.1）-------------------------
         // bridge 模块与它的 context 由 Mod 持有：加载时校验受信根目录、PE 架构、build stamp 与全部
@@ -156,8 +174,6 @@ namespace EtgMultiplayer
         private SteamSocketsNative steamSocketsNative;
         private ulong steamSocketsContextToken;
         private string steamSocketsFailure = "";
-        private string steamSocketsDetail = "";
-        private string steamSocketsProbeSummary = "";
         private bool pendingSteamRemovedReturnToMenu;
         // 计划 6.2–6.6：Sockets 会话流程的记账。虚拟端口是**两端约定值**、不是 UDP 端口
         // （bridge 头文件写明它不参与 UDP 绑定），本端固定 17（计划 6.2 的建议值）。
@@ -187,9 +203,6 @@ namespace EtgMultiplayer
         private ulong steamSocketsAttemptHost;
         private ulong steamSocketsBoundHost;
         private PeerHandle steamSocketsBoundPeer;
-        private double steamLastFlowAt = -1d;
-        private long steamCallbackGaps;
-        private double steamWorstCallbackGapSeconds;
         // 计划 7.3 第 6 条：帧停顿（地图加载占住主线程）不算网络超时，但只把判定往后顺延**停顿本身**
         // 的时长，不会把真故障无限期藏起来。
         private double steamTimeoutGraceUntil;
@@ -200,15 +213,11 @@ namespace EtgMultiplayer
         private long steamSocketsIncomingRefused;
         private long steamSocketsAttemptsStarted;
         private long steamSocketsStaleEvents;
-        // R01：泵故障的全局闩锁。一旦置位，本进程内不再自动安装 Sockets 后端——重装只会拿到
-        // 同一个损坏状态并再次失败，形成每帧卸载/重装抖动。只有显式用户动作
-        // `RetryFaultedSteamSockets()`（或重启 Mod）才能清除。普通远端断开**不**设置它。
-        private bool steamSocketsFaulted;
 
         // 计划 6.1 第 1 步的读数缓存（只读探测，无副作用）＋"bridge/context 是否装好"的唯一判据。
         internal bool SteamSocketsBackendReady
         {
-            get { return !steamSocketsFaulted && steamSocketsNative != null && steamSocketsNative.IsLoaded && steamSocketsContextToken != 0UL; }
+            get { return !steamBridgeState.steamSocketsFaulted && steamSocketsNative != null && steamSocketsNative.IsLoaded && steamSocketsContextToken != 0UL; }
         }
 
         // ---- 可用性（不触发 Init）-----------------------------------------
@@ -325,8 +334,8 @@ namespace EtgMultiplayer
             {
                 steamAvailabilityReason = SteamGameBridge.InstallFailure;
                 steamSocketsFailure = "bridge-load:" + failure;
-                steamSocketsDetail = error == null ? "" : error;
-                throw new InvalidOperationException(steamSocketsFailure + ":" + steamSocketsDetail);
+                steamBridgeState.steamSocketsDetail = error == null ? "" : error;
+                throw new InvalidOperationException(steamSocketsFailure + ":" + steamBridgeState.steamSocketsDetail);
             }
             steamSocketsNative = native;
             try
@@ -340,7 +349,7 @@ namespace EtgMultiplayer
                 EgmNetProbeResult probe = new EgmNetProbeResult();
                 // `structSize` 由包装层自己填（与 `OpenContext` 同一约定），这里不重复算。
                 int probeResult = native.ProbeCapabilities(ownSteamId, out probe);
-                steamSocketsProbeSummary = "stage=" + probe.failureStage
+                steamBridgeState.steamSocketsProbeSummary = "stage=" + probe.failureStage
                     + " sockets=" + SteamSocketsNativeText.Read(probe.socketsInterfaceAcquired_Text)
                     + " utils=" + SteamSocketsNativeText.Read(probe.utilsInterfaceAcquired_Text)
                     + " identity=" + probe.localIdentityMatchesGame
@@ -349,8 +358,8 @@ namespace EtgMultiplayer
                 if (probeResult != (int)EgmNetResult.EGMT_OK)
                 {
                     steamSocketsFailure = "bridge-probe:" + SteamSocketsNative.DescribeResult(probeResult);
-                    steamSocketsDetail = SteamSocketsNativeText.Read(probe.detail);
-                    throw new InvalidOperationException(steamSocketsFailure + ":" + steamSocketsDetail);
+                    steamBridgeState.steamSocketsDetail = SteamSocketsNativeText.Read(probe.detail);
+                    throw new InvalidOperationException(steamSocketsFailure + ":" + steamBridgeState.steamSocketsDetail);
                 }
 
                 // ②context：bridge 绑定并校验**游戏已经初始化**的 runtime（本 Mod 不调 Init/Shutdown）。
@@ -359,15 +368,15 @@ namespace EtgMultiplayer
                 if (openResult != (int)EgmNetResult.EGMT_OK)
                 {
                     steamSocketsFailure = "bridge-open:" + SteamSocketsNative.DescribeResult(openResult);
-                    steamSocketsDetail = "stage=" + info.failureStage + " "
+                    steamBridgeState.steamSocketsDetail = "stage=" + info.failureStage + " "
                         + SteamSocketsNativeText.Read(info.detail);
-                    throw new InvalidOperationException(steamSocketsFailure + ":" + steamSocketsDetail);
+                    throw new InvalidOperationException(steamSocketsFailure + ":" + steamBridgeState.steamSocketsDetail);
                 }
                 steamSocketsContextToken = info.contextToken;
                 if (steamSocketsContextToken == 0UL)
                 {
                     steamSocketsFailure = "bridge-open: the bridge reported OK without a context token";
-                    steamSocketsDetail = "";
+                    steamBridgeState.steamSocketsDetail = "";
                     throw new InvalidOperationException(steamSocketsFailure);
                 }
 
@@ -380,12 +389,12 @@ namespace EtgMultiplayer
                 if (warmResult != (int)EgmNetResult.EGMT_OK)
                 {
                     steamSocketsFailure = "bridge-relay:" + SteamSocketsNative.DescribeResult(warmResult);
-                    steamSocketsDetail = "";
+                    steamBridgeState.steamSocketsDetail = "";
                     throw new InvalidOperationException(steamSocketsFailure);
                 }
 
                 steamSocketsFailure = "";
-                steamSocketsDetail = "";
+                steamBridgeState.steamSocketsDetail = "";
                 LogBoth("Steam sockets backend installed: bridge=" + native.ModulePath
                     + " build=" + native.BuildId + " sdk=" + native.SdkHeaderId
                     + " context=" + steamSocketsContextToken
@@ -393,7 +402,7 @@ namespace EtgMultiplayer
                     + " utils=" + SteamSocketsNativeText.Read(info.utilsInterfaceAcquired)
                     + " callback=" + info.callbackDeliveryMode + " queue=" + info.queueCapacity
                     + " relay=" + relayAvailability + " auth=" + authenticationAvailability
-                    + " probe[" + steamSocketsProbeSummary + "]");
+                    + " probe[" + steamBridgeState.steamSocketsProbeSummary + "]");
             }
             catch
             {
@@ -446,7 +455,7 @@ namespace EtgMultiplayer
                     }
                     catch (Exception error)
                     {
-                        steamSocketsFaulted = true;
+                        steamBridgeState.steamSocketsFaulted = true;
                         steamError = error.Message;
                     }
                     steamSocketsContextToken = 0UL;
@@ -455,7 +464,7 @@ namespace EtgMultiplayer
                 catch (Exception error) { steamError = error.Message; }
                 steamSocketsNative = null;
             }
-            steamSocketsProbeSummary = "";
+            steamBridgeState.steamSocketsProbeSummary = "";
         }
 
         // ---- 计划 6.2–6.6：Sockets 的会话流程 -------------------------------
@@ -615,13 +624,13 @@ namespace EtgMultiplayer
             // 计划 7.3（d）：把"回调间隔"与"业务心跳/网络状态"分开记。长时间没有 tick（地图加载、
             // 主线程卡顿）不是网络事件：这里只累计读数，并把超时判定顺延**停顿本身**的时长。
             double flowNow = Time.realtimeSinceStartup;
-            if (steamLastFlowAt >= 0d)
+            if (steamBridgeState.steamLastFlowAt >= 0d)
             {
-                double gap = flowNow - steamLastFlowAt;
+                double gap = flowNow - steamBridgeState.steamLastFlowAt;
                 if (gap > SteamCallbackStallSeconds)
                 {
-                    steamCallbackGaps++;
-                    if (gap > steamWorstCallbackGapSeconds) steamWorstCallbackGapSeconds = gap;
+                    steamBridgeState.steamCallbackGaps++;
+                    if (gap > steamBridgeState.steamWorstCallbackGapSeconds) steamBridgeState.steamWorstCallbackGapSeconds = gap;
                     double defer = gap > SteamSocketsConnectTimeoutSeconds
                         ? SteamSocketsConnectTimeoutSeconds : gap;
                     double grace = flowNow + defer;
@@ -631,7 +640,7 @@ namespace EtgMultiplayer
                         + defer.ToString("0.00", CultureInfo.InvariantCulture) + "s.");
                 }
             }
-            steamLastFlowAt = flowNow;
+            steamBridgeState.steamLastFlowAt = flowNow;
             steamSocketsTransport.PumpEvents();
             // R01：泵失败必须在这里结束会话。旧实现只把错误留在 adapter 的 lastError 里，
             // 上层会继续等满 20 秒连接超时（审查 W01 的观察点：-10 被静默吞掉）。
@@ -640,7 +649,7 @@ namespace EtgMultiplayer
                 string error = steamSocketsTransport.LastError;
                 // 闩锁必须**先**置位：Leave/Uninstall 会让本帧后续的自动安装检查重新触发，
                 // 不先挡住就会立刻重装、重装后又泵出同一个故障，形成抖动循环。
-                steamSocketsFaulted = true;
+                steamBridgeState.steamSocketsFaulted = true;
                 bool hadLobby = steamLobby != null;
                 LeaveSteamLobby("sockets-pump-failed");
                 if (!hadLobby)
@@ -1010,11 +1019,11 @@ namespace EtgMultiplayer
         private static void SteamManagerAwakePostfix(bool ___m_bInitialized)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (___m_bInitialized && plugin != null && !plugin.steamSocketsFaulted &&
+            if (___m_bInitialized && plugin != null && !plugin.steamBridgeState.steamSocketsFaulted &&
                 (!plugin.steamBridgeInstalled || (plugin.steamLobby != null && !plugin.steamLobby.SteamEntryAvailable
                     && plugin.steamAvailabilityReason != "bridge-install-failed"
                     && plugin.steamAvailabilityReason != SteamGameBridge.InstallFailure)))
-                plugin.steamAvailabilityRetryAt = 0f;
+                plugin.steamBridgeState.steamAvailabilityRetryAt = 0f;
         }
 
         private void InstallSteamBridge()
@@ -1022,7 +1031,7 @@ namespace EtgMultiplayer
             if (steamBridgeInstalled) return;
             // R01：闩锁存在时任何安装入口都直接拒绝（含菜单、探测、5 秒重试），
             // 唯一例外是 `RetryFaultedSteamSockets()` 先清闩锁再调用。
-            if (steamSocketsFaulted)
+            if (steamBridgeState.steamSocketsFaulted)
             {
                 steamError = "Steam sockets backend is faulted; an explicit retry or a mod reload is required.";
                 SetSteamEvent("sockets-faulted");
@@ -1041,9 +1050,9 @@ namespace EtgMultiplayer
             }
             try
             {
-                steamJoinRequested = Callback<GameLobbyJoinRequested_t>.Create(OnSteamGameLobbyJoinRequested);
+                steamBridgeState.steamJoinRequested = Callback<GameLobbyJoinRequested_t>.Create(OnSteamGameLobbyJoinRequested);
                 steamRoomPresence.Install(ReceiveSteamLobbyInvite);
-                steamChatUpdate = Callback<LobbyChatUpdate_t>.Create(OnSteamLobbyChatUpdate);
+                steamBridgeState.steamChatUpdate = Callback<LobbyChatUpdate_t>.Create(OnSteamLobbyChatUpdate);
                 if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
                 {
                     // 计划 6.1：Sockets 后端**不注册** P2PSessionRequest/ConnectFail，也不调
@@ -1053,12 +1062,12 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    steamSessionRequest = Callback<P2PSessionRequest_t>.Create(OnSteamP2PSessionRequest);
-                    steamSessionFail = Callback<P2PSessionConnectFail_t>.Create(OnSteamP2PSessionConnectFail);
+                    steamBridgeState.steamSessionRequest = Callback<P2PSessionRequest_t>.Create(OnSteamP2PSessionRequest);
+                    steamBridgeState.steamSessionFail = Callback<P2PSessionConnectFail_t>.Create(OnSteamP2PSessionConnectFail);
                     // NAT 交给 Steam；"允许 relay"只是允许，不等于已经中继（计划 16.3），
                     // 真的有没有中继要看 `GetP2PSessionState().m_bUsingRelay` 的读数。
                     SteamNetworking.AllowP2PPacketRelay(true);
-                    steamRelayWarmup.RequestOnce(SteamSocketsBridgePath(), SteamSocketsBridgeRoot(), LogBoth);
+                    steamBridgeState.steamRelayWarmup.RequestOnce(SteamSocketsBridgePath(), SteamSocketsBridgeRoot(), LogBoth);
                 }
                 steamContentHash = LocalContentFingerprint().ToString("X8", CultureInfo.InvariantCulture);
                 string identity = OwnSteamId();
@@ -1078,7 +1087,7 @@ namespace EtgMultiplayer
                 steamLobby = new SteamLobbySession(false);
                 steamBridgeInstalled = true;
                 if (steamAvailabilityReason != SteamGameBridge.InstallFailure) steamAvailabilityReason = "bridge-install-failed";
-                steamAvailabilityRetryAt = Time.unscaledTime + 5f;
+                steamBridgeState.steamAvailabilityRetryAt = Time.unscaledTime + 5f;
                 steamError = SteamAvailabilityDetail();
                 SetSteamEvent("install-failed:" + error.Message);
                 LogBoth("Steam lobby bridge install failed: " + error.Message);
@@ -1099,14 +1108,14 @@ namespace EtgMultiplayer
             steamBridgeInstalled = false;
             try
             {
-                if (steamJoinRequested != null) steamJoinRequested.Unregister();
-                if (steamChatUpdate != null) steamChatUpdate.Unregister();
-                if (steamSessionRequest != null) steamSessionRequest.Unregister();
-                if (steamSessionFail != null) steamSessionFail.Unregister();
+                if (steamBridgeState.steamJoinRequested != null) steamBridgeState.steamJoinRequested.Unregister();
+                if (steamBridgeState.steamChatUpdate != null) steamBridgeState.steamChatUpdate.Unregister();
+                if (steamBridgeState.steamSessionRequest != null) steamBridgeState.steamSessionRequest.Unregister();
+                if (steamBridgeState.steamSessionFail != null) steamBridgeState.steamSessionFail.Unregister();
             }
             catch (Exception error) { steamError = error.Message; }
-            steamJoinRequested = null; steamChatUpdate = null;
-            steamSessionRequest = null; steamSessionFail = null;
+            steamBridgeState.steamJoinRequested = null; steamBridgeState.steamChatUpdate = null;
+            steamBridgeState.steamSessionRequest = null; steamBridgeState.steamSessionFail = null;
             // Sockets 后端关闭 context，但已验证的 DLL 保持进程常驻。
             // 计划 7.4 第 7 步：逐步隔离——某一步抛异常不许跳过后面的清理。
             try { UninstallSteamSocketsBackend(); }
@@ -1741,12 +1750,12 @@ namespace EtgMultiplayer
         // 解析归纯函数 `SteamCommandLine`（离线套件逐条测过），这里只取结果并记账。
         private void ReadSteamCommandLine()
         {
-            if (steamColdStartLobby.Length > 0 || steamColdStartQueued) return;
+            if (steamBridgeState.steamColdStartLobby.Length > 0 || steamBridgeState.steamColdStartQueued) return;
             string error;
             string lobby = SteamCommandLine.FindConnectLobby(Environment.GetCommandLineArgs(), out error);
             if (lobby.Length > 0)
             {
-                steamColdStartLobby = lobby;
+                steamBridgeState.steamColdStartLobby = lobby;
                 LogBoth("Steam cold-start join request found in the command line (+connect_lobby="
                     + lobby + ").");
                 return;
@@ -1760,12 +1769,12 @@ namespace EtgMultiplayer
         // 只有一份语义（计划 16.2 第 4 条）。
         private void SteamQueueColdStartInvite()
         {
-            if (steamColdStartLobby.Length == 0 || steamColdStartQueued) return;
+            if (steamBridgeState.steamColdStartLobby.Length == 0 || steamBridgeState.steamColdStartQueued) return;
             if (steamLobby == null || !steamLobby.SteamEntryAvailable) return;
             if (steamLobby.Phase != SteamLobbyPhase.Idle) return;
-            steamColdStartQueued = true;
-            SteamJoinDecision decision = steamLobby.HandleJoinRequested(steamColdStartLobby, true);
-            LogBoth("Steam cold-start join queued: lobby=" + steamColdStartLobby + " decision=" + decision);
+            steamBridgeState.steamColdStartQueued = true;
+            SteamJoinDecision decision = steamLobby.HandleJoinRequested(steamBridgeState.steamColdStartLobby, true);
+            LogBoth("Steam cold-start join queued: lobby=" + steamBridgeState.steamColdStartLobby + " decision=" + decision);
             SetSteamNotice(MenuText("Joining the Steam room a friend invited you to...",
                 "正在进入好友邀请的 Steam 房间…"), 10f);
         }
@@ -1797,8 +1806,8 @@ namespace EtgMultiplayer
         private void RefreshSteamRoster()
         {
             steamRosterText = "";
-            steamRosterCount = 0;
-            steamRosterMembers.Clear();
+            steamBridgeState.steamRosterCount = 0;
+            steamBridgeState.steamRosterMembers.Clear();
             try
             {
                 if (steamLobby == null || steamLobbyId.m_SteamID == 0UL)
@@ -1825,7 +1834,7 @@ namespace EtgMultiplayer
                     return;
                 }
                 int members = steamMembershipOrder.Count;
-                steamRosterCount = members;
+                steamBridgeState.steamRosterCount = members;
                 CSteamID owner = SteamMatchmaking.GetLobbyOwner(steamLobbyId);
                 string own = OwnSteamId();
                 List<SteamRosterMember> roster = new List<SteamRosterMember>();
@@ -1861,7 +1870,7 @@ namespace EtgMultiplayer
                 if (overflow > 0)
                     sb.Append('\n').Append(MenuText("and " + overflow + " more", "还有 " + overflow + " 人未显示"));
                 steamRosterText = sb.ToString();
-                steamRosterMembers = roster;
+                steamBridgeState.steamRosterMembers = roster;
                 steamRoomPresence.Refresh(steamLobbyId, steamMembershipNames, members, own, steamLobby.HostSteamId,
                     owner.m_SteamID.ToString(CultureInfo.InvariantCulture), !sessionStarted && !lobbyReturning
                     && lobbyStage == 0 && !steamRoomPublicationPending && steamLobby.Phase != SteamLobbyPhase.Suspended
@@ -1887,8 +1896,8 @@ namespace EtgMultiplayer
             LobbyBoardEntry[] entries = new LobbyBoardEntry[SteamLobbySession.Capacity];
             for (int i = 0; i < entries.Length; i++)
             {
-                if (i >= steamRosterMembers.Count) break;
-                SteamRosterMember member = steamRosterMembers[i];
+                if (i >= steamBridgeState.steamRosterMembers.Count) break;
+                SteamRosterMember member = steamBridgeState.steamRosterMembers[i];
                 entries[i] = new LobbyBoardEntry
                 {
                     Present = true,
@@ -1900,9 +1909,9 @@ namespace EtgMultiplayer
             }
             if (steamBoardFakeCount > 0)
             {
-                for (int i = 0; i < steamBoardFakeCount && steamRosterMembers.Count + i < entries.Length; i++)
+                for (int i = 0; i < steamBoardFakeCount && steamBridgeState.steamRosterMembers.Count + i < entries.Length; i++)
                 {
-                    entries[steamRosterMembers.Count + i] = new LobbyBoardEntry
+                    entries[steamBridgeState.steamRosterMembers.Count + i] = new LobbyBoardEntry
                     {
                         Present = true,
                         Name = MenuText("GUEST ", "假人 ") + (i + 1),
@@ -1914,7 +1923,7 @@ namespace EtgMultiplayer
 
         public int SteamRosterCount()
         {
-            return steamRosterCount;
+            return steamBridgeState.steamRosterCount;
         }
 
         private void SetSteamNotice(string text, float seconds)
@@ -1931,8 +1940,8 @@ namespace EtgMultiplayer
             if (steamLobby == null) return;
             string key = SteamLobbySession.PhaseName(steamLobby.Phase) + ":" + steamLobby.CurrentLobbyId
                 + ":" + steamLobby.RejectLog.Count;
-            if (key == steamNoticeShownFor) return;
-            steamNoticeShownFor = key;
+            if (key == steamBridgeState.steamNoticeShownFor) return;
+            steamBridgeState.steamNoticeShownFor = key;
             bool host = SteamIsHostSide();
             switch (steamLobby.Phase)
             {
@@ -1942,9 +1951,9 @@ namespace EtgMultiplayer
                     break;
                 case SteamLobbyPhase.SessionHandshake:
                     SetSteamNotice(host
-                        ? MenuText("Steam room ready (" + steamRosterCount + "/"
+                        ? MenuText("Steam room ready (" + steamBridgeState.steamRosterCount + "/"
                             + SteamLobbySession.Capacity + "). Friends can join from their friends list.",
-                            "Steam 房间已就绪（" + steamRosterCount + "/" + SteamLobbySession.Capacity
+                            "Steam 房间已就绪（" + steamBridgeState.steamRosterCount + "/" + SteamLobbySession.Capacity
                             + "）。好友可从好友列表直接加入。")
                         : MenuText("Entered the Steam room; the gameplay link is being opened over Steam P2P.",
                             "已进入 Steam 房间，正在通过 Steam P2P 建立玩法连接…"), 10f);
@@ -1995,7 +2004,7 @@ namespace EtgMultiplayer
             string id = steamLobby.CurrentLobbyId;
             if (id.Length == 0) return "";
             return MenuText("Room " + id + "  ", "房间 " + id + "  ")
-                + steamRosterCount + "/" + SteamLobbySession.Capacity;
+                + steamBridgeState.steamRosterCount + "/" + SteamLobbySession.Capacity;
         }
 
         // ---- 离开（幂等，计划 16.3）----------------------------------------
@@ -2101,46 +2110,42 @@ namespace EtgMultiplayer
 
         private bool SteamProbeRequested()
         {
-            if (!steamProbeRequestChecked)
+            if (!steamBridgeState.steamProbeRequestChecked)
             {
-                steamProbeRequestChecked = true;
-                steamProbeRequestFlag = Array.IndexOf(Environment.GetCommandLineArgs(), SteamProbeArgs[0]) >= 0;
+                steamBridgeState.steamProbeRequestChecked = true;
+                steamBridgeState.steamProbeRequestFlag = Array.IndexOf(Environment.GetCommandLineArgs(), SteamProbeArgs[0]) >= 0;
             }
-            return steamProbeRequestFlag;
+            return steamBridgeState.steamProbeRequestFlag;
         }
-
-        // 好友从游戏外加入（好友列表/邀请/`+connect_lobby`）时不经过网络菜单，所以
-        // "连接成功后进前厅"这一步必须由 Steam 这条链自己完成，否则玩家连上了却停在主菜单。
-        private float steamClientEnterAt = -1f;
 
         private void TickSteamClientEntry()
         {
             if (activeTransportKind != TransportKind.Steam || !IsClient || mySlot == 0
                 || link != LinkState.Connected)
             {
-                steamClientEnterAt = -1f;
+                steamBridgeState.steamClientEnterAt = -1f;
                 return;
             }
             if (!Foyer.DoMainMenu || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel)
             {
-                steamClientEnterAt = -1f;
+                steamBridgeState.steamClientEnterAt = -1f;
                 return;
             }
             if (!clientTeamEntryGranted && !clientRecoveryRequired && !clientHostResumeRequired && !sessionStarted)
             {
-                steamClientEnterAt = -1f;
+                steamBridgeState.steamClientEnterAt = -1f;
                 if (networkMenuView != NetworkMenuView.Steam) ShowTeamRoom();
                 return;
             }
             // 菜单里那条路（Connecting 视图）自己会进前厅，这里不抢。
             if (networkMenuView == NetworkMenuView.Connecting) return;
-            if (steamClientEnterAt < 0f)
+            if (steamBridgeState.steamClientEnterAt < 0f)
             {
-                steamClientEnterAt = Time.unscaledTime + 0.35f;
+                steamBridgeState.steamClientEnterAt = Time.unscaledTime + 0.35f;
                 return;
             }
-            if (Time.unscaledTime < steamClientEnterAt) return;
-            steamClientEnterAt = -1f;
+            if (Time.unscaledTime < steamBridgeState.steamClientEnterAt) return;
+            steamBridgeState.steamClientEnterAt = -1f;
             LogBoth("Steam client connected (slot " + mySlot + "); entering the foyer.");
             EnterFoyerFromNetworkMenu();
         }
@@ -2160,14 +2165,14 @@ namespace EtgMultiplayer
                     reopenNetworkMenuAfterLeave = true;
                 }
             }
-            if (!steamStartupChecked) { steamStartupChecked = true; ReadSteamCommandLine(); }
-            if (!steamBridgeInstalled && Time.unscaledTime >= steamAvailabilityRetryAt)
+            if (!steamBridgeState.steamStartupChecked) { steamBridgeState.steamStartupChecked = true; ReadSteamCommandLine(); }
+            if (!steamBridgeInstalled && Time.unscaledTime >= steamBridgeState.steamAvailabilityRetryAt)
             {
-                steamAvailabilityRetryAt = Time.unscaledTime + 5f;
+                steamBridgeState.steamAvailabilityRetryAt = Time.unscaledTime + 5f;
                 // R01：泵故障闩锁存在时不自动安装——那是用户必须显式选择重试的状态。
-                if (!steamSocketsFaulted && SteamRuntimeReady()) InstallSteamBridge();
+                if (!steamBridgeState.steamSocketsFaulted && SteamRuntimeReady()) InstallSteamBridge();
             }
-            if (SteamProbeRequested() && !steamBridgeInstalled && !steamSocketsFaulted) InstallSteamBridge();
+            if (SteamProbeRequested() && !steamBridgeInstalled && !steamBridgeState.steamSocketsFaulted) InstallSteamBridge();
             if (steamBridgeInstalled && steamLobby != null && !steamLobby.SteamEntryAvailable)
                 RetrySteamAvailability();
             if (!steamBridgeInstalled) return;
@@ -2183,16 +2188,16 @@ namespace EtgMultiplayer
             SteamQueueColdStartInvite();
             ConsumeSteamDecisions();
             ConsumePendingSteamInvite();
-            if (!string.IsNullOrEmpty(pendingSteamMenuAction)) ConsumeSteamMenuAction();
+            if (!string.IsNullOrEmpty(steamBridgeState.pendingSteamMenuAction)) ConsumeSteamMenuAction();
             TickSteamReconnect(dt);
             TickSteamClientEntry();
             TickSteamRoster();
             TickSteamNotice();
             TickSteamProbe(dt);
-            steamNextStatusAt -= dt;
-            if (steamNextStatusAt <= 0f && MenuOpenForSteam())
+            steamBridgeState.steamNextStatusAt -= dt;
+            if (steamBridgeState.steamNextStatusAt <= 0f && MenuOpenForSteam())
             {
-                steamNextStatusAt = 1f;
+                steamBridgeState.steamNextStatusAt = 1f;
                 RefreshSteamMenuStatus();
             }
         }
@@ -2202,8 +2207,8 @@ namespace EtgMultiplayer
         // 真的起来了就把桥装好——否则玩家会一直看到"Steam 不可用"。
         private void RetrySteamAvailability()
         {
-            if (Time.unscaledTime < steamAvailabilityRetryAt) return;
-            steamAvailabilityRetryAt = Time.unscaledTime + 5f;
+            if (Time.unscaledTime < steamBridgeState.steamAvailabilityRetryAt) return;
+            steamBridgeState.steamAvailabilityRetryAt = Time.unscaledTime + 5f;
             string reason;
             if (!SteamRuntimeReady(out reason))
             {
@@ -2242,8 +2247,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool steamHostReadyLogged;
-
         // 房间控制连接已经建立；此操作只授权全队进入原生选角前厅。
         public bool StartSteamHostFromRoom()
         {
@@ -2254,7 +2257,7 @@ namespace EtgMultiplayer
             if (!BeginSteamHostSession()) return false;
             if (!StartTeamCharacterSelection()) return false;
             steamHostSessions++;
-            steamHostReadyLogged = false;
+            steamBridgeState.steamHostReadyLogged = false;
             SetSteamNotice(MenuText("The team is entering character selection.",
                 "队伍正在进入选角前厅。"), 5f);
             return true;
@@ -2268,13 +2271,13 @@ namespace EtgMultiplayer
                 && GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel;
             if (!steamLobby.TryConsumePendingInvite(ready, out lobbyId)) return;
             LogBoth("Pending Steam invite consumed: lobby=" + lobbyId);
-            pendingSteamMenuAction = "join:" + lobbyId;
+            steamBridgeState.pendingSteamMenuAction = "join:" + lobbyId;
         }
 
         private void ConsumeSteamMenuAction()
         {
-            string action = pendingSteamMenuAction;
-            pendingSteamMenuAction = "";
+            string action = steamBridgeState.pendingSteamMenuAction;
+            steamBridgeState.pendingSteamMenuAction = "";
             if (action == "host-session")
             {
                 // R13.3：Steam 房间开局走 Steam transport 的 host session，**不再**落到 UDP。
@@ -2531,8 +2534,8 @@ namespace EtgMultiplayer
                 + ":sockNoUd=" + steamSocketsTransport.EventsWithoutUserData
                 + ":sockAtt=" + (steamSocketsFlow != null && steamSocketsFlow.HasActiveAttempt ? "1" : "0")
                 // 计划 7.3（d）：回调间隔异常只记账、只顺延超时判定，绝不触发断开；这里是它的读数。
-                + ":sockGap=" + steamCallbackGaps + "/"
-                + steamWorstCallbackGapSeconds.ToString("0.00", CultureInfo.InvariantCulture) + "s"
+                + ":sockGap=" + steamBridgeState.steamCallbackGaps + "/"
+                + steamBridgeState.steamWorstCallbackGapSeconds.ToString("0.00", CultureInfo.InvariantCulture) + "s"
                 // §8.3/§8.5：交付条数（staging 之外的真正交付）与时间戳换算健康度。
                 + ":sockDeliv=" + steamSocketsTransport.MessagesDelivered
                 + ":sockStaged=" + steamSocketsTransport.StagedCount
@@ -2581,13 +2584,13 @@ namespace EtgMultiplayer
         // 无论成败（失败也是读数）。**这不关闭真实 P2P**：跨账号/跨 NAT/relay 只能在四账号环境里测。
         private void TickSteamProbe(float dt)
         {
-            if (steamProbeDone) return;
+            if (steamBridgeState.steamProbeDone) return;
             if (!SteamProbeRequested()) return;
             if (!GameManager.HasInstance || !Foyer.DoMainMenu || GameManager.Instance.IsLoadingLevel) return;
             InstallSteamBridge();
             if (steamLobby == null) return;
-            steamProbeTimer -= dt;
-            if (steamProbeStage == "idle")
+            steamBridgeState.steamProbeTimer -= dt;
+            if (steamBridgeState.steamProbeStage == "idle")
             {
                 RegisterSteamProbe("available", steamLobby.SteamEntryAvailable ? "1" : "0");
                 RegisterSteamProbe("own-id", OwnSteamId());
@@ -2596,41 +2599,41 @@ namespace EtgMultiplayer
                     FinishSteamProbe("steam-unavailable");
                     return;
                 }
-                steamProbeStage = "create";
-                steamProbeTimer = 0f;
+                steamBridgeState.steamProbeStage = "create";
+                steamBridgeState.steamProbeTimer = 0f;
                 return;
             }
-            if (steamProbeStage == "create")
+            if (steamBridgeState.steamProbeStage == "create")
             {
                 // 快照回调计数：等这次操作自己的回调落地，而不是等"某个回调"。
-                steamProbeStep = steamCreateResults;
+                steamBridgeState.steamProbeStep = steamCreateResults;
                 // 探针自己带名字与可见性：它不是玩家，没有"创建页上选过的那一次"，靠默认值会撞上
                 // "创建前必须选可见性"的前置条件而被静默拒绝（2026-09-25 就是这么复现出 create-failed 的）。
                 BeginSteamHostLobby("EtG MP probe", SteamRoomVisibility.Friends);
-                steamProbeStage = "create-wait";
-                steamProbeTimer = 20f;
+                steamBridgeState.steamProbeStage = "create-wait";
+                steamBridgeState.steamProbeTimer = 20f;
                 return;
             }
-            if (steamProbeStage == "create-wait")
+            if (steamBridgeState.steamProbeStage == "create-wait")
             {
-                if (steamCreateResults > steamProbeStep || steamProbeTimer <= 0f)
+                if (steamCreateResults > steamBridgeState.steamProbeStep || steamBridgeState.steamProbeTimer <= 0f)
                 {
                     RegisterSteamProbe("lobby-created", steamLobby.CurrentLobbyId);
-                    steamProbeLobby = steamLobby.CurrentLobbyId;
-                    if (steamProbeLobby.Length == 0) { FinishSteamProbe("create-failed"); return; }
-                    steamProbeStage = "metadata";
-                    steamProbeTimer = 0f;
+                    steamBridgeState.steamProbeLobby = steamLobby.CurrentLobbyId;
+                    if (steamBridgeState.steamProbeLobby.Length == 0) { FinishSteamProbe("create-failed"); return; }
+                    steamBridgeState.steamProbeStage = "metadata";
+                    steamBridgeState.steamProbeTimer = 0f;
                 }
                 return;
             }
-            if (steamProbeStage == "metadata")
+            if (steamBridgeState.steamProbeStage == "metadata")
             {
                 ProbeLobbyReadback();
-                steamProbeStage = "p2p";
-                steamProbeTimer = 0f;
+                steamBridgeState.steamProbeStage = "p2p";
+                steamBridgeState.steamProbeTimer = 0f;
                 return;
             }
-            if (steamProbeStage == "p2p")
+            if (steamBridgeState.steamProbeStage == "p2p")
             {
                 // 计划 15.1（P5 预备）：Sockets 后端下这条自环探针**不碰** Legacy P2P —— 它的读数
                 // 只有 ISteamNetworking 数据 API 才有，在 Sockets 会话里跑它会让"这局走了哪条路"
@@ -2639,26 +2642,26 @@ namespace EtgMultiplayer
                     RegisterSteamProbe("p2p-self", "skipped:sockets-backend");
                 else
                     ProbeSelfP2P();
-                steamProbeStage = "join-missing";
-                steamProbeTimer = 0f;
+                steamBridgeState.steamProbeStage = "join-missing";
+                steamBridgeState.steamProbeTimer = 0f;
                 return;
             }
-            if (steamProbeStage == "join-missing")
+            if (steamBridgeState.steamProbeStage == "join-missing")
             {
                 // 先退掉探针自己建的房间：产品在"已经在一个房间里"时会拒绝再加入另一个（设计 §8），
                 // 不退房就直接 JoinLobby 会被静默拒绝，这份"失败加入"读数就变成没测过的空读数
                 // （2026-09-25 重跑时读到的 join=0 就是这么来的）。
                 LeaveSteamLobby("probe-host-done");
                 // 失败路径也要有读数：对一个格式合法但不存在的房间号 JoinLobby。
-                steamProbeStep = steamEnterResults;
+                steamBridgeState.steamProbeStep = steamEnterResults;
                 BeginSteamJoinLobby("109775241000000001");
-                steamProbeStage = "join-missing-wait";
-                steamProbeTimer = 20f;
+                steamBridgeState.steamProbeStage = "join-missing-wait";
+                steamBridgeState.steamProbeTimer = 20f;
                 return;
             }
-            if (steamProbeStage == "join-missing-wait")
+            if (steamBridgeState.steamProbeStage == "join-missing-wait")
             {
-                if (steamEnterResults > steamProbeStep || steamProbeTimer <= 0f)
+                if (steamEnterResults > steamBridgeState.steamProbeStep || steamBridgeState.steamProbeTimer <= 0f)
                 {
                     RegisterSteamProbe("join-missing-phase", SteamLobbySession.PhaseName(steamLobby.Phase));
                     RegisterSteamProbe("join-missing-reason", steamLobby.LastReason);
@@ -2712,7 +2715,7 @@ namespace EtgMultiplayer
         {
             try
             {
-                if (steamProbeTransport == null) steamProbeTransport = new SteamP2PTransport();
+                if (steamBridgeState.steamProbeTransport == null) steamBridgeState.steamProbeTransport = new SteamP2PTransport();
                 string own = OwnSteamId();
                 ulong ownId;
                 if (!ulong.TryParse(own, NumberStyles.Integer, CultureInfo.InvariantCulture, out ownId))
@@ -2721,25 +2724,25 @@ namespace EtgMultiplayer
                     return;
                 }
                 string error;
-                bool accepted = steamProbeTransport.Accept(new CSteamID(ownId), out error);
+                bool accepted = steamBridgeState.steamProbeTransport.Accept(new CSteamID(ownId), out error);
                 RegisterSteamProbe("p2p-self-accept", accepted ? "ok" : error);
-                PeerHandle self = steamProbeTransport.HandleFor(new CSteamID(ownId));
+                PeerHandle self = steamBridgeState.steamProbeTransport.HandleFor(new CSteamID(ownId));
                 byte[] payload = new byte[SteamTransportPolicy.StartDatagramBytes];
                 for (int i = 0; i < payload.Length; i++) payload[i] = (byte)(i & 0xFF);
-                SendResult sent = steamProbeTransport.TrySend(
+                SendResult sent = steamBridgeState.steamProbeTransport.TrySend(
                     self, ProbeSendPolicy(ChannelId.State), payload, 0, payload.Length);
                 RegisterSteamProbe("p2p-self-send", sent.ToString());
                 byte[] oversize = new byte[SteamTransportPolicy.StartDatagramBytes + 1];
-                SendResult refused = steamProbeTransport.TrySend(
+                SendResult refused = steamBridgeState.steamProbeTransport.TrySend(
                     self, ProbeSendPolicy(ChannelId.State), oversize, 0, oversize.Length);
                 // R14：超限从 `Failed` 改判 `InvalidPacket`（包本身不合法，不是 adapter 故障）。
-                RegisterSteamProbe("p2p-oversize-send", refused + ":" + steamProbeTransport.LastError);
+                RegisterSteamProbe("p2p-oversize-send", refused + ":" + steamBridgeState.steamProbeTransport.LastError);
                 // 自环回包要几次 Tick 才到位：用一个短等待把它读出来。
                 SteamPacket packet = default(SteamPacket);
                 int guard = 0;
-                while (guard++ < 200 && !steamProbeTransport.TryReceiveSteam(out packet)) System.Threading.Thread.Sleep(10);
+                while (guard++ < 200 && !steamBridgeState.steamProbeTransport.TryReceiveSteam(out packet)) System.Threading.Thread.Sleep(10);
                 if (packet.buffer == null)
-                    RegisterSteamProbe("p2p-self-recv", "none:" + steamProbeTransport.LastReceiveError);
+                    RegisterSteamProbe("p2p-self-recv", "none:" + steamBridgeState.steamProbeTransport.LastReceiveError);
                 else
                 {
                     bool identical = packet.count == payload.Length;
@@ -2749,7 +2752,7 @@ namespace EtgMultiplayer
                         + ":identical=" + (identical ? "1" : "0"));
                     RegisterSteamProbe("p2p-self-channel", packet.channel.ToString());
                 }
-                RegisterSteamProbe("p2p-session-state", steamProbeTransport.SessionReadings(own));
+                RegisterSteamProbe("p2p-session-state", steamBridgeState.steamProbeTransport.SessionReadings(own));
             }
             catch (Exception error)
             {
@@ -2759,26 +2762,26 @@ namespace EtgMultiplayer
 
         private void RegisterSteamProbe(string key, string value)
         {
-            steamProbeLines.Add(key + "\t" + (value ?? ""));
+            steamBridgeState.steamProbeLines.Add(key + "\t" + (value ?? ""));
             LogBoth("STEAM-PROBE " + key + "=" + (value ?? ""));
         }
 
         private void FinishSteamProbe(string reason)
         {
-            steamProbeDone = true;
+            steamBridgeState.steamProbeDone = true;
             RegisterSteamProbe("callback-total", steamCallbacks.ToString(CultureInfo.InvariantCulture));
             RegisterSteamProbe("result", reason);
             RegisterSteamProbe("lobby-phase", SteamLobbySession.PhaseName(steamLobby == null
                 ? SteamLobbyPhase.Unavailable : steamLobby.Phase));
             RegisterSteamProbe("lobby-diagnostics", steamLobby == null ? "none" : steamLobby.Diagnostics());
             LeaveSteamLobby("probe-done");
-            if (steamProbeTransport != null) { steamProbeTransport.Dispose(); steamProbeTransport = null; }
+            if (steamBridgeState.steamProbeTransport != null) { steamBridgeState.steamProbeTransport.Dispose(); steamBridgeState.steamProbeTransport = null; }
             try
             {
                 string path = Path.Combine(recoveryDirectory, "steam-probe.tsv");
                 StringBuilder sb = new StringBuilder();
                 sb.Append("key\tvalue\n");
-                foreach (string line in steamProbeLines) sb.Append(line).Append('\n');
+                foreach (string line in steamBridgeState.steamProbeLines) sb.Append(line).Append('\n');
                 File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
                 LogBoth("Steam probe evidence written: " + path);
             }

@@ -55,14 +55,21 @@ namespace EtgMultiplayer
         private static readonly Dictionary<int, KickableBinding> kickableBindings = new Dictionary<int, KickableBinding>();
         private static readonly List<int> kickablePrune = new List<int>();
         private readonly Dictionary<int, KickableSnapshot> kickableSnapshots = new Dictionary<int, KickableSnapshot>();
-        private readonly List<KickableSnapshot> kickableSnapshotList = new List<KickableSnapshot>();
-        private float kickableClock;
-        private int kickableCursor;
-        private float kickableResendAt;
-        private int kickableResendCursor;
-        private uint kickableSequence;
-        private KickableObject requestedKickable;
-        private Vector2 requestedKickerPosition;
+
+        private sealed class KickableState
+        {
+            public readonly List<KickableSnapshot> kickableSnapshotList = new List<KickableSnapshot>();
+            public float kickableClock;
+            public int kickableCursor;
+            public float kickableResendAt;
+            public int kickableResendCursor;
+            public uint kickableSequence;
+            public KickableObject requestedKickable;
+            public Vector2 requestedKickerPosition;
+        }
+
+        private readonly KickableState kickableState = new KickableState();
+
         // #642：这次请求来自哪个槽位（0 = 主机自己踢）。与 requestedKickable 同生共死，
         // 只在 `ApplyKickableRequest` 调用原生 Interact 的那一小段里有效。
         private int requestedKickSlot;
@@ -232,7 +239,7 @@ namespace EtgMultiplayer
                 // `requesterSlot` 只在代远端踢时是请求者的 slot；主机自己踢记 0（两种来源的原生
                 // emitter 都是 host primary，即 slot 0）。
                 plugin.CaptureKickableKickAudio(binding,
-                    plugin.requestedKickable == __instance ? plugin.requestedKickSlot : 0);
+                    plugin.kickableState.requestedKickable == __instance ? plugin.requestedKickSlot : 0);
                 return true;
             }
             GameManager gm = GameManager.Instance;
@@ -247,8 +254,8 @@ namespace EtgMultiplayer
         public static bool KickableDirectionPrefix(KickableObject __instance, ref int __1, ref IntVector2 __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.IsClient || plugin.requestedKickable != __instance) return true;
-            __1 = BraveMathCollege.VectorToQuadrant(__instance.specRigidbody.UnitCenter - plugin.requestedKickerPosition);
+            if (plugin == null || plugin.IsClient || plugin.kickableState.requestedKickable != __instance) return true;
+            __1 = BraveMathCollege.VectorToQuadrant(__instance.specRigidbody.UnitCenter - plugin.kickableState.requestedKickerPosition);
             __result = IntVector2.Cardinals[__1];
             return false;
         }
@@ -283,11 +290,11 @@ namespace EtgMultiplayer
                 || ((Vector3)position).GetAbsoluteRoom() != binding.item.transform.position.GetAbsoluteRoom()
                 || binding.item.GetDistanceToPoint(position) >= 1f
                 || binding.item.specRigidbody.Velocity.sqrMagnitude > 0.01f) return EnvironmentAckUnknown;
-            KickableObject previous = requestedKickable;
-            Vector2 previousPosition = requestedKickerPosition;
+            KickableObject previous = kickableState.requestedKickable;
+            Vector2 previousPosition = kickableState.requestedKickerPosition;
             int previousSlot = requestedKickSlot;
-            requestedKickable = binding.item;
-            requestedKickerPosition = position;
+            kickableState.requestedKickable = binding.item;
+            kickableState.requestedKickerPosition = position;
             requestedKickSlot = slot;
             try
             {
@@ -305,8 +312,8 @@ namespace EtgMultiplayer
             }
             finally
             {
-                requestedKickable = previous;
-                requestedKickerPosition = previousPosition;
+                kickableState.requestedKickable = previous;
+                kickableState.requestedKickerPosition = previousPosition;
                 requestedKickSlot = previousSlot;
             }
         }
@@ -328,23 +335,23 @@ namespace EtgMultiplayer
                 if (kickableSnapshots.Count >= KickableCapacity) return;
                 snapshot = new KickableSnapshot();
                 kickableSnapshots.Add(binding.id, snapshot);
-                kickableSnapshotList.Add(snapshot);
+                kickableState.kickableSnapshotList.Add(snapshot);
             }
             else if (snapshot.value.Flags == flags)
             {
                 bool unchanged = snapshot.value.X == position.x && snapshot.value.Y == position.y
                     && snapshot.value.Z == position.z && snapshot.value.Sprite == sprite;
-                if ((!rolling && unchanged) || (kickableClock < snapshot.publishAt && (unchanged || !force))) return;
+                if ((!rolling && unchanged) || (kickableState.kickableClock < snapshot.publishAt && (unchanged || !force))) return;
             }
-            uint sequence = ++kickableSequence;
-            if (sequence == 0) sequence = ++kickableSequence;
+            uint sequence = ++kickableState.kickableSequence;
+            if (sequence == 0) sequence = ++kickableState.kickableSequence;
             snapshot.value = new KickableEvent {
                 Id = binding.id, Sequence = sequence, X = position.x, Y = position.y, Z = position.z,
                 Flags = flags, Sprite = sprite
             };
-            snapshot.publishAt = kickableClock + (rolling ? 0.05f : 0.75f);
+            snapshot.publishAt = kickableState.kickableClock + (rolling ? 0.05f : 0.75f);
             snapshot.repeats = rolling ? 0 : 2;
-            snapshot.resendAt = kickableClock + 0.25f;
+            snapshot.resendAt = kickableState.kickableClock + 0.25f;
             BroadcastWorldPacket(KickableWire.Build(Magic, ProtocolRevision, false, snapshot.value));
         }
 
@@ -375,7 +382,7 @@ namespace EtgMultiplayer
             if (kickableSnapshots.Count >= KickableCapacity) return;
             snapshot = new KickableSnapshot { value = value };
             kickableSnapshots.Add(value.Id, snapshot);
-            kickableSnapshotList.Add(snapshot);
+            kickableState.kickableSnapshotList.Add(snapshot);
         }
 
         private static void PositionKickable(KickableBinding binding, Vector3 position)
@@ -463,7 +470,7 @@ namespace EtgMultiplayer
         private void TickKickables(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady() || (!IsClient && !hosting)) return;
-            kickableClock += Math.Max(0f, dt);
+            kickableState.kickableClock += Math.Max(0f, dt);
             if (!IsClient)
             {
                 foreach (KickableBinding binding in kickableBindings.Values)
@@ -471,14 +478,14 @@ namespace EtgMultiplayer
                 ResendKickableStates();
                 return;
             }
-            int remaining = kickableSnapshotList.Count, budget = 16;
+            int remaining = kickableState.kickableSnapshotList.Count, budget = 16;
             while (remaining-- > 0 && budget > 0)
             {
-                if (kickableCursor >= kickableSnapshotList.Count) kickableCursor = 0;
-                KickableSnapshot snapshot = kickableSnapshotList[kickableCursor++];
-                if (snapshot.value.Sequence == snapshot.applied || snapshot.retryAt > kickableClock) continue;
+                if (kickableState.kickableCursor >= kickableState.kickableSnapshotList.Count) kickableState.kickableCursor = 0;
+                KickableSnapshot snapshot = kickableState.kickableSnapshotList[kickableState.kickableCursor++];
+                if (snapshot.value.Sequence == snapshot.applied || snapshot.retryAt > kickableState.kickableClock) continue;
                 budget--;
-                snapshot.retryAt = kickableClock + 0.05f;
+                snapshot.retryAt = kickableState.kickableClock + 0.05f;
                 KickableBinding binding = FindKickable(snapshot.value.Id);
                 if (binding == null) continue;
                 try { ReplayKickable(snapshot, binding); }
@@ -491,16 +498,16 @@ namespace EtgMultiplayer
 
         private void ResendKickableStates()
         {
-            if (kickableSnapshotList.Count == 0 || kickableClock < kickableResendAt) return;
-            kickableResendAt = kickableClock + 0.25f;
-            int remaining = kickableSnapshotList.Count, budget = 8;
+            if (kickableState.kickableSnapshotList.Count == 0 || kickableState.kickableClock < kickableState.kickableResendAt) return;
+            kickableState.kickableResendAt = kickableState.kickableClock + 0.25f;
+            int remaining = kickableState.kickableSnapshotList.Count, budget = 8;
             while (remaining-- > 0 && budget > 0)
             {
-                if (kickableResendCursor >= kickableSnapshotList.Count) kickableResendCursor = 0;
-                KickableSnapshot snapshot = kickableSnapshotList[kickableResendCursor++];
-                if ((snapshot.value.Flags & KickableWire.Rolling) != 0 || kickableClock < snapshot.resendAt) continue;
+                if (kickableState.kickableResendCursor >= kickableState.kickableSnapshotList.Count) kickableState.kickableResendCursor = 0;
+                KickableSnapshot snapshot = kickableState.kickableSnapshotList[kickableState.kickableResendCursor++];
+                if ((snapshot.value.Flags & KickableWire.Rolling) != 0 || kickableState.kickableClock < snapshot.resendAt) continue;
                 if (snapshot.repeats > 0) snapshot.repeats--;
-                snapshot.resendAt = kickableClock + (snapshot.repeats > 0 ? 0.25f : 12f);
+                snapshot.resendAt = kickableState.kickableClock + (snapshot.repeats > 0 ? 0.25f : 12f);
                 BroadcastWorldPacket(KickableWire.Build(Magic, ProtocolRevision, false, snapshot.value));
                 budget--;
             }
@@ -509,14 +516,14 @@ namespace EtgMultiplayer
         private void ClearKickables()
         {
             kickableSnapshots.Clear();
-            kickableSnapshotList.Clear();
-            kickableCursor = 0;
-            kickableClock = 0f;
-            kickableResendAt = 0f;
-            kickableResendCursor = 0;
-            kickableSequence = 0;
-            requestedKickable = null;
-            requestedKickerPosition = Vector2.zero;
+            kickableState.kickableSnapshotList.Clear();
+            kickableState.kickableCursor = 0;
+            kickableState.kickableClock = 0f;
+            kickableState.kickableResendAt = 0f;
+            kickableState.kickableResendCursor = 0;
+            kickableState.kickableSequence = 0;
+            kickableState.requestedKickable = null;
+            kickableState.requestedKickerPosition = Vector2.zero;
             requestedKickSlot = 0;
         }
     }

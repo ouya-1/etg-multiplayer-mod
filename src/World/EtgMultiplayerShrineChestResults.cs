@@ -11,8 +11,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private bool authoringShrineChest;
-        private byte authoredShrineChestPrefab;
+        private readonly EtgMultiplayerShrineChestCaptureCore shrineChestCapture = new EtgMultiplayerShrineChestCaptureCore();
         private ShrineChestResult initializingShrineChest;
         private static readonly FieldInfo ShrineChestMimicField = AccessTools.Field(typeof(Chest), "m_isMimic");
         private static readonly MethodInfo ShrineChestMimicIdle = AccessTools.Method(typeof(Chest), "MimicIdleAnimCR");
@@ -44,11 +43,11 @@ namespace EtgMultiplayer
         public static void ShrineChestSpawnPrefix(Chest chestPrefab)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.authoringShrineChest) return;
+            if (plugin == null || !plugin.shrineChestCapture.IsAuthoring) return;
             for (byte kind = 1; kind <= 7; kind++)
                 if (chestPrefab == ShrineChestPrefab(GameManager.Instance.RewardManager, kind))
                 {
-                    plugin.authoredShrineChestPrefab = kind;
+                    plugin.shrineChestCapture.CapturePrefab(kind);
                     return;
                 }
         }
@@ -57,8 +56,7 @@ namespace EtgMultiplayer
         {
             RewardManager rewards = GameManager.Instance.RewardManager;
             Chest chest = null;
-            authoringShrineChest = true;
-            authoredShrineChestPrefab = 0;
+            shrineChestCapture.Begin();
             try
             {
                 switch (entry.outcome)
@@ -68,10 +66,10 @@ namespace EtgMultiplayer
                     case ShrineOutcome.RoomClearChest: chest = rewards.SpawnRoomClearChestAt(entry.cell); break;
                 }
             }
-            finally { authoringShrineChest = false; }
+            finally { shrineChestCapture.FinishShrine(); }
             if (chest == null) return null;
             Vector3 position = chest.transform.position;
-            entry.chestResult = new ShrineChestResult { prefab = authoredShrineChestPrefab,
+            entry.chestResult = new ShrineChestResult { prefab = shrineChestCapture.PrefabKind,
                 lootKind = chest.lootTable.lootTable == rewards.GunsLootTable ? (byte)1 : (byte)2,
                 chestType = (byte)chest.ChestType, identifier = (byte)chest.ChestIdentifier,
                 flags = (ushort)((chest.IsRainbowChest ? ShrineChestResult.Rainbow : 0)

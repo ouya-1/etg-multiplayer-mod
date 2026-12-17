@@ -32,18 +32,23 @@ namespace EtgMultiplayer
         private static bool blobulordPresentationInstalled;
         private static bool blobulordPresentationFailed;
 
-        private bool blobulordShadowIntroSeen;
-        private bool blobulordShadowStarted;
-        private float blobulordShadowStartedAt;
-        private Color blobulordShadowBaseColor;
-        private AIActor blobulordShadowActor;
-        private AIActor blobulordCachedActor;
-        private BlobulordIntroDoer blobulordCachedIntroDoer;
-        private GameObject blobulordCachedShadowObject;
-        private tk2dSprite blobulordCachedShadowSprite;
-        private long blobulordShadowStarts;
-        private long blobulordShadowFailures;
-        private long blobulordCrawlerSpawnsSkipped;
+        private sealed class BlobulordPresentationState
+        {
+            internal bool blobulordShadowIntroSeen;
+            internal bool blobulordShadowStarted;
+            internal float blobulordShadowStartedAt;
+            internal Color blobulordShadowBaseColor;
+            internal AIActor blobulordShadowActor;
+            internal AIActor blobulordCachedActor;
+            internal BlobulordIntroDoer blobulordCachedIntroDoer;
+            internal GameObject blobulordCachedShadowObject;
+            internal tk2dSprite blobulordCachedShadowSprite;
+            internal long blobulordShadowStarts;
+            internal long blobulordShadowFailures;
+            internal long blobulordCrawlerSpawnsSkipped;
+        }
+
+        private readonly BlobulordPresentationState blobulordState = new BlobulordPresentationState();
 
         // Self-install after the first scene load, matching the project-wide pattern.  On any
         // failure the hooks stay off, the class behaves exactly as before this file existed,
@@ -141,17 +146,17 @@ namespace EtgMultiplayer
             // boss root at the authored ~3.3s (25*0.12 + 0.3).  The host-spawned crawler arrives
             // through the enemy-spawn channel; spawning a second one locally would duplicate it.
             __result = null;
-            instance.blobulordCrawlerSpawnsSkipped++;
-            instance.LogBoth("BLOBULORD-CRAWLER local-spawn skipped=" + instance.blobulordCrawlerSpawnsSkipped + " (host replica owns crawler)");
+            instance.blobulordState.blobulordCrawlerSpawnsSkipped++;
+            instance.LogBoth("BLOBULORD-CRAWLER local-spawn skipped=" + instance.blobulordState.blobulordCrawlerSpawnsSkipped + " (host replica owns crawler)");
             return false;
         }
 
         private void ClearBlobulordShadowCache()
         {
-            blobulordCachedActor = null;
-            blobulordCachedIntroDoer = null;
-            blobulordCachedShadowObject = null;
-            blobulordCachedShadowSprite = null;
+            blobulordState.blobulordCachedActor = null;
+            blobulordState.blobulordCachedIntroDoer = null;
+            blobulordState.blobulordCachedShadowObject = null;
+            blobulordState.blobulordCachedShadowSprite = null;
         }
 
         private void ApplyBlobulordIntroShadow(BossFrame frame, AIActor actor)
@@ -162,80 +167,80 @@ namespace EtgMultiplayer
                 // BeginClientBossIntro is called every frame while a boss is running, so it
                 // cannot be used as a one-shot reset hook (it early-returns after the first
                 // frame).  Track the transition here instead.
-                if (blobulordShadowIntroSeen)
+                if (blobulordState.blobulordShadowIntroSeen)
                 {
-                    blobulordShadowIntroSeen = false;
+                    blobulordState.blobulordShadowIntroSeen = false;
                     ClearBlobulordShadowCache();
                 }
                 return;
             }
-            if (!blobulordShadowIntroSeen)
+            if (!blobulordState.blobulordShadowIntroSeen)
             {
-                blobulordShadowIntroSeen = true;
-                blobulordShadowStarted = false;
-                blobulordShadowStartedAt = 0f;
-                blobulordShadowActor = null;
+                blobulordState.blobulordShadowIntroSeen = true;
+                blobulordState.blobulordShadowStarted = false;
+                blobulordState.blobulordShadowStartedAt = 0f;
+                blobulordState.blobulordShadowActor = null;
                 ClearBlobulordShadowCache();
             }
             if ((frame.flags & 1) == 0) return;
-            if (!blobulordShadowStarted && frame.phase != BlobulordIntroPhasePreIntroAnim) return;
+            if (!blobulordState.blobulordShadowStarted && frame.phase != BlobulordIntroPhasePreIntroAnim) return;
             try
             {
-                if (!ReferenceEquals(blobulordCachedActor, actor))
+                if (!ReferenceEquals(blobulordState.blobulordCachedActor, actor))
                 {
-                    blobulordCachedActor = actor;
-                    blobulordCachedIntroDoer = actor.GetComponent<BlobulordIntroDoer>();
-                    blobulordCachedShadowObject = null;
-                    blobulordCachedShadowSprite = null;
+                    blobulordState.blobulordCachedActor = actor;
+                    blobulordState.blobulordCachedIntroDoer = actor.GetComponent<BlobulordIntroDoer>();
+                    blobulordState.blobulordCachedShadowObject = null;
+                    blobulordState.blobulordCachedShadowSprite = null;
                 }
-                if (blobulordCachedIntroDoer == null) return;
+                if (blobulordState.blobulordCachedIntroDoer == null) return;
                 GameObject shadowObject = actor.ShadowObject;
-                if (!ReferenceEquals(blobulordCachedShadowObject, shadowObject))
+                if (!ReferenceEquals(blobulordState.blobulordCachedShadowObject, shadowObject))
                 {
-                    blobulordCachedShadowObject = shadowObject;
-                    blobulordCachedShadowSprite = shadowObject != null ? shadowObject.GetComponent<tk2dSprite>() : null;
+                    blobulordState.blobulordCachedShadowObject = shadowObject;
+                    blobulordState.blobulordCachedShadowSprite = shadowObject != null ? shadowObject.GetComponent<tk2dSprite>() : null;
                 }
-                tk2dSprite shadow = blobulordCachedShadowSprite;
+                tk2dSprite shadow = blobulordState.blobulordCachedShadowSprite;
                 if (shadow == null) return;
-                if (!blobulordShadowStarted)
+                if (!blobulordState.blobulordShadowStarted)
                 {
-                    blobulordShadowStarted = true;
-                    blobulordShadowStartedAt = Time.unscaledTime;
-                    blobulordShadowBaseColor = shadow.color;
-                    blobulordShadowActor = actor;
-                    blobulordShadowStarts++;
-                    LogBoth("BLOBULORD-SHADOW start actor=" + actor.GetInstanceID() + " starts=" + blobulordShadowStarts);
+                    blobulordState.blobulordShadowStarted = true;
+                    blobulordState.blobulordShadowStartedAt = Time.unscaledTime;
+                    blobulordState.blobulordShadowBaseColor = shadow.color;
+                    blobulordState.blobulordShadowActor = actor;
+                    blobulordState.blobulordShadowStarts++;
+                    LogBoth("BLOBULORD-SHADOW start actor=" + actor.GetInstanceID() + " starts=" + blobulordState.blobulordShadowStarts);
                 }
-                float elapsed = Time.unscaledTime - blobulordShadowStartedAt;
+                float elapsed = Time.unscaledTime - blobulordState.blobulordShadowStartedAt;
                 float alpha;
                 if (elapsed < BlobulordShadowHoldSeconds) alpha = 0f;
                 else if (elapsed < BlobulordShadowHoldSeconds + BlobulordShadowFadeSeconds)
                     alpha = Mathf.Clamp01((elapsed - BlobulordShadowHoldSeconds) / BlobulordShadowFadeSeconds);
                 else alpha = 1f;
-                Color color = blobulordShadowBaseColor;
+                Color color = blobulordState.blobulordShadowBaseColor;
                 color.a = alpha;
                 shadow.color = color;
             }
             catch (Exception error)
             {
-                blobulordShadowFailures++;
-                LogBoth("BLOBULORD-SHADOW failed=" + blobulordShadowFailures + ": " + error.Message);
+                blobulordState.blobulordShadowFailures++;
+                LogBoth("BLOBULORD-SHADOW failed=" + blobulordState.blobulordShadowFailures + ": " + error.Message);
             }
         }
 
         private void FinishBlobulordShadowReplay()
         {
-            if (!blobulordShadowStarted)
+            if (!blobulordState.blobulordShadowStarted)
             {
                 ClearBlobulordShadowCache();
                 return;
             }
-            blobulordShadowStarted = false;
+            blobulordState.blobulordShadowStarted = false;
             try
             {
-                AIActor actor = blobulordShadowActor;
-                tk2dSprite shadow = ReferenceEquals(blobulordCachedActor, actor) && blobulordCachedShadowSprite != null
-                    ? blobulordCachedShadowSprite
+                AIActor actor = blobulordState.blobulordShadowActor;
+                tk2dSprite shadow = ReferenceEquals(blobulordState.blobulordCachedActor, actor) && blobulordState.blobulordCachedShadowSprite != null
+                    ? blobulordState.blobulordCachedShadowSprite
                     : (actor != null && actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null);
                 if (shadow != null)
                 {
@@ -249,7 +254,7 @@ namespace EtgMultiplayer
             {
                 LogBoth("BLOBULORD-SHADOW end-failed: " + error.Message);
             }
-            blobulordShadowActor = null;
+            blobulordState.blobulordShadowActor = null;
             ClearBlobulordShadowCache();
         }
     }

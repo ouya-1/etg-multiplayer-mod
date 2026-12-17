@@ -4,11 +4,24 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly TeamHudRowText[] teamRowText = new TeamHudRowText[MaxPeers + 1];
+        private sealed class HudState
+        {
+            internal readonly TeamHudRowText[] teamRowText = new TeamHudRowText[MaxPeers + 1];
+            // 用户需求（2026-09-21）：队伍列表里"名字后面"那一列的延迟样式（同字号，左对齐）。
+            internal GUIStyle teamLatencyStyle;
+            internal byte teamBadgePreset;
+            internal int teamBadgeCount;
+            internal bool teamBadgeChinese;
+            internal string teamBadgeText;
+            // 用户需求（2026-09-22）：证明四端显示的是**同一份** Host 权威数据。有界输出：每 5s 一行。
+            internal readonly float[] pingRowProbe = new float[4] { -1f, -1f, -1f, -1f };
+            internal readonly string[] pingRowText = new string[4];
+            internal float nextPingProbeAt;
+        }
+
+        private readonly HudState hudState = new HudState();
         private GUIStyle teamNameStyle;
         private GUIStyle teamValueStyle;
-        // 用户需求（2026-09-21）：队伍列表里"名字后面"那一列的延迟样式（同字号，左对齐）。
-        private GUIStyle teamLatencyStyle;
 
         private static Camera GameplayCamera()
         {
@@ -127,10 +140,6 @@ namespace EtgMultiplayer
         }
 
         private float teamVitalsBottom;
-        private byte teamBadgePreset;
-        private int teamBadgeCount;
-        private bool teamBadgeChinese;
-        private string teamBadgeText;
 
         // Native controls use tile scaling and animated motion groups. Their
         // actual IMGUI-space bounds include the rows below the hearts too.
@@ -176,26 +185,22 @@ namespace EtgMultiplayer
             {
                 hudScale = wanted;
                 teamNameStyle = null;   // 字体大小变了，样式必须重建
-                teamLatencyStyle = null;
+                hudState.teamLatencyStyle = null;
             }
             return Mathf.Clamp(hudScale, 1f, 2.25f);
         }
 
-        // 用户需求（2026-09-22）：证明四端显示的是**同一份** Host 权威数据。有界输出：每 5s 一行。
-        private readonly float[] pingRowProbe = new float[4] { -1f, -1f, -1f, -1f };
-        private readonly string[] pingRowText = new string[4];
         private int pingVisibleMask;
-        private float nextPingProbeAt;
 
         private void LogPingRows()
         {
-            if (!verboseLogs || Time.unscaledTime < nextPingProbeAt) return;
-            nextPingProbeAt = Time.unscaledTime + 5f;
+            if (!verboseLogs || Time.unscaledTime < hudState.nextPingProbeAt) return;
+            hudState.nextPingProbeAt = Time.unscaledTime + 5f;
             LogBoth("HUD-PING role=" + (IsClient ? "client" : "host")
-                + " s0=" + ((pingVisibleMask & 1) != 0 ? pingRowText[0] : "--")
-                + " s1=" + ((pingVisibleMask & 2) != 0 ? pingRowText[1] : "--")
-                + " s2=" + ((pingVisibleMask & 4) != 0 ? pingRowText[2] : "--")
-                + " s3=" + ((pingVisibleMask & 8) != 0 ? pingRowText[3] : "--")
+                + " s0=" + ((pingVisibleMask & 1) != 0 ? hudState.pingRowText[0] : "--")
+                + " s1=" + ((pingVisibleMask & 2) != 0 ? hudState.pingRowText[1] : "--")
+                + " s2=" + ((pingVisibleMask & 4) != 0 ? hudState.pingRowText[2] : "--")
+                + " s3=" + ((pingVisibleMask & 8) != 0 ? hudState.pingRowText[3] : "--")
                 + " visible=" + pingVisibleMask + " own=" + mySlot
                 + " local[" + PingText(LocalPingMs(0)) + "," + PingText(LocalPingMs(1)) + ","
                 + PingText(LocalPingMs(2)) + "," + PingText(LocalPingMs(3)) + "]"
@@ -243,8 +248,8 @@ namespace EtgMultiplayer
                 // 用户 2026-09-21：血条数字要与"名字后面的延迟"**同一列对齐**（原先右对齐、贴到 170 太靠右）。
                 teamValueStyle.alignment = TextAnchor.UpperLeft;
                 teamValueStyle.fontSize = Mathf.RoundToInt(11f * fontScale);
-                teamLatencyStyle = new GUIStyle(teamNameStyle);
-                teamLatencyStyle.fontSize = Mathf.RoundToInt(11f * fontScale);
+                hudState.teamLatencyStyle = new GUIStyle(teamNameStyle);
+                hudState.teamLatencyStyle.fontSize = Mathf.RoundToInt(11f * fontScale);
             }
             // Anchor to the gameplay viewport, not to the raw screen: a
             // window whose aspect does not match the render resolution is
@@ -323,16 +328,16 @@ namespace EtgMultiplayer
                 byte presetId = GetActiveFloorDifficultyRules().PresetId;
                 int playerCount = GetActiveFloorPlayerCount();
                 bool chinese = UiLanguageIsChinese();
-                if (teamBadgeText == null || teamBadgePreset != presetId
-                    || teamBadgeCount != playerCount || teamBadgeChinese != chinese)
+                if (hudState.teamBadgeText == null || hudState.teamBadgePreset != presetId
+                    || hudState.teamBadgeCount != playerCount || hudState.teamBadgeChinese != chinese)
                 {
-                    teamBadgePreset = presetId;
-                    teamBadgeCount = playerCount;
-                    teamBadgeChinese = chinese;
-                    teamBadgeText = DifficultySettlementFormat.FormatPresetLabel(presetId, chinese)
+                    hudState.teamBadgePreset = presetId;
+                    hudState.teamBadgeCount = playerCount;
+                    hudState.teamBadgeChinese = chinese;
+                    hudState.teamBadgeText = DifficultySettlementFormat.FormatPresetLabel(presetId, chinese)
                         + " · " + playerCount.ToString() + (chinese ? "人" : "P");
                 }
-                GUI.Label(new Rect(startX, y, panelWidth, badgeHeight), teamBadgeText, teamNameStyle);
+                GUI.Label(new Rect(startX, y, panelWidth, badgeHeight), hudState.teamBadgeText, teamNameStyle);
                 y += badgeHeight;
             }
             if (blankCapHeight > 0f)
@@ -352,7 +357,7 @@ namespace EtgMultiplayer
                 bool local = slot == mySlot;
                 bool connected = local || remotePlayers.ContainsKey(slot);
                 // Preserve the colored slot prefix and the nine-character name budget on every seat.
-                string label = teamRowText[slot].Label(slotLabels[slot], DisplayName(slot));
+                string label = hudState.teamRowText[slot].Label(slotLabels[slot], DisplayName(slot));
                 Color beforeRow = GUI.color;
                 GUI.color = SlotColor(slot);
                 GUI.Label(new Rect(startX, y, 100f * scale, 19f * scale), label, teamNameStyle);
@@ -363,10 +368,10 @@ namespace EtgMultiplayer
                 // #361：主机也读自己**已发布**的那份表（发布时冻结的四个值），客户端读收到的同一份表；
                 // 无表/未知/过期一律 `--`，不再回退到本端自己测的 RTT（那会让同一槽位在不同屏幕上不同源）。
                 float latencyMs = DisplayedPingMs(slot);
-                if (pingRowText[slot] == null || pingRowProbe[slot] != latencyMs)
+                if (hudState.pingRowText[slot] == null || hudState.pingRowProbe[slot] != latencyMs)
                 {
-                    pingRowProbe[slot] = latencyMs;
-                    pingRowText[slot] = PingText(latencyMs);
+                    hudState.pingRowProbe[slot] = latencyMs;
+                    hudState.pingRowText[slot] = PingText(latencyMs);
                 }
                 pingVisibleMask |= 1 << slot;
                 Color beforeLatency = GUI.color;
@@ -375,7 +380,7 @@ namespace EtgMultiplayer
                     : latencyMs > 300f ? new Color(1f, 0.45f, 0.4f)
                     : latencyMs > 150f ? new Color(1f, 0.85f, 0.35f)
                     : new Color(0.85f, 1f, 0.85f);
-                GUI.Label(new Rect(startX + 100f * scale, y, 56f * scale, 19f * scale), pingRowText[slot], teamLatencyStyle);
+                GUI.Label(new Rect(startX + 100f * scale, y, 56f * scale, 19f * scale), hudState.pingRowText[slot], hudState.teamLatencyStyle);
                 GUI.color = beforeLatency;
                 y += 19f * scale;
                 Color before = GUI.color;
@@ -386,7 +391,7 @@ namespace EtgMultiplayer
                     76f * Mathf.Clamp01(vitals.health / Mathf.Max(0.5f, vitals.maximum)) * scale, 6f * scale),
                     Texture2D.whiteTexture);
                 GUI.color = before;
-                string value = teamRowText[slot].Value(vitals.health, vitals.maximum, connected, IsCoopDown(slot));
+                string value = hudState.teamRowText[slot].Value(vitals.health, vitals.maximum, connected, IsCoopDown(slot));
                 GUI.Label(new Rect(startX + 100f * scale, y - 6f * scale, 60f * scale, 18f * scale), value, teamValueStyle);
                 GUI.color = new Color(0.28f, 0.78f, 0.96f);
                 for (int shield = 0; shield < Mathf.Min(12, Mathf.CeilToInt(vitals.armor)); shield++)

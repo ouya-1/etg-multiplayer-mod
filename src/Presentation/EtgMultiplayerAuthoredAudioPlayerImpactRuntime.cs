@@ -86,47 +86,57 @@ namespace EtgMultiplayer
             }
         }
 
-        private readonly PlayerImpactReceiveSlot[] playerImpactSlots
-            = new PlayerImpactReceiveSlot[MaxPeers + 1];
+        private sealed class PlayerImpactRuntimeState
+        {
+            public readonly PlayerImpactReceiveSlot[] playerImpactSlots
+                = new PlayerImpactReceiveSlot[MaxPeers + 1];
+            public int playerImpactEmitterCursor;
+            public bool playerImpactEmittersAttempted;
+            public bool playerImpactRuntimeKnown, playerImpactRuntimeActive;
+            public Guid playerImpactRuntimeWire;
+            public uint playerImpactRuntimeEpoch;
+            public int playerImpactRuntimeFloor, playerImpactRuntimeSlot;
+            public float playerImpactDiagnosticAt = -1f;
+            public long playerImpactBytes;
+            public long playerImpactSendNotConnected, playerImpactSendWouldBlock;
+            public long playerImpactRecvRejected;
+            public long playerImpactRecvCapacity;
+            public long playerImpactFrameDrops, playerImpactPlayTicks, playerImpactPlayFailures;
+            public long playerImpactEmitterPoolExhausted;
+        }
+
+        private readonly PlayerImpactRuntimeState impactRuntime = new PlayerImpactRuntimeState();
+
         private readonly GameObject[] playerImpactEmitters
             = new GameObject[PlayerImpactPlaybackEmitterLimit];
-        private int playerImpactEmitterCursor;
-        private bool playerImpactEmittersAttempted;
-        private bool playerImpactRuntimeKnown, playerImpactRuntimeActive;
-        private Guid playerImpactRuntimeWire;
-        private uint playerImpactRuntimeEpoch;
-        private int playerImpactRuntimeFloor, playerImpactRuntimeSlot;
-        private float playerImpactDiagnosticAt = -1f;
-        private long playerImpactSent, playerImpactPackets, playerImpactBytes;
-        private long playerImpactSendNotConnected, playerImpactSendWouldBlock, playerImpactSendFailed;
+        private long playerImpactSent, playerImpactPackets;
+        private long playerImpactSendFailed;
         private long playerImpactSendTicks;
-        private long playerImpactRecv, playerImpactPlayed, playerImpactRecvRejected;
-        private long playerImpactRecvCapacity, playerImpactRecvDup, playerImpactRecvOutOfOrder;
+        private long playerImpactRecv, playerImpactPlayed;
+        private long playerImpactRecvDup, playerImpactRecvOutOfOrder;
         private long playerImpactRecvOldBinding, playerImpactRecvOwnSlot, playerImpactRecvStale;
-        private long playerImpactFrameDrops, playerImpactPlayTicks, playerImpactPlayFailures;
-        private long playerImpactEmitterPoolExhausted;
 
         // W-8 每帧入口：cheap return（无会话/无 hooks/无状态时不遍历任何表）。
         private void TickPlayerImpactAudio(float dt)
         {
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty)
             {
-                if (playerImpactRuntimeActive) PlayerImpactClearRuntime();
+                if (impactRuntime.playerImpactRuntimeActive) PlayerImpactClearRuntime();
                 if (playerImpactOriginKnown || playerImpactSendQueue.Count > 0)
                     PlayerImpactClearCaptureState();
                 return;
             }
             if (IsClient && mySlot <= 0)
             {
-                if (playerImpactRuntimeActive) PlayerImpactClearRuntime();
+                if (impactRuntime.playerImpactRuntimeActive) PlayerImpactClearRuntime();
                 return;
             }
-            if (!playerImpactHooksReady && !playerImpactRuntimeActive) return;
+            if (!playerImpactHooksReady && !impactRuntime.playerImpactRuntimeActive) return;
             if (!PlayerImpactRuntimeScopeCurrent())
             {
                 PlayerImpactClearRuntime();
             }
-            playerImpactRuntimeActive = true;
+            impactRuntime.playerImpactRuntimeActive = true;
             PlayerImpactTickCapture();
             PlayerImpactFlushSends();
             PlayerImpactTickPlayback();
@@ -138,15 +148,15 @@ namespace EtgMultiplayer
             if (IsClient && mySlot <= 0) return false;
             int slot = IsClient ? mySlot : 0;
             int floor = IsClient ? myFloor : hostFloorCounter;
-            if (!playerImpactRuntimeKnown || playerImpactRuntimeWire != wireSessionId
-                || playerImpactRuntimeEpoch != sessionEpoch || playerImpactRuntimeFloor != floor
-                || playerImpactRuntimeSlot != slot)
+            if (!impactRuntime.playerImpactRuntimeKnown || impactRuntime.playerImpactRuntimeWire != wireSessionId
+                || impactRuntime.playerImpactRuntimeEpoch != sessionEpoch || impactRuntime.playerImpactRuntimeFloor != floor
+                || impactRuntime.playerImpactRuntimeSlot != slot)
             {
-                playerImpactRuntimeKnown = true;
-                playerImpactRuntimeWire = wireSessionId;
-                playerImpactRuntimeEpoch = sessionEpoch;
-                playerImpactRuntimeFloor = floor;
-                playerImpactRuntimeSlot = slot;
+                impactRuntime.playerImpactRuntimeKnown = true;
+                impactRuntime.playerImpactRuntimeWire = wireSessionId;
+                impactRuntime.playerImpactRuntimeEpoch = sessionEpoch;
+                impactRuntime.playerImpactRuntimeFloor = floor;
+                impactRuntime.playerImpactRuntimeSlot = slot;
                 return false;
             }
             return true;
@@ -154,23 +164,23 @@ namespace EtgMultiplayer
 
         private void PlayerImpactClearRuntime()
         {
-            for (int index = 0; index < playerImpactSlots.Length; index++)
+            for (int index = 0; index < impactRuntime.playerImpactSlots.Length; index++)
             {
-                PlayerImpactReceiveSlot slot = playerImpactSlots[index];
+                PlayerImpactReceiveSlot slot = impactRuntime.playerImpactSlots[index];
                 if (slot == null) continue;
-                if (slot.buffer.Count > 0) playerImpactFrameDrops += slot.buffer.Count;
+                if (slot.buffer.Count > 0) impactRuntime.playerImpactFrameDrops += slot.buffer.Count;
                 slot.Reset();
             }
-            playerImpactRuntimeActive = false;
+            impactRuntime.playerImpactRuntimeActive = false;
         }
 
         private PlayerImpactReceiveSlot PlayerImpactSlot(int slot)
         {
-            PlayerImpactReceiveSlot state = playerImpactSlots[slot];
+            PlayerImpactReceiveSlot state = impactRuntime.playerImpactSlots[slot];
             if (state == null)
             {
                 state = new PlayerImpactReceiveSlot();
-                playerImpactSlots[slot] = state;
+                impactRuntime.playerImpactSlots[slot] = state;
             }
             return state;
         }
@@ -182,7 +192,7 @@ namespace EtgMultiplayer
             PlayerImpactAudioPacket packet;
             if (!PlayerImpactAudioWire.TryRead(data, ProtocolRevision, out packet))
             {
-                playerImpactRecvRejected++;
+                impactRuntime.playerImpactRecvRejected++;
                 return;
             }
             if (packet.ownerSlot == mySlot)
@@ -206,7 +216,7 @@ namespace EtgMultiplayer
             PlayerImpactAudioPacket packet;
             if (!PlayerImpactAudioWire.TryRead(data, ProtocolRevision, out packet))
             {
-                playerImpactRecvRejected++;
+                impactRuntime.playerImpactRecvRejected++;
                 return;
             }
             // 源槽取连接分配结果，不信包内自称。
@@ -223,7 +233,7 @@ namespace EtgMultiplayer
         {
             if (slotIndex < 0 || slotIndex > MaxPeers)
             {
-                playerImpactRecvRejected += packet.records.Length;
+                impactRuntime.playerImpactRecvRejected += packet.records.Length;
                 return;
             }
             PlayerImpactReceiveSlot slot = PlayerImpactSlot(slotIndex);
@@ -255,7 +265,7 @@ namespace EtgMultiplayer
                 if (slot.buffer.Count >= PlayerImpactRecvBufferLimit)
                 {
                     slot.buffer.Dequeue();
-                    playerImpactRecvCapacity++;
+                    impactRuntime.playerImpactRecvCapacity++;
                 }
                 PlayerImpactPlayback entry;
                 entry.shotId = record.shotId;
@@ -285,7 +295,7 @@ namespace EtgMultiplayer
             }
             if (delta > 0)
             {
-                if (slot.buffer.Count > 0) playerImpactFrameDrops += slot.buffer.Count;
+                if (slot.buffer.Count > 0) impactRuntime.playerImpactFrameDrops += slot.buffer.Count;
                 slot.Reset();
                 slot.generationKnown = true;
                 slot.generation = generation;
@@ -332,27 +342,27 @@ namespace EtgMultiplayer
             bool sent = false;
             if (IsClient)
             {
-                if (!HasManualPeer) playerImpactSendNotConnected += count;
+                if (!HasManualPeer) impactRuntime.playerImpactSendNotConnected += count;
                 else
                 {
                     SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
                     if (result == SendResult.Sent) sent = true;
-                    else if (result == SendResult.NotConnected) playerImpactSendNotConnected += count;
+                    else if (result == SendResult.NotConnected) impactRuntime.playerImpactSendNotConnected += count;
                     else if (result == SendResult.WouldBlock || result == SendResult.BufferConsumed)
-                        playerImpactSendWouldBlock += count;
+                        impactRuntime.playerImpactSendWouldBlock += count;
                     else playerImpactSendFailed += count;
                 }
             }
             else
             {
                 sent = BroadcastWorldPacket(packet);
-                if (!sent) playerImpactSendNotConnected += count;
+                if (!sent) impactRuntime.playerImpactSendNotConnected += count;
             }
             if (sent)
             {
                 playerImpactSent += count;
                 playerImpactPackets++;
-                playerImpactBytes += packet.Length;
+                impactRuntime.playerImpactBytes += packet.Length;
             }
             playerImpactSendTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
         }
@@ -363,7 +373,7 @@ namespace EtgMultiplayer
             int budget = PlayerImpactPlayBudget;
             for (int index = 0; index <= MaxPeers && budget > 0; index++)
             {
-                PlayerImpactReceiveSlot slot = playerImpactSlots[index];
+                PlayerImpactReceiveSlot slot = impactRuntime.playerImpactSlots[index];
                 if (slot == null) continue;
                 uint localNow = (uint)(Time.unscaledTime * 1000f);
                 while (budget > 0 && slot.buffer.Count > 0)
@@ -378,14 +388,14 @@ namespace EtgMultiplayer
                     }
                     if (!PlayerImpactPlayEvent(entry))
                     {
-                        playerImpactPlayFailures++;
+                        impactRuntime.playerImpactPlayFailures++;
                         continue;
                     }
                     playerImpactPlayed++;
                     budget--;
                 }
             }
-            playerImpactPlayTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+            impactRuntime.playerImpactPlayTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
         }
 
         private bool PlayerImpactPlayEvent(PlayerImpactPlayback entry)
@@ -393,7 +403,7 @@ namespace EtgMultiplayer
             GameObject emitter = PlayerImpactNextEmitter();
             if (emitter == null)
             {
-                playerImpactEmitterPoolExhausted++;
+                impactRuntime.playerImpactEmitterPoolExhausted++;
                 return false;
             }
             string eventName = PlayerImpactAudioWire.BuildEventName(entry.token);
@@ -416,13 +426,13 @@ namespace EtgMultiplayer
 
         private GameObject PlayerImpactNextEmitter()
         {
-            if (!playerImpactEmittersAttempted)
+            if (!impactRuntime.playerImpactEmittersAttempted)
             {
-                playerImpactEmittersAttempted = true;
+                impactRuntime.playerImpactEmittersAttempted = true;
                 for (int i = 0; i < playerImpactEmitters.Length; i++) PlayerImpactEnsureEmitter(i);
             }
-            int index = playerImpactEmitterCursor;
-            playerImpactEmitterCursor = (playerImpactEmitterCursor + 1) % playerImpactEmitters.Length;
+            int index = impactRuntime.playerImpactEmitterCursor;
+            impactRuntime.playerImpactEmitterCursor = (impactRuntime.playerImpactEmitterCursor + 1) % playerImpactEmitters.Length;
             if (playerImpactEmitters[index] == null) PlayerImpactEnsureEmitter(index);
             return playerImpactEmitters[index];
         }
@@ -435,7 +445,7 @@ namespace EtgMultiplayer
                 GameObject emitter = new GameObject("EtgmImpactAudio_" + index);
                 if (AkSoundEngine.RegisterGameObj(emitter) != AKRESULT.AK_Success)
                 {
-                    playerImpactEmitterPoolExhausted++;
+                    impactRuntime.playerImpactEmitterPoolExhausted++;
                     UnityEngine.Object.Destroy(emitter);
                     return;
                 }
@@ -444,7 +454,7 @@ namespace EtgMultiplayer
             }
             catch (Exception)
             {
-                playerImpactEmitterPoolExhausted++;
+                impactRuntime.playerImpactEmitterPoolExhausted++;
             }
         }
 
@@ -453,17 +463,17 @@ namespace EtgMultiplayer
         {
             if (!verboseLogs) return;
             float now = Time.unscaledTime;
-            if (playerImpactDiagnosticAt >= 0f && now - playerImpactDiagnosticAt < PlayerImpactDiagnosticSeconds) return;
-            playerImpactDiagnosticAt = now;
+            if (impactRuntime.playerImpactDiagnosticAt >= 0f && now - impactRuntime.playerImpactDiagnosticAt < PlayerImpactDiagnosticSeconds) return;
+            impactRuntime.playerImpactDiagnosticAt = now;
             LogBoth("[impact-audio] captured=" + playerImpactCaptured
                 + " sent=" + playerImpactSent
                 + " recv=" + playerImpactRecv
                 + " played=" + playerImpactPlayed
-                + " bytes=" + playerImpactBytes
+                + " bytes=" + impactRuntime.playerImpactBytes
                 + " packets=" + playerImpactPackets
                 + " queueFull=" + playerImpactSendQueueFull
                 + " stale=" + (playerImpactSendStale + playerImpactRecvStale)
-                + " capacity=" + playerImpactRecvCapacity
+                + " capacity=" + impactRuntime.playerImpactRecvCapacity
                 + " dup=" + playerImpactRecvDup
                 + " outOfOrder=" + playerImpactRecvOutOfOrder
                 + " oldBinding=" + playerImpactRecvOldBinding
@@ -476,14 +486,14 @@ namespace EtgMultiplayer
                 + " captureFailures=" + playerImpactCaptureFailures
                 + " captureTicks=" + playerImpactCaptureTicks
                 + " sendTicks=" + playerImpactSendTicks
-                + " playTicks=" + playerImpactPlayTicks
-                + " frameDrops=" + playerImpactFrameDrops
+                + " playTicks=" + impactRuntime.playerImpactPlayTicks
+                + " frameDrops=" + impactRuntime.playerImpactFrameDrops
                 + " pumpOverflow=" + pumpOverflow
-                + " notConnected=" + playerImpactSendNotConnected
-                + " wouldBlock=" + playerImpactSendWouldBlock
+                + " notConnected=" + impactRuntime.playerImpactSendNotConnected
+                + " wouldBlock=" + impactRuntime.playerImpactSendWouldBlock
                 + " sendFailed=" + playerImpactSendFailed
-                + " emitterPoolExhausted=" + playerImpactEmitterPoolExhausted
-                + " playFailures=" + playerImpactPlayFailures);
+                + " emitterPoolExhausted=" + impactRuntime.playerImpactEmitterPoolExhausted
+                + " playFailures=" + impactRuntime.playerImpactPlayFailures);
         }
     }
 }

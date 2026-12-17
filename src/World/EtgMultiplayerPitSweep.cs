@@ -20,16 +20,33 @@ namespace EtgMultiplayer
         private const float PitSweepReportDuration = 4.5f;
         private const int PitSweepCarryoverMaxFloors = 2;
 
-        private ConfigEntry<string> cfgPitGuardMode;
+        private sealed class PitSweepState
+        {
+            public ConfigEntry<string> cfgPitGuardMode;
+            public int sweepRoundRobinCursor;
+
+            public bool floorLootSummaryDirty = true;
+            public bool cachedHasHighValueLoot;
+            public int cachedHighValueLootCount;
+            public PitGuardState hostPitGuard;
+            public readonly float[] remotePitfallConfirmUntil = new float[MaxPeers + 1];
+            public readonly string[] remotePitfallConfirmScene = new string[MaxPeers + 1];
+
+            // Hover-reset tracking for SecretFloorInteractableController / SellCellController (fixes vanilla m_timeHovering leak).
+            public readonly Dictionary<int, float> pitFlightLastHoverAt = new Dictionary<int, float>();
+            public readonly HashSet<int> localClaimedPickupNetIds = new HashSet<int>();
+            public readonly StringBuilder sweepTextBuilder = new StringBuilder(160);
+            public readonly List<IntVector2> pitBfsQueue = new List<IntVector2>(64);
+            public readonly HashSet<int> pitBfsVisited = new HashSet<int>();
+            public bool clientPitSweepWindowActive;
+            public float clientPitSweepWindowUntil;
+        }
+
+        private readonly PitSweepState pitSweep = new PitSweepState();
 
         private uint lastPitSweepEpoch;
         private int lastPitSweepFloor = -1;
         private bool pitSweepInProgress;
-        private int sweepRoundRobinCursor;
-
-        private bool floorLootSummaryDirty = true;
-        private bool cachedHasHighValueLoot;
-        private int cachedHighValueLootCount;
 
         private struct PitGuardState
         {
@@ -39,21 +56,11 @@ namespace EtgMultiplayer
             public float noticeUntil;
             public string cachedNoticeText;
         }
-        private PitGuardState hostPitGuard;
-        private readonly float[] remotePitfallConfirmUntil = new float[MaxPeers + 1];
-        private readonly string[] remotePitfallConfirmScene = new string[MaxPeers + 1];
-
-        // Hover-reset tracking for SecretFloorInteractableController / SellCellController (fixes vanilla m_timeHovering leak).
-        private readonly Dictionary<int, float> pitFlightLastHoverAt = new Dictionary<int, float>();
 
         // Reusable sweep scratch buffers (0-GC hot path).
         private readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>(64);
         private readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>(64);
-        private readonly HashSet<int> localClaimedPickupNetIds = new HashSet<int>();
-        private readonly StringBuilder sweepTextBuilder = new StringBuilder(160);
         private readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
-        private readonly List<IntVector2> pitBfsQueue = new List<IntVector2>(64);
-        private readonly HashSet<int> pitBfsVisited = new HashSet<int>();
         private readonly HashSet<int> ratCollapseRelocatedRooms = new HashSet<int>();
 
         private sealed class PitSweepCarryoverPayload
@@ -93,8 +100,6 @@ namespace EtgMultiplayer
             }
         }
         private readonly PendingFloorSweepReport pendingFloorSweepReport = new PendingFloorSweepReport();
-        private bool clientPitSweepWindowActive;
-        private float clientPitSweepWindowUntil;
 
         private static readonly FieldInfo KeyBulletPickedField =
             HarmonyLib.AccessTools.Field(typeof(KeyBulletPickup), "m_hasBeenPickedUp");
@@ -121,7 +126,7 @@ namespace EtgMultiplayer
 
         private void BindPitSweepConfig()
         {
-            cfgPitGuardMode = Config.Bind("Gameplay", "PitGuardMode", "Smart",
+            pitSweep.cfgPitGuardMode = Config.Bind("Gameplay", "PitGuardMode", "Smart",
                 new ConfigDescription(
                     "Pitfall floor-transition guard mode: Smart (bounce once when valuable loot remains), AlwaysConfirm (always bounce once), AutoCollectOnly (no bounce, sweep only).",
                     new AcceptableValueList<string>("Smart", "AlwaysConfirm", "AutoCollectOnly")));
@@ -129,13 +134,13 @@ namespace EtgMultiplayer
 
         private string GetPitGuardMode()
         {
-            return cfgPitGuardMode != null && !string.IsNullOrEmpty(cfgPitGuardMode.Value)
-                ? cfgPitGuardMode.Value : "Smart";
+            return pitSweep.cfgPitGuardMode != null && !string.IsNullOrEmpty(pitSweep.cfgPitGuardMode.Value)
+                ? pitSweep.cfgPitGuardMode.Value : "Smart";
         }
 
         internal void MarkFloorLootSummaryDirty()
         {
-            floorLootSummaryDirty = true;
+            pitSweep.floorLootSummaryDirty = true;
         }
 
         private bool IsPitSweepCommitted(uint epoch, int floorGen)
@@ -145,19 +150,19 @@ namespace EtgMultiplayer
 
         private void ResetPitSweepFloorState(bool activateReport)
         {
-            hostPitGuard.confirmTargetKey = null;
-            hostPitGuard.confirmUntil = 0f;
-            hostPitGuard.bounceCooldownUntil = 0f;
-            hostPitGuard.noticeUntil = 0f;
-            for (int i = 0; i < remotePitfallConfirmUntil.Length; i++)
+            pitSweep.hostPitGuard.confirmTargetKey = null;
+            pitSweep.hostPitGuard.confirmUntil = 0f;
+            pitSweep.hostPitGuard.bounceCooldownUntil = 0f;
+            pitSweep.hostPitGuard.noticeUntil = 0f;
+            for (int i = 0; i < pitSweep.remotePitfallConfirmUntil.Length; i++)
             {
-                remotePitfallConfirmUntil[i] = 0f;
-                remotePitfallConfirmScene[i] = null;
+                pitSweep.remotePitfallConfirmUntil[i] = 0f;
+                pitSweep.remotePitfallConfirmScene[i] = null;
             }
-            pitFlightLastHoverAt.Clear();
-            localClaimedPickupNetIds.Clear();
+            pitSweep.pitFlightLastHoverAt.Clear();
+            pitSweep.localClaimedPickupNetIds.Clear();
             ratCollapseRelocatedRooms.Clear();
-            floorLootSummaryDirty = true;
+            pitSweep.floorLootSummaryDirty = true;
             if (activateReport && pendingFloorSweepReport.totalItems > 0)
             {
                 pendingFloorSweepReport.armedForFloor = true;
@@ -167,8 +172,8 @@ namespace EtgMultiplayer
             }
             if (IsClient)
             {
-                clientPitSweepWindowActive = true;
-                clientPitSweepWindowUntil = Time.unscaledTime + 8.0f;
+                pitSweep.clientPitSweepWindowActive = true;
+                pitSweep.clientPitSweepWindowUntil = Time.unscaledTime + 8.0f;
             }
         }
 
@@ -177,11 +182,11 @@ namespace EtgMultiplayer
             lastPitSweepEpoch = 0u;
             lastPitSweepFloor = -1;
             pitSweepInProgress = false;
-            sweepRoundRobinCursor = 0;
+            pitSweep.sweepRoundRobinCursor = 0;
             pitSweepCarryoverLedger.ClearAll("session-reset", null);
             pendingFloorSweepReport.Clear();
-            clientPitSweepWindowActive = false;
-            clientPitSweepWindowUntil = 0f;
+            pitSweep.clientPitSweepWindowActive = false;
+            pitSweep.clientPitSweepWindowUntil = 0f;
             ResetPitSweepFloorState(false);
         }
 
@@ -257,8 +262,8 @@ namespace EtgMultiplayer
 
         private bool HasUncollectedHighValueFloorLoot()
         {
-            if (!floorLootSummaryDirty) return cachedHasHighValueLoot;
-            floorLootSummaryDirty = false;
+            if (!pitSweep.floorLootSummaryDirty) return pitSweep.cachedHasHighValueLoot;
+            pitSweep.floorLootSummaryDirty = false;
             int count = 0;
             if (parallelPunchoutRewardLedger != null && parallelPunchoutRewardLedger.PendingCount > 0)
                 count += parallelPunchoutRewardLedger.PendingCount;
@@ -269,9 +274,9 @@ namespace EtgMultiplayer
                 if (IsPickupExcludedFromSweep(entry)) continue;
                 if (IsHighValueLootForPitGuard(entry.pickup)) count++;
             }
-            cachedHighValueLootCount = count;
-            cachedHasHighValueLoot = count > 0;
-            return cachedHasHighValueLoot;
+            pitSweep.cachedHighValueLootCount = count;
+            pitSweep.cachedHasHighValueLoot = count > 0;
+            return pitSweep.cachedHasHighValueLoot;
         }
 
         private static bool IsHighValueLootForPitGuard(PickupObject pickup)
@@ -292,27 +297,27 @@ namespace EtgMultiplayer
             string mode = GetPitGuardMode();
             if (mode == "AutoCollectOnly") return false;
             float now = Time.unscaledTime;
-            if (now < hostPitGuard.bounceCooldownUntil)
+            if (now < pitSweep.hostPitGuard.bounceCooldownUntil)
             {
                 ApplyAtomicPitReset(player, pitCenter, isFlying);
                 return true;
             }
-            if (hostPitGuard.confirmTargetKey == targetScene && now < hostPitGuard.confirmUntil)
+            if (pitSweep.hostPitGuard.confirmTargetKey == targetScene && now < pitSweep.hostPitGuard.confirmUntil)
             {
                 // Confirmed within 3.5s window: allow native transition.
-                hostPitGuard.confirmTargetKey = null;
-                hostPitGuard.confirmUntil = 0f;
-                hostPitGuard.noticeUntil = 0f;
+                pitSweep.hostPitGuard.confirmTargetKey = null;
+                pitSweep.hostPitGuard.confirmUntil = 0f;
+                pitSweep.hostPitGuard.noticeUntil = 0f;
                 return false;
             }
             if (mode == "Smart" && !HasUncollectedHighValueFloorLoot()) return false;
 
-            hostPitGuard.confirmTargetKey = targetScene;
-            hostPitGuard.confirmUntil = now + PitSweepConfirmWindow;
-            hostPitGuard.bounceCooldownUntil = now + PitSweepBounceCooldown;
-            hostPitGuard.noticeUntil = hostPitGuard.confirmUntil;
-            int lootCount = cachedHighValueLootCount;
-            hostPitGuard.cachedNoticeText = MenuText(
+            pitSweep.hostPitGuard.confirmTargetKey = targetScene;
+            pitSweep.hostPitGuard.confirmUntil = now + PitSweepConfirmWindow;
+            pitSweep.hostPitGuard.bounceCooldownUntil = now + PitSweepBounceCooldown;
+            pitSweep.hostPitGuard.noticeUntil = pitSweep.hostPitGuard.confirmUntil;
+            int lootCount = pitSweep.cachedHighValueLootCount;
+            pitSweep.hostPitGuard.cachedNoticeText = MenuText(
                 "Floor still has uncollected loot (" + lootCount + "). Jump in again within 3.5s to auto-collect & descend.",
                 "本层仍有未拾取战利品（" + lootCount + " 件），3.5 秒内再次跳入将自动回收并进入下一层");
             ApplyAtomicPitReset(player, pitCenter, isFlying);
@@ -355,15 +360,15 @@ namespace EtgMultiplayer
         private bool TryFindNearestSafeFloorCell(DungeonData data, IntVector2 start, out IntVector2 safe)
         {
             safe = start;
-            pitBfsQueue.Clear();
-            pitBfsVisited.Clear();
-            pitBfsQueue.Add(start);
-            pitBfsVisited.Add((start.x & 0xFFFF) | (start.y << 16));
+            pitSweep.pitBfsQueue.Clear();
+            pitSweep.pitBfsVisited.Clear();
+            pitSweep.pitBfsQueue.Add(start);
+            pitSweep.pitBfsVisited.Add((start.x & 0xFFFF) | (start.y << 16));
             int head = 0;
             int maxVisited = 64;
-            while (head < pitBfsQueue.Count && head < maxVisited)
+            while (head < pitSweep.pitBfsQueue.Count && head < maxVisited)
             {
-                IntVector2 cur = pitBfsQueue[head++];
+                IntVector2 cur = pitSweep.pitBfsQueue[head++];
                 if (data.CheckInBoundsAndValid(cur))
                 {
                     CellData cd = data[cur];
@@ -377,8 +382,8 @@ namespace EtgMultiplayer
                 {
                     IntVector2 next = cur + IntVector2.Cardinals[d];
                     int key = (next.x & 0xFFFF) | (next.y << 16);
-                    if (pitBfsVisited.Add(key) && pitBfsQueue.Count < maxVisited)
-                        pitBfsQueue.Add(next);
+                    if (pitSweep.pitBfsVisited.Add(key) && pitSweep.pitBfsQueue.Count < maxVisited)
+                        pitSweep.pitBfsQueue.Add(next);
                 }
             }
             return false;
@@ -391,16 +396,16 @@ namespace EtgMultiplayer
             string mode = GetPitGuardMode();
             if (mode == "AutoCollectOnly") return false;
             float now = Time.unscaledTime;
-            if (remotePitfallConfirmScene[slot] == targetScene && now < remotePitfallConfirmUntil[slot])
+            if (pitSweep.remotePitfallConfirmScene[slot] == targetScene && now < pitSweep.remotePitfallConfirmUntil[slot])
             {
-                remotePitfallConfirmScene[slot] = null;
-                remotePitfallConfirmUntil[slot] = 0f;
+                pitSweep.remotePitfallConfirmScene[slot] = null;
+                pitSweep.remotePitfallConfirmUntil[slot] = 0f;
                 return false;
             }
             if (mode == "Smart" && !HasUncollectedHighValueFloorLoot()) return false;
-            remotePitfallConfirmScene[slot] = targetScene;
-            remotePitfallConfirmUntil[slot] = now + PitSweepConfirmWindow;
-            LogBoth("PIT-GUARD-DEFER remote slot=" + slot + " target=" + targetScene + " loot=" + cachedHighValueLootCount);
+            pitSweep.remotePitfallConfirmScene[slot] = targetScene;
+            pitSweep.remotePitfallConfirmUntil[slot] = now + PitSweepConfirmWindow;
+            LogBoth("PIT-GUARD-DEFER remote slot=" + slot + " target=" + targetScene + " loot=" + pitSweep.cachedHighValueLootCount);
             return true;
         }
 
@@ -410,11 +415,11 @@ namespace EtgMultiplayer
             int id = controller.GetInstanceID();
             float now = Time.unscaledTime;
             float last;
-            if (pitFlightLastHoverAt.TryGetValue(id, out last) && now - last > 0.1f)
+            if (pitSweep.pitFlightLastHoverAt.TryGetValue(id, out last) && now - last > 0.1f)
             {
                 try { hoverField.SetValue(controller, 0f); } catch (Exception) { }
             }
-            pitFlightLastHoverAt[id] = now;
+            pitSweep.pitFlightLastHoverAt[id] = now;
             return true;
         }
 
@@ -1004,12 +1009,12 @@ namespace EtgMultiplayer
             int totalSlots = MaxPeers + 1;
             for (int step = 0; step < totalSlots; step++)
             {
-                int candidate = (sweepRoundRobinCursor + step) % totalSlots;
+                int candidate = (pitSweep.sweepRoundRobinCursor + step) % totalSlots;
                 if (candidate == 0)
                 {
                     if (CanHostAcceptSweptPickup(hostPlayer, pickup, entry.state))
                     {
-                        sweepRoundRobinCursor = (candidate + 1) % totalSlots;
+                        pitSweep.sweepRoundRobinCursor = (candidate + 1) % totalSlots;
                         targetGuid = participantId;
                         if (allowImmediate) { slot = 0; return true; }
                         return false;
@@ -1021,7 +1026,7 @@ namespace EtgMultiplayer
                     if (TryGetConnectedPeerBySlot(candidate, out remote)
                         && (pickupWireMap == null || pickupWireMap.ToWirePickupId(entry.state.pickupId) >= 0))
                     {
-                        sweepRoundRobinCursor = (candidate + 1) % totalSlots;
+                        pitSweep.sweepRoundRobinCursor = (candidate + 1) % totalSlots;
                         targetGuid = remote.participantId;
                         if (allowImmediate && IsRemoteSlotHealthyForImmediateSweep(candidate))
                         {
@@ -1060,14 +1065,14 @@ namespace EtgMultiplayer
         private void TickPitGuard()
         {
             float now = Time.unscaledTime;
-            if (hostPitGuard.confirmUntil > 0f && now >= hostPitGuard.confirmUntil)
+            if (pitSweep.hostPitGuard.confirmUntil > 0f && now >= pitSweep.hostPitGuard.confirmUntil)
             {
-                hostPitGuard.confirmTargetKey = null;
-                hostPitGuard.confirmUntil = 0f;
+                pitSweep.hostPitGuard.confirmTargetKey = null;
+                pitSweep.hostPitGuard.confirmUntil = 0f;
             }
-            if (clientPitSweepWindowActive && now >= clientPitSweepWindowUntil)
+            if (pitSweep.clientPitSweepWindowActive && now >= pitSweep.clientPitSweepWindowUntil)
             {
-                clientPitSweepWindowActive = false;
+                pitSweep.clientPitSweepWindowActive = false;
                 if (pendingFloorSweepReport.totalItems > 0 && !pendingFloorSweepReport.armedForFloor)
                 {
                     pendingFloorSweepReport.armedForFloor = true;
@@ -1185,7 +1190,7 @@ namespace EtgMultiplayer
         internal void RecordClientAutoSweptPickup(int pickupId)
         {
             if (!IsClient) return;
-            if (!clientPitSweepWindowActive && !IsHostOrClientLoading()) return;
+            if (!pitSweep.clientPitSweepWindowActive && !IsHostOrClientLoading()) return;
             PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
             if (prefab != null) RecordHostSweepReportItem(prefab);
             else pendingFloorSweepReport.totalItems++;
@@ -1195,19 +1200,19 @@ namespace EtgMultiplayer
 
         private void BuildSweepReportStrings()
         {
-            sweepTextBuilder.Length = 0;
+            pitSweep.sweepTextBuilder.Length = 0;
             pendingFloorSweepReport.cachedTitle = MenuText(
                 "Auto-collected items from previous floor",
                 "已自动回收上一层遗留战利品");
             if (pendingFloorSweepReport.equipment > 0)
             {
-                sweepTextBuilder.Append(MenuText("Gear x", "装备 x")).Append(pendingFloorSweepReport.equipment);
+                pitSweep.sweepTextBuilder.Append(MenuText("Gear x", "装备 x")).Append(pendingFloorSweepReport.equipment);
                 if (!string.IsNullOrEmpty(pendingFloorSweepReport.highlight1))
                 {
-                    sweepTextBuilder.Append(" (").Append(pendingFloorSweepReport.highlight1);
+                    pitSweep.sweepTextBuilder.Append(" (").Append(pendingFloorSweepReport.highlight1);
                     if (!string.IsNullOrEmpty(pendingFloorSweepReport.highlight2))
-                        sweepTextBuilder.Append(", ").Append(pendingFloorSweepReport.highlight2);
-                    sweepTextBuilder.Append(')');
+                        pitSweep.sweepTextBuilder.Append(", ").Append(pendingFloorSweepReport.highlight2);
+                    pitSweep.sweepTextBuilder.Append(')');
                 }
             }
             AppendSweepCount(pendingFloorSweepReport.ratKeys, "Rat Key x", "老鼠钥匙 x");
@@ -1216,14 +1221,14 @@ namespace EtgMultiplayer
             AppendSweepCount(pendingFloorSweepReport.armor, "Armor x", "护甲 x");
             AppendSweepCount(pendingFloorSweepReport.ammo, "Ammo x", "弹药 x");
             AppendSweepCount(pendingFloorSweepReport.coins, "Shells x", "弹壳 x");
-            pendingFloorSweepReport.cachedDetail = sweepTextBuilder.ToString();
+            pendingFloorSweepReport.cachedDetail = pitSweep.sweepTextBuilder.ToString();
         }
 
         private void AppendSweepCount(int count, string en, string zh)
         {
             if (count <= 0) return;
-            if (sweepTextBuilder.Length > 0) sweepTextBuilder.Append("  ");
-            sweepTextBuilder.Append(MenuText(en, zh)).Append(count);
+            if (pitSweep.sweepTextBuilder.Length > 0) pitSweep.sweepTextBuilder.Append("  ");
+            pitSweep.sweepTextBuilder.Append(MenuText(en, zh)).Append(count);
         }
 
         private void DrawPitGuardAndSweepHud()
@@ -1231,7 +1236,7 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
             float now = Time.unscaledTime;
-            if (now < hostPitGuard.noticeUntil && !string.IsNullOrEmpty(hostPitGuard.cachedNoticeText))
+            if (now < pitSweep.hostPitGuard.noticeUntil && !string.IsNullOrEmpty(pitSweep.hostPitGuard.cachedNoticeText))
             {
                 float w = Mathf.Min(Screen.width * 0.65f, 640f);
                 float h = 38f;
@@ -1240,7 +1245,7 @@ namespace EtgMultiplayer
                 GUI.color = new Color(0.08f, 0.08f, 0.12f, 0.88f);
                 GUI.Box(box, GUIContent.none);
                 GUI.color = new Color(1f, 0.86f, 0.35f, 1f);
-                GUI.Label(new Rect(box.x + 12f, box.y + 8f, box.width - 24f, box.height - 16f), hostPitGuard.cachedNoticeText);
+                GUI.Label(new Rect(box.x + 12f, box.y + 8f, box.width - 24f, box.height - 16f), pitSweep.hostPitGuard.cachedNoticeText);
                 GUI.color = prev;
             }
             if (pendingFloorSweepReport.armedForFloor && pendingFloorSweepReport.totalItems > 0)

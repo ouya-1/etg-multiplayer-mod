@@ -13,9 +13,30 @@ namespace EtgMultiplayer
     {
         private const byte MsgPlayerViewport = 0x7B;
         private const int PlayerViewportSize = 44;
-        private uint localViewportSequence;
-        private float viewportSendTimer;
-        private long playerViewportAccepted, remoteEnemyViewportScopes;
+
+        private sealed class EnemyViewsState
+        {
+            internal uint localViewportSequence;
+            internal float viewportSendTimer;
+            internal long playerViewportAccepted, remoteEnemyViewportScopes;
+            // Every remote participant's last accepted 0x7B camera rectangle (the same
+            // freshness gates TryRemoteViewport applies) plus the authority's own gameplay
+            // camera.  The host is a player like any other: its own screen is part of the
+            // union, so an enemy only the host can see is still published.
+            internal readonly ScopeRect[] enemyScopeViewports = new ScopeRect[MaxPeers + 1];
+            // This process's own gameplay camera.  On the authority it is part of the published
+            // union; on a client it is what decides whether a stale replica is parked.  It is
+            // deliberately narrower than the viewport a client reports: with no local player in
+            // a live run (menu, foyer, a load in progress) this term contributes nothing, because
+            // the awake-room term already covers the local player's room and the trim must not
+            // depend on the menu camera being somewhere sensible.
+            internal int localViewportFrame = -1;
+            internal Rect localViewportBounds;
+            internal bool localViewportValid;
+        }
+
+        private readonly EnemyViewsState enemyViewsState = new EnemyViewsState();
+
         private static readonly FieldInfo NativeBehaviorActor = AccessTools.Field(typeof(BasicAttackBehavior), "m_aiActor");
 
         internal struct PlayerViewport
@@ -81,7 +102,7 @@ namespace EtgMultiplayer
 
         private void TickPlayerViewport(float dt)
         {
-            viewportSendTimer -= dt;
+            enemyViewsState.viewportSendTimer -= dt;
             // The viewport is advisory camera state: the host uses it to decide
             // which rooms a remote player can see, and it stays meaningful while
             // a floor is loading.  Coupling it to LocalVitalsReady() (settled
@@ -90,12 +111,12 @@ namespace EtgMultiplayer
             // saw 225 packets in one run and 0 in another - so the gate is now
             // only "is there a gameplay camera in a live session".
             GameManager gm = GameManager.Instance;
-            if (viewportSendTimer > 0f || !IsClient || mySlot <= 0 || !sessionStarted
+            if (enemyViewsState.viewportSendTimer > 0f || !IsClient || mySlot <= 0 || !sessionStarted
                 || gm == null || gm.IsFoyer || Camera.main == null || gm.MainCameraController == null) return;
-            viewportSendTimer = 0.1f;
+            enemyViewsState.viewportSendTimer = 0.1f;
             Vector2 lower = BraveUtility.ViewportToWorldpoint(Vector2.zero, ViewportType.Gameplay);
             Vector2 upper = BraveUtility.ViewportToWorldpoint(Vector2.one, ViewportType.Gameplay);
-            byte[] packet = BuildPlayerViewport(mySlot, connectionProcessId, ++localViewportSequence,
+            byte[] packet = BuildPlayerViewport(mySlot, connectionProcessId, ++enemyViewsState.localViewportSequence,
                 Rect.MinMaxRect(lower.x, lower.y, upper.x, upper.y));
             if (IsCompletePlayerViewport(packet)) SendWorldPacket(packet, manualPeer);
         }
@@ -132,7 +153,7 @@ namespace EtgMultiplayer
                 sequence = sequence, process = peer.processIdentity, epoch = sessionEpoch,
                 floor = hostFloorCounter, receivedAt = Time.unscaledTime
             };
-            playerViewportAccepted++;
+            enemyViewsState.playerViewportAccepted++;
         }
 
         // A rejected viewport report used to be invisible, which made a broken
@@ -236,7 +257,7 @@ namespace EtgMultiplayer
             bool roomResolved = false, roomAwake = false, roomVisible = false;
             if (haveTable && pointResolved)
                 ResolveScopeRoom(x, y, out roomResolved, out roomAwake, out roomVisible);
-            bool inViewport = pointResolved && EnemyScopeConvergence.AnyViewportContains(enemyScopeViewports, viewportCount, x, y);
+            bool inViewport = pointResolved && EnemyScopeConvergence.AnyViewportContains(enemyViewsState.enemyScopeViewports, viewportCount, x, y);
             return EnemyScopeConvergence.ShouldSend(loading, enemyScopeRosterObserved, pointResolved,
                 inViewport, roomResolved, roomAwake, roomVisible);
         }
@@ -271,12 +292,6 @@ namespace EtgMultiplayer
             catch (Exception) { }   // unresolved: the table answers "send"
         }
 
-        // Every remote participant's last accepted 0x7B camera rectangle (the same
-        // freshness gates TryRemoteViewport applies) plus the authority's own gameplay
-        // camera.  The host is a player like any other: its own screen is part of the
-        // union, so an enemy only the host can see is still published.
-        private readonly ScopeRect[] enemyScopeViewports = new ScopeRect[MaxPeers + 1];
-
         private int CollectEnemyScopeViewports()
         {
             int count = 0;
@@ -288,38 +303,28 @@ namespace EtgMultiplayer
                 PlayerViewport view = peer.viewport;
                 if (!view.Matches(peer.processIdentity, sessionEpoch, hostFloorCounter)
                     || Time.unscaledTime - view.receivedAt > 1.5f) continue;
-                if (count >= enemyScopeViewports.Length) break;
+                if (count >= enemyViewsState.enemyScopeViewports.Length) break;
                 Rect bounds = view.bounds;
-                enemyScopeViewports[count++] = new ScopeRect(bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax);
+                enemyViewsState.enemyScopeViewports[count++] = new ScopeRect(bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax);
             }
-            if (count < enemyScopeViewports.Length)
+            if (count < enemyViewsState.enemyScopeViewports.Length)
             {
                 Rect local;
                 if (LocalGameplayViewport(out local))
-                    enemyScopeViewports[count++] = new ScopeRect(local.xMin, local.yMin, local.xMax, local.yMax);
+                    enemyViewsState.enemyScopeViewports[count++] = new ScopeRect(local.xMin, local.yMin, local.xMax, local.yMax);
             }
             return count;
         }
 
-        // This process's own gameplay camera.  On the authority it is part of the published
-        // union; on a client it is what decides whether a stale replica is parked.  It is
-        // deliberately narrower than the viewport a client reports: with no local player in
-        // a live run (menu, foyer, a load in progress) this term contributes nothing, because
-        // the awake-room term already covers the local player's room and the trim must not
-        // depend on the menu camera being somewhere sensible.
-        private int localViewportFrame = -1;
-        private Rect localViewportBounds;
-        private bool localViewportValid;
-
         private bool LocalGameplayViewport(out Rect bounds)
         {
-            if (localViewportFrame != Time.frameCount)
+            if (enemyViewsState.localViewportFrame != Time.frameCount)
             {
-                localViewportFrame = Time.frameCount;
-                localViewportValid = ReadLocalGameplayViewport(out localViewportBounds);
+                enemyViewsState.localViewportFrame = Time.frameCount;
+                enemyViewsState.localViewportValid = ReadLocalGameplayViewport(out enemyViewsState.localViewportBounds);
             }
-            bounds = localViewportBounds;
-            return localViewportValid;
+            bounds = enemyViewsState.localViewportBounds;
+            return enemyViewsState.localViewportValid;
         }
 
         private bool ReadLocalGameplayViewport(out Rect bounds)
@@ -456,7 +461,7 @@ namespace EtgMultiplayer
                 maximumDistanceSquared = teleport == null || teleport.MaxDistanceFromPlayer <= 0f
                     ? 0f : teleport.MaxDistanceFromPlayer * teleport.MaxDistanceFromPlayer };
             enemyViewportScope = scope;
-            if (hasViewport) plugin.remoteEnemyViewportScopes++;
+            if (hasViewport) plugin.enemyViewsState.remoteEnemyViewportScopes++;
         }
 
         private List<SpeculativeRigidbody> RemoteTeleportAdditionalPlayers(AIActor actor,

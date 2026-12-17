@@ -437,21 +437,30 @@ namespace EtgMultiplayer
         }
 
         private readonly CompatExploderVfxGate compatExploderVfxGate = new CompatExploderVfxGate();
-        private readonly Dictionary<uint, GameObject> compatExploderEffectPrefabs = new Dictionary<uint, GameObject>();
-        private readonly HashSet<object> compatExploderVisited = new HashSet<object>(CompatExploderReferenceComparer.Instance);
-        private int compatExploderNextPickup; // -1 after the one-time database pass
-        private object compatExploderIndexedSharedSettings;
+
+        private sealed class CompatExploderVfxState
+        {
+            internal readonly Dictionary<uint, GameObject> compatExploderEffectPrefabs = new Dictionary<uint, GameObject>();
+            internal readonly HashSet<object> compatExploderVisited = new HashSet<object>(CompatExploderReferenceComparer.Instance);
+            internal int compatExploderNextPickup; // -1 after the one-time database pass
+            internal object compatExploderIndexedSharedSettings;
+            internal uint compatExploderVfxSequence;
+            internal readonly GameObject[] compatExplosionSoundPool = new GameObject[CompatExplosionSoundPoolSize];
+            internal int compatExplosionSoundCursor;
+        }
+
+        private readonly CompatExploderVfxState compatExploderState = new CompatExploderVfxState();
+
         private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> compatExploderScanFields =
             new Dictionary<Type, System.Reflection.FieldInfo[]>();
-        private uint compatExploderVfxSequence;
         private static int compatExploderReplayDepth;
 
         private void RegisterCompatExploderEffect(ExplosionData data)
         {
             if (data == null || data.effect == null) return;
             uint hash = CompatExploderVfxWire.HashEffectName(data.effect.name);
-            if (hash != 0u && !compatExploderEffectPrefabs.ContainsKey(hash))
-                compatExploderEffectPrefabs[hash] = data.effect;
+            if (hash != 0u && !compatExploderState.compatExploderEffectPrefabs.ContainsKey(hash))
+                compatExploderState.compatExploderEffectPrefabs[hash] = data.effect;
         }
 
         private static bool IsCompatExploderScanType(Type t)
@@ -601,26 +610,26 @@ namespace EtgMultiplayer
                 UnityEngine.Object sharedUnity = shared as UnityEngine.Object;
                 if (!object.ReferenceEquals(sharedUnity, null) && sharedUnity == null)
                     shared = null;
-                if (shared != null && !object.ReferenceEquals(shared, compatExploderIndexedSharedSettings))
+                if (shared != null && !object.ReferenceEquals(shared, compatExploderState.compatExploderIndexedSharedSettings))
                 {
-                    compatExploderIndexedSharedSettings = shared;
-                    IndexCompatExploderFromObject(shared, compatExploderVisited, 0);
+                    compatExploderState.compatExploderIndexedSharedSettings = shared;
+                    IndexCompatExploderFromObject(shared, compatExploderState.compatExploderVisited, 0);
                     return;
                 }
 
-                if (compatExploderNextPickup < 0 || !PickupObjectDatabase.HasInstance
+                if (compatExploderState.compatExploderNextPickup < 0 || !PickupObjectDatabase.HasInstance
                     || PickupObjectDatabase.Instance == null) return;
                 List<PickupObject> objects = PickupObjectDatabase.Instance.Objects;
                 if (objects == null || objects.Count == 0) return;
-                if (compatExploderNextPickup >= objects.Count) { compatExploderNextPickup = -1; return; }
-                PickupObject pickup = objects[compatExploderNextPickup++];
-                if (compatExploderNextPickup == objects.Count) compatExploderNextPickup = -1;
+                if (compatExploderState.compatExploderNextPickup >= objects.Count) { compatExploderState.compatExploderNextPickup = -1; return; }
+                PickupObject pickup = objects[compatExploderState.compatExploderNextPickup++];
+                if (compatExploderState.compatExploderNextPickup == objects.Count) compatExploderState.compatExploderNextPickup = -1;
                 if (pickup == null) return;
                 GameObject root = pickup.gameObject;
-                IndexCompatExploderFromObject(root != null ? (object)root : pickup, compatExploderVisited, 0);
+                IndexCompatExploderFromObject(root != null ? (object)root : pickup, compatExploderState.compatExploderVisited, 0);
             }
             catch (Exception) { }
-            finally { if (compatExploderVisited.Count != 0) compatExploderVisited.Clear(); }
+            finally { if (compatExploderState.compatExploderVisited.Count != 0) compatExploderState.compatExploderVisited.Clear(); }
         }
 
         private void InstallCompatExploderVfxHooks(Harmony harmony)
@@ -692,8 +701,8 @@ namespace EtgMultiplayer
             if (data.effect != null)
             {
                 effectHash = CompatExploderVfxWire.HashEffectName(data.effect.name);
-                if (effectHash != 0u && !compatExploderEffectPrefabs.ContainsKey(effectHash))
-                    compatExploderEffectPrefabs[effectHash] = data.effect;
+                if (effectHash != 0u && !compatExploderState.compatExploderEffectPrefabs.ContainsKey(effectHash))
+                    compatExploderState.compatExploderEffectPrefabs[effectHash] = data.effect;
             }
 
             byte flags = 0;
@@ -721,12 +730,12 @@ namespace EtgMultiplayer
                 else if (shakeTime > CompatExploderVfxWire.MaxShakeTime) shakeTime = CompatExploderVfxWire.MaxShakeTime;
             }
 
-            if (++compatExploderVfxSequence == 0u) ++compatExploderVfxSequence;
+            if (++compatExploderState.compatExploderVfxSequence == 0u) ++compatExploderState.compatExploderVfxSequence;
             CompatExploderVfxWire.Frame frame = new CompatExploderVfxWire.Frame
             {
                 OwnerSlot = IsClient ? (byte)mySlot : (byte)0,
                 Flags = flags,
-                Sequence = compatExploderVfxSequence,
+                Sequence = compatExploderState.compatExploderVfxSequence,
                 X = position.x,
                 Y = position.y,
                 NormalX = sourceNormal.x,
@@ -779,7 +788,7 @@ namespace EtgMultiplayer
             try
             {
                 GameObject prefab = null;
-                if (frame.EffectHash != 0u) compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
+                if (frame.EffectHash != 0u) compatExploderState.compatExploderEffectPrefabs.TryGetValue(frame.EffectHash, out prefab);
                 if (prefab == null && GameManager.HasInstance && GameManager.Instance.Dungeon != null
                     && GameManager.Instance.Dungeon.sharedSettingsPrefab != null
                     && GameManager.Instance.Dungeon.sharedSettingsPrefab.DefaultExplosionData != null)
@@ -824,18 +833,16 @@ namespace EtgMultiplayer
         }
 
         private const int CompatExplosionSoundPoolSize = 8;
-        private readonly GameObject[] compatExplosionSoundPool = new GameObject[CompatExplosionSoundPoolSize];
-        private int compatExplosionSoundCursor;
 
         private GameObject RentCompatExplosionSoundEmitter(Vector3 position)
         {
-            int idx = compatExplosionSoundCursor;
-            compatExplosionSoundCursor = (compatExplosionSoundCursor + 1) % CompatExplosionSoundPoolSize;
-            GameObject soundSource = compatExplosionSoundPool[idx];
+            int idx = compatExploderState.compatExplosionSoundCursor;
+            compatExploderState.compatExplosionSoundCursor = (compatExploderState.compatExplosionSoundCursor + 1) % CompatExplosionSoundPoolSize;
+            GameObject soundSource = compatExploderState.compatExplosionSoundPool[idx];
             if (soundSource == null)
             {
                 soundSource = new GameObject("EtgmCompatExplosionSound_" + idx);
-                compatExplosionSoundPool[idx] = soundSource;
+                compatExploderState.compatExplosionSoundPool[idx] = soundSource;
             }
             soundSource.transform.position = position;
             return soundSource;
@@ -844,16 +851,16 @@ namespace EtgMultiplayer
         private void ClearCompatExploderVfx()
         {
             compatExploderVfxGate.Clear();
-            compatExploderIndexedSharedSettings = null;
+            compatExploderState.compatExploderIndexedSharedSettings = null;
             for (int i = 0; i < CompatExplosionSoundPoolSize; i++)
             {
-                if (compatExplosionSoundPool[i] != null)
+                if (compatExploderState.compatExplosionSoundPool[i] != null)
                 {
-                    UnityEngine.Object.Destroy(compatExplosionSoundPool[i], 0f);
-                    compatExplosionSoundPool[i] = null;
+                    UnityEngine.Object.Destroy(compatExploderState.compatExplosionSoundPool[i], 0f);
+                    compatExploderState.compatExplosionSoundPool[i] = null;
                 }
             }
-            compatExplosionSoundCursor = 0;
+            compatExploderState.compatExplosionSoundCursor = 0;
         }
     }
 }

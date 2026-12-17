@@ -60,23 +60,28 @@ namespace EtgMultiplayer
             public bool clipResolved;
         }
 
-        private readonly Dictionary<int, ChildAnimationView> enemyChildAnimationViews = new Dictionary<int, ChildAnimationView>();
-        private readonly Dictionary<long, AppliedChildAnimation> enemyChildAnimationApplied = new Dictionary<long, AppliedChildAnimation>();
-        private readonly Dictionary<long, uint> enemyChildAnimationAppliedSeq = new Dictionary<long, uint>();
-        private readonly Dictionary<long, float> enemyChildAnimationNudgeAt = new Dictionary<long, float>();
-        private readonly Dictionary<int, PendingChildAnimation> enemyChildAnimationPending = new Dictionary<int, PendingChildAnimation>();
-        private readonly List<EnemyChildAnimationWire.Record> enemyChildAnimationBatch = new List<EnemyChildAnimationWire.Record>();
-        private readonly EnemyChildAnimationWire.Record enemyChildAnimationScratch = new EnemyChildAnimationWire.Record();
-        private readonly List<int> enemyChildAnimationScratchIds = new List<int>();
-        private readonly List<long> enemyChildAnimationScratchKeys = new List<long>();
-        private float enemyChildAnimationLastSample;
-        private float enemyChildAnimationLogTimer;
-        private int enemyChildAnimationQueued;
+        private sealed class EnemyChildAnimationState
+        {
+            internal readonly Dictionary<int, ChildAnimationView> enemyChildAnimationViews = new Dictionary<int, ChildAnimationView>();
+            internal readonly Dictionary<long, AppliedChildAnimation> enemyChildAnimationApplied = new Dictionary<long, AppliedChildAnimation>();
+            internal readonly Dictionary<long, uint> enemyChildAnimationAppliedSeq = new Dictionary<long, uint>();
+            internal readonly Dictionary<long, float> enemyChildAnimationNudgeAt = new Dictionary<long, float>();
+            internal readonly Dictionary<int, PendingChildAnimation> enemyChildAnimationPending = new Dictionary<int, PendingChildAnimation>();
+            internal readonly List<EnemyChildAnimationWire.Record> enemyChildAnimationBatch = new List<EnemyChildAnimationWire.Record>();
+            internal readonly EnemyChildAnimationWire.Record enemyChildAnimationScratch = new EnemyChildAnimationWire.Record();
+            internal readonly List<int> enemyChildAnimationScratchIds = new List<int>();
+            internal readonly List<long> enemyChildAnimationScratchKeys = new List<long>();
+            internal float enemyChildAnimationLastSample;
+            internal float enemyChildAnimationLogTimer;
+            internal int enemyChildAnimationQueued;
+            internal long childAnimationPendingOverflow;
+            internal long childAnimationLogLines;
+        }
+
+        private readonly EnemyChildAnimationState childAnimationState = new EnemyChildAnimationState();
         private long childAnimationSent, childAnimationReceived, childAnimationDrops, childAnimationStale;
-        private long childAnimationPendingOverflow;
         private long childAnimationInvalid, childAnimationMissing, childAnimationApplied;
         private long childAnimationClipResolved, childAnimationClipUnresolved, childAnimationAnimatorEnabled;
-        private long childAnimationLogLines;
 
         private static Transform FindEnemyChildAnimationChild(Transform rootTransform, string path)
         {
@@ -102,7 +107,7 @@ namespace EtgMultiplayer
             view = null;
             if (actor == null) return false;
             ChildAnimationView cached;
-            if (enemyChildAnimationViews.TryGetValue(id, out cached) && cached != null
+            if (childAnimationState.enemyChildAnimationViews.TryGetValue(id, out cached) && cached != null
                 && ReferenceEquals(cached.actor, actor) && cached.eyes != null)
             {
                 view = cached;
@@ -136,32 +141,32 @@ namespace EtgMultiplayer
             try { fresh.eyesSprite = eyes.GetComponent<tk2dBaseSprite>(); }
             catch (Exception) { fresh.eyesSprite = null; }
             if (fresh.eyesSprite == null) fresh.eyesSprite = eyes.sprite;
-            if (enemyChildAnimationViews.Count < EnemyChildAnimationMaxViews) enemyChildAnimationViews[id] = fresh;
+            if (childAnimationState.enemyChildAnimationViews.Count < EnemyChildAnimationMaxViews) childAnimationState.enemyChildAnimationViews[id] = fresh;
             view = fresh;
             return true;
         }
 
         private EnemyChildAnimationWire.Record GetEnemyChildAnimationRecord(int index)
         {
-            while (enemyChildAnimationBatch.Count <= index)
-                enemyChildAnimationBatch.Add(new EnemyChildAnimationWire.Record());
-            return enemyChildAnimationBatch[index];
+            while (childAnimationState.enemyChildAnimationBatch.Count <= index)
+                childAnimationState.enemyChildAnimationBatch.Add(new EnemyChildAnimationWire.Record());
+            return childAnimationState.enemyChildAnimationBatch[index];
         }
 
         // 主机：与 0x10 同节拍，对 alive 里每个注册实体发一条 eyes 记录。
         private void BroadcastEnemyChildAnimation(Dictionary<int, EnemyState> alive)
         {
-            enemyChildAnimationLogTimer += Time.unscaledDeltaTime;
-            if (enemyChildAnimationLogTimer >= EnemyChildAnimationLogSeconds)
+            childAnimationState.enemyChildAnimationLogTimer += Time.unscaledDeltaTime;
+            if (childAnimationState.enemyChildAnimationLogTimer >= EnemyChildAnimationLogSeconds)
             {
-                enemyChildAnimationLogTimer = 0f;
+                childAnimationState.enemyChildAnimationLogTimer = 0f;
                 LogEnemyChildAnimation();
             }
             if (!sessionStarted || alive == null || alive.Count == 0) return;
-            if (Time.unscaledTime - enemyChildAnimationLastSample
+            if (Time.unscaledTime - childAnimationState.enemyChildAnimationLastSample
                 < EnemyChildAnimationSampleInterval) return;
-            enemyChildAnimationLastSample = Time.unscaledTime;
-            enemyChildAnimationQueued = 0;
+            childAnimationState.enemyChildAnimationLastSample = Time.unscaledTime;
+            childAnimationState.enemyChildAnimationQueued = 0;
             foreach (KeyValuePair<int, EnemyState> entry in alive)
             {
                 EnemyState state = entry.Value;
@@ -177,9 +182,9 @@ namespace EtgMultiplayer
 
         private void QueueEnemyChildAnimationRecord(ushort id, ChildAnimationView view)
         {
-            if (enemyChildAnimationQueued >= EnemyChildAnimationWire.MaxRecords)
+            if (childAnimationState.enemyChildAnimationQueued >= EnemyChildAnimationWire.MaxRecords)
                 FlushEnemyChildAnimationBatch();
-            EnemyChildAnimationWire.Record record = GetEnemyChildAnimationRecord(enemyChildAnimationQueued);
+            EnemyChildAnimationWire.Record record = GetEnemyChildAnimationRecord(childAnimationState.enemyChildAnimationQueued);
             record.id = id;
             record.slot = EnemyChildAnimationWire.SlotEyes;
             record.flags = 0;
@@ -227,23 +232,23 @@ namespace EtgMultiplayer
             }
             record.frame = (ushort)(clipPresent ? frame : 0);
             record.seq = view.seq + 1u;
-            enemyChildAnimationQueued++;
+            childAnimationState.enemyChildAnimationQueued++;
         }
 
         private void FlushEnemyChildAnimationBatch()
         {
-            int queued = enemyChildAnimationQueued;
-            enemyChildAnimationQueued = 0;
+            int queued = childAnimationState.enemyChildAnimationQueued;
+            childAnimationState.enemyChildAnimationQueued = 0;
             int start = 0;
             while (start < queued)
             {
                 int count = Math.Min(EnemyChildAnimationWire.MaxRecords, queued - start);
                 byte[] packet = EnemyChildAnimationWire.Build(ProtocolRevision,
-                    enemyChildAnimationBatch, start, count);
+                    childAnimationState.enemyChildAnimationBatch, start, count);
                 if (packet == null) break;
                 if (!BroadcastWorldPacket(packet)) break;   // 会话未开：不留账，下一拍重来
                 for (int i = 0; i < count; i++)
-                    CommitEnemyChildAnimationHost(enemyChildAnimationBatch[start + i]);
+                    CommitEnemyChildAnimationHost(childAnimationState.enemyChildAnimationBatch[start + i]);
                 childAnimationSent += count;
                 start += count;
             }
@@ -252,7 +257,7 @@ namespace EtgMultiplayer
         private void CommitEnemyChildAnimationHost(EnemyChildAnimationWire.Record record)
         {
             ChildAnimationView view;
-            if (!enemyChildAnimationViews.TryGetValue(record.id, out view) || view == null) return;
+            if (!childAnimationState.enemyChildAnimationViews.TryGetValue(record.id, out view) || view == null) return;
             if (record.slot == EnemyChildAnimationWire.SlotEyes) view.seq = record.seq;
         }
 
@@ -268,7 +273,7 @@ namespace EtgMultiplayer
             int count = data[EnemyChildAnimationWire.CountOffset];
             for (int i = 0; i < count; i++)
             {
-                EnemyChildAnimationWire.Record record = enemyChildAnimationScratch;
+                EnemyChildAnimationWire.Record record = childAnimationState.enemyChildAnimationScratch;
                 if (!EnemyChildAnimationWire.ReadRecord(data, i, record))
                 {
                     childAnimationInvalid++;
@@ -277,7 +282,7 @@ namespace EtgMultiplayer
                 childAnimationReceived++;
                 long key = ((long)record.id << 32) | record.slot;
                 uint lastApplied;
-                if (enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
+                if (childAnimationState.enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
                     && !IsEnemySampleNewer(record.seq, lastApplied))
                 {
                     childAnimationStale++;
@@ -298,12 +303,12 @@ namespace EtgMultiplayer
         {
             if (record == null) return;
             PendingChildAnimation existing;
-            bool known = enemyChildAnimationPending.TryGetValue(record.id, out existing);
+            bool known = childAnimationState.enemyChildAnimationPending.TryGetValue(record.id, out existing);
             if (known && !IsEnemySampleNewer(record.seq, existing.record.seq)) return;
             // 刷新已知 id 不增长表；只有新 id 会占位，所以上限只拦新 id（与 0xD2 同口径）。
-            if (!known && enemyChildAnimationPending.Count >= EnemyChildAnimationPendingMax)
+            if (!known && childAnimationState.enemyChildAnimationPending.Count >= EnemyChildAnimationPendingMax)
             {
-                childAnimationPendingOverflow++;
+                childAnimationState.childAnimationPendingOverflow++;
                 return;
             }
             PendingChildAnimation pending = new PendingChildAnimation();
@@ -321,7 +326,7 @@ namespace EtgMultiplayer
             pending.record.frame = record.frame;
             pending.record.seq = record.seq;
             pending.expiresAt = Time.unscaledTime + EnemyChildAnimationPendingTtl;
-            enemyChildAnimationPending[record.id] = pending;
+            childAnimationState.enemyChildAnimationPending[record.id] = pending;
         }
 
         // HandleEnemySpawn 的同一节点：复制体到达后先补应用挂起的子相位，再清 pending。
@@ -329,12 +334,12 @@ namespace EtgMultiplayer
         {
             if (hosting || actor == null) return;
             PendingChildAnimation pending;
-            if (!enemyChildAnimationPending.TryGetValue(id, out pending) || pending == null) return;
-            enemyChildAnimationPending.Remove(id);
+            if (!childAnimationState.enemyChildAnimationPending.TryGetValue(id, out pending) || pending == null) return;
+            childAnimationState.enemyChildAnimationPending.Remove(id);
             if (Time.unscaledTime > pending.expiresAt) { childAnimationDrops++; return; }
             long key = ((long)pending.record.id << 32) | pending.record.slot;
             uint lastApplied;
-            if (enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
+            if (childAnimationState.enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
                 && !IsEnemySampleNewer(pending.record.seq, lastApplied))
             {
                 childAnimationStale++;
@@ -353,7 +358,7 @@ namespace EtgMultiplayer
                 return;
             }
             bool clipResolved = ApplyEnemyChildAnimation(view, record);
-            enemyChildAnimationAppliedSeq[key] = record.seq;
+            childAnimationState.enemyChildAnimationAppliedSeq[key] = record.seq;
             AppliedChildAnimation applied = new AppliedChildAnimation();
             applied.id = record.id;
             applied.slot = record.slot;
@@ -369,7 +374,7 @@ namespace EtgMultiplayer
             applied.seq = record.seq;
             applied.wall = Time.unscaledTime;
             applied.clipResolved = clipResolved;
-            enemyChildAnimationApplied[key] = applied;
+            childAnimationState.enemyChildAnimationApplied[key] = applied;
             childAnimationApplied++;
         }
 
@@ -478,10 +483,10 @@ namespace EtgMultiplayer
                             {
                                 float lastNudge;
                                 if ((shortCorrection && (waking || resuming))
-                                    || !enemyChildAnimationNudgeAt.TryGetValue(key, out lastNudge)
+                                    || !childAnimationState.enemyChildAnimationNudgeAt.TryGetValue(key, out lastNudge)
                                     || Time.unscaledTime - lastNudge >= EnemyChildAnimationNudgeSeconds)
                                 {
-                                    enemyChildAnimationNudgeAt[key] = Time.unscaledTime;
+                                    childAnimationState.enemyChildAnimationNudgeAt[key] = Time.unscaledTime;
                                     if (shortCorrection)
                                     {
                                         if (stopped) animator.Play(clip, 0f, 0f, true);
@@ -542,55 +547,55 @@ namespace EtgMultiplayer
         // 实体退场/复用后视图与已应用表就没有意义了：只在表显著大于当前敌人数时扫一次。
         private void PruneEnemyChildAnimationViews()
         {
-            if (enemyChildAnimationViews.Count > enemyStates.Count + 16)
+            if (childAnimationState.enemyChildAnimationViews.Count > enemyStates.Count + 16)
             {
-                enemyChildAnimationScratchIds.Clear();
-                foreach (KeyValuePair<int, ChildAnimationView> kv in enemyChildAnimationViews)
+                childAnimationState.enemyChildAnimationScratchIds.Clear();
+                foreach (KeyValuePair<int, ChildAnimationView> kv in childAnimationState.enemyChildAnimationViews)
                     if (!enemyStates.ContainsKey(kv.Key))
-                        enemyChildAnimationScratchIds.Add(kv.Key);
-                for (int i = 0; i < enemyChildAnimationScratchIds.Count; i++)
-                    enemyChildAnimationViews.Remove(enemyChildAnimationScratchIds[i]);
-                enemyChildAnimationScratchIds.Clear();
+                        childAnimationState.enemyChildAnimationScratchIds.Add(kv.Key);
+                for (int i = 0; i < childAnimationState.enemyChildAnimationScratchIds.Count; i++)
+                    childAnimationState.enemyChildAnimationViews.Remove(childAnimationState.enemyChildAnimationScratchIds[i]);
+                childAnimationState.enemyChildAnimationScratchIds.Clear();
             }
-            if (enemyChildAnimationApplied.Count > enemyStates.Count * 2 + 16)
+            if (childAnimationState.enemyChildAnimationApplied.Count > enemyStates.Count * 2 + 16)
             {
-                enemyChildAnimationScratchKeys.Clear();
+                childAnimationState.enemyChildAnimationScratchKeys.Clear();
                 foreach (KeyValuePair<long, AppliedChildAnimation> kv
-                    in enemyChildAnimationApplied)
+                    in childAnimationState.enemyChildAnimationApplied)
                 {
                     int id = (int)(kv.Key >> 32);
                     if (!enemyStates.ContainsKey(id))
-                        enemyChildAnimationScratchKeys.Add(kv.Key);
+                        childAnimationState.enemyChildAnimationScratchKeys.Add(kv.Key);
                 }
-                for (int i = 0; i < enemyChildAnimationScratchKeys.Count; i++)
-                    enemyChildAnimationApplied.Remove(enemyChildAnimationScratchKeys[i]);
-                enemyChildAnimationScratchKeys.Clear();
+                for (int i = 0; i < childAnimationState.enemyChildAnimationScratchKeys.Count; i++)
+                    childAnimationState.enemyChildAnimationApplied.Remove(childAnimationState.enemyChildAnimationScratchKeys[i]);
+                childAnimationState.enemyChildAnimationScratchKeys.Clear();
             }
-            if (enemyChildAnimationPending.Count > 0)
+            if (childAnimationState.enemyChildAnimationPending.Count > 0)
             {
-                enemyChildAnimationScratchIds.Clear();
+                childAnimationState.enemyChildAnimationScratchIds.Clear();
                 foreach (KeyValuePair<int, PendingChildAnimation> kv
-                    in enemyChildAnimationPending)
+                    in childAnimationState.enemyChildAnimationPending)
                     if (Time.unscaledTime > kv.Value.expiresAt)
-                        enemyChildAnimationScratchIds.Add(kv.Key);
-                for (int i = 0; i < enemyChildAnimationScratchIds.Count; i++)
+                        childAnimationState.enemyChildAnimationScratchIds.Add(kv.Key);
+                for (int i = 0; i < childAnimationState.enemyChildAnimationScratchIds.Count; i++)
                 {
-                    enemyChildAnimationPending.Remove(enemyChildAnimationScratchIds[i]);
+                    childAnimationState.enemyChildAnimationPending.Remove(childAnimationState.enemyChildAnimationScratchIds[i]);
                     childAnimationDrops++;
                 }
-                enemyChildAnimationScratchIds.Clear();
+                childAnimationState.enemyChildAnimationScratchIds.Clear();
             }
         }
 
         // ClearEnemies() 的同一节点：清掉对已不存在的实体持有的子相位状态。
         private void ResetEnemyChildAnimationState()
         {
-            enemyChildAnimationViews.Clear();
-            enemyChildAnimationApplied.Clear();
-            enemyChildAnimationAppliedSeq.Clear();
-            enemyChildAnimationNudgeAt.Clear();
-            enemyChildAnimationPending.Clear();
-            childAnimationPendingOverflow = 0;
+            childAnimationState.enemyChildAnimationViews.Clear();
+            childAnimationState.enemyChildAnimationApplied.Clear();
+            childAnimationState.enemyChildAnimationAppliedSeq.Clear();
+            childAnimationState.enemyChildAnimationNudgeAt.Clear();
+            childAnimationState.enemyChildAnimationPending.Clear();
+            childAnimationState.childAnimationPendingOverflow = 0;
         }
 
         // TickEnemySync(hosting) 的同一节点：按 10 Hz 节拍采样并分片广播。
@@ -601,7 +606,7 @@ namespace EtgMultiplayer
                 PruneEnemyChildAnimationViews();
                 return;
             }
-            if (Time.unscaledTime - enemyChildAnimationLastSample
+            if (Time.unscaledTime - childAnimationState.enemyChildAnimationLastSample
                 < EnemyChildAnimationSampleInterval)
             {
                 PruneEnemyChildAnimationViews();
@@ -620,15 +625,15 @@ namespace EtgMultiplayer
 
         private void LogEnemyChildAnimation()
         {
-            if (childAnimationLogLines >= EnemyChildAnimationLogCap) return;
-            childAnimationLogLines++;
+            if (childAnimationState.childAnimationLogLines >= EnemyChildAnimationLogCap) return;
+            childAnimationState.childAnimationLogLines++;
             LogBoth("ENEMY-CHILD-ANIM sent=" + childAnimationSent
                 + " rx=" + childAnimationReceived
                 + " applied=" + childAnimationApplied
                 + " invalid=" + childAnimationInvalid
                 + " stale=" + childAnimationStale
                 + " drops=" + childAnimationDrops
-                + " pendingOverflow=" + childAnimationPendingOverflow
+                + " pendingOverflow=" + childAnimationState.childAnimationPendingOverflow
                 + " missing=" + childAnimationMissing
                 + " clipResolved=" + childAnimationClipResolved
                 + " clipUnresolved=" + childAnimationClipUnresolved

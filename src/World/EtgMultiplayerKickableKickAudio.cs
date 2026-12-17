@@ -40,18 +40,27 @@ namespace EtgMultiplayer
             public readonly List<PeerHandle> targets = new List<PeerHandle>();
         }
         private KickableKickAudioPending kickableKickAudioPending;
-        private uint kickableKickAudioEpoch;
-        private Guid kickableKickAudioSession;
-        private int kickableKickAudioFloor;
+
+        private sealed class KickAudioState
+        {
+            public uint kickableKickAudioEpoch;
+            public Guid kickableKickAudioSession;
+            public int kickableKickAudioFloor;
+            public uint kickableKickAudioNextSeq;
+            public long kickableKickAudioCaptured, kickableKickAudioQueueFull, kickableKickAudioNoBinding;
+            // Sent/Attempts 是事件×目标计数；Buffered 是交给既有 GunSoul 暂存的事件数，非 SDK 接受。
+            public long kickableKickAudioSent, kickableKickAudioSendAttempts, kickableKickAudioBuffered;
+            public long kickableKickAudioSendFailed;
+            public long kickableKickAudioReceived, kickableKickAudioReplayed, kickableKickAudioRejected;
+            public long kickableKickAudioDuplicate, kickableKickAudioMissingEmitter, kickableKickAudioReplayFailed;
+            public long kickableKickAudioLogLines;
+            public int kickableKickAudioEmitterCursor;
+        }
+
+        private readonly KickAudioState kickAudio = new KickAudioState();
+
         private readonly Dictionary<int, uint> kickableKickAudioSeen = new Dictionary<int, uint>();
-        private uint kickableKickAudioNextSeq;
-        private long kickableKickAudioCaptured, kickableKickAudioQueueFull, kickableKickAudioNoBinding;
-        // Sent/Attempts 是事件×目标计数；Buffered 是交给既有 GunSoul 暂存的事件数，非 SDK 接受。
-        private long kickableKickAudioSent, kickableKickAudioSendAttempts, kickableKickAudioBuffered;
-        private long kickableKickAudioSendFailed, kickableKickAudioSendNotConnected;
-        private long kickableKickAudioReceived, kickableKickAudioReplayed, kickableKickAudioRejected;
-        private long kickableKickAudioDuplicate, kickableKickAudioMissingEmitter, kickableKickAudioReplayFailed;
-        private long kickableKickAudioLogLines;
+        private long kickableKickAudioSendNotConnected;
 
         // 主机侧：`KickableInteractPrefix` 在 return true 之前对两种真实来源各调一次
         // （主机自己踢 = slot 0，代远端踢 = 请求者 slot）。原生 PostEvent 随后在主机本机照响一次，
@@ -60,11 +69,11 @@ namespace EtgMultiplayer
         {
             if (!hosting || IsClient || !sessionStarted) return;
             // 换 scope 时先让现有 Tick 退休旧待发内容，再采集新事件。
-            if (kickableKickAudioEpoch != sessionEpoch || kickableKickAudioSession != wireSessionId
-                || kickableKickAudioFloor != hostFloorCounter) TickKickableKickAudio();
+            if (kickAudio.kickableKickAudioEpoch != sessionEpoch || kickAudio.kickableKickAudioSession != wireSessionId
+                || kickAudio.kickableKickAudioFloor != hostFloorCounter) TickKickableKickAudio();
             if (binding == null || binding.id <= 0)
             {
-                kickableKickAudioNoBinding++;
+                kickAudio.kickableKickAudioNoBinding++;
                 return;
             }
             int pendingCount = kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count;
@@ -81,19 +90,19 @@ namespace EtgMultiplayer
                         pending.start, pending.count, ProtocolRevision);
                 }
                 else kickableKickAudioQueue.Dequeue();
-                kickableKickAudioQueueFull++;
+                kickAudio.kickableKickAudioQueueFull++;
             }
             KickableKickAudioWire.Record record;
             record.kickId = (uint)binding.id;
-            record.eventSeq = ++kickableKickAudioNextSeq;
+            record.eventSeq = ++kickAudio.kickableKickAudioNextSeq;
             record.requesterSlot = (byte)(requesterSlot < 0 ? 0 : requesterSlot);
             if (!KickableKickAudioWire.ValidRecord(record))
             {
-                kickableKickAudioNoBinding++;
+                kickAudio.kickableKickAudioNoBinding++;
                 return;
             }
             kickableKickAudioQueue.Enqueue(record);
-            kickableKickAudioCaptured++;
+            kickAudio.kickableKickAudioCaptured++;
             KickableKickAudioLog("capture kick=" + record.kickId + " seq=" + record.eventSeq
                 + " requester=" + record.requesterSlot);
         }
@@ -101,16 +110,16 @@ namespace EtgMultiplayer
         // 只重试 SDK 未接受的目标。旧批次完成前不发后批，保收端 eventSeq 高水位的顺序。
         private void TickKickableKickAudio()
         {
-            if (kickableKickAudioEpoch != sessionEpoch || kickableKickAudioSession != wireSessionId
-                || kickableKickAudioFloor != hostFloorCounter)
+            if (kickAudio.kickableKickAudioEpoch != sessionEpoch || kickAudio.kickableKickAudioSession != wireSessionId
+                || kickAudio.kickableKickAudioFloor != hostFloorCounter)
             {
                 kickableKickAudioSendNotConnected += kickableKickAudioQueue.Count
                     + (kickableKickAudioPending == null ? 0 : kickableKickAudioPending.count);
                 kickableKickAudioQueue.Clear();
                 kickableKickAudioPending = null;
-                kickableKickAudioEpoch = sessionEpoch;
-                kickableKickAudioSession = wireSessionId;
-                kickableKickAudioFloor = hostFloorCounter;
+                kickAudio.kickableKickAudioEpoch = sessionEpoch;
+                kickAudio.kickableKickAudioSession = wireSessionId;
+                kickAudio.kickableKickAudioFloor = hostFloorCounter;
             }
             if (kickableKickAudioQueue.Count == 0 && kickableKickAudioPending == null) return;
             if (!hosting || IsClient || !sessionStarted || sessionEpoch == 0
@@ -134,13 +143,13 @@ namespace EtgMultiplayer
                 byte[] packet = KickableKickAudioWire.Build(0, records, 0, count, ProtocolRevision);
                 if (packet == null)
                 {
-                    kickableKickAudioSendFailed += count;
+                    kickAudio.kickableKickAudioSendFailed += count;
                     return;
                 }
                 if (buffering)
                 {
                     // 保持既有 reset 暂存/phase3 flush 语义；暂存成功不是 SDK 接受。
-                    if (BroadcastWorldPacket(packet)) kickableKickAudioBuffered += count;
+                    if (BroadcastWorldPacket(packet)) kickAudio.kickableKickAudioBuffered += count;
                     else kickableKickAudioSendNotConnected += count;
                     return;
                 }
@@ -169,15 +178,15 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (!TransportReady || !PeerSendable(target)) continue;
-                kickableKickAudioSendAttempts += batch.count;
+                kickAudio.kickableKickAudioSendAttempts += batch.count;
                 SendResult result = TrySendWorldPacketToPeer(batch.packet, target);
                 if (result == SendResult.Sent || result == SendResult.BufferConsumed)
                 {
-                    kickableKickAudioSent += batch.count;
+                    kickAudio.kickableKickAudioSent += batch.count;
                     batch.targets.RemoveAt(i);
                 }
                 else if (result != SendResult.WouldBlock && result != SendResult.NotConnected)
-                    kickableKickAudioSendFailed += batch.count;
+                    kickAudio.kickableKickAudioSendFailed += batch.count;
             }
             if (batch.targets.Count == 0) kickableKickAudioPending = null;
         }
@@ -189,7 +198,7 @@ namespace EtgMultiplayer
             KickableKickAudioWire.Record[] records;
             if (!KickableKickAudioWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
             {
-                kickableKickAudioRejected++;
+                kickAudio.kickableKickAudioRejected++;
                 return;
             }
             PlayKickableKickAudio(records, ownerSlot);
@@ -201,12 +210,12 @@ namespace EtgMultiplayer
             for (int i = 0; i < records.Length; i++)
             {
                 KickableKickAudioWire.Record record = records[i];
-                kickableKickAudioReceived++;
+                kickAudio.kickableKickAudioReceived++;
                 uint highest;
                 if (kickableKickAudioSeen.TryGetValue(ownerSlot, out highest)
                     && unchecked((int)(record.eventSeq - highest)) <= 0)
                 {
-                    kickableKickAudioDuplicate++;
+                    kickAudio.kickableKickAudioDuplicate++;
                     continue;
                 }
                 kickableKickAudioSeen[ownerSlot] = record.eventSeq;
@@ -214,13 +223,13 @@ namespace EtgMultiplayer
                 Peer host;
                 if (!remotePlayers.TryGetValue(0, out host) || !host.hasPos)
                 {
-                    kickableKickAudioMissingEmitter++;
+                    kickAudio.kickableKickAudioMissingEmitter++;
                     continue;
                 }
                 GameObject emitter = KickableKickAudioEmitter();
                 if (emitter == null)
                 {
-                    kickableKickAudioMissingEmitter++;
+                    kickAudio.kickableKickAudioMissingEmitter++;
                     continue;
                 }
                 Vector3 at = host.netPos;
@@ -230,17 +239,17 @@ namespace EtgMultiplayer
                     if (AkSoundEngine.SetObjectPosition(emitter, at.x, at.y, at.y,
                         0f, 0f, 1f, 0f, 1f, 0f) != AKRESULT.AK_Success)
                     {
-                        kickableKickAudioReplayFailed++;
+                        kickAudio.kickableKickAudioReplayFailed++;
                         continue;
                     }
                     AkSoundEngine.PostEvent(KickableKickAudioWire.EventName, emitter);
-                    kickableKickAudioReplayed++;
+                    kickAudio.kickableKickAudioReplayed++;
                     KickableKickAudioLog("replay kick=" + record.kickId + " seq=" + record.eventSeq
                         + " requester=" + record.requesterSlot);
                 }
                 catch (Exception e)
                 {
-                    kickableKickAudioReplayFailed++;
+                    kickAudio.kickableKickAudioReplayFailed++;
                     KickableKickAudioLog("replay failed: " + e.Message);
                 }
             }
@@ -250,12 +259,11 @@ namespace EtgMultiplayer
         private const int KickableKickAudioEmitterCount = 4;
         private readonly GameObject[] kickableKickAudioEmitters
             = new GameObject[KickableKickAudioEmitterCount];
-        private int kickableKickAudioEmitterCursor;
 
         private GameObject KickableKickAudioEmitter()
         {
-            int index = kickableKickAudioEmitterCursor;
-            kickableKickAudioEmitterCursor = (kickableKickAudioEmitterCursor + 1) % KickableKickAudioEmitterCount;
+            int index = kickAudio.kickableKickAudioEmitterCursor;
+            kickAudio.kickableKickAudioEmitterCursor = (kickAudio.kickableKickAudioEmitterCursor + 1) % KickableKickAudioEmitterCount;
             if (kickableKickAudioEmitters[index] != null) return kickableKickAudioEmitters[index];
             try
             {
@@ -274,8 +282,8 @@ namespace EtgMultiplayer
 
         private void KickableKickAudioLog(string line)
         {
-            if (kickableKickAudioLogLines >= KickableKickAudioLogLimit) return;
-            kickableKickAudioLogLines++;
+            if (kickAudio.kickableKickAudioLogLines >= KickableKickAudioLogLimit) return;
+            kickAudio.kickableKickAudioLogLines++;
             LogBoth("[kick-audio] " + line);
         }
     }

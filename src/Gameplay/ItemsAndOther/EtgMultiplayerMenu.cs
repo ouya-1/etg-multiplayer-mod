@@ -208,7 +208,7 @@ namespace EtgMultiplayer
         private const float SteamJoinTimeoutSeconds = 20f;
         private Material networkInputMaterial;
         private NetworkMenuView networkMenuView;
-        private float networkConnectStarted, networkConnectedAt = -1f;
+        private readonly EtgMultiplayerJoinClockCore joinClock = new EtgMultiplayerJoinClockCore();
         private int networkMenuBackFrame = -1;
         private PauseMenuController configuredPauseMenu;
         private bool leavingSession;
@@ -1191,8 +1191,7 @@ namespace EtgMultiplayer
                 }
                 steamJoining = true;
                 steamJoinLobbyTarget = target;
-                networkConnectStarted = Time.unscaledTime;
-                networkConnectedAt = -1f;
+                joinClock.BeginAttempt(Time.unscaledTime);
                 SetNetworkMenuView(NetworkMenuView.Connecting);
                 return;
             }
@@ -1202,8 +1201,7 @@ namespace EtgMultiplayer
                 return;
             }
             steamJoining = false;
-            networkConnectStarted = Time.unscaledTime;
-            networkConnectedAt = -1f;
+            joinClock.BeginAttempt(Time.unscaledTime);
             SetNetworkMenuView(NetworkMenuView.Connecting);
         }
 
@@ -1405,7 +1403,7 @@ namespace EtgMultiplayer
                 // 失败必须说清楚（2026-09-19 用户反馈"P2P 连接失败没有提示"）：
                 // steamError（如 P2P connect fail）优先；状态机 Suspended 明说失败；
                 // 一直没动静则按超时提示。返回键始终可以取消（会顺手离开房间）。
-                networkConnectedAt = -1f;
+                joinClock.ResetConnectedAt();
                 string steamLine;
                 if (!string.IsNullOrEmpty(steamError))
                     steamLine = steamError;
@@ -1415,7 +1413,7 @@ namespace EtgMultiplayer
                     || steamLobby.Phase == SteamLobbyPhase.Reconnecting))
                     steamLine = MenuText("STEAM P2P CONNECTION FAILED - RETRYING (BACK TO CANCEL)",
                         "Steam P2P 连接失败，正在重试（返回取消）");
-                else if (Time.unscaledTime - networkConnectStarted > SteamJoinTimeoutSeconds)
+                else if (Time.unscaledTime - joinClock.ConnectStarted > SteamJoinTimeoutSeconds)
                     steamLine = MenuText("STEAM P2P CONNECTION TIMED OUT - GO BACK AND RETRY",
                         "Steam P2P 连接超时，请返回重试");
                 else
@@ -1432,7 +1430,7 @@ namespace EtgMultiplayer
                 }
                 if (clientHostResumeRequired && clientHostCheckpoint == null)
                 {
-                    networkConnectedAt = -1f;
+                    joinClock.ResetConnectedAt();
                     networkMenuStatus.Text = MenuText("RECEIVING HOST CHECKPOINT",
                         "\u6b63\u5728\u63a5\u6536\u4e3b\u673a\u68c0\u67e5\u70b9");
                     return;
@@ -1465,21 +1463,21 @@ namespace EtgMultiplayer
                             "\u4e3b\u673a\u5bf9\u5c40\u4e0e\u6062\u590d\u5b58\u6863\u4e0d\u5339\u914d");
                     if (problem != null)
                     {
-                        networkConnectedAt = -1f;
+                        joinClock.ResetConnectedAt();
                         networkMenuStatus.Text = problem;
                         return;
                     }
                 }
                 networkMenuStatus.Text = MenuText("CONNECTED", "\u5df2\u8fde\u63a5");
-                if (networkConnectedAt < 0f) networkConnectedAt = Time.unscaledTime;
-                if (Time.unscaledTime - networkConnectedAt > 0.35f)
+                if (joinClock.ConnectedAt < 0f) joinClock.MarkConnected(Time.unscaledTime);
+                if (Time.unscaledTime - joinClock.ConnectedAt > 0.35f)
                 {
                     foyerLobbyCollapsed = true;
                     EnterFoyerFromNetworkMenu();
                 }
                 return;
             }
-            networkConnectedAt = -1f;
+            joinClock.ResetConnectedAt();
             // R13.4：Steam 客户端在房间里等房主开始——这句话必须说清楚，否则玩家看到
             // "正在连接"会以为是自己网络的问题（房主此时还在房间页邀请好友）。
             if (activeTransportKind == TransportKind.Steam && steamLobby != null
@@ -1493,7 +1491,7 @@ namespace EtgMultiplayer
             }
             networkMenuStatus.Text = !string.IsNullOrEmpty(linkError)
                 ? linkError == "Session full (4/4)." ? MenuText("ROOM FULL (4/4)", "\u623f\u95f4\u5df2\u6ee1 (4/4)") : linkError
-                : Time.unscaledTime - networkConnectStarted > PeerTimeout
+                : Time.unscaledTime - joinClock.ConnectStarted > PeerTimeout
                     ? MenuText("NO RESPONSE FROM HOST", "\u4e3b\u673a\u6682\u65e0\u54cd\u5e94")
                     : MenuText("CONNECTING TO ", "\u6b63\u5728\u8fde\u63a5 ") + manualPeer;
         }

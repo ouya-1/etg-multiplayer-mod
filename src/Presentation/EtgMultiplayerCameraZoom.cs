@@ -11,17 +11,22 @@ namespace EtgMultiplayer
         private const int ZoomLeaseRatMech = 1 << 4;
         private const int ZoomLeaseMinigame = 1 << 5;
 
-        private float hostExternalZoomBaseline = 1f;
-        private float hostExternalZoomCooldownUntil;
+        private sealed class CameraZoomState
+        {
+            internal float hostExternalZoomBaseline = 1f;
+            internal float hostExternalZoomCooldownUntil;
+            internal float localZoomBaselineTarget = 1f;
+            internal float localZoomBaselineCurrent = 1f;
+            internal float lastAppliedZoomTarget = 1f;
+            internal float lastAppliedZoomCurrent = 1f;
+            internal bool hasAppliedZoomLease;
+            internal bool hasAppliedCurrentZoomLease;
+            internal bool hasValidLocalZoomBaseline;
+            internal CameraController lastBaselineCamera;
+        }
+
+        private readonly CameraZoomState cameraZoomState = new CameraZoomState();
         private int activeZoomLeases;
-        private float localZoomBaselineTarget = 1f;
-        private float localZoomBaselineCurrent = 1f;
-        private float lastAppliedZoomTarget = 1f;
-        private float lastAppliedZoomCurrent = 1f;
-        private bool hasAppliedZoomLease;
-        private bool hasAppliedCurrentZoomLease;
-        private bool hasValidLocalZoomBaseline;
-        private CameraController lastBaselineCamera;
 
         private int SpecialCameraZoomContextMask(GameManager gm)
         {
@@ -57,37 +62,37 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.MainCameraController == null) return;
             CameraController cam = gm.MainCameraController;
-            if (cam != lastBaselineCamera)
+            if (cam != cameraZoomState.lastBaselineCamera)
             {
-                lastBaselineCamera = cam;
-                hasValidLocalZoomBaseline = false;
-                hostExternalZoomCooldownUntil = 0f;
+                cameraZoomState.lastBaselineCamera = cam;
+                cameraZoomState.hasValidLocalZoomBaseline = false;
+                cameraZoomState.hostExternalZoomCooldownUntil = 0f;
             }
             if (IsSpecialCameraZoomContextActive(gm))
             {
-                if (hasValidLocalZoomBaseline)
-                    hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
+                if (cameraZoomState.hasValidLocalZoomBaseline)
+                    cameraZoomState.hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
                 return;
             }
-            if (hasValidLocalZoomBaseline && Time.unscaledTime < hostExternalZoomCooldownUntil) return;
+            if (cameraZoomState.hasValidLocalZoomBaseline && Time.unscaledTime < cameraZoomState.hostExternalZoomCooldownUntil) return;
             if (cam.ManualControl) return;
             float oz = cam.OverrideZoomScale;
             if (oz >= 0.1f && oz <= 10f && !float.IsNaN(oz) && !float.IsInfinity(oz))
             {
-                hostExternalZoomBaseline = oz;
+                cameraZoomState.hostExternalZoomBaseline = oz;
                 if (activeZoomLeases == 0)
                 {
-                    localZoomBaselineTarget = oz;
-                    localZoomBaselineCurrent = cam.CurrentZoomScale >= 0.1f && cam.CurrentZoomScale <= 10f
+                    cameraZoomState.localZoomBaselineTarget = oz;
+                    cameraZoomState.localZoomBaselineCurrent = cam.CurrentZoomScale >= 0.1f && cam.CurrentZoomScale <= 10f
                         ? cam.CurrentZoomScale : oz;
-                    hasValidLocalZoomBaseline = true;
+                    cameraZoomState.hasValidLocalZoomBaseline = true;
                 }
             }
         }
 
         private float NormalizeHostZoom(float rawZoom)
         {
-            float denom = hostExternalZoomBaseline;
+            float denom = cameraZoomState.hostExternalZoomBaseline;
             if (denom < 0.1f || denom > 10f || float.IsNaN(denom) || float.IsInfinity(denom)) denom = 1f;
             float ratio = rawZoom / denom;
             if (float.IsNaN(ratio) || float.IsInfinity(ratio)) return 1f;
@@ -96,7 +101,7 @@ namespace EtgMultiplayer
 
         private float LocalZoomBaselineTarget()
         {
-            return localZoomBaselineTarget >= 0.1f && localZoomBaselineTarget <= 10f ? localZoomBaselineTarget : 1f;
+            return cameraZoomState.localZoomBaselineTarget >= 0.1f && cameraZoomState.localZoomBaselineTarget <= 10f ? cameraZoomState.localZoomBaselineTarget : 1f;
         }
 
         private void AcquireZoomLease(int leaseBit, CameraController cam)
@@ -104,17 +109,17 @@ namespace EtgMultiplayer
             if (cam == null) return;
             if (activeZoomLeases == 0)
             {
-                if (!hasValidLocalZoomBaseline || cam != lastBaselineCamera)
+                if (!cameraZoomState.hasValidLocalZoomBaseline || cam != cameraZoomState.lastBaselineCamera)
                 {
                     float oz = cam.OverrideZoomScale;
                     float cz = cam.CurrentZoomScale;
-                    localZoomBaselineTarget = (oz >= 0.1f && oz <= 10f) ? oz : 1f;
-                    localZoomBaselineCurrent = (cz >= 0.1f && cz <= 10f) ? cz : localZoomBaselineTarget;
-                    lastBaselineCamera = cam;
-                    hasValidLocalZoomBaseline = true;
+                    cameraZoomState.localZoomBaselineTarget = (oz >= 0.1f && oz <= 10f) ? oz : 1f;
+                    cameraZoomState.localZoomBaselineCurrent = (cz >= 0.1f && cz <= 10f) ? cz : cameraZoomState.localZoomBaselineTarget;
+                    cameraZoomState.lastBaselineCamera = cam;
+                    cameraZoomState.hasValidLocalZoomBaseline = true;
                 }
-                hasAppliedZoomLease = false;
-                hasAppliedCurrentZoomLease = false;
+                cameraZoomState.hasAppliedZoomLease = false;
+                cameraZoomState.hasAppliedCurrentZoomLease = false;
             }
             activeZoomLeases |= leaseBit;
         }
@@ -125,8 +130,8 @@ namespace EtgMultiplayer
             if (cam == null) return 1f;
             AcquireZoomLease(leaseBit, cam);
             float baseTarget = LocalZoomBaselineTarget();
-            float baseCurrent = (localZoomBaselineCurrent >= 0.1f && localZoomBaselineCurrent <= 10f)
-                ? localZoomBaselineCurrent : baseTarget;
+            float baseCurrent = (cameraZoomState.localZoomBaselineCurrent >= 0.1f && cameraZoomState.localZoomBaselineCurrent <= 10f)
+                ? cameraZoomState.localZoomBaselineCurrent : baseTarget;
             float minBound = Mathf.Min(0.2f, baseTarget);
             float maxBound = Mathf.Max(4f, baseTarget);
             float appliedTarget = Mathf.Clamp(baseTarget * ratioTarget, minBound, maxBound);
@@ -141,7 +146,7 @@ namespace EtgMultiplayer
                     cam.CurrentZoomScale = appliedTarget;
                 }
                 appliedCurrent = appliedTarget;
-                hasAppliedCurrentZoomLease = true;
+                cameraZoomState.hasAppliedCurrentZoomLease = true;
             }
             else
             {
@@ -149,12 +154,12 @@ namespace EtgMultiplayer
                 if (applyCurrent)
                 {
                     cam.CurrentZoomScale = appliedCurrent;
-                    hasAppliedCurrentZoomLease = true;
+                    cameraZoomState.hasAppliedCurrentZoomLease = true;
                 }
             }
-            lastAppliedZoomTarget = appliedTarget;
-            lastAppliedZoomCurrent = appliedCurrent;
-            hasAppliedZoomLease = true;
+            cameraZoomState.lastAppliedZoomTarget = appliedTarget;
+            cameraZoomState.lastAppliedZoomCurrent = appliedCurrent;
+            cameraZoomState.hasAppliedZoomLease = true;
             return appliedTarget;
         }
 
@@ -163,24 +168,24 @@ namespace EtgMultiplayer
             if ((activeZoomLeases & leaseBit) == 0) return;
             activeZoomLeases &= ~leaseBit;
             if (activeZoomLeases != 0) return;
-            hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
-            bool shouldRestore = !yieldedToOtherOwner && hasAppliedZoomLease && cam != null;
-            bool restoreCurrentFlag = hasAppliedCurrentZoomLease;
-            hasAppliedZoomLease = false;
-            hasAppliedCurrentZoomLease = false;
+            cameraZoomState.hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
+            bool shouldRestore = !yieldedToOtherOwner && cameraZoomState.hasAppliedZoomLease && cam != null;
+            bool restoreCurrentFlag = cameraZoomState.hasAppliedCurrentZoomLease;
+            cameraZoomState.hasAppliedZoomLease = false;
+            cameraZoomState.hasAppliedCurrentZoomLease = false;
             if (!shouldRestore) return;
             float restoreTarget = LocalZoomBaselineTarget();
-            float restoreCurrent = (localZoomBaselineCurrent >= 0.1f && localZoomBaselineCurrent <= 10f)
-                ? localZoomBaselineCurrent : restoreTarget;
+            float restoreCurrent = (cameraZoomState.localZoomBaselineCurrent >= 0.1f && cameraZoomState.localZoomBaselineCurrent <= 10f)
+                ? cameraZoomState.localZoomBaselineCurrent : restoreTarget;
             bool immediateViaPixelator = immediate && Pixelator.HasInstance && Pixelator.Instance != null;
-            if (Mathf.Abs(cam.OverrideZoomScale - lastAppliedZoomTarget) <= 0.001f)
+            if (Mathf.Abs(cam.OverrideZoomScale - cameraZoomState.lastAppliedZoomTarget) <= 0.001f)
             {
                 if (immediateViaPixelator)
                     cam.SetZoomScaleImmediate(restoreTarget);
                 else
                     cam.OverrideZoomScale = restoreTarget;
             }
-            if (!immediateViaPixelator && restoreCurrentFlag && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
+            if (!immediateViaPixelator && restoreCurrentFlag && Mathf.Abs(cam.CurrentZoomScale - cameraZoomState.lastAppliedZoomCurrent) <= 0.001f)
                 cam.CurrentZoomScale = restoreCurrent;
         }
 
@@ -189,29 +194,29 @@ namespace EtgMultiplayer
             if (clientMechCameraApplied) ReleaseClientMechCamera();
             if (bossCombatViewLeaseApplied)
                 ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
-            if (hasAppliedZoomLease && GameManager.HasInstance && GameManager.Instance != null
+            if (cameraZoomState.hasAppliedZoomLease && GameManager.HasInstance && GameManager.Instance != null
                 && GameManager.Instance.MainCameraController != null)
             {
                 CameraController cam = GameManager.Instance.MainCameraController;
                 float restoreTarget = LocalZoomBaselineTarget();
-                if (Mathf.Abs(cam.OverrideZoomScale - lastAppliedZoomTarget) <= 0.001f)
+                if (Mathf.Abs(cam.OverrideZoomScale - cameraZoomState.lastAppliedZoomTarget) <= 0.001f)
                     cam.OverrideZoomScale = restoreTarget;
-                if ((hasAppliedCurrentZoomLease && Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomCurrent) <= 0.001f)
-                    || Mathf.Abs(cam.CurrentZoomScale - lastAppliedZoomTarget) <= 0.001f)
+                if ((cameraZoomState.hasAppliedCurrentZoomLease && Mathf.Abs(cam.CurrentZoomScale - cameraZoomState.lastAppliedZoomCurrent) <= 0.001f)
+                    || Mathf.Abs(cam.CurrentZoomScale - cameraZoomState.lastAppliedZoomTarget) <= 0.001f)
                 {
-                    float restoreCurrent = (localZoomBaselineCurrent >= 0.1f && localZoomBaselineCurrent <= 10f)
-                        ? localZoomBaselineCurrent : restoreTarget;
+                    float restoreCurrent = (cameraZoomState.localZoomBaselineCurrent >= 0.1f && cameraZoomState.localZoomBaselineCurrent <= 10f)
+                        ? cameraZoomState.localZoomBaselineCurrent : restoreTarget;
                     cam.CurrentZoomScale = restoreCurrent;
                 }
             }
             activeZoomLeases = 0;
             bossCombatViewLeaseApplied = false;
             clientMechCameraApplied = false;
-            hasAppliedZoomLease = false;
-            hasAppliedCurrentZoomLease = false;
-            hasValidLocalZoomBaseline = false;
-            lastBaselineCamera = null;
-            hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
+            cameraZoomState.hasAppliedZoomLease = false;
+            cameraZoomState.hasAppliedCurrentZoomLease = false;
+            cameraZoomState.hasValidLocalZoomBaseline = false;
+            cameraZoomState.lastBaselineCamera = null;
+            cameraZoomState.hostExternalZoomCooldownUntil = Time.unscaledTime + 0.6f;
         }
     }
 }

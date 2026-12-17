@@ -81,16 +81,23 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, BulletKingNativeShow> bulletKingNativeShows =
             new Dictionary<int, BulletKingNativeShow>();
-        // 主机：每个线上 id 已经发过哪些 kind（bit = 1 << kind），防止同一副作用重发。
-        private readonly Dictionary<int, int> toadieEventsSent = new Dictionary<int, int>();
-        // 客机：每个线上 id 已经回放过哪些 kind；重发与乱序由它吸收。
-        private readonly Dictionary<int, int> toadieEventsReplayed = new Dictionary<int, int>();
+
+        private sealed class BulletKingPresentationState
+        {
+            // 主机：每个线上 id 已经发过哪些 kind（bit = 1 << kind），防止同一副作用重发。
+            internal readonly Dictionary<int, int> toadieEventsSent = new Dictionary<int, int>();
+            // 客机：每个线上 id 已经回放过哪些 kind；重发与乱序由它吸收。
+            internal readonly Dictionary<int, int> toadieEventsReplayed = new Dictionary<int, int>();
+            internal int toadieEventSequence;
+            internal int toadieEventsPublished, toadieEventsApplied, toadieEventsMissed, toadieEventErrors;
+            internal int bulletKingTakeovers, bulletKingShowResults, bulletKingShowErrors;
+        }
+
+        private readonly BulletKingPresentationState bulletKingState = new BulletKingPresentationState();
+
         // Only admitted births can own these records. Their spawn queue owns eviction and floor lifetime.
         private readonly Dictionary<int, List<BulletKingToadieWire.Record>> pendingToadieEvents =
             new Dictionary<int, List<BulletKingToadieWire.Record>>();
-        private int toadieEventSequence;
-        private int toadieEventsPublished, toadieEventsApplied, toadieEventsMissed, toadieEventErrors;
-        private int bulletKingTakeovers, bulletKingShowResults, bulletKingShowErrors;
 
         // 楼层/会话级清理：`nextEnemyId` 在同一处归零（`EtgMultiplayerMod.cs:5661`），所以线上 id
         // 在换层/新局后会被复用。这两张表按 id 记「已发过/已回放过哪些 kind」，不随 id 空间一起清
@@ -98,8 +105,8 @@ namespace EtgMultiplayer
         // 与同处调用的 `ResetEnemyChildAnimState` / `ResetEnemyHealthState` 同口径。
         private void ResetBulletKingToadieState()
         {
-            toadieEventsSent.Clear();
-            toadieEventsReplayed.Clear();
+            bulletKingState.toadieEventsSent.Clear();
+            bulletKingState.toadieEventsReplayed.Clear();
             pendingToadieEvents.Clear();
         }
 
@@ -152,10 +159,10 @@ namespace EtgMultiplayer
                 if (state.floor != hostFloorCounter) return;
                 int mask = 1 << kind;
                 int priorMask;
-                if (toadieEventsSent.TryGetValue(id, out priorMask) && (priorMask & mask) != 0) return;
-                toadieEventsSent[id] = priorMask | mask;
-                toadieEventSequence++;
-                if (toadieEventSequence == 0) toadieEventSequence = 1;
+                if (bulletKingState.toadieEventsSent.TryGetValue(id, out priorMask) && (priorMask & mask) != 0) return;
+                bulletKingState.toadieEventsSent[id] = priorMask | mask;
+                bulletKingState.toadieEventSequence++;
+                if (bulletKingState.toadieEventSequence == 0) bulletKingState.toadieEventSequence = 1;
                 BulletKingToadieWire.Record record = new BulletKingToadieWire.Record
                 {
                     Id = (ushort)id,
@@ -163,19 +170,19 @@ namespace EtgMultiplayer
                     Flags = (byte)(hasDirection ? BulletKingToadieWire.FlagHasDirection : 0),
                     DirectionX = hasDirection ? BulletKingToadieWire.QuantizeDirection(direction.x) : (short)0,
                     DirectionY = hasDirection ? BulletKingToadieWire.QuantizeDirection(direction.y) : (short)0,
-                    Sequence = (uint)toadieEventSequence
+                    Sequence = (uint)bulletKingState.toadieEventSequence
                 };
                 byte[] packet = BulletKingToadieWire.Encode(
                     new BulletKingToadieWire.Batch { Records = new BulletKingToadieWire.Record[] { record } },
                     ProtocolRevision);
                 if (packet == null) return;
-                if (++toadieEventsPublished <= 8)
+                if (++bulletKingState.toadieEventsPublished <= 8)
                     LogBoth("BK-toadie publish id=" + id + " kind=" + kind + " dir=" + record.DirectionX + "," + record.DirectionY);
                 StartCoroutine(ResendToadieEvent(packet));
             }
             catch (Exception error)
             {
-                if (++toadieEventErrors <= 8) LogBoth("BK-toadie publish failed: " + error.Message);
+                if (++bulletKingState.toadieEventErrors <= 8) LogBoth("BK-toadie publish failed: " + error.Message);
             }
         }
 
@@ -229,23 +236,23 @@ namespace EtgMultiplayer
             EnemyState state;
             if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null)
             {
-                toadieEventsMissed++;
+                bulletKingState.toadieEventsMissed++;
                 return;
             }
             if (!BulletKingToadieWire.IsRegisteredGuid(state.guid))
             {
-                toadieEventsMissed++;
+                bulletKingState.toadieEventsMissed++;
                 return;
             }
             BulletKingToadieController controller = state.actor.GetComponent<BulletKingToadieController>();
             if (controller == null)
             {
-                toadieEventsMissed++;
+                bulletKingState.toadieEventsMissed++;
                 return;
             }
             int mask = 1 << kind;
             int priorMask;
-            if (toadieEventsReplayed.TryGetValue(id, out priorMask) && (priorMask & mask) != 0) return;
+            if (bulletKingState.toadieEventsReplayed.TryGetValue(id, out priorMask) && (priorMask & mask) != 0) return;
             bool applied;
             if (kind == BulletKingToadieWire.ScepterDrop)
             {
@@ -270,8 +277,8 @@ namespace EtgMultiplayer
             // 只有真正调用成功才吸收这条事件；失败时保留位，让重发的下一份再试一次。
             if (applied)
             {
-                toadieEventsReplayed[id] = priorMask | mask;
-                if (++toadieEventsApplied <= 8)
+                bulletKingState.toadieEventsReplayed[id] = priorMask | mask;
+                if (++bulletKingState.toadieEventsApplied <= 8)
                     LogBoth("BK-toadie replay id=" + id + " kind=" + kind);
             }
         }
@@ -288,7 +295,7 @@ namespace EtgMultiplayer
             {
                 Exception inner = error is TargetInvocationException && error.InnerException != null
                     ? error.InnerException : error;
-                if (++toadieEventErrors <= 8)
+                if (++bulletKingState.toadieEventErrors <= 8)
                     LogBoth("BK-toadie replay failed " + (method != null ? method.Name : "?") + ": " + inner.Message);
                 return false;
             }
@@ -376,7 +383,7 @@ namespace EtgMultiplayer
                 prior.lightsAtStart = CountBulletKingLights();
                 prior.prepared = true;
                 bulletKingNativeShows[token] = prior;
-                if (++bulletKingTakeovers <= 8)
+                if (++bulletKingState.bulletKingTakeovers <= 8)
                     LogBoth("BK-takeover id=" + id + " token=" + token + " root=" + (root != null ? 1 : 0)
                         + " child=" + (child != null ? 1 : 0) + " lights0=" + prior.lightsAtStart);
                 // d) 侍从的哭泣落杖与国王死亡是同一个事实，在这里补做。
@@ -385,7 +392,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                if (++bulletKingShowErrors <= 8)
+                if (++bulletKingState.bulletKingShowErrors <= 8)
                     LogBoth("BK-takeover failed id=" + id + ": " + error.Message);
                 RestoreBulletKingNativeShow(prior);
                 return false;
@@ -501,7 +508,7 @@ namespace EtgMultiplayer
             catch (Exception) { }
             int childHidden = prior.childAnimator != null && prior.childAnimator.gameObject != null
                 && !prior.childAnimator.gameObject.activeSelf ? 1 : 0;
-            if (++bulletKingShowResults <= 8)
+            if (++bulletKingState.bulletKingShowResults <= 8)
                 LogBoth("BK-show reason=" + reason + " lights0=" + prior.lightsAtStart + " lights=" + lights
                     + " lightsAdded=" + (lights - prior.lightsAtStart) + " throne=" + throne
                     + " childHidden=" + childHidden + BulletKingLightText());

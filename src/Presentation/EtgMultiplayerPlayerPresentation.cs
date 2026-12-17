@@ -64,22 +64,30 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, RemotePresentation> remotePresentations =
             new Dictionary<int, RemotePresentation>();
-        private readonly List<int> scratchPresentationSlots = new List<int>();
+
+        private sealed class PlayerPresentationState
+        {
+            internal readonly List<int> scratchPresentationSlots = new List<int>();
+            internal float hideSinceAt;
+            internal long presentationStaleIgnored, presentationStealthFrames, presentationTicks;
+            // #646：金属皮 shader 的应用/还原/取不到次数。
+            internal long metalSkinApplied, metalSkinRestored, metalSkinMissing;
+            // Which reason was holding a body hidden, so a large hidden-frame count can be attributed
+            // instead of guessed at.
+            internal readonly long[] presentationHiddenByReason = new long[PresReasonCount];
+            internal float flashSeconds = 0.25f;
+        }
+
+        private readonly PlayerPresentationState playerPresentationState = new PlayerPresentationState();
+
         // 隐藏迟滞（见 `TickPresentation`）：键 = `Peer.assignedSlot`，值 = 该端"开始满足隐藏条件"的时刻。
         private readonly Dictionary<int, float> hideSince = new Dictionary<int, float>();
-        private float hideSinceAt;
         private const float HideGraceSeconds = 0.35f;
-        private long presentationStaleIgnored, presentationHiddenFrames, presentationStealthFrames,
-            presentationDownedFrames, presentationFlashes, presentationTicks, presentationFlips;
+        private long presentationHiddenFrames, presentationDownedFrames, presentationFlashes, presentationFlips;
         // R10.1: what this end actually applied for a downed peer - the grey frames and the times it
         // really turned a remote gun's renderer off.  Counters of applied presentation, never of
         // intent, so the fixture can compare them with the native colours it reads itself.
         private long presentationDownedGreyFrames, presentationDownedGunHidden;
-        // #646：金属皮 shader 的应用/还原/取不到次数。
-        private long metalSkinApplied, metalSkinRestored, metalSkinMissing;
-        // Which reason was holding a body hidden, so a large hidden-frame count can be attributed
-        // instead of guessed at.
-        private readonly long[] presentationHiddenByReason = new long[PresReasonCount];
         // Set by the outline builder and cleared by the frame's timing call, so a frame in which a
         // material/shader was built is excluded from the warm samples.
         private bool outlineCreatedThisFrame;
@@ -88,7 +96,6 @@ namespace EtgMultiplayer
         // window cannot attribute anything (the fixture's own polling and Unity allocate far more),
         // while this measures the tick that is being claimed to be allocation-free.
         private long presentationAllocDeltaBytes, presentationAllocSamples;
-        private float flashSeconds = 0.25f;
         private const float HurtFlashSeconds = 0.14f;
         private const float HurtBlinkSeconds = 0.85f;
         private const float HurtBlinkInterval = 0.10f;
@@ -103,7 +110,7 @@ namespace EtgMultiplayer
             state.hurtTriggeredAt = now;
             state.hurtFlashUntil = now + HurtFlashSeconds;
             state.hurtBlinkUntil = now + HurtBlinkSeconds;
-            state.flashUntil = now + flashSeconds;
+            state.flashUntil = now + playerPresentationState.flashSeconds;
             state.flashes++;
             presentationFlashes++;
             GameObject ghost;
@@ -134,7 +141,7 @@ namespace EtgMultiplayer
             if (revision != 0u && state.reasonRevision[index] != 0u
                 && unchecked((int)(revision - state.reasonRevision[index])) < 0)
             {
-                presentationStaleIgnored++;
+                playerPresentationState.presentationStaleIgnored++;
                 return;
             }
             if (revision != 0u) state.reasonRevision[index] = revision;
@@ -160,11 +167,11 @@ namespace EtgMultiplayer
         private int TickPresentation(float dt)
         {
             long start = Stopwatch.GetTimestamp();
-            bool sampleAlloc = (presentationTicks & 15) == 0;
+            bool sampleAlloc = (playerPresentationState.presentationTicks & 15) == 0;
             long heapBefore = sampleAlloc ? GC.GetTotalMemory(false) : 0L;
             TickLocalOutline();
             int applied = 0;
-            presentationTicks++;
+            playerPresentationState.presentationTicks++;
             foreach (KeyValuePair<int, Peer> kv in remotePlayers)
             {
                 Peer peer = kv.Value;
@@ -204,7 +211,7 @@ namespace EtgMultiplayer
                     SetPresentationReason(state, PresDowned, lifeDown, receivedCoopLifeRevision);
                     if (lifeDown) presentationDownedFrames++;
                 }
-                if (peer.remoteStealthed) presentationStealthFrames++;
+                if (peer.remoteStealthed) playerPresentationState.presentationStealthFrames++;
 
                 // 用户 2026-09-23 三次现场反馈"角色/队友一直闪烁"：实测 `ghostFlips` ≈ **17 次/秒**
                 // （与姿态包速率同阶）⇒ 隐藏判据在**逐包抖动**，不是"某一次状态变化"。
@@ -215,13 +222,13 @@ namespace EtgMultiplayer
                 bool hideWanted = (state.reasons & PresHiddenMask) != 0;
                 if (hideWanted)
                 {
-                    if (!hideSince.TryGetValue(peer.assignedSlot, out hideSinceAt))
+                    if (!hideSince.TryGetValue(peer.assignedSlot, out playerPresentationState.hideSinceAt))
                         hideSince[peer.assignedSlot] = Time.unscaledTime;
                 }
                 else hideSince.Remove(peer.assignedSlot);
                 float hiddenFor = 0f;
-                if (hideSince.TryGetValue(peer.assignedSlot, out hideSinceAt))
-                    hiddenFor = Time.unscaledTime - hideSinceAt;
+                if (hideSince.TryGetValue(peer.assignedSlot, out playerPresentationState.hideSinceAt))
+                    hiddenFor = Time.unscaledTime - playerPresentationState.hideSinceAt;
                 bool visible = !hideWanted || hiddenFor < HideGraceSeconds;
                 if ((pastSceneViewFlags & PastSceneWire.ViewFlags.Ark) != 0
                     && ((pastSceneViewFlags & PastSceneWire.ViewFlags.AllPlayersHidden) != 0
@@ -231,7 +238,7 @@ namespace EtgMultiplayer
                 {
                     int hiddenBits = state.reasons & PresHiddenMask;
                     for (int i = 0; i < PresReasonCount; i++)
-                        if ((hiddenBits & (1 << i)) != 0) presentationHiddenByReason[i]++;
+                        if ((hiddenBits & (1 << i)) != 0) playerPresentationState.presentationHiddenByReason[i]++;
                 }
                 bool changed = visible != state.visible;
                 // The flash window: started by a real damage-count increase on the vitals channel
@@ -334,11 +341,11 @@ namespace EtgMultiplayer
             {
                 if (material.shader.name == MetalSkinShaderName) return;
                 Shader shader = ShaderCache.Acquire(MetalSkinShaderName);
-                if (shader == null) { metalSkinMissing++; return; }
+                if (shader == null) { playerPresentationState.metalSkinMissing++; return; }
                 if (!known) metalSkinOriginalShader[slot] = material.shader;
                 material.shader = shader;
                 metalSkinLast[slot] = true;
-                metalSkinApplied++;
+                playerPresentationState.metalSkinApplied++;
                 return;
             }
             metalSkinLast[slot] = false;
@@ -346,7 +353,7 @@ namespace EtgMultiplayer
             if (!known || material.shader.name != MetalSkinShaderName) return;
             material.shader = original;
             metalSkinOriginalShader.Remove(slot);
-            metalSkinRestored++;
+            playerPresentationState.metalSkinRestored++;
         }
 
         // The body sprite and its animator, resolved once per ghost.  GetComponentsInChildren
@@ -451,13 +458,13 @@ namespace EtgMultiplayer
                 if (kv.Value.visible) visible++;
             }
             return "pres=vis" + visible + "/" + stateCount + ":hiddenFrames" + presentationHiddenFrames
-                + ":hiddenBy[link" + presentationHiddenByReason[0] + " body" + presentationHiddenByReason[1]
-                + " shooter" + presentationHiddenByReason[2] + " ready" + presentationHiddenByReason[5] + "]"
-                + ":stealthFrames" + presentationStealthFrames + ":downedFrames" + presentationDownedFrames
+                + ":hiddenBy[link" + playerPresentationState.presentationHiddenByReason[0] + " body" + playerPresentationState.presentationHiddenByReason[1]
+                + " shooter" + playerPresentationState.presentationHiddenByReason[2] + " ready" + playerPresentationState.presentationHiddenByReason[5] + "]"
+                + ":stealthFrames" + playerPresentationState.presentationStealthFrames + ":downedFrames" + presentationDownedFrames
                 + ":downedGrey" + presentationDownedGreyFrames + ":downedGunHidden" + presentationDownedGunHidden
                 + ":flash" + presentationFlashes + ":flips" + presentationFlips
-                + ":nudges" + ghostFrameNudges + ":wouldRestart" + ghostFrameWouldRestart + ":stale" + presentationStaleIgnored
-                + ":ticks" + presentationTicks + ":alloc" + presentationAllocDeltaBytes
+                + ":nudges" + ghostFrameNudges + ":wouldRestart" + ghostFrameWouldRestart + ":stale" + playerPresentationState.presentationStaleIgnored
+                + ":ticks" + playerPresentationState.presentationTicks + ":alloc" + presentationAllocDeltaBytes
                 + "/" + presentationAllocSamples
                 // R10.3（协议 46）：远端两个颜色通道的落地情况（应用次数/材质缺属性/值变化次数）。
                 + " bodyOverride=" + remoteOverrideColorApplied + "/" + remoteOverrideColorMissing

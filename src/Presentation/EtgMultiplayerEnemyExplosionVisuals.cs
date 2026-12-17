@@ -32,9 +32,23 @@ namespace EtgMultiplayer
             public bool soundDefault, soundPending;
             public int soundFrame;
         }
-        private readonly List<ExplosionSend> explosionSends = new List<ExplosionSend>();
+
+        private sealed class EnemyExplosionVisualsState
+        {
+            public readonly List<ExplosionSend> explosionSends = new List<ExplosionSend>();
+            public readonly EnemyExplosionWire.Replay explosionReplay = new EnemyExplosionWire.Replay();
+            public readonly PendingCreationQueue<uint, PendingExplosionVisual> pendingExplosionVisuals =
+                new PendingCreationQueue<uint, PendingExplosionVisual>();
+            public readonly Dictionary<int, ExplosionPrefabSafety> explosionPrefabSafety = new Dictionary<int, ExplosionPrefabSafety>();
+            public float explosionPulseAt, explosionDiagAt;
+            public long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;
+            public long explosionSoundPlayed, explosionSoundSkipped, explosionSoundTicks;
+            public long explosionSoundTicksMax;
+        }
+
+        private readonly EnemyExplosionVisualsState explosionState = new EnemyExplosionVisualsState();
+
         private readonly Dictionary<uint, ExplosionView> explosionViews = new Dictionary<uint, ExplosionView>();
-        private readonly EnemyExplosionWire.Replay explosionReplay = new EnemyExplosionWire.Replay();
         private struct PendingExplosionVisual
         {
             public EnemyExplosionWire.Frame frame;
@@ -46,22 +60,15 @@ namespace EtgMultiplayer
             public GameObject prefab;
             public string rejection;
         }
-        private readonly PendingCreationQueue<uint, PendingExplosionVisual> pendingExplosionVisuals =
-            new PendingCreationQueue<uint, PendingExplosionVisual>();
-        private readonly Dictionary<int, ExplosionPrefabSafety> explosionPrefabSafety = new Dictionary<int, ExplosionPrefabSafety>();
-        private float explosionPulseAt, explosionDiagAt;
-        private long explosionReceived, explosionRendered, explosionExpired, explosionResourceMissing, explosionSendOverflow;
-        // Deliberately placed OUTSIDE the offline lifecycle fixture's field Span (its span
-        // ends on the line above): only non-extracted members (Tick/helper) reference these.
-        private long explosionSoundPlayed, explosionSoundSkipped, explosionSoundErrors, explosionSoundTicks;
-        private long explosionSoundTicksMax;
+        // The offline sweep fixture reads this counter directly.
+        private long explosionSoundErrors;
 
         private void QueueEnemyExplosionVisual(EnemyExplosionWire.Frame frame)
         {
             if (IsClient || !hosting || !sessionStarted || !EnemyExplosionWire.ValidFrame(frame)) return;
-            if (explosionSends.Count >= 256) { explosionSendOverflow++; return; }
+            if (explosionState.explosionSends.Count >= 256) { explosionState.explosionSendOverflow++; return; }
             BroadcastWorldPacket(EnemyExplosionWire.Encode(frame, ProtocolRevision));
-            explosionSends.Add(new ExplosionSend { frame = frame, next = Time.unscaledTime + 0.10f,
+            explosionState.explosionSends.Add(new ExplosionSend { frame = frame, next = Time.unscaledTime + 0.10f,
                 expires = Time.unscaledTime + 0.75f, createdGameTime = BraveTime.ScaledTimeSinceStartup });
         }
         private List<uint> explosionViewIdsScratch;
@@ -70,10 +77,10 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (!IsClient && hosting && sessionStarted && CanCreateEnemyDummies())
             {
-                for (int i = explosionSends.Count - 1; i >= 0; i--)
+                for (int i = explosionState.explosionSends.Count - 1; i >= 0; i--)
                 {
-                    ExplosionSend send = explosionSends[i];
-                    if (now > send.expires) { explosionSends.RemoveAt(i); continue; }
+                    ExplosionSend send = explosionState.explosionSends[i];
+                    if (now > send.expires) { explosionState.explosionSends.RemoveAt(i); continue; }
                     if (now < send.next) continue;
                     send.next = now + 0.20f;
                     send.frame.SentMs = unchecked((uint)Environment.TickCount);
@@ -81,24 +88,24 @@ namespace EtgMultiplayer
                         send.frame.PhaseSeconds = BraveTime.ScaledTimeSinceStartup - send.createdGameTime;
                     BroadcastWorldPacket(EnemyExplosionWire.Encode(send.frame, ProtocolRevision));
                 }
-                if (now >= explosionPulseAt)
+                if (now >= explosionState.explosionPulseAt)
                 {
-                    explosionPulseAt = now + 0.2f;
+                    explosionState.explosionPulseAt = now + 0.2f;
                     uint tick = unchecked((uint)Environment.TickCount);
                     BroadcastWorldPacket(EnemyExplosionWire.Encode(new EnemyExplosionWire.Frame {
                         Kind = EnemyExplosionWire.Pulse, CreatedMs = tick, SentMs = tick }, ProtocolRevision));
                 }
             }
-            if (verboseLogs && now >= explosionDiagAt && (explosionObserved != 0 || explosionReceived != 0))
+            if (verboseLogs && now >= explosionState.explosionDiagAt && (explosionObserved != 0 || explosionState.explosionReceived != 0))
             {
-                explosionDiagAt = now + 10f;
+                explosionState.explosionDiagAt = now + 10f;
                 LogBoth("Native explosion sync observed=" + explosionObserved + " warnings=" + explosionWarningsObserved
-                    + " rx=" + explosionReceived + " rendered=" + explosionRendered + " expired=" + explosionExpired
-                    + " resourceMissing=" + explosionResourceMissing + " observerErrors=" + explosionObservationErrors
-                    + " overflow=" + explosionSendOverflow + " views=" + explosionViews.Count
-                    + " soundPlayed=" + explosionSoundPlayed + " soundSkipped=" + explosionSoundSkipped
-                    + " soundErrors=" + explosionSoundErrors + " soundTicks=" + explosionSoundTicks
-                    + " soundTicksMax=" + explosionSoundTicksMax);
+                    + " rx=" + explosionState.explosionReceived + " rendered=" + explosionState.explosionRendered + " expired=" + explosionState.explosionExpired
+                    + " resourceMissing=" + explosionState.explosionResourceMissing + " observerErrors=" + explosionObservationErrors
+                    + " overflow=" + explosionState.explosionSendOverflow + " views=" + explosionViews.Count
+                    + " soundPlayed=" + explosionState.explosionSoundPlayed + " soundSkipped=" + explosionState.explosionSoundSkipped
+                    + " soundErrors=" + explosionSoundErrors + " soundTicks=" + explosionState.explosionSoundTicks
+                    + " soundTicksMax=" + explosionState.explosionSoundTicksMax);
             }
             DrainPendingEnemyExplosionVisuals(now);
             if (explosionViews.Count == 0) return;
@@ -146,7 +153,7 @@ namespace EtgMultiplayer
             // Defensive native gate: data.effect is already a view-creation precondition, so
             // this only protects future callers. No native PostEvent means no observer sound.
             if (view.data == null || !view.data.playDefaultSFX || view.data.effect == null)
-            { explosionSoundSkipped++; return; }
+            { explosionState.explosionSoundSkipped++; return; }
             GameObject soundSource = null;
             try
             {
@@ -161,10 +168,10 @@ namespace EtgMultiplayer
                 uint playingId = AkSoundEngine.PostEvent("Play_WPN_grenade_blast_01", soundSource);
                 soundWatch.Stop();
                 long soundTicks = soundWatch.ElapsedTicks;
-                explosionSoundPlayed++;
-                explosionSoundTicks += soundTicks;
-                if (soundTicks > explosionSoundTicksMax) explosionSoundTicksMax = soundTicks;
-                if (explosionSoundPlayed <= 32)
+                explosionState.explosionSoundPlayed++;
+                explosionState.explosionSoundTicks += soundTicks;
+                if (soundTicks > explosionState.explosionSoundTicksMax) explosionState.explosionSoundTicksMax = soundTicks;
+                if (explosionState.explosionSoundPlayed <= 32)
                     LogBoth("EXPLOSION SOUND side=" + (IsClient ? "client" : "host")
                         + " seq=" + view.soundSequence + " kind=" + view.soundKind
                         + " default=" + view.soundDefault + " playingId=" + playingId
@@ -191,11 +198,11 @@ namespace EtgMultiplayer
             EnemyExplosionWire.Frame frame;
             uint age;
             if (!EnemyExplosionWire.TryRead(packet, ProtocolRevision, out frame)
-                || !explosionReplay.Accept(frame, unchecked((uint)Environment.TickCount), out age)) return;
-            explosionReceived++;
+                || !explosionState.explosionReplay.Accept(frame, unchecked((uint)Environment.TickCount), out age)) return;
+            explosionState.explosionReceived++;
             if (frame.Kind == EnemyExplosionWire.End)
             {
-                pendingExplosionVisuals.Remove(frame.Target);
+                explosionState.pendingExplosionVisuals.Remove(frame.Target);
                 DestroyExplosionView(frame.Target);
                 return;
             }
@@ -205,31 +212,31 @@ namespace EtgMultiplayer
             // must not resurrect an old warning through a redundant packet.
             if (!sessionStarted || !CanCreateEnemyDummies() || room == null
                 || room.area.basePosition.x != frame.RoomX || room.area.basePosition.y != frame.RoomY)
-            { explosionExpired++; return; }
-            if (pendingExplosionVisuals.Count >= 256) { explosionExpired++; return; }
-            pendingExplosionVisuals.Set(frame.Sequence, new PendingExplosionVisual { frame = frame,
+            { explosionState.explosionExpired++; return; }
+            if (explosionState.pendingExplosionVisuals.Count >= 256) { explosionState.explosionExpired++; return; }
+            explosionState.pendingExplosionVisuals.Set(frame.Sequence, new PendingExplosionVisual { frame = frame,
                 room = room, receivedAt = Time.unscaledTime, age = age * 0.001f });
         }
         private void DrainPendingEnemyExplosionVisuals(float now)
         {
-            if (pendingExplosionVisuals.Count == 0) return;
+            if (explosionState.pendingExplosionVisuals.Count == 0) return;
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             Dungeonator.RoomHandler room = IsClient && sessionStarted && CanCreateEnemyDummies() && player != null
                 ? player.CurrentRoom : null;
             KeyValuePair<uint, PendingExplosionVisual> queued;
             int remaining = 16;
-            while (remaining-- > 0 && pendingExplosionVisuals.TryPeek(out queued))
+            while (remaining-- > 0 && explosionState.pendingExplosionVisuals.TryPeek(out queued))
             {
-                pendingExplosionVisuals.Remove(queued.Key);
+                explosionState.pendingExplosionVisuals.Remove(queued.Key);
                 PendingExplosionVisual visual = queued.Value;
                 float age = visual.age + (now - visual.receivedAt);
                 if (room != visual.room || age > EnemyExplosionWire.MaxAgeMs * 0.001f)
-                { explosionExpired++; continue; }
+                { explosionState.explosionExpired++; continue; }
                 try { PresentNativeExplosionVisual(visual.frame, age); }
                 catch (Exception error)
                 {
-                    explosionResourceMissing++;
-                    if (explosionResourceMissing <= 8) LogBoth("native explosion visual failed: " + error);
+                    explosionState.explosionResourceMissing++;
+                    if (explosionState.explosionResourceMissing <= 8) LogBoth("native explosion visual failed: " + error);
                 }
             }
         }
@@ -271,7 +278,7 @@ namespace EtgMultiplayer
             if (prefab == null) return "null";
             int id = prefab.GetInstanceID();
             ExplosionPrefabSafety entry;
-            if (explosionPrefabSafety.TryGetValue(id, out entry) && ReferenceEquals(entry.prefab, prefab))
+            if (explosionState.explosionPrefabSafety.TryGetValue(id, out entry) && ReferenceEquals(entry.prefab, prefab))
                 return entry.rejection;
             string rejection = null;
             if (!ExplosionVisualPrefabSafe(prefab, 0))
@@ -281,7 +288,7 @@ namespace EtgMultiplayer
                     types.Add(component == null ? "missing-script" : component.GetType().Name);
                 rejection = prefab.name + " components=" + string.Join(",", types.ToArray());
             }
-            explosionPrefabSafety[id] = new ExplosionPrefabSafety { prefab = prefab, rejection = rejection };
+            explosionState.explosionPrefabSafety[id] = new ExplosionPrefabSafety { prefab = prefab, rejection = rejection };
             return rejection;
         }
         private void PresentNativeExplosionVisual(EnemyExplosionWire.Frame frame, float age)
@@ -374,7 +381,7 @@ namespace EtgMultiplayer
                 view.soundAgeMs = (uint)(age > 0f ? age * 1000f : 0f);
                 view.soundPending = true;
             }
-            explosionRendered++;
+            explosionState.explosionRendered++;
         }
         private void DestroyExplosionView(uint id)
         {
@@ -392,11 +399,11 @@ namespace EtgMultiplayer
         {
             explosionGeneration++;
             foreach (uint id in new List<uint>(explosionViews.Keys)) DestroyExplosionView(id);
-            pendingExplosionVisuals.Clear();
-            explosionPrefabSafety.Clear();
-            explosionReplay.Clear(); explosionSends.Clear(); nativeExplosionWarnings.Clear(); nativeMechDeathEffects.Clear();
+            explosionState.pendingExplosionVisuals.Clear();
+            explosionState.explosionPrefabSafety.Clear();
+            explosionState.explosionReplay.Clear(); explosionState.explosionSends.Clear(); nativeExplosionWarnings.Clear(); nativeMechDeathEffects.Clear();
             // Keep event identity monotonic even across asymmetric recovery clears.
-            explosionPulseAt = 0;
+            explosionState.explosionPulseAt = 0;
         }
     }
 }

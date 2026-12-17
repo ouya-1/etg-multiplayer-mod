@@ -101,9 +101,32 @@ namespace EtgMultiplayer
         private long enemySpawnEvictions;
         private long enemyTombstoneEvictions;
         private long enemyMissingClears;
-        private float enemyCacheMaintainAt;
-        private float enemyCacheLogAt;
-        private long lastEnemyCacheLogTotal;
+
+        private sealed class WorldCacheState
+        {
+            public float enemyCacheMaintainAt;
+            public float enemyCacheLogAt;
+            public long lastEnemyCacheLogTotal;
+            public readonly List<int> scratchGraceIds = new List<int>();
+            public int staleReplicaLogs;
+            public long terminalDescriptorReplies, terminalDescriptorRejects;
+            // R6-P03: control-class reservations refused (should stay 0 - control
+            // keeps its own share, see the work-class block in the governor).
+            public long terminalReserveRefusals;
+            public long deadEnemyGuidEvictions;
+            public readonly List<int> enemyRecoveryIds = new List<int>(100);
+            public float catalogRequestTimer;
+            public bool catalogBroadcastPending;
+            public int catalogBroadcastCursor;
+            public long catalogBroadcastChunks;
+            public long catalogBroadcastDeferred, catalogBroadcastSkipped;
+            public long catalogRequestsSent, catalogInstalls;
+            public long terminalDescriptorCatalogMisses;
+            public string catalogRequestReason = string.Empty;
+        }
+
+        private readonly WorldCacheState worldCache = new WorldCacheState();
+
         private float enemyRecoveryTimer;
         private long enemyRecoveryRequestsSent;
         // P3-2：陈旧复制体回收请求数（诊断用）。
@@ -159,7 +182,6 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, PendingCorpseGrace> corpseGraces =
             new Dictionary<int, PendingCorpseGrace>();
-        private readonly List<int> scratchGraceIds = new List<int>();
         private long corpseGraceOpened, corpseGraceResolved, corpseGraceExpired;
         private bool HasCorpseGrace(int id)
         {
@@ -195,19 +217,19 @@ namespace EtgMultiplayer
                 if (actor != null) UnityEngine.Object.Destroy(actor.gameObject);
             }
             corpseGraces.Clear();
-            scratchGraceIds.Clear();
+            worldCache.scratchGraceIds.Clear();
         }
 
         private void ExpireCorpseGraces()
         {
             if (corpseGraces.Count == 0) return;
             float now = Time.unscaledTime;
-            scratchGraceIds.Clear();
+            worldCache.scratchGraceIds.Clear();
             foreach (KeyValuePair<int, PendingCorpseGrace> pair in corpseGraces)
-                if (now >= pair.Value.deadline) scratchGraceIds.Add(pair.Key);
-            for (int i = 0; i < scratchGraceIds.Count; i++)
+                if (now >= pair.Value.deadline) worldCache.scratchGraceIds.Add(pair.Key);
+            for (int i = 0; i < worldCache.scratchGraceIds.Count; i++)
             {
-                int id = scratchGraceIds[i];
+                int id = worldCache.scratchGraceIds[i];
                 PendingCorpseGrace grace;
                 if (!corpseGraces.TryGetValue(id, out grace)) continue;
                 corpseGraces.Remove(id);
@@ -227,13 +249,9 @@ namespace EtgMultiplayer
         // P3-2 根因修复：主机侧把“Unity 已销毁但 C# 引用非 null”的敌人从登记表剔除的计数。
         private long hostDeadReplicaPruned;
         private readonly List<int> scratchPrunedDeadIds = new List<int>();
-        private int staleReplicaLogs;
         private int replicaSpawnLogs;
         // R5 descriptor directed-request evidence (plan 8.2.3).
-        private long terminalDescriptorReplies, terminalDescriptorsReceived, terminalDescriptorRejects;
-        // R6-P03: control-class reservations refused (should stay 0 - control
-        // keeps its own share, see the work-class block in the governor).
-        private long terminalReserveRefusals;
+        private long terminalDescriptorsReceived;
         private long missingOwnerDescriptorDrops;
         private long enemyRecoveryIdsSent;
         private int evictedEnemyTombstoneCount;
@@ -248,7 +266,6 @@ namespace EtgMultiplayer
         // survives.  Bounded and cleared with the floor, like the tombstone ledger.
         private readonly Dictionary<int, string> deadEnemyGuids = new Dictionary<int, string>();
         private const int MaxDeadEnemyGuids = 256;
-        private long deadEnemyGuidEvictions;
         private void RememberDeadEnemyGuid(int id, string guid)
         {
             if (string.IsNullOrEmpty(guid)) return;
@@ -257,7 +274,7 @@ namespace EtgMultiplayer
             int oldest = 0;
             foreach (int key in deadEnemyGuids.Keys) { oldest = key; break; }
             deadEnemyGuids.Remove(oldest);
-            deadEnemyGuidEvictions++;
+            worldCache.deadEnemyGuidEvictions++;
         }
         private string DeadEnemyGuid(int id)
         {
@@ -384,8 +401,8 @@ namespace EtgMultiplayer
         private void MaintainEnemyCaches()
         {
             float now = Time.unscaledTime;
-            if (now - enemyCacheMaintainAt < 1f) return;
-            enemyCacheMaintainAt = now;
+            if (now - worldCache.enemyCacheMaintainAt < 1f) return;
+            worldCache.enemyCacheMaintainAt = now;
             scratchEnemyIds.Clear();
             foreach (KeyValuePair<int, PendingEnemyPose> pair in pendingEnemyPoses)
                 if (now - pair.Value.receivedAt > PendingEnemyPoseSeconds) scratchEnemyIds.Add(pair.Key);
@@ -425,11 +442,11 @@ namespace EtgMultiplayer
             TrimPendingEnemySpawns();
             if (missingEnemyIds.Count > MaxMissingEnemyIds) { missingEnemyIds.Clear(); enemyMissingClears++; }
             long cacheEventTotal = enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyMissingClears;
-            if (cacheEventTotal > lastEnemyCacheLogTotal
-                && now - enemyCacheLogAt > 10f)
+            if (cacheEventTotal > worldCache.lastEnemyCacheLogTotal
+                && now - worldCache.enemyCacheLogAt > 10f)
             {
-                lastEnemyCacheLogTotal = cacheEventTotal;
-                enemyCacheLogAt = now;
+                worldCache.lastEnemyCacheLogTotal = cacheEventTotal;
+                worldCache.enemyCacheLogAt = now;
                 LogBoth("enemy cache: poses=" + pendingEnemyPoses.Count + " spawns=" + pendingEnemySpawns.Count
                     + " tombstones=" + removedEnemyIds.Count + " missing=" + missingEnemyIds.Count
                     + " expiredPoses=" + enemyPoseExpiries + " rejectedPoses=" + enemyPoseRejects
@@ -1565,7 +1582,6 @@ namespace EtgMultiplayer
             sequence = BitConverter.ToUInt32(data, positionOffset + 13);
             return true;
         }
-        private readonly List<int> enemyRecoveryIds = new List<int>(100);
 
         private void TickEnemyRecovery(float dt)
         {
@@ -1575,7 +1591,7 @@ namespace EtgMultiplayer
             // 不会被登记进 `missingEnemyIds`，而它恰恰是"主机早已终结、移除包在我们到达之前就播完"的那种。
             if (enemyRecoveryTimer > 0f || !TransportReady) return;
             enemyRecoveryTimer = 0.25f;
-            List<int> ids = enemyRecoveryIds;
+            List<int> ids = worldCache.enemyRecoveryIds;
             ids.Clear();
             foreach (int id in missingEnemyIds)
             {
@@ -1612,9 +1628,9 @@ namespace EtgMultiplayer
                     ids.Add(kv.Key);
                     staleQueued++;
                     staleReplicaRequests++;
-                    if (staleReplicaLogs < 12)
+                    if (worldCache.staleReplicaLogs < 12)
                     {
-                        staleReplicaLogs++;
+                        worldCache.staleReplicaLogs++;
                         LogBoth("stale replica reclaim id=" + kv.Key + " lastPacket=" + staleState.lastPacket.ToString("F1"));
                     }
                 }
@@ -1851,13 +1867,13 @@ namespace EtgMultiplayer
                     (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
                 {
                     workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassControl);
-                    terminalReserveRefusals++;
+                    worldCache.terminalReserveRefusals++;
                 }
                 long terminalStarted = profileClock.ElapsedTicks;
                 SendWorldPacket(descriptor, source);
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassControl, terminalEstimate,
                     ProfileSeconds(profileClock.ElapsedTicks - terminalStarted) * 1000.0);
-                terminalDescriptorReplies++;
+                worldCache.terminalDescriptorReplies++;
                 missingEnemyIds.Remove(id);
             }
             // Compensation for entities the host no longer tracks.  No death
@@ -1876,7 +1892,7 @@ namespace EtgMultiplayer
             if (!ProjectileDescriptorWire.ValidateTerminalDefinition(packet, ProtocolRevision, out owner,
                 out catalogId, out fingerprint, out error))
             {
-                terminalDescriptorRejects++;
+                worldCache.terminalDescriptorRejects++;
                 return;
             }
             // R5 (8.2.1): the resource identity comes from the *negotiated* catalog.
@@ -1884,7 +1900,7 @@ namespace EtgMultiplayer
             // is requested and the pending projectile retries inside its window.
             if (fingerprint != descriptorCatalogFingerprint)
             {
-                terminalDescriptorCatalogMisses++;
+                worldCache.terminalDescriptorCatalogMisses++;
                 RequestTemplateCatalog("fingerprint");
                 missingEnemyIds.Add(owner);
                 return;
@@ -1893,7 +1909,7 @@ namespace EtgMultiplayer
             if (!ProjectileDescriptorCatalog.TryResolve(descriptorCatalog, catalogId, out entry)
                 || string.IsNullOrEmpty(entry.guid))
             {
-                terminalDescriptorCatalogMisses++;
+                worldCache.terminalDescriptorCatalogMisses++;
                 RequestTemplateCatalog("unknown-id");
                 missingEnemyIds.Add(owner);
                 return;
@@ -1912,16 +1928,11 @@ namespace EtgMultiplayer
         private readonly List<ProjectileDescriptorWire2> descriptorCatalog =
             new List<ProjectileDescriptorWire2>();
         private uint descriptorCatalogFingerprint;
-        private float catalogRequestTimer;
         // R6: per-peer resume position for a catalog transfer that the frame
         // budget had to interrupt.
         private readonly Dictionary<PeerHandle, int> catalogSendCursor =
             new Dictionary<PeerHandle, int>();
         private long catalogSendDeferred;
-        private bool catalogBroadcastPending;
-        private int catalogBroadcastCursor;
-        private long catalogBroadcastChunks;
-        private long catalogBroadcastDeferred, catalogBroadcastSkipped;
         // R6-P10: completed per-peer catalog streams - the fairness ledger's
         // counterpart to catalogSendDeferred (a stream that keeps deferring and
         // never completes is the shape the aging rule exists to prevent).
@@ -1930,9 +1941,8 @@ namespace EtgMultiplayer
         {
             catalogSendCursor.Clear();
         }
-        private long catalogRequestsSent, catalogChunksReceived, catalogInstalls, catalogRejects;
-        private long catalogChunksSent, catalogRequestsReceived, terminalDescriptorCatalogMisses;
-        private string catalogRequestReason = string.Empty;
+        private long catalogChunksReceived, catalogRejects;
+        private long catalogChunksSent, catalogRequestsReceived;
         private uint CatalogIdFor(string guid, ushort template, byte kind, byte module, byte variant)
         {
             ProjectileDescriptorWire2 entry = new ProjectileDescriptorWire2();
@@ -1973,50 +1983,50 @@ namespace EtgMultiplayer
             descriptorCatalogFingerprint = ProjectileDescriptorCatalog.Fingerprint(descriptorCatalog);
             if (!hosting || descriptorCatalog.Count == 0) return;
             ClearCatalogSendCursors();
-            catalogBroadcastPending = true;
-            catalogBroadcastCursor = 0;
+            worldCache.catalogBroadcastPending = true;
+            worldCache.catalogBroadcastCursor = 0;
             ServiceCatalogBroadcast();
         }
         private void ServiceCatalogBroadcast()
         {
-            if (!catalogBroadcastPending) return;
+            if (!worldCache.catalogBroadcastPending) return;
             if (!hosting || descriptorCatalog.Count == 0)
             {
-                catalogBroadcastPending = false;
+                worldCache.catalogBroadcastPending = false;
                 return;
             }
             double now = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             workGovernor.Enter(FrameWorkGovernor.PhaseBusiness, now);
-            while (catalogBroadcastCursor < descriptorCatalog.Count)
+            while (worldCache.catalogBroadcastCursor < descriptorCatalog.Count)
             {
                 double estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
                 if (!workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassBulk, estimate,
                     (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)))
                 {
                     workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
-                    catalogBroadcastDeferred++;
+                    worldCache.catalogBroadcastDeferred++;
                     break;
                 }
                 long started = profileClock.ElapsedTicks;
-                byte[] chunk = BuildCatalogChunk(catalogBroadcastCursor,
+                byte[] chunk = BuildCatalogChunk(worldCache.catalogBroadcastCursor,
                     Math.Min(ProjectileDescriptorCatalog.MaxEntriesPerChunk,
-                        descriptorCatalog.Count - catalogBroadcastCursor));
+                        descriptorCatalog.Count - worldCache.catalogBroadcastCursor));
                 if (chunk != null)
                 {
                     BroadcastWorldPacket(chunk);
                     catalogChunksSent++;
-                    catalogBroadcastChunks++;
+                    worldCache.catalogBroadcastChunks++;
                 }
-                else catalogBroadcastSkipped++;
+                else worldCache.catalogBroadcastSkipped++;
                 workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, estimate,
                     ProfileSeconds(profileClock.ElapsedTicks - started) * 1000.0);
-                catalogBroadcastCursor += ProjectileDescriptorCatalog.MaxEntriesPerChunk;
+                worldCache.catalogBroadcastCursor += ProjectileDescriptorCatalog.MaxEntriesPerChunk;
             }
             workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
-            if (catalogBroadcastCursor >= descriptorCatalog.Count)
+            if (worldCache.catalogBroadcastCursor >= descriptorCatalog.Count)
             {
-                catalogBroadcastPending = false;
-                catalogBroadcastCursor = 0;
+                worldCache.catalogBroadcastPending = false;
+                worldCache.catalogBroadcastCursor = 0;
             }
         }
         private byte[] BuildCatalogChunk(int start, int count)
@@ -2120,17 +2130,17 @@ namespace EtgMultiplayer
         private CatalogAssembly catalogAssembly;
         private void RequestTemplateCatalog(string reason)
         {
-            if (catalogRequestTimer > 0f) return;
-            catalogRequestTimer = 0.25f;
+            if (worldCache.catalogRequestTimer > 0f) return;
+            worldCache.catalogRequestTimer = 0.25f;
             byte[] request = ProjectileDescriptorCatalog.BuildCatalogRequest(Magic, ProtocolRevision,
                 (ushort)myFloor, descriptorCatalogFingerprint);
             SendWorldPacket(request, manualPeer);
-            catalogRequestsSent++;
-            catalogRequestReason = reason;
+            worldCache.catalogRequestsSent++;
+            worldCache.catalogRequestReason = reason;
         }
         private void TickCatalogRequests(float dt)
         {
-            if (catalogRequestTimer > 0f) catalogRequestTimer -= dt;
+            if (worldCache.catalogRequestTimer > 0f) worldCache.catalogRequestTimer -= dt;
         }
         private void HandleTemplateCatalogChunk(byte[] packet)
         {
@@ -2181,7 +2191,7 @@ namespace EtgMultiplayer
             descriptorCatalog.AddRange(assembled);
             ProjectileDescriptorCatalog.Sort(descriptorCatalog);
             descriptorCatalogFingerprint = fingerprint;
-            catalogInstalls++;
+            worldCache.catalogInstalls++;
             catalogAssembly = null;
         }
     }

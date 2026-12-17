@@ -10,16 +10,23 @@ namespace EtgMultiplayer
     {
         private const byte MsgMeduziProjectileVisual = MeduziPresentationWire.ProjectileMessage;
         private const int MeduziProjectileVisualLimit = 512;
-        private readonly Dictionary<uint, uint> meduziProjectileSequences = new Dictionary<uint, uint>();
-        private readonly Dictionary<uint, byte[]> meduziProjectilePending = new Dictionary<uint, byte[]>();
+
+        private sealed class MeduziProjectileVisualsState
+        {
+            internal readonly Dictionary<uint, uint> meduziProjectileSequences = new Dictionary<uint, uint>();
+            internal readonly Dictionary<uint, byte[]> meduziProjectilePending = new Dictionary<uint, byte[]>();
+            internal readonly Dictionary<uint, float> meduziArcRadius = new Dictionary<uint, float>();
+            internal readonly Dictionary<uint, float> meduziArcAge = new Dictionary<uint, float>();
+            internal readonly Dictionary<uint, Projectile> meduziArcProjectiles = new Dictionary<uint, Projectile>();
+            internal readonly HashSet<uint> meduziArcLogs = new HashSet<uint>();
+            internal readonly HashSet<string> meduziProjectileLogs = new HashSet<string>();
+            internal readonly List<uint> meduziArcScratch = new List<uint>();
+            internal int meduziArcReplayDepth;
+        }
+
+        private readonly MeduziProjectileVisualsState meduziVisualsState = new MeduziProjectileVisualsState();
+
         private readonly Dictionary<uint, byte[]> meduziProjectileLatest = new Dictionary<uint, byte[]>();
-        private readonly Dictionary<uint, float> meduziArcRadius = new Dictionary<uint, float>();
-        private readonly Dictionary<uint, float> meduziArcAge = new Dictionary<uint, float>();
-        private readonly Dictionary<uint, Projectile> meduziArcProjectiles = new Dictionary<uint, Projectile>();
-        private readonly HashSet<uint> meduziArcLogs = new HashSet<uint>();
-        private readonly HashSet<string> meduziProjectileLogs = new HashSet<string>();
-        private readonly List<uint> meduziArcScratch = new List<uint>();
-        private int meduziArcReplayDepth;
 
         private void InstallMeduziProjectileHooks(Harmony harmony)
         {
@@ -45,7 +52,7 @@ namespace EtgMultiplayer
             if (projectile == null) return;
             if (!projectilesState.hostProjectileIds.TryGetValue(projectile, out id))
             {
-                if (meduziProjectileLogs.Add("uv-unregistered:" + projectile.GetInstanceID()))
+                if (meduziVisualsState.meduziProjectileLogs.Add("uv-unregistered:" + projectile.GetInstanceID()))
                     LogBoth("meduzi uv host unregistered projectile=" + projectile.name + " owner=" + (projectile.Owner == null ? "-" : projectile.Owner.name));
                 return;
             }
@@ -56,7 +63,7 @@ namespace EtgMultiplayer
                 Renderer renderer = scroll.GetComponent<MeshRenderer>();
                 if (renderer == null && projectile.sprite != null) renderer = projectile.sprite.GetComponent<MeshRenderer>();
                 if (renderer != null) offset = renderer.material.GetFloat("_TimeOffset");
-                if (meduziProjectileLogs.Add("uv-host:" + id))
+                if (meduziVisualsState.meduziProjectileLogs.Add("uv-host:" + id))
                     LogBoth("meduzi uv host id=" + id + " reset=" + (reset ? 1 : 0) + " offset=" + offset.ToString("F4") + " sprite=" + (projectile.sprite != null ? 1 : 0));
             }
             SendMeduziProjectileVisual(id, MeduziPresentationWire.ProjectileUv, reset ? (byte)1 : (byte)0, offset, 0f, 0f, 0f, 0f, 0f, 0f);
@@ -65,12 +72,12 @@ namespace EtgMultiplayer
         public static void MeduziArcInitializePostfix(BulletArcLightningController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.hosting || plugin.meduziArcReplayDepth > 0 || __instance == null) return;
+            if (plugin == null || !plugin.hosting || plugin.meduziVisualsState.meduziArcReplayDepth > 0 || __instance == null) return;
             Projectile projectile = __instance.GetComponent<Projectile>(); uint id;
             if (projectile == null) return;
             if (plugin.projectilesState.hostProjectileIds.TryGetValue(projectile, out id))
                 plugin.CaptureMeduziProjectileVisual(id, projectile);
-            else if (plugin.meduziProjectileLogs.Add("arc-unregistered:" + projectile.GetInstanceID()))
+            else if (plugin.meduziVisualsState.meduziProjectileLogs.Add("arc-unregistered:" + projectile.GetInstanceID()))
                 plugin.LogBoth("meduzi arc host unregistered projectile=" + projectile.name + " owner=" + (projectile.Owner == null ? "-" : projectile.Owner.name));
         }
 
@@ -115,39 +122,39 @@ namespace EtgMultiplayer
         {
             if (!MeduziPresentationWire.ValidProjectile(packet, ProtocolRevision)) return;
             uint id = BitConverter.ToUInt32(packet, 12), sequence = BitConverter.ToUInt32(packet, 8), old;
-            if (meduziProjectileSequences.TryGetValue(id, out old) && !BossChildrenWire.IsNewer(sequence, old)) return;
-            meduziProjectileSequences[id] = sequence;
-            if (meduziProjectilePending.Count >= MeduziProjectileVisualLimit && !meduziProjectilePending.ContainsKey(id)) return;
-            meduziProjectilePending[id] = packet;
+            if (meduziVisualsState.meduziProjectileSequences.TryGetValue(id, out old) && !BossChildrenWire.IsNewer(sequence, old)) return;
+            meduziVisualsState.meduziProjectileSequences[id] = sequence;
+            if (meduziVisualsState.meduziProjectilePending.Count >= MeduziProjectileVisualLimit && !meduziVisualsState.meduziProjectilePending.ContainsKey(id)) return;
+            meduziVisualsState.meduziProjectilePending[id] = packet;
             NetworkProjectile state;
             if (projectilesState.remoteProjectiles.TryGetValue(id, out state)) ApplyMeduziProjectileVisual(id, state.projectile);
         }
 
         private void ApplyMeduziProjectileVisual(uint id, Projectile projectile)
         {
-            if (meduziProjectilePending.Count == 0 || projectile == null) return;
+            if (meduziVisualsState.meduziProjectilePending.Count == 0 || projectile == null) return;
             byte[] packet;
-            if (!meduziProjectilePending.TryGetValue(id, out packet)) return;
+            if (!meduziVisualsState.meduziProjectilePending.TryGetValue(id, out packet)) return;
             if (packet[16] == MeduziPresentationWire.ProjectileUv)
             {
                 UVScrollTriggerableInitializer scroll = projectile.GetComponent<UVScrollTriggerableInitializer>();
                 if (scroll == null && projectile.sprite != null) scroll = projectile.sprite.GetComponent<UVScrollTriggerableInitializer>();
                 if (scroll == null)
                 {
-                    if (meduziProjectileLogs.Add("missing-uv:" + id))
+                    if (meduziVisualsState.meduziProjectileLogs.Add("missing-uv:" + id))
                         LogBoth("meduzi uv replay missing id=" + id + " sprite=" + (projectile.sprite != null ? 1 : 0));
                     return;
                 }
-                meduziProjectilePending.Remove(id);
+                meduziVisualsState.meduziProjectilePending.Remove(id);
                 if (packet[17] != 0) scroll.ResetAnimation();
                 else
                 {
                     MeshRenderer renderer = scroll.GetComponent<MeshRenderer>();
                     if (renderer == null && projectile.sprite != null) renderer = projectile.sprite.GetComponent<MeshRenderer>();
-                    if (renderer == null) { meduziProjectilePending[id] = packet; return; }
+                    if (renderer == null) { meduziVisualsState.meduziProjectilePending[id] = packet; return; }
                     renderer.material.SetFloat("_TimeOffset", BitConverter.ToSingle(packet, 20));
                     renderer.material.SetFloat("_ForcedFrame", -1f);
-                    if (meduziProjectileLogs.Add("uv-replay:" + id))
+                    if (meduziVisualsState.meduziProjectileLogs.Add("uv-replay:" + id))
                         LogBoth("meduzi uv replay id=" + id + " offset=" + renderer.material.GetFloat("_TimeOffset").ToString("F4")
                             + " forcedFrame=" + renderer.material.GetFloat("_ForcedFrame").ToString("F0") + " sprite=" + (projectile.sprite != null ? 1 : 0));
                 }
@@ -157,9 +164,9 @@ namespace EtgMultiplayer
             BulletArcLightningController arc = projectile.GetComponent<BulletArcLightningController>();
             bool created = arc == null;
             if (created) arc = projectile.gameObject.AddComponent<BulletArcLightningController>();
-            meduziProjectilePending.Remove(id);
-            meduziArcProjectiles[id] = projectile;
-            meduziArcReplayDepth++;
+            meduziVisualsState.meduziProjectilePending.Remove(id);
+            meduziVisualsState.meduziArcProjectiles[id] = projectile;
+            meduziVisualsState.meduziArcReplayDepth++;
             try
             {
                 // Native line creation only; Update() also damages players and remains disabled.
@@ -176,40 +183,40 @@ namespace EtgMultiplayer
                 float endAngle = BitConverter.ToSingle(packet, 40);
                 while (endAngle < startAngle) endAngle += 360f;
                 arc.m_endAngle = endAngle;
-                meduziArcAge[id] = BitConverter.ToSingle(packet, 44);
+                meduziVisualsState.meduziArcAge[id] = BitConverter.ToSingle(packet, 44);
             }
             catch (Exception exception)
             {
                 RetireMeduziArc(id, projectile);
-                if (meduziArcLogs.Add(id)) LogBoth("meduzi arc replay failed id=" + id + ": " + exception.Message);
+                if (meduziVisualsState.meduziArcLogs.Add(id)) LogBoth("meduzi arc replay failed id=" + id + ": " + exception.Message);
                 return;
             }
-            finally { meduziArcReplayDepth--; }
+            finally { meduziVisualsState.meduziArcReplayDepth--; }
             arc.enabled = false;
-            meduziArcRadius[id] = BitConverter.ToSingle(packet, 32);
+            meduziVisualsState.meduziArcRadius[id] = BitConverter.ToSingle(packet, 32);
             DrawMeduziArc(id, arc);
-            if (meduziArcLogs.Add(id))
+            if (meduziVisualsState.meduziArcLogs.Add(id))
             {
                 LineRenderer line = arc.GetComponent<LineRenderer>();
                 LogBoth("meduzi arc replay id=" + id + " line=" + (line != null ? 1 : 0) + " vertices=" + (line != null ? line.positionCount : 0)
-                    + " enabled=" + (arc.enabled ? 1 : 0) + " radius=" + meduziArcRadius[id].ToString("F4"));
+                    + " enabled=" + (arc.enabled ? 1 : 0) + " radius=" + meduziVisualsState.meduziArcRadius[id].ToString("F4"));
             }
         }
 
         private void TickMeduziProjectileVisuals()
         {
-            if (meduziArcRadius.Count == 0) return;
-            meduziArcScratch.Clear();
-            foreach (uint key in meduziArcRadius.Keys) meduziArcScratch.Add(key);
-            for (int i = 0; i < meduziArcScratch.Count; i++)
+            if (meduziVisualsState.meduziArcRadius.Count == 0) return;
+            meduziVisualsState.meduziArcScratch.Clear();
+            foreach (uint key in meduziVisualsState.meduziArcRadius.Keys) meduziVisualsState.meduziArcScratch.Add(key);
+            for (int i = 0; i < meduziVisualsState.meduziArcScratch.Count; i++)
             {
-                uint id = meduziArcScratch[i]; float radius;
+                uint id = meduziVisualsState.meduziArcScratch[i]; float radius;
                 NetworkProjectile state;
                 if (!projectilesState.remoteProjectiles.TryGetValue(id, out state) || state.projectile == null
-                    || !meduziArcRadius.TryGetValue(id, out radius))
+                    || !meduziVisualsState.meduziArcRadius.TryGetValue(id, out radius))
                 {
                     Projectile orphan;
-                    meduziArcProjectiles.TryGetValue(id, out orphan);
+                    meduziVisualsState.meduziArcProjectiles.TryGetValue(id, out orphan);
                     RetireMeduziArc(id, orphan);
                     continue;
                 }
@@ -217,8 +224,8 @@ namespace EtgMultiplayer
                 if (arc == null) continue;
                 float delta = BraveTime.DeltaTime;
                 float age;
-                if (meduziArcAge.TryGetValue(id, out age)) meduziArcAge[id] = age + delta;
-                meduziArcRadius[id] = radius + delta * arc.m_velocity;
+                if (meduziVisualsState.meduziArcAge.TryGetValue(id, out age)) meduziVisualsState.meduziArcAge[id] = age + delta;
+                meduziVisualsState.meduziArcRadius[id] = radius + delta * arc.m_velocity;
                 DrawMeduziArc(id, arc);
             }
         }
@@ -226,20 +233,20 @@ namespace EtgMultiplayer
         private void DrawMeduziArc(uint id, BulletArcLightningController arc)
         {
             if (arc == null) return;
-            try { arc.m_currentRadius = meduziArcRadius[id]; arc.UpdateRendering(); }
-            catch (Exception exception) { if (meduziArcLogs.Add(id)) LogBoth("meduzi arc render failed: " + exception); }
+            try { arc.m_currentRadius = meduziVisualsState.meduziArcRadius[id]; arc.UpdateRendering(); }
+            catch (Exception exception) { if (meduziVisualsState.meduziArcLogs.Add(id)) LogBoth("meduzi arc render failed: " + exception); }
         }
 
         private void RetireMeduziArc(uint id, Projectile projectile)
         {
             if (projectile == null)
             {
-                meduziArcRadius.Remove(id); meduziArcAge.Remove(id); meduziArcProjectiles.Remove(id);
+                meduziVisualsState.meduziArcRadius.Remove(id); meduziVisualsState.meduziArcAge.Remove(id); meduziVisualsState.meduziArcProjectiles.Remove(id);
                 return;
             }
-            if (!meduziArcProjectiles.ContainsKey(id) && !meduziArcRadius.ContainsKey(id)) return;
+            if (!meduziVisualsState.meduziArcProjectiles.ContainsKey(id) && !meduziVisualsState.meduziArcRadius.ContainsKey(id)) return;
             BulletArcLightningController arc = projectile.GetComponent<BulletArcLightningController>();
-            meduziArcRadius.Remove(id); meduziArcAge.Remove(id); meduziArcProjectiles.Remove(id);
+            meduziVisualsState.meduziArcRadius.Remove(id); meduziVisualsState.meduziArcAge.Remove(id); meduziVisualsState.meduziArcProjectiles.Remove(id);
             if (arc == null) return;
             // This is the projectile's own visual retirement, not a separately fabricated effect.
             // Native OnDespawned zeroes/destroys the LineRenderer and controller. Damage remains
@@ -254,22 +261,22 @@ namespace EtgMultiplayer
             NetworkProjectile state;
             Projectile tracked;
             if (projectilesState.remoteProjectiles.TryGetValue(id, out state)) RetireMeduziArc(id, state.projectile);
-            else if (meduziArcProjectiles.TryGetValue(id, out tracked)) RetireMeduziArc(id, tracked);
-            meduziProjectileSequences.Remove(id); meduziProjectilePending.Remove(id);
-            meduziProjectileLatest.Remove(id); meduziArcRadius.Remove(id); meduziArcAge.Remove(id); meduziArcLogs.Remove(id);
+            else if (meduziVisualsState.meduziArcProjectiles.TryGetValue(id, out tracked)) RetireMeduziArc(id, tracked);
+            meduziVisualsState.meduziProjectileSequences.Remove(id); meduziVisualsState.meduziProjectilePending.Remove(id);
+            meduziProjectileLatest.Remove(id); meduziVisualsState.meduziArcRadius.Remove(id); meduziVisualsState.meduziArcAge.Remove(id); meduziVisualsState.meduziArcLogs.Remove(id);
         }
 
         private void ClearMeduziProjectileVisuals()
         {
-            List<uint> retiring = new List<uint>(meduziArcProjectiles.Keys);
+            List<uint> retiring = new List<uint>(meduziVisualsState.meduziArcProjectiles.Keys);
             for (int i = 0; i < retiring.Count; i++)
             {
-                Projectile projectile = meduziArcProjectiles[retiring[i]];
+                Projectile projectile = meduziVisualsState.meduziArcProjectiles[retiring[i]];
                 RetireMeduziArc(retiring[i], projectile);
             }
-            meduziProjectileSequences.Clear(); meduziProjectilePending.Clear();
-            meduziProjectileLatest.Clear(); meduziArcRadius.Clear(); meduziArcAge.Clear();
-            meduziArcProjectiles.Clear(); meduziArcLogs.Clear(); meduziProjectileLogs.Clear();
+            meduziVisualsState.meduziProjectileSequences.Clear(); meduziVisualsState.meduziProjectilePending.Clear();
+            meduziProjectileLatest.Clear(); meduziVisualsState.meduziArcRadius.Clear(); meduziVisualsState.meduziArcAge.Clear();
+            meduziVisualsState.meduziArcProjectiles.Clear(); meduziVisualsState.meduziArcLogs.Clear(); meduziVisualsState.meduziProjectileLogs.Clear();
         }
     }
 }

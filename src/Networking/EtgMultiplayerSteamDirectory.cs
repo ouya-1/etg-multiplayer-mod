@@ -587,7 +587,7 @@ namespace EtgMultiplayer
                     if (!BeginSteamJoinLobby(id)) { directoryError = steamError; return; }
                     steamJoining = true; steamJoinLobbyTarget = id;
                     connectionFromBrowser = true;
-                    networkConnectStarted = Time.unscaledTime; networkConnectedAt = -1f;
+                    joinClock.BeginAttempt(Time.unscaledTime);
                     SetNetworkMenuView(NetworkMenuView.Connecting);
                     return;
                 }

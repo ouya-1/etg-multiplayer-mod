@@ -653,33 +653,39 @@ namespace EtgMultiplayer
     {
         private const int CompatWorldPointVfxQueueLimit = 32;
 
-        private readonly CompatWorldPointVfxWire.Record[] compatWorldPointVfxQueue
-            = new CompatWorldPointVfxWire.Record[CompatWorldPointVfxQueueLimit];
-        private readonly CompatWorldPointVfxWire.Record[] compatWorldPointVfxSendScratch
-            = new CompatWorldPointVfxWire.Record[CompatWorldPointVfxWire.MaxRecords];
-        private readonly CompatWorldPointVfxWire.Record[] compatWorldPointVfxRecvScratch
-            = new CompatWorldPointVfxWire.Record[CompatWorldPointVfxWire.MaxRecords];
-        private readonly CompatWorldPointVfxDeduplicator compatWorldPointVfxDedup
-            = new CompatWorldPointVfxDeduplicator();
+        private sealed class CompatWorldPointVfxState
+        {
+            public readonly CompatWorldPointVfxWire.Record[] compatWorldPointVfxQueue
+                = new CompatWorldPointVfxWire.Record[CompatWorldPointVfxQueueLimit];
+            public readonly CompatWorldPointVfxWire.Record[] compatWorldPointVfxSendScratch
+                = new CompatWorldPointVfxWire.Record[CompatWorldPointVfxWire.MaxRecords];
+            public readonly CompatWorldPointVfxWire.Record[] compatWorldPointVfxRecvScratch
+                = new CompatWorldPointVfxWire.Record[CompatWorldPointVfxWire.MaxRecords];
+            public readonly CompatWorldPointVfxDeduplicator compatWorldPointVfxDedup
+                = new CompatWorldPointVfxDeduplicator();
 
-        private int compatWorldPointVfxQueueHead;
-        private int compatWorldPointVfxQueueCount;
-        private uint compatWorldPointVfxNextSeq;
-        private bool compatWorldPointVfxDefaultRegistered;
+            public int compatWorldPointVfxQueueHead;
+            public int compatWorldPointVfxQueueCount;
+            public uint compatWorldPointVfxNextSeq;
+            public bool compatWorldPointVfxDefaultRegistered;
 
-        private long compatWorldPointVfxCaptured;
-        private long compatWorldPointVfxSuppressed;
-        private long compatWorldPointVfxUnregistered;
-        private long compatWorldPointVfxQueueFull;
-        private long compatWorldPointVfxSent;
-        private long compatWorldPointVfxSendFailed;
-        private long compatWorldPointVfxSendNotConnected;
-        private long compatWorldPointVfxReceived;
-        private long compatWorldPointVfxReplayed;
-        private long compatWorldPointVfxRejected;
-        private long compatWorldPointVfxOwnSlot;
-        private long compatWorldPointVfxDuplicate;
-        private long compatWorldPointVfxReplayFailures;
+            public long compatWorldPointVfxCaptured;
+            public long compatWorldPointVfxSuppressed;
+            public long compatWorldPointVfxUnregistered;
+            public long compatWorldPointVfxQueueFull;
+            public long compatWorldPointVfxSent;
+            public long compatWorldPointVfxSendFailed;
+            public long compatWorldPointVfxSendNotConnected;
+            public long compatWorldPointVfxReceived;
+            public long compatWorldPointVfxReplayed;
+            public long compatWorldPointVfxRejected;
+            public long compatWorldPointVfxOwnSlot;
+            public long compatWorldPointVfxDuplicate;
+            public long compatWorldPointVfxReplayFailures;
+        }
+
+        private readonly CompatWorldPointVfxState pointVfx = new CompatWorldPointVfxState();
+
 
         private static bool compatWorldPointVfxHooksReady;
         internal static MethodInfo compatWorldPointVfxTargetMethod;
@@ -687,7 +693,7 @@ namespace EtgMultiplayer
         private void InstallCompatWorldPointVfxHooks(Harmony harmony)
         {
             compatWorldPointVfxHooksReady = false;
-            compatWorldPointVfxDefaultRegistered = false;
+            pointVfx.compatWorldPointVfxDefaultRegistered = false;
             MethodInfo poof = AccessTools.Method(typeof(LootEngine), "DoDefaultItemPoof",
                 new Type[] { typeof(Vector2), typeof(bool), typeof(bool) });
             if (poof == null)
@@ -702,18 +708,18 @@ namespace EtgMultiplayer
 
         private void EnsureDefaultCompatWorldPointVfxRegistered()
         {
-            if (compatWorldPointVfxDefaultRegistered) return;
+            if (pointVfx.compatWorldPointVfxDefaultRegistered) return;
             GameObject existing;
             if (CompatApi.WorldPointVfxResolver.TryResolvePrefab(CompatWorldPointVfxWire.DefaultItemPoofKey, out existing))
             {
-                compatWorldPointVfxDefaultRegistered = true;
+                pointVfx.compatWorldPointVfxDefaultRegistered = true;
                 return;
             }
             GameObject prefab = ResourceCache.Acquire(CompatWorldPointVfxWire.DefaultItemPoofResourcePath) as GameObject;
             if (prefab != null)
             {
                 CompatApi.RegisterWorldPointVfx(CompatWorldPointVfxWire.DefaultItemPoofKey, prefab);
-                compatWorldPointVfxDefaultRegistered = true;
+                pointVfx.compatWorldPointVfxDefaultRegistered = true;
             }
         }
 
@@ -727,7 +733,7 @@ namespace EtgMultiplayer
                 shadowActionDepth > 0 || shadowEffectDepth > 0,
                 nativeExplosionScope != null))
             {
-                plugin.compatWorldPointVfxSuppressed++;
+                plugin.pointVfx.compatWorldPointVfxSuppressed++;
                 return;
             }
             plugin.EnsureDefaultCompatWorldPointVfxRegistered();
@@ -744,18 +750,18 @@ namespace EtgMultiplayer
                 shadowActionDepth > 0 || shadowEffectDepth > 0,
                 nativeExplosionScope != null))
             {
-                compatWorldPointVfxSuppressed++;
+                pointVfx.compatWorldPointVfxSuppressed++;
                 return false;
             }
             GameObject prefab;
             if (!CompatApi.WorldPointVfxResolver.TryResolvePrefab(stableKey, out prefab))
             {
-                compatWorldPointVfxUnregistered++;
+                pointVfx.compatWorldPointVfxUnregistered++;
                 return false;
             }
             CompatWorldPointVfxWire.Record record;
-            record.eventSeq = ++compatWorldPointVfxNextSeq;
-            if (record.eventSeq == 0) record.eventSeq = ++compatWorldPointVfxNextSeq;
+            record.eventSeq = ++pointVfx.compatWorldPointVfxNextSeq;
+            if (record.eventSeq == 0) record.eventSeq = ++pointVfx.compatWorldPointVfxNextSeq;
             record.x = x;
             record.y = y;
             record.z = z;
@@ -763,19 +769,19 @@ namespace EtgMultiplayer
             record.stableKey = stableKey;
             if (!CompatWorldPointVfxWire.ValidRecord(record))
             {
-                compatWorldPointVfxRejected++;
+                pointVfx.compatWorldPointVfxRejected++;
                 return false;
             }
-            if (compatWorldPointVfxQueueCount >= CompatWorldPointVfxQueueLimit)
+            if (pointVfx.compatWorldPointVfxQueueCount >= CompatWorldPointVfxQueueLimit)
             {
-                compatWorldPointVfxQueueHead = (compatWorldPointVfxQueueHead + 1) % CompatWorldPointVfxQueueLimit;
-                compatWorldPointVfxQueueCount--;
-                compatWorldPointVfxQueueFull++;
+                pointVfx.compatWorldPointVfxQueueHead = (pointVfx.compatWorldPointVfxQueueHead + 1) % CompatWorldPointVfxQueueLimit;
+                pointVfx.compatWorldPointVfxQueueCount--;
+                pointVfx.compatWorldPointVfxQueueFull++;
             }
-            int tail = (compatWorldPointVfxQueueHead + compatWorldPointVfxQueueCount) % CompatWorldPointVfxQueueLimit;
-            compatWorldPointVfxQueue[tail] = record;
-            compatWorldPointVfxQueueCount++;
-            compatWorldPointVfxCaptured++;
+            int tail = (pointVfx.compatWorldPointVfxQueueHead + pointVfx.compatWorldPointVfxQueueCount) % CompatWorldPointVfxQueueLimit;
+            pointVfx.compatWorldPointVfxQueue[tail] = record;
+            pointVfx.compatWorldPointVfxQueueCount++;
+            pointVfx.compatWorldPointVfxCaptured++;
             return true;
         }
 
@@ -787,29 +793,29 @@ namespace EtgMultiplayer
         private void TickCompatWorldPointVfx()
         {
             if (sessionStarted) TickCompatExploderIndex();
-            if (compatWorldPointVfxQueueCount == 0) return;
+            if (pointVfx.compatWorldPointVfxQueueCount == 0) return;
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || (IsClient && (mySlot <= 0 || !HasManualPeer)))
             {
-                compatWorldPointVfxSendNotConnected += compatWorldPointVfxQueueCount;
-                compatWorldPointVfxQueueHead = 0;
-                compatWorldPointVfxQueueCount = 0;
+                pointVfx.compatWorldPointVfxSendNotConnected += pointVfx.compatWorldPointVfxQueueCount;
+                pointVfx.compatWorldPointVfxQueueHead = 0;
+                pointVfx.compatWorldPointVfxQueueCount = 0;
                 return;
             }
-            int count = compatWorldPointVfxQueueCount < CompatWorldPointVfxWire.MaxRecords
-                ? compatWorldPointVfxQueueCount : CompatWorldPointVfxWire.MaxRecords;
+            int count = pointVfx.compatWorldPointVfxQueueCount < CompatWorldPointVfxWire.MaxRecords
+                ? pointVfx.compatWorldPointVfxQueueCount : CompatWorldPointVfxWire.MaxRecords;
             for (int i = 0; i < count; i++)
             {
-                compatWorldPointVfxSendScratch[i] = compatWorldPointVfxQueue[compatWorldPointVfxQueueHead];
-                compatWorldPointVfxQueue[compatWorldPointVfxQueueHead] = default(CompatWorldPointVfxWire.Record);
-                compatWorldPointVfxQueueHead = (compatWorldPointVfxQueueHead + 1) % CompatWorldPointVfxQueueLimit;
-                compatWorldPointVfxQueueCount--;
+                pointVfx.compatWorldPointVfxSendScratch[i] = pointVfx.compatWorldPointVfxQueue[pointVfx.compatWorldPointVfxQueueHead];
+                pointVfx.compatWorldPointVfxQueue[pointVfx.compatWorldPointVfxQueueHead] = default(CompatWorldPointVfxWire.Record);
+                pointVfx.compatWorldPointVfxQueueHead = (pointVfx.compatWorldPointVfxQueueHead + 1) % CompatWorldPointVfxQueueLimit;
+                pointVfx.compatWorldPointVfxQueueCount--;
             }
             byte[] packet = CompatWorldPointVfxWire.Build((byte)LocalCompatWorldPointVfxSlot(),
-                compatWorldPointVfxSendScratch, 0, count, ProtocolRevision);
+                pointVfx.compatWorldPointVfxSendScratch, 0, count, ProtocolRevision);
             if (packet == null)
             {
-                compatWorldPointVfxSendFailed += count;
+                pointVfx.compatWorldPointVfxSendFailed += count;
                 return;
             }
             if (IsClient)
@@ -817,16 +823,16 @@ namespace EtgMultiplayer
                 SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
                 if (result != SendResult.Sent && result != SendResult.BufferConsumed)
                 {
-                    compatWorldPointVfxSendFailed += count;
+                    pointVfx.compatWorldPointVfxSendFailed += count;
                     return;
                 }
             }
             else if (!BroadcastWorldPacket(packet))
             {
-                compatWorldPointVfxSendNotConnected += count;
+                pointVfx.compatWorldPointVfxSendNotConnected += count;
                 return;
             }
-            compatWorldPointVfxSent += count;
+            pointVfx.compatWorldPointVfxSent += count;
         }
 
         private void HandleCompatWorldPointVfx(byte[] data)
@@ -835,18 +841,18 @@ namespace EtgMultiplayer
             byte ownerSlot;
             int count;
             if (!CompatWorldPointVfxWire.TryReadInto(data, ProtocolRevision,
-                compatWorldPointVfxRecvScratch, out ownerSlot, out count))
+                pointVfx.compatWorldPointVfxRecvScratch, out ownerSlot, out count))
             {
-                compatWorldPointVfxRejected++;
+                pointVfx.compatWorldPointVfxRejected++;
                 return;
             }
             if (ownerSlot == mySlot)
             {
-                compatWorldPointVfxOwnSlot += count;
+                pointVfx.compatWorldPointVfxOwnSlot += count;
                 return;
             }
             if (!AcceptCompatVisualOrigin(ownerSlot, null)) return;
-            ReplayCompatWorldPointVfxBatch(compatWorldPointVfxRecvScratch, count, ownerSlot);
+            ReplayCompatWorldPointVfxBatch(pointVfx.compatWorldPointVfxRecvScratch, count, ownerSlot);
         }
 
         private void HandleCompatWorldPointVfxUplink(byte[] data, Peer connection)
@@ -855,18 +861,18 @@ namespace EtgMultiplayer
             byte ownerSlot;
             int count;
             if (!CompatWorldPointVfxWire.TryReadInto(data, ProtocolRevision,
-                compatWorldPointVfxRecvScratch, out ownerSlot, out count))
+                pointVfx.compatWorldPointVfxRecvScratch, out ownerSlot, out count))
             {
-                compatWorldPointVfxRejected++;
+                pointVfx.compatWorldPointVfxRejected++;
                 return;
             }
             if (!AcceptCompatVisualOrigin(ownerSlot, connection))
             {
-                compatWorldPointVfxRejected++;
+                pointVfx.compatWorldPointVfxRejected++;
                 return;
             }
             uint binding = currentEnvelopeBinding;
-            if (ReplayCompatWorldPointVfxBatch(compatWorldPointVfxRecvScratch, count, ownerSlot) > 0)
+            if (ReplayCompatWorldPointVfxBatch(pointVfx.compatWorldPointVfxRecvScratch, count, ownerSlot) > 0)
                 RelayCompatVisual(data, connection, binding);
         }
 
@@ -878,16 +884,16 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 CompatWorldPointVfxWire.Record record = records[i];
-                compatWorldPointVfxReceived++;
-                if (!compatWorldPointVfxDedup.TryAccept(ownerSlot, record.eventSeq))
+                pointVfx.compatWorldPointVfxReceived++;
+                if (!pointVfx.compatWorldPointVfxDedup.TryAccept(ownerSlot, record.eventSeq))
                 {
-                    compatWorldPointVfxDuplicate++;
+                    pointVfx.compatWorldPointVfxDuplicate++;
                     continue;
                 }
                 GameObject prefab;
                 if (!CompatApi.WorldPointVfxResolver.TryResolvePrefab(record.stableKey, out prefab))
                 {
-                    compatWorldPointVfxUnregistered++;
+                    pointVfx.compatWorldPointVfxUnregistered++;
                     continue;
                 }
                 CompatWorldPointVfxGuard.BeginReplay();
@@ -897,12 +903,12 @@ namespace EtgMultiplayer
                     SpawnManager.SpawnVFX(prefab,
                         new Vector3(record.x, record.y, record.z),
                         Quaternion.Euler(0f, 0f, record.rotZ));
-                    compatWorldPointVfxReplayed++;
+                    pointVfx.compatWorldPointVfxReplayed++;
                     replayedNow++;
                 }
                 catch (Exception)
                 {
-                    compatWorldPointVfxReplayFailures++;
+                    pointVfx.compatWorldPointVfxReplayFailures++;
                 }
                 finally
                 {
@@ -916,22 +922,22 @@ namespace EtgMultiplayer
         {
             if (clearDedup)
             {
-                compatWorldPointVfxDedup.Reset();
+                pointVfx.compatWorldPointVfxDedup.Reset();
                 compatExploderVfxGate.ClearReceiver();
                 for (int slot = 0; slot < compatVisualBindings.Length; ++slot)
                     compatAttachedVfxRelay.ResetSlot(slot);
                 Array.Clear(compatVisualBindings, 0, compatVisualBindings.Length);
             }
-            compatWorldPointVfxSendNotConnected += compatWorldPointVfxQueueCount;
+            pointVfx.compatWorldPointVfxSendNotConnected += pointVfx.compatWorldPointVfxQueueCount;
             for (int i = 0; i < CompatWorldPointVfxQueueLimit; i++)
-                compatWorldPointVfxQueue[i] = default(CompatWorldPointVfxWire.Record);
-            compatWorldPointVfxQueueHead = 0;
-            compatWorldPointVfxQueueCount = 0;
+                pointVfx.compatWorldPointVfxQueue[i] = default(CompatWorldPointVfxWire.Record);
+            pointVfx.compatWorldPointVfxQueueHead = 0;
+            pointVfx.compatWorldPointVfxQueueCount = 0;
         }
 
         internal void ClearCompatWorldPointVfxSlot(int slot)
         {
-            compatWorldPointVfxDedup.ResetSlot(slot);
+            pointVfx.compatWorldPointVfxDedup.ResetSlot(slot);
             if (slot >= 0 && slot < compatVisualBindings.Length) compatVisualBindings[slot] = 0;
         }
     }

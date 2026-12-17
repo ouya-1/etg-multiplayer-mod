@@ -44,13 +44,19 @@ namespace EtgMultiplayer
             new InteractableInfoEntry { key = "shrine_simple", title = "通用祭坛", titleEn = "Shrine", category = "祭坛", categoryEn = "Shrine", summary = "祈祷可触发该祭坛的一次性效果（如回复、属性加成或净化等）。", summaryEn = "Praying triggers this shrine's one-time effect (such as healing, stat bonuses, or cleansing)." }
         };
 
-        private int interactableInfoLastId;
-        private int interactableInfoLastState;
-        private bool interactableInfoLastEnglish;
-        private string interactableInfoTitle = "";
-        private string interactableInfoCategory = "";
-        private string interactableInfoSummary = "";
-        private float interactableInfoScanAt;
+        private sealed class InteractableInfoState
+        {
+            public int interactableInfoLastId;
+            public int interactableInfoLastState;
+            public bool interactableInfoLastEnglish;
+            public string interactableInfoTitle = "";
+            public string interactableInfoCategory = "";
+            public string interactableInfoSummary = "";
+            public float interactableInfoScanAt;
+        }
+
+        private readonly InteractableInfoState interactableInfo = new InteractableInfoState();
+
         private const float InteractableInfoRadius = 2.8f;
 
         private bool DrawInteractableInfoPanel(float scale)
@@ -60,12 +66,12 @@ namespace EtgMultiplayer
             if (player == null || player.CurrentRoom == null || player.IsGhost) return false;
 
             float now = Time.unscaledTime;
-            if (now >= interactableInfoScanAt)
+            if (now >= interactableInfo.interactableInfoScanAt)
             {
-                interactableInfoScanAt = now + 0.1f;
+                interactableInfo.interactableInfoScanAt = now + 0.1f;
                 RefreshNearestInteractableInfo(player);
             }
-            if (string.IsNullOrEmpty(interactableInfoTitle)) return false;
+            if (string.IsNullOrEmpty(interactableInfo.interactableInfoTitle)) return false;
 
             float pad = DropInfoPanelPad * scale;
             float unit = Mathf.Max(1f, Mathf.Round(scale));
@@ -80,11 +86,11 @@ namespace EtgMultiplayer
 
             float textWidth = Mathf.Max(40f, width - pad * 2f);
             float titleH = DropInfoLineHeight(dropInfoNameStyle);
-            float badgeW = !string.IsNullOrEmpty(interactableInfoCategory)
-                ? MeasureDropInfoWidth(dropInfoBadgeStyle, interactableInfoCategory) + 12f * scale : 0f;
+            float badgeW = !string.IsNullOrEmpty(interactableInfo.interactableInfoCategory)
+                ? MeasureDropInfoWidth(dropInfoBadgeStyle, interactableInfo.interactableInfoCategory) + 12f * scale : 0f;
             float titleW = Mathf.Max(40f, textWidth - badgeW - 6f * scale);
-            string displayTitle = FitDropInfoMultiline(interactableInfoTitle, titleW, titleH);
-            float summaryH = DropInfoTextHeight(dropInfoSummaryStyle, interactableInfoSummary, textWidth);
+            string displayTitle = FitDropInfoMultiline(interactableInfo.interactableInfoTitle, titleW, titleH);
+            float summaryH = DropInfoTextHeight(dropInfoSummaryStyle, interactableInfo.interactableInfoSummary, textWidth);
             float headerH = pad + titleH + 6f * scale;
             string hideHint = DropInfoHideHintText();
             float hintH = !string.IsNullOrEmpty(hideHint) ? DropInfoLineHeight(dropInfoHintStyle) : 0f;
@@ -109,11 +115,11 @@ namespace EtgMultiplayer
                     badgeW, DropInfoLineHeight(dropInfoBadgeStyle) + 2f * scale);
                 UiTheme.Fill(chip, UiTheme.WithAlpha(UiTheme.Brass, 0.25f));
                 UiSkin.ShadowLabel(new Rect(chip.x + 6f * scale, chip.y + 1f * scale, badgeW - 12f * scale, chip.height),
-                    interactableInfoCategory, dropInfoBadgeStyle);
+                    interactableInfo.interactableInfoCategory, dropInfoBadgeStyle);
             }
             float bodyH = Mathf.Max(0f, totalH - headerH - 6f * scale - footerH - pad * 0.5f);
             UiSkin.ShadowLabel(new Rect(panel.x + pad, panel.y + headerH + 6f * scale, textWidth, bodyH),
-                interactableInfoSummary, dropInfoSummaryStyle);
+                interactableInfo.interactableInfoSummary, dropInfoSummaryStyle);
             if (footerH > 0f)
             {
                 float footerY = panel.yMax - footerH;
@@ -182,24 +188,24 @@ namespace EtgMultiplayer
 
             if (bestMb == null)
             {
-                interactableInfoLastId = 0;
-                interactableInfoLastState = 0;
-                interactableInfoTitle = "";
-                interactableInfoCategory = "";
-                interactableInfoSummary = "";
+                interactableInfo.interactableInfoLastId = 0;
+                interactableInfo.interactableInfoLastState = 0;
+                interactableInfo.interactableInfoTitle = "";
+                interactableInfo.interactableInfoCategory = "";
+                interactableInfo.interactableInfoSummary = "";
                 return;
             }
             int id = bestMb.GetInstanceID();
             bool english = !UiLanguageIsChinese();
-            if (id == interactableInfoLastId && bestState == interactableInfoLastState
-                && english == interactableInfoLastEnglish
-                && !string.IsNullOrEmpty(interactableInfoTitle)) return;
-            interactableInfoLastId = id;
-            interactableInfoLastState = bestState;
-            interactableInfoLastEnglish = english;
-            interactableInfoTitle = bestTitle;
-            interactableInfoCategory = bestCategory;
-            interactableInfoSummary = bestSummary;
+            if (id == interactableInfo.interactableInfoLastId && bestState == interactableInfo.interactableInfoLastState
+                && english == interactableInfo.interactableInfoLastEnglish
+                && !string.IsNullOrEmpty(interactableInfo.interactableInfoTitle)) return;
+            interactableInfo.interactableInfoLastId = id;
+            interactableInfo.interactableInfoLastState = bestState;
+            interactableInfo.interactableInfoLastEnglish = english;
+            interactableInfo.interactableInfoTitle = bestTitle;
+            interactableInfo.interactableInfoCategory = bestCategory;
+            interactableInfo.interactableInfoSummary = bestSummary;
         }
 
         private static string ShrineKeyForKind(ShrineKind kind)

@@ -26,8 +26,24 @@ namespace EtgMultiplayer
         private const float DragunIntroFreshSeconds = 0.35f;
 
         private readonly Dictionary<int, DragunIntroStream> dragunIntroStreams = new Dictionary<int, DragunIntroStream>();
-        private readonly List<int> dragunIntroUnboundRemoveScratch = new List<int>();
-        private int dragunIntroStreamsDropped;
+
+        private sealed class DragunIntroTransportState
+        {
+            internal readonly List<int> dragunIntroUnboundRemoveScratch = new List<int>();
+            internal int dragunIntroStreamsDropped;
+            // #318/room-customAmbient：0xBB 收到的帧被**应用**了多少次、被哪一层拒了多少次。
+            // `clientParts` 读的是收到的 Frame，应用与否看不见；不记这一组，通道"活着"和
+            // "画面真的变了"就分不开。
+            internal int dragunIntroApplyOk, dragunIntroApplyActorMissing, dragunIntroApplyWrongActor,
+                dragunIntroApplyResourceMissing, dragunIntroApplyRoomMiss, dragunIntroApplySameSeq,
+                dragunIntroApplyThrew, dragunIntroScreenAmbient, dragunIntroScreenFade;
+            internal float dragunIntroApplyLogAt;
+            internal int dragunIntroLoggedFaultKinds;
+            internal long dragunIntroLoggedFaults;
+        }
+
+        private readonly DragunIntroTransportState dragunIntroTransportState = new DragunIntroTransportState();
+
 
         // #20261210-r2 #12: do not create/bind a DragunIntroStream while the client has accepted
         // a new logical floor descriptor but has not yet loaded the target physical Dungeon.
@@ -56,12 +72,6 @@ namespace EtgMultiplayer
                 clientLoadingFloor != null,
                 !hasDesc || FloorAlreadyStandsHere(currentFloorDescriptor));
         }
-        // #318/room-customAmbient：0xBB 收到的帧被**应用**了多少次、被哪一层拒了多少次。
-        // `clientParts` 读的是收到的 Frame，应用与否看不见；不记这一组，通道"活着"和
-        // "画面真的变了"就分不开。
-        private int dragunIntroApplyOk, dragunIntroApplyActorMissing, dragunIntroApplyWrongActor,
-            dragunIntroApplyResourceMissing, dragunIntroApplyRoomMiss, dragunIntroApplySameSeq,
-            dragunIntroApplyThrew, dragunIntroScreenAmbient, dragunIntroScreenFade;
 
         // Host: publish one assembled frame. The frame is already built by the
         // capture sampler from authored identities; this method only transports it.
@@ -86,7 +96,7 @@ namespace EtgMultiplayer
             {
                 if (dragunIntroStreams.Count >= DragunIntroMaxStreams)
                 {
-                    dragunIntroStreamsDropped++;
+                    dragunIntroTransportState.dragunIntroStreamsDropped++;
                     return;
                 }
                 stream = new DragunIntroStream
@@ -119,35 +129,31 @@ namespace EtgMultiplayer
 
         private void LogDragunIntroApply()
         {
-            int faultKinds = (dragunIntroApplyActorMissing != 0 ? 1 : 0)
-                | (dragunIntroApplyWrongActor != 0 ? 2 : 0) | (dragunIntroApplyResourceMissing != 0 ? 4 : 0)
-                | (dragunIntroApplyRoomMiss != 0 ? 8 : 0) | (dragunIntroApplyThrew != 0 ? 16 : 0)
-                | (dragunIntroStreamsDropped != 0 ? 32 : 0);
-            long faults = (long)dragunIntroApplyActorMissing + dragunIntroApplyWrongActor + dragunIntroApplyResourceMissing
-                + dragunIntroApplyRoomMiss + dragunIntroApplyThrew + dragunIntroStreamsDropped;
-            bool kindsChanged = faultKinds != dragunIntroLoggedFaultKinds;
+            int faultKinds = (dragunIntroTransportState.dragunIntroApplyActorMissing != 0 ? 1 : 0)
+                | (dragunIntroTransportState.dragunIntroApplyWrongActor != 0 ? 2 : 0) | (dragunIntroTransportState.dragunIntroApplyResourceMissing != 0 ? 4 : 0)
+                | (dragunIntroTransportState.dragunIntroApplyRoomMiss != 0 ? 8 : 0) | (dragunIntroTransportState.dragunIntroApplyThrew != 0 ? 16 : 0)
+                | (dragunIntroTransportState.dragunIntroStreamsDropped != 0 ? 32 : 0);
+            long faults = (long)dragunIntroTransportState.dragunIntroApplyActorMissing + dragunIntroTransportState.dragunIntroApplyWrongActor + dragunIntroTransportState.dragunIntroApplyResourceMissing
+                + dragunIntroTransportState.dragunIntroApplyRoomMiss + dragunIntroTransportState.dragunIntroApplyThrew + dragunIntroTransportState.dragunIntroStreamsDropped;
+            bool kindsChanged = faultKinds != dragunIntroTransportState.dragunIntroLoggedFaultKinds;
             float now = Time.unscaledTime;
-            if (now < dragunIntroApplyLogAt && (verboseLogs || !kindsChanged)) return;
-            if (!verboseLogs && !kindsChanged && faults == dragunIntroLoggedFaults) return;
-            dragunIntroApplyLogAt = now + 10f;
-            dragunIntroLoggedFaultKinds = faultKinds;
-            dragunIntroLoggedFaults = faults;
-            LogBoth("dragun-intro apply ok=" + dragunIntroApplyOk
-                + " sameSeq=" + dragunIntroApplySameSeq
-                + " actorMissing=" + dragunIntroApplyActorMissing
-                + " wrongActor=" + dragunIntroApplyWrongActor
-                + " resourceMissing=" + dragunIntroApplyResourceMissing
-                + " roomMiss=" + dragunIntroApplyRoomMiss
-                + " threw=" + dragunIntroApplyThrew
-                + " screenAmbient=" + dragunIntroScreenAmbient
-                + " screenFade=" + dragunIntroScreenFade
+            if (now < dragunIntroTransportState.dragunIntroApplyLogAt && (verboseLogs || !kindsChanged)) return;
+            if (!verboseLogs && !kindsChanged && faults == dragunIntroTransportState.dragunIntroLoggedFaults) return;
+            dragunIntroTransportState.dragunIntroApplyLogAt = now + 10f;
+            dragunIntroTransportState.dragunIntroLoggedFaultKinds = faultKinds;
+            dragunIntroTransportState.dragunIntroLoggedFaults = faults;
+            LogBoth("dragun-intro apply ok=" + dragunIntroTransportState.dragunIntroApplyOk
+                + " sameSeq=" + dragunIntroTransportState.dragunIntroApplySameSeq
+                + " actorMissing=" + dragunIntroTransportState.dragunIntroApplyActorMissing
+                + " wrongActor=" + dragunIntroTransportState.dragunIntroApplyWrongActor
+                + " resourceMissing=" + dragunIntroTransportState.dragunIntroApplyResourceMissing
+                + " roomMiss=" + dragunIntroTransportState.dragunIntroApplyRoomMiss
+                + " threw=" + dragunIntroTransportState.dragunIntroApplyThrew
+                + " screenAmbient=" + dragunIntroTransportState.dragunIntroScreenAmbient
+                + " screenFade=" + dragunIntroTransportState.dragunIntroScreenFade
                 + " roomAmbient=" + DragunIntroRoomAmbientMirrors()
-                + " dropped=" + dragunIntroStreamsDropped);
+                + " dropped=" + dragunIntroTransportState.dragunIntroStreamsDropped);
         }
-
-        private float dragunIntroApplyLogAt;
-        private int dragunIntroLoggedFaultKinds;
-        private long dragunIntroLoggedFaults;
 
         private void TickDragunIntroStreams()
         {
@@ -175,7 +181,7 @@ namespace EtgMultiplayer
                         // Stream never bound to a target-world Dragun actor: discard cleanly instead
                         // of leaving a permanent Closed tombstone that blocks the real target floor.
                         DisposeDragunIntroView(stream);
-                        dragunIntroUnboundRemoveScratch.Add(entry.Key);
+                        dragunIntroTransportState.dragunIntroUnboundRemoveScratch.Add(entry.Key);
                         continue;
                     }
                     // Retain the bound owner as a closed tombstone until world reset so a
@@ -192,11 +198,11 @@ namespace EtgMultiplayer
                 }
                 TryApplyDragunIntroFrame(entry.Key, stream);
             }
-            if (dragunIntroUnboundRemoveScratch.Count > 0)
+            if (dragunIntroTransportState.dragunIntroUnboundRemoveScratch.Count > 0)
             {
-                for (int i = 0; i < dragunIntroUnboundRemoveScratch.Count; i++)
-                    dragunIntroStreams.Remove(dragunIntroUnboundRemoveScratch[i]);
-                dragunIntroUnboundRemoveScratch.Clear();
+                for (int i = 0; i < dragunIntroTransportState.dragunIntroUnboundRemoveScratch.Count; i++)
+                    dragunIntroStreams.Remove(dragunIntroTransportState.dragunIntroUnboundRemoveScratch[i]);
+                dragunIntroTransportState.dragunIntroUnboundRemoveScratch.Clear();
             }
         }
 
@@ -222,24 +228,24 @@ namespace EtgMultiplayer
             // The counter sits on its own line so the existing mutation target
             // (`if (stream.LastDrawnSequence == stream.Frame.Sequence) return false;`) stays
             // byte-identical in tests/test_dragun_intro_transport.ps1.
-            if (stream.LastDrawnSequence == stream.Frame.Sequence) dragunIntroApplySameSeq++;
+            if (stream.LastDrawnSequence == stream.Frame.Sequence) dragunIntroTransportState.dragunIntroApplySameSeq++;
             if (stream.LastDrawnSequence == stream.Frame.Sequence) return false;
             AIActor actor;
-            if (!TryGetBossChildrenActor(id, out actor) || actor == null) { dragunIntroApplyActorMissing++; return false; }
-            if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null) { dragunIntroApplyActorMissing++; return false; }
+            if (!TryGetBossChildrenActor(id, out actor) || actor == null) { dragunIntroTransportState.dragunIntroApplyActorMissing++; return false; }
+            if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null) { dragunIntroTransportState.dragunIntroApplyActorMissing++; return false; }
             GameManager gameManager = GameManager.Instance;
             if (gameManager == null || gameManager.PrimaryPlayer == null) return false;
             EnemyState state;
             if (!enemyStates.TryGetValue(id, out state) || state.actor != actor
                 || !DragunIntroReplicaInRoom(state, gameManager.PrimaryPlayer.CurrentRoom))
-            { dragunIntroApplyRoomMiss++; return false; }
+            { dragunIntroTransportState.dragunIntroApplyRoomMiss++; return false; }
             // Reject actor replacement: the lane binds to one actor instance.
             if (stream.Actor == null) stream.Actor = actor;
             else if (!object.ReferenceEquals(stream.Actor, actor))
             {
                 stream.Closed = true;
                 DisposeDragunIntroView(stream);
-                dragunIntroApplyWrongActor++;
+                dragunIntroTransportState.dragunIntroApplyWrongActor++;
                 return false;
             }
             if (stream.World == null) stream.World = gameManager.Dungeon;
@@ -247,13 +253,13 @@ namespace EtgMultiplayer
             if (stream.View == null)
             {
                 AIActor prefab = ResolveEnemyResourcePrefab(state.guid) as AIActor;
-                if (prefab == null) { dragunIntroApplyResourceMissing++; return false; }
+                if (prefab == null) { dragunIntroTransportState.dragunIntroApplyResourceMissing++; return false; }
                 DragunIntroResources resources = null;
                 // An authored-resource refusal is not a reason to drop the near-death screen state:
                 // Ambient/Fade are host-state snapshots that need no resources. The view is built
                 // either way and skips only the parts it cannot resolve.
                 try { resources = new DragunIntroResources(prefab); }
-                catch (InvalidOperationException) { dragunIntroApplyResourceMissing++; }
+                catch (InvalidOperationException) { dragunIntroTransportState.dragunIntroApplyResourceMissing++; }
                 stream.View = new DragunIntroVisual(stream.Frame.Enemy, resources);
                 // #318/room-customAmbient: the visual owns no actor, and the native consumer of
                 // `usesCustomAmbient` reads the per-room prototype, so the room comes from here.
@@ -270,16 +276,16 @@ namespace EtgMultiplayer
             {
                 stream.Closed = true;
                 DisposeDragunIntroView(stream);
-                dragunIntroApplyThrew++;
+                dragunIntroTransportState.dragunIntroApplyThrew++;
                 LogBoth("dragun-intro apply threw: " + error.Message);
                 return false;
             }
             stream.LastDrawnSequence = stream.Frame.Sequence;
-            dragunIntroApplyOk++;
+            dragunIntroTransportState.dragunIntroApplyOk++;
             for (int i = 0; i < stream.Frame.Parts.Length; i++)
             {
-                if (stream.Frame.Parts[i].Kind == DragunIntroWire.KindAmbient) dragunIntroScreenAmbient++;
-                else if (stream.Frame.Parts[i].Kind == DragunIntroWire.KindFade) dragunIntroScreenFade++;
+                if (stream.Frame.Parts[i].Kind == DragunIntroWire.KindAmbient) dragunIntroTransportState.dragunIntroScreenAmbient++;
+                else if (stream.Frame.Parts[i].Kind == DragunIntroWire.KindFade) dragunIntroTransportState.dragunIntroScreenFade++;
             }
             return true;
         }
@@ -296,17 +302,17 @@ namespace EtgMultiplayer
         // World reset only: drop the retained closed-owner/order history.
         private void ClearDragunIntroStreams()
         {
-            dragunIntroApplyLogAt = 0f;
-            dragunIntroLoggedFaultKinds = 0;
-            dragunIntroLoggedFaults = 0;
-            if (dragunIntroStreams.Count == 0) { dragunIntroStreamsDropped = 0; return; }
-            dragunIntroApplyOk = dragunIntroApplySameSeq = dragunIntroApplyActorMissing =
-                dragunIntroApplyWrongActor = dragunIntroApplyResourceMissing = dragunIntroApplyRoomMiss =
-                dragunIntroApplyThrew = dragunIntroScreenAmbient = dragunIntroScreenFade = 0;
+            dragunIntroTransportState.dragunIntroApplyLogAt = 0f;
+            dragunIntroTransportState.dragunIntroLoggedFaultKinds = 0;
+            dragunIntroTransportState.dragunIntroLoggedFaults = 0;
+            if (dragunIntroStreams.Count == 0) { dragunIntroTransportState.dragunIntroStreamsDropped = 0; return; }
+            dragunIntroTransportState.dragunIntroApplyOk = dragunIntroTransportState.dragunIntroApplySameSeq = dragunIntroTransportState.dragunIntroApplyActorMissing =
+                dragunIntroTransportState.dragunIntroApplyWrongActor = dragunIntroTransportState.dragunIntroApplyResourceMissing = dragunIntroTransportState.dragunIntroApplyRoomMiss =
+                dragunIntroTransportState.dragunIntroApplyThrew = dragunIntroTransportState.dragunIntroScreenAmbient = dragunIntroTransportState.dragunIntroScreenFade = 0;
             foreach (KeyValuePair<int, DragunIntroStream> entry in dragunIntroStreams)
                 DisposeDragunIntroView(entry.Value);
             dragunIntroStreams.Clear();
-            dragunIntroStreamsDropped = 0;
+            dragunIntroTransportState.dragunIntroStreamsDropped = 0;
         }
     }
 }

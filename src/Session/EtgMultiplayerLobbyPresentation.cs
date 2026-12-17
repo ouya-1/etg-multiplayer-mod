@@ -83,11 +83,19 @@ namespace EtgMultiplayer
         private static readonly Color32 LobbyRule = new Color32(130, 103, 62, 255);
 
         private dfTextureSprite menuBackdrop, menuTopBand, menuBottomBand, menuDivider, menuGate;
-        private dfTextureSprite menuTopRule, menuBottomRule, menuTitleBar, menuHeaderRule, menuTabRule;
-        private dfTextureSprite menuSearchRing, menuAddressRing, menuRoomNameRing;
-        private LobbyFrame menuGateFrame, menuListFrame, menuDetailFrame;
+        private dfTextureSprite menuHeaderRule, menuSearchRing;
+        private LobbyFrame menuListFrame, menuDetailFrame;
         private dfLabel menuSubtitle, menuFieldTitle, menuVisibilityTitle, menuFacts, menuGateCaption;
         private dfButton menuIpTab, menuRoomIdButton;
+
+        private sealed class LobbyPresentationState
+        {
+            public dfTextureSprite menuTopRule, menuBottomRule, menuTitleBar, menuTabRule;
+            public dfTextureSprite menuAddressRing, menuRoomNameRing;
+            public LobbyFrame menuGateFrame;
+        }
+
+        private readonly LobbyPresentationState lobbyPresentationState = new LobbyPresentationState();
 
         // 按钮的五种身份（与结算页同语义）：主操作 = 黄铜、次要 = 抬起的暗紫面、危险 = 绯红；
         // 安静（透明底、悬停才有底色）与页签（当前页签亮黄铜字 + 下划线）；选项被选中 = 黄铜底；行 = 房间列表行。
@@ -442,31 +450,31 @@ namespace EtgMultiplayer
             menuBackdrop = LobbyImage(networkMenu, "EtgmDecorBackground", Texture2D.whiteTexture, UiTheme.Surface);
             menuTopBand = LobbyImage(networkMenu, "EtgmDecorTop", Texture2D.whiteTexture, UiTheme.Band);
             menuBottomBand = LobbyImage(networkMenu, "EtgmDecorBottom", Texture2D.whiteTexture, UiTheme.Band);
-            menuTopRule = LobbyImage(networkMenu, "EtgmDecorTopRule", Texture2D.whiteTexture, LobbyRule);
-            menuBottomRule = LobbyImage(networkMenu, "EtgmDecorBottomRule", Texture2D.whiteTexture, LobbyRule);
-            menuTitleBar = LobbyImage(networkMenu, "EtgmDecorTitleBar", Texture2D.whiteTexture, UiTheme.Brass);
+            lobbyPresentationState.menuTopRule = LobbyImage(networkMenu, "EtgmDecorTopRule", Texture2D.whiteTexture, LobbyRule);
+            lobbyPresentationState.menuBottomRule = LobbyImage(networkMenu, "EtgmDecorBottomRule", Texture2D.whiteTexture, LobbyRule);
+            lobbyPresentationState.menuTitleBar = LobbyImage(networkMenu, "EtgmDecorTitleBar", Texture2D.whiteTexture, UiTheme.Brass);
             menuDivider = LobbyImage(networkMenu, "EtgmDecorDivider", Texture2D.whiteTexture, UiTheme.Border);
-            menuTabRule = LobbyImage(networkMenu, "EtgmDecorTabRule", Texture2D.whiteTexture, UiTheme.Line);
-            menuGateFrame = LobbyMakeFrame(networkMenu, "EtgmDecorGateFrame", UiTheme.Border, UiTheme.Band, true);
+            lobbyPresentationState.menuTabRule = LobbyImage(networkMenu, "EtgmDecorTabRule", Texture2D.whiteTexture, UiTheme.Line);
+            lobbyPresentationState.menuGateFrame = LobbyMakeFrame(networkMenu, "EtgmDecorGateFrame", UiTheme.Border, UiTheme.Band, true);
             menuListFrame = LobbyMakeFrame(networkMenu, "EtgmDecorListFrame", UiTheme.Border, UiTheme.Band, true);
             menuDetailFrame = LobbyMakeFrame(networkMenu, "EtgmDecorDetailFrame", UiTheme.Border, UiTheme.Band, true);
             menuHeaderRule = LobbyImage(networkMenu, "EtgmDecorHeaderRule", Texture2D.whiteTexture, UiTheme.Line);
             menuSearchRing = LobbyImage(networkMenu, "EtgmDecorSearchRing", Texture2D.whiteTexture, UiTheme.Border);
-            menuAddressRing = LobbyImage(networkMenu, "EtgmDecorAddressRing", Texture2D.whiteTexture, UiTheme.Border);
-            menuRoomNameRing = LobbyImage(networkMenu, "EtgmDecorRoomNameRing", Texture2D.whiteTexture, UiTheme.Border);
+            lobbyPresentationState.menuAddressRing = LobbyImage(networkMenu, "EtgmDecorAddressRing", Texture2D.whiteTexture, UiTheme.Border);
+            lobbyPresentationState.menuRoomNameRing = LobbyImage(networkMenu, "EtgmDecorRoomNameRing", Texture2D.whiteTexture, UiTheme.Border);
             menuGate = LobbyImage(networkMenu, "EtgmDecorGate", LobbySprite("gate_0", false), Color.white);
             // 全部装饰都压在所有控件之下；先后顺序 = 页底 → 栏 → 黄铜线 → 面板 → 描边。
             List<dfControl> back = new List<dfControl> { menuBackdrop, menuTopBand, menuBottomBand,
-                menuTopRule, menuBottomRule, menuTitleBar, menuTabRule };
+                lobbyPresentationState.menuTopRule, lobbyPresentationState.menuBottomRule, lobbyPresentationState.menuTitleBar, lobbyPresentationState.menuTabRule };
             LobbyStackFrame(back, ruleCard);
             back.Add(menuDivider);
-            LobbyStackFrame(back, menuGateFrame);
+            LobbyStackFrame(back, lobbyPresentationState.menuGateFrame);
             LobbyStackFrame(back, menuListFrame);
             LobbyStackFrame(back, menuDetailFrame);
             back.Add(menuHeaderRule);
             back.Add(menuSearchRing);
-            back.Add(menuAddressRing);
-            back.Add(menuRoomNameRing);
+            back.Add(lobbyPresentationState.menuAddressRing);
+            back.Add(lobbyPresentationState.menuRoomNameRing);
             LobbySendBack(back);
             menuSubtitle = CreateNetworkMenuLabel("EtgmPageSubtitle");
             menuFieldTitle = CreateNetworkMenuLabel("EtgmPageFieldTitle");
@@ -486,7 +494,7 @@ namespace EtgMultiplayer
             bool join = connecting || networkMenuView == NetworkMenuView.Join;
             bool create = networkMenuView == NetworkMenuView.SteamCreate;
             float textWidth = w - (board || browser ? 430f : 176f);
-            LobbyPlace(menuTitleBar, LobbyMargin, 16, 4, 58, s);
+            LobbyPlace(lobbyPresentationState.menuTitleBar, LobbyMargin, 16, 4, 58, s);
             LobbyPlace(networkMenuTitle, LobbyMargin + LobbyGap, 12, textWidth, 36, s);
             LobbyLabelStyle(networkMenuTitle, 28);
             networkMenuTitle.Text = board ? MenuText("TEAM ROOM", "组队大厅")
@@ -510,9 +518,9 @@ namespace EtgMultiplayer
             networkBackButton.Text = networkBackButton.Tooltip;
             LobbyActionStyle(networkBackButton, LobbyButtonKind.Quiet, "browser_back", true, true);
 
-            menuIpTab.IsVisible = menuTabRule.IsVisible = browser || choose;
+            menuIpTab.IsVisible = lobbyPresentationState.menuTabRule.IsVisible = browser || choose;
             if (!menuIpTab.IsVisible) return;
-            LobbyPlaceRaw(menuTabRule, LobbyMargin * s, 142f * s, networkMenu.Width - 2 * LobbyMargin * s, LobbyLine(s));
+            LobbyPlaceRaw(lobbyPresentationState.menuTabRule, LobbyMargin * s, 142f * s, networkMenu.Width - 2 * LobbyMargin * s, LobbyLine(s));
             LobbyPlace(networkSteamPublicButton, LobbyMargin, 98, 192, LobbyRow, s);
             LobbyPlace(networkSteamFriendsButton, LobbyMargin + 200, 98, 192, LobbyRow, s);
             LobbyPlace(menuIpTab, LobbyMargin + 400, 98, 216, LobbyRow, s);
@@ -544,12 +552,12 @@ namespace EtgMultiplayer
             LobbyPlace(menuBackdrop, 0, 0, w, h, s);
             LobbyPlace(menuTopBand, 0, 0, w, LobbyHeader, s);
             LobbyPlace(menuBottomBand, 0, h - LobbyFooter, w, LobbyFooter, s);
-            LobbyPlaceRaw(menuTopRule, 0, LobbyHeader * s, screen.x, rule);
-            LobbyPlaceRaw(menuBottomRule, 0, (h - LobbyFooter) * s, screen.x, rule);
+            LobbyPlaceRaw(lobbyPresentationState.menuTopRule, 0, LobbyHeader * s, screen.x, rule);
+            LobbyPlaceRaw(lobbyPresentationState.menuBottomRule, 0, (h - LobbyFooter) * s, screen.x, rule);
             LayoutLobbyHeader(headerRight, screenScale, s, browser, choose, board);
 
             bool form = !browser && !board;
-            LobbyShowFrame(menuGateFrame, form);
+            LobbyShowFrame(lobbyPresentationState.menuGateFrame, form);
             LobbyShowFrame(menuListFrame, !board);
             LobbyShowFrame(menuDetailFrame, !form);
             menuHeaderRule.IsVisible = menuRoomIdButton.IsVisible = browser;
@@ -583,7 +591,7 @@ namespace EtgMultiplayer
             {
                 float top = choose ? 158 : LobbyHeader + LobbyGap;
                 LobbyPlaceFrame(menuListFrame, LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
-                LobbyPlaceFrame(menuGateFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
+                LobbyPlaceFrame(lobbyPresentationState.menuGateFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
                 float centerY = (top + page.Bottom) * 0.5f;
                 LobbyPlace(menuGate, page.RightX + (page.RightWidth - 256) / 2, centerY - 152, 256, 256, s);
                 LobbyPlace(menuGateCaption, page.RightX, centerY + 124, page.RightWidth, 36, s);
@@ -591,8 +599,8 @@ namespace EtgMultiplayer
                 LobbyHeading(menuGateCaption, 23);
                 LayoutLobbyForm(page, s, choose, create, join);
             }
-            LobbySyncRing(menuAddressRing, networkAddressInput, s);
-            LobbySyncRing(menuRoomNameRing, networkSteamRoomNameInput, s);
+            LobbySyncRing(lobbyPresentationState.menuAddressRing, networkAddressInput, s);
+            LobbySyncRing(lobbyPresentationState.menuRoomNameRing, networkSteamRoomNameInput, s);
             MatchMenuLayer(networkMenu);
         }
 

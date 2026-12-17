@@ -143,14 +143,10 @@ namespace EtgMultiplayer
             = new Dictionary<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity>();
         private bool authoredAudioSackEnabled = false;
         private readonly AuthoredAudioDeliveryInbox authoredAudioInbox = new AuthoredAudioDeliveryInbox();
-        private ulong authoredAudioNextStream, authoredAudioNextLease;
-        private float authoredAudioLeasePruneAt;
-        private bool authoredAudioDeliveryScopeSet, authoredAudioDeliveryClient, authoredAudioDeliveryNeedsBaseline;
+        private bool authoredAudioDeliveryNeedsBaseline;
         private bool authoredAudioHostDeliveryBusy;
         private Guid authoredAudioDeliveryWire;
         private uint authoredAudioDeliveryEpoch;
-        private int authoredAudioDeliveryFloor;
-        private PeerHandle authoredAudioDeliveryHost;
         private object authoredAudioDeliveryCaptureLease;
         private object authoredAudioDeliveryLease = new object();
         // #220 host: one bounded uplink inbox per connected client, relayed atomically to the
@@ -159,35 +155,47 @@ namespace EtgMultiplayer
             = new Dictionary<PeerHandle, AuthoredAudioUplinkEndpoint>();
         private readonly Dictionary<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity> authoredAudioRelayLeases
             = new Dictionary<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity>();
-        private int authoredAudioUplinkRoundRobin;
         // #220 client: one bounded uplink sender to the host.
         private AuthoredAudioDeliverySender authoredAudioUplinkSender;
-        private bool authoredAudioUplinkScopeSet;
-        private Guid authoredAudioUplinkWire;
-        private uint authoredAudioUplinkEpoch;
-        private int authoredAudioUplinkFloor, authoredAudioUplinkSlot;
-        private PeerHandle authoredAudioUplinkHost;
         private readonly Dictionary<object, AuthoredAudioUplinkTracked> authoredAudioUplinkTracked
             = new Dictionary<object, AuthoredAudioUplinkTracked>();
-        private readonly Queue<object> authoredAudioUplinkLifecycle = new Queue<object>();
-        private readonly List<PeerHandle> authoredAudioExpiredPeers = new List<PeerHandle>(AuthoredAudioPeerLimit);
-        private readonly List<AuthoredAudioPeerDelivery> authoredAudioDestinations = new List<AuthoredAudioPeerDelivery>(AuthoredAudioPeerLimit);
-        private readonly List<byte[]> authoredAudioPackets = new List<byte[]>(AuthoredAudioPeerLimit);
-        private readonly List<AuthoredAudioPeerDelivery> authoredAudioSendPeers = new List<AuthoredAudioPeerDelivery>(AuthoredAudioPeerLimit);
-        private readonly List<object> authoredAudioExpiredOwners = new List<object>();
-        private readonly List<AuthoredAudioEmitterKey> authoredAudioExpiredEmitters = new List<AuthoredAudioEmitterKey>();
-        private readonly List<AuthoredAudioUplinkEndpoint> authoredAudioEndpoints = new List<AuthoredAudioUplinkEndpoint>(AuthoredAudioPeerLimit);
-        private readonly List<AuthoredAudioRelayKey> authoredAudioRetiredRelays = new List<AuthoredAudioRelayKey>();
+
+        private sealed class AuthoredAudioTransportState
+        {
+            internal ulong authoredAudioNextStream, authoredAudioNextLease;
+            internal float authoredAudioLeasePruneAt;
+            internal bool authoredAudioDeliveryScopeSet, authoredAudioDeliveryClient;
+            internal int authoredAudioDeliveryFloor;
+            internal PeerHandle authoredAudioDeliveryHost;
+            internal int authoredAudioUplinkRoundRobin;
+            internal bool authoredAudioUplinkScopeSet;
+            internal Guid authoredAudioUplinkWire;
+            internal uint authoredAudioUplinkEpoch;
+            internal int authoredAudioUplinkFloor, authoredAudioUplinkSlot;
+            internal PeerHandle authoredAudioUplinkHost;
+            internal readonly Queue<object> authoredAudioUplinkLifecycle = new Queue<object>();
+            internal readonly List<PeerHandle> authoredAudioExpiredPeers = new List<PeerHandle>(AuthoredAudioPeerLimit);
+            internal readonly List<AuthoredAudioPeerDelivery> authoredAudioDestinations = new List<AuthoredAudioPeerDelivery>(AuthoredAudioPeerLimit);
+            internal readonly List<byte[]> authoredAudioPackets = new List<byte[]>(AuthoredAudioPeerLimit);
+            internal readonly List<AuthoredAudioPeerDelivery> authoredAudioSendPeers = new List<AuthoredAudioPeerDelivery>(AuthoredAudioPeerLimit);
+            internal readonly List<object> authoredAudioExpiredOwners = new List<object>();
+            internal readonly List<AuthoredAudioEmitterKey> authoredAudioExpiredEmitters = new List<AuthoredAudioEmitterKey>();
+            internal readonly List<AuthoredAudioUplinkEndpoint> authoredAudioEndpoints = new List<AuthoredAudioUplinkEndpoint>(AuthoredAudioPeerLimit);
+            internal readonly List<AuthoredAudioRelayKey> authoredAudioRetiredRelays = new List<AuthoredAudioRelayKey>();
+        }
+
+        private readonly AuthoredAudioTransportState authoredAudioTransportState = new AuthoredAudioTransportState();
+
 
         private void ClearAuthoredAudioTransport()
         {
             authoredAudioPeers.Clear(); authoredAudioOwnerIds.Clear(); authoredAudioEmitterIds.Clear();
             authoredAudioGunOwnerIds.Clear(); authoredAudioGunEmitterIds.Clear();
-            authoredAudioLeasePruneAt = 0f;
+            authoredAudioTransportState.authoredAudioLeasePruneAt = 0f;
             ClearAuthoredAudioUplinks();
             ClearAuthoredAudioUplinkSend();
             authoredAudioInbox.Clear();
-            authoredAudioDeliveryScopeSet = false;
+            authoredAudioTransportState.authoredAudioDeliveryScopeSet = false;
             authoredAudioDeliveryLease = new object();
             authoredAudioDeliveryCaptureLease = null;
             authoredAudioDeliveryNeedsBaseline = true;
@@ -200,7 +208,7 @@ namespace EtgMultiplayer
                 || sessionEpoch == 0 || floor <= 0 || wireSessionId == Guid.Empty
                 || (!IsClient && CaptureAuthoredAudioOrigin().plugin == null))
             {
-                if (authoredAudioDeliveryScopeSet || authoredAudioUplinkScopeSet) ClearAuthoredAudioTransport();
+                if (authoredAudioTransportState.authoredAudioDeliveryScopeSet || authoredAudioTransportState.authoredAudioUplinkScopeSet) ClearAuthoredAudioTransport();
                 else
                 {
                     authoredAudioDeliveryNeedsBaseline = true;
@@ -208,17 +216,17 @@ namespace EtgMultiplayer
                 }
                 return false;
             }
-            if (authoredAudioDeliveryScopeSet && (authoredAudioDeliveryClient != IsClient
+            if (authoredAudioTransportState.authoredAudioDeliveryScopeSet && (authoredAudioTransportState.authoredAudioDeliveryClient != IsClient
                 || authoredAudioDeliveryWire != wireSessionId || authoredAudioDeliveryEpoch != sessionEpoch
-                || authoredAudioDeliveryFloor != floor || (IsClient && !authoredAudioDeliveryHost.Equals(manualPeer))
+                || authoredAudioTransportState.authoredAudioDeliveryFloor != floor || (IsClient && !authoredAudioTransportState.authoredAudioDeliveryHost.Equals(manualPeer))
                 || (!IsClient && !object.ReferenceEquals(authoredAudioDeliveryCaptureLease, authoredAudioCaptureLease))))
                 ClearAuthoredAudioTransport();
-            authoredAudioDeliveryScopeSet = true;
-            authoredAudioDeliveryClient = IsClient;
+            authoredAudioTransportState.authoredAudioDeliveryScopeSet = true;
+            authoredAudioTransportState.authoredAudioDeliveryClient = IsClient;
             authoredAudioDeliveryWire = wireSessionId;
             authoredAudioDeliveryEpoch = sessionEpoch;
-            authoredAudioDeliveryFloor = floor;
-            authoredAudioDeliveryHost = manualPeer;
+            authoredAudioTransportState.authoredAudioDeliveryFloor = floor;
+            authoredAudioTransportState.authoredAudioDeliveryHost = manualPeer;
             authoredAudioDeliveryCaptureLease = authoredAudioCaptureLease;
             return true;
         }
@@ -242,12 +250,12 @@ namespace EtgMultiplayer
             }
             finally
             {
-                authoredAudioExpiredPeers.Clear();
-                authoredAudioDestinations.Clear();
-                authoredAudioPackets.Clear();
-                authoredAudioSendPeers.Clear();
-                authoredAudioEndpoints.Clear();
-                authoredAudioRetiredRelays.Clear();
+                authoredAudioTransportState.authoredAudioExpiredPeers.Clear();
+                authoredAudioTransportState.authoredAudioDestinations.Clear();
+                authoredAudioTransportState.authoredAudioPackets.Clear();
+                authoredAudioTransportState.authoredAudioSendPeers.Clear();
+                authoredAudioTransportState.authoredAudioEndpoints.Clear();
+                authoredAudioTransportState.authoredAudioRetiredRelays.Clear();
                 authoredAudioHostDeliveryBusy = false;
             }
         }
@@ -278,7 +286,7 @@ namespace EtgMultiplayer
         private void TickAuthoredAudioHostDelivery()
         {
             object scope = authoredAudioDeliveryLease;
-            List<PeerHandle> expired = authoredAudioExpiredPeers;
+            List<PeerHandle> expired = authoredAudioTransportState.authoredAudioExpiredPeers;
             expired.Clear();
             foreach (KeyValuePair<PeerHandle, AuthoredAudioPeerDelivery> pair in authoredAudioPeers)
             {
@@ -294,11 +302,11 @@ namespace EtgMultiplayer
             {
                 if (pair.Value.assignedSlot <= 0 || pair.Value.assignedSlot > AuthoredAudioPeerLimit
                     || pair.Value.lastRx > PeerTimeout || authoredAudioPeers.ContainsKey(pair.Key)) continue;
-                if (authoredAudioPeers.Count >= AuthoredAudioPeerLimit || authoredAudioNextStream == ulong.MaxValue)
+                if (authoredAudioPeers.Count >= AuthoredAudioPeerLimit || authoredAudioTransportState.authoredAudioNextStream == ulong.MaxValue)
                 { authoredAudioDeliveryNeedsBaseline = true; continue; }
                 authoredAudioPeers.Add(pair.Key, new AuthoredAudioPeerDelivery {
                     connection = pair.Value, binding = pair.Value.originBinding,
-                    sender = new AuthoredAudioDeliverySender(++authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled) });
+                    sender = new AuthoredAudioDeliverySender(++authoredAudioTransportState.authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled) });
                 authoredAudioDeliveryNeedsBaseline = true;
             }
             PruneAuthoredAudioLeaseIdentities();
@@ -320,7 +328,7 @@ namespace EtgMultiplayer
                         continue;
                     }
                     bool room = true;
-                    List<AuthoredAudioPeerDelivery> destinations = authoredAudioDestinations;
+                    List<AuthoredAudioPeerDelivery> destinations = authoredAudioTransportState.authoredAudioDestinations;
                     destinations.Clear();
                     foreach (AuthoredAudioPeerDelivery peer in authoredAudioPeers.Values)
                     {
@@ -343,7 +351,7 @@ namespace EtgMultiplayer
                             && peer.emitters.Count >= AuthoredAudioPlaybackEmitterLimit) room = false;
                     if (!room) break;
                     // Prepare every destination's immutable bytes before committing any handoff.
-                    List<byte[]> packets = authoredAudioPackets;
+                    List<byte[]> packets = authoredAudioTransportState.authoredAudioPackets;
                     packets.Clear();
                     foreach (AuthoredAudioPeerDelivery peer in destinations)
                     {
@@ -379,11 +387,11 @@ namespace EtgMultiplayer
                     authoredAudioJournal.Acknowledge(sequence);
                 }
             float now = Time.realtimeSinceStartup;
-            authoredAudioDestinations.Clear();
-            authoredAudioPackets.Clear();
-            authoredAudioSendPeers.Clear();
-            foreach (AuthoredAudioPeerDelivery peer in authoredAudioPeers.Values) authoredAudioSendPeers.Add(peer);
-            foreach (AuthoredAudioPeerDelivery peer in authoredAudioSendPeers)
+            authoredAudioTransportState.authoredAudioDestinations.Clear();
+            authoredAudioTransportState.authoredAudioPackets.Clear();
+            authoredAudioTransportState.authoredAudioSendPeers.Clear();
+            foreach (AuthoredAudioPeerDelivery peer in authoredAudioPeers.Values) authoredAudioTransportState.authoredAudioSendPeers.Add(peer);
+            foreach (AuthoredAudioPeerDelivery peer in authoredAudioTransportState.authoredAudioSendPeers)
                 for (int i = 0; i < 8; i++)
                 {
                     if (!TryFlushAuthoredAudioPacket(peer.sender, peer.connection.handle, now)) break;
@@ -513,8 +521,8 @@ namespace EtgMultiplayer
             {
                 if (!authoredAudioOwnerIds.TryGetValue(observation.owner.lease, out owner))
                 {
-                    if (authoredAudioOwnerIds.Count >= AuthoredAudioLeaseLimit || authoredAudioNextLease == ulong.MaxValue) return false;
-                    owner = new AuthoredAudioLeaseIdentity { id = ++authoredAudioNextLease, owner = observation.owner };
+                    if (authoredAudioOwnerIds.Count >= AuthoredAudioLeaseLimit || authoredAudioTransportState.authoredAudioNextLease == ulong.MaxValue) return false;
+                    owner = new AuthoredAudioLeaseIdentity { id = ++authoredAudioTransportState.authoredAudioNextLease, owner = observation.owner };
                     authoredAudioOwnerIds.Add(observation.owner.lease, owner);
                 }
                 AuthoredAudioEmitterKey emitterKey = new AuthoredAudioEmitterKey {
@@ -531,8 +539,8 @@ namespace EtgMultiplayer
                 }
                 if (emitter == null)
                 {
-                    if (authoredAudioEmitterIds.Count >= AuthoredAudioLeaseLimit || authoredAudioNextLease == ulong.MaxValue) return false;
-                    emitter = new AuthoredAudioLeaseIdentity { id = ++authoredAudioNextLease,
+                    if (authoredAudioEmitterIds.Count >= AuthoredAudioLeaseLimit || authoredAudioTransportState.authoredAudioNextLease == ulong.MaxValue) return false;
+                    emitter = new AuthoredAudioLeaseIdentity { id = ++authoredAudioTransportState.authoredAudioNextLease,
                         owner = observation.owner, emitter = observation.emitterOwner };
                     authoredAudioEmitterIds.Add(emitterKey, emitter);
                 }
@@ -549,16 +557,16 @@ namespace EtgMultiplayer
                 if (observation.gunSource.ownerLease == null || observation.gunSource.emitterLease == null) return false;
                 if (!authoredAudioGunOwnerIds.TryGetValue(observation.gunSource.ownerLease, out owner))
                 {
-                    if (authoredAudioGunOwnerIds.Count >= AuthoredAudioLeaseLimit || authoredAudioNextLease == ulong.MaxValue) return false;
-                    owner = new AuthoredAudioLeaseIdentity { id = ++authoredAudioNextLease, gun = observation.gunSource };
+                    if (authoredAudioGunOwnerIds.Count >= AuthoredAudioLeaseLimit || authoredAudioTransportState.authoredAudioNextLease == ulong.MaxValue) return false;
+                    owner = new AuthoredAudioLeaseIdentity { id = ++authoredAudioTransportState.authoredAudioNextLease, gun = observation.gunSource };
                     authoredAudioGunOwnerIds.Add(observation.gunSource.ownerLease, owner);
                 }
                 AuthoredAudioEmitterKey emitterKey = new AuthoredAudioEmitterKey {
                     owner = observation.gunSource.ownerLease, emitter = observation.gunSource.emitterLease };
                 if (!authoredAudioGunEmitterIds.TryGetValue(emitterKey, out emitter))
                 {
-                    if (authoredAudioGunEmitterIds.Count >= AuthoredAudioLeaseLimit || authoredAudioNextLease == ulong.MaxValue) return false;
-                    emitter = new AuthoredAudioLeaseIdentity { id = ++authoredAudioNextLease, gun = observation.gunSource };
+                    if (authoredAudioGunEmitterIds.Count >= AuthoredAudioLeaseLimit || authoredAudioTransportState.authoredAudioNextLease == ulong.MaxValue) return false;
+                    emitter = new AuthoredAudioLeaseIdentity { id = ++authoredAudioTransportState.authoredAudioNextLease, gun = observation.gunSource };
                     authoredAudioGunEmitterIds.Add(emitterKey, emitter);
                 }
             }
@@ -568,10 +576,10 @@ namespace EtgMultiplayer
         private void PruneAuthoredAudioLeaseIdentities()
         {
             float now = Time.realtimeSinceStartup;
-            if (now < authoredAudioLeasePruneAt) return;
-            authoredAudioLeasePruneAt = now + AuthoredAudioLeasePruneInterval;
+            if (now < authoredAudioTransportState.authoredAudioLeasePruneAt) return;
+            authoredAudioTransportState.authoredAudioLeasePruneAt = now + AuthoredAudioLeasePruneInterval;
             float unscaledNow = Time.unscaledTime;
-            List<object> expired = authoredAudioExpiredOwners;
+            List<object> expired = authoredAudioTransportState.authoredAudioExpiredOwners;
             expired.Clear();
             foreach (KeyValuePair<object, AuthoredAudioLeaseIdentity> pair in authoredAudioOwnerIds)
             {
@@ -597,19 +605,19 @@ namespace EtgMultiplayer
                     expired.Add(pair.Key);
             }
             foreach (object key in expired) authoredAudioOwnerIds.Remove(key);
-            List<AuthoredAudioEmitterKey> expiredEmitters = authoredAudioExpiredEmitters;
+            List<AuthoredAudioEmitterKey> expiredEmitters = authoredAudioTransportState.authoredAudioExpiredEmitters;
             expiredEmitters.Clear();
             foreach (KeyValuePair<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> pair in authoredAudioEmitterIds)
                 if (!AuthoredAudioEnemyOwnerCurrent(pair.Value.owner, pair.Value.owner.source, pair.Value.owner.site)
                     || !AuthoredAudioEmitterOwnerCurrent(pair.Value.emitter, pair.Value.emitter.emitter))
                     expiredEmitters.Add(pair.Key);
             foreach (AuthoredAudioEmitterKey key in expiredEmitters) authoredAudioEmitterIds.Remove(key);
-            List<object> expiredGuns = authoredAudioExpiredOwners;
+            List<object> expiredGuns = authoredAudioTransportState.authoredAudioExpiredOwners;
             expiredGuns.Clear();
             foreach (KeyValuePair<object, AuthoredAudioLeaseIdentity> pair in authoredAudioGunOwnerIds)
                 if (!AuthoredAudioGunSourceCurrent(pair.Value.gun)) expiredGuns.Add(pair.Key);
             foreach (object key in expiredGuns) authoredAudioGunOwnerIds.Remove(key);
-            List<AuthoredAudioEmitterKey> expiredGunEmitters = authoredAudioExpiredEmitters;
+            List<AuthoredAudioEmitterKey> expiredGunEmitters = authoredAudioTransportState.authoredAudioExpiredEmitters;
             expiredGunEmitters.Clear();
             foreach (KeyValuePair<AuthoredAudioEmitterKey, AuthoredAudioLeaseIdentity> pair in authoredAudioGunEmitterIds)
                 if (!AuthoredAudioGunSourceCurrent(pair.Value.gun)) expiredGunEmitters.Add(pair.Key);
@@ -677,15 +685,15 @@ namespace EtgMultiplayer
         // --- #220 client uplink -----------------------------------------------------------------
         private void ClearAuthoredAudioUplinkSend()
         {
-            authoredAudioUplinkScopeSet = false;
+            authoredAudioTransportState.authoredAudioUplinkScopeSet = false;
             authoredAudioUplinkSender = null;
             authoredAudioUplinkTracked.Clear();
-            authoredAudioUplinkLifecycle.Clear();
-            authoredAudioUplinkWire = Guid.Empty;
-            authoredAudioUplinkEpoch = 0;
+            authoredAudioTransportState.authoredAudioUplinkLifecycle.Clear();
+            authoredAudioTransportState.authoredAudioUplinkWire = Guid.Empty;
+            authoredAudioTransportState.authoredAudioUplinkEpoch = 0;
             authoredAudioUplinkBinding = 0;
-            authoredAudioUplinkFloor = 0;
-            authoredAudioUplinkSlot = 0;
+            authoredAudioTransportState.authoredAudioUplinkFloor = 0;
+            authoredAudioTransportState.authoredAudioUplinkSlot = 0;
         }
         private bool EnsureAuthoredAudioUplinkScope()
         {
@@ -695,23 +703,23 @@ namespace EtgMultiplayer
                 || myFloor <= 0 || slot <= 0 || localOriginBinding == 0u || wireSessionId == Guid.Empty)
             { ClearAuthoredAudioUplinkSend(); return false; }
             // ACKs can reach this path before the capture tick notices the new assignment.
-            if (authoredAudioUplinkScopeSet && (authoredAudioUplinkWire != wireSessionId
+            if (authoredAudioTransportState.authoredAudioUplinkScopeSet && (authoredAudioTransportState.authoredAudioUplinkWire != wireSessionId
                 || authoredAudioUplinkBinding != localOriginBinding
-                || authoredAudioUplinkEpoch != sessionEpoch || authoredAudioUplinkFloor != myFloor
-                || authoredAudioUplinkSlot != slot || !authoredAudioUplinkHost.Equals(manualPeer)))
+                || authoredAudioTransportState.authoredAudioUplinkEpoch != sessionEpoch || authoredAudioTransportState.authoredAudioUplinkFloor != myFloor
+                || authoredAudioTransportState.authoredAudioUplinkSlot != slot || !authoredAudioTransportState.authoredAudioUplinkHost.Equals(manualPeer)))
                 ClearAuthoredAudioUplinkSend();
-            if (!authoredAudioUplinkScopeSet)
+            if (!authoredAudioTransportState.authoredAudioUplinkScopeSet)
             {
-                if (authoredAudioNextStream == ulong.MaxValue) { ClearAuthoredAudioUplinkSend(); return false; }
-                authoredAudioUplinkSender = new AuthoredAudioDeliverySender(++authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled);
-                authoredAudioUplinkScopeSet = true;
+                if (authoredAudioTransportState.authoredAudioNextStream == ulong.MaxValue) { ClearAuthoredAudioUplinkSend(); return false; }
+                authoredAudioUplinkSender = new AuthoredAudioDeliverySender(++authoredAudioTransportState.authoredAudioNextStream, ProtocolRevision, authoredAudioSackEnabled);
+                authoredAudioTransportState.authoredAudioUplinkScopeSet = true;
             }
-            authoredAudioUplinkWire = wireSessionId;
-            authoredAudioUplinkEpoch = sessionEpoch;
+            authoredAudioTransportState.authoredAudioUplinkWire = wireSessionId;
+            authoredAudioTransportState.authoredAudioUplinkEpoch = sessionEpoch;
             authoredAudioUplinkBinding = localOriginBinding;
-            authoredAudioUplinkFloor = myFloor;
-            authoredAudioUplinkSlot = slot;
-            authoredAudioUplinkHost = manualPeer;
+            authoredAudioTransportState.authoredAudioUplinkFloor = myFloor;
+            authoredAudioTransportState.authoredAudioUplinkSlot = slot;
+            authoredAudioTransportState.authoredAudioUplinkHost = manualPeer;
             return true;
         }
         private void TickAuthoredAudioUplinkSend()
@@ -769,20 +777,20 @@ namespace EtgMultiplayer
             tracked = new AuthoredAudioUplinkTracked { frame = frame, gun = observation.gunSource, emitter = observation.emitter };
             tracked.position.Observe(Time.realtimeSinceStartup);
             authoredAudioUplinkTracked.Add(key, tracked);
-            authoredAudioUplinkLifecycle.Enqueue(key);
+            authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key);
         }
         private void TickAuthoredAudioUplinkLifecycle()
         {
             float now = Time.realtimeSinceStartup;
-            int budget = Math.Min(32, authoredAudioUplinkLifecycle.Count);
+            int budget = Math.Min(32, authoredAudioTransportState.authoredAudioUplinkLifecycle.Count);
             for (int i = 0; i < budget; i++)
             {
                 if (!authoredAudioUplinkSender.CanEnqueue) break;
-                object key = authoredAudioUplinkLifecycle.Dequeue();
+                object key = authoredAudioTransportState.authoredAudioUplinkLifecycle.Dequeue();
                 AuthoredAudioUplinkTracked tracked;
                 if (!authoredAudioUplinkTracked.TryGetValue(key, out tracked)) continue;
                 if (authoredAudioPostsInFlight != 0 || authoredAudioJournal.Count != 0)
-                { authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                { authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                 AuthoredAudioDeliveryWire.Frame frame = tracked.frame;
                 bool ended = !AuthoredAudioGunSourceCurrent(tracked.gun), changed = ended;
                 if (!ended && frame.Site != 6)
@@ -794,11 +802,11 @@ namespace EtgMultiplayer
                         try
                         {
                             if (!tracked.position.Poll(now, tracked.emitter))
-                            { authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                            { authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                             Vector3 position = gunObject.transform.position;
                             if (!AuthoredAudioDeliveryWire.Finite(position.x) || !AuthoredAudioDeliveryWire.Finite(position.y)
                                 || !AuthoredAudioDeliveryWire.Finite(position.z))
-                            { authoredAudioDeliveryNeedsBaseline = true; authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                            { authoredAudioDeliveryNeedsBaseline = true; authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                             changed = AuthoredAudioPositionTracker.Moved(frame, position);
                             if (changed)
                             {
@@ -807,7 +815,7 @@ namespace EtgMultiplayer
                             }
                         }
                         catch
-                        { authoredAudioDeliveryNeedsBaseline = true; authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                        { authoredAudioDeliveryNeedsBaseline = true; authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                     }
                 }
                 if (changed)
@@ -817,11 +825,11 @@ namespace EtgMultiplayer
                     frame.Sequence = authoredAudioUplinkSender.NextSequence;
                     byte[] packet = AuthoredAudioDeliveryWire.Encode(frame, ProtocolRevision);
                     if (packet == null || !authoredAudioUplinkSender.EnqueueOwned(packet))
-                    { authoredAudioDeliveryNeedsBaseline = true; if (!ended) authoredAudioUplinkLifecycle.Enqueue(key); continue; }
+                    { authoredAudioDeliveryNeedsBaseline = true; if (!ended) authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key); continue; }
                     tracked.frame = frame;
                 }
                 if (ended) authoredAudioUplinkTracked.Remove(key);
-                else authoredAudioUplinkLifecycle.Enqueue(key);
+                else authoredAudioTransportState.authoredAudioUplinkLifecycle.Enqueue(key);
             }
         }
         private void FlushAuthoredAudioUplinkSender(int budget)
@@ -830,7 +838,7 @@ namespace EtgMultiplayer
             AuthoredAudioDeliverySender sender = authoredAudioUplinkSender;
             for (int i = 0; i < budget; i++)
             {
-                if (!TryFlushAuthoredAudioPacket(sender, authoredAudioUplinkHost, now)) break;
+                if (!TryFlushAuthoredAudioPacket(sender, authoredAudioTransportState.authoredAudioUplinkHost, now)) break;
                 if (!EnsureAuthoredAudioUplinkScope() || !object.ReferenceEquals(sender, authoredAudioUplinkSender)) return;
             }
         }
@@ -847,7 +855,7 @@ namespace EtgMultiplayer
                 ClearAuthoredAudioUplinkLane(endpoint.lane);
             authoredAudioUplinks.Clear();
             authoredAudioRelayLeases.Clear();
-            authoredAudioUplinkRoundRobin = 0;
+            authoredAudioTransportState.authoredAudioUplinkRoundRobin = 0;
         }
         private void HandleAuthoredAudioUplink(byte[] packet, Peer connection)
         {
@@ -896,7 +904,7 @@ namespace EtgMultiplayer
         }
         private void RetireAuthoredAudioRelays(AuthoredAudioUplinkEndpoint endpoint)
         {
-            List<AuthoredAudioRelayKey> owned = authoredAudioRetiredRelays;
+            List<AuthoredAudioRelayKey> owned = authoredAudioTransportState.authoredAudioRetiredRelays;
             owned.Clear();
             foreach (KeyValuePair<AuthoredAudioRelayKey, AuthoredAudioRelayIdentity> pair in authoredAudioRelayLeases)
                 if (pair.Key.slot == endpoint.slot && pair.Key.binding == endpoint.binding) owned.Add(pair.Key);
@@ -909,7 +917,7 @@ namespace EtgMultiplayer
         private void TickAuthoredAudioUplinkEndpoints()
         {
             if (authoredAudioUplinks.Count == 0) return;
-            List<PeerHandle> expired = authoredAudioExpiredPeers;
+            List<PeerHandle> expired = authoredAudioTransportState.authoredAudioExpiredPeers;
             expired.Clear();
             foreach (KeyValuePair<PeerHandle, AuthoredAudioUplinkEndpoint> pair in authoredAudioUplinks)
             {
@@ -921,7 +929,7 @@ namespace EtgMultiplayer
             }
             foreach (PeerHandle key in expired) RetireAuthoredAudioUplink(key);
             if (authoredAudioUplinks.Count == 0) return;
-            List<AuthoredAudioUplinkEndpoint> endpoints = authoredAudioEndpoints;
+            List<AuthoredAudioUplinkEndpoint> endpoints = authoredAudioTransportState.authoredAudioEndpoints;
             endpoints.Clear();
             // Framework List.AddRange copies a collection through a temporary array.
             foreach (AuthoredAudioUplinkEndpoint endpoint in authoredAudioUplinks.Values) endpoints.Add(endpoint);
@@ -933,14 +941,14 @@ namespace EtgMultiplayer
                     FlushAuthoredAudioAck(endpoint.inbox, endpoint.handle);
                 if (!object.ReferenceEquals(scope, authoredAudioDeliveryLease)) return;
             }
-            int start = endpoints.Count == 0 ? 0 : authoredAudioUplinkRoundRobin % endpoints.Count;
+            int start = endpoints.Count == 0 ? 0 : authoredAudioTransportState.authoredAudioUplinkRoundRobin % endpoints.Count;
             int budget = AuthoredAudioPlaybackBudget;
             for (int i = 0; i < endpoints.Count && budget > 0; i++)
             {
                 int used = TickAuthoredAudioUplinkEndpoint(endpoints[(start + i) % endpoints.Count], budget);
                 if (used > 0) budget -= used;
             }
-            authoredAudioUplinkRoundRobin = endpoints.Count == 0 ? 0 : (start + 1) % endpoints.Count;
+            authoredAudioTransportState.authoredAudioUplinkRoundRobin = endpoints.Count == 0 ? 0 : (start + 1) % endpoints.Count;
         }
         private int TickAuthoredAudioUplinkEndpoint(AuthoredAudioUplinkEndpoint endpoint, int budget)
         {
@@ -1013,7 +1021,7 @@ namespace EtgMultiplayer
             AuthoredAudioRelayIdentity identity;
             authoredAudioRelayLeases.TryGetValue(key, out identity);
             bool lifecycle = frame.Kind == AuthoredAudioDeliveryWire.Position || frame.Kind == AuthoredAudioDeliveryWire.End;
-            List<AuthoredAudioPeerDelivery> destinations = authoredAudioDestinations;
+            List<AuthoredAudioPeerDelivery> destinations = authoredAudioTransportState.authoredAudioDestinations;
             destinations.Clear();
             foreach (KeyValuePair<PeerHandle, AuthoredAudioPeerDelivery> pair in authoredAudioPeers)
             {
@@ -1035,10 +1043,10 @@ namespace EtgMultiplayer
             }
             if (identity == null)
             {
-                if (authoredAudioRelayLeases.Count >= AuthoredAudioLeaseLimit || authoredAudioNextLease > ulong.MaxValue - 2)
+                if (authoredAudioRelayLeases.Count >= AuthoredAudioLeaseLimit || authoredAudioTransportState.authoredAudioNextLease > ulong.MaxValue - 2)
                     return false;
                 identity = new AuthoredAudioRelayIdentity {
-                    ownerLease = ++authoredAudioNextLease, emitterLease = ++authoredAudioNextLease, frame = frame };
+                    ownerLease = ++authoredAudioTransportState.authoredAudioNextLease, emitterLease = ++authoredAudioTransportState.authoredAudioNextLease, frame = frame };
                 authoredAudioRelayLeases.Add(key, identity);
             }
             AuthoredAudioDeliveryWire.Frame outFrame = frame;
@@ -1059,7 +1067,7 @@ namespace EtgMultiplayer
                 if (!peer.emitters.ContainsKey(outFrame.EmitterLease)
                     && peer.emitters.Count >= AuthoredAudioPlaybackEmitterLimit) return false;
             }
-            List<byte[]> packets = authoredAudioPackets;
+            List<byte[]> packets = authoredAudioTransportState.authoredAudioPackets;
             packets.Clear();
             for (int i = 0; i < destinations.Count; i++)
             {
