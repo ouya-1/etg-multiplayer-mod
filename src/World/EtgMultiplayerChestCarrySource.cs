@@ -52,28 +52,31 @@ namespace EtgMultiplayer
             EnvironmentState state;
             if (environmentState.environmentStates.TryGetValue(id, out state) && state.bossRewardChestInstance != null)
                 return state.bossRewardChestInstance;
+            // Chest IDs use half-cells. Check the original half-pixel tolerance
+            // against the wire position before ranking even the first candidate.
+            const float tolerance = 1f / 32f;
             Chest closest = null;
             float bestSqr = float.MaxValue;
+            bool ambiguous = false;
             if (StaticReferenceManager.AllChests != null)
             {
                 for (int i = 0; i < StaticReferenceManager.AllChests.Count; i++)
                 {
                     Chest candidate = StaticReferenceManager.AllChests[i];
                     if (candidate == null || EnvironmentId(EnvironmentChest, candidate) != id) continue;
-                    float sqr = ((Vector2)candidate.transform.position - position).sqrMagnitude;
-                    if (closest == null)
+                    Vector2 delta = (Vector2)candidate.transform.position - position;
+                    if (!(Math.Abs(delta.x) <= tolerance && Math.Abs(delta.y) <= tolerance)) continue;
+                    float sqr = delta.sqrMagnitude;
+                    if (sqr < bestSqr)
                     {
                         closest = candidate;
                         bestSqr = sqr;
+                        ambiguous = false;
                     }
-                    else if (sqr <= 2.25f && sqr < bestSqr)
-                    {
-                        closest = candidate;
-                        bestSqr = sqr;
-                    }
+                    else if (sqr == bestSqr && !ReferenceEquals(candidate, closest)) ambiguous = true;
                 }
             }
-            return closest;
+            return ambiguous ? null : closest;
         }
 
         private static void RetireChestCarrySource(Chest source, ChestTeleporterItem item)

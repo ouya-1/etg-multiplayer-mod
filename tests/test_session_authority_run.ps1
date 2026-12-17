@@ -1,12 +1,16 @@
 #requires -Version 7.3
 # #2481. Inspect only A4 writers; A5 can migrate its disjoint group in either order.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$sourceRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
+$sourceDirs = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($file in Get-EtgmSourceFile $sourceRoot) { $sourceDirs.Add($file.BaseName, $file.DirectoryName) }
+$src = $sourceDirs['EtgMultiplayerSessionAuthorityCore']
 $authority = Get-SessionAuthorityProjection $src
 $units = 'Floors','HostContinuation','ModSessionFloorBridge','Restart'
 $index = New-TestInputIndex -SourceFiles @(
     foreach ($unit in ($units + @('Mod','SessionAuthorityCore','SessionAuthorityAccess'))) {
+        $src = $sourceDirs["EtgMultiplayer$unit"]
         Join-Path $src "EtgMultiplayer$unit.cs"
     }
 )
@@ -100,11 +104,13 @@ Check-Order ApplyRecoveryFloor @(
 Check-Order RetireRunForFoyer @(
     'ResetFloorDescriptors();','RetireFoyerRecovery();','RetireFoyerLobby();','sessionAuthority.RetireRunFlags();',
     'ResetHeartStorageSession();','sessionAuthority.ClearFloors();','pendingStartSeen=false;','followLoadTimer=startLoadTimer=-1f;')
+# A6 pre-translates this expectation. Translate it here for standalone A4, never the source tokens.
+$rxReset = 'sinceLastRx=999f;' -creplace '^sinceLastRx=(\d+f);$', 'connectionState.SetSinceLastRx($1);'
 Check-Order ResetLocalSessionState @(
     'RetireSessionRecovery();','ClearPeerState();','ClearManualPeer();','wireSessionId=Guid.Empty;','ResetIdentityAnnouncements();',
     'sessionAuthority.LeaveSessionFlags();','runId=Guid.Empty;','OnCultistSessionLeftInFoyer();','ResetHeartStorageSession();',
     'RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','followLoadTimer=startLoadTimer=-1f;',
-    'sessionAuthority.ReleaseSlot();','sinceLastRx=999f;','RotateConnectionProcessId("reset-local-session");')
+    'sessionAuthority.ReleaseSlot();',$rxReset,'RotateConnectionProcessId("reset-local-session");')
 if ($references -ne 16 -or @($calls.Values | ForEach-Object { $_ }).Count -ne 16) { throw "Unexpected authority references: $references" }
 
 # Run the actual command statements, not a copy of their effects. Unity, disk and
