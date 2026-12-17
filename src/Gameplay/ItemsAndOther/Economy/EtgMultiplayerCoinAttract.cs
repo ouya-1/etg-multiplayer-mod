@@ -84,7 +84,23 @@ namespace EtgMultiplayer
         // ---- 运行时侧（不进离线抽取）：缓存、重定向、归零、有界计数、目标清理 ----
 
         private static readonly CoinAttractCandidate[] coinAttractScratch = new CoinAttractCandidate[CoinAttractMaxCandidates];
-        private int coinAttractSnapshotFrame = -1;
+        private sealed class CoinAttractSnapshotFrameCore
+        {
+            private int coinAttractSnapshotFrame = -1;
+
+            public bool TryBeginSnapshot(int frame, bool floorChanged)
+            {
+                if (coinAttractSnapshotFrame == frame && !floorChanged) return false;
+                coinAttractSnapshotFrame = frame;
+                return true;
+            }
+
+            public void Invalidate()
+            {
+                coinAttractSnapshotFrame = -1;
+            }
+        }
+        private readonly CoinAttractSnapshotFrameCore coinAttractSnapshot = new CoinAttractSnapshotFrameCore();
         private sealed class CoinAttractLocalState
         {
             public int coinAttractSnapshotFloor = -1;
@@ -206,9 +222,8 @@ namespace EtgMultiplayer
                 bool hasLocal = !plugin.IsCoopDown(localSlot);
                 Vector2 localPos = hasLocal ? local.CenterPosition : Vector2.zero;
                 int frame = Time.frameCount;
-                if (plugin.coinAttractSnapshotFrame != frame || plugin.coinAttractLocalState.coinAttractSnapshotFloor != coin.floor)
+                if (plugin.coinAttractSnapshot.TryBeginSnapshot(frame, plugin.coinAttractLocalState.coinAttractSnapshotFloor != coin.floor))
                 {
-                    plugin.coinAttractSnapshotFrame = frame;
                     plugin.coinAttractLocalState.coinAttractSnapshotFloor = coin.floor;
                     int count = 0;
                     foreach (KeyValuePair<int, Peer> pair in plugin.remotePlayers)

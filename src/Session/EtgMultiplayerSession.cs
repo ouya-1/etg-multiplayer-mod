@@ -1262,7 +1262,7 @@ namespace EtgMultiplayer
                 ForgetDeathAckForSlot(connection.assignedSlot);
                 RunCleanupStepIsolated(phase, "ClearCompanionPetSlot", delegate { ClearCompanionPetSlot(connection.assignedSlot); });
                 ClearRetiredSlotVisuals(phase, connection.assignedSlot);
-                coinAttractSnapshotFrame = -1;
+                coinAttractSnapshot.Invalidate();
                 if (!IsClient && connection.assignedSlot > 0)
                 {
                     RunCleanupStepIsolated(phase, "CleanupSlotFromAllMineCarts", delegate { CleanupSlotFromAllMineCarts(connection.assignedSlot); });
@@ -1323,7 +1323,7 @@ namespace EtgMultiplayer
             RunCleanupStepIsolated(phase, "ClearPlayerCigaretteSlot", delegate { ClearPlayerCigaretteSlot(slot); });
             RunCleanupStepIsolated(phase, "ClearPlayerDownwellAfterImageSlot", delegate { ClearPlayerDownwellAfterImageSlot(slot); });
             ClearRetiredSlotVisuals(phase, slot);
-            coinAttractSnapshotFrame = -1;
+            coinAttractSnapshot.Invalidate();
             if (!IsClient && slot > 0)
             {
                 RunCleanupStepIsolated(phase, "CleanupSlotFromAllMineCarts", delegate { CleanupSlotFromAllMineCarts(slot); });

@@ -371,15 +371,13 @@ namespace EtgMultiplayer
             {
                 coopLifeReplication.AnchorDownedPlayerAt(completion.lifeBefore.anchor);
                 localGhostSpeed = ResolveValidGhostSpeed(completion.lifeBefore.ghostSpeed, completion.player);
-                localMidRunGhostWaiting = completion.lifeBefore.downed
-                    && completion.lifeBefore.reason == LifeReasonMidRunWait
-                    && completion.lifeBefore.anchorFloor == completion.handshake.floor;
+                midRunGhostWait.PublishDownedRecovery(completion.lifeBefore, completion.handshake.floor);
                 coopProtection.PublishDownedRecovery(completion);
                 SetLocalLifePhase(completion.lifeBefore.phase);
             }
             else
             {
-                localMidRunGhostWaiting = false;
+                midRunGhostWait.EndWait();
                 coopProtection.ClearIdentity();
                 if (completion.restoredAlive || completion.lifeBefore.reason == LifeReasonFloorLoad)
                 {

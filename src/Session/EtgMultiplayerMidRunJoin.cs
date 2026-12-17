@@ -91,7 +91,28 @@ namespace EtgMultiplayer
         private bool allowMidRunJoin = true;
         private int lastPublishedInRunPeerCount = -1;
         private bool lastPublishedMidRunJoinAllowed;
-        private bool localMidRunGhostWaiting;
+        private sealed class MidRunGhostWaitFlagCore
+        {
+            private bool localMidRunGhostWaiting;
+            internal bool Waiting { get { return localMidRunGhostWaiting; } }
+
+            internal void BeginHostDirectedWait() { localMidRunGhostWaiting = true; }
+            internal void EndWait() { localMidRunGhostWaiting = false; }
+
+            internal void PublishDownedRecovery(CoopLife original, int floor)
+            {
+                localMidRunGhostWaiting = original.downed && original.reason == LifeReasonMidRunWait
+                    && original.anchorFloor == floor;
+            }
+
+            internal void ResetJoinState(bool preserveLocalGhostWait)
+            {
+                if (!preserveLocalGhostWait) EndWait();
+            }
+        }
+
+        private readonly MidRunGhostWaitFlagCore midRunGhostWait = new MidRunGhostWaitFlagCore();
+        private bool localMidRunGhostWaiting { get { return midRunGhostWait.Waiting; } }
         private readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
         private ClientGameplayReadiness clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
         private ReadinessBlockMask clientReadinessBlockMask = ReadinessBlockMask.None;
@@ -140,7 +161,7 @@ namespace EtgMultiplayer
         {
             lastPublishedInRunPeerCount = -1;
             lastPublishedMidRunJoinAllowed = false;
-            if (!preserveLocalGhostWait) localMidRunGhostWaiting = false;
+            midRunGhostWait.ResetJoinState(preserveLocalGhostWait);
             midRunJoinWarpIntent.Reset();
             clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
             clientReadinessBlockMask = ReadinessBlockMask.None;
@@ -607,7 +628,7 @@ namespace EtgMultiplayer
                 if (gm.MainCameraController != null)
                     gm.MainCameraController.ForceToPlayerPosition(player);
                 localGhostSpeed = ComputeLocalGhostSpeed(player);
-                localMidRunGhostWaiting = true;
+                midRunGhostWait.BeginHostDirectedWait();
                 midRunJoinWarpIntent.RetirePending();
                 ProtectCoopPlayer(player);
                 SetLocalDowned(true);
@@ -631,7 +652,7 @@ namespace EtgMultiplayer
                 RestoreCoopPlayer(false);
                 if (!localDowned)
                 {
-                    localMidRunGhostWaiting = false;
+                    midRunGhostWait.EndWait();
                     SetLocalAliveAndClearRecoveryStart();
                     LogBoth("MIDRUN-CLIENT-GHOST-EXIT: slot=" + mySlot + " death=" + localVitals.deaths + " floor=" + myFloor);
                 }

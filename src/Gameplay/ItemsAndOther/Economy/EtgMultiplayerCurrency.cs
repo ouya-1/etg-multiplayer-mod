@@ -933,7 +933,7 @@ namespace EtgMultiplayer
             currencyState.personalSpawnedCoinIds.Clear();
             Array.Clear(currencyState.hostRecentTeamMints, 0, currencyState.hostRecentTeamMints.Length);
             currencyState.coinAnnounceCursor.ResetTeamMints();
-            coinAttractSnapshotFrame = -1;
+            coinAttractSnapshot.Invalidate();
             currencyState.metaCoinClaimsSent = 0L;
         }
 

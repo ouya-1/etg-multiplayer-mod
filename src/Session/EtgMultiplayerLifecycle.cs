@@ -2038,7 +2038,7 @@ namespace EtgMultiplayer
             {
                 if (localMidRunGhostWaiting)
                 {
-                    localMidRunGhostWaiting = false;
+                    midRunGhostWait.EndWait();
                     if (localDowned) RestoreCoopPlayer(false);
                 }
                 if (localDowned) RestoreCoopPlayer(true);
@@ -2076,7 +2076,7 @@ namespace EtgMultiplayer
             coopProtection.ClearIdentity();
             SetLocalDowned(false);
             SetLocalAliveAndClearRecoveryStart();
-            localMidRunGhostWaiting = false;
+            midRunGhostWait.EndWait();
             cloneFloorPreparation.EndPending();
             teamCloneWaitSlot.ClearLocalWait();
             cloneFloorPreparation.ResetRunSelection();
