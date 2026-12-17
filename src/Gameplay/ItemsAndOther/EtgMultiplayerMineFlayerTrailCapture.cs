@@ -27,14 +27,19 @@ namespace EtgMultiplayer
             public float sampledAt;
         }
 
-        private readonly Dictionary<int, MineFlayerTrailOwner> mineFlayerTrailOwners =
-            new Dictionary<int, MineFlayerTrailOwner>();
+        private sealed class MineFlayerTrailCaptureTailState
+        {
+            public readonly Dictionary<int, MineFlayerTrailOwner> mineFlayerTrailOwners =
+                new Dictionary<int, MineFlayerTrailOwner>();
+            public readonly List<uint> mineFlayerTrailRemoved = new List<uint>();
+            public object mineFlayerTrailGeneration = new object();
+            public Coroutine mineFlayerTrailRoutine;
+            public int mineFlayerTrailErrors;
+        }
+
+        private readonly MineFlayerTrailCaptureTailState mineFlayerTrailCaptureTailState = new MineFlayerTrailCaptureTailState();
         private readonly Dictionary<uint, MineFlayerTrailCapture> mineFlayerTrailCaptures =
             new Dictionary<uint, MineFlayerTrailCapture>();
-        private readonly List<uint> mineFlayerTrailRemoved = new List<uint>();
-        private object mineFlayerTrailGeneration = new object();
-        private Coroutine mineFlayerTrailRoutine;
-        private int mineFlayerTrailErrors;
 
         private bool CanCaptureMineFlayerTrails()
         {
@@ -43,8 +48,8 @@ namespace EtgMultiplayer
 
         private void TickMineFlayerTrailCaptures()
         {
-            if (!HasLiveBosses || mineFlayerTrailRoutine != null || !CanCaptureMineFlayerTrails()) return;
-            mineFlayerTrailRoutine = StartCoroutine(ObserveMineFlayerTrails(mineFlayerTrailGeneration));
+            if (!HasLiveBosses || mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine != null || !CanCaptureMineFlayerTrails()) return;
+            mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine = StartCoroutine(ObserveMineFlayerTrails(mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration));
         }
 
         private IEnumerator ObserveMineFlayerTrails(object generation)
@@ -53,11 +58,11 @@ namespace EtgMultiplayer
             float sampleAt = 0f;
             try
             {
-                while (object.ReferenceEquals(generation, mineFlayerTrailGeneration))
+                while (object.ReferenceEquals(generation, mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration))
                 {
                     // Native CustomTrailRenderer updates after rigidbody movement.
                     yield return endOfFrame;
-                    if (!object.ReferenceEquals(generation, mineFlayerTrailGeneration)) yield break;
+                    if (!object.ReferenceEquals(generation, mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration)) yield break;
                     if (!CanCaptureMineFlayerTrails())
                     {
                         foreach (var capture in mineFlayerTrailCaptures.Values)
@@ -73,8 +78,8 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (object.ReferenceEquals(generation, mineFlayerTrailGeneration))
-                    mineFlayerTrailRoutine = null;
+                if (object.ReferenceEquals(generation, mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration))
+                    mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine = null;
             }
         }
 
@@ -90,7 +95,7 @@ namespace EtgMultiplayer
 
         private void SampleMineFlayerTrailCaptures()
         {
-            mineFlayerTrailRemoved.Clear();
+            mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved.Clear();
             foreach (var pair in mineFlayerTrailCaptures)
             {
                 MineFlayerTrailCapture capture = pair.Value;
@@ -99,7 +104,7 @@ namespace EtgMultiplayer
                 if (!projectilesState.hostProjectiles.TryGetValue(pair.Key, out state))
                 {
                     EndMineFlayerTrailCapture(capture);
-                    mineFlayerTrailRemoved.Add(pair.Key);
+                    mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved.Add(pair.Key);
                 }
                 else if (!capture.ended && (capture.floor != hostFloorCounter
                     || !LiveMineFlayerTrailProjectile(pair.Key, state)
@@ -112,7 +117,7 @@ namespace EtgMultiplayer
                             || !object.ReferenceEquals(owner.actor, capture.actor)))))
                     EndMineFlayerTrailCapture(capture);
             }
-            foreach (uint id in mineFlayerTrailRemoved) mineFlayerTrailCaptures.Remove(id);
+            foreach (uint id in mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved) mineFlayerTrailCaptures.Remove(id);
 
             foreach (var pair in projectilesState.hostProjectiles)
             {
@@ -149,13 +154,13 @@ namespace EtgMultiplayer
                     if (capture.sampler == null)
                     {
                         MineFlayerTrailOwner resource;
-                        if (!mineFlayerTrailOwners.TryGetValue(capture.owner, out resource)
+                        if (!mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.TryGetValue(capture.owner, out resource)
                             || !object.ReferenceEquals(resource.actor, capture.actor))
                         {
-                            if (!mineFlayerTrailOwners.ContainsKey(capture.owner) && mineFlayerTrailOwners.Count >= 32)
+                            if (!mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.ContainsKey(capture.owner) && mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.Count >= 32)
                                 throw new InvalidOperationException("Mine Flayer trail owner capacity");
                             resource = new MineFlayerTrailOwner { actor = capture.actor };
-                            mineFlayerTrailOwners[capture.owner] = resource;
+                            mineFlayerTrailCaptureTailState.mineFlayerTrailOwners[capture.owner] = resource;
                             resource.resources = new MineFlayerTrailResources(capture.actor);
                         }
                         if (resource.resources == null)
@@ -178,7 +183,7 @@ namespace EtgMultiplayer
 
         private void MineFlayerTrailCaptureFailed(object error)
         {
-            if (++mineFlayerTrailErrors <= 8)
+            if (++mineFlayerTrailCaptureTailState.mineFlayerTrailErrors <= 8)
                 try { LogBoth("Mine Flayer trail observation failed: " + error); } catch { }
         }
 
@@ -212,15 +217,15 @@ namespace EtgMultiplayer
 
         private void ClearMineFlayerTrailCaptures()
         {
-            Coroutine routine = mineFlayerTrailRoutine;
-            mineFlayerTrailGeneration = new object();
-            mineFlayerTrailRoutine = null;
+            Coroutine routine = mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine;
+            mineFlayerTrailCaptureTailState.mineFlayerTrailGeneration = new object();
+            mineFlayerTrailCaptureTailState.mineFlayerTrailRoutine = null;
             if (routine != null) StopCoroutine(routine);
             foreach (var capture in mineFlayerTrailCaptures.Values) EndMineFlayerTrailCapture(capture, false);
             mineFlayerTrailCaptures.Clear();
-            mineFlayerTrailOwners.Clear();
-            mineFlayerTrailRemoved.Clear();
-            mineFlayerTrailErrors = 0;
+            mineFlayerTrailCaptureTailState.mineFlayerTrailOwners.Clear();
+            mineFlayerTrailCaptureTailState.mineFlayerTrailRemoved.Clear();
+            mineFlayerTrailCaptureTailState.mineFlayerTrailErrors = 0;
         }
     }
 }

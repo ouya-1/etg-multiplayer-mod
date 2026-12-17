@@ -10,10 +10,14 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly List<NativeGenerationRecord> nativeGenerationSteps = new List<NativeGenerationRecord>();
-        private long nativeGenerationTraceSerial;
-        private uint nativeGenerationTraceEpoch;
-        private int nativeGenerationTraceFloor, nativeGenerationTraceLines, nativeGenerationTraceErrors;
+        private sealed class GenerationTraceTailState
+        {
+            internal readonly List<NativeGenerationRecord> nativeGenerationSteps = new List<NativeGenerationRecord>();
+            internal long nativeGenerationTraceSerial;
+            internal uint nativeGenerationTraceEpoch;
+            internal int nativeGenerationTraceFloor, nativeGenerationTraceLines, nativeGenerationTraceErrors;
+        }
+        private readonly GenerationTraceTailState generationTraceTailState = new GenerationTraceTailState();
         private int NativeGenerationFloor { get { return currentFloorDescriptor == null ? 0 : currentFloorDescriptor.generation; } }
 
         private void InstallNativeGenerationTraceHooks(Harmony harmony)
@@ -45,11 +49,11 @@ namespace EtgMultiplayer
 
         private void ClearNativeGenerationTrace()
         {
-            nativeGenerationTraceSerial++;
-            nativeGenerationSteps.Clear();
-            nativeGenerationTraceLines = nativeGenerationTraceErrors = 0;
-            nativeGenerationTraceEpoch = sessionEpoch;
-            nativeGenerationTraceFloor = NativeGenerationFloor;
+            generationTraceTailState.nativeGenerationTraceSerial++;
+            generationTraceTailState.nativeGenerationSteps.Clear();
+            generationTraceTailState.nativeGenerationTraceLines = generationTraceTailState.nativeGenerationTraceErrors = 0;
+            generationTraceTailState.nativeGenerationTraceEpoch = sessionEpoch;
+            generationTraceTailState.nativeGenerationTraceFloor = NativeGenerationFloor;
         }
 
         private IEnumerator TraceNativeGeneration(IEnumerator inner, string stage, IEnumerator native)
@@ -58,11 +62,11 @@ namespace EtgMultiplayer
             // Observation must never prevent the original coroutine from being scheduled.
             try
             {
-                if (nativeGenerationTraceEpoch != sessionEpoch || nativeGenerationTraceFloor != NativeGenerationFloor)
+                if (generationTraceTailState.nativeGenerationTraceEpoch != sessionEpoch || generationTraceTailState.nativeGenerationTraceFloor != NativeGenerationFloor)
                     ClearNativeGenerationTrace();
-                if (nativeGenerationSteps.Count >= 8) return inner;
+                if (generationTraceTailState.nativeGenerationSteps.Count >= 8) return inner;
                 NativeGenerationStep step = new NativeGenerationStep(this, inner, native, stage);
-                nativeGenerationSteps.Add(step.record);
+                generationTraceTailState.nativeGenerationSteps.Add(step.record);
                 step.Observe("created", null, true);
                 return step;
             }
@@ -74,7 +78,7 @@ namespace EtgMultiplayer
             try
             {
                 StringBuilder text = new StringBuilder();
-                foreach (NativeGenerationRecord step in nativeGenerationSteps)
+                foreach (NativeGenerationRecord step in generationTraceTailState.nativeGenerationSteps)
                 {
                     if (!sessionStarted || step.epoch != sessionEpoch || step.floor != NativeGenerationFloor) continue;
                     if (text.Length > 0) text.Append(';');
@@ -159,16 +163,16 @@ namespace EtgMultiplayer
             public NativeGenerationStep(EtgMultiplayerPlugin owner, IEnumerator inner, IEnumerator native, string stage)
             {
                 this.owner = owner; this.inner = inner; this.native = native;
-                serial = owner.nativeGenerationTraceSerial; epoch = owner.sessionEpoch; floor = owner.NativeGenerationFloor;
+                serial = owner.generationTraceTailState.nativeGenerationTraceSerial; epoch = owner.sessionEpoch; floor = owner.NativeGenerationFloor;
                 record = new NativeGenerationRecord(native) { stage = stage, epoch = epoch, floor = floor,
-                    instance = serial + "." + (owner.nativeGenerationSteps.Count + 1) };
+                    instance = serial + "." + (owner.generationTraceTailState.nativeGenerationSteps.Count + 1) };
                 started = Time.realtimeSinceStartup;
             }
 
             public bool Active
             {
                 get { return owner.sessionStarted && owner.sessionEpoch == epoch && owner.NativeGenerationFloor == floor
-                    && owner.nativeGenerationTraceSerial == serial; }
+                    && owner.generationTraceTailState.nativeGenerationTraceSerial == serial; }
             }
 
             public string ProgramCounter()
@@ -185,13 +189,13 @@ namespace EtgMultiplayer
                     float now = Time.realtimeSinceStartup;
                     if (error != null)
                     {
-                        if (owner.nativeGenerationTraceErrors >= 8) return;
-                        owner.nativeGenerationTraceErrors++;
+                        if (owner.generationTraceTailState.nativeGenerationTraceErrors >= 8) return;
+                        owner.generationTraceTailState.nativeGenerationTraceErrors++;
                     }
                     else
                     {
-                        if ((!force && now < nextLog) || owner.nativeGenerationTraceLines >= 64) return;
-                        owner.nativeGenerationTraceLines++;
+                        if ((!force && now < nextLog) || owner.generationTraceTailState.nativeGenerationTraceLines >= 64) return;
+                        owner.generationTraceTailState.nativeGenerationTraceLines++;
                     }
                     nextLog = now + 5f;
                     record.pc = ProgramCounter();

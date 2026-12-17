@@ -42,16 +42,22 @@ namespace EtgMultiplayer
         private static readonly FieldInfo GripMasterSentBack = AccessTools.Field(typeof(GripMasterBehavior), "m_sentPlayerBack");
         private static readonly MethodInfo GripMasterForceAnimation = AccessTools.Method(typeof(GripMasterBehavior), "ForceAnimateCR");
         private static readonly MethodInfo GripMasterPreviousRoom = AccessTools.Method(typeof(PlayerController), "GetPreviousRoom");
-        private readonly Dictionary<uint, RemoteGripMasterBanish> remoteGripMasterBanishes =
-            new Dictionary<uint, RemoteGripMasterBanish>();
-        private readonly Dictionary<byte, GripMasterBanishEvent> closedGripMasterBanishes =
-            new Dictionary<byte, GripMasterBanishEvent>();
-        private readonly Dictionary<RoomHandler, bool> gripMasterRoomResets = new Dictionary<RoomHandler, bool>();
-        private OwnedGripMasterBanish ownedGripMasterBanish;
-        private uint nextGripMasterBanish;
-        private OwnedGripMasterBanish advancingGripMasterRespawn;
-        private RoomHandler resettingGripMasterRoom;
-        private bool unconditionalGripMasterRoomReset;
+
+        private sealed class GripMasterBanishTailState
+        {
+            internal readonly Dictionary<uint, RemoteGripMasterBanish> remoteGripMasterBanishes =
+                new Dictionary<uint, RemoteGripMasterBanish>();
+            internal readonly Dictionary<byte, GripMasterBanishEvent> closedGripMasterBanishes =
+                new Dictionary<byte, GripMasterBanishEvent>();
+            internal readonly Dictionary<RoomHandler, bool> gripMasterRoomResets = new Dictionary<RoomHandler, bool>();
+            internal OwnedGripMasterBanish ownedGripMasterBanish;
+            internal uint nextGripMasterBanish;
+            internal OwnedGripMasterBanish advancingGripMasterRespawn;
+            internal RoomHandler resettingGripMasterRoom;
+            internal bool unconditionalGripMasterRoomReset;
+        }
+
+        private readonly GripMasterBanishTailState gripMasterBanishTailState = new GripMasterBanishTailState();
 
         private void InstallGripMasterBanishHooks(Harmony harmony)
         {
@@ -89,7 +95,7 @@ namespace EtgMultiplayer
                 if (target.Value != ___m_aiActor.TargetRigidbody) continue;
                 Peer owner;
                 if (!plugin.remotePlayers.TryGetValue(target.Key, out owner)) return true;
-                foreach (RemoteGripMasterBanish active in plugin.remoteGripMasterBanishes.Values)
+                foreach (RemoteGripMasterBanish active in plugin.gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                     if (active.Message.Slot == target.Key) return true;
                 int enemy = -1;
                 foreach (KeyValuePair<int, EnemyState> tracked in plugin.enemyStates)
@@ -103,7 +109,7 @@ namespace EtgMultiplayer
                 RoomHandler origin = ___m_aiActor.ParentRoom;
                 int room = NetworkRoomKey(origin.area.basePosition);
                 GripMasterBanishEvent offer = new GripMasterBanishEvent(GripMasterBanishKind.Offer,
-                    (byte)target.Key, ++plugin.nextGripMasterBanish, enemy, room, room,
+                    (byte)target.Key, ++plugin.gripMasterBanishTailState.nextGripMasterBanish, enemy, room, room,
                     ___m_targetPosition.x, ___m_targetPosition.y);
                 tk2dSpriteAnimator shadow = ___m_aiActor.ShadowObject == null ? null
                     : ___m_aiActor.ShadowObject.GetComponent<tk2dSpriteAnimator>();
@@ -116,7 +122,7 @@ namespace EtgMultiplayer
                 };
                 ___m_aiActor.spriteAnimator.enabled = false;
                 if (shadow != null) shadow.enabled = false;
-                plugin.remoteGripMasterBanishes.Add(offer.Attempt, pending);
+                plugin.gripMasterBanishTailState.remoteGripMasterBanishes.Add(offer.Attempt, pending);
                 plugin.SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, offer), owner.handle);
                 return false;
             }
@@ -127,7 +133,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null)
-                foreach (RemoteGripMasterBanish pending in plugin.remoteGripMasterBanishes.Values)
+                foreach (RemoteGripMasterBanish pending in plugin.gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                     if (pending.Actor != null && pending.Actor.aiAnimator == __instance) return false;
             return true;
         }
@@ -137,7 +143,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null)
-                foreach (RemoteGripMasterBanish pending in plugin.remoteGripMasterBanishes.Values)
+                foreach (RemoteGripMasterBanish pending in plugin.gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                     if (pending.Behavior == __instance)
                     {
                         __result = ContinuousBehaviorResult.Continue;
@@ -150,7 +156,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null)
-                foreach (RemoteGripMasterBanish pending in plugin.remoteGripMasterBanishes.Values)
+                foreach (RemoteGripMasterBanish pending in plugin.gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                     if (pending.Actor == __instance.aiActor) return false;
             return true;
         }
@@ -160,7 +166,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 if (senderSlot != 0 || message.Slot != mySlot) return;
-                OwnedGripMasterBanish owned = ownedGripMasterBanish;
+                OwnedGripMasterBanish owned = gripMasterBanishTailState.ownedGripMasterBanish;
                 if (message.Kind == GripMasterBanishKind.Offer)
                 {
                     if (owned != null && message.Attempt <= owned.Message.Attempt)
@@ -188,7 +194,7 @@ namespace EtgMultiplayer
                                 ? (PlayerInputState)PlayerRawInputState.GetValue(player)
                                 : player.CurrentInputState;
                         }
-                        ownedGripMasterBanish = new OwnedGripMasterBanish { Message = message,
+                        gripMasterBanishTailState.ownedGripMasterBanish = new OwnedGripMasterBanish { Message = message,
                             Reply = reply, Player = player, Origin = origin,
                             Input = savedInput,
                             Finished = !accepted, CapturedAt = now, SentAt = now };
@@ -212,7 +218,7 @@ namespace EtgMultiplayer
                     if (destination == null)
                     {
                         ReleaseOwnedGripMasterBanish(owned);
-                        ownedGripMasterBanish = null;
+                        gripMasterBanishTailState.ownedGripMasterBanish = null;
                         return;
                     }
                     owned.Message = message;
@@ -239,10 +245,10 @@ namespace EtgMultiplayer
             }
             if (!hosting || senderSlot != message.Slot) return;
             RemoteGripMasterBanish pending;
-            if (!remoteGripMasterBanishes.TryGetValue(message.Attempt, out pending))
+            if (!gripMasterBanishTailState.remoteGripMasterBanishes.TryGetValue(message.Attempt, out pending))
             {
                 GripMasterBanishEvent closed;
-                if (closedGripMasterBanishes.TryGetValue(message.Slot, out closed)
+                if (gripMasterBanishTailState.closedGripMasterBanishes.TryGetValue(message.Slot, out closed)
                     && closed.Attempt == message.Attempt)
                     SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, closed), remotePlayers[senderSlot].handle);
                 return;
@@ -251,9 +257,9 @@ namespace EtgMultiplayer
             if (message.Kind == GripMasterBanishKind.Rejected && pending.Message.Kind == GripMasterBanishKind.Offer)
             {
                 ReleaseGripMasterBanish(pending);
-                remoteGripMasterBanishes.Remove(message.Attempt);
+                gripMasterBanishTailState.remoteGripMasterBanishes.Remove(message.Attempt);
                 GripMasterBanishEvent closed = pending.Message.WithKind(GripMasterBanishKind.Closed);
-                closedGripMasterBanishes[closed.Slot] = closed;
+                gripMasterBanishTailState.closedGripMasterBanishes[closed.Slot] = closed;
                 SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, closed), pending.Peer);
             }
             else if (message.Kind == GripMasterBanishKind.Accepted && pending.Message.Kind == GripMasterBanishKind.Offer)
@@ -280,15 +286,15 @@ namespace EtgMultiplayer
                 if (destination == null)
                 {
                     ReleaseGripMasterBanish(pending);
-                    remoteGripMasterBanishes.Remove(message.Attempt);
+                    gripMasterBanishTailState.remoteGripMasterBanishes.Remove(message.Attempt);
                     GripMasterBanishEvent cancel = pending.Message.WithKind(GripMasterBanishKind.Cancel);
-                    closedGripMasterBanishes[cancel.Slot] = cancel;
+                    gripMasterBanishTailState.closedGripMasterBanishes[cancel.Slot] = cancel;
                     SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, cancel), pending.Peer);
                     return;
                 }
                 if (pending.Origin != GameManager.Instance.Dungeon.data.Entrance)
-                    gripMasterRoomResets[pending.Origin] = false;
-                for (int index = 1; index < route.Count - 1; index++) gripMasterRoomResets[route[index]] = true;
+                    gripMasterBanishTailState.gripMasterRoomResets[pending.Origin] = false;
+                for (int index = 1; index < route.Count - 1; index++) gripMasterBanishTailState.gripMasterRoomResets[route[index]] = true;
                 GripMasterBanishEvent offer = pending.Message;
                 pending.Message = new GripMasterBanishEvent(GripMasterBanishKind.Commit, offer.Slot,
                     offer.Attempt, offer.Enemy, offer.Origin, NetworkRoomKey(destination.area.basePosition),
@@ -308,7 +314,7 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             if (IsClient)
             {
-                OwnedGripMasterBanish owned = ownedGripMasterBanish;
+                OwnedGripMasterBanish owned = gripMasterBanishTailState.ownedGripMasterBanish;
                 if (owned != null)
                 {
                     if (!owned.Started && !owned.Finished)
@@ -317,7 +323,7 @@ namespace EtgMultiplayer
                         if (Time.unscaledTime - owned.CapturedAt >= offerTimeout)
                         {
                             ReleaseOwnedGripMasterBanish(owned);
-                            ownedGripMasterBanish = null;
+                            gripMasterBanishTailState.ownedGripMasterBanish = null;
                             return;
                         }
                     }
@@ -329,8 +335,8 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (remoteGripMasterBanishes.Count > 0)
-                foreach (RemoteGripMasterBanish pending in new List<RemoteGripMasterBanish>(remoteGripMasterBanishes.Values))
+            if (gripMasterBanishTailState.remoteGripMasterBanishes.Count > 0)
+                foreach (RemoteGripMasterBanish pending in new List<RemoteGripMasterBanish>(gripMasterBanishTailState.remoteGripMasterBanishes.Values))
                 {
                     float commitTimeout = PeerTimeout > 12f ? PeerTimeout : 12f;
                     if (pending.Actor == null || !peers.ContainsKey(pending.Peer)
@@ -341,9 +347,9 @@ namespace EtgMultiplayer
                     {
                         SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision,
                             pending.Message.WithKind(GripMasterBanishKind.Cancel)), pending.Peer);
-                        closedGripMasterBanishes[pending.Message.Slot] = pending.Message.WithKind(GripMasterBanishKind.Cancel);
+                        gripMasterBanishTailState.closedGripMasterBanishes[pending.Message.Slot] = pending.Message.WithKind(GripMasterBanishKind.Cancel);
                         ReleaseGripMasterBanish(pending);
-                        remoteGripMasterBanishes.Remove(pending.Message.Attempt);
+                        gripMasterBanishTailState.remoteGripMasterBanishes.Remove(pending.Message.Attempt);
                         continue;
                     }
                     if (pending.Animation != null && (pending.Elapsed < 3.9f
@@ -352,27 +358,27 @@ namespace EtgMultiplayer
                         if (!pending.Animation.MoveNext())
                         {
                             GripMasterBanishEvent closed = pending.Message.WithKind(GripMasterBanishKind.Closed);
-                            closedGripMasterBanishes[closed.Slot] = closed;
+                            gripMasterBanishTailState.closedGripMasterBanishes[closed.Slot] = closed;
                             SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, closed), pending.Peer);
-                            remoteGripMasterBanishes.Remove(closed.Attempt);
+                            gripMasterBanishTailState.remoteGripMasterBanishes.Remove(closed.Attempt);
                             continue;
                         }
                         pending.Elapsed += GameManager.INVARIANT_DELTA_TIME;
                     }
                 }
-            if (gripMasterRoomResets.Count > 0)
-                foreach (KeyValuePair<RoomHandler, bool> reset in new List<KeyValuePair<RoomHandler, bool>>(gripMasterRoomResets))
+            if (gripMasterBanishTailState.gripMasterRoomResets.Count > 0)
+                foreach (KeyValuePair<RoomHandler, bool> reset in new List<KeyValuePair<RoomHandler, bool>>(gripMasterBanishTailState.gripMasterRoomResets))
                 {
-                    if (!gripMasterRoomResets.ContainsKey(reset.Key)) continue;
-                    gripMasterRoomResets.Remove(reset.Key);
+                    if (!gripMasterBanishTailState.gripMasterRoomResets.ContainsKey(reset.Key)) continue;
+                    gripMasterBanishTailState.gripMasterRoomResets.Remove(reset.Key);
                     if (!reset.Value && !reset.Key.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear)
                         && reset.Key.EverHadEnemies) continue;
-                    resettingGripMasterRoom = reset.Key;
-                    unconditionalGripMasterRoomReset = reset.Value;
+                    gripMasterBanishTailState.resettingGripMasterRoom = reset.Key;
+                    gripMasterBanishTailState.unconditionalGripMasterRoomReset = reset.Value;
                     try { reset.Key.ResetPredefinedRoomLikeDarkSouls(); }
-                    finally { resettingGripMasterRoom = null; }
+                    finally { gripMasterBanishTailState.resettingGripMasterRoom = null; }
                 }
-            foreach (RemoteGripMasterBanish pending in remoteGripMasterBanishes.Values)
+            foreach (RemoteGripMasterBanish pending in gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                 if (pending.Message.Kind != GripMasterBanishKind.Applied && Time.unscaledTime - pending.SentAt >= 0.25f)
                 {
                     SendWorldPacket(GripMasterBanishWire.Build(ProtocolRevision, pending.Message), pending.Peer);
@@ -424,7 +430,7 @@ namespace EtgMultiplayer
             PlayerController.EscapeSealedRoomStyle __3, ref IEnumerator __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            OwnedGripMasterBanish owned = plugin == null ? null : plugin.ownedGripMasterBanish;
+            OwnedGripMasterBanish owned = plugin == null ? null : plugin.gripMasterBanishTailState.ownedGripMasterBanish;
             if (owned != null && owned.Started && owned.Player == __instance
                 && __3 == PlayerController.EscapeSealedRoomStyle.GRIP_MASTER)
                 __result = owned.Routine = plugin.ObserveGripMasterRespawn(owned, __result);
@@ -434,11 +440,11 @@ namespace EtgMultiplayer
         {
             while (true)
             {
-                OwnedGripMasterBanish advancing = advancingGripMasterRespawn;
+                OwnedGripMasterBanish advancing = gripMasterBanishTailState.advancingGripMasterRespawn;
                 bool continued;
-                advancingGripMasterRespawn = owned;
+                gripMasterBanishTailState.advancingGripMasterRespawn = owned;
                 try { continued = native.MoveNext(); }
-                finally { advancingGripMasterRespawn = advancing; }
+                finally { gripMasterBanishTailState.advancingGripMasterRespawn = advancing; }
                 if (!continued) break;
                 yield return native.Current;
             }
@@ -452,7 +458,7 @@ namespace EtgMultiplayer
                 try { owned.Origin.UnsealRoom(); }
                 finally { applyingNetworkRoom = wasApplying; }
             }
-            if (ownedGripMasterBanish != owned || !sessionStarted) yield break;
+            if (gripMasterBanishTailState.ownedGripMasterBanish != owned || !sessionStarted) yield break;
             owned.Finished = true;
             owned.Reply = owned.Message.WithKind(GripMasterBanishKind.Applied);
             owned.SentAt = Time.unscaledTime;
@@ -476,7 +482,7 @@ namespace EtgMultiplayer
 
         public static GameManager.GameType GripMasterRespawnGameType(GameManager manager)
         {
-            return Instance != null && Instance.advancingGripMasterRespawn != null
+            return Instance != null && Instance.gripMasterBanishTailState.advancingGripMasterRespawn != null
                 ? GameManager.GameType.SINGLE_PLAYER : manager.CurrentGameType;
         }
 
@@ -489,7 +495,7 @@ namespace EtgMultiplayer
                 && IsLivingLocalRoomOccupant(gm.PrimaryPlayer)) return true;
             foreach (Peer player in remotePlayers.Values)
                 if (ResolveRemoteRoom(player) == room) return true;
-            foreach (RemoteGripMasterBanish pending in remoteGripMasterBanishes.Values)
+            foreach (RemoteGripMasterBanish pending in gripMasterBanishTailState.remoteGripMasterBanishes.Values)
                 if (pending.Origin == room) return true;
             if (includeDependencies && room.DarkSoulsRoomResetDependencies != null)
             {
@@ -506,24 +512,24 @@ namespace EtgMultiplayer
         {
             if (room == null) return;
             bool existing;
-            if (gripMasterRoomResets.TryGetValue(room, out existing) && existing) return;
-            gripMasterRoomResets[room] = unconditional;
+            if (gripMasterBanishTailState.gripMasterRoomResets.TryGetValue(room, out existing) && existing) return;
+            gripMasterBanishTailState.gripMasterRoomResets[room] = unconditional;
         }
 
         public static bool GripMasterRoomResetPrefix(RoomHandler __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return true;
-            if (plugin.IsClient) return plugin.advancingGripMasterRespawn == null;
+            if (plugin.IsClient) return plugin.gripMasterBanishTailState.advancingGripMasterRespawn == null;
             if (plugin.gunSoulReset != null && plugin.gunSoulReset.running) return true;
             bool occupied = plugin.IsRoomOccupiedForReset(__instance, true);
             if (!occupied)
             {
-                plugin.gripMasterRoomResets.Remove(__instance);
+                plugin.gripMasterBanishTailState.gripMasterRoomResets.Remove(__instance);
                 return true;
             }
-            bool unconditional = plugin.resettingGripMasterRoom != null
-                && (__instance != plugin.resettingGripMasterRoom || plugin.unconditionalGripMasterRoomReset);
+            bool unconditional = plugin.gripMasterBanishTailState.resettingGripMasterRoom != null
+                && (__instance != plugin.gripMasterBanishTailState.resettingGripMasterRoom || plugin.gripMasterBanishTailState.unconditionalGripMasterRoomReset);
             plugin.DeferGripMasterRoomReset(__instance, unconditional);
             return false;
         }
@@ -541,26 +547,26 @@ namespace EtgMultiplayer
         public static bool GripMasterProjectileClearPrefix(Projectile __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.advancingGripMasterRespawn == null) return true;
+            if (plugin == null || plugin.gripMasterBanishTailState.advancingGripMasterRespawn == null) return true;
             RoomHandler room = GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(
                 __instance.transform.position.XY().ToIntVector2(VectorConversions.Floor));
-            return room == plugin.advancingGripMasterRespawn.Origin || room == plugin.advancingGripMasterRespawn.Destination;
+            return room == plugin.gripMasterBanishTailState.advancingGripMasterRespawn.Origin || room == plugin.gripMasterBanishTailState.advancingGripMasterRespawn.Destination;
         }
 
         private void ClearGripMasterBanish()
         {
-            foreach (RemoteGripMasterBanish pending in remoteGripMasterBanishes.Values) ReleaseGripMasterBanish(pending);
-            remoteGripMasterBanishes.Clear();
-            closedGripMasterBanishes.Clear();
-            gripMasterRoomResets.Clear();
-            OwnedGripMasterBanish owned = ownedGripMasterBanish;
-            ownedGripMasterBanish = null;
+            foreach (RemoteGripMasterBanish pending in gripMasterBanishTailState.remoteGripMasterBanishes.Values) ReleaseGripMasterBanish(pending);
+            gripMasterBanishTailState.remoteGripMasterBanishes.Clear();
+            gripMasterBanishTailState.closedGripMasterBanishes.Clear();
+            gripMasterBanishTailState.gripMasterRoomResets.Clear();
+            OwnedGripMasterBanish owned = gripMasterBanishTailState.ownedGripMasterBanish;
+            gripMasterBanishTailState.ownedGripMasterBanish = null;
             if (owned != null)
             {
                 try { ReleaseOwnedGripMasterBanish(owned); }
                 catch (Exception e) { LogBoth("GripMaster clear failed: " + e.Message); }
             }
-            nextGripMasterBanish = 0;
+            gripMasterBanishTailState.nextGripMasterBanish = 0;
         }
     }
 }

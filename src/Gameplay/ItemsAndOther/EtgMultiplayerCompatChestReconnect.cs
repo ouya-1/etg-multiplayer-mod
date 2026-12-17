@@ -362,16 +362,20 @@ namespace EtgMultiplayer
             public bool UsedCustomShell;
         }
 
-        private readonly Dictionary<int, HostChestReconnectRecord> hostChestReconnectRecords =
-            new Dictionary<int, HostChestReconnectRecord>();
-        private readonly Dictionary<Chest, int> hostChestReconnectIdByInstance =
-            new Dictionary<Chest, int>();
-        private readonly Dictionary<int, ClientChestReconnectState> clientChestReconnectStates =
-            new Dictionary<int, ClientChestReconnectState>();
-        private float compatChestReconnectClientRetryTimer;
-        private readonly Dictionary<PeerHandle, float> compatChestReconnectHostBurstRemaining =
-            new Dictionary<PeerHandle, float>();
-        private float compatChestReconnectHostBurstTimer;
+        private sealed class CompatChestReconnectTailState
+        {
+            internal readonly Dictionary<int, HostChestReconnectRecord> hostChestReconnectRecords =
+                new Dictionary<int, HostChestReconnectRecord>();
+            internal readonly Dictionary<Chest, int> hostChestReconnectIdByInstance =
+                new Dictionary<Chest, int>();
+            internal readonly Dictionary<int, ClientChestReconnectState> clientChestReconnectStates =
+                new Dictionary<int, ClientChestReconnectState>();
+            internal float compatChestReconnectClientRetryTimer;
+            internal readonly Dictionary<PeerHandle, float> compatChestReconnectHostBurstRemaining =
+                new Dictionary<PeerHandle, float>();
+            internal float compatChestReconnectHostBurstTimer;
+        }
+        private readonly CompatChestReconnectTailState compatChestReconnectTailState = new CompatChestReconnectTailState();
 
         internal bool TrackHostCompatChestForReconnect(Chest chest, string key)
         {
@@ -388,10 +392,10 @@ namespace EtgMultiplayer
             if (!IsFinite(pos.x) || !IsFinite(pos.y)) return false;
 
             HostChestReconnectRecord record;
-            if (!hostChestReconnectRecords.TryGetValue(id, out record))
+            if (!compatChestReconnectTailState.hostChestReconnectRecords.TryGetValue(id, out record))
             {
                 record = new HostChestReconnectRecord { ChestId = id };
-                hostChestReconnectRecords[id] = record;
+                compatChestReconnectTailState.hostChestReconnectRecords[id] = record;
             }
             record.SessionEpoch = sessionEpoch;
             record.FloorGeneration = hostFloorCounter;
@@ -408,15 +412,15 @@ namespace EtgMultiplayer
                 record.ChestId, record.Revision, record.X, record.Y, record.IsOpen,
                 record.Key, ProtocolRevision);
             if (record.CachedPacket == null) return false;
-            hostChestReconnectIdByInstance[chest] = id;
+            compatChestReconnectTailState.hostChestReconnectIdByInstance[chest] = id;
             return true;
         }
 
         internal bool NotifyCompatChestReconnectOpenChanged(int chestId, bool isOpen)
         {
-            if (IsClient || hostChestReconnectRecords.Count == 0 || chestId <= 0) return false;
+            if (IsClient || compatChestReconnectTailState.hostChestReconnectRecords.Count == 0 || chestId <= 0) return false;
             HostChestReconnectRecord record;
-            if (!hostChestReconnectRecords.TryGetValue(chestId, out record)) return false;
+            if (!compatChestReconnectTailState.hostChestReconnectRecords.TryGetValue(chestId, out record)) return false;
             if (record.SessionEpoch != sessionEpoch || record.FloorGeneration != hostFloorCounter) return false;
             if (record.IsOpen == isOpen && record.CachedPacket != null) return true;
             record.IsOpen = isOpen;
@@ -431,14 +435,14 @@ namespace EtgMultiplayer
 
         private void ReplayCompatChestReconnectSnapshotsTo(PeerHandle target)
         {
-            if (IsClient || !hosting || !sessionStarted || hostChestReconnectRecords.Count == 0) return;
+            if (IsClient || !hosting || !sessionStarted || compatChestReconnectTailState.hostChestReconnectRecords.Count == 0) return;
             SendCompatChestReconnectSnapshotsToPeer(target);
-            compatChestReconnectHostBurstRemaining[target] = 5f;
+            compatChestReconnectTailState.compatChestReconnectHostBurstRemaining[target] = 5f;
         }
 
         private void SendCompatChestReconnectSnapshotsToPeer(PeerHandle target)
         {
-            foreach (KeyValuePair<int, HostChestReconnectRecord> entry in hostChestReconnectRecords)
+            foreach (KeyValuePair<int, HostChestReconnectRecord> entry in compatChestReconnectTailState.hostChestReconnectRecords)
             {
                 HostChestReconnectRecord record = entry.Value;
                 if (record.SessionEpoch != sessionEpoch || record.FloorGeneration != hostFloorCounter) continue;
@@ -450,32 +454,32 @@ namespace EtgMultiplayer
         {
             if (IsClient)
             {
-                if (clientChestReconnectStates.Count == 0) return;
-                compatChestReconnectClientRetryTimer -= dt;
-                if (compatChestReconnectClientRetryTimer > 0f) return;
-                compatChestReconnectClientRetryTimer = 0.5f;
-                foreach (ClientChestReconnectState state in clientChestReconnectStates.Values)
+                if (compatChestReconnectTailState.clientChestReconnectStates.Count == 0) return;
+                compatChestReconnectTailState.compatChestReconnectClientRetryTimer -= dt;
+                if (compatChestReconnectTailState.compatChestReconnectClientRetryTimer > 0f) return;
+                compatChestReconnectTailState.compatChestReconnectClientRetryTimer = 0.5f;
+                foreach (ClientChestReconnectState state in compatChestReconnectTailState.clientChestReconnectStates.Values)
                 {
                     if (!state.Applied && state.SessionEpoch == sessionEpoch && state.FloorGeneration == myFloor)
                         TryApplyClientChestReconnectState(state);
                 }
                 return;
             }
-            if (!hosting || compatChestReconnectHostBurstRemaining.Count == 0) return;
-            compatChestReconnectHostBurstTimer -= dt;
-            if (compatChestReconnectHostBurstTimer > 0f) return;
-            compatChestReconnectHostBurstTimer = 1f;
-            List<PeerHandle> keys = new List<PeerHandle>(compatChestReconnectHostBurstRemaining.Keys);
+            if (!hosting || compatChestReconnectTailState.compatChestReconnectHostBurstRemaining.Count == 0) return;
+            compatChestReconnectTailState.compatChestReconnectHostBurstTimer -= dt;
+            if (compatChestReconnectTailState.compatChestReconnectHostBurstTimer > 0f) return;
+            compatChestReconnectTailState.compatChestReconnectHostBurstTimer = 1f;
+            List<PeerHandle> keys = new List<PeerHandle>(compatChestReconnectTailState.compatChestReconnectHostBurstRemaining.Keys);
             for (int i = 0; i < keys.Count; i++)
             {
                 PeerHandle target = keys[i];
-                float remaining = compatChestReconnectHostBurstRemaining[target] - 1f;
-                if (remaining <= 0f || hostChestReconnectRecords.Count == 0)
+                float remaining = compatChestReconnectTailState.compatChestReconnectHostBurstRemaining[target] - 1f;
+                if (remaining <= 0f || compatChestReconnectTailState.hostChestReconnectRecords.Count == 0)
                 {
-                    compatChestReconnectHostBurstRemaining.Remove(target);
+                    compatChestReconnectTailState.compatChestReconnectHostBurstRemaining.Remove(target);
                     continue;
                 }
-                compatChestReconnectHostBurstRemaining[target] = remaining;
+                compatChestReconnectTailState.compatChestReconnectHostBurstRemaining[target] = remaining;
                 SendCompatChestReconnectSnapshotsToPeer(target);
             }
         }
@@ -489,7 +493,7 @@ namespace EtgMultiplayer
                 || msg.SessionEpoch != sessionEpoch || msg.FloorGeneration != myFloor) return false;
 
             ClientChestReconnectState state;
-            if (clientChestReconnectStates.TryGetValue(msg.ChestId, out state))
+            if (compatChestReconnectTailState.clientChestReconnectStates.TryGetValue(msg.ChestId, out state))
             {
                 if (state.SessionEpoch == msg.SessionEpoch
                     && state.FloorGeneration == msg.FloorGeneration
@@ -502,7 +506,7 @@ namespace EtgMultiplayer
             else
             {
                 state = new ClientChestReconnectState { ChestId = msg.ChestId };
-                clientChestReconnectStates[msg.ChestId] = state;
+                compatChestReconnectTailState.clientChestReconnectStates[msg.ChestId] = state;
             }
 
             bool alreadyOpen = state.SessionEpoch == msg.SessionEpoch
@@ -558,12 +562,12 @@ namespace EtgMultiplayer
 
         internal void ClearCompatChestReconnectState()
         {
-            hostChestReconnectRecords.Clear();
-            hostChestReconnectIdByInstance.Clear();
-            clientChestReconnectStates.Clear();
-            compatChestReconnectHostBurstRemaining.Clear();
-            compatChestReconnectClientRetryTimer = 0f;
-            compatChestReconnectHostBurstTimer = 0f;
+            compatChestReconnectTailState.hostChestReconnectRecords.Clear();
+            compatChestReconnectTailState.hostChestReconnectIdByInstance.Clear();
+            compatChestReconnectTailState.clientChestReconnectStates.Clear();
+            compatChestReconnectTailState.compatChestReconnectHostBurstRemaining.Clear();
+            compatChestReconnectTailState.compatChestReconnectClientRetryTimer = 0f;
+            compatChestReconnectTailState.compatChestReconnectHostBurstTimer = 0f;
         }
     }
 }

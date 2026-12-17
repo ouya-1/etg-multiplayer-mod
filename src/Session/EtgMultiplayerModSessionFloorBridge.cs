@@ -399,12 +399,16 @@ namespace EtgMultiplayer
         // 布局指纹。项目里早就有 `CheckpointLayoutHash`（房间基点/尺寸/类别/名字的哈希），
         // 但它只用于主机续局校验——**从来没有在正常开局时跨端比对过**，所以这个缺陷躲过了
         // 全部四端回归。这一行让"布局是否一致"变成可 diff 的读数，而不是靠人眼比地图。
-        private int floorFingerprintLogged = -1;
-        private uint floorFingerprintLastHash;
-        private int floorFingerprintLines;
-        private int floorFingerprintRoomCount;
-        private int floorFingerprintDungeonId;
-        private float nextFloorFingerprintCheck;
+        private sealed class ModSessionFloorBridgeTailState
+        {
+            internal int floorFingerprintLogged = -1;
+            internal uint floorFingerprintLastHash;
+            internal int floorFingerprintLines;
+            internal int floorFingerprintRoomCount;
+            internal int floorFingerprintDungeonId;
+            internal float nextFloorFingerprintCheck;
+        }
+        private readonly ModSessionFloorBridgeTailState modSessionFloorBridgeTailState = new ModSessionFloorBridgeTailState();
 
         private void LogFloorFingerprint()
         {
@@ -417,25 +421,25 @@ namespace EtgMultiplayer
             if (floor <= 0) return;
             DungeonData data = gm.Dungeon.data;
             int dungeonId = gm.Dungeon.GetInstanceID();
-            bool newFloor = floor != floorFingerprintLogged || dungeonId != floorFingerprintDungeonId;
+            bool newFloor = floor != modSessionFloorBridgeTailState.floorFingerprintLogged || dungeonId != modSessionFloorBridgeTailState.floorFingerprintDungeonId;
             float now = Time.realtimeSinceStartup;
-            if (!newFloor && (floorFingerprintLines >= 8 ||
-                (data.rooms.Count == floorFingerprintRoomCount && now < nextFloorFingerprintCheck))) return;
-            floorFingerprintRoomCount = data.rooms.Count;
-            nextFloorFingerprintCheck = now + 2f;
+            if (!newFloor && (modSessionFloorBridgeTailState.floorFingerprintLines >= 8 ||
+                (data.rooms.Count == modSessionFloorBridgeTailState.floorFingerprintRoomCount && now < modSessionFloorBridgeTailState.nextFloorFingerprintCheck))) return;
+            modSessionFloorBridgeTailState.floorFingerprintRoomCount = data.rooms.Count;
+            modSessionFloorBridgeTailState.nextFloorFingerprintCheck = now + 2f;
             long hashHeapStart = 0L;
             long hashStart = tickSectionAllocEnabled ? TickSectionBegin(out hashHeapStart) : 0L;
             uint hash = CheckpointLayoutHash();
             if (tickSectionAllocEnabled) TickSectionEnd(TickAllocSlotCheckpointLayoutHash, hashStart, hashHeapStart);
             if (newFloor)
             {
-                floorFingerprintDungeonId = dungeonId;
-                floorFingerprintLogged = floor;
-                floorFingerprintLines = 0;
+                modSessionFloorBridgeTailState.floorFingerprintDungeonId = dungeonId;
+                modSessionFloorBridgeTailState.floorFingerprintLogged = floor;
+                modSessionFloorBridgeTailState.floorFingerprintLines = 0;
             }
-            else if (hash == floorFingerprintLastHash) return;
-            floorFingerprintLastHash = hash;
-            floorFingerprintLines++;
+            else if (hash == modSessionFloorBridgeTailState.floorFingerprintLastHash) return;
+            modSessionFloorBridgeTailState.floorFingerprintLastHash = hash;
+            modSessionFloorBridgeTailState.floorFingerprintLines++;
             int index = 0;
             try
             {

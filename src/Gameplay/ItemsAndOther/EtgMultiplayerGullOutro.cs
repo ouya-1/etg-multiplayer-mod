@@ -35,10 +35,22 @@ namespace EtgMultiplayer
         }
         private static readonly FieldInfo GullCrowsField = typeof(GatlingGullOutroDoer).GetField(
             "m_extantCrows", BindingFlags.Instance | BindingFlags.NonPublic);
-        private readonly Dictionary<int, GatlingGullOutroDoer> gullOutroWaiting = new Dictionary<int, GatlingGullOutroDoer>();
+        private sealed class GullOutroTailState
+        {
+            internal readonly Dictionary<int, GatlingGullOutroDoer> gullOutroWaiting = new Dictionary<int, GatlingGullOutroDoer>();
+            internal readonly Dictionary<int, GullOutroPending> gullOutroPending = new Dictionary<int, GullOutroPending>();
+            internal readonly VisualWireScratch<GullOutroWire.Part> gullPartBuffer =
+                new VisualWireScratch<GullOutroWire.Part>(GullOutroWire.MaxParts);
+            internal readonly List<GullOutroWire.Part> gullSampleParts = new List<GullOutroWire.Part>();
+            internal readonly List<byte> gullBirdKeys = new List<byte>();
+            internal readonly HashSet<byte> gullUsedBirds = new HashSet<byte>();
+            internal readonly List<int> gullOutroIds = new List<int>();
+            internal float gullOutroAt;
+        }
+
+        private readonly GullOutroTailState gullOutroTailState = new GullOutroTailState();
         private readonly Dictionary<int, GullOutroSource> gullOutroSources = new Dictionary<int, GullOutroSource>();
         private readonly Dictionary<int, GullOutroReplica> gullOutroReplicas = new Dictionary<int, GullOutroReplica>();
-        private readonly Dictionary<int, GullOutroPending> gullOutroPending = new Dictionary<int, GullOutroPending>();
         private readonly HashSet<int> gullOutroFinished = new HashSet<int>();
         // Only borrowed by synchronous encoders. The packets they return own their
         // bytes; never put these input buffers into pending or replay state.
@@ -66,14 +78,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private readonly VisualWireScratch<GullOutroWire.Part> gullPartBuffer =
-            new VisualWireScratch<GullOutroWire.Part>(GullOutroWire.MaxParts);
-        private readonly List<GullOutroWire.Part> gullSampleParts = new List<GullOutroWire.Part>();
-        private readonly List<byte> gullBirdKeys = new List<byte>();
-        private readonly HashSet<byte> gullUsedBirds = new HashSet<byte>();
-        private readonly List<int> gullOutroIds = new List<int>();
         private uint gullOutroSequence;
-        private float gullOutroAt;
         private int gullOutroErrors, gullOutroFrames;
 
         private static tk2dSprite GullShadow(GameObject corpse)
@@ -105,7 +110,7 @@ namespace EtgMultiplayer
             GatlingGullOutroDoer outro = corpse.GetComponent<GatlingGullOutroDoer>();
             if (outro != null && GullCrowsField != null
                 && !gullOutroSources.ContainsKey(id) && !gullOutroFinished.Contains(id))
-                gullOutroWaiting[id] = outro;
+                gullOutroTailState.gullOutroWaiting[id] = outro;
             return outro != null;
         }
         private void RegisterGullOutroReplica(int id, GameObject corpse)
@@ -152,17 +157,17 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (IsClient)
             {
-                if (gullOutroReplicas.Count == 0 && gullOutroPending.Count == 0) return;
-                gullOutroIds.Clear();
-                gullOutroIds.AddRange(gullOutroReplicas.Keys);
-                foreach (int id in gullOutroIds)
+                if (gullOutroReplicas.Count == 0 && gullOutroTailState.gullOutroPending.Count == 0) return;
+                gullOutroTailState.gullOutroIds.Clear();
+                gullOutroTailState.gullOutroIds.AddRange(gullOutroReplicas.Keys);
+                foreach (int id in gullOutroTailState.gullOutroIds)
                 {
                     GullOutroReplica replica = gullOutroReplicas[id];
                     GullOutroPending pending;
                     if (replica.corpse == null || (replica.lifetime != null && replica.lifetime.Finished(now, BraveTime.ScaledTimeSinceStartup))
                         || (replica.lifetime == null && now - replica.registeredAt >= BossPresentationLifetime.MaximumSeconds))
                     { FinishGullOutro(id); continue; }
-                    if (!gullOutroPending.TryGetValue(id, out pending) || pending.frame == null
+                    if (!gullOutroTailState.gullOutroPending.TryGetValue(id, out pending) || pending.frame == null
                         || now - pending.at >= BossPresentationLifetime.StaleSeconds
                         || pending.frame.Sequence == replica.sequence) continue;
                     try
@@ -175,25 +180,25 @@ namespace EtgMultiplayer
                     }
                     catch (Exception error) { FinishGullOutro(id); GullOutroFailed(error); }
                 }
-                gullOutroIds.Clear();
-                foreach (KeyValuePair<int, GullOutroPending> pair in gullOutroPending)
+                gullOutroTailState.gullOutroIds.Clear();
+                foreach (KeyValuePair<int, GullOutroPending> pair in gullOutroTailState.gullOutroPending)
                     if (!gullOutroReplicas.ContainsKey(pair.Key) && now - pair.Value.at > 10f)
-                        gullOutroIds.Add(pair.Key);
-                foreach (int id in gullOutroIds) gullOutroPending.Remove(id);
+                        gullOutroTailState.gullOutroIds.Add(pair.Key);
+                foreach (int id in gullOutroTailState.gullOutroIds) gullOutroTailState.gullOutroPending.Remove(id);
                 return;
             }
-            if (!hosting || now < gullOutroAt) return;
-            gullOutroAt = now + GullOutroWire.SampleInterval;
-            if (gullOutroSources.Count == 0 && gullOutroWaiting.Count == 0) return;
-            gullOutroIds.Clear();
-            gullOutroIds.AddRange(gullOutroWaiting.Keys);
-            foreach (int id in gullOutroIds)
+            if (!hosting || now < gullOutroTailState.gullOutroAt) return;
+            gullOutroTailState.gullOutroAt = now + GullOutroWire.SampleInterval;
+            if (gullOutroSources.Count == 0 && gullOutroTailState.gullOutroWaiting.Count == 0) return;
+            gullOutroTailState.gullOutroIds.Clear();
+            gullOutroTailState.gullOutroIds.AddRange(gullOutroTailState.gullOutroWaiting.Keys);
+            foreach (int id in gullOutroTailState.gullOutroIds)
             {
-                GatlingGullOutroDoer outro = gullOutroWaiting[id];
+                GatlingGullOutroDoer outro = gullOutroTailState.gullOutroWaiting[id];
                 GameObject corpse;
                 if (outro == null || !corpseObjectByEntity.TryGetValue(id, out corpse) || corpse != outro.gameObject)
                 {
-                    gullOutroWaiting.Remove(id);
+                    gullOutroTailState.gullOutroWaiting.Remove(id);
                     continue;
                 }
                 try
@@ -202,19 +207,19 @@ namespace EtgMultiplayer
                     if (crows == null) continue; // Native BossKillCam has not triggered the sequence yet.
                     gullOutroSources.Add(id, new GullOutroSource { corpse = corpse, outro = outro,
                         crows = crows, shadow = GullShadow(corpse), lifetime = new BossPresentationLifetime(false, now, BraveTime.ScaledTimeSinceStartup) });
-                    gullOutroWaiting.Remove(id);
+                    gullOutroTailState.gullOutroWaiting.Remove(id);
                     LogBoth("GULL OUTRO source enemy=" + id + " crows=" + crows.Count);
                 }
                 catch (Exception error) { FinishGullOutro(id); GullOutroFailed(error); }
             }
-            gullOutroIds.Clear();
-            gullOutroIds.AddRange(gullOutroSources.Keys);
-            foreach (int id in gullOutroIds)
+            gullOutroTailState.gullOutroIds.Clear();
+            gullOutroTailState.gullOutroIds.AddRange(gullOutroSources.Keys);
+            foreach (int id in gullOutroTailState.gullOutroIds)
             {
                 GullOutroSource source = gullOutroSources[id];
                 try
                 {
-                    List<GullOutroWire.Part> parts = gullSampleParts;
+                    List<GullOutroWire.Part> parts = gullOutroTailState.gullSampleParts;
                     parts.Clear();
                     if (!source.lifetime.Ended && source.corpse != null && source.outro != null)
                     {
@@ -230,7 +235,7 @@ namespace EtgMultiplayer
                     if (source.lifetime.Ended) parts.Clear();
                     if (++gullOutroSequence == 0) ++gullOutroSequence;
                     byte[][] packets = GullOutroWire.Encode(new GullOutroWire.Frame { Enemy = (ushort)id,
-                        Sequence = gullOutroSequence, Parts = gullPartBuffer.Copy(parts) }, ProtocolRevision);
+                        Sequence = gullOutroSequence, Parts = gullOutroTailState.gullPartBuffer.Copy(parts) }, ProtocolRevision);
                     if (packets == null) throw new InvalidOperationException("Gull native frame rejected");
                     foreach (byte[] packet in packets) BroadcastWorldPacket(packet);
                 }
@@ -243,10 +248,10 @@ namespace EtgMultiplayer
             int id = BitConverter.ToUInt16(packet, 12);
             if (gullOutroFinished.Contains(id)) return;
             GullOutroPending pending;
-            if (!gullOutroPending.TryGetValue(id, out pending))
+            if (!gullOutroTailState.gullOutroPending.TryGetValue(id, out pending))
             {
-                if (gullOutroPending.Count >= 8) return;
-                gullOutroPending.Add(id, pending = new GullOutroPending { at = Time.unscaledTime });
+                if (gullOutroTailState.gullOutroPending.Count >= 8) return;
+                gullOutroTailState.gullOutroPending.Add(id, pending = new GullOutroPending { at = Time.unscaledTime });
             }
             GullOutroWire.Frame frame = pending.assembler.Accept(packet, ProtocolRevision);
             if (frame == null) return;
@@ -267,7 +272,7 @@ namespace EtgMultiplayer
             }
             if (replica.body != null) replica.body.renderer.enabled = false;
             if (replica.shadow != null) replica.shadow.renderer.enabled = false;
-            HashSet<byte> used = gullUsedBirds;
+            HashSet<byte> used = gullOutroTailState.gullUsedBirds;
             used.Clear();
             foreach (GullOutroWire.Part p in frame.Parts)
             {
@@ -309,9 +314,9 @@ namespace EtgMultiplayer
                 sprite.UpdateZDepthAttached(p.Z + p.Height, p.Y, sprite.IsPerpendicular);
                 sprite.renderer.enabled = (p.Flags & 1) != 0;
             }
-            gullBirdKeys.Clear();
-            gullBirdKeys.AddRange(replica.birds.Keys);
-            foreach (byte key in gullBirdKeys)
+            gullOutroTailState.gullBirdKeys.Clear();
+            gullOutroTailState.gullBirdKeys.AddRange(replica.birds.Keys);
+            foreach (byte key in gullOutroTailState.gullBirdKeys)
                 if (!used.Contains(key)) { DestroyChargeSprite(replica.birds[key]); replica.birds.Remove(key); replica.meshes.Remove(key); }
             replica.sequence = frame.Sequence;
             if (!replica.audioStarted && frame.Parts.Length != 0)
@@ -335,7 +340,7 @@ namespace EtgMultiplayer
                 }
                 gullOutroReplicas.Remove(id);
             }
-            gullOutroWaiting.Remove(id); gullOutroSources.Remove(id); gullOutroPending.Remove(id); gullOutroFinished.Add(id);
+            gullOutroTailState.gullOutroWaiting.Remove(id); gullOutroSources.Remove(id); gullOutroTailState.gullOutroPending.Remove(id); gullOutroFinished.Add(id);
         }
         // ── #80 只读量具：客机群鸦副本的字段级快照（纯值拷贝）───────────────────────────
         // 客机的群鸦是产品按 0xB7 自建的 EtgmGullCrow_N_M 精灵（`replica.birds`），**不是**原生
@@ -386,10 +391,10 @@ namespace EtgMultiplayer
 
         private void ClearGullOutro()
         {
-            gullOutroIds.Clear();
-            gullOutroIds.AddRange(gullOutroReplicas.Keys);
-            foreach (int id in gullOutroIds) FinishGullOutro(id);
-            gullOutroWaiting.Clear(); gullOutroSources.Clear(); gullOutroPending.Clear(); gullOutroFinished.Clear(); gullOutroAt = 0f;
+            gullOutroTailState.gullOutroIds.Clear();
+            gullOutroTailState.gullOutroIds.AddRange(gullOutroReplicas.Keys);
+            foreach (int id in gullOutroTailState.gullOutroIds) FinishGullOutro(id);
+            gullOutroTailState.gullOutroWaiting.Clear(); gullOutroSources.Clear(); gullOutroTailState.gullOutroPending.Clear(); gullOutroFinished.Clear(); gullOutroTailState.gullOutroAt = 0f;
         }
     }
 }

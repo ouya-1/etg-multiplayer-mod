@@ -1,0 +1,285 @@
+# Track K1: only the ten gameplay files; no game assemblies, generated files or deployment.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$baseline = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
+$cases = [ordered]@{
+    RatTheft = 'activeHostRatThefts registeringRatReplacement'
+    StatusMorphKillSynergies = 'clientCheesePartialAccum clientBloodthirstFloor clientBloodthirstPendingDamage clientBloodthirstLastFlushAt clientBloodthirstHitAt clientStatusEffectFloor clientSpeedStatusLastSentAt'
+    EnemyBeamHold = 'enemyBeamHolds'
+    EnemyKillProgress = 'appliedEnemyKillProgress'
+    RatMaze = 'ratMazeFrame ratMazeAppliedSequence'
+    BossSilentIntro = 'hostRemoteBossBars headlessIntroDepth bossCombatViewAppliedFuseBomb bossCombatViewSavedFuseBomb'
+    GripMasterBanish = ''
+    ChallengeCircle = ''
+    Adrenaline = 'adrenalineRooms localAdrenalineAttempts'
+    BlankBossCap = 'blankBossCap pendingBlankBossCap'
+}
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+$parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function Assert-K1($ok, $label) { if (!$ok) { throw "K1: $label" } }
+function Get-Plugin([string]$source) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source, $parse)
+    $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq Error)
+    Assert-K1 ($errors.Count -eq 0) ($errors -join '; ')
+    $tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq 'EtgMultiplayerPlugin'
+    }
+}
+function Get-Fields($class) {
+    $class.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
+    }
+}
+function Get-Names($fields) {
+    foreach ($field in $fields) {
+        foreach ($v in $field.Declaration.Variables) { $v.Identifier.Text }
+    }
+}
+function Get-Signature($field) {
+    # Keep type, readonly, all variables on a declaration, initializers and their order.
+    (($field.DescendantTokens() | ForEach-Object Text) -join ' ') -creplace '^(private|internal) ', ''
+}
+$before = $after = $moved = $owners = 0
+$slices = [Collections.Generic.List[string]]::new()
+$methods = @('ClearRatTheftState','EnsureRatRingFloorLedger','ClearMasteryBloodthirstState',
+    'ClearMasteryStatusState','ClearMasteryStatusEnemyState','ClearEnemyBeamHolds',
+    'RefreshEnemyKillProgressRun','ClearRatMaze','ResetRatMazeRecoveryBaseline','ClearSilentBossIntros',
+    'ClearGripMasterBanish','ClearAllCircleBurstChallenge','ClearNetworkAdrenaline',
+    'ConfigureBlankBossCapRoute','ResetBlankBossCapForNewRun','ResetBlankBossCapForNewFloor')
+foreach ($name in $cases.Keys) {
+    $dir = if ($name -in 'GripMasterBanish','ChallengeCircle','Adrenaline','BlankBossCap') { 'ItemsAndOther' } else { 'Combat' }
+    $file = "src/Gameplay/$dir/EtgMultiplayer$name.cs"
+    $original = (git --no-optional-locks -C $root show "$($baseline):$file") -join [char]10
+    if ($LASTEXITCODE) { throw "Cannot read $baseline $file" }
+    $source = [IO.File]::ReadAllText((Join-Path $root $file)).Replace("`r", '')
+    $old = Get-Plugin $original
+    $new = Get-Plugin $source
+    $type = $name + 'TailState'
+    $ref = [char]::ToLowerInvariant($type[0]) + $type.Substring(1)
+    $owner = @($new.Members | Where-Object { $_.Identifier.Text -ceq $type })
+    Assert-K1 ($owner.Count -eq 1 -and $owner[0].Modifiers.ToString() -ceq 'private sealed') "$name owner"
+    $owner = $owner[0]
+    $a = @(Get-Fields $old)
+    $b = @(Get-Fields $new)
+    $c = @(Get-Fields $owner)
+    $keep = @($cases[$name] -split ' ' | Where-Object { $_ })
+    $move = @($a | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cnotin $keep })
+    $outer = @($b | Where-Object { $_.Declaration.Variables[0].Identifier.Text -ceq $ref })
+    Assert-K1 ($outer.Count -eq 1 -and $outer[0].ToString() -ceq "private readonly $type $ref = new $type();") "$name owner field"
+    Assert-K1 ($new.Members.IndexOf($outer[0]) -eq $new.Members.IndexOf($owner) + 1) "$name owner position"
+    Assert-K1 ($c.Count -eq $owner.Members.Count -and $c.Count -eq $move.Count) "$name field groups"
+    $names = @(Get-Names $c)
+    $left = @(Get-Names $b)
+    Assert-K1 ((($left | Where-Object { $_ -cne $ref }) -join ' ') -ceq $cases[$name]) "$name retained"
+    $expected = @(Get-Names $a | Where-Object { $_ -cnotin $keep })
+    Assert-K1 (($names -join ' ') -ceq ($expected -join ' ')) "$name migration list"
+    for ($i=0; $i -lt $move.Count; $i++) {
+        Assert-K1 ($move[$i].ToString().StartsWith('private ') -and $c[$i].ToString().StartsWith('internal ') -and
+            (Get-Signature $move[$i]) -ceq (Get-Signature $c[$i])) "$name declaration $i"
+    }
+    # Compare all other members verbatim. Strip only verified qualified reads/writes.
+    $oldBody = foreach ($m in $old.Members) {
+        if ($m -eq $move[0]) { 'OWNER' }
+        if ($m -notin $move) { $m.ToString() }
+    }
+    $newBody = foreach ($m in $new.Members) {
+        if ($m -eq $owner) { 'OWNER'; continue }
+        if ($m -eq $outer[0]) { continue }
+        $body = $m.ToString()
+        Assert-K1 ($body -cnotmatch ("(?<!\b$ref\.)\b(" + ($names -join '|') + ')\b')) "$name bare access"
+        $body.Replace("$ref.", '')
+    }
+    Assert-K1 (($oldBody -join [char]10) -ceq ($newBody -join [char]10)) "$name changed member or order"
+    $slices.Add($owner.ToString())
+    foreach ($field in $b) { $slices.Add($field.ToString()) }
+    foreach ($m in $new.Members) {
+        if ($m.Identifier.Text -cin $methods -or $m.Identifier.Text -cin 'ReferenceComparer','EnemyKillProgressBytes') {
+            $slices.Add($m.ToString())
+        }
+    }
+    if ($name -eq 'EnemyKillProgress') {
+        # W2 packet extraction window, originally lines 93-99.
+        $packet = (($original -split '\n')[92..98] -join [char]10)
+        Assert-K1 ($packet.Contains('byte[] packet = new byte[20];') -and $source.Contains($packet)) '20-byte encode slice'
+        $encode = $source.Substring($source.IndexOf($packet, [StringComparison]::Ordinal), $packet.Length)
+        $slices.Add(($new.Members | Where-Object {
+            $_.Declaration.Variables.Identifier.Text -ceq 'MsgEnemyKillProgress'
+        }).ToString())
+        $slices.Add('static byte[] Encode(uint eventId, Peer peer, int stat) {' + [char]10 + $encode + [char]10 + 'return packet; }')
+    }
+    if ($name -eq 'StatusMorphKillSynergies') {
+        foreach ($method in 'ClearMasteryBloodthirstState','ClearMasteryStatusState','ClearMasteryStatusEnemyState') {
+            Assert-K1 ($source.Contains("private void $method()")) "$method extraction anchor"
+        }
+    }
+    if ($name -eq 'BlankBossCap') {
+        Assert-K1 ($source.Contains('#if !ETGM_DIFFICULTY_OFFLINE_TEST'+[char]10+'        private sealed class BlankBossCapTailState')) 'offline guard'
+    }
+    $n = @(Get-Names $a).Count
+    $before += $n; $after += $left.Count; $moved += $names.Count; $owners++
+    "$name $n -> $($left.Count) moved=$($names.Count)"
+}
+Assert-K1 ($before -eq 83 -and $after -eq 31 -and $moved -eq 62 -and $owners -eq 10) 'aggregate counts'
+
+# Compile the original owner declarations and cleanup methods with only their external dependencies stubbed.
+$fixture = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Reflection;
+namespace UnityEngine {
+    static class Object { internal static int destroyed; internal static void Destroy(object x){ destroyed++; } }
+}
+public class K1 {
+    class NetPickup {} class GameObject {} class RoomHandler {} class FloorDescriptor {}
+    class HostRatTheftEntry { public GameObject ratInstance; }
+    static class PickupObject { public static bool ItemIsBeingTakenByRat; }
+    bool IsClient; int myFloor, hostFloorCounter;
+    int bleed;
+    void ClearClientBleed() {
+        Check(clientStatusEffectFloor == int.MinValue && clientSpeedStatusLastSentAt.Count == 0 &&
+            statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.Count == 0, "mastery order");
+        if (bleed++ == 0) Check(statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt.Count == 1 &&
+            clientCheesePartialAccum.Count == 1, "cheese cleared too soon");
+    }
+    class EnemyBeamHold { public int forced; }
+    static class Time { public static int frameCount; }
+    int ended;
+    int CountEnemyBeamHoldLive(EnemyBeamHold h) { return 0; }
+    void EndEnemyBeamHold(EnemyBeamHold h, string why, bool force) { ended++; }
+    void LogEnemyBeamHold(string s) {}
+    struct PeerHandle {} class EnemyKillProgressRecipient {}
+    const uint Magic = 0x04030201; const byte ProtocolRevision = 255;
+    class Peer { public uint originBinding; }
+    struct WireSessionKey { int id, epoch; public WireSessionKey(int i,int e){id=i;epoch=e;} }
+    int wireSessionId, sessionEpoch;
+    class JournalEntry {
+        public override bool Equals(object o) { return o is JournalEntry; }
+        public override int GetHashCode() { return 0; }
+    }
+    class ResourcefulRatMazeSystemController {} struct RatMazeFrame {}
+    List<int> ratMazeInputs = new List<int>(); int ratMazeDriver; object ratMazeDecision;
+    float ratMazeInputTimer; bool ratMazeNativeWarped;
+    class GenericIntroDoer {} class tk2dSpriteAnimator {}
+    class RemoteGripMasterBanish {} class OwnedGripMasterBanish {} class GripMasterBanishEvent {}
+    int released; void ReleaseGripMasterBanish(RemoteGripMasterBanish p) { released++; }
+    void ReleaseOwnedGripMasterBanish(OwnedGripMasterBanish p) { released++; }
+    void LogBoth(string text) { throw new Exception(text); }
+    class CircleBurstChallengeModifier {} class CircleBurstHostWave {} class CircleBurstClientWave {}
+    class Projectile {} class ChainLightningModifier {}
+    class VisualWireScratch<T> { public VisualWireScratch(int count) {} }
+    static class WireProtocol { public const int MaxInnerPayload=1000; }
+    static class ChallengeCircleWire { public const int HeaderSize=8, LinkRecordSize=4; }
+    int waves; void CleanupCircleBurstClientWave(CircleBurstClientWave w) { waves++; }
+    class AdrenalineRoomState {} class AdrenalineAttempt {}
+    static class BraveTime { public static int calls; public static void ClearMultiplier(GameObject o) { calls++; } }
+    class AIActor {} Guid runId;
+    class BlankBossEncounterState {
+        public Guid RunId; public int FloorGeneration;
+        public BlankBossEncounterState(Guid id, int floor) { RunId=id; FloorGeneration=floor; }
+    }
+'@ + [char]10 + ($slices -join [char]10) + [char]10 + @'
+    static int checks;
+    static void Check(bool good, string what) { if (!good) throw new Exception(what); checks++; }
+    public static int Run() {
+        var a = new K1(); var b = new K1();
+        int count = 0;
+        foreach (var f in typeof(K1).GetFields(BindingFlags.NonPublic | BindingFlags.Instance)) {
+            if (!f.FieldType.Name.EndsWith("TailState")) continue;
+            object x = f.GetValue(a), y = f.GetValue(b);
+            Check(x != null && y != null && !ReferenceEquals(x,y), f.Name);
+            foreach (var child in f.FieldType.GetFields(BindingFlags.Instance | BindingFlags.NonPublic))
+                if (child.IsInitOnly && !child.FieldType.IsValueType)
+                    Check(child.GetValue(x) != null && child.GetValue(y) != null &&
+                          !ReferenceEquals(child.GetValue(x),child.GetValue(y)), child.Name);
+            count++;
+        }
+        Check(count == 10, "owners");
+        b.ratTheftTailState.ratRingUsedOnFloor = 17;
+        b.adrenalineTailState.finishedAdrenalineRooms.Add(42);
+        a.Exercise();
+        Check(b.ratTheftTailState.ratRingUsedOnFloor == 17 && b.adrenalineTailState.finishedAdrenalineRooms.Count == 1, "isolation");
+        return checks;
+    }
+    void Exercise() {
+        var r = ratTheftTailState;
+        Check(r.ratRingTrackedFloor == -1, "initial floor");
+        hostFloorCounter=2; EnsureRatRingFloorLedger(); r.ratRingUsedOnFloor=4; EnsureRatRingFloorLedger();
+        Check(r.ratRingUsedOnFloor==4, "same floor");
+        IsClient=true; myFloor=3; EnsureRatRingFloorLedger();
+        Check(r.ratRingUsedOnFloor==0 && r.ratRingTrackedFloor==3, "new floor");
+        r.clientVisualRats[1]=new GameObject(); r.scratchRatTheftKeys.Add(2);
+        activeHostRatThefts[2]=new HostRatTheftEntry { ratInstance=new GameObject() };
+        var s = statusMorphKillSynergiesTailState;
+        Check(s.clientBeamTransmogFloor == int.MinValue && s.clientOnKillSynergyFloor == int.MinValue, "mastery initial");
+        s.clientBeamTransmogFloor=1; s.clientOnKillSynergyFloor=2; clientBloodthirstFloor=3; clientStatusEffectFloor=4;
+        clientBloodthirstPendingDamage[1]=3; s.clientBeamTransmogSentEnemies.Add(1); s.clientOnKillSynergyGunByEnemy[1]=5;
+        s.clientCharmStatusLastSentAt[1]=2; clientSpeedStatusLastSentAt[1]=3;
+        s.clientCheeseStatusLastSentAt[1]=4; clientCheesePartialAccum[1]=5;
+        enemyBeamHolds[1]=new EnemyBeamHold(); enemyBeamHoldTailState.enemyBeamHoldEnrollTimer=6;
+        enemyBeamHoldTailState.enemyBeamHoldLogLines=9;
+        byte[] bytes = Encode(0x08070605, new Peer { originBinding=0x0c0b0a09 }, -2);
+        Check(BitConverter.ToString(bytes)=="01-02-03-04-E7-00-00-FF-05-06-07-08-09-0A-0B-0C-FE-FF-FF-FF","20-byte encode");
+        var k=enemyKillProgressTailState;
+        wireSessionId=1; RefreshEnemyKillProgressRun(); k.enemyKillProgressEvent=7;
+        k.pendingEnemyKillProgress[1]=null; appliedEnemyKillProgress.Add(1); RefreshEnemyKillProgressRun();
+        Check(k.enemyKillProgressEvent==7 && k.pendingEnemyKillProgress.Count==1 && appliedEnemyKillProgress.Count==1,"same run");
+        sessionEpoch++; RefreshEnemyKillProgressRun();
+        Check(k.enemyKillProgressEvent==0 && k.pendingEnemyKillProgress.Count==0 && appliedEnemyKillProgress.Count==0,"new run");
+        var maze=ratMazeTailState;
+        maze.ratNoteContexts.Add(new JournalEntry(),new FloorDescriptor());
+        maze.ratNoteContexts.Add(new JournalEntry(),new FloorDescriptor());
+        ratMazeFrame=new RatMazeFrame(); ratMazeAppliedSequence=5; ResetRatMazeRecoveryBaseline();
+        Check(!ratMazeFrame.HasValue && ratMazeAppliedSequence==0 && maze.ratNoteContexts.Count==2,"reference comparator/recovery");
+        maze.ratMazeNativeOcclusion=true; maze.ratMazePublishTimer=1; ratMazeInputs.Add(2);
+        var boss=bossSilentIntroTailState; boss.silentActivatedIntros.Add(1); hostRemoteBossBars.Add(2); headlessIntroDepth=3;
+        Check(boss.silentIntroAnimScratch.Capacity==16, "intro scratch");
+        var grip=gripMasterBanishTailState; grip.nextGripMasterBanish=8;
+        grip.remoteGripMasterBanishes[1]=new RemoteGripMasterBanish(); grip.ownedGripMasterBanish=new OwnedGripMasterBanish();
+        var circle=challengeCircleTailState; circle.circleBurstWaveSequence=9; circle.circleBurstClientWaves[1]=new CircleBurstClientWave();
+        var ad=adrenalineTailState; ad.adrenalineMirrorSource=new GameObject(); ad.finishedAdrenalineRooms.Add(1);
+        ad.adrenalineReceivedSequence=ad.adrenalineSnapshotSequence=8; ad.adrenalineRoomsChanged=true;
+        ConfigureBlankBossCapRoute(33); runId=Guid.NewGuid(); ResetBlankBossCapForNewFloor(1);
+        var old=blankBossCap; blankBossCapTailState.blankBossPresent=true; ResetBlankBossCapForNewFloor(1);
+        Check(old!=null && old==blankBossCap && blankBossCapTailState.blankBossPresent, "preserve spent uses");
+        ResetBlankBossCapForNewFloor(2);
+        Check(old!=blankBossCap && blankBossCap.FloorGeneration==2 && !blankBossCapTailState.blankBossPresent, "floor change");
+        for(int pass=0;pass<2;pass++) {
+            ClearRatTheftState(); ClearMasteryBloodthirstState(); ClearMasteryStatusState(); ClearMasteryStatusEnemyState();
+            ClearEnemyBeamHolds(); ClearRatMaze(); ClearSilentBossIntros(); ClearGripMasterBanish();
+            ClearAllCircleBurstChallenge(); ClearNetworkAdrenaline(); ResetBlankBossCapForNewRun();
+            Check(r.ratRingTrackedFloor==-1 && r.clientVisualRats.Count==0 && r.scratchRatTheftKeys.Count==0 && activeHostRatThefts.Count==0,"rat");
+            Check(s.clientBeamTransmogFloor==int.MinValue && s.clientOnKillSynergyFloor==int.MinValue &&
+                clientBloodthirstFloor==int.MinValue && clientBloodthirstPendingDamage.Count==0 &&
+                s.clientBeamTransmogSentEnemies.Count==0 && s.clientOnKillSynergyGunByEnemy.Count==0 &&
+                clientCheesePartialAccum.Count==0 && s.clientCheeseStatusLastSentAt.Count==0, "mastery");
+            Check(ended==1 && enemyBeamHoldTailState.enemyBeamHoldEnrollTimer==0 && enemyBeamHoldTailState.enemyBeamHoldLogLines==9,"beam");
+            Check(!maze.ratMazeNativeOcclusion && maze.ratMazePublishTimer==0 && maze.ratNoteContexts.Count==0 &&
+                ratMazeDriver==-1 && ratMazeInputs.Count==0,"maze");
+            Check(boss.silentActivatedIntros.Count==0 && hostRemoteBossBars.Count==0 && headlessIntroDepth==0,"boss");
+            Check(grip.ownedGripMasterBanish==null && released==2 && grip.nextGripMasterBanish==0 && grip.remoteGripMasterBanishes.Count==0,"grip");
+            Check(waves==1 && circle.circleBurstClientWaves.Count==0 && circle.circleBurstWaveSequence==0,"circle");
+            Check(ad.adrenalineMirrorSource==null && !ad.adrenalineRoomsChanged && ad.adrenalineReceivedSequence==0 &&
+                ad.adrenalineSnapshotSequence==0 && ad.finishedAdrenalineRooms.Count==0 && BraveTime.calls==1 && UnityEngine.Object.destroyed==3,"adrenaline");
+            Check(blankBossCap==null && pendingBlankBossCap==null && blankBossCapTailState.blankBossCapOpcode==33,"opcode");
+        }
+    }
+}
+'@
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture, $parse)
+$references = [Microsoft.CodeAnalysis.MetadataReference[]]@(
+    [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location)
+)
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
+$compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create(
+    'K1_' + [guid]::NewGuid().ToString('N'), [Microsoft.CodeAnalysis.SyntaxTree[]]@($tree), $references, $options)
+$stream = [IO.MemoryStream]::new()
+try {
+    $result = $compilation.Emit($stream)
+    if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq Error) -join [char]10) }
+    $assembly = [Reflection.Assembly]::Load($stream.ToArray())
+    $checks = $assembly.GetType('K1').GetMethod('Run').Invoke($null, $null)
+} finally { $stream.Dispose() }
+"PASS K1: direct $before -> $after, net $($after-$before); moved=$moved owners=$owners; C#5 offline checks=$checks"

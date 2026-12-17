@@ -18,12 +18,17 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<ushort, DemonWallDeathStream> demonWallDeathStreams =
             new Dictionary<ushort, DemonWallDeathStream>();
-        private readonly DemonWallDeathReplay demonWallDeathReplay = new DemonWallDeathReplay();
-        private Dungeonator.Dungeon demonWallDeathWorld;
-        private int demonWallDeathFloor, demonWallDeathErrors;
-        private uint demonWallDeathEpoch;
-        private Guid demonWallDeathSession;
-        private float demonWallDeathClock;
+        private sealed class DemonWallDeathTransportTailState
+        {
+            internal readonly DemonWallDeathReplay demonWallDeathReplay = new DemonWallDeathReplay();
+            internal Dungeonator.Dungeon demonWallDeathWorld;
+            internal int demonWallDeathFloor;
+            internal uint demonWallDeathEpoch;
+            internal Guid demonWallDeathSession;
+            internal float demonWallDeathClock;
+        }
+        private readonly DemonWallDeathTransportTailState demonWallDeathTransportTailState = new DemonWallDeathTransportTailState();
+        private int demonWallDeathErrors;
 
         private bool EnsureDemonWallDeathScope()
         {
@@ -31,18 +36,18 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || gm == null || gm.IsLoadingLevel || gm.Dungeon == null)
             {
-                if (!object.ReferenceEquals(demonWallDeathWorld, null) || demonWallDeathStreams.Count != 0)
+                if (!object.ReferenceEquals(demonWallDeathTransportTailState.demonWallDeathWorld, null) || demonWallDeathStreams.Count != 0)
                     ClearDemonWallDeathStreams();
                 return false;
             }
-            if (!object.ReferenceEquals(demonWallDeathWorld, gm.Dungeon) || demonWallDeathFloor != myFloor
-                || demonWallDeathEpoch != sessionEpoch || demonWallDeathSession != wireSessionId)
+            if (!object.ReferenceEquals(demonWallDeathTransportTailState.demonWallDeathWorld, gm.Dungeon) || demonWallDeathTransportTailState.demonWallDeathFloor != myFloor
+                || demonWallDeathTransportTailState.demonWallDeathEpoch != sessionEpoch || demonWallDeathTransportTailState.demonWallDeathSession != wireSessionId)
             {
                 ClearDemonWallDeathStreams();
-                demonWallDeathWorld = gm.Dungeon;
-                demonWallDeathFloor = myFloor;
-                demonWallDeathEpoch = sessionEpoch;
-                demonWallDeathSession = wireSessionId;
+                demonWallDeathTransportTailState.demonWallDeathWorld = gm.Dungeon;
+                demonWallDeathTransportTailState.demonWallDeathFloor = myFloor;
+                demonWallDeathTransportTailState.demonWallDeathEpoch = sessionEpoch;
+                demonWallDeathTransportTailState.demonWallDeathSession = wireSessionId;
             }
             return true;
         }
@@ -50,8 +55,8 @@ namespace EtgMultiplayer
         private bool AdvanceDemonWallDeathClock()
         {
             float now = Time.unscaledTime;
-            if (!DemonWallDeathWire.Finite(now) || now < demonWallDeathClock) return false;
-            demonWallDeathClock = now;
+            if (!DemonWallDeathWire.Finite(now) || now < demonWallDeathTransportTailState.demonWallDeathClock) return false;
+            demonWallDeathTransportTailState.demonWallDeathClock = now;
             return true;
         }
 
@@ -84,7 +89,7 @@ namespace EtgMultiplayer
                 return;
             }
             DemonWallDeathWire.Frame frame;
-            if (demonWallDeathReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out frame)
+            if (demonWallDeathTransportTailState.demonWallDeathReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out frame)
                 && frame.Ended) CloseDemonWallDeathStream(id, stream);
         }
 
@@ -153,7 +158,7 @@ namespace EtgMultiplayer
         private void TickDemonWallDeathStreams()
         {
             if (!EnsureDemonWallDeathScope() || !AdvanceDemonWallDeathClock()) return;
-            demonWallDeathReplay.Expire(Time.unscaledTime);
+            demonWallDeathTransportTailState.demonWallDeathReplay.Expire(Time.unscaledTime);
             var gm = GameManager.Instance;
             foreach (var pair in demonWallDeathStreams)
             {
@@ -170,7 +175,7 @@ namespace EtgMultiplayer
                 }
                 DemonWallDeathWire.Frame frame;
                 float received;
-                if (!CanCreateEnemyDummies() || !demonWallDeathReplay.TryGet(pair.Key, out frame, out received))
+                if (!CanCreateEnemyDummies() || !demonWallDeathTransportTailState.demonWallDeathReplay.TryGet(pair.Key, out frame, out received))
                 {
                     DisposeDemonWallDeathView(stream);
                     continue;
@@ -210,7 +215,7 @@ namespace EtgMultiplayer
             stream.Resources = null;
             stream.Actor = null;
             stream.Room = null;
-            demonWallDeathReplay.Retire(id);
+            demonWallDeathTransportTailState.demonWallDeathReplay.Retire(id);
         }
 
         private void DemonWallDeathStreamFailed(Exception error)
@@ -223,12 +228,12 @@ namespace EtgMultiplayer
         {
             foreach (var pair in demonWallDeathStreams) CloseDemonWallDeathStream(pair.Key, pair.Value);
             demonWallDeathStreams.Clear();
-            demonWallDeathReplay.Clear();
-            demonWallDeathWorld = null;
-            demonWallDeathFloor = 0;
-            demonWallDeathEpoch = 0;
-            demonWallDeathSession = Guid.Empty;
-            demonWallDeathClock = 0;
+            demonWallDeathTransportTailState.demonWallDeathReplay.Clear();
+            demonWallDeathTransportTailState.demonWallDeathWorld = null;
+            demonWallDeathTransportTailState.demonWallDeathFloor = 0;
+            demonWallDeathTransportTailState.demonWallDeathEpoch = 0;
+            demonWallDeathTransportTailState.demonWallDeathSession = Guid.Empty;
+            demonWallDeathTransportTailState.demonWallDeathClock = 0;
             demonWallDeathErrors = 0;
         }
     }

@@ -46,15 +46,19 @@ namespace EtgMultiplayer
             }
         }
 
-        private ConfigEntry<bool> cfgAllowLayoutMismatch;
+        private sealed class LayoutBarrierTailState
+        {
+            internal ConfigEntry<bool> cfgAllowLayoutMismatch;
+            internal string layoutNoticeText;
+            internal float layoutNoticeUntil;
+            internal float layoutRestartAt = -1f;
+            internal int layoutMismatchFloor = -1;
+        }
+        private readonly LayoutBarrierTailState layoutBarrierTailState = new LayoutBarrierTailState();
 
         private int localLayoutFloor = -1;
         private uint localLayoutEpoch;
         private uint localLayoutHash;
-        private string layoutNoticeText;
-        private float layoutNoticeUntil;
-        private float layoutRestartAt = -1f;
-        private int layoutMismatchFloor = -1;
         private long layoutMismatches;
 
         // ---- 生成期诊断（静态：Harmony 后缀里只做一次布尔判断） ----
@@ -75,7 +79,7 @@ namespace EtgMultiplayer
         {
             cfgBoundedGenAuthority = Config.Bind("Network", "BoundedGenerationBroadcast", true,
                 "Use per-peer generation cursors and bounded repair; false restores the legacy broadcast for comparison.");
-            cfgAllowLayoutMismatch = Config.Bind("Debug", "AllowLayoutMismatch", false,
+            layoutBarrierTailState.cfgAllowLayoutMismatch = Config.Bind("Debug", "AllowLayoutMismatch", false,
                 "调试：布局指纹不一致时仍然放行（默认关：不一致即全队回大厅）。");
         }
 
@@ -148,31 +152,31 @@ namespace EtgMultiplayer
         {
             int verdict = JudgePeerLayout(peer);
             if (verdict > 0) return true;
-            return cfgAllowLayoutMismatch != null && cfgAllowLayoutMismatch.Value;
+            return layoutBarrierTailState.cfgAllowLayoutMismatch != null && layoutBarrierTailState.cfgAllowLayoutMismatch.Value;
         }
 
         // 主机每拍：首层有人布局不一致且未放行 ⇒ 提示后回大厅（一次）。
         private void TickLayoutBarrier()
         {
             if (IsClient || !hosting || !sessionStarted || currentFloorDescriptor == null) return;
-            if (layoutRestartAt > 0f)
+            if (layoutBarrierTailState.layoutRestartAt > 0f)
             {
-                if (Time.unscaledTime >= layoutRestartAt)
+                if (Time.unscaledTime >= layoutBarrierTailState.layoutRestartAt)
                 {
-                    layoutRestartAt = -1f;
+                    layoutBarrierTailState.layoutRestartAt = -1f;
                     LogBoth("LAYOUT-MISMATCH: returning the whole party to the foyer (floor was not identical).");
                     RestartToFoyer();
                 }
                 return;
             }
-            if (layoutMismatchFloor == hostFloorCounter) return;
-            if (cfgAllowLayoutMismatch != null && cfgAllowLayoutMismatch.Value) return;
+            if (layoutBarrierTailState.layoutMismatchFloor == hostFloorCounter) return;
+            if (layoutBarrierTailState.cfgAllowLayoutMismatch != null && layoutBarrierTailState.cfgAllowLayoutMismatch.Value) return;
             foreach (Peer peer in peers.Values)
             {
                 if (peer.assignedSlot <= 0 || peer.layoutFloor != hostFloorCounter) continue;
                 if (JudgePeerLayout(peer) >= 0) continue;
-                layoutMismatchFloor = hostFloorCounter;
-                layoutRestartAt = Time.unscaledTime + 4f;
+                layoutBarrierTailState.layoutMismatchFloor = hostFloorCounter;
+                layoutBarrierTailState.layoutRestartAt = Time.unscaledTime + 4f;
                 ShowLayoutNotice(MenuText("MAP MISMATCH (player ", "地图不一致（玩家 ") + peer.assignedSlot
                     + MenuText("): same seed, different layout. Returning to the Breach. Logs saved.",
                         "）：同种子但布局不同，正在返回大厅。已写入日志"), 14f);
@@ -182,23 +186,23 @@ namespace EtgMultiplayer
 
         private void ShowLayoutNotice(string text, float seconds)
         {
-            layoutNoticeText = text;
-            layoutNoticeUntil = Time.unscaledTime + seconds;
+            layoutBarrierTailState.layoutNoticeText = text;
+            layoutBarrierTailState.layoutNoticeUntil = Time.unscaledTime + seconds;
         }
 
         private void DrawLayoutNotice()
         {
             if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque && !settlementVisible) return;
-            if (string.IsNullOrEmpty(layoutNoticeText) || Time.unscaledTime >= layoutNoticeUntil) return;
+            if (string.IsNullOrEmpty(layoutBarrierTailState.layoutNoticeText) || Time.unscaledTime >= layoutBarrierTailState.layoutNoticeUntil) return;
             UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f, Screen.height * 0.28f,
-                Mathf.Min(620f, Screen.width - 32f), 54f), layoutNoticeText, 15);
+                Mathf.Min(620f, Screen.width - 32f), 54f), layoutBarrierTailState.layoutNoticeText, 15);
         }
 
         // 主机开始新的一层（含重开局后的又一个"第 1 层"）：丢掉上一层/上一局的席位读数。
         private void ResetLayoutForHostFloor()
         {
-            layoutRestartAt = -1f;
-            layoutMismatchFloor = -1;
+            layoutBarrierTailState.layoutRestartAt = -1f;
+            layoutBarrierTailState.layoutMismatchFloor = -1;
             localLayoutFloor = -1;
             localLayoutHash = 0u;
             foreach (Peer peer in peers.Values)

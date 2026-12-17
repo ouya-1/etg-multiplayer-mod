@@ -24,12 +24,18 @@ namespace EtgMultiplayer
             public readonly Dictionary<uint, tk2dSprite> sprites = new Dictionary<uint, tk2dSprite>();
         }
         private readonly Dictionary<int, StatueEyeOwner> statueEyeOwners = new Dictionary<int, StatueEyeOwner>();
-        private readonly Dictionary<int, StatueEyeView> statueEyeViews = new Dictionary<int, StatueEyeView>();
-        private readonly List<int> statueEyeIds = new List<int>();
+        private sealed class StatueEyeTailState
+        {
+            public readonly Dictionary<int, StatueEyeView> statueEyeViews = new Dictionary<int, StatueEyeView>();
+            public readonly List<int> statueEyeIds = new List<int>();
+            public float statueEyeAt;
+            public uint statueEyeSequence;
+            public int statueEyeSent, statueEyeDrawn, statueEyeReceived;
+        }
+
+        private readonly StatueEyeTailState statueEyeTailState = new StatueEyeTailState();
         private readonly BeholsterChargeWire.Replay statueEyeReplay = new BeholsterChargeWire.Replay();
-        private float statueEyeAt;
-        private uint statueEyeSequence;
-        private int statueEyeErrors, statueEyeSent, statueEyeDrawn, statueEyeReceived;
+        private int statueEyeErrors;
 
         private static BossStatuesIntroDoer StatueEyeIntro(RoomHandler room)
         {
@@ -44,9 +50,9 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (!sessionStarted || !CanCreateEnemyDummies())
             {
-                statueEyeIds.Clear();
-                statueEyeIds.AddRange(statueEyeViews.Keys);
-                foreach (int id in statueEyeIds) DestroyStatueEyeView(id);
+                statueEyeTailState.statueEyeIds.Clear();
+                statueEyeTailState.statueEyeIds.AddRange(statueEyeTailState.statueEyeViews.Keys);
+                foreach (int id in statueEyeTailState.statueEyeIds) DestroyStatueEyeView(id);
                 ClearStatueTrailGlow();
                 return;
             }
@@ -73,8 +79,8 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            if (!hosting || now < statueEyeAt) return;
-            statueEyeAt = now + BeholsterChargeWire.SampleInterval;
+            if (!hosting || now < statueEyeTailState.statueEyeAt) return;
+            statueEyeTailState.statueEyeAt = now + BeholsterChargeWire.SampleInterval;
             foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value.actor;
@@ -90,10 +96,10 @@ namespace EtgMultiplayer
                 try { SampleStatueEye(pair.Key, owner, now); }
                 catch (Exception error) { StatueEyeFailed(error); }
             }
-            statueEyeIds.Clear();
+            statueEyeTailState.statueEyeIds.Clear();
             foreach (KeyValuePair<int, StatueEyeOwner> pair in statueEyeOwners)
-                if (!enemyStates.ContainsKey(pair.Key) || pair.Value.actor == null) statueEyeIds.Add(pair.Key);
-            foreach (int id in statueEyeIds) statueEyeOwners.Remove(id);
+                if (!enemyStates.ContainsKey(pair.Key) || pair.Value.actor == null) statueEyeTailState.statueEyeIds.Add(pair.Key);
+            foreach (int id in statueEyeTailState.statueEyeIds) statueEyeOwners.Remove(id);
         }
         private static bool StatueEyeReplicaInRoom(EnemyState state, RoomHandler room)
         {
@@ -143,12 +149,12 @@ namespace EtgMultiplayer
             }
             if (sprites.Count > 0) owner.visibleAt = now;
             else if (now - owner.visibleAt > BeholsterChargeWire.EndReplayFor) return;
-            if (++statueEyeSequence == 0) ++statueEyeSequence;
+            if (++statueEyeTailState.statueEyeSequence == 0) ++statueEyeTailState.statueEyeSequence;
             byte[] packet = StatueEyeWire.Encode(new BeholsterChargeWire.Frame {
-                Enemy = (ushort)id, Sequence = statueEyeSequence, Sprites = sprites.ToArray() }, ProtocolRevision);
+                Enemy = (ushort)id, Sequence = statueEyeTailState.statueEyeSequence, Sprites = sprites.ToArray() }, ProtocolRevision);
             if (packet == null) throw new InvalidOperationException("Statue eye frame rejected");
-            if (BroadcastWorldPacket(packet) && ++statueEyeSent <= 24)
-                LogBoth("STATUE EYE emit enemy=" + id + " seq=" + statueEyeSequence + " sprites=" + sprites.Count);
+            if (BroadcastWorldPacket(packet) && ++statueEyeTailState.statueEyeSent <= 24)
+                LogBoth("STATUE EYE emit enemy=" + id + " seq=" + statueEyeTailState.statueEyeSequence + " sprites=" + sprites.Count);
         }
         private void HandleStatueEye(byte[] packet)
         {
@@ -161,7 +167,7 @@ namespace EtgMultiplayer
             if (StatueEyeWire.TryRead(packet, ProtocolRevision, out frame))
             {
                 bool accepted = statueEyeReplay.Accept(frame, Time.unscaledTime, IsEnemyTombstoned(frame.Enemy));
-                if (++statueEyeReceived <= 24)
+                if (++statueEyeTailState.statueEyeReceived <= 24)
                     LogBoth("STATUE EYE rx enemy=" + frame.Enemy + " seq=" + frame.Sequence
                         + " sprites=" + frame.Sprites.Length + " accepted=" + accepted);
             }
@@ -191,10 +197,10 @@ namespace EtgMultiplayer
         private void DrawStatueEye(int id, AIActor actor, BeholsterChargeWire.Frame frame, RoomHandler room)
         {
             StatueEyeView view;
-            if (!statueEyeViews.TryGetValue(id, out view) || view.actor != actor)
+            if (!statueEyeTailState.statueEyeViews.TryGetValue(id, out view) || view.actor != actor)
             {
                 DestroyStatueEyeView(id);
-                statueEyeViews[id] = view = new StatueEyeView { actor = actor, template = StatueEyeTemplate(room) };
+                statueEyeTailState.statueEyeViews[id] = view = new StatueEyeView { actor = actor, template = StatueEyeTemplate(room) };
             }
             if (view.sequence == frame.Sequence) return;
             ChargeTemplate template = view.template;
@@ -237,21 +243,21 @@ namespace EtgMultiplayer
             foreach (uint key in new List<uint>(view.sprites.Keys))
                 if (!used.Contains(key)) { DestroyChargeSprite(view.sprites[key]); view.sprites.Remove(key); view.meshes.Remove(key); }
             view.sequence = frame.Sequence;
-            if (++statueEyeDrawn <= 24) LogBoth("STATUE EYE draw enemy=" + id + " seq=" + frame.Sequence + " sprites=" + frame.Sprites.Length);
+            if (++statueEyeTailState.statueEyeDrawn <= 24) LogBoth("STATUE EYE draw enemy=" + id + " seq=" + frame.Sequence + " sprites=" + frame.Sprites.Length);
         }
         private void DestroyStatueEyeView(int id)
         {
             StatueEyeView view;
-            if (statueEyeViews.TryGetValue(id, out view))
+            if (statueEyeTailState.statueEyeViews.TryGetValue(id, out view))
                 foreach (tk2dSprite sprite in view.sprites.Values) DestroyChargeSprite(sprite);
-            statueEyeViews.Remove(id);
+            statueEyeTailState.statueEyeViews.Remove(id);
         }
         private void ClearStatueEyeGlow()
         {
-            statueEyeIds.Clear();
-            statueEyeIds.AddRange(statueEyeViews.Keys);
-            foreach (int id in statueEyeIds) DestroyStatueEyeView(id);
-            statueEyeOwners.Clear(); statueEyeReplay.Clear(); statueEyeAt = 0;
+            statueEyeTailState.statueEyeIds.Clear();
+            statueEyeTailState.statueEyeIds.AddRange(statueEyeTailState.statueEyeViews.Keys);
+            foreach (int id in statueEyeTailState.statueEyeIds) DestroyStatueEyeView(id);
+            statueEyeOwners.Clear(); statueEyeReplay.Clear(); statueEyeTailState.statueEyeAt = 0;
             ClearStatueTrailGlow();
         }
     }

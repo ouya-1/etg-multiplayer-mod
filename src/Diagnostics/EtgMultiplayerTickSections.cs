@@ -149,17 +149,33 @@ namespace EtgMultiplayer
         // 毫秒级 tick 分开，也不至于让直方图本身变成负担。
         private const double TickSectionBucketMs = 0.25;
         private const int TickSectionBuckets = 96;
-        private readonly long[] tickSectionSamples = new long[TickSectionSlotCount];
-        private readonly long[] tickSectionTicks = new long[TickSectionSlotCount];
-        private readonly long[] tickSectionMaxTicks = new long[TickSectionSlotCount];
-        private readonly long[] tickSectionHistogram = new long[TickSectionSlotCount * TickSectionBuckets];
-        private readonly long[] tickSectionHeapPositive = new long[TickSectionSlotCount];
-        private readonly long[] tickSectionHeapSigned = new long[TickSectionSlotCount];
-        private readonly long[] tickSectionHeapNegativeCalls = new long[TickSectionSlotCount];
-        private long tickSectionHeapStart, tickSectionHeapProbeTicks, tickSectionHeapReads;
-        private int tickSectionHeapFirstFrame = -1;
-        private int tickSectionHeapLastFrame = -1;
-        private long tickSectionHeapFrames;
+
+        private sealed class TickSectionsTailState
+        {
+            internal readonly long[] tickSectionSamples = new long[TickSectionSlotCount];
+            internal readonly long[] tickSectionTicks = new long[TickSectionSlotCount];
+            internal readonly long[] tickSectionMaxTicks = new long[TickSectionSlotCount];
+            internal readonly long[] tickSectionHistogram = new long[TickSectionSlotCount * TickSectionBuckets];
+            internal readonly long[] tickSectionHeapPositive = new long[TickSectionSlotCount];
+            internal readonly long[] tickSectionHeapSigned = new long[TickSectionSlotCount];
+            internal readonly long[] tickSectionHeapNegativeCalls = new long[TickSectionSlotCount];
+            internal long tickSectionHeapStart, tickSectionHeapProbeTicks, tickSectionHeapReads;
+            internal int tickSectionHeapFirstFrame = -1;
+            internal int tickSectionHeapLastFrame = -1;
+            internal long tickSectionHeapFrames;
+            internal long tickSectionDetailLines;
+            // 出窗口时的行缓冲（复用，避免每行一个 StringBuilder；`ToString()` 每行一次不可避免）。
+            internal readonly StringBuilder tickSectionLine = new StringBuilder(256);
+
+            internal readonly long[] worldTickSamples = new long[WorldTickSlotCount];
+            internal readonly long[] worldTickTicks = new long[WorldTickSlotCount];
+            internal readonly long[] worldTickMaxTicks = new long[WorldTickSlotCount];
+            internal readonly long[] worldTickHistogram = new long[WorldTickSlotCount * WorldTickSectionBuckets];
+            internal long worldTickDetailLines;
+            internal readonly StringBuilder worldTickLine = new StringBuilder(256);
+        }
+        private readonly TickSectionsTailState tickTail = new TickSectionsTailState();
+
         // 明细行的累计行数上限：400 行可容纳 10 个窗口 × 37 行。用完即只留汇总行。
         // `ETGM_TICK_DETAIL_LINES` 只决定运行时用哪个上限，不设时逐位等于本常量（#272m / C1）。
         private const int TickSectionDetailLineBudget = 400;
@@ -172,9 +188,6 @@ namespace EtgMultiplayer
                 return lines;
             return TickSectionDetailLineBudget;
         }
-        private long tickSectionDetailLines;
-        // 出窗口时的行缓冲（复用，避免每行一个 StringBuilder；`ToString()` 每行一次不可避免）。
-        private readonly StringBuilder tickSectionLine = new StringBuilder(256);
 
         // ---- world 段（#272m / C2-c；默认关：ETGM_TICK_WORLD=1 才启用） --------------------
         // session|tail 的 slot、名字表、明细预算与 `worst=` 语义独立：这里是
@@ -207,12 +220,6 @@ namespace EtgMultiplayer
         private const int WorldTickSectionBuckets = 96;
         private const double WorldTickSectionBucketMs = 0.25;
         private const int WorldTickDetailLineBudget = 400;   // 19 行/窗 ⇒ 21 窗；独立于既有预算
-        private readonly long[] worldTickSamples = new long[WorldTickSlotCount];
-        private readonly long[] worldTickTicks = new long[WorldTickSlotCount];
-        private readonly long[] worldTickMaxTicks = new long[WorldTickSlotCount];
-        private readonly long[] worldTickHistogram = new long[WorldTickSlotCount * WorldTickSectionBuckets];
-        private long worldTickDetailLines;
-        private readonly StringBuilder worldTickLine = new StringBuilder(256);
         private static readonly string[] worldSlotNames = new string[]
         {
             "world:TickBossAssemblies", "world:TickRoomPresentation", "world:TickEnvironment",
@@ -236,25 +243,25 @@ namespace EtgMultiplayer
             if (slot < 0 || slot >= WorldTickSlotCount) return;
             long delta = now - startTicks;
             if (delta < 0L) delta = 0L;
-            worldTickSamples[slot]++;
-            worldTickTicks[slot] += delta;
-            if (delta > worldTickMaxTicks[slot]) worldTickMaxTicks[slot] = delta;
+            tickTail.worldTickSamples[slot]++;
+            tickTail.worldTickTicks[slot] += delta;
+            if (delta > tickTail.worldTickMaxTicks[slot]) tickTail.worldTickMaxTicks[slot] = delta;
             int bucket = (int)(TickSectionMs(delta) / WorldTickSectionBucketMs);
             if (bucket < 0) bucket = 0;
             if (bucket >= WorldTickSectionBuckets) bucket = WorldTickSectionBuckets - 1;
-            worldTickHistogram[slot * WorldTickSectionBuckets + bucket]++;
+            tickTail.worldTickHistogram[slot * WorldTickSectionBuckets + bucket]++;
         }
 
         private double WorldTickQuantile(int slot, double quantile)
         {
-            long total = worldTickSamples[slot];
+            long total = tickTail.worldTickSamples[slot];
             if (total <= 0L) return 0.0;
             long target = (long)Math.Ceiling(total * quantile);
             long seen = 0L;
             int offset = slot * WorldTickSectionBuckets;
             for (int i = 0; i < WorldTickSectionBuckets; i++)
             {
-                seen += worldTickHistogram[offset + i];
+                seen += tickTail.worldTickHistogram[offset + i];
                 if (seen >= target) return i * WorldTickSectionBucketMs;
             }
             return (WorldTickSectionBuckets - 1) * WorldTickSectionBucketMs;
@@ -270,16 +277,16 @@ namespace EtgMultiplayer
             int worst = -1;
             for (int i = 0; i < WorldTickSlotCount; i++)
             {
-                long ticks = worldTickTicks[i];
+                long ticks = tickTail.worldTickTicks[i];
                 worldTicks += ticks;
-                if (worldTickSamples[i] > 0L) active++;
-                if (worst < 0 || ticks > worldTickTicks[worst]) worst = i;
+                if (tickTail.worldTickSamples[i] > 0L) active++;
+                if (worst < 0 || ticks > tickTail.worldTickTicks[worst]) worst = i;
             }
             double worldTickMs = TickSectionMs(worldTicks);
             double worldPhaseMs = TickSectionPhaseMs("world");
-            bool detail = worldTickDetailLines + (WorldTickSlotCount + 1) <= WorldTickDetailLineBudget;
-            worldTickLine.Length = 0;
-            worldTickLine.Append("TICKSW window=")
+            bool detail = tickTail.worldTickDetailLines + (WorldTickSlotCount + 1) <= WorldTickDetailLineBudget;
+            tickTail.worldTickLine.Length = 0;
+            tickTail.worldTickLine.Append("TICKSW window=")
                 .Append(window.ToString("0.0", CultureInfo.InvariantCulture)).Append('s')
                 .Append(" role=").Append(IsClient ? "client" : "host")
                 .Append(" frames=").Append(profileFrames)
@@ -288,32 +295,32 @@ namespace EtgMultiplayer
                 .Append("ms worldPhase=").Append(worldPhaseMs.ToString("0.0", CultureInfo.InvariantCulture))
                 .Append("ms residualW=").Append((worldPhaseMs - worldTickMs).ToString("0.0", CultureInfo.InvariantCulture))
                 .Append("ms active=").Append(active).Append('/').Append(WorldTickSlotCount);
-            if (worst >= 0 && worldTickSamples[worst] > 0L)
-                worldTickLine.Append(" worstW=").Append(worldSlotNames[worst])
-                    .Append(" avg=").Append((TickSectionMs(worldTickTicks[worst])
-                        / worldTickSamples[worst]).ToString("0.000", CultureInfo.InvariantCulture))
+            if (worst >= 0 && tickTail.worldTickSamples[worst] > 0L)
+                tickTail.worldTickLine.Append(" worstW=").Append(worldSlotNames[worst])
+                    .Append(" avg=").Append((TickSectionMs(tickTail.worldTickTicks[worst])
+                        / tickTail.worldTickSamples[worst]).ToString("0.000", CultureInfo.InvariantCulture))
                     .Append("ms share=").Append((worldTicks > 0L
-                        ? worldTickTicks[worst] * 100.0 / worldTicks : 0.0)
+                        ? tickTail.worldTickTicks[worst] * 100.0 / worldTicks : 0.0)
                         .ToString("0.0", CultureInfo.InvariantCulture)).Append('%');
-            LogBoth(worldTickLine.ToString());
+            LogBoth(tickTail.worldTickLine.ToString());
             if (!detail) return;
-            worldTickDetailLines += WorldTickSlotCount + 1;
+            tickTail.worldTickDetailLines += WorldTickSlotCount + 1;
             for (int i = 0; i < WorldTickSlotCount; i++)
             {
-                long samples = worldTickSamples[i];
-                double avgMs = samples > 0L ? TickSectionMs(worldTickTicks[i]) / samples : 0.0;
-                double share = worldTicks > 0L ? worldTickTicks[i] * 100.0 / worldTicks : 0.0;
-                worldTickLine.Length = 0;
-                worldTickLine.Append("TICKSW  ").Append(worldSlotNames[i])
+                long samples = tickTail.worldTickSamples[i];
+                double avgMs = samples > 0L ? TickSectionMs(tickTail.worldTickTicks[i]) / samples : 0.0;
+                double share = worldTicks > 0L ? tickTail.worldTickTicks[i] * 100.0 / worldTicks : 0.0;
+                tickTail.worldTickLine.Length = 0;
+                tickTail.worldTickLine.Append("TICKSW  ").Append(worldSlotNames[i])
                     .Append(" n=").Append(samples)
                     .Append(" p50=").Append(WorldTickQuantile(i, 0.5).ToString("0.00", CultureInfo.InvariantCulture))
                     .Append("ms p95=").Append(WorldTickQuantile(i, 0.95).ToString("0.00", CultureInfo.InvariantCulture))
-                    .Append("ms max=").Append(TickSectionMs(worldTickMaxTicks[i])
+                    .Append("ms max=").Append(TickSectionMs(tickTail.worldTickMaxTicks[i])
                         .ToString("0.00", CultureInfo.InvariantCulture))
                     .Append("ms avg=").Append(avgMs.ToString("0.000", CultureInfo.InvariantCulture))
                     .Append("ms share=").Append(share.ToString("0.0", CultureInfo.InvariantCulture))
                     .Append('%');
-                LogBoth(worldTickLine.ToString());
+                LogBoth(tickTail.worldTickLine.ToString());
             }
         }
 
@@ -324,7 +331,7 @@ namespace EtgMultiplayer
         // **不被计入任何 slot**：它们落在 residual 里，由汇总行显式给出。
         private long TickSectionBegin()
         {
-            return TickSectionBegin(out tickSectionHeapStart);
+            return TickSectionBegin(out tickTail.tickSectionHeapStart);
         }
 
         private long TickSectionBegin(out long heapStart)
@@ -335,13 +342,13 @@ namespace EtgMultiplayer
                 long probeStart = profileClock.ElapsedTicks;
                 heapStart = GC.GetTotalMemory(false);
                 long startTicks = profileClock.ElapsedTicks;
-                tickSectionHeapProbeTicks += startTicks - probeStart;
-                tickSectionHeapReads++;
-                if (tickSectionHeapFirstFrame < 0) tickSectionHeapFirstFrame = Time.frameCount;
-                if (tickSectionHeapLastFrame != Time.frameCount)
+                tickTail.tickSectionHeapProbeTicks += startTicks - probeStart;
+                tickTail.tickSectionHeapReads++;
+                if (tickTail.tickSectionHeapFirstFrame < 0) tickTail.tickSectionHeapFirstFrame = Time.frameCount;
+                if (tickTail.tickSectionHeapLastFrame != Time.frameCount)
                 {
-                    tickSectionHeapLastFrame = Time.frameCount;
-                    tickSectionHeapFrames++;
+                    tickTail.tickSectionHeapLastFrame = Time.frameCount;
+                    tickTail.tickSectionHeapFrames++;
                 }
                 return startTicks;
             }
@@ -351,7 +358,7 @@ namespace EtgMultiplayer
 
         private void TickSectionEnd(int slot, long startTicks)
         {
-            TickSectionEnd(slot, startTicks, tickSectionHeapStart);
+            TickSectionEnd(slot, startTicks, tickTail.tickSectionHeapStart);
         }
 
         private void TickSectionEnd(int slot, long startTicks, long heapStart)
@@ -362,22 +369,22 @@ namespace EtgMultiplayer
             if (tickSectionAllocEnabled)
             {
                 long heapEnd = GC.GetTotalMemory(false);
-                tickSectionHeapProbeTicks += profileClock.ElapsedTicks - now;
-                tickSectionHeapReads++;
+                tickTail.tickSectionHeapProbeTicks += profileClock.ElapsedTicks - now;
+                tickTail.tickSectionHeapReads++;
                 long heapDelta = heapEnd - heapStart;
-                tickSectionHeapSigned[slot] += heapDelta;
-                if (heapDelta < 0L) tickSectionHeapNegativeCalls[slot]++;
-                else tickSectionHeapPositive[slot] += heapDelta;
+                tickTail.tickSectionHeapSigned[slot] += heapDelta;
+                if (heapDelta < 0L) tickTail.tickSectionHeapNegativeCalls[slot]++;
+                else tickTail.tickSectionHeapPositive[slot] += heapDelta;
             }
             long delta = now - startTicks;
             if (delta < 0L) delta = 0L;
-            tickSectionSamples[slot]++;
-            tickSectionTicks[slot] += delta;
-            if (delta > tickSectionMaxTicks[slot]) tickSectionMaxTicks[slot] = delta;
+            tickTail.tickSectionSamples[slot]++;
+            tickTail.tickSectionTicks[slot] += delta;
+            if (delta > tickTail.tickSectionMaxTicks[slot]) tickTail.tickSectionMaxTicks[slot] = delta;
             int bucket = (int)(TickSectionMs(delta) / TickSectionBucketMs);
             if (bucket < 0) bucket = 0;
             if (bucket >= TickSectionBuckets) bucket = TickSectionBuckets - 1;
-            tickSectionHistogram[slot * TickSectionBuckets + bucket]++;
+            tickTail.tickSectionHistogram[slot * TickSectionBuckets + bucket]++;
         }
 
         // 与既有相位完全同一口径：`ProfileSeconds(ticks) * 1000`（见 `ProfileMark`）。
@@ -389,14 +396,14 @@ namespace EtgMultiplayer
         // 与 `PerfQuantile` 同一取法：ceil(n*q) 后按桶累加，桶宽 0.25ms。
         private double TickSectionQuantile(int slot, double quantile)
         {
-            long total = tickSectionSamples[slot];
+            long total = tickTail.tickSectionSamples[slot];
             if (total <= 0L) return 0.0;
             long target = (long)Math.Ceiling(total * quantile);
             long seen = 0L;
             int offset = slot * TickSectionBuckets;
             for (int i = 0; i < TickSectionBuckets; i++)
             {
-                seen += tickSectionHistogram[offset + i];
+                seen += tickTail.tickSectionHistogram[offset + i];
                 if (seen >= target) return i * TickSectionBucketMs;
             }
             return (TickSectionBuckets - 1) * TickSectionBucketMs;
@@ -417,21 +424,21 @@ namespace EtgMultiplayer
             int worst = -1;
             for (int i = 0; i < TickSlotCount; i++)
             {
-                long ticks = tickSectionTicks[i];
+                long ticks = tickTail.tickSectionTicks[i];
                 if (i < TickSlotSessionCount) sessionTicks += ticks;
                 else tailTicks += ticks;
-                if (tickSectionSamples[i] > 0L) active++;
-                if (worst < 0 || ticks > tickSectionTicks[worst]) worst = i;
+                if (tickTail.tickSectionSamples[i] > 0L) active++;
+                if (worst < 0 || ticks > tickTail.tickSectionTicks[worst]) worst = i;
             }
             long allTicks = sessionTicks + tailTicks;
             double sessionMs = TickSectionMs(sessionTicks);
             double tailMs = TickSectionMs(tailTicks);
             double sessionPhaseMs = TickSectionPhaseMs("session");
             double tailPhaseMs = TickSectionPhaseMs("tail");
-            bool detail = tickSectionDetailLines + (TickSlotCount + 1)
+            bool detail = tickTail.tickSectionDetailLines + (TickSlotCount + 1)
                 + (tickSectionAllocEnabled ? TickSectionSlotCount - TickSlotCount : 0) <= tickSectionDetailLineBudget;
-            tickSectionLine.Length = 0;
-            tickSectionLine.Append("TICKS window=")
+            tickTail.tickSectionLine.Length = 0;
+            tickTail.tickSectionLine.Append("TICKS window=")
                 .Append(window.ToString("0.0", CultureInfo.InvariantCulture)).Append('s')
                 .Append(" role=").Append(IsClient ? "client" : "host")
                 .Append(" frames=").Append(profileFrames)
@@ -443,12 +450,12 @@ namespace EtgMultiplayer
                 .Append("ms residual=").Append((sessionPhaseMs + tailPhaseMs - sessionMs - tailMs)
                     .ToString("0.0", CultureInfo.InvariantCulture))
                 .Append("ms active=").Append(active).Append('/').Append(TickSlotCount);
-            if (worst >= 0 && tickSectionSamples[worst] > 0L && tickSectionNames[worst] != null)
-                tickSectionLine.Append(" worst=").Append(tickSectionNames[worst])
-                    .Append(" avg=").Append((TickSectionMs(tickSectionTicks[worst])
-                        / tickSectionSamples[worst]).ToString("0.000", CultureInfo.InvariantCulture))
+            if (worst >= 0 && tickTail.tickSectionSamples[worst] > 0L && tickSectionNames[worst] != null)
+                tickTail.tickSectionLine.Append(" worst=").Append(tickSectionNames[worst])
+                    .Append(" avg=").Append((TickSectionMs(tickTail.tickSectionTicks[worst])
+                        / tickTail.tickSectionSamples[worst]).ToString("0.000", CultureInfo.InvariantCulture))
                     .Append("ms share=").Append((allTicks > 0L
-                        ? tickSectionTicks[worst] * 100.0 / allTicks : 0.0)
+                        ? tickTail.tickSectionTicks[worst] * 100.0 / allTicks : 0.0)
                         .ToString("0.0", CultureInfo.InvariantCulture)).Append('%');
             if (tickSectionAllocEnabled)
             {
@@ -460,95 +467,95 @@ namespace EtgMultiplayer
                 long preTicks = 0L;
                 for (int slotIndex = 0; slotIndex < TickSectionNonNestedSlotCount; slotIndex++)
                 {
-                    heapPositive += tickSectionHeapPositive[slotIndex];
-                    heapSigned += tickSectionHeapSigned[slotIndex];
-                    heapNegativeCalls += tickSectionHeapNegativeCalls[slotIndex];
-                    heapCalls += tickSectionSamples[slotIndex];
-                    if (tickSectionHeapPositive[slotIndex] > tickSectionHeapPositive[heapWorst]) heapWorst = slotIndex;
-                    if (slotIndex >= TickSlotCount) preTicks += tickSectionTicks[slotIndex];
+                    heapPositive += tickTail.tickSectionHeapPositive[slotIndex];
+                    heapSigned += tickTail.tickSectionHeapSigned[slotIndex];
+                    heapNegativeCalls += tickTail.tickSectionHeapNegativeCalls[slotIndex];
+                    heapCalls += tickTail.tickSectionSamples[slotIndex];
+                    if (tickTail.tickSectionHeapPositive[slotIndex] > tickTail.tickSectionHeapPositive[heapWorst]) heapWorst = slotIndex;
+                    if (slotIndex >= TickSlotCount) preTicks += tickTail.tickSectionTicks[slotIndex];
                 }
-                double frameDivisor = tickSectionHeapFrames > 0L ? tickSectionHeapFrames : 1;
-                tickSectionLine.Append(" heap=net-used t=")
+                double frameDivisor = tickTail.tickSectionHeapFrames > 0L ? tickTail.tickSectionHeapFrames : 1;
+                tickTail.tickSectionLine.Append(" heap=net-used t=")
                     .Append(Time.realtimeSinceStartup.ToString("0.000", CultureInfo.InvariantCulture))
-                    .Append(" firstFrame=").Append(tickSectionHeapFirstFrame)
+                    .Append(" firstFrame=").Append(tickTail.tickSectionHeapFirstFrame)
                     .Append(" frame=").Append(Time.frameCount)
                     .Append(" preTick=").Append(TickSectionMs(preTicks).ToString("0.0", CultureInfo.InvariantCulture)).Append("ms")
                     .Append(" netPosKB/f=").Append((heapPositive / 1024.0 / frameDivisor).ToString("0.000", CultureInfo.InvariantCulture))
                     .Append(" netKB/f=").Append((heapSigned / 1024.0 / frameDivisor).ToString("0.000", CultureInfo.InvariantCulture))
                     .Append(" negCalls=").Append(heapNegativeCalls)
-                    .Append(" heapFrames=").Append(tickSectionHeapFrames)
+                    .Append(" heapFrames=").Append(tickTail.tickSectionHeapFrames)
                     .Append(" heapCalls=").Append(heapCalls)
-                    .Append(" nestedCalls=").Append(tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
-                    .Append(" heapReads=").Append(tickSectionHeapReads)
-                    .Append(" heapProbeMs=").Append(TickSectionMs(tickSectionHeapProbeTicks).ToString("0.000", CultureInfo.InvariantCulture))
+                    .Append(" nestedCalls=").Append(tickTail.tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
+                    .Append(" heapReads=").Append(tickTail.tickSectionHeapReads)
+                    .Append(" heapProbeMs=").Append(TickSectionMs(tickTail.tickSectionHeapProbeTicks).ToString("0.000", CultureInfo.InvariantCulture))
                     .Append(" netWorst=").Append(heapWorst < TickSlotCount ? tickSectionNames[heapWorst]
                         : preTickSectionNames[heapWorst - TickSlotCount]);
             }
-            LogBoth(tickSectionLine.ToString());
+            LogBoth(tickTail.tickSectionLine.ToString());
             if (!detail) return;
-            tickSectionDetailLines += TickSlotCount + 1;
+            tickTail.tickSectionDetailLines += TickSlotCount + 1;
             for (int i = 0; i < TickSlotCount; i++)
             {
                 if (tickSectionNames[i] == null) continue;
-                long samples = tickSectionSamples[i];
-                double avgMs = samples > 0L ? TickSectionMs(tickSectionTicks[i]) / samples : 0.0;
-                double share = allTicks > 0L ? tickSectionTicks[i] * 100.0 / allTicks : 0.0;
-                tickSectionLine.Length = 0;
-                tickSectionLine.Append("TICKS   ").Append(tickSectionNames[i])
+                long samples = tickTail.tickSectionSamples[i];
+                double avgMs = samples > 0L ? TickSectionMs(tickTail.tickSectionTicks[i]) / samples : 0.0;
+                double share = allTicks > 0L ? tickTail.tickSectionTicks[i] * 100.0 / allTicks : 0.0;
+                tickTail.tickSectionLine.Length = 0;
+                tickTail.tickSectionLine.Append("TICKS   ").Append(tickSectionNames[i])
                     .Append(" n=").Append(samples)
                     .Append(" p50=").Append(TickSectionQuantile(i, 0.5).ToString("0.00", CultureInfo.InvariantCulture))
                     .Append("ms p95=").Append(TickSectionQuantile(i, 0.95).ToString("0.00", CultureInfo.InvariantCulture))
-                    .Append("ms max=").Append(TickSectionMs(tickSectionMaxTicks[i])
+                    .Append("ms max=").Append(TickSectionMs(tickTail.tickSectionMaxTicks[i])
                         .ToString("0.00", CultureInfo.InvariantCulture))
                     .Append("ms avg=").Append(avgMs.ToString("0.000", CultureInfo.InvariantCulture))
                     .Append("ms share=").Append(share.ToString("0.0", CultureInfo.InvariantCulture))
                     .Append('%');
                 if (tickSectionAllocEnabled) AppendTickSectionHeap(i);
-                LogBoth(tickSectionLine.ToString());
+                LogBoth(tickTail.tickSectionLine.ToString());
             }
             if (!tickSectionAllocEnabled) return;
-            tickSectionDetailLines += TickSectionSlotCount - TickSlotCount;
+            tickTail.tickSectionDetailLines += TickSectionSlotCount - TickSlotCount;
             for (int slotIndex = TickSlotCount; slotIndex < TickSectionNonNestedSlotCount; slotIndex++)
             {
-                long samples = tickSectionSamples[slotIndex];
-                tickSectionLine.Length = 0;
-                tickSectionLine.Append("TICKS   ").Append(preTickSectionNames[slotIndex - TickSlotCount])
+                long samples = tickTail.tickSectionSamples[slotIndex];
+                tickTail.tickSectionLine.Length = 0;
+                tickTail.tickSectionLine.Append("TICKS   ").Append(preTickSectionNames[slotIndex - TickSlotCount])
                     .Append(" n=").Append(samples)
                     .Append(" p50=").Append(TickSectionQuantile(slotIndex, 0.5).ToString("0.00", CultureInfo.InvariantCulture))
                     .Append("ms p95=").Append(TickSectionQuantile(slotIndex, 0.95).ToString("0.00", CultureInfo.InvariantCulture))
-                    .Append("ms max=").Append(TickSectionMs(tickSectionMaxTicks[slotIndex]).ToString("0.00", CultureInfo.InvariantCulture))
-                    .Append("ms avg=").Append((samples > 0L ? TickSectionMs(tickSectionTicks[slotIndex]) / samples : 0.0)
+                    .Append("ms max=").Append(TickSectionMs(tickTail.tickSectionMaxTicks[slotIndex]).ToString("0.00", CultureInfo.InvariantCulture))
+                    .Append("ms avg=").Append((samples > 0L ? TickSectionMs(tickTail.tickSectionTicks[slotIndex]) / samples : 0.0)
                         .ToString("0.000", CultureInfo.InvariantCulture)).Append("ms scope=pre");
                 AppendTickSectionHeap(slotIndex);
-                LogBoth(tickSectionLine.ToString());
+                LogBoth(tickTail.tickSectionLine.ToString());
             }
-            tickSectionLine.Length = 0;
-            tickSectionLine.Append("TICKS   nested:CheckpointLayoutHash n=")
-                .Append(tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
+            tickTail.tickSectionLine.Length = 0;
+            tickTail.tickSectionLine.Append("TICKS   nested:CheckpointLayoutHash n=")
+                .Append(tickTail.tickSectionSamples[TickAllocSlotCheckpointLayoutHash])
                 .Append(" p50=").Append(TickSectionQuantile(TickAllocSlotCheckpointLayoutHash, 0.5)
                     .ToString("0.00", CultureInfo.InvariantCulture))
                 .Append("ms p95=").Append(TickSectionQuantile(TickAllocSlotCheckpointLayoutHash, 0.95)
                     .ToString("0.00", CultureInfo.InvariantCulture))
-                .Append("ms max=").Append(TickSectionMs(tickSectionMaxTicks[TickAllocSlotCheckpointLayoutHash])
+                .Append("ms max=").Append(TickSectionMs(tickTail.tickSectionMaxTicks[TickAllocSlotCheckpointLayoutHash])
                     .ToString("0.00", CultureInfo.InvariantCulture))
-                .Append("ms avg=").Append((tickSectionSamples[TickAllocSlotCheckpointLayoutHash] > 0L
-                    ? TickSectionMs(tickSectionTicks[TickAllocSlotCheckpointLayoutHash])
-                        / tickSectionSamples[TickAllocSlotCheckpointLayoutHash] : 0.0)
+                .Append("ms avg=").Append((tickTail.tickSectionSamples[TickAllocSlotCheckpointLayoutHash] > 0L
+                    ? TickSectionMs(tickTail.tickSectionTicks[TickAllocSlotCheckpointLayoutHash])
+                        / tickTail.tickSectionSamples[TickAllocSlotCheckpointLayoutHash] : 0.0)
                     .ToString("0.000", CultureInfo.InvariantCulture))
                 .Append("ms scope=nested parent=sess:TickSession");
             AppendTickSectionHeap(TickAllocSlotCheckpointLayoutHash);
-            LogBoth(tickSectionLine.ToString());
+            LogBoth(tickTail.tickSectionLine.ToString());
         }
 
         private void AppendTickSectionHeap(int slot)
         {
-            double calls = tickSectionSamples[slot] > 0L ? tickSectionSamples[slot] : 1;
-            double frames = tickSectionHeapFrames > 0L ? tickSectionHeapFrames : 1;
-            tickSectionLine.Append(" netPosKB/call=")
-                .Append((tickSectionHeapPositive[slot] / 1024.0 / calls).ToString("0.000", CultureInfo.InvariantCulture))
-                .Append(" netPosKB/f=").Append((tickSectionHeapPositive[slot] / 1024.0 / frames).ToString("0.000", CultureInfo.InvariantCulture))
-                .Append(" netKB/f=").Append((tickSectionHeapSigned[slot] / 1024.0 / frames).ToString("0.000", CultureInfo.InvariantCulture))
-                .Append(" negCalls=").Append(tickSectionHeapNegativeCalls[slot]);
+            double calls = tickTail.tickSectionSamples[slot] > 0L ? tickTail.tickSectionSamples[slot] : 1;
+            double frames = tickTail.tickSectionHeapFrames > 0L ? tickTail.tickSectionHeapFrames : 1;
+            tickTail.tickSectionLine.Append(" netPosKB/call=")
+                .Append((tickTail.tickSectionHeapPositive[slot] / 1024.0 / calls).ToString("0.000", CultureInfo.InvariantCulture))
+                .Append(" netPosKB/f=").Append((tickTail.tickSectionHeapPositive[slot] / 1024.0 / frames).ToString("0.000", CultureInfo.InvariantCulture))
+                .Append(" netKB/f=").Append((tickTail.tickSectionHeapSigned[slot] / 1024.0 / frames).ToString("0.000", CultureInfo.InvariantCulture))
+                .Append(" negCalls=").Append(tickTail.tickSectionHeapNegativeCalls[slot]);
         }
 
         // 既有 `ProfileMark` 聚合相位的窗口值（秒 -> ms）；未记录时为 0。
@@ -563,27 +570,27 @@ namespace EtgMultiplayer
         {
             for (int i = 0; i < TickSectionSlotCount; i++)
             {
-                tickSectionSamples[i] = 0L;
-                tickSectionTicks[i] = 0L;
-                tickSectionMaxTicks[i] = 0L;
-                tickSectionHeapPositive[i] = 0L;
-                tickSectionHeapSigned[i] = 0L;
-                tickSectionHeapNegativeCalls[i] = 0L;
+                tickTail.tickSectionSamples[i] = 0L;
+                tickTail.tickSectionTicks[i] = 0L;
+                tickTail.tickSectionMaxTicks[i] = 0L;
+                tickTail.tickSectionHeapPositive[i] = 0L;
+                tickTail.tickSectionHeapSigned[i] = 0L;
+                tickTail.tickSectionHeapNegativeCalls[i] = 0L;
             }
-            tickSectionHeapProbeTicks = 0L;
-            tickSectionHeapReads = 0L;
-            tickSectionHeapFirstFrame = -1;
-            tickSectionHeapLastFrame = -1;
-            tickSectionHeapFrames = 0L;
-            Array.Clear(tickSectionHistogram, 0, tickSectionHistogram.Length);
+            tickTail.tickSectionHeapProbeTicks = 0L;
+            tickTail.tickSectionHeapReads = 0L;
+            tickTail.tickSectionHeapFirstFrame = -1;
+            tickTail.tickSectionHeapLastFrame = -1;
+            tickTail.tickSectionHeapFrames = 0L;
+            Array.Clear(tickTail.tickSectionHistogram, 0, tickTail.tickSectionHistogram.Length);
             if (!worldTickSectionEnabled) return;
             for (int i = 0; i < WorldTickSlotCount; i++)
             {
-                worldTickSamples[i] = 0L;
-                worldTickTicks[i] = 0L;
-                worldTickMaxTicks[i] = 0L;
+                tickTail.worldTickSamples[i] = 0L;
+                tickTail.worldTickTicks[i] = 0L;
+                tickTail.worldTickMaxTicks[i] = 0L;
             }
-            Array.Clear(worldTickHistogram, 0, worldTickHistogram.Length);
+            Array.Clear(tickTail.worldTickHistogram, 0, tickTail.worldTickHistogram.Length);
         }
     }
 }

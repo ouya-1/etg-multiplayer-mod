@@ -20,7 +20,15 @@ namespace EtgMultiplayer
         private int clientGenAuthorityFloor = -1;
         private uint clientGenAuthorityEpoch;
         private long genAuthorityOverrides;
-        private long genAuthorityMisses;
+        private sealed class GenerationAuthorityTailState
+        {
+            internal long genAuthorityMisses;
+            internal string hostGenAuthorityEncoded;
+            internal int hostGenAuthorityKeys;
+            internal int hostGenAuthorityCursor;
+            internal float hostGenAuthorityNextSend;
+        }
+        private readonly GenerationAuthorityTailState generationAuthorityTailState = new GenerationAuthorityTailState();
         private const int GenAuthorityMissLogCap = 32;
         private int genAuthorityMissLogged;
         private bool generationAssemblyOpen;
@@ -68,7 +76,7 @@ namespace EtgMultiplayer
                 value = found;
                 return true;
             }
-            genAuthorityMisses++;
+            generationAuthorityTailState.genAuthorityMisses++;
             if (genAuthorityMissLogged < GenAuthorityMissLogCap)
             {
                 genAuthorityMissLogged++;
@@ -101,16 +109,14 @@ namespace EtgMultiplayer
             clientGenAuthFirstChunkAt = -1f;
             clientGenAuthorityWaitStartFloor = -1;
             clientGenAuthorityWaitStartAt = 0f;
-            hostGenAuthorityEncoded = null;
+            generationAuthorityTailState.hostGenAuthorityEncoded = null;
             hostGenAuthorityBytes = hostGenAuthorityDigest = null;
             hostGenAuthorityFloor = -1;
             hostGenAuthorityEpoch = 0u;
         }
 
         // ---- 主机侧：本层生成输入快照的捕获与待下发缓存 ----
-        private string hostGenAuthorityEncoded;
         private int hostGenAuthorityFloor = -1;
-        private int hostGenAuthorityKeys;
 
         // ================= 快照分片下发（MsgGenAuthority 0xAE，host→all，floor scope） =================
         // floor scope 由 `WireProtocol.ScopeOf` 对未列出类型的默认分支给出，**无需改协议表**。
@@ -124,8 +130,6 @@ namespace EtgMultiplayer
         // 主机：本层快照的轮发状态。
         private byte[] hostGenAuthorityBytes;
         private byte[] hostGenAuthorityDigest;
-        private int hostGenAuthorityCursor;
-        private float hostGenAuthorityNextSend;
         private uint hostGenAuthorityEpoch;
         private BepInEx.Configuration.ConfigEntry<bool> cfgBoundedGenAuthority;
 
@@ -170,15 +174,15 @@ namespace EtgMultiplayer
             Dictionary<string, string> snapshot = new Dictionary<string, string>(hostAssemblyReads);
             snapshot[DungeonLayoutKey] = Convert.ToBase64String(hostDungeonLayout);
             snapshot[GenerationSpiceKey] = generationSpiceStage.ToString(CultureInfo.InvariantCulture);
-            hostGenAuthorityEncoded = EncodeGenAuthoritySnapshot(snapshot);
+            generationAuthorityTailState.hostGenAuthorityEncoded = EncodeGenAuthoritySnapshot(snapshot);
             hostGenAuthorityFloor = floor;
-            hostGenAuthorityKeys = hostAssemblyReads.Count;
-            hostGenAuthorityBytes = Encoding.UTF8.GetBytes(hostGenAuthorityEncoded ?? "");
+            generationAuthorityTailState.hostGenAuthorityKeys = hostAssemblyReads.Count;
+            hostGenAuthorityBytes = Encoding.UTF8.GetBytes(generationAuthorityTailState.hostGenAuthorityEncoded ?? "");
             hostGenAuthorityDigest = ComputeGenAuthSha256(hostGenAuthorityBytes);
             hostGenAuthorityEpoch = sessionEpoch;
-            hostGenAuthorityCursor = 0;
-            hostGenAuthorityNextSend = 0f;
-            LogBoth("GENAUTH-CAPTURE floor=" + floor + " keys=" + hostGenAuthorityKeys
+            generationAuthorityTailState.hostGenAuthorityCursor = 0;
+            generationAuthorityTailState.hostGenAuthorityNextSend = 0f;
+            LogBoth("GENAUTH-CAPTURE floor=" + floor + " keys=" + generationAuthorityTailState.hostGenAuthorityKeys
                 + " bytes=" + hostGenAuthorityBytes.Length + " inputs=[" + (inputs ?? "?") + "]");
         }
 
@@ -194,8 +198,8 @@ namespace EtgMultiplayer
                 || hostGenAuthorityBytes.Length == 0 || hostGenAuthorityFloor != hostFloorCounter
                 || hostGenAuthorityEpoch != sessionEpoch) return;
             float now = Time.unscaledTime;
-            if (now < hostGenAuthorityNextSend) return;
-            hostGenAuthorityNextSend = now + 0.1f;
+            if (now < generationAuthorityTailState.hostGenAuthorityNextSend) return;
+            generationAuthorityTailState.hostGenAuthorityNextSend = now + 0.1f;
             int waiting = 0;
             foreach (Peer peer in peers.Values)
                 if (GenAuthorityPeerWaiting(peer)) waiting++;
@@ -251,15 +255,15 @@ namespace EtgMultiplayer
                 if (peer.assignedSlot > 0 && (peer.layoutFloor != hostFloorCounter || peer.layoutHash == 0u))
                 { waiting = true; break; }
             if (!waiting) return;
-            if (Time.unscaledTime < hostGenAuthorityNextSend) return;
-            hostGenAuthorityNextSend = Time.unscaledTime + 0.1f;
+            if (Time.unscaledTime < generationAuthorityTailState.hostGenAuthorityNextSend) return;
+            generationAuthorityTailState.hostGenAuthorityNextSend = Time.unscaledTime + 0.1f;
             int chunks = (hostGenAuthorityBytes.Length + GenAuthorityChunkBytes - 1) / GenAuthorityChunkBytes;
             int budget = Math.Min(24, chunks);
             for (int i = 0; i < budget; i++)
             {
-                BroadcastWorldPacket(BuildGenAuthorityPacket(hostGenAuthorityCursor));
-                hostGenAuthorityCursor += GenAuthorityChunkBytes;
-                if (hostGenAuthorityCursor >= hostGenAuthorityBytes.Length) hostGenAuthorityCursor = 0;
+                BroadcastWorldPacket(BuildGenAuthorityPacket(generationAuthorityTailState.hostGenAuthorityCursor));
+                generationAuthorityTailState.hostGenAuthorityCursor += GenAuthorityChunkBytes;
+                if (generationAuthorityTailState.hostGenAuthorityCursor >= hostGenAuthorityBytes.Length) generationAuthorityTailState.hostGenAuthorityCursor = 0;
             }
         }
 

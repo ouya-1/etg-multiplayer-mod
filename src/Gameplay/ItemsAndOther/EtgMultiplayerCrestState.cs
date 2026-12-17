@@ -38,10 +38,15 @@ namespace EtgMultiplayer
         private const int CrestDoorCapacity = 64;
         // Native one-shot ownership survives a network reset within the same dungeon.
         private static readonly List<CrestDoorBinding> crestDoorBindings = new List<CrestDoorBinding>();
-        private readonly List<CrestDoorTerminal> crestDoorTerminals = new List<CrestDoorTerminal>();
-        private uint crestDoorSequence, crestDoorResetSerial;
-        private float crestDoorClock, crestDoorPublishAt;
-        private int crestDoorCursor;
+        private sealed class CrestStateTailState
+        {
+            public readonly List<CrestDoorTerminal> crestDoorTerminals = new List<CrestDoorTerminal>();
+            public uint crestDoorSequence, crestDoorResetSerial;
+            public float crestDoorClock, crestDoorPublishAt;
+            public int crestDoorCursor;
+        }
+
+        private readonly CrestStateTailState crestStateTailState = new CrestStateTailState();
         // Active only during one native MoveNext, never across a coroutine yield.
         private static List<CrestDoorOffering> crestDoorOfferingScope;
 
@@ -176,7 +181,7 @@ namespace EtgMultiplayer
             public CrestDoorOpenObserver(EtgMultiplayerPlugin owner, CrestDoorBinding binding, IEnumerator native)
             {
                 this.owner = owner; this.binding = binding; this.native = native;
-                epoch = owner.sessionEpoch; resetSerial = owner.crestDoorResetSerial;
+                epoch = owner.sessionEpoch; resetSerial = owner.crestStateTailState.crestDoorResetSerial;
                 floor = owner.IsClient ? owner.myFloor : owner.hostFloorCounter;
                 offering = binding.queued ? binding.offering : null;
             }
@@ -195,7 +200,7 @@ namespace EtgMultiplayer
                     return false;
                 }
                 bool current = Instance == owner && owner.sessionStarted && owner.sessionEpoch == epoch
-                    && owner.crestDoorResetSerial == resetSerial
+                    && owner.crestStateTailState.crestDoorResetSerial == resetSerial
                     && (owner.IsClient ? owner.myFloor : owner.hostFloorCounter) == floor;
                 if (!current)
                 {
@@ -238,15 +243,15 @@ namespace EtgMultiplayer
         {
             CrestDoorEvent value;
             if (!IsClient || !CrestDoorWire.TryRead(packet, Magic, ProtocolRevision, out value)) return;
-            foreach (CrestDoorTerminal terminal in crestDoorTerminals)
+            foreach (CrestDoorTerminal terminal in crestStateTailState.crestDoorTerminals)
                 if (terminal.value.Id == value.Id)
                 {
                     if (CrestDoorWire.Supersedes(terminal.value, value)) terminal.value = value;
                     return;
                 }
-            if (crestDoorTerminals.Count < CrestDoorCapacity)
+            if (crestStateTailState.crestDoorTerminals.Count < CrestDoorCapacity)
             {
-                crestDoorTerminals.Add(new CrestDoorTerminal {
+                crestStateTailState.crestDoorTerminals.Add(new CrestDoorTerminal {
                     value = value,
                     offering = new List<CrestDoorOffering>()
                 });
@@ -256,16 +261,16 @@ namespace EtgMultiplayer
         private void TickCrestDoorStates(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady()) return;
-            crestDoorClock += dt;
+            crestStateTailState.crestDoorClock += dt;
             if (!IsClient)
             {
-                if (!hosting || crestDoorClock < crestDoorPublishAt) return;
-                crestDoorPublishAt = crestDoorClock + 0.75f;
+                if (!hosting || crestStateTailState.crestDoorClock < crestStateTailState.crestDoorPublishAt) return;
+                crestStateTailState.crestDoorPublishAt = crestStateTailState.crestDoorClock + 0.75f;
                 foreach (CrestDoorBinding binding in crestDoorBindings)
                 {
                     if (!binding.completed || binding.failed || !CrestDoorNativeFinished(binding)) continue;
-                    uint sequence = ++crestDoorSequence;
-                    if (sequence == 0) sequence = ++crestDoorSequence;
+                    uint sequence = ++crestStateTailState.crestDoorSequence;
+                    if (sequence == 0) sequence = ++crestStateTailState.crestDoorSequence;
                     Vector3 position = binding.door.transform.position;
                     BroadcastWorldPacket(CrestDoorWire.Build(Magic, ProtocolRevision, new CrestDoorEvent {
                         Id = EnvironmentId(CrestDoorWire.EnvironmentKind, binding.door),
@@ -274,13 +279,13 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            int count = Math.Min(8, crestDoorTerminals.Count);
+            int count = Math.Min(8, crestStateTailState.crestDoorTerminals.Count);
             for (int i = 0; i < count; i++)
             {
-                if (crestDoorCursor >= crestDoorTerminals.Count) crestDoorCursor = 0;
-                CrestDoorTerminal terminal = crestDoorTerminals[crestDoorCursor++];
-                if (crestDoorClock < terminal.retryAt) continue;
-                terminal.retryAt = crestDoorClock + 0.75f;
+                if (crestStateTailState.crestDoorCursor >= crestStateTailState.crestDoorTerminals.Count) crestStateTailState.crestDoorCursor = 0;
+                CrestDoorTerminal terminal = crestStateTailState.crestDoorTerminals[crestStateTailState.crestDoorCursor++];
+                if (crestStateTailState.crestDoorClock < terminal.retryAt) continue;
+                terminal.retryAt = crestStateTailState.crestDoorClock + 0.75f;
                 CrestDoorBinding binding = FindCrestDoor(terminal.value);
                 if (binding == null || binding.started || binding.failed || binding.queued || binding.requestPending
                     || (bool)CrestIsOpen.GetValue(binding.door)) continue;
@@ -315,11 +320,11 @@ namespace EtgMultiplayer
                     binding.failed = false;
                 }
             }
-            crestDoorResetSerial++;
-            crestDoorTerminals.Clear();
-            crestDoorClock = crestDoorPublishAt = 0f;
-            crestDoorCursor = 0;
-            crestDoorSequence = 0;
+            crestStateTailState.crestDoorResetSerial++;
+            crestStateTailState.crestDoorTerminals.Clear();
+            crestStateTailState.crestDoorClock = crestStateTailState.crestDoorPublishAt = 0f;
+            crestStateTailState.crestDoorCursor = 0;
+            crestStateTailState.crestDoorSequence = 0;
         }
     }
 }

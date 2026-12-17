@@ -198,7 +198,16 @@ namespace EtgMultiplayer
         // 剪贴板写不进时 ClipboardBridge 以 Win32 为准重试（Unity setter 静默不生效）。
         private dfButton networkSteamCopyButton;
         private float steamBoardCopyFeedbackUntil;
-        private bool steamRoomPageOpen;
+        private sealed class MenuTailState
+        {
+            internal bool steamRoomPageOpen;
+            internal Material networkInputMaterial;
+            internal PauseMenuController configuredPauseMenu;
+            internal float reopenNetworkMenuAt = -1f;
+            internal int addressClipboardFrame = -1;
+            internal char addressClipboardKind;
+        }
+        private readonly MenuTailState menuTailState = new MenuTailState();
         private bool steamJoining;
         private bool browserCreatingRoom;
         private bool connectionFromBrowser;
@@ -206,11 +215,9 @@ namespace EtgMultiplayer
         // Steam P2P 连接页的超时：打洞+握手+元数据校验比 IP 直连慢，20 秒后明说超时
         // （而不是像旧版那样永远显示"正在连接"）。
         private const float SteamJoinTimeoutSeconds = 20f;
-        private Material networkInputMaterial;
         private NetworkMenuView networkMenuView;
         private readonly EtgMultiplayerJoinClockCore joinClock = new EtgMultiplayerJoinClockCore();
         private int networkMenuBackFrame = -1;
-        private PauseMenuController configuredPauseMenu;
         private bool leavingSession;
 
         private void InstallNetworkMenuHooks(Harmony harmony)
@@ -280,7 +287,6 @@ namespace EtgMultiplayer
             return Mathf.Max(0.25f, Mathf.Min(screen.x / PanelDesignWidth, screen.y / PanelDesignHeight));
         }
 
-        private float reopenNetworkMenuAt = -1f;
         private bool reopenNetworkMenuAfterLeave;
 
         // Wait for the native title scene before taking over its menu.
@@ -289,7 +295,7 @@ namespace EtgMultiplayer
             if (!reopenNetworkMenuAfterLeave || !Foyer.DoMainMenu) return;
             MainMenuFoyerController menu = UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();
             if (menu == null || GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
-            if (Time.unscaledTime < reopenNetworkMenuAt) return;
+            if (Time.unscaledTime < menuTailState.reopenNetworkMenuAt) return;
             try
             {
                 if (!(bool)AccessTools.Field(typeof(MainMenuFoyerController), "Initialized").GetValue(menu)
@@ -301,12 +307,12 @@ namespace EtgMultiplayer
                 if (!revealed) return;
                 OpenNativeNetworkMenu(menu);
                 reopenNetworkMenuAfterLeave = false;
-                reopenNetworkMenuAt = -1f;
+                menuTailState.reopenNetworkMenuAt = -1f;
                 LogBoth("Returned to the multiplayer menu after leaving the session.");
             }
             catch (Exception e)
             {
-                reopenNetworkMenuAt = Time.unscaledTime + 1f;
+                menuTailState.reopenNetworkMenuAt = Time.unscaledTime + 1f;
                 LogBoth("Reopen multiplayer menu failed: " + e.Message);
             }
         }
@@ -315,7 +321,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || __instance.ExitToMainMenuButton == null) return;
-            plugin.configuredPauseMenu = __instance;
+            plugin.menuTailState.configuredPauseMenu = __instance;
             plugin.TickPauseMenuLabel();
         }
 
@@ -344,21 +350,21 @@ namespace EtgMultiplayer
 
         private void TickPauseMenuLabel()
         {
-            if (configuredPauseMenu == null || configuredPauseMenu.ExitToMainMenuButton == null) return;
+            if (menuTailState.configuredPauseMenu == null || menuTailState.configuredPauseMenu.ExitToMainMenuButton == null) return;
             if (sessionStarted || HasManualPeer || hosting)
             {
-                configuredPauseMenu.ExitToMainMenuButton.Text = hosting && !IsClient
+                menuTailState.configuredPauseMenu.ExitToMainMenuButton.Text = hosting && !IsClient
                     ? MenuText("DISBAND ROOM", "解散房间")
                     : MenuText("LEAVE ROOM", "退出房间");
-                configuredPauseMenu.ExitToMainMenuButton.Enable();
+                menuTailState.configuredPauseMenu.ExitToMainMenuButton.Enable();
                 // Native single-player Breach disables this entry and skips it in navigation.
-                UIKeyControls keys = configuredPauseMenu.ExitToMainMenuButton.GetComponent<UIKeyControls>();
+                UIKeyControls keys = menuTailState.configuredPauseMenu.ExitToMainMenuButton.GetComponent<UIKeyControls>();
                 if (keys != null)
                 {
                     if (keys.up != null && keys.up.GetComponent<UIKeyControls>() != null)
-                        keys.up.GetComponent<UIKeyControls>().down = configuredPauseMenu.ExitToMainMenuButton;
+                        keys.up.GetComponent<UIKeyControls>().down = menuTailState.configuredPauseMenu.ExitToMainMenuButton;
                     if (keys.down != null && keys.down.GetComponent<UIKeyControls>() != null)
-                        keys.down.GetComponent<UIKeyControls>().up = configuredPauseMenu.ExitToMainMenuButton;
+                        keys.down.GetComponent<UIKeyControls>().up = menuTailState.configuredPauseMenu.ExitToMainMenuButton;
                 }
             }
         }
@@ -789,9 +795,9 @@ namespace EtgMultiplayer
             networkAddressInput.name = "EtgmHostAddress";
             networkAddressInput.Font = menu.NewGameButton.Font;
             dfAtlas inputAtlas = networkMenu.gameObject.AddComponent<dfAtlas>();
-            networkInputMaterial = new Material(menu.NewGameButton.Atlas.Material);
-            networkInputMaterial.mainTexture = Texture2D.whiteTexture;
-            inputAtlas.Material = networkInputMaterial;
+            menuTailState.networkInputMaterial = new Material(menu.NewGameButton.Atlas.Material);
+            menuTailState.networkInputMaterial.mainTexture = Texture2D.whiteTexture;
+            inputAtlas.Material = menuTailState.networkInputMaterial;
             inputAtlas.AddItem(new dfAtlas.ItemInfo {
                 name = "input-fill", region = new Rect(0f, 0f, 1f, 1f), sizeInPixels = Vector2.one });
             networkAddressInput.Atlas = inputAtlas;
@@ -822,13 +828,10 @@ namespace EtgMultiplayer
         // （真实游戏唯一通路）、TickNativeNetworkMenu 的轮询兜底（个别环境 inputString
         // 不带控制字符）。同一帧可能两条入口触发同一个键，按“帧+键”去重（不同键同帧
         // 都放行——夹具就靠连续合成 Ctrl+A 再 Ctrl+V）。
-        private int addressClipboardFrame = -1;
-        private char addressClipboardKind;
-
         internal bool AddressClipboardShortcut(NetworkAddressTextbox box, char kind)
         {
             if (kind != '\x16' && kind != '\x01' && kind != '\x03' && kind != '\x18') return false;
-            if (Time.frameCount == addressClipboardFrame && kind == addressClipboardKind) return true;
+            if (Time.frameCount == menuTailState.addressClipboardFrame && kind == menuTailState.addressClipboardKind) return true;
             if (box == null || box.ReadOnly) return false;
             switch (kind)
             {
@@ -860,8 +863,8 @@ namespace EtgMultiplayer
                 default:
                     return false;
             }
-            addressClipboardFrame = Time.frameCount;
-            addressClipboardKind = kind;
+            menuTailState.addressClipboardFrame = Time.frameCount;
+            menuTailState.addressClipboardKind = kind;
             return true;
         }
 
@@ -977,7 +980,7 @@ namespace EtgMultiplayer
             networkConnectButton.IsEnabled = !connecting;
             networkAddressInput.ReadOnly = connecting;
             networkAddressInput.IsInteractive = !connecting;
-            steamRoomPageOpen = roomOpen;
+            menuTailState.steamRoomPageOpen = roomOpen;
             // 房间开着时整页是 dfGUI 四格大厅，键盘导航与鼠标点击都走游戏自己的 UI 栈；
             // 其余页面照旧走 dfGUI 焦点链。
             List<dfControl> controls = choose
@@ -1096,7 +1099,7 @@ namespace EtgMultiplayer
         {
             if (networkSteamMembers == null) return;
             bool open = TeamRoomOpen();
-            if (open != steamRoomPageOpen && networkMenuView == NetworkMenuView.Steam)
+            if (open != menuTailState.steamRoomPageOpen && networkMenuView == NetworkMenuView.Steam)
             {
                 SetNetworkMenuView(NetworkMenuView.Steam);
             }
@@ -1500,9 +1503,9 @@ namespace EtgMultiplayer
         {
             CloseNativeNetworkMenu(false);
             if (networkMenu != null) UnityEngine.Object.Destroy(networkMenu.gameObject);
-            if (networkInputMaterial != null) UnityEngine.Object.Destroy(networkInputMaterial);
+            if (menuTailState.networkInputMaterial != null) UnityEngine.Object.Destroy(menuTailState.networkInputMaterial);
             networkMenu = null;
-            networkInputMaterial = null;
+            menuTailState.networkInputMaterial = null;
             networkMainMenu = null;
             // 大厅控件挂在 networkMenu 下，面板销毁后要重建（懒建标志一并复位）。
             steamBoardControlsBuilt = false;

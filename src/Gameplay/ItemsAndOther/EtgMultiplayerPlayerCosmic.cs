@@ -15,11 +15,16 @@ namespace EtgMultiplayer
             internal readonly PlayerCosmicVisual Visual = new PlayerCosmicVisual();
         }
 
-        private readonly Dictionary<int, PlayerCosmicView> playerCosmicViews = new Dictionary<int, PlayerCosmicView>();
+        private sealed class PlayerCosmicTailState
+        {
+            public readonly Dictionary<int, PlayerCosmicView> playerCosmicViews = new Dictionary<int, PlayerCosmicView>();
+            public PlayerCosmicWire.Frame playerCosmicLast;
+            public uint playerCosmicSequence;
+            public float playerCosmicNextSend;
+        }
+
+        private readonly PlayerCosmicTailState playerCosmicTailState = new PlayerCosmicTailState();
         private Texture2D playerCosmicTexture;
-        private PlayerCosmicWire.Frame playerCosmicLast;
-        private uint playerCosmicSequence;
-        private float playerCosmicNextSend;
 
         private Texture2D ResolvePlayerCosmicTexture()
         {
@@ -62,17 +67,17 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !LocalVitalsReady()) return;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            if (playerCosmicLast == null && !player.IsTemporaryEeveeForUnlock) return;
+            if (playerCosmicTailState.playerCosmicLast == null && !player.IsTemporaryEeveeForUnlock) return;
             PlayerCosmicWire.Frame frame = CapturePlayerCosmic(player);
-            if (playerCosmicLast != null && frame.Flags == playerCosmicLast.Flags
-                && frame.Shader == playerCosmicLast.Shader && Time.unscaledTime < playerCosmicNextSend) return;
+            if (playerCosmicTailState.playerCosmicLast != null && frame.Flags == playerCosmicTailState.playerCosmicLast.Flags
+                && frame.Shader == playerCosmicTailState.playerCosmicLast.Shader && Time.unscaledTime < playerCosmicTailState.playerCosmicNextSend) return;
             frame.Slot = IsClient ? mySlot : (byte)0;
-            frame.Sequence = ++playerCosmicSequence;
+            frame.Sequence = ++playerCosmicTailState.playerCosmicSequence;
             byte[] packet = PlayerCosmicWire.Encode(frame, ProtocolRevision);
             if (packet == null) return;
             if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
-            playerCosmicLast = frame;
-            playerCosmicNextSend = Time.unscaledTime + GameplayHeartbeatInterval;
+            playerCosmicTailState.playerCosmicLast = frame;
+            playerCosmicTailState.playerCosmicNextSend = Time.unscaledTime + GameplayHeartbeatInterval;
         }
 
         private void HandlePlayerCosmicUplink(byte[] packet, Peer connection)
@@ -88,11 +93,11 @@ namespace EtgMultiplayer
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return;
             PlayerCosmicView view;
-            if (!playerCosmicViews.TryGetValue(frame.Slot, out view) || view.Owner != owner || view.Binding != currentEnvelopeBinding)
+            if (!playerCosmicTailState.playerCosmicViews.TryGetValue(frame.Slot, out view) || view.Owner != owner || view.Binding != currentEnvelopeBinding)
             {
                 if (view != null) view.Visual.Clear();
                 view = new PlayerCosmicView { Owner = owner, Binding = currentEnvelopeBinding };
-                playerCosmicViews[frame.Slot] = view;
+                playerCosmicTailState.playerCosmicViews[frame.Slot] = view;
             }
             if (view.Frame != null && unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return;
             view.Frame = frame;
@@ -100,7 +105,7 @@ namespace EtgMultiplayer
 
         private void TickPlayerCosmicBodies()
         {
-            foreach (KeyValuePair<int, PlayerCosmicView> pair in playerCosmicViews)
+            foreach (KeyValuePair<int, PlayerCosmicView> pair in playerCosmicTailState.playerCosmicViews)
             {
                 GameObject ghost;
                 tk2dBaseSprite body = ghosts.TryGetValue(pair.Key, out ghost) && ghost != null
@@ -118,23 +123,23 @@ namespace EtgMultiplayer
         private void ReleasePlayerCosmicBody(int slot)
         {
             PlayerCosmicView view;
-            if (playerCosmicViews.TryGetValue(slot, out view)) view.Visual.Clear();
+            if (playerCosmicTailState.playerCosmicViews.TryGetValue(slot, out view)) view.Visual.Clear();
         }
 
         private void ClearPlayerCosmicSlot(int slot)
         {
             PlayerCosmicView view;
-            if (!playerCosmicViews.TryGetValue(slot, out view)) return;
+            if (!playerCosmicTailState.playerCosmicViews.TryGetValue(slot, out view)) return;
             view.Visual.Clear();
-            playerCosmicViews.Remove(slot);
+            playerCosmicTailState.playerCosmicViews.Remove(slot);
         }
 
         private void ClearPlayerCosmic()
         {
-            foreach (PlayerCosmicView view in playerCosmicViews.Values) view.Visual.Clear();
-            playerCosmicViews.Clear();
-            playerCosmicLast = null;
-            playerCosmicNextSend = 0f;
+            foreach (PlayerCosmicView view in playerCosmicTailState.playerCosmicViews.Values) view.Visual.Clear();
+            playerCosmicTailState.playerCosmicViews.Clear();
+            playerCosmicTailState.playerCosmicLast = null;
+            playerCosmicTailState.playerCosmicNextSend = 0f;
         }
     }
 }

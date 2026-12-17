@@ -53,11 +53,17 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<ulong, AuthoredAudioHeldRetry> authoredAudioPlaybackHoldRetries
             = new Dictionary<ulong, AuthoredAudioHeldRetry>();
-        private readonly Dictionary<byte[], float> authoredAudioPlaybackOneShotExpiry = new Dictionary<byte[], float>();
-        private float authoredAudioPlaybackPruneAt = float.PositiveInfinity;
-        private List<byte[]> authoredAudioPlaybackEmptyHold;
+
+        private sealed class AuthoredAudioPlaybackTailState
+        {
+            internal readonly Dictionary<byte[], float> authoredAudioPlaybackOneShotExpiry = new Dictionary<byte[], float>();
+            internal float authoredAudioPlaybackPruneAt = float.PositiveInfinity;
+            internal List<byte[]> authoredAudioPlaybackEmptyHold;
+            internal byte[] authoredAudioPlaybackHeldPacket;
+        }
+        private readonly AuthoredAudioPlaybackTailState audioPlaybackTail = new AuthoredAudioPlaybackTailState();
+
         private object authoredAudioPlaybackLease = new object();
-        private byte[] authoredAudioPlaybackHeldPacket;
         private bool authoredAudioPlaybackBusy, authoredAudioPlaybackCleaning;
         private long authoredAudioPlaybackFailures;
         // #318 原生取证开关（默认关）：见 AuthoredAudioPlaybackPostEvent。
@@ -196,10 +202,10 @@ namespace EtgMultiplayer
             authoredAudioPlaybackHold.Clear();
             authoredAudioPlaybackHoldOrder.Clear();
             authoredAudioPlaybackHoldRetries.Clear();
-            authoredAudioPlaybackOneShotExpiry.Clear();
-            authoredAudioPlaybackPruneAt = float.PositiveInfinity;
+            audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Clear();
+            audioPlaybackTail.authoredAudioPlaybackPruneAt = float.PositiveInfinity;
             authoredAudioPlaybackHeld = 0;
-            authoredAudioPlaybackHeldPacket = null;
+            audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
             foreach (AuthoredAudioPlaybackEmitter emitter in authoredAudioPlaybackEmitters.Values)
             {
                 if (emitter.duckLowered) AuthoredAudioPlaybackDuckRecover(ref emitter.duckLowered);
@@ -277,9 +283,9 @@ namespace EtgMultiplayer
             if (!held) return authoredAudioInbox.Retire(stream, frame.Sequence);
             // Once a held frame is consumed, an indeterminate native call that follows must never
             // put it back: the marker is what keeps PostEvent from being replayed.
-            if (authoredAudioPlaybackHeldPacket != null) authoredAudioPlaybackOneShotExpiry.Remove(authoredAudioPlaybackHeldPacket);
+            if (audioPlaybackTail.authoredAudioPlaybackHeldPacket != null) audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Remove(audioPlaybackTail.authoredAudioPlaybackHeldPacket);
             authoredAudioPlaybackHoldRetries.Remove(frame.EmitterLease);
-            authoredAudioPlaybackHeldPacket = null;
+            audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
             return true;
         }
 
@@ -297,8 +303,8 @@ namespace EtgMultiplayer
             List<byte[]> frames;
             if (!authoredAudioPlaybackHold.TryGetValue(frame.EmitterLease, out frames))
             {
-                frames = authoredAudioPlaybackEmptyHold ?? new List<byte[]>();
-                authoredAudioPlaybackEmptyHold = null;
+                frames = audioPlaybackTail.authoredAudioPlaybackEmptyHold ?? new List<byte[]>();
+                audioPlaybackTail.authoredAudioPlaybackEmptyHold = null;
                 authoredAudioPlaybackHold.Add(frame.EmitterLease, frames);
                 authoredAudioPlaybackHoldOrder.Add(frame.EmitterLease);
             }
@@ -306,8 +312,8 @@ namespace EtgMultiplayer
             if (IsExpirableAuthoredAudioOneShot(frame))
             {
                 float expiry = Time.unscaledTime + AuthoredAudioOneShotLifetime;
-                authoredAudioPlaybackOneShotExpiry.Add(packet, expiry);
-                authoredAudioPlaybackPruneAt = Math.Min(authoredAudioPlaybackPruneAt, expiry);
+                audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Add(packet, expiry);
+                audioPlaybackTail.authoredAudioPlaybackPruneAt = Math.Min(audioPlaybackTail.authoredAudioPlaybackPruneAt, expiry);
             }
             authoredAudioPlaybackHeld++;
             return true;
@@ -321,16 +327,16 @@ namespace EtgMultiplayer
             List<byte[]> frames;
             if (!authoredAudioPlaybackHold.TryGetValue(emitterLease, out frames))
             {
-                frames = authoredAudioPlaybackEmptyHold ?? new List<byte[]>();
-                authoredAudioPlaybackEmptyHold = null;
+                frames = audioPlaybackTail.authoredAudioPlaybackEmptyHold ?? new List<byte[]>();
+                audioPlaybackTail.authoredAudioPlaybackEmptyHold = null;
                 authoredAudioPlaybackHold.Add(emitterLease, frames);
             }
             frames.Insert(0, packet);
             authoredAudioPlaybackHeld++;
             authoredAudioPlaybackHoldOrder.Remove(emitterLease);
             authoredAudioPlaybackHoldOrder.Add(emitterLease);
-            if (object.ReferenceEquals(authoredAudioPlaybackHeldPacket, packet))
-                authoredAudioPlaybackHeldPacket = null;
+            if (object.ReferenceEquals(audioPlaybackTail.authoredAudioPlaybackHeldPacket, packet))
+                audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
         }
 
         private bool TryTakeAuthoredAudioPlayback(out byte[] packet)
@@ -363,7 +369,7 @@ namespace EtgMultiplayer
                 {
                     authoredAudioPlaybackHold.Remove(id);
                     authoredAudioPlaybackHoldOrder.RemoveAt(0);
-                    authoredAudioPlaybackEmptyHold = frames;
+                    audioPlaybackTail.authoredAudioPlaybackEmptyHold = frames;
                 }
                 else
                 {
@@ -401,8 +407,8 @@ namespace EtgMultiplayer
         private void PruneExpiredAuthoredAudioOneShots()
         {
             float now = Time.unscaledTime;
-            if (now < authoredAudioPlaybackPruneAt) return;
-            authoredAudioPlaybackPruneAt = float.PositiveInfinity;
+            if (now < audioPlaybackTail.authoredAudioPlaybackPruneAt) return;
+            audioPlaybackTail.authoredAudioPlaybackPruneAt = float.PositiveInfinity;
             for (int leaseIndex = authoredAudioPlaybackHoldOrder.Count - 1; leaseIndex >= 0; leaseIndex--)
             {
                 ulong emitterLease = authoredAudioPlaybackHoldOrder[leaseIndex];
@@ -411,12 +417,12 @@ namespace EtgMultiplayer
                 {
                     float expiry;
                     byte[] packet = frames[index];
-                    if (!authoredAudioPlaybackOneShotExpiry.TryGetValue(packet, out expiry)) continue;
+                    if (!audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.TryGetValue(packet, out expiry)) continue;
                     if (now < expiry)
-                        authoredAudioPlaybackPruneAt = Math.Min(authoredAudioPlaybackPruneAt, expiry);
+                        audioPlaybackTail.authoredAudioPlaybackPruneAt = Math.Min(audioPlaybackTail.authoredAudioPlaybackPruneAt, expiry);
                     else
                     {
-                        authoredAudioPlaybackOneShotExpiry.Remove(packet);
+                        audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.Remove(packet);
                         frames.RemoveAt(index);
                         authoredAudioPlaybackHeld--;
                         if (index == 0) authoredAudioPlaybackHoldRetries.Remove(emitterLease);
@@ -426,7 +432,7 @@ namespace EtgMultiplayer
                 {
                     authoredAudioPlaybackHold.Remove(emitterLease);
                     authoredAudioPlaybackHoldOrder.RemoveAt(leaseIndex);
-                    authoredAudioPlaybackEmptyHold = frames;
+                    audioPlaybackTail.authoredAudioPlaybackEmptyHold = frames;
                 }
             }
         }
@@ -454,7 +460,7 @@ namespace EtgMultiplayer
         private bool AbandonAuthoredAudioPlayback(bool held)
         {
             if (!held) return false;
-            authoredAudioPlaybackHeldPacket = null;
+            audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
             authoredAudioPlaybackFailures++;
             return false;
         }
@@ -468,7 +474,7 @@ namespace EtgMultiplayer
         {
             float expires;
             AuthoredAudioHeldRetry retry;
-            if (held && authoredAudioPlaybackOneShotExpiry.TryGetValue(packet, out expires)
+            if (held && audioPlaybackTail.authoredAudioPlaybackOneShotExpiry.TryGetValue(packet, out expires)
                 && (Time.unscaledTime >= expires || (authoredAudioPlaybackHoldRetries.TryGetValue(frame.EmitterLease, out retry)
                     && retry.attempts >= AuthoredAudioOneShotRetryLimit)))
                 return ConsumeAuthoredAudioPlayback(stream, frame, true);
@@ -665,11 +671,11 @@ namespace EtgMultiplayer
                 {
                     byte[] packet;
                     if (!TryTakeAuthoredAudioPlayback(out packet)) break;
-                    authoredAudioPlaybackHeldPacket = packet;
+                    audioPlaybackTail.authoredAudioPlaybackHeldPacket = packet;
                     AuthoredAudioDeliveryWire.Frame frame;
                     if (!AuthoredAudioDeliveryWire.TryRead(packet, ProtocolRevision, out frame))
                     {
-                        authoredAudioPlaybackHeldPacket = null;
+                        audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
                         authoredAudioPlaybackFailures++;
                         continue;
                     }
@@ -687,12 +693,12 @@ namespace EtgMultiplayer
                 // Exception paths: a held frame that has not entered PostEvent goes back to its
                 // place; one that has is indeterminate and is never replayed. The stream head
                 // follows the same in-place-then-hold rule as the returned failures.
-                if (authoredAudioPlaybackHeldPacket != null)
+                if (audioPlaybackTail.authoredAudioPlaybackHeldPacket != null)
                 {
                     AuthoredAudioDeliveryWire.Frame pending;
-                    if (AuthoredAudioDeliveryWire.TryRead(authoredAudioPlaybackHeldPacket, ProtocolRevision, out pending))
-                        ReholdAuthoredAudioPlayback(pending.EmitterLease, authoredAudioPlaybackHeldPacket);
-                    authoredAudioPlaybackHeldPacket = null;
+                    if (AuthoredAudioDeliveryWire.TryRead(audioPlaybackTail.authoredAudioPlaybackHeldPacket, ProtocolRevision, out pending))
+                        ReholdAuthoredAudioPlayback(pending.EmitterLease, audioPlaybackTail.authoredAudioPlaybackHeldPacket);
+                    audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
                 }
                 else if (attempted != 0)
                 {
@@ -708,7 +714,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                authoredAudioPlaybackHeldPacket = null;
+                audioPlaybackTail.authoredAudioPlaybackHeldPacket = null;
                 authoredAudioPlaybackBusy = false;
                 DrainAuthoredAudioPlaybackCleanup();
             }

@@ -98,13 +98,19 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, RemoteGunChildPresentation> remoteGunChildPresentations =
             new Dictionary<int, RemoteGunChildPresentation>();
-        private readonly List<int> scratchGunChildSlots = new List<int>();
+
+        private sealed class GunChildPresentationTailState
+        {
+            internal readonly List<int> scratchGunChildSlots = new List<int>();
+            internal long remoteGunChildFires;
+            internal long remoteGunChildReloads;
+            internal long remoteGunChildEmits;
+        }
+        private readonly GunChildPresentationTailState gunChildTail = new GunChildPresentationTailState();
+
         private long remoteGunChildAttached;
         private long remoteGunChildRetired;
         private long remoteGunChildIneligible;
-        private long remoteGunChildFires;
-        private long remoteGunChildReloads;
-        private long remoteGunChildEmits;
         private long remoteGunChildFailures;
         private long remoteGunChildTicks;
 
@@ -694,7 +700,7 @@ namespace EtgMultiplayer
                     {
                         EmitPlanetParticles(record, record.fireMin, record.fireMax);
                         record.fires++;
-                        remoteGunChildFires++;
+                        gunChildTail.remoteGunChildFires++;
                     }
                 }
             }
@@ -706,7 +712,7 @@ namespace EtgMultiplayer
                 {
                     EmitPlanetParticles(record, record.reloadMin, record.reloadMax);
                     record.reloads++;
-                    remoteGunChildReloads++;
+                    gunChildTail.remoteGunChildReloads++;
                 }
             }
         }
@@ -721,7 +727,7 @@ namespace EtgMultiplayer
                 if (count <= 0) return;
                 record.particles.Emit(count);
                 record.emits += count;
-                remoteGunChildEmits += count;
+                gunChildTail.remoteGunChildEmits += count;
             }
             catch (Exception)
             {
@@ -775,11 +781,11 @@ namespace EtgMultiplayer
         private void RetireAllRemoteGunChildPresentations(string reason)
         {
             if (remoteGunChildPresentations.Count == 0) return;
-            scratchGunChildSlots.Clear();
+            gunChildTail.scratchGunChildSlots.Clear();
             foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in remoteGunChildPresentations)
-                scratchGunChildSlots.Add(pair.Key);
-            for (int i = 0; i < scratchGunChildSlots.Count; i++)
-                RetireRemoteGunChildPresentation(scratchGunChildSlots[i]);
+                gunChildTail.scratchGunChildSlots.Add(pair.Key);
+            for (int i = 0; i < gunChildTail.scratchGunChildSlots.Count; i++)
+                RetireRemoteGunChildPresentation(gunChildTail.scratchGunChildSlots[i]);
             if (verboseLogs) LogBoth("REMOTE-GUN-CHILD retire-all " + reason);
         }
 

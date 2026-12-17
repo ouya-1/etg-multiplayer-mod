@@ -84,7 +84,16 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
         private readonly uint[] lobbyAcknowledgedRequests = new uint[MaxPeers + 1];
         private readonly float[] lobbyReadyRequestTimes = new float[MaxPeers + 1];
-        private readonly float[] lobbyNameRequestTimes = new float[MaxPeers + 1];
+        private sealed class FoyerLobbyTailState
+        {
+            internal readonly float[] lobbyNameRequestTimes = new float[MaxPeers + 1];
+            internal PlayerController foyerLobbyInputPlayer;
+            internal Material foyerLobbyButtonMaterial;
+            internal readonly Dictionary<string, Texture2D> foyerLobbyTextures = new Dictionary<string, Texture2D>();
+            internal readonly dfButton[] lobbyChallengeChoices = new dfButton[3];
+            internal FoyerCharacterSelectFlag foyerLobbyHiddenHint;
+        }
+        private readonly FoyerLobbyTailState foyerLobbyTailState = new FoyerLobbyTailState();
         private byte lobbyLocalCharacter = 255;
         private dfPanel foyerLobbyPanel;
         private dfLabel[] foyerLobbyRuleLines;
@@ -94,12 +103,9 @@ namespace EtgMultiplayer
         // 收起后才允许在前厅自由移动（夹具的"等待不锁输入"断言配合收起点）。
         private bool foyerLobbyCollapsed;
         private const string FoyerLobbyInput = "etgm-foyer-lobby";
-        private PlayerController foyerLobbyInputPlayer;
-        private Material foyerLobbyButtonMaterial;
         private readonly List<string> foyerLanAddresses = new List<string>();
         private int foyerLanIndex;
         private bool foyerLanScanned;
-        private readonly Dictionary<string, Texture2D> foyerLobbyTextures = new Dictionary<string, Texture2D>();
 
         private bool LocalFoyerReady()
         {
@@ -629,8 +635,8 @@ namespace EtgMultiplayer
             if (!hosting || IsClient || sessionStarted || !peers.TryGetValue(from, out peer)
                 || peer.assignedSlot < 1 || peer.assignedSlot > MaxPeers
                 || !peer.contentVerified || peer.lastRx >= PeerTimeout) return;
-            if (Time.unscaledTime - lobbyNameRequestTimes[peer.assignedSlot] < 0.1f) return;
-            lobbyNameRequestTimes[peer.assignedSlot] = Time.unscaledTime;
+            if (Time.unscaledTime - foyerLobbyTailState.lobbyNameRequestTimes[peer.assignedSlot] < 0.1f) return;
+            foyerLobbyTailState.lobbyNameRequestTimes[peer.assignedSlot] = Time.unscaledTime;
             string name = SteamRoomText.Clean(Encoding.UTF8.GetString(packet, 8, packet[6]), 24);
             string old;
             if (name.Length > 0 && (!lobbyNames.TryGetValue(peer.assignedSlot, out old) || old != name))
@@ -809,8 +815,6 @@ namespace EtgMultiplayer
             SendLobbyState();
         }
 
-        private readonly dfButton[] lobbyChallengeChoices = new dfButton[3];
-
         // Reuse the challenge row and the board's native focus/visibility list.
         // Clients keep the read-only label. No separate full-screen overlay.
         private static void LayoutLobbyChallengeChoices(EtgMultiplayerPlugin __instance)
@@ -818,7 +822,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin p = __instance;
             if (p.IsClient || !p.hosting)
             {
-                foreach (dfButton choice in p.lobbyChallengeChoices)
+                foreach (dfButton choice in p.foyerLobbyTailState.lobbyChallengeChoices)
                     if (choice != null) choice.IsVisible = false;
                 return;
             }
@@ -833,10 +837,10 @@ namespace EtgMultiplayer
             Vector3 position = p.ruleChallenge.RelativePosition;
             Vector2 size = p.ruleChallenge.Size;
             float gap = 8f * PanelLayoutScale(p.networkMenu.Size);
-            for (byte i = 0; i < p.lobbyChallengeChoices.Length; ++i)
+            for (byte i = 0; i < p.foyerLobbyTailState.lobbyChallengeChoices.Length; ++i)
             {
                 byte mode = i;
-                dfButton button = p.lobbyChallengeChoices[i];
+                dfButton button = p.foyerLobbyTailState.lobbyChallengeChoices[i];
                 if (button == null)
                 {
                     button = p.CreateNetworkMenuButton("EtgmChallenge" + mode, delegate
@@ -847,7 +851,7 @@ namespace EtgMultiplayer
                     });
                     button.TextAlignment = TextAlignment.Center;
                     p.networkLobbyNavigation.BoardActions.Add(button);
-                    p.lobbyChallengeChoices[i] = button;
+                    p.foyerLobbyTailState.lobbyChallengeChoices[i] = button;
                 }
                 bool unlocked = DifficultyModesPolicy.IsChallengeModeUnlocked(mode, rescued, complete);
                 bool allowed = DifficultyModesPolicy.CanLobbyOverrideAlreadyPaidChallenge(mode, paid);
@@ -1248,27 +1252,26 @@ namespace EtgMultiplayer
                 {
                     dfControl hint = HarmonyLib.AccessTools.Field(typeof(FoyerCharacterSelectFlag), "m_extantOverheadUIElement")
                         .GetValue(flag) as dfControl;
-                    if (hint != null && hint.IsVisible) foyerLobbyHiddenHint = flag;
+                    if (hint != null && hint.IsVisible) foyerLobbyTailState.foyerLobbyHiddenHint = flag;
                     flag.ToggleOverheadElementVisibility(false);
                 }
             }
-            if (player == null || foyerLobbyInputPlayer == player) return;
-            if (foyerLobbyInputPlayer != null) foyerLobbyInputPlayer.ClearInputOverride(FoyerLobbyInput);
+            if (player == null || foyerLobbyTailState.foyerLobbyInputPlayer == player) return;
+            if (foyerLobbyTailState.foyerLobbyInputPlayer != null) foyerLobbyTailState.foyerLobbyInputPlayer.ClearInputOverride(FoyerLobbyInput);
             player.SetInputOverride(FoyerLobbyInput);
-            foyerLobbyInputPlayer = player;
+            foyerLobbyTailState.foyerLobbyInputPlayer = player;
         }
 
-        private FoyerCharacterSelectFlag foyerLobbyHiddenHint;
 
         private void ReleaseFoyerLobbyInput()
         {
-            if (foyerLobbyInputPlayer != null)
-                foyerLobbyInputPlayer.ClearInputOverride(FoyerLobbyInput);
-            foyerLobbyInputPlayer = null;
-            if (foyerLobbyHiddenHint != null && Foyer.Instance != null
-                && Foyer.Instance.CurrentSelectedCharacterFlag == foyerLobbyHiddenHint)
-                foyerLobbyHiddenHint.ToggleOverheadElementVisibility(true);
-            foyerLobbyHiddenHint = null;
+            if (foyerLobbyTailState.foyerLobbyInputPlayer != null)
+                foyerLobbyTailState.foyerLobbyInputPlayer.ClearInputOverride(FoyerLobbyInput);
+            foyerLobbyTailState.foyerLobbyInputPlayer = null;
+            if (foyerLobbyTailState.foyerLobbyHiddenHint != null && Foyer.Instance != null
+                && Foyer.Instance.CurrentSelectedCharacterFlag == foyerLobbyTailState.foyerLobbyHiddenHint)
+                foyerLobbyTailState.foyerLobbyHiddenHint.ToggleOverheadElementVisibility(true);
+            foyerLobbyTailState.foyerLobbyHiddenHint = null;
         }
 
         // 内部/夹具入口：切换大厅面板展开态（收起后本机玩法输入在下一帧交还）。
@@ -1279,18 +1282,18 @@ namespace EtgMultiplayer
 
         internal bool FoyerLobbyInputHeld()
         {
-            return foyerLobbyInputPlayer != null;
+            return foyerLobbyTailState.foyerLobbyInputPlayer != null;
         }
 
         private void DisposeFoyerLobbyUi()
         {
             if (foyerLobbyPanel != null) UnityEngine.Object.Destroy(foyerLobbyPanel.gameObject);
             foyerLobbyPanel = null;
-            if (foyerLobbyButtonMaterial != null) UnityEngine.Object.Destroy(foyerLobbyButtonMaterial);
-            foyerLobbyButtonMaterial = null;
-            foreach (Texture2D texture in foyerLobbyTextures.Values)
+            if (foyerLobbyTailState.foyerLobbyButtonMaterial != null) UnityEngine.Object.Destroy(foyerLobbyTailState.foyerLobbyButtonMaterial);
+            foyerLobbyTailState.foyerLobbyButtonMaterial = null;
+            foreach (Texture2D texture in foyerLobbyTailState.foyerLobbyTextures.Values)
                 if (texture != null) UnityEngine.Object.Destroy(texture);
-            foyerLobbyTextures.Clear();
+            foyerLobbyTailState.foyerLobbyTextures.Clear();
         }
 
         private void ScanFoyerLanAddresses()
@@ -1330,8 +1333,8 @@ namespace EtgMultiplayer
         {
             string key = (browser ? "browser_" : "lobby_") + name;
             Texture2D cached;
-            if (foyerLobbyTextures.TryGetValue(key, out cached)) return cached;
-            foyerLobbyTextures[key] = null;
+            if (foyerLobbyTailState.foyerLobbyTextures.TryGetValue(key, out cached)) return cached;
+            foyerLobbyTailState.foyerLobbyTextures[key] = null;
             try
             {
                 string root = browser ? "browser-sprites." : "sprites.";
@@ -1347,7 +1350,7 @@ namespace EtgMultiplayer
                     if (!texture.LoadImage(bytes)) { UnityEngine.Object.Destroy(texture); return null; }
                     texture.filterMode = FilterMode.Point;
                     texture.wrapMode = TextureWrapMode.Clamp;
-                    foyerLobbyTextures[key] = texture;
+                    foyerLobbyTailState.foyerLobbyTextures[key] = texture;
                     return texture;
                 }
             }

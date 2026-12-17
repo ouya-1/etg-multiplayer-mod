@@ -111,14 +111,22 @@ namespace EtgMultiplayer
         private ulong authoredAudioSequence;
         private long authoredAudioObserved, authoredAudioReplaced, authoredAudioRefused;
         private object authoredAudioCaptureLease = new object();
-        private uint authoredAudioCaptureEpoch, authoredAudioCaptureBinding, authoredAudioUplinkBinding;
-        private int authoredAudioCaptureFloor, authoredAudioCaptureSlot;
+        private uint authoredAudioCaptureEpoch, authoredAudioUplinkBinding;
+        private int authoredAudioCaptureFloor;
         private Guid authoredAudioCaptureWire;
         private bool authoredAudioCaptureReady;
         private readonly Dictionary<UnityEngine.Object, AuthoredAudioGunTenure> authoredAudioGunTenures
             = new Dictionary<UnityEngine.Object, AuthoredAudioGunTenure>();
-        private readonly List<UnityEngine.Object> authoredAudioExpiredGunTenures = new List<UnityEngine.Object>();
-        private long authoredAudioGunTenureCounter;
+
+        private sealed class AuthoredAudioCaptureTailState
+        {
+            internal uint authoredAudioCaptureBinding;
+            internal int authoredAudioCaptureSlot;
+            internal readonly List<UnityEngine.Object> authoredAudioExpiredGunTenures = new List<UnityEngine.Object>();
+            internal long authoredAudioGunTenureCounter;
+        }
+        private readonly AuthoredAudioCaptureTailState audioCaptureTail = new AuthoredAudioCaptureTailState();
+
         private AuthoredAudioGunTenure authoredAudioDuckLowerTenure;
         private static bool authoredAudioGunHooksReady, authoredAudioGunEventReady;
         private static bool authoredAudioGunSwitchReady, authoredAudioDuckReady;
@@ -518,7 +526,7 @@ namespace EtgMultiplayer
                 && current.slot == slot && object.ReferenceEquals(current.gun, gun)
                 && object.ReferenceEquals(current.player, owner)
                 && current.gunId == (ushort)gunId) return current;
-            long token = ++authoredAudioGunTenureCounter;
+            long token = ++audioCaptureTail.authoredAudioGunTenureCounter;
             current = new AuthoredAudioGunTenure {
                 slot = slot, gunId = (ushort)gunId, token = token,
                 player = owner, gun = gun,
@@ -583,7 +591,7 @@ namespace EtgMultiplayer
             }
             if (authoredAudioGunTenures.Count == 0) return;
             PlayerController primary = AuthoredAudioPrimaryPlayer();
-            List<UnityEngine.Object> expired = authoredAudioExpiredGunTenures;
+            List<UnityEngine.Object> expired = audioCaptureTail.authoredAudioExpiredGunTenures;
             foreach (KeyValuePair<UnityEngine.Object, AuthoredAudioGunTenure> pair in authoredAudioGunTenures)
             {
                 Gun gun = pair.Value.gun;
@@ -694,15 +702,15 @@ namespace EtgMultiplayer
             uint binding = IsClient ? localOriginBinding : 0u;
             if (IsClient && (slot <= 0 || slot > 3)) return default(AuthoredAudioOrigin);
             if (authoredAudioCaptureEpoch != sessionEpoch || authoredAudioCaptureFloor != floor
-                || authoredAudioCaptureWire != wireSessionId || authoredAudioCaptureSlot != slot
-                || authoredAudioCaptureBinding != binding)
+                || authoredAudioCaptureWire != wireSessionId || audioCaptureTail.authoredAudioCaptureSlot != slot
+                || audioCaptureTail.authoredAudioCaptureBinding != binding)
             {
                 ClearAuthoredAudioCapture();
                 authoredAudioCaptureEpoch = sessionEpoch;
                 authoredAudioCaptureFloor = floor;
                 authoredAudioCaptureWire = wireSessionId;
-                authoredAudioCaptureSlot = slot;
-                authoredAudioCaptureBinding = binding;
+                audioCaptureTail.authoredAudioCaptureSlot = slot;
+                audioCaptureTail.authoredAudioCaptureBinding = binding;
             }
             return new AuthoredAudioOrigin { plugin = this, lease = authoredAudioCaptureLease,
                 epoch = sessionEpoch, floor = floor, wire = wireSessionId };
@@ -1028,8 +1036,8 @@ namespace EtgMultiplayer
                 Array.Clear(authoredAudioObservations, 0, authoredAudioObservations.Length);
             authoredAudioObservationHead = authoredAudioObservationCount = 0;
             authoredAudioCaptureEpoch = 0;
-            authoredAudioCaptureFloor = authoredAudioCaptureSlot = 0;
-            authoredAudioCaptureBinding = 0;
+            authoredAudioCaptureFloor = audioCaptureTail.authoredAudioCaptureSlot = 0;
+            audioCaptureTail.authoredAudioCaptureBinding = 0;
             authoredAudioCaptureWire = Guid.Empty;
             authoredAudioCaptureLease = new object();
             authoredAudioGunTenures.Clear();

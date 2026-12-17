@@ -12,13 +12,21 @@ namespace EtgMultiplayer
         // tail enters GuidePastController.OnBossKilled. Neither authority action belongs on a replica.
         // The client plays the authored death show, then runs the native HandleBossKilled visual
         // coroutine with only its three persistence calls fenced (GuidePastController.cs:268-337).
-        private long guideDeathShows;
-        private long guideEndingRefusals;
-        private long guideReplayCompletions;
-        private bool guideReplayHooksInstalled;
-        private long guideCombatReveals;
-        private long guideClientDogSkips;
-        private long guideClientLocalDogs;
+        private sealed class GuideDeathReplayTailState
+        {
+            internal long guideDeathShows;
+            internal long guideEndingRefusals;
+            internal long guideReplayCompletions;
+            internal bool guideReplayHooksInstalled;
+            internal long guideCombatReveals;
+            internal long guideClientDogSkips;
+            internal long guideClientLocalDogs;
+            internal long guideEndingReplays;
+            internal long guideEndingAuthorityWritesBlocked;
+            internal long guideEndingAborted;
+        }
+
+        private readonly GuideDeathReplayTailState guideDeathReplayTailState = new GuideDeathReplayTailState();
 
         private sealed class GuideEndingReplayLease
         {
@@ -39,10 +47,7 @@ namespace EtgMultiplayer
 
         private GuideEndingReplayLease guideEndingReplay;
         private int guideEndingMoveNextDepth;
-        private long guideEndingReplays;
-        private long guideEndingAuthorityWritesBlocked;
         private long guideEndingCompleted;
-        private long guideEndingAborted;
         private static readonly MethodInfo GuideEndingRoutine = typeof(GuidePastController).GetMethod(
             "HandleBossKilled", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -66,7 +71,7 @@ namespace EtgMultiplayer
             if (dog == null) throw new MissingMethodException("GuidePastController.HandleDogGoingNuts");
             harmony.Patch(dog, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin),
                 "GuideClientDogPrefix"));
-            guideReplayHooksInstalled = true;
+            guideDeathReplayTailState.guideReplayHooksInstalled = true;
         }
 
         // Outside a synchronous client replay MoveNext, no client may enter the native Past ending.
@@ -75,9 +80,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient) return true;
             if (plugin.guideEndingMoveNextDepth != 0 && plugin.guideEndingReplay != null) return false;
-            plugin.guideEndingRefusals++;
+            plugin.guideDeathReplayTailState.guideEndingRefusals++;
             plugin.LogBoth("guide client ending refused: persistent Past state is host owned; refusals="
-                + plugin.guideEndingRefusals);
+                + plugin.guideDeathReplayTailState.guideEndingRefusals);
             return false;
         }
 
@@ -99,14 +104,14 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.IsClient) return true;
             if (GuideDogAvailable(__instance))
             {
-                plugin.guideClientLocalDogs++;
+                plugin.guideDeathReplayTailState.guideClientLocalDogs++;
                 plugin.LogBoth("guide client dog beat runs locally: local companion present count="
-                    + plugin.guideClientLocalDogs);
+                    + plugin.guideDeathReplayTailState.guideClientLocalDogs);
                 return true;
             }
-            plugin.guideClientDogSkips++;
+            plugin.guideDeathReplayTailState.guideClientDogSkips++;
             plugin.LogBoth("guide client dog beat skipped: no local companion dog; companion wire owns "
-                + "its motion, skips=" + plugin.guideClientDogSkips);
+                + "its motion, skips=" + plugin.guideDeathReplayTailState.guideClientDogSkips);
             __result = GuideClientDogSkipped();
             return false;
         }
@@ -145,9 +150,9 @@ namespace EtgMultiplayer
 
         private void NoteGuideAuthorityWrite(string name)
         {
-            guideEndingAuthorityWritesBlocked++;
+            guideDeathReplayTailState.guideEndingAuthorityWritesBlocked++;
             LogBoth("guide client ending authority write blocked: " + name
-                + " writes=" + guideEndingAuthorityWritesBlocked);
+                + " writes=" + guideDeathReplayTailState.guideEndingAuthorityWritesBlocked);
         }
 
         public static bool GuideClientFlagWritePrefix(GungeonFlags flag)
@@ -191,15 +196,15 @@ namespace EtgMultiplayer
             if (!actor.IsGone && actor.specRigidbody.CollideWithOthers) return;
             actor.IsGone = false;
             actor.specRigidbody.CollideWithOthers = true;
-            guideCombatReveals++;
+            guideDeathReplayTailState.guideCombatReveals++;
             LogBoth("guide combat revealed after native intro: gone=0 collide=1 reveals="
-                + guideCombatReveals);
+                + guideDeathReplayTailState.guideCombatReveals);
         }
 
         private void ReplayGuideDeathShow(AIActor actor, Component controller, int token)
         {
             if (!IsClient) throw new InvalidOperationException("Guide replay is a client replica path");
-            if (!guideReplayHooksInstalled)
+            if (!guideDeathReplayTailState.guideReplayHooksInstalled)
                 throw new InvalidOperationException("Guide client ending authority guard is not installed");
             if (actor != null && actor.healthHaver != null)
             {
@@ -215,7 +220,7 @@ namespace EtgMultiplayer
 
         private IEnumerator ReplayGuideDeathShowRoutine(AIActor actor, Component controller, int token)
         {
-            guideDeathShows++;
+            guideDeathReplayTailState.guideDeathShows++;
             bool clipStarted = false;
             try
             {
@@ -238,7 +243,7 @@ namespace EtgMultiplayer
                 LogBoth("guide client death: could not start death clip: " + error.Message);
             }
             LogBoth("guide client death show: token=" + token + " clipStarted=" + (clipStarted ? 1 : 0)
-                + " shows=" + guideDeathShows);
+                + " shows=" + guideDeathReplayTailState.guideDeathShows);
             // Let Unity render the newly selected clip before any observer or wait samples it.
             yield return null;
             float deadline = Time.unscaledTime + 6f;
@@ -264,10 +269,10 @@ namespace EtgMultiplayer
                 while (!clientEndingReplayAborted && Time.unscaledTime < fadeUntil && actor != null && actor.gameObject != null)
                     yield return null;
             }
-            guideReplayCompletions++;
+            guideDeathReplayTailState.guideReplayCompletions++;
             LogBoth("guide client death show complete: token=" + token + " clipSeen=" + (clipSeen ? 1 : 0)
-                + " completions=" + guideReplayCompletions
-                + " endingRefusals=" + guideEndingRefusals);
+                + " completions=" + guideDeathReplayTailState.guideReplayCompletions
+                + " endingRefusals=" + guideDeathReplayTailState.guideEndingRefusals);
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
             GuidePastController past = UnityEngine.Object.FindObjectOfType<GuidePastController>();
             if (past == null) LogBoth("guide client ending unavailable: GuidePastController missing");
@@ -311,9 +316,9 @@ namespace EtgMultiplayer
                 instruction => lease.UnityResumed && ReferenceEquals(lease.ResumedInstruction, instruction),
                 180f, 900f, instruction => instruction is Coroutine);
             guideEndingReplay = lease;
-            guideEndingReplays++;
+            guideDeathReplayTailState.guideEndingReplays++;
             lease.Coroutine = StartCoroutine(RunGuideEndingReplay(lease));
-            LogBoth("guide client native ending replay started: writes=host-only replay=" + guideEndingReplays);
+            LogBoth("guide client native ending replay started: writes=host-only replay=" + guideDeathReplayTailState.guideEndingReplays);
         }
 
         private IEnumerator RunGuideEndingReplay(GuideEndingReplayLease lease)
@@ -397,15 +402,15 @@ namespace EtgMultiplayer
             else
             {
                 if (guideEndingReplay == lease) guideEndingReplay = null;
-                guideEndingAborted++;
+                guideDeathReplayTailState.guideEndingAborted++;
                 RestoreGuideEnding(lease);
                 clientEndingReplayAborted = true;
                 TryCompleteClientVictory();
             }
             LogBoth("guide client native ending replay finished: exit=" + exit
                 + " steps=" + lease.Driver.Steps + " settlement=" + (victorySettlementRequested ? 1 : 0)
-                + " blockedWrites=" + guideEndingAuthorityWritesBlocked
-                + " completed=" + guideEndingCompleted + " aborted=" + guideEndingAborted
+                + " blockedWrites=" + guideDeathReplayTailState.guideEndingAuthorityWritesBlocked
+                + " completed=" + guideEndingCompleted + " aborted=" + guideDeathReplayTailState.guideEndingAborted
                 + (lease.Driver.Error == null ? "" : " error=" + lease.Driver.Error.Message));
         }
 

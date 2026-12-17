@@ -56,15 +56,16 @@ namespace EtgMultiplayer
 
         private const byte BlackRevolverRedirectTrapAction = 0xC4;
 
-        private int clientBeamGoopFloor = int.MinValue;
+        private sealed class TrailsGoopCollisionFxTailState
+        {
+            public int clientBeamGoopFloor = int.MinValue;
+            public readonly Dictionary<int, float> clientBeamGoopLastSentAt = new Dictionary<int, float>();
+            public readonly List<Vector2> clientBeamGoopScratchBones = new List<Vector2>();
+            public int clientGoopDoerFloor = int.MinValue;
+            public readonly HashSet<int> clientGoopDoerSentEnemies = new HashSet<int>();
+        }
 
-        private readonly Dictionary<int, float> clientBeamGoopLastSentAt = new Dictionary<int, float>();
-
-        private readonly List<Vector2> clientBeamGoopScratchBones = new List<Vector2>();
-
-        private int clientGoopDoerFloor = int.MinValue;
-
-        private readonly HashSet<int> clientGoopDoerSentEnemies = new HashSet<int>();
+        private readonly TrailsGoopCollisionFxTailState trailsGoopCollisionFxTailState = new TrailsGoopCollisionFxTailState();
 
         private int clientBlackRevolverFloor = int.MinValue;
 
@@ -553,15 +554,15 @@ namespace EtgMultiplayer
             bool isFire = (dt & CoreDamageTypes.Fire) != 0;
             bool isElec = (dt & CoreDamageTypes.Electric) != 0;
             if (!isIce && !isFire && !isElec) return;
-            if (plugin.clientBeamGoopFloor != plugin.myFloor)
+            if (plugin.trailsGoopCollisionFxTailState.clientBeamGoopFloor != plugin.myFloor)
             {
-                plugin.clientBeamGoopFloor = plugin.myFloor;
-                plugin.clientBeamGoopLastSentAt.Clear();
+                plugin.trailsGoopCollisionFxTailState.clientBeamGoopFloor = plugin.myFloor;
+                plugin.trailsGoopCollisionFxTailState.clientBeamGoopLastSentAt.Clear();
             }
             int beamKey = __instance.GetInstanceID();
             float now = Time.unscaledTime;
             float lastSent;
-            if (!plugin.clientBeamGoopLastSentAt.TryGetValue(beamKey, out lastSent)) lastSent = -999f;
+            if (!plugin.trailsGoopCollisionFxTailState.clientBeamGoopLastSentAt.TryGetValue(beamKey, out lastSent)) lastSent = -999f;
             if (!MasteryHiddenFloorRules.ShouldSendClientGoopLineRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, 1f, 1f, now - lastSent, 0.15f))
             {
@@ -569,7 +570,7 @@ namespace EtgMultiplayer
             }
             LinkedList<BasicBeamController.BeamBone> rawBones = __instance.m_bones;
             if (rawBones == null || rawBones.Count == 0) return;
-            List<Vector2> pts = plugin.clientBeamGoopScratchBones;
+            List<Vector2> pts = plugin.trailsGoopCollisionFxTailState.clientBeamGoopScratchBones;
             pts.Clear();
             for (LinkedListNode<BasicBeamController.BeamBone> node = rawBones.First; node != null; node = node.Next)
             {
@@ -578,7 +579,7 @@ namespace EtgMultiplayer
                 pts.Add(__instance.GetBonePosition(bone));
             }
             if (pts.Count == 0) return;
-            plugin.clientBeamGoopLastSentAt[beamKey] = now;
+            plugin.trailsGoopCollisionFxTailState.clientBeamGoopLastSentAt[beamKey] = now;
             if (pts.Count <= 2)
             {
                 if (isIce && __instance.boneType == BasicBeamController.BeamBoneType.Straight)
@@ -1249,14 +1250,14 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            if (plugin.clientGoopDoerFloor != plugin.myFloor)
+            if (plugin.trailsGoopCollisionFxTailState.clientGoopDoerFloor != plugin.myFloor)
             {
-                plugin.clientGoopDoerFloor = plugin.myFloor;
-                plugin.clientGoopDoerSentEnemies.Clear();
+                plugin.trailsGoopCollisionFxTailState.clientGoopDoerFloor = plugin.myFloor;
+                plugin.trailsGoopCollisionFxTailState.clientGoopDoerSentEnemies.Clear();
             }
             Gun gun = __0.PossibleSourceGun;
             int wire = gun != null ? plugin.EnvironmentWirePickupId(gun.PickupObjectId) : -1;
-            if ((gun != null && wire < 0) || !plugin.clientGoopDoerSentEnemies.Add(enemyId)) return;
+            if ((gun != null && wire < 0) || !plugin.trailsGoopCollisionFxTailState.clientGoopDoerSentEnemies.Add(enemyId)) return;
             plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, AppliesGoopDoerTrapAction, wire);
         }
 
@@ -1488,11 +1489,11 @@ namespace EtgMultiplayer
 
         private void ClearMasteryTrailGoopState()
         {
-            clientBeamGoopFloor = int.MinValue;
-            clientBeamGoopLastSentAt.Clear();
-            clientBeamGoopScratchBones.Clear();
-            clientGoopDoerFloor = int.MinValue;
-            clientGoopDoerSentEnemies.Clear();
+            trailsGoopCollisionFxTailState.clientBeamGoopFloor = int.MinValue;
+            trailsGoopCollisionFxTailState.clientBeamGoopLastSentAt.Clear();
+            trailsGoopCollisionFxTailState.clientBeamGoopScratchBones.Clear();
+            trailsGoopCollisionFxTailState.clientGoopDoerFloor = int.MinValue;
+            trailsGoopCollisionFxTailState.clientGoopDoerSentEnemies.Clear();
             clientBlackRevolverFloor = int.MinValue;
             clientBlackRevolverRedirectedIds.Clear();
         }

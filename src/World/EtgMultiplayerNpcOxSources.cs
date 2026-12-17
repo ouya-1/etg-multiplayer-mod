@@ -29,13 +29,19 @@ namespace EtgMultiplayer
             public uint LastReport;
         }
 
-        private readonly Dictionary<Guid, NpcOxOwner> npcOxOwners = new Dictionary<Guid, NpcOxOwner>();
+        private sealed class NpcOxSourcesTailState
+        {
+            internal readonly Dictionary<Guid, NpcOxOwner> npcOxOwners = new Dictionary<Guid, NpcOxOwner>();
+            internal PickupObject npcOxArmDrop, npcOxBalloonDrop;
+            internal BalloonAttachmentDoer npcOxCarrierBalloon;
+            internal AIActor npcOxShownCarrier;
+            internal bool npcOxAllocating;
+        }
+
+        private readonly NpcOxSourcesTailState npcOxSourcesTail = new NpcOxSourcesTailState();
+
         private NpcOxProgress npcOxLocal;
-        private PickupObject npcOxArmDrop, npcOxBalloonDrop;
-        private BalloonAttachmentDoer npcOxCarrierBalloon;
-        private AIActor npcOxShownCarrier;
         private float npcOxSendTimer;
-        private bool npcOxAllocating;
         private bool npcOxAwaitingSnapshot;
 
         partial void InstallNpcOxSourceHooks(Harmony harmony)
@@ -158,7 +164,7 @@ namespace EtgMultiplayer
             if ((CaptureNpcOxItems(GameManager.Instance.PrimaryPlayer) & (bit == 1 ? NpcOxArmHeld : NpcOxBalloonsHeld)) == 0
                 && (plugin.npcOxLocal.Flags & NpcOxSourceWire.Completed) == 0) return;
             plugin.npcOxLocal.Taken |= bit;
-            if (bit == 1) plugin.npcOxArmDrop = null; else plugin.npcOxBalloonDrop = null;
+            if (bit == 1) plugin.npcOxSourcesTail.npcOxArmDrop = null; else plugin.npcOxSourcesTail.npcOxBalloonDrop = null;
             plugin.npcOxLocal.Revision++;
             plugin.npcOxSendTimer = 0f;
             plugin.PersistClientRecovery();
@@ -171,7 +177,7 @@ namespace EtgMultiplayer
             plugin.RefreshNpcOxProgress();
             plugin.npcOxLocal.Flags |= NpcOxSourceWire.Completed;
             plugin.npcOxLocal.Taken = 3;
-            plugin.npcOxArmDrop = plugin.npcOxBalloonDrop = null;
+            plugin.npcOxSourcesTail.npcOxArmDrop = plugin.npcOxSourcesTail.npcOxBalloonDrop = null;
             plugin.npcOxLocal.Arm = new NpcOxSource(); plugin.npcOxLocal.Balloons = new NpcOxSource();
             plugin.npcOxLocal.Revision++;
             plugin.npcOxSendTimer = 0f;
@@ -180,17 +186,17 @@ namespace EtgMultiplayer
 
         public static bool NpcOxAttachPrefix()
         {
-            return Instance == null || !Instance.npcOxAllocating;
+            return Instance == null || !Instance.npcOxSourcesTail.npcOxAllocating;
         }
 
         private void AcceptNpcOxReport(Guid owner, Guid process, NpcOxProgress report)
         {
             NpcOxOwner entry;
-            if (!npcOxOwners.TryGetValue(owner, out entry))
+            if (!npcOxSourcesTail.npcOxOwners.TryGetValue(owner, out entry))
             {
                 entry = new NpcOxOwner { Progress = report.Copy() };
                 entry.Progress.Arm = new NpcOxSource(); entry.Progress.Balloons = new NpcOxSource();
-                npcOxOwners.Add(owner, entry);
+                npcOxSourcesTail.npcOxOwners.Add(owner, entry);
             }
             if (entry.Process == process && report.Revision < entry.LastReport) return;
             entry.Process = process; entry.LastReport = report.Revision;
@@ -253,9 +259,9 @@ namespace EtgMultiplayer
                     && actor.healthHaver != null && !actor.healthHaver.IsBoss && !actor.healthHaver.IsDead
                     && EnemyIdForActor(actor) >= 0) eligible = true;
             if (!eligible) return;
-            npcOxAllocating = true;
+            npcOxSourcesTail.npcOxAllocating = true;
             try { GameManager.Instance.Dungeon.data.DistributeComplexSecretPuzzleItems(required, null, true); }
-            finally { npcOxAllocating = false; }
+            finally { npcOxSourcesTail.npcOxAllocating = false; }
             foreach (KeyValuePair<AIActor, int> previous in counts)
             {
                 AIActor actor = previous.Key;
@@ -280,7 +286,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             Vector3 position = __instance.specRigidbody == null ? __instance.transform.position
                 : __instance.specRigidbody.UnitCenter.ToVector3ZUp(__instance.transform.position.z);
-            foreach (NpcOxOwner owner in plugin.npcOxOwners.Values)
+            foreach (NpcOxOwner owner in plugin.npcOxSourcesTail.npcOxOwners.Values)
                 foreach (byte bit in new byte[] { 1, 2 })
                 {
                     NpcOxSource source = bit == 1 ? owner.Progress.Arm : owner.Progress.Balloons;
@@ -395,11 +401,11 @@ namespace EtgMultiplayer
             foreach (byte bit in new byte[] { 1, 2 })
             {
                 NpcOxSource source = bit == 1 ? npcOxLocal.Arm : npcOxLocal.Balloons;
-                PickupObject drop = bit == 1 ? npcOxArmDrop : npcOxBalloonDrop;
+                PickupObject drop = bit == 1 ? npcOxSourcesTail.npcOxArmDrop : npcOxSourcesTail.npcOxBalloonDrop;
                 if (source.State != 3 || (npcOxLocal.Taken & bit) != 0
                     || ReferenceEquals(drop, null) || drop != null) continue;
                 source.State = NpcOxSourceWire.SourceGone;
-                if (bit == 1) npcOxArmDrop = null; else npcOxBalloonDrop = null;
+                if (bit == 1) npcOxSourcesTail.npcOxArmDrop = null; else npcOxSourcesTail.npcOxBalloonDrop = null;
                 changed = true;
             }
             if (changed)
@@ -417,11 +423,11 @@ namespace EtgMultiplayer
             foreach (byte bit in new byte[] { 1, 2 })
             {
                 NpcOxSource source = bit == 1 ? npcOxLocal.Arm : npcOxLocal.Balloons;
-                PickupObject drop = bit == 1 ? npcOxArmDrop : npcOxBalloonDrop;
+                PickupObject drop = bit == 1 ? npcOxSourcesTail.npcOxArmDrop : npcOxSourcesTail.npcOxBalloonDrop;
                 if ((npcOxLocal.Taken & bit) != 0 || source.State == NpcOxSourceWire.SourceGone)
                 {
                     if (drop != null) UnityEngine.Object.Destroy(drop.gameObject);
-                    if (bit == 1) npcOxArmDrop = null; else npcOxBalloonDrop = null;
+                    if (bit == 1) npcOxSourcesTail.npcOxArmDrop = null; else npcOxSourcesTail.npcOxBalloonDrop = null;
                     continue;
                 }
                 if (source.State != 3 || (npcOxLocal.Taken & bit) != 0) continue;
@@ -429,22 +435,22 @@ namespace EtgMultiplayer
                 PickupObject prefab = PickupObjectDatabase.GetById(bit == 1 ? GlobalItemIds.RobotArm : GlobalItemIds.RobotBalloons);
                 DebrisObject created = LootEngine.SpawnItem(prefab.gameObject, new Vector3(source.X, source.Y, 0f),
                     Vector2.zero, 0.5f, true, true);
-                if (bit == 1) npcOxArmDrop = created.GetComponent<PickupObject>();
-                else npcOxBalloonDrop = created.GetComponent<PickupObject>();
+                if (bit == 1) npcOxSourcesTail.npcOxArmDrop = created.GetComponent<PickupObject>();
+                else npcOxSourcesTail.npcOxBalloonDrop = created.GetComponent<PickupObject>();
             }
             AIActor carrier = null;
             EnemyState enemy;
             if (npcOxLocal.Balloons.State == 2 && (npcOxLocal.Taken & 2) == 0
                 && enemyStates.TryGetValue(npcOxLocal.Balloons.Enemy, out enemy)) carrier = enemy.actor;
-            if (carrier == npcOxShownCarrier && (carrier == null || npcOxCarrierBalloon != null)) return;
-            if (npcOxCarrierBalloon != null) UnityEngine.Object.Destroy(npcOxCarrierBalloon.gameObject);
-            npcOxShownCarrier = carrier;
-            npcOxCarrierBalloon = null;
+            if (carrier == npcOxSourcesTail.npcOxShownCarrier && (carrier == null || npcOxSourcesTail.npcOxCarrierBalloon != null)) return;
+            if (npcOxSourcesTail.npcOxCarrierBalloon != null) UnityEngine.Object.Destroy(npcOxSourcesTail.npcOxCarrierBalloon.gameObject);
+            npcOxSourcesTail.npcOxShownCarrier = carrier;
+            npcOxSourcesTail.npcOxCarrierBalloon = null;
             if (carrier == null) return;
             RobotArmBalloonsItem balloons = (RobotArmBalloonsItem)PickupObjectDatabase.GetById(GlobalItemIds.RobotBalloons);
             GameObject attachment = UnityEngine.Object.Instantiate(balloons.BalloonAttachPrefab.gameObject);
-            npcOxCarrierBalloon = attachment.GetComponent<BalloonAttachmentDoer>();
-            npcOxCarrierBalloon.Initialize(carrier);
+            npcOxSourcesTail.npcOxCarrierBalloon = attachment.GetComponent<BalloonAttachmentDoer>();
+            npcOxSourcesTail.npcOxCarrierBalloon.Initialize(carrier);
         }
 
         private void TickNpcOxSources(float dt)
@@ -462,7 +468,7 @@ namespace EtgMultiplayer
                 return;
             }
             AcceptNpcOxReport(participantId, connectionProcessId, npcOxLocal);
-            foreach (KeyValuePair<Guid, NpcOxOwner> pair in npcOxOwners)
+            foreach (KeyValuePair<Guid, NpcOxOwner> pair in npcOxSourcesTail.npcOxOwners)
             {
                 ResolvePendingNpcOxDrops(pair.Value);
                 AssignNpcOxCarriers(pair.Value);
@@ -480,13 +486,13 @@ namespace EtgMultiplayer
 
         private void ClearNpcOxSources()
         {
-            npcOxOwners.Clear(); npcOxLocal = null; npcOxSendTimer = 0f;
+            npcOxSourcesTail.npcOxOwners.Clear(); npcOxLocal = null; npcOxSendTimer = 0f;
             npcOxAwaitingSnapshot = false;
-            if (npcOxArmDrop != null) UnityEngine.Object.Destroy(npcOxArmDrop.gameObject);
-            if (npcOxBalloonDrop != null) UnityEngine.Object.Destroy(npcOxBalloonDrop.gameObject);
-            npcOxArmDrop = npcOxBalloonDrop = null; npcOxShownCarrier = null;
-            if (npcOxCarrierBalloon != null) UnityEngine.Object.Destroy(npcOxCarrierBalloon.gameObject);
-            npcOxCarrierBalloon = null;
+            if (npcOxSourcesTail.npcOxArmDrop != null) UnityEngine.Object.Destroy(npcOxSourcesTail.npcOxArmDrop.gameObject);
+            if (npcOxSourcesTail.npcOxBalloonDrop != null) UnityEngine.Object.Destroy(npcOxSourcesTail.npcOxBalloonDrop.gameObject);
+            npcOxSourcesTail.npcOxArmDrop = npcOxSourcesTail.npcOxBalloonDrop = null; npcOxSourcesTail.npcOxShownCarrier = null;
+            if (npcOxSourcesTail.npcOxCarrierBalloon != null) UnityEngine.Object.Destroy(npcOxSourcesTail.npcOxCarrierBalloon.gameObject);
+            npcOxSourcesTail.npcOxCarrierBalloon = null;
         }
     }
 }

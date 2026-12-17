@@ -15,16 +15,25 @@ namespace EtgMultiplayer
         private object shrineLifetime = new object();
         private ShrineLease shrineContext;
         private ShrineNativeInvocation shrineNativeInvocation;
-        private ShrineConversationStep shrineConversationStep;
-        private bool shrineTickActive, shrineHostTickActive, shrineDeferredActive, shrineReplayActive, shrineDeliveryActive;
-        private int shrineReplayRefillCursor, shrineDeliveryCursor, shrineSpentRepeatCursor, shrineDeliveryBudget;
+        private bool shrineTickActive, shrineHostTickActive, shrineDeferredActive, shrineReplayActive;
+        private int shrineSpentRepeatCursor, shrineDeliveryBudget;
         private const int ShrineDeliverySendsPerTick = 4;
         private const int ShrineDeliveryScanBudget = 128;
         private readonly Dictionary<ShrineTransactionKey, ShrineAcceptedState> acceptedShrineStates =
             new Dictionary<ShrineTransactionKey, ShrineAcceptedState>();
         private readonly Dictionary<int, ShrineAcceptedState> repeatedShrineStates = new Dictionary<int, ShrineAcceptedState>();
-        private readonly Dictionary<int, ShrineAcceptedState> appliedSpentShrineStates = new Dictionary<int, ShrineAcceptedState>();
-        private readonly List<ShrineAcceptedState> retainedShrineReplayStates = new List<ShrineAcceptedState>();
+
+        private sealed class ShrineTransactionsTailState
+        {
+            internal ShrineConversationStep shrineConversationStep;
+            internal bool shrineDeliveryActive;
+            internal int shrineReplayRefillCursor, shrineDeliveryCursor;
+            internal readonly Dictionary<int, ShrineAcceptedState> appliedSpentShrineStates = new Dictionary<int, ShrineAcceptedState>();
+            internal readonly List<ShrineAcceptedState> retainedShrineReplayStates = new List<ShrineAcceptedState>();
+        }
+
+        private readonly ShrineTransactionsTailState shrineTransactionsTail = new ShrineTransactionsTailState();
+
         private readonly Dictionary<ShrineTransactionKey, ShrineDelivery> shrineDeliveries =
             new Dictionary<ShrineTransactionKey, ShrineDelivery>();
         private readonly List<ShrineDelivery> shrineDeliveryOrder = new List<ShrineDelivery>();
@@ -134,14 +143,14 @@ namespace EtgMultiplayer
             public object Current { get { return original.Current; } }
             public bool MoveNext()
             {
-                ShrineConversationStep previous = plugin.shrineConversationStep;
+                ShrineConversationStep previous = plugin.shrineTransactionsTail.shrineConversationStep;
                 ShrineConversationStep step = new ShrineConversationStep { shrine = shrine,
                     lease = plugin.CaptureShrineLease(null) };
-                plugin.shrineConversationStep = step;
+                plugin.shrineTransactionsTail.shrineConversationStep = step;
                 try { return original.MoveNext(); }
                 finally
                 {
-                    plugin.shrineConversationStep = previous;
+                    plugin.shrineTransactionsTail.shrineConversationStep = previous;
                     plugin.FinishShrineConversationStep(step);
                 }
             }
@@ -267,11 +276,11 @@ namespace EtgMultiplayer
                 replayedShrineOutcomes.Clear();
                 acceptedShrineStates.Clear();
                 repeatedShrineStates.Clear();
-                appliedSpentShrineStates.Clear();
-                retainedShrineReplayStates.Clear();
+                shrineTransactionsTail.appliedSpentShrineStates.Clear();
+                shrineTransactionsTail.retainedShrineReplayStates.Clear();
                 shrineDeliveries.Clear();
                 shrineDeliveryOrder.Clear();
-                shrineReplayRefillCursor = shrineDeliveryCursor = shrineSpentRepeatCursor = 0;
+                shrineTransactionsTail.shrineReplayRefillCursor = shrineTransactionsTail.shrineDeliveryCursor = shrineSpentRepeatCursor = 0;
                 shrineTransactions.Clear();
                 retiredShrineSettlements.Clear();
                 if (newRun) shrineLedger.ResetRun(); else shrineLedger.ClearFloor();
@@ -317,7 +326,7 @@ namespace EtgMultiplayer
         private void RestoreShrineSettlements()
         {
             if (!IsClient || retiredShrineSettlements.Count == 0
-                || shrineNativeInvocation != null || shrineConversationStep != null) return;
+                || shrineNativeInvocation != null || shrineTransactionsTail.shrineConversationStep != null) return;
             ShrineLease lease = CaptureShrineLease(null);
             if (!ShrineLeaseCurrent(lease)) return;
             List<PendingShrineInteraction> snapshot = new List<PendingShrineInteraction>(retiredShrineSettlements.Values);
@@ -352,7 +361,7 @@ namespace EtgMultiplayer
 
         private void HoldShrineConversation(Component shrine, PendingShrineInteraction pending)
         {
-            ShrineConversationStep step = shrineConversationStep;
+            ShrineConversationStep step = shrineTransactionsTail.shrineConversationStep;
             if (step == null || step.suppressed || !ReferenceEquals(step.shrine, shrine)) return;
             step.suppressed = true;
             step.uses = ShrineUseCountOf(shrine);
@@ -680,16 +689,16 @@ namespace EtgMultiplayer
 
         private void FlushShrineDeliveries()
         {
-            if (shrineDeliveryActive || IsClient || !hosting || !TransportReady) return;
-            shrineDeliveryActive = true;
+            if (shrineTransactionsTail.shrineDeliveryActive || IsClient || !hosting || !TransportReady) return;
+            shrineTransactionsTail.shrineDeliveryActive = true;
             int budget = shrineTickActive || shrineHostTickActive ? shrineDeliveryBudget : ShrineDeliverySendsPerTick;
             try
             {
                 int scans = Math.Min(ShrineDeliveryScanBudget, shrineDeliveryOrder.Count + ShrineDeliverySendsPerTick);
                 while (budget > 0 && scans-- > 0 && shrineDeliveryOrder.Count > 0)
                 {
-                    if (shrineDeliveryCursor >= shrineDeliveryOrder.Count) shrineDeliveryCursor = 0;
-                    ShrineDelivery delivery = shrineDeliveryOrder[shrineDeliveryCursor++];
+                    if (shrineTransactionsTail.shrineDeliveryCursor >= shrineDeliveryOrder.Count) shrineTransactionsTail.shrineDeliveryCursor = 0;
+                    ShrineDelivery delivery = shrineDeliveryOrder[shrineTransactionsTail.shrineDeliveryCursor++];
                     if (!ShrineDeliveryCurrent(delivery)) continue;
                     float now = Time.unscaledTime;
                     ShrineDeliveryTarget target = null;
@@ -732,7 +741,7 @@ namespace EtgMultiplayer
             finally
             {
                 if (shrineTickActive || shrineHostTickActive) shrineDeliveryBudget = budget;
-                shrineDeliveryActive = false;
+                shrineTransactionsTail.shrineDeliveryActive = false;
             }
         }
 
@@ -781,7 +790,7 @@ namespace EtgMultiplayer
             {
                 accepted.stateAttempted = accepted.stateDone = true;
                 if (request.donationSlot != 0 && (decision.stateFlags & ShrineRules.StateFlagSpent) != 0)
-                    appliedSpentShrineStates[request.shrineId] = accepted;
+                    shrineTransactionsTail.appliedSpentShrineStates[request.shrineId] = accepted;
             }
             if (transaction.outcome != ShrineOutcome.None)
                 EnqueueShrineReplay(key, decision.stateFlags, true, transaction.cell, transaction.outcome, lease);
@@ -822,7 +831,7 @@ namespace EtgMultiplayer
             else shrine = FindShrine(key.shrineId);
             ShrineAcceptedState accepted = new ShrineAcceptedState { key = key, flags = flags, shrine = shrine,
                 lease = lease, verdict = verdict, targetBound = !ReferenceEquals(shrine, null) };
-            retainedShrineReplayStates.Add(accepted);
+            shrineTransactionsTail.retainedShrineReplayStates.Add(accepted);
             return accepted;
         }
 
@@ -864,11 +873,11 @@ namespace EtgMultiplayer
 
         private void RefillShrineReplays()
         {
-            int scans = Math.Min(ShrineReplayCapacity, retainedShrineReplayStates.Count);
+            int scans = Math.Min(ShrineReplayCapacity, shrineTransactionsTail.retainedShrineReplayStates.Count);
             while (scans-- > 0 && pendingShrineReplays.Count < ShrineReplayCapacity)
             {
-                if (shrineReplayRefillCursor >= retainedShrineReplayStates.Count) shrineReplayRefillCursor = 0;
-                ShrineAcceptedState accepted = retainedShrineReplayStates[shrineReplayRefillCursor++];
+                if (shrineTransactionsTail.shrineReplayRefillCursor >= shrineTransactionsTail.retainedShrineReplayStates.Count) shrineTransactionsTail.shrineReplayRefillCursor = 0;
+                ShrineAcceptedState accepted = shrineTransactionsTail.retainedShrineReplayStates[shrineTransactionsTail.shrineReplayRefillCursor++];
                 QueueShrineReplay(RenewShrineReplay(accepted.stateReplay));
                 QueueShrineReplay(RenewShrineReplay(accepted.outcomeReplay));
             }
@@ -899,7 +908,7 @@ namespace EtgMultiplayer
             if (!accepted.stateAttempted && (entry.stateFlags & ShrineRules.StateFlagSpent) != 0)
             {
                 ShrineAcceptedState previous;
-                if (appliedSpentShrineStates.TryGetValue(entry.shrineId, out previous))
+                if (shrineTransactionsTail.appliedSpentShrineStates.TryGetValue(entry.shrineId, out previous))
                 {
                     if (!ReferenceEquals(previous.shrine, accepted.shrine)
                         || ShrineRules.StateDonationSlotOf(previous.flags) != ShrineRules.StateDonationSlotOf(accepted.flags))
@@ -912,7 +921,7 @@ namespace EtgMultiplayer
                     accepted.stateFailed = !accepted.stateDone;
                 }
                 else if (!(accepted.shrine is BeholsterShrineController) || accepted.donationEvent)
-                    appliedSpentShrineStates.Add(entry.shrineId, accepted);
+                    shrineTransactionsTail.appliedSpentShrineStates.Add(entry.shrineId, accepted);
             }
             if (!accepted.stateAttempted)
             {
@@ -920,7 +929,7 @@ namespace EtgMultiplayer
                 bool mirrorDonation = accepted.donationEvent && (entry.key.slot != entry.lease.localSlot
                     || entry.key.binding != entry.lease.localBinding);
                 if ((entry.stateFlags & ShrineRules.StateFlagSpent) == 0
-                    && (appliedSpentShrineStates.ContainsKey(entry.shrineId)
+                    && (shrineTransactionsTail.appliedSpentShrineStates.ContainsKey(entry.shrineId)
                         || repeatedShrineStates.ContainsKey(entry.shrineId)
                         || (shrineLedger.beholsterCompletedRevision != 0
                             && accepted.donationRevision <= shrineLedger.beholsterCompletedRevision))) mirrorDonation = false;

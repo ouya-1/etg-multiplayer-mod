@@ -70,17 +70,23 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, StatueTrailOwner> statueTrailOwners = new Dictionary<int, StatueTrailOwner>();
         private readonly Dictionary<int, StatueTrailView> statueTrailViews = new Dictionary<int, StatueTrailView>();
-        private readonly List<int> statueTrailIds = new List<int>();
+        private sealed class StatueTrailTailState
+        {
+            public readonly List<int> statueTrailIds = new List<int>();
+            public float statueTrailAt;
+            public int statueTrailSent, statueTrailDrawn, statueTrailReceived;
+            // Bumped whenever the room/floor/epoch context changes, so a view built under
+            // one context is never silently reused in another.
+            public int statueTrailEpoch;
+        }
+
+        private readonly StatueTrailTailState statueTrailTailState = new StatueTrailTailState();
         private readonly Dictionary<ushort, StatueTrailAssembler> statueTrailPending =
             new Dictionary<ushort, StatueTrailAssembler>();
         private readonly Dictionary<ushort, StatueTrailWire.Replay.Entry> statueTrailReplay =
             new Dictionary<ushort, StatueTrailWire.Replay.Entry>();
-        private float statueTrailAt;
         private uint statueTrailSequence;
-        private int statueTrailErrors, statueTrailSent, statueTrailDrawn, statueTrailReceived;
-        // Bumped whenever the room/floor/epoch context changes, so a view built under
-        // one context is never silently reused in another.
-        private int statueTrailEpoch;
+        private int statueTrailErrors;
 
         private void StatueTrailFailed(Exception error)
         { if (++statueTrailErrors <= 8) LogBoth("Statue trail observation/render failed: " + error); }
@@ -124,8 +130,8 @@ namespace EtgMultiplayer
 
         private void TickStatueTrailHost(float now, RoomHandler room)
         {
-            if (now < statueTrailAt) return;
-            statueTrailAt = now + StatueTrailWire.SampleInterval;
+            if (now < statueTrailTailState.statueTrailAt) return;
+            statueTrailTailState.statueTrailAt = now + StatueTrailWire.SampleInterval;
             foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value.actor;
@@ -141,10 +147,10 @@ namespace EtgMultiplayer
                 try { SampleStatueTrail(pair.Key, owner, now); }
                 catch (Exception error) { StatueTrailFailed(error); }
             }
-            statueTrailIds.Clear();
+            statueTrailTailState.statueTrailIds.Clear();
             foreach (KeyValuePair<int, StatueTrailOwner> pair in statueTrailOwners)
-                if (!enemyStates.ContainsKey(pair.Key) || pair.Value.actor == null) statueTrailIds.Add(pair.Key);
-            foreach (int id in statueTrailIds) statueTrailOwners.Remove(id);
+                if (!enemyStates.ContainsKey(pair.Key) || pair.Value.actor == null) statueTrailTailState.statueTrailIds.Add(pair.Key);
+            foreach (int id in statueTrailTailState.statueTrailIds) statueTrailOwners.Remove(id);
         }
 
         private void SampleStatueTrail(int id, StatueTrailOwner owner, float now)
@@ -187,7 +193,7 @@ namespace EtgMultiplayer
             if (packets == null) throw new InvalidOperationException("Statue trail frame rejected");
             bool sent = true;
             for (int c = 0; c < packets.Length; c++) sent &= BroadcastWorldPacket(packets[c]);
-            if (sent && ++statueTrailSent <= 24)
+            if (sent && ++statueTrailTailState.statueTrailSent <= 24)
                 LogBoth("STATUE TRAIL emit enemy=" + id + " seq=" + statueTrailSequence
                     + " level=" + frame.Level + " trails=" + frame.Trails.Length
                     + " chunks=" + packets.Length + " visible=" + frame.Visible);
@@ -299,7 +305,7 @@ namespace EtgMultiplayer
                 Materials = materials == null ? new string[0] : materials };
             if (nodes.Count != assembler.total || !StatueTrailWire.ValidFrame(whole, ProtocolRevision, false)) return;
             AcceptStatueTrail(whole);
-            if (++statueTrailReceived <= 24)
+            if (++statueTrailTailState.statueTrailReceived <= 24)
                 LogBoth("STATUE TRAIL rx enemy=" + whole.Enemy + " seq=" + whole.Sequence
                     + " level=" + whole.Level + " trails=" + whole.Trails.Length);
         }
@@ -394,7 +400,7 @@ namespace EtgMultiplayer
                 if (!used.Contains(key)) view.trails[key].enabled = false;
             SetStatueTrailVisible(view, frame.Visible);
             view.sequence = frame.Sequence;
-            if (++statueTrailDrawn <= 24)
+            if (++statueTrailTailState.statueTrailDrawn <= 24)
                 LogBoth("STATUE TRAIL draw enemy=" + id + " seq=" + frame.Sequence
                     + " level=" + frame.Level + " trails=" + frame.Trails.Length);
         }
@@ -512,12 +518,12 @@ namespace EtgMultiplayer
 
         private void ClearStatueTrailGlow()
         {
-            statueTrailIds.Clear();
-            statueTrailIds.AddRange(statueTrailViews.Keys);
-            foreach (int id in statueTrailIds) DestroyStatueTrailView(id);
-            statueTrailOwners.Clear(); statueTrailReplay.Clear(); statueTrailAt = 0;
+            statueTrailTailState.statueTrailIds.Clear();
+            statueTrailTailState.statueTrailIds.AddRange(statueTrailViews.Keys);
+            foreach (int id in statueTrailTailState.statueTrailIds) DestroyStatueTrailView(id);
+            statueTrailOwners.Clear(); statueTrailReplay.Clear(); statueTrailTailState.statueTrailAt = 0;
             statueTrailPending.Clear();
-            statueTrailEpoch++;
+            statueTrailTailState.statueTrailEpoch++;
         }
     }
 }

@@ -1,0 +1,667 @@
+#requires -Version 7.0
+# K5 / #2545. Pinned source comparison and in-memory C# 5 projections only.
+using namespace Microsoft.CodeAnalysis.CSharp
+using namespace Microsoft.CodeAnalysis.CSharp.Syntax
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+$base = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
+$options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
+# Direct counts followed by the exact ordered single-owner move sets. Shared and
+# retained declarations, including mixed declarators, must remain on the plugin.
+$plan = [ordered]@{
+    MapTeleport = 20, 'mapTeleportHooksInstalled mapTeleportRequestsSent mapTeleportVisitedRefused mapTeleportDiagScratch'
+    NpcDoctorPresentation = 5, 'doctorTents doctorRemoteShows doctorLocalShow doctorDungeon doctorSequence'
+    NpcGunActions = 4, 'npcGunActions npcGunActionPruneScratch retiredNpcGunActions npcGunActionsReady'
+    NpcGunslingTaskRecovery = 5, 'npcGunslingRewardLedger npcGunslingLastWakeRoom npcGunslingDeliverDelegate npcGunslingLogDelegate'
+    NpcInteraction = 5, 'npcGiverReceipts npcGiving npcInteractionErrors npcTalkDiagLastLogAt npcTalkDiagSuppressed'
+    NpcOxSources = 9, 'npcOxOwners npcOxArmDrop npcOxBalloonDrop npcOxCarrierBalloon npcOxShownCarrier npcOxAllocating'
+    NpcResponses = 4, 'npcResponses npcResponseId npcResponseTickSnapshot tickingNpcResponses'
+    NpcTradeStorage = 12, 'npcTradeHostCandidate npcTradeLoadedBranch npcTradeLoadedEpoch npcTradeLoading npcTradeWriting'
+    NpcTutorial = 5, 'npcTutorialBindings npcTutorialPending npcTutorialFinalized npcTutorialSequence npcTutorialScanAt'
+    ShrineTransactions = 20, 'shrineConversationStep shrineDeliveryActive shrineReplayRefillCursor shrineDeliveryCursor appliedSpentShrineStates retainedShrineReplayStates'
+    WorldLoot = 29, 'clientSecretRoomSweepTimer coinsObservedInDepth coinsObservedOutsideDepth triggeredGroundLootCandidates triggeredGroundLootSeen groundLootSweepDedup groundLootSweepTimer groundLootSweepErrors metaCoinsAdopted'
+    ModLoggingShutdown = 13, 'logAccumulator lastLoggedLink lastLoggedPeerCount datagramLossText peerLinkText'
+}
+function Parse-Plugin([string]$code) {
+    $tree = [CSharpSyntaxTree]::ParseText($code, $options)
+    foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
+    $types = @($tree.GetRoot().Members.Members | Where-Object {
+        $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+    })
+    if ($types.Count -ne 1 -or $types[0].Modifiers.ToString() -cne 'public partial') { throw "plugin: $unit" }
+    return $types[0]
+}
+function Instance-Fields($type) {
+    foreach ($m in $type.Members) {
+        if ($m -isnot [FieldDeclarationSyntax] -or $m.Modifiers.ToString() -match '\b(const|static)\b') { continue }
+        foreach ($v in $m.Declaration.Variables) {
+            [pscustomobject]@{
+                Name = $v.Identifier.ValueText
+                Signature = "$($m.AttributeLists) $($m.Modifiers) $($m.Declaration.Type) $($v.DescendantTokens().Text -join ' ')"
+                Init = $v.Initializer
+                Field = $m
+            }
+        }
+    }
+}
+function Other-Code($type) {
+    foreach ($m in $type.Members) {
+        if ($m -is [FieldDeclarationSyntax] -and $m.Modifiers.ToString() -notmatch '\b(const|static)\b') { continue }
+        if ($m -is [ClassDeclarationSyntax] -and $m.Identifier.ValueText -ceq $holder) { continue }
+        $m.ToString().Replace([string][char]13, '')
+    }
+}
+
+$units = @{}
+$projection = [Collections.Generic.List[string]]::new()
+$isolated = [Collections.Generic.List[string]]::new()
+$before = $after = $moved = 0
+foreach ($unit in $plan.Keys) {
+    $domain = if ($unit -eq 'ModLoggingShutdown') { 'Runtime' } else { 'World' }
+    $path = "src/$domain/EtgMultiplayer$unit.cs"
+    $pinned = git --no-optional-locks -C $repo --no-pager show "$($base):$path"
+    if ($LASTEXITCODE -ne 0) { throw "missing K5 baseline: $path" }
+    $prior = Parse-Plugin ($pinned -join [char]10)
+    $current = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo $path)))
+    $units[$unit] = $current
+    $count, $names = $plan[$unit]
+    $names = $names.Split(' ')
+    $holder = $unit + 'TailState'
+    $refName = [char]::ToLowerInvariant($unit[0]) + $unit.Substring(1) + 'Tail'
+    $nested = @($current.Members | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $holder })
+    if ($nested.Count -ne 1 -or $nested[0].Modifiers.ToString() -cne 'private sealed' -or
+        $nested[0].BaseList -or $nested[0].AttributeLists.Count -or @(Other-Code $nested[0]).Count) { throw "holder: $unit" }
+
+    $old = @(Instance-Fields $prior)
+    $new = @(Instance-Fields $current)
+    $inner = @(Instance-Fields $nested[0])
+    $state = @($new | Where-Object Name -CEQ $refName)
+    if ($state.Count -ne 1 -or $state[0].Field.ToString() -cne "private readonly $holder $refName = new $holder();") {
+        throw "instance reference: $unit"
+    }
+    if ($old.Count -ne $count -or $new.Count -ne ($count + 1 - $names.Count) -or
+        ($inner.Name -join ' ') -cne ($names -join ' ')) { throw "field set: $unit" }
+    $retained = @($old | Where-Object { $_.Name -cnotin $names })
+    $stillDirect = @($new | Where-Object { $_.Name -cne $refName })
+    if (($retained.Signature -join ';') -cne ($stillDirect.Signature -join ';')) { throw "retention: $unit" }
+    $expected = @($old | Where-Object { $_.Name -cin $names } | ForEach-Object { $_.Signature -creplace '^ private ', ' internal ' })
+    if (($expected -join ';') -cne ($inner.Signature -join ';')) { throw "moved type/readonly/initializer: $unit" }
+
+    # Expand the holder at its actual initialization site, not at the first
+    # moved declaration: MapTeleport, shrines and loot straddle other allocations.
+    $expanded = foreach ($v in $new) { if ($v.Name -ceq $refName) { $inner } else { $v } }
+    if ((($old | Where-Object Init).Name -join ' ') -cne (($expanded | Where-Object Init).Name -join ' ')) {
+        throw "initialization order: $unit"
+    }
+    $pattern = '\b(' + ($names -join '|') + ')\b'
+    $expectedCode = ((Other-Code $prior) -join [char]10) -creplace $pattern, ($refName + '.$1')
+    if ($expectedCode -cne ((Other-Code $current) -join [char]10)) {
+        throw "non-field change beyond qualification (including static/const and hook sites): $unit"
+    }
+    $projection.Add($nested[0].ToString())
+    $projection.Add($state[0].Field.ToString())
+    $isolated.Add("Check($refName != null && !ReferenceEquals($refName, other.$refName), ""$unit instance"");")
+    foreach ($v in $inner) {
+        if ($v.Init -and $v.Field.Modifiers.ToString() -match 'readonly') {
+            $field = "$refName.$($v.Name)"
+            $isolated.Add("Check($field != null && !ReferenceEquals($field, other.$field), ""$field isolation"");")
+        }
+    }
+    $before += $old.Count; $after += $new.Count; $moved += $inner.Count
+    Write-Host "$unit $($old.Count) -> $($new.Count); $($inner.Count) moved"
+}
+if ($before -ne 131 -or $after -ne 81 -or $moved -ne 62 -or $units.Count -ne 12) { throw 'K5 totals' }
+
+# Select complete production members, including all declarators of mixed fields.
+function Include-Members($unit, $names) {
+    foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
+        $found = @($units[$unit].Members | Where-Object {
+            if ($_ -is [FieldDeclarationSyntax]) { $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
+            else { $_.Identifier.ValueText -ceq $name }
+        })
+        if ($found.Count -ne 1) { throw "expected one member: $unit.$name" }
+        $projection.Add($found[0].ToString())
+    }
+}
+Include-Members MapTeleport 'mapTeleportRequestRetries mapTeleportGranted mapTeleportExecuted mapTeleportBlocked DescribeMapTeleport'
+Include-Members NpcDoctorPresentation 'ReleaseDoctorMask RemoveDoctorShow ClearDoctorPresentation'
+Include-Members NpcGunActions 'NpcGunAction CloseNpcGunAction ResetNpcGunActions NpcGunActionRetired PruneNpcGunActions'
+Include-Members NpcGunslingTaskRecovery 'npcGunslingTasks TickNpcGunslingGroundRecovery'
+Include-Members NpcInteraction 'NpcGiverReceipt HandleNpcEquipmentGiver NpcReceiptCurrent NpcRewardIsInInventory ReportNpcInteractionError LogNpcTalkAdmissionRejection'
+Include-Members NpcOxSources 'npcOxLocal npcOxSendTimer npcOxAwaitingSnapshot ClearNpcOxSources'
+Include-Members NpcResponses 'NpcResponse CloseNpcResponse TickNpcResponses'
+Include-Members NpcTradeStorage 'npcTrades npcTradeNativePayments npcTradeRecoveredClaims npcTradeGrantActive npcTradeGeneration CommitNpcHostTransactions ResetNpcTransactions'
+Include-Members NpcTutorial 'NpcTutorialBinding IsNpcTutorialKnight CaptureNpcTutorialKill HandleNpcTutorialKill ApplyNpcTutorialKill ClearNpcTutorial'
+Include-Members ShrineTransactions 'shrineLifetime shrineTickActive shrineSpentRepeatCursor ShrineDeliverySendsPerTick ShrineDeliveryScanBudget acceptedShrineStates repeatedShrineStates shrineDeliveries shrineDeliveryOrder retiredShrineSettlements'
+Include-Members ShrineTransactions 'ShrineLease CaptureShrineLease ShrineNativeContextCurrent ShrineLeaseCurrent ShrineSettlementIdentityCurrent ShrineDeliveryTarget ShrineDelivery CaptureShrineAudience ShrineDeliveryTargetCurrent ShrineDeliveryCurrent FlushShrineDeliveries'
+Include-Members ShrineTransactions 'RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue'
+Include-Members WorldLoot 'bossRewardRooms adoptedSecretRooms SecretRoomSpawnRecord clientSecretRoomSpawns clientSweptSecretRooms convertedBossPedestals personalRewardRolls pendingRatChests ratChestDrops personalLootSequence personalLootTemplates'
+Include-Members WorldLoot 'groundLootSweeps groundLootTracePath groundLootTraceLines groundLootTracePickups DebrisTriggerPostfix NoteCoinSource TickGroundLootSweep ClearWorldLootState'
+Include-Members ModLoggingShutdown 'TickLog DescribeDatagramLoss DescribePeerLinks'
+
+# Model only the surrounding game types, I/O, clocks and transport. No game references,
+# file writes, assembly outputs or production plugin startup.
+$fixture = @"
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+namespace UnityEngine {
+    public class Object {
+        internal static readonly List<object> destroyed = new List<object>();
+        public static void Destroy(object o) { destroyed.Add(o); }
+        public static T[] FindObjectsOfType<T>() { throw new Exception("unexpected scene scan"); }
+        public static TrackK5.GameObject Instantiate(TrackK5.GameObject g, int v, int q) { throw new NotSupportedException(); }
+    }
+}
+namespace TrackK5 {
+    public class GameObject {
+        public bool activeInHierarchy;
+        public int position;
+        public T GetComponent<T>() { throw new NotSupportedException(); }
+    }
+    public partial class EtgMultiplayerPlugin {
+$($projection -join [char]10)
+        static int checks;
+        static void Check(bool ok, string what) { if (!ok) throw new Exception(what); checks++; }
+        void Isolated(EtgMultiplayerPlugin other) {
+$($isolated -join [char]10)
+        }
+"@
+$fixture += @'
+        static class Time { public static float unscaledTime, unscaledDeltaTime = 1f; }
+        class Dungeon : UnityEngine.Object {}
+        class RoomHandler {
+            public RoomHandler area { get { return this; } }
+            public IntVector2 basePosition;
+            public int deregistrations;
+            public void DeregisterInteractable(object giver) { deregistrations++; }
+        }
+        class GameManager {
+            public static GameManager Instance = new GameManager();
+            public static bool HasInstance { get { return Instance != null; } }
+            public PlayerController PrimaryPlayer = new PlayerController();
+            public Dungeon Dungeon = new Dungeon();
+            public bool InTutorial, IsFoyer, IsLoadingLevel;
+        }
+        class PlayerController {
+            public RoomHandler CurrentRoom;
+            public TalkDoerLite TalkPartner;
+            public Inventory inventory = new Inventory();
+            public List<PlayerItem> activeItems = new List<PlayerItem>();
+            public List<PassiveItem> passiveItems = new List<PassiveItem>();
+            public bool IsTalking;
+            public int clears;
+            public void ClearInputOverride(string key) { clears++; }
+        }
+        static EtgMultiplayerPlugin Instance;
+        bool IsClient, sessionStarted = true, hosting = true, TransportReady = true;
+        int myFloor = 2, hostFloorCounter = 2, mySlot = 1;
+        Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();
+        uint sessionEpoch = 7;
+        readonly List<string> logs = new List<string>();
+        void LogBoth(string s) { logs.Add(s); }
+
+        enum LinkState { Offline, Online }
+        class Interval { public float Value = 3; }
+        Interval cfgLogInterval = new Interval();
+        bool verboseLogs, perfReportAlways;
+        string tag = "";
+        LinkState link;
+        struct PeerHandle { public int id; }
+        class Peer {
+            public int assignedSlot;
+            public Guid participantId = Guid.NewGuid();
+            public PeerHandle handle;
+            public uint originBinding = 2, connectionGeneration = 7;
+            public bool hasDatagramBaseline, recoveryRequired, transportRecoveryPending;
+        }
+        Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
+        Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
+        int DatagramLossOf(Peer p) { return 3; }
+        void LogDiagnosticSnapshot() { logs.Add("snapshot"); }
+        void AppendPeerLink(StringBuilder b, PeerHandle h, Peer p, float now) { b.Append(p.assignedSlot); }
+        void Diagnostics() {
+            MapTeleportTailState map = mapTeleportTail;
+            Check(map.mapTeleportDiagScratch.Capacity == 80 && !map.mapTeleportHooksInstalled, "map defaults");
+            map.mapTeleportRequestsSent = 9; map.mapTeleportVisitedRefused = 4; mapTeleportGranted = 2;
+            string expected = "maptp=0/2/0/0/4/0/9/0 maptpBlocked=0 maptpCancelled=0";
+            Check(DescribeMapTeleport() == expected && DescribeMapTeleport() == expected, "map scratch and counter order");
+            ModLoggingShutdownTailState log = modLoggingShutdownTail;
+            Check(log.lastLoggedPeerCount == -1 && log.logAccumulator == 0, "log sentinel");
+            Check(log.datagramLossText.Capacity == 48 && log.peerLinkText.Capacity == 256 &&
+                !ReferenceEquals(log.datagramLossText, log.peerLinkText), "log buffers");
+            log.logAccumulator = 5;
+            TickLog(0); TickLog(1);
+            Check(logs.Count == 1 && log.lastLoggedPeerCount == 0 && log.logAccumulator == 29, "first call then throttle");
+            Peer p = new Peer { assignedSlot = 1, hasDatagramBaseline = true };
+            peers.Add(p.handle, p);
+            TickLog(0); link = LinkState.Online; TickLog(0);
+            Check(logs.Count == 3 && log.lastLoggedLink == link && log.lastLoggedPeerCount == 1, "link/count changes");
+            Check(DescribeDatagramLoss() == "1:3" && DescribePeerLinks() == "1" &&
+                log.datagramLossText.ToString() == "1:3", "independent builders");
+            verboseLogs = true; TickLog(30); TickLog(1);
+            Check(logs.Count == 5 && log.logAccumulator == 2, "detailed interval");
+        }
+
+        class Renderer { public bool enabled; }
+        class tk2dSprite { public GameObject gameObject = new GameObject(); }
+        class DoctorTent {
+            public bool Masked;
+            public List<Renderer> Renderers = new List<Renderer>();
+            public List<bool> Enabled = new List<bool>();
+            public int DisplaySlot;
+        }
+        class DoctorLocalShow {}
+        class DoctorRemoteShow {
+            public DoctorTent Tent;
+            public tk2dSprite[] Sprites;
+            public DoctorRemoteShow Frame { get { return this; } }
+            public int Slot;
+        }
+        class NpcOxOwner {} class NpcOxProgress {}
+        class BalloonAttachmentDoer { public GameObject gameObject = new GameObject(); }
+        class AIActor { public RoomHandler ParentRoom; }
+        void Visuals() {
+            UnityEngine.Object.destroyed.Clear();
+            NpcDoctorPresentationTailState doctor = npcDoctorPresentationTail;
+            DoctorTent tent = new DoctorTent { Masked = true, DisplaySlot = 2 };
+            tent.Renderers.Add(new Renderer()); tent.Enabled.Add(true);
+            doctor.doctorTents.Add(tent);
+            doctor.doctorLocalShow = new DoctorLocalShow();
+            doctor.doctorRemoteShows.Add(new DoctorRemoteShow { Tent = tent, Slot = 2, Sprites = new tk2dSprite[] { new tk2dSprite(), null } });
+            doctor.doctorDungeon = new Dungeon(); doctor.doctorSequence = 5;
+            ClearDoctorPresentation(); ClearDoctorPresentation();
+            Check(!tent.Masked && tent.Renderers[0].enabled && UnityEngine.Object.destroyed.Count == 1, "restore renderer, remove remote once");
+            Check(doctor.doctorTents.Count == 0 && doctor.doctorRemoteShows.Count == 0 && doctor.doctorLocalShow == null &&
+                doctor.doctorDungeon == null && doctor.doctorSequence == 0, "doctor cleared");
+            NpcOxSourcesTailState ox = npcOxSourcesTail;
+            ox.npcOxOwners.Add(participantId, new NpcOxOwner());
+            ox.npcOxArmDrop = new PickupObject(); ox.npcOxBalloonDrop = new PickupObject();
+            ox.npcOxCarrierBalloon = new BalloonAttachmentDoer(); ox.npcOxShownCarrier = new AIActor();
+            GameObject first = ox.npcOxArmDrop.gameObject, last = ox.npcOxCarrierBalloon.gameObject;
+            npcOxLocal = new NpcOxProgress(); npcOxSendTimer = 3; npcOxAwaitingSnapshot = true;
+            ClearNpcOxSources(); ClearNpcOxSources();
+            Check(UnityEngine.Object.destroyed.Count == 4 && UnityEngine.Object.destroyed[1] == first &&
+                UnityEngine.Object.destroyed[3] == last, "ox destroy order, once");
+            Check(ox.npcOxOwners.Count == 0 && ox.npcOxArmDrop == null && ox.npcOxBalloonDrop == null &&
+                ox.npcOxCarrierBalloon == null && ox.npcOxShownCarrier == null && !npcOxAwaitingSnapshot &&
+                npcOxLocal == null && npcOxSendTimer == 0, "ox cleared");
+        }
+
+        class FsmStateAction {} class NpcGunPayment {} class FsmEvent {}
+        class FsmState { public string Name; }
+        class Fsm {
+            public bool Started, Active;
+            public FsmState ActiveState;
+            public int kills;
+            public void Event(string name) { if (name == "enemyKilled") kills++; }
+        }
+        int abandoned;
+        void AbandonAuthorizedNpcAction(NpcGunAction action) {
+            Check(action.closed && action.player == null && action.payment == null, "closed before prune");
+            abandoned++;
+        }
+        void GunActions() {
+            FsmStateAction action = new FsmStateAction();
+            NpcGunActionsTailState gun = npcGunActionsTail;
+            gun.npcGunActionsReady = true;
+            gun.npcGunActions.Add(action, new NpcGunAction { player = new PlayerController(), payment = new NpcGunPayment() });
+            gun.retiredNpcGunActions.Add(new WeakReference(null));
+            ResetNpcGunActions(); ResetNpcGunActions();
+            Check(abandoned == 1 && gun.npcGunActions.Count == 0 && gun.npcGunActionPruneScratch.Count == 0 &&
+                gun.npcGunActionsReady, "gun action cleanup keeps hook readiness");
+            Check(gun.retiredNpcGunActions.Count == 1 && NpcGunActionRetired(action, false) &&
+                NpcGunActionRetired(action, true) && !NpcGunActionRetired(action, false), "weak action retirement");
+        }
+        enum DeferredRewardDeliveryState { Pending }
+        class NpcGunslingTask { public DeferredRewardDeliveryState groundDeliveryState; }
+        class DeferredRewardEntry { public object context; }
+        class NpcGunslingGroundContext {
+            public NpcGunslingGroundContext restore;
+            public bool completed, failed;
+            public int floor;
+            public object dungeon;
+        }
+        class DeferredRewardLedger {
+            public int PendingCount, wakes, ticks;
+            public void WakeAll(float now) { wakes++; }
+            public void Tick(int floor, float now, Func<DeferredRewardEntry,bool> deliver, Action<string> log) { ticks++; }
+        }
+        void LogNpcGunslingDeferred(string s) {}
+        bool DeliverNpcGunslingEntry(DeferredRewardEntry e) { return false; }
+        DeferredRewardEntry FindNpcGunslingPendingEntry(NpcGunslingTask task) { return null; }
+        void AbandonNpcGunslingGround(NpcGunslingTask task, string reason) { throw new Exception(reason); }
+        void Gunsling() {
+            NpcGunslingTaskRecoveryTailState s = npcGunslingTaskRecoveryTail;
+            TickNpcGunslingGroundRecovery();
+            Check(s.npcGunslingDeliverDelegate == null && s.npcGunslingLogDelegate == null, "empty ledger stays idle");
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            s.npcGunslingRewardLedger.PendingCount = 1; player.CurrentRoom = new RoomHandler();
+            TickNpcGunslingGroundRecovery();
+            Func<DeferredRewardEntry,bool> f = s.npcGunslingDeliverDelegate;
+            Action<string> log = s.npcGunslingLogDelegate;
+            TickNpcGunslingGroundRecovery();
+            player.CurrentRoom = new RoomHandler(); TickNpcGunslingGroundRecovery();
+            Check(f != null && log != null && ReferenceEquals(f, s.npcGunslingDeliverDelegate) &&
+                ReferenceEquals(log, s.npcGunslingLogDelegate), "cached recovery delegates");
+            Check(s.npcGunslingRewardLedger.ticks == 3 && s.npcGunslingRewardLedger.wakes == 1 &&
+                s.npcGunslingLastWakeRoom == player.CurrentRoom, "wake only when room changes");
+        }
+
+        class BasicInteractItemGiver {
+            public bool picked, destroyThisOnAcquisition;
+            public int pickupIdToGive, flagToSetOnAcquisition;
+            public object sprite, gameObject;
+            public RoomHandler room = new RoomHandler();
+        }
+        static readonly System.Reflection.FieldInfo NpcGiverPicked = typeof(BasicInteractItemGiver).GetField("picked");
+        static readonly System.Reflection.FieldInfo NpcGiverRoom = typeof(BasicInteractItemGiver).GetField("room");
+        class Inventory {
+            public List<Gun> AllGuns = new List<Gun>();
+            public int attempts;
+            public Action onGrant;
+            public Gun AddGunToInventory(Gun gun, bool equip) {
+                if (++attempts == 1) return null;
+                onGrant(); AllGuns.Add(gun); return gun;
+            }
+        }
+        static class PickupObjectDatabase { public static PickupObject GetById(int id) { return new Gun(); } }
+        class Gun : PickupObject { public T GetComponent<T>() where T:class { return null; } }
+        class PassiveItem : PickupObject {}
+        class PlayerItem : PickupObject { public bool ForceAsExtant; }
+        class EncounterTrackable { public void HandleEncounter() {} }
+        static class Vector3 { public const int zero = 0; }
+        static class Quaternion { public const int identity = 0; }
+        class GameStatsManager {
+            public static GameStatsManager Instance = new GameStatsManager();
+            public void SetFlag(int id, bool yes) {}
+        }
+        static class SpriteOutlineManager { public static void RemoveOutlineFromSprite(object sprite) {} }
+        bool CanUseLocalNpc(PlayerController player) { return player != null; }
+        void PersistClientRecovery() {}
+        string DescribeTalkDoerForLog(TalkDoerLite talk) { return "stub"; }
+        partial void LogNpcTalkAdmissionRejection(TalkDoerLite npc, PlayerController player, string reason);
+        void Interaction() {
+            BasicInteractItemGiver giver = new BasicInteractItemGiver();
+            PlayerController player = new PlayerController();
+            NpcInteractionTailState state = npcInteractionTail;
+            player.inventory.onGrant = delegate { HandleNpcEquipmentGiver(giver, player); };
+            HandleNpcEquipmentGiver(giver, player);
+            NpcGiverReceipt receipt = state.npcGiverReceipts[giver];
+            Check(!receipt.attempted && !receipt.confirmed && !receipt.busy && state.npcGiving == null, "rejected before insertion");
+            HandleNpcEquipmentGiver(giver, player); HandleNpcEquipmentGiver(giver, player);
+            Check(giver.picked && receipt.confirmed && !receipt.busy && state.npcGiving == null, "successful retry");
+            Check(player.inventory.attempts == 2 && player.inventory.AllGuns.Count == 1 &&
+                giver.room.deregistrations == 1 && state.npcGiverReceipts.Count == 1, "reentry and duplication");
+            Time.unscaledTime = 2; LogNpcTalkAdmissionRejection(null,null,"a");
+            Time.unscaledTime = 2.5f; LogNpcTalkAdmissionRejection(null,null,"b");
+            Time.unscaledTime = 3; LogNpcTalkAdmissionRejection(null,null,"c");
+            Check(logs.Count == 2 && logs[1].Contains("+1 suppressed") && state.npcTalkDiagSuppressed == 0, "talk throttle");
+            for (int i = 0; i < 10; i++) ReportNpcInteractionError(new Exception());
+            Check(logs.Count == 10 && state.npcInteractionErrors == 10, "error log cap");
+        }
+
+        class DialogueBox {} class GameUIRoot {}
+        long conversationBarGeneration;
+        void CrestCleanup(Action a) { a(); }
+        bool NpcResponseCurrent(NpcResponse scope) { return true; }
+        Action onClose;
+        void CloseOwnedConversationBar(GameUIRoot ui, long generation, IEnumerator routine) { onClose(); }
+        void Responses() {
+            NpcResponsesTailState state = npcResponsesTail;
+            NpcResponse first = new NpcResponse { action = new DialogueBox(), input = true, player = new PlayerController() };
+            NpcResponse second = new NpcResponse { action = new DialogueBox() };
+            state.npcResponses.Add(first.action, first);
+            onClose = delegate {
+                state.npcResponses.Add(second.action, second);
+                TickNpcResponses(true);
+            };
+            TickNpcResponses(true);
+            Check(first.closed && !second.closed && first.player.clears == 1 && state.npcResponses.Count == 1, "snapshot and reentry");
+            onClose = delegate { throw new InvalidOperationException("fixture"); };
+            bool threw = false;
+            try { TickNpcResponses(true); } catch (InvalidOperationException) { threw = true; }
+            Check(threw && !state.tickingNpcResponses && state.npcResponseTickSnapshot.Count == 0, "exception releases response guard");
+            TickNpcResponses(true); TickNpcResponses(true);
+            Check(state.npcResponses.Count == 0, "closed response retired once");
+        }
+
+        class NpcTrade {}
+        static class NpcTradeCodec { public static void ValidateSuccessor(List<NpcTrade> old, List<NpcTrade> next) {} }
+        Guid branch = Guid.NewGuid();
+        Guid CurrentBranchId() { return branch; }
+        bool EnsureNpcHostTransactions() { return true; }
+        bool NpcHostJournalCurrent(PlayerController p, Guid host, Guid b, uint epoch, int floor) { return sessionEpoch == epoch; }
+        Func<bool> persist;
+        bool PersistNpcContributionState() { return persist(); }
+        partial void ResetNpcTransactions();
+        void ResetNpcTradeRuntime() {}
+        void Trade() {
+            NpcTradeStorageTailState state = npcTradeStorageTail;
+            List<NpcTrade> candidate = new List<NpcTrade> { new NpcTrade() };
+            Check(npcTradePersistedGeneration == -1 && !state.npcTradeLoading && !state.npcTradeWriting, "trade defaults");
+            // Commit catches exceptions: assert callback observations outside it.
+            bool sawCandidate = false, nestedRejected = false;
+            persist = delegate {
+                sawCandidate = state.npcTradeHostCandidate == candidate && state.npcTradeWriting;
+                persist = delegate { return true; };
+                nestedRejected = !CommitNpcHostTransactions(candidate);
+                return false;
+            };
+            Check(!CommitNpcHostTransactions(candidate) && state.npcTradeHostCandidate == null && !state.npcTradeWriting &&
+                npcTrades.Count == 0 && npcTradeGeneration == 0, "rejected write is retryable");
+            Check(sawCandidate, "candidate only during persistence");
+            Check(nestedRejected, "no nested commit");
+            persist = delegate { return true; };
+            Check(CommitNpcHostTransactions(candidate) && npcTrades == candidate && npcTradeGeneration == 1 &&
+                npcTradePersistedGeneration == 1, "commit once");
+            state.npcTradeLoadedBranch = branch; state.npcTradeLoadedEpoch = sessionEpoch;
+            persist = delegate { sessionEpoch++; return true; };
+            Check(!CommitNpcHostTransactions(new List<NpcTrade>()) && state.npcTradeLoadedBranch == Guid.Empty &&
+                state.npcTradeLoadedEpoch == 0 && npcTrades == candidate, "epoch race invalidates loaded journal");
+            npcTradeRecoveredClaims.Add(branch); ResetNpcTransactions(); ResetNpcTransactions();
+            Check(npcTradeGeneration == 3 && npcTradePersistedGeneration == 1 && npcTradeRecoveredClaims.Count == 0 &&
+                npcTrades.Count == 0 && !state.npcTradeWriting && state.npcTradeHostCandidate == null, "trade reset generation");
+        }
+
+        struct IntVector2 {
+            public int x, y;
+            public IntVector2(int a, int b) { x = a; y = b; }
+        }
+        class PlayMakerFSM { public Fsm Fsm = new Fsm(); }
+        class TalkDoerLite { public string name; public RoomHandler ParentRoom; public AIActor HostileObject; }
+        class HealthHaver { public AIActor aiActor; public int GetInstanceID() { return 42; } }
+        class NpcTutorialKill { public uint Sequence; public int RoomX, RoomY; }
+        static class NpcTutorialWire {
+            public static NpcTutorialKill value;
+            public static byte[] Write(NpcTutorialKill v, int revision) { value = v; return new byte[1]; }
+            public static bool TryRead(byte[] bytes, int revision, out NpcTutorialKill v) { v = value; return true; }
+        }
+        static class StaticReferenceManager {
+            public static List<TalkDoerLite> AllNpcs = new List<TalkDoerLite>();
+            public static List<DebrisObject> AllDebris = new List<DebrisObject>();
+        }
+        int ProtocolRevision, broadcasts;
+        int NetworkRoomKey(IntVector2 pos) { return pos.x; }
+        void BroadcastWorldPacket(byte[] packet) { broadcasts++; }
+        void Tutorial() {
+            NpcTutorialTailState s = npcTutorialTail;
+            GameManager.Instance.InTutorial = true;
+            AIActor actor = new AIActor { ParentRoom = new RoomHandler { basePosition = new IntVector2(7,0) } };
+            HealthHaver health = new HealthHaver { aiActor = actor };
+            TalkDoerLite npc = new TalkDoerLite { name = "NPC_Tutorial_Knight_007_boss", ParentRoom = actor.ParentRoom, HostileObject = actor };
+            StaticReferenceManager.AllNpcs.Add(npc);
+            CaptureNpcTutorialKill(health); CaptureNpcTutorialKill(health);
+            Check(broadcasts == 1 && s.npcTutorialFinalized.Count == 1 && s.npcTutorialSequence == 1, "one tutorial kill per health");
+            IsClient = true;
+            HandleNpcTutorialKill(null); HandleNpcTutorialKill(null);
+            Check(s.npcTutorialPending.Count == 1, "pending dedup");
+            PlayMakerFSM machine = new PlayMakerFSM();
+            s.npcTutorialBindings.Add(7, new NpcTutorialBinding { Npc = npc, Machine = machine });
+            HandleNpcTutorialKill(null);
+            Check(s.npcTutorialPending.Count == 1 && machine.Fsm.kills == 0, "FSM not ready");
+            machine.Fsm.Started = machine.Fsm.Active = true;
+            machine.Fsm.ActiveState = new FsmState { Name = "Wait For Fight End" };
+            HandleNpcTutorialKill(null); HandleNpcTutorialKill(null);
+            Check(machine.Fsm.kills == 1 && s.npcTutorialPending.Count == 0, "apply pending once");
+            s.npcTutorialScanAt = 9;
+            ClearNpcTutorial(); ClearNpcTutorial();
+            Check(s.npcTutorialBindings.Count + s.npcTutorialPending.Count + s.npcTutorialFinalized.Count == 0 &&
+                s.npcTutorialScanAt == 0 && s.npcTutorialSequence == 0, "tutorial clear");
+        }
+
+        class ShrineConversationStep {} class CheckpointNativeContext {}
+        class ShrineAcceptedState { public ShrineReplayEntry stateReplay, outcomeReplay; }
+        class ShrineReplayEntry {
+            public bool queued, attempted, done, failed;
+            public float nextAttemptAt, queuedAt;
+            public ShrineLease lease;
+        }
+        class PendingShrineInteraction { public uint txn; public bool effectStarted, effectDone, failed, cancelled; public ShrineLease lease; }
+        class ShrineTransactionKey { public int id; }
+        static class ShrineRules { public const int MaxSlots = 4; }
+        enum SendResult { Failed, Sent }
+        class Ledger {
+            public int floors, runs;
+            public void ClearFloor() { floors++; }
+            public void ResetRun() { runs++; }
+        }
+        readonly Ledger shrineLedger = new Ledger();
+        readonly Dictionary<uint,PendingShrineInteraction> pendingShrineUses = new Dictionary<uint,PendingShrineInteraction>();
+        readonly List<ShrineReplayEntry> pendingShrineReplays = new List<ShrineReplayEntry>();
+        readonly List<object> pendingHostShrineUses = new List<object>(), shrineIndex = new List<object>(),
+            spentShrineRepeatAt = new List<object>(), beholsterCompletionMasks = new List<object>(),
+            replayedShrineOutcomes = new List<object>(), shrineTransactions = new List<object>();
+        float shrineScanAgainAt, beholsterRecipeSendAt;
+        int shrineRelaysSent, shrineStateBroadcasts, shrineReplaysDeferred, shrineFloorResets;
+        const float ShrineRequestRetryInterval = 1, ShrineStateRepeatSeconds = 4, ShrineReplayLifetime = 10;
+        const int ShrineReplayCapacity = 12;
+        bool ShrineAuthorityEnabled = true, ClientRecoveryBlocked;
+        PeerHandle manualPeer;
+        CheckpointNativeContext checkpointGenerationContext;
+        bool ShrineAuthorityOn() { return ShrineAuthorityEnabled && sessionStarted; }
+        uint LocalOriginBinding() { return 1; }
+        bool RemoteIdentityAdmitted(int slot, uint binding, Peer p) { return p.assignedSlot == slot && p.originBinding == binding; }
+        void RollbackLocalShrine(PendingShrineInteraction p) {}
+        ShrineReplayEntry RenewShrineReplay(ShrineReplayEntry entry) { return entry; }
+        int sends;
+        SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle handle) {
+            sends++;
+            if (sends == 1) {
+                FlushShrineDeliveries();
+                return SendResult.Failed;
+            }
+            return SendResult.Sent;
+        }
+        void Shrines() {
+            Time.unscaledTime = 0;
+            ShrineTransactionsTailState s = shrineTransactionsTail;
+            Peer peer = new Peer { assignedSlot = 1 };
+            peers.Add(peer.handle, peer); remotePlayers.Add(1, peer);
+            ShrineLease lease = CaptureShrineLease(null);
+            Check(ShrineLeaseCurrent(lease) && ShrineDeliverySendsPerTick == 4 && ShrineDeliveryScanBudget == 128, "lease and budgets");
+            for (int i = 0; i < 129; i++) {
+                ShrineDelivery d = new ShrineDelivery { key = new ShrineTransactionKey { id = i }, lease = lease,
+                    targets = CaptureShrineAudience(), state = new byte[1] };
+                shrineDeliveries.Add(d.key, d); shrineDeliveryOrder.Add(d);
+            }
+            peer.recoveryRequired = true;
+            FlushShrineDeliveries();
+            Check(sends == 0 && s.shrineDeliveryCursor == 128 && !s.shrineDeliveryActive, "128 scan bound");
+            peer.recoveryRequired = false;
+            shrineTickActive = true; shrineDeliveryBudget = 4;
+            FlushShrineDeliveries(); FlushShrineDeliveries();
+            Check(sends == 4 && shrineStateBroadcasts == 3 && shrineDeliveryBudget == 0 &&
+                !s.shrineDeliveryActive && s.shrineDeliveryCursor == 3, "four attempts incl failure, no nested sends");
+            ShrineDeliveryTarget failed = shrineDeliveryOrder[128].targets[0];
+            Check(failed.due == ShrineRequestRetryInterval && !failed.stateSent, "failure queued for retry");
+            s.shrineDeliveryCursor = 128; shrineDeliveryBudget = 1; Time.unscaledTime = failed.due;
+            FlushShrineDeliveries();
+            Check(sends == 5 && shrineStateBroadcasts == 4, "delivery retry");
+            peer.connectionGeneration++;
+            shrineDeliveryBudget = 4; FlushShrineDeliveries();
+            Check(sends == 5 && shrineDeliveryOrder[0].targets[0].retired, "old target generation cannot receive");
+            ShrineReplayEntry entry = new ShrineReplayEntry { lease = lease };
+            ShrineAcceptedState accepted = new ShrineAcceptedState { stateReplay = entry, outcomeReplay = entry };
+            s.retainedShrineReplayStates.Add(accepted); s.appliedSpentShrineStates.Add(2, accepted);
+            RefillShrineReplays(); RefillShrineReplays();
+            Check(entry.queued && pendingShrineReplays.Count == 1 && shrineReplaysDeferred == 1, "replay queued once");
+            RetireShrineWork(false, false);
+            Check(!ShrineLeaseCurrent(lease) && !entry.queued && pendingShrineReplays.Count == 0 &&
+                s.retainedShrineReplayStates.Count == 1 && s.appliedSpentShrineStates.Count == 1, "admission loss retains ledger");
+            RetireShrineWork(false); RetireShrineWork(true);
+            Check(s.retainedShrineReplayStates.Count == 0 && s.appliedSpentShrineStates.Count == 0 &&
+                shrineDeliveryOrder.Count == 0 && shrineDeliveries.Count == 0 && s.shrineDeliveryCursor == 0 &&
+                s.shrineReplayRefillCursor == 0 && shrineLedger.floors == 1 && shrineLedger.runs == 1, "floor and run clear");
+        }
+
+        struct Vector2 {} class Chest {} class PersonalLootTemplate {}
+        class PickupObject {
+            public int PickupObjectId;
+            public string name;
+            public Renderer sprite;
+            public GameObject gameObject = new GameObject();
+            public GameObject transform { get { return gameObject; } }
+            public int GetInstanceID() { return PickupObjectId; }
+            public void Pickup(PlayerController p) {}
+        }
+        class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+        public class DebrisObject {
+            public object pickup;
+            public bool HasBeenTriggered = true;
+            public T GetComponent<T>() where T : class { return pickup as T; }
+        }
+        bool spawningSharedPickup;
+        int currencySpawnDepth, verdicts, adoptions, clientScans;
+        string verdict;
+        string EvaluateGroundLootVerdict(PickupObject p, out DebrisObject d) { verdicts++; d = null; return verdict; }
+        static void NoteCoinEntry(CurrencyPickup p, int origin) {}
+        void ObserveWorldCoin(CurrencyPickup p) { adoptions++; }
+        void ObserveLocalDrop(PickupObject p, DebrisObject d) { adoptions++; }
+        void SweepTrace(string s) { throw new Exception("unexpected trace"); }
+        void SweepOpenedClientSecretRooms(GameManager g) { clientScans++; }
+        void BackfillPersonalLootForLateJoins() {}
+        void AdoptOpenedSecretRoomPrePlacedPickups(GameManager g) {}
+        void Loot() {
+            WorldLootTailState s = worldLootTail;
+            Instance = this;
+            DebrisObject d = new DebrisObject { pickup = new CurrencyPickup { IsMetaCurrency = true, PickupObjectId = 21 } };
+            StaticReferenceManager.AllDebris.Add(d); StaticReferenceManager.AllDebris.Add(d);
+            DebrisTriggerPostfix(null); DebrisTriggerPostfix(d); DebrisTriggerPostfix(d);
+            Check(s.triggeredGroundLootSeen.Count == 1 && s.triggeredGroundLootCandidates.Count == 1, "trigger dedup");
+            verdict = "not-ready"; TickGroundLootSweep();
+            Check(verdicts == 1 && adoptions == 0 && s.triggeredGroundLootCandidates.Count == 1, "retry candidate held, debris dedup");
+            verdict = null; TickGroundLootSweep();
+            Check(verdicts == 1 && s.groundLootSweepTimer == 0, "sweep interval");
+            TickGroundLootSweep();
+            Check(verdicts == 2 && adoptions == 1 && s.metaCoinsAdopted == 1 && groundLootSweepAdopted == 1 &&
+                s.triggeredGroundLootCandidates.Count + s.triggeredGroundLootSeen.Count == 0, "adopt once after retry");
+            DebrisTriggerPostfix(d); verdict = "already-known"; TickGroundLootSweep(); TickGroundLootSweep();
+            Check(verdicts == 3 && adoptions == 1 && s.triggeredGroundLootSeen.Count == 0 && s.groundLootSweepErrors == 0, "known item dropped");
+            NoteCoinSource(0,0); NoteCoinSource(1,0); NoteCoinSource(0,1);
+            Check(s.coinsObservedInDepth == 2 && s.coinsObservedOutsideDepth == 1, "depth attribution");
+            IsClient = true; DebrisTriggerPostfix(d); TickGroundLootSweep();
+            Check(clientScans == 1 && s.clientSecretRoomSweepTimer == .5f && s.triggeredGroundLootSeen.Count == 0, "client path");
+            adoptedSecretRooms.Add(new RoomHandler()); clientSecretRoomSpawns.Add(new SecretRoomSpawnRecord());
+            clientSweptSecretRooms.Add(new RoomHandler()); ClearWorldLootState(); ClearWorldLootState();
+            Check(s.clientSecretRoomSweepTimer == 0 && adoptedSecretRooms.Count + clientSecretRoomSpawns.Count +
+                clientSweptSecretRooms.Count == 0 && s.metaCoinsAdopted == 1 && s.groundLootSweepTimer == 1, "only floor-scoped state reset");
+        }
+
+        public static int Run() {
+            EtgMultiplayerPlugin a = new EtgMultiplayerPlugin(), b = new EtgMultiplayerPlugin();
+            a.Isolated(b);
+            a.Diagnostics(); a.Visuals(); a.GunActions(); a.Gunsling(); a.logs.Clear(); a.Interaction();
+            a.Responses(); a.Trade(); a.Tutorial();
+            b.Shrines(); b.Loot();
+            Check(a.worldLootTail.metaCoinsAdopted == 0 && b.modLoggingShutdownTail.lastLoggedPeerCount == -1 &&
+                b.npcInteractionTail.npcGiverReceipts.Count == 0, "other instance unchanged");
+            return checks;
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0'
+$checks = [TrackK5.EtgMultiplayerPlugin]::Run()
+Write-Host "K5 PASS: 12 holders, $moved moved, $before -> $after (-50), $checks runtime checks; C# 5 in-memory; native=false"

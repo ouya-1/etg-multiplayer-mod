@@ -49,14 +49,27 @@ namespace EtgMultiplayer
         private static FieldInfo coopDodgeRollDepthField;
         private static FieldInfo coopLeapInteractablesField;
         private static FieldInfo coopInterruptingPitRespawnField;
-        private int coopPitRecoveries;
         private static bool coopHideFieldMissingLogged;
-        private int coopStrandedHideClears;
-        private float coopStrandedHideLogAt;
-        private bool coopLastDodgeRolling;
-        private int coopDodgeEndRetryUntilFrame = -1;
-        private int coopDodgeEndEdges;
-        private bool coopGunHideGuardErrorLogged;
+        private sealed class LifecycleTailState
+        {
+            internal int coopPitRecoveries;
+            internal int coopStrandedHideClears;
+            internal float coopStrandedHideLogAt;
+            internal bool coopLastDodgeRolling;
+            internal int coopDodgeEndRetryUntilFrame = -1;
+            internal int coopDodgeEndEdges;
+            internal bool coopGunHideGuardErrorLogged;
+            internal bool pendingCoopUiRestore;
+            internal bool coopLastLocalGhostState;
+            internal PlayerController coopLastTrackedUiPlayer;
+            // 按状态放行的那一条路走了几次（边沿那条在 `CoopPlayerDeathPrefix` 里）。
+            // 分开计数是为了让证据说得出"这一局是靠哪条判据结束的"：进场即全灭那种现场
+            // 边沿判据必然为 0，只能是这一条。
+            internal long coopWipeStateReleases;
+            internal long gameOverRequests, gameOverRequestFailures;
+            internal bool settlementVisibleTrace;
+        }
+        private readonly LifecycleTailState lifecycleTailState = new LifecycleTailState();
 
         // Alive -> Downed -> Reviving -> (Cancelled | ReviveCommitted) -> Recovering -> Alive.
         // Cancelled is sticky while the player is still down: it means "downed, rescue interrupted",
@@ -138,31 +151,28 @@ namespace EtgMultiplayer
         private long coopReviveCameraFeedback;
         // 实机反馈（用户 2026-09-20）：ESC 菜单里被救起时的重试计数（有界打点用）。
         private long coopReviveRetries;
-        private bool pendingCoopUiRestore;
-        private bool coopLastLocalGhostState;
-        private PlayerController coopLastTrackedUiPlayer;
 
         private void TickCoopUiRestore()
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
-            if (player != coopLastTrackedUiPlayer)
+            if (player != lifecycleTailState.coopLastTrackedUiPlayer)
             {
-                coopLastTrackedUiPlayer = player;
-                coopLastLocalGhostState = player != null && player.IsGhost;
-                pendingCoopUiRestore = false;
+                lifecycleTailState.coopLastTrackedUiPlayer = player;
+                lifecycleTailState.coopLastLocalGhostState = player != null && player.IsGhost;
+                lifecycleTailState.pendingCoopUiRestore = false;
                 return;
             }
             bool nowGhost = player != null && player.IsGhost;
-            if (coopLastLocalGhostState && !nowGhost)
-                pendingCoopUiRestore = true;
-            coopLastLocalGhostState = nowGhost;
-            if (!pendingCoopUiRestore || gm == null || gm.IsLoadingLevel || gm.IsPaused
+            if (lifecycleTailState.coopLastLocalGhostState && !nowGhost)
+                lifecycleTailState.pendingCoopUiRestore = true;
+            lifecycleTailState.coopLastLocalGhostState = nowGhost;
+            if (!lifecycleTailState.pendingCoopUiRestore || gm == null || gm.IsLoadingLevel || gm.IsPaused
                 || personalPauseActive || GameManager.IsBossIntro)
                 return;
             GameUIRoot ui = GameUIRoot.HasInstance ? GameUIRoot.Instance : null;
             if (ui == null || !ui.IsCoreUIVisible()) return;
-            pendingCoopUiRestore = false;
+            lifecycleTailState.pendingCoopUiRestore = false;
             ui.ShowCoreUI("etgm_coop_lifecycle");
         }
         private long coopLifeStaleSlots;
@@ -372,7 +382,7 @@ namespace EtgMultiplayer
             }
             // HealthHaver has already run OnPreDeath and checked extra lives.
             plugin.DownLocalPlayer(__instance);
-            plugin.pendingCoopUiRestore = true;
+            plugin.lifecycleTailState.pendingCoopUiRestore = true;
             return false;
         }
 
@@ -536,10 +546,6 @@ namespace EtgMultiplayer
 
         private long coopWipeReleases;
         private string coopDeathVerdict = "none";
-        // 按状态放行的那一条路走了几次（边沿那条在 `CoopPlayerDeathPrefix` 里）。
-        // 分开计数是为了让证据说得出"这一局是靠哪条判据结束的"：进场即全灭那种现场
-        // 边沿判据必然为 0，只能是这一条。
-        private long coopWipeStateReleases;
         // 按状态放行那一刻的四槽位摘要（`CoopSlotSummary` 读的是实时状态，放行之后状态马上会被
         // 改动，留一份当时的样子给证据）。
         private string coopWipeVerdictSnapshot = "none";
@@ -547,7 +553,6 @@ namespace EtgMultiplayer
         private bool gameOverRequested;
         private bool victorySettlementRequested;
         private bool suppressWipeDeathAnimation;
-        private long gameOverRequests, gameOverRequestFailures;
 
         partial void OnCustomVictorySettlementCleanup();
 
@@ -621,7 +626,7 @@ namespace EtgMultiplayer
                 AbortSequentialPastQueue("team-wipe");
             }
             gameOverRequested = true;
-            gameOverRequests++;
+            lifecycleTailState.gameOverRequests++;
             nativeDeathPageOwnsSettlement = false;
             settlementVisible = true;
             panelOpen = false;
@@ -638,7 +643,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                gameOverRequestFailures++;
+                lifecycleTailState.gameOverRequestFailures++;
                 LogBoth("Multiplayer settlement setup failed: " + e.GetType().Name + " " + e.Message);
             }
             LogBoth("Team wipe entered multiplayer settlement.");
@@ -766,8 +771,8 @@ namespace EtgMultiplayer
 
         private void CoopGunHideGuardError(string scope, Exception error)
         {
-            if (coopGunHideGuardErrorLogged) return;
-            coopGunHideGuardErrorLogged = true;
+            if (lifecycleTailState.coopGunHideGuardErrorLogged) return;
+            lifecycleTailState.coopGunHideGuardErrorLogged = true;
             LogBoth("coop gun-hide guard error scope=" + scope + " " + error.GetType().Name + ": " + error.Message);
         }
 
@@ -795,11 +800,11 @@ namespace EtgMultiplayer
             for (int i = 0; i < CoopStrandedGunHideKeys.Length; i++)
                 if (ClearCoopGunHideKey(player, CoopStrandedGunHideKeys[i])) cleared = true;
             if (!cleared) return;
-            coopStrandedHideClears++;
-            if (Time.unscaledTime - coopStrandedHideLogAt >= 5f)
+            lifecycleTailState.coopStrandedHideClears++;
+            if (Time.unscaledTime - lifecycleTailState.coopStrandedHideLogAt >= 5f)
             {
-                coopStrandedHideLogAt = Time.unscaledTime;
-                LogBoth("coop gun-hide stranded key cleared count=" + coopStrandedHideClears
+                lifecycleTailState.coopStrandedHideLogAt = Time.unscaledTime;
+                LogBoth("coop gun-hide stranded key cleared count=" + lifecycleTailState.coopStrandedHideClears
                     + " frame=" + Time.frameCount);
             }
         }
@@ -818,17 +823,17 @@ namespace EtgMultiplayer
                 if (player == null || player.healthHaver == null || player.healthHaver.IsDead) return;
                 if (localDowned || settlementPending || settlementFinalized) return;
                 bool rolling = player.IsDodgeRolling;
-                bool edge = coopLastDodgeRolling && !rolling;
-                coopLastDodgeRolling = rolling;
+                bool edge = lifecycleTailState.coopLastDodgeRolling && !rolling;
+                lifecycleTailState.coopLastDodgeRolling = rolling;
                 if (edge)
                 {
-                    coopDodgeEndEdges++;
-                    coopDodgeEndRetryUntilFrame = Time.frameCount + 30;
-                    if (coopDodgeEndEdges <= 6)
-                        LogBoth("coop gun-hide dodge-end edge count=" + coopDodgeEndEdges
+                    lifecycleTailState.coopDodgeEndEdges++;
+                    lifecycleTailState.coopDodgeEndRetryUntilFrame = Time.frameCount + 30;
+                    if (lifecycleTailState.coopDodgeEndEdges <= 6)
+                        LogBoth("coop gun-hide dodge-end edge count=" + lifecycleTailState.coopDodgeEndEdges
                             + " frame=" + Time.frameCount);
                 }
-                if (rolling || Time.frameCount > coopDodgeEndRetryUntilFrame) return;
+                if (rolling || Time.frameCount > lifecycleTailState.coopDodgeEndRetryUntilFrame) return;
                 OverridableBool hideGun = CoopHideRenderers(player, ref coopHideGunField, "m_hideGunRenderers");
                 if (hideGun == null || !hideGun.Value) return;
                 if (hideGun.HasOverride("postdodgeroll")) return;
@@ -836,7 +841,7 @@ namespace EtgMultiplayer
                 if (CoopOverrideCount(hideGun) != 1) return;
                 if (ClearCoopGunHideKey(player, "dodgeroll"))
                 {
-                    if (coopDodgeEndEdges <= 6)
+                    if (lifecycleTailState.coopDodgeEndEdges <= 6)
                         LogBoth("coop gun-hide dodge-end clear frame=" + Time.frameCount);
                 }
             }
@@ -1211,7 +1216,7 @@ namespace EtgMultiplayer
             player.specRigidbody.Velocity = Vector2.zero;
             player.specRigidbody.Reinitialize();
             OnTeleportedPlayerReinitialized(player.specRigidbody);
-            coopPitRecoveries++;
+            lifecycleTailState.coopPitRecoveries++;
         }
 
         // #413 B1：复活时清状态层。原生把这套挂在 `ResetToFactorySettings`/`CoopResurrectInternal` 上，
@@ -1582,11 +1587,11 @@ namespace EtgMultiplayer
             if (wipeHoldSeconds < WipeHoldSeconds) return;
             wipeHoldSeconds = 0f;
             coopWipeReleases++;
-            coopWipeStateReleases++;
+            lifecycleTailState.coopWipeStateReleases++;
             coopWipeVerdictSnapshot = CoopSlotSummary();
             LogBoth("Team wipe observed by state for " + WipeHoldSeconds + "s: slots="
                 + coopWipeVerdictSnapshot + " -> custom multiplayer settlement (release #"
-                + coopWipeStateReleases + ")");
+                + lifecycleTailState.coopWipeStateReleases + ")");
             RequestCoopGameOver();
         }
 
@@ -1878,12 +1883,11 @@ namespace EtgMultiplayer
         // R14 finding C 的诊断：`settlementVisible` 的每一次翻转都留时间线。夹具在结算末段
         // 对它有两句方向相反的断言（"最终结果之后不显示"与"自绘结算可见"），只看某一帧的
         // 采样分不出是谁在翻、往哪翻，所以把翻转本身记下来。
-        private bool settlementVisibleTrace;
         private void TraceSettlementVisible()
         {
-            if (settlementVisibleTrace == settlementVisible) return;
-            bool wasVisible = settlementVisibleTrace;
-            settlementVisibleTrace = settlementVisible;
+            if (lifecycleTailState.settlementVisibleTrace == settlementVisible) return;
+            bool wasVisible = lifecycleTailState.settlementVisibleTrace;
+            lifecycleTailState.settlementVisibleTrace = settlementVisible;
             GameManager traced = GameManager.HasInstance ? GameManager.Instance : null;
             LogBoth("settlement visible " + (settlementVisible ? "on" : "off")
                 + " paused=" + (traced != null && traced.IsPaused)

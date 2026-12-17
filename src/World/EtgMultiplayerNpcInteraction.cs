@@ -12,12 +12,18 @@ namespace EtgMultiplayer
     {
         private static readonly FieldInfo NpcGiverPicked = AccessTools.Field(typeof(BasicInteractItemGiver), "m_pickedUp");
         private static readonly FieldInfo NpcGiverRoom = AccessTools.Field(typeof(BasicInteractItemGiver), "m_room");
-        private readonly Dictionary<BasicInteractItemGiver, NpcGiverReceipt> npcGiverReceipts =
-            new Dictionary<BasicInteractItemGiver, NpcGiverReceipt>();
-        private NpcGiverReceipt npcGiving;
-        private int npcInteractionErrors;
-        private float npcTalkDiagLastLogAt;
-        private int npcTalkDiagSuppressed;
+
+        private sealed class NpcInteractionTailState
+        {
+            internal readonly Dictionary<BasicInteractItemGiver, NpcGiverReceipt> npcGiverReceipts =
+                new Dictionary<BasicInteractItemGiver, NpcGiverReceipt>();
+            internal NpcGiverReceipt npcGiving;
+            internal int npcInteractionErrors;
+            internal float npcTalkDiagLastLogAt;
+            internal int npcTalkDiagSuppressed;
+        }
+
+        private readonly NpcInteractionTailState npcInteractionTail = new NpcInteractionTailState();
 
         private sealed class NpcGiverReceipt
         {
@@ -113,7 +119,7 @@ namespace EtgMultiplayer
 
         private void ReportNpcInteractionError(Exception e)
         {
-            if (npcInteractionErrors++ < 8)
+            if (npcInteractionTail.npcInteractionErrors++ < 8)
                 try { LogBoth("NPC interaction outcome requires review: " + e); } catch { }
         }
 
@@ -134,14 +140,14 @@ namespace EtgMultiplayer
             try
             {
                 float now = Time.unscaledTime;
-                if (now - npcTalkDiagLastLogAt < 1.0f)
+                if (now - npcInteractionTail.npcTalkDiagLastLogAt < 1.0f)
                 {
-                    npcTalkDiagSuppressed++;
+                    npcInteractionTail.npcTalkDiagSuppressed++;
                     return;
                 }
-                int suppressed = npcTalkDiagSuppressed;
-                npcTalkDiagSuppressed = 0;
-                npcTalkDiagLastLogAt = now;
+                int suppressed = npcInteractionTail.npcTalkDiagSuppressed;
+                npcInteractionTail.npcTalkDiagSuppressed = 0;
+                npcInteractionTail.npcTalkDiagLastLogAt = now;
                 TalkDoerLite partner = player != null ? player.TalkPartner : null;
                 string suffix = suppressed > 0 ? " (+" + suppressed + " suppressed)" : "";
                 LogBoth("NPC talk rejected reason=" + reason
@@ -175,16 +181,16 @@ namespace EtgMultiplayer
         {
             if (giver == null) return false;
             List<BasicInteractItemGiver> destroyed = null;
-            foreach (BasicInteractItemGiver old in npcGiverReceipts.Keys)
+            foreach (BasicInteractItemGiver old in npcInteractionTail.npcGiverReceipts.Keys)
                 if (old == null)
                 {
                     if (destroyed == null) destroyed = new List<BasicInteractItemGiver>();
                     destroyed.Add(old);
                 }
             if (destroyed != null)
-                foreach (BasicInteractItemGiver old in destroyed) npcGiverReceipts.Remove(old);
+                foreach (BasicInteractItemGiver old in destroyed) npcInteractionTail.npcGiverReceipts.Remove(old);
             NpcGiverReceipt receipt;
-            if (!npcGiverReceipts.TryGetValue(giver, out receipt))
+            if (!npcInteractionTail.npcGiverReceipts.TryGetValue(giver, out receipt))
             {
                 if ((bool)NpcGiverPicked.GetValue(giver)) return false;
                 PickupObject prefab = PickupObjectDatabase.GetById(giver.pickupIdToGive);
@@ -192,11 +198,11 @@ namespace EtgMultiplayer
                 // Consumables/additional-items have different success semantics; retain their native path.
                 if (prefab.GetType().Assembly != typeof(PickupObject).Assembly
                     || (!(prefab is Gun) && !(prefab is PassiveItem) && !(prefab is PlayerItem))) return true;
-                if (npcGiverReceipts.Count >= 512)
+                if (npcInteractionTail.npcGiverReceipts.Count >= 512)
                     throw new InvalidOperationException("NPC giver receipt capacity reached; live outcomes retained.");
                 receipt = new NpcGiverReceipt { player = player, epoch = sessionEpoch,
                     floor = IsClient ? myFloor : hostFloorCounter, dungeon = GameManager.Instance.Dungeon };
-                npcGiverReceipts.Add(giver, receipt);
+                npcInteractionTail.npcGiverReceipts.Add(giver, receipt);
             }
             if (receipt.busy) return false;
             if (!NpcReceiptCurrent(receipt, player))
@@ -216,8 +222,8 @@ namespace EtgMultiplayer
                     RoomHandler room = NpcGiverRoom.GetValue(giver) as RoomHandler;
                     if (prefab == null || room == null) return false;
                     receipt.attempted = true;
-                    NpcGiverReceipt previous = npcGiving;
-                    npcGiving = receipt;
+                    NpcGiverReceipt previous = npcInteractionTail.npcGiving;
+                    npcInteractionTail.npcGiving = receipt;
                     try
                     {
                         Gun gun = prefab as Gun;
@@ -250,7 +256,7 @@ namespace EtgMultiplayer
                     }
                     finally
                     {
-                        npcGiving = previous;
+                        npcInteractionTail.npcGiving = previous;
                         // Pickup callbacks may throw after inserting the exact object. Never grant it twice.
                         receipt.confirmed = receipt.confirmed || NpcRewardIsInInventory(receipt);
                         if (!receipt.confirmed && receipt.rejectedBeforeNative)
@@ -303,7 +309,7 @@ namespace EtgMultiplayer
 
         private bool RecordNpcPickupDecision(PickupObject pickup, bool allowed)
         {
-            NpcGiverReceipt receipt = npcGiving;
+            NpcGiverReceipt receipt = npcInteractionTail.npcGiving;
             if (receipt != null && receipt.item == pickup && !receipt.filterSeen)
             {
                 receipt.filterSeen = true;

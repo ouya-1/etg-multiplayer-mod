@@ -31,11 +31,16 @@ namespace EtgMultiplayer
         private static readonly FieldInfo fireplaceFlippedField = AccessTools.Field(typeof(FireplaceController), "m_flipped");
         private static readonly FieldInfo fireplaceActionField = AccessTools.Field(typeof(FireplaceController), "OnInteract");
         private static readonly MethodInfo fireplaceExtinguishMethod = AccessTools.Method(typeof(FireplaceController), "OnFireExtinguished");
-        private readonly List<FireplaceTerminal> fireplaceTerminals = new List<FireplaceTerminal>();
+        private sealed class FireplaceTailState
+        {
+            public readonly List<FireplaceTerminal> fireplaceTerminals = new List<FireplaceTerminal>();
+            public float fireplaceClock, fireplacePublishAt;
+            public int fireplaceCursor;
+            public uint fireplaceSequence;
+        }
+
+        private readonly FireplaceTailState fireplaceTailState = new FireplaceTailState();
         private bool replayingFireplace;
-        private float fireplaceClock, fireplacePublishAt;
-        private int fireplaceCursor;
-        private uint fireplaceSequence;
 
         private void InstallFireplaceHooks(Harmony harmony)
         {
@@ -263,8 +268,8 @@ namespace EtgMultiplayer
         private void PublishFireplace(FireplaceBinding binding)
         {
             Vector3 position = binding.fireplace.transform.position;
-            uint sequence = ++fireplaceSequence;
-            if (sequence == 0) sequence = ++fireplaceSequence;
+            uint sequence = ++fireplaceTailState.fireplaceSequence;
+            if (sequence == 0) sequence = ++fireplaceTailState.fireplaceSequence;
             var value = new FireplaceEvent {
                 Id = EnvironmentId(FireplaceWire.EnvironmentKind, binding.fireplace), Sequence = sequence,
                 X = position.x, Y = position.y, Flags = FireplaceNativeFlags(binding)
@@ -278,17 +283,17 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted
                 || !FireplaceWire.TryRead(packet, Magic, ProtocolRevision, false, out value)) return;
             FireplaceTerminal matched = null;
-            foreach (FireplaceTerminal terminal in fireplaceTerminals)
+            foreach (FireplaceTerminal terminal in fireplaceTailState.fireplaceTerminals)
             {
                 if (terminal.value.Id != value.Id) continue;
                 if (FireplaceWire.Supersedes(terminal.value, value)) terminal.value = value;
                 matched = terminal;
                 break;
             }
-            if (matched == null && fireplaceTerminals.Count < FireplaceCapacity)
+            if (matched == null && fireplaceTailState.fireplaceTerminals.Count < FireplaceCapacity)
             {
                 matched = new FireplaceTerminal { value = value };
-                fireplaceTerminals.Add(matched);
+                fireplaceTailState.fireplaceTerminals.Add(matched);
             }
             if (matched != null && EnvironmentSceneReady())
             {
@@ -348,23 +353,23 @@ namespace EtgMultiplayer
         private void TickFireplaces(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady() || (!IsClient && !hosting)) return;
-            fireplaceClock += Math.Max(0f, dt);
+            fireplaceTailState.fireplaceClock += Math.Max(0f, dt);
             if (!IsClient)
             {
-                if (fireplaceClock < fireplacePublishAt) return;
-                fireplacePublishAt = fireplaceClock + 0.75f;
+                if (fireplaceTailState.fireplaceClock < fireplaceTailState.fireplacePublishAt) return;
+                fireplaceTailState.fireplacePublishAt = fireplaceTailState.fireplaceClock + 0.75f;
                 foreach (FireplaceBinding binding in fireplaceBindings)
                     if (FireplaceBindingInWorld(binding)) PublishFireplace(binding);
                 return;
             }
-            int budget = 8, remaining = fireplaceTerminals.Count;
+            int budget = 8, remaining = fireplaceTailState.fireplaceTerminals.Count;
             while (remaining-- > 0 && budget > 0)
             {
-                if (fireplaceCursor >= fireplaceTerminals.Count) fireplaceCursor = 0;
-                FireplaceTerminal terminal = fireplaceTerminals[fireplaceCursor++];
-                if (terminal.retryAt > fireplaceClock) continue;
+                if (fireplaceTailState.fireplaceCursor >= fireplaceTailState.fireplaceTerminals.Count) fireplaceTailState.fireplaceCursor = 0;
+                FireplaceTerminal terminal = fireplaceTailState.fireplaceTerminals[fireplaceTailState.fireplaceCursor++];
+                if (terminal.retryAt > fireplaceTailState.fireplaceClock) continue;
                 budget--;
-                terminal.retryAt = fireplaceClock + 0.75f;
+                terminal.retryAt = fireplaceTailState.fireplaceClock + 0.75f;
                 FireplaceBinding binding = FindFireplaceBinding(terminal.value);
                 if (binding == null) binding = TryBindClientFireplace(terminal.value);
                 if (binding == null) continue;
@@ -386,10 +391,10 @@ namespace EtgMultiplayer
                 if (binding.fireplace == null || binding.dungeon != currentDungeon)
                     fireplaceBindings.RemoveAt(i);
             }
-            fireplaceTerminals.Clear();
-            fireplaceClock = fireplacePublishAt = 0f;
-            fireplaceCursor = 0;
-            fireplaceSequence = 0;
+            fireplaceTailState.fireplaceTerminals.Clear();
+            fireplaceTailState.fireplaceClock = fireplaceTailState.fireplacePublishAt = 0f;
+            fireplaceTailState.fireplaceCursor = 0;
+            fireplaceTailState.fireplaceSequence = 0;
             replayingFireplace = false;
         }
     }

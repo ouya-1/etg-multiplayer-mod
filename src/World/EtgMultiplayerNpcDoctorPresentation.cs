@@ -49,11 +49,16 @@ namespace EtgMultiplayer
             internal uint Sequence;
         }
 
-        private readonly List<DoctorTent> doctorTents = new List<DoctorTent>();
-        private readonly List<DoctorRemoteShow> doctorRemoteShows = new List<DoctorRemoteShow>();
-        private DoctorLocalShow doctorLocalShow;
-        private Dungeon doctorDungeon;
-        private uint doctorSequence;
+        private sealed class NpcDoctorPresentationTailState
+        {
+            internal readonly List<DoctorTent> doctorTents = new List<DoctorTent>();
+            internal readonly List<DoctorRemoteShow> doctorRemoteShows = new List<DoctorRemoteShow>();
+            internal DoctorLocalShow doctorLocalShow;
+            internal Dungeon doctorDungeon;
+            internal uint doctorSequence;
+        }
+
+        private readonly NpcDoctorPresentationTailState npcDoctorPresentationTail = new NpcDoctorPresentationTailState();
 
         partial void InstallNpcDoctorPresentationHooks(Harmony harmony)
         {
@@ -71,8 +76,8 @@ namespace EtgMultiplayer
         private void BindDoctorTents()
         {
             Dungeon dungeon = GameManager.Instance.Dungeon;
-            if (doctorDungeon == dungeon) return;
-            doctorDungeon = dungeon;
+            if (npcDoctorPresentationTail.doctorDungeon == dungeon) return;
+            npcDoctorPresentationTail.doctorDungeon = dungeon;
             FloorScenes scenes = CurrentRecoveryScenes();
             foreach (SmashTentController source in Resources.FindObjectsOfTypeAll<SmashTentController>())
             {
@@ -82,7 +87,7 @@ namespace EtgMultiplayer
                 renderers.AddRange(source.DrGreet.GetComponentsInChildren<Renderer>(true));
                 renderers.AddRange(source.DrSmash.GetComponentsInChildren<Renderer>(true));
                 renderers.AddRange(source.TableBottleSprite.GetComponentsInChildren<Renderer>(true));
-                doctorTents.Add(new DoctorTent { Source = source, Position = source.PlayerStandPoint.position,
+                npcDoctorPresentationTail.doctorTents.Add(new DoctorTent { Source = source, Position = source.PlayerStandPoint.position,
                     Templates = new[] { source.DrGreet.sprite, source.DrSmash.sprite, source.TableBottleSprite,
                         source.BottleSmashVFX.GetComponent<tk2dBaseSprite>(), fairy },
                     Renderers = renderers, Enabled = new List<bool>(new bool[renderers.Count]) });
@@ -94,13 +99,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || targetPlayer != GameManager.Instance.PrimaryPlayer) return;
             plugin.BindDoctorTents();
-            foreach (DoctorTent tent in plugin.doctorTents)
+            foreach (DoctorTent tent in plugin.npcDoctorPresentationTail.doctorTents)
             {
                 if (tent.Source != __instance) continue;
                 ReleaseDoctorMask(tent);
                 tent.LocalUsed = true;
                 DoctorLocalShow show = new DoctorLocalShow { Tent = tent, Player = targetPlayer };
-                plugin.doctorLocalShow = show;
+                plugin.npcDoctorPresentationTail.doctorLocalShow = show;
                 plugin.PublishDoctorShow(true);
                 __result = ObserveDoctorSmash(__result, show);
                 break;
@@ -149,9 +154,9 @@ namespace EtgMultiplayer
         {
             GameObject spawned = UnityEngine.Object.Instantiate(prefab, position, rotation);
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.doctorLocalShow != null && plugin.doctorLocalShow.Tent.Source == source)
+            if (plugin != null && plugin.npcDoctorPresentationTail.doctorLocalShow != null && plugin.npcDoctorPresentationTail.doctorLocalShow.Tent.Source == source)
             {
-                plugin.doctorLocalShow.Bottle = spawned.GetComponent<tk2dBaseSprite>();
+                plugin.npcDoctorPresentationTail.doctorLocalShow.Bottle = spawned.GetComponent<tk2dBaseSprite>();
                 plugin.PublishDoctorShow(true);
             }
             return spawned;
@@ -162,8 +167,8 @@ namespace EtgMultiplayer
         {
             GameObject spawned = actor.PlayFairyEffectOnActor(prefab, offset, duration, alreadyMiddleCenter);
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.doctorLocalShow != null && plugin.doctorLocalShow.Tent.Source == source)
-                plugin.doctorLocalShow.Fairy = spawned.GetComponent<tk2dBaseSprite>();
+            if (plugin != null && plugin.npcDoctorPresentationTail.doctorLocalShow != null && plugin.npcDoctorPresentationTail.doctorLocalShow.Tent.Source == source)
+                plugin.npcDoctorPresentationTail.doctorLocalShow.Fairy = spawned.GetComponent<tk2dBaseSprite>();
             return spawned;
         }
 
@@ -171,11 +176,11 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __0 != GameManager.Instance.PrimaryPlayer) return;
-            foreach (DoctorTent tent in plugin.doctorTents)
+            foreach (DoctorTent tent in plugin.npcDoctorPresentationTail.doctorTents)
                 if (tent.Source != null && (tent.Source.DrGreet == __instance || tent.Source.DrSmash == __instance))
                 {
                     ReleaseDoctorMask(tent);
-                    foreach (DoctorRemoteShow remote in plugin.doctorRemoteShows)
+                    foreach (DoctorRemoteShow remote in plugin.npcDoctorPresentationTail.doctorRemoteShows)
                         if (remote.Tent == tent && remote.Sprites != null)
                             for (int index = 0; index < 4; index++) remote.Sprites[index].renderer.enabled = false;
                 }
@@ -185,7 +190,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || __instance.sprite == null) return;
-            foreach (DoctorTent tent in plugin.doctorTents)
+            foreach (DoctorTent tent in plugin.npcDoctorPresentationTail.doctorTents)
             {
                 if (!tent.Masked || tent.Source == null
                     || (tent.Source.DrGreet != __instance && tent.Source.DrSmash != __instance)) continue;
@@ -215,13 +220,13 @@ namespace EtgMultiplayer
 
         private void PublishDoctorShow(bool immediate = false)
         {
-            DoctorLocalShow show = doctorLocalShow;
+            DoctorLocalShow show = npcDoctorPresentationTail.doctorLocalShow;
             if (show == null || (!immediate && Time.unscaledTime < show.SendAt)) return;
             bool interrupted = show.Tent.Source == null || show.Player == null
                 || !show.Tent.Source.gameObject.activeInHierarchy || (show.Ended && !show.Completed);
             bool complete = !interrupted && show.Completed && (show.Fairy == null || !show.Fairy.gameObject.activeInHierarchy);
             NpcDoctorFrame frame = new NpcDoctorFrame { Slot = IsClient ? mySlot : (byte)0,
-                Sequence = ++doctorSequence, Phase = interrupted ? NpcDoctorPhase.Interrupted
+                Sequence = ++npcDoctorPresentationTail.doctorSequence, Phase = interrupted ? NpcDoctorPhase.Interrupted
                     : complete ? NpcDoctorPhase.Complete : NpcDoctorPhase.Active,
                 X = show.Tent.Position.x, Y = show.Tent.Position.y };
             if (show.Tent.Source != null && show.Tent.Source.gameObject.activeInHierarchy)
@@ -243,7 +248,7 @@ namespace EtgMultiplayer
             if (IsClient) SendWorldPacket(packet, manualPeer);
             else BroadcastWorldPacket(packet);
             show.SendAt = Time.unscaledTime + 0.05f;
-            if (frame.Phase != NpcDoctorPhase.Active) doctorLocalShow = null;
+            if (frame.Phase != NpcDoctorPhase.Active) npcDoctorPresentationTail.doctorLocalShow = null;
         }
 
         private void HandleDoctorUplink(byte[] packet, Peer connection)
@@ -262,13 +267,13 @@ namespace EtgMultiplayer
 
         private bool AcceptDoctorFrame(NpcDoctorFrame frame)
         {
-            DoctorRemoteShow show = doctorRemoteShows.Find(value => value.Frame.Slot == frame.Slot
+            DoctorRemoteShow show = npcDoctorPresentationTail.doctorRemoteShows.Find(value => value.Frame.Slot == frame.Slot
                 && value.Frame.X == frame.X && value.Frame.Y == frame.Y);
             if (show != null && show.Sequence != 0 && unchecked((int)(frame.Sequence - show.Sequence)) <= 0) return false;
             if (show == null)
             {
                 show = new DoctorRemoteShow();
-                doctorRemoteShows.Add(show);
+                npcDoctorPresentationTail.doctorRemoteShows.Add(show);
             }
             else if (show.Sequence == 0 && frame.Phase == NpcDoctorPhase.Active)
             {
@@ -288,21 +293,21 @@ namespace EtgMultiplayer
 
         private void ReplayDoctorPresentation(Peer peer)
         {
-            foreach (DoctorTent tent in doctorTents)
+            foreach (DoctorTent tent in npcDoctorPresentationTail.doctorTents)
                 if (tent.LocalFrame != null)
                     SendWorldPacket(NpcDoctorWire.Write(tent.LocalFrame, ProtocolRevision, true), peer.handle);
-            foreach (DoctorRemoteShow show in doctorRemoteShows)
+            foreach (DoctorRemoteShow show in npcDoctorPresentationTail.doctorRemoteShows)
                 if (show.Frame.Slot != peer.assignedSlot)
                     SendWorldPacket(NpcDoctorWire.Write(show.Frame, ProtocolRevision, true), peer.handle);
         }
 
         private void RepublishLocalDoctorPresentation()
         {
-            foreach (DoctorTent tent in doctorTents)
+            foreach (DoctorTent tent in npcDoctorPresentationTail.doctorTents)
             {
                 if (tent.LocalFrame == null) continue;
                 tent.LocalFrame.Slot = mySlot;
-                tent.LocalFrame.Sequence = ++doctorSequence;
+                tent.LocalFrame.Sequence = ++npcDoctorPresentationTail.doctorSequence;
                 SendWorldPacket(NpcDoctorWire.Write(tent.LocalFrame, ProtocolRevision, true), manualPeer);
             }
         }
@@ -320,13 +325,13 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted) { ClearDoctorPresentation(); return; }
             if (!FloorAlreadyStandsHere(currentFloorDescriptor)) return;
-            if (doctorLocalShow == null && doctorRemoteShows.Count == 0) return;
+            if (npcDoctorPresentationTail.doctorLocalShow == null && npcDoctorPresentationTail.doctorRemoteShows.Count == 0) return;
             BindDoctorTents();
             PublishDoctorShow();
-            foreach (DoctorRemoteShow show in new List<DoctorRemoteShow>(doctorRemoteShows))
+            foreach (DoctorRemoteShow show in new List<DoctorRemoteShow>(npcDoctorPresentationTail.doctorRemoteShows))
             {
                 if (show.Tent == null)
-                    show.Tent = doctorTents.Find(value => (value.Position - new Vector2(show.Frame.X, show.Frame.Y)).sqrMagnitude < 0.01f);
+                    show.Tent = npcDoctorPresentationTail.doctorTents.Find(value => (value.Position - new Vector2(show.Frame.X, show.Frame.Y)).sqrMagnitude < 0.01f);
                 if (show.Tent == null || show.Tent.Source == null) { RemoveDoctorShow(show); continue; }
                 if (!show.Validated)
                 {
@@ -341,16 +346,16 @@ namespace EtgMultiplayer
                     show.Validated = true;
                 }
             }
-            foreach (DoctorTent tent in doctorTents)
+            foreach (DoctorTent tent in npcDoctorPresentationTail.doctorTents)
             {
                 if (tent.Source == null) continue;
                 bool local = tent.LocalUsed || tent.Source.IsProcessing || tent.Source.DrGreet.IsTalking || tent.Source.DrSmash.IsTalking
                     || tent.Source.DrGreet.TalkingPlayer == GameManager.Instance.PrimaryPlayer
                     || tent.Source.DrSmash.TalkingPlayer == GameManager.Instance.PrimaryPlayer
-                    || (doctorLocalShow != null && doctorLocalShow.Tent == tent);
+                    || (npcDoctorPresentationTail.doctorLocalShow != null && npcDoctorPresentationTail.doctorLocalShow.Tent == tent);
                 bool sameRoom = GameManager.Instance.PrimaryPlayer != null
                     && GameManager.Instance.PrimaryPlayer.CurrentRoom == tent.Position.GetAbsoluteRoom();
-                DoctorRemoteShow selected = doctorRemoteShows.Find(value => value.Tent == tent
+                DoctorRemoteShow selected = npcDoctorPresentationTail.doctorRemoteShows.Find(value => value.Tent == tent
                     && value.Frame.Slot == tent.DisplaySlot && value.Frame.Phase == NpcDoctorPhase.Active);
                 if (local || !sameRoom) ReleaseDoctorMask(tent);
                 else if (selected == null)
@@ -358,13 +363,13 @@ namespace EtgMultiplayer
                     ReleaseDoctorMask(tent);
                     for (int slot = 0; slot <= MaxPeers; slot++)
                     {
-                        selected = doctorRemoteShows.Find(value => value.Frame.Slot == slot && value.Tent == tent
+                        selected = npcDoctorPresentationTail.doctorRemoteShows.Find(value => value.Frame.Slot == slot && value.Tent == tent
                             && value.Frame.Phase == NpcDoctorPhase.Active);
                         if (selected != null) { tent.DisplaySlot = slot; break; }
                     }
                     if (selected == null && !tent.LocalUsed)
                     {
-                        selected = doctorRemoteShows.Find(value => value.Tent == tent && value.Frame.Phase != NpcDoctorPhase.Active);
+                        selected = npcDoctorPresentationTail.doctorRemoteShows.Find(value => value.Tent == tent && value.Frame.Phase != NpcDoctorPhase.Active);
                         if (selected != null) tent.DisplaySlot = selected.Frame.Slot;
                     }
                 }
@@ -379,7 +384,7 @@ namespace EtgMultiplayer
                     }
                     tent.Masked = true;
                 }
-                foreach (DoctorRemoteShow show in doctorRemoteShows)
+                foreach (DoctorRemoteShow show in npcDoctorPresentationTail.doctorRemoteShows)
                 {
                     if (show.Tent != tent) continue;
                     if (!sameRoom) show.BottleSoundPending = false;
@@ -393,7 +398,7 @@ namespace EtgMultiplayer
                             tk2dBaseSprite template = tent.Templates[index];
                             GameObject visual = new GameObject("etgm-doctor-visual");
                             visual.layer = template.gameObject.layer;
-                            visual.transform.parent = doctorDungeon.transform;
+                            visual.transform.parent = npcDoctorPresentationTail.doctorDungeon.transform;
                             tk2dSprite sprite = tk2dBaseSprite.AddComponent<NpcDoctorSprite>(visual, template.Collection, template.spriteId);
                             sprite.automaticallyManagesDepth = false;
                             sprite.IsPerpendicular = template.IsPerpendicular;
@@ -458,12 +463,12 @@ namespace EtgMultiplayer
             if (show.Sprites != null)
                 foreach (tk2dSprite sprite in show.Sprites) if (sprite != null) UnityEngine.Object.Destroy(sprite.gameObject);
             if (show.Tent != null && show.Tent.DisplaySlot == show.Frame.Slot) ReleaseDoctorMask(show.Tent);
-            doctorRemoteShows.Remove(show);
+            npcDoctorPresentationTail.doctorRemoteShows.Remove(show);
         }
 
         private void RemoveDoctorParticipant(int slot)
         {
-            foreach (DoctorRemoteShow show in doctorRemoteShows)
+            foreach (DoctorRemoteShow show in npcDoctorPresentationTail.doctorRemoteShows)
             {
                 if (show.Frame.Slot != slot) continue;
                 if (show.Frame.Phase == NpcDoctorPhase.Active)
@@ -478,10 +483,10 @@ namespace EtgMultiplayer
 
         private void ClearDoctorPresentation()
         {
-            while (doctorRemoteShows.Count > 0) RemoveDoctorShow(doctorRemoteShows[doctorRemoteShows.Count - 1]);
-            foreach (DoctorTent tent in doctorTents) ReleaseDoctorMask(tent);
-            doctorTents.Clear(); doctorLocalShow = null; doctorDungeon = null;
-            doctorSequence = 0;
+            while (npcDoctorPresentationTail.doctorRemoteShows.Count > 0) RemoveDoctorShow(npcDoctorPresentationTail.doctorRemoteShows[npcDoctorPresentationTail.doctorRemoteShows.Count - 1]);
+            foreach (DoctorTent tent in npcDoctorPresentationTail.doctorTents) ReleaseDoctorMask(tent);
+            npcDoctorPresentationTail.doctorTents.Clear(); npcDoctorPresentationTail.doctorLocalShow = null; npcDoctorPresentationTail.doctorDungeon = null;
+            npcDoctorPresentationTail.doctorSequence = 0;
         }
     }
 }

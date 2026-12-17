@@ -10,12 +10,16 @@ namespace EtgMultiplayer
     {
         private const string PersonalPauseSource = "etgm_personal_pause";
         private bool personalPauseActive;
-        private bool personalPauseSynthesizingUnpause;
-        private bool personalPauseNotifiedUnpause;
-        private bool personalPauseDeferredRollback;
-        private int personalPauseClosedFrame = -1;
+        private sealed class PersonalPauseTailState
+        {
+            internal bool personalPauseSynthesizingUnpause;
+            internal bool personalPauseNotifiedUnpause;
+            internal bool personalPauseDeferredRollback;
+            internal int personalPauseClosedFrame = -1;
+            internal dfLabel personalPauseNotice;
+        }
+        private readonly PersonalPauseTailState personalPauseTailState = new PersonalPauseTailState();
         private PlayerController personalPausePlayer;
-        private dfLabel personalPauseNotice;
 
         private void InstallPersonalPauseHooks(Harmony harmony)
         {
@@ -84,16 +88,16 @@ namespace EtgMultiplayer
         public static bool PersonalPauseUnpausePrefix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.personalPauseSynthesizingUnpause)
+            if (plugin != null && plugin.personalPauseTailState.personalPauseSynthesizingUnpause)
                 return false;
             return true;
         }
 
         private bool NotifyPersonalPauseUnpause(GameManager gm)
         {
-            if (gm == null || gm.IsPaused || personalPauseSynthesizingUnpause)
+            if (gm == null || gm.IsPaused || personalPauseTailState.personalPauseSynthesizingUnpause)
                 return false;
-            personalPauseSynthesizingUnpause = true;
+            personalPauseTailState.personalPauseSynthesizingUnpause = true;
             try
             {
                 gm.Unpause();
@@ -101,19 +105,19 @@ namespace EtgMultiplayer
             }
             finally
             {
-                personalPauseSynthesizingUnpause = false;
+                personalPauseTailState.personalPauseSynthesizingUnpause = false;
             }
         }
 
         private void TickPersonalPauseCompat()
         {
-            if (!personalPauseDeferredRollback) return;
-            if (personalPauseActive && personalPauseClosedFrame < 0)
+            if (!personalPauseTailState.personalPauseDeferredRollback) return;
+            if (personalPauseActive && personalPauseTailState.personalPauseClosedFrame < 0)
             {
-                personalPauseDeferredRollback = false;
+                personalPauseTailState.personalPauseDeferredRollback = false;
                 return;
             }
-            personalPauseDeferredRollback = false;
+            personalPauseTailState.personalPauseDeferredRollback = false;
             if (GameManager.HasInstance && GameManager.Instance != null
                 && !GameManager.Instance.IsPaused)
                 NotifyPersonalPauseUnpause(GameManager.Instance);
@@ -129,16 +133,16 @@ namespace EtgMultiplayer
             {
                 if (!__instance.IsLoadingLevel && plugin.hostFloorLoading
                     && !plugin.personalPauseActive && !__instance.IsPaused && !__instance.PreventPausing)
-                    plugin.personalPauseDeferredRollback = true;
+                    plugin.personalPauseTailState.personalPauseDeferredRollback = true;
                 return false;
             }
             if (plugin.personalPauseActive || __instance.IsPaused || __instance.PreventPausing)
             {
                 // 若在个人暂停关闭尾帧（已通知 Unpause 但 personalPauseActive 尚未清零）再次收到 Pause()，
                 // 外层 Hook 已重新切入暂停态；延迟一帧补发对称 Unpause 避免永久卡死。
-                if (plugin.personalPauseActive && plugin.personalPauseClosedFrame >= 0
+                if (plugin.personalPauseActive && plugin.personalPauseTailState.personalPauseClosedFrame >= 0
                     && !__instance.IsPaused && !__instance.PreventPausing)
-                    plugin.personalPauseDeferredRollback = true;
+                    plugin.personalPauseTailState.personalPauseDeferredRollback = true;
                 return false;
             }
 
@@ -154,10 +158,10 @@ namespace EtgMultiplayer
             if (Minimap.HasInstance && Minimap.Instance != null)
                 Minimap.Instance.ToggleMinimap(false);
             plugin.personalPausePlayer = player;
-            plugin.personalPauseClosedFrame = -1;
+            plugin.personalPauseTailState.personalPauseClosedFrame = -1;
             plugin.personalPauseActive = true;
-            plugin.personalPauseNotifiedUnpause = false;
-            plugin.personalPauseDeferredRollback = false;
+            plugin.personalPauseTailState.personalPauseNotifiedUnpause = false;
+            plugin.personalPauseTailState.personalPauseDeferredRollback = false;
             if (player != null) player.SetInputOverride(PersonalPauseSource);
             GameUIRoot root = GameUIRoot.Instance;
             root.ShowPauseMenu();
@@ -165,7 +169,7 @@ namespace EtgMultiplayer
 
             PauseMenuController menu = root.PauseMenuPanel.GetComponent<PauseMenuController>();
             dfButton source = menu.ReturnToGameButton;
-            if (plugin.personalPauseNotice == null)
+            if (plugin.personalPauseTailState.personalPauseNotice == null)
             {
                 dfButton font = FirstFontedPauseRow(menu, source);
                 dfLabel notice = source.Parent.AddControl<dfLabel>();
@@ -185,15 +189,15 @@ namespace EtgMultiplayer
                 notice.IsInteractive = false;
                 notice.CanFocus = false;
                 SetLayerRecursive(notice, source.gameObject.layer);
-                plugin.personalPauseNotice = notice;
+                plugin.personalPauseTailState.personalPauseNotice = notice;
             }
-            plugin.personalPauseNotice.Text = System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null
+            plugin.personalPauseTailState.personalPauseNotice.Text = System.AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null
                 ? "Co-op pause does not freeze gameplay; you can still take damage"
                 : "联机菜单不暂停游戏，仍会受伤";
-            plugin.personalPauseNotice.Size = source.Size;
-            plugin.personalPauseNotice.RelativePosition = source.RelativePosition
+            plugin.personalPauseTailState.personalPauseNotice.Size = source.Size;
+            plugin.personalPauseTailState.personalPauseNotice.RelativePosition = source.RelativePosition
                 - new Vector3(0f, source.Size.y, 0f);
-            plugin.personalPauseNotice.IsVisible = true;
+            plugin.personalPauseTailState.personalPauseNotice.IsVisible = true;
 
             if (GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
             {
@@ -220,7 +224,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.personalPauseActive)
             {
-                if (plugin.personalPauseClosedFrame < 0) GameUIRoot.Instance.HidePauseMenu();
+                if (plugin.personalPauseTailState.personalPauseClosedFrame < 0) GameUIRoot.Instance.HidePauseMenu();
                 return;
             }
             manager.Unpause();
@@ -245,17 +249,17 @@ namespace EtgMultiplayer
         public static void PersonalPauseHiddenPostfix(GameUIRoot __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.personalPauseActive || plugin.personalPauseClosedFrame >= 0)
+            if (plugin == null || !plugin.personalPauseActive || plugin.personalPauseTailState.personalPauseClosedFrame >= 0)
                 return;
-            plugin.personalPauseClosedFrame = Time.frameCount;
+            plugin.personalPauseTailState.personalPauseClosedFrame = Time.frameCount;
             __instance.ToggleLowerPanels(true, false, PersonalPauseSource);
             __instance.ShowCoreUI(PersonalPauseSource);
             __instance.ToggleAllDefaultLabels(true, PersonalPauseSource);
-            if (!plugin.personalPauseNotifiedUnpause
+            if (!plugin.personalPauseTailState.personalPauseNotifiedUnpause
                 && GameManager.HasInstance && GameManager.Instance != null
                 && plugin.NotifyPersonalPauseUnpause(GameManager.Instance))
-                plugin.personalPauseNotifiedUnpause = true;
-            if (plugin.personalPauseNotice != null) plugin.personalPauseNotice.IsVisible = false;
+                plugin.personalPauseTailState.personalPauseNotifiedUnpause = true;
+            if (plugin.personalPauseTailState.personalPauseNotice != null) plugin.personalPauseTailState.personalPauseNotice.IsVisible = false;
             if (!GameManager.Instance.IsPaused
                 && GameManager.Options.CurrentFullscreenStyle == GameOptions.FullscreenStyle.BORDERLESS)
             {
@@ -268,9 +272,9 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
-            if (plugin.personalPauseActive && plugin.personalPauseClosedFrame >= 0)
+            if (plugin.personalPauseActive && plugin.personalPauseTailState.personalPauseClosedFrame >= 0)
             {
-                if (Time.frameCount <= plugin.personalPauseClosedFrame) return false;
+                if (Time.frameCount <= plugin.personalPauseTailState.personalPauseClosedFrame) return false;
                 if (plugin.personalPausePlayer != null)
                 {
                     BraveInput input;
@@ -279,7 +283,7 @@ namespace EtgMultiplayer
                 }
                 plugin.personalPausePlayer = null;
                 plugin.personalPauseActive = false;
-                plugin.personalPauseClosedFrame = -1;
+                plugin.personalPauseTailState.personalPauseClosedFrame = -1;
             }
             if (plugin.TryConsumeNetworkPanelEscape() || plugin.panelOpen)
                 return false;
@@ -296,25 +300,25 @@ namespace EtgMultiplayer
             plugin.ReleaseNetworkPanelInputLock();
             plugin.personalGunSelectSources.Clear();
             plugin.ResetMapTeleportPending();
-            plugin.personalPauseNotice = null;
+            plugin.personalPauseTailState.personalPauseNotice = null;
         }
 
         private void HandoffPersonalPause()
         {
             if (personalPauseActive && GameUIRoot.Instance != null)
                 GameUIRoot.Instance.HidePauseMenu();
-            bool needsUnpause = (personalPauseActive && !personalPauseNotifiedUnpause)
-                || personalPauseDeferredRollback;
+            bool needsUnpause = (personalPauseActive && !personalPauseTailState.personalPauseNotifiedUnpause)
+                || personalPauseTailState.personalPauseDeferredRollback;
             if (needsUnpause && GameManager.HasInstance && GameManager.Instance != null
                 && NotifyPersonalPauseUnpause(GameManager.Instance))
-                personalPauseNotifiedUnpause = true;
+                personalPauseTailState.personalPauseNotifiedUnpause = true;
             if (personalPausePlayer != null)
                 personalPausePlayer.ClearInputOverride(PersonalPauseSource);
             personalPausePlayer = null;
             personalPauseActive = false;
-            personalPauseNotifiedUnpause = false;
-            personalPauseDeferredRollback = false;
-            personalPauseClosedFrame = -1;
+            personalPauseTailState.personalPauseNotifiedUnpause = false;
+            personalPauseTailState.personalPauseDeferredRollback = false;
+            personalPauseTailState.personalPauseClosedFrame = -1;
         }
 
         public static IEnumerable<CodeInstruction> PersonalPauseInputTranspiler(

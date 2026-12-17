@@ -65,27 +65,32 @@ namespace EtgMultiplayer
         private BlankBossEncounterState blankBossCap;
         private BlankBossEncounterState pendingBlankBossCap;
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
-        private RoomHandler blankBossRoom;
-        private string blankBossGroup;
-        private bool blankBossPhasePending;
-        private bool blankBossPresent;
-        private AIActor blankBossActor;
-        private byte blankBossCapOpcode;
+        private sealed class BlankBossCapTailState
+        {
+            internal RoomHandler blankBossRoom;
+            internal string blankBossGroup;
+            internal bool blankBossPhasePending;
+            internal bool blankBossPresent;
+            internal AIActor blankBossActor;
+            internal byte blankBossCapOpcode;
+        }
+
+        private readonly BlankBossCapTailState blankBossCapTailState = new BlankBossCapTailState();
 
         // The high-world router owns opcode allocation. No BBC1 data is ever sent
         // as a naked world message (its first eight bytes are NOT the ETGM header).
         private void ConfigureBlankBossCapRoute(byte opcode)
         {
-            blankBossCapOpcode = opcode;
+            blankBossCapTailState.blankBossCapOpcode = opcode;
         }
 
         private void ResetBlankBossCapForNewRun()
         {
             blankBossCap = pendingBlankBossCap = null;
-            blankBossRoom = null;
-            blankBossGroup = null;
-            blankBossActor = null;
-            blankBossPresent = blankBossPhasePending = false;
+            blankBossCapTailState.blankBossRoom = null;
+            blankBossCapTailState.blankBossGroup = null;
+            blankBossCapTailState.blankBossActor = null;
+            blankBossCapTailState.blankBossPresent = blankBossCapTailState.blankBossPhasePending = false;
         }
 
         private void ResetBlankBossCapForNewFloor(int floorGen)
@@ -176,10 +181,10 @@ namespace EtgMultiplayer
         {
             if (blankBossCap == null || blankBossCap.ActiveEncounterId == 0) return;
             blankBossCap.EndEncounter();
-            blankBossGroup = null;
-            blankBossActor = null;
-            blankBossRoom = null;
-            blankBossPhasePending = blankBossPresent = false;
+            blankBossCapTailState.blankBossGroup = null;
+            blankBossCapTailState.blankBossActor = null;
+            blankBossCapTailState.blankBossRoom = null;
+            blankBossCapTailState.blankBossPhasePending = blankBossCapTailState.blankBossPresent = false;
             BroadcastBlankBossCap();
         }
 
@@ -208,35 +213,35 @@ namespace EtgMultiplayer
                     if (boss != null) break;
                 }
 
-            blankBossPresent = boss != null;
+            blankBossCapTailState.blankBossPresent = boss != null;
             if (boss == null)
             {
                 // Between Rat/Lich rooms there can be no actors and no sealed
                 // room at all. Keep the ledger, not the input restriction.
-                if (!blankBossPhasePending && (blankBossRoom == null || !blankBossRoom.IsSealed))
+                if (!blankBossCapTailState.blankBossPhasePending && (blankBossCapTailState.blankBossRoom == null || !blankBossCapTailState.blankBossRoom.IsSealed))
                     EndHostBlankBossEncounter();
                 return;
             }
 
             RoomHandler room = boss.ParentRoom;
             string guid = boss.EnemyGuid;
-            if (boss == blankBossActor && room == blankBossRoom && guid != "465da2bb086a4a88a803f79fe3a27677") return;
+            if (boss == blankBossCapTailState.blankBossActor && room == blankBossCapTailState.blankBossRoom && guid != "465da2bb086a4a88a803f79fe3a27677") return;
             string group = BlankBossCapPolicy.ResolveEncounterGroupKey(guid, IsDifficultyKillPillar(boss),
                 hostFloorCounter, NetworkRoomKey(room.area.basePosition));
-            if (group != blankBossGroup) EndHostBlankBossEncounter();
+            if (group != blankBossCapTailState.blankBossGroup) EndHostBlankBossEncounter();
             bool starting = blankBossCap.ActiveEncounterId == 0;
             blankBossCap.BeginOrContinueEncounter(group, cap);
-            blankBossActor = boss;
-            blankBossRoom = room;
-            blankBossGroup = group;
-            blankBossPresent = true;
-            blankBossPhasePending = guid == "6868795625bd46f3ae3e4377adce288b" // Rat -> mech
+            blankBossCapTailState.blankBossActor = boss;
+            blankBossCapTailState.blankBossRoom = room;
+            blankBossCapTailState.blankBossGroup = group;
+            blankBossCapTailState.blankBossPresent = true;
+            blankBossCapTailState.blankBossPhasePending = guid == "6868795625bd46f3ae3e4377adce288b" // Rat -> mech
                 || guid == "cd88c3ce60c442e9aa5b3904d31652bc" // Lich -> Megalich
                 || guid == "68a238ed6a82467ea85474c595c49c6e"; // Megalich -> Infinilich
             if (guid == "465da2bb086a4a88a803f79fe3a27677")
             {
                 DraGunController dragun = boss.GetComponent<DraGunController>();
-                blankBossPhasePending = dragun != null && dragun.HasConvertedBaby;
+                blankBossCapTailState.blankBossPhasePending = dragun != null && dragun.HasConvertedBaby;
             }
             if (starting) BroadcastBlankBossCap();
         }
@@ -250,7 +255,7 @@ namespace EtgMultiplayer
         {
             byte[] data = new byte[8 + BlankBossCapWire.WireByteLength];
             WriteBlankBits(data, 0, Magic);
-            data[4] = blankBossCapOpcode;
+            data[4] = blankBossCapTailState.blankBossCapOpcode;
             data[7] = ProtocolRevision;
             BlankBossCapWire.Encode(blankBossCap.CreatePacket(playerId)).CopyTo(data, 8);
             return data;
@@ -258,14 +263,14 @@ namespace EtgMultiplayer
 
         private void BroadcastBlankBossCap()
         {
-            if (blankBossCapOpcode != 0)
+            if (blankBossCapTailState.blankBossCapOpcode != 0)
                 BroadcastWorldPacket(BuildBlankBossCapPacket(Guid.Empty));
         }
 
         private void SendBlankBossCapSnapshotToPeer(PeerHandle target)
         {
             Peer peer;
-            if (IsClient || !hosting || !sessionStarted || blankBossCapOpcode == 0
+            if (IsClient || !hosting || !sessionStarted || blankBossCapTailState.blankBossCapOpcode == 0
                 || !peers.TryGetValue(target, out peer) || peer == null || peer.assignedSlot <= 0
                 || peer.participantId == Guid.Empty || runId == Guid.Empty || hostFloorCounter <= 0) return;
             UpdateHostBlankBossCapEncounter();
@@ -309,7 +314,7 @@ namespace EtgMultiplayer
             state = blankBossCap;
             if (state == null || state.RunId != runId || state.FloorGeneration != (IsClient ? myFloor : hostFloorCounter)
                 || !BlankBossContextAllowed(gm, IsNetworkRoomAuthoritativelyCleared(room))) return false;
-            if (!IsClient) return hosting && state.ActiveEncounterId != 0 && blankBossPresent && room == blankBossRoom;
+            if (!IsClient) return hosting && state.ActiveEncounterId != 0 && blankBossCapTailState.blankBossPresent && room == blankBossCapTailState.blankBossRoom;
             if (state.ActiveEncounterId == 0)
             {
                 AIActor boss = FindBlankBossInRoom(room, (int)gm.Dungeon.tileIndices.tilesetId);
@@ -474,8 +479,8 @@ namespace EtgMultiplayer
             if (blankBossCap == null || blankBossCap.RunId != runId || blankBossCap.FloorGeneration != hostFloorCounter
                 || !peers.TryGetValue(source, out peer) || peer == null || peer.assignedSlot <= 0
                 || peer.floor != hostFloorCounter || IsCoopDown(peer.assignedSlot)
-                || !BlankBossManualPolicy.CanReplay(blankBossCap, blankBossPresent, requested, peer.participantId)
-                || (peer.remoteOccupiedRoom ?? (peer.hasPos ? peer.netPos.GetAbsoluteRoom() : null)) != blankBossRoom)
+                || !BlankBossManualPolicy.CanReplay(blankBossCap, blankBossCapTailState.blankBossPresent, requested, peer.participantId)
+                || (peer.remoteOccupiedRoom ?? (peer.hasPos ? peer.netPos.GetAbsoluteRoom() : null)) != blankBossCapTailState.blankBossRoom)
                 return;
             playerId = peer.participantId;
             encounterId = blankBossCap.ActiveEncounterId;
@@ -489,7 +494,7 @@ namespace EtgMultiplayer
                 || peer == null || peer.participantId != playerId) return;
             // A client that missed the opening broadcast can now bind its
             // provisional count to the authoritative id and cumulative usage.
-            if (blankBossCap.RecordPlayerUse(playerId, encounterId) && pending && blankBossCapOpcode != 0)
+            if (blankBossCap.RecordPlayerUse(playerId, encounterId) && pending && blankBossCapTailState.blankBossCapOpcode != 0)
                 SendWorldPacket(BuildBlankBossCapPacket(playerId), source);
         }
 #endif

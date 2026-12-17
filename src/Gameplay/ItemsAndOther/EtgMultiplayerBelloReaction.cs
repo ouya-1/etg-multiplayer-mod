@@ -42,13 +42,18 @@ namespace EtgMultiplayer
         private static readonly MethodInfo belloLockItemsMethod = AccessTools.Method(typeof(BaseShopController), "LockItems");
         private readonly Dictionary<BaseShopController, BelloBinding> belloBindings =
             new Dictionary<BaseShopController, BelloBinding>();
-        private readonly Dictionary<int, BelloRemoteFiring> belloRemoteFiring = new Dictionary<int, BelloRemoteFiring>();
-        private readonly Dictionary<int, uint> belloRemoteStealFailedSeq = new Dictionary<int, uint>();
+        private sealed class BelloReactionTailState
+        {
+            internal readonly Dictionary<int, BelloRemoteFiring> belloRemoteFiring = new Dictionary<int, BelloRemoteFiring>();
+            internal readonly Dictionary<int, uint> belloRemoteStealFailedSeq = new Dictionary<int, uint>();
+            internal readonly HashSet<uint> belloBulletResources = new HashSet<uint>();
+            internal BelloFiringFact belloLastLocalFact;
+            internal float belloLocalPublishAt;
+            internal uint belloFiringSequence, belloReactionSequence, belloStealFailedSequence;
+        }
+
+        private readonly BelloReactionTailState belloReactionTailState = new BelloReactionTailState();
         private readonly Dictionary<int, BelloReactionFrame> belloReactions = new Dictionary<int, BelloReactionFrame>();
-        private readonly HashSet<uint> belloBulletResources = new HashSet<uint>();
-        private BelloFiringFact belloLastLocalFact;
-        private float belloLocalPublishAt;
-        private uint belloFiringSequence, belloReactionSequence, belloStealFailedSequence;
 
         private static BelloShopState ReadBelloState(BaseShopController shop)
         {
@@ -109,13 +114,13 @@ namespace EtgMultiplayer
                     if (binding != null && binding.Room == __instance.CurrentRoom) { shopId = binding.Id; break; }
                 }
             bool firing = shopId != 0 && __instance.IsFiring;
-            if (plugin.belloLastLocalFact.Shop == shopId && plugin.belloLastLocalFact.IsFiring == firing
-                && (shopId == 0 || Time.unscaledTime < plugin.belloLocalPublishAt)) return;
+            if (plugin.belloReactionTailState.belloLastLocalFact.Shop == shopId && plugin.belloReactionTailState.belloLastLocalFact.IsFiring == firing
+                && (shopId == 0 || Time.unscaledTime < plugin.belloReactionTailState.belloLocalPublishAt)) return;
             BelloFiringFact fact = new BelloFiringFact { Slot = plugin.mySlot, Shop = shopId,
-                IsFiring = firing, Sequence = ++plugin.belloFiringSequence };
+                IsFiring = firing, Sequence = ++plugin.belloReactionTailState.belloFiringSequence };
             plugin.SendWorldPacket(BelloReactionWire.WriteFiring(fact, ProtocolRevision), plugin.manualPeer);
-            plugin.belloLastLocalFact = fact;
-            plugin.belloLocalPublishAt = Time.unscaledTime + BelloReactionWire.RefreshSeconds;
+            plugin.belloReactionTailState.belloLastLocalFact = fact;
+            plugin.belloReactionTailState.belloLocalPublishAt = Time.unscaledTime + BelloReactionWire.RefreshSeconds;
         }
 
         private static bool BelloShopUpdatePrefix(BaseShopController __instance)
@@ -141,7 +146,7 @@ namespace EtgMultiplayer
             BelloBinding binding = plugin.BindBello(__instance);
             if (binding == null) return;
             BelloStealFailedFact fact = new BelloStealFailedFact { Slot = plugin.mySlot,
-                Sequence = ++plugin.belloStealFailedSequence, Shop = binding.Id };
+                Sequence = ++plugin.belloReactionTailState.belloStealFailedSequence, Shop = binding.Id };
             plugin.SendWorldPacket(BelloReactionWire.WriteStealFailed(fact, ProtocolRevision), plugin.manualPeer);
             if (!binding.PresentationOwned) return;
             binding.PresentationOwned = false;
@@ -160,7 +165,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, Peer> entry in plugin.remotePlayers)
                 {
                     BelloRemoteFiring remote;
-                    if (plugin.belloRemoteFiring.TryGetValue(entry.Key, out remote)
+                    if (plugin.belloReactionTailState.belloRemoteFiring.TryGetValue(entry.Key, out remote)
                         && remote.Fact.Shop == binding.Id && remote.Fact.IsFiring
                         && Time.unscaledTime - remote.At <= 1.5f
                         && plugin.IsRemoteTargetEligible(entry.Key, entry.Value))
@@ -215,7 +220,7 @@ namespace EtgMultiplayer
             {
                 if (plugin.ResolveRemoteRoom(peer) == binding.Room) return true;
                 BelloRemoteFiring remote;
-                if (plugin.belloRemoteFiring.TryGetValue(peer.assignedSlot, out remote)
+                if (plugin.belloReactionTailState.belloRemoteFiring.TryGetValue(peer.assignedSlot, out remote)
                     && remote.Fact.Shop == binding.Id && Time.unscaledTime - remote.At <= 1.5f
                     && plugin.IsRemoteTargetEligible(peer.assignedSlot, peer)) return true;
             }
@@ -234,9 +239,9 @@ namespace EtgMultiplayer
             if (!BelloReactionWire.TryReadFiring(packet, ProtocolRevision, out fact)
                 || fact.Slot != connection.assignedSlot) return;
             BelloRemoteFiring previous;
-            if (belloRemoteFiring.TryGetValue(connection.assignedSlot, out previous)
+            if (belloReactionTailState.belloRemoteFiring.TryGetValue(connection.assignedSlot, out previous)
                 && unchecked((int)(fact.Sequence - previous.Fact.Sequence)) <= 0) return;
-            belloRemoteFiring[connection.assignedSlot] = new BelloRemoteFiring { Fact = fact, At = SampleArrivalTime() };
+            belloReactionTailState.belloRemoteFiring[connection.assignedSlot] = new BelloRemoteFiring { Fact = fact, At = SampleArrivalTime() };
             if (!fact.IsFiring) return;
             foreach (BaseShopController shop in StaticReferenceManager.AllShops)
             {
@@ -257,9 +262,9 @@ namespace EtgMultiplayer
             if (!BelloReactionWire.TryReadStealFailed(packet, ProtocolRevision, out fact)
                 || fact.Slot != connection.assignedSlot) return;
             uint previousSeq;
-            if (belloRemoteStealFailedSeq.TryGetValue(connection.assignedSlot, out previousSeq)
+            if (belloReactionTailState.belloRemoteStealFailedSeq.TryGetValue(connection.assignedSlot, out previousSeq)
                 && unchecked((int)(fact.Sequence - previousSeq)) <= 0) return;
-            belloRemoteStealFailedSeq[connection.assignedSlot] = fact.Sequence;
+            belloReactionTailState.belloRemoteStealFailedSeq[connection.assignedSlot] = fact.Sequence;
             belloEmptyField.SetValue(null, true);
             foreach (BaseShopController shop in StaticReferenceManager.AllShops)
             {
@@ -314,7 +319,7 @@ namespace EtgMultiplayer
                     if (ResolveRemoteRoom(entry.Value) != binding.Room)
                     {
                         BelloRemoteFiring remote;
-                        if (!belloRemoteFiring.TryGetValue(entry.Key, out remote) || remote.Fact.Shop != binding.Id
+                        if (!belloReactionTailState.belloRemoteFiring.TryGetValue(entry.Key, out remote) || remote.Fact.Shop != binding.Id
                             || Time.unscaledTime - remote.At > 1.5f
                             || !IsRemoteTargetEligible(entry.Key, entry.Value)) continue;
                     }
@@ -358,7 +363,7 @@ namespace EtgMultiplayer
             if (state == BelloShopState.Gone && binding.PublishedState == BelloShopState.TeleportAway)
                 binding.TeleportCompleted = true;
             tk2dSpriteAnimator animator = binding.Keeper.spriteAnimator;
-            BelloReactionFrame frame = new BelloReactionFrame { Shop = binding.Id, Sequence = ++belloReactionSequence,
+            BelloReactionFrame frame = new BelloReactionFrame { Shop = binding.Id, Sequence = ++belloReactionTailState.belloReactionSequence,
                 State = state, HitCount = (byte)hits, FsmEnabled = binding.Shop.shopkeepFSM.enabled,
                 Interactable = binding.Keeper.IsInteractable, CatActive = binding.Shop.cat.activeSelf,
                 EmptyFutureShops = (bool)belloEmptyField.GetValue(null), Facing = binding.Keeper.aiAnimator.FacingDirection,
@@ -488,7 +493,7 @@ namespace EtgMultiplayer
                     {
                         projectilesState.trapBulletTemplates[resource] = prefab;
                         projectilesState.trapBulletKinds[resource] = TrapBulletKindBank;
-                        belloBulletResources.Add(resource);
+                        belloReactionTailState.belloBulletResources.Add(resource);
                     }
                 }
             }
@@ -503,14 +508,14 @@ namespace EtgMultiplayer
         private void ApplyBelloProjectileOwner(NetworkProjectile state)
         {
             if (IsTrapOwner(state.owner) && state.projectile != null
-                && belloBulletResources.Contains(TrapBulletHash(state)))
+                && belloReactionTailState.belloBulletResources.Contains(TrapBulletHash(state)))
                 state.projectile.OwnerName = StringTableManager.GetEnemiesString("#JUSTICE_ENCNAME");
         }
 
         private void RemoveBelloParticipant(int slot)
         {
-            belloRemoteFiring.Remove(slot);
-            belloRemoteStealFailedSeq.Remove(slot);
+            belloReactionTailState.belloRemoteFiring.Remove(slot);
+            belloReactionTailState.belloRemoteStealFailedSeq.Remove(slot);
         }
 
         private void ClearBelloReactions()
@@ -527,13 +532,13 @@ namespace EtgMultiplayer
                         binding.Keeper.bulletBank.FixedPlayerRigidbody = null;
                 }
             belloBindings.Clear();
-            belloRemoteFiring.Clear();
-            belloRemoteStealFailedSeq.Clear();
+            belloReactionTailState.belloRemoteFiring.Clear();
+            belloReactionTailState.belloRemoteStealFailedSeq.Clear();
             belloReactions.Clear();
-            belloBulletResources.Clear();
-            belloLastLocalFact = new BelloFiringFact();
-            belloFiringSequence = belloReactionSequence = belloStealFailedSequence = 0;
-            belloLocalPublishAt = 0f;
+            belloReactionTailState.belloBulletResources.Clear();
+            belloReactionTailState.belloLastLocalFact = new BelloFiringFact();
+            belloReactionTailState.belloFiringSequence = belloReactionTailState.belloReactionSequence = belloReactionTailState.belloStealFailedSequence = 0;
+            belloReactionTailState.belloLocalPublishAt = 0f;
         }
     }
 }

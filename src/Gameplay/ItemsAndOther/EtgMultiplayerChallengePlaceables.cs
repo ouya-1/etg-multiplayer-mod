@@ -23,11 +23,16 @@ namespace EtgMultiplayer
             internal bool NativeStarted;
         }
 
-        private readonly Dictionary<uint, ChallengePlaceable> challengePlaceables = new Dictionary<uint, ChallengePlaceable>();
+        private sealed class ChallengePlaceablesTailState
+        {
+            public readonly Dictionary<uint, ChallengePlaceable> challengePlaceables = new Dictionary<uint, ChallengePlaceable>();
+            public uint nextChallengePlaceable, challengePlaceableSequence;
+            public readonly List<ChallengePlaceableWire.Record> challengePlaceableSendScratch = new List<ChallengePlaceableWire.Record>();
+        }
+
+        private readonly ChallengePlaceablesTailState challengePlaceablesTailState = new ChallengePlaceablesTailState();
         private readonly Dictionary<BasicTrapController, ChallengePlaceable> challengeFlameTraps =
             new Dictionary<BasicTrapController, ChallengePlaceable>();
-        private uint nextChallengePlaceable, challengePlaceableSequence;
-        private readonly List<ChallengePlaceableWire.Record> challengePlaceableSendScratch = new List<ChallengePlaceableWire.Record>();
         private static readonly FieldInfo ChallengeTrapPhase = AccessTools.Field(typeof(BasicTrapController), "m_state");
         private static readonly FieldInfo ChallengeTrapStateTimer = AccessTools.Field(typeof(BasicTrapController), "m_stateTimer");
         private static readonly FieldInfo ChallengeTrapTriggerTimer = AccessTools.Field(typeof(BasicTrapController), "m_triggerTimer");
@@ -66,7 +71,7 @@ namespace EtgMultiplayer
                 Room = binding.Group.Room, Instance = instance,
                 Record = new ChallengePlaceableWire.Record
                 {
-                    Id = ++nextChallengePlaceable, Room = NetworkRoomKey(binding.Group.Room.area.basePosition),
+                    Id = ++challengePlaceablesTailState.nextChallengePlaceable, Room = NetworkRoomKey(binding.Group.Room.area.basePosition),
                     Generation = binding.Group.Generation, CatalogId = binding.CatalogId, Variant = (ushort)variant,
                     Type = kind, Mode = (byte)binding.Group.Manager.ChallengeMode,
                     LocationX = location.x, LocationY = location.y
@@ -74,7 +79,7 @@ namespace EtgMultiplayer
                 Trap = instance.GetComponent<BasicTrapController>(), Minor = instance.GetComponent<MinorBreakable>(),
                 Hammer = instance.GetComponent<ForgeHammerController>()
             };
-            challengePlaceables.Add(item.Record.Id, item);
+            challengePlaceablesTailState.challengePlaceables.Add(item.Record.Id, item);
             if (item.Trap != null) challengeFlameTraps.Add(item.Trap, item);
             if (item.Minor != null) FreezeEnvironmentId(EnvironmentMinor, item.Minor);
             if (item.Hammer != null)
@@ -121,7 +126,7 @@ namespace EtgMultiplayer
         public static bool RoomChallengeGoopEnteredPrefix(GoopPlaceable __instance)
         {
             if (Instance == null || !Instance.IsClient) return true;
-            foreach (ChallengePlaceable item in Instance.challengePlaceables.Values)
+            foreach (ChallengePlaceable item in Instance.challengePlaceablesTailState.challengePlaceables.Values)
                 if (item.Instance == __instance.gameObject) return false;
             return true;
         }
@@ -200,9 +205,9 @@ namespace EtgMultiplayer
         private void TickRoomChallengePlaceables()
         {
             if (!sessionStarted || !CanCreateEnemyDummies() || IsClient) return;
-            List<ChallengePlaceableWire.Record> records = challengePlaceableSendScratch;
+            List<ChallengePlaceableWire.Record> records = challengePlaceablesTailState.challengePlaceableSendScratch;
             records.Clear();
-            foreach (ChallengePlaceable item in challengePlaceables.Values)
+            foreach (ChallengePlaceable item in challengePlaceablesTailState.challengePlaceables.Values)
             {
                 if (Time.unscaledTime < item.PublishAt) continue;
                 ChallengePlaceableWire.Record record = item.Record;
@@ -227,7 +232,7 @@ namespace EtgMultiplayer
             }
             if (records.Count == 0) return;
             for (int start = 0; start < records.Count; start += ChallengePlaceableWire.MaxRecords)
-                BroadcastWorldPacket(ChallengePlaceableWire.Write(++challengePlaceableSequence, ProtocolRevision,
+                BroadcastWorldPacket(ChallengePlaceableWire.Write(++challengePlaceablesTailState.challengePlaceableSequence, ProtocolRevision,
                     records, start, Math.Min(ChallengePlaceableWire.MaxRecords, records.Count - start)));
         }
 
@@ -240,7 +245,7 @@ namespace EtgMultiplayer
             {
                 ChallengePlaceableWire.Record record = ChallengePlaceableWire.Read(packet, index);
                 ChallengePlaceable item;
-                if (challengePlaceables.TryGetValue(record.Id, out item))
+                if (challengePlaceablesTailState.challengePlaceables.TryGetValue(record.Id, out item))
                 {
                     if (sequence <= item.Sequence) continue;
                     item.Record = record;
@@ -265,7 +270,7 @@ namespace EtgMultiplayer
                             ? ((HammerTimeChallengeModifier)modifier).HammerPlaceable : null;
                 if (prefab == null || record.Variant >= prefab.variantTiers.Count) continue;
                 item = new ChallengePlaceable { Room = room, Record = record, Sequence = sequence };
-                challengePlaceables.Add(record.Id, item);
+                challengePlaceablesTailState.challengePlaceables.Add(record.Id, item);
                 if ((record.Flags & (ChallengePlaceableWire.Gone | ChallengePlaceableWire.Broken)) != 0) continue;
                 GameObject source = prefab.variantTiers[record.Variant].GetOrLoadPlaceableObject;
                 DungeonPlaceableBehaviour behavior = source.GetComponent<DungeonPlaceableBehaviour>();
@@ -327,7 +332,7 @@ namespace EtgMultiplayer
         {
             if (IsClient) return;
             int room = NetworkRoomKey(group.Room.area.basePosition);
-            foreach (ChallengePlaceable item in challengePlaceables.Values)
+            foreach (ChallengePlaceable item in challengePlaceablesTailState.challengePlaceables.Values)
                 if (item.Record.Room == room && item.Record.Generation == group.Generation)
                 {
                     item.PublishAt = 0f;
@@ -342,10 +347,10 @@ namespace EtgMultiplayer
         private void ClearRoomChallengePlaceables()
         {
             if (IsClient)
-                foreach (ChallengePlaceable item in challengePlaceables.Values) UnityEngine.Object.Destroy(item.Instance);
-            challengePlaceables.Clear();
+                foreach (ChallengePlaceable item in challengePlaceablesTailState.challengePlaceables.Values) UnityEngine.Object.Destroy(item.Instance);
+            challengePlaceablesTailState.challengePlaceables.Clear();
             challengeFlameTraps.Clear();
-            nextChallengePlaceable = challengePlaceableSequence = 0;
+            challengePlaceablesTailState.nextChallengePlaceable = challengePlaceablesTailState.challengePlaceableSequence = 0;
         }
 
         static partial void OnChallengeObstacleReinitialized(SpeculativeRigidbody obstacle);

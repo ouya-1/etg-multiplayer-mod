@@ -24,11 +24,17 @@ namespace EtgMultiplayer
             new Dictionary<int, AdrenalineRoomState>();
         private readonly Dictionary<int, AdrenalineAttempt> localAdrenalineAttempts =
             new Dictionary<int, AdrenalineAttempt>();
-        private readonly List<int> finishedAdrenalineRooms = new List<int>();
-        private GameObject adrenalineMirrorSource;
-        private uint adrenalineSnapshotSequence, adrenalineReceivedSequence;
-        private float adrenalineBroadcastTimer;
-        private bool adrenalineRoomsChanged;
+
+        private sealed class AdrenalineTailState
+        {
+            internal readonly List<int> finishedAdrenalineRooms = new List<int>();
+            internal GameObject adrenalineMirrorSource;
+            internal uint adrenalineSnapshotSequence, adrenalineReceivedSequence;
+            internal float adrenalineBroadcastTimer;
+            internal bool adrenalineRoomsChanged;
+        }
+
+        private readonly AdrenalineTailState adrenalineTailState = new AdrenalineTailState();
 
         private void InstallNetworkAdrenalineHooks(Harmony harmony)
         {
@@ -60,7 +66,7 @@ namespace EtgMultiplayer
                     Cap = boss ? modifier.BossSpeedMax : modifier.SpeedMax
                 };
                 adrenalineRooms[key] = state;
-                adrenalineRoomsChanged = true;
+                adrenalineTailState.adrenalineRoomsChanged = true;
             }
             return state;
         }
@@ -121,8 +127,8 @@ namespace EtgMultiplayer
         {
             if (packet[6] != AdrenalineWire.SnapshotKind) return;
             AdrenalineSnapshot snapshot = AdrenalineWire.ReadSnapshot(packet);
-            if (snapshot.Sequence <= adrenalineReceivedSequence) return;
-            adrenalineReceivedSequence = snapshot.Sequence;
+            if (snapshot.Sequence <= adrenalineTailState.adrenalineReceivedSequence) return;
+            adrenalineTailState.adrenalineReceivedSequence = snapshot.Sequence;
             ApplyAdrenalineMirror(snapshot.RoomCount, snapshot.Multiplier);
         }
 
@@ -132,31 +138,31 @@ namespace EtgMultiplayer
             foreach (AdrenalineRoomState state in adrenalineRooms.Values) multiplier *= state.Multiplier;
             ApplyAdrenalineMirror(adrenalineRooms.Count, multiplier);
             BroadcastWorldPacket(AdrenalineWire.BuildSnapshot(ProtocolRevision, new AdrenalineSnapshot {
-                Sequence = ++adrenalineSnapshotSequence,
+                Sequence = ++adrenalineTailState.adrenalineSnapshotSequence,
                 RoomCount = adrenalineRooms.Count, Multiplier = multiplier
             }));
-            adrenalineRoomsChanged = false;
-            adrenalineBroadcastTimer = 0.35f;
+            adrenalineTailState.adrenalineRoomsChanged = false;
+            adrenalineTailState.adrenalineBroadcastTimer = 0.35f;
         }
 
         private void ApplyAdrenalineMirror(int roomCount, float multiplier)
         {
             if (roomCount == 0)
             {
-                if (adrenalineMirrorSource != null) BraveTime.ClearMultiplier(adrenalineMirrorSource);
+                if (adrenalineTailState.adrenalineMirrorSource != null) BraveTime.ClearMultiplier(adrenalineTailState.adrenalineMirrorSource);
                 return;
             }
-            if (adrenalineMirrorSource == null) adrenalineMirrorSource = new GameObject("EtgmAdrenalineClock");
-            BraveTime.SetTimeScaleMultiplier(multiplier, adrenalineMirrorSource);
+            if (adrenalineTailState.adrenalineMirrorSource == null) adrenalineTailState.adrenalineMirrorSource = new GameObject("EtgmAdrenalineClock");
+            BraveTime.SetTimeScaleMultiplier(multiplier, adrenalineTailState.adrenalineMirrorSource);
         }
 
         private void TickNetworkAdrenaline(float dt)
         {
             if (!sessionStarted) return;
-            adrenalineBroadcastTimer -= dt;
+            adrenalineTailState.adrenalineBroadcastTimer -= dt;
             if (IsClient)
             {
-                if (adrenalineBroadcastTimer > 0f) return;
+                if (adrenalineTailState.adrenalineBroadcastTimer > 0f) return;
                 foreach (AdrenalineAttempt attempt in localAdrenalineAttempts.Values)
                 {
                     ChallengeRoomGroup group;
@@ -165,25 +171,25 @@ namespace EtgMultiplayer
                         SendWorldPacket(AdrenalineWire.BuildAttempt(ProtocolRevision, (byte)mySlot, attempt),
                             manualPeer);
                 }
-                adrenalineBroadcastTimer = 0.35f;
+                adrenalineTailState.adrenalineBroadcastTimer = 0.35f;
                 return;
             }
-            finishedAdrenalineRooms.Clear();
+            adrenalineTailState.finishedAdrenalineRooms.Clear();
             foreach (KeyValuePair<int, AdrenalineRoomState> pair in adrenalineRooms)
             {
                 ChallengeRoomGroup group;
                 if (!challengeRoomGroups.TryGetValue(pair.Key, out group)
                     || group.Generation != pair.Value.Generation
                     || !group.Manager.ActiveChallenges.Contains(pair.Value.Modifier))
-                    finishedAdrenalineRooms.Add(pair.Key);
+                    adrenalineTailState.finishedAdrenalineRooms.Add(pair.Key);
             }
-            foreach (int key in finishedAdrenalineRooms)
+            foreach (int key in adrenalineTailState.finishedAdrenalineRooms)
             {
                 adrenalineRooms.Remove(key);
-                adrenalineRoomsChanged = true;
+                adrenalineTailState.adrenalineRoomsChanged = true;
             }
             foreach (ChallengeRoomGroup group in challengeRoomGroups.Values) AdrenalineRoomFor(group);
-            if (adrenalineRoomsChanged || adrenalineBroadcastTimer <= 0f) BroadcastAdrenalineSnapshot();
+            if (adrenalineTailState.adrenalineRoomsChanged || adrenalineTailState.adrenalineBroadcastTimer <= 0f) BroadcastAdrenalineSnapshot();
         }
 
         public static IEnumerable<CodeInstruction> NetworkAdrenalineDestroyTranspiler(
@@ -210,15 +216,15 @@ namespace EtgMultiplayer
         {
             adrenalineRooms.Clear();
             localAdrenalineAttempts.Clear();
-            finishedAdrenalineRooms.Clear();
-            adrenalineSnapshotSequence = 0;
-            adrenalineReceivedSequence = 0;
-            adrenalineBroadcastTimer = 0f;
-            adrenalineRoomsChanged = false;
-            if (adrenalineMirrorSource == null) return;
-            BraveTime.ClearMultiplier(adrenalineMirrorSource);
-            UnityEngine.Object.Destroy(adrenalineMirrorSource);
-            adrenalineMirrorSource = null;
+            adrenalineTailState.finishedAdrenalineRooms.Clear();
+            adrenalineTailState.adrenalineSnapshotSequence = 0;
+            adrenalineTailState.adrenalineReceivedSequence = 0;
+            adrenalineTailState.adrenalineBroadcastTimer = 0f;
+            adrenalineTailState.adrenalineRoomsChanged = false;
+            if (adrenalineTailState.adrenalineMirrorSource == null) return;
+            BraveTime.ClearMultiplier(adrenalineTailState.adrenalineMirrorSource);
+            UnityEngine.Object.Destroy(adrenalineTailState.adrenalineMirrorSource);
+            adrenalineTailState.adrenalineMirrorSource = null;
         }
     }
 }

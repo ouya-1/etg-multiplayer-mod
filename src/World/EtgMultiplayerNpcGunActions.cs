@@ -25,12 +25,18 @@ namespace EtgMultiplayer
             public bool invoked, completed, confirmed, closed;
         }
 
-        private readonly Dictionary<FsmStateAction, NpcGunAction> npcGunActions =
-            new Dictionary<FsmStateAction, NpcGunAction>();
-        private readonly List<FsmStateAction> npcGunActionPruneScratch = new List<FsmStateAction>();
-        private readonly List<WeakReference> retiredNpcGunActions = new List<WeakReference>();
+        private sealed class NpcGunActionsTailState
+        {
+            internal readonly Dictionary<FsmStateAction, NpcGunAction> npcGunActions =
+                new Dictionary<FsmStateAction, NpcGunAction>();
+            internal readonly List<FsmStateAction> npcGunActionPruneScratch = new List<FsmStateAction>();
+            internal readonly List<WeakReference> retiredNpcGunActions = new List<WeakReference>();
+            internal bool npcGunActionsReady;
+        }
+
+        private readonly NpcGunActionsTailState npcGunActionsTail = new NpcGunActionsTailState();
+
         [ThreadStatic] private static NpcGunAction npcGunActionCall;
-        private bool npcGunActionsReady;
 
         partial void InstallNpcGunActionHooks(Harmony harmony)
         {
@@ -43,7 +49,7 @@ namespace EtgMultiplayer
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcWitchActionUpdatePrefix"));
             harmony.Patch(AccessTools.DeclaredMethod(typeof(FsmStateAction), "OnExit", Type.EmptyTypes),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcGunActionExitPrefix"));
-            npcGunActionsReady = true;
+            npcGunActionsTail.npcGunActionsReady = true;
         }
 
         public static bool NpcGunActionEnterPrefix(FsmStateAction __instance)
@@ -53,14 +59,14 @@ namespace EtgMultiplayer
             if (plugin == null) return true;
             plugin.PruneNpcGunActions();
             plugin.NpcGunActionRetired(__instance, true);
-            if (!plugin.sessionStarted) { plugin.npcGunActions.Remove(__instance); return true; }
-            if (!plugin.npcGunActionsReady || !GameManager.HasInstance) return false;
+            if (!plugin.sessionStarted) { plugin.npcGunActionsTail.npcGunActions.Remove(__instance); return true; }
+            if (!plugin.npcGunActionsTail.npcGunActionsReady || !GameManager.HasInstance) return false;
             bool resuming = false, resumeAllowed = false;
             plugin.ResumeAuthorizedNpcAction(__instance, ref resuming, ref resumeAllowed);
             if (resuming) return resumeAllowed;
             NpcGunAction previous;
-            if (plugin.npcGunActions.TryGetValue(__instance, out previous)) CloseNpcGunAction(previous);
-            else if (plugin.npcGunActions.Count >= 256)
+            if (plugin.npcGunActionsTail.npcGunActions.TryGetValue(__instance, out previous)) CloseNpcGunAction(previous);
+            else if (plugin.npcGunActionsTail.npcGunActions.Count >= 256)
             {
                 plugin.ReportNpcInteractionError(new InvalidOperationException("NPC action capacity reached."));
                 return false;
@@ -69,7 +75,7 @@ namespace EtgMultiplayer
             NpcGunAction entry = new NpcGunAction { plugin = plugin, action = __instance, fsm = fsm,
                 state = fsm == null ? null : fsm.ActiveState, dungeon = GameManager.Instance.Dungeon,
                 epoch = plugin.sessionEpoch, floor = plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter };
-            plugin.npcGunActions[__instance] = entry;
+            plugin.npcGunActionsTail.npcGunActions[__instance] = entry;
             bool run = NpcGunActionCurrent(entry);
             if (run) plugin.AdmitAuthorizedNpcAction(entry, ref run);
             return run;
@@ -86,7 +92,7 @@ namespace EtgMultiplayer
                 && entry.fsm != null && entry.fsm.Active && entry.state != null
                 && ReferenceEquals(entry.action.Fsm, entry.fsm)
                 && ReferenceEquals(entry.fsm.ActiveState, entry.state)
-                && plugin.npcGunActions.TryGetValue(entry.action, out current) && ReferenceEquals(current, entry);
+                && plugin.npcGunActionsTail.npcGunActions.TryGetValue(entry.action, out current) && ReferenceEquals(current, entry);
         }
 
         public static IEnumerable<CodeInstruction> NpcGunActionDebitTranspiler(
@@ -128,7 +134,7 @@ namespace EtgMultiplayer
 
         public static void NpcMuncherActionDebit(GunberMuncherController owner, PlayerController player, FsmStateAction action)
         {
-            if (Instance == null || (!Instance.sessionStarted && !Instance.npcGunActions.ContainsKey(action)
+            if (Instance == null || (!Instance.sessionStarted && !Instance.npcGunActionsTail.npcGunActions.ContainsKey(action)
                 && !Instance.NpcGunActionRetired(action, false)))
             { owner.TossPlayerEquippedGun(player); return; }
             Instance.InvokeNpcGunAction(owner, player, action);
@@ -136,7 +142,7 @@ namespace EtgMultiplayer
 
         public static bool NpcWitchActionDebit(WitchCauldronController owner, PlayerController player, FsmStateAction action)
         {
-            if (Instance == null || (!Instance.sessionStarted && !Instance.npcGunActions.ContainsKey(action)
+            if (Instance == null || (!Instance.sessionStarted && !Instance.npcGunActionsTail.npcGunActions.ContainsKey(action)
                 && !Instance.NpcGunActionRetired(action, false)))
                 return owner.TossPlayerEquippedGun(player);
             return Instance.InvokeNpcGunAction(owner, player, action);
@@ -145,7 +151,7 @@ namespace EtgMultiplayer
         private bool InvokeNpcGunAction(UnityEngine.Object owner, PlayerController player, FsmStateAction action)
         {
             NpcGunAction entry;
-            if (npcGunActionCall != null || !npcGunActions.TryGetValue(action, out entry)
+            if (npcGunActionCall != null || !npcGunActionsTail.npcGunActions.TryGetValue(action, out entry)
                 || entry.invoked || !NpcGunActionCurrent(entry) || !CanUseLocalNpc(player)) return false;
             entry.invoked = true;
             entry.owner = owner;
@@ -182,7 +188,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
             NpcGunAction entry;
-            if (!plugin.npcGunActions.TryGetValue(__instance, out entry))
+            if (!plugin.npcGunActionsTail.npcGunActions.TryGetValue(__instance, out entry))
                 return !plugin.sessionStarted && !plugin.NpcGunActionRetired(__instance, false);
             if (!NpcGunActionCurrent(entry)) return false;
             bool waiting = false;
@@ -203,7 +209,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return true;
             NpcGunAction entry;
-            if (!plugin.npcGunActions.TryGetValue(__instance, out entry))
+            if (!plugin.npcGunActionsTail.npcGunActions.TryGetValue(__instance, out entry))
                 return !plugin.sessionStarted && !plugin.NpcGunActionRetired(__instance, false);
             if (!NpcGunActionCurrent(entry)) return false;
             bool waiting = false;
@@ -221,15 +227,15 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             NpcGunAction entry;
-            if (plugin == null || !plugin.npcGunActions.TryGetValue(__instance, out entry)) return;
+            if (plugin == null || !plugin.npcGunActionsTail.npcGunActions.TryGetValue(__instance, out entry)) return;
             plugin.AbandonAuthorizedNpcAction(entry);
             CloseNpcGunAction(entry);
-            plugin.npcGunActions.Remove(__instance);
+            plugin.npcGunActionsTail.npcGunActions.Remove(__instance);
         }
 
         private void ResetNpcGunActions()
         {
-            foreach (NpcGunAction entry in npcGunActions.Values) CloseNpcGunAction(entry);
+            foreach (NpcGunAction entry in npcGunActionsTail.npcGunActions.Values) CloseNpcGunAction(entry);
             PruneNpcGunActions();
         }
 
@@ -244,13 +250,13 @@ namespace EtgMultiplayer
 
         private bool NpcGunActionRetired(FsmStateAction action, bool forget)
         {
-            for (int index = retiredNpcGunActions.Count - 1; index >= 0; index--)
+            for (int index = npcGunActionsTail.retiredNpcGunActions.Count - 1; index >= 0; index--)
             {
-                object target = retiredNpcGunActions[index].Target;
-                if (target == null) retiredNpcGunActions.RemoveAt(index);
+                object target = npcGunActionsTail.retiredNpcGunActions[index].Target;
+                if (target == null) npcGunActionsTail.retiredNpcGunActions.RemoveAt(index);
                 else if (ReferenceEquals(target, action))
                 {
-                    if (forget) retiredNpcGunActions.RemoveAt(index);
+                    if (forget) npcGunActionsTail.retiredNpcGunActions.RemoveAt(index);
                     return true;
                 }
             }
@@ -260,8 +266,8 @@ namespace EtgMultiplayer
         private void PruneNpcGunActions()
         {
             NpcGunActionRetired(null, false);
-            npcGunActionPruneScratch.Clear();
-            foreach (KeyValuePair<FsmStateAction, NpcGunAction> pair in npcGunActions)
+            npcGunActionsTail.npcGunActionPruneScratch.Clear();
+            foreach (KeyValuePair<FsmStateAction, NpcGunAction> pair in npcGunActionsTail.npcGunActions)
             {
                 NpcGunAction entry = pair.Value;
                 if (!entry.closed && sessionStarted && entry.epoch == sessionEpoch
@@ -269,12 +275,12 @@ namespace EtgMultiplayer
                     && GameManager.HasInstance && ReferenceEquals(entry.dungeon, GameManager.Instance.Dungeon)) continue;
                 AbandonAuthorizedNpcAction(entry);
                 CloseNpcGunAction(entry);
-                if (!NpcGunActionRetired(pair.Key, false)) retiredNpcGunActions.Add(new WeakReference(pair.Key));
-                npcGunActionPruneScratch.Add(pair.Key);
+                if (!NpcGunActionRetired(pair.Key, false)) npcGunActionsTail.retiredNpcGunActions.Add(new WeakReference(pair.Key));
+                npcGunActionsTail.npcGunActionPruneScratch.Add(pair.Key);
             }
-            for (int index = 0; index < npcGunActionPruneScratch.Count; index++)
-                npcGunActions.Remove(npcGunActionPruneScratch[index]);
-            npcGunActionPruneScratch.Clear();
+            for (int index = 0; index < npcGunActionsTail.npcGunActionPruneScratch.Count; index++)
+                npcGunActionsTail.npcGunActions.Remove(npcGunActionsTail.npcGunActionPruneScratch[index]);
+            npcGunActionsTail.npcGunActionPruneScratch.Clear();
         }
     }
 }

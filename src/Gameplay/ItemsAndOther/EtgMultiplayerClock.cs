@@ -8,15 +8,19 @@ namespace EtgMultiplayer
         // The probe supplies its own frame-log-aligned clock in isolated runs.
         internal bool suppressSystemClock;
         private GUIStyle systemClockStyle;
-        private readonly char[] systemClockBuffer = "  00:00:00.000".ToCharArray();
-        private long systemClockMillis = -1;
-        private char systemClockRole;
-        private string systemClockText;
-        private bool drawingClockAboveSeqPast;
+        private sealed class ClockTailState
+        {
+            internal readonly char[] systemClockBuffer = "  00:00:00.000".ToCharArray();
+            internal long systemClockMillis = -1;
+            internal char systemClockRole;
+            internal string systemClockText;
+            internal bool drawingClockAboveSeqPast;
+        }
+        private readonly ClockTailState clockTailState = new ClockTailState();
 
         private void DrawSystemClock()
         {
-            if (seqPastOverlayPhase != SeqPastOverlayPhase.Hidden && !drawingClockAboveSeqPast) return;
+            if (seqPastOverlayPhase != SeqPastOverlayPhase.Hidden && !clockTailState.drawingClockAboveSeqPast) return;
             if (suppressSystemClock || Event.current == null || Event.current.type != EventType.Repaint
                 || Screen.width < 132 || Screen.height < 32) return;
             DrawSystemClockAt(DateTimeOffset.Now);
@@ -24,9 +28,9 @@ namespace EtgMultiplayer
 
         private void DrawSystemClockAboveSeqPast()
         {
-            drawingClockAboveSeqPast = true;
+            clockTailState.drawingClockAboveSeqPast = true;
             try { DrawSystemClock(); }
-            finally { drawingClockAboveSeqPast = false; }
+            finally { clockTailState.drawingClockAboveSeqPast = false; }
         }
 
         private void DrawSystemClockAt(DateTimeOffset now)
@@ -42,19 +46,19 @@ namespace EtgMultiplayer
             }
             char role = sessionStarted ? (hosting ? 'H' : 'C') : '\0';
             long millis = now.TimeOfDay.Ticks / TimeSpan.TicksPerMillisecond;
-            if (systemClockMillis != millis || systemClockRole != role)
+            if (clockTailState.systemClockMillis != millis || clockTailState.systemClockRole != role)
             {
-                systemClockBuffer[0] = role;
+                clockTailState.systemClockBuffer[0] = role;
                 WriteClockPair(2, now.Hour);
                 WriteClockPair(5, now.Minute);
                 WriteClockPair(8, now.Second);
                 int fraction = now.Millisecond;
-                systemClockBuffer[11] = (char)('0' + fraction / 100);
+                clockTailState.systemClockBuffer[11] = (char)('0' + fraction / 100);
                 WriteClockPair(12, fraction % 100);
                 int start = role == '\0' ? 2 : 0;
-                systemClockText = new string(systemClockBuffer, start, systemClockBuffer.Length - start);
-                systemClockMillis = millis;
-                systemClockRole = role;
+                clockTailState.systemClockText = new string(clockTailState.systemClockBuffer, start, clockTailState.systemClockBuffer.Length - start);
+                clockTailState.systemClockMillis = millis;
+                clockTailState.systemClockRole = role;
             }
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;
@@ -70,7 +74,7 @@ namespace EtgMultiplayer
                 GUI.color = new Color(0f, 0f, 0f, 0.7f);
                 GUI.DrawTexture(bounds, Texture2D.whiteTexture);
                 GUI.color = GUI.contentColor = Color.white;
-                GUI.Label(bounds, systemClockText, systemClockStyle);
+                GUI.Label(bounds, clockTailState.systemClockText, systemClockStyle);
             }
             finally
             {
@@ -83,8 +87,8 @@ namespace EtgMultiplayer
 
         private void WriteClockPair(int index, int value)
         {
-            systemClockBuffer[index] = (char)('0' + value / 10);
-            systemClockBuffer[index + 1] = (char)('0' + value % 10);
+            clockTailState.systemClockBuffer[index] = (char)('0' + value / 10);
+            clockTailState.systemClockBuffer[index + 1] = (char)('0' + value % 10);
         }
     }
 }

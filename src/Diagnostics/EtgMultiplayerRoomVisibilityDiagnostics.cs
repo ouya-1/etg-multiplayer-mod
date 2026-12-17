@@ -45,9 +45,18 @@ namespace EtgMultiplayer
         private bool RoomVisibilityDiagnosticsEnabled;
 
         private const int RoomVisDiagRingLimit = 32;
-        private readonly List<string> roomVisDiagRing = new List<string>();
-        private float roomVisDiagNextAt;
-        private long roomVisDiagDropped;
+
+        private sealed class RoomVisibilityDiagnosticsTailState
+        {
+            internal readonly List<string> roomVisDiagRing = new List<string>();
+            internal float roomVisDiagNextAt;
+            internal long roomVisDiagDropped;
+            internal long roomVisProcessingEntries;
+            internal long roomVisProcessingExits;
+            internal long roomVisTransitionsInScope;
+            internal long roomVisTransitionsOutOfScope;
+        }
+        private readonly RoomVisibilityDiagnosticsTailState roomVisTail = new RoomVisibilityDiagnosticsTailState();
 
         // 计数器字段名即语义：只留真实接线的，没接线的一律不声明，
         // 免得 0 被当成"观测到 0 次"。
@@ -55,10 +64,6 @@ namespace EtgMultiplayer
         private long roomVisSuppressedOnInvisible;
         private long roomVisSuppressedUnknownTarget;
         private long roomVisOccupancyForced;
-        private long roomVisProcessingEntries;
-        private long roomVisProcessingExits;
-        private long roomVisTransitionsInScope;
-        private long roomVisTransitionsOutOfScope;
 
         // 作用域令牌：一次 HandleRoomProcessing 调用 = 一个令牌实例。
         // 深度增减由令牌上的原子计数驱动，postfix / finalizer 必须是
@@ -127,12 +132,12 @@ namespace EtgMultiplayer
             {
                 Action fault = RoomVisibilityRecordFault;
                 if (fault != null) fault();
-                if (roomVisDiagRing.Count >= RoomVisDiagRingLimit)
+                if (roomVisTail.roomVisDiagRing.Count >= RoomVisDiagRingLimit)
                 {
-                    roomVisDiagRing.RemoveAt(0);
-                    roomVisDiagDropped++;
+                    roomVisTail.roomVisDiagRing.RemoveAt(0);
+                    roomVisTail.roomVisDiagDropped++;
                 }
-                roomVisDiagRing.Add(axis + " " + detail);
+                roomVisTail.roomVisDiagRing.Add(axis + " " + detail);
             }
             catch (Exception) { }
         }
@@ -153,7 +158,7 @@ namespace EtgMultiplayer
                 if (!RoomVisibilityDiagEnabledStatic) return scope;
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null) return scope;
-                plugin.roomVisProcessingEntries++;
+                plugin.roomVisTail.roomVisProcessingEntries++;
                 // 无状态字段：只记录本次调用的真实观测量。
                 plugin.RecordRoomVisibility("gate",
                     "phase=HandleRoomProcessing.enter"
@@ -181,7 +186,7 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null) return;
-                plugin.roomVisProcessingExits++;
+                plugin.roomVisTail.roomVisProcessingExits++;
                 plugin.RecordRoomVisibility("gate",
                     "phase=HandleRoomProcessing.exit"
                     + " runOriginal=" + runOriginal
@@ -215,8 +220,8 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin == null) return;
                 bool inScope = scopeDepth > 0;
-                if (inScope) plugin.roomVisTransitionsInScope++;
-                else plugin.roomVisTransitionsOutOfScope++;
+                if (inScope) plugin.roomVisTail.roomVisTransitionsInScope++;
+                else plugin.roomVisTail.roomVisTransitionsOutOfScope++;
                 plugin.RecordRoomVisibility("gate",
                     "phase=" + kind
                     + " runOriginal=" + runOriginal
@@ -444,22 +449,22 @@ namespace EtgMultiplayer
             try
             {
                 float now = Time.unscaledTime;
-                if (now < roomVisDiagNextAt) return;
-                roomVisDiagNextAt = now + 2f;
+                if (now < roomVisTail.roomVisDiagNextAt) return;
+                roomVisTail.roomVisDiagNextAt = now + 2f;
 
                 GameManager gm = GameManager.Instance;
                 PlayerController local = gm == null ? null : gm.PrimaryPlayer;
                 RoomHandler own = local == null ? null : local.CurrentRoom;
 
                 string ring;
-                if (roomVisDiagRing.Count == 0) ring = "-";
+                if (roomVisTail.roomVisDiagRing.Count == 0) ring = "-";
                 else
                 {
                     System.Text.StringBuilder sb = new System.Text.StringBuilder();
-                    for (int i = 0; i < roomVisDiagRing.Count; i++)
+                    for (int i = 0; i < roomVisTail.roomVisDiagRing.Count; i++)
                     {
                         if (i > 0) sb.Append(" | ");
-                        sb.Append(roomVisDiagRing[i]);
+                        sb.Append(roomVisTail.roomVisDiagRing[i]);
                     }
                     ring = sb.ToString();
                 }
@@ -474,23 +479,23 @@ namespace EtgMultiplayer
                     + " OnBecameInvisible=" + roomVisSuppressedOnInvisible
                     + " unknownTarget=" + roomVisSuppressedUnknownTarget + "]"
                     + " occupancyForced=" + roomVisOccupancyForced
-                    + " processing=" + roomVisProcessingEntries + "/" + roomVisProcessingExits
-                    + " transitions[inScope=" + roomVisTransitionsInScope
-                    + " outOfScope=" + roomVisTransitionsOutOfScope + "]"
-                    + " ring=" + roomVisDiagRing.Count
-                    + " dropped=" + roomVisDiagDropped
+                    + " processing=" + roomVisTail.roomVisProcessingEntries + "/" + roomVisTail.roomVisProcessingExits
+                    + " transitions[inScope=" + roomVisTail.roomVisTransitionsInScope
+                    + " outOfScope=" + roomVisTail.roomVisTransitionsOutOfScope + "]"
+                    + " ring=" + roomVisTail.roomVisDiagRing.Count
+                    + " dropped=" + roomVisTail.roomVisDiagDropped
                     + " last=[" + ring + "]");
 
-                roomVisDiagRing.Clear();
-                roomVisDiagDropped = 0;
+                roomVisTail.roomVisDiagRing.Clear();
+                roomVisTail.roomVisDiagDropped = 0;
                 roomVisSuppressedOnPlayerExit = 0;
                 roomVisSuppressedOnInvisible = 0;
                 roomVisSuppressedUnknownTarget = 0;
                 roomVisOccupancyForced = 0;
-                roomVisProcessingEntries = 0;
-                roomVisProcessingExits = 0;
-                roomVisTransitionsInScope = 0;
-                roomVisTransitionsOutOfScope = 0;
+                roomVisTail.roomVisProcessingEntries = 0;
+                roomVisTail.roomVisProcessingExits = 0;
+                roomVisTail.roomVisTransitionsInScope = 0;
+                roomVisTail.roomVisTransitionsOutOfScope = 0;
             }
             catch (Exception) { }
         }

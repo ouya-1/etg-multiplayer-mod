@@ -964,18 +964,22 @@ namespace EtgMultiplayer
             internal uint Binding;
         }
 
-        private readonly PendingRelayPose[] relaySlots = new PendingRelayPose[MaxPeers + 1];
-        private readonly byte[][] relayPackets = new byte[PlayerPoseBatchWire.Limit + 1][];
-        private readonly byte[][] relaySamples = new byte[PlayerPoseBatchWire.Limit][];
-        private readonly uint[] relayOrigins = new uint[PlayerPoseBatchWire.Limit];
+        private sealed class SessionTailState
+        {
+            internal readonly PendingRelayPose[] relaySlots = new PendingRelayPose[MaxPeers + 1];
+            internal readonly byte[][] relayPackets = new byte[PlayerPoseBatchWire.Limit + 1][];
+            internal readonly byte[][] relaySamples = new byte[PlayerPoseBatchWire.Limit][];
+            internal readonly uint[] relayOrigins = new uint[PlayerPoseBatchWire.Limit];
+        }
+        private readonly SessionTailState sessionTailState = new SessionTailState();
         private bool relayPending;
 
         private void RelayRemotePose(byte[] inner, int assignedSlot, PeerHandle origin, uint binding)
         {
             if (wireSessionId == Guid.Empty || assignedSlot <= 0 || assignedSlot > MaxPeers
                 || inner.Length != PlayerStatePacketSize || binding == 0) return;
-            PendingRelayPose sample = relaySlots[assignedSlot];
-            if (sample == null) relaySlots[assignedSlot] = sample = new PendingRelayPose();
+            PendingRelayPose sample = sessionTailState.relaySlots[assignedSlot];
+            if (sample == null) sessionTailState.relaySlots[assignedSlot] = sample = new PendingRelayPose();
             Array.Copy(inner, sample.Bytes, inner.Length);
             sample.Bytes[5] = (byte)assignedSlot;
             sample.Source = origin;
@@ -986,8 +990,8 @@ namespace EtgMultiplayer
         private void ClearRelayPoses()
         {
             relayPending = false;
-            for (int i = 1; i < relaySlots.Length; i++)
-                if (relaySlots[i] != null) relaySlots[i].Binding = 0;
+            for (int i = 1; i < sessionTailState.relaySlots.Length; i++)
+                if (sessionTailState.relaySlots[i] != null) sessionTailState.relaySlots[i].Binding = 0;
         }
 
         private void FlushRelayedPlayerPoseBatches()
@@ -1000,17 +1004,17 @@ namespace EtgMultiplayer
                 {
                     if (target.Value.assignedSlot <= 0 || target.Value.lastRx >= PeerTimeout) continue;
                     int count = 0;
-                    for (int slot = 1; slot < relaySlots.Length; slot++)
+                    for (int slot = 1; slot < sessionTailState.relaySlots.Length; slot++)
                     {
-                        PendingRelayPose sample = relaySlots[slot];
+                        PendingRelayPose sample = sessionTailState.relaySlots[slot];
                         Peer sender;
                         if (sample == null || sample.Binding == 0 || sample.Source.Equals(target.Key)
                             || slot == target.Value.assignedSlot || !peers.TryGetValue(sample.Source, out sender)
                             || sender.assignedSlot != slot || sender.originBinding != sample.Binding
                             || (sessionStarted && BitConverter.ToUInt16(sample.Bytes, 22) != hostFloorCounter)
                             || sender.transportRecoveryPending || sender.recoveryRequired || !sender.contentVerified) continue;
-                        relaySamples[count] = sample.Bytes;
-                        relayOrigins[count++] = sample.Binding;
+                        sessionTailState.relaySamples[count] = sample.Bytes;
+                        sessionTailState.relayOrigins[count++] = sample.Binding;
                     }
                     if (count == 0) continue;
                     if (count == 1)
@@ -1018,18 +1022,18 @@ namespace EtgMultiplayer
                         byte[] packet = poseSendBuffer.Rent(WorldEnvelopeSize + PlayerStatePacketSize);
                         try
                         {
-                            EnvelopeCodec.WriteInto(packet, relaySamples[0], WireProtocol.ScopeFloor,
-                                BitConverter.ToUInt16(relaySamples[0], 22), sessionEpoch, wireSessionId, relayOrigins[0]);
+                            EnvelopeCodec.WriteInto(packet, sessionTailState.relaySamples[0], WireProtocol.ScopeFloor,
+                                BitConverter.ToUInt16(sessionTailState.relaySamples[0], 22), sessionEpoch, wireSessionId, sessionTailState.relayOrigins[0]);
                             SendTo(packet, target.Key);
                         }
                         finally { poseSendBuffer.Return(packet); }
                         continue;
                     }
                     // SendTo consumes synchronously. Cache exact-length datagrams by fan-in.
-                    byte[] batch = relayPackets[count];
-                    if (batch == null) relayPackets[count] = batch = new byte[PlayerPoseBatchWire.Header
+                    byte[] batch = sessionTailState.relayPackets[count];
+                    if (batch == null) sessionTailState.relayPackets[count] = batch = new byte[PlayerPoseBatchWire.Header
                         + count * (PlayerPoseBatchWire.Prefix + PlayerStatePacketSize)];
-                    if (!PlayerPoseBatchWire.TryEncodeBatch(batch, relaySamples, relayOrigins, count, PlayerStatePacketSize))
+                    if (!PlayerPoseBatchWire.TryEncodeBatch(batch, sessionTailState.relaySamples, sessionTailState.relayOrigins, count, PlayerStatePacketSize))
                         continue;
                     // In a run the host owns the envelope; each entry keeps its source binding.
                     if (sessionStarted) TrySendWorldPacketToPeer(batch, target.Key);

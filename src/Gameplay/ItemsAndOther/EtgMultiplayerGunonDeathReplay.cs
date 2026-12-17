@@ -42,8 +42,17 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, GunonReplayLease> gunonReplayLeases =
             new Dictionary<int, GunonReplayLease>();
         private readonly List<GunonReplayLease> gunonReplayFinished = new List<GunonReplayLease>();
-        private int gunonReplayGeneration;
-        private int gunonReplayMoveNextDepth;
+        private sealed class GunonDeathReplayTailState
+        {
+            internal int gunonReplayGeneration;
+            internal int gunonReplayMoveNextDepth;
+            internal long gunonReplayStarted;
+            internal long gunonReplayEndingHandoffs;
+            internal long gunonReplayCompleted;
+            internal long gunonReplayAborted;
+        }
+
+        private readonly GunonDeathReplayTailState gunonDeathReplayTailState = new GunonDeathReplayTailState();
         private bool gunonReplayHooksInstalled;
 
         // #20261210-r2 #07: exposes active Gunon replay body ownership so EtgMultiplayerReplicaDiscard
@@ -59,11 +68,7 @@ namespace EtgMultiplayer
             }
             return false;
         }
-        private long gunonReplayStarted;
-        private long gunonReplayEndingHandoffs;
         private long gunonReplayEndingFailures;
-        private long gunonReplayCompleted;
-        private long gunonReplayAborted;
         private static readonly MethodInfo GunonDeathRoutine = AccessTools.Method(
             typeof(GunonDeathController), "HandleBossDeath");
         private static readonly MethodInfo GunonEndingRoutine = AccessTools.Method(
@@ -90,12 +95,12 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || __instance == null
-                || plugin.gunonReplayMoveNextDepth == 0 || plugin.gunonReplayLeases.Count == 0) return true;
+                || plugin.gunonDeathReplayTailState.gunonReplayMoveNextDepth == 0 || plugin.gunonReplayLeases.Count == 0) return true;
             if (__instance.RoomIdentifier != BulletPastRoomController.BulletRoomCategory.ROOM_D) return false;
             GunonReplayLease endingLease = null;
             foreach (GunonReplayLease lease in plugin.gunonReplayLeases.Values)
             {
-                if (lease.Generation == plugin.gunonReplayMoveNextDepth)
+                if (lease.Generation == plugin.gunonDeathReplayTailState.gunonReplayMoveNextDepth)
                 {
                     endingLease = lease;
                     break;
@@ -130,7 +135,7 @@ namespace EtgMultiplayer
                 // the native death routine had just taken. The release for those lives inside the
                 // ending coroutine, which by definition did not run.
                 endingLease.EndingHandedOff = true;
-                plugin.gunonReplayEndingHandoffs++;
+                plugin.gunonDeathReplayTailState.gunonReplayEndingHandoffs++;
                 plugin.LogBoth("gunon client ending: native visual coroutine started without KILLED_PAST write token="
                     + endingLease.Token);
             }
@@ -226,8 +231,8 @@ namespace EtgMultiplayer
                     LogBoth("gunon client death: native death clip did not start; showing continues token=" + token);
             }
             AkSoundEngine.PostEvent("Play_BOSS_lichB_explode_01", actor.gameObject);
-            int generation = ++gunonReplayGeneration;
-            if (generation <= 0) generation = gunonReplayGeneration = 1;
+            int generation = ++gunonDeathReplayTailState.gunonReplayGeneration;
+            if (generation <= 0) generation = gunonDeathReplayTailState.gunonReplayGeneration = 1;
             GunonReplayLease lease = new GunonReplayLease {
                 Actor = actor, Controller = controller, Token = token, Generation = generation
             };
@@ -242,7 +247,7 @@ namespace EtgMultiplayer
                 () => Time.unscaledTime, () => Time.timeScale,
                 instruction => lease.UnityResumed && ReferenceEquals(lease.ResumedInstruction, instruction));
             gunonReplayLeases.Add(token, lease);
-            gunonReplayStarted++;
+            gunonDeathReplayTailState.gunonReplayStarted++;
             lease.Coroutine = StartCoroutine(RunGunonReplay(lease));
             LogBoth("gunon client death show: native coroutine driver started token=" + token);
         }
@@ -269,9 +274,9 @@ namespace EtgMultiplayer
         {
             try
             {
-                gunonReplayMoveNextDepth = lease.Generation;
+                gunonDeathReplayTailState.gunonReplayMoveNextDepth = lease.Generation;
                 try { lease.ShakeOwned = lease.Driver.Tick(); }
-                finally { gunonReplayMoveNextDepth = 0; }
+                finally { gunonDeathReplayTailState.gunonReplayMoveNextDepth = 0; }
                 if (!lease.ShakeOwned) yield break;
                 ObserveGunonReplayGlobals(lease);
                 // The independent Update watchdog may reclaim this lease while its native yield
@@ -284,12 +289,12 @@ namespace EtgMultiplayer
                     yield return pending;
                     lease.UnityResumed = true;
                     if (lease.Finished) yield break;
-                    gunonReplayMoveNextDepth = lease.Generation;
+                    gunonDeathReplayTailState.gunonReplayMoveNextDepth = lease.Generation;
                     try
                     {
                         if (!lease.Driver.Tick()) break;
                     }
-                    finally { gunonReplayMoveNextDepth = 0; }
+                    finally { gunonDeathReplayTailState.gunonReplayMoveNextDepth = 0; }
                     ObserveGunonReplayGlobals(lease);
                     if (lease.EndingFailed)
                     {
@@ -300,7 +305,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                gunonReplayMoveNextDepth = 0;
+                gunonDeathReplayTailState.gunonReplayMoveNextDepth = 0;
                 FinishGunonReplay(lease, lease.Driver.Result);
             }
         }
@@ -373,8 +378,8 @@ namespace EtgMultiplayer
             if (!gunonReplayLeases.TryGetValue(lease.Token, out current) || current != lease) return;
             gunonReplayLeases.Remove(lease.Token);
             bool completed = exit == BossNativePresentationDriver.Exit.Completed;
-            if (completed) gunonReplayCompleted++;
-            else gunonReplayAborted++;
+            if (completed) gunonDeathReplayTailState.gunonReplayCompleted++;
+            else gunonDeathReplayTailState.gunonReplayAborted++;
             // Native MoveNext(false) is the only successful completion. Its own final step has
             // already started exactly one ending per room and called DeathAnimationComplete once.
             // "Completed" alone is not enough to skip the restore: the native routine finishes even
@@ -426,7 +431,7 @@ namespace EtgMultiplayer
 
         private void ClearGunonReplays()
         {
-            gunonReplayMoveNextDepth = 0;
+            gunonDeathReplayTailState.gunonReplayMoveNextDepth = 0;
             foreach (GunonReplayLease lease in new List<GunonReplayLease>(gunonReplayLeases.Values))
             {
                 lease.Driver.Abort();

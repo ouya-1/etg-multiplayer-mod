@@ -23,8 +23,13 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static MethodInfo predatorProcessNearestEnemy;
-        private long predatorLockOnFrames, predatorLockOnTargets, predatorLockOnFailures;
-        private float predatorLockOnLastFailureLog = -99f;
+        private sealed class PredatorLockOnTailState
+        {
+            public long predatorLockOnFrames, predatorLockOnTargets, predatorLockOnFailures;
+            public float predatorLockOnLastFailureLog = -99f;
+        }
+
+        private readonly PredatorLockOnTailState predatorLockOnTailState = new PredatorLockOnTailState();
 
         private void InstallPredatorLockOnHooks(Harmony harmony)
         {
@@ -116,25 +121,25 @@ namespace EtgMultiplayer
 
         private void PredatorLockOnTicked(AIActor target)
         {
-            predatorLockOnFrames++;
-            if (predatorLockOnFrames == 1)
+            predatorLockOnTailState.predatorLockOnFrames++;
+            if (predatorLockOnTailState.predatorLockOnFrames == 1)
                 LogBoth("Predator lock-on client takeover active: replica target resolution on, native "
                     + "ProcessNearestEnemy reused.");
             if (target == null) return;
-            predatorLockOnTargets++;
-            if (predatorLockOnTargets == 1)
+            predatorLockOnTailState.predatorLockOnTargets++;
+            if (predatorLockOnTailState.predatorLockOnTargets == 1)
                 LogBoth("Predator lock-on client takeover first target instance=" + target.GetInstanceID()
                     + " guid=" + target.EnemyGuid);
         }
 
         private void PredatorLockOnFailed(Exception e)
         {
-            predatorLockOnFailures++;
+            predatorLockOnTailState.predatorLockOnFailures++;
             float now = Time.realtimeSinceStartup;
             // Bounded: always log the first three failures, then at most one line per 10 seconds.
-            if (predatorLockOnFailures > 3 && now - predatorLockOnLastFailureLog < 10f) return;
-            predatorLockOnLastFailureLog = now;
-            LogBoth("Predator lock-on client takeover failed (" + predatorLockOnFailures + "): " + e);
+            if (predatorLockOnTailState.predatorLockOnFailures > 3 && now - predatorLockOnTailState.predatorLockOnLastFailureLog < 10f) return;
+            predatorLockOnTailState.predatorLockOnLastFailureLog = now;
+            LogBoth("Predator lock-on client takeover failed (" + predatorLockOnTailState.predatorLockOnFailures + "): " + e);
         }
     }
 }

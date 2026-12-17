@@ -22,9 +22,18 @@ namespace EtgMultiplayer
         private bool verboseLogs = Environment.GetEnvironmentVariable("ETGM_VERBOSE_LOGS") == "1";
         private string tag = "";
         private ConfigEntry<float> cfgLogInterval;
-        private float logAccumulator;
-        private LinkState lastLoggedLink;
-        private int lastLoggedPeerCount = -1;
+
+        private sealed class ModLoggingShutdownTailState
+        {
+            internal float logAccumulator;
+            internal LinkState lastLoggedLink;
+            internal int lastLoggedPeerCount = -1;
+            internal readonly StringBuilder datagramLossText = new StringBuilder(48);
+            internal readonly StringBuilder peerLinkText = new StringBuilder(256);
+        }
+
+        private readonly ModLoggingShutdownTailState modLoggingShutdownTail = new ModLoggingShutdownTailState();
+
         private bool applicationQuitting;
 
         private void OpenFileLog()
@@ -159,30 +168,29 @@ namespace EtgMultiplayer
 
         // V-1②：`slot:lost` 逐连接列（`0:` = 还没有槽位的对端，客户端到主机那一条就是它）。
         // 自带一块复用缓冲：调用点在 `TickLog` 的同一个 `sb` 链上，绝不能借用那一块。
-        private readonly StringBuilder datagramLossText = new StringBuilder(48);
         private string DescribeDatagramLoss()
         {
             if (peers.Count == 0) return "-";
-            datagramLossText.Length = 0;
+            modLoggingShutdownTail.datagramLossText.Length = 0;
             bool first = true;
             foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
             {
                 if (!kv.Value.hasDatagramBaseline) continue;
-                if (!first) datagramLossText.Append('/');
+                if (!first) modLoggingShutdownTail.datagramLossText.Append('/');
                 first = false;
-                datagramLossText.Append(kv.Value.assignedSlot).Append(':').Append(DatagramLossOf(kv.Value));
+                modLoggingShutdownTail.datagramLossText.Append(kv.Value.assignedSlot).Append(':').Append(DatagramLossOf(kv.Value));
             }
-            return first ? "-" : datagramLossText.ToString();
+            return first ? "-" : modLoggingShutdownTail.datagramLossText.ToString();
         }
 
         private void TickLog(float dt)
         {
-            logAccumulator -= dt;
+            modLoggingShutdownTail.logAccumulator -= dt;
             bool detailed = verboseLogs || perfReportAlways;
-            if (logAccumulator > 0f && (detailed || (lastLoggedLink == link && lastLoggedPeerCount == peers.Count))) return;
-            logAccumulator = detailed ? cfgLogInterval.Value : 30f;
-            lastLoggedLink = link;
-            lastLoggedPeerCount = peers.Count;
+            if (modLoggingShutdownTail.logAccumulator > 0f && (detailed || (modLoggingShutdownTail.lastLoggedLink == link && modLoggingShutdownTail.lastLoggedPeerCount == peers.Count))) return;
+            modLoggingShutdownTail.logAccumulator = detailed ? cfgLogInterval.Value : 30f;
+            modLoggingShutdownTail.lastLoggedLink = link;
+            modLoggingShutdownTail.lastLoggedPeerCount = peers.Count;
             if (detailed) LogDiagnosticSnapshot();
             LogBoth("LINK tag=" + (tag.Length > 0 ? tag : "-") + " link=" + link
                 + " peers=" + peers.Count + " " + DescribePeerLinks());
@@ -554,20 +562,19 @@ namespace EtgMultiplayer
             sb.Append(" self=").Append(peer.hasDatagramBaseline ? peer.peerDatagramsSent.ToString() : "-");
         }
 
-        private readonly StringBuilder peerLinkText = new StringBuilder(256);
         private string DescribePeerLinks()
         {
             if (peers.Count == 0) return "-";
-            peerLinkText.Length = 0;
+            modLoggingShutdownTail.peerLinkText.Length = 0;
             float now = Time.unscaledTime;
             bool first = true;
             foreach (KeyValuePair<PeerHandle, Peer> kv in peers)
             {
-                if (!first) peerLinkText.Append(" | ");
+                if (!first) modLoggingShutdownTail.peerLinkText.Append(" | ");
                 first = false;
-                AppendPeerLink(peerLinkText, kv.Key, kv.Value, now);
+                AppendPeerLink(modLoggingShutdownTail.peerLinkText, kv.Key, kv.Value, now);
             }
-            return first ? "-" : peerLinkText.ToString();
+            return first ? "-" : modLoggingShutdownTail.peerLinkText.ToString();
         }
 
         // 第 16 轮：`Connection expired` 那一刻把现场固定下来（**只读**，不改控制流）。

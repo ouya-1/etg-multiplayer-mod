@@ -1,0 +1,283 @@
+#requires -Version 7.0
+using namespace Microsoft.CodeAnalysis.CSharp
+using namespace Microsoft.CodeAnalysis.CSharp.Syntax
+# K4: compare each variable and all non-field members to the pinned pre-move version.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$base = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
+$options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
+$expected = [ordered]@{
+    StatueEye = 'statueEyeViews statueEyeIds statueEyeAt statueEyeSequence statueEyeSent statueEyeDrawn statueEyeReceived'
+    CrestState = 'crestDoorTerminals crestDoorSequence crestDoorResetSerial crestDoorClock crestDoorPublishAt crestDoorCursor'
+    PredatorLockOn = 'predatorLockOnFrames predatorLockOnTargets predatorLockOnFailures predatorLockOnLastFailureLog'
+    GlitchBeholster = 'glitchBeholsterBodies glitchBeholsterRooms glitchBeholsterFailures glitchBeholsterLogged'
+    Meters = 'meterSlotsScratch meterCollectFailed meterUpdates meterVfxMissing meterPresentFrames meterPresentSlots'
+    StatueTrail = 'statueTrailIds statueTrailAt statueTrailSent statueTrailDrawn statueTrailReceived statueTrailEpoch'
+    MineFlayerTrailCapture = 'mineFlayerTrailOwners mineFlayerTrailRemoved mineFlayerTrailGeneration mineFlayerTrailRoutine mineFlayerTrailErrors'
+    Fireplace = 'fireplaceTerminals fireplaceClock fireplacePublishAt fireplaceCursor fireplaceSequence'
+    TrailsGoopCollisionFx = 'clientBeamGoopFloor clientBeamGoopLastSentAt clientBeamGoopScratchBones clientGoopDoerFloor clientGoopDoerSentEnemies'
+    InstantSlow = 'instantSlowHighest instantSlowDeliveries deferredInstantSlow instantSlowSequence'
+    PlayerCigarette = 'cigaretteRemovals cigaretteReceiptNext cigarettePackets cigaretteSplit'
+    PlayerCosmic = 'playerCosmicViews playerCosmicLast playerCosmicSequence playerCosmicNextSend'
+    ChallengePlaceables = 'challengePlaceables nextChallengePlaceable challengePlaceableSequence challengePlaceableSendScratch'
+}
+function Plugin([string]$src) {
+    $tree = [CSharpSyntaxTree]::ParseText($src,$options)
+    $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq Error)
+    if ($errors.Count) { throw ($errors -join '; ') }
+    $hits = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [ClassDeclarationSyntax] -and $_.Identifier.Text -ceq 'EtgMultiplayerPlugin'
+    })
+    if ($hits.Count -ne 1) { throw "Plugin count: $name" }
+    $hits[0]
+}
+function InstanceField($m) {
+    $m -is [FieldDeclarationSyntax] -and $m.Modifiers.ToString() -notmatch '\b(static|const)\b'
+}
+function Fields($node) {
+    $map = [ordered]@{}
+    foreach ($m in $node.Members) {
+        if (!(InstanceField $m)) { continue }
+        foreach ($v in $m.Declaration.Variables) {
+            $map.Add($v.Identifier.Text, ("$($m.Modifiers) $($m.Declaration.Type) $v" -replace '\s+',' '))
+        }
+    }
+    $map
+}
+function OtherMembers($node) {
+    foreach ($m in $node.Members) {
+        if ((InstanceField $m) -or ($m -is [ClassDeclarationSyntax] -and $m.Identifier.Text -ceq $type)) { continue }
+        $m.ToString()
+    }
+}
+$methods = 'ClearStatueEyeGlow ClearStatueTrailGlow ClearCrestDoorStates ResetMeterSession ClearMineFlayerTrailCaptures ClearFireplaces ClearMasteryTrailGoopState ClearInstantSlow ClearPlayerCigaretteSlot ClearPlayerCigarette ClearPlayerCosmic ClearRoomChallengePlaceables'.Split(' ')
+$before = $after = $total = 0
+$parts = foreach ($name in $expected.Keys) {
+    $path = "src/Gameplay/ItemsAndOther/EtgMultiplayer$name.cs"
+    $oldText = git -C $root show "${base}:$path"
+    if ($LASTEXITCODE) { throw "Missing baseline: $path" }
+    $text = [IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13,'')
+    $old = Plugin ($oldText -join [char]10)
+    $new = Plugin $text
+    $type = $name + 'TailState'
+    $field = $type.Substring(0,1).ToLowerInvariant() + $type.Substring(1)
+    $boxes = @($new.Members | Where-Object { $_ -is [ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $type })
+    if ($boxes.Count -ne 1 -or $boxes[0].Modifiers.ToString() -cne 'private sealed') { throw "Owner $type" }
+    $box = $boxes[0]
+    foreach ($m in $box.Members) {
+        if (!(InstanceField $m) -or $m.Modifiers.ToString() -cnotin 'public','public readonly') { throw "Invalid member: $m" }
+    }
+    $orig = Fields $old
+    $direct = Fields $new
+    $inner = Fields $box
+    if (($inner.Keys -join ' ') -cne $expected[$name] -or $direct[$field] -cne "private readonly $type $field = new $type()") {
+        throw "Migration or holder changed: $name"
+    }
+    $order = foreach ($key in $orig.Keys) {
+        if ($inner.Contains($key)) {
+            if ($orig[$key] -cne ($inner[$key] -creplace '^public ','private ')) { throw "Moved field: $key" }
+            if ($key -ceq @($inner.Keys)[0]) { $field }
+        } else {
+            if ($orig[$key] -cne $direct[$key]) { throw "Retained field: $key" }
+            $key
+        }
+    }
+    if (($order -join ' ') -cne ($direct.Keys -join ' ')) { throw "Direct field order: $name" }
+    # Only independent empty collections, arrays and an identity token may cross a retained initializer.
+    $barriers = @()
+    $seen = $false
+    foreach ($key in $orig.Keys) {
+        if ($inner.Contains($key)) {
+            $seen = $true
+            if ($orig[$key] -match ' = ' -and $barriers.Count) {
+                foreach ($crossed in $barriers + @($key)) {
+                    if ($orig[$crossed] -cnotmatch ' = (new (Dictionary<[^>]+>|List<[^>]+>|object)\(\)|new (CigaretteReceipt|int|byte)\[.+\](\[\])?)$') {
+                        throw "Initializer barrier: $crossed"
+                    }
+                }
+            }
+        } elseif ($seen -and $orig[$key] -match ' = ') { $barriers += $key }
+    }
+    $a = (OtherMembers $old) -join [char]10
+    $b = (OtherMembers $new) -join [char]10
+    $pattern = '\b(' + ($inner.Keys -join '|') + ')\b'
+    if ([regex]::Replace($a,$pattern,$field+'.$1') -cne $b) { throw "Access or member drift: $name" }
+    if ($name -eq 'StatueEye' -and !$text.Contains('StatueTrailWire.Variant')) { throw 'variant anchor' }
+    if ($name -eq 'StatueTrail' -and !$text.Contains('statueTrailPendingIds.AddRange(statueTrailPending.Keys);')) { throw 'G5 anchor' }
+    if ($name -eq 'MineFlayerTrailCapture') {
+        foreach ($token in 'private void SampleMineFlayerTrailCaptures(','private void EndMineFlayerTrailCapture(') {
+            if (!$text.Contains($token)) { throw "Missing $token" }
+        }
+    }
+    $before += $orig.Count
+    $after += $direct.Count
+    $total += $inner.Count
+    Write-Host "$name $($orig.Count) -> $($direct.Count), moved $($inner.Count)"
+    $box.ToString()
+    foreach ($m in $new.Members) {
+        if ((InstanceField $m) -or ($m -is [MethodDeclarationSyntax] -and $m.Identifier.Text -cin $methods) -or
+            ($m -is [FieldDeclarationSyntax] -and $m.Declaration.Variables[0].Identifier.Text -ceq 'CigaretteReceiptsPerSlot')) {
+            $m.ToString()
+        }
+    }
+}
+if ($before -ne 100 -or $after -ne 49 -or $total -ne 64) { throw "Totals $before/$after/$total" }
+
+# Project production declarations and the complete reset methods. Unity endpoints
+# are stubs; the fixture neither saves a binary nor loads any game assemblies.
+$fixture = @'
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+public class TrackK4
+{
+    const int MaxPeers = 3;
+    static class CigWire { public const int ChunkBytes = 1164 - 28, ParticleSize = 36; }
+    struct CigaretteReceipt { public int Value; }
+    class CigaretteSource {}
+    class CigaretteView { public void Clear() {} }
+    void ReleaseCigaretteSource(CigaretteSource source) {}
+    class StatueEyeOwner {}
+    class StatueEyeView {}
+    static class BeholsterChargeWire { public class Replay { public void Clear() {} } }
+    class StatueTrailOwner {}
+    class StatueTrailView {}
+    class StatueTrailAssembler {}
+    static class StatueTrailWire { public static class Replay { public class Entry {} } }
+    void DestroyStatueEyeView(int id) { statueEyeTailState.statueEyeViews.Remove(id); }
+    void DestroyStatueTrailView(int id) { statueTrailViews.Remove(id); }
+    class MeterSparkState {}
+    class MeterTable { public MeterTable(int n) {} public void Clear() {} }
+    class MineFlayerTrailOwner {}
+    class MineFlayerTrailCapture {}
+    class Coroutine {}
+    int stopped, ended;
+    void StopCoroutine(Coroutine r) { stopped++; }
+    void EndMineFlayerTrailCapture(MineFlayerTrailCapture c, bool publish)
+    { Check(!publish, "silent capture retirement"); ended++; }
+    class Dungeon {}
+    class GameManager { public static bool HasInstance; public static GameManager Instance; public Dungeon Dungeon; }
+    class CrestDoorBinding
+    {
+        public object door; public Dungeon dungeon; public Guid requestOperation;
+        public bool completed, requestPending, queued, failed;
+    }
+    class CrestDoorTerminal {}
+    class FireplaceTerminal {}
+    class FireplaceBinding { public object fireplace; public Dungeon dungeon; }
+    static readonly List<CrestDoorBinding> crestDoorBindings = new List<CrestDoorBinding>();
+    static readonly List<FireplaceBinding> fireplaceBindings = new List<FireplaceBinding>();
+    struct Vector2 {}
+    class CheeseWheelItem {}
+    class InstantSlowDelivery {}
+    class InstantSlowDeferred {}
+    class InstantSlowPending {}
+    class Texture2D {}
+    static class PlayerCosmicWire { public class Frame {} }
+    class PlayerCosmicView { public readonly List<int> Visual = new List<int>(); }
+    class ChallengePlaceable { public object Instance; }
+    class BasicTrapController {}
+    static class ChallengePlaceableWire { public struct Record {} }
+    bool IsClient;
+    static class UnityEngine { public static class Object { public static void Destroy(object obj) {} } }
+
+    static void Check(bool ok, string label) { if (!ok) throw new Exception(label); }
+    static void Isolated(object a, object b)
+    {
+        foreach (FieldInfo f in a.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+        {
+            if (f.FieldType.IsValueType) continue;
+            object x = f.GetValue(a), y = f.GetValue(b);
+            if (x == null) { Check(y == null && !f.IsInitOnly, f.Name); continue; }
+            Check(y != null && !Object.ReferenceEquals(x, y), "shared " + f.Name);
+            if (f.FieldType.Name.EndsWith("TailState", StringComparison.Ordinal)) Isolated(x, y);
+        }
+    }
+    public static void Run()
+    {
+        TrackK4 a = new TrackK4(), b = new TrackK4();
+        Isolated(a,b);
+        a.statueEyeErrors = 17; a.statueTrailErrors = 19; a.meterBursts = 23;
+        foreach (string key in new string[] { "statueEyeErrors", "statueTrailErrors", "meterBursts" })
+        {
+            FieldInfo f = typeof(TrackK4).GetField(key, BindingFlags.NonPublic | BindingFlags.Instance);
+            Check(f != null && Convert.ToInt64(f.GetValue(a)) == (key == "meterBursts" ? 23 : key == "statueEyeErrors" ? 17 : 19), key);
+        }
+        Check(a.predatorLockOnTailState.predatorLockOnLastFailureLog == -99f, "predator sentinel");
+        a.glitchBeholsterTailState.glitchBeholsterLogged++;
+        var eye = a.statueEyeTailState;
+        var trail = a.statueTrailTailState;
+        eye.statueEyeViews.Add(1,new StatueEyeView());
+        a.statueTrailViews.Add(3,new StatueTrailView());
+        a.statueTrailPending.Add(2,new StatueTrailAssembler());
+        eye.statueEyeAt = trail.statueTrailAt = 4f;
+        eye.statueEyeSequence = a.statueTrailSequence = 7;
+        a.metersTailState.meterCollectFailed = a.metersTailState.meterUpdates = a.metersTailState.meterPresentFrames = 4;
+        var mine = a.mineFlayerTrailCaptureTailState;
+        mine.mineFlayerTrailOwners.Add(1,new MineFlayerTrailOwner());
+        mine.mineFlayerTrailRemoved.Add(1);
+        mine.mineFlayerTrailRoutine = new Coroutine();
+        mine.mineFlayerTrailErrors = 3;
+        a.mineFlayerTrailCaptures.Add(1,new MineFlayerTrailCapture());
+        var goop = a.trailsGoopCollisionFxTailState;
+        Check(goop.clientBeamGoopFloor == int.MinValue && goop.clientGoopDoerFloor == int.MinValue, "goop sentinel");
+        goop.clientBeamGoopFloor = goop.clientGoopDoerFloor = 7;
+        goop.clientBeamGoopLastSentAt.Add(2, 4f); goop.clientGoopDoerSentEnemies.Add(3);
+        goop.clientBeamGoopScratchBones.Add(new Vector2());
+        var smoke = a.playerCigaretteTailState;
+        Check(smoke.cigarettePackets.Length == 285 && smoke.cigaretteSplit.Length == 36 &&
+            smoke.cigaretteReceiptNext.Length == 4 && a.cigaretteReceipts.Length == 256, "smoke sizes");
+        smoke.cigaretteReceiptNext[1] = smoke.cigaretteReceiptNext[2] = 7;
+        a.cigaretteReceipts[64].Value = a.cigaretteReceipts[128].Value = 9;
+        a.cigaretteViews.Add(1UL << 32,new CigaretteView());
+        a.ClearPlayerCigaretteSlot(1);
+        Check(a.cigaretteViews.Count == 0 && smoke.cigaretteReceiptNext[1] == 0 && smoke.cigaretteReceiptNext[2] == 7 &&
+            a.cigaretteReceipts[64].Value == 0 && a.cigaretteReceipts[128].Value == 9, "slot scope");
+        var slow = a.instantSlowTailState;
+        slow.instantSlowHighest.Add(1,1); slow.instantSlowSequence = 8;
+        slow.instantSlowDeliveries.Add(new InstantSlowDelivery());
+        slow.deferredInstantSlow.Add(new InstantSlowDeferred());
+        a.crestStateTailState.crestDoorSequence = a.fireplaceTailState.fireplaceSequence = 3;
+        a.crestStateTailState.crestDoorTerminals.Add(new CrestDoorTerminal());
+        a.fireplaceTailState.fireplaceTerminals.Add(new FireplaceTerminal());
+        a.playerCosmicTailState.playerCosmicSequence = 15;
+        a.playerCosmicTailState.playerCosmicLast = new PlayerCosmicWire.Frame();
+        a.playerCosmicTailState.playerCosmicViews.Add(1, new PlayerCosmicView());
+        a.challengePlaceablesTailState.challengePlaceables.Add(2, new ChallengePlaceable());
+        a.challengePlaceablesTailState.nextChallengePlaceable = 9;
+        for (int i = 1; i <= 2; i++)
+        {
+            object previous = mine.mineFlayerTrailGeneration;
+            a.ClearStatueEyeGlow(); a.ResetMeterSession(); a.ClearMineFlayerTrailCaptures();
+            a.ClearCrestDoorStates(); a.ClearFireplaces(); a.ClearMasteryTrailGoopState();
+            a.ClearInstantSlow(); a.ClearPlayerCigarette(); a.ClearPlayerCosmic(); a.ClearRoomChallengePlaceables();
+            Check(eye.statueEyeViews.Count == 0 && a.statueTrailViews.Count == 0 && a.statueTrailPending.Count == 0 &&
+                trail.statueTrailEpoch == i && eye.statueEyeAt == 0 && trail.statueTrailAt == 0 &&
+                eye.statueEyeSequence == 7 && a.statueTrailSequence == 7, "statue context");
+            Check(a.meterBursts == 0 && a.metersTailState.meterUpdates == 0 && a.metersTailState.meterPresentFrames == 0 &&
+                a.metersTailState.meterCollectFailed == 4, "meter reset scope");
+            Check(mine.mineFlayerTrailGeneration != null && !Object.ReferenceEquals(previous,mine.mineFlayerTrailGeneration) &&
+                mine.mineFlayerTrailRoutine == null && a.stopped == 1 && a.ended == 1 &&
+                mine.mineFlayerTrailOwners.Count == 0 && mine.mineFlayerTrailRemoved.Count == 0 && mine.mineFlayerTrailErrors == 0, "generation");
+            Check(a.crestStateTailState.crestDoorResetSerial == i && a.crestStateTailState.crestDoorSequence == 0 &&
+                a.crestStateTailState.crestDoorTerminals.Count == 0 && a.fireplaceTailState.fireplaceSequence == 0 &&
+                a.fireplaceTailState.fireplaceTerminals.Count == 0, "terminal resets");
+            Check(goop.clientBeamGoopFloor == int.MinValue && goop.clientGoopDoerFloor == int.MinValue &&
+                goop.clientBeamGoopLastSentAt.Count == 0 && goop.clientBeamGoopScratchBones.Count == 0 &&
+                goop.clientGoopDoerSentEnemies.Count == 0, "floor reset");
+            Check(slow.instantSlowSequence == 0 && slow.instantSlowHighest.Count == 0 &&
+                slow.instantSlowDeliveries.Count == 0 && slow.deferredInstantSlow.Count == 0, "slow");
+            Check(smoke.cigaretteReceiptNext[2] == 0 && a.cigaretteReceipts[128].Value == 0, "smoke clear");
+            Check(a.playerCosmicTailState.playerCosmicViews.Count == 0 && a.playerCosmicTailState.playerCosmicLast == null &&
+                a.playerCosmicTailState.playerCosmicSequence == 15, "cosmic");
+            Check(a.challengePlaceablesTailState.nextChallengePlaceable == 0 &&
+                a.challengePlaceablesTailState.challengePlaceables.Count == 0, "challenge");
+        }
+        Check(b.statueTrailTailState.statueTrailEpoch == 0 && b.crestStateTailState.crestDoorResetSerial == 0 &&
+            b.glitchBeholsterTailState.glitchBeholsterLogged == 0, "instance isolation");
+    }
+'@
+$source = (@($fixture) + $parts + @('}')) -join [Environment]::NewLine
+Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+[TrackK4]::Run()
+Write-Host 'PASS K4: 100 -> 49, 64 moved / 13 owners, C#5 projection, reflection, isolation and repeated cleanup'

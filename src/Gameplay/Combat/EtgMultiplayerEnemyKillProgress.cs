@@ -45,22 +45,27 @@ namespace EtgMultiplayer
             public float nextSend;
         }
 
-        private readonly Dictionary<uint, Dictionary<PeerHandle, EnemyKillProgressRecipient>> pendingEnemyKillProgress =
-            new Dictionary<uint, Dictionary<PeerHandle, EnemyKillProgressRecipient>>();
+        private sealed class EnemyKillProgressTailState
+        {
+            internal readonly Dictionary<uint, Dictionary<PeerHandle, EnemyKillProgressRecipient>> pendingEnemyKillProgress =
+                new Dictionary<uint, Dictionary<PeerHandle, EnemyKillProgressRecipient>>();
+            internal readonly List<uint> finishedEnemyKillProgress = new List<uint>();
+            internal readonly List<PeerHandle> departedEnemyKillRecipients = new List<PeerHandle>();
+            internal WireSessionKey enemyKillProgressRun;
+            internal uint enemyKillProgressEvent;
+        }
+
+        private readonly EnemyKillProgressTailState enemyKillProgressTailState = new EnemyKillProgressTailState();
         private readonly HashSet<uint> appliedEnemyKillProgress = new HashSet<uint>();
-        private readonly List<uint> finishedEnemyKillProgress = new List<uint>();
-        private readonly List<PeerHandle> departedEnemyKillRecipients = new List<PeerHandle>();
-        private WireSessionKey enemyKillProgressRun;
-        private uint enemyKillProgressEvent;
 
         private void RefreshEnemyKillProgressRun()
         {
             WireSessionKey current = new WireSessionKey(wireSessionId, sessionEpoch);
-            if (enemyKillProgressRun.Equals(current)) return;
-            pendingEnemyKillProgress.Clear();
+            if (enemyKillProgressTailState.enemyKillProgressRun.Equals(current)) return;
+            enemyKillProgressTailState.pendingEnemyKillProgress.Clear();
             appliedEnemyKillProgress.Clear();
-            enemyKillProgressEvent = 0u;
-            enemyKillProgressRun = current;
+            enemyKillProgressTailState.enemyKillProgressEvent = 0u;
+            enemyKillProgressTailState.enemyKillProgressRun = current;
         }
 
         public static IEnumerable<CodeInstruction> EnemyKillStatTranspiler(IEnumerable<CodeInstruction> original)
@@ -83,7 +88,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (!sharedKillProgressStats.Contains(stat) || plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             plugin.RefreshEnemyKillProgressRun();
-            uint eventId = ++plugin.enemyKillProgressEvent;
+            uint eventId = ++plugin.enemyKillProgressTailState.enemyKillProgressEvent;
             Dictionary<PeerHandle, EnemyKillProgressRecipient> recipients =
                 new Dictionary<PeerHandle, EnemyKillProgressRecipient>();
             foreach (KeyValuePair<PeerHandle, Peer> connection in plugin.peers)
@@ -104,7 +109,7 @@ namespace EtgMultiplayer
                 });
                 plugin.SendWorldPacket(packet, connection.Key);
             }
-            if (recipients.Count != 0) plugin.pendingEnemyKillProgress.Add(eventId, recipients);
+            if (recipients.Count != 0) plugin.enemyKillProgressTailState.pendingEnemyKillProgress.Add(eventId, recipients);
         }
 
         private static bool EnemyKillProgressPacketValid(byte[] data)
@@ -158,36 +163,36 @@ namespace EtgMultiplayer
             uint eventId = BitConverter.ToUInt32(packet, 8);
             Dictionary<PeerHandle, EnemyKillProgressRecipient> recipients;
             EnemyKillProgressRecipient recipient;
-            if (!pendingEnemyKillProgress.TryGetValue(eventId, out recipients)
+            if (!enemyKillProgressTailState.pendingEnemyKillProgress.TryGetValue(eventId, out recipients)
                 || !recipients.TryGetValue(connection.handle, out recipient)
                 || recipient.binding != currentEnvelopeBinding || recipient.binding != connection.originBinding) return;
             recipients.Remove(connection.handle);
-            if (recipients.Count == 0) pendingEnemyKillProgress.Remove(eventId);
+            if (recipients.Count == 0) enemyKillProgressTailState.pendingEnemyKillProgress.Remove(eventId);
         }
 
         private void TickEnemyKillProgress()
         {
             RefreshEnemyKillProgressRun();
-            finishedEnemyKillProgress.Clear();
-            foreach (KeyValuePair<uint, Dictionary<PeerHandle, EnemyKillProgressRecipient>> pending in pendingEnemyKillProgress)
+            enemyKillProgressTailState.finishedEnemyKillProgress.Clear();
+            foreach (KeyValuePair<uint, Dictionary<PeerHandle, EnemyKillProgressRecipient>> pending in enemyKillProgressTailState.pendingEnemyKillProgress)
             {
-                departedEnemyKillRecipients.Clear();
+                enemyKillProgressTailState.departedEnemyKillRecipients.Clear();
                 foreach (KeyValuePair<PeerHandle, EnemyKillProgressRecipient> target in pending.Value)
                 {
                     Peer current;
                     if (!peers.TryGetValue(target.Key, out current) || current.originBinding != target.Value.binding)
                     {
-                        departedEnemyKillRecipients.Add(target.Key);
+                        enemyKillProgressTailState.departedEnemyKillRecipients.Add(target.Key);
                         continue;
                     }
                     if (Time.unscaledTime < target.Value.nextSend) continue;
                     SendWorldPacket(target.Value.packet, target.Key);
                     target.Value.nextSend = Time.unscaledTime + EnemyKillProgressRetryInterval;
                 }
-                foreach (PeerHandle target in departedEnemyKillRecipients) pending.Value.Remove(target);
-                if (pending.Value.Count == 0) finishedEnemyKillProgress.Add(pending.Key);
+                foreach (PeerHandle target in enemyKillProgressTailState.departedEnemyKillRecipients) pending.Value.Remove(target);
+                if (pending.Value.Count == 0) enemyKillProgressTailState.finishedEnemyKillProgress.Add(pending.Key);
             }
-            foreach (uint eventId in finishedEnemyKillProgress) pendingEnemyKillProgress.Remove(eventId);
+            foreach (uint eventId in enemyKillProgressTailState.finishedEnemyKillProgress) enemyKillProgressTailState.pendingEnemyKillProgress.Remove(eventId);
         }
     }
 }

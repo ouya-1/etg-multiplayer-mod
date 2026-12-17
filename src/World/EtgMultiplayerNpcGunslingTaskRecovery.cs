@@ -37,10 +37,15 @@ namespace EtgMultiplayer
             public ClientJournalRestore restore;
         }
 
-        private readonly DeferredRewardLedger npcGunslingRewardLedger = new DeferredRewardLedger();
-        private RoomHandler npcGunslingLastWakeRoom;
-        private Func<DeferredRewardEntry, bool> npcGunslingDeliverDelegate;
-        private Action<string> npcGunslingLogDelegate;
+        private sealed class NpcGunslingTaskRecoveryTailState
+        {
+            internal readonly DeferredRewardLedger npcGunslingRewardLedger = new DeferredRewardLedger();
+            internal RoomHandler npcGunslingLastWakeRoom;
+            internal Func<DeferredRewardEntry, bool> npcGunslingDeliverDelegate;
+            internal Action<string> npcGunslingLogDelegate;
+        }
+
+        private readonly NpcGunslingTaskRecoveryTailState npcGunslingTaskRecoveryTail = new NpcGunslingTaskRecoveryTailState();
 
         private sealed class NpcGunslingRewardCall
         {
@@ -486,20 +491,20 @@ namespace EtgMultiplayer
 
         private void TickNpcGunslingGroundRecovery()
         {
-            if (npcGunslingRewardLedger.PendingCount == 0) return;
-            if (npcGunslingLogDelegate == null)
-                npcGunslingLogDelegate = LogNpcGunslingDeferred;
-            if (npcGunslingDeliverDelegate == null)
-                npcGunslingDeliverDelegate = DeliverNpcGunslingEntry;
+            if (npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.PendingCount == 0) return;
+            if (npcGunslingTaskRecoveryTail.npcGunslingLogDelegate == null)
+                npcGunslingTaskRecoveryTail.npcGunslingLogDelegate = LogNpcGunslingDeferred;
+            if (npcGunslingTaskRecoveryTail.npcGunslingDeliverDelegate == null)
+                npcGunslingTaskRecoveryTail.npcGunslingDeliverDelegate = DeliverNpcGunslingEntry;
             float now = Time.unscaledTime;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm == null ? null : gm.PrimaryPlayer;
             RoomHandler currentRoom = player == null ? null : player.CurrentRoom;
-            if (currentRoom != null && !ReferenceEquals(currentRoom, npcGunslingLastWakeRoom))
+            if (currentRoom != null && !ReferenceEquals(currentRoom, npcGunslingTaskRecoveryTail.npcGunslingLastWakeRoom))
             {
-                bool changed = npcGunslingLastWakeRoom != null;
-                npcGunslingLastWakeRoom = currentRoom;
-                if (changed) npcGunslingRewardLedger.WakeAll(now);
+                bool changed = npcGunslingTaskRecoveryTail.npcGunslingLastWakeRoom != null;
+                npcGunslingTaskRecoveryTail.npcGunslingLastWakeRoom = currentRoom;
+                if (changed) npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.WakeAll(now);
             }
             // Check floor/dungeon exit even before retryAt expires so abandoned entries retire promptly.
             for (int index = 0; index < npcGunslingTasks.Count; index++)
@@ -513,13 +518,13 @@ namespace EtgMultiplayer
                 if (ctx.restore.floor != myFloor || gm == null || !ReferenceEquals(ctx.restore.dungeon, gm.Dungeon))
                     AbandonNpcGunslingGround(task, "floor-exit");
             }
-            npcGunslingRewardLedger.Tick(myFloor, now, npcGunslingDeliverDelegate, npcGunslingLogDelegate);
+            npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.Tick(myFloor, now, npcGunslingTaskRecoveryTail.npcGunslingDeliverDelegate, npcGunslingTaskRecoveryTail.npcGunslingLogDelegate);
         }
 
         private DeferredRewardEntry FindNpcGunslingPendingEntry(NpcGunslingTask task)
         {
             if (task == null) return null;
-            return npcGunslingRewardLedger.FindPendingBySource(
+            return npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.FindPendingBySource(
                 DeferredRewardSourceKind.GunslingGround, task.source);
         }
 
@@ -538,7 +543,7 @@ namespace EtgMultiplayer
                 + " pickup=" + pickupId + " floor=" + floor + " reason=" + reason);
             task.groundDeliveryState = DeferredRewardDeliveryState.Abandoned;
             if (entry != null)
-                npcGunslingRewardLedger.AbandonEntry(entry, reason, null);
+                npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.AbandonEntry(entry, reason, null);
         }
 
         private bool RestoreNpcGunslingGround(NpcGunslingTask task, ClientJournalRestore restore)
@@ -559,13 +564,13 @@ namespace EtgMultiplayer
                     if (task.groundDeliveryState != DeferredRewardDeliveryState.Pending)
                     {
                         task.groundDeliveryState = DeferredRewardDeliveryState.Pending;
-                        if (npcGunslingLogDelegate == null)
-                            npcGunslingLogDelegate = LogNpcGunslingDeferred;
+                        if (npcGunslingTaskRecoveryTail.npcGunslingLogDelegate == null)
+                            npcGunslingTaskRecoveryTail.npcGunslingLogDelegate = LogNpcGunslingDeferred;
                         NpcGunslingGroundContext ctx = new NpcGunslingGroundContext { task = task, restore = restore };
-                        DeferredRewardEntry entry = npcGunslingRewardLedger.Enqueue(
+                        DeferredRewardEntry entry = npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.Enqueue(
                             restore.floor, DeferredRewardSourceKind.GunslingGround, task.source, 0u,
                             0, null, Time.unscaledTime + DeferredRewardLedger.FastRetrySeconds,
-                            ctx, npcGunslingLogDelegate);
+                            ctx, npcGunslingTaskRecoveryTail.npcGunslingLogDelegate);
                         entry.retryAt = Time.unscaledTime + DeferredRewardLedger.FastRetrySeconds;
                     }
                     return false;
@@ -586,7 +591,7 @@ namespace EtgMultiplayer
                 ApplyPickupState(task.ground, task.groundState, false);
                 task.groundDeliveryState = DeferredRewardDeliveryState.Spawned;
                 DeferredRewardEntry existing = FindNpcGunslingPendingEntry(task);
-                if (existing != null) npcGunslingRewardLedger.MarkSpawned(existing);
+                if (existing != null) npcGunslingTaskRecoveryTail.npcGunslingRewardLedger.MarkSpawned(existing);
                 applied = true;
                 return true;
             }

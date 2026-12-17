@@ -465,11 +465,9 @@ namespace EtgMultiplayer
         }
 
         private bool listenFailed;
-        private string readyFilePath;
         // The OS granted sizes of this socket's buffers (a request can be clamped by
         // the system), reported so the number the loss model assumes is visible.
         private int receiveBufferBytes;
-        private int sendBufferBytes;
         private float connectionRetryTimer;
         private int connectionRetryCount;
         private float sendAccumulator;
@@ -510,7 +508,7 @@ namespace EtgMultiplayer
             if (udpTransport.TryBind(basePort, attempts, out boundPortLocal, out lastError, out bindLog))
             {
                 receiveBufferBytes = udpTransport.ReceiveBufferBytes;
-                sendBufferBytes = udpTransport.SendBufferBytes;
+                modNetworkHeartbeatTailState.sendBufferBytes = udpTransport.SendBufferBytes;
                 boundPort = boundPortLocal;
                 listenFailed = false;
                 // R13.3：默认传输是 UDP。Steam 房间开局时由 bridge 显式换成 Steam transport
@@ -526,9 +524,9 @@ namespace EtgMultiplayer
                 LogBoth(bindLog);
                 try
                 {
-                    readyFilePath = Path.Combine(Path.Combine(Paths.PluginPath, "etgm_logs"), "udp-ready-"
+                    modNetworkHeartbeatTailState.readyFilePath = Path.Combine(Path.Combine(Paths.PluginPath, "etgm_logs"), "udp-ready-"
                         + Process.GetCurrentProcess().Id + ".txt");
-                    File.WriteAllText(readyFilePath, bindLog + Environment.NewLine + boundPortLocal);
+                    File.WriteAllText(modNetworkHeartbeatTailState.readyFilePath, bindLog + Environment.NewLine + boundPortLocal);
                 }
                 catch (Exception e) { LogBoth("UDP ready marker failed: " + e.Message); }
                 return;
@@ -630,8 +628,14 @@ namespace EtgMultiplayer
         private tk2dSpriteAnimator localPoseAnimator;
         private tk2dSpriteAnimationClip localPoseClip;
         private tk2dSpriteAnimationClip[] localPoseClips;
-        private bool localPosePilot;
-        private int localPoseClipIndex = -1;
+        private sealed class ModNetworkHeartbeatTailState
+        {
+            internal string readyFilePath;
+            internal int sendBufferBytes;
+            internal bool localPosePilot;
+            internal int localPoseClipIndex = -1;
+        }
+        private readonly ModNetworkHeartbeatTailState modNetworkHeartbeatTailState = new ModNetworkHeartbeatTailState();
         private byte localPoseOverrideKind;
 
         private void TickSend(float dt)
@@ -740,21 +744,21 @@ namespace EtgMultiplayer
                             tk2dSpriteAnimation library = pilotPose ? PilotPoseLibrary : sourceLibrary;
                             tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
                             tk2dSpriteAnimationClip current = PlayablePoseClip(pa.CurrentClip) ? pa.CurrentClip : null;
-                            if (localPoseClip != current || localPosePilot != pilotPose || localPoseClips != clips)
+                            if (localPoseClip != current || modNetworkHeartbeatTailState.localPosePilot != pilotPose || localPoseClips != clips)
                             {
                                 localPoseClip = current;
                                 localPoseClips = clips;
-                                localPosePilot = pilotPose;
-                                localPoseClipIndex = -1;
+                                modNetworkHeartbeatTailState.localPosePilot = pilotPose;
+                                modNetworkHeartbeatTailState.localPoseClipIndex = -1;
                                 if (clips != null && current != null)
                                 {
                                     // During a swap CurrentClip can still be from the old library.
-                                    if (!pilotPose) localPoseClipIndex = Array.IndexOf(clips, current);
-                                    if (localPoseClipIndex < 0)
-                                        localPoseClipIndex = PoseClipIndexByName(clips, current.name);
+                                    if (!pilotPose) modNetworkHeartbeatTailState.localPoseClipIndex = Array.IndexOf(clips, current);
+                                    if (modNetworkHeartbeatTailState.localPoseClipIndex < 0)
+                                        modNetworkHeartbeatTailState.localPoseClipIndex = PoseClipIndexByName(clips, current.name);
                                 }
                             }
-                            int idx = localPoseClipIndex;
+                            int idx = modNetworkHeartbeatTailState.localPoseClipIndex;
                             if ((uint)idx <= (pilotPose ? 254u : 255u))
                             {
                                 clipIdx = (byte)idx;

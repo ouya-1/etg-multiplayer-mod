@@ -115,12 +115,18 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, EnemyBeamHold> enemyBeamHolds = new Dictionary<int, EnemyBeamHold>();
-        private readonly List<int> enemyBeamHoldExpired = new List<int>();
-        private float enemyBeamHoldEnrollTimer;
-        private int enemyBeamHoldLogLines;
-        private bool enemyBeamHoldLogTruncated;
-        private int enemyBeamHoldInstantiateFail;
-        private int enemyBeamHoldSkipTotal;
+
+        private sealed class EnemyBeamHoldTailState
+        {
+            internal readonly List<int> enemyBeamHoldExpired = new List<int>();
+            internal float enemyBeamHoldEnrollTimer;
+            internal int enemyBeamHoldLogLines;
+            internal bool enemyBeamHoldLogTruncated;
+            internal int enemyBeamHoldInstantiateFail;
+            internal int enemyBeamHoldSkipTotal;
+        }
+
+        private readonly EnemyBeamHoldTailState enemyBeamHoldTailState = new EnemyBeamHoldTailState();
 
         // ---------------------------------------------------------------- entry points
 
@@ -148,18 +154,18 @@ namespace EtgMultiplayer
 
             if (enemyBeamHolds.Count > 0)
             {
-                enemyBeamHoldExpired.Clear();
+                enemyBeamHoldTailState.enemyBeamHoldExpired.Clear();
                 foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
                 {
                     EnemyBeamHold hold = pair.Value;
                     AIActor actor = hold.actor;
                     bool gone = !enemyStates.ContainsKey(pair.Key) || actor == null
                         || actor.healthHaver == null || actor.healthHaver.IsDead;
-                    if (gone) enemyBeamHoldExpired.Add(pair.Key);
+                    if (gone) enemyBeamHoldTailState.enemyBeamHoldExpired.Add(pair.Key);
                 }
-                for (int i = 0; i < enemyBeamHoldExpired.Count; i++)
+                for (int i = 0; i < enemyBeamHoldTailState.enemyBeamHoldExpired.Count; i++)
                 {
-                    int id = enemyBeamHoldExpired[i];
+                    int id = enemyBeamHoldTailState.enemyBeamHoldExpired[i];
                     EnemyBeamHold expired;
                     if (!enemyBeamHolds.TryGetValue(id, out expired)) continue;
                     EndEnemyBeamHold(expired, "gone", false);
@@ -170,9 +176,9 @@ namespace EtgMultiplayer
                     AdvanceEnemyBeamHold(pair.Value);
             }
 
-            enemyBeamHoldEnrollTimer += dt;
-            if (enemyBeamHoldEnrollTimer < EnemyBeamHoldEnrollSeconds) return;
-            enemyBeamHoldEnrollTimer = 0f;
+            enemyBeamHoldTailState.enemyBeamHoldEnrollTimer += dt;
+            if (enemyBeamHoldTailState.enemyBeamHoldEnrollTimer < EnemyBeamHoldEnrollSeconds) return;
+            enemyBeamHoldTailState.enemyBeamHoldEnrollTimer = 0f;
             TryEnrollEnemyBeamHolds();
         }
 
@@ -324,18 +330,18 @@ namespace EtgMultiplayer
                 forcedBefore += pair.Value.forced;
             }
 
-            enemyBeamHoldExpired.Clear();
+            enemyBeamHoldTailState.enemyBeamHoldExpired.Clear();
             foreach (KeyValuePair<int, EnemyBeamHold> pair in enemyBeamHolds)
-                enemyBeamHoldExpired.Add(pair.Key);
-            for (int i = 0; i < enemyBeamHoldExpired.Count; i++)
+                enemyBeamHoldTailState.enemyBeamHoldExpired.Add(pair.Key);
+            for (int i = 0; i < enemyBeamHoldTailState.enemyBeamHoldExpired.Count; i++)
             {
                 EnemyBeamHold hold;
-                if (!enemyBeamHolds.TryGetValue(enemyBeamHoldExpired[i], out hold)) continue;
+                if (!enemyBeamHolds.TryGetValue(enemyBeamHoldTailState.enemyBeamHoldExpired[i], out hold)) continue;
                 EndEnemyBeamHold(hold, "clear", false);
             }
             enemyBeamHolds.Clear();
-            enemyBeamHoldExpired.Clear();
-            enemyBeamHoldEnrollTimer = 0f;
+            enemyBeamHoldTailState.enemyBeamHoldExpired.Clear();
+            enemyBeamHoldTailState.enemyBeamHoldEnrollTimer = 0f;
 
             if (liveBefore > 0)
                 LogEnemyBeamHold("clear frame=" + Time.frameCount + " utc=" + DateTime.UtcNow.Ticks
@@ -597,7 +603,7 @@ namespace EtgMultiplayer
             }
             if (go == null)
             {
-                enemyBeamHoldInstantiateFail++;
+                enemyBeamHoldTailState.enemyBeamHoldInstantiateFail++;
                 LogEnemyBeamHoldSkip("instantiate", hold.enemyId);
                 return false;
             }
@@ -605,7 +611,7 @@ namespace EtgMultiplayer
             if (beam == null)
             {
                 UnityEngine.Object.Destroy(go);
-                enemyBeamHoldInstantiateFail++;
+                enemyBeamHoldTailState.enemyBeamHoldInstantiateFail++;
                 LogEnemyBeamHoldSkip("instantiate", hold.enemyId);
                 return false;
             }
@@ -904,8 +910,8 @@ namespace EtgMultiplayer
         {
             if (!IsClient) return;
             // Bounded: at most 8 skip lines per module lifetime plus the per-round cap below.
-            if (enemyBeamHoldSkipTotal >= EnemyBeamHoldSkipLogsPerRound) return;
-            enemyBeamHoldSkipTotal++;
+            if (enemyBeamHoldTailState.enemyBeamHoldSkipTotal >= EnemyBeamHoldSkipLogsPerRound) return;
+            enemyBeamHoldTailState.enemyBeamHoldSkipTotal++;
             LogEnemyBeamHold("skip reason=" + reason + " enemy=" + enemyId);
         }
 
@@ -935,14 +941,14 @@ namespace EtgMultiplayer
         private void LogEnemyBeamHold(string line)
         {
             if (!IsClient) return;
-            if (enemyBeamHoldLogTruncated) return;
-            if (enemyBeamHoldLogLines >= EnemyBeamHoldLogLineCap)
+            if (enemyBeamHoldTailState.enemyBeamHoldLogTruncated) return;
+            if (enemyBeamHoldTailState.enemyBeamHoldLogLines >= EnemyBeamHoldLogLineCap)
             {
-                enemyBeamHoldLogTruncated = true;
+                enemyBeamHoldTailState.enemyBeamHoldLogTruncated = true;
                 LogBoth("[beamhold] truncated=1");
                 return;
             }
-            enemyBeamHoldLogLines++;
+            enemyBeamHoldTailState.enemyBeamHoldLogLines++;
             LogBoth("[beamhold] " + line);
         }
 

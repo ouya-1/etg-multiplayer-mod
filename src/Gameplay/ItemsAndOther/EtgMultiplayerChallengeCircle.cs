@@ -10,8 +10,25 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float CircleBurstReplaySeconds = 0.5f;
-        private readonly VisualWireScratch<uint> circleLinkIds = new VisualWireScratch<uint>(
-            (WireProtocol.MaxInnerPayload - ChallengeCircleWire.HeaderSize) / ChallengeCircleWire.LinkRecordSize);
+
+        private sealed class ChallengeCircleTailState
+        {
+            internal readonly VisualWireScratch<uint> circleLinkIds = new VisualWireScratch<uint>(
+                (WireProtocol.MaxInnerPayload - ChallengeCircleWire.HeaderSize) / ChallengeCircleWire.LinkRecordSize);
+            internal readonly Dictionary<CircleBurstChallengeModifier, CircleBurstHostWave> circleBurstHostWaves =
+                new Dictionary<CircleBurstChallengeModifier, CircleBurstHostWave>();
+            internal readonly Dictionary<int, CircleBurstClientWave> circleBurstClientWaves =
+                new Dictionary<int, CircleBurstClientWave>();
+            internal readonly Dictionary<Projectile, ChainLightningModifier> circleBurstClientLinks =
+                new Dictionary<Projectile, ChainLightningModifier>();
+            internal readonly HashSet<GameObject> circleBurstTellPrefabs = new HashSet<GameObject>();
+            internal readonly List<CircleBurstChallengeModifier> scratchCircleBurstHostDrops =
+                new List<CircleBurstChallengeModifier>();
+            internal readonly List<int> scratchCircleBurstClientDrops = new List<int>();
+            internal uint circleBurstWaveSequence;
+        }
+
+        private readonly ChallengeCircleTailState challengeCircleTailState = new ChallengeCircleTailState();
 
         private sealed class CircleBurstHostWave
         {
@@ -50,17 +67,6 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo CircleBurstLinkListField =
             AccessTools.Field(typeof(CircleBurstChallengeModifier), "m_clms");
-        private readonly Dictionary<CircleBurstChallengeModifier, CircleBurstHostWave> circleBurstHostWaves =
-            new Dictionary<CircleBurstChallengeModifier, CircleBurstHostWave>();
-        private readonly Dictionary<int, CircleBurstClientWave> circleBurstClientWaves =
-            new Dictionary<int, CircleBurstClientWave>();
-        private readonly Dictionary<Projectile, ChainLightningModifier> circleBurstClientLinks =
-            new Dictionary<Projectile, ChainLightningModifier>();
-        private readonly HashSet<GameObject> circleBurstTellPrefabs = new HashSet<GameObject>();
-        private readonly List<CircleBurstChallengeModifier> scratchCircleBurstHostDrops =
-            new List<CircleBurstChallengeModifier>();
-        private readonly List<int> scratchCircleBurstClientDrops = new List<int>();
-        private uint circleBurstWaveSequence;
 
         private void InstallCircleBurstChallengeHooks(Harmony harmony)
         {
@@ -79,7 +85,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || __result == null || !plugin.sessionStarted) return;
-            if (!plugin.circleBurstTellPrefabs.Contains(prefab)) return;
+            if (!plugin.challengeCircleTailState.circleBurstTellPrefabs.Contains(prefab)) return;
             RoomHandler room = position.GetAbsoluteRoom();
             if (room == null) return;
             ChallengeBinding binding = plugin.CircleBurstTellBinding(prefab, room);
@@ -90,13 +96,13 @@ namespace EtgMultiplayer
                 Modifier = modifier,
                 Group = binding.Group,
                 CatalogId = binding.CatalogId,
-                Wave = ++plugin.circleBurstWaveSequence,
+                Wave = ++plugin.challengeCircleTailState.circleBurstWaveSequence,
                 TellCaptured = true,
                 TellInstance = __result,
                 TellPosition = position,
                 TellRotation = rotation
             };
-            plugin.circleBurstHostWaves[modifier] = wave;
+            plugin.challengeCircleTailState.circleBurstHostWaves[modifier] = wave;
             plugin.TryPublishCircleBurstTell(wave);
         }
 
@@ -114,7 +120,7 @@ namespace EtgMultiplayer
                 binding.CatalogId, (byte)module, (byte)binding.Group.Manager.ChallengeMode);
             List<ChainLightningModifier> nativeLinks = (List<ChainLightningModifier>)CircleBurstLinkListField.GetValue(__instance);
             CircleBurstHostWave wave;
-            if (!plugin.circleBurstHostWaves.TryGetValue(__instance, out wave)
+            if (!plugin.challengeCircleTailState.circleBurstHostWaves.TryGetValue(__instance, out wave)
                 || (wave.ProjectileIds.Count > 0 && nativeLinks.Count == 1))
             {
                 wave = new CircleBurstHostWave
@@ -122,10 +128,10 @@ namespace EtgMultiplayer
                     Modifier = __instance,
                     Group = binding.Group,
                     CatalogId = binding.CatalogId,
-                    Wave = ++plugin.circleBurstWaveSequence,
+                    Wave = ++plugin.challengeCircleTailState.circleBurstWaveSequence,
                     TellEnded = true
                 };
-                plugin.circleBurstHostWaves[__instance] = wave;
+                plugin.challengeCircleTailState.circleBurstHostWaves[__instance] = wave;
             }
             wave.ProjectileIds.Add(plugin.projectilesState.hostProjectileIds[__1]);
         }
@@ -163,30 +169,30 @@ namespace EtgMultiplayer
                 return;
             }
             if (!sessionStarted) return;
-            circleBurstTellPrefabs.Clear();
+            challengeCircleTailState.circleBurstTellPrefabs.Clear();
             foreach (ChallengeBinding binding in challengeModifierBindings.Values)
             {
                 CircleBurstChallengeModifier modifier = binding.Modifier as CircleBurstChallengeModifier;
                 if (modifier != null && binding.Started && modifier.tellVFX != null)
-                    circleBurstTellPrefabs.Add(modifier.tellVFX);
+                    challengeCircleTailState.circleBurstTellPrefabs.Add(modifier.tellVFX);
             }
-            scratchCircleBurstHostDrops.Clear();
-            foreach (KeyValuePair<CircleBurstChallengeModifier, CircleBurstHostWave> pair in circleBurstHostWaves)
+            challengeCircleTailState.scratchCircleBurstHostDrops.Clear();
+            foreach (KeyValuePair<CircleBurstChallengeModifier, CircleBurstHostWave> pair in challengeCircleTailState.circleBurstHostWaves)
             {
                 CircleBurstHostWave wave = pair.Value;
                 ChallengeBinding binding;
                 if (!challengeModifierBindings.TryGetValue(wave.Modifier, out binding)
                     || binding.Group != wave.Group || !binding.Started)
                 {
-                    scratchCircleBurstHostDrops.Add(pair.Key);
+                    challengeCircleTailState.scratchCircleBurstHostDrops.Add(pair.Key);
                     continue;
                 }
                 TryPublishCircleBurstTell(wave);
                 TryPublishCircleBurstLinks(wave);
             }
-            for (int index = 0; index < scratchCircleBurstHostDrops.Count; index++)
-                circleBurstHostWaves.Remove(scratchCircleBurstHostDrops[index]);
-            scratchCircleBurstHostDrops.Clear();
+            for (int index = 0; index < challengeCircleTailState.scratchCircleBurstHostDrops.Count; index++)
+                challengeCircleTailState.circleBurstHostWaves.Remove(challengeCircleTailState.scratchCircleBurstHostDrops[index]);
+            challengeCircleTailState.scratchCircleBurstHostDrops.Clear();
         }
 
         private void TryPublishCircleBurstTell(CircleBurstHostWave wave)
@@ -214,7 +220,7 @@ namespace EtgMultiplayer
                     Generation = wave.Group.Generation,
                     Wave = wave.Wave,
                     CatalogId = wave.CatalogId,
-                    ProjectileIds = circleLinkIds.Copy(wave.ProjectileIds)
+                    ProjectileIds = challengeCircleTailState.circleLinkIds.Copy(wave.ProjectileIds)
                 };
                 wave.LinkPacket = ChallengeCircleWire.WriteLinks(ProtocolRevision, packet);
             }
@@ -224,19 +230,19 @@ namespace EtgMultiplayer
 
         private void TickCircleBurstClientWaves()
         {
-            scratchCircleBurstClientDrops.Clear();
-            foreach (KeyValuePair<int, CircleBurstClientWave> pair in circleBurstClientWaves)
+            challengeCircleTailState.scratchCircleBurstClientDrops.Clear();
+            foreach (KeyValuePair<int, CircleBurstClientWave> pair in challengeCircleTailState.circleBurstClientWaves)
             {
                 CircleBurstClientWave wave = pair.Value;
                 ChallengeRoomGroup group;
                 if (!challengeRoomGroups.TryGetValue(wave.Room, out group))
                 {
-                    scratchCircleBurstClientDrops.Add(pair.Key);
+                    challengeCircleTailState.scratchCircleBurstClientDrops.Add(pair.Key);
                     continue;
                 }
                 if (group.Generation != wave.Generation || group.ForceStopped)
                 {
-                    scratchCircleBurstClientDrops.Add(pair.Key);
+                    challengeCircleTailState.scratchCircleBurstClientDrops.Add(pair.Key);
                     continue;
                 }
                 if (wave.TellApplied && wave.Tell == null)
@@ -254,17 +260,17 @@ namespace EtgMultiplayer
                 if (wave.Tell != null) UpdateCircleBurstTellPose(wave);
                 if (wave.LinksComplete) BindCircleBurstLinks(wave, group);
             }
-            for (int index = 0; index < scratchCircleBurstClientDrops.Count; index++)
+            for (int index = 0; index < challengeCircleTailState.scratchCircleBurstClientDrops.Count; index++)
             {
-                int room = scratchCircleBurstClientDrops[index];
+                int room = challengeCircleTailState.scratchCircleBurstClientDrops[index];
                 CircleBurstClientWave wave;
-                if (circleBurstClientWaves.TryGetValue(room, out wave))
+                if (challengeCircleTailState.circleBurstClientWaves.TryGetValue(room, out wave))
                 {
                     CleanupCircleBurstClientWave(wave);
-                    circleBurstClientWaves.Remove(room);
+                    challengeCircleTailState.circleBurstClientWaves.Remove(room);
                 }
             }
-            scratchCircleBurstClientDrops.Clear();
+            challengeCircleTailState.scratchCircleBurstClientDrops.Clear();
         }
 
         private void HandleCircleBurstChallengePacket(byte[] packet)
@@ -294,7 +300,7 @@ namespace EtgMultiplayer
         private CircleBurstClientWave CircleBurstClientWaveFor(ChallengeCircleWire.Packet record)
         {
             CircleBurstClientWave wave;
-            if (circleBurstClientWaves.TryGetValue(record.Room, out wave))
+            if (challengeCircleTailState.circleBurstClientWaves.TryGetValue(record.Room, out wave))
             {
                 int delta = unchecked((int)(record.Wave - wave.Wave));
                 if (delta < 0) return null;
@@ -309,7 +315,7 @@ namespace EtgMultiplayer
                 Wave = record.Wave,
                 CatalogId = record.CatalogId
             };
-            circleBurstClientWaves[record.Room] = wave;
+            challengeCircleTailState.circleBurstClientWaves[record.Room] = wave;
             return wave;
         }
 
@@ -387,7 +393,7 @@ namespace EtgMultiplayer
                 link.UsesDispersalParticles = false;
                 link.UseForcedLinkProjectile = true;
                 wave.Links[index] = link;
-                circleBurstClientLinks[projectile] = link;
+                challengeCircleTailState.circleBurstClientLinks[projectile] = link;
             }
             foreach (KeyValuePair<int, ChainLightningModifier> entry in wave.Links)
             {
@@ -412,8 +418,8 @@ namespace EtgMultiplayer
         {
             if (projectile == null) return;
             ChainLightningModifier link;
-            if (!circleBurstClientLinks.TryGetValue(projectile, out link)) return;
-            circleBurstClientLinks.Remove(projectile);
+            if (!challengeCircleTailState.circleBurstClientLinks.TryGetValue(projectile, out link)) return;
+            challengeCircleTailState.circleBurstClientLinks.Remove(projectile);
             if (link == null) return;
             link.enabled = false;
             UnityEngine.Object.Destroy(link);
@@ -427,7 +433,7 @@ namespace EtgMultiplayer
             {
                 if (link == null) continue;
                 Projectile projectile = link.projectile;
-                if (projectile != null) circleBurstClientLinks.Remove(projectile);
+                if (projectile != null) challengeCircleTailState.circleBurstClientLinks.Remove(projectile);
                 link.enabled = false;
                 UnityEngine.Object.Destroy(link);
             }
@@ -444,32 +450,32 @@ namespace EtgMultiplayer
         private void ClearCircleBurstChallenge(ChallengeRoomGroup group)
         {
             if (group == null) return;
-            scratchCircleBurstHostDrops.Clear();
-            foreach (KeyValuePair<CircleBurstChallengeModifier, CircleBurstHostWave> pair in circleBurstHostWaves)
-                if (pair.Value.Group == group) scratchCircleBurstHostDrops.Add(pair.Key);
-            for (int index = 0; index < scratchCircleBurstHostDrops.Count; index++)
-                circleBurstHostWaves.Remove(scratchCircleBurstHostDrops[index]);
-            scratchCircleBurstHostDrops.Clear();
+            challengeCircleTailState.scratchCircleBurstHostDrops.Clear();
+            foreach (KeyValuePair<CircleBurstChallengeModifier, CircleBurstHostWave> pair in challengeCircleTailState.circleBurstHostWaves)
+                if (pair.Value.Group == group) challengeCircleTailState.scratchCircleBurstHostDrops.Add(pair.Key);
+            for (int index = 0; index < challengeCircleTailState.scratchCircleBurstHostDrops.Count; index++)
+                challengeCircleTailState.circleBurstHostWaves.Remove(challengeCircleTailState.scratchCircleBurstHostDrops[index]);
+            challengeCircleTailState.scratchCircleBurstHostDrops.Clear();
             int room = NetworkRoomKey(group.Room.area.basePosition);
             CircleBurstClientWave wave;
-            if (circleBurstClientWaves.TryGetValue(room, out wave) && wave.Generation == group.Generation)
+            if (challengeCircleTailState.circleBurstClientWaves.TryGetValue(room, out wave) && wave.Generation == group.Generation)
             {
                 CleanupCircleBurstClientWave(wave);
-                circleBurstClientWaves.Remove(room);
+                challengeCircleTailState.circleBurstClientWaves.Remove(room);
             }
         }
 
         private void ClearAllCircleBurstChallenge()
         {
-            foreach (CircleBurstClientWave wave in circleBurstClientWaves.Values)
+            foreach (CircleBurstClientWave wave in challengeCircleTailState.circleBurstClientWaves.Values)
                 CleanupCircleBurstClientWave(wave);
-            circleBurstClientWaves.Clear();
-            circleBurstHostWaves.Clear();
-            circleBurstClientLinks.Clear();
-            circleBurstTellPrefabs.Clear();
-            scratchCircleBurstHostDrops.Clear();
-            scratchCircleBurstClientDrops.Clear();
-            circleBurstWaveSequence = 0;
+            challengeCircleTailState.circleBurstClientWaves.Clear();
+            challengeCircleTailState.circleBurstHostWaves.Clear();
+            challengeCircleTailState.circleBurstClientLinks.Clear();
+            challengeCircleTailState.circleBurstTellPrefabs.Clear();
+            challengeCircleTailState.scratchCircleBurstHostDrops.Clear();
+            challengeCircleTailState.scratchCircleBurstClientDrops.Clear();
+            challengeCircleTailState.circleBurstWaveSequence = 0;
         }
     }
 }

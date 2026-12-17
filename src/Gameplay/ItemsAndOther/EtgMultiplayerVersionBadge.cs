@@ -22,11 +22,15 @@ namespace EtgMultiplayer
     {
         // 后台线程写、主线程读；引用赋值是原子的，volatile 保证主线程看到的是写完的字符串。
         private static volatile string versionBadgeDllTag;
-        private GUIStyle versionBadgeStyle;
-        // 左下角那一份：同样的字号，但左对齐（右侧那道黄铜边是它的收口）。
-        private GUIStyle versionBadgeLeftStyle;
-        private string versionBadgeText, versionBadgeTextTag;
-        private bool versionBadgeTextEn;
+        private sealed class VersionBadgeTailState
+        {
+            internal GUIStyle versionBadgeStyle;
+            // 左下角那一份：同样的字号，但左对齐（右侧那道黄铜边是它的收口）。
+            internal GUIStyle versionBadgeLeftStyle;
+            internal string versionBadgeText, versionBadgeTextTag;
+            internal bool versionBadgeTextEn;
+        }
+        private readonly VersionBadgeTailState versionBadgeTailState = new VersionBadgeTailState();
         private float versionBadgeWidth;
 
         internal const float VersionBadgeTop = 28f, VersionBadgeHeight = 18f, VersionBadgeRightMargin = 6f;
@@ -121,25 +125,25 @@ namespace EtgMultiplayer
             string tag = versionBadgeDllTag;
             int placement = VersionBadgePlacement();
             bool leftCorner = placement != VersionBadgeTopRight;
-            if (versionBadgeStyle == null)
+            if (versionBadgeTailState.versionBadgeStyle == null)
             {
-                versionBadgeStyle = new GUIStyle(GUI.skin.label);
-                versionBadgeStyle.fontSize = 11;
-                versionBadgeStyle.alignment = TextAnchor.MiddleRight;
-                versionBadgeStyle.padding = new RectOffset(6, 6, 0, 0);
-                versionBadgeStyle.wordWrap = false;
-                versionBadgeStyle.normal.textColor = Color.white;
-                versionBadgeLeftStyle = new GUIStyle(versionBadgeStyle);
-                versionBadgeLeftStyle.alignment = TextAnchor.MiddleLeft;
+                versionBadgeTailState.versionBadgeStyle = new GUIStyle(GUI.skin.label);
+                versionBadgeTailState.versionBadgeStyle.fontSize = 11;
+                versionBadgeTailState.versionBadgeStyle.alignment = TextAnchor.MiddleRight;
+                versionBadgeTailState.versionBadgeStyle.padding = new RectOffset(6, 6, 0, 0);
+                versionBadgeTailState.versionBadgeStyle.wordWrap = false;
+                versionBadgeTailState.versionBadgeStyle.normal.textColor = Color.white;
+                versionBadgeTailState.versionBadgeLeftStyle = new GUIStyle(versionBadgeTailState.versionBadgeStyle);
+                versionBadgeTailState.versionBadgeLeftStyle.alignment = TextAnchor.MiddleLeft;
             }
             bool english = AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
-            if (versionBadgeText == null || !string.Equals(tag, versionBadgeTextTag) || english != versionBadgeTextEn)
+            if (versionBadgeTailState.versionBadgeText == null || !string.Equals(tag, versionBadgeTailState.versionBadgeTextTag) || english != versionBadgeTailState.versionBadgeTextEn)
             {
-                versionBadgeTextTag = tag;
-                versionBadgeTextEn = english;
-                versionBadgeText = VersionBadgeText(PluginVersion, WireProtocol.CompatibilityRevision, tag)
+                versionBadgeTailState.versionBadgeTextTag = tag;
+                versionBadgeTailState.versionBadgeTextEn = english;
+                versionBadgeTailState.versionBadgeText = VersionBadgeText(PluginVersion, WireProtocol.CompatibilityRevision, tag)
                     + " · wire " + WireProtocol.Revision;
-                versionBadgeWidth = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);
+                versionBadgeWidth = Mathf.Ceil(versionBadgeTailState.versionBadgeStyle.CalcSize(new GUIContent(versionBadgeTailState.versionBadgeText)).x);
             }
             float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
             Rect bounds = placement == VersionBadgeTopRight
@@ -161,7 +165,7 @@ namespace EtgMultiplayer
                 GUI.DrawTexture(new Rect(bounds.x + bounds.width - 2f, bounds.y, 2f, bounds.height), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.contentColor = UiTheme.WithAlpha(UiTheme.Ink, 0.9f);
-                GUI.Label(bounds, versionBadgeText, leftCorner ? versionBadgeLeftStyle : versionBadgeStyle);
+                GUI.Label(bounds, versionBadgeTailState.versionBadgeText, leftCorner ? versionBadgeTailState.versionBadgeLeftStyle : versionBadgeTailState.versionBadgeStyle);
             }
             finally
             {

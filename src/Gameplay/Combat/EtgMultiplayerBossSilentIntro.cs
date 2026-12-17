@@ -11,12 +11,17 @@ namespace EtgMultiplayer
     {
         // Batch 3 #8: Headless/silent boss intro wake-up when a remote client enters a mini-boss
         // (or non-assembly boss) room while the host is physically elsewhere.
-        private readonly HashSet<int> silentActivatedIntros = new HashSet<int>();
+        private sealed class BossSilentIntroTailState
+        {
+            internal readonly HashSet<int> silentActivatedIntros = new HashSet<int>();
+            internal readonly Dictionary<RoomHandler, List<GenericIntroDoer>> silentBossRooms =
+                new Dictionary<RoomHandler, List<GenericIntroDoer>>();
+            internal readonly List<tk2dSpriteAnimator> silentIntroAnimScratch = new List<tk2dSpriteAnimator>(16);
+            internal RoomHandler hostAdoptedSilentBossRoom;
+        }
+
+        private readonly BossSilentIntroTailState bossSilentIntroTailState = new BossSilentIntroTailState();
         private readonly HashSet<int> hostRemoteBossBars = new HashSet<int>();
-        private readonly Dictionary<RoomHandler, List<GenericIntroDoer>> silentBossRooms =
-            new Dictionary<RoomHandler, List<GenericIntroDoer>>();
-        private readonly List<tk2dSpriteAnimator> silentIntroAnimScratch = new List<tk2dSpriteAnimator>(16);
-        private RoomHandler hostAdoptedSilentBossRoom;
         private int headlessIntroDepth;
         private bool bossCombatViewAppliedFuseBomb;
         private bool bossCombatViewSavedFuseBomb;
@@ -203,7 +208,7 @@ namespace EtgMultiplayer
         {
             if (intro == null || room == null) return;
             int introId = intro.GetInstanceID();
-            if (!silentActivatedIntros.Add(introId)) return;
+            if (!bossSilentIntroTailState.silentActivatedIntros.Add(introId)) return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             CameraController cam = gm != null ? gm.MainCameraController : null;
@@ -237,11 +242,11 @@ namespace EtgMultiplayer
                     if (vis != null) vis.ChangeToVisibility(RoomHandler.VisibilityStatus.CURRENT);
                 }
 
-                silentIntroAnimScratch.Clear();
-                intro.GetComponentsInChildren<tk2dSpriteAnimator>(true, silentIntroAnimScratch);
-                for (int i = 0; i < silentIntroAnimScratch.Count; i++)
+                bossSilentIntroTailState.silentIntroAnimScratch.Clear();
+                intro.GetComponentsInChildren<tk2dSpriteAnimator>(true, bossSilentIntroTailState.silentIntroAnimScratch);
+                for (int i = 0; i < bossSilentIntroTailState.silentIntroAnimScratch.Count; i++)
                 {
-                    tk2dSpriteAnimator anim = silentIntroAnimScratch[i];
+                    tk2dSpriteAnimator anim = bossSilentIntroTailState.silentIntroAnimScratch[i];
                     if (anim != null) anim.alwaysUpdateOffscreen = true;
                 }
 
@@ -249,10 +254,10 @@ namespace EtgMultiplayer
                     GenericIntroIsRunningField.SetValue(intro, false);
 
                 List<GenericIntroDoer> list;
-                if (!silentBossRooms.TryGetValue(room, out list))
+                if (!bossSilentIntroTailState.silentBossRooms.TryGetValue(room, out list))
                 {
                     list = new List<GenericIntroDoer>(2);
-                    silentBossRooms[room] = list;
+                    bossSilentIntroTailState.silentBossRooms[room] = list;
                 }
                 list.Add(intro);
 
@@ -272,7 +277,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                silentIntroAnimScratch.Clear();
+                bossSilentIntroTailState.silentIntroAnimScratch.Clear();
                 headlessIntroDepth--;
                 if (hadCam && cam != null)
                 {
@@ -288,11 +293,11 @@ namespace EtgMultiplayer
         private void AdoptSilentBossRoomOnHostJoin(RoomHandler room)
         {
             if (!hosting || IsClient || !sessionStarted) return;
-            if (hostAdoptedSilentBossRoom != null && hostAdoptedSilentBossRoom != room)
+            if (bossSilentIntroTailState.hostAdoptedSilentBossRoom != null && bossSilentIntroTailState.hostAdoptedSilentBossRoom != room)
                 ReleaseAdoptedSilentBossRoom();
             if (room == null) return;
             List<GenericIntroDoer> intros;
-            if (!silentBossRooms.TryGetValue(room, out intros) || intros == null || intros.Count == 0) return;
+            if (!bossSilentIntroTailState.silentBossRooms.TryGetValue(room, out intros) || intros == null || intros.Count == 0) return;
 
             bool anyAlive = false;
             GameUIRoot uiRoot = GameUIRoot.HasInstance ? GameUIRoot.Instance : null;
@@ -316,10 +321,10 @@ namespace EtgMultiplayer
             }
             if (!anyAlive)
             {
-                silentBossRooms.Remove(room);
+                bossSilentIntroTailState.silentBossRooms.Remove(room);
                 return;
             }
-            hostAdoptedSilentBossRoom = room;
+            bossSilentIntroTailState.hostAdoptedSilentBossRoom = room;
             // Adopt boss music locally if the host isn't already playing it for this room.
             if (bossMusicPlaying && !string.IsNullOrEmpty(bossMusicTrack) && !hostLocalBossMusicActive
                 && room.area != null
@@ -351,17 +356,17 @@ namespace EtgMultiplayer
 
         private void ReleaseAdoptedSilentBossRoom()
         {
-            if (hostAdoptedSilentBossRoom == null) return;
-            hostAdoptedSilentBossRoom = null;
+            if (bossSilentIntroTailState.hostAdoptedSilentBossRoom == null) return;
+            bossSilentIntroTailState.hostAdoptedSilentBossRoom = null;
         }
 
         private void ClearSilentBossIntros()
         {
-            silentActivatedIntros.Clear();
+            bossSilentIntroTailState.silentActivatedIntros.Clear();
             hostRemoteBossBars.Clear();
-            silentBossRooms.Clear();
-            silentIntroAnimScratch.Clear();
-            hostAdoptedSilentBossRoom = null;
+            bossSilentIntroTailState.silentBossRooms.Clear();
+            bossSilentIntroTailState.silentIntroAnimScratch.Clear();
+            bossSilentIntroTailState.hostAdoptedSilentBossRoom = null;
             headlessIntroDepth = 0;
         }
     }

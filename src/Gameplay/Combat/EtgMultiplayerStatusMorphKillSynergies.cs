@@ -56,21 +56,20 @@ namespace EtgMultiplayer
 
         private int clientStatusEffectFloor = int.MinValue;
 
-        private readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
+        private sealed class StatusMorphKillSynergiesTailState
+        {
+            internal readonly Dictionary<int, float> clientCharmStatusLastSentAt = new Dictionary<int, float>();
+            internal readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
+            internal int clientBeamTransmogFloor = int.MinValue;
+            internal readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
+            internal int clientOnKillSynergyFloor = int.MinValue;
+            internal readonly Dictionary<int, int> clientOnKillSynergyGunByEnemy = new Dictionary<int, int>();
+            internal readonly Dictionary<int, float> clientOnKillSynergyAtByEnemy = new Dictionary<int, float>();
+        }
+
+        private readonly StatusMorphKillSynergiesTailState statusMorphKillSynergiesTailState = new StatusMorphKillSynergiesTailState();
 
         private readonly Dictionary<int, float> clientSpeedStatusLastSentAt = new Dictionary<int, float>();
-
-        private readonly Dictionary<int, float> clientCheeseStatusLastSentAt = new Dictionary<int, float>();
-
-        private int clientBeamTransmogFloor = int.MinValue;
-
-        private readonly HashSet<int> clientBeamTransmogSentEnemies = new HashSet<int>();
-
-        private int clientOnKillSynergyFloor = int.MinValue;
-
-        private readonly Dictionary<int, int> clientOnKillSynergyGunByEnemy = new Dictionary<int, int>();
-
-        private readonly Dictionary<int, float> clientOnKillSynergyAtByEnemy = new Dictionary<int, float>();
 
         private void TryCreditClientBloodthirstKill(PlayerController local, int enemyId)
         {
@@ -189,10 +188,10 @@ namespace EtgMultiplayer
             if (plugin.clientStatusEffectFloor != plugin.myFloor)
             {
                 plugin.clientStatusEffectFloor = plugin.myFloor;
-                plugin.clientCharmStatusLastSentAt.Clear();
+                plugin.statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.Clear();
                 plugin.clientSpeedStatusLastSentAt.Clear();
                 plugin.ClearClientBleed();
-                plugin.clientCheeseStatusLastSentAt.Clear();
+                plugin.statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt.Clear();
                 plugin.clientCheesePartialAccum.Clear();
             }
             int enemyId = 0;
@@ -212,11 +211,11 @@ namespace EtgMultiplayer
                         && plugin.devolverScope.projectile.PossibleSourceGun != null
                         && plugin.devolverScope.projectile.PossibleSourceGun.PickupObjectId == 200);
                 float lastCharmAt;
-                if (!plugin.clientCharmStatusLastSentAt.TryGetValue(enemyId, out lastCharmAt)) lastCharmAt = -999f;
+                if (!plugin.statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.TryGetValue(enemyId, out lastCharmAt)) lastCharmAt = -999f;
                 if (MasteryHiddenFloorRules.ShouldSendClientCharmStatusRequest(
                     plugin.IsClient, plugin.sessionStarted, isCharmedBow, enemyId, now - lastCharmAt, 0.5f))
                 {
-                    plugin.clientCharmStatusLastSentAt[enemyId] = now;
+                    plugin.statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt[enemyId] = now;
                     plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, ClientCharmStatusTrapAction);
                 }
                 return;
@@ -269,10 +268,10 @@ namespace EtgMultiplayer
                     plugin.clientCheesePartialAccum[enemyId] = accum - 1f;
                 }
                 float lastCheeseAt;
-                if (!plugin.clientCheeseStatusLastSentAt.TryGetValue(enemyId, out lastCheeseAt)) lastCheeseAt = -999f;
+                if (!plugin.statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt.TryGetValue(enemyId, out lastCheeseAt)) lastCheeseAt = -999f;
                 if (now - lastCheeseAt >= 0.25f)
                 {
-                    plugin.clientCheeseStatusLastSentAt[enemyId] = now;
+                    plugin.statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt[enemyId] = now;
                     plugin.SendCustomEnvironmentTrapRequest(enemyId, actor.CenterPosition, ClientCheeseStatusTrapAction);
                 }
             }
@@ -472,13 +471,13 @@ namespace EtgMultiplayer
             {
                 return true;
             }
-            if (plugin.clientBeamTransmogFloor != plugin.myFloor)
+            if (plugin.statusMorphKillSynergiesTailState.clientBeamTransmogFloor != plugin.myFloor)
             {
-                plugin.clientBeamTransmogFloor = plugin.myFloor;
-                plugin.clientBeamTransmogSentEnemies.Clear();
+                plugin.statusMorphKillSynergiesTailState.clientBeamTransmogFloor = plugin.myFloor;
+                plugin.statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Clear();
             }
             int wire = plugin.EnvironmentWirePickupId(itemId);
-            if (wire < 0 || !plugin.clientBeamTransmogSentEnemies.Add(enemyId)) return true;
+            if (wire < 0 || !plugin.statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Add(enemyId)) return true;
             plugin.SendCustomEnvironmentTrapRequest(enemyId, __instance.CenterPosition, ClientBeamTransmogTrapAction, wire);
             return true;
         }
@@ -758,14 +757,14 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            if (plugin.clientOnKillSynergyFloor != plugin.myFloor)
+            if (plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyFloor != plugin.myFloor)
             {
-                plugin.clientOnKillSynergyFloor = plugin.myFloor;
-                plugin.clientOnKillSynergyGunByEnemy.Clear();
-                plugin.clientOnKillSynergyAtByEnemy.Clear();
+                plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyFloor = plugin.myFloor;
+                plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.Clear();
+                plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.Clear();
             }
-            plugin.clientOnKillSynergyGunByEnemy[enemyId] = gunId;
-            plugin.clientOnKillSynergyAtByEnemy[enemyId] = Time.unscaledTime;
+            plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy[enemyId] = gunId;
+            plugin.statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy[enemyId] = Time.unscaledTime;
         }
 
         private static OnKilledEnemySynergyProcessor FindOnKilledSynergyInModule(ProjectileModule mod)
@@ -783,16 +782,16 @@ namespace EtgMultiplayer
 
         private void TryTriggerClientOnKilledSynergy(PlayerController local, HealthHaver target, int enemyId)
         {
-            if (local == null || enemyId <= 0 || clientOnKillSynergyFloor != myFloor) return;
+            if (local == null || enemyId <= 0 || statusMorphKillSynergiesTailState.clientOnKillSynergyFloor != myFloor) return;
             int gunId;
             float hitAt;
-            if (!clientOnKillSynergyGunByEnemy.TryGetValue(enemyId, out gunId)
-                || !clientOnKillSynergyAtByEnemy.TryGetValue(enemyId, out hitAt))
+            if (!statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.TryGetValue(enemyId, out gunId)
+                || !statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.TryGetValue(enemyId, out hitAt))
             {
                 return;
             }
-            clientOnKillSynergyGunByEnemy.Remove(enemyId);
-            clientOnKillSynergyAtByEnemy.Remove(enemyId);
+            statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.Remove(enemyId);
+            statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.Remove(enemyId);
             if (local.inventory == null || local.inventory.AllGuns == null) return;
             Gun gun = null;
             for (int i = 0; i < local.inventory.AllGuns.Count; i++)
@@ -858,20 +857,20 @@ namespace EtgMultiplayer
         private void ClearMasteryStatusState()
         {
             clientStatusEffectFloor = int.MinValue;
-            clientCharmStatusLastSentAt.Clear();
+            statusMorphKillSynergiesTailState.clientCharmStatusLastSentAt.Clear();
             clientSpeedStatusLastSentAt.Clear();
             ClearClientBleed();
-            clientCheeseStatusLastSentAt.Clear();
+            statusMorphKillSynergiesTailState.clientCheeseStatusLastSentAt.Clear();
             clientCheesePartialAccum.Clear();
         }
 
         private void ClearMasteryStatusEnemyState()
         {
-            clientBeamTransmogFloor = int.MinValue;
-            clientBeamTransmogSentEnemies.Clear();
-            clientOnKillSynergyFloor = int.MinValue;
-            clientOnKillSynergyGunByEnemy.Clear();
-            clientOnKillSynergyAtByEnemy.Clear();
+            statusMorphKillSynergiesTailState.clientBeamTransmogFloor = int.MinValue;
+            statusMorphKillSynergiesTailState.clientBeamTransmogSentEnemies.Clear();
+            statusMorphKillSynergiesTailState.clientOnKillSynergyFloor = int.MinValue;
+            statusMorphKillSynergiesTailState.clientOnKillSynergyGunByEnemy.Clear();
+            statusMorphKillSynergiesTailState.clientOnKillSynergyAtByEnemy.Clear();
         }
     }
 }

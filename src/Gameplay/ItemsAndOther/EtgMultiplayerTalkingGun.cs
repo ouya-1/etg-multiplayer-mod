@@ -28,12 +28,17 @@ namespace EtgMultiplayer
             internal readonly TalkingGunVisual Visual = new TalkingGunVisual();
         }
 
-        private readonly Dictionary<Gun, TalkingGunSource> talkingGunSources = new Dictionary<Gun, TalkingGunSource>();
-        private readonly TalkingGunView[,] talkingGunViews = new TalkingGunView[MaxPeers + 1, 2];
-        private readonly TalkingGunWire.Frame[] talkingGunLastSent = new TalkingGunWire.Frame[2];
-        private readonly float[] talkingGunNextSample = new float[2];
-        private readonly bool[] talkingGunSent = new bool[2];
-        private uint talkingGunInstance, talkingGunSequence;
+        private sealed class TalkingGunTailState
+        {
+            internal readonly Dictionary<Gun, TalkingGunSource> talkingGunSources = new Dictionary<Gun, TalkingGunSource>();
+            internal readonly TalkingGunView[,] talkingGunViews = new TalkingGunView[MaxPeers + 1, 2];
+            internal readonly TalkingGunWire.Frame[] talkingGunLastSent = new TalkingGunWire.Frame[2];
+            internal readonly float[] talkingGunNextSample = new float[2];
+            internal readonly bool[] talkingGunSent = new bool[2];
+            internal uint talkingGunInstance, talkingGunSequence;
+        }
+
+        private readonly TalkingGunTailState talkingGunTailState = new TalkingGunTailState();
 
         private void InstallTalkingGunHooks(Harmony harmony)
         {
@@ -67,14 +72,14 @@ namespace EtgMultiplayer
             if (gun.PickupObjectId != TalkingGunWire.GunId || gun.CurrentOwner != owner
                 || (owner.CurrentGun != gun && owner.CurrentSecondaryGun != gun) || !TextBoxManager.HasTextBox(parent)) return;
             GameObject box = ((Dictionary<Transform, GameObject>)talkingGunBoxesField.GetValue(null))[parent];
-            plugin.talkingGunSources[gun] = new TalkingGunSource { Modifier = modifier, Box = box,
-                Instance = ++plugin.talkingGunInstance, Text = text, BoxOffset = parent.InverseTransformPoint(worldPosition) };
+            plugin.talkingGunTailState.talkingGunSources[gun] = new TalkingGunSource { Modifier = modifier, Box = box,
+                Instance = ++plugin.talkingGunTailState.talkingGunInstance, Text = text, BoxOffset = parent.InverseTransformPoint(worldPosition) };
         }
 
         public static void TalkingGunStoppedPostfix(TalkingGunModifier __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.talkingGunSources.Remove(__instance.GetComponent<Gun>());
+            if (plugin != null) plugin.talkingGunTailState.talkingGunSources.Remove(__instance.GetComponent<Gun>());
         }
 
         private void SampleTalkingGunHand(PlayerController owner, int hand)
@@ -83,7 +88,7 @@ namespace EtgMultiplayer
             TalkingGunWire.Frame frame = new TalkingGunWire.Frame { Slot = IsClient ? mySlot : (byte)0,
                 Flags = hand == 0 ? (byte)0 : TalkingGunWire.Secondary, EquipmentRevision = weaponsState.localEquipmentRevision };
             TalkingGunSource source;
-            if (gun != null && talkingGunSources.TryGetValue(gun, out source) && source.Box != null
+            if (gun != null && talkingGunTailState.talkingGunSources.TryGetValue(gun, out source) && source.Box != null
                 && source.Modifier.talkPoint.gameObject.activeInHierarchy)
             {
                 frame.Flags |= TalkingGunWire.Present;
@@ -91,15 +96,15 @@ namespace EtgMultiplayer
                 frame.Instance = source.Instance; frame.Text = source.Text; frame.BoxOffset = source.BoxOffset;
                 frame.Position = gun.transform.InverseTransformPoint(source.Modifier.talkPoint.position);
             }
-            if (!talkingGunSent[hand] && (frame.Flags & TalkingGunWire.Present) == 0) return;
-            TalkingGunWire.Frame previous = talkingGunLastSent[hand];
-            if (talkingGunSent[hand] && previous.Flags == frame.Flags && previous.Instance == frame.Instance
-                && previous.EquipmentRevision == frame.EquipmentRevision && Time.unscaledTime < talkingGunNextSample[hand]) return;
-            frame.Sequence = ++talkingGunSequence;
+            if (!talkingGunTailState.talkingGunSent[hand] && (frame.Flags & TalkingGunWire.Present) == 0) return;
+            TalkingGunWire.Frame previous = talkingGunTailState.talkingGunLastSent[hand];
+            if (talkingGunTailState.talkingGunSent[hand] && previous.Flags == frame.Flags && previous.Instance == frame.Instance
+                && previous.EquipmentRevision == frame.EquipmentRevision && Time.unscaledTime < talkingGunTailState.talkingGunNextSample[hand]) return;
+            frame.Sequence = ++talkingGunTailState.talkingGunSequence;
             byte[] packet = TalkingGunWire.Encode(frame, ProtocolRevision);
             if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
-            talkingGunLastSent[hand] = frame; talkingGunSent[hand] = true;
-            talkingGunNextSample[hand] = Time.unscaledTime + ((frame.Flags & TalkingGunWire.Present) != 0
+            talkingGunTailState.talkingGunLastSent[hand] = frame; talkingGunTailState.talkingGunSent[hand] = true;
+            talkingGunTailState.talkingGunNextSample[hand] = Time.unscaledTime + ((frame.Flags & TalkingGunWire.Present) != 0
                 ? ProjectileSnapshotInterval : GameplayHeartbeatInterval);
         }
 
@@ -116,7 +121,7 @@ namespace EtgMultiplayer
             {
                 for (int hand = 0; hand < 2; hand++)
                 {
-                    TalkingGunView view = talkingGunViews[slot, hand];
+                    TalkingGunView view = talkingGunTailState.talkingGunViews[slot, hand];
                     if (view == null) continue;
                     Peer peer = PlayerShotPeer(slot);
                     if (peer == null || peer.originBinding != view.Binding || peer.floor != (IsClient ? myFloor : hostFloorCounter))
@@ -144,11 +149,11 @@ namespace EtgMultiplayer
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
             int hand = (frame.Flags & TalkingGunWire.Secondary) == 0 ? 0 : 1;
-            TalkingGunView view = talkingGunViews[frame.Slot, hand];
+            TalkingGunView view = talkingGunTailState.talkingGunViews[frame.Slot, hand];
             if (view == null || view.Binding != currentEnvelopeBinding)
             {
                 if (view != null) view.Visual.Clear();
-                view = talkingGunViews[frame.Slot, hand] = new TalkingGunView { Binding = currentEnvelopeBinding };
+                view = talkingGunTailState.talkingGunViews[frame.Slot, hand] = new TalkingGunView { Binding = currentEnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
@@ -167,18 +172,18 @@ namespace EtgMultiplayer
         {
             for (int hand = 0; hand < 2; hand++)
             {
-                TalkingGunView view = talkingGunViews[slot, hand];
+                TalkingGunView view = talkingGunTailState.talkingGunViews[slot, hand];
                 if (view != null) view.Visual.Clear();
-                talkingGunViews[slot, hand] = null;
+                talkingGunTailState.talkingGunViews[slot, hand] = null;
             }
         }
 
         private void ClearTalkingGun()
         {
             for (int slot = 0; slot <= MaxPeers; slot++) ClearTalkingGunSlot(slot);
-            talkingGunSources.Clear();
-            Array.Clear(talkingGunSent, 0, talkingGunSent.Length);
-            Array.Clear(talkingGunNextSample, 0, talkingGunNextSample.Length);
+            talkingGunTailState.talkingGunSources.Clear();
+            Array.Clear(talkingGunTailState.talkingGunSent, 0, talkingGunTailState.talkingGunSent.Length);
+            Array.Clear(talkingGunTailState.talkingGunNextSample, 0, talkingGunTailState.talkingGunNextSample.Length);
         }
     }
 }

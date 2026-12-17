@@ -69,7 +69,6 @@ namespace EtgMultiplayer
         // A 17 peer is refused by the handshake instead of being mis-decoded.
         private const byte ProtocolRevision = WireProtocol.Revision;
         private Guid participantId;
-        private bool explicitParticipantId;
         private float helloTimer;
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
 
@@ -221,7 +220,7 @@ namespace EtgMultiplayer
             if (requested == null)
                 requested = Config.Bind("Network", "ParticipantId", Guid.NewGuid().ToString("N"),
                     "Stable participant identity. Each installation must use a different value.").Value;
-            else explicitParticipantId = true;
+            else identityTailState.explicitParticipantId = true;
             try { participantId = new Guid(requested); }
             catch (FormatException) { participantId = Guid.Empty; }
             if (participantId == Guid.Empty)
@@ -239,7 +238,7 @@ namespace EtgMultiplayer
         // usually keep the same identity.
         private void ApplyPortScopedIdentity()
         {
-            if (explicitParticipantId || boundPort <= 0 || participantId == Guid.Empty) return;
+            if (identityTailState.explicitParticipantId || boundPort <= 0 || participantId == Guid.Empty) return;
             try
             {
                 string material = participantId.ToString("N") + "|"
@@ -330,17 +329,17 @@ namespace EtgMultiplayer
                 // Held back, not silently ignored: the deferral is recorded once
                 // per state change and logged with its reason, because a silent
                 // hold looks exactly like a lost datagram in a real run.
-                if (!contentHelloHeld)
+                if (!identityTailState.contentHelloHeld)
                 {
-                    contentHelloHeld = true;
+                    identityTailState.contentHelloHeld = true;
                     contentManifestHeldBack++;
                     NoteContentDeferral("client");
                 }
                 return;
             }
-            if (contentHelloHeld)
+            if (identityTailState.contentHelloHeld)
             {
-                contentHelloHeld = false;
+                identityTailState.contentHelloHeld = false;
                 LogBoth("Hello released: content manifest 0x" + content.ToString("X8"));
             }
             byte[] packet = new byte[ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes];
@@ -360,15 +359,23 @@ namespace EtgMultiplayer
         // and guns it can spawn bullets from.  Computed once; both sides of a
         // matching install derive the same value because the order is canonical.
         private CompatPickupWireMap pickupWireMap;
-        private bool contentFingerprintReady;
+        private sealed class IdentityTailState
+        {
+            internal bool explicitParticipantId;
+            internal bool contentFingerprintReady;
+            // Why the manifest is not ready yet (`enemies=N guns=M` plus the load
+            // error, if any): a deferred handshake must be diagnosable from the log.
+            internal string contentFingerprintDetail = "not computed";
+            internal string contentFingerprintError;
+            internal bool contentHelloHeld;
+            internal float contentDeferralLogTimer;
+            internal float contentPrewarmTimer;
+            internal bool contentPrewarmRan;
+            internal bool contentPrewarmFailureLogged;
+        }
+        private readonly IdentityTailState identityTailState = new IdentityTailState();
         private uint contentFingerprint;
-        // Why the manifest is not ready yet (`enemies=N guns=M` plus the load
-        // error, if any): a deferred handshake must be diagnosable from the log.
-        private string contentFingerprintDetail = "not computed";
-        private string contentFingerprintError;
-        private bool contentHelloHeld;
         private bool contentGateReadyLogged;
-        private float contentDeferralLogTimer;
         private long contentManifestRejections, contentManifestMatches, contentManifestDeferred;
         private long contentManifestHeldBack;
         private long protocolMismatchRejects;
@@ -379,15 +386,15 @@ namespace EtgMultiplayer
         private void NoteContentDeferral(string side)
         {
             float now = Time.realtimeSinceStartup;
-            if (now - contentDeferralLogTimer < 2f) return;
-            contentDeferralLogTimer = now;
+            if (now - identityTailState.contentDeferralLogTimer < 2f) return;
+            identityTailState.contentDeferralLogTimer = now;
             LogBoth("Hello deferred (" + side + "): content manifest not ready, "
-                + contentFingerprintDetail);
+                + identityTailState.contentFingerprintDetail);
         }
 
         private uint LocalContentFingerprint()
         {
-            if (contentFingerprintReady) return contentFingerprint;
+            if (identityTailState.contentFingerprintReady) return contentFingerprint;
             List<string> guids = new List<string>();
             List<int> guns = new List<int>();
             try
@@ -422,7 +429,7 @@ namespace EtgMultiplayer
                         {
                             // The installed table cannot be represented. Cache the refusal
                             // (zero), not a partial map, so Hello retries don't rebuild it.
-                            contentFingerprintDetail = pickupWireMap == null ? "pickup table exceeds wire ID range"
+                            identityTailState.contentFingerprintDetail = pickupWireMap == null ? "pickup table exceeds wire ID range"
                                 : pickupWireMap.HasWideLocalIds ? "local pickup ID exceeds the recovery range or collides with the empty-gun sentinel"
                                 : "external pickup has no unique stable key; register it before content discovery";
                             return 0u;
@@ -430,23 +437,23 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            catch (Exception e) { contentFingerprintError = e.Message; }
+            catch (Exception e) { identityTailState.contentFingerprintError = e.Message; }
             // Not loaded yet: make no claim at all.  Caching an early partial view
             // would freeze a fingerprint that differs from the peer's - a real run
             // showed exactly that, every hello refused because the host answered
             // before the content databases existed.
             if (guids.Count == 0 || guns.Count == 0 || pickupWireMap == null)
             {
-                contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
-                    + (string.IsNullOrEmpty(contentFingerprintError)
-                        ? "" : " error=" + contentFingerprintError);
+                identityTailState.contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count
+                    + (string.IsNullOrEmpty(identityTailState.contentFingerprintError)
+                        ? "" : " error=" + identityTailState.contentFingerprintError);
                 return 0u;
             }
-            contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count;
+            identityTailState.contentFingerprintDetail = "enemies=" + guids.Count + " guns=" + guns.Count;
             contentFingerprint = ContentManifest.Fingerprint(guids, guns);
-            contentFingerprintReady = true;
+            identityTailState.contentFingerprintReady = true;
             LogBoth("Content manifest ready: 0x" + contentFingerprint.ToString("X8")
-                + " (" + contentFingerprintDetail + ")");
+                + " (" + identityTailState.contentFingerprintDetail + ")");
             return contentFingerprint;
         }
 
@@ -458,20 +465,17 @@ namespace EtgMultiplayer
         // 门控刻意用 GameManager.HasInstance 而不是 !sessionStarted：测试入口直接进层，
         // sessionStarted 在层开始即为真，用它会让预热错过菜单/加载窗口。
         private const float ContentPrewarmRetrySeconds = 1.75f;
-        private float contentPrewarmTimer;
-        private bool contentPrewarmRan;
-        private bool contentPrewarmFailureLogged;
 
         private void TickContentPrewarm()
         {
             // 缓存已就绪：预热的活已经干完，之后每帧只有这一次 bool 读。
-            if (contentFingerprintReady) return;
+            if (identityTailState.contentFingerprintReady) return;
             // 原生入口可能每帧调到这里；GameManager 未就绪或仍在初始加载时先等待，避免抢跑于第三方模组注册。
             if (!GameManager.HasInstance || GameManager.Instance == null || GameManager.Instance.IsLoadingLevel) return;
             float now = Time.realtimeSinceStartup;
-            if (contentPrewarmRan && now - contentPrewarmTimer < ContentPrewarmRetrySeconds) return;
-            contentPrewarmRan = true;
-            contentPrewarmTimer = now;
+            if (identityTailState.contentPrewarmRan && now - identityTailState.contentPrewarmTimer < ContentPrewarmRetrySeconds) return;
+            identityTailState.contentPrewarmRan = true;
+            identityTailState.contentPrewarmTimer = now;
             // 直接读 Stopwatch 时间戳：一次预热不分配（Stopwatch.StartNew 会 new 一个实例）。
             long startTicks = System.Diagnostics.Stopwatch.GetTimestamp();
             uint value = LocalContentFingerprint();
@@ -481,13 +485,13 @@ namespace EtgMultiplayer
             if (value != 0u)
             {
                 LogBoth("CONTENT-PREWARM ready=1 value=0x" + value.ToString("X8")
-                    + " ms=" + elapsed + " detail=" + contentFingerprintDetail);
+                    + " ms=" + elapsed + " detail=" + identityTailState.contentFingerprintDetail);
                 return;
             }
             // 未就绪（返回 0，语义与首次 Hello 时完全一致）：只留第一条，重试不刷日志。
-            if (contentPrewarmFailureLogged) return;
-            contentPrewarmFailureLogged = true;
-            LogBoth("CONTENT-PREWARM ready=0 ms=" + elapsed + " detail=" + contentFingerprintDetail);
+            if (identityTailState.contentPrewarmFailureLogged) return;
+            identityTailState.contentPrewarmFailureLogged = true;
+            LogBoth("CONTENT-PREWARM ready=0 ms=" + elapsed + " detail=" + identityTailState.contentFingerprintDetail);
         }
 
         private void HandleParticipantHello(byte[] packet, PeerHandle endpoint)

@@ -32,13 +32,19 @@ namespace EtgMultiplayer
         }
 
         private readonly Dictionary<int, HostRatTheftEntry> activeHostRatThefts = new Dictionary<int, HostRatTheftEntry>();
-        private readonly List<int> scratchRatTheftKeys = new List<int>();
-        private readonly List<NetPickup> scratchRatTheftEntries = new List<NetPickup>();
-        private readonly Dictionary<int, GameObject> clientVisualRats = new Dictionary<int, GameObject>();
-        private readonly HashSet<int> clientCompletedRatNotes = new HashSet<int>();
-        private float hostRatTheftSweepTimer;
-        private int ratRingTrackedFloor = -1;
-        private int ratRingUsedOnFloor;
+
+        private sealed class RatTheftTailState
+        {
+            internal readonly List<int> scratchRatTheftKeys = new List<int>();
+            internal readonly List<NetPickup> scratchRatTheftEntries = new List<NetPickup>();
+            internal readonly Dictionary<int, GameObject> clientVisualRats = new Dictionary<int, GameObject>();
+            internal readonly HashSet<int> clientCompletedRatNotes = new HashSet<int>();
+            internal float hostRatTheftSweepTimer;
+            internal int ratRingTrackedFloor = -1;
+            internal int ratRingUsedOnFloor;
+        }
+
+        private readonly RatTheftTailState ratTheftTailState = new RatTheftTailState();
         private bool registeringRatReplacement;
 
         private void InstallRatTheftHooks(Harmony harmony)
@@ -59,17 +65,17 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(theft.ratInstance);
             }
             activeHostRatThefts.Clear();
-            scratchRatTheftKeys.Clear();
-            scratchRatTheftEntries.Clear();
-            foreach (GameObject visual in clientVisualRats.Values)
+            ratTheftTailState.scratchRatTheftKeys.Clear();
+            ratTheftTailState.scratchRatTheftEntries.Clear();
+            foreach (GameObject visual in ratTheftTailState.clientVisualRats.Values)
             {
                 if (visual != null) UnityEngine.Object.Destroy(visual);
             }
-            clientVisualRats.Clear();
-            clientCompletedRatNotes.Clear();
-            hostRatTheftSweepTimer = 0f;
-            ratRingTrackedFloor = -1;
-            ratRingUsedOnFloor = 0;
+            ratTheftTailState.clientVisualRats.Clear();
+            ratTheftTailState.clientCompletedRatNotes.Clear();
+            ratTheftTailState.hostRatTheftSweepTimer = 0f;
+            ratTheftTailState.ratRingTrackedFloor = -1;
+            ratTheftTailState.ratRingUsedOnFloor = 0;
             registeringRatReplacement = false;
             PickupObject.ItemIsBeingTakenByRat = false;
         }
@@ -96,10 +102,10 @@ namespace EtgMultiplayer
         private void EnsureRatRingFloorLedger()
         {
             int floor = IsClient ? myFloor : hostFloorCounter;
-            if (ratRingTrackedFloor != floor)
+            if (ratTheftTailState.ratRingTrackedFloor != floor)
             {
-                ratRingTrackedFloor = floor;
-                ratRingUsedOnFloor = 0;
+                ratTheftTailState.ratRingTrackedFloor = floor;
+                ratTheftTailState.ratRingUsedOnFloor = 0;
             }
         }
 
@@ -140,7 +146,7 @@ namespace EtgMultiplayer
         {
             if (IsClient || !sessionStarted) return true;
             EnsureRatRingFloorLedger();
-            return RatTheftRules.HasUnusedRatRingCharge(CountTeamRatRingsOnHost(), ratRingUsedOnFloor);
+            return RatTheftRules.HasUnusedRatRingCharge(CountTeamRatRingsOnHost(), ratTheftTailState.ratRingUsedOnFloor);
         }
 
         private static string ResolveRatTargetDisplayName(PickupObject target)
@@ -197,7 +203,7 @@ namespace EtgMultiplayer
         {
             if (IsClient || !hosting || !sessionStarted) return;
             EnsureRatRingFloorLedger();
-            ratRingUsedOnFloor++;
+            ratTheftTailState.ratRingUsedOnFloor++;
             if (action == null || action.TargetObject == null) return;
             NetPickup originalEntry;
             if (!netPickupsByObject.TryGetValue(action.TargetObject.GetInstanceID(), out originalEntry) || originalEntry == null)
@@ -215,7 +221,7 @@ namespace EtgMultiplayer
             {
                 RegisterOwnedHostPickup(replacement.PickupObjectId, replacement, originalEntry.owner);
                 LogBoth("RAT-RING replacement net=" + originalEntry.netId + " newItem=" + replacement.PickupObjectId
-                    + " owner=" + originalEntry.owner + " usedOnFloor=" + ratRingUsedOnFloor);
+                    + " owner=" + originalEntry.owner + " usedOnFloor=" + ratTheftTailState.ratRingUsedOnFloor);
             }
             finally
             {
@@ -252,11 +258,11 @@ namespace EtgMultiplayer
             // 1. Reconcile active host rat thefts every frame so completion/scare-away is broadcast immediately.
             if (activeHostRatThefts.Count > 0)
             {
-                scratchRatTheftKeys.Clear();
-                foreach (int key in activeHostRatThefts.Keys) scratchRatTheftKeys.Add(key);
-                for (int i = 0; i < scratchRatTheftKeys.Count; i++)
+                ratTheftTailState.scratchRatTheftKeys.Clear();
+                foreach (int key in activeHostRatThefts.Keys) ratTheftTailState.scratchRatTheftKeys.Add(key);
+                for (int i = 0; i < ratTheftTailState.scratchRatTheftKeys.Count; i++)
                 {
-                    int netId = scratchRatTheftKeys[i];
+                    int netId = ratTheftTailState.scratchRatTheftKeys[i];
                     HostRatTheftEntry theft;
                     if (!activeHostRatThefts.TryGetValue(netId, out theft) || theft == null) continue;
                     if (theft.completed)
@@ -292,26 +298,26 @@ namespace EtgMultiplayer
                         LogBoth("RAT-THEFT scared-away net=" + netId);
                     }
                 }
-                scratchRatTheftKeys.Clear();
+                ratTheftTailState.scratchRatTheftKeys.Clear();
             }
 
             // 2. Periodically check paused/hidden client-dropped pickups on the host whose native Update() does not run.
-            if (hostRatTheftSweepTimer > 0f)
+            if (ratTheftTailState.hostRatTheftSweepTimer > 0f)
             {
-                hostRatTheftSweepTimer -= Time.unscaledDeltaTime;
+                ratTheftTailState.hostRatTheftSweepTimer -= Time.unscaledDeltaTime;
                 return;
             }
-            hostRatTheftSweepTimer = 0.5f;
+            ratTheftTailState.hostRatTheftSweepTimer = 0.5f;
             if (PickupObject.ItemIsBeingTakenByRat) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || Dungeon.IsGenerating || gm.Dungeon == null || gm.Dungeon.data == null)
                 return;
 
-            scratchRatTheftEntries.Clear();
-            foreach (NetPickup candidate in netPickupsById.Values) scratchRatTheftEntries.Add(candidate);
-            for (int i = 0; i < scratchRatTheftEntries.Count; i++)
+            ratTheftTailState.scratchRatTheftEntries.Clear();
+            foreach (NetPickup candidate in netPickupsById.Values) ratTheftTailState.scratchRatTheftEntries.Add(candidate);
+            for (int i = 0; i < ratTheftTailState.scratchRatTheftEntries.Count; i++)
             {
-                NetPickup entry = scratchRatTheftEntries[i];
+                NetPickup entry = ratTheftTailState.scratchRatTheftEntries[i];
                 if (entry == null || entry.pickup == null || entry.claimed || entry.pendingGroundAlignment) continue;
                 if (activeHostRatThefts.ContainsKey(entry.netId)) continue;
                 // Active enabled pickups already run vanilla Update() -> ShouldBeTakenByRat().
@@ -321,7 +327,7 @@ namespace EtgMultiplayer
                 StartCoroutine(HostDriveHiddenDropRatTheft(entry));
                 break;
             }
-            scratchRatTheftEntries.Clear();
+            ratTheftTailState.scratchRatTheftEntries.Clear();
         }
 
         private static bool IsVanillaRatStealablePickupType(PickupObject pickup)
@@ -509,10 +515,10 @@ namespace EtgMultiplayer
             if (frame.Kind == RatTheftVisualWire.KindStart)
             {
                 GameObject existing;
-                if (clientVisualRats.TryGetValue(frame.NetId, out existing))
+                if (ratTheftTailState.clientVisualRats.TryGetValue(frame.NetId, out existing))
                 {
                     if (existing != null) UnityEngine.Object.Destroy(existing);
-                    clientVisualRats.Remove(frame.NetId);
+                    ratTheftTailState.clientVisualRats.Remove(frame.NetId);
                 }
                 if (PrefabDatabase.Instance == null || PrefabDatabase.Instance.ResourcefulRatThief == null) return;
                 Vector3 spawnPos = (new Vector2(frame.X, frame.Y) + Vector2.right / -2f).ToVector3ZUp();
@@ -528,27 +534,27 @@ namespace EtgMultiplayer
                 }
                 TalkDoerLite talkDoer = ratInstance.GetComponent<TalkDoerLite>();
                 if (talkDoer != null) talkDoer.enabled = false;
-                clientVisualRats[frame.NetId] = ratInstance;
+                ratTheftTailState.clientVisualRats[frame.NetId] = ratInstance;
                 StartCoroutine(DriveClientVisualRatStart(frame.NetId, ratInstance));
             }
             else if (frame.Kind == RatTheftVisualWire.KindCancel)
             {
                 GameObject existing;
-                if (clientVisualRats.TryGetValue(frame.NetId, out existing))
+                if (ratTheftTailState.clientVisualRats.TryGetValue(frame.NetId, out existing))
                 {
                     if (existing != null) UnityEngine.Object.Destroy(existing);
-                    clientVisualRats.Remove(frame.NetId);
+                    ratTheftTailState.clientVisualRats.Remove(frame.NetId);
                 }
             }
             else if (frame.Kind == RatTheftVisualWire.KindComplete)
             {
                 GameObject existing;
-                if (clientVisualRats.TryGetValue(frame.NetId, out existing))
+                if (ratTheftTailState.clientVisualRats.TryGetValue(frame.NetId, out existing))
                 {
-                    clientVisualRats.Remove(frame.NetId);
+                    ratTheftTailState.clientVisualRats.Remove(frame.NetId);
                     if (existing != null) StartCoroutine(FinishClientVisualRat(existing));
                 }
-                if (clientCompletedRatNotes.Add(frame.NetId))
+                if (ratTheftTailState.clientCompletedRatNotes.Add(frame.NetId))
                 {
                     if (GameStatsManager.HasInstance && GameStatsManager.Instance != null)
                         GameStatsManager.Instance.RegisterStatChange(TrackedStats.ITEMS_TAKEN_BY_RAT, 1f);
@@ -585,8 +591,8 @@ namespace EtgMultiplayer
                 yield return null;
             }
             GameObject current;
-            if (clientVisualRats.TryGetValue(netId, out current) && ReferenceEquals(current, ratInstance))
-                clientVisualRats.Remove(netId);
+            if (ratTheftTailState.clientVisualRats.TryGetValue(netId, out current) && ReferenceEquals(current, ratInstance))
+                ratTheftTailState.clientVisualRats.Remove(netId);
             if (ratInstance != null) UnityEngine.Object.Destroy(ratInstance);
         }
 

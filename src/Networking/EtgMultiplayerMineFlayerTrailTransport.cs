@@ -14,12 +14,16 @@ namespace EtgMultiplayer
             public uint Drawn;
         }
 
-        private readonly MineFlayerTrailReplay mineFlayerTrailReplay = new MineFlayerTrailReplay();
+        private sealed class MineFlayerTrailTransportTailState
+        {
+            internal readonly MineFlayerTrailReplay mineFlayerTrailReplay = new MineFlayerTrailReplay();
+            internal MineFlayerTrailResources mineFlayerTrailClientResource;
+            internal int mineFlayerTrailStreamErrors;
+        }
+        private readonly MineFlayerTrailTransportTailState mineFlayerTrailTransportTailState = new MineFlayerTrailTransportTailState();
         private readonly Dictionary<uint, MineFlayerTrailStream> mineFlayerTrailStreams =
             new Dictionary<uint, MineFlayerTrailStream>();
         private readonly List<uint> mineFlayerTrailStreamRemovals = new List<uint>();
-        private MineFlayerTrailResources mineFlayerTrailClientResource;
-        private int mineFlayerTrailStreamErrors;
 
         private void PublishMineFlayerTrailCapture(MineFlayerTrailCapture capture)
         {
@@ -43,13 +47,13 @@ namespace EtgMultiplayer
                 return;
             }
             MineFlayerTrailWire.Frame complete;
-            if (!mineFlayerTrailReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out complete)) return;
+            if (!mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out complete)) return;
             if (complete.Ended) { DisposeMineFlayerTrailStream(complete.ProjectileId); return; }
             if (!mineFlayerTrailStreams.ContainsKey(complete.ProjectileId))
             {
                 if (mineFlayerTrailStreams.Count >= 256)
                 {
-                    mineFlayerTrailReplay.Retire(complete.ProjectileId);
+                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(complete.ProjectileId);
                     MineFlayerTrailStreamFailed("Mine Flayer trail view capacity");
                     return;
                 }
@@ -66,7 +70,7 @@ namespace EtgMultiplayer
             }
             float now = Time.unscaledTime;
             if (!MineFlayerTrailWire.Finite(now) || now < 0) return;
-            mineFlayerTrailReplay.Expire(now);
+            mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Expire(now);
             bool ready = CanCreateEnemyDummies();
             mineFlayerTrailStreamRemovals.Clear();
             foreach (var pair in mineFlayerTrailStreams)
@@ -77,11 +81,11 @@ namespace EtgMultiplayer
                 float received;
                 if (projectilesState.removedProjectileIds.Contains(id))
                 {
-                    mineFlayerTrailReplay.Retire(id);
+                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
                     mineFlayerTrailStreamRemovals.Add(id);
                     continue;
                 }
-                if (!mineFlayerTrailReplay.TryGet(id, out frame, out received))
+                if (!mineFlayerTrailTransportTailState.mineFlayerTrailReplay.TryGet(id, out frame, out received))
                 {
                     HideMineFlayerTrailStream(stream);
                     if (stream.State == null) mineFlayerTrailStreamRemovals.Add(id);
@@ -99,7 +103,7 @@ namespace EtgMultiplayer
                     // Once bound, losing that exact replica is terminal.
                     if (stream.State != null)
                     {
-                        mineFlayerTrailReplay.Retire(id);
+                        mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
                         mineFlayerTrailStreamRemovals.Add(id);
                     }
                     continue;
@@ -110,7 +114,7 @@ namespace EtgMultiplayer
                     || (stream.State != null && (!object.ReferenceEquals(stream.State, state)
                         || !object.ReferenceEquals(stream.Projectile, state.projectile))))
                 {
-                    mineFlayerTrailReplay.Retire(id);
+                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
                     mineFlayerTrailStreamRemovals.Add(id);
                     continue;
                 }
@@ -124,27 +128,27 @@ namespace EtgMultiplayer
                             throw new InvalidOperationException("Mine Flayer trail owner identity mismatch");
                         AIActor template = ResolveEnemyTemplate(state.owner);
                         if (template == null) continue;
-                        if (mineFlayerTrailClientResource == null)
-                            mineFlayerTrailClientResource = new MineFlayerTrailResources(template);
+                        if (mineFlayerTrailTransportTailState.mineFlayerTrailClientResource == null)
+                            mineFlayerTrailTransportTailState.mineFlayerTrailClientResource = new MineFlayerTrailResources(template);
                         AIBulletBank bank = template.bulletBank;
                         if (bank == null || bank.Bullets == null || state.template >= bank.Bullets.Count
                             || bank.Bullets[state.template] == null || bank.Bullets[state.template].Name != "bounce"
                             || bank.Bullets[state.template].BulletObject == null
                             || bank.Bullets[state.template].BulletObject.GetComponent<Projectile>()
-                                != mineFlayerTrailClientResource.Template)
+                                != mineFlayerTrailTransportTailState.mineFlayerTrailClientResource.Template)
                             throw new InvalidOperationException("Mine Flayer trail projectile template mismatch");
                         stream.State = state;
                         stream.Projectile = state.projectile;
                     }
                     if (stream.Drawn == frame.Sequence) continue;
-                    if (stream.View == null) stream.View = new MineFlayerTrailVisual(mineFlayerTrailClientResource);
+                    if (stream.View == null) stream.View = new MineFlayerTrailVisual(mineFlayerTrailTransportTailState.mineFlayerTrailClientResource);
                     if (!stream.View.Apply(frame.Mesh))
                         throw new InvalidOperationException("Mine Flayer trail view rejected complete frame");
                     stream.Drawn = frame.Sequence;
                 }
                 catch (Exception error)
                 {
-                    mineFlayerTrailReplay.Retire(id);
+                    mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
                     mineFlayerTrailStreamRemovals.Add(id);
                     MineFlayerTrailStreamFailed(error);
                 }
@@ -154,7 +158,7 @@ namespace EtgMultiplayer
 
         private void MineFlayerTrailStreamFailed(object error)
         {
-            if (++mineFlayerTrailStreamErrors <= 8)
+            if (++mineFlayerTrailTransportTailState.mineFlayerTrailStreamErrors <= 8)
                 try { LogBoth("Mine Flayer trail replay failed: " + error); } catch { }
         }
 
@@ -177,7 +181,7 @@ namespace EtgMultiplayer
         {
             // The existing projectile tombstone also rejects packets if the
             // bounded replay ordering table is already full.
-            if (mineFlayerTrailReplay.Contains(id)) mineFlayerTrailReplay.Retire(id);
+            if (mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Contains(id)) mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Retire(id);
             DisposeMineFlayerTrailStream(id);
         }
 
@@ -186,10 +190,10 @@ namespace EtgMultiplayer
             foreach (MineFlayerTrailStream stream in mineFlayerTrailStreams.Values)
                 if (stream.View != null) stream.View.Dispose();
             mineFlayerTrailStreams.Clear();
-            mineFlayerTrailReplay.Clear();
+            mineFlayerTrailTransportTailState.mineFlayerTrailReplay.Clear();
             mineFlayerTrailStreamRemovals.Clear();
-            mineFlayerTrailClientResource = null;
-            mineFlayerTrailStreamErrors = 0;
+            mineFlayerTrailTransportTailState.mineFlayerTrailClientResource = null;
+            mineFlayerTrailTransportTailState.mineFlayerTrailStreamErrors = 0;
         }
     }
 }

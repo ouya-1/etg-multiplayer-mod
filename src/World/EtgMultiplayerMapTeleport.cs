@@ -33,7 +33,6 @@ namespace EtgMultiplayer
             AccessTools.Method(typeof(Minimap), "UpdateTeleporterIconForRoom", new Type[] { typeof(RoomHandler) });
 
         private static FieldInfo mapTeleportTargetField;
-        private bool mapTeleportHooksInstalled;
 
         // 客户端：在途请求（同时最多一笔）。
         private readonly MapTeleportRequest mapTeleportRequest = new MapTeleportRequest();
@@ -49,16 +48,16 @@ namespace EtgMultiplayer
         private float mapTeleportArrivalUntil;
 
         // 只读诊断计数（有界；进 diag 行）。
-        private long mapTeleportRequestsSent, mapTeleportRequestRetries;
+        private long mapTeleportRequestRetries;
         private long mapTeleportGranted, mapTeleportRejected, mapTeleportTimeouts;
-        private long mapTeleportExecuted, mapTeleportVisitedRefused, mapTeleportStaleVerdicts;
+        private long mapTeleportExecuted, mapTeleportStaleVerdicts;
         private long mapTeleportBlocked, mapTeleportCancelled;
 
         // ---------------------------------------------------------------- 挂点
 
         private void InstallMapTeleportHooks(Harmony harmony)
         {
-            if (mapTeleportHooksInstalled) return;
+            if (mapTeleportTail.mapTeleportHooksInstalled) return;
             MethodInfo attempt = AccessTools.Method(typeof(MinimapUIController), "AttemptTeleport");
             if (attempt == null)
             {
@@ -71,7 +70,7 @@ namespace EtgMultiplayer
                     | System.Reflection.BindingFlags.Static)));
             mapTeleportTargetField = AccessTools.Field(typeof(MinimapUIController),
                 "m_currentTeleportTarget");
-            mapTeleportHooksInstalled = true;
+            mapTeleportTail.mapTeleportHooksInstalled = true;
             InstallMinimapDockDropHooks(harmony);
             InstallMinimapCoopHooks(harmony);
             LogBoth("Map teleport hooks applied (visited-only + host room check, fail closed).");
@@ -123,7 +122,7 @@ namespace EtgMultiplayer
             if (!CanDispatchMapTeleport(target, out players))
             {
                 if (target != null && (!target.RevealedOnMap || !target.TeleportersActive))
-                    mapTeleportVisitedRefused++;
+                    mapTeleportTail.mapTeleportVisitedRefused++;
                 else mapTeleportBlocked++;
                 return;
             }
@@ -143,7 +142,7 @@ namespace EtgMultiplayer
             // `SendWorldPacket` 是 void：会话闸门挡掉时内部计入 `worldPacketsDroppedNoSession`，
             // 这里照发不误 —— 重发节奏由 attempts/nextAt 驱动，超时自然放弃（fail closed）。
             SendWorldPacket(packet, manualPeer);
-            mapTeleportRequestsSent++;
+            mapTeleportTail.mapTeleportRequestsSent++;
             if (mapTeleportRequest.Attempts > 0) mapTeleportRequestRetries++;
             mapTeleportRequest.RecordSend(Time.unscaledTime);
         }
@@ -410,19 +409,27 @@ namespace EtgMultiplayer
 
         private string DescribeMapTeleport()
         {
-            mapTeleportDiagScratch.Length = 0;
-            mapTeleportDiagScratch.Append("maptp=");
-            mapTeleportDiagScratch
+            mapTeleportTail.mapTeleportDiagScratch.Length = 0;
+            mapTeleportTail.mapTeleportDiagScratch.Append("maptp=");
+            mapTeleportTail.mapTeleportDiagScratch
                 .Append(mapTeleportExecuted).Append('/').Append(mapTeleportGranted)
                 .Append('/').Append(mapTeleportRejected).Append('/').Append(mapTeleportTimeouts)
-                .Append('/').Append(mapTeleportVisitedRefused).Append('/').Append(mapTeleportStaleVerdicts)
-                .Append('/').Append(mapTeleportRequestsSent).Append('/').Append(mapTeleportRequestRetries)
+                .Append('/').Append(mapTeleportTail.mapTeleportVisitedRefused).Append('/').Append(mapTeleportStaleVerdicts)
+                .Append('/').Append(mapTeleportTail.mapTeleportRequestsSent).Append('/').Append(mapTeleportRequestRetries)
                 .Append(" maptpBlocked=").Append(mapTeleportBlocked)
                 .Append(" maptpCancelled=").Append(mapTeleportCancelled);
-            return mapTeleportDiagScratch.ToString();
+            return mapTeleportTail.mapTeleportDiagScratch.ToString();
         }
 
-        private readonly StringBuilder mapTeleportDiagScratch = new StringBuilder(80);
+        private sealed class MapTeleportTailState
+        {
+            internal bool mapTeleportHooksInstalled;
+            internal long mapTeleportRequestsSent;
+            internal long mapTeleportVisitedRefused;
+            internal readonly StringBuilder mapTeleportDiagScratch = new StringBuilder(80);
+        }
+
+        private readonly MapTeleportTailState mapTeleportTail = new MapTeleportTailState();
 
         private static void TeleporterTeammateActivatePostfix(TeleporterController __instance)
         {

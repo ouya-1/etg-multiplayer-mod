@@ -120,13 +120,20 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, HostRocket> hostRockets = new Dictionary<int, HostRocket>();
         private readonly Dictionary<int, RocketVisual> rocketVisuals = new Dictionary<int, RocketVisual>();
         private readonly Dictionary<int, RocketEnd> rocketEnds = new Dictionary<int, RocketEnd>();
-        private readonly List<KeyValuePair<int, HostRocket>> hostRocketTick = new List<KeyValuePair<int, HostRocket>>();
-        private readonly List<KeyValuePair<int, RocketVisual>> rocketVisualTick = new List<KeyValuePair<int, RocketVisual>>();
-        private readonly List<KeyValuePair<int, RocketEnd>> rocketEndTick = new List<KeyValuePair<int, RocketEnd>>();
+        private sealed class RocketSyncTailState
+        {
+            internal readonly List<KeyValuePair<int, HostRocket>> hostRocketTick = new List<KeyValuePair<int, HostRocket>>();
+            internal readonly List<KeyValuePair<int, RocketVisual>> rocketVisualTick = new List<KeyValuePair<int, RocketVisual>>();
+            internal readonly List<KeyValuePair<int, RocketEnd>> rocketEndTick = new List<KeyValuePair<int, RocketEnd>>();
+            internal int nextRocketId = 1;
+            internal float rocketSendTimer;
+            internal readonly Stack<tk2dSprite> teammateShotVisualPool = new Stack<tk2dSprite>();
+            internal readonly Stack<tk2dSprite> neutralShotVisualPool = new Stack<tk2dSprite>();
+        }
+
+        private readonly RocketSyncTailState rocketSyncTailState = new RocketSyncTailState();
         private readonly HashSet<int> completedRocketIds = new HashSet<int>();
         private readonly SceneAssetCache<RocketTemplateKey, SkyRocket> rocketTemplates = new SceneAssetCache<RocketTemplateKey, SkyRocket>();
-        private int nextRocketId = 1;
-        private float rocketSendTimer;
         private long rocketLandingsApplied, rocketMissingLandingVisuals, rocketEndTimeouts;
         private readonly List<RocketEnd> rocketVisualRetries = new List<RocketEnd>();
 
@@ -153,7 +160,7 @@ namespace EtgMultiplayer
             HostRocket entry = new HostRocket();
             entry.rocket = rocket;
             entry.frame.scale = Vector2.one;
-            entry.frame.id = plugin.nextRocketId++;
+            entry.frame.id = plugin.rocketSyncTailState.nextRocketId++;
             entry.frame.template = prefab.name;
             entry.frame.ownerGuid = "";
             float nearest = float.MaxValue;
@@ -492,22 +499,22 @@ namespace EtgMultiplayer
             try { TickActiveRocketSync(dt, ready); }
             finally
             {
-                hostRocketTick.Clear();
-                rocketVisualTick.Clear();
-                rocketEndTick.Clear();
+                rocketSyncTailState.hostRocketTick.Clear();
+                rocketSyncTailState.rocketVisualTick.Clear();
+                rocketSyncTailState.rocketEndTick.Clear();
             }
         }
 
         private void TickActiveRocketSync(float dt, bool ready)
         {
-            if (ready) rocketSendTimer -= dt;
+            if (ready) rocketSyncTailState.rocketSendTimer -= dt;
             if (!IsClient)
             {
-                if (ready && rocketSendTimer <= 0f)
+                if (ready && rocketSyncTailState.rocketSendTimer <= 0f)
                 {
-                    rocketSendTimer = 0.05f;
-                    foreach (KeyValuePair<int, HostRocket> pair in hostRockets) hostRocketTick.Add(pair);
-                    foreach (KeyValuePair<int, HostRocket> pair in hostRocketTick)
+                    rocketSyncTailState.rocketSendTimer = 0.05f;
+                    foreach (KeyValuePair<int, HostRocket> pair in hostRockets) rocketSyncTailState.hostRocketTick.Add(pair);
+                    foreach (KeyValuePair<int, HostRocket> pair in rocketSyncTailState.hostRocketTick)
                     {
                         HostRocket entry = pair.Value;
                         if (entry.rocket == null)
@@ -525,13 +532,13 @@ namespace EtgMultiplayer
                     }
                 }
                 if (rocketEnds.Count == 0) return;
-                foreach (KeyValuePair<int, RocketEnd> pair in rocketEnds) rocketEndTick.Add(pair);
-                foreach (KeyValuePair<int, RocketEnd> pair in rocketEndTick) SendRocketEnd(pair.Value);
+                foreach (KeyValuePair<int, RocketEnd> pair in rocketEnds) rocketSyncTailState.rocketEndTick.Add(pair);
+                foreach (KeyValuePair<int, RocketEnd> pair in rocketSyncTailState.rocketEndTick) SendRocketEnd(pair.Value);
                 return;
             }
             if (ready)
-                foreach (KeyValuePair<int, RocketVisual> pair in rocketVisuals) rocketVisualTick.Add(pair);
-            foreach (KeyValuePair<int, RocketVisual> pair in rocketVisualTick)
+                foreach (KeyValuePair<int, RocketVisual> pair in rocketVisuals) rocketSyncTailState.rocketVisualTick.Add(pair);
+            foreach (KeyValuePair<int, RocketVisual> pair in rocketSyncTailState.rocketVisualTick)
             {
                 RocketVisual visual = pair.Value;
                 if (Time.unscaledTime - visual.receivedAt > 2f) { DestroyRocketVisual(pair.Key); continue; }
@@ -551,8 +558,8 @@ namespace EtgMultiplayer
                 else ApplyRocketLandingVisual(pending.frame, recovered);
             }
             if (rocketEnds.Count == 0) return;
-            foreach (KeyValuePair<int, RocketEnd> pair in rocketEnds) rocketEndTick.Add(pair);
-            foreach (KeyValuePair<int, RocketEnd> pair in rocketEndTick)
+            foreach (KeyValuePair<int, RocketEnd> pair in rocketEnds) rocketSyncTailState.rocketEndTick.Add(pair);
+            foreach (KeyValuePair<int, RocketEnd> pair in rocketSyncTailState.rocketEndTick)
             {
                 RocketEnd end = pair.Value;
                 // Allow an immediate landing through the same receive batch (including
@@ -580,7 +587,6 @@ namespace EtgMultiplayer
         }
 
         private const int TeammateShotVisualPoolCapacity = 256;
-        private readonly Stack<tk2dSprite> teammateShotVisualPool = new Stack<tk2dSprite>();
 
         private static void ConfigureRocketSprite(tk2dSprite sprite, tk2dBaseSprite source)
         {
@@ -617,9 +623,9 @@ namespace EtgMultiplayer
         {
             if (source == null) return null;
             UnityEngine.SceneManagement.Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            while (teammateShotVisualPool.Count > 0)
+            while (rocketSyncTailState.teammateShotVisualPool.Count > 0)
             {
-                tk2dSprite pooled = teammateShotVisualPool.Pop();
+                tk2dSprite pooled = rocketSyncTailState.teammateShotVisualPool.Pop();
                 if (pooled == null || pooled.gameObject == null || pooled.renderer == null
                     || pooled.GetComponent<MeshFilter>() == null
                     || pooled.gameObject.scene != activeScene)
@@ -648,14 +654,13 @@ namespace EtgMultiplayer
         }
 
         private const int NeutralShotVisualPoolCapacity = 128;
-        private readonly Stack<tk2dSprite> neutralShotVisualPool = new Stack<tk2dSprite>();
 
         private tk2dSprite AcquireNeutralTeammateShotVisual(string name)
         {
             UnityEngine.SceneManagement.Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            while (neutralShotVisualPool.Count > 0)
+            while (rocketSyncTailState.neutralShotVisualPool.Count > 0)
             {
-                tk2dSprite pooled = neutralShotVisualPool.Pop();
+                tk2dSprite pooled = rocketSyncTailState.neutralShotVisualPool.Pop();
                 if (pooled == null || pooled.gameObject == null || pooled.renderer == null
                     || pooled.GetComponent<MeshFilter>() == null
                     || pooled.gameObject.scene != activeScene)
@@ -686,22 +691,22 @@ namespace EtgMultiplayer
             if (visual == null) return;
             if (shot.neutralVisual)
             {
-                if (visual.gameObject != null && neutralShotVisualPool.Count < NeutralShotVisualPoolCapacity)
+                if (visual.gameObject != null && rocketSyncTailState.neutralShotVisualPool.Count < NeutralShotVisualPoolCapacity)
                 {
                     if (visual.renderer != null) visual.renderer.enabled = false;
                     visual.gameObject.SetActive(false);
-                    neutralShotVisualPool.Push(visual);
+                    rocketSyncTailState.neutralShotVisualPool.Push(visual);
                     return;
                 }
                 if (visual.gameObject != null) EnqueueDeferredShotDestroy(visual.gameObject);
                 return;
             }
             if (!shot.neutralVisual && visual.gameObject != null
-                && teammateShotVisualPool.Count < TeammateShotVisualPoolCapacity)
+                && rocketSyncTailState.teammateShotVisualPool.Count < TeammateShotVisualPoolCapacity)
             {
                 if (visual.renderer != null) visual.renderer.enabled = false;
                 visual.gameObject.SetActive(false);
-                teammateShotVisualPool.Push(visual);
+                rocketSyncTailState.teammateShotVisualPool.Push(visual);
                 return;
             }
             if (visual.gameObject != null) EnqueueDeferredShotDestroy(visual.gameObject);
@@ -709,14 +714,14 @@ namespace EtgMultiplayer
 
         private void ClearTeammateShotVisualPool()
         {
-            while (teammateShotVisualPool.Count > 0)
+            while (rocketSyncTailState.teammateShotVisualPool.Count > 0)
             {
-                tk2dSprite visual = teammateShotVisualPool.Pop();
+                tk2dSprite visual = rocketSyncTailState.teammateShotVisualPool.Pop();
                 if (visual != null && visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
             }
-            while (neutralShotVisualPool.Count > 0)
+            while (rocketSyncTailState.neutralShotVisualPool.Count > 0)
             {
-                tk2dSprite visual = neutralShotVisualPool.Pop();
+                tk2dSprite visual = rocketSyncTailState.neutralShotVisualPool.Pop();
                 if (visual != null && visual.gameObject != null) UnityEngine.Object.Destroy(visual.gameObject);
             }
         }
@@ -822,8 +827,8 @@ namespace EtgMultiplayer
             rocketVisualRetries.Clear();
             completedRocketIds.Clear();
             rocketTemplates.Clear();
-            rocketSendTimer = 0f;
-            nextRocketId = 1;
+            rocketSyncTailState.rocketSendTimer = 0f;
+            rocketSyncTailState.nextRocketId = 1;
         }
     }
 }

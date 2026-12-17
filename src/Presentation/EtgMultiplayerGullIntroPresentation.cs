@@ -12,9 +12,14 @@ namespace EtgMultiplayer
         private const float GullIntroDelayedLandSeconds = 0.8f;
         private const float GullIntroVoiceMaximumSeconds = 40f;
         private readonly Dictionary<GatlingGullIntroDoer, byte> gullDispatchedPhases = new Dictionary<GatlingGullIntroDoer, byte>();
-        private readonly Dictionary<int, GullIntroVoice> gullIntroVoices = new Dictionary<int, GullIntroVoice>();
-        private int gullIntroVoicesCreated, gullIntroLandingShakes;
-        private bool gullIntroErrorLogged;
+
+        private sealed class GullIntroPresentationTailState
+        {
+            internal readonly Dictionary<int, GullIntroVoice> gullIntroVoices = new Dictionary<int, GullIntroVoice>();
+            internal int gullIntroVoicesCreated, gullIntroLandingShakes;
+            internal bool gullIntroErrorLogged;
+        }
+        private readonly GullIntroPresentationTailState gullIntroTail = new GullIntroPresentationTailState();
 
         private sealed class GullIntroVoice
         {
@@ -61,7 +66,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || frame == null || !IsGullIntroActor(actor) || (frame.flags & 9) != 9) return;
             GullIntroVoice voice;
-            if (!gullIntroVoices.TryGetValue(frame.id, out voice))
+            if (!gullIntroTail.gullIntroVoices.TryGetValue(frame.id, out voice))
             {
                 try { voice = CreateGullIntroVoice(frame.id, actor); }
                 catch (Exception error) { GullIntroLogError("voice creation failed id=" + frame.id + ": " + error.Message); return; }
@@ -111,9 +116,9 @@ namespace EtgMultiplayer
                 return null;
             }
             GullIntroVoice voice = new GullIntroVoice { id = id, go = sprite.gameObject, animator = animator, createdAt = Time.unscaledTime };
-            gullIntroVoices[id] = voice;
-            gullIntroVoicesCreated++;
-            LogBoth("GULL INTRO voice created id=" + id + " clip=" + source.DefaultClipId + " total=" + gullIntroVoicesCreated);
+            gullIntroTail.gullIntroVoices[id] = voice;
+            gullIntroTail.gullIntroVoicesCreated++;
+            LogBoth("GULL INTRO voice created id=" + id + " clip=" + source.DefaultClipId + " total=" + gullIntroTail.gullIntroVoicesCreated);
             return voice;
         }
 
@@ -139,8 +144,8 @@ namespace EtgMultiplayer
                     if (intro != null && intro.landingShakeSettings != null && GameManager.Instance != null && GameManager.Instance.MainCameraController != null)
                     {
                         GameManager.Instance.MainCameraController.DoScreenShake(intro.landingShakeSettings, null);
-                        gullIntroLandingShakes++;
-                        LogBoth("GULL INTRO landing shake replayed id=" + voice.id + " phase=" + phase + " total=" + gullIntroLandingShakes);
+                        gullIntroTail.gullIntroLandingShakes++;
+                        LogBoth("GULL INTRO landing shake replayed id=" + voice.id + " phase=" + phase + " total=" + gullIntroTail.gullIntroLandingShakes);
                     }
                     break;
                 case 10:
@@ -172,7 +177,7 @@ namespace EtgMultiplayer
 
         private void PumpGullIntroVoices()
         {
-            foreach (GullIntroVoice voice in gullIntroVoices.Values)
+            foreach (GullIntroVoice voice in gullIntroTail.gullIntroVoices.Values)
             {
                 if (voice.animator == null) continue;
                 if (voice.delayedLandAt > 0f && Time.unscaledTime >= voice.delayedLandAt)
@@ -187,26 +192,26 @@ namespace EtgMultiplayer
         private void FinishGullIntroPresentation(int id)
         {
             GullIntroVoice voice;
-            if (!gullIntroVoices.TryGetValue(id, out voice)) return;
-            gullIntroVoices.Remove(id);
+            if (!gullIntroTail.gullIntroVoices.TryGetValue(id, out voice)) return;
+            gullIntroTail.gullIntroVoices.Remove(id);
             if (voice.go != null) UnityEngine.Object.Destroy(voice.go);
             LogBoth("GULL INTRO voice finished id=" + id + " phase=" + voice.phase);
         }
 
         private void ClearGullIntroPresentation()
         {
-            foreach (int id in new List<int>(gullIntroVoices.Keys)) FinishGullIntroPresentation(id);
+            foreach (int id in new List<int>(gullIntroTail.gullIntroVoices.Keys)) FinishGullIntroPresentation(id);
             gullDispatchedPhases.Clear();
             bossIntroPhaseSeen.Clear();
-            LogBoth("GULL INTRO summary voices=" + gullIntroVoicesCreated + " shakes=" + gullIntroLandingShakes);
-            gullIntroVoicesCreated = gullIntroLandingShakes = 0;
-            gullIntroErrorLogged = false;
+            LogBoth("GULL INTRO summary voices=" + gullIntroTail.gullIntroVoicesCreated + " shakes=" + gullIntroTail.gullIntroLandingShakes);
+            gullIntroTail.gullIntroVoicesCreated = gullIntroTail.gullIntroLandingShakes = 0;
+            gullIntroTail.gullIntroErrorLogged = false;
         }
 
         private void GullIntroLogError(string message)
         {
-            if (gullIntroErrorLogged) return;
-            gullIntroErrorLogged = true;
+            if (gullIntroTail.gullIntroErrorLogged) return;
+            gullIntroTail.gullIntroErrorLogged = true;
             LogBoth("GULL INTRO error: " + message);
         }
     }

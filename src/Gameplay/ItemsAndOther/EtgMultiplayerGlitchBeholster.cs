@@ -29,10 +29,15 @@ namespace EtgMultiplayer
     // src/EtgMultiplayerBeholsterCharge.cs（主树版本为权威）、不引用旁支 wip/84-scream2。
     public partial class EtgMultiplayerPlugin
     {
-        private int glitchBeholsterBodies;
-        private int glitchBeholsterRooms;
-        private int glitchBeholsterFailures;
-        private int glitchBeholsterLogged;
+        private sealed class GlitchBeholsterTailState
+        {
+            public int glitchBeholsterBodies;
+            public int glitchBeholsterRooms;
+            public int glitchBeholsterFailures;
+            public int glitchBeholsterLogged;
+        }
+
+        private readonly GlitchBeholsterTailState glitchBeholsterTailState = new GlitchBeholsterTailState();
 
         // 由复制体创建尾部调用：src/EtgMultiplayerMod.cs:2563（RestoreReplicaNativeVisuals 之后 1 行；
         // #93 合入 0522972 后由 sisyphus 放行，离线门报 call-site=wired；上下文见 PREREG §4.3）。
@@ -85,13 +90,13 @@ namespace EtgMultiplayer
                 if (manager != null && manager.Dungeon != null && !manager.Dungeon.IsGlitchDungeon)
                 {
                     manager.Dungeon.IsGlitchDungeon = true;
-                    glitchBeholsterRooms++;
+                    glitchBeholsterTailState.glitchBeholsterRooms++;
                 }
 
-                glitchBeholsterBodies++;
-                if (glitchBeholsterLogged < 8)
+                glitchBeholsterTailState.glitchBeholsterBodies++;
+                if (glitchBeholsterTailState.glitchBeholsterLogged < 8)
                 {
-                    glitchBeholsterLogged++;
+                    glitchBeholsterTailState.glitchBeholsterLogged++;
                     LogBoth("glitch beholster replica material id=" + state.wireId + " guid=" + state.guid
                         + " sprite=" + sprite.name + " shader=" + shader.name);
                 }
@@ -104,8 +109,8 @@ namespace EtgMultiplayer
 
         private void NoteGlitchBeholsterSkipped(EnemyState state, string reason)
         {
-            glitchBeholsterFailures++;
-            if (glitchBeholsterFailures <= 8)
+            glitchBeholsterTailState.glitchBeholsterFailures++;
+            if (glitchBeholsterTailState.glitchBeholsterFailures <= 8)
             {
                 LogBoth("glitch beholster replica visual skipped: " + reason
                     + " id=" + (state == null ? 0 : state.wireId)

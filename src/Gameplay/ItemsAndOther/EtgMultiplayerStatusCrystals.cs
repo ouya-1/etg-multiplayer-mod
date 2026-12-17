@@ -31,12 +31,17 @@ namespace EtgMultiplayer
             new Dictionary<GameObject, StatusCrystalHost>();
         private readonly Dictionary<uint, StatusCrystalClient> statusCrystalClient =
             new Dictionary<uint, StatusCrystalClient>();
-        private readonly List<StatusCrystalsWire.Record> statusCrystalQueue =
-            new List<StatusCrystalsWire.Record>();
-        private readonly List<GameObject> statusCrystalGone = new List<GameObject>();
-        private uint statusCrystalNextInstance;
-        private uint statusCrystalSequence;
-        private float statusCrystalSampleTimer;
+        private sealed class StatusCrystalsTailState
+        {
+            internal readonly List<StatusCrystalsWire.Record> statusCrystalQueue =
+                new List<StatusCrystalsWire.Record>();
+            internal readonly List<GameObject> statusCrystalGone = new List<GameObject>();
+            internal uint statusCrystalNextInstance;
+            internal uint statusCrystalSequence;
+            internal float statusCrystalSampleTimer;
+        }
+
+        private readonly StatusCrystalsTailState statusCrystalsTailState = new StatusCrystalsTailState();
 
         private static GameObject[][] StatusCrystalResources()
         {
@@ -114,7 +119,7 @@ namespace EtgMultiplayer
             crystal.record.enemyId = (ushort)enemyId;
             crystal.record.kind = kind;
             crystal.record.resource = (byte)resource;
-            crystal.record.instance = ++plugin.statusCrystalNextInstance;
+            crystal.record.instance = ++plugin.statusCrystalsTailState.statusCrystalNextInstance;
             crystal.record.rotationW = 1f;
             plugin.statusCrystalHost.Add(instance, crystal);
             return instance;
@@ -144,7 +149,7 @@ namespace EtgMultiplayer
         private void CaptureStatusCrystal(StatusCrystalHost crystal)
         {
             StatusCrystalsWire.Record record = crystal.record;
-            record.sequence = ++statusCrystalSequence;
+            record.sequence = ++statusCrystalsTailState.statusCrystalSequence;
             record.hostFrame = (uint)Time.frameCount;
             DebrisObject debris = crystal.instance != null ? crystal.instance.GetComponent<DebrisObject>() : null;
             bool detached = debris != null && debris.HasBeenTriggered;
@@ -191,7 +196,7 @@ namespace EtgMultiplayer
             }
             crystal.captured = true;
             crystal.record = record;
-            statusCrystalQueue.Add(record);
+            statusCrystalsTailState.statusCrystalQueue.Add(record);
         }
 
         private void TickStatusCrystals(float deltaTime)
@@ -199,32 +204,32 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             if (hosting)
             {
-                statusCrystalSampleTimer -= deltaTime;
-                if (statusCrystalSampleTimer <= 0f)
+                statusCrystalsTailState.statusCrystalSampleTimer -= deltaTime;
+                if (statusCrystalsTailState.statusCrystalSampleTimer <= 0f)
                 {
-                    statusCrystalSampleTimer = 0.05f;
+                    statusCrystalsTailState.statusCrystalSampleTimer = 0.05f;
                     foreach (KeyValuePair<GameObject, StatusCrystalHost> kv in statusCrystalHost)
                     {
                         StatusCrystalHost crystal = kv.Value;
                         if (!crystal.captured)
                         {
                             if (kv.Key == null || !enemyStates.ContainsKey(crystal.record.enemyId))
-                                statusCrystalGone.Add(kv.Key);
+                                statusCrystalsTailState.statusCrystalGone.Add(kv.Key);
                             continue;
                         }
                         CaptureStatusCrystal(crystal);
                         if (crystal.record.phase == StatusCrystalPhase.Gone)
-                            statusCrystalGone.Add(kv.Key);
+                            statusCrystalsTailState.statusCrystalGone.Add(kv.Key);
                     }
-                    foreach (GameObject instance in statusCrystalGone) statusCrystalHost.Remove(instance);
-                    statusCrystalGone.Clear();
+                    foreach (GameObject instance in statusCrystalsTailState.statusCrystalGone) statusCrystalHost.Remove(instance);
+                    statusCrystalsTailState.statusCrystalGone.Clear();
                 }
-                while (statusCrystalQueue.Count > 0)
+                while (statusCrystalsTailState.statusCrystalQueue.Count > 0)
                 {
-                    int count = Math.Min(StatusCrystalsWire.MaxRecords, statusCrystalQueue.Count);
-                    if (!BroadcastWorldPacket(StatusCrystalsWire.Build(statusCrystalQueue, 0, count,
+                    int count = Math.Min(StatusCrystalsWire.MaxRecords, statusCrystalsTailState.statusCrystalQueue.Count);
+                    if (!BroadcastWorldPacket(StatusCrystalsWire.Build(statusCrystalsTailState.statusCrystalQueue, 0, count,
                         ProtocolRevision))) break;
-                    statusCrystalQueue.RemoveRange(0, count);
+                    statusCrystalsTailState.statusCrystalQueue.RemoveRange(0, count);
                 }
             }
             else
@@ -363,11 +368,11 @@ namespace EtgMultiplayer
             }
             statusCrystalClient.Clear();
             statusCrystalHost.Clear();
-            statusCrystalQueue.Clear();
-            statusCrystalGone.Clear();
-            statusCrystalNextInstance = 0;
-            statusCrystalSequence = 0;
-            statusCrystalSampleTimer = 0f;
+            statusCrystalsTailState.statusCrystalQueue.Clear();
+            statusCrystalsTailState.statusCrystalGone.Clear();
+            statusCrystalsTailState.statusCrystalNextInstance = 0;
+            statusCrystalsTailState.statusCrystalSequence = 0;
+            statusCrystalsTailState.statusCrystalSampleTimer = 0f;
         }
     }
 }

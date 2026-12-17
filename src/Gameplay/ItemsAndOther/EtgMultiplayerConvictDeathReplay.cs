@@ -19,10 +19,19 @@ namespace EtgMultiplayer
         // So the client plays the death show itself, then runs the native ending coroutine with only
         // those three writes fenced - the same shape #110 proved for GuidePastController, with the
         // boss transform threaded through because line 346 positions Baldo at it.
-        private long convictDeathShows;
-        private long convictEndingRefusals;
-        private long convictReplayCompletions;
-        private bool convictReplayHooksInstalled;
+        private sealed class ConvictDeathReplayTailState
+        {
+            internal long convictDeathShows;
+            internal long convictEndingRefusals;
+            internal long convictReplayCompletions;
+            internal bool convictReplayHooksInstalled;
+            internal long convictEndingReplays;
+            internal long convictEndingAuthorityWritesBlocked;
+            internal long convictEndingAborted;
+            internal float convictReplayProbeAt;
+        }
+
+        private readonly ConvictDeathReplayTailState convictDeathReplayTailState = new ConvictDeathReplayTailState();
 
         private sealed class ConvictEndingReplayLease
         {
@@ -54,11 +63,7 @@ namespace EtgMultiplayer
 
         private ConvictEndingReplayLease convictEndingReplay;
         private int convictEndingMoveNextDepth;
-        private long convictEndingReplays;
-        private long convictEndingAuthorityWritesBlocked;
         private long convictEndingCompleted;
-        private long convictEndingAborted;
-        private float convictReplayProbeAt;
         private static readonly MethodInfo ConvictEndingRoutine = typeof(ConvictPastController).GetMethod(
             "HandleBossKilled", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -81,7 +86,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(GameStatsManager), "RegisterStatChange",
                 new Type[] { typeof(TrackedStats), typeof(float) }),
                 prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ConvictClientStatWritePrefix"));
-            convictReplayHooksInstalled = true;
+            convictDeathReplayTailState.convictReplayHooksInstalled = true;
         }
 
         // Outside a synchronous client replay MoveNext, no client may enter the native Past ending.
@@ -92,9 +97,9 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || __instance == null) return true;
             if (plugin.convictEndingMoveNextDepth != 0 && plugin.convictEndingReplay != null) return false;
-            plugin.convictEndingRefusals++;
+            plugin.convictDeathReplayTailState.convictEndingRefusals++;
             plugin.LogBoth("convict client ending refused: persistent Past state is host owned; refusals="
-                + plugin.convictEndingRefusals);
+                + plugin.convictDeathReplayTailState.convictEndingRefusals);
             return false;
         }
 
@@ -105,9 +110,9 @@ namespace EtgMultiplayer
 
         private void NoteConvictAuthorityWrite(string name)
         {
-            convictEndingAuthorityWritesBlocked++;
+            convictDeathReplayTailState.convictEndingAuthorityWritesBlocked++;
             LogBoth("convict client ending authority write blocked: " + name
-                + " writes=" + convictEndingAuthorityWritesBlocked);
+                + " writes=" + convictDeathReplayTailState.convictEndingAuthorityWritesBlocked);
         }
 
         public static bool ConvictClientFlagWritePrefix(GungeonFlags flag)
@@ -138,7 +143,7 @@ namespace EtgMultiplayer
         private void ReplayConvictDeathShow(AIActor actor, Component controller, int token)
         {
             if (!IsClient) throw new InvalidOperationException("Convict replay is a client replica path");
-            if (!convictReplayHooksInstalled)
+            if (!convictDeathReplayTailState.convictReplayHooksInstalled)
                 throw new InvalidOperationException("Convict client ending authority guard is not installed");
             // The replica's prefab controller subscribed OnPreDeath in its own Start(). Leaving that
             // subscription would run Object.FindObjectOfType<ConvictPastController>() and enter the
@@ -157,7 +162,7 @@ namespace EtgMultiplayer
 
         private IEnumerator ReplayConvictDeathShowRoutine(AIActor actor, Component controller, int token)
         {
-            convictDeathShows++;
+            convictDeathReplayTailState.convictDeathShows++;
             bool clipStarted = false;
             Vector3 bossPosition = actor != null && actor.transform != null
                 ? actor.transform.position : Vector3.zero;
@@ -187,7 +192,7 @@ namespace EtgMultiplayer
                 LogBoth("convict client death: could not start death clip: " + error.Message);
             }
             LogBoth("convict client death show: token=" + token + " clipStarted=" + (clipStarted ? 1 : 0)
-                + " shows=" + convictDeathShows);
+                + " shows=" + convictDeathReplayTailState.convictDeathShows);
             // Let Unity render the newly selected clip before any observer or wait samples it.
             yield return null;
             float deadline = Time.unscaledTime + 6f;
@@ -205,10 +210,10 @@ namespace EtgMultiplayer
                 clipSeen = true;
                 yield return null;
             }
-            convictReplayCompletions++;
+            convictDeathReplayTailState.convictReplayCompletions++;
             LogBoth("convict client death show complete: token=" + token + " clipSeen=" + (clipSeen ? 1 : 0)
-                + " completions=" + convictReplayCompletions
-                + " endingRefusals=" + convictEndingRefusals);
+                + " completions=" + convictDeathReplayTailState.convictReplayCompletions
+                + " endingRefusals=" + convictDeathReplayTailState.convictEndingRefusals);
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
             ConvictPastController past = UnityEngine.Object.FindObjectOfType<ConvictPastController>();
             if (past == null) LogBoth("convict client ending unavailable: ConvictPastController missing");
@@ -261,10 +266,10 @@ namespace EtgMultiplayer
                 instruction => lease.UnityResumed && ReferenceEquals(lease.ResumedInstruction, instruction),
                 180f, 900f, instruction => instruction is Coroutine);
             convictEndingReplay = lease;
-            convictEndingReplays++;
+            convictDeathReplayTailState.convictEndingReplays++;
             lease.Coroutine = StartCoroutine(RunConvictEndingReplay(lease));
             LogBoth("convict client native ending replay started: writes=host-only replay="
-                + convictEndingReplays + " bossAnchor=" + bossPosition);
+                + convictDeathReplayTailState.convictEndingReplays + " bossAnchor=" + bossPosition);
         }
 
         private IEnumerator RunConvictEndingReplay(ConvictEndingReplayLease lease)
@@ -351,9 +356,9 @@ namespace EtgMultiplayer
             // Bounded progress witness: a native segment that parks the coroutine (the GoToCarPanel
             // wait, the boarding loop, the freeze) is otherwise indistinguishable from a stall in the
             // log. One line every 15 s names the step count and the live scene fields.
-            if (Time.unscaledTime >= convictReplayProbeAt)
+            if (Time.unscaledTime >= convictDeathReplayTailState.convictReplayProbeAt)
             {
-                convictReplayProbeAt = Time.unscaledTime + 15f;
+                convictDeathReplayTailState.convictReplayProbeAt = Time.unscaledTime + 15f;
                 ConvictPastController past = lease.Controller;
                 LogBoth("convict client ending replay progress: steps=" + lease.Driver.Steps
                     + " pending=" + (lease.Driver.Current == null ? "null"
@@ -415,15 +420,15 @@ namespace EtgMultiplayer
             else
             {
                 if (convictEndingReplay == lease) convictEndingReplay = null;
-                convictEndingAborted++;
+                convictDeathReplayTailState.convictEndingAborted++;
                 RestoreConvictEnding(lease);
                 clientEndingReplayAborted = true;
                 TryCompleteClientVictory();
             }
             LogBoth("convict client native ending replay finished: exit=" + exit
                 + " steps=" + lease.Driver.Steps + " settlement=" + (victorySettlementRequested ? 1 : 0)
-                + " blockedWrites=" + convictEndingAuthorityWritesBlocked
-                + " completed=" + convictEndingCompleted + " aborted=" + convictEndingAborted
+                + " blockedWrites=" + convictDeathReplayTailState.convictEndingAuthorityWritesBlocked
+                + " completed=" + convictEndingCompleted + " aborted=" + convictDeathReplayTailState.convictEndingAborted
                 + (lease.Driver.Error == null ? "" : " error=" + lease.Driver.Error.Message));
         }
 

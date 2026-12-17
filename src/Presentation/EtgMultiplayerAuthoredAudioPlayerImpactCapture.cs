@@ -35,21 +35,28 @@ namespace EtgMultiplayer
             internal string token;
         }
 
-        private readonly Dictionary<UnityEngine.Object, PlayerImpactStream> playerImpactStreams
-            = new Dictionary<UnityEngine.Object, PlayerImpactStream>();
+        private sealed class AuthoredAudioPlayerImpactCaptureTailState
+        {
+            internal readonly Dictionary<UnityEngine.Object, PlayerImpactStream> playerImpactStreams
+                = new Dictionary<UnityEngine.Object, PlayerImpactStream>();
+            internal uint playerImpactNextShotId;
+            internal Guid playerImpactCaptureWire;
+            internal uint playerImpactCaptureEpoch;
+            internal int playerImpactCaptureFloor;
+            internal long playerImpactSendOriginChange;
+        }
+        private readonly AuthoredAudioPlayerImpactCaptureTailState impactCaptureTail
+            = new AuthoredAudioPlayerImpactCaptureTailState();
+
         private readonly Queue<PlayerImpactPending> playerImpactSendQueue
             = new Queue<PlayerImpactPending>();
-        private uint playerImpactNextShotId;
         private ushort playerImpactGeneration;
         private bool playerImpactOriginKnown;
-        private Guid playerImpactCaptureWire;
-        private uint playerImpactCaptureEpoch;
-        private int playerImpactCaptureFloor;
         private int playerImpactCaptureSlot;
         private long playerImpactCaptured, playerImpactOwnerRejected, playerImpactOriginRejects;
         private long playerImpactNameRejected;
         private long playerImpactStreamEvicted, playerImpactOrdinalExhausted, playerImpactCaptureFailures;
-        private long playerImpactSendQueueFull, playerImpactSendStale, playerImpactSendOriginChange;
+        private long playerImpactSendQueueFull, playerImpactSendStale;
         private long playerImpactCaptureTicks;
         private static bool playerImpactHooksReady, playerImpactCaptureReady;
         // 自有等价 playback-depth 守卫（O-v3-1：不引用 Capture.cs 私有符号）。
@@ -134,14 +141,14 @@ namespace EtgMultiplayer
             else if (!hosting) return false;
             int slot = IsClient ? mySlot : 0;
             int floor = IsClient ? myFloor : hostFloorCounter;
-            if (playerImpactOriginKnown && playerImpactCaptureWire == wireSessionId
-                && playerImpactCaptureEpoch == sessionEpoch
-                && playerImpactCaptureFloor == floor && playerImpactCaptureSlot == slot) return true;
+            if (playerImpactOriginKnown && impactCaptureTail.playerImpactCaptureWire == wireSessionId
+                && impactCaptureTail.playerImpactCaptureEpoch == sessionEpoch
+                && impactCaptureTail.playerImpactCaptureFloor == floor && playerImpactCaptureSlot == slot) return true;
             PlayerImpactClearCaptureState();
             playerImpactOriginKnown = true;
-            playerImpactCaptureWire = wireSessionId;
-            playerImpactCaptureEpoch = sessionEpoch;
-            playerImpactCaptureFloor = floor;
+            impactCaptureTail.playerImpactCaptureWire = wireSessionId;
+            impactCaptureTail.playerImpactCaptureEpoch = sessionEpoch;
+            impactCaptureTail.playerImpactCaptureFloor = floor;
             playerImpactCaptureSlot = slot;
             playerImpactGeneration = unchecked((ushort)(playerImpactGeneration + 1));
             return true;
@@ -152,9 +159,9 @@ namespace EtgMultiplayer
         {
             int dropped = playerImpactSendQueue.Count;
             playerImpactSendQueue.Clear();
-            playerImpactStreams.Clear();
+            impactCaptureTail.playerImpactStreams.Clear();
             playerImpactOriginKnown = false;
-            if (dropped > 0) playerImpactSendOriginChange += dropped;
+            if (dropped > 0) impactCaptureTail.playerImpactSendOriginChange += dropped;
         }
 
         private void PlayerImpactCaptureImpact(string token, GameObject emitter, Projectile projectile)
@@ -199,22 +206,22 @@ namespace EtgMultiplayer
         private PlayerImpactStream PlayerImpactStreamFor(Projectile projectile)
         {
             PlayerImpactStream stream;
-            if (playerImpactStreams.TryGetValue(projectile, out stream))
+            if (impactCaptureTail.playerImpactStreams.TryGetValue(projectile, out stream))
             {
                 stream.lastSeen = Time.unscaledTime;
                 return stream;
             }
-            if (playerImpactStreams.Count >= PlayerImpactStreamLimit) PlayerImpactEvictStream();
-            if (playerImpactNextShotId == uint.MaxValue)
+            if (impactCaptureTail.playerImpactStreams.Count >= PlayerImpactStreamLimit) PlayerImpactEvictStream();
+            if (impactCaptureTail.playerImpactNextShotId == uint.MaxValue)
             {
                 playerImpactCaptureFailures++;
                 return null;
             }
             stream = new PlayerImpactStream();
-            stream.shotId = ++playerImpactNextShotId;
+            stream.shotId = ++impactCaptureTail.playerImpactNextShotId;
             stream.projectile = projectile;
             stream.lastSeen = Time.unscaledTime;
-            playerImpactStreams[projectile] = stream;
+            impactCaptureTail.playerImpactStreams[projectile] = stream;
             return stream;
         }
 
@@ -222,7 +229,7 @@ namespace EtgMultiplayer
         {
             UnityEngine.Object oldestKey = null;
             float oldest = float.MaxValue;
-            foreach (KeyValuePair<UnityEngine.Object, PlayerImpactStream> pair in playerImpactStreams)
+            foreach (KeyValuePair<UnityEngine.Object, PlayerImpactStream> pair in impactCaptureTail.playerImpactStreams)
             {
                 if (pair.Value == null) continue;
                 if (pair.Value.lastSeen < oldest)
@@ -233,10 +240,10 @@ namespace EtgMultiplayer
             }
             if (oldestKey != null)
             {
-                playerImpactStreams.Remove(oldestKey);
+                impactCaptureTail.playerImpactStreams.Remove(oldestKey);
                 playerImpactStreamEvicted++;
             }
-            else playerImpactStreams.Clear();
+            else impactCaptureTail.playerImpactStreams.Clear();
         }
 
         // 每帧捕获侧：origin 失效丢弃队列；发送前清 >250ms 的滞留记录（无 ACK、不重传）。
@@ -248,7 +255,7 @@ namespace EtgMultiplayer
                 {
                     int dropped = playerImpactSendQueue.Count;
                     playerImpactSendQueue.Clear();
-                    playerImpactSendOriginChange += dropped;
+                    impactCaptureTail.playerImpactSendOriginChange += dropped;
                 }
                 return;
             }

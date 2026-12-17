@@ -19,7 +19,6 @@ namespace EtgMultiplayer
         }
         private readonly List<SecretRoomSpawnRecord> clientSecretRoomSpawns = new List<SecretRoomSpawnRecord>();
         private readonly HashSet<RoomHandler> clientSweptSecretRooms = new HashSet<RoomHandler>();
-        private float clientSecretRoomSweepTimer;
         private static readonly FieldInfo HealthPickedUpField = AccessTools.Field(typeof(HealthPickup), "m_pickedUp");
         private static readonly FieldInfo KeyPickedUpField = AccessTools.Field(typeof(KeyBulletPickup), "m_hasBeenPickedUp");
         private readonly HashSet<int> convertedBossPedestals = new HashSet<int>();
@@ -717,9 +716,6 @@ namespace EtgMultiplayer
             if (currencySpawnDepth > 0) currencySpawnDepth--;
             return __exception;
         }
-        // 金币来源归因（R10.3 带掉落行）：带深度的（死亡奖励 / SpawnCurrency 系列）与**深度之外**
-        // 被观察到的各多少。后者正是"控制器自己造币"那类路径，出问题时靠这两个数定位。
-        private long coinsObservedInDepth, coinsObservedOutsideDepth;
         // 币"入世"入口的归因：Start / Trigger 各命中多少；`coinEntryErrors` 是兜底捕到的异常数。
         public long coinEntriesByStart, coinEntriesByTrigger;
         public long coinEntryErrors;
@@ -837,9 +833,22 @@ namespace EtgMultiplayer
             }
         }
 
-        private readonly List<PickupObject> triggeredGroundLootCandidates = new List<PickupObject>();
-        private readonly HashSet<int> triggeredGroundLootSeen = new HashSet<int>();
-        private readonly HashSet<int> groundLootSweepDedup = new HashSet<int>();
+        private sealed class WorldLootTailState
+        {
+            internal float clientSecretRoomSweepTimer;
+            // 金币来源归因（R10.3 带掉落行）：带深度的（死亡奖励 / SpawnCurrency 系列）与**深度之外**
+            // 被观察到的各多少。后者正是"控制器自己造币"那类路径，出问题时靠这两个数定位。
+            internal long coinsObservedInDepth, coinsObservedOutsideDepth;
+            internal readonly List<PickupObject> triggeredGroundLootCandidates = new List<PickupObject>();
+            internal readonly HashSet<int> triggeredGroundLootSeen = new HashSet<int>();
+            internal readonly HashSet<int> groundLootSweepDedup = new HashSet<int>();
+            internal float groundLootSweepTimer;
+            internal long groundLootSweepErrors;
+            // 实例字段（夹具用 FieldOr 读实例字段，静态字段读不到）。
+            internal long metaCoinsAdopted;
+        }
+
+        private readonly WorldLootTailState worldLootTail = new WorldLootTailState();
 
         public static void DebrisTriggerPostfix(DebrisObject __instance)
         {
@@ -850,8 +859,8 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.sessionStarted && !plugin.IsClient)
             {
                 PickupObject pickup = coin != null ? (PickupObject)coin : __instance.GetComponent<PickupObject>();
-                if (pickup != null && plugin.triggeredGroundLootSeen.Add(pickup.GetInstanceID()))
-                    plugin.triggeredGroundLootCandidates.Add(pickup);
+                if (pickup != null && plugin.worldLootTail.triggeredGroundLootSeen.Add(pickup.GetInstanceID()))
+                    plugin.worldLootTail.triggeredGroundLootCandidates.Add(pickup);
             }
         }
 
@@ -866,8 +875,8 @@ namespace EtgMultiplayer
         // 由 `CurrencyDebrisPostfix`/`CoinStartPostfix` 调用：把这一枚币的来源深度记成归因读数（不改变行为）。
         public void NoteCoinSource(int spawnDepth, int rewardDepth)
         {
-            if (spawnDepth > 0 || rewardDepth > 0) coinsObservedInDepth++;
-            else coinsObservedOutsideDepth++;
+            if (spawnDepth > 0 || rewardDepth > 0) worldLootTail.coinsObservedInDepth++;
+            else worldLootTail.coinsObservedOutsideDepth++;
         }
 
         // Every coin from SpawnCurrency/SpawnCurrencyManual and every ordinary
@@ -914,8 +923,7 @@ namespace EtgMultiplayer
         // 成为一条**兜底义务**：每秒一次，凡是**可见、已落地**、而产品还没登记过的地面拾取物，一律按
         // 既有入口登记（金币走 `ObserveWorldCoin`，装备/消耗品走 `ObserveLocalDrop`）。
         // 所有入口都按 instance id 去重，所以这条路只是兜底，不会与已观察过的对象重复入账。
-        private float groundLootSweepTimer;
-        private long groundLootSweeps, groundLootSweepAdopted, groundLootSweepErrors;
+        private long groundLootSweeps, groundLootSweepAdopted;
         // 诊断用（夹具设置路径）：把对账循环里**每一件的第一个失败条件**写文件。夹具与产品对同一批
         // 地面拾取物的判定互相矛盾（夹具逐条通过、对账全跳过），所以需要逐条记录判定的分叉点。
         // 只写文件、不打日志：热路径/加载期里 `LogBoth`→`ProfileLog` 会抛空引用（§11.57 第 1 节）。
@@ -943,8 +951,6 @@ namespace EtgMultiplayer
         }
         // 这一轮对账到底迭代到了多少件（区分"扫不到对象"与"全被过滤"）。
         private static long groundLootTracePickups;
-        // 实例字段（夹具用 FieldOr 读实例字段，静态字段读不到）。
-        private long metaCoinsAdopted;
 
         private static bool IsOwnedOrNonGroundPickup(PickupObject pickup)
         {
@@ -1025,12 +1031,12 @@ namespace EtgMultiplayer
             if (!sessionStarted || spawningSharedPickup) return;
             if (IsClient)
             {
-                if (clientSecretRoomSweepTimer > 0f)
+                if (worldLootTail.clientSecretRoomSweepTimer > 0f)
                 {
-                    clientSecretRoomSweepTimer -= Time.unscaledDeltaTime;
+                    worldLootTail.clientSecretRoomSweepTimer -= Time.unscaledDeltaTime;
                     return;
                 }
-                clientSecretRoomSweepTimer = 0.5f;
+                worldLootTail.clientSecretRoomSweepTimer = 0.5f;
                 GameManager clientGm = GameManager.Instance;
                 if (clientGm != null && !clientGm.IsFoyer && !clientGm.IsLoadingLevel)
                     SweepOpenedClientSecretRooms(clientGm);
@@ -1040,12 +1046,12 @@ namespace EtgMultiplayer
             // was authored.  Runs before the early timer return so it is not gated on the
             // 1Hz sweep cadence.
             BackfillPersonalLootForLateJoins();
-            if (groundLootSweepTimer > 0f)
+            if (worldLootTail.groundLootSweepTimer > 0f)
             {
-                groundLootSweepTimer -= Time.unscaledDeltaTime;
+                worldLootTail.groundLootSweepTimer -= Time.unscaledDeltaTime;
                 return;
             }
-            groundLootSweepTimer = 1f;
+            worldLootTail.groundLootSweepTimer = 1f;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsFoyer || gm.IsLoadingLevel) return;
             groundLootSweeps++;
@@ -1064,7 +1070,7 @@ namespace EtgMultiplayer
                         CurrencyPickup coin = pickup as CurrencyPickup;
                         if (verdict == null)
                         {
-                            if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                            if (coin != null && coin.IsMetaCurrency) worldLootTail.metaCoinsAdopted++;
                             if (coin != null) ObserveWorldCoin(coin);
                             else ObserveLocalDrop(pickup, debris);
                             groundLootSweepAdopted++;
@@ -1087,17 +1093,17 @@ namespace EtgMultiplayer
                     // #2003: EvaluateGroundLootVerdict strictly requires a triggered DebrisObject.
                     // Sweep DebrisTriggerPostfix candidates + StaticReferenceManager.AllDebris
                     // instead of scanning the entire Unity heap via FindObjectsOfType<PickupObject>().
-                    groundLootSweepDedup.Clear();
-                    for (int i = triggeredGroundLootCandidates.Count - 1; i >= 0; i--)
+                    worldLootTail.groundLootSweepDedup.Clear();
+                    for (int i = worldLootTail.triggeredGroundLootCandidates.Count - 1; i >= 0; i--)
                     {
-                        PickupObject pickup = triggeredGroundLootCandidates[i];
+                        PickupObject pickup = worldLootTail.triggeredGroundLootCandidates[i];
                         if (pickup == null || pickup.gameObject == null)
                         {
-                            triggeredGroundLootCandidates.RemoveAt(i);
+                            worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
                             continue;
                         }
                         int pid = pickup.GetInstanceID();
-                        groundLootSweepDedup.Add(pid);
+                        worldLootTail.groundLootSweepDedup.Add(pid);
                         groundLootTracePickups++;
                         swept++;
                         DebrisObject debris;
@@ -1105,22 +1111,22 @@ namespace EtgMultiplayer
                         if (verdict == null)
                         {
                             CurrencyPickup coin = pickup as CurrencyPickup;
-                            if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                            if (coin != null && coin.IsMetaCurrency) worldLootTail.metaCoinsAdopted++;
                             if (coin != null) ObserveWorldCoin(coin);
                             else ObserveLocalDrop(pickup, debris);
                             groundLootSweepAdopted++;
-                            triggeredGroundLootCandidates.RemoveAt(i);
-                            triggeredGroundLootSeen.Remove(pid);
+                            worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
+                            worldLootTail.triggeredGroundLootSeen.Remove(pid);
                         }
                         else if (verdict == "already-known" || verdict == "npc-personal"
                             || verdict == "no-debris" || verdict == "not-equipment")
                         {
-                            triggeredGroundLootCandidates.RemoveAt(i);
-                            triggeredGroundLootSeen.Remove(pid);
+                            worldLootTail.triggeredGroundLootCandidates.RemoveAt(i);
+                            worldLootTail.triggeredGroundLootSeen.Remove(pid);
                         }
                     }
-                    if (triggeredGroundLootCandidates.Count == 0 && triggeredGroundLootSeen.Count > 0)
-                        triggeredGroundLootSeen.Clear();
+                    if (worldLootTail.triggeredGroundLootCandidates.Count == 0 && worldLootTail.triggeredGroundLootSeen.Count > 0)
+                        worldLootTail.triggeredGroundLootSeen.Clear();
                     List<DebrisObject> allDebris = StaticReferenceManager.AllDebris;
                     if (allDebris != null)
                     {
@@ -1130,14 +1136,14 @@ namespace EtgMultiplayer
                             if (d == null || !d.HasBeenTriggered) continue;
                             PickupObject pickup = d.GetComponent<PickupObject>();
                             if (pickup == null || pickup.gameObject == null) continue;
-                            if (!groundLootSweepDedup.Add(pickup.GetInstanceID())) continue;
+                            if (!worldLootTail.groundLootSweepDedup.Add(pickup.GetInstanceID())) continue;
                             groundLootTracePickups++;
                             swept++;
                             DebrisObject debris;
                             if (EvaluateGroundLootVerdict(pickup, out debris) == null)
                             {
                                 CurrencyPickup coin = pickup as CurrencyPickup;
-                                if (coin != null && coin.IsMetaCurrency) metaCoinsAdopted++;
+                                if (coin != null && coin.IsMetaCurrency) worldLootTail.metaCoinsAdopted++;
                                 if (coin != null) ObserveWorldCoin(coin);
                                 else ObserveLocalDrop(pickup, debris);
                                 groundLootSweepAdopted++;
@@ -1149,9 +1155,9 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                if (groundLootSweepErrors < 2)
+                if (worldLootTail.groundLootSweepErrors < 2)
                 {
-                    groundLootSweepErrors++;
+                    worldLootTail.groundLootSweepErrors++;
                     LogBoth("ground loot sweep failed: " + e.Message);
                 }
                 if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
@@ -1189,7 +1195,7 @@ namespace EtgMultiplayer
                 CurrencyPickup coin = pickup as CurrencyPickup;
                 if (coin != null)
                 {
-                    if (coin.IsMetaCurrency) metaCoinsAdopted++;
+                    if (coin.IsMetaCurrency) worldLootTail.metaCoinsAdopted++;
                     ObserveWorldCoin(coin);
                     groundLootSweepAdopted++;
                 }
@@ -1891,7 +1897,7 @@ namespace EtgMultiplayer
             adoptedSecretRooms.Clear();
             clientSecretRoomSpawns.Clear();
             clientSweptSecretRooms.Clear();
-            clientSecretRoomSweepTimer = 0f;
+            worldLootTail.clientSecretRoomSweepTimer = 0f;
             convertedBossPedestals.Clear();
             personalRewardRolls.Clear();
             pendingRatChests.Clear();
