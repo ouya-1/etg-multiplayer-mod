@@ -278,9 +278,6 @@ namespace EtgMultiplayer
         // 发布包与宿主镜像语义；日志格式供后续合规原生窗逐端比对。
         private static readonly bool JammedProbeEnabled =
             Environment.GetEnvironmentVariable("ETGM_JAMMED_PROBE") == "1";
-        private float jammedProbeTimer;
-        private int jammedProbeLogs;
-        private int jammedProbeMirrors = -1;
 
         // 判定上下文（`jammedDecisions`）里"这个 actor 没有可用实例 id"的哨兵。
         // 选 `int.MinValue` 而不是 `-1`：Unity 对**运行时对象**发的实例 id 是负数、幅值随分配次数
@@ -315,7 +312,7 @@ namespace EtgMultiplayer
             BlackPhantomProperties.GlobalFlatIncrease = JammedRules.NormalFlatIncrease;
             BlackPhantomProperties.GlobalBossPercentIncrease = JammedRules.BossPercentIncrease;
             BlackPhantomProperties.GlobalBossFlatIncrease = JammedRules.BossFlatIncrease;
-            jammedRulesApplied = true;
+            jammedState.RulesApplied = true;
         }
 
         // 逐具敌人那几项（`MaxTotalHealth`/`CooldownMultiplier`/`MovementSpeedMultiplier` 是
@@ -331,26 +328,60 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 状态
         // ------------------------------------------------------------------
-        // ---- 权威判定（主机）/ 采纳（客户端） ----
-        private byte jammedRunEpoch = 1;         // 主机权威的"本层/本局"标识；复位 +1（0 = 未知，客户端专用）
-        private byte jammedAdoptedEpoch;         // 客户端已采纳的主机 epoch
-        private byte jammedStaleEpoch;           // 本端刚复位前的 epoch（它之后到达的包一律丢弃：id 空间已重开）
-        private bool jammedStaleEpochValid;
-        private uint jammedAssignRevision;       // 判定序号（单调；诊断/idempotency 用）
-        private uint jammedSnapshotRevision;     // 整层集合的版本号（分块归组用）
-        private bool jammedRulesApplied;
-        private bool jammedRunActive;
-        private uint jammedSeenSessionEpoch;     // 上一次看到的 `sessionEpoch`（换会话 = 换局）
-        private bool jammedLastRoleValid;
-        private bool jammedLastRoleClient;
-        private Guid jammedSeenWireSessionId;
-        private int jammedMirrorFloor = int.MinValue;   // 客户端：当前镜像表属于哪一层
-        private float jammedBroadcastTimer;
-        private string jammedResetReason = "";
-        private int jammedLogged;
+        private sealed class JammedState
+        {
+            public float ProbeTimer;
+            public int ProbeLogs;
+            public int ProbeMirrors = -1;
+            // ---- 权威判定（主机）/ 采纳（客户端） ----
+            public byte RunEpoch = 1;         // 主机权威的"本层/本局"标识；复位 +1（0 = 未知，客户端专用）
+            public byte AdoptedEpoch;         // 客户端已采纳的主机 epoch
+            public byte StaleEpoch;           // 本端刚复位前的 epoch（它之后到达的包一律丢弃：id 空间已重开）
+            public bool StaleEpochValid;
+            public uint AssignRevision;       // 判定序号（单调；诊断/idempotency 用）
+            public uint SnapshotRevision;     // 整层集合的版本号（分块归组用）
+            public bool RulesApplied;
+            public bool RunActive;
+            public uint SeenSessionEpoch;     // 上一次看到的 `sessionEpoch`（换会话 = 换局）
+            public bool LastRoleValid;
+            public bool LastRoleClient;
+            public Guid SeenWireSessionId;
+            public int MirrorFloor = int.MinValue;   // 客户端：当前镜像表属于哪一层
+            public float BroadcastTimer;
+            public string ResetReason = "";
+            public int Logged;
+            public long MeanCurseRevision = -1;
+            public readonly List<PendingJammedResend> Resends = new List<PendingJammedResend>();
+            public readonly List<int> HostScratchIds = new List<int>();
+            public readonly List<byte> HostScratchFlags = new List<byte>();
+            public readonly List<int> ClientScratchIds = new List<int>();
+            public readonly HashSet<int> SnapshotSet = new HashSet<int>();
+            public readonly List<int> SnapshotIds = new List<int>();
+            public int SnapshotChunks;
+            public int SnapshotSeen;
+            public long ForcedFallbacks;      // 强制 Jam 但取不到房间对象（按计划记 fallback）
+            public long ClientSuppressed;     // 客户端被压掉的本地掷点
+            public long Unregistered;         // 判定发生但还没拿到 wire id（无法命名广播）
+            public long StatFailures;
+            public long AssignSends;
+            public long AssignSkips;
+            public long AssignResends;
+            public long AssignReceived;
+            public long StateSends;
+            public long StateSkips;
+            public long StateReceived;
+            public long StateApplies;
+            public long StateOverflows;
+            public long EpochDrops;           // 迟到的旧世代包被丢弃的次数（回绕感知，见 `HandleJammedState`）
+            public long ReplayFailures;
+            public long MeanCacheHits;
+            public long RunsReset;
+            public readonly Dictionary<string, int> BossRollsByRoom = new Dictionary<string, int>();
+        }
+
+        private readonly JammedState jammedState = new JammedState();
         // 均值缓存：同一个 `curseRevision` 内只算一次（`D34` 的均值只此一份实现，见 `JammedMeanCurse`）。
         private int jammedMeanCurse;
-        private long jammedMeanCurseRevision = -1;
 
         // 客户端镜像（id → 该 id 的 Jam 状态）
         private sealed class JammedMirror
@@ -398,14 +429,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, JammedMirror> jammedMirrors = new Dictionary<int, JammedMirror>();
         private readonly Dictionary<int, JammedDecisionContext> jammedDecisions =
             new Dictionary<int, JammedDecisionContext>();
-        private readonly List<PendingJammedResend> jammedResends = new List<PendingJammedResend>();
-        private readonly List<int> jammedHostScratchIds = new List<int>();
-        private readonly List<byte> jammedHostScratchFlags = new List<byte>();
-        private readonly List<int> jammedClientScratchIds = new List<int>();
-        private readonly HashSet<int> jammedSnapshotSet = new HashSet<int>();
-        private readonly List<int> jammedSnapshotIds = new List<int>();
-        private int jammedSnapshotChunks;
-        private int jammedSnapshotSeen;
 
         // ---- 计数（夹具读取） ----
         private long jammedRolls;                // 主机掷点次数（一次生成一具）
@@ -415,28 +438,10 @@ namespace EtgMultiplayer
         private long jammedBossRolls;
         private long jammedForced;               // 走 `ForceBlackPhantom` 强制分支的次数（布局/召唤）
         private long jammedPrevented;            // 被 `PreventBlackPhantom` 挡下的次数（Double Lich 第一只）
-        private long jammedForcedFallbacks;      // 强制 Jam 但取不到房间对象（按计划记 fallback）
-        private long jammedClientSuppressed;     // 客户端被压掉的本地掷点
-        private long jammedUnregistered;         // 判定发生但还没拿到 wire id（无法命名广播）
-        private long jammedStatFailures;
-        private long jammedAssignSends;
-        private long jammedAssignSkips;
-        private long jammedAssignResends;
-        private long jammedAssignReceived;
         private long jammedReplays;
-        private long jammedStateSends;
-        private long jammedStateSkips;
-        private long jammedStateReceived;
-        private long jammedStateApplies;
-        private long jammedStateOverflows;
-        private long jammedEpochDrops;           // 迟到的旧世代包被丢弃的次数（回绕感知，见 `HandleJammedState`）
-        private long jammedReplayFailures;
-        private long jammedMeanCacheHits;
         private long jammedHealthFormulaChecks;
         private long jammedHealthFormulaMismatches;
         private long jammedTwinPairedRolls;      // 同一房间里第二具（及以后）Boss 的掷点：证明"各自独立判定"
-        private long jammedRunsReset;
-        private readonly Dictionary<string, int> jammedBossRollsByRoom = new Dictionary<string, int>();
 
         // ------------------------------------------------------------------
         // Harmony 钩子
@@ -520,7 +525,7 @@ namespace EtgMultiplayer
             // （`HandleJammedAssign`/`HandleJammedState`）。否则四端会用各自的 Curse 掷出不同结果。
             if (IsClient)
             {
-                jammedClientSuppressed++;
+                jammedState.ClientSuppressed++;
                 return true;
             }
 
@@ -552,10 +557,10 @@ namespace EtgMultiplayer
                 jammedForced++;
                 if (actor.ParentRoom == null)
                 {
-                    jammedForcedFallbacks++;
-                    if (jammedLogged < 24)
+                    jammedState.ForcedFallbacks++;
+                    if (jammedState.Logged < 24)
                     {
-                        jammedLogged++;
+                        jammedState.Logged++;
                         LogBoth("JAMMED-FORCED-FALLBACK: no room layout for key=" + id
                             + " --> treated as forced");
                     }
@@ -592,7 +597,7 @@ namespace EtgMultiplayer
                 try { actor.BecomeBlackPhantom(); }
                 catch (Exception e)
                 {
-                    jammedStatFailures++;
+                    jammedState.StatFailures++;
                     if (key != JammedNoInstanceKey) jammedDecisions.Remove(key);
                     LogBoth("jammed become failed for key=" + id + ": " + e.Message);
                 }
@@ -613,8 +618,8 @@ namespace EtgMultiplayer
             catch (Exception) { }
             if (string.IsNullOrEmpty(name)) return;
             int count;
-            if (!jammedBossRollsByRoom.TryGetValue(name, out count)) count = 0;
-            jammedBossRollsByRoom[name] = count + 1;
+            if (!jammedState.BossRollsByRoom.TryGetValue(name, out count)) count = 0;
+            jammedState.BossRollsByRoom[name] = count + 1;
             if (count > 0) jammedTwinPairedRolls++;
         }
 
@@ -633,14 +638,14 @@ namespace EtgMultiplayer
         // 并按 `curseRevision` 缓存 ⇒ 一次 Curse 变化只算一次，绝不另起一套聚合。
         private int JammedMeanCurse()
         {
-            if (jammedMeanCurseRevision != curseRevision)
+            if (jammedState.MeanCurseRevision != curseRevision)
             {
-                jammedMeanCurseRevision = curseRevision;
+                jammedState.MeanCurseRevision = curseRevision;
                 jammedMeanCurse = AverageCurse();
             }
             else
             {
-                jammedMeanCacheHits++;
+                jammedState.MeanCacheHits++;
             }
             return jammedMeanCurse;
         }
@@ -655,7 +660,7 @@ namespace EtgMultiplayer
             int id = EnemyIdForActor(actor);
             if (id < 0)
             {
-                jammedUnregistered++;
+                jammedState.Unregistered++;
                 return;
             }
             ApplyJammedRulesToActor(actor);
@@ -697,19 +702,19 @@ namespace EtgMultiplayer
         private void PublishJammedAssign(int id, bool jammed, bool boss, bool forced, float curseMean,
             float roll, float healthBefore, float healthAfter)
         {
-            jammedAssignRevision++;
-            byte[] packet = BuildJammedAssignPacket(jammedRunEpoch, jammedAssignRevision,
+            jammedState.AssignRevision++;
+            byte[] packet = BuildJammedAssignPacket(jammedState.RunEpoch, jammedState.AssignRevision,
                 (ushort)Mathf.Max(0, hostFloorCounter), id, jammed, boss, forced, curseMean, roll,
                 healthBefore, healthAfter);
-            if (BroadcastWorldPacket(packet)) jammedAssignSends++;
-            else jammedAssignSkips++;
+            if (BroadcastWorldPacket(packet)) jammedState.AssignSends++;
+            else jammedState.AssignSkips++;
             // 有界重发（照 E7/P3-2 描述符环的做法）：只有**真的发出**才消耗预算。
-            while (jammedResends.Count >= JammedResendCapacity) jammedResends.RemoveAt(0);
+            while (jammedState.Resends.Count >= JammedResendCapacity) jammedState.Resends.RemoveAt(0);
             PendingJammedResend resend = new PendingJammedResend();
             resend.packet = packet;
             resend.at = Time.unscaledTime + JammedResendInterval;
             resend.remaining = JammedResendCount;
-            jammedResends.Add(resend);
+            jammedState.Resends.Add(resend);
         }
 
         // 两个组包函数都是**纯函数**（真源在 `JammedRules`）：本模块的线上布局因此能被离线夹具
@@ -727,8 +732,8 @@ namespace EtgMultiplayer
         private void BroadcastJammedSnapshot()
         {
             if (IsClient) return;
-            jammedHostScratchIds.Clear();
-            jammedHostScratchFlags.Clear();
+            jammedState.HostScratchIds.Clear();
+            jammedState.HostScratchFlags.Clear();
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 EnemyState state = kv.Value;
@@ -739,38 +744,38 @@ namespace EtgMultiplayer
                 byte flags = JammedFlagJammed;
                 if (IsDifficultyBossActor(actor)) flags |= JammedFlagBoss;
                 if (actor.ForceBlackPhantom) flags |= JammedFlagForced;
-                jammedHostScratchIds.Add(kv.Key);
-                jammedHostScratchFlags.Add(flags);
+                jammedState.HostScratchIds.Add(kv.Key);
+                jammedState.HostScratchFlags.Add(flags);
             }
-            int total = jammedHostScratchIds.Count;
+            int total = jammedState.HostScratchIds.Count;
             int chunks = total <= 0 ? 1 : (total + JammedStatePerChunk - 1) / JammedStatePerChunk;
             if (chunks > JammedStateMaxChunks)
             {
                 // 超过 384 具同时 Jam 才会走到这里：记一笔并只发前 8 块（有界，绝不无界涨包长）。
-                jammedStateOverflows++;
+                jammedState.StateOverflows++;
                 chunks = JammedStateMaxChunks;
-                if (jammedLogged < 32)
+                if (jammedState.Logged < 32)
                 {
-                    jammedLogged++;
+                    jammedState.Logged++;
                     LogBoth("jammed snapshot overflow: " + total + " jammed, sending first "
                         + (chunks * JammedStatePerChunk));
                 }
             }
-            jammedSnapshotRevision++;
+            jammedState.SnapshotRevision++;
             for (int chunk = 0; chunk < chunks; chunk++)
             {
                 int start = chunk * JammedStatePerChunk;
                 int count = Mathf.Min(JammedStatePerChunk, Mathf.Max(0, total - start));
                 byte[] packet = BuildJammedStatePacket(chunk, chunks, start, count);
-                if (BroadcastWorldPacket(packet)) jammedStateSends++;
-                else jammedStateSkips++;
+                if (BroadcastWorldPacket(packet)) jammedState.StateSends++;
+                else jammedState.StateSkips++;
             }
         }
 
         private byte[] BuildJammedStatePacket(int chunk, int chunkCount, int start, int count)
         {
-            return BuildJammedStatePacket(jammedRunEpoch, jammedSnapshotRevision, jammedHostScratchIds,
-                jammedHostScratchFlags, chunk, chunkCount, start, count);
+            return BuildJammedStatePacket(jammedState.RunEpoch, jammedState.SnapshotRevision, jammedState.HostScratchIds,
+                jammedState.HostScratchFlags, chunk, chunkCount, start, count);
         }
 
         private static byte[] BuildJammedStatePacket(byte epoch, uint revision, List<int> ids,
@@ -781,26 +786,26 @@ namespace EtgMultiplayer
 
         private void DrainJammedResends()
         {
-            if (jammedResends.Count == 0) return;
+            if (jammedState.Resends.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = jammedResends.Count - 1; i >= 0; i--)
+            for (int i = jammedState.Resends.Count - 1; i >= 0; i--)
             {
-                PendingJammedResend resend = jammedResends[i];
+                PendingJammedResend resend = jammedState.Resends[i];
                 if (now < resend.at) continue;
                 if (resend.remaining <= 0 || resend.packet == null)
                 {
-                    jammedResends.RemoveAt(i);
+                    jammedState.Resends.RemoveAt(i);
                     continue;
                 }
                 resend.at = now + JammedResendInterval;
                 if (!BroadcastWorldPacket(resend.packet))
                 {
-                    jammedResends[i] = resend;      // 会话闸门挡掉：不消耗预算，稍后再试
+                    jammedState.Resends[i] = resend;      // 会话闸门挡掉：不消耗预算，稍后再试
                     continue;
                 }
-                jammedAssignResends++;
+                jammedState.AssignResends++;
                 resend.remaining--;
-                jammedResends[i] = resend;
+                jammedState.Resends[i] = resend;
             }
         }
 
@@ -814,28 +819,28 @@ namespace EtgMultiplayer
             byte epoch = data[5];
             if (epoch == 0) return;
             // 本端刚复位（换层/重开）时，复位前及更早的 epoch 一律丢弃：id 空间已经重开。
-            if (jammedStaleEpochValid && unchecked((sbyte)(epoch - jammedStaleEpoch)) <= 0)
+            if (jammedState.StaleEpochValid && unchecked((sbyte)(epoch - jammedState.StaleEpoch)) <= 0)
             {
-                jammedEpochDrops++;
+                jammedState.EpochDrops++;
                 return;
             }
             // 迟到的上一层/上一局包：换层只可能让 epoch 前进（`NextJammedRunId` 的 255→1 回绕
             // 也成立——`(sbyte)(1 - 255)` 是 +2，仍是"更新"），所以"落后于已采纳 epoch"的包一律
             // 丢弃、镜像表原样不动。判据与 P5-5 LotJ 的 `AcceptLordOfTheJammedState` 同口径。
-            if (jammedAdoptedEpoch != 0 && epoch != jammedAdoptedEpoch
-                && unchecked((sbyte)(epoch - jammedAdoptedEpoch)) < 0)
+            if (jammedState.AdoptedEpoch != 0 && epoch != jammedState.AdoptedEpoch
+                && unchecked((sbyte)(epoch - jammedState.AdoptedEpoch)) < 0)
             {
-                jammedEpochDrops++;
+                jammedState.EpochDrops++;
                 return;
             }
-            if (jammedAdoptedEpoch != 0 && epoch != jammedAdoptedEpoch)
+            if (jammedState.AdoptedEpoch != 0 && epoch != jammedState.AdoptedEpoch)
             {
-                jammedAdoptedEpoch = 0;
+                jammedState.AdoptedEpoch = 0;
                 ClearJammedMirrors("host epoch changed");
             }
-            jammedStaleEpochValid = false;
-            jammedAdoptedEpoch = epoch;
-            jammedAssignReceived++;
+            jammedState.StaleEpochValid = false;
+            jammedState.AdoptedEpoch = epoch;
+            jammedState.AssignReceived++;
             int id = BitConverter.ToUInt16(data, 8);
             byte flags = data[6];
             uint revision = BitConverter.ToUInt32(data, 10);
@@ -864,9 +869,9 @@ namespace EtgMultiplayer
             if (data == null || data.Length < JammedStateHeader || data[7] != ProtocolRevision) return;
             byte epoch = data[5];
             if (epoch == 0) return;
-            if (jammedStaleEpochValid && unchecked((sbyte)(epoch - jammedStaleEpoch)) <= 0)
+            if (jammedState.StaleEpochValid && unchecked((sbyte)(epoch - jammedState.StaleEpoch)) <= 0)
             {
-                jammedEpochDrops++;
+                jammedState.EpochDrops++;
                 return;
             }
             int count = data[6];
@@ -878,63 +883,63 @@ namespace EtgMultiplayer
             // 迟到的上一层/上一局包：换层只可能让 epoch 前进（`NextJammedRunId` 的 255→1 回绕
             // 也成立——`(sbyte)(1 - 255)` 是 +2，仍是"更新"），所以"落后于已采纳 epoch"的包一律
             // 丢弃、镜像表原样不动。判据与 P5-5 LotJ 的 `AcceptLordOfTheJammedState` 同口径。
-            if (jammedAdoptedEpoch != 0 && epoch != jammedAdoptedEpoch
-                && unchecked((sbyte)(epoch - jammedAdoptedEpoch)) < 0)
+            if (jammedState.AdoptedEpoch != 0 && epoch != jammedState.AdoptedEpoch
+                && unchecked((sbyte)(epoch - jammedState.AdoptedEpoch)) < 0)
             {
-                jammedEpochDrops++;
+                jammedState.EpochDrops++;
                 return;
             }
-            if (jammedAdoptedEpoch != 0 && epoch != jammedAdoptedEpoch)
+            if (jammedState.AdoptedEpoch != 0 && epoch != jammedState.AdoptedEpoch)
             {
-                jammedAdoptedEpoch = 0;
+                jammedState.AdoptedEpoch = 0;
                 ClearJammedMirrors("host epoch changed");
             }
-            jammedStaleEpochValid = false;
-            jammedAdoptedEpoch = epoch;
-            jammedStateReceived++;
+            jammedState.StaleEpochValid = false;
+            jammedState.AdoptedEpoch = epoch;
+            jammedState.StateReceived++;
             uint revision = BitConverter.ToUInt32(data, 8);
-            if (jammedSnapshotRevision != 0 && unchecked((int)(revision - jammedSnapshotRevision)) < 0) return;
-            if (revision != jammedSnapshotRevision)
+            if (jammedState.SnapshotRevision != 0 && unchecked((int)(revision - jammedState.SnapshotRevision)) < 0) return;
+            if (revision != jammedState.SnapshotRevision)
             {
-                jammedSnapshotRevision = revision;
-                jammedSnapshotChunks = chunkCount;
-                jammedSnapshotSeen = 0;
-                jammedSnapshotIds.Clear();
-                jammedSnapshotSet.Clear();
+                jammedState.SnapshotRevision = revision;
+                jammedState.SnapshotChunks = chunkCount;
+                jammedState.SnapshotSeen = 0;
+                jammedState.SnapshotIds.Clear();
+                jammedState.SnapshotSet.Clear();
             }
-            if (chunkCount != jammedSnapshotChunks) return;
+            if (chunkCount != jammedState.SnapshotChunks) return;
             int bit = 1 << chunk;
-            if ((jammedSnapshotSeen & bit) != 0) return;   // 重复块
-            jammedSnapshotSeen |= bit;
+            if ((jammedState.SnapshotSeen & bit) != 0) return;   // 重复块
+            jammedState.SnapshotSeen |= bit;
             for (int i = 0; i < count; i++)
             {
                 int offset = JammedStateHeader + i * JammedStateRecordSize;
                 int id = BitConverter.ToUInt16(data, offset);
-                if (jammedSnapshotSet.Add(id)) jammedSnapshotIds.Add(id);
+                if (jammedState.SnapshotSet.Add(id)) jammedState.SnapshotIds.Add(id);
             }
-            int expected = jammedSnapshotChunks >= 8 ? 0xFF : (1 << jammedSnapshotChunks) - 1;
-            if ((jammedSnapshotSeen & expected) != expected) return;
+            int expected = jammedState.SnapshotChunks >= 8 ? 0xFF : (1 << jammedState.SnapshotChunks) - 1;
+            if ((jammedState.SnapshotSeen & expected) != expected) return;
             ApplyJammedSnapshotSet();
         }
 
         // 一份完整集合到达：集合内的 = Jam；集合外**已经知道过**的 id = 不 Jam（清除语义）。
         private void ApplyJammedSnapshotSet()
         {
-            jammedStateApplies++;
-            for (int i = 0; i < jammedSnapshotIds.Count; i++)
+            jammedState.StateApplies++;
+            for (int i = 0; i < jammedState.SnapshotIds.Count; i++)
             {
-                int id = jammedSnapshotIds[i];
+                int id = jammedState.SnapshotIds[i];
                 JammedMirror mirror = EnsureJammedMirror(id);
                 mirror.jammed = true;
                 mirror.storedAt = Time.unscaledTime;
                 ApplyJammedMirror(id, mirror);      // 内部按"值是否真的变了"决定重放与否
             }
-            jammedClientScratchIds.Clear();
+            jammedState.ClientScratchIds.Clear();
             foreach (KeyValuePair<int, JammedMirror> kv in jammedMirrors)
-                if (kv.Value.jammed && !jammedSnapshotSet.Contains(kv.Key)) jammedClientScratchIds.Add(kv.Key);
-            for (int i = 0; i < jammedClientScratchIds.Count; i++)
+                if (kv.Value.jammed && !jammedState.SnapshotSet.Contains(kv.Key)) jammedState.ClientScratchIds.Add(kv.Key);
+            for (int i = 0; i < jammedState.ClientScratchIds.Count; i++)
             {
-                int id = jammedClientScratchIds[i];
+                int id = jammedState.ClientScratchIds[i];
                 JammedMirror mirror = jammedMirrors[id];
                 mirror.jammed = false;
                 mirror.storedAt = Time.unscaledTime;
@@ -991,10 +996,10 @@ namespace EtgMultiplayer
             catch (Exception e)
             {
                 mirror.applied = false;
-                jammedReplayFailures++;
-                if (jammedLogged < 40)
+                jammedState.ReplayFailures++;
+                if (jammedState.Logged < 40)
                 {
-                    jammedLogged++;
+                    jammedState.Logged++;
                     LogBoth("jammed replay state/material failed key=" + id + ": " + e.Message);
                 }
                 return;
@@ -1101,14 +1106,14 @@ namespace EtgMultiplayer
         private void ClearJammedMirrors(string reason)
         {
             jammedMirrors.Clear();
-            jammedSnapshotIds.Clear();
-            jammedSnapshotSet.Clear();
-            jammedSnapshotSeen = 0;
-            jammedSnapshotChunks = 0;
-            jammedSnapshotRevision = 0;
-            if (jammedLogged < 40)
+            jammedState.SnapshotIds.Clear();
+            jammedState.SnapshotSet.Clear();
+            jammedState.SnapshotSeen = 0;
+            jammedState.SnapshotChunks = 0;
+            jammedState.SnapshotRevision = 0;
+            if (jammedState.Logged < 40)
             {
-                jammedLogged++;
+                jammedState.Logged++;
                 LogBoth("jammed mirrors cleared (" + reason + ")");
             }
         }
@@ -1131,15 +1136,15 @@ namespace EtgMultiplayer
                 && actor.sprite.renderer.sharedMaterial.shader != null)
                 main = actor.sprite.renderer.sharedMaterial.shader.name;
             int bodies = haver != null && haver.bodySprites != null ? haver.bodySprites.Count : -1;
-            if (jammedProbeLogs < 240)
+            if (jammedState.ProbeLogs < 240)
             {
-                jammedProbeLogs++;
+                jammedState.ProbeLogs++;
                 LogBoth("JAMMED-PROBE: tag=" + tag + " role=" + (IsClient ? "B" : "A") + " slot=" + mySlot
                     + " id=" + id + " phantom=" + (actor.IsBlackPhantom ? 1 : 0) + " main=" + main
                     + " bodies=" + bodies + " " + BossChildrenJammedProbe(id));
             }
             if (haver == null || haver.bodySprites == null) return;
-            for (int i = 0; i < haver.bodySprites.Count && i < 8 && jammedProbeLogs < 240; i++)
+            for (int i = 0; i < haver.bodySprites.Count && i < 8 && jammedState.ProbeLogs < 240; i++)
             {
                 tk2dBaseSprite body = haver.bodySprites[i];
                 if (body == null) continue;
@@ -1147,7 +1152,7 @@ namespace EtgMultiplayer
                 string shader = body.renderer != null && body.renderer.sharedMaterial != null
                     && body.renderer.sharedMaterial.shader != null
                     ? body.renderer.sharedMaterial.shader.name : "-";
-                jammedProbeLogs++;
+                jammedState.ProbeLogs++;
                 LogBoth("JAMMED-BODY: tag=" + tag + " id=" + id + " i=" + i + " sprite=" + name
                     + " shader=" + shader + " override=" + (body.usesOverrideMaterial ? 1 : 0));
             }
@@ -1158,23 +1163,23 @@ namespace EtgMultiplayer
         private void TickJammedProbe(float dt)
         {
             if (!JammedProbeEnabled) return;
-            if (jammedMirrors.Count != jammedProbeMirrors)
+            if (jammedMirrors.Count != jammedState.ProbeMirrors)
             {
-                jammedProbeMirrors = jammedMirrors.Count;
-                if (jammedProbeLogs < 240)
+                jammedState.ProbeMirrors = jammedMirrors.Count;
+                if (jammedState.ProbeLogs < 240)
                 {
-                    jammedProbeLogs++;
+                    jammedState.ProbeLogs++;
                     LogBoth("JAMMED-PROBE: tag=mirrors role=" + (IsClient ? "B" : "A")
                         + " count=" + jammedMirrors.Count);
                 }
             }
-            jammedProbeTimer -= dt;
-            if (jammedProbeTimer > 0f) return;
-            jammedProbeTimer = 1f;
+            jammedState.ProbeTimer -= dt;
+            if (jammedState.ProbeTimer > 0f) return;
+            jammedState.ProbeTimer = 1f;
             int budget = 4;
             foreach (KeyValuePair<int, JammedMirror> entry in jammedMirrors)
             {
-                if (budget <= 0 || jammedProbeLogs >= 240) break;
+                if (budget <= 0 || jammedState.ProbeLogs >= 240) break;
                 budget--;
                 AIActor actor = null;
                 EnemyState state;
@@ -1188,32 +1193,32 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted)
             {
-                if (jammedRunActive || jammedAdoptedEpoch != 0 || jammedStaleEpochValid || jammedMirrors.Count > 0)
+                if (jammedState.RunActive || jammedState.AdoptedEpoch != 0 || jammedState.StaleEpochValid || jammedMirrors.Count > 0)
                     ClearJammedSessionEpochs("session ended");
-                jammedLastRoleValid = false;
-                jammedSeenWireSessionId = Guid.Empty;
-                jammedSeenSessionEpoch = 0;
+                jammedState.LastRoleValid = false;
+                jammedState.SeenWireSessionId = Guid.Empty;
+                jammedState.SeenSessionEpoch = 0;
                 return;
             }
-            bool roleChanged = jammedLastRoleValid && jammedLastRoleClient != IsClient;
-            bool wireChanged = jammedSeenWireSessionId != Guid.Empty
-                && wireSessionId != Guid.Empty && jammedSeenWireSessionId != wireSessionId;
-            jammedLastRoleValid = true;
-            jammedLastRoleClient = IsClient;
-            if (wireSessionId != Guid.Empty) jammedSeenWireSessionId = wireSessionId;
+            bool roleChanged = jammedState.LastRoleValid && jammedState.LastRoleClient != IsClient;
+            bool wireChanged = jammedState.SeenWireSessionId != Guid.Empty
+                && wireSessionId != Guid.Empty && jammedState.SeenWireSessionId != wireSessionId;
+            jammedState.LastRoleValid = true;
+            jammedState.LastRoleClient = IsClient;
+            if (wireSessionId != Guid.Empty) jammedState.SeenWireSessionId = wireSessionId;
             if (roleChanged || wireChanged)
             {
-                jammedSeenSessionEpoch = sessionEpoch;
+                jammedState.SeenSessionEpoch = sessionEpoch;
                 ClearJammedSessionEpochs(roleChanged ? "role changed" : "wire session changed");
             }
-            else if (sessionEpoch != jammedSeenSessionEpoch)
+            else if (sessionEpoch != jammedState.SeenSessionEpoch)
             {
-                uint prevSeen = jammedSeenSessionEpoch;
-                jammedSeenSessionEpoch = sessionEpoch;
+                uint prevSeen = jammedState.SeenSessionEpoch;
+                jammedState.SeenSessionEpoch = sessionEpoch;
                 if (prevSeen != 0) ResetJammedState("session epoch changed");
             }
-            if (!jammedRulesApplied) ApplyJammedGlobalRules();
-            jammedRunActive = true;
+            if (!jammedState.RulesApplied) ApplyJammedGlobalRules();
+            jammedState.RunActive = true;
             DrainJammedResends();
             PruneJammedDecisions();
             if (IsClient) TickJammedClient(dt);
@@ -1223,70 +1228,70 @@ namespace EtgMultiplayer
 
         private void TickJammedHost(float dt)
         {
-            jammedBroadcastTimer += dt;
-            if (jammedBroadcastTimer < JammedBroadcastInterval) return;
-            jammedBroadcastTimer = 0f;
+            jammedState.BroadcastTimer += dt;
+            if (jammedState.BroadcastTimer < JammedBroadcastInterval) return;
+            jammedState.BroadcastTimer = 0f;
             BroadcastJammedSnapshot();
         }
 
         private void TickJammedClient(float dt)
         {
             // 换层：本端的镜像表按层清空（id 空间在换层时重开，见 `nextEnemyId = 0`）。
-            if (myFloor != jammedMirrorFloor)
+            if (myFloor != jammedState.MirrorFloor)
             {
-                jammedMirrorFloor = myFloor;
+                jammedState.MirrorFloor = myFloor;
                 ClearJammedMirrors("floor change");
-                if (jammedAdoptedEpoch != 0)
+                if (jammedState.AdoptedEpoch != 0)
                 {
-                    jammedStaleEpoch = jammedAdoptedEpoch;
-                    jammedStaleEpochValid = true;
-                    jammedAdoptedEpoch = 0;
+                    jammedState.StaleEpoch = jammedState.AdoptedEpoch;
+                    jammedState.StaleEpochValid = true;
+                    jammedState.AdoptedEpoch = 0;
                 }
             }
             float now = Time.unscaledTime;
             // Check already-applied visuals too: animation or replica replacement can invalidate them.
-            jammedClientScratchIds.Clear();
+            jammedState.ClientScratchIds.Clear();
             foreach (KeyValuePair<int, JammedMirror> kv in jammedMirrors)
             {
                 JammedMirror mirror = kv.Value;
                 if (!enemyStates.ContainsKey(kv.Key) && now - mirror.storedAt > JammedMirrorTtl)
                 {
-                    jammedClientScratchIds.Add(kv.Key);
+                    jammedState.ClientScratchIds.Add(kv.Key);
                     continue;
                 }
                 if (now >= mirror.nextVisualCheck) ApplyJammedMirror(kv.Key, mirror);
             }
-            for (int i = 0; i < jammedClientScratchIds.Count; i++)
-                jammedMirrors.Remove(jammedClientScratchIds[i]);
+            for (int i = 0; i < jammedState.ClientScratchIds.Count; i++)
+                jammedMirrors.Remove(jammedState.ClientScratchIds[i]);
         }
 
         private void PruneJammedDecisions()
         {
             if (jammedDecisions.Count == 0) return;
             float now = Time.unscaledTime;
-            jammedHostScratchIds.Clear();
+            jammedState.HostScratchIds.Clear();
             foreach (KeyValuePair<int, JammedDecisionContext> kv in jammedDecisions)
-                if (now - kv.Value.at > JammedDecisionTtl) jammedHostScratchIds.Add(kv.Key);
-            for (int i = 0; i < jammedHostScratchIds.Count; i++)
-                jammedDecisions.Remove(jammedHostScratchIds[i]);
+                if (now - kv.Value.at > JammedDecisionTtl) jammedState.HostScratchIds.Add(kv.Key);
+            for (int i = 0; i < jammedState.HostScratchIds.Count; i++)
+                jammedDecisions.Remove(jammedState.HostScratchIds[i]);
         }
 
         private void ClearJammedSessionEpochs(string reason)
         {
             ResetDifficultyEliteState();
-            jammedResetReason = reason;
+            jammedState.ResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();
-            jammedResends.Clear();
-            jammedSnapshotRevision = 0;
-            jammedBossRollsByRoom.Clear();
-            jammedRunActive = false;
-            jammedAdoptedEpoch = 0;
-            jammedStaleEpoch = 0;
-            jammedStaleEpochValid = false;
-            jammedMirrorFloor = myFloor;
-            jammedRunEpoch = NextJammedRunId(jammedRunEpoch);
-            jammedRunsReset++;
+            jammedState.Resends.Clear();
+            jammedState.SnapshotRevision = 0;
+            jammedState.BossRollsByRoom.Clear();
+            jammedState.RunActive = false;
+            jammedState.AdoptedEpoch = 0;
+            jammedState.StaleEpoch = 0;
+            jammedState.StaleEpochValid = false;
+            jammedState.MirrorFloor = myFloor;
+            jammedState.RunEpoch = NextJammedRunId(jammedState.RunEpoch);
+            jammedState.RunsReset++;
         }
 
         // 楼层/会话复位（由 `ClearEnemies` 调用）：镜像表、判定上下文与重发环一起作废。
@@ -1299,30 +1304,30 @@ namespace EtgMultiplayer
                 return;
             }
             ResetDifficultyEliteState();
-            jammedResetReason = reason;
+            jammedState.ResetReason = reason;
             ClearJammedMirrors(reason);
             jammedDecisions.Clear();
-            jammedResends.Clear();
-            jammedSnapshotRevision = 0;
-            jammedBossRollsByRoom.Clear();
-            jammedRunActive = false;
+            jammedState.Resends.Clear();
+            jammedState.SnapshotRevision = 0;
+            jammedState.BossRollsByRoom.Clear();
+            jammedState.RunActive = false;
             if (IsClient)
             {
                 // 复位前那一份 epoch 立刻作废：它之后到达的包属于已经重开的 id 空间。
                 // 注意仅在已采纳有效 epoch 时更新 stale 标记，避免同帧二次重入清空已有 stale。
-                if (jammedAdoptedEpoch != 0)
+                if (jammedState.AdoptedEpoch != 0)
                 {
-                    jammedStaleEpoch = jammedAdoptedEpoch;
-                    jammedStaleEpochValid = true;
-                    jammedAdoptedEpoch = 0;
+                    jammedState.StaleEpoch = jammedState.AdoptedEpoch;
+                    jammedState.StaleEpochValid = true;
+                    jammedState.AdoptedEpoch = 0;
                 }
-                jammedMirrorFloor = myFloor;
+                jammedState.MirrorFloor = myFloor;
             }
             else
             {
-                jammedRunEpoch = NextJammedRunId(jammedRunEpoch);
+                jammedState.RunEpoch = NextJammedRunId(jammedState.RunEpoch);
             }
-            jammedRunsReset++;
+            jammedState.RunsReset++;
         }
 
         private static byte NextJammedRunId(byte current)
@@ -1343,27 +1348,27 @@ namespace EtgMultiplayer
                 .Append(":twins=").Append(jammedTwinPairedRolls)
                 .Append(":forced=").Append(jammedForced)
                 .Append(":prev=").Append(jammedPrevented);
-            if (jammedForcedFallbacks > 0) sb.Append(":fallback=").Append(jammedForcedFallbacks);
-            if (jammedClientSuppressed > 0) sb.Append(":csup=").Append(jammedClientSuppressed);
-            if (jammedUnregistered > 0) sb.Append(":unreg=").Append(jammedUnregistered);
-            if (jammedStatFailures > 0) sb.Append(":fail=").Append(jammedStatFailures);
-            sb.Append(":tx=").Append(jammedAssignSends).Append('/').Append(jammedStateSends);
-            if (jammedAssignResends > 0) sb.Append(":re").Append(jammedAssignResends);
-            if (jammedAssignSkips > 0 || jammedStateSkips > 0)
-                sb.Append(":ns").Append(jammedAssignSkips).Append('/').Append(jammedStateSkips);
+            if (jammedState.ForcedFallbacks > 0) sb.Append(":fallback=").Append(jammedState.ForcedFallbacks);
+            if (jammedState.ClientSuppressed > 0) sb.Append(":csup=").Append(jammedState.ClientSuppressed);
+            if (jammedState.Unregistered > 0) sb.Append(":unreg=").Append(jammedState.Unregistered);
+            if (jammedState.StatFailures > 0) sb.Append(":fail=").Append(jammedState.StatFailures);
+            sb.Append(":tx=").Append(jammedState.AssignSends).Append('/').Append(jammedState.StateSends);
+            if (jammedState.AssignResends > 0) sb.Append(":re").Append(jammedState.AssignResends);
+            if (jammedState.AssignSkips > 0 || jammedState.StateSkips > 0)
+                sb.Append(":ns").Append(jammedState.AssignSkips).Append('/').Append(jammedState.StateSkips);
             if (IsClient)
-                sb.Append(":rx=").Append(jammedAssignReceived).Append('/').Append(jammedStateReceived)
-                    .Append(":app=").Append(jammedReplays).Append('/').Append(jammedStateApplies)
+                sb.Append(":rx=").Append(jammedState.AssignReceived).Append('/').Append(jammedState.StateReceived)
+                    .Append(":app=").Append(jammedReplays).Append('/').Append(jammedState.StateApplies)
                     .Append(":known=").Append(jammedMirrors.Count)
-                    .Append(":fl=").Append(jammedMirrorFloor);
-            if (jammedStateOverflows > 0) sb.Append(":ovf=").Append(jammedStateOverflows);
-            if (jammedEpochDrops > 0) sb.Append(":edrop=").Append(jammedEpochDrops);
-            if (jammedReplayFailures > 0) sb.Append(":rpf=").Append(jammedReplayFailures);
-            sb.Append(":avg").Append(jammedMeanCurse).Append("/hit").Append(jammedMeanCacheHits)
+                    .Append(":fl=").Append(jammedState.MirrorFloor);
+            if (jammedState.StateOverflows > 0) sb.Append(":ovf=").Append(jammedState.StateOverflows);
+            if (jammedState.EpochDrops > 0) sb.Append(":edrop=").Append(jammedState.EpochDrops);
+            if (jammedState.ReplayFailures > 0) sb.Append(":rpf=").Append(jammedState.ReplayFailures);
+            sb.Append(":avg").Append(jammedMeanCurse).Append("/hit").Append(jammedState.MeanCacheHits)
                 .Append(":hp=").Append(jammedHealthFormulaChecks);
             if (jammedHealthFormulaMismatches > 0) sb.Append("/bad").Append(jammedHealthFormulaMismatches);
-            sb.Append(":e=").Append(jammedRunEpoch).Append(":rst=").Append(jammedRunsReset);
-            if (!string.IsNullOrEmpty(jammedResetReason)) sb.Append(":why=").Append(jammedResetReason);
+            sb.Append(":e=").Append(jammedState.RunEpoch).Append(":rst=").Append(jammedState.RunsReset);
+            if (!string.IsNullOrEmpty(jammedState.ResetReason)) sb.Append(":why=").Append(jammedState.ResetReason);
             return sb.ToString();
         }
 
@@ -1391,7 +1396,7 @@ namespace EtgMultiplayer
         public byte[] JammedAssignPacketForTest(int id, bool jammed, bool boss, bool forced,
             float curseMean, float roll, float healthBefore, float healthAfter)
         {
-            return BuildJammedAssignPacket(jammedRunEpoch, jammedAssignRevision + 1,
+            return BuildJammedAssignPacket(jammedState.RunEpoch, jammedState.AssignRevision + 1,
                 (ushort)Mathf.Max(0, hostFloorCounter), id, jammed, boss, forced, curseMean, roll,
                 healthBefore, healthAfter);
         }
@@ -1402,7 +1407,7 @@ namespace EtgMultiplayer
         {
             int start = chunk * JammedStatePerChunk;
             int count = Mathf.Min(JammedStatePerChunk, Mathf.Max(0, ids.Count - start));
-            return BuildJammedStatePacket(jammedRunEpoch, jammedSnapshotRevision + 1, ids, flags,
+            return BuildJammedStatePacket(jammedState.RunEpoch, jammedState.SnapshotRevision + 1, ids, flags,
                 chunk, chunkCount, start, count);
         }
 

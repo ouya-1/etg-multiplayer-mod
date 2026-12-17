@@ -318,7 +318,7 @@ public static class Stage15FrameTrace
         var direct = flat.Statements.Select(Step).ToList();
         int first = direct.IndexOf("steamSocketsRoomPolicy=newSteamSocketsRoomPolicy(Config)");
         Require(first > 0 && direct[first-1] == "Application.runInBackground=true" &&
-            direct.IndexOf("chestCarryAuthorityEnabled=cfgChestCarryAuthority.Value") + 1 ==
+            direct.IndexOf("chestCarryAuthorityEnabled=runtimeConfig.ChestCarryAuthority.Value") + 1 ==
                 direct.IndexOf("InitRoomVisibilityDiagnostics"), "Startup config placement");
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
             Tokens(c.Expression) == "Config.Bind") == 28, "Startup Config.Bind count");

@@ -72,41 +72,52 @@ namespace EtgMultiplayer
         // 席位 id 家族（只用来把"房间键"与矿车键/环境 id 分开），与 `MineCartKeyKind` 同一套 FNV-1a 形状。
         private const byte MineCartSeatRoomKind = 0xC8;
 
-        // 冻结的"原生车表"（按房间）：key / 起点节点号 / 起点格，三者同序（升序）。
-        // "起点格"必须与 key 一起冻结：key 就是（房间基准格 + 起点格）算出来的，
-        // 后面排补车位时要避开的正是**格**，用活着的车现算会让"某辆车被炸没了"改掉补车位。
-        private readonly Dictionary<int, List<int>> cartSeatNativeKeys = new Dictionary<int, List<int>>();
-        private readonly Dictionary<int, List<int>> cartSeatNativeStarts = new Dictionary<int, List<int>>();
-        private readonly Dictionary<int, List<IntVector2>> cartSeatNativeCells =
-            new Dictionary<int, List<IntVector2>>();
-        // 已排定的补车位：起点节点号 + 起点格（同序，索引 = 补车位序号）。
-        private readonly Dictionary<int, List<int>> cartSeatSlotStart = new Dictionary<int, List<int>>();
-        private readonly Dictionary<int, List<IntVector2>> cartSeatSlotCells =
-            new Dictionary<int, List<IntVector2>>();
-        // 本房间补出来的车的 key（升序），用于托管集合与四端观察。
-        private readonly Dictionary<int, List<int>> cartSeatRoomExtras = new Dictionary<int, List<int>>();
-        // "两拍一致才冻结"的临时表：房间装配是跨帧的，一拍可能只看到一半的车。
-        private readonly Dictionary<int, List<int>> cartSeatPendingKeys = new Dictionary<int, List<int>>();
-        // 本次扫描的观察结果（房间键 -> 该房间的车 key，升序）。
-        private readonly Dictionary<int, List<int>> cartSeatObserved = new Dictionary<int, List<int>>();
-        // 本层**被骑过**的车：归位规则只碰从没被骑过的（见文件头第 3 条）。
-        private readonly HashSet<int> cartSeatRidden = new HashSet<int>();
+        private sealed class MineCartSeatsState
+        {
+            // 冻结的"原生车表"（按房间）：key / 起点节点号 / 起点格，三者同序（升序）。
+            // "起点格"必须与 key 一起冻结：key 就是（房间基准格 + 起点格）算出来的，
+            // 后面排补车位时要避开的正是**格**，用活着的车现算会让"某辆车被炸没了"改掉补车位。
+            public readonly Dictionary<int, List<int>> cartSeatNativeKeys = new Dictionary<int, List<int>>();
+            public readonly Dictionary<int, List<int>> cartSeatNativeStarts = new Dictionary<int, List<int>>();
+            public readonly Dictionary<int, List<IntVector2>> cartSeatNativeCells =
+                new Dictionary<int, List<IntVector2>>();
+            // 已排定的补车位：起点节点号 + 起点格（同序，索引 = 补车位序号）。
+            public readonly Dictionary<int, List<int>> cartSeatSlotStart = new Dictionary<int, List<int>>();
+            public readonly Dictionary<int, List<IntVector2>> cartSeatSlotCells =
+                new Dictionary<int, List<IntVector2>>();
+            // 本房间补出来的车的 key（升序），用于托管集合与四端观察。
+            public readonly Dictionary<int, List<int>> cartSeatRoomExtras = new Dictionary<int, List<int>>();
+            // "两拍一致才冻结"的临时表：房间装配是跨帧的，一拍可能只看到一半的车。
+            public readonly Dictionary<int, List<int>> cartSeatPendingKeys = new Dictionary<int, List<int>>();
+            // 本次扫描的观察结果（房间键 -> 该房间的车 key，升序）。
+            public readonly Dictionary<int, List<int>> cartSeatObserved = new Dictionary<int, List<int>>();
+            // 本层**被骑过**的车：归位规则只碰从没被骑过的（见文件头第 3 条）。
+            public readonly HashSet<int> cartSeatRidden = new HashSet<int>();
+            public readonly List<IntVector2> cartSeatUsedCells = new List<IntVector2>();
+            public readonly List<SpeculativeRigidbody> cartSeatBodies = new List<SpeculativeRigidbody>();
+            public int cartSeatPairsSignature;
+            public float cartSeatNextPassAt;
+            public int cartSeatPlayers;
+            public int cartSeatPlanTarget;
+            // #2005: once a floor's native prototype-path mine carts have settled (2 empty passes or all
+            // observed rooms frozen & spawned), stop running full-heap FindObjectsOfType every 0.5s.
+            public Dungeon cartSeatSettledDungeon;
+            public bool cartSeatFloorSettled;
+            public int cartSeatEmptyPasses;
+            public int cartSeatSettledPlayers;
+            public long cartSeatSpawned, cartSeatFailures, cartSeatPairRegistrations;
+            public string cartSeatLastFailure;
+
+            // 全场景扫一遍"房间原型路径上的车"，按房间归成升序表；顺路把 `mineCartHandles` 索引建起来，
+            // 后面的每帧对账（归位 / 例外）就只看缓存，不再做任何扫描。
+            public readonly HashSet<RoomHandler> infiniteMinecartRooms = new HashSet<RoomHandler>();
+            public bool infiniteMinecartRoomsScanned;
+        }
+
+        private readonly MineCartSeatsState mineCartSeatsState = new MineCartSeatsState();
+
         // 本层托管的车（升序）。夹具按它做四端比对，所以顺序必须是确定的。
         private readonly List<int> cartSeatManagedList = new List<int>();
-        private readonly List<IntVector2> cartSeatUsedCells = new List<IntVector2>();
-        private readonly List<SpeculativeRigidbody> cartSeatBodies = new List<SpeculativeRigidbody>();
-        private int cartSeatPairsSignature;
-        private float cartSeatNextPassAt;
-        private int cartSeatPlayers;
-        private int cartSeatPlanTarget;
-        // #2005: once a floor's native prototype-path mine carts have settled (2 empty passes or all
-        // observed rooms frozen & spawned), stop running full-heap FindObjectsOfType every 0.5s.
-        private Dungeon cartSeatSettledDungeon;
-        private bool cartSeatFloorSettled;
-        private int cartSeatEmptyPasses;
-        private int cartSeatSettledPlayers;
-        private long cartSeatSpawned, cartSeatFailures, cartSeatPairRegistrations;
-        private string cartSeatLastFailure;
 
         // 会话人数：与 HUD（`EtgMultiplayerMod.cs:5030`）、敌人状态、玩家网格三条既有调用点**同一个口径**
         // （host 数已分配槽位的连接，客户端数 roster 镜像），所以四端算出来的是同一个数
@@ -201,29 +212,29 @@ namespace EtgMultiplayer
         private void TickMineCartSeatPlan()
         {
             float now = Time.unscaledTime;
-            if (now < cartSeatNextPassAt) return;
-            cartSeatNextPassAt = now + MineCartSeatPassInterval;
+            if (now < mineCartSeatsState.cartSeatNextPassAt) return;
+            mineCartSeatsState.cartSeatNextPassAt = now + MineCartSeatPassInterval;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel) return;
             Dungeon dungeon = gm.Dungeon;
             if (dungeon == null || Dungeon.IsGenerating) return;
             PlayerController player = gm.PrimaryPlayer;
             if (player == null || player.IsGhost || player.CurrentRoom == null) return;
-            if (!ReferenceEquals(cartSeatSettledDungeon, dungeon))
+            if (!ReferenceEquals(mineCartSeatsState.cartSeatSettledDungeon, dungeon))
             {
-                cartSeatSettledDungeon = dungeon;
-                cartSeatFloorSettled = false;
-                cartSeatEmptyPasses = 0;
-                cartSeatSettledPlayers = 0;
+                mineCartSeatsState.cartSeatSettledDungeon = dungeon;
+                mineCartSeatsState.cartSeatFloorSettled = false;
+                mineCartSeatsState.cartSeatEmptyPasses = 0;
+                mineCartSeatsState.cartSeatSettledPlayers = 0;
             }
-            cartSeatPlayers = SessionPlayerCount();
-            if (cartSeatPlayers <= 1) return;
-            if (cartSeatFloorSettled)
+            mineCartSeatsState.cartSeatPlayers = SessionPlayerCount();
+            if (mineCartSeatsState.cartSeatPlayers <= 1) return;
+            if (mineCartSeatsState.cartSeatFloorSettled)
             {
-                if (cartSeatPlayers > cartSeatSettledPlayers)
+                if (mineCartSeatsState.cartSeatPlayers > mineCartSeatsState.cartSeatSettledPlayers)
                 {
-                    if (cartSeatNativeKeys.Count > 0) SpawnSeatCarts();
-                    cartSeatSettledPlayers = cartSeatPlayers;
+                    if (mineCartSeatsState.cartSeatNativeKeys.Count > 0) SpawnSeatCarts();
+                    mineCartSeatsState.cartSeatSettledPlayers = mineCartSeatsState.cartSeatPlayers;
                 }
                 return;
             }
@@ -233,38 +244,33 @@ namespace EtgMultiplayer
             FreezeStableRooms();
             SpawnSeatCarts();
 
-            if (cartSeatObserved.Count == 0 && cartSeatNativeKeys.Count == 0 && cartSeatPendingKeys.Count == 0)
+            if (mineCartSeatsState.cartSeatObserved.Count == 0 && mineCartSeatsState.cartSeatNativeKeys.Count == 0 && mineCartSeatsState.cartSeatPendingKeys.Count == 0)
             {
-                cartSeatEmptyPasses++;
-                if (cartSeatEmptyPasses >= 2)
+                mineCartSeatsState.cartSeatEmptyPasses++;
+                if (mineCartSeatsState.cartSeatEmptyPasses >= 2)
                 {
-                    cartSeatFloorSettled = true;
-                    cartSeatSettledPlayers = cartSeatPlayers;
+                    mineCartSeatsState.cartSeatFloorSettled = true;
+                    mineCartSeatsState.cartSeatSettledPlayers = mineCartSeatsState.cartSeatPlayers;
                 }
             }
             else
             {
-                cartSeatEmptyPasses = 0;
-                if (cartSeatPendingKeys.Count == 0 && cartSeatNativeKeys.Count > 0)
+                mineCartSeatsState.cartSeatEmptyPasses = 0;
+                if (mineCartSeatsState.cartSeatPendingKeys.Count == 0 && mineCartSeatsState.cartSeatNativeKeys.Count > 0)
                 {
-                    cartSeatFloorSettled = true;
-                    cartSeatSettledPlayers = cartSeatPlayers;
+                    mineCartSeatsState.cartSeatFloorSettled = true;
+                    mineCartSeatsState.cartSeatSettledPlayers = mineCartSeatsState.cartSeatPlayers;
                 }
             }
         }
 
-        // 全场景扫一遍"房间原型路径上的车"，按房间归成升序表；顺路把 `mineCartHandles` 索引建起来，
-        // 后面的每帧对账（归位 / 例外）就只看缓存，不再做任何扫描。
-        private readonly HashSet<RoomHandler> infiniteMinecartRooms = new HashSet<RoomHandler>();
-        private bool infiniteMinecartRoomsScanned;
-
         private bool RoomHasInfiniteMinecartZone(RoomHandler room)
         {
             if (room == null) return false;
-            if (!infiniteMinecartRoomsScanned)
+            if (!mineCartSeatsState.infiniteMinecartRoomsScanned)
             {
-                infiniteMinecartRoomsScanned = true;
-                infiniteMinecartRooms.Clear();
+                mineCartSeatsState.infiniteMinecartRoomsScanned = true;
+                mineCartSeatsState.infiniteMinecartRooms.Clear();
                 InfiniteMinecartZone[] zones = UnityEngine.Object.FindObjectsOfType<InfiniteMinecartZone>();
                 if (zones != null)
                 {
@@ -273,16 +279,16 @@ namespace EtgMultiplayer
                         InfiniteMinecartZone zone = zones[i];
                         if (zone == null) continue;
                         RoomHandler zoneRoom = zone.transform.position.GetAbsoluteRoom();
-                        if (zoneRoom != null) infiniteMinecartRooms.Add(zoneRoom);
+                        if (zoneRoom != null) mineCartSeatsState.infiniteMinecartRooms.Add(zoneRoom);
                     }
                 }
             }
-            return infiniteMinecartRooms.Contains(room);
+            return mineCartSeatsState.infiniteMinecartRooms.Contains(room);
         }
 
         private void ObserveSeatCandidates()
         {
-            cartSeatObserved.Clear();
+            mineCartSeatsState.cartSeatObserved.Clear();
             foreach (MineCartController cart in UnityEngine.Object.FindObjectsOfType<MineCartController>())
             {
                 if (cart == null || !IsMineCartKeyed(cart)) continue;
@@ -301,10 +307,10 @@ namespace EtgMultiplayer
                 int roomKey = MineCartRoomKey(room);
                 if (roomKey == 0) continue;
                 List<int> keys;
-                if (!cartSeatObserved.TryGetValue(roomKey, out keys))
+                if (!mineCartSeatsState.cartSeatObserved.TryGetValue(roomKey, out keys))
                 {
                     keys = new List<int>();
-                    cartSeatObserved[roomKey] = keys;
+                    mineCartSeatsState.cartSeatObserved[roomKey] = keys;
                 }
                 InsertSorted(keys, key);
             }
@@ -315,12 +321,12 @@ namespace EtgMultiplayer
         // 那样只会少补一辆，不会让四端的车位集合分叉）。
         private void FreezeStableRooms()
         {
-            foreach (KeyValuePair<int, List<int>> room in cartSeatObserved)
+            foreach (KeyValuePair<int, List<int>> room in mineCartSeatsState.cartSeatObserved)
             {
                 int roomKey = room.Key;
-                if (cartSeatNativeKeys.ContainsKey(roomKey)) continue;
+                if (mineCartSeatsState.cartSeatNativeKeys.ContainsKey(roomKey)) continue;
                 List<int> pending;
-                if (cartSeatPendingKeys.TryGetValue(roomKey, out pending) && SameKeys(pending, room.Value))
+                if (mineCartSeatsState.cartSeatPendingKeys.TryGetValue(roomKey, out pending) && SameKeys(pending, room.Value))
                 {
                     List<int> frozen = new List<int>(room.Value);
                     List<int> starts = new List<int>();
@@ -339,31 +345,31 @@ namespace EtgMultiplayer
                         cells.Add(start >= 0 && start < handle.mover.Path.nodes.Count
                             ? handle.mover.Path.nodes[start].position : IntVector2.NegOne);
                     }
-                    cartSeatNativeKeys[roomKey] = frozen;
-                    cartSeatNativeStarts[roomKey] = starts;
-                    cartSeatNativeCells[roomKey] = cells;
-                    cartSeatPendingKeys.Remove(roomKey);
+                    mineCartSeatsState.cartSeatNativeKeys[roomKey] = frozen;
+                    mineCartSeatsState.cartSeatNativeStarts[roomKey] = starts;
+                    mineCartSeatsState.cartSeatNativeCells[roomKey] = cells;
+                    mineCartSeatsState.cartSeatPendingKeys.Remove(roomKey);
                     LogBoth("Mine cart seats: room key=" + roomKey + " has " + frozen.Count
                         + " native cart(s) on a room path (keys=" + JoinKeys(frozen) + "); the seat plan tops it up to"
-                        + " the session size (" + cartSeatPlayers + ").");
+                        + " the session size (" + mineCartSeatsState.cartSeatPlayers + ").");
                     continue;
                 }
-                cartSeatPendingKeys[roomKey] = new List<int>(room.Value);
+                mineCartSeatsState.cartSeatPendingKeys[roomKey] = new List<int>(room.Value);
             }
         }
 
         private void SpawnSeatCarts()
         {
             cartSeatManagedList.Clear();
-            cartSeatBodies.Clear();
-            cartSeatPlanTarget = 0;
-            foreach (KeyValuePair<int, List<int>> room in cartSeatNativeKeys)
+            mineCartSeatsState.cartSeatBodies.Clear();
+            mineCartSeatsState.cartSeatPlanTarget = 0;
+            foreach (KeyValuePair<int, List<int>> room in mineCartSeatsState.cartSeatNativeKeys)
             {
                 int roomKey = room.Key;
                 List<int> natives = room.Value;
-                int target = Mathf.Max(natives.Count, cartSeatPlayers);
+                int target = Mathf.Max(natives.Count, mineCartSeatsState.cartSeatPlayers);
                 if (target > MineCartSeatMaxPerRoom) target = MineCartSeatMaxPerRoom;
-                cartSeatPlanTarget += target;
+                mineCartSeatsState.cartSeatPlanTarget += target;
 
                 int wanted = target - natives.Count;
                 if (wanted > 0) SpawnSeatSlots(roomKey, natives, wanted);
@@ -371,14 +377,14 @@ namespace EtgMultiplayer
                 for (int i = 0; i < natives.Count; i++)
                     if (CachedMineCartHandle(natives[i]) != null) InsertSorted(cartSeatManagedList, natives[i]);
                 List<int> extras;
-                if (cartSeatRoomExtras.TryGetValue(roomKey, out extras))
+                if (mineCartSeatsState.cartSeatRoomExtras.TryGetValue(roomKey, out extras))
                     for (int i = 0; i < extras.Count; i++)
                         if (CachedMineCartHandle(extras[i]) != null) InsertSorted(cartSeatManagedList, extras[i]);
             }
             int signature = SeatSetSignature();
-            if (signature != cartSeatPairsSignature)
+            if (signature != mineCartSeatsState.cartSeatPairsSignature)
             {
-                cartSeatPairsSignature = signature;
+                mineCartSeatsState.cartSeatPairsSignature = signature;
                 RegisterSeatCollisionExceptions();
             }
         }
@@ -399,11 +405,11 @@ namespace EtgMultiplayer
         private void SpawnSeatSlots(int roomKey, List<int> natives, int wanted)
         {
             List<int> slots;
-            if (!cartSeatSlotStart.TryGetValue(roomKey, out slots))
+            if (!mineCartSeatsState.cartSeatSlotStart.TryGetValue(roomKey, out slots))
             {
                 slots = new List<int>();
-                cartSeatSlotStart[roomKey] = slots;
-                cartSeatSlotCells[roomKey] = new List<IntVector2>();
+                mineCartSeatsState.cartSeatSlotStart[roomKey] = slots;
+                mineCartSeatsState.cartSeatSlotCells[roomKey] = new List<IntVector2>();
             }
             for (int slot = slots.Count; slot < wanted; slot++)
                 if (!SpawnSeatSlot(roomKey, natives, slot, slots)) break;
@@ -431,18 +437,18 @@ namespace EtgMultiplayer
                     + (path.nodes != null ? path.nodes.Count : -1) + ")");
                 return false;
             }
-            List<int> nativeStarts = cartSeatNativeStarts[roomKey];
-            List<IntVector2> nativeCells = cartSeatNativeCells[roomKey];
-            cartSeatUsedCells.Clear();
+            List<int> nativeStarts = mineCartSeatsState.cartSeatNativeStarts[roomKey];
+            List<IntVector2> nativeCells = mineCartSeatsState.cartSeatNativeCells[roomKey];
+            mineCartSeatsState.cartSeatUsedCells.Clear();
             for (int i = 0; i < nativeCells.Count; i++)
-                if (nativeCells[i] != IntVector2.NegOne) cartSeatUsedCells.Add(nativeCells[i]);
-            List<IntVector2> slotCells = cartSeatSlotCells[roomKey];
-            for (int i = 0; i < slotCells.Count; i++) cartSeatUsedCells.Add(slotCells[i]);
+                if (nativeCells[i] != IntVector2.NegOne) mineCartSeatsState.cartSeatUsedCells.Add(nativeCells[i]);
+            List<IntVector2> slotCells = mineCartSeatsState.cartSeatSlotCells[roomKey];
+            for (int i = 0; i < slotCells.Count; i++) mineCartSeatsState.cartSeatUsedCells.Add(slotCells[i]);
 
             int baseStart = baseIndex < nativeStarts.Count ? nativeStarts[baseIndex] : -1;
             if (baseStart < 0) baseStart = baseMover.PathStartNode;
             int round = 1 + slot / natives.Count;
-            int startNode = PickSeatStartNode(path, baseStart, round, cartSeatUsedCells);
+            int startNode = PickSeatStartNode(path, baseStart, round, mineCartSeatsState.cartSeatUsedCells);
             if (startNode < 0)
             {
                 SeatFailure("no free start node on the room path (room key=" + roomKey + ", slot=" + slot + ")");
@@ -462,13 +468,13 @@ namespace EtgMultiplayer
                 return true;
             }
             List<int> extras;
-            if (!cartSeatRoomExtras.TryGetValue(roomKey, out extras))
+            if (!mineCartSeatsState.cartSeatRoomExtras.TryGetValue(roomKey, out extras))
             {
                 extras = new List<int>();
-                cartSeatRoomExtras[roomKey] = extras;
+                mineCartSeatsState.cartSeatRoomExtras[roomKey] = extras;
             }
             InsertSorted(extras, key);
-            cartSeatSpawned++;
+            mineCartSeatsState.cartSeatSpawned++;
             LogBoth("Mine cart seats: planted a seat cart in room key=" + roomKey + " on the same path (start node="
                 + startNode + ", key=" + key + "); every end computes the same seat, so four players can each"
                 + " drive their own cart.");
@@ -477,9 +483,9 @@ namespace EtgMultiplayer
 
         private void SeatFailure(string message)
         {
-            cartSeatFailures++;
-            if (cartSeatLastFailure == message) return;
-            cartSeatLastFailure = message;
+            mineCartSeatsState.cartSeatFailures++;
+            if (mineCartSeatsState.cartSeatLastFailure == message) return;
+            mineCartSeatsState.cartSeatLastFailure = message;
             MineCartLog("seat", "Mine cart seats: " + message);
         }
 
@@ -571,44 +577,44 @@ namespace EtgMultiplayer
         // #1: 按 roomKey 分房双向登记车-车例外，解除全局 16 辆截断并杜绝跨房死引用泄漏。
         private void RegisterSeatCollisionExceptions()
         {
-            foreach (KeyValuePair<int, List<int>> roomEntry in cartSeatNativeKeys)
+            foreach (KeyValuePair<int, List<int>> roomEntry in mineCartSeatsState.cartSeatNativeKeys)
             {
-                cartSeatBodies.Clear();
+                mineCartSeatsState.cartSeatBodies.Clear();
                 List<int> natives = roomEntry.Value;
                 for (int i = 0; i < natives.Count; i++)
                 {
                     MineCartHandle handle = CachedMineCartHandle(natives[i]);
                     if (handle != null && handle.cart != null && handle.cart.specRigidbody != null)
-                        cartSeatBodies.Add(handle.cart.specRigidbody);
+                        mineCartSeatsState.cartSeatBodies.Add(handle.cart.specRigidbody);
                 }
                 List<int> extras;
-                if (cartSeatRoomExtras.TryGetValue(roomEntry.Key, out extras))
+                if (mineCartSeatsState.cartSeatRoomExtras.TryGetValue(roomEntry.Key, out extras))
                 {
                     for (int i = 0; i < extras.Count; i++)
                     {
                         MineCartHandle handle = CachedMineCartHandle(extras[i]);
                         if (handle != null && handle.cart != null && handle.cart.specRigidbody != null)
-                            cartSeatBodies.Add(handle.cart.specRigidbody);
+                            mineCartSeatsState.cartSeatBodies.Add(handle.cart.specRigidbody);
                     }
                 }
-                for (int i = 0; i < cartSeatBodies.Count; i++)
+                for (int i = 0; i < mineCartSeatsState.cartSeatBodies.Count; i++)
                 {
-                    for (int j = i + 1; j < cartSeatBodies.Count; j++)
+                    for (int j = i + 1; j < mineCartSeatsState.cartSeatBodies.Count; j++)
                     {
-                        SpeculativeRigidbody left = cartSeatBodies[i];
-                        SpeculativeRigidbody right = cartSeatBodies[j];
+                        SpeculativeRigidbody left = mineCartSeatsState.cartSeatBodies[i];
+                        SpeculativeRigidbody right = mineCartSeatsState.cartSeatBodies[j];
                         if (left == null || right == null || left == right) continue;
                         try
                         {
                             left.RegisterSpecificCollisionException(right);
                             right.RegisterSpecificCollisionException(left);
-                            cartSeatPairRegistrations++;
+                            mineCartSeatsState.cartSeatPairRegistrations++;
                         }
                         catch (Exception error) { SeatFailure("collision exception threw: " + error.Message); }
                     }
                 }
             }
-            cartSeatBodies.Clear();
+            mineCartSeatsState.cartSeatBodies.Clear();
         }
 
         // ------------------------------------------------------------------
@@ -642,8 +648,8 @@ namespace EtgMultiplayer
             for (int i = 0; i < cartSeatManagedList.Count; i++)
             {
                 int key = cartSeatManagedList[i];
-                if (cartRiders.ContainsKey(key)) { cartSeatRidden.Add(key); cartSeatDriftSince.Remove(key); continue; }
-                if (cartSeatRidden.Contains(key)) continue;
+                if (cartRiders.ContainsKey(key)) { mineCartSeatsState.cartSeatRidden.Add(key); cartSeatDriftSince.Remove(key); continue; }
+                if (mineCartSeatsState.cartSeatRidden.Contains(key)) continue;
                 MineCartHandle handle = CachedMineCartHandle(key);
                 if (handle == null) continue;
                 MineCartController cart = handle.cart;
@@ -720,29 +726,29 @@ namespace EtgMultiplayer
 
         private void ClearMineCartSeats()
         {
-            cartSeatNativeKeys.Clear();
-            cartSeatNativeStarts.Clear();
-            cartSeatNativeCells.Clear();
-            cartSeatSlotStart.Clear();
-            cartSeatSlotCells.Clear();
-            cartSeatRoomExtras.Clear();
-            cartSeatPendingKeys.Clear();
-            cartSeatObserved.Clear();
-            cartSeatRidden.Clear();
+            mineCartSeatsState.cartSeatNativeKeys.Clear();
+            mineCartSeatsState.cartSeatNativeStarts.Clear();
+            mineCartSeatsState.cartSeatNativeCells.Clear();
+            mineCartSeatsState.cartSeatSlotStart.Clear();
+            mineCartSeatsState.cartSeatSlotCells.Clear();
+            mineCartSeatsState.cartSeatRoomExtras.Clear();
+            mineCartSeatsState.cartSeatPendingKeys.Clear();
+            mineCartSeatsState.cartSeatObserved.Clear();
+            mineCartSeatsState.cartSeatRidden.Clear();
             cartSeatManagedList.Clear();
-            cartSeatUsedCells.Clear();
-            cartSeatBodies.Clear();
-            infiniteMinecartRooms.Clear();
-            infiniteMinecartRoomsScanned = false;
-            cartSeatPairsSignature = 0;
-            cartSeatNextPassAt = 0f;
-            cartSeatPlayers = 0;
-            cartSeatPlanTarget = 0;
-            cartSeatLastFailure = null;
-            cartSeatSettledDungeon = null;
-            cartSeatFloorSettled = false;
-            cartSeatEmptyPasses = 0;
-            cartSeatSettledPlayers = 0;
+            mineCartSeatsState.cartSeatUsedCells.Clear();
+            mineCartSeatsState.cartSeatBodies.Clear();
+            mineCartSeatsState.infiniteMinecartRooms.Clear();
+            mineCartSeatsState.infiniteMinecartRoomsScanned = false;
+            mineCartSeatsState.cartSeatPairsSignature = 0;
+            mineCartSeatsState.cartSeatNextPassAt = 0f;
+            mineCartSeatsState.cartSeatPlayers = 0;
+            mineCartSeatsState.cartSeatPlanTarget = 0;
+            mineCartSeatsState.cartSeatLastFailure = null;
+            mineCartSeatsState.cartSeatSettledDungeon = null;
+            mineCartSeatsState.cartSeatFloorSettled = false;
+            mineCartSeatsState.cartSeatEmptyPasses = 0;
+            mineCartSeatsState.cartSeatSettledPlayers = 0;
         }
     }
 }

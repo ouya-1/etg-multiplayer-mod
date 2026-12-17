@@ -15,21 +15,34 @@ namespace EtgMultiplayer
     // 记录路径零字符串、零装箱、零容器分配。
     public partial class EtgMultiplayerPlugin
     {
-        private long allocMarkA, allocMarkB, allocMarkC, allocMarkD;
+        private sealed class AllocAttributionState
+        {
+            internal long allocMarkB, allocMarkC;
+            internal long allocLateSum, allocRenderSum;
+            internal long allocPreRenderSum, allocInRenderSum, allocPostRenderSum;
+            internal long allocPrevD = -1;
+            internal long allocModSum, allocOtherSum, allocPreSum, allocMidSum, allocTailSum;
+            internal float aaFrameStartRealtime;
+            internal int allocGcPrev = -1;
+            internal int allocGcCount;
+            internal long allocNegativeFrames;
+            internal float allocReportAt = -100f;
+            internal bool allocSelfTested;
+            internal float allocT0, allocTPost, allocTDprev;
+        }
+
+        private readonly AllocAttributionState allocAttributionState = new AllocAttributionState();
+        private long allocMarkA, allocMarkD;
         // "other" (A(now) − D(prev)) is two different things: the rest of the frame after our Update
         // (other MonoBehaviours, physics, coroutines) and the gap to the next Update (rendering, engine
         // workers, transport threads). LateUpdate sits between them, so one more probe splits the bucket
         // the replica audits could not explain.
         private long allocMarkLate = -1;
-        private long allocLateSum, allocRenderSum;
         // The render bucket (LateUpdate -> next Update) is still three different things: what happens
         // before the camera renders, the camera render itself, and what happens after it until our next
         // Update. One pre/post-render probe splits it; the callback body must stay allocation-free.
         private long allocMarkPreRender = -1, allocMarkPostRender = -1;
-        private long allocPreRenderSum, allocInRenderSum, allocPostRenderSum;
         private bool allocCameraHooked;
-        private long allocPrevD = -1;
-        private long allocModSum, allocOtherSum, allocPreSum, allocMidSum, allocTailSum;
         private long allocFrames;
         // #23 / 用户 2026-10-19 观察：可破坏物破碎 与 近距离多弹幕命中 会"突然卡一下"。
         // 两件事的共同点是**同帧大量 Wwise PostEvent**，而 `PostAuthoredAudio` 是每个 PostEvent
@@ -37,22 +50,16 @@ namespace EtgMultiplayer
         // 下面把钩子耗时按帧累计，并在长帧里记录"该帧钩子占多少"。
         internal long aaHookTicks;
         internal int aaHookCalls;
-        private float aaFrameStartRealtime;
         private long aaWinCalls, aaWinTicks;
         private float aaWinWorstFrameMs, aaWinWorstHookMs;
         private int aaWinWorstCalls;
         private float aaReportAt = -100f;
         private float aaNextIdleReportAt;
-        private int allocGcPrev = -1;
-        private int allocGcCount;
-        private long allocNegativeFrames;
-        private float allocReportAt = -100f;
-        private bool allocSelfTested;
         private long allocProbeNs;
         private static readonly float allocReportIntervalSeconds = ReadAllocReportInterval();
 
         // 分段毫秒：每次探针记一次时间，用来回答“671 ms 里有多少被探针盖住”。
-        private float allocT0, allocTB, allocTC, allocTD, allocTLate, allocTPre, allocTPost, allocTDprev;
+        private float allocTB, allocTC, allocTD, allocTLate, allocTPre;
         private float allocTPostFirst = -1f, allocTPostLast = -1f;
 
         private static float ReadAllocReportInterval()
@@ -75,8 +82,8 @@ namespace EtgMultiplayer
         // 启动时量一次单次探针成本：如果 4 次探针合计超过帧预算的 1/10，就说明这条口径不可用。
         private void AllocSelfTest()
         {
-            if (allocSelfTested) return;
-            allocSelfTested = true;
+            if (allocAttributionState.allocSelfTested) return;
+            allocAttributionState.allocSelfTested = true;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             long sink = 0;
             for (int i = 0; i < 200; i++) sink += AllocNow();
@@ -91,11 +98,11 @@ namespace EtgMultiplayer
         {
             AllocSelfTest();
             AllocHookCamera();
-            aaFrameStartRealtime = Time.realtimeSinceStartup;
+            allocAttributionState.aaFrameStartRealtime = Time.realtimeSinceStartup;
             aaHookTicks = 0;
             aaHookCalls = 0;
             AllocRecorderFrameBegin(Time.realtimeSinceStartup);
-            allocT0 = Time.realtimeSinceStartup;
+            allocAttributionState.allocT0 = Time.realtimeSinceStartup;
             allocMarkA = AllocNow();
         }
 
@@ -118,7 +125,7 @@ namespace EtgMultiplayer
             allocRenderCamera = camera;
             if (allocTPostFirst < 0f) allocTPostFirst = renderNow;
             allocTPostLast = renderNow;
-            allocTPost = renderNow;
+            allocAttributionState.allocTPost = renderNow;
             allocMarkPostRender = AllocNow();
         }
 
@@ -129,27 +136,27 @@ namespace EtgMultiplayer
             if (allocMarkD >= 0)
             {
                 long after = allocMarkLate - allocMarkD;
-                if (after > 0) allocLateSum += after;
+                if (after > 0) allocAttributionState.allocLateSum += after;
             }
         }
 
         private void AllocMarkSession()
         {
             allocTB = Time.realtimeSinceStartup;
-            allocMarkB = AllocNow();
+            allocAttributionState.allocMarkB = AllocNow();
         }
 
         private void AllocMarkTail()
         {
             allocTC = Time.realtimeSinceStartup;
-            allocMarkC = AllocNow();
+            allocAttributionState.allocMarkC = AllocNow();
         }
 
         private void AllocFrameEnd()
         {
-            allocTDprev = allocTD;
+            allocAttributionState.allocTDprev = allocTD;
             allocTD = Time.realtimeSinceStartup;
-            long prevD = allocPrevD;
+            long prevD = allocAttributionState.allocPrevD;
             // 桶直方图要的是“本帧”的标记值，而下面的代码区会把 preRender/postRender 标记复位，
             // 所以在复位之前先把它们抄下来。
             long markA = allocMarkA, markLate = allocMarkLate;
@@ -159,42 +166,42 @@ namespace EtgMultiplayer
             bool postFired = markPost >= 0;
             allocMarkD = AllocNow();
             long mod = allocMarkD - allocMarkA;
-            if (allocPrevD >= 0)
+            if (allocAttributionState.allocPrevD >= 0)
             {
-                long other = allocMarkA - allocPrevD;
-                if (other < 0) { allocNegativeFrames++; other = 0; }
-                allocOtherSum += other;
+                long other = allocMarkA - allocAttributionState.allocPrevD;
+                if (other < 0) { allocAttributionState.allocNegativeFrames++; other = 0; }
+                allocAttributionState.allocOtherSum += other;
             }
             if (allocMarkLate >= 0)
             {
                 long render = allocMarkA - allocMarkLate;
-                if (render > 0) allocRenderSum += render;
+                if (render > 0) allocAttributionState.allocRenderSum += render;
             }
             if (allocMarkLate >= 0 && allocMarkPreRender >= 0)
             {
                 long before = allocMarkPreRender - allocMarkLate;
-                if (before > 0) allocPreRenderSum += before;
+                if (before > 0) allocAttributionState.allocPreRenderSum += before;
             }
             if (allocMarkPreRender >= 0 && allocMarkPostRender >= 0)
             {
                 long inRender = allocMarkPostRender - allocMarkPreRender;
-                if (inRender > 0) allocInRenderSum += inRender;
+                if (inRender > 0) allocAttributionState.allocInRenderSum += inRender;
             }
             if (allocMarkPostRender >= 0)
             {
                 long after = allocMarkA - allocMarkPostRender;
-                if (after > 0) allocPostRenderSum += after;
+                if (after > 0) allocAttributionState.allocPostRenderSum += after;
             }
             allocTPostFirst = -1f; allocTPostLast = -1f;
-            allocPrevD = allocMarkD;
-            if (mod < 0) { allocNegativeFrames++; mod = 0; }
-            long pre = allocMarkB - allocMarkA; if (pre < 0) pre = 0;
-            long mid = allocMarkC - allocMarkB; if (mid < 0) mid = 0;
-            long tail = allocMarkD - allocMarkC; if (tail < 0) tail = 0;
-            allocModSum += mod;
-            allocPreSum += pre;
-            allocMidSum += mid;
-            allocTailSum += tail;
+            allocAttributionState.allocPrevD = allocMarkD;
+            if (mod < 0) { allocAttributionState.allocNegativeFrames++; mod = 0; }
+            long pre = allocAttributionState.allocMarkB - allocMarkA; if (pre < 0) pre = 0;
+            long mid = allocAttributionState.allocMarkC - allocAttributionState.allocMarkB; if (mid < 0) mid = 0;
+            long tail = allocMarkD - allocAttributionState.allocMarkC; if (tail < 0) tail = 0;
+            allocAttributionState.allocModSum += mod;
+            allocAttributionState.allocPreSum += pre;
+            allocAttributionState.allocMidSum += mid;
+            allocAttributionState.allocTailSum += tail;
             allocFrames++;
             // 口径统一（2026-10-19 复核）：wallMs/cpuMs 是“帧首到帧首”，所以 gc/used 的差分
             // 也在 FrameBegin 边界取（见 AllocRecorderFrameBegin 的 gcDeltaFrame/usedDeltaFrame）。
@@ -202,11 +209,11 @@ namespace EtgMultiplayer
             // 之前它来自“Update 结束到结束”，与 wallMs 不同源，曾让 ALLOC-SPIKE 行出现
             // “行首 gc0=0、同行 GAP 却 gc=1” 的矛盾。
             int gcNow = GC.CollectionCount(0);
-            int gcDelta = allocGcPrev >= 0 && gcNow > allocGcPrev ? gcNow - allocGcPrev : 0;
-            if (gcDelta > 0) allocGcCount += gcDelta;
-            allocGcPrev = gcNow;
+            int gcDelta = allocAttributionState.allocGcPrev >= 0 && gcNow > allocAttributionState.allocGcPrev ? gcNow - allocAttributionState.allocGcPrev : 0;
+            if (gcDelta > 0) allocAttributionState.allocGcCount += gcDelta;
+            allocAttributionState.allocGcPrev = gcNow;
             float now = Time.unscaledTime;
-            float frameMs = (Time.realtimeSinceStartup - aaFrameStartRealtime) * 1000f;
+            float frameMs = (Time.realtimeSinceStartup - allocAttributionState.aaFrameStartRealtime) * 1000f;
             double hookMs = aaHookTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             aaWinCalls += aaHookCalls;
             aaWinTicks += aaHookTicks;
@@ -223,7 +230,7 @@ namespace EtgMultiplayer
             if (now - aaReportAt >= 10f) AaReport(now);
             // ETGM_ALLOC_INTERVAL shortens the window for attribution runs: a 60 s fixture needs more
             // than six samples for a regression, and the default 10 s stays for normal play.
-            if (now - allocReportAt >= allocReportIntervalSeconds)
+            if (now - allocAttributionState.allocReportAt >= allocReportIntervalSeconds)
             {
                 AllocReport(now);
                 try { LogCacheCensus(); } catch (Exception e) { LogBoth("cache census failed: " + e.Message); }
@@ -256,34 +263,34 @@ namespace EtgMultiplayer
 
         private void AllocReport(float now)
         {
-            if (allocFrames <= 0) { allocReportAt = now; return; }
+            if (allocFrames <= 0) { allocAttributionState.allocReportAt = now; return; }
             double f = allocFrames;
             double kb = 1.0 / 1024.0;
             LogBoth("ALLOC-ATTR role=" + (IsClient ? "client" : "host")
                 + " t=" + now.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " win=" + (now - allocReportAt).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " win=" + (now - allocAttributionState.allocReportAt).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + "s frames=" + allocFrames
-                + " modKB/f=" + ((allocModSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " otherKB/f=" + ((allocOtherSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " preKB/f=" + ((allocPreSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " midKB/f=" + ((allocMidSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " tailKB/f=" + ((allocTailSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " postUpdKB/f=" + ((allocLateSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " renderKB/f=" + ((allocRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " preRenderKB/f=" + ((allocPreRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " inRenderKB/f=" + ((allocInRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " postRenderKB/f=" + ((allocPostRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
-                + " gc=" + allocGcCount
-                + " negFrames=" + allocNegativeFrames
+                + " modKB/f=" + ((allocAttributionState.allocModSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " otherKB/f=" + ((allocAttributionState.allocOtherSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " preKB/f=" + ((allocAttributionState.allocPreSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " midKB/f=" + ((allocAttributionState.allocMidSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " tailKB/f=" + ((allocAttributionState.allocTailSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " postUpdKB/f=" + ((allocAttributionState.allocLateSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " renderKB/f=" + ((allocAttributionState.allocRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " preRenderKB/f=" + ((allocAttributionState.allocPreRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " inRenderKB/f=" + ((allocAttributionState.allocInRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " postRenderKB/f=" + ((allocAttributionState.allocPostRenderSum * kb) / f).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                + " gc=" + allocAttributionState.allocGcCount
+                + " negFrames=" + allocAttributionState.allocNegativeFrames
                 + " probeNs=" + allocProbeNs
                 + DescribeAllocHooks(f));
-            allocReportAt = now;
+            allocAttributionState.allocReportAt = now;
             allocFrames = 0;
-            allocModSum = allocOtherSum = allocPreSum = allocMidSum = allocTailSum = 0;
-            allocLateSum = allocRenderSum = 0;
-            allocPreRenderSum = allocInRenderSum = allocPostRenderSum = 0;
-            allocNegativeFrames = 0;
-            allocGcCount = 0;
+            allocAttributionState.allocModSum = allocAttributionState.allocOtherSum = allocAttributionState.allocPreSum = allocAttributionState.allocMidSum = allocAttributionState.allocTailSum = 0;
+            allocAttributionState.allocLateSum = allocAttributionState.allocRenderSum = 0;
+            allocAttributionState.allocPreRenderSum = allocAttributionState.allocInRenderSum = allocAttributionState.allocPostRenderSum = 0;
+            allocAttributionState.allocNegativeFrames = 0;
+            allocAttributionState.allocGcCount = 0;
         }
     }
 }

@@ -294,28 +294,47 @@ namespace EtgMultiplayer
             new Dictionary<int, EnemyFlashState>();
         private readonly Dictionary<int, byte> enemyFlashSeqSeen = new Dictionary<int, byte>();
         private readonly Dictionary<int, uint> enemyStatusSequenceSeen = new Dictionary<int, uint>();
-        private uint enemyStatusSequence;
 
-        private readonly Dictionary<int, EnemyStatusSample> enemyStatusLastSent =
-            new Dictionary<int, EnemyStatusSample>();
+        private sealed class EnemyStatusState
+        {
+            public uint Sequence;
+
+            public readonly Dictionary<int, EnemyStatusSample> LastSent =
+                new Dictionary<int, EnemyStatusSample>();
+            public readonly List<int> PendingScratch = new List<int>();
+            public readonly byte[][] PacketScratch = new byte[EnemyStatusSendLimit + 1][];
+            public readonly byte[] RecordScratch = new byte[8 + EnemyStatusSendLimit * EnemyStatusRecordSize];
+            public float PendingTimer;
+            public float RefreshTimer;
+            public readonly uint[] BaselineBindings = new uint[MaxPeers + 1];
+            public float Timer;
+            public float ErrorLogAt;
+            // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
+            public bool Active;
+            public long Sent;
+            public long Changes, Syncs;
+            // 受击闪光：权威端记下多少次原生闪光、接收端跑了多少段本地时间线。
+            public long FlashNative;
+
+            // 两张独立像素精灵按楼层共享，不加入身体的染色、闪白或黑化材质栈。
+            public readonly Sprite[] EliteSprites = new Sprite[3];
+            public readonly Dictionary<int, SpriteRenderer> EliteMarkers = new Dictionary<int, SpriteRenderer>();
+            public readonly List<int> VfxScratch = new List<int>();
+            public readonly Dictionary<string, GameActorEffect> EffectCache =
+                new Dictionary<string, GameActorEffect>();
+            public long VfxSpawned, VfxRemoved, VfxMissing;
+            public long BurningBursts;
+        }
+
+        private readonly EnemyStatusState enemyStatusState = new EnemyStatusState();
+
         private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending =
             new Dictionary<int, PendingEnemyStatus>();
-        private readonly List<int> enemyStatusPendingScratch = new List<int>();
         private static readonly int EnemyStatusSendLimit = Math.Min(60, Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize));
-        private readonly byte[][] enemyStatusPacketScratch = new byte[EnemyStatusSendLimit + 1][];
-        private readonly byte[] enemyStatusRecordScratch = new byte[8 + EnemyStatusSendLimit * EnemyStatusRecordSize];
-        private float enemyStatusPendingTimer;
-        private float enemyStatusRefreshTimer;
-        private readonly uint[] enemyStatusBaselineBindings = new uint[MaxPeers + 1];
-        private float enemyStatusTimer;
-        private float enemyStatusErrorLogAt;
-        // 上一拍是否还有敌人带着状态在身：决定这一拍用 10 Hz 还是 30 Hz（见 `TickEnemyStatus`）。
-        private bool enemyStatusActive;
-        private long enemyStatusSent, enemyStatusReceived, enemyStatusApplied, enemyStatusCleared;
-        private long enemyStatusChanges, enemyStatusMissing, enemyStatusFailed, enemyStatusSyncs;
+        private long enemyStatusReceived, enemyStatusApplied, enemyStatusCleared;
+        private long enemyStatusMissing, enemyStatusFailed;
         private long enemyStatusDeferred, enemyStatusDeferredApplied, enemyStatusDeferredExpired;
-        // 受击闪光：权威端记下多少次原生闪光、接收端跑了多少段本地时间线。
-        private long enemyStatusFlashNative, enemyStatusFlashStarted, enemyStatusFlashFinished;
+        private long enemyStatusFlashStarted, enemyStatusFlashFinished;
         private readonly List<int> enemyStatusFlashScratch = new List<int>();
         private long enemyStatusDeferLogged;
         private long enemyStatusLogged;
@@ -388,13 +407,9 @@ namespace EtgMultiplayer
             }
         }
 
-        // 两张独立像素精灵按楼层共享，不加入身体的染色、闪白或黑化材质栈。
-        private readonly Sprite[] enemyEliteSprites = new Sprite[3];
-        private readonly Dictionary<int, SpriteRenderer> enemyEliteMarkers = new Dictionary<int, SpriteRenderer>();
-
         private Sprite EnemyEliteSprite(byte kind)
         {
-            if (enemyEliteSprites[kind] != null) return enemyEliteSprites[kind];
+            if (enemyStatusState.EliteSprites[kind] != null) return enemyStatusState.EliteSprites[kind];
             bool swift = kind == (byte)DifficultyEliteKind.Swift;
             string[] rows = swift
                 ? new[] { "....ooo....", "...o###o...", "..o#####o..", ".o###o###o.", "o###o.o###o",
@@ -409,7 +424,7 @@ namespace EtgMultiplayer
                 for (int x = 0; x < rows[y].Length; x++)
                     texture.SetPixel(x, 9 - y, rows[y][x] == '#' ? color : rows[y][x] == 'o' ? Color.black : Color.clear);
             texture.Apply();
-            return enemyEliteSprites[kind] = Sprite.Create(texture, new Rect(0, 0, 11, 10), new Vector2(0.5f, 0.5f), 16f);
+            return enemyStatusState.EliteSprites[kind] = Sprite.Create(texture, new Rect(0, 0, 11, 10), new Vector2(0.5f, 0.5f), 16f);
         }
 
         private static void PositionEnemyEliteMarker(AIActor actor, SpriteRenderer marker)
@@ -430,12 +445,12 @@ namespace EtgMultiplayer
                 return;
             }
             SpriteRenderer marker;
-            if (!enemyEliteMarkers.TryGetValue(id, out marker) || marker == null)
+            if (!enemyStatusState.EliteMarkers.TryGetValue(id, out marker) || marker == null)
             {
                 GameObject icon = new GameObject("ETGM_Elite");
                 icon.layer = actor.gameObject.layer;
                 marker = icon.AddComponent<SpriteRenderer>();
-                enemyEliteMarkers[id] = marker;
+                enemyStatusState.EliteMarkers[id] = marker;
             }
             if (marker.transform.parent != actor.transform) marker.transform.parent = actor.transform;
             Sprite sprite = EnemyEliteSprite(eliteKind);
@@ -445,44 +460,44 @@ namespace EtgMultiplayer
 
         private void TickEnemyEliteMarkers()
         {
-            if (enemyEliteMarkers.Count == 0) return;
-            enemyStatusVfxScratch.Clear();
-            foreach (KeyValuePair<int, SpriteRenderer> pair in enemyEliteMarkers)
+            if (enemyStatusState.EliteMarkers.Count == 0) return;
+            enemyStatusState.VfxScratch.Clear();
+            foreach (KeyValuePair<int, SpriteRenderer> pair in enemyStatusState.EliteMarkers)
             {
                 EnemyState state;
                 if (pair.Value == null || !enemyStates.TryGetValue(pair.Key, out state) || state.actor == null
                     || pair.Value.transform.parent != state.actor.transform || !state.actor.gameObject.activeInHierarchy
                     || state.actor.healthHaver == null || state.actor.healthHaver.IsDead)
-                    enemyStatusVfxScratch.Add(pair.Key);
+                    enemyStatusState.VfxScratch.Add(pair.Key);
                 else PositionEnemyEliteMarker(state.actor, pair.Value);
             }
-            foreach (int id in enemyStatusVfxScratch) DropEnemyEliteMarker(id);
+            foreach (int id in enemyStatusState.VfxScratch) DropEnemyEliteMarker(id);
         }
 
         private void DropEnemyEliteMarker(int id)
         {
             SpriteRenderer marker;
-            if (!enemyEliteMarkers.TryGetValue(id, out marker)) return;
+            if (!enemyStatusState.EliteMarkers.TryGetValue(id, out marker)) return;
             if (marker != null)
             {
                 marker.enabled = false;
                 UnityEngine.Object.Destroy(marker.gameObject);
             }
-            enemyEliteMarkers.Remove(id);
+            enemyStatusState.EliteMarkers.Remove(id);
         }
 
         private void ResetEnemyEliteMarkers()
         {
-            enemyStatusVfxScratch.Clear();
-            enemyStatusVfxScratch.AddRange(enemyEliteMarkers.Keys);
-            foreach (int id in enemyStatusVfxScratch) DropEnemyEliteMarker(id);
-            for (int i = 1; i < enemyEliteSprites.Length; i++)
+            enemyStatusState.VfxScratch.Clear();
+            enemyStatusState.VfxScratch.AddRange(enemyStatusState.EliteMarkers.Keys);
+            foreach (int id in enemyStatusState.VfxScratch) DropEnemyEliteMarker(id);
+            for (int i = 1; i < enemyStatusState.EliteSprites.Length; i++)
             {
-                Sprite sprite = enemyEliteSprites[i];
+                Sprite sprite = enemyStatusState.EliteSprites[i];
                 if (sprite == null) continue;
                 UnityEngine.Object.Destroy(sprite.texture);
                 UnityEngine.Object.Destroy(sprite);
-                enemyEliteSprites[i] = null;
+                enemyStatusState.EliteSprites[i] = null;
             }
         }
 
@@ -491,8 +506,8 @@ namespace EtgMultiplayer
             if (!sessionStarted)
             {
                 // 楼层/会话结束：待定记录和上次发过的样本都不该跟着进下一层。
-                if (enemyStatusPending.Count > 0 || enemyStatusLastSent.Count > 0 || enemyEliteMarkers.Count > 0
-                    || enemyEliteSprites[1] != null || enemyEliteSprites[2] != null)
+                if (enemyStatusPending.Count > 0 || enemyStatusState.LastSent.Count > 0 || enemyStatusState.EliteMarkers.Count > 0
+                    || enemyStatusState.EliteSprites[1] != null || enemyStatusState.EliteSprites[2] != null)
                     ResetEnemyStatusState();
                 return;
             }
@@ -543,8 +558,8 @@ namespace EtgMultiplayer
                 return;
             }
             TickEnemyFlash(dt);
-            enemyStatusRefreshTimer += dt;
-            enemyStatusTimer += dt;
+            enemyStatusState.RefreshTimer += dt;
+            enemyStatusState.Timer += dt;
             // 采样间隔：没有状态在身时按 10 Hz，有状态时按 30 Hz。
             // 理由（用户报告"主机中毒会闪、其他端不闪" + 实测 `r1-20260917-235511-072`）：
             // 受击闪光不是别的机制，就是 `HealthHaver.FlashOnHit` 把 `_OverrideColor` 在 0.04 秒里
@@ -553,24 +568,24 @@ namespace EtgMultiplayer
             // 落在那 0.04 秒里，客户端数到 8 次/2 秒——闪是漏采，不是没同步。30 Hz 下每个 0.04 秒
             // 的窗口里采到两三帧（实测 33 ms 仍只数到 17 次对权威端 29 次，17 ms 才基本追上），
             // 客户端就能照原样把那一下白色重放出来。
-            float interval = enemyStatusActive ? EnemyStatusFastInterval : EnemyStatusSendInterval;
-            if (enemyStatusTimer < interval) return;
-            enemyStatusTimer = 0f;
-            bool refresh = enemyStatusRefreshTimer >= EnemyStatusRefreshInterval;
+            float interval = enemyStatusState.Active ? EnemyStatusFastInterval : EnemyStatusSendInterval;
+            if (enemyStatusState.Timer < interval) return;
+            enemyStatusState.Timer = 0f;
+            bool refresh = enemyStatusState.RefreshTimer >= EnemyStatusRefreshInterval;
             // 新接入/重连席位完成楼层回放后，下一拍直接发全量基线；丢包仍由每秒刷新修复。
             foreach (Peer peer in peers.Values)
             {
                 int slot = peer.assignedSlot;
                 if (slot < 1 || slot > MaxPeers) continue;
                 uint binding = peer.floorReplayedFloor == hostFloorCounter ? peer.originBinding : 0u;
-                if (binding != 0 && enemyStatusBaselineBindings[slot] != binding) refresh = true;
-                enemyStatusBaselineBindings[slot] = binding;
+                if (binding != 0 && enemyStatusState.BaselineBindings[slot] != binding) refresh = true;
+                enemyStatusState.BaselineBindings[slot] = binding;
             }
-            if (refresh) enemyStatusRefreshTimer = 0f;
-            if (enemyStates.Count == 0 && enemyStatusLastSent.Count == 0) return;
+            if (refresh) enemyStatusState.RefreshTimer = 0f;
+            if (enemyStates.Count == 0 && enemyStatusState.LastSent.Count == 0) return;
 
             // 既有 MsgEnemyStatus 接收入口最多60条；预算更大也不能发接收端拒绝的批次。
-            byte[] packet = enemyStatusRecordScratch;
+            byte[] packet = enemyStatusState.RecordScratch;
             int count = 0;
             bool sawStatus = false;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
@@ -588,7 +603,7 @@ namespace EtgMultiplayer
                     int flashCollider;
                     byte flashSeq = FlashSeqOf(kv.Key, out flashCollider);
                     EnemyStatusSample last;
-                    bool changed = !enemyStatusLastSent.TryGetValue(kv.Key, out last)
+                    bool changed = !enemyStatusState.LastSent.TryGetValue(kv.Key, out last)
                         || last.eliteKind != eliteKind
                         || last.flashSeq != flashSeq
                         || last.flashCollider != flashCollider
@@ -598,7 +613,7 @@ namespace EtgMultiplayer
                         || Mathf.Abs(last.tint.b - tint.b) > 0.02f
                         || Mathf.Abs(last.tint.a - tint.a) > 0.02f;
                     if (!changed && !refresh) continue;
-                    if (changed) enemyStatusChanges++;
+                    if (changed) enemyStatusState.Changes++;
                     if (enemyStatusLogged < 4)
                     {
                         enemyStatusLogged++;
@@ -612,7 +627,7 @@ namespace EtgMultiplayer
                     sample.tint = tint;
                     sample.flashSeq = flashSeq;
                     sample.flashCollider = flashCollider;
-                    enemyStatusLastSent[kv.Key] = sample;
+                    enemyStatusState.LastSent[kv.Key] = sample;
                     int off = 8 + count * EnemyStatusRecordSize;
                     ProjectileWire.WriteUInt16(packet, off, (ushort)kv.Key);
                     packet[off + 2] = flags;
@@ -624,17 +639,17 @@ namespace EtgMultiplayer
                     // 序号只在权威端由 `HealthHaver.FlashOnHit` 的 prefix 递增（见 `NoteEnemyFlash`），
                     // 所以"闪了几次"是原生事实，不是采样猜出来的。
                     packet[off + 7] = flashSeq;
-                    if (++enemyStatusSequence == 0) enemyStatusSequence++;
-                    ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusSequence);
+                    if (++enemyStatusState.Sequence == 0) enemyStatusState.Sequence++;
+                    ProjectileWire.WriteUInt32(packet, off + 8, enemyStatusState.Sequence);
                     ProjectileWire.WriteUInt32(packet, off + 12, unchecked((uint)flashCollider));
                     packet[off + 16] = eliteKind;
                     count++;
                 }
                 catch (Exception error)
                 {
-                    if (Time.unscaledTime >= enemyStatusErrorLogAt)
+                    if (Time.unscaledTime >= enemyStatusState.ErrorLogAt)
                     {
-                        enemyStatusErrorLogAt = Time.unscaledTime + 5f;
+                        enemyStatusState.ErrorLogAt = Time.unscaledTime + 5f;
                         LogBoth("enemy status sample failed id=" + kv.Key.ToString() + ": " + error.Message);
                     }
                 }
@@ -646,7 +661,7 @@ namespace EtgMultiplayer
             }
             if (count > 0) SendEnemyStatusPacket(packet, count);
             // 下一拍用哪个间隔：这一拍只要还有敌人带着状态（或正在闪），就继续快采。
-            enemyStatusActive = sawStatus;
+            enemyStatusState.Active = sawStatus;
         }
 
         private void SendEnemyStatusPacket(byte[] packet, int count)
@@ -659,13 +674,13 @@ namespace EtgMultiplayer
             packet[7] = ProtocolRevision;
             if (count != EnemyStatusSendLimit)
             {
-                byte[] exact = enemyStatusPacketScratch[count];
-                if (exact == null) exact = enemyStatusPacketScratch[count] = new byte[8 + count * EnemyStatusRecordSize];
+                byte[] exact = enemyStatusState.PacketScratch[count];
+                if (exact == null) exact = enemyStatusState.PacketScratch[count] = new byte[8 + count * EnemyStatusRecordSize];
                 Buffer.BlockCopy(packet, 0, exact, 0, exact.Length);
                 packet = exact;
             }
             BroadcastWorldPacket(packet);
-            enemyStatusSent += count;
+            enemyStatusState.Sent += count;
         }
 
         private static bool ValidEnemyStatusPacket(byte[] data)
@@ -775,7 +790,7 @@ namespace EtgMultiplayer
                 (Dictionary<PixelCollider, tk2dBaseSprite>)IndependentDamageFlashersField.GetValue(haver);
             if (hitPixelCollider != null && independent != null && independent.ContainsKey(hitPixelCollider))
                 flash.hitCollider = haver.specRigidbody.PixelColliders.IndexOf(hitPixelCollider);
-            enemyStatusFlashNative++;
+            enemyStatusState.FlashNative++;
         }
 
         // 本端实体表里，这个 GameObject 实例对应哪个线上 id（权威端自己那一份）。
@@ -1035,11 +1050,6 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, EnemyStatusVfx> enemyStatusVfxByEntity =
             new Dictionary<int, EnemyStatusVfx>();
-        private readonly List<int> enemyStatusVfxScratch = new List<int>();
-        private readonly Dictionary<string, GameActorEffect> enemyStatusEffectCache =
-            new Dictionary<string, GameActorEffect>();
-        private long enemyStatusVfxSpawned, enemyStatusVfxRemoved, enemyStatusVfxMissing;
-        private long enemyStatusBurningBursts;
 
         private static AIActorDebuffEffect WolfDebuffVisualEffect()
         {
@@ -1057,12 +1067,12 @@ namespace EtgMultiplayer
         private GameActorEffect StatusEffectFor(string identifier)
         {
             GameActorEffect cached;
-            if (enemyStatusEffectCache.TryGetValue(identifier, out cached) && cached != null) return cached;
+            if (enemyStatusState.EffectCache.TryGetValue(identifier, out cached) && cached != null) return cached;
             if (identifier == "green_fire")
             {
                 Gun source = (Gun)PickupObjectDatabase.GetById(722);
                 GameActorFireEffect green = source.DefaultModule.projectiles[0].fireEffect;
-                enemyStatusEffectCache[identifier] = green;
+                enemyStatusState.EffectCache[identifier] = green;
                 return green;
             }
             GameActorEffect found = null;
@@ -1095,7 +1105,7 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
             if (found == null) found = typed;
-            if (found != null) enemyStatusEffectCache[identifier] = found;
+            if (found != null) enemyStatusState.EffectCache[identifier] = found;
             return found;
         }
 
@@ -1119,14 +1129,14 @@ namespace EtgMultiplayer
                 entry.stunVfx = actor.PlayEffectOnActor(ResourceCache.Acquire("Global VFX/VFX_Stun") as GameObject,
                     (actor.sprite.WorldTopCenter - actor.CenterPosition).WithX(0f),
                     attached: true, alreadyMiddleCenter: true);
-                enemyStatusVfxSpawned++;
+                enemyStatusState.VfxSpawned++;
             }
             else if ((flags & StatusStunVfxBit) == 0 && entry.stunVfx != null)
             {
                 entry.stunVfx.transform.parent = null;
                 SpawnManager.Despawn(entry.stunVfx);
                 entry.stunVfx = null;
-                enemyStatusVfxRemoved++;
+                enemyStatusState.VfxRemoved++;
             }
             entry.redFire = (flags & EnemyDeathProfiles.StatusBurning) != 0;
             entry.greenFire = (flags & StatusGreenFireBit) != 0;
@@ -1151,14 +1161,14 @@ namespace EtgMultiplayer
                     actor.sprite.AttachRenderer(sprite);
                     sprite.renderer.enabled = !actor.IsGone;
                     entry.debuffVfx = sprite;
-                    enemyStatusVfxSpawned++;
+                    enemyStatusState.VfxSpawned++;
                 }
             }
             else if ((flags & StatusWolfDebuffBit) == 0 && entry.debuffVfx != null)
             {
                 UnityEngine.Object.Destroy(entry.debuffVfx.gameObject);
                 entry.debuffVfx = null;
-                enemyStatusVfxRemoved++;
+                enemyStatusState.VfxRemoved++;
             }
             for (int b = 0; b < 4 && b < StatusIdentifiers.Length; b++)
             {
@@ -1177,7 +1187,7 @@ namespace EtgMultiplayer
                     GameActorEffect effect = StatusEffectFor(identifier);
                     if (effect == null)
                     {
-                        enemyStatusVfxMissing++;
+                        enemyStatusState.VfxMissing++;
                         continue;
                     }
                     try
@@ -1222,16 +1232,16 @@ namespace EtgMultiplayer
                         bool ticked = effect is GameActorFireEffect;
                         if (spawned == 0 && !ticked)
                         {
-                            enemyStatusVfxMissing++;
+                            enemyStatusState.VfxMissing++;
                             continue;
                         }
                         if (spawned == 0) entry.objects.Add(null);
                         entry.identifiers.Add(identifier);
-                        enemyStatusVfxSpawned += spawned;
+                        enemyStatusState.VfxSpawned += spawned;
                     }
                     catch (Exception error)
                     {
-                        enemyStatusVfxMissing++;
+                        enemyStatusState.VfxMissing++;
                         if (enemyStatusLogged < 8)
                         {
                             enemyStatusLogged++;
@@ -1250,7 +1260,7 @@ namespace EtgMultiplayer
                         GameObject existing = entry.objects[i];
                         entry.objects.RemoveAt(i);
                         if (existing == null) continue;
-                        try { UnityEngine.Object.Destroy(existing); enemyStatusVfxRemoved++; }
+                        try { UnityEngine.Object.Destroy(existing); enemyStatusState.VfxRemoved++; }
                         catch (Exception) { }
                     }
                 }
@@ -1321,7 +1331,7 @@ namespace EtgMultiplayer
                                 GlobalSparksDoer.DoRandomParticleBurst(count, bottomLeft, topRight,
                                     new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
                                     GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
-                                enemyStatusBurningBursts++;
+                                enemyStatusState.BurningBursts++;
                             }
                             catch (Exception) { }
                         }
@@ -1342,7 +1352,7 @@ namespace EtgMultiplayer
                                 null, null, null, fire.IsGreenFire
                                     ? GlobalSparksDoer.SparksType.STRAIGHT_UP_GREEN_FIRE
                                     : GlobalSparksDoer.SparksType.STRAIGHT_UP_FIRE);
-                            enemyStatusBurningBursts++;
+                            enemyStatusState.BurningBursts++;
                         }
                         catch (Exception) { }
                     }
@@ -1364,19 +1374,19 @@ namespace EtgMultiplayer
             {
                 GameObject existing = entry.objects[i];
                 if (existing == null) continue;
-                try { UnityEngine.Object.Destroy(existing); enemyStatusVfxRemoved++; }
+                try { UnityEngine.Object.Destroy(existing); enemyStatusState.VfxRemoved++; }
                 catch (Exception) { }
             }
             if (entry.stunVfx != null)
             {
                 entry.stunVfx.transform.parent = null;
                 SpawnManager.Despawn(entry.stunVfx);
-                enemyStatusVfxRemoved++;
+                enemyStatusState.VfxRemoved++;
             }
             if (entry.debuffVfx != null)
             {
                 UnityEngine.Object.Destroy(entry.debuffVfx.gameObject);
-                enemyStatusVfxRemoved++;
+                enemyStatusState.VfxRemoved++;
             }
             enemyStatusVfxByEntity.Remove(id);
         }
@@ -1435,15 +1445,15 @@ namespace EtgMultiplayer
         private void TickPendingEnemyStatus(float dt)
         {
             if (enemyStatusPending.Count == 0) return;
-            enemyStatusPendingTimer += dt;
-            if (enemyStatusPendingTimer < 0.5f) return;
-            enemyStatusPendingTimer = 0f;
-            enemyStatusPendingScratch.Clear();
+            enemyStatusState.PendingTimer += dt;
+            if (enemyStatusState.PendingTimer < 0.5f) return;
+            enemyStatusState.PendingTimer = 0f;
+            enemyStatusState.PendingScratch.Clear();
             foreach (KeyValuePair<int, PendingEnemyStatus> kv in enemyStatusPending)
-                if (Time.unscaledTime >= kv.Value.until) enemyStatusPendingScratch.Add(kv.Key);
-            for (int i = 0; i < enemyStatusPendingScratch.Count; i++)
+                if (Time.unscaledTime >= kv.Value.until) enemyStatusState.PendingScratch.Add(kv.Key);
+            for (int i = 0; i < enemyStatusState.PendingScratch.Count; i++)
             {
-                enemyStatusPending.Remove(enemyStatusPendingScratch[i]);
+                enemyStatusPending.Remove(enemyStatusState.PendingScratch[i]);
                 enemyStatusDeferredExpired++;
             }
         }
@@ -1451,14 +1461,14 @@ namespace EtgMultiplayer
         // 楼层/会话级清理：待定记录和"上次发过的样本"都不该跟着进新楼层。
         private void ResetEnemyStatusState()
         {
-            enemyStatusErrorLogAt = 0f;
+            enemyStatusState.ErrorLogAt = 0f;
             enemyStatusPending.Clear();
-            enemyStatusPendingTimer = 0f;
-            enemyStatusLastSent.Clear();
-            Array.Clear(enemyStatusBaselineBindings, 0, enemyStatusBaselineBindings.Length);
+            enemyStatusState.PendingTimer = 0f;
+            enemyStatusState.LastSent.Clear();
+            Array.Clear(enemyStatusState.BaselineBindings, 0, enemyStatusState.BaselineBindings.Length);
             ResetEnemyEliteMarkers();
-            enemyStatusRefreshTimer = 0f;
-            enemyStatusSequence = 0;
+            enemyStatusState.RefreshTimer = 0f;
+            enemyStatusState.Sequence = 0;
             enemyStatusSequenceSeen.Clear();
             foreach (KeyValuePair<int, EnemyFlashState> pair in enemyFlashByEntity)
             {
@@ -1469,12 +1479,12 @@ namespace EtgMultiplayer
             enemyFlashByEntity.Clear();
             enemyFlashSeqSeen.Clear();
             // 状态 VFX 是本端建出来的对象，换层/复位时必须自己收掉（不能留给下一层）。
-            enemyStatusVfxScratch.Clear();
+            enemyStatusState.VfxScratch.Clear();
             foreach (KeyValuePair<int, EnemyStatusVfx> pair in enemyStatusVfxByEntity)
-                enemyStatusVfxScratch.Add(pair.Key);
-            for (int i = 0; i < enemyStatusVfxScratch.Count; i++) DropEnemyStatusVfx(enemyStatusVfxScratch[i]);
+                enemyStatusState.VfxScratch.Add(pair.Key);
+            for (int i = 0; i < enemyStatusState.VfxScratch.Count; i++) DropEnemyStatusVfx(enemyStatusState.VfxScratch[i]);
             enemyStatusVfxByEntity.Clear();
-            enemyStatusVfxScratch.Clear();
+            enemyStatusState.VfxScratch.Clear();
         }
 
         // 与原生 `OnOverrideColorsChanged` 对身体精灵做的事逐字对应（`decompiled/GameActor.cs:1044-1058`）：
@@ -1497,7 +1507,7 @@ namespace EtgMultiplayer
                     material = OwnedPresentationMaterial.Get(sprite.renderer);
                     if (material != null) material.SetColor("_OverrideColor", actor.CurrentOverrideColor);
                 }
-                enemyStatusSyncs++;
+                enemyStatusState.Syncs++;
             }
             catch (Exception) { enemyStatusFailed++; }
         }
@@ -1538,14 +1548,14 @@ namespace EtgMultiplayer
 
         private string DescribeEnemyStatus()
         {
-            return "enemyStatus[sent=" + enemyStatusSent + ":chg=" + enemyStatusChanges
+            return "enemyStatus[sent=" + enemyStatusState.Sent + ":chg=" + enemyStatusState.Changes
                 + ":got=" + enemyStatusReceived + ":applied=" + enemyStatusApplied
-                + ":cleared=" + enemyStatusCleared + ":sync=" + enemyStatusSyncs
+                + ":cleared=" + enemyStatusCleared + ":sync=" + enemyStatusState.Syncs
                 + ":miss=" + enemyStatusMissing + ":fail=" + enemyStatusFailed
                 + ":defer=" + enemyStatusDeferred + ":deferOk=" + enemyStatusDeferredApplied
                 + ":deferGone=" + enemyStatusDeferredExpired
                 + ":pending=" + enemyStatusPending.Count
-                + ":flashNative=" + enemyStatusFlashNative
+                + ":flashNative=" + enemyStatusState.FlashNative
                 + ":flashLocal=" + enemyStatusFlashStarted
                 + ":flashDone=" + enemyStatusFlashFinished + "]";
         }

@@ -44,22 +44,39 @@ namespace EtgMultiplayer
             public bool extraHeap;
         }
 
-        private readonly AllocRec[] allocRecTop = new AllocRec[AllocRecorderSlots];
-        private int allocRecCount;
-        private AllocRec allocRecLoad;
-        private bool allocRecLoadSet;
-        private AllocRec allocRecMaxHeap;
-        private bool allocRecMaxHeapSet;
-        private int allocRecLoading, allocRecGameplay;
+        private sealed class AllocRecorderState
+        {
+            internal readonly AllocRec[] allocRecTop = new AllocRec[AllocRecorderSlots];
+            internal int allocRecCount;
+            internal AllocRec allocRecLoad;
+            internal bool allocRecLoadSet;
+            internal AllocRec allocRecMaxHeap;
+            internal bool allocRecMaxHeapSet;
+            internal int allocRecLoading, allocRecGameplay;
+            internal bool allocRecPending;
+            internal float allocRecPrevT0, allocRecPrevEngineMs;
+            internal long allocRecPrevHeapDelta;
+            internal int allocRecPrevGc;
+            internal bool allocRecPrevLoading;
+            internal long allocRecPrevMod, allocRecPrevPre, allocRecPrevMid, allocRecPrevTail;
+            internal long allocRecPrevOther, allocRecPrevRender, allocRecPrevPreR, allocRecPrevInR, allocRecPrevPostR;
+            internal bool allocRecFlushed;
 
-        private bool allocRecPending;
-        private float allocRecPrevT0, allocRecPrevEngineMs;
-        private long allocRecPrevHeapDelta;
-        private int allocRecPrevGc;
-        private bool allocRecPrevLoading;
-        private long allocRecPrevMod, allocRecPrevPre, allocRecPrevMid, allocRecPrevTail;
-        private long allocRecPrevOther, allocRecPrevRender, allocRecPrevPreR, allocRecPrevInR, allocRecPrevPostR;
-        private bool allocRecFlushed;
+            // 帧首采样：cpuMs 用“本帧起点 → 下帧起点”的线程 CPU 差，和 wallMs 同一区间；
+            // usedBytes/heapSizeBytes 在同一时点各取一次，才能算“占用 / 容量”。
+            internal long allocRecPrevCpuTicks = -1L;
+
+            // 帧首边界的上一帧采样：gc 与 used 都用这两个值做差，区间与 wallMs/cpuMs 完全一致。
+            internal int allocRecPrevGcBegin = -1;
+            internal long allocRecPrevUsed = -1L;
+            internal float allocLoadingClearAt;
+            internal float allocTBeforeRender = -1f, allocTCanvasTail = -1f;
+            internal bool allocRecorderProbesHooked;
+            internal long allocAnimTicks, allocAnimCalls, allocProjTicks, allocProjCalls;
+            internal long allocSpriteTicks, allocSpriteCalls, allocBaseSpriteTicks, allocBaseSpriteCalls;
+        }
+
+        private readonly AllocRecorderState allocRecorderState = new AllocRecorderState();
 
         // #271 记录仪诊断模式：默认 light（只保留帧耗时/GC/loading/桶/保留判定），
         // ETGM_RECORDER_MODE=heavy 显式启用全方法计时/Hook/GAP/相机摘要/stopwatch 等重型诊断。
@@ -96,33 +113,21 @@ namespace EtgMultiplayer
             catch (Exception) { return -1L; }
         }
 
-        // 帧首采样：cpuMs 用“本帧起点 → 下帧起点”的线程 CPU 差，和 wallMs 同一区间；
-        // usedBytes/heapSizeBytes 在同一时点各取一次，才能算“占用 / 容量”。
-        private long allocRecPrevCpuTicks = -1L;
-        // 帧首边界的上一帧采样：gc 与 used 都用这两个值做差，区间与 wallMs/cpuMs 完全一致。
-        private int allocRecPrevGcBegin = -1;
-        private long allocRecPrevUsed = -1L;
-
         private bool AllocRecorderLoadingNow()
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null) return false;
-            if (gm.IsLoadingLevel) { allocLoadingClearAt = 0f; return true; }
-            if (allocLoadingClearAt <= 0f) allocLoadingClearAt = Time.realtimeSinceStartup;
-            return Time.realtimeSinceStartup - allocLoadingClearAt <= 2f;
+            if (gm.IsLoadingLevel) { allocRecorderState.allocLoadingClearAt = 0f; return true; }
+            if (allocRecorderState.allocLoadingClearAt <= 0f) allocRecorderState.allocLoadingClearAt = Time.realtimeSinceStartup;
+            return Time.realtimeSinceStartup - allocRecorderState.allocLoadingClearAt <= 2f;
         }
 
-        private float allocLoadingClearAt;
-        private float allocTBeforeRender = -1f, allocTCanvasTail = -1f;
-        private bool allocRecorderProbesHooked;
-        private long allocAnimTicks, allocAnimCalls, allocProjTicks, allocProjCalls;
-        private long allocSpriteTicks, allocSpriteCalls, allocBaseSpriteTicks, allocBaseSpriteCalls;
         private Camera allocRenderCamera;
 
         private void InstallAllocRecorderProbes()
         {
-            if (allocRecorderProbesHooked) return;
-            allocRecorderProbesHooked = true;
+            if (allocRecorderState.allocRecorderProbesHooked) return;
+            allocRecorderState.allocRecorderProbesHooked = true;
             AllocRecorderMode.InstallCounts counts = new AllocRecorderMode.InstallCounts();
             counts.FrameProbes = 4;
             counts.LateProbes = 1;
@@ -204,7 +209,7 @@ namespace EtgMultiplayer
         // beforeRender-out->preRender（引擎提交前准备）。
         private void AllocBeforeRenderProbe()
         {
-            allocTBeforeRender = Time.realtimeSinceStartup;
+            allocRecorderState.allocTBeforeRender = Time.realtimeSinceStartup;
             GapMark(1, null);
             GapMark(2, null);
         }
@@ -212,26 +217,26 @@ namespace EtgMultiplayer
         private static void AnimTimerPrefix(ref long __state) { __state = System.Diagnostics.Stopwatch.GetTimestamp(); }
         private static void AnimTimerPostfix(long __state)
         {
-            Instance.allocAnimTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
-            Instance.allocAnimCalls++;
+            Instance.allocRecorderState.allocAnimTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
+            Instance.allocRecorderState.allocAnimCalls++;
         }
         private static void SpriteTimerPrefix(ref long __state) { __state = System.Diagnostics.Stopwatch.GetTimestamp(); }
         private static void SpriteTimerPostfix(long __state)
         {
-            Instance.allocSpriteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
-            Instance.allocSpriteCalls++;
+            Instance.allocRecorderState.allocSpriteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
+            Instance.allocRecorderState.allocSpriteCalls++;
         }
         private static void BaseSpriteTimerPrefix(ref long __state) { __state = System.Diagnostics.Stopwatch.GetTimestamp(); }
         private static void BaseSpriteTimerPostfix(long __state)
         {
-            Instance.allocBaseSpriteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
-            Instance.allocBaseSpriteCalls++;
+            Instance.allocRecorderState.allocBaseSpriteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
+            Instance.allocRecorderState.allocBaseSpriteCalls++;
         }
         private static void ProjTimerPrefix(ref long __state) { __state = System.Diagnostics.Stopwatch.GetTimestamp(); }
         private static void ProjTimerPostfix(long __state)
         {
-            Instance.allocProjTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
-            Instance.allocProjCalls++;
+            Instance.allocRecorderState.allocProjTicks += System.Diagnostics.Stopwatch.GetTimestamp() - __state;
+            Instance.allocRecorderState.allocProjCalls++;
         }
 
         // 帧首调用：先用 t1（= 本帧 t0）结算上一帧，再记录本帧起点。
@@ -247,30 +252,30 @@ namespace EtgMultiplayer
             long usedNow = AllocNow();
             int camFrameId = allocCameraFrameId;
             int gcNowBegin = GC.CollectionCount(0);
-            int gcDeltaFrame = allocRecPrevGcBegin >= 0 && gcNowBegin >= allocRecPrevGcBegin
-                ? gcNowBegin - allocRecPrevGcBegin : -1;
-            long usedDeltaFrame = allocRecPrevUsed >= 0L ? usedNow - allocRecPrevUsed : -1L;
-            if (allocRecPending)
+            int gcDeltaFrame = allocRecorderState.allocRecPrevGcBegin >= 0 && gcNowBegin >= allocRecorderState.allocRecPrevGcBegin
+                ? gcNowBegin - allocRecorderState.allocRecPrevGcBegin : -1;
+            long usedDeltaFrame = allocRecorderState.allocRecPrevUsed >= 0L ? usedNow - allocRecorderState.allocRecPrevUsed : -1L;
+            if (allocRecorderState.allocRecPending)
             {
-                float wall = (t0 - allocRecPrevT0) * 1000f;
+                float wall = (t0 - allocRecorderState.allocRecPrevT0) * 1000f;
                 AllocRec rec = default(AllocRec);
                 rec.wallMs = wall;
-                rec.engineMs = allocRecPrevEngineMs;
+                rec.engineMs = allocRecorderState.allocRecPrevEngineMs;
                 // 逐帧记录用的差分全部来自帧首边界，和 wallMs/cpuMs 同一区间。
                 rec.heapDelta = usedDeltaFrame;
                 rec.gc0 = gcDeltaFrame;
                 rec.t = Time.unscaledTime;
-                rec.modKB = KbValue(allocRecPrevMod);
-                rec.preKB = KbValue(allocRecPrevPre);
-                rec.midKB = KbValue(allocRecPrevMid);
-                rec.tailKB = KbValue(allocRecPrevTail);
-                rec.otherKB = KbValue(allocRecPrevOther);
-                rec.renderKB = KbValue(allocRecPrevRender);
-                rec.preRenderKB = KbValue(allocRecPrevPreR);
-                rec.inRenderKB = KbValue(allocRecPrevInR);
-                rec.postRenderKB = KbValue(allocRecPrevPostR);
+                rec.modKB = KbValue(allocRecorderState.allocRecPrevMod);
+                rec.preKB = KbValue(allocRecorderState.allocRecPrevPre);
+                rec.midKB = KbValue(allocRecorderState.allocRecPrevMid);
+                rec.tailKB = KbValue(allocRecorderState.allocRecPrevTail);
+                rec.otherKB = KbValue(allocRecorderState.allocRecPrevOther);
+                rec.renderKB = KbValue(allocRecorderState.allocRecPrevRender);
+                rec.preRenderKB = KbValue(allocRecorderState.allocRecPrevPreR);
+                rec.inRenderKB = KbValue(allocRecorderState.allocRecPrevInR);
+                rec.postRenderKB = KbValue(allocRecorderState.allocRecPrevPostR);
 
-                float p0 = allocRecPrevT0, pB = allocTB, pC = allocTC, pD = allocTD;
+                float p0 = allocRecorderState.allocRecPrevT0, pB = allocTB, pC = allocTC, pD = allocTD;
                 float pLate = allocTLate, pPre = allocTPre, pPostFirst = allocTPostFirst, pPostLast = allocTPostLast;
                 rec.preMs = Math.Max(0f, (pB - p0) * 1000f);
                 rec.midMs = Math.Max(0f, (pC - pB) * 1000f);
@@ -279,7 +284,7 @@ namespace EtgMultiplayer
                 rec.preRenderMs = pLate > 0f && pPre > 0f ? Math.Max(0f, (pPre - pLate) * 1000f) : -1f;
                 rec.inRenderMs = pPre > 0f && pPostFirst > 0f ? Math.Max(0f, (pPostFirst - pPre) * 1000f) : -1f;
                 rec.postRenderMs = pPostFirst > 0f && pPostLast > 0f ? Math.Max(0f, (pPostLast - pPostFirst) * 1000f) : -1f;
-                float pBef = allocTBeforeRender, pCanvas = allocTCanvasTail;
+                float pBef = allocRecorderState.allocTBeforeRender, pCanvas = allocRecorderState.allocTCanvasTail;
                 if (pBef > 0f) rec.lateMs = Math.Max(0f, (pBef - pD) * 1000f);
                 float canvasMs = -1f, preRenderMs = -1f;
                 if (pBef > 0f && pCanvas > 0f && pPostFirst > 0f)
@@ -294,17 +299,17 @@ namespace EtgMultiplayer
                 }
                 rec.canvasMs = canvasMs;
                 if (preRenderMs >= 0f) rec.preRenderMs = preRenderMs;
-                rec.animMs = (float)(allocAnimTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                rec.projMs = (float)(allocProjTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                rec.spriteMs = (float)(allocSpriteTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                rec.spriteCalls = allocSpriteCalls;
-                rec.baseSpriteMs = (float)(allocBaseSpriteTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                rec.baseSpriteCalls = allocBaseSpriteCalls;
-                allocSpriteTicks = 0; allocSpriteCalls = 0; allocBaseSpriteTicks = 0; allocBaseSpriteCalls = 0;
-                rec.animCalls = allocAnimCalls; rec.projCalls = allocProjCalls;
-                allocAnimTicks = 0; allocAnimCalls = 0; allocProjTicks = 0; allocProjCalls = 0;
+                rec.animMs = (float)(allocRecorderState.allocAnimTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                rec.projMs = (float)(allocRecorderState.allocProjTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                rec.spriteMs = (float)(allocRecorderState.allocSpriteTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                rec.spriteCalls = allocRecorderState.allocSpriteCalls;
+                rec.baseSpriteMs = (float)(allocRecorderState.allocBaseSpriteTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                rec.baseSpriteCalls = allocRecorderState.allocBaseSpriteCalls;
+                allocRecorderState.allocSpriteTicks = 0; allocRecorderState.allocSpriteCalls = 0; allocRecorderState.allocBaseSpriteTicks = 0; allocRecorderState.allocBaseSpriteCalls = 0;
+                rec.animCalls = allocRecorderState.allocAnimCalls; rec.projCalls = allocRecorderState.allocProjCalls;
+                allocRecorderState.allocAnimTicks = 0; allocRecorderState.allocAnimCalls = 0; allocRecorderState.allocProjTicks = 0; allocRecorderState.allocProjCalls = 0;
                 rec.hasRender = pPostFirst > 0f;
-                allocTBeforeRender = -1f; allocTCanvasTail = -1f;
+                allocRecorderState.allocTBeforeRender = -1f; allocRecorderState.allocTCanvasTail = -1f;
                 float tailToNow = rec.hasRender
                     ? Math.Max(0f, (t0 - pPostLast) * 1000f)
                     : Math.Max(0f, wall - (rec.preMs + rec.midMs + rec.tailMs
@@ -314,29 +319,29 @@ namespace EtgMultiplayer
                     + Math.Max(0f, rec.lateMs) + Math.Max(0f, rec.preRenderMs)
                     + Math.Max(0f, rec.inRenderMs) + Math.Max(0f, rec.postRenderMs) + rec.presentMs;
                 rec.gapMs = wall - sum;
-                rec.cpuMs = allocRecPrevCpuTicks >= 0L && cpuTicksNow >= 0L
-                    ? (float)((cpuTicksNow - allocRecPrevCpuTicks) / 10000.0) : -1f;
+                rec.cpuMs = allocRecorderState.allocRecPrevCpuTicks >= 0L && cpuTicksNow >= 0L
+                    ? (float)((cpuTicksNow - allocRecorderState.allocRecPrevCpuTicks) / 10000.0) : -1f;
                 rec.usedBytes = usedNow;
                 rec.heapSizeBytes = heapSizeNow;
 
                 // ---- 保留决策：先只用数值判定，未入选帧不构造任何摘要 ----
-                bool loading = allocRecPrevLoading;
+                bool loading = allocRecorderState.allocRecPrevLoading;
                 int lightestSlot = -1;
                 float lightestWall = 0f;
-                if (!loading && allocRecCount >= AllocRecorderSlots)
+                if (!loading && allocRecorderState.allocRecCount >= AllocRecorderSlots)
                 {
                     lightestSlot = 0;
-                    lightestWall = allocRecTop[0].wallMs;
-                    for (int i = 1; i < allocRecCount; i++)
-                        if (allocRecTop[i].wallMs < lightestWall) { lightestSlot = i; lightestWall = allocRecTop[i].wallMs; }
+                    lightestWall = allocRecorderState.allocRecTop[0].wallMs;
+                    for (int i = 1; i < allocRecorderState.allocRecCount; i++)
+                        if (allocRecorderState.allocRecTop[i].wallMs < lightestWall) { lightestSlot = i; lightestWall = allocRecorderState.allocRecTop[i].wallMs; }
                 }
                 AllocRecorderPlan.Decision keep = AllocRecorderPlan.Decide(
                     loading, rec.wallMs, rec.heapDelta,
-                    allocRecCount, AllocRecorderSlots, lightestWall, lightestSlot,
-                    allocRecLoadSet, allocRecLoad.wallMs,
-                    allocRecMaxHeapSet, allocRecMaxHeap.heapDelta);
-                if (loading) allocRecLoading++;
-                else if (keep.Qualifies) allocRecGameplay++;
+                    allocRecorderState.allocRecCount, AllocRecorderSlots, lightestWall, lightestSlot,
+                    allocRecorderState.allocRecLoadSet, allocRecorderState.allocRecLoad.wallMs,
+                    allocRecorderState.allocRecMaxHeapSet, allocRecorderState.allocRecMaxHeap.heapDelta);
+                if (loading) allocRecorderState.allocRecLoading++;
+                else if (keep.Qualifies) allocRecorderState.allocRecGameplay++;
 
                 // 同一帧命中多个保留理由时，摘要只生成一次，再写进各自位置。
                 if (keep.NeedsSnapshot)
@@ -385,12 +390,12 @@ namespace EtgMultiplayer
 
                     if (keep.KeepTop)
                     {
-                        if (keep.TopSlot < 0 || keep.TopSlot > allocRecCount) AllocRecorderStore(rec);
-                        else if (keep.TopSlot == allocRecCount) allocRecTop[allocRecCount++] = rec;
-                        else allocRecTop[keep.TopSlot] = rec;
+                        if (keep.TopSlot < 0 || keep.TopSlot > allocRecorderState.allocRecCount) AllocRecorderStore(rec);
+                        else if (keep.TopSlot == allocRecorderState.allocRecCount) allocRecorderState.allocRecTop[allocRecorderState.allocRecCount++] = rec;
+                        else allocRecorderState.allocRecTop[keep.TopSlot] = rec;
                     }
-                    if (keep.KeepLoading) { allocRecLoad = rec; allocRecLoadSet = true; }
-                    if (keep.KeepHeapMax) { allocRecMaxHeap = rec; allocRecMaxHeapSet = true; }
+                    if (keep.KeepLoading) { allocRecorderState.allocRecLoad = rec; allocRecorderState.allocRecLoadSet = true; }
+                    if (keep.KeepHeapMax) { allocRecorderState.allocRecMaxHeap = rec; allocRecorderState.allocRecMaxHeapSet = true; }
                 }
             }
             // 清零与边界推进对所有帧都执行（包括未入选帧）：GapReset 会清掉本帧的 GAP 槽，
@@ -402,42 +407,42 @@ namespace EtgMultiplayer
                 HookReset();
             }
             allocCameraFrameId++;
-            allocRecPrevCpuTicks = cpuTicksNow;
-            allocRecPrevGcBegin = gcNowBegin;
-            allocRecPrevUsed = usedNow;
-            allocRecPending = true;
-            allocRecPrevT0 = t0;
-            allocRecPrevEngineMs = Time.unscaledDeltaTime * 1000f;
+            allocRecorderState.allocRecPrevCpuTicks = cpuTicksNow;
+            allocRecorderState.allocRecPrevGcBegin = gcNowBegin;
+            allocRecorderState.allocRecPrevUsed = usedNow;
+            allocRecorderState.allocRecPending = true;
+            allocRecorderState.allocRecPrevT0 = t0;
+            allocRecorderState.allocRecPrevEngineMs = Time.unscaledDeltaTime * 1000f;
         }
 
         // 帧尾调用：只记本帧的桶与堆增量，结算放到下一帧首（那时才知道 t1）。
         private void AllocRecorderFrameEnd(long prevD, long mod, long pre, long mid, long tail,
             float engineMs, int gcDelta, float now)
         {
-            allocRecPrevEngineMs = engineMs;
-            allocRecPrevHeapDelta = prevD >= 0 ? allocMarkD - prevD : 0L;
-            allocRecPrevGc = gcDelta;
-            allocRecPrevLoading = AllocRecorderLoadingNow();
-            allocRecPrevMod = mod; allocRecPrevPre = pre; allocRecPrevMid = mid; allocRecPrevTail = tail;
+            allocRecorderState.allocRecPrevEngineMs = engineMs;
+            allocRecorderState.allocRecPrevHeapDelta = prevD >= 0 ? allocMarkD - prevD : 0L;
+            allocRecorderState.allocRecPrevGc = gcDelta;
+            allocRecorderState.allocRecPrevLoading = AllocRecorderLoadingNow();
+            allocRecorderState.allocRecPrevMod = mod; allocRecorderState.allocRecPrevPre = pre; allocRecorderState.allocRecPrevMid = mid; allocRecorderState.allocRecPrevTail = tail;
             long markA = allocMarkA, markDprev = prevD;
-            allocRecPrevOther = markDprev >= 0 ? markA - markDprev : -1L;
-            allocRecPrevRender = allocMarkLate >= 0 ? markA - allocMarkLate : -1L;
-            allocRecPrevPreR = allocMarkLate >= 0 && allocMarkPreRender >= 0 ? allocMarkPreRender - allocMarkLate : -1L;
-            allocRecPrevInR = allocMarkPreRender >= 0 && allocMarkPostRender >= 0 ? allocMarkPostRender - allocMarkPreRender : -1L;
-            allocRecPrevPostR = allocMarkPostRender >= 0 ? markA - allocMarkPostRender : -1L;
+            allocRecorderState.allocRecPrevOther = markDprev >= 0 ? markA - markDprev : -1L;
+            allocRecorderState.allocRecPrevRender = allocMarkLate >= 0 ? markA - allocMarkLate : -1L;
+            allocRecorderState.allocRecPrevPreR = allocMarkLate >= 0 && allocMarkPreRender >= 0 ? allocMarkPreRender - allocMarkLate : -1L;
+            allocRecorderState.allocRecPrevInR = allocMarkPreRender >= 0 && allocMarkPostRender >= 0 ? allocMarkPostRender - allocMarkPreRender : -1L;
+            allocRecorderState.allocRecPrevPostR = allocMarkPostRender >= 0 ? markA - allocMarkPostRender : -1L;
         }
 
         private void AllocRecorderStore(AllocRec rec)
         {
-            if (allocRecCount < AllocRecorderSlots)
+            if (allocRecorderState.allocRecCount < AllocRecorderSlots)
             {
-                allocRecTop[allocRecCount++] = rec;
+                allocRecorderState.allocRecTop[allocRecorderState.allocRecCount++] = rec;
                 return;
             }
             int lightest = 0;
-            for (int i = 1; i < allocRecCount; i++)
-                if (allocRecTop[i].wallMs < allocRecTop[lightest].wallMs) lightest = i;
-            if (rec.wallMs > allocRecTop[lightest].wallMs) allocRecTop[lightest] = rec;
+            for (int i = 1; i < allocRecorderState.allocRecCount; i++)
+                if (allocRecorderState.allocRecTop[i].wallMs < allocRecorderState.allocRecTop[lightest].wallMs) lightest = i;
+            if (rec.wallMs > allocRecorderState.allocRecTop[lightest].wallMs) allocRecorderState.allocRecTop[lightest] = rec;
         }
 
         private string AllocRecorderLine(string label, AllocRec r)
@@ -508,37 +513,37 @@ namespace EtgMultiplayer
 
         private void AllocRecorderFlush(string reason)
         {
-            if (allocRecFlushed) return;
-            allocRecFlushed = true;
+            if (allocRecorderState.allocRecFlushed) return;
+            allocRecorderState.allocRecFlushed = true;
             float maxWall = 0f; float presentAtMax = 0f; long maxHeap = 0L;
-            for (int i = 0; i < allocRecCount; i++)
+            for (int i = 0; i < allocRecorderState.allocRecCount; i++)
             {
-                if (allocRecTop[i].wallMs > maxWall) { maxWall = allocRecTop[i].wallMs; presentAtMax = allocRecTop[i].presentMs; }
-                if (allocRecTop[i].heapDelta > maxHeap) maxHeap = allocRecTop[i].heapDelta;
+                if (allocRecorderState.allocRecTop[i].wallMs > maxWall) { maxWall = allocRecorderState.allocRecTop[i].wallMs; presentAtMax = allocRecorderState.allocRecTop[i].presentMs; }
+                if (allocRecorderState.allocRecTop[i].heapDelta > maxHeap) maxHeap = allocRecorderState.allocRecTop[i].heapDelta;
             }
-            if (allocRecLoadSet && allocRecLoad.wallMs > maxWall) { maxWall = allocRecLoad.wallMs; presentAtMax = allocRecLoad.presentMs; }
-            if (allocRecMaxHeapSet && allocRecMaxHeap.heapDelta > maxHeap) maxHeap = allocRecMaxHeap.heapDelta;
+            if (allocRecorderState.allocRecLoadSet && allocRecorderState.allocRecLoad.wallMs > maxWall) { maxWall = allocRecorderState.allocRecLoad.wallMs; presentAtMax = allocRecorderState.allocRecLoad.presentMs; }
+            if (allocRecorderState.allocRecMaxHeapSet && allocRecorderState.allocRecMaxHeap.heapDelta > maxHeap) maxHeap = allocRecorderState.allocRecMaxHeap.heapDelta;
             LogBoth("ALLOC-SPIKE-SUMMARY role=" + (IsClient ? "client" : "host")
                 + " reason=" + reason
-                + " loadingSpikes=" + allocRecLoading + " gameplaySpikes=" + allocRecGameplay
-                + " stored=" + allocRecCount + " maxWallMs=" + maxWall.ToString("0.0", CultureInfo.InvariantCulture)
+                + " loadingSpikes=" + allocRecorderState.allocRecLoading + " gameplaySpikes=" + allocRecorderState.allocRecGameplay
+                + " stored=" + allocRecorderState.allocRecCount + " maxWallMs=" + maxWall.ToString("0.0", CultureInfo.InvariantCulture)
                 + " maxHeapDelta=" + maxHeap.ToString(CultureInfo.InvariantCulture)
                 + " presentMsAtMaxWall=" + presentAtMax.ToString("0.0", CultureInfo.InvariantCulture)
                 + " probeUsPerFrame=" + ((allocProbeNs * 4L) / 1000.0).ToString("0.00", CultureInfo.InvariantCulture)
                 + AllocRecorderMode.SummarySuffix(AllocRecHeavy));
             // 最慢的在前
-            for (int i = 0; i < allocRecCount; i++)
+            for (int i = 0; i < allocRecorderState.allocRecCount; i++)
             {
                 int best = i;
-                for (int j = i + 1; j < allocRecCount; j++)
-                    if (allocRecTop[j].wallMs > allocRecTop[best].wallMs) best = j;
-                AllocRec tmp = allocRecTop[i]; allocRecTop[i] = allocRecTop[best]; allocRecTop[best] = tmp;
+                for (int j = i + 1; j < allocRecorderState.allocRecCount; j++)
+                    if (allocRecorderState.allocRecTop[j].wallMs > allocRecorderState.allocRecTop[best].wallMs) best = j;
+                AllocRec tmp = allocRecorderState.allocRecTop[i]; allocRecorderState.allocRecTop[i] = allocRecorderState.allocRecTop[best]; allocRecorderState.allocRecTop[best] = tmp;
             }
-            for (int i = 0; i < allocRecCount; i++)
-                LogBoth(AllocRecorderLine("SPIKE", allocRecTop[i]));
-            if (allocRecMaxHeapSet && allocRecCount > 0 && allocRecMaxHeap.heapDelta > allocRecTop[allocRecCount - 1].heapDelta)
-                LogBoth(AllocRecorderLine("SPIKE-HEAPMAX", allocRecMaxHeap));
-            if (allocRecLoadSet) LogBoth(AllocRecorderLine("SPIKE-LOADING", allocRecLoad));
+            for (int i = 0; i < allocRecorderState.allocRecCount; i++)
+                LogBoth(AllocRecorderLine("SPIKE", allocRecorderState.allocRecTop[i]));
+            if (allocRecorderState.allocRecMaxHeapSet && allocRecorderState.allocRecCount > 0 && allocRecorderState.allocRecMaxHeap.heapDelta > allocRecorderState.allocRecTop[allocRecorderState.allocRecCount - 1].heapDelta)
+                LogBoth(AllocRecorderLine("SPIKE-HEAPMAX", allocRecorderState.allocRecMaxHeap));
+            if (allocRecorderState.allocRecLoadSet) LogBoth(AllocRecorderLine("SPIKE-LOADING", allocRecorderState.allocRecLoad));
         }
     }
 }

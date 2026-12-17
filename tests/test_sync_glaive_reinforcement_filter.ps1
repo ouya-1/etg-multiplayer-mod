@@ -2,10 +2,19 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $src = [IO.File]::ReadAllText((Join-Path $repo 'src/Gameplay/Combat/EtgMultiplayerPlayerProjectileTargets.cs'))
-$hooks = [IO.File]::ReadAllText((Join-Path $repo 'src/Runtime/EtgMultiplayerMasteryHiddenFloor.cs'))
-$patch = [regex]::Match($hooks, 'harmony\.Patch\(boomerangGather,[\s\S]*?\);').Value
-foreach ($name in 'BeginPlayerTargetCall','PlayerProjectileTargetsTranspiler','EndPlayerTargetCall') {
-    if (!$patch.Contains('"' + $name + '"')) { throw "Missing GatherTargetEnemies hook: $name" }
+$entry = [IO.File]::ReadAllText((Join-Path $repo 'src/Runtime/EtgMultiplayerMasteryHiddenFloor.cs'))
+$hooks = [IO.File]::ReadAllText((Join-Path $repo 'src/Gameplay/Combat/EtgMultiplayerMasteryTargetingAndCompanionHooks.cs'))
+if ([regex]::Matches($entry, '(?m)^            InstallMasteryTargetingAndCompanionHooks\(harmony, hooks\);').Count -ne 1) {
+    throw 'Missing or duplicate targeting installer call'
+}
+$binding = '(?m)^            MethodInfo boomerangGather = AccessTools\.Method\(\s*' +
+    'typeof\(BoomerangProjectile\), "GatherTargetEnemies", Type\.EmptyTypes\);\s*' +
+    'if \(boomerangGather != null\)\s*\{\s*harmony\.Patch\(boomerangGather,\s*' +
+    'prefix: new HarmonyMethod\(hooks, "BeginPlayerTargetCall"\),\s*' +
+    'transpiler: new HarmonyMethod\(hooks, "PlayerProjectileTargetsTranspiler"\),\s*' +
+    'finalizer: new HarmonyMethod\(hooks, "EndPlayerTargetCall"\)\);'
+if ([regex]::Matches($hooks, $binding).Count -ne 1) {
+    throw 'Expected one GatherTargetEnemies binding with scoped prefix, transpiler and finalizer'
 }
 if (!$src.Contains('typeof(BoomerangProjectile)') -or !$src.Contains('"BoomerangRoomTargets"')) {
     throw 'Boomerang query is not routed to its scoped filter'

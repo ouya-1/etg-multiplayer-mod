@@ -28,23 +28,56 @@ namespace EtgMultiplayer
         private AmmonomiconDeathPageController deathSummaryRightPage;
 
         private bool deathSummaryBound;
-        private int deathSummarySlot = -1;
-        private bool deathSummarySwitchPolling;
-        private AmmonomiconDeathPageController deathSummaryAppliedPage;
-        private AmmonomiconPageRenderer deathSummaryRightRenderer;
-        private AmmonomiconDeathPageController deathSummaryRightPageOwner;
-        private Transform deathSummaryRightHost;
-        private dfPanel deathSummaryRightPanel;
-        private readonly List<tk2dBaseSprite> deathSummaryRightSprites = new List<tk2dBaseSprite>();
-        private int deathSummaryArrangedSlot = -1;
-        private int deathSummaryArrangedCount = -1;
-        private AmmonomiconPageRenderer deathSummaryArrangedRenderer;
+        private sealed class DeathSummaryState
+        {
+            internal int deathSummarySlot = -1;
+            internal bool deathSummarySwitchPolling;
+            internal AmmonomiconDeathPageController deathSummaryAppliedPage;
+            internal AmmonomiconPageRenderer deathSummaryRightRenderer;
+            internal AmmonomiconDeathPageController deathSummaryRightPageOwner;
+            internal Transform deathSummaryRightHost;
+            internal dfPanel deathSummaryRightPanel;
+            internal readonly List<tk2dBaseSprite> deathSummaryRightSprites = new List<tk2dBaseSprite>();
+            internal int deathSummaryArrangedSlot = -1;
+            internal int deathSummaryArrangedCount = -1;
+            internal AmmonomiconPageRenderer deathSummaryArrangedRenderer;
+            internal string deathSummaryTitles = "";
+            internal long deathSummaryWrites;
+
+            internal string deathSummaryBoundPage = "";
+            internal float deathSummaryLastApply = -99f;
+
+            internal readonly List<DeathSummaryCell> deathSummaryEquipment = new List<DeathSummaryCell>();
+
+            internal readonly List<int> deathSummarySlotScratch = new List<int>();
+
+            internal long deathSummarySecondPlayerAssigns;
+            internal int deathSummaryNotFoundLogs;
+            internal bool deathSummaryFoundLogged;
+            internal long deathSummaryEquipmentCaptured;
+            // 捕获在哪一步提前返回了。`captured=0/0` 只说明"没抓到"，不说明"卡在哪"——客户端与宿主
+            // 的差别就在这一步上，所以把分支名记下来（实测 `r1-20260918-195640-811`：宿主 15 格、
+            // 三个客户端 0 格，而两侧 `OpenAmmonomicon` 的开书时序完全一样、也没有异常）。
+            internal string deathSummaryCaptureSkip = "none";
+            internal int deathSummaryEquipmentCells;
+
+            internal long deathSummaryTeammateCells;
+            // 当前选中槽位真的显示出来的格子数。夹具用它断言「切过去的那位有装备」，
+            // 而不是只看「槽位号变了」——后者在右页一片空白时同样成立。
+            internal int deathSummaryShownCells;
+
+            internal GameManager.GameType deathSummarySavedGameType;
+            internal bool deathSummarySavedGameTypeSet;
+
+            internal bool deathSummarySecondarySet;
+        }
+
+        private readonly DeathSummaryState deathSummaryState = new DeathSummaryState();
 
         // 本页最近一次真正写进去的读数。夹具与诊断都读它——"页面上显示了什么"和
         // "我们以为写了什么"必须是同一份事实，不能各记各的。
         private string deathSummaryReport = "unbound";
-        private string deathSummaryTitles = "";
-        private long deathSummaryWrites, deathSummaryRebuilds, deathSummarySwitches;
+        private long deathSummaryRebuilds, deathSummarySwitches;
         private int deathSummarySlots;
 
         // 原版结算页上的角色短名与头像（`AmmonomiconDeathPageController` 里那两张表，逐条照抄）。
@@ -97,9 +130,9 @@ namespace EtgMultiplayer
             DiscoverDeathSummaryPages();
             if (!SelectDeathSummaryPages())
             {
-                if (deathSummaryNotFoundLogs < 3)
+                if (deathSummaryState.deathSummaryNotFoundLogs < 3)
                 {
-                    deathSummaryNotFoundLogs++;
+                    deathSummaryState.deathSummaryNotFoundLogs++;
                     LogBoth("DSPAGE no AmmonomiconDeathPageController in scene (scan "
                         + deathSummaryScanCount + ", hosting=" + hosting + " client=" + IsClient
                         + ", timeScale=" + Time.timeScale + ")");
@@ -113,9 +146,9 @@ namespace EtgMultiplayer
             }
             deathSummaryPagesSeen++;
             if (deathSummaryPagesSeen > deathSummaryPagesSeenMax) deathSummaryPagesSeenMax = deathSummaryPagesSeen;
-            if (!deathSummaryFoundLogged)
+            if (!deathSummaryState.deathSummaryFoundLogged)
             {
-                deathSummaryFoundLogged = true;
+                deathSummaryState.deathSummaryFoundLogged = true;
                 LogBoth("DSPAGE found " + deathSummaryKnownPages.Count + " registered page(s) after "
                     + deathSummaryScanCount + " discovery scans");
             }
@@ -123,14 +156,11 @@ namespace EtgMultiplayer
             {
                 deathSummaryBound = true;
                 deathSummaryRebuilds++;
-                deathSummaryBoundPage = (deathSummaryLeftPage != null ? "left" : "")
+                deathSummaryState.deathSummaryBoundPage = (deathSummaryLeftPage != null ? "left" : "")
                     + (deathSummaryRightPage != null ? "+right" : "");
             }
             ApplyDeathSummary();
         }
-
-        private string deathSummaryBoundPage = "";
-        private float deathSummaryLastApply = -99f;
 
         // 把选中队友的读数写进原版那一页，然后让原版按自己的方式重排。
         //
@@ -166,25 +196,25 @@ namespace EtgMultiplayer
         private void ApplyDeathSummary()
         {
             if (deathSummaryLeftPage == null && deathSummaryRightPage == null) return;
-            if (!ReferenceEquals(deathSummaryAppliedPage, deathSummaryPage))
+            if (!ReferenceEquals(deathSummaryState.deathSummaryAppliedPage, deathSummaryPage))
             {
-                deathSummaryAppliedPage = deathSummaryPage;
-                deathSummarySlot = -1;
+                deathSummaryState.deathSummaryAppliedPage = deathSummaryPage;
+                deathSummaryState.deathSummarySlot = -1;
             }
             List<int> slots = DeathSummarySlots();
             deathSummarySlots = slots.Count;
             if (slots.Count == 0) { deathSummaryReport = "no-slots"; return; }
             int localSlot = SettlementFlowRules.ResolveLocalSlot(IsClient, mySlot);
-            deathSummarySlot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummarySlot, localSlot);
-            if (!deathSummarySwitchPolling)
+            deathSummaryState.deathSummarySlot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummaryState.deathSummarySlot, localSlot);
+            if (!deathSummaryState.deathSummarySwitchPolling)
             {
-                deathSummarySwitchPolling = true;
+                deathSummaryState.deathSummarySwitchPolling = true;
                 try { PollDeathSummarySwitchInput(); }
-                finally { deathSummarySwitchPolling = false; }
+                finally { deathSummaryState.deathSummarySwitchPolling = false; }
             }
-            int slot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummarySlot, localSlot);
+            int slot = SettlementFlowRules.ResolveDefaultSummarySlot(slots, deathSummaryState.deathSummarySlot, localSlot);
             if (slot < 0) return;
-            deathSummarySlot = slot;
+            deathSummaryState.deathSummarySlot = slot;
             PlayerRunStats stats = DeathSummaryStats(slot);
             if (stats == null) { deathSummaryReport = "no-stats slot=" + slot; return; }
 
@@ -233,8 +263,8 @@ namespace EtgMultiplayer
             deathSummaryReport = "slot=" + who + " page=left stats=" + stats.damageDealt.ToString("0.##",
                 CultureInfo.InvariantCulture) + " kills=" + stats.kills + " deaths=" + stats.deaths
                 + " time=" + FormatDuration(stats.participation) + " slots=" + slots.Count
-                + " writes=" + deathSummaryWrites
-                + " titles[" + deathSummaryTitles + "]";
+                + " writes=" + deathSummaryState.deathSummaryWrites
+                + " titles[" + deathSummaryState.deathSummaryTitles + "]";
         }
 
         // 装备页：原版已经把**每个玩家**的装备都摆好了（四开时就是 4 个人）。
@@ -245,12 +275,12 @@ namespace EtgMultiplayer
             RefreshMissingTeammateEquipment(page);
             int shown = 0, total = 0;
             List<tk2dBaseSprite> visibleSprites = new List<tk2dBaseSprite>();
-            for (int i = 0; i < deathSummaryEquipment.Count; i++)
+            for (int i = 0; i < deathSummaryState.deathSummaryEquipment.Count; i++)
             {
-                DeathSummaryCell cell = deathSummaryEquipment[i];
+                DeathSummaryCell cell = deathSummaryState.deathSummaryEquipment[i];
                 if (cell == null || cell.sprite == null) continue;
                 total++;
-                bool visible = cell.slot == deathSummarySlot;
+                bool visible = cell.slot == deathSummaryState.deathSummarySlot;
                 if (visible)
                 {
                     shown++;
@@ -259,30 +289,30 @@ namespace EtgMultiplayer
                 if (cell.sprite.gameObject.activeSelf != visible)
                     cell.sprite.gameObject.SetActive(visible);
             }
-            if (deathSummaryRightRenderer != null && deathSummaryRightPanel != null
-                && ReferenceEquals(deathSummaryRightPageOwner, page)
-                && (deathSummaryArrangedSlot != deathSummarySlot
-                    || deathSummaryArrangedCount != shown
-                    || !ReferenceEquals(deathSummaryArrangedRenderer, deathSummaryRightRenderer)))
+            if (deathSummaryState.deathSummaryRightRenderer != null && deathSummaryState.deathSummaryRightPanel != null
+                && ReferenceEquals(deathSummaryState.deathSummaryRightPageOwner, page)
+                && (deathSummaryState.deathSummaryArrangedSlot != deathSummaryState.deathSummarySlot
+                    || deathSummaryState.deathSummaryArrangedCount != shown
+                    || !ReferenceEquals(deathSummaryState.deathSummaryArrangedRenderer, deathSummaryState.deathSummaryRightRenderer)))
             {
                 List<tk2dBaseSprite> previousLine = new List<tk2dBaseSprite>();
-                deathSummaryRightRenderer.BoxArrangeItems(deathSummaryRightPanel, visibleSprites,
+                deathSummaryState.deathSummaryRightRenderer.BoxArrangeItems(deathSummaryState.deathSummaryRightPanel, visibleSprites,
                     new Vector2(0f, 6f), new Vector2(6f, 3f), ref previousLine);
-                deathSummaryArrangedSlot = deathSummarySlot;
-                deathSummaryArrangedCount = shown;
-                deathSummaryArrangedRenderer = deathSummaryRightRenderer;
+                deathSummaryState.deathSummaryArrangedSlot = deathSummaryState.deathSummarySlot;
+                deathSummaryState.deathSummaryArrangedCount = shown;
+                deathSummaryState.deathSummaryArrangedRenderer = deathSummaryState.deathSummaryRightRenderer;
             }
-            deathSummaryShownCells = shown;
+            deathSummaryState.deathSummaryShownCells = shown;
             CountDeathSummaryWrite();
             deathSummaryReport = "slot=" + who + " page=right cells=" + total + " shown=" + shown
-                + " captured=" + deathSummaryEquipmentCells + "/" + deathSummaryEquipmentCaptured
-                + " slots=" + slots.Count + " writes=" + deathSummaryWrites + " skip=" + deathSummaryCaptureSkip;
+                + " captured=" + deathSummaryState.deathSummaryEquipmentCells + "/" + deathSummaryState.deathSummaryEquipmentCaptured
+                + " slots=" + slots.Count + " writes=" + deathSummaryState.deathSummaryWrites + " skip=" + deathSummaryState.deathSummaryCaptureSkip;
         }
 
         private void CountDeathSummaryWrite()
         {
-            deathSummaryWrites++;
-            deathSummaryTitles = "slot=" + deathSummarySlot;
+            deathSummaryState.deathSummaryWrites++;
+            deathSummaryState.deathSummaryTitles = "slot=" + deathSummaryState.deathSummarySlot;
         }
 
         private sealed class DeathSummaryCell
@@ -290,8 +320,6 @@ namespace EtgMultiplayer
             public int slot;
             public tk2dBaseSprite sprite;
         }
-
-        private readonly List<DeathSummaryCell> deathSummaryEquipment = new List<DeathSummaryCell>();
 
         private static string ReadDeathSummaryLabel(dfLabel label)
         {
@@ -345,7 +373,7 @@ namespace EtgMultiplayer
         // 参与结算的槽位：只有真的在场（或者有记录）的才列进来，顺序就是槽位号。
         private List<int> DeathSummarySlots()
         {
-            deathSummarySlotScratch.Clear();
+            deathSummaryState.deathSummarySlotScratch.Clear();
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 bool connected = CoopSlotConnected(slot);
@@ -356,18 +384,16 @@ namespace EtgMultiplayer
                     && frozenStats != null && frozenStats.participantId != Guid.Empty;
                 if (SettlementFlowRules.ShouldIncludeSummarySlot(
                     connected, hasLive, settlementFinalized, hasFrozen))
-                    deathSummarySlotScratch.Add(slot);
+                    deathSummaryState.deathSummarySlotScratch.Add(slot);
             }
             // 一个都没连上时退到"有记录的槽位"，这样冻结之后（连接已断）那一页仍能显示。
-            if (deathSummarySlotScratch.Count == 0)
+            if (deathSummaryState.deathSummarySlotScratch.Count == 0)
                 foreach (KeyValuePair<int, PlayerRunStats> pair in runStats)
                     if (pair.Key >= 0 && pair.Key <= MaxPeers && pair.Value != null
                         && pair.Value.participantId != Guid.Empty)
-                        deathSummarySlotScratch.Add(pair.Key);
-            return deathSummarySlotScratch;
+                        deathSummaryState.deathSummarySlotScratch.Add(pair.Key);
+            return deathSummaryState.deathSummarySlotScratch;
         }
-
-        private readonly List<int> deathSummarySlotScratch = new List<int>();
 
         private static string[] SlotStrings(List<int> slots)
         {
@@ -489,22 +515,22 @@ namespace EtgMultiplayer
         private bool HandleDeathSummarySwitch(int direction)
         {
             LogBoth("DSLOT-ENTER dir=" + direction + " page=" + (deathSummaryPage == null ? "null" : "ok")
-                + " slot=" + deathSummarySlot + " slots=" + deathSummarySlots);
+                + " slot=" + deathSummaryState.deathSummarySlot + " slots=" + deathSummarySlots);
             if (deathSummaryPage == null) return false;
             List<int> slots = DeathSummarySlots();
             if (slots.Count <= 1) return false;
-            int wasSlot = deathSummarySlot;
-            int nextSlot = SettlementFlowRules.ComputeNextSummarySlot(slots, deathSummarySlot, direction);
+            int wasSlot = deathSummaryState.deathSummarySlot;
+            int nextSlot = SettlementFlowRules.ComputeNextSummarySlot(slots, deathSummaryState.deathSummarySlot, direction);
             if (nextSlot < 0) return false;
-            deathSummarySlot = nextSlot;
+            deathSummaryState.deathSummarySlot = nextSlot;
             deathSummarySwitches++;
             LogBoth("DSLOT-SWITCH dir=" + direction + " slots=[" + string.Join(",", SlotStrings(slots))
-                + "] was=" + wasSlot + " now=" + deathSummarySlot);
-            bool previousPolling = deathSummarySwitchPolling;
-            deathSummarySwitchPolling = true;
+                + "] was=" + wasSlot + " now=" + deathSummaryState.deathSummarySlot);
+            bool previousPolling = deathSummaryState.deathSummarySwitchPolling;
+            deathSummaryState.deathSummarySwitchPolling = true;
             try { ApplyDeathSummary(); }
-            finally { deathSummarySwitchPolling = previousPolling; }
-            LogBoth("DSLOT-AFTER now=" + deathSummarySlot + " report=" + deathSummaryReport);
+            finally { deathSummaryState.deathSummarySwitchPolling = previousPolling; }
+            LogBoth("DSLOT-AFTER now=" + deathSummaryState.deathSummarySlot + " report=" + deathSummaryReport);
             return true;
         }
 
@@ -563,13 +589,13 @@ namespace EtgMultiplayer
         // CoopCultist 角色，插件四人局里谁都匹配不上，所以只能直接写。
         private void EnsureDeathSummarySecondPlayer()
         {
-            if (deathSummarySecondarySet) return;
+            if (deathSummaryState.deathSummarySecondarySet) return;
             try
             {
                 GameManager gm = GameManager.Instance;
                 if (gm == null) return;
-                deathSummarySavedGameType = gm.CurrentGameType;
-                deathSummarySavedGameTypeSet = true;
+                deathSummaryState.deathSummarySavedGameType = gm.CurrentGameType;
+                deathSummaryState.deathSummarySavedGameTypeSet = true;
                 // **先拿到第二玩家，再决定要不要改游戏类型**。原来反着写：先把类型改成
                 // `COOP_2_PLAYER`，再去 `AllPlayers` 里找那个"非主机的玩家"——四开下它**不存在**
                 // （队友是 ghost，`MakeGhost` 把 `PlayerController` 销毁了），于是游戏被留在
@@ -585,8 +611,8 @@ namespace EtgMultiplayer
                     if (second != null && second != gm.PrimaryPlayer)
                     {
                         if (NativeSecondaryPlayer != null) NativeSecondaryPlayer.SetValue(gm, second);
-                        deathSummarySecondarySet = true;
-                        deathSummarySecondPlayerAssigns++;
+                        deathSummaryState.deathSummarySecondarySet = true;
+                        deathSummaryState.deathSummarySecondPlayerAssigns++;
                         // 只有真的补上了第二玩家，才允许把类型提到合作——否则那个类型是谎报的，
                         // 游戏里没有人能填上第二玩家的位置。
                         if (gm.CurrentGameType == GameManager.GameType.SINGLE_PLAYER)
@@ -596,8 +622,6 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
         }
-
-        private long deathSummarySecondPlayerAssigns;
 
         public static void DeathSummaryPagePostfix(AmmonomiconPageRenderer __instance)
         {
@@ -609,23 +633,23 @@ namespace EtgMultiplayer
         // 采集：把原版刚摆好的那些格子按 `AllPlayers` 顺序切成每人一组。
         private void CaptureDeathSummaryEquipment(AmmonomiconPageRenderer renderer)
         {
-            deathSummaryEquipment.Clear();
-            deathSummarySlot = -1;
-            deathSummaryRightRenderer = null;
-            deathSummaryRightPageOwner = null;
-            deathSummaryRightHost = null;
-            deathSummaryRightPanel = null;
-            deathSummaryRightSprites.Clear();
-            deathSummaryArrangedSlot = -1;
-            deathSummaryArrangedCount = -1;
-            deathSummaryArrangedRenderer = null;
-            deathSummaryCaptureSkip = "none";
+            deathSummaryState.deathSummaryEquipment.Clear();
+            deathSummaryState.deathSummarySlot = -1;
+            deathSummaryState.deathSummaryRightRenderer = null;
+            deathSummaryState.deathSummaryRightPageOwner = null;
+            deathSummaryState.deathSummaryRightHost = null;
+            deathSummaryState.deathSummaryRightPanel = null;
+            deathSummaryState.deathSummaryRightSprites.Clear();
+            deathSummaryState.deathSummaryArrangedSlot = -1;
+            deathSummaryState.deathSummaryArrangedCount = -1;
+            deathSummaryState.deathSummaryArrangedRenderer = null;
+            deathSummaryState.deathSummaryCaptureSkip = "none";
             try
             {
                 GameManager gm = GameManager.Instance;
-                if (gm == null || renderer == null) { deathSummaryCaptureSkip = "no-gm-or-renderer"; return; }
+                if (gm == null || renderer == null) { deathSummaryState.deathSummaryCaptureSkip = "no-gm-or-renderer"; return; }
                 PlayerController[] players = gm.AllPlayers;
-                if (players == null || players.Length == 0) { deathSummaryCaptureSkip = "no-players"; return; }
+                if (players == null || players.Length == 0) { deathSummaryState.deathSummaryCaptureSkip = "no-players"; return; }
                 // 格子的父节点是原版那一行自己指定的 `AllItemsPanel`，**不是** `renderer.transform.parent`：
                 // `InitializeDeathPageRight` 是
                 //   `component2 = component.transform.Find("Scroll Panel").Find("Footer").Find("ScrollItemsPanel")`
@@ -641,17 +665,17 @@ namespace EtgMultiplayer
                 // 上的 `dfGUIManager`。照这条路径取才是原版那一份对象。
                 dfGUIManager gui = renderer.transform.parent == null ? null
                     : renderer.transform.parent.GetComponent<dfGUIManager>();
-                if (gui == null) { deathSummaryCaptureSkip = "no-gui"; return; }
+                if (gui == null) { deathSummaryState.deathSummaryCaptureSkip = "no-gui"; return; }
                 AmmonomiconDeathPageController page = gui.GetComponent<AmmonomiconDeathPageController>();
-                if (page == null) { deathSummaryCaptureSkip = "no-page"; return; }
+                if (page == null) { deathSummaryState.deathSummaryCaptureSkip = "no-page"; return; }
                 Transform scrollItems = page.transform.Find("Scroll Panel");
-                if (scrollItems == null) { deathSummaryCaptureSkip = "no-scrollpanel"; return; }
+                if (scrollItems == null) { deathSummaryState.deathSummaryCaptureSkip = "no-scrollpanel"; return; }
                 Transform footer = scrollItems.Find("Footer");
-                if (footer == null) { deathSummaryCaptureSkip = "no-footer"; return; }
+                if (footer == null) { deathSummaryState.deathSummaryCaptureSkip = "no-footer"; return; }
                 Transform scrollPanel = footer.Find("ScrollItemsPanel");
-                if (scrollPanel == null) { deathSummaryCaptureSkip = "no-scrollitemspanel"; return; }
+                if (scrollPanel == null) { deathSummaryState.deathSummaryCaptureSkip = "no-scrollitemspanel"; return; }
                 Transform host = scrollPanel.Find("AllItemsPanel");
-                if (host == null) { deathSummaryCaptureSkip = "no-allitemspanel"; return; }
+                if (host == null) { deathSummaryState.deathSummaryCaptureSkip = "no-allitemspanel"; return; }
                 dfPanel panel = host.GetComponent<dfPanel>();
                 List<tk2dBaseSprite> sprites = new List<tk2dBaseSprite>();
                 for (int i = 0; i < host.childCount; i++)
@@ -676,7 +700,7 @@ namespace EtgMultiplayer
                         DeathSummaryCell cell = new DeathSummaryCell();
                         cell.slot = slot;
                         cell.sprite = sprites[at];
-                        deathSummaryEquipment.Add(cell);
+                        deathSummaryState.deathSummaryEquipment.Add(cell);
                     }
                 }
                 // 原版只摆 `GameManager.AllPlayers` 的装备，而队友在本 mod 里是 ghost
@@ -685,14 +709,14 @@ namespace EtgMultiplayer
                 // slot 1 时 `cells=4 shown=0`，右页一片空白（`r1-20260918-192314-707` 截图）。
                 // 这里按原版自己那套原语把每个缺格子的队友补上，然后**用原版自己的
                 // `BoxArrangeItems` 重排整份列表**（含原版那些格子），版式仍是原版的。
-                deathSummaryRightRenderer = renderer;
-                deathSummaryRightPageOwner = page;
-                deathSummaryRightHost = host;
-                deathSummaryRightPanel = panel;
-                deathSummaryRightSprites.AddRange(sprites);
+                deathSummaryState.deathSummaryRightRenderer = renderer;
+                deathSummaryState.deathSummaryRightPageOwner = page;
+                deathSummaryState.deathSummaryRightHost = host;
+                deathSummaryState.deathSummaryRightPanel = panel;
+                deathSummaryState.deathSummaryRightSprites.AddRange(sprites);
                 AppendMissingTeammateEquipment(renderer, host, panel, sprites);
-                deathSummaryEquipmentCells = deathSummaryEquipment.Count;
-                deathSummaryEquipmentCaptured++;
+                deathSummaryState.deathSummaryEquipmentCells = deathSummaryState.deathSummaryEquipment.Count;
+                deathSummaryState.deathSummaryEquipmentCaptured++;
             }
             catch (Exception e)
             {
@@ -704,14 +728,6 @@ namespace EtgMultiplayer
         // 就随游戏结束流程再关掉，夹具之后去查就已经没有了。峰值才说明它到底开没开过。
         private long deathSummaryPagesSeen, deathSummaryPagesSeenMax;
         private long deathSummaryScanCount;
-        private int deathSummaryNotFoundLogs;
-        private bool deathSummaryFoundLogged;
-        private long deathSummaryEquipmentCaptured;
-        // 捕获在哪一步提前返回了。`captured=0/0` 只说明"没抓到"，不说明"卡在哪"——客户端与宿主
-        // 的差别就在这一步上，所以把分支名记下来（实测 `r1-20260918-195640-811`：宿主 15 格、
-        // 三个客户端 0 格，而两侧 `OpenAmmonomicon` 的开书时序完全一样、也没有异常）。
-        private string deathSummaryCaptureSkip = "none";
-        private int deathSummaryEquipmentCells;
 
         // 把原版摆不出来的队友装备补进同一份列表，再用**原版自己的**排版函数重排。
         //
@@ -730,16 +746,16 @@ namespace EtgMultiplayer
                 // 原版那几格里归属不明的（`SlotOfPlayer` 认不出，例如我们临时补出来的
                 // 第二个玩家）**归回本机槽位**：否则它们既不属于任何人，就再也不会显示。
                 int localSlot = SettlementFlowRules.ResolveLocalSlot(IsClient, mySlot);
-                for (int i = 0; i < deathSummaryEquipment.Count; i++)
-                    if (deathSummaryEquipment[i] != null && deathSummaryEquipment[i].slot < 0)
-                        deathSummaryEquipment[i].slot = localSlot;
+                for (int i = 0; i < deathSummaryState.deathSummaryEquipment.Count; i++)
+                    if (deathSummaryState.deathSummaryEquipment[i] != null && deathSummaryState.deathSummaryEquipment[i].slot < 0)
+                        deathSummaryState.deathSummaryEquipment[i].slot = localSlot;
                 List<tk2dBaseSprite> all = new List<tk2dBaseSprite>();
                 for (int i = 0; i < nativeSprites.Count; i++)
                     if (nativeSprites[i] != null && !all.Contains(nativeSprites[i]))
                         all.Add(nativeSprites[i]);
-                for (int i = 0; i < deathSummaryEquipment.Count; i++)
+                for (int i = 0; i < deathSummaryState.deathSummaryEquipment.Count; i++)
                 {
-                    DeathSummaryCell existing = deathSummaryEquipment[i];
+                    DeathSummaryCell existing = deathSummaryState.deathSummaryEquipment[i];
                     if (existing != null && existing.sprite != null && !all.Contains(existing.sprite))
                         all.Add(existing.sprite);
                 }
@@ -759,7 +775,7 @@ namespace EtgMultiplayer
                         DeathSummaryCell cell = new DeathSummaryCell();
                         cell.slot = slot;
                         cell.sprite = sprite;
-                        deathSummaryEquipment.Add(cell);
+                        deathSummaryState.deathSummaryEquipment.Add(cell);
                         all.Add(sprite);
                         added++;
                     }
@@ -771,8 +787,8 @@ namespace EtgMultiplayer
                 renderer.BoxArrangeItems(panel, all, new Vector2(0f, 6f), new Vector2(6f, 3f),
                     ref previousLine);
                 StartDeathItemsClipping(renderer, panel, all);
-                deathSummaryArrangedSlot = -1;
-                deathSummaryTeammateCells += added;
+                deathSummaryState.deathSummaryArrangedSlot = -1;
+                deathSummaryState.deathSummaryTeammateCells += added;
             }
             catch (Exception e)
             {
@@ -782,16 +798,16 @@ namespace EtgMultiplayer
 
         private bool HasEquipmentCells(int slot)
         {
-            for (int i = 0; i < deathSummaryEquipment.Count; i++)
-                if (deathSummaryEquipment[i] != null && deathSummaryEquipment[i].slot == slot) return true;
+            for (int i = 0; i < deathSummaryState.deathSummaryEquipment.Count; i++)
+                if (deathSummaryState.deathSummaryEquipment[i] != null && deathSummaryState.deathSummaryEquipment[i].slot == slot) return true;
             return false;
         }
 
         private void RefreshMissingTeammateEquipment(AmmonomiconDeathPageController page)
         {
-            bool hasRenderer = deathSummaryRightRenderer != null && deathSummaryRightHost != null
-                && deathSummaryRightPanel != null;
-            bool pageMatches = hasRenderer && ReferenceEquals(deathSummaryRightPageOwner, page);
+            bool hasRenderer = deathSummaryState.deathSummaryRightRenderer != null && deathSummaryState.deathSummaryRightHost != null
+                && deathSummaryState.deathSummaryRightPanel != null;
+            bool pageMatches = hasRenderer && ReferenceEquals(deathSummaryState.deathSummaryRightPageOwner, page);
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 PlayerRunStats candidate = DeathSummaryStats(slot);
@@ -800,9 +816,9 @@ namespace EtgMultiplayer
                 if (!SettlementFlowRules.ShouldRefreshMissingEquipment(
                     hasRenderer, pageMatches, candidate != null, hasItems, HasEquipmentCells(slot)))
                     continue;
-                AppendMissingTeammateEquipment(deathSummaryRightRenderer, deathSummaryRightHost,
-                    deathSummaryRightPanel, deathSummaryRightSprites);
-                deathSummaryEquipmentCells = deathSummaryEquipment.Count;
+                AppendMissingTeammateEquipment(deathSummaryState.deathSummaryRightRenderer, deathSummaryState.deathSummaryRightHost,
+                    deathSummaryState.deathSummaryRightPanel, deathSummaryState.deathSummaryRightSprites);
+                deathSummaryState.deathSummaryEquipmentCells = deathSummaryState.deathSummaryEquipment.Count;
                 return;
             }
         }
@@ -845,11 +861,6 @@ namespace EtgMultiplayer
             }
             catch (Exception) { }
         }
-
-        private long deathSummaryTeammateCells;
-        // 当前选中槽位真的显示出来的格子数。夹具用它断言「切过去的那位有装备」，
-        // 而不是只看「槽位号变了」——后者在右页一片空白时同样成立。
-        private int deathSummaryShownCells;
 
         // 原生 `PlayerController` → 本插件的槽位。主机自己恒为 0；远端按**角色身份**匹配
         // （`Peer.charIdentity` 是本插件已经在用的那一份，`AllPlayers` 的顺序与槽位号也不保证
@@ -957,26 +968,19 @@ namespace EtgMultiplayer
             }
         }
 
-
-
-        private GameManager.GameType deathSummarySavedGameType;
-        private bool deathSummarySavedGameTypeSet;
-
         // 结算页关掉之后把游戏类型还原：这个字段不只是给结算页看的（它会改合作玩法判定），
         // 开着不还原就是在动游戏状态，而不是只动我们自己的显示。
         private void RestoreDeathSummaryGameType()
         {
-            if (!deathSummarySavedGameTypeSet) return;
-            deathSummarySavedGameTypeSet = false;
+            if (!deathSummaryState.deathSummarySavedGameTypeSet) return;
+            deathSummaryState.deathSummarySavedGameTypeSet = false;
             GameManager gm = GameManager.Instance;
             if (gm == null) return;
             // 顺序也要对：**先还原游戏类型，再撤掉第二玩家**。反过来的话，撤掉之后、还原之前
             // 又是一个"合作模式但没有第二玩家"的窗口，刚好在 `Die` 那条路径上就会 NRE。
-            gm.CurrentGameType = deathSummarySavedGameType;
-            if (deathSummarySecondarySet) { NativeSecondaryPlayer.SetValue(gm, null); deathSummarySecondarySet = false; }
+            gm.CurrentGameType = deathSummaryState.deathSummarySavedGameType;
+            if (deathSummaryState.deathSummarySecondarySet) { NativeSecondaryPlayer.SetValue(gm, null); deathSummaryState.deathSummarySecondarySet = false; }
         }
-
-        private bool deathSummarySecondarySet;
 
         // `GameManager.m_secondaryPlayer` 是私有字段，原版自己的 getter 只认 CoopCultist，
         // 四人局里永远解析不出来，所以只能直接写它。
@@ -1007,11 +1011,11 @@ namespace EtgMultiplayer
             deathSummaryPage = null;
             deathSummaryLeftPage = null;
             deathSummaryRightPage = null;
-            deathSummaryArrangedSlot = -1;
-            deathSummaryArrangedCount = -1;
-            deathSummaryArrangedRenderer = null;
+            deathSummaryState.deathSummaryArrangedSlot = -1;
+            deathSummaryState.deathSummaryArrangedCount = -1;
+            deathSummaryState.deathSummaryArrangedRenderer = null;
             deathSummaryBound = false;
-            deathSummaryBoundPage = "";
+            deathSummaryState.deathSummaryBoundPage = "";
             deathSummaryReport = "unbound(" + reason + ")";
         }
     }

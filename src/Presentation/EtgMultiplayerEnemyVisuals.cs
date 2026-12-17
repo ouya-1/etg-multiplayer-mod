@@ -362,26 +362,35 @@ namespace EtgMultiplayer
             public int lastTickShadowSprite = -1;
             public byte lastTickBits;
         }
-        private readonly Dictionary<int, ReplicaStackView> replicaStackViews = new Dictionary<int, ReplicaStackView>();
-        private readonly List<int> scratchReplicaStackIds = new List<int>();
-        private float replicaStackPruneTimer;
-        private float replicaDiagTimer = ReplicaDiagSeconds;
-        private StatusLogSample replicaIdleLog;
-        private bool replicaFirstWindowPending = true;
-        private long replicaStackApplied, replicaStackHidden, replicaStackShown;
-        private long replicaTouchCalls, replicaTouchDetached, replicaTouchSkipHost, replicaTouchSkipNoBody;
-        private long replicaBrosUnregistered;
-        private long replicaViewsResolved, replicaSkipSpectre, replicaSkipUnresolved, replicaSkipNoStack;
-        private long replicaStackLogged;
-        private long replicaHandOutlinesCreated, replicaHandOutlineLogged;
-        private long replicaSilhouetteApplied;
-        private long replicaRenderReasserted;
-        private int replicaShadowOn, replicaDummyOn;
-        private long replicaShadowSidApplied, replicaShadowSidFailed;
-        private int replicaLastId = -1;
-        private long replicaLastFlags;
-        private string replicaLastGuid = "-";
-        private string replicaLastClip = "-";
+
+        private sealed class EnemyVisualsState
+        {
+            internal readonly Dictionary<int, ReplicaStackView> replicaStackViews = new Dictionary<int, ReplicaStackView>();
+            internal readonly List<int> scratchReplicaStackIds = new List<int>();
+            internal float replicaStackPruneTimer;
+            internal float replicaDiagTimer = ReplicaDiagSeconds;
+            internal StatusLogSample replicaIdleLog;
+            internal bool replicaFirstWindowPending = true;
+            internal long replicaStackApplied, replicaStackHidden, replicaStackShown;
+            internal long replicaTouchDetached;
+            internal long replicaBrosUnregistered;
+            internal long replicaViewsResolved, replicaSkipSpectre, replicaSkipUnresolved, replicaSkipNoStack;
+            internal long replicaStackLogged;
+            internal long replicaHandOutlinesCreated, replicaHandOutlineLogged;
+            internal long replicaSilhouetteApplied;
+            internal long replicaRenderReasserted;
+            internal int replicaShadowOn, replicaDummyOn;
+            internal long replicaShadowSidApplied, replicaShadowSidFailed;
+            internal int replicaLastId = -1;
+            internal long replicaLastFlags;
+            internal string replicaLastGuid = "-";
+            internal string replicaLastClip = "-";
+            internal int replicaGunHandLogs;
+            internal long replicaGunHandFailures;
+        }
+
+        private readonly EnemyVisualsState visualState = new EnemyVisualsState();
+        private long replicaTouchCalls, replicaTouchSkipHost, replicaTouchSkipNoBody;
         // 每拍（客户端）：让每具副本的武器栈跟着权威端开关；同时挂诊断窗口。
         // 主机上实体是原生实体、原生代码自己开关它们，抢过来会把真实敌人的枪关掉 ⇒ 只跑客户端。
         private void TickReplicaVisualStack(float dt)
@@ -389,15 +398,15 @@ namespace EtgMultiplayer
             // 窗口计时**先推、与有没有实体无关**。原来它躲在 `enemyStates.Count == 0` 的早退后面，
             // 于是 `runId=20260920-210821-020` 那一跑（客户端进程只活了 45 秒、实体到 +34 秒才生成）
             // 一行窗口日志都没留下 —— 「没调用」与「调用了但判据错」在日志里长得一样，正是本轮要治的病。
-            replicaDiagTimer -= dt;
+            visualState.replicaDiagTimer -= dt;
             if (IsClient && enemyStates.Count > 0) TickReplicaStackBody(dt);
             // 第一次真的有东西可报时立刻打一行（短跑也有凭据），之后回到 30 秒节拍。
-            if (replicaDiagTimer <= 0f
-                || (replicaFirstWindowPending && (replicaStackApplied > 0 || replicaTouchCalls > 0)))
+            if (visualState.replicaDiagTimer <= 0f
+                || (visualState.replicaFirstWindowPending && (visualState.replicaStackApplied > 0 || replicaTouchCalls > 0)))
             {
-                replicaFirstWindowPending = false;
+                visualState.replicaFirstWindowPending = false;
                 LogReplicaVisualWindow();
-                replicaDiagTimer = ReplicaDiagSeconds;
+                visualState.replicaDiagTimer = ReplicaDiagSeconds;
             }
         }
         private void TickReplicaStackBody(float dt)
@@ -411,32 +420,32 @@ namespace EtgMultiplayer
                 AIActor actor = st.actor;
                 if (actor == null || actor.gameObject == null) continue;
                 // Spectre 链自己重放那个攻击周期的枪/手（`EtgMultiplayerSpectres.cs`）：不抢它的实体。
-                if (clientSpectreViews.ContainsKey(kv.Key)) { replicaSkipSpectre++; continue; }
+                if (clientSpectreViews.ContainsKey(kv.Key)) { visualState.replicaSkipSpectre++; continue; }
                 ReplicaStackView view;
-                if (!replicaStackViews.TryGetValue(kv.Key, out view) || view.actor != actor)
+                if (!visualState.replicaStackViews.TryGetValue(kv.Key, out view) || view.actor != actor)
                 {
                     view = ResolveReplicaStackView(kv.Key, st);
-                    if (view == null) { replicaSkipUnresolved++; continue; }
-                    replicaStackViews[kv.Key] = view;
-                    replicaViewsResolved++;
+                    if (view == null) { visualState.replicaSkipUnresolved++; continue; }
+                    visualState.replicaStackViews[kv.Key] = view;
+                    visualState.replicaViewsResolved++;
                 }
                 byte tickBits = (byte)((st.sampleSeq != 0 ? 1 : 0) | (st.visible ? 2 : 0)
                     | (st.hittable ? 4 : 0) | (st.gunHidden ? 8 : 0) | (st.handHidden ? 16 : 0));
                 if (view.lastTickCached && view.silhouettePrimed
                     && view.gunHands != null && view.gunHands.Length == 0
                     && (view.primed || view.noStack)
-                    && !view.bulletBro && !view.introHidesWeapons && replicaLastId >= 0
+                    && !view.bulletBro && !view.introHidesWeapons && visualState.replicaLastId >= 0
                     && !bossFrames.ContainsKey(kv.Key)
                     && st.sampleSeq == view.lastTickSampleSeq && st.clipIndex == view.lastTickClipIndex
                     && st.shadowSprite == view.lastTickShadowSprite && tickBits == view.lastTickBits
                     && ((!view.stackVisible && !st.visible) || view.noStack))
                 {
-                    if (view.noStack) replicaSkipNoStack++;
+                    if (view.noStack) visualState.replicaSkipNoStack++;
                     if (view.hasShadow && view.shadowShown) shadowOnCount++;
                     if (view.hasIntroShadowDummy && view.dummyShown) dummyOnCount++;
                     continue;
                 }
-                if (view.noStack) replicaSkipNoStack++;
+                if (view.noStack) visualState.replicaSkipNoStack++;
                 string clipName = ReplicaClipName(view, st);
                 bool clipHold = ReplicaClipHoldsWeapons(view, clipName);
                 bool introHold = view.introHidesWeapons && (!st.hittable || ReplicaBossIntroRunning(kv.Key));
@@ -480,12 +489,12 @@ namespace EtgMultiplayer
                 // 窗口日志的"最后一具"记录：判据每一路的结果都在这里，这样"为什么枪还挂着/为什么被关掉"
                 // 不用去猜（即使一条变更日志都没打，`last=` 也能说明这一窗判据读到了什么）。
                 // 双子优先占位：稳态势里没有变更行时，这一行就是"那对兄弟此刻被判成了什么"的唯一凭据。
-                if (view.bulletBro || replicaLastId < 0 || (replicaLastFlags & 32) == 0)
+                if (view.bulletBro || visualState.replicaLastId < 0 || (visualState.replicaLastFlags & 32) == 0)
                 {
-                    replicaLastId = kv.Key;
-                    replicaLastGuid = st.guid;
-                    replicaLastClip = clipName != null ? clipName : "-";
-                    replicaLastFlags = (st.visible ? 1 : 0) | (st.hittable ? 2 : 0) | (clipHold ? 4 : 0)
+                    visualState.replicaLastId = kv.Key;
+                    visualState.replicaLastGuid = st.guid;
+                    visualState.replicaLastClip = clipName != null ? clipName : "-";
+                    visualState.replicaLastFlags = (st.visible ? 1 : 0) | (st.hittable ? 2 : 0) | (clipHold ? 4 : 0)
                         | (introHold ? 8 : 0) | (visible ? 16 : 0) | (view.bulletBro ? 32 : 0)
                         | (posed ? 64 : 0) | (shadowOn ? 128 : 0) | (dummyOn ? 256 : 0)
                         | (gunVisible ? 512 : 0) | (handVisible ? 1024 : 0);
@@ -511,13 +520,13 @@ namespace EtgMultiplayer
                 view.handShown = handVisible;
                 ApplyReplicaWeaponStack(view, gunVisible, handVisible);
                 ApplyReplicaEnemyGunPose(view, st, handVisible);
-                replicaStackApplied++;
-                if (visible) replicaStackShown++; else replicaStackHidden++;
+                visualState.replicaStackApplied++;
+                if (visible) visualState.replicaStackShown++; else visualState.replicaStackHidden++;
                 // 变更的**原因**比数字有用：body/clip/intro/posed 哪一路把它关掉的，一行看全。双子永远打，
                 // 别的副本每窗有上限（否则一屋子杂兵会把双子那两行冲掉 —— 上一跑就是这样丢的）。
-                if (verboseLogs && (view.bulletBro || replicaStackLogged < ReplicaStackChangeLogCap))
+                if (verboseLogs && (view.bulletBro || visualState.replicaStackLogged < ReplicaStackChangeLogCap))
                 {
-                    replicaStackLogged++;
+                    visualState.replicaStackLogged++;
                     LogBoth("replica weapon stack id=" + kv.Key + " guid=" + st.guid
                         + " bros=" + (view.bulletBro ? 1 : 0)
                         + " posed=" + (posed ? 1 : 0)
@@ -530,70 +539,70 @@ namespace EtgMultiplayer
                         + " clip=" + (clipName != null ? clipName : "-"));
                 }
             }
-            replicaShadowOn = shadowOnCount;
-            replicaDummyOn = dummyOnCount;
+            visualState.replicaShadowOn = shadowOnCount;
+            visualState.replicaDummyOn = dummyOnCount;
             PruneReplicaStackViews(dt);
         }
         // 每 30 秒取样窗口日志。它要能回答四件事：代码到底进没进（client=）、看见了什么
         // （tracked/views）、做了什么（applied/hid/showed）、以及没生效时是哪条分支拦下的（last=）。
         private void LogReplicaVisualWindow()
         {
-            string message = "replica visuals: win=" + Mathf.RoundToInt(ReplicaDiagSeconds - replicaDiagTimer) + "s"
+            string message = "replica visuals: win=" + Mathf.RoundToInt(ReplicaDiagSeconds - visualState.replicaDiagTimer) + "s"
                 + " client=" + (IsClient ? 1 : 0)
-                + " tracked=" + enemyStates.Count + " views=" + replicaStackViews.Count
-                + " resolved=" + replicaViewsResolved
-                + " noStack=" + replicaSkipNoStack + " spectre=" + replicaSkipSpectre
-                + " unresolved=" + replicaSkipUnresolved
-                + " applied=" + replicaStackApplied + " hid=" + replicaStackHidden + " showed=" + replicaStackShown
-                + " handOutlines=" + replicaHandOutlinesCreated
-                + " silhouettes=" + replicaSilhouetteApplied
-                + " reasserted=" + replicaRenderReasserted
-                + " shadowOn=" + replicaShadowOn + " dummyOn=" + replicaDummyOn
-                + " shadowSidApplied=" + replicaShadowSidApplied + " failed=" + replicaShadowSidFailed
+                + " tracked=" + enemyStates.Count + " views=" + visualState.replicaStackViews.Count
+                + " resolved=" + visualState.replicaViewsResolved
+                + " noStack=" + visualState.replicaSkipNoStack + " spectre=" + visualState.replicaSkipSpectre
+                + " unresolved=" + visualState.replicaSkipUnresolved
+                + " applied=" + visualState.replicaStackApplied + " hid=" + visualState.replicaStackHidden + " showed=" + visualState.replicaStackShown
+                + " handOutlines=" + visualState.replicaHandOutlinesCreated
+                + " silhouettes=" + visualState.replicaSilhouetteApplied
+                + " reasserted=" + visualState.replicaRenderReasserted
+                + " shadowOn=" + visualState.replicaShadowOn + " dummyOn=" + visualState.replicaDummyOn
+                + " shadowSidApplied=" + visualState.replicaShadowSidApplied + " failed=" + visualState.replicaShadowSidFailed
                 + " shadowBuild=reflect:" + replicaShadowReflectionOk + "/nomethod:" + replicaShadowReflectionMissing
                 + "/built:" + replicaShadowFallbackOk + "/none:" + replicaShadowFallbackFailed
                 + "/skipped:" + replicaShadowSkippedNoHasShadow
                 + "/innate:" + replicaShadowInnateFlight
                 + " outlineBuild=" + replicaOutlinesRestored + "/fail:" + replicaOutlineFailures
                 + "/exc:" + replicaOutlineExceptions
-                + " touch=calls:" + replicaTouchCalls + "/detached:" + replicaTouchDetached
+                + " touch=calls:" + replicaTouchCalls + "/detached:" + visualState.replicaTouchDetached
                 + "/skipHost:" + replicaTouchSkipHost + "/skipNoBody:" + replicaTouchSkipNoBody
-                + " brosRemoved=" + replicaBrosUnregistered
+                + " brosRemoved=" + visualState.replicaBrosUnregistered
                 + " last=" + ReplicaLastSummary();
-            LogStatusSample(ref replicaIdleLog, message, Time.unscaledTime, !IsClient && enemyStates.Count == 0
-                && replicaStackViews.Count == 0 && replicaStackApplied == 0 && replicaSkipUnresolved == 0
-                && replicaShadowSidFailed == 0 && replicaShadowFallbackFailed == 0
+            LogStatusSample(ref visualState.replicaIdleLog, message, Time.unscaledTime, !IsClient && enemyStates.Count == 0
+                && visualState.replicaStackViews.Count == 0 && visualState.replicaStackApplied == 0 && visualState.replicaSkipUnresolved == 0
+                && visualState.replicaShadowSidFailed == 0 && replicaShadowFallbackFailed == 0
                 && replicaOutlineFailures == 0 && replicaOutlineExceptions == 0);
             // 打完清零：每个数描述的是刚过去的那一窗（与 `DescribeReplicaPresentation` 同风格）。
-            replicaStackApplied = 0; replicaStackHidden = 0; replicaStackShown = 0;
-            replicaViewsResolved = 0; replicaSkipSpectre = 0;
-            replicaSkipUnresolved = 0; replicaSkipNoStack = 0;
-            replicaTouchCalls = 0; replicaTouchDetached = 0;
+            visualState.replicaStackApplied = 0; visualState.replicaStackHidden = 0; visualState.replicaStackShown = 0;
+            visualState.replicaViewsResolved = 0; visualState.replicaSkipSpectre = 0;
+            visualState.replicaSkipUnresolved = 0; visualState.replicaSkipNoStack = 0;
+            replicaTouchCalls = 0; visualState.replicaTouchDetached = 0;
             replicaTouchSkipHost = 0; replicaTouchSkipNoBody = 0;
-            replicaBrosUnregistered = 0;
-            replicaStackLogged = 0;
-            replicaHandOutlinesCreated = 0;
-            replicaHandOutlineLogged = 0;
-            replicaSilhouetteApplied = 0;
-            replicaRenderReasserted = 0;
-            replicaLastId = -1;
+            visualState.replicaBrosUnregistered = 0;
+            visualState.replicaStackLogged = 0;
+            visualState.replicaHandOutlinesCreated = 0;
+            visualState.replicaHandOutlineLogged = 0;
+            visualState.replicaSilhouetteApplied = 0;
+            visualState.replicaRenderReasserted = 0;
+            visualState.replicaLastId = -1;
         }
         private string ReplicaLastSummary()
         {
-            if (replicaLastId < 0) return "none";
-            return "id=" + replicaLastId + "|guid=" + replicaLastGuid
-                + "|bros=" + ((replicaLastFlags & 32) != 0 ? 1 : 0)
-                + "|posed=" + ((replicaLastFlags & 64) != 0 ? 1 : 0)
-                + "|stack=" + ((replicaLastFlags & 16) != 0 ? "on" : "off")
-                + "|body=" + ((replicaLastFlags & 1) != 0 ? 1 : 0)
-                + "|hittable=" + ((replicaLastFlags & 2) != 0 ? 1 : 0)
-                + "|clipHold=" + ((replicaLastFlags & 4) != 0 ? 1 : 0)
-                + "|introHold=" + ((replicaLastFlags & 8) != 0 ? 1 : 0)
-                + "|shadow=" + ((replicaLastFlags & 128) != 0 ? 1 : 0)
-                + "|dummy=" + ((replicaLastFlags & 256) != 0 ? 1 : 0)
-                + "|gun=" + ((replicaLastFlags & 512) != 0 ? 1 : 0)
-                + "|hand=" + ((replicaLastFlags & 1024) != 0 ? 1 : 0)
-                + "|clip=" + replicaLastClip;
+            if (visualState.replicaLastId < 0) return "none";
+            return "id=" + visualState.replicaLastId + "|guid=" + visualState.replicaLastGuid
+                + "|bros=" + ((visualState.replicaLastFlags & 32) != 0 ? 1 : 0)
+                + "|posed=" + ((visualState.replicaLastFlags & 64) != 0 ? 1 : 0)
+                + "|stack=" + ((visualState.replicaLastFlags & 16) != 0 ? "on" : "off")
+                + "|body=" + ((visualState.replicaLastFlags & 1) != 0 ? 1 : 0)
+                + "|hittable=" + ((visualState.replicaLastFlags & 2) != 0 ? 1 : 0)
+                + "|clipHold=" + ((visualState.replicaLastFlags & 4) != 0 ? 1 : 0)
+                + "|introHold=" + ((visualState.replicaLastFlags & 8) != 0 ? 1 : 0)
+                + "|shadow=" + ((visualState.replicaLastFlags & 128) != 0 ? 1 : 0)
+                + "|dummy=" + ((visualState.replicaLastFlags & 256) != 0 ? 1 : 0)
+                + "|gun=" + ((visualState.replicaLastFlags & 512) != 0 ? 1 : 0)
+                + "|hand=" + ((visualState.replicaLastFlags & 1024) != 0 ? 1 : 0)
+                + "|clip=" + visualState.replicaLastClip;
         }
         private ReplicaStackView ResolveReplicaStackView(int id, EnemyState st)
         {
@@ -651,7 +660,7 @@ namespace EtgMultiplayer
                 // 副本既不是兄弟、也不该参与配对。客户端上这些组件与行为全被冻结，所以现在这层污染是
                 // 惰性的；摘掉它只是把注册表还原成「客户端本来就没有兄弟」的原状（`BroController.OnDestroy`
                 // 里原生也会自己摘）。主机侧不动：那里的 BroController 是真实 Boss。
-                if (bro != null && StaticReferenceManager.AllBros.Remove(bro)) replicaBrosUnregistered++;
+                if (bro != null && StaticReferenceManager.AllBros.Remove(bro)) visualState.replicaBrosUnregistered++;
                 // 兜一次接触伤害中和（幂等）。spawn 路径的 `ConfigureEnemyHitCollider` 已经做过一次，
                 // 这里覆盖任何「视图解析晚于 spawn」的顺序。
                 NeutralizeReplicaTouchDamage(st);
@@ -688,7 +697,7 @@ namespace EtgMultiplayer
             {
                 if (!state.touchDamageNeutralized)
                 {
-                    if (RemoveActorCollisionHandlers(body)) replicaTouchDetached++;
+                    if (RemoveActorCollisionHandlers(body)) visualState.replicaTouchDetached++;
                     state.touchDamageNeutralized = true;
                 }
                 SyncReplicaContactGateForBody(body);
@@ -941,14 +950,14 @@ namespace EtgMultiplayer
                 {
                     view.shadowSprite.SetSprite(want);
                     view.shadowSid = want;
-                    replicaShadowSidApplied++;
+                    visualState.replicaShadowSidApplied++;
                 }
-                else replicaShadowSidFailed++;
+                else visualState.replicaShadowSidFailed++;
             }
             catch (Exception e)
             {
-                replicaShadowSidFailed++;
-                if (replicaShadowSidFailed <= 3)
+                visualState.replicaShadowSidFailed++;
+                if (visualState.replicaShadowSidFailed <= 3)
                     LogBoth("replica shadow sprite apply failed id=" + st.wireId + " want=" + want + ": " + e.Message);
             }
         }
@@ -962,10 +971,10 @@ namespace EtgMultiplayer
             {
                 if (view.shadow != null) view.shadow.enabled = shadowOn;
                 if (view.introShadowDummy != null) view.introShadowDummy.enabled = dummyOn;
-                replicaSilhouetteApplied++;
-                if (verboseLogs && (view.bulletBro || replicaStackLogged < ReplicaStackChangeLogCap))
+                visualState.replicaSilhouetteApplied++;
+                if (verboseLogs && (view.bulletBro || visualState.replicaStackLogged < ReplicaStackChangeLogCap))
                 {
-                    replicaStackLogged++;
+                    visualState.replicaStackLogged++;
                     LogBoth("replica silhouette id=" + view.id + " guid=" + view.actorGuid
                         + " bros=" + (view.bulletBro ? 1 : 0)
                         + " shadow=" + (view.shadow == null ? "n" : (shadowOn ? "1" : "0"))
@@ -1031,8 +1040,8 @@ namespace EtgMultiplayer
         // （那两类没有竞争者，见文件头）。
         private void TickReplicaRenderReassert()
         {
-            if (!IsClient || replicaStackViews.Count == 0) return;
-            foreach (KeyValuePair<int, ReplicaStackView> kv in replicaStackViews)
+            if (!IsClient || visualState.replicaStackViews.Count == 0) return;
+            foreach (KeyValuePair<int, ReplicaStackView> kv in visualState.replicaStackViews)
             {
                 ReplicaStackView view = kv.Value;
                 if (view == null || !view.primed) continue;
@@ -1078,7 +1087,7 @@ namespace EtgMultiplayer
                                 restored++;
                             }
                     }
-                if (restored > 0) replicaRenderReasserted += restored;
+                if (restored > 0) visualState.replicaRenderReasserted += restored;
             }
             catch (Exception e)
             {
@@ -1152,9 +1161,9 @@ namespace EtgMultiplayer
                 // 枪与手**分开**：权威端那两位（`gunHidden`/`handHidden`）本来就是两条独立事实
                 // （墙拟态在原生里就会出现「手节点开着、枪不画」的窗口），合成一条会把手也一起关掉。
                 view.gunHandStacks = stacks.ToArray();
-                if (replicaGunHandLogs < ReplicaGunHandLogCap)
+                if (visualState.replicaGunHandLogs < ReplicaGunHandLogCap)
                 {
-                    replicaGunHandLogs++;
+                    visualState.replicaGunHandLogs++;
                     LogBoth("replica gun-hand stack id=" + view.id + " guid=" + view.actorGuid
                         + " controllers=" + hands.Length + " built=" + built
                         + " gun=" + (view.gunHandsGunSprite != null
@@ -1163,14 +1172,12 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                replicaGunHandFailures++;
+                visualState.replicaGunHandFailures++;
                 LogBoth("replica gun-hand stack failed id=" + view.id + ": " + e.GetType().Name + " " + e.Message);
             }
         }
 
         private static readonly GunHandController[] NoGunHands = new GunHandController[0];
-        private int replicaGunHandLogs;
-        private long replicaGunHandFailures;
         private const int ReplicaGunHandLogCap = 12;
 
         // 原生 `Start` 那一套的逐字复刻（见函数头）。
@@ -1387,14 +1394,14 @@ namespace EtgMultiplayer
                     if (spriteResolved && !SpriteOutlineManager.HasOutline(hand.sprite))
                     {
                         SpriteOutlineManager.AddOutlineToSprite(hand.sprite, Color.black, ReplicaHandOutlineDepth);
-                        replicaHandOutlinesCreated++;
+                        visualState.replicaHandOutlinesCreated++;
                         created = true;
                     }
                     entry.outlines = spriteResolved ? SpriteOutlineManager.GetOutlineSprites(hand.sprite) : NoOutlineSprites;
                     if (entry.outlines == null) entry.outlines = NoOutlineSprites;
-                    if (replicaHandOutlineLogged < ReplicaHandOutlineLogCap)
+                    if (visualState.replicaHandOutlineLogged < ReplicaHandOutlineLogCap)
                     {
-                        replicaHandOutlineLogged++;
+                        visualState.replicaHandOutlineLogged++;
                         // 一行证明"补上了、且挂在比较器看得见的层级上"。fixture 的节点路径是相对
                         // AIActor 根拼的（`BossCaseNodePath`，`tests/FourPlayerBossCasesScenario.cs:602-615`），
                         // 这里按同一套拼出来对照。
@@ -1576,26 +1583,26 @@ namespace EtgMultiplayer
         }
         private void PruneReplicaStackViews(float dt)
         {
-            replicaStackPruneTimer -= dt;
-            if (replicaStackPruneTimer > 0f) return;
-            replicaStackPruneTimer = 2f;
-            scratchReplicaStackIds.Clear();
-            foreach (KeyValuePair<int, ReplicaStackView> kv in replicaStackViews)
-                if (!enemyStates.ContainsKey(kv.Key)) scratchReplicaStackIds.Add(kv.Key);
-            for (int i = 0; i < scratchReplicaStackIds.Count; i++)
-                replicaStackViews.Remove(scratchReplicaStackIds[i]);
+            visualState.replicaStackPruneTimer -= dt;
+            if (visualState.replicaStackPruneTimer > 0f) return;
+            visualState.replicaStackPruneTimer = 2f;
+            visualState.scratchReplicaStackIds.Clear();
+            foreach (KeyValuePair<int, ReplicaStackView> kv in visualState.replicaStackViews)
+                if (!enemyStates.ContainsKey(kv.Key)) visualState.scratchReplicaStackIds.Add(kv.Key);
+            for (int i = 0; i < visualState.scratchReplicaStackIds.Count; i++)
+                visualState.replicaStackViews.Remove(visualState.scratchReplicaStackIds[i]);
             // 兜底扫一遍 `AllBros`：`ResolveReplicaStackView` 只负责主机 SPAWN 建出来的那些镜像，
             // 而本地生成、被 `OnEnemyEnabled` 客户端分支流放到 (500,500) 的那一具同样在 Awake 里
             // 注册过。两具都该摘掉。
             int removed = UnregisterReplicaBros();
-            if (removed > 0) replicaBrosUnregistered += removed;
+            if (removed > 0) visualState.replicaBrosUnregistered += removed;
         }
 
         private void ClearReplicaStackViews()
         {
-            replicaStackViews.Clear();
-            scratchReplicaStackIds.Clear();
-            replicaStackPruneTimer = 0f;
+            visualState.replicaStackViews.Clear();
+            visualState.scratchReplicaStackIds.Clear();
+            visualState.replicaStackPruneTimer = 0f;
         }
         // 客户端 `StaticReferenceManager.AllBros` 里只该留下"真正在场上的一对兄弟"——而客户端本来就没有
         // 真正的兄弟：活体一律是插件自己冻结出来的复制体（主机 SPAWN 建的镜像，或本地生成被流放的那具）。

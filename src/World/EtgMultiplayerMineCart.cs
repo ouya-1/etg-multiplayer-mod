@@ -84,14 +84,82 @@ namespace EtgMultiplayer
         //   cartDrivers: cartKey -> 驾驶位槽位（MineCartNoDriver = 无）
         private readonly Dictionary<int, List<int>> cartRiders = new Dictionary<int, List<int>>();
         private readonly Dictionary<int, int> cartDrivers = new Dictionary<int, int>();
-        private readonly Dictionary<int, Vector2> cartAuthoritativePose = new Dictionary<int, Vector2>();
+
+        private sealed class MineCartState
+        {
+            public readonly Dictionary<int, Vector2> cartAuthoritativePose = new Dictionary<int, Vector2>();
+            public readonly Dictionary<int, float> cartPoseSampleAt = new Dictionary<int, float>();
+            // 外观复述的幂等缓存（按 cart key）：动画名 + 帧率分数一致就不重放。
+            public readonly Dictionary<int, string> cartWheelClip = new Dictionary<int, string>();
+            public readonly Dictionary<int, float> cartWheelFraction = new Dictionary<int, float>();
+
+            // #1: 0x8D 单调状态序号与权威空车停泊/归位表 + 3 次补发队列
+            public uint hostCartStateSeq;
+            public readonly Dictionary<int, uint> cartLastStateSeq = new Dictionary<int, uint>(64);
+
+            public readonly Dictionary<int, EmptyCartAuthState> cartEmptyAuthoritativeState =
+                new Dictionary<int, EmptyCartAuthState>(64);
+
+            // #1: 司机 + 乘客统一防 1-RTT 旧包回吸抑制窗与翻滚/下车保护窗
+            public int cartPendingLeaveKey;
+            public float cartPendingLeaveUntil;
+            public uint cartPendingLeaveMinSeq;
+            public SerializedPath cartLastEvacuatedPath;
+            public Vector2 cartLastEvacuatedPos;
+            public float cartLastEvacuatedUntil;
+            public bool cartSavedKnockbackValid;
+            public float cartSavedKnockbackMultiplier = 1f;
+
+            // 诊断（只读）：上一次打印该 key 时那具车对象的 `rcalls` 快照 ⇒ `dcalls=` = 两次打印之间前缀被调用的次数。
+            // `dcalls=0` 就说明"前缀根本没在这具对象上跑"（对象不活跃 / 不是这具），而不是"跑了但被门禁挡下"。
+            public readonly Dictionary<int, int> cartRestateCallsAtLog = new Dictionary<int, int>();
+
+            public readonly Dictionary<int, string> cartRidersSignature = new Dictionary<int, string>();
+            public readonly Dictionary<int, float> cartRidersChangedAt = new Dictionary<int, float>();
+
+            public readonly Dictionary<int, float> cartAppearanceLogAt = new Dictionary<int, float>();
+            public readonly Dictionary<int, float> cartStateSentAt = new Dictionary<int, float>();
+            public readonly Dictionary<int, float> cartStateAt = new Dictionary<int, float>();
+            public readonly Dictionary<int, float> cartPoseSentAt = new Dictionary<int, float>();
+            public readonly List<int> cartKeyOrder = new List<int>();
+            public readonly List<int> cartKeyScratch = new List<int>();
+            public readonly List<int> cartRidersScratch = new List<int>();
+
+            public readonly List<int> mineCartUnverifiedScratch = new List<int>();
+
+            // 本端角色的落地状态。
+            public int cartLocalRole = MineCartRoleNone;
+            public MineCartController cartLocalRoleCart;
+            public bool cartLocalDriverNative;   // 驾驶者身份已经落到原生（player.currentMineCart == 车）
+            public bool mineCartAuthorizingNativeBoard; // 仅本模组授权原生上车期间放行 BecomeOccupied
+            public float cartLocalDriverSince;   // 被告知"你是驾驶者"的时刻（上车宽限计时）
+
+            // 客户端未确认的上/下车请求（事务式：丢了就重发，直到权威表给出结论或超时）。
+            public byte[] pendingCartRequest;
+            public int pendingCartRequestKey;
+            public byte pendingCartRequestOp;
+            public float pendingCartRequestFirstSentAt;
+            public float pendingCartRequestNextRetryAt;
+            public readonly Dictionary<string, float> mineCartLogLast = new Dictionary<string, float>();
+            public long mineCartLogSuppressed;
+
+            // 诊断计数（下一轮的夹具按这些读数判断契约是否成立）。
+            public long cartBoardRequests, cartBoardRejects, cartBoardsApplied, cartLeaveRequests;
+            public long cartDriverTransfers, cartEvictions, cartStatesSent, cartStatesReceived;
+            public long cartStateRejects, cartPoseReports, cartPoseRejects, cartRequestRetries, cartRequestExpired;
+            public long cartPins, cartPinsReleased, cartDriverBoardTimeouts, cartDriverNativeLeaves, cartDriverEvacuations;
+            public long cartStaleTables, cartUnresolved;
+            public long cartWheelPlays, cartWheelStops;
+
+            public long cartAppearanceLogSuppressed;
+        }
+
+        private readonly MineCartState mineCartState = new MineCartState();
+
         // 权威位姿的"最近一步"与它那一拍的时刻：镜像端的外观（深度轴向 + 轮速）用它当输入。
         // 四端读到的是**同一串位姿值**（驾驶者上报 → host 原样转播），所以这一步是四端同值的量。
         private readonly Dictionary<int, Vector2> cartPoseStep = new Dictionary<int, Vector2>();
-        private readonly Dictionary<int, float> cartPoseSampleAt = new Dictionary<int, float>();
-        // 外观复述的幂等缓存（按 cart key）：动画名 + 帧率分数一致就不重放。
-        private readonly Dictionary<int, string> cartWheelClip = new Dictionary<int, string>();
-        private readonly Dictionary<int, float> cartWheelFraction = new Dictionary<int, float>();
+
         private readonly Dictionary<int, int> cartRestateFrame = new Dictionary<int, int>();
 
         // #1: 冻结身份与初始路径缓存（按 instanceId），防道岔改写 Path 与跨房边界导致 key 漂移
@@ -100,9 +168,6 @@ namespace EtgMultiplayer
         private readonly HashSet<int> cartSeatPendingStaticStart = new HashSet<int>();
         private readonly Dictionary<int, float> cartSeatDriftSince = new Dictionary<int, float>(32);
 
-        // #1: 0x8D 单调状态序号与权威空车停泊/归位表 + 3 次补发队列
-        private uint hostCartStateSeq;
-        private readonly Dictionary<int, uint> cartLastStateSeq = new Dictionary<int, uint>(64);
         private struct EmptyCartAuthState
         {
             public byte emptyMode;
@@ -111,18 +176,6 @@ namespace EtgMultiplayer
             public int remainingBursts;
             public float nextBurstAt;
         }
-        private readonly Dictionary<int, EmptyCartAuthState> cartEmptyAuthoritativeState =
-            new Dictionary<int, EmptyCartAuthState>(64);
-
-        // #1: 司机 + 乘客统一防 1-RTT 旧包回吸抑制窗与翻滚/下车保护窗
-        private int cartPendingLeaveKey;
-        private float cartPendingLeaveUntil;
-        private uint cartPendingLeaveMinSeq;
-        private SerializedPath cartLastEvacuatedPath;
-        private Vector2 cartLastEvacuatedPos;
-        private float cartLastEvacuatedUntil;
-        private bool cartSavedKnockbackValid;
-        private float cartSavedKnockbackMultiplier = 1f;
 
         private static readonly FieldInfo PathMoverCurrentIndexField =
             AccessTools.Field(typeof(PathMover), "m_currentIndex");
@@ -142,9 +195,7 @@ namespace EtgMultiplayer
         // 一次采样就能回答"这辆车为什么没被复述"，不必再猜。
         private readonly Dictionary<int, Dictionary<string, int>> cartRestateBails =
             new Dictionary<int, Dictionary<string, int>>();
-        // 诊断（只读）：上一次打印该 key 时那具车对象的 `rcalls` 快照 ⇒ `dcalls=` = 两次打印之间前缀被调用的次数。
-        // `dcalls=0` 就说明"前缀根本没在这具对象上跑"（对象不活跃 / 不是这具），而不是"跑了但被门禁挡下"。
-        private readonly Dictionary<int, int> cartRestateCallsAtLog = new Dictionary<int, int>();
+
         // 诊断（只读）：该车对象上**最后一次**被前缀调用时的帧号 —— 与打印行的 `frame=` 一比就知道
         // "前缀是不是已经不在这具对象上跑了"（`lf` 远小于 `frame` ⇒ 它早就不跑了，读数冻住了）。
         private readonly Dictionary<int, int> cartRestateLastFrame = new Dictionary<int, int>();
@@ -153,8 +204,6 @@ namespace EtgMultiplayer
         // 复述之前的值（`restate=0` + 原生空车外观），那是**过渡拍**不是分歧（2026-09-22 `W-6` 实测）。
         // 判据门据此优先取 `settled=1` 的行做代表行。
         private const float CartRidersSettledSeconds = 0.5f;
-        private readonly Dictionary<int, string> cartRidersSignature = new Dictionary<int, string>();
-        private readonly Dictionary<int, float> cartRidersChangedAt = new Dictionary<int, float>();
 
         private bool CartRidersSettled(int key, float now)
         {
@@ -162,14 +211,14 @@ namespace EtgMultiplayer
             if (!cartRiders.TryGetValue(key, out riders) || riders.Count == 0) return false;
             string signature = JoinSlots(riders);
             string previous;
-            if (!cartRidersSignature.TryGetValue(key, out previous) || previous != signature)
+            if (!mineCartState.cartRidersSignature.TryGetValue(key, out previous) || previous != signature)
             {
-                cartRidersSignature[key] = signature;
-                cartRidersChangedAt[key] = now;
+                mineCartState.cartRidersSignature[key] = signature;
+                mineCartState.cartRidersChangedAt[key] = now;
                 return false;
             }
             float changedAt;
-            if (!cartRidersChangedAt.TryGetValue(key, out changedAt)) return false;
+            if (!mineCartState.cartRidersChangedAt.TryGetValue(key, out changedAt)) return false;
             return now - changedAt >= CartRidersSettledSeconds;
         }
 
@@ -179,8 +228,8 @@ namespace EtgMultiplayer
             int calls;
             cartRestateCalls.TryGetValue(cart.GetInstanceID(), out calls);
             int previous;
-            bool had = cartRestateCallsAtLog.TryGetValue(key, out previous);
-            cartRestateCallsAtLog[key] = calls;
+            bool had = mineCartState.cartRestateCallsAtLog.TryGetValue(key, out previous);
+            mineCartState.cartRestateCallsAtLog[key] = calls;
             return had ? calls - previous : -1;
         }
 
@@ -189,14 +238,6 @@ namespace EtgMultiplayer
             List<int> riders;
             return key > 0 && cartRiders.TryGetValue(key, out riders) && riders.Count > 0;
         }
-
-        private readonly Dictionary<int, float> cartAppearanceLogAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, float> cartStateSentAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, float> cartStateAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, float> cartPoseSentAt = new Dictionary<int, float>();
-        private readonly List<int> cartKeyOrder = new List<int>();
-        private readonly List<int> cartKeyScratch = new List<int>();
-        private readonly List<int> cartRidersScratch = new List<int>();
 
         // 本端那辆车（按 key 缓存）：`seat` 是原生座位锚点 `attachTransform`，`mover` 用来在非驾驶端把车停住。
         private sealed class MineCartHandle
@@ -209,33 +250,9 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, MineCartHandle> mineCartHandles = new Dictionary<int, MineCartHandle>();
         private readonly Dictionary<int, float> mineCartMissAt = new Dictionary<int, float>();
-        private readonly List<int> mineCartUnverifiedScratch = new List<int>();
 
-        // 本端角色的落地状态。
-        private int cartLocalRole = MineCartRoleNone;
-        private MineCartController cartLocalRoleCart;
-        private bool cartLocalDriverNative;   // 驾驶者身份已经落到原生（player.currentMineCart == 车）
-        private bool mineCartAuthorizingNativeBoard; // 仅本模组授权原生上车期间放行 BecomeOccupied
-        private float cartLocalDriverSince;   // 被告知"你是驾驶者"的时刻（上车宽限计时）
-
-        // 客户端未确认的上/下车请求（事务式：丢了就重发，直到权威表给出结论或超时）。
-        private byte[] pendingCartRequest;
-        private int pendingCartRequestKey;
-        private byte pendingCartRequestOp;
-        private float pendingCartRequestFirstSentAt;
-        private float pendingCartRequestNextRetryAt;
-
-        private readonly Dictionary<string, float> mineCartLogLast = new Dictionary<string, float>();
-        private long mineCartLogSuppressed;
-
-        // 诊断计数（下一轮的夹具按这些读数判断契约是否成立）。
-        private long cartBoardRequests, cartBoardRejects, cartBoardsApplied, cartLeaveRequests;
-        private long cartDriverTransfers, cartEvictions, cartStatesSent, cartStatesReceived;
-        private long cartStateRejects, cartPoseReports, cartPoseRejects, cartRequestRetries, cartRequestExpired;
-        private long cartPins, cartPinsReleased, cartDriverBoardTimeouts, cartDriverNativeLeaves, cartDriverEvacuations;
-        private long cartStaleTables, cartUnresolved;
         // 外观复述（G1/G2）：接管了几拍、写了几次深度、重放了几次动画、停了几次。
-        private long cartAppearanceTicks, cartDepthWrites, cartWheelPlays, cartWheelStops;
+        private long cartAppearanceTicks, cartDepthWrites;
 
         private int LocalCartSlot
         {
@@ -427,19 +444,19 @@ namespace EtgMultiplayer
                 || __instance.carriedCargo != null;
             List<int> riders;
             bool isFull = plugin.cartRiders.TryGetValue(key, out riders) && riders.Count >= MineCartCapacity;
-            bool hasPendingBoard = plugin.pendingCartRequest != null && plugin.pendingCartRequestOp == MineCartOpBoard;
-            bool withinTakeoffDebounce = (plugin.cartLastEvacuatedUntil - 0.25f) > 0f
-                && now - (plugin.cartLastEvacuatedUntil - 0.25f) < 0.05f;
+            bool hasPendingBoard = plugin.mineCartState.pendingCartRequest != null && plugin.mineCartState.pendingCartRequestOp == MineCartOpBoard;
+            bool withinTakeoffDebounce = (plugin.mineCartState.cartLastEvacuatedUntil - 0.25f) > 0f
+                && now - (plugin.mineCartState.cartLastEvacuatedUntil - 0.25f) < 0.05f;
             if (occupiedByOther || isFull || hasPendingBoard || withinTakeoffDebounce)
             {
                 PhysicsEngine.SkipCollision = true;
                 return false;
             }
             SerializedPath thisPath = GetInitialCartPath(__instance);
-            bool samePath = thisPath != null && plugin.cartLastEvacuatedPath != null
-                && ReferenceEquals(thisPath, plugin.cartLastEvacuatedPath);
-            if (samePath && (now < plugin.cartLastEvacuatedUntil
-                || ((Vector2)player.CenterPosition - plugin.cartLastEvacuatedPos).sqrMagnitude < 3.24f))
+            bool samePath = thisPath != null && plugin.mineCartState.cartLastEvacuatedPath != null
+                && ReferenceEquals(thisPath, plugin.mineCartState.cartLastEvacuatedPath);
+            if (samePath && (now < plugin.mineCartState.cartLastEvacuatedUntil
+                || ((Vector2)player.CenterPosition - plugin.mineCartState.cartLastEvacuatedPos).sqrMagnitude < 3.24f))
             {
                 PhysicsEngine.SkipCollision = true;
                 return false;
@@ -498,9 +515,9 @@ namespace EtgMultiplayer
             if (gm == null || gm.PrimaryPlayer != player) return;
             float now = Time.unscaledTime;
             SerializedPath evacuatedPath = GetInitialCartPath(__instance);
-            plugin.cartLastEvacuatedPath = evacuatedPath;
-            plugin.cartLastEvacuatedPos = player.CenterPosition;
-            plugin.cartLastEvacuatedUntil = now + 0.25f;
+            plugin.mineCartState.cartLastEvacuatedPath = evacuatedPath;
+            plugin.mineCartState.cartLastEvacuatedPos = player.CenterPosition;
+            plugin.mineCartState.cartLastEvacuatedUntil = now + 0.25f;
             if (player.specRigidbody == null) return;
             Vector2 pPos = player.CenterPosition;
             foreach (KeyValuePair<int, MineCartHandle> pair in plugin.mineCartHandles)
@@ -557,7 +574,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null || player == null) return true;
-            if (plugin.mineCartAuthorizingNativeBoard) return true;
+            if (plugin.mineCartState.mineCartAuthorizingNativeBoard) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.PrimaryPlayer != player) return true;
             return plugin.TryLocalCartBecomeOccupied(__instance, player);
@@ -575,11 +592,11 @@ namespace EtgMultiplayer
             if (player.currentMineCart == cart) return true;
             int currentKey = LocalCartKey();
             if (currentKey == key) return false;
-            if (currentKey != 0 && player.currentMineCart == null && cartLocalRole == MineCartRoleDriver && cartLocalDriverNative)
+            if (currentKey != 0 && player.currentMineCart == null && mineCartState.cartLocalRole == MineCartRoleDriver && mineCartState.cartLocalDriverNative)
             {
-                cartLocalDriverNative = false;
-                cartDriverNativeLeaves++;
-                SendOrApplyCartLeave(currentKey, cartLocalRoleCart);
+                mineCartState.cartLocalDriverNative = false;
+                mineCartState.cartDriverNativeLeaves++;
+                SendOrApplyCartLeave(currentKey, mineCartState.cartLocalRoleCart);
             }
             SendOrApplyCartBoard(cart, key, player);
             return false;
@@ -700,10 +717,10 @@ namespace EtgMultiplayer
             }
             if (!EnvironmentScanAllowed()) return null;
             // 先把上一轮的兜底绑定清掉，免得它把真正按身份匹配到的那一辆挡在门外。
-            mineCartUnverifiedScratch.Clear();
+            mineCartState.mineCartUnverifiedScratch.Clear();
             foreach (KeyValuePair<int, MineCartHandle> pair in mineCartHandles)
-                if (!pair.Value.verified) mineCartUnverifiedScratch.Add(pair.Key);
-            for (int i = 0; i < mineCartUnverifiedScratch.Count; i++) mineCartHandles.Remove(mineCartUnverifiedScratch[i]);
+                if (!pair.Value.verified) mineCartState.mineCartUnverifiedScratch.Add(pair.Key);
+            for (int i = 0; i < mineCartState.mineCartUnverifiedScratch.Count; i++) mineCartHandles.Remove(mineCartState.mineCartUnverifiedScratch[i]);
             if (mineCartHandles.Count >= MineCartKeyLimit) mineCartHandles.Clear();
             if (mineCartMissAt.Count >= MineCartKeyLimit) mineCartMissAt.Clear();
             bool finitePosition = IsFinite(position.x) && IsFinite(position.y);
@@ -736,7 +753,7 @@ namespace EtgMultiplayer
             if (!finitePosition) return null;
             if (nearest == null)
             {
-                cartUnresolved++;
+                mineCartState.cartUnresolved++;
                 MineCartLog("unresolved", "Mine cart: no cart matches key=" + key);
                 return null;
             }
@@ -746,16 +763,16 @@ namespace EtgMultiplayer
             fallback.mover = nearest.GetComponent<PathMover>();
             fallback.seat = nearest.attachTransform;
             mineCartHandles[key] = fallback;
-            cartUnresolved++;
+            mineCartState.cartUnresolved++;
             return fallback;
         }
 
         private bool CanMineCartLog(string channel)
         {
             float last;
-            if (mineCartLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
+            if (mineCartState.mineCartLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
-                mineCartLogSuppressed++;
+                mineCartState.mineCartLogSuppressed++;
                 return false;
             }
             return true;
@@ -764,9 +781,9 @@ namespace EtgMultiplayer
         private void MineCartLog(string channel, string message)
         {
             if (!CanMineCartLog(channel)) return;
-            mineCartLogLast[channel] = Time.unscaledTime;
-            LogBoth(message + (mineCartLogSuppressed > 0 ? " (+" + mineCartLogSuppressed + " suppressed)" : ""));
-            mineCartLogSuppressed = 0;
+            mineCartState.mineCartLogLast[channel] = Time.unscaledTime;
+            LogBoth(message + (mineCartState.mineCartLogSuppressed > 0 ? " (+" + mineCartState.mineCartLogSuppressed + " suppressed)" : ""));
+            mineCartState.mineCartLogSuppressed = 0;
         }
 
         private int LocalCartKey()
@@ -786,26 +803,26 @@ namespace EtgMultiplayer
 
         private void EnsureCartKeyCapacity()
         {
-            while (cartRiders.Count >= MineCartKeyLimit && cartKeyOrder.Count > 0)
-                ForgetCart(cartKeyOrder[0]);
+            while (cartRiders.Count >= MineCartKeyLimit && mineCartState.cartKeyOrder.Count > 0)
+                ForgetCart(mineCartState.cartKeyOrder[0]);
         }
 
         private void ForgetCart(int key)
         {
             cartRiders.Remove(key);
             cartDrivers.Remove(key);
-            cartAuthoritativePose.Remove(key);
+            mineCartState.cartAuthoritativePose.Remove(key);
             cartPoseStep.Remove(key);
-            cartPoseSampleAt.Remove(key);
-            cartWheelClip.Remove(key);
-            cartWheelFraction.Remove(key);
+            mineCartState.cartPoseSampleAt.Remove(key);
+            mineCartState.cartWheelClip.Remove(key);
+            mineCartState.cartWheelFraction.Remove(key);
             cartRestateFrame.Remove(key);
             cartRestateCount.Remove(key);
-            cartAppearanceLogAt.Remove(key);
-            cartStateSentAt.Remove(key);
-            cartStateAt.Remove(key);
-            cartPoseSentAt.Remove(key);
-            cartKeyOrder.Remove(key);
+            mineCartState.cartAppearanceLogAt.Remove(key);
+            mineCartState.cartStateSentAt.Remove(key);
+            mineCartState.cartStateAt.Remove(key);
+            mineCartState.cartPoseSentAt.Remove(key);
+            mineCartState.cartKeyOrder.Remove(key);
         }
 
         private void AddCartRider(int key, int slot)
@@ -816,7 +833,7 @@ namespace EtgMultiplayer
                 EnsureCartKeyCapacity();
                 riders = new List<int>();
                 cartRiders[key] = riders;
-                cartKeyOrder.Add(key);
+                mineCartState.cartKeyOrder.Add(key);
             }
             if (!riders.Contains(slot)) riders.Add(slot);
             int driver;
@@ -878,24 +895,24 @@ namespace EtgMultiplayer
             if (!IsClient || !HasManualPeer || key <= 0) return;
             byte[] packet = BuildMineCartRequest(op, key, cartPosition, playerPosition);
             SendWorldPacket(packet, manualPeer);
-            if (op == MineCartOpPose) { cartPoseReports++; return; }
+            if (op == MineCartOpPose) { mineCartState.cartPoseReports++; return; }
             // 上/下车是**事务**：权威表还没给出结论就一直重发（与 `ClientEnvironmentRequest` 同一套节奏）。
-            pendingCartRequest = packet;
-            pendingCartRequestKey = key;
-            pendingCartRequestOp = op;
-            pendingCartRequestFirstSentAt = Time.unscaledTime;
-            pendingCartRequestNextRetryAt = pendingCartRequestFirstSentAt + MineCartRequestRetryInterval;
+            mineCartState.pendingCartRequest = packet;
+            mineCartState.pendingCartRequestKey = key;
+            mineCartState.pendingCartRequestOp = op;
+            mineCartState.pendingCartRequestFirstSentAt = Time.unscaledTime;
+            mineCartState.pendingCartRequestNextRetryAt = mineCartState.pendingCartRequestFirstSentAt + MineCartRequestRetryInterval;
         }
 
         private bool CartRequestAnswered()
         {
             List<int> riders;
-            bool riding = cartRiders.TryGetValue(pendingCartRequestKey, out riders)
+            bool riding = cartRiders.TryGetValue(mineCartState.pendingCartRequestKey, out riders)
                 && riders.Contains(LocalCartSlot);
-            if (pendingCartRequestOp == MineCartOpBoard)
+            if (mineCartState.pendingCartRequestOp == MineCartOpBoard)
             {
                 int driver;
-                bool decided = cartDrivers.TryGetValue(pendingCartRequestKey, out driver)
+                bool decided = cartDrivers.TryGetValue(mineCartState.pendingCartRequestKey, out driver)
                     && driver != MineCartNoDriver;
                 return riding && decided;
             }
@@ -904,32 +921,32 @@ namespace EtgMultiplayer
 
         private void TickMineCartRequestRetry()
         {
-            if (pendingCartRequest == null) return;
-            if (CartRequestAnswered()) { pendingCartRequest = null; return; }
+            if (mineCartState.pendingCartRequest == null) return;
+            if (CartRequestAnswered()) { mineCartState.pendingCartRequest = null; return; }
             float now = Time.unscaledTime;
-            if (now - pendingCartRequestFirstSentAt >= MineCartRequestTotalTimeout)
+            if (now - mineCartState.pendingCartRequestFirstSentAt >= MineCartRequestTotalTimeout)
             {
-                pendingCartRequest = null;
-                cartRequestExpired++;
-                LogBoth("Mine cart: " + (pendingCartRequestOp == MineCartOpBoard ? "board" : "leave")
-                    + " request gave up after " + MineCartRequestTotalTimeout + "s key=" + pendingCartRequestKey);
+                mineCartState.pendingCartRequest = null;
+                mineCartState.cartRequestExpired++;
+                LogBoth("Mine cart: " + (mineCartState.pendingCartRequestOp == MineCartOpBoard ? "board" : "leave")
+                    + " request gave up after " + MineCartRequestTotalTimeout + "s key=" + mineCartState.pendingCartRequestKey);
                 return;
             }
-            if (now < pendingCartRequestNextRetryAt) return;
-            pendingCartRequestNextRetryAt = now + MineCartRequestRetryInterval;
-            cartRequestRetries++;
-            SendWorldPacket(pendingCartRequest, manualPeer);
+            if (now < mineCartState.pendingCartRequestNextRetryAt) return;
+            mineCartState.pendingCartRequestNextRetryAt = now + MineCartRequestRetryInterval;
+            mineCartState.cartRequestRetries++;
+            SendWorldPacket(mineCartState.pendingCartRequest, manualPeer);
         }
 
         private void SendOrApplyCartBoard(MineCartController cart, int key, PlayerController player)
         {
             // #1: Active board clears evacuate protection and leave suppression windows immediately.
-            cartLastEvacuatedUntil = 0f;
-            cartPendingLeaveKey = 0;
-            cartPendingLeaveUntil = 0f;
+            mineCartState.cartLastEvacuatedUntil = 0f;
+            mineCartState.cartPendingLeaveKey = 0;
+            mineCartState.cartPendingLeaveUntil = 0f;
             Vector2 cartPosition = cart.transform.position;
             Vector2 playerPosition = player.CenterPosition;
-            cartBoardRequests++;
+            mineCartState.cartBoardRequests++;
             if (IsClient)
             {
                 SendCartRequest(MineCartOpBoard, key, cartPosition, playerPosition);
@@ -942,14 +959,14 @@ namespace EtgMultiplayer
         private void SendOrApplyCartLeave(int key, MineCartController cart)
         {
             if (key <= 0) return;
-            cartLeaveRequests++;
+            mineCartState.cartLeaveRequests++;
             if (IsClient)
             {
                 uint lastSeq;
-                cartLastStateSeq.TryGetValue(key, out lastSeq);
-                cartPendingLeaveKey = key;
-                cartPendingLeaveUntil = Time.unscaledTime + 1.5f;
-                cartPendingLeaveMinSeq = lastSeq;
+                mineCartState.cartLastStateSeq.TryGetValue(key, out lastSeq);
+                mineCartState.cartPendingLeaveKey = key;
+                mineCartState.cartPendingLeaveUntil = Time.unscaledTime + 1.5f;
+                mineCartState.cartPendingLeaveMinSeq = lastSeq;
                 Vector2 cartPosition = cart != null ? (Vector2)cart.transform.position : Vector2.zero;
                 SendCartRequest(MineCartOpLeave, key, cartPosition, Vector2.zero);
                 return;
@@ -963,8 +980,8 @@ namespace EtgMultiplayer
             if (!IsClient) return;
             float now = Time.unscaledTime;
             float sent;
-            if (cartPoseSentAt.TryGetValue(key, out sent) && now - sent < MineCartStateInterval) return;
-            cartPoseSentAt[key] = now;
+            if (mineCartState.cartPoseSentAt.TryGetValue(key, out sent) && now - sent < MineCartStateInterval) return;
+            mineCartState.cartPoseSentAt[key] = now;
             SendCartRequest(MineCartOpPose, key, cart.transform.position, Vector2.zero);
         }
 
@@ -986,23 +1003,23 @@ namespace EtgMultiplayer
                 BitConverter.ToSingle(packet, MineCartPlayerPosOffset + 4));
             if (op == MineCartOpBoard)
             {
-                cartBoardRequests++;
+                mineCartState.cartBoardRequests++;
                 ApplyCartBoard(slot, key, cartPosition, playerPosition);
                 return;
             }
             if (op == MineCartOpLeave)
             {
-                cartLeaveRequests++;
+                mineCartState.cartLeaveRequests++;
                 ApplyCartLeave(slot, key);
                 return;
             }
             if (op == MineCartOpPose)
             {
                 int driver;
-                if (!cartDrivers.TryGetValue(key, out driver) || driver != slot) { cartPoseRejects++; return; }
-                if (!IsFinite(cartPosition.x) || !IsFinite(cartPosition.y)) { cartPoseRejects++; return; }
+                if (!cartDrivers.TryGetValue(key, out driver) || driver != slot) { mineCartState.cartPoseRejects++; return; }
+                if (!IsFinite(cartPosition.x) || !IsFinite(cartPosition.y)) { mineCartState.cartPoseRejects++; return; }
                 SetCartAuthoritativePose(key, cartPosition, true);
-                cartPoseReports++;
+                mineCartState.cartPoseReports++;
             }
         }
 
@@ -1010,23 +1027,23 @@ namespace EtgMultiplayer
         private void ApplyCartBoard(int slot, int key, Vector2 cartPosition, Vector2 playerPosition)
         {
             if (key <= 0 || slot < 0 || slot > MaxPeers
-                || !IsFinite(cartPosition.x) || !IsFinite(cartPosition.y)) { cartBoardRejects++; return; }
+                || !IsFinite(cartPosition.x) || !IsFinite(cartPosition.y)) { mineCartState.cartBoardRejects++; return; }
             List<int> riders;
             if (cartRiders.TryGetValue(key, out riders) && riders.Count >= MineCartCapacity)
             {
-                cartBoardRejects++;
+                mineCartState.cartBoardRejects++;
                 MineCartLog("full", "Mine cart: board refused, cart is full key=" + key);
                 return;
             }
             int existingCartKey = FindCartKeyForSlot(slot);
             if (existingCartKey == key) return;
             MineCartHandle handle = FindMineCartHandle(key, cartPosition);
-            if (handle == null) { cartBoardRejects++; return; }
+            if (handle == null) { mineCartState.cartBoardRejects++; return; }
             MineCartController cart = handle.cart;
             if (cart.occupation == MineCartController.CartOccupationState.ENEMY
                 || cart.occupation == MineCartController.CartOccupationState.CARGO)
             {
-                cartBoardRejects++;
+                mineCartState.cartBoardRejects++;
                 MineCartLog("occupied", "Mine cart: board refused, the cart is occupied by an enemy/cargo key=" + key);
                 return;
             }
@@ -1034,11 +1051,11 @@ namespace EtgMultiplayer
             // 拿不到才退回请求里带的位置。
             Vector2 requester;
             if (!TryRiderPosition(slot, out requester)) requester = playerPosition;
-            if (!IsFinite(requester.x) || !IsFinite(requester.y)) { cartBoardRejects++; return; }
+            if (!IsFinite(requester.x) || !IsFinite(requester.y)) { mineCartState.cartBoardRejects++; return; }
             Vector2 cartCentre = cart.specRigidbody != null ? cart.specRigidbody.UnitCenter : (Vector2)cart.transform.position;
             if ((requester - cartCentre).sqrMagnitude > MineCartInteractRange * MineCartInteractRange)
             {
-                cartBoardRejects++;
+                mineCartState.cartBoardRejects++;
                 MineCartLog("range", "Mine cart: board refused, requester out of interact range key=" + key
                     + " slot=" + slot);
                 return;
@@ -1046,10 +1063,10 @@ namespace EtgMultiplayer
             // #1: Atomic cart swap when player jumps/boards from oldKey to newKey.
             if (existingCartKey > 0 && existingCartKey != key)
                 ApplyCartLeave(slot, existingCartKey);
-            cartEmptyAuthoritativeState.Remove(key);
+            mineCartState.cartEmptyAuthoritativeState.Remove(key);
             AddCartRider(key, slot);
             SetCartAuthoritativePose(key, cart.transform.position, false);
-            cartBoardsApplied++;
+            mineCartState.cartBoardsApplied++;
             LogBoth("Mine cart: slot " + slot + " boarded key=" + key + " riders=" + cartRiders[key].Count
                 + " driver=" + cartDrivers[key]);
             PublishCartChange(key);
@@ -1063,7 +1080,7 @@ namespace EtgMultiplayer
             {
                 // 空表：先记录权威停泊坐标并广播一条"清空"再忘记这个 key。
                 Vector2 parkedPose;
-                if (cartAuthoritativePose.TryGetValue(key, out parkedPose) && IsFinite(parkedPose.x) && IsFinite(parkedPose.y))
+                if (mineCartState.cartAuthoritativePose.TryGetValue(key, out parkedPose) && IsFinite(parkedPose.x) && IsFinite(parkedPose.y))
                     RecordAndBroadcastHostEmptyCartState(key, MineCartEmptyModeParked, parkedPose);
                 else
                     SendCartEmptyState(key, MineCartEmptyModeLegacy, Vector2.zero, NextHostCartStateSeq());
@@ -1074,7 +1091,7 @@ namespace EtgMultiplayer
             if (cartDrivers.TryGetValue(key, out driver) && driver == slot)
             {
                 cartDrivers[key] = riders[0];
-                cartDriverTransfers++;
+                mineCartState.cartDriverTransfers++;
                 LogBoth("Mine cart: driver left key=" + key + ", the earliest rider still aboard drives (slot "
                     + riders[0] + ")");
             }
@@ -1092,9 +1109,9 @@ namespace EtgMultiplayer
 
         private uint NextHostCartStateSeq()
         {
-            hostCartStateSeq++;
-            if (hostCartStateSeq == 0u) hostCartStateSeq = 1u;
-            return hostCartStateSeq;
+            mineCartState.hostCartStateSeq++;
+            if (mineCartState.hostCartStateSeq == 0u) mineCartState.hostCartStateSeq = 1u;
+            return mineCartState.hostCartStateSeq;
         }
 
         private int FindCartKeyForSlot(int slot)
@@ -1114,41 +1131,41 @@ namespace EtgMultiplayer
             state.seq = seq;
             state.remainingBursts = 2; // immediate + 0.15s + 0.35s
             state.nextBurstAt = Time.unscaledTime + 0.15f;
-            if (cartEmptyAuthoritativeState.Count >= MineCartKeyLimit && !cartEmptyAuthoritativeState.ContainsKey(key))
-                cartEmptyAuthoritativeState.Clear();
-            cartEmptyAuthoritativeState[key] = state;
+            if (mineCartState.cartEmptyAuthoritativeState.Count >= MineCartKeyLimit && !mineCartState.cartEmptyAuthoritativeState.ContainsKey(key))
+                mineCartState.cartEmptyAuthoritativeState.Clear();
+            mineCartState.cartEmptyAuthoritativeState[key] = state;
             SendCartEmptyState(key, emptyMode, pose, seq);
         }
 
         private void TickHostEmptyCartBursts()
         {
-            if (IsClient || !sessionStarted || cartEmptyAuthoritativeState.Count == 0) return;
+            if (IsClient || !sessionStarted || mineCartState.cartEmptyAuthoritativeState.Count == 0) return;
             float now = Time.unscaledTime;
-            cartKeyScratch.Clear();
-            foreach (KeyValuePair<int, EmptyCartAuthState> pair in cartEmptyAuthoritativeState)
+            mineCartState.cartKeyScratch.Clear();
+            foreach (KeyValuePair<int, EmptyCartAuthState> pair in mineCartState.cartEmptyAuthoritativeState)
                 if (pair.Value.remainingBursts > 0 && now >= pair.Value.nextBurstAt)
-                    cartKeyScratch.Add(pair.Key);
-            for (int i = 0; i < cartKeyScratch.Count; i++)
+                    mineCartState.cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < mineCartState.cartKeyScratch.Count; i++)
             {
-                int key = cartKeyScratch[i];
-                if (cartRiders.ContainsKey(key)) { cartEmptyAuthoritativeState.Remove(key); continue; }
+                int key = mineCartState.cartKeyScratch[i];
+                if (cartRiders.ContainsKey(key)) { mineCartState.cartEmptyAuthoritativeState.Remove(key); continue; }
                 EmptyCartAuthState st;
-                if (!cartEmptyAuthoritativeState.TryGetValue(key, out st) || st.remainingBursts <= 0) continue;
+                if (!mineCartState.cartEmptyAuthoritativeState.TryGetValue(key, out st) || st.remainingBursts <= 0) continue;
                 SendCartEmptyState(key, st.emptyMode, st.pose, st.seq);
                 st.remainingBursts--;
                 st.nextBurstAt = now + 0.20f;
-                cartEmptyAuthoritativeState[key] = st;
+                mineCartState.cartEmptyAuthoritativeState[key] = st;
             }
         }
 
         private void CleanupSlotFromAllMineCarts(int slot)
         {
             if (IsClient || slot <= 0 || cartRiders.Count == 0) return;
-            cartKeyScratch.Clear();
+            mineCartState.cartKeyScratch.Clear();
             foreach (KeyValuePair<int, List<int>> pair in cartRiders)
-                if (pair.Value != null && pair.Value.Contains(slot)) cartKeyScratch.Add(pair.Key);
-            for (int i = 0; i < cartKeyScratch.Count; i++)
-                ApplyCartLeave(slot, cartKeyScratch[i]);
+                if (pair.Value != null && pair.Value.Contains(slot)) mineCartState.cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < mineCartState.cartKeyScratch.Count; i++)
+                ApplyCartLeave(slot, mineCartState.cartKeyScratch[i]);
         }
 
         private void ReplayMineCartBaselineTo(PeerHandle target)
@@ -1159,13 +1176,13 @@ namespace EtgMultiplayer
                 List<int> riders = pair.Value;
                 if (riders == null || riders.Count == 0) continue;
                 Vector2 pose;
-                if (!cartAuthoritativePose.TryGetValue(pair.Key, out pose)) continue;
+                if (!mineCartState.cartAuthoritativePose.TryGetValue(pair.Key, out pose)) continue;
                 int driver;
                 if (!cartDrivers.TryGetValue(pair.Key, out driver)) driver = MineCartNoDriver;
                 byte[] packet = BuildCartStatePacket(pair.Key, riders, driver, pose, NextHostCartStateSeq());
                 SendWorldPacket(packet, target);
             }
-            foreach (KeyValuePair<int, EmptyCartAuthState> pair in cartEmptyAuthoritativeState)
+            foreach (KeyValuePair<int, EmptyCartAuthState> pair in mineCartState.cartEmptyAuthoritativeState)
             {
                 if (cartRiders.ContainsKey(pair.Key)) continue;
                 byte[] packet = BuildCartEmptyStatePacket(pair.Key, pair.Value.emptyMode, pair.Value.pose, pair.Value.seq);
@@ -1181,16 +1198,16 @@ namespace EtgMultiplayer
             // 没有位姿就不发这一拍（权威端会在同一个 tick 里用本端那辆车的位置把位姿补上），
             // 否则客户端会把车镜像到 (0,0)。
             Vector2 pose;
-            if (!cartAuthoritativePose.TryGetValue(key, out pose)) return;
+            if (!mineCartState.cartAuthoritativePose.TryGetValue(key, out pose)) return;
             float now = Time.unscaledTime;
             float sent;
-            if (!force && cartStateSentAt.TryGetValue(key, out sent) && now - sent < MineCartStateInterval) return;
-            cartStateSentAt[key] = now;
+            if (!force && mineCartState.cartStateSentAt.TryGetValue(key, out sent) && now - sent < MineCartStateInterval) return;
+            mineCartState.cartStateSentAt[key] = now;
             int driver;
             if (!cartDrivers.TryGetValue(key, out driver)) driver = MineCartNoDriver;
             byte[] packet = BuildCartStatePacket(key, riders, driver, pose, NextHostCartStateSeq());
             BroadcastWorldPacket(packet);
-            cartStatesSent++;
+            mineCartState.cartStatesSent++;
         }
 
         private byte[] BuildCartStatePacket(int key, List<int> riders, int driver, Vector2 pose, uint stateSeq)
@@ -1241,7 +1258,7 @@ namespace EtgMultiplayer
             if (IsClient || !sessionStarted) return;
             byte[] packet = BuildCartEmptyStatePacket(key, emptyMode, pose, stateSeq);
             BroadcastWorldPacket(packet);
-            cartStatesSent++;
+            mineCartState.cartStatesSent++;
         }
 
         // 权威校验：倒下的、丢了的、离开车所在房间的、被击退/掉坑后离车太远的乘员一律出表。
@@ -1288,13 +1305,13 @@ namespace EtgMultiplayer
                 }
                 if (reason == null) continue;
                 RemoveCartRider(key, slot);
-                cartEvictions++;
+                mineCartState.cartEvictions++;
                 LogBoth("Mine cart: rider evicted key=" + key + " slot=" + slot + " (" + reason + ")");
                 int driver;
                 if (cartDrivers.TryGetValue(key, out driver) && driver == slot && riders.Count > 0)
                 {
                     cartDrivers[key] = riders[0];
-                    cartDriverTransfers++;
+                    mineCartState.cartDriverTransfers++;
                     LogBoth("Mine cart: driver evicted key=" + key + ", the earliest rider still aboard drives (slot "
                         + riders[0] + ")");
                 }
@@ -1329,17 +1346,17 @@ namespace EtgMultiplayer
         private void TickHostMineCartAuthority()
         {
             if (cartRiders.Count == 0) return;
-            cartKeyScratch.Clear();
-            foreach (KeyValuePair<int, List<int>> pair in cartRiders) cartKeyScratch.Add(pair.Key);
-            for (int i = 0; i < cartKeyScratch.Count; i++)
+            mineCartState.cartKeyScratch.Clear();
+            foreach (KeyValuePair<int, List<int>> pair in cartRiders) mineCartState.cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < mineCartState.cartKeyScratch.Count; i++)
             {
-                int key = cartKeyScratch[i];
+                int key = mineCartState.cartKeyScratch[i];
                 List<int> riders;
                 if (!cartRiders.TryGetValue(key, out riders) || riders.Count == 0) continue;
                 Vector2 pose;
-                cartAuthoritativePose.TryGetValue(key, out pose);
+                mineCartState.cartAuthoritativePose.TryGetValue(key, out pose);
                 MineCartHandle handle = FindMineCartHandle(key, pose);
-                if (handle != null && !cartAuthoritativePose.ContainsKey(key))
+                if (handle != null && !mineCartState.cartAuthoritativePose.ContainsKey(key))
                 {
                     // 权威位姿的兜底来源：上车时种下的那份丢了（或这一端刚接过权威）时用本端这辆车的位置。
                     // 驾驶者在别的进程时，下一份上报会立刻覆盖它。
@@ -1368,26 +1385,26 @@ namespace EtgMultiplayer
             if (stateSeq != 0u)
             {
                 uint lastSeq;
-                if (cartLastStateSeq.TryGetValue(key, out lastSeq) && unchecked((int)(stateSeq - lastSeq)) <= 0)
+                if (mineCartState.cartLastStateSeq.TryGetValue(key, out lastSeq) && unchecked((int)(stateSeq - lastSeq)) <= 0)
                     return;
-                if (cartLastStateSeq.Count >= MineCartKeyLimit && !cartLastStateSeq.ContainsKey(key))
-                    cartLastStateSeq.Clear();
-                cartLastStateSeq[key] = stateSeq;
+                if (mineCartState.cartLastStateSeq.Count >= MineCartKeyLimit && !mineCartState.cartLastStateSeq.ContainsKey(key))
+                    mineCartState.cartLastStateSeq.Clear();
+                mineCartState.cartLastStateSeq[key] = stateSeq;
             }
             byte count = packet[MineCartRiderCountOffset];
             byte driver = packet[MineCartDriverOffset];
             if (count > MineCartCapacity || (driver != MineCartNoDriver && driver > MaxPeers))
             {
-                cartStateRejects++;
+                mineCartState.cartStateRejects++;
                 return;
             }
             if (count == 0)
             {
-                cartStatesReceived++;
-                if (cartPendingLeaveKey == key && (stateSeq == 0u || unchecked((int)(stateSeq - cartPendingLeaveMinSeq)) > 0))
+                mineCartState.cartStatesReceived++;
+                if (mineCartState.cartPendingLeaveKey == key && (stateSeq == 0u || unchecked((int)(stateSeq - mineCartState.cartPendingLeaveMinSeq)) > 0))
                 {
-                    cartPendingLeaveKey = 0;
-                    cartPendingLeaveUntil = 0f;
+                    mineCartState.cartPendingLeaveKey = 0;
+                    mineCartState.cartPendingLeaveUntil = 0f;
                 }
                 ForgetCart(key);
                 if (emptyMode == MineCartEmptyModeParked || emptyMode == MineCartEmptyModeWarped)
@@ -1426,35 +1443,35 @@ namespace EtgMultiplayer
                 }
                 return;
             }
-            cartRidersScratch.Clear();
+            mineCartState.cartRidersScratch.Clear();
             for (int i = 0; i < count; i++)
             {
                 byte slot = packet[MineCartRiderSlotOffset + i];
-                if (slot > MaxPeers || cartRidersScratch.Contains(slot)) { cartStateRejects++; return; }
-                cartRidersScratch.Add(slot);
+                if (slot > MaxPeers || mineCartState.cartRidersScratch.Contains(slot)) { mineCartState.cartStateRejects++; return; }
+                mineCartState.cartRidersScratch.Add(slot);
             }
-            if (driver != MineCartNoDriver && !cartRidersScratch.Contains(driver)) { cartStateRejects++; return; }
+            if (driver != MineCartNoDriver && !mineCartState.cartRidersScratch.Contains(driver)) { mineCartState.cartStateRejects++; return; }
             Vector2 pose = new Vector2(BitConverter.ToSingle(packet, MineCartCartPosOffset),
                 BitConverter.ToSingle(packet, MineCartCartPosOffset + 4));
-            if (!IsFinite(pose.x) || !IsFinite(pose.y)) { cartStateRejects++; return; }
-            cartStatesReceived++;
-            if (cartPendingLeaveKey == key)
+            if (!IsFinite(pose.x) || !IsFinite(pose.y)) { mineCartState.cartStateRejects++; return; }
+            mineCartState.cartStatesReceived++;
+            if (mineCartState.cartPendingLeaveKey == key)
             {
-                bool containsLocal = cartRidersScratch.Contains(LocalCartSlot);
-                if (stateSeq != 0u && unchecked((int)(stateSeq - cartPendingLeaveMinSeq)) > 0 && !containsLocal)
+                bool containsLocal = mineCartState.cartRidersScratch.Contains(LocalCartSlot);
+                if (stateSeq != 0u && unchecked((int)(stateSeq - mineCartState.cartPendingLeaveMinSeq)) > 0 && !containsLocal)
                 {
-                    cartPendingLeaveKey = 0;
-                    cartPendingLeaveUntil = 0f;
+                    mineCartState.cartPendingLeaveKey = 0;
+                    mineCartState.cartPendingLeaveUntil = 0f;
                 }
-                else if (containsLocal && Time.unscaledTime < cartPendingLeaveUntil)
+                else if (containsLocal && Time.unscaledTime < mineCartState.cartPendingLeaveUntil)
                 {
                     // Suppress 1-RTT in-flight host state from re-inserting local slot while leave is pending.
-                    cartRidersScratch.Remove(LocalCartSlot);
+                    mineCartState.cartRidersScratch.Remove(LocalCartSlot);
                     if (driver == LocalCartSlot)
-                        driver = (byte)(cartRidersScratch.Count > 0 ? cartRidersScratch[0] : MineCartNoDriver);
+                        driver = (byte)(mineCartState.cartRidersScratch.Count > 0 ? mineCartState.cartRidersScratch[0] : MineCartNoDriver);
                 }
             }
-            ApplyCartTable(key, cartRidersScratch, driver, pose);
+            ApplyCartTable(key, mineCartState.cartRidersScratch, driver, pose);
         }
 
         // 客户端把广播抄成镜像：**只有这一条路径能改客户端的表**，所以"我在不在车上、谁在驾驶"
@@ -1472,25 +1489,25 @@ namespace EtgMultiplayer
             {
                 EnsureCartKeyCapacity();
                 cartRiders[key] = new List<int>(riders);
-                cartKeyOrder.Add(key);
+                mineCartState.cartKeyOrder.Add(key);
             }
             cartDrivers[key] = driver;
             SetCartAuthoritativePose(key, pose, true);
-            cartStateAt[key] = Time.unscaledTime;
+            mineCartState.cartStateAt[key] = Time.unscaledTime;
         }
 
         private void PruneStaleCartTables()
         {
-            if (!IsClient || cartStateAt.Count == 0) return;
+            if (!IsClient || mineCartState.cartStateAt.Count == 0) return;
             float now = Time.unscaledTime;
-            cartKeyScratch.Clear();
-            foreach (KeyValuePair<int, float> pair in cartStateAt)
-                if (now - pair.Value > MineCartStateTimeout) cartKeyScratch.Add(pair.Key);
-            for (int i = 0; i < cartKeyScratch.Count; i++)
+            mineCartState.cartKeyScratch.Clear();
+            foreach (KeyValuePair<int, float> pair in mineCartState.cartStateAt)
+                if (now - pair.Value > MineCartStateTimeout) mineCartState.cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < mineCartState.cartKeyScratch.Count; i++)
             {
-                ForgetCart(cartKeyScratch[i]);
-                cartStaleTables++;
-                LogBoth("Mine cart: state for key=" + cartKeyScratch[i] + " went stale, dropping the mirror entry");
+                ForgetCart(mineCartState.cartKeyScratch[i]);
+                mineCartState.cartStaleTables++;
+                LogBoth("Mine cart: state for key=" + mineCartState.cartKeyScratch[i] + " went stale, dropping the mirror entry");
             }
         }
 
@@ -1623,10 +1640,10 @@ namespace EtgMultiplayer
             {
                 // 原生 `UpdateAnimations` 的"速度归零 ⇒ 两个 animator 都 Stop()"分支
                 // （`decompiled/MineCartController.cs:781-785`）。
-                cartWheelClip.Remove(key);
-                cartWheelFraction.Remove(key);
-                if (animator.Playing) { animator.Stop(); cartWheelStops++; }
-                if (child.Playing) { child.Stop(); cartWheelStops++; }
+                mineCartState.cartWheelClip.Remove(key);
+                mineCartState.cartWheelFraction.Remove(key);
+                if (animator.Playing) { animator.Stop(); mineCartState.cartWheelStops++; }
+                if (child.Playing) { child.Stop(); mineCartState.cartWheelStops++; }
                 return;
             }
             // 原生正在放转弯动画（`HandleTurnAnimation` 那两套 clip）时不要抢：让它放完再复述。
@@ -1638,13 +1655,13 @@ namespace EtgMultiplayer
             float fraction = Mathf.Clamp01(step.magnitude / MineCartStateInterval / cart.MaxSpeed);
             string previousClip;
             float previousFraction;
-            if (cartWheelClip.TryGetValue(key, out previousClip) && previousClip == clip
-                && cartWheelFraction.TryGetValue(key, out previousFraction)
+            if (mineCartState.cartWheelClip.TryGetValue(key, out previousClip) && previousClip == clip
+                && mineCartState.cartWheelFraction.TryGetValue(key, out previousFraction)
                 && Mathf.Abs(previousFraction - fraction) < 0.02f) return;
-            cartWheelClip[key] = clip;
-            cartWheelFraction[key] = fraction;
+            mineCartState.cartWheelClip[key] = clip;
+            mineCartState.cartWheelFraction[key] = fraction;
             ApplyCartAnimation(animator, child, clip, fraction);
-            cartWheelPlays++;
+            mineCartState.cartWheelPlays++;
         }
 
         // 原生 `SetAnimation`（`decompiled/MineCartController.cs:639-676`）的等价复述，只用公开 API：
@@ -1679,25 +1696,25 @@ namespace EtgMultiplayer
             if (!sample)
             {
                 cartPoseStep.Remove(key);
-                cartPoseSampleAt.Remove(key);
-                cartAuthoritativePose[key] = pose;
+                mineCartState.cartPoseSampleAt.Remove(key);
+                mineCartState.cartAuthoritativePose[key] = pose;
                 return;
             }
             float now = Time.unscaledTime;
             float previousAt;
-            bool had = cartPoseSampleAt.TryGetValue(key, out previousAt);
+            bool had = mineCartState.cartPoseSampleAt.TryGetValue(key, out previousAt);
             if (had && now - previousAt >= CartPoseSampleMinSeconds
-                && cartAuthoritativePose.TryGetValue(key, out previous))
+                && mineCartState.cartAuthoritativePose.TryGetValue(key, out previous))
             {
                 Vector2 step = pose - previous;
                 if (IsFinite(step.x) && IsFinite(step.y)) cartPoseStep[key] = step;
-                cartPoseSampleAt[key] = now;
+                mineCartState.cartPoseSampleAt[key] = now;
             }
             else if (!had)
             {
-                cartPoseSampleAt[key] = now;
+                mineCartState.cartPoseSampleAt[key] = now;
             }
-            cartAuthoritativePose[key] = pose;
+            mineCartState.cartAuthoritativePose[key] = pose;
         }
 
         // ------------------------------------------------------------------
@@ -1710,35 +1727,34 @@ namespace EtgMultiplayer
         //   （炮塔/爆炸桶）与本车挂点的距离读数（G3，先取数、不修）。`restate=1` 表示这一拍的外观
         //   由本段复述写下去（去掉修复时它必须是 0，且 `spriteH` 回到 `-1`/`childPerp=0`）。
         private const float CartAppearanceLogInterval = 2f;
-        private long cartAppearanceLogSuppressed;
 
         private void LogCartAppearance()
         {
             if (cartRiders.Count == 0) return;
             float now = Time.unscaledTime;
             int slot = LocalCartSlot;
-            int role = cartLocalRole;
+            int role = mineCartState.cartLocalRole;
             bool emitted = false;
-            cartKeyScratch.Clear();
-            foreach (KeyValuePair<int, List<int>> pair in cartRiders) cartKeyScratch.Add(pair.Key);
-            for (int i = 0; i < cartKeyScratch.Count; i++)
+            mineCartState.cartKeyScratch.Clear();
+            foreach (KeyValuePair<int, List<int>> pair in cartRiders) mineCartState.cartKeyScratch.Add(pair.Key);
+            for (int i = 0; i < mineCartState.cartKeyScratch.Count; i++)
             {
-                int key = cartKeyScratch[i];
+                int key = mineCartState.cartKeyScratch[i];
                 float logged;
-                if (cartAppearanceLogAt.TryGetValue(key, out logged) && now - logged < CartAppearanceLogInterval)
+                if (mineCartState.cartAppearanceLogAt.TryGetValue(key, out logged) && now - logged < CartAppearanceLogInterval)
                 {
-                    cartAppearanceLogSuppressed++;
+                    mineCartState.cartAppearanceLogSuppressed++;
                     continue;
                 }
                 List<int> riders;
                 if (!cartRiders.TryGetValue(key, out riders) || riders.Count == 0) continue;
                 Vector2 pose;
-                cartAuthoritativePose.TryGetValue(key, out pose);
+                mineCartState.cartAuthoritativePose.TryGetValue(key, out pose);
                 MineCartHandle handle = FindMineCartHandle(key, pose);
                 if (handle == null) continue;
                 MineCartController cart = handle.cart;
                 if (cart == null) continue;
-                cartAppearanceLogAt[key] = now;
+                mineCartState.cartAppearanceLogAt[key] = now;
                 int driver;
                 cartDrivers.TryGetValue(key, out driver);
                 Vector2 step;
@@ -1793,10 +1809,10 @@ namespace EtgMultiplayer
             {
                 LogBoth("[env-vis] tag=" + EnvVisTag() + " carts=" + cartRiders.Count
                     + " restates=" + cartAppearanceTicks + " depthWrites=" + cartDepthWrites
-                    + " wheelPlays=" + cartWheelPlays + " wheelStops=" + cartWheelStops
-                    + (cartAppearanceLogSuppressed > 0 ? " (+" + cartAppearanceLogSuppressed
+                    + " wheelPlays=" + mineCartState.cartWheelPlays + " wheelStops=" + mineCartState.cartWheelStops
+                    + (mineCartState.cartAppearanceLogSuppressed > 0 ? " (+" + mineCartState.cartAppearanceLogSuppressed
                         + " cart lines suppressed)" : ""));
-                cartAppearanceLogSuppressed = 0;
+                mineCartState.cartAppearanceLogSuppressed = 0;
             }
         }
 
@@ -1834,7 +1850,7 @@ namespace EtgMultiplayer
                 if (!cartDrivers.TryGetValue(pair.Key, out driver)) continue;
                 if (driver == MineCartNoDriver || driver == slot) continue;  // 驾驶者这一端：车由原生模拟
                 Vector2 pose;
-                if (!cartAuthoritativePose.TryGetValue(pair.Key, out pose)) continue;
+                if (!mineCartState.cartAuthoritativePose.TryGetValue(pair.Key, out pose)) continue;
                 MineCartHandle handle = FindMineCartHandle(pair.Key, pose);
                 if (handle == null) continue;
                 MirrorCartPose(handle, pose, dt);
@@ -1877,15 +1893,15 @@ namespace EtgMultiplayer
                 return;
             }
             Vector2 pose;
-            cartAuthoritativePose.TryGetValue(key, out pose);
+            mineCartState.cartAuthoritativePose.TryGetValue(key, out pose);
             MineCartHandle handle = FindMineCartHandle(key, pose);
             if (handle == null)
             {
                 // 这一帧认不出这辆车（扫描预算被环境索引吃掉，或车刚被炸掉）：**不撤角色**。
                 // 撤了下一帧又要重新钉，会变成每帧一次"松手→钉住"的抖动与日志洪水；
                 // 只有手里那辆车真的没了（Unity 假空）才松手。
-                cartUnresolved++;
-                if (cartLocalRole != MineCartRoleNone && cartLocalRoleCart == null) ReleaseLocalCartRole(player);
+                mineCartState.cartUnresolved++;
+                if (mineCartState.cartLocalRole != MineCartRoleNone && mineCartState.cartLocalRoleCart == null) ReleaseLocalCartRole(player);
                 return;
             }
             bool alive = player.healthHaver == null || (player.healthHaver.IsAlive && !localDowned);
@@ -1896,20 +1912,20 @@ namespace EtgMultiplayer
                 ReleaseLocalCartRole(player);
                 return;
             }
-            if (cartLocalRole != MineCartRoleNone && (cartLocalRole != wanted || cartLocalRoleCart != handle.cart))
+            if (mineCartState.cartLocalRole != MineCartRoleNone && (mineCartState.cartLocalRole != wanted || mineCartState.cartLocalRoleCart != handle.cart))
                 ReleaseLocalCartRole(player);
             if (wanted == MineCartRolePassenger)
             {
-                if (cartLocalRole != MineCartRolePassenger) EnterLocalCartPin(player, handle.cart, slot);
+                if (mineCartState.cartLocalRole != MineCartRolePassenger) EnterLocalCartPin(player, handle.cart, slot);
                 PinLocalPlayerToCart(player, handle, slot);
                 return;
             }
-            if (cartLocalRole != MineCartRoleDriver)
+            if (mineCartState.cartLocalRole != MineCartRoleDriver)
             {
-                cartLocalRole = MineCartRoleDriver;
-                cartLocalRoleCart = handle.cart;
-                cartLocalDriverNative = false;
-                cartLocalDriverSince = Time.unscaledTime;   // 上车宽限从"被告知是驾驶者"起算
+                mineCartState.cartLocalRole = MineCartRoleDriver;
+                mineCartState.cartLocalRoleCart = handle.cart;
+                mineCartState.cartLocalDriverNative = false;
+                mineCartState.cartLocalDriverSince = Time.unscaledTime;   // 上车宽限从"被告知是驾驶者"起算
             }
             TickLocalCartDriver(player, key, handle.cart, alive);
         }
@@ -1920,48 +1936,48 @@ namespace EtgMultiplayer
             if (player.currentMineCart == cart)
             {
                 // 已经在原生 rider 槽上：车由原生模拟，这里只把位姿记成权威值并上报给 host。
-                cartLocalDriverNative = true;
-                cartLocalDriverSince = Time.unscaledTime;
+                mineCartState.cartLocalDriverNative = true;
+                mineCartState.cartLocalDriverSince = Time.unscaledTime;
                 // 本端就是驾驶者：原生 `LateUpdate` 自己会维护外观，这里这一份只是给 host 转播用的位姿。
                 SetCartAuthoritativePose(key, cart.transform.position, false);
                 ReportCartPose(key, cart);
                 return;
             }
-            if (!cartLocalDriverNative)
+            if (!mineCartState.cartLocalDriverNative)
             {
                 // #1: Suppress driver 1-RTT snapback during pending leave window.
-                if (cartPendingLeaveKey == key && Time.unscaledTime < cartPendingLeaveUntil)
+                if (mineCartState.cartPendingLeaveKey == key && Time.unscaledTime < mineCartState.cartPendingLeaveUntil)
                     return;
                 // 只有活着的身体才上原生车：倒地的那一位归倒地那条链管，别把尸体装进 rider 槽。
                 if (alive && player.currentMineCart == null
                     && cart.occupation != MineCartController.CartOccupationState.ENEMY
                     && cart.occupation != MineCartController.CartOccupationState.CARGO)
                 {
-                    mineCartAuthorizingNativeBoard = true;
+                    mineCartState.mineCartAuthorizingNativeBoard = true;
                     try { cart.BecomeOccupied(player); }
                     catch (Exception error) { MineCartLog("board-error", "Mine cart: native board failed: " + error.Message); }
-                    finally { mineCartAuthorizingNativeBoard = false; }
+                    finally { mineCartState.mineCartAuthorizingNativeBoard = false; }
                 }
                 if (player.currentMineCart == cart)
                 {
-                    cartLocalDriverNative = true;
-                    cartLocalDriverSince = Time.unscaledTime;
+                    mineCartState.cartLocalDriverNative = true;
+                    mineCartState.cartLocalDriverSince = Time.unscaledTime;
                     LogBoth("Mine cart: this process's body is the driver (native board) key=" + key);
                     return;
                 }
-                if (Time.unscaledTime - cartLocalDriverSince >= MineCartBoardGrace)
+                if (Time.unscaledTime - mineCartState.cartLocalDriverSince >= MineCartBoardGrace)
                 {
                     // 上不去（车被敌人占着、本端还没准备好）：交回 host，让驾驶权落到车上下一位。
-                    cartLocalDriverSince = Time.unscaledTime;
-                    cartDriverBoardTimeouts++;
+                    mineCartState.cartLocalDriverSince = Time.unscaledTime;
+                    mineCartState.cartDriverBoardTimeouts++;
                     LogBoth("Mine cart: native board timed out key=" + key + ", handing the driver seat back");
                     SendOrApplyCartLeave(key, cart);
                 }
                 return;
             }
             // 原生上车成功过，现在原生车没了 ⇒ 原生下车（自己按交互 / 掉坑 / 死亡）⇒ 交回驾驶权。
-            cartLocalDriverNative = false;
-            cartDriverNativeLeaves++;
+            mineCartState.cartLocalDriverNative = false;
+            mineCartState.cartDriverNativeLeaves++;
             LogBoth("Mine cart: native evacuation observed key=" + key + ", handing the driver seat over");
             SendOrApplyCartLeave(key, cart);
         }
@@ -1982,13 +1998,13 @@ namespace EtgMultiplayer
 
         private void EnterLocalCartPin(PlayerController player, MineCartController cart, int slot)
         {
-            cartLocalRole = MineCartRolePassenger;
-            cartLocalRoleCart = cart;
-            cartLocalDriverNative = false;
-            if (player.knockbackDoer != null && !cartSavedKnockbackValid)
+            mineCartState.cartLocalRole = MineCartRolePassenger;
+            mineCartState.cartLocalRoleCart = cart;
+            mineCartState.cartLocalDriverNative = false;
+            if (player.knockbackDoer != null && !mineCartState.cartSavedKnockbackValid)
             {
-                cartSavedKnockbackMultiplier = player.knockbackDoer.weight;
-                cartSavedKnockbackValid = true;
+                mineCartState.cartSavedKnockbackMultiplier = player.knockbackDoer.weight;
+                mineCartState.cartSavedKnockbackValid = true;
             }
             if (player.specRigidbody != null && cart.specRigidbody != null)
             {
@@ -1999,7 +2015,7 @@ namespace EtgMultiplayer
                 }
                 catch (Exception) { }
             }
-            cartPins++;
+            mineCartState.cartPins++;
             LogBoth("Mine cart: this process's body is pinned to a seat (cart key=" + MineCartKey(cart)
                 + " slot=" + slot + ")");
         }
@@ -2009,10 +2025,10 @@ namespace EtgMultiplayer
         // 并且沿用原生的 1/16 单位死区，避免每帧抖动。
         private void PinLocalPlayerToCart(PlayerController player, MineCartHandle handle, int slot)
         {
-            if (handle != null && cartPendingLeaveKey == handle.key && Time.unscaledTime < cartPendingLeaveUntil)
+            if (handle != null && mineCartState.cartPendingLeaveKey == handle.key && Time.unscaledTime < mineCartState.cartPendingLeaveUntil)
                 return;
             Transform seat = handle.seat;
-            if (seat == null || player.specRigidbody == null) { cartUnresolved++; return; }
+            if (seat == null || player.specRigidbody == null) { mineCartState.cartUnresolved++; return; }
             Vector2 anchor = (Vector2)seat.position + MineCartPassengerOffset(slot);
             Vector2 bodyOffset = (Vector2)player.transform.position - player.specRigidbody.UnitBottomCenter;
             Vector2 target = anchor + bodyOffset;
@@ -2029,10 +2045,10 @@ namespace EtgMultiplayer
 
         private void ReleaseLocalCartRole(PlayerController player)
         {
-            int role = cartLocalRole;
-            MineCartController cart = cartLocalRoleCart;
-            cartLocalRole = MineCartRoleNone;
-            cartLocalRoleCart = null;
+            int role = mineCartState.cartLocalRole;
+            MineCartController cart = mineCartState.cartLocalRoleCart;
+            mineCartState.cartLocalRole = MineCartRoleNone;
+            mineCartState.cartLocalRoleCart = null;
             if (role == MineCartRoleNone) return;
             bool alive = player != null && player.healthHaver != null && player.healthHaver.IsAlive && !localDowned;
             if (role == MineCartRolePassenger)
@@ -2050,26 +2066,26 @@ namespace EtgMultiplayer
                 }
                 if (player != null)
                 {
-                    if (cartSavedKnockbackValid && player.knockbackDoer != null)
-                        player.knockbackDoer.weight = cartSavedKnockbackMultiplier;
-                    cartSavedKnockbackValid = false;
+                    if (mineCartState.cartSavedKnockbackValid && player.knockbackDoer != null)
+                        player.knockbackDoer.weight = mineCartState.cartSavedKnockbackMultiplier;
+                    mineCartState.cartSavedKnockbackValid = false;
                     // 只在人还站着时还输入：倒下的那一位的输入状态归倒地那条链管，
                     // 这里恢复 AllInput 会让人倒着还能走。
                     if (alive) player.CurrentInputState = PlayerInputState.AllInput;
                     player.FallingProhibited = false;
                 }
-                cartPinsReleased++;
+                mineCartState.cartPinsReleased++;
                 LogBoth("Mine cart: this process's body left the seat");
             }
-            if (role == MineCartRoleDriver && cartLocalDriverNative && alive && player != null && cart != null
+            if (role == MineCartRoleDriver && mineCartState.cartLocalDriverNative && alive && player != null && cart != null
                 && player.currentMineCart == cart)
             {
                 try { cart.EvacuateSpecificPlayer(player, false); }
                 catch (Exception) { }
-                cartDriverEvacuations++;
+                mineCartState.cartDriverEvacuations++;
             }
-            cartLocalDriverNative = false;
-            cartLocalDriverSince = 0f;
+            mineCartState.cartLocalDriverNative = false;
+            mineCartState.cartLocalDriverSince = 0f;
         }
 
         // ------------------------------------------------------------------
@@ -2114,51 +2130,51 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             ReleaseLocalCartRole(gm != null ? gm.PrimaryPlayer : null);
-            mineCartAuthorizingNativeBoard = false;
+            mineCartState.mineCartAuthorizingNativeBoard = false;
             cartRiders.Clear();
             cartDrivers.Clear();
-            cartAuthoritativePose.Clear();
+            mineCartState.cartAuthoritativePose.Clear();
             cartPoseStep.Clear();
-            cartPoseSampleAt.Clear();
-            cartWheelClip.Clear();
-            cartWheelFraction.Clear();
+            mineCartState.cartPoseSampleAt.Clear();
+            mineCartState.cartWheelClip.Clear();
+            mineCartState.cartWheelFraction.Clear();
             cartRestateFrame.Clear();
             cartRestateCount.Clear();
             cartRestateCalls.Clear();
             cartRestateBails.Clear();
-            cartRestateCallsAtLog.Clear();
-            cartRidersSignature.Clear();
-            cartRidersChangedAt.Clear();
+            mineCartState.cartRestateCallsAtLog.Clear();
+            mineCartState.cartRidersSignature.Clear();
+            mineCartState.cartRidersChangedAt.Clear();
             cartRestateLastFrame.Clear();
-            cartAppearanceLogAt.Clear();
-            cartAppearanceLogSuppressed = 0;
-            cartStateSentAt.Clear();
-            cartStateAt.Clear();
-            cartPoseSentAt.Clear();
-            cartKeyOrder.Clear();
-            cartKeyScratch.Clear();
-            cartRidersScratch.Clear();
+            mineCartState.cartAppearanceLogAt.Clear();
+            mineCartState.cartAppearanceLogSuppressed = 0;
+            mineCartState.cartStateSentAt.Clear();
+            mineCartState.cartStateAt.Clear();
+            mineCartState.cartPoseSentAt.Clear();
+            mineCartState.cartKeyOrder.Clear();
+            mineCartState.cartKeyScratch.Clear();
+            mineCartState.cartRidersScratch.Clear();
             mineCartHandles.Clear();
             mineCartMissAt.Clear();
-            mineCartUnverifiedScratch.Clear();
-            pendingCartRequest = null;
-            pendingCartRequestKey = 0;
-            pendingCartRequestOp = 0;
-            pendingCartRequestFirstSentAt = 0f;
-            pendingCartRequestNextRetryAt = 0f;
-            mineCartLogLast.Clear();
+            mineCartState.mineCartUnverifiedScratch.Clear();
+            mineCartState.pendingCartRequest = null;
+            mineCartState.pendingCartRequestKey = 0;
+            mineCartState.pendingCartRequestOp = 0;
+            mineCartState.pendingCartRequestFirstSentAt = 0f;
+            mineCartState.pendingCartRequestNextRetryAt = 0f;
+            mineCartState.mineCartLogLast.Clear();
             cartInstanceInitialKey.Clear();
             cartInstanceInitialPath.Clear();
             cartSeatPendingStaticStart.Clear();
             cartSeatDriftSince.Clear();
-            cartLastStateSeq.Clear();
-            cartEmptyAuthoritativeState.Clear();
-            cartPendingLeaveKey = 0;
-            cartPendingLeaveUntil = 0f;
-            cartPendingLeaveMinSeq = 0u;
-            cartLastEvacuatedPath = null;
-            cartLastEvacuatedUntil = 0f;
-            cartSavedKnockbackValid = false;
+            mineCartState.cartLastStateSeq.Clear();
+            mineCartState.cartEmptyAuthoritativeState.Clear();
+            mineCartState.cartPendingLeaveKey = 0;
+            mineCartState.cartPendingLeaveUntil = 0f;
+            mineCartState.cartPendingLeaveMinSeq = 0u;
+            mineCartState.cartLastEvacuatedPath = null;
+            mineCartState.cartLastEvacuatedUntil = 0f;
+            mineCartState.cartSavedKnockbackValid = false;
             // 席位计划（`MineCartSeats.cs`）：冻结的车表、补出来的车、例外指纹都要跟着换层一起清。
             ClearMineCartSeats();
         }

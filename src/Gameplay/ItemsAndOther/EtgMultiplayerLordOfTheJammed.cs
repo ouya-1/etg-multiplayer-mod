@@ -241,72 +241,79 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         // 状态
         // ------------------------------------------------------------------
-        // ---- 权威（主机）/ 采纳（客户端） ----
-        private byte lotjRunEpoch = 1;            // 主机：本层/本局标识（复位即 +1；0 = 未知，客户端专用）
-        private byte lotjAdoptedEpoch;            // 客户端：已采纳的主机 epoch
-        private byte lotjStaleEpoch;              // 客户端：本端刚复位前的 epoch（之后到达的包一律丢弃）
-        private bool lotjStaleEpochValid;
-        private uint lotjStateRevision;           // 状态包版本号（单调；epoch 变化时客户端归零重算）
-        private bool lotjPresent;                 // 主机：本层"应当有 LotJ"（裁决结果，不是本地对象是否存在）
-        private int lotjPresentFloor = int.MinValue;
+        private sealed class LordOfTheJammedState
+        {
+            // ---- 权威（主机）/ 采纳（客户端） ----
+            public byte RunEpoch = 1;            // 主机：本层/本局标识（复位即 +1；0 = 未知，客户端专用）
+            public byte AdoptedEpoch;            // 客户端：已采纳的主机 epoch
+            public byte StaleEpoch;              // 客户端：本端刚复位前的 epoch（之后到达的包一律丢弃）
+            public bool StaleEpochValid;
+            public uint StateRevision;           // 状态包版本号（单调；epoch 变化时客户端归零重算）
+            public bool Present;                 // 主机：本层"应当有 LotJ"（裁决结果，不是本地对象是否存在）
+            public int PresentFloor = int.MinValue;
+            public bool RunActive;
+            public uint SeenSessionEpoch;
+            public float BroadcastTimer;
+            public string ResetReason = "";
+            public int Logged;
+            public float NextClientTriggerAt;
+            public int LastClientTriggerCurse = int.MinValue;
+            public bool CommandedSpawn;          // 重入闸：这一次 `SpawnCurseReaper` 是我们自己下的命令
+            public long DecisionsTotal;
+            public bool MirrorWasPresent;        // 上一份被采纳的存在位（决定 present=0 时要不要拆实体）
+            public float MirrorCurseMean = -1f;
+            public uint MirrorRevision;
+            public uint MirrorDecisions;
+            public int MirrorReportedFloor;
+            public int MirrorFloor = int.MinValue;
+            public uint PulseSeq;
+
+            // ---- 均值缓存（与 `JammedMeanCurse` 同款：同一 `curseRevision` 内只算一次） ----
+            public int MeanCurse;
+            public long MeanCurseRevision = -1;
+
+            // ---- 只读探针（回答清单里的 A 级争点：原生 prefab 到底带不带 `AIActor`） ----
+            public bool ReaperKindKnown;
+            public int ReaperKindInstance = int.MinValue;
+            public bool ReaperHasAiActor;
+            public bool LocalObjectSeen;
+
+            // ---- 计数（夹具读取） ----
+            public long NativeTriggers;          // 原生触发点被走到的次数（本端 curse≥10 且发生重算）
+            public long VanillaTriggers;         // 会话外/单机放行的原生触发（原版行为一字不改）
+            public long NativeSpawns;            // 主机：原生触发点真的把实体建了出来
+            public long ClientSuppressed;        // 客户端被压掉的本地原生生成
+            public long CommandedSpawns;         // 本模块下命令建出来的本地实体（两端都算）
+            public long SpawnDeferrals;          // 命令生成被原生门禁挡住（房间未就绪），下一拍重试
+            public long SpawnFailures;           // 命令生成抛异常
+            public long Despawns;                // 按主机裁决拆掉的本地实体
+            public long ReplayDespawns;
+            public long PulseSends;
+            public long PulseSkips;
+            public long PulseResends;
+            public long PulsesReceived;          // 主机收到的上报（含重复）
+            public long PulsesRejected;          // 形状/epoch 不符的上报
+            public long StateSends;
+            public long StateSkips;
+            public long StatesReceived;
+            public long StateApplies;            // 存在位**变化**而被采纳的次数
+            public long StateRejects;
+            public long RunsReset;
+            public long ActorHookSeen;           // `OnEnemyEnabled` 里认出 LotJ 的次数（应恒为 0；见探针）
+            public long ReaperPlainProbes;       // 探针：实体**不是** `AIActor`（源码推断的答案）
+            public long ReaperAiActorProbes;     // 探针：实体**是** `AIActor`（清单原判，若出现要重估）
+
+            public readonly List<PendingLotJPulse> PulseOutbox = new List<PendingLotJPulse>();
+        }
+
+        private readonly LordOfTheJammedState lotjState = new LordOfTheJammedState();
         private uint lotjDecisions;               // 主机：裁决次数
-        private bool lotjRunActive;
-        private uint lotjSeenSessionEpoch;
-        private float lotjBroadcastTimer;
-        private string lotjResetReason = "";
-        private int lotjLogged;
-        private float lotjNextClientTriggerAt;
-        private int lotjLastClientTriggerCurse = int.MinValue;
-        private bool lotjCommandedSpawn;          // 重入闸：这一次 `SpawnCurseReaper` 是我们自己下的命令
-        private long lotjDecisionsTotal;
 
         // ---- 客户端镜像 ----
         private bool lotjMirrorPresent;
-        private bool lotjMirrorWasPresent;        // 上一份被采纳的存在位（决定 present=0 时要不要拆实体）
-        private float lotjMirrorCurseMean = -1f;
-        private uint lotjMirrorRevision;
-        private uint lotjMirrorDecisions;
-        private int lotjMirrorReportedFloor;
-        private int lotjMirrorFloor = int.MinValue;
-        private uint lotjPulseSeq;
-
-        // ---- 均值缓存（与 `JammedMeanCurse` 同款：同一 `curseRevision` 内只算一次） ----
-        private int lotjMeanCurse;
-        private long lotjMeanCurseRevision = -1;
-
-        // ---- 只读探针（回答清单里的 A 级争点：原生 prefab 到底带不带 `AIActor`） ----
-        private bool lotjReaperKindKnown;
-        private int lotjReaperKindInstance = int.MinValue;
-        private bool lotjReaperHasAiActor;
-        private bool lotjLocalObjectSeen;
-
-        // ---- 计数（夹具读取） ----
-        private long lotjNativeTriggers;          // 原生触发点被走到的次数（本端 curse≥10 且发生重算）
-        private long lotjVanillaTriggers;         // 会话外/单机放行的原生触发（原版行为一字不改）
         private long lotjHostSummons;             // 主机裁决为"召唤"
         private long lotjDeniedByMean;            // 主机因均值不足拒绝
-        private long lotjNativeSpawns;            // 主机：原生触发点真的把实体建了出来
-        private long lotjClientSuppressed;        // 客户端被压掉的本地原生生成
-        private long lotjCommandedSpawns;         // 本模块下命令建出来的本地实体（两端都算）
-        private long lotjSpawnDeferrals;          // 命令生成被原生门禁挡住（房间未就绪），下一拍重试
-        private long lotjSpawnFailures;           // 命令生成抛异常
-        private long lotjDespawns;                // 按主机裁决拆掉的本地实体
         private long lotjReplaySpawns;            // 客户端按主机状态真的生成了实体
-        private long lotjReplayDespawns;
-        private long lotjPulseSends;
-        private long lotjPulseSkips;
-        private long lotjPulseResends;
-        private long lotjPulsesReceived;          // 主机收到的上报（含重复）
-        private long lotjPulsesRejected;          // 形状/epoch 不符的上报
-        private long lotjStateSends;
-        private long lotjStateSkips;
-        private long lotjStatesReceived;
-        private long lotjStateApplies;            // 存在位**变化**而被采纳的次数
-        private long lotjStateRejects;
-        private long lotjRunsReset;
-        private long lotjActorHookSeen;           // `OnEnemyEnabled` 里认出 LotJ 的次数（应恒为 0；见探针）
-        private long lotjReaperPlainProbes;       // 探针：实体**不是** `AIActor`（源码推断的答案）
-        private long lotjReaperAiActorProbes;     // 探针：实体**是** `AIActor`（清单原判，若出现要重估）
 
         private struct PendingLotJPulse
         {
@@ -314,8 +321,6 @@ namespace EtgMultiplayer
             public float at;
             public int remaining;
         }
-
-        private readonly List<PendingLotJPulse> lotjPulseOutbox = new List<PendingLotJPulse>();
 
         // ------------------------------------------------------------------
         // Harmony 钩子
@@ -355,25 +360,25 @@ namespace EtgMultiplayer
         // 返回 true = 放行（原生继续生成），false = 本模块接管（这一次不生成本地实体）。
         private bool LordOfTheJammedDecideNativeSpawn(Dungeon dungeon)
         {
-            if (lotjCommandedSpawn) return true;              // 本模块自己的命令（见 `LotJSpawnLocalReaper`）
+            if (lotjState.CommandedSpawn) return true;              // 本模块自己的命令（见 `LotJSpawnLocalReaper`）
             if (!sessionStarted || (!hosting && !IsClient))
             {
-                lotjVanillaTriggers++;                        // 单机/会话外：原版行为一字不改
+                lotjState.VanillaTriggers++;                        // 单机/会话外：原版行为一字不改
                 return true;
             }
-            lotjNativeTriggers++;
+            lotjState.NativeTriggers++;
             if (IsClient)
             {
                 // 客户端不自己决定：把"我这里触发了"上报主机，等主机裁决（`MsgLotJState`）。
                 // 均值只打 -1：客户端本地那张 Curse 表只有自己一槽，算出来的"均值"不是裁决
                 // 依据 —— 权威值以主机的 `LOTJ-DECIDE` 与状态包为准（避免诊断里出现两个"mean"）。
                 int clientCurse = LordOfTheJammedLocalCurse();
-                lotjClientSuppressed++;
+                lotjState.ClientSuppressed++;
                 float now = Time.unscaledTime;
-                if (lotjMirrorPresent || (now < lotjNextClientTriggerAt && clientCurse == lotjLastClientTriggerCurse))
+                if (lotjMirrorPresent || (now < lotjState.NextClientTriggerAt && clientCurse == lotjState.LastClientTriggerCurse))
                     return false;
-                lotjNextClientTriggerAt = now + LotJStateInterval;
-                lotjLastClientTriggerCurse = clientCurse;
+                lotjState.NextClientTriggerAt = now + LotJStateInterval;
+                lotjState.LastClientTriggerCurse = clientCurse;
                 LordOfTheJammedSendPulse(clientCurse);
                 LordOfTheJammedDiagDecide("client-trigger", -1, clientCurse, false);
                 return false;
@@ -400,11 +405,11 @@ namespace EtgMultiplayer
                 // 记账在 `LotJSpawnLocalReaper` 里，这里不重复。
                 return;
             }
-            lotjNativeSpawns++;
-            if (lotjPresent) return;
-            lotjPresent = true;
-            lotjPresentFloor = hostFloorCounter;
-            lotjStateRevision++;
+            lotjState.NativeSpawns++;
+            if (lotjState.Present) return;
+            lotjState.Present = true;
+            lotjState.PresentFloor = hostFloorCounter;
+            lotjState.StateRevision++;
             LordOfTheJammedDiagState("native");
             BroadcastLordOfTheJammedState();
         }
@@ -434,24 +439,24 @@ namespace EtgMultiplayer
             PlayerController best = gm != null ? gm.BestActivePlayer : null;
             if (dungeon == null || best == null || best.CurrentRoom == null)
             {
-                lotjSpawnDeferrals++;    // 原生同样的门禁（`Dungeon.cs:2419`）：下一拍重试
+                lotjState.SpawnDeferrals++;    // 原生同样的门禁（`Dungeon.cs:2419`）：下一拍重试
                 return false;
             }
-            lotjCommandedSpawn = true;
+            lotjState.CommandedSpawn = true;
             try { dungeon.SpawnCurseReaper(); }
             catch (Exception e)
             {
-                lotjSpawnFailures++;
+                lotjState.SpawnFailures++;
                 LogBoth("LOTJ spawn failed (" + source + "): " + e.Message);
                 return false;
             }
-            finally { lotjCommandedSpawn = false; }
+            finally { lotjState.CommandedSpawn = false; }
             if (!dungeon.CurseReaperActive)
             {
-                lotjSpawnFailures++;
+                lotjState.SpawnFailures++;
                 return false;
             }
-            lotjCommandedSpawns++;
+            lotjState.CommandedSpawns++;
             return true;
         }
 
@@ -463,10 +468,10 @@ namespace EtgMultiplayer
             if (reaper != null && reaper.gameObject != null) UnityEngine.Object.Destroy(reaper.gameObject);
             // 层内标志必须一起复位，否则原生 `!CurseReaperActive` 门禁会让本层再也招不出来。
             if (dungeon != null) dungeon.CurseReaperActive = false;
-            lotjDespawns++;
-            if (lotjLogged < 64)
+            lotjState.Despawns++;
+            if (lotjState.Logged < 64)
             {
-                lotjLogged++;
+                lotjState.Logged++;
                 LogBoth("LOTJ-DESPAWN: " + source + " slot=" + mySlot);
             }
             return true;
@@ -477,12 +482,12 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         private int LordOfTheJammedMeanCurse()
         {
-            if (lotjMeanCurseRevision != curseRevision)
+            if (lotjState.MeanCurseRevision != curseRevision)
             {
-                lotjMeanCurseRevision = curseRevision;
-                lotjMeanCurse = AverageCurse();
+                lotjState.MeanCurseRevision = curseRevision;
+                lotjState.MeanCurse = AverageCurse();
             }
-            return lotjMeanCurse;
+            return lotjState.MeanCurse;
         }
 
         private int LordOfTheJammedLocalCurse()
@@ -496,39 +501,39 @@ namespace EtgMultiplayer
         // ------------------------------------------------------------------
         private void LordOfTheJammedSendPulse(int localCurse)
         {
-            if (!IsClient || mySlot == 0 || !sessionStarted) { lotjPulseSkips++; return; }
-            lotjPulseSeq++;
-            byte[] packet = LordOfTheJammedRules.BuildPulsePacket(lotjAdoptedEpoch, lotjPulseSeq,
+            if (!IsClient || mySlot == 0 || !sessionStarted) { lotjState.PulseSkips++; return; }
+            lotjState.PulseSeq++;
+            byte[] packet = LordOfTheJammedRules.BuildPulsePacket(lotjState.AdoptedEpoch, lotjState.PulseSeq,
                 localCurse, myFloor);
             SendWorldPacket(packet, manualPeer);
-            lotjPulseSends++;
+            lotjState.PulseSends++;
             // 有界重发（照 P5-26 `PendingJammedResend` 的做法）：重复包在主机侧幂等。
-            while (lotjPulseOutbox.Count >= LotJPulseResendCapacity) lotjPulseOutbox.RemoveAt(0);
+            while (lotjState.PulseOutbox.Count >= LotJPulseResendCapacity) lotjState.PulseOutbox.RemoveAt(0);
             PendingLotJPulse pending = new PendingLotJPulse();
             pending.packet = packet;
             pending.at = Time.unscaledTime + LotJPulseResendInterval;
             pending.remaining = LotJPulseResendCount;
-            lotjPulseOutbox.Add(pending);
+            lotjState.PulseOutbox.Add(pending);
         }
 
         private void LordOfTheJammedDrainPulses()
         {
-            if (lotjPulseOutbox.Count == 0) return;
+            if (lotjState.PulseOutbox.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = lotjPulseOutbox.Count - 1; i >= 0; i--)
+            for (int i = lotjState.PulseOutbox.Count - 1; i >= 0; i--)
             {
-                PendingLotJPulse pending = lotjPulseOutbox[i];
+                PendingLotJPulse pending = lotjState.PulseOutbox[i];
                 if (now < pending.at) continue;
                 if (pending.remaining <= 0 || pending.packet == null || !sessionStarted)
                 {
-                    lotjPulseOutbox.RemoveAt(i);
+                    lotjState.PulseOutbox.RemoveAt(i);
                     continue;
                 }
                 pending.at = now + LotJPulseResendInterval;
                 pending.remaining--;
                 SendWorldPacket(pending.packet, manualPeer);
-                lotjPulseOutbox[i] = pending;
-                lotjPulseResends++;
+                lotjState.PulseOutbox[i] = pending;
+                lotjState.PulseResends++;
             }
         }
 
@@ -540,17 +545,17 @@ namespace EtgMultiplayer
             int curseMean = LordOfTheJammedMeanCurse();
             bool allow = LordOfTheJammedRules.ShouldSummon(curseMean);
             lotjDecisions++;
-            lotjDecisionsTotal++;
+            lotjState.DecisionsTotal++;
             if (allow)
             {
                 lotjHostSummons++;
                 // 主机自己那一只（失败由 tick 重试）：位置仍由原生算，我们不指定。
                 if (!LordOfTheJammedLocalReaperActive()) LordOfTheJammedSpawnLocalReaper("host-command");
-                if (!lotjPresent)
+                if (!lotjState.Present)
                 {
-                    lotjPresent = true;
-                    lotjPresentFloor = hostFloorCounter;
-                    lotjStateRevision++;
+                    lotjState.Present = true;
+                    lotjState.PresentFloor = hostFloorCounter;
+                    lotjState.StateRevision++;
                     LordOfTheJammedDiagState(source);
                 }
             }
@@ -564,27 +569,27 @@ namespace EtgMultiplayer
 
         private void BroadcastLordOfTheJammedState()
         {
-            if (IsClient || !sessionStarted) { lotjStateSkips++; return; }
-            byte[] packet = LordOfTheJammedRules.BuildStatePacket(lotjRunEpoch, lotjStateRevision,
-                lotjPresent, LordOfTheJammedMeanCurse(), hostFloorCounter, (uint)lotjDecisions);
-            if (BroadcastWorldPacket(packet)) lotjStateSends++;
-            else lotjStateSkips++;
+            if (IsClient || !sessionStarted) { lotjState.StateSkips++; return; }
+            byte[] packet = LordOfTheJammedRules.BuildStatePacket(lotjState.RunEpoch, lotjState.StateRevision,
+                lotjState.Present, LordOfTheJammedMeanCurse(), hostFloorCounter, (uint)lotjDecisions);
+            if (BroadcastWorldPacket(packet)) lotjState.StateSends++;
+            else lotjState.StateSkips++;
         }
 
         // 主机收到上报（槽位取自**这一条连接**的分配结果，不信包内自称）。
         private void HandleLordOfTheJammedPulsePacket(int slot, byte[] data)
         {
-            if (!hosting || slot <= 0) { lotjPulsesRejected++; return; }
-            if (!LordOfTheJammedRules.IsPulseShape(data, ProtocolRevision)) { lotjPulsesRejected++; return; }
+            if (!hosting || slot <= 0) { lotjState.PulsesRejected++; return; }
+            if (!LordOfTheJammedRules.IsPulseShape(data, ProtocolRevision)) { lotjState.PulsesRejected++; return; }
             byte epoch = data[5];
-            if (epoch != 0 && epoch != lotjRunEpoch)
+            if (epoch != 0 && epoch != lotjState.RunEpoch)
             {
                 // 上一层的上报：丢弃，并立刻回播本层状态（上报方会带着新 epoch 重新起算）。
-                lotjPulsesRejected++;
+                lotjState.PulsesRejected++;
                 BroadcastLordOfTheJammedState();
                 return;
             }
-            lotjPulsesReceived++;
+            lotjState.PulsesReceived++;
             int localCurse = data[6];
             uint seq = BitConverter.ToUInt32(data, 8);
             int floor = BitConverter.ToUInt16(data, 12);
@@ -601,50 +606,50 @@ namespace EtgMultiplayer
             if (!LordOfTheJammedRules.IsStateShape(data, ProtocolRevision)
                 || (data[6] & LotJFlagAuthoritative) == 0)
             {
-                lotjStateRejects++;
+                lotjState.StateRejects++;
                 return;
             }
             byte epoch = data[5];
-            if (lotjStaleEpochValid && epoch == lotjStaleEpoch) { lotjStateRejects++; return; }
+            if (lotjState.StaleEpochValid && epoch == lotjState.StaleEpoch) { lotjState.StateRejects++; return; }
             uint revision = BitConverter.ToUInt32(data, 8);
-            if (lotjAdoptedEpoch != 0 && epoch != lotjAdoptedEpoch
-                && unchecked((sbyte)(epoch - lotjAdoptedEpoch)) < 0)
+            if (lotjState.AdoptedEpoch != 0 && epoch != lotjState.AdoptedEpoch
+                && unchecked((sbyte)(epoch - lotjState.AdoptedEpoch)) < 0)
             {
                 // 迟到的上一层包（换层/换局只可能让 epoch 前进，见 `NextLordOfTheJammedEpoch`
                 // 的 255→1 回绕：byte 差的有符号解释对回绕同样成立）⇒ 丢弃，不改镜像。
-                lotjStateRejects++;
+                lotjState.StateRejects++;
                 return;
             }
-            if (epoch != lotjAdoptedEpoch)
+            if (epoch != lotjState.AdoptedEpoch)
             {
-                if (lotjAdoptedEpoch != 0 && lotjLogged < 64)
+                if (lotjState.AdoptedEpoch != 0 && lotjState.Logged < 64)
                 {
-                    lotjLogged++;
-                    LogBoth("LOTJ epoch change " + lotjAdoptedEpoch + " -> " + epoch
-                        + " hint=" + lotjResetReason);
+                    lotjState.Logged++;
+                    LogBoth("LOTJ epoch change " + lotjState.AdoptedEpoch + " -> " + epoch
+                        + " hint=" + lotjState.ResetReason);
                 }
-                lotjAdoptedEpoch = epoch;
-                lotjStaleEpochValid = false;
-                lotjMirrorRevision = 0;
+                lotjState.AdoptedEpoch = epoch;
+                lotjState.StaleEpochValid = false;
+                lotjState.MirrorRevision = 0;
                 lotjMirrorPresent = false;
-                lotjMirrorWasPresent = false;
-                lotjMirrorCurseMean = -1f;
-                lotjMirrorFloor = myFloor;
+                lotjState.MirrorWasPresent = false;
+                lotjState.MirrorCurseMean = -1f;
+                lotjState.MirrorFloor = myFloor;
             }
-            else if (unchecked((int)(revision - lotjMirrorRevision)) <= 0)
+            else if (unchecked((int)(revision - lotjState.MirrorRevision)) <= 0)
             {
-                lotjStateRejects++;      // 旧包（乱序到达）
+                lotjState.StateRejects++;      // 旧包（乱序到达）
                 return;
             }
-            lotjMirrorRevision = revision;
-            lotjStatesReceived++;
+            lotjState.MirrorRevision = revision;
+            lotjState.StatesReceived++;
             bool present = (data[6] & LotJFlagPresent) != 0;
             bool changed = present != lotjMirrorPresent;
             lotjMirrorPresent = present;
-            lotjMirrorCurseMean = BitConverter.ToSingle(data, 16);
-            lotjMirrorDecisions = BitConverter.ToUInt32(data, 20);
-            lotjMirrorReportedFloor = BitConverter.ToUInt16(data, 12);
-            if (changed) lotjStateApplies++;
+            lotjState.MirrorCurseMean = BitConverter.ToSingle(data, 16);
+            lotjState.MirrorDecisions = BitConverter.ToUInt32(data, 20);
+            lotjState.MirrorReportedFloor = BitConverter.ToUInt16(data, 12);
+            if (changed) lotjState.StateApplies++;
             // 幂等：存在位没变时也走一遍（丢包/晚加入/实体建失败时这一拍补建，内部按"是否已有"短路）。
             LordOfTheJammedApplyMirror(changed ? "host" : "host-heartbeat", changed);
         }
@@ -656,11 +661,11 @@ namespace EtgMultiplayer
                 if (!LordOfTheJammedLocalReaperActive() && LordOfTheJammedSpawnLocalReaper(source))
                     lotjReplaySpawns++;
             }
-            else if (lotjMirrorWasPresent && LordOfTheJammedLocalReaperActive())
+            else if (lotjState.MirrorWasPresent && LordOfTheJammedLocalReaperActive())
             {
-                if (LordOfTheJammedDespawnLocal(source)) lotjReplayDespawns++;
+                if (LordOfTheJammedDespawnLocal(source)) lotjState.ReplayDespawns++;
             }
-            lotjMirrorWasPresent = lotjMirrorPresent;
+            lotjState.MirrorWasPresent = lotjMirrorPresent;
             if (announce) LordOfTheJammedDiagState(source);
         }
 
@@ -671,15 +676,15 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted)
             {
-                if (lotjRunActive) ResetLordOfTheJammedState("session ended");
+                if (lotjState.RunActive) ResetLordOfTheJammedState("session ended");
                 return;
             }
-            if (sessionEpoch != lotjSeenSessionEpoch)
+            if (sessionEpoch != lotjState.SeenSessionEpoch)
             {
-                lotjSeenSessionEpoch = sessionEpoch;
+                lotjState.SeenSessionEpoch = sessionEpoch;
                 ResetLordOfTheJammedState("session epoch changed");
             }
-            lotjRunActive = true;
+            lotjState.RunActive = true;
             if (IsClient)
             {
                 LordOfTheJammedDrainPulses();
@@ -690,27 +695,27 @@ namespace EtgMultiplayer
 
         private void TickLordOfTheJammedHost(float dt)
         {
-            lotjBroadcastTimer += dt;
-            if (lotjBroadcastTimer >= LotJStateInterval)
+            lotjState.BroadcastTimer += dt;
+            if (lotjState.BroadcastTimer >= LotJStateInterval)
             {
-                lotjBroadcastTimer = 0f;
+                lotjState.BroadcastTimer = 0f;
                 BroadcastLordOfTheJammedState();
             }
             // 实体缺席就补（生成失败/被别的系统拆掉）：存在的判据仍是原生的层内标志。
-            if (lotjPresent && !LordOfTheJammedLocalReaperActive()) LordOfTheJammedSpawnLocalReaper("host-retry");
+            if (lotjState.Present && !LordOfTheJammedLocalReaperActive()) LordOfTheJammedSpawnLocalReaper("host-retry");
             LordOfTheJammedProbeReaper();
         }
 
         private void TickLordOfTheJammedClient(float dt)
         {
-            if (myFloor != lotjMirrorFloor)
+            if (myFloor != lotjState.MirrorFloor)
             {
                 // 换层：镜像归零（新的 `Dungeon` 实例的 `CurseReaperActive` 也是 false，实体随场景
                 // 销毁——与原生一致）。这里**不销毁任何东西**：旧层的东西已经不存在了。
-                lotjMirrorFloor = myFloor;
+                lotjState.MirrorFloor = myFloor;
                 lotjMirrorPresent = false;
-                lotjMirrorWasPresent = false;
-                lotjMirrorCurseMean = -1f;
+                lotjState.MirrorWasPresent = false;
+                lotjState.MirrorCurseMean = -1f;
             }
             if (lotjMirrorPresent && !LordOfTheJammedLocalReaperActive()
                 && LordOfTheJammedSpawnLocalReaper("client-retry")) lotjReplaySpawns++;
@@ -722,39 +727,39 @@ namespace EtgMultiplayer
         // `Dungeon` 自带 `CurseReaperActive = false`（原生语义），这里再动一手只会误伤。
         private void ResetLordOfTheJammedState(string reason)
         {
-            lotjResetReason = reason;
-            lotjNextClientTriggerAt = 0f;
-            lotjLastClientTriggerCurse = int.MinValue;
-            lotjPulseOutbox.Clear();
-            lotjStateRevision = 0;
+            lotjState.ResetReason = reason;
+            lotjState.NextClientTriggerAt = 0f;
+            lotjState.LastClientTriggerCurse = int.MinValue;
+            lotjState.PulseOutbox.Clear();
+            lotjState.StateRevision = 0;
             lotjDecisions = 0;
-            lotjBroadcastTimer = 0f;
-            lotjRunActive = false;
+            lotjState.BroadcastTimer = 0f;
+            lotjState.RunActive = false;
             if (IsClient)
             {
-                lotjStaleEpoch = lotjAdoptedEpoch;
-                lotjStaleEpochValid = lotjAdoptedEpoch != 0;
-                lotjAdoptedEpoch = 0;
-                lotjMirrorRevision = 0;
+                lotjState.StaleEpoch = lotjState.AdoptedEpoch;
+                lotjState.StaleEpochValid = lotjState.AdoptedEpoch != 0;
+                lotjState.AdoptedEpoch = 0;
+                lotjState.MirrorRevision = 0;
                 lotjMirrorPresent = false;
-                lotjMirrorWasPresent = false;
-                lotjMirrorCurseMean = -1f;
-                lotjMirrorDecisions = 0;
-                lotjMirrorReportedFloor = 0;
-                lotjMirrorFloor = myFloor;
+                lotjState.MirrorWasPresent = false;
+                lotjState.MirrorCurseMean = -1f;
+                lotjState.MirrorDecisions = 0;
+                lotjState.MirrorReportedFloor = 0;
+                lotjState.MirrorFloor = myFloor;
             }
             else
             {
-                lotjPresent = false;
-                lotjPresentFloor = int.MinValue;
-                lotjRunEpoch = NextLordOfTheJammedEpoch(lotjRunEpoch);
+                lotjState.Present = false;
+                lotjState.PresentFloor = int.MinValue;
+                lotjState.RunEpoch = NextLordOfTheJammedEpoch(lotjState.RunEpoch);
             }
-            lotjRunsReset++;
-            if (lotjLogged < 64)
+            lotjState.RunsReset++;
+            if (lotjState.Logged < 64)
             {
-                lotjLogged++;
+                lotjState.Logged++;
                 LogBoth("LOTJ-RESET: " + reason + " role=" + (IsClient ? "client" : "host")
-                    + " epoch=" + lotjRunEpoch);
+                    + " epoch=" + lotjState.RunEpoch);
             }
         }
 
@@ -774,18 +779,18 @@ namespace EtgMultiplayer
             SuperReaperController reaper = SuperReaperController.Instance;
             if (reaper == null)
             {
-                lotjLocalObjectSeen = false;
+                lotjState.LocalObjectSeen = false;
                 return;
             }
-            lotjLocalObjectSeen = true;
+            lotjState.LocalObjectSeen = true;
             int instance = reaper.gameObject != null ? reaper.gameObject.GetInstanceID() : 0;
-            if (lotjReaperKindKnown && lotjReaperKindInstance == instance) return;
-            lotjReaperKindKnown = true;
-            lotjReaperKindInstance = instance;
+            if (lotjState.ReaperKindKnown && lotjState.ReaperKindInstance == instance) return;
+            lotjState.ReaperKindKnown = true;
+            lotjState.ReaperKindInstance = instance;
             bool hasActor = reaper.GetComponent<AIActor>() != null;
-            lotjReaperHasAiActor = hasActor;
-            if (hasActor) lotjReaperAiActorProbes++;
-            else lotjReaperPlainProbes++;
+            lotjState.ReaperHasAiActor = hasActor;
+            if (hasActor) lotjState.ReaperAiActorProbes++;
+            else lotjState.ReaperPlainProbes++;
             LogBoth("LOTJ-PROBE: aiActor=" + (hasActor ? 1 : 0) + " slot=" + mySlot
                 + " floor=" + (IsClient ? myFloor : hostFloorCounter)
                 + " role=" + (IsClient ? "client" : "host"));
@@ -795,7 +800,7 @@ namespace EtgMultiplayer
         //   LOTJ: state=<0/1> curseMean=<v> slot=<n> floor=<f> role=<host/client> src=<...>
         private void LordOfTheJammedDiagState(string source)
         {
-            bool present = IsClient ? lotjMirrorPresent : lotjPresent;
+            bool present = IsClient ? lotjMirrorPresent : lotjState.Present;
             LogBoth("LOTJ: state=" + (present ? 1 : 0)
                 + " curseMean=" + LordOfTheJammedDiagMean().ToString(CultureInfo.InvariantCulture)
                 + " slot=" + mySlot
@@ -808,7 +813,7 @@ namespace EtgMultiplayer
         // 算出来的"均值"没有意义）。`-1` = 还不知道。
         private int LordOfTheJammedDiagMean()
         {
-            if (IsClient) return (int)Mathf.Round(lotjMirrorCurseMean);
+            if (IsClient) return (int)Mathf.Round(lotjState.MirrorCurseMean);
             return LordOfTheJammedMeanCurse();
         }
 
@@ -825,39 +830,39 @@ namespace EtgMultiplayer
         private string DescribeLordOfTheJammed()
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append(IsClient ? (lotjMirrorPresent ? "on" : "off") : (lotjPresent ? "on" : "off"))
-                .Append(":trig=").Append(lotjNativeTriggers)
+            sb.Append(IsClient ? (lotjMirrorPresent ? "on" : "off") : (lotjState.Present ? "on" : "off"))
+                .Append(":trig=").Append(lotjState.NativeTriggers)
                 .Append(":sum=").Append(lotjHostSummons)
                 .Append(":deny=").Append(lotjDeniedByMean)
-                .Append(":ns=").Append(lotjNativeSpawns)
-                .Append(":csup=").Append(lotjClientSuppressed)
-                .Append(":cmd=").Append(lotjCommandedSpawns)
+                .Append(":ns=").Append(lotjState.NativeSpawns)
+                .Append(":csup=").Append(lotjState.ClientSuppressed)
+                .Append(":cmd=").Append(lotjState.CommandedSpawns)
                 .Append(":rsp=").Append(lotjReplaySpawns);
-            if (lotjReplayDespawns > 0) sb.Append(":rdsp=").Append(lotjReplayDespawns);
-            if (lotjDespawns > 0) sb.Append(":dsp=").Append(lotjDespawns);
-            if (lotjSpawnDeferrals > 0) sb.Append(":def=").Append(lotjSpawnDeferrals);
-            if (lotjSpawnFailures > 0) sb.Append(":fail=").Append(lotjSpawnFailures);
-            if (lotjVanillaTriggers > 0) sb.Append(":van=").Append(lotjVanillaTriggers);
-            sb.Append(":tx=").Append(lotjStateSends).Append('/').Append(lotjPulseSends);
-            if (lotjPulseResends > 0) sb.Append(":re").Append(lotjPulseResends);
-            if (lotjStateSkips > 0 || lotjPulseSkips > 0)
-                sb.Append(":ns2=").Append(lotjStateSkips).Append('/').Append(lotjPulseSkips);
+            if (lotjState.ReplayDespawns > 0) sb.Append(":rdsp=").Append(lotjState.ReplayDespawns);
+            if (lotjState.Despawns > 0) sb.Append(":dsp=").Append(lotjState.Despawns);
+            if (lotjState.SpawnDeferrals > 0) sb.Append(":def=").Append(lotjState.SpawnDeferrals);
+            if (lotjState.SpawnFailures > 0) sb.Append(":fail=").Append(lotjState.SpawnFailures);
+            if (lotjState.VanillaTriggers > 0) sb.Append(":van=").Append(lotjState.VanillaTriggers);
+            sb.Append(":tx=").Append(lotjState.StateSends).Append('/').Append(lotjState.PulseSends);
+            if (lotjState.PulseResends > 0) sb.Append(":re").Append(lotjState.PulseResends);
+            if (lotjState.StateSkips > 0 || lotjState.PulseSkips > 0)
+                sb.Append(":ns2=").Append(lotjState.StateSkips).Append('/').Append(lotjState.PulseSkips);
             if (IsClient)
-                sb.Append(":rx=").Append(lotjStatesReceived).Append(":app=").Append(lotjStateApplies)
-                    .Append(":fl=").Append(lotjMirrorFloor).Append(":rf=").Append(lotjMirrorReportedFloor)
-                    .Append(":md=").Append(lotjMirrorDecisions);
-            else if (lotjPulsesReceived > 0 || lotjPulsesRejected > 0)
-                sb.Append(":rx=").Append(lotjPulsesReceived).Append(":rej=").Append(lotjPulsesRejected);
-            if (lotjStateRejects > 0) sb.Append(":srej=").Append(lotjStateRejects);
-            if (lotjActorHookSeen > 0) sb.Append(":hook=").Append(lotjActorHookSeen);
-            sb.Append(":probe=").Append(lotjReaperPlainProbes).Append('/').Append(lotjReaperAiActorProbes);
-            if (lotjReaperKindKnown) sb.Append(":aiactor=").Append(lotjReaperHasAiActor ? 1 : 0);
-            sb.Append(":obj=").Append(lotjLocalObjectSeen ? 1 : 0);
+                sb.Append(":rx=").Append(lotjState.StatesReceived).Append(":app=").Append(lotjState.StateApplies)
+                    .Append(":fl=").Append(lotjState.MirrorFloor).Append(":rf=").Append(lotjState.MirrorReportedFloor)
+                    .Append(":md=").Append(lotjState.MirrorDecisions);
+            else if (lotjState.PulsesReceived > 0 || lotjState.PulsesRejected > 0)
+                sb.Append(":rx=").Append(lotjState.PulsesReceived).Append(":rej=").Append(lotjState.PulsesRejected);
+            if (lotjState.StateRejects > 0) sb.Append(":srej=").Append(lotjState.StateRejects);
+            if (lotjState.ActorHookSeen > 0) sb.Append(":hook=").Append(lotjState.ActorHookSeen);
+            sb.Append(":probe=").Append(lotjState.ReaperPlainProbes).Append('/').Append(lotjState.ReaperAiActorProbes);
+            if (lotjState.ReaperKindKnown) sb.Append(":aiactor=").Append(lotjState.ReaperHasAiActor ? 1 : 0);
+            sb.Append(":obj=").Append(lotjState.LocalObjectSeen ? 1 : 0);
             sb.Append(":avg").Append(IsClient ? LordOfTheJammedDiagMean() : LordOfTheJammedMeanCurse())
-                .Append(":d=").Append(lotjDecisionsTotal)
-                .Append(":e=").Append(lotjRunEpoch).Append(":rst=").Append(lotjRunsReset);
-            if (lotjPresentFloor != int.MinValue) sb.Append(":pf=").Append(lotjPresentFloor);
-            if (!string.IsNullOrEmpty(lotjResetReason)) sb.Append(":why=").Append(lotjResetReason);
+                .Append(":d=").Append(lotjState.DecisionsTotal)
+                .Append(":e=").Append(lotjState.RunEpoch).Append(":rst=").Append(lotjState.RunsReset);
+            if (lotjState.PresentFloor != int.MinValue) sb.Append(":pf=").Append(lotjState.PresentFloor);
+            if (!string.IsNullOrEmpty(lotjState.ResetReason)) sb.Append(":why=").Append(lotjState.ResetReason);
             return sb.ToString();
         }
 
@@ -868,11 +873,11 @@ namespace EtgMultiplayer
         // "边界在哪"这件事在代码里可读，而不是依赖"恰好进不来"。
         private void NoteLordOfTheJammedActor(AIActor actor)
         {
-            lotjActorHookSeen++;
+            lotjState.ActorHookSeen++;
             LordOfTheJammedProbeReaper();
-            if (lotjLogged < 64)
+            if (lotjState.Logged < 64)
             {
-                lotjLogged++;
+                lotjState.Logged++;
                 LogBoth("LOTJ-ENEMYHOOK: recognized local reaper actor (slot=" + mySlot + ")");
             }
         }
@@ -890,12 +895,12 @@ namespace EtgMultiplayer
 
         public byte[] LordOfTheJammedPulsePacketForTest(int localCurse, int floor)
         {
-            return LordOfTheJammedRules.BuildPulsePacket(lotjAdoptedEpoch, lotjPulseSeq + 1, localCurse, floor);
+            return LordOfTheJammedRules.BuildPulsePacket(lotjState.AdoptedEpoch, lotjState.PulseSeq + 1, localCurse, floor);
         }
 
         public byte[] LordOfTheJammedStatePacketForTest(bool present, float curseMean, int floor)
         {
-            return LordOfTheJammedRules.BuildStatePacket(lotjRunEpoch, lotjStateRevision + 1, present,
+            return LordOfTheJammedRules.BuildStatePacket(lotjState.RunEpoch, lotjState.StateRevision + 1, present,
                 curseMean, floor, lotjDecisions);
         }
 
@@ -911,14 +916,14 @@ namespace EtgMultiplayer
 
         public int LordOfTheJammedPresentForTest()
         {
-            return (IsClient ? lotjMirrorPresent : lotjPresent) ? 1 : 0;
+            return (IsClient ? lotjMirrorPresent : lotjState.Present) ? 1 : 0;
         }
 
         public int LordOfTheJammedFlavorForTest()
         {
             // 1 = 实体带 `AIActor`（会被 `OnEnemyEnabled` 看到），0 = 不带（源码推断），-1 = 还没探过。
-            if (!lotjReaperKindKnown) return -1;
-            return lotjReaperHasAiActor ? 1 : 0;
+            if (!lotjState.ReaperKindKnown) return -1;
+            return lotjState.ReaperHasAiActor ? 1 : 0;
         }
 
         public void LordOfTheJammedTickForTest(float dt) { TickLordOfTheJammed(dt); }

@@ -155,30 +155,93 @@ namespace EtgMultiplayer
         private byte settlementMissingSlots;
         // 没确认最终状态的座位（诊断与证据；线上凭完整性标志即可）。
         private byte settlementUnconfirmedSlots;
-        private long settlementUnconfirmedFreezes;
-        private float settlementDrainStarted = -1f;
-        private long settlementAckIdMismatch;
-        // 冻结时仍有未定事务（已接纳但没落地）的结算次数——"标不完整"这件事本身要可数。
-        private long settlementIncompleteFreezes;
+        private sealed class ScoreboardState
+        {
+            internal long settlementUnconfirmedFreezes;
+            internal float settlementDrainStarted = -1f;
+            internal long settlementAckIdMismatch;
+            // 冻结时仍有未定事务（已接纳但没落地）的结算次数——"标不完整"这件事本身要可数。
+            internal long settlementIncompleteFreezes;
+            internal readonly HashSet<Guid> settlementAcknowledged = new HashSet<Guid>();
+            internal bool settlementDeathRecorded;
+            internal uint closingStatsRevision;
+            internal long settlementAckMismatch, settlementChecksumRejected, settlementProtocolRejected;
+            internal float closingStableSince = -1f;
+            internal float settlementSendTimer;
+            internal float finalReadySendTimer;
+            internal long settlementViewModelBuilds;
+            internal long settlementViewModelDraws;
+            internal float runStartUnscaled = -1f;
+            internal bool nativeSkinResolved;
+            // 角色头像：游戏 UI 里每个角色都有一张 `talking_bar_character_window_<角色>_001`。
+            // 卡片上那个位置就放这个（参考图里是角色立绘，我们没有立绘，用游戏自己的角色图）。
+            internal readonly Dictionary<int, Texture> nativePortraits = new Dictionary<int, Texture>();
+            internal readonly Dictionary<int, Rect> nativePortraitUvs = new Dictionary<int, Rect>();
+            internal readonly Dictionary<int, SettlementPortrait> settlementPortraits =
+                new Dictionary<int, SettlementPortrait>();
+
+            internal int nativeFontSize = 16;
+
+            internal GUIStyle settlementTitleStyle;
+            internal GUIStyle settlementHeadStyle;
+            internal GUIStyle settlementCellStyle;
+            internal GUIStyle settlementNameStyle;
+            // 保留旧style夹具直接检查的单行裁剪状态；团队页使用UiTheme，不消费此字段。
+            internal bool settlementPanelTextWrapFree;
+
+            // 计划 14.3.5：冻结之后"需要补正就发显式新 revision"。
+            //
+            // 什么算需要补正：冻结时那一批**已接纳但没落地**的事务（计划 14.3.4 的有限期限把它们留在
+            // 了表外，表头因此标了"不完整"）后来真的落地了——权威端的切口因此前进。这时不去改那张
+            // 冻结表，而是**再冻一次**（新的 settlementId/冻结拍/切口/revision/校验和），把新版广播出去。
+            //
+            // 只在"确实前进过"时发一次：`settlementCorrectionCut` 记住上一次发布时的切口，避免同一批
+            // 落地反复重发；补正次数、被补上的事务数都记在计数里，夹具可以断言"补正是显式的、有界的"。
+            internal long settlementCorrectionsSent;
+            internal long settlementCorrectionsApplied;
+            internal long settlementCorrectionEvents;
+            internal long settlementCorrectionCut = -1;
+            internal bool settlementCorrectionPublished;
+            internal float settlementCorrectionResendUntil = -1f;
+            internal long settlementCorrectionResends;
+
+            // 客户端按记录中的完整房间键归并。零号桶含所有未单列的房间；个人份额不是团队总数。
+            internal readonly Dictionary<string, RoomLedgerEntry> remoteRoomLedger =
+                new Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
+            internal readonly List<string> remoteRoomOrder = new List<string>();
+            internal long remoteRoomLedgerRevision = -1;
+            internal readonly HashSet<int> settlementIconMissing = new HashSet<int>();
+            internal readonly HashSet<int> settlementIconDiagLogged = new HashSet<int>();
+            internal GameObject settlementIconStage;
+            internal Camera settlementIconCamera;
+            internal Material settlementIconDisplayMaterial;
+            internal long settlementIconNativeRenders;
+            internal long settlementIconNativeRenderFailures;
+            internal long settlementIconMaterialNormalizations;
+
+            // P5-27（用户要求 2026-09-20）：结算页的字号也必须随分辨率走。
+            // 原先 `title=20 / head=13 / cell=14 / pickupName=9` 是**写死**的，而且标题那行还把刚取到的
+            // 原生字号立刻覆盖掉（旧 :3051-3052 相邻两行自相矛盾）。这里统一按屏幕高度缩放，并缓存上次的
+            // 比例 —— 分辨率变化时把已建好的样式置空，让它们按新比例重建。
+            internal float settlementPanelScale = -1f;
+
+            internal Dictionary<int, GUIStyle> settlementCardCellStyles;
+            internal GUIStyle settlementPickupNameStyle;
+        }
+
+        private readonly ScoreboardState scoreboardState = new ScoreboardState();
         private readonly Dictionary<int, PlayerRunStats> settlementStats = new Dictionary<int, PlayerRunStats>();
         private readonly Dictionary<int, Guid> settlementIdentities = new Dictionary<int, Guid>();
         private readonly Dictionary<int, uint> finalReadyVitals = new Dictionary<int, uint>();
-        private readonly HashSet<Guid> settlementAcknowledged = new HashSet<Guid>();
         private bool settlementPending;
         private bool settlementFinalized;
         private bool settlementVisible;
-        private bool settlementDeathRecorded;
         private bool nativeDeathPageOwnsSettlement;
         private byte settlementReason;
         private byte settlementConnectedMask;
         private uint settlementRevision;
-        private uint closingStatsRevision;
         // R11（计划 14.3.3）：冻结记录集的校验和，以及两侧各自拒绝/不一致的计数。
         private uint settlementChecksum;
-        private long settlementAckMismatch, settlementChecksumRejected, settlementProtocolRejected;
-        private float closingStableSince = -1f;
-        private float settlementSendTimer;
-        private float finalReadySendTimer;
         private byte[] finalSettlementPacket;
         // ---- R12（计划 14.4）结算视图：view-model 只在一组输入变化时重建 ----
         // 输入 = 冻结表 revision/是否已冻结、页签、排序键与方向、选中的玩家、窗口宽度档、
@@ -260,13 +323,10 @@ namespace EtgMultiplayer
         }
 
         private SettlementViewModel settlementView;
-        private long settlementViewModelBuilds;
-        private long settlementViewModelDraws;
         private int settlementTab;
         private int settlementSort;
         private bool settlementSortDescending;
         private int settlementSelectedSlot = -1;
-        private float runStartUnscaled = -1f;
         private const int SettlementSortCount = 6;   // slot/伤害/击杀/承伤/倒地/救援
 
         private static string SettlementTabName(int tab)
@@ -285,22 +345,15 @@ namespace EtgMultiplayer
         {
             if (settlementFinalized) return settlementDurationSeconds;
             if (!sessionStarted) return -1f;
-            float start = runStartUnscaled;
-            if (start < 0f && settlementDrainStarted > 0f) start = settlementDrainStarted;
+            float start = scoreboardState.runStartUnscaled;
+            if (start < 0f && scoreboardState.settlementDrainStarted > 0f) start = scoreboardState.settlementDrainStarted;
             return start < 0f ? -1f : Mathf.Max(0f, Time.unscaledTime - start);
         }
-        private bool nativeSkinResolved;
-        // 角色头像：游戏 UI 里每个角色都有一张 `talking_bar_character_window_<角色>_001`。
-        // 卡片上那个位置就放这个（参考图里是角色立绘，我们没有立绘，用游戏自己的角色图）。
-        private readonly Dictionary<int, Texture> nativePortraits = new Dictionary<int, Texture>();
-        private readonly Dictionary<int, Rect> nativePortraitUvs = new Dictionary<int, Rect>();
         private sealed class SettlementPortrait
         {
             public Texture texture;
             public Rect uv;
         }
-        private readonly Dictionary<int, SettlementPortrait> settlementPortraits =
-            new Dictionary<int, SettlementPortrait>();
 
         private static string NativeWinPortraitName(PlayableCharacters character)
         {
@@ -328,8 +381,8 @@ namespace EtgMultiplayer
                     : BraveResources.Load(resourceName, ".png") as Texture;
                 if (resource != null)
                 {
-                    nativePortraits[character] = resource;
-                    nativePortraitUvs[character] = new Rect(0f, 0f, 1f, 1f);
+                    scoreboardState.nativePortraits[character] = resource;
+                    scoreboardState.nativePortraitUvs[character] = new Rect(0f, 0f, 1f, 1f);
                     continue;
                 }
                 string key = NativePortraitName((PlayableCharacters)character);
@@ -344,8 +397,8 @@ namespace EtgMultiplayer
                     found = TryResolveDeathAtlasSprite(deathKey, ref texture, ref uv);
                 if (found)
                 {
-                    nativePortraits[character] = texture;
-                    nativePortraitUvs[character] = uv;
+                    scoreboardState.nativePortraits[character] = texture;
+                    scoreboardState.nativePortraitUvs[character] = uv;
                 }
             }
         }
@@ -418,7 +471,7 @@ namespace EtgMultiplayer
 
         private void CaptureSettlementPortraits()
         {
-            settlementPortraits.Clear();
+            scoreboardState.settlementPortraits.Clear();
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 tk2dBaseSprite body = null;
@@ -436,11 +489,11 @@ namespace EtgMultiplayer
                     Texture texture;
                     Rect uv;
                     if (!TryMakePortrait(body, out texture, out uv)) continue;
-                    settlementPortraits[slot] = new SettlementPortrait { texture = texture, uv = uv };
+                    scoreboardState.settlementPortraits[slot] = new SettlementPortrait { texture = texture, uv = uv };
                 }
                 catch (Exception) { }
             }
-            LogBoth("Settlement portraits captured: " + settlementPortraits.Count + "/" + (MaxPeers + 1));
+            LogBoth("Settlement portraits captured: " + scoreboardState.settlementPortraits.Count + "/" + (MaxPeers + 1));
         }
 
         private bool TryResolveBodyPortrait(int slot, out Texture texture, out Rect uv)
@@ -448,7 +501,7 @@ namespace EtgMultiplayer
             texture = null;
             uv = new Rect(0f, 0f, 1f, 1f);
             SettlementPortrait cached;
-            if (settlementPortraits.TryGetValue(slot, out cached) && cached != null
+            if (scoreboardState.settlementPortraits.TryGetValue(slot, out cached) && cached != null
                 && cached.texture != null)
             {
                 texture = cached.texture;
@@ -493,8 +546,8 @@ namespace EtgMultiplayer
             }
             // 完整胜利插画/原版头像优先；它们不会因为死亡后角色对象被隐藏而变透明。
             if (stats != null && stats.character != 255
-                && nativePortraits.TryGetValue(stats.character, out texture) && texture != null
-                && nativePortraitUvs.TryGetValue(stats.character, out uv))
+                && scoreboardState.nativePortraits.TryGetValue(stats.character, out texture) && texture != null
+                && scoreboardState.nativePortraitUvs.TryGetValue(stats.character, out uv))
             {
                 Color before = GUI.color;
                 GUI.color = Color.white;
@@ -529,8 +582,8 @@ namespace EtgMultiplayer
         }
         private void ResolveNativeSkin()
         {
-            if (nativeSkinResolved) return;
-            nativeSkinResolved = true;
+            if (scoreboardState.nativeSkinResolved) return;
+            scoreboardState.nativeSkinResolved = true;
             string report = "";
             try
             {
@@ -545,8 +598,8 @@ namespace EtgMultiplayer
                     }
                 if (font != null && font.Material != null && font.Material.mainTexture != null)
                 {
-                    nativeFontSize = font.FontSize > 0 ? font.FontSize : 16;
-                    report += "font=" + font.name + "(" + nativeFontSize + ")";
+                    scoreboardState.nativeFontSize = font.FontSize > 0 ? font.FontSize : 16;
+                    report += "font=" + font.name + "(" + scoreboardState.nativeFontSize + ")";
                 }
                 else report += "font=none";
                 dfAtlas atlas = null;
@@ -562,8 +615,6 @@ namespace EtgMultiplayer
             catch (Exception e) { report += " error=" + e.GetType().Name; }
             LogBoth("Settlement native skin: " + report);
         }
-
-        private int nativeFontSize = 16;
 
         private static bool TryResolveAtlasSprite(dfAtlas atlas, string name, ref Texture texture, ref Rect uv)
         {
@@ -584,13 +635,6 @@ namespace EtgMultiplayer
             }
             catch (Exception) { return false; }
         }
-
-        private GUIStyle settlementTitleStyle;
-        private GUIStyle settlementHeadStyle;
-        private GUIStyle settlementCellStyle;
-        private GUIStyle settlementNameStyle;
-        // 保留旧style夹具直接检查的单行裁剪状态；团队页使用UiTheme，不消费此字段。
-        private bool settlementPanelTextWrapFree;
 
         private bool RosterAllDead()
         {
@@ -628,7 +672,7 @@ namespace EtgMultiplayer
             settlementVisible = !nativeDeathPageOwnsSettlement;
             panelOpen = false;
             settlementReason = reason;
-            closingStableSince = -1f;
+            scoreboardState.closingStableSince = -1f;
             finalReadyVitals.Clear();
             rescueChannels.Clear();
             // R12（计划 14.3.3）：Begin 现在就记下这一份结算的**身份**与它冻结时的会话状态：
@@ -637,7 +681,7 @@ namespace EtgMultiplayer
             settlementId = Guid.NewGuid();
             settlementBranch = runBranchId;
             settlementMembershipRevision = rosterRevision;
-            settlementDrainStarted = Time.unscaledTime;
+            scoreboardState.settlementDrainStarted = Time.unscaledTime;
             settlementIntegrity = 0;
             settlementIncompleteBacklog = 0;
             LogBoth("Settlement begin: id=" + settlementId.ToString("N") + " branch="
@@ -718,7 +762,7 @@ namespace EtgMultiplayer
             if (finalReadyVitals.TryGetValue(peer.assignedSlot, out previous)
                 && unchecked((int)(sequence - previous)) <= 0) return;
             finalReadyVitals[peer.assignedSlot] = sequence;
-            closingStableSince = -1f;
+            scoreboardState.closingStableSince = -1f;
         }
 
         private void FreezeSettlement()
@@ -739,8 +783,8 @@ namespace EtgMultiplayer
             settlementFreezeTick = sessionTick;
             settlementCommitCut = appliedHitOrdinal;
             settlementIntegrity = SettlementIntegrityNow(out settlementIncompleteBacklog);
-            if ((settlementIntegrity & SettlementIntegrityBacklogHeld) != 0) settlementIncompleteFreezes++;
-            if ((settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) settlementUnconfirmedFreezes++;
+            if ((settlementIntegrity & SettlementIntegrityBacklogHeld) != 0) scoreboardState.settlementIncompleteFreezes++;
+            if ((settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) scoreboardState.settlementUnconfirmedFreezes++;
             if (settlementId == Guid.Empty) settlementId = Guid.NewGuid();
             if (settlementBranch == Guid.Empty) settlementBranch = runBranchId;
             long queuedBacklog = deferredHostHitCount;
@@ -909,13 +953,13 @@ namespace EtgMultiplayer
             if (!IsClient || packet[7] < 1 || packet[7] > 3 || (packet[12] & ~15) != 0) return;
             if (packet[SettlementProtocolOffset] != ProtocolRevision)
             {
-                settlementProtocolRejected++;
+                scoreboardState.settlementProtocolRejected++;
                 return;
             }
             uint sentChecksum = BitConverter.ToUInt32(packet, SettlementChecksumOffset);
             if (sentChecksum != SettlementChecksum(packet))
             {
-                settlementChecksumRejected++;
+                scoreboardState.settlementChecksumRejected++;
                 LogBoth("Settlement refused: record checksum mismatch (sent=" + sentChecksum
                     + " computed=" + SettlementChecksum(packet) + ")");
                 return;
@@ -958,7 +1002,7 @@ namespace EtgMultiplayer
             if (incoming.Count != 4) return;
             if (finalSettlementPacket != null)
             {
-                settlementCorrectionsApplied++;
+                scoreboardState.settlementCorrectionsApplied++;
                 LogBoth("Settlement correction applied: revision " + settlementRevision + " -> " + revision
                     + " (superseded the frozen table)");
             }
@@ -990,7 +1034,7 @@ namespace EtgMultiplayer
             settlementUnconfirmedSlots = packet[SettlementUnconfirmedOffset];
             settlementMissingSlots = packet[SettlementMissingOffset];
             finalSettlementPacket = packet;
-            remoteRoomLedgerRevision = -1; // 不同局可能复用同一版号；只在真正接纳新表后失效。
+            scoreboardState.remoteRoomLedgerRevision = -1; // 不同局可能复用同一版号；只在真正接纳新表后失效。
             SendSettlementAck();
             if (settlementReason == 2) ReceiveHostVictoryOutcome();
             else ApplyReceivedSettlement();
@@ -1014,13 +1058,13 @@ namespace EtgMultiplayer
 
         private void RecordLocalSettlementDeath()
         {
-            if (settlementDeathRecorded || settlementReason != 1) return;
+            if (scoreboardState.settlementDeathRecorded || settlementReason != 1) return;
             if (GameManager.Instance.CurrentLevelOverrideState != GameManager.LevelOverrideState.NONE) return;
             int slot = IsClient ? mySlot : 0;
             if ((settlementConnectedMask & (1 << slot)) == 0
                 || settlementStats[slot].participantId != participantId) return;
             GameStatsManager.Instance.RegisterStatChange(TrackedStats.NUMBER_DEATHS, 1f);
-            settlementDeathRecorded = true;
+            scoreboardState.settlementDeathRecorded = true;
         }
 
         private void SendSettlementAck()
@@ -1043,27 +1087,11 @@ namespace EtgMultiplayer
             SendRunPacket(ack, manualPeer);
         }
 
-        // 计划 14.3.5：冻结之后"需要补正就发显式新 revision"。
-        //
-        // 什么算需要补正：冻结时那一批**已接纳但没落地**的事务（计划 14.3.4 的有限期限把它们留在
-        // 了表外，表头因此标了"不完整"）后来真的落地了——权威端的切口因此前进。这时不去改那张
-        // 冻结表，而是**再冻一次**（新的 settlementId/冻结拍/切口/revision/校验和），把新版广播出去。
-        //
-        // 只在"确实前进过"时发一次：`settlementCorrectionCut` 记住上一次发布时的切口，避免同一批
-        // 落地反复重发；补正次数、被补上的事务数都记在计数里，夹具可以断言"补正是显式的、有界的"。
-        private long settlementCorrectionsSent;
-        private long settlementCorrectionsApplied;
-        private long settlementCorrectionEvents;
-        private long settlementCorrectionCut = -1;
-        private bool settlementCorrectionPublished;
-        private float settlementCorrectionResendUntil = -1f;
-        private long settlementCorrectionResends;
-
         private void MaybePublishSettlementCorrection()
         {
             if (!settlementFinalized || settlementIncompleteBacklog <= 0) return;
             long cut = appliedHitOrdinal;
-            if (settlementCorrectionPublished && cut <= settlementCorrectionCut) return;
+            if (scoreboardState.settlementCorrectionPublished && cut <= scoreboardState.settlementCorrectionCut) return;
             // 只在**这一批已接纳的事务真的落地完了**之后补正一次。第一次实跑是每落地一批就补一次
             // （实测 `20260918-111926-061`：同一秒里发了六张表 revision 455 -> 456 -> 456 …），
             // 而"还有多少没落地"要在整批走完之后才归零——于是发出去的表自己还带着旧的
@@ -1073,15 +1101,15 @@ namespace EtgMultiplayer
             // 顺序很关键：**先**把"这些 ACK 说的是旧表"这件事作废，再让本拍的重发把它送出去。
             // `settlementAcknowledged` 在发布那一刻是满的（实测 `20260918-121101-181`：
             // `peers=3 acked=3`），不清就等于"四个端都确认过了"，补正表永远发不出去。
-            settlementAcknowledged.Clear();
-            settlementCorrectionResendUntil = Time.unscaledTime + 3f;
-            settlementCorrectionPublished = true;
-            settlementCorrectionCut = cut;
-            settlementCorrectionsSent++;
-            settlementCorrectionEvents += landed;
+            scoreboardState.settlementAcknowledged.Clear();
+            scoreboardState.settlementCorrectionResendUntil = Time.unscaledTime + 3f;
+            scoreboardState.settlementCorrectionPublished = true;
+            scoreboardState.settlementCorrectionCut = cut;
+            scoreboardState.settlementCorrectionsSent++;
+            scoreboardState.settlementCorrectionEvents += landed;
             LogBoth("Settlement correction: accepted transactions landed after the freeze - republishing"
                 + " revision " + settlementRevision + " (landed=" + landed + " cut=" + cut
-                + " peers=" + peers.Count + " acked=" + settlementAcknowledged.Count + ")");
+                + " peers=" + peers.Count + " acked=" + scoreboardState.settlementAcknowledged.Count + ")");
             RepublishSettlement();
         }
 
@@ -1090,7 +1118,7 @@ namespace EtgMultiplayer
         {
             settlementIncompleteBacklog = 0;
             settlementIntegrity = SettlementIntegrityNow(out settlementIncompleteBacklog);
-            if ((settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) settlementUnconfirmedFreezes++;
+            if ((settlementIntegrity & SettlementIntegrityUnconfirmedEnds) != 0) scoreboardState.settlementUnconfirmedFreezes++;
             settlementStats.Clear();
             settlementIdentities.Clear();
             settlementConnectedMask = 0;
@@ -1115,13 +1143,13 @@ namespace EtgMultiplayer
             settlementId = Guid.NewGuid();
             settlementFreezeTick = sessionTick;
             settlementCommitCut = appliedHitOrdinal;
-            settlementAcknowledged.Clear();
+            scoreboardState.settlementAcknowledged.Clear();
             // 补正表在 3 秒里每一拍重发一次，让丢包也能补上（表本身是幂等的：同一 revision 再来
             // 一次只会回一个 ACK）。
-            settlementCorrectionResendUntil = Time.unscaledTime + 3f;
+            scoreboardState.settlementCorrectionResendUntil = Time.unscaledTime + 3f;
             finalSettlementPacket = BuildSettlementPacket();
             settlementChecksum = SettlementChecksum(finalSettlementPacket);
-            settlementAckMismatch = 0;
+            scoreboardState.settlementAckMismatch = 0;
         }
 
         private void HandleSettlementAck(byte[] packet, PeerHandle source)
@@ -1131,7 +1159,7 @@ namespace EtgMultiplayer
             uint peerChecksum = BitConverter.ToUInt32(packet, 12);
             if (peerChecksum != settlementChecksum)
             {
-                settlementAckMismatch++;
+                scoreboardState.settlementAckMismatch++;
                 LogBoth("Settlement ACK checksum differs: peer=" + peerChecksum
                     + " mine=" + settlementChecksum);
                 return;
@@ -1143,13 +1171,13 @@ namespace EtgMultiplayer
             long ackCut = BitConverter.ToInt64(packet, SettlementAckCutOffset);
             if (ackId != settlementId || ackBranch != settlementBranch || ackCut != settlementCommitCut)
             {
-                settlementAckIdMismatch++;
+                scoreboardState.settlementAckIdMismatch++;
                 LogBoth("Settlement ACK names another settlement: id=" + ackId.ToString("N")
                     + " branch=" + ackBranch.ToString("N") + " cut=" + ackCut + " mine="
                     + settlementCommitCut);
                 return;
             }
-            if (peers.TryGetValue(source, out peer)) settlementAcknowledged.Add(peer.participantId);
+            if (peers.TryGetValue(source, out peer)) scoreboardState.settlementAcknowledged.Add(peer.participantId);
         }
 
         // 逐端位掩码 → "P3、P4"：说得出"是谁没确认"，而不是只给一个数字（§11.94 实测里客户端
@@ -1198,7 +1226,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted) return;
             TickTerminalCoordination();
-            if (runStartUnscaled < 0f) runStartUnscaled = Time.unscaledTime;
+            if (scoreboardState.runStartUnscaled < 0f) scoreboardState.runStartUnscaled = Time.unscaledTime;
             // 视图（冻结账、参与度、逐槽位卡片数据）**在 tick 里建**，与"面板显不显示"解耦。
             // 之前它只长在绘制路径上：自绘面板一停用，主机这边 `settlementVisible=false`，
             // 视图再也不构建，`CheckRoomLedger` 读到空视图直接 NRE
@@ -1220,10 +1248,10 @@ namespace EtgMultiplayer
                 if ((!settlementPending && terminalSettlementPhase == 0) || settlementFinalized || finalSettlementPacket != null
                     || !LocalVitalsReady()
                     || pendingEnemyHits.Count != 0 || pendingProjectileContacts.Count != 0) return;
-                finalReadySendTimer -= dt;
-                if (finalReadySendTimer <= 0f)
+                scoreboardState.finalReadySendTimer -= dt;
+                if (scoreboardState.finalReadySendTimer <= 0f)
                 {
-                    finalReadySendTimer = 0.15f;
+                    scoreboardState.finalReadySendTimer = 0.15f;
                     byte[] ready = BuildPacket(MsgFinalStatsReady, mySlot, Vector3.zero);
                     WriteSettlementValue(ready, 8, localVitals.sequence);
                     SendRunPacket(ready, manualPeer);
@@ -1237,9 +1265,9 @@ namespace EtgMultiplayer
                 // （它的 checksum 就是四端对账的凭据）；如果冻结之后还有东西真的落地了，就再冻一次、
                 // revision 前进一格、重新校验和、重新广播——接收端按"版本前进"收下新版，旧版作废。
                 MaybePublishSettlementCorrection();
-                settlementSendTimer -= dt;
-                if (settlementSendTimer > 0f) return;
-                settlementSendTimer = 0.35f;
+                scoreboardState.settlementSendTimer -= dt;
+                if (scoreboardState.settlementSendTimer > 0f) return;
+                scoreboardState.settlementSendTimer = 0.35f;
                 List<byte[]> settlementPackets = null;
                 // 补正之后要把**新表**送到每一端：`settlementAcknowledged` 记的是"这一端回过 ACK"，
                 // 但它回的是**旧表**的 ACK——所以补正时这张集合必须清掉（`RepublishSettlement` 里做了），
@@ -1250,8 +1278,8 @@ namespace EtgMultiplayer
                 {
                     if (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
                     // 补正之后的 3 秒里**每一拍都重发**（丢一包也有第二张），之后回到"只发给没 ACK 的"。
-                    bool resend = settlementCorrectionResendUntil > Time.unscaledTime;
-                    if (resend || !settlementAcknowledged.Contains(peer.participantId))
+                    bool resend = scoreboardState.settlementCorrectionResendUntil > Time.unscaledTime;
+                    if (resend || !scoreboardState.settlementAcknowledged.Contains(peer.participantId))
                     {
                         if (settlementPackets == null)
                         {
@@ -1261,7 +1289,7 @@ namespace EtgMultiplayer
                         foreach (byte[] packet in settlementPackets) SendRunPacket(packet, peer.handle);
                         if (hostVictoryOutcomePackets != null)
                             foreach (byte[] outcome in hostVictoryOutcomePackets) SendWorldPacket(outcome, peer.handle);
-                        if (resend) settlementCorrectionResends++;
+                        if (resend) scoreboardState.settlementCorrectionResends++;
                     }
                 }
                 return;
@@ -1275,8 +1303,8 @@ namespace EtgMultiplayer
                 BeginSettlement(1);
             }
             if (!settlementPending) return;
-            if (settlementDrainStarted >= 0f
-                && Time.unscaledTime - settlementDrainStarted >= SettlementClosingSeconds)
+            if (scoreboardState.settlementDrainStarted >= 0f
+                && Time.unscaledTime - scoreboardState.settlementDrainStarted >= SettlementClosingSeconds)
             {
                 FreezeSettlement();
                 return;
@@ -1284,22 +1312,22 @@ namespace EtgMultiplayer
             // R12（计划 14.3.4）：冻结前先给**已接纳**的因果事件一个有限期限落地（命中请求的
             // 延后队列、还没收到确认的那些）。期限之内要等；期限到了就冻结，并把"这份表关于
             // 这些事是不完整的"标在表头上——不当成零，也不无限等。
-            if (closingStatsRevision != statsRevision)
+            if (scoreboardState.closingStatsRevision != statsRevision)
             {
-                closingStatsRevision = statsRevision;
-                closingStableSince = -1f;
+                scoreboardState.closingStatsRevision = statsRevision;
+                scoreboardState.closingStableSince = -1f;
                 return;
             }
             bool drained = SettlementPendingBacklog() == 0;
-            bool drainExpired = settlementDrainStarted >= 0f
-                && Time.unscaledTime - settlementDrainStarted >= SettlementDrainSeconds;
+            bool drainExpired = scoreboardState.settlementDrainStarted >= 0f
+                && Time.unscaledTime - scoreboardState.settlementDrainStarted >= SettlementDrainSeconds;
             if (!FinalReportsReady() || (!drained && !drainExpired))
             {
-                closingStableSince = -1f;
+                scoreboardState.closingStableSince = -1f;
                 return;
             }
-            if (closingStableSince < 0f) closingStableSince = Time.unscaledTime;
-            if (Time.unscaledTime - closingStableSince >= 0.5f) FreezeSettlement();
+            if (scoreboardState.closingStableSince < 0f) scoreboardState.closingStableSince = Time.unscaledTime;
+            if (Time.unscaledTime - scoreboardState.closingStableSince >= 0.5f) FreezeSettlement();
         }
 
         private void HideSettlement()
@@ -1335,12 +1363,12 @@ namespace EtgMultiplayer
             ResetTerminalCoordination();
             ClearSettlementIconCache();
             settlementPending = settlementFinalized = settlementVisible = false;
-            settlementDeathRecorded = false;
+            scoreboardState.settlementDeathRecorded = false;
             // 新一局重新允许显示（这一局是否交棒给原生页由全灭那一刻决定）。
             nativeDeathPageOwnsSettlement = false;
-            settlementPortraits.Clear();
+            scoreboardState.settlementPortraits.Clear();
             settlementReason = settlementConnectedMask = 0;
-            settlementRevision = closingStatsRevision = 0;
+            settlementRevision = scoreboardState.closingStatsRevision = 0;
             settlementId = settlementBranch = Guid.Empty;
             settlementFreezeTick = settlementMembershipRevision = 0;
             settlementCommitCut = settlementIncompleteBacklog = 0;
@@ -1350,15 +1378,15 @@ namespace EtgMultiplayer
             FrozenDifficultyModesMask = 0;
             settlementIntegrity = 0;
             settlementMissingSlots = settlementUnconfirmedSlots = 0;
-            settlementDrainStarted = -1f;
-            closingStableSince = -1f;
-            settlementSendTimer = finalReadySendTimer = 0f;
+            scoreboardState.settlementDrainStarted = -1f;
+            scoreboardState.closingStableSince = -1f;
+            scoreboardState.settlementSendTimer = scoreboardState.finalReadySendTimer = 0f;
             finalSettlementPacket = null;
             settlementStats.Clear();
             settlementIdentities.Clear();
             finalReadyVitals.Clear();
-            settlementAcknowledged.Clear();
-            runStartUnscaled = -1f;
+            scoreboardState.settlementAcknowledged.Clear();
+            scoreboardState.runStartUnscaled = -1f;
             settlementView = null;
             settlementTab = 0;
             settlementSort = 0;
@@ -1384,7 +1412,7 @@ namespace EtgMultiplayer
             var inputs = SettlementViewInputs();
             if (settlementView != null && settlementView.inputs.Equals(inputs)) return;
             settlementView = SettlementBuildView(inputs);
-            settlementViewModelBuilds++;
+            scoreboardState.settlementViewModelBuilds++;
         }
 
         private string SettlementShortName(string name)
@@ -1568,12 +1596,6 @@ namespace EtgMultiplayer
             }
         }
 
-        // 客户端按记录中的完整房间键归并。零号桶含所有未单列的房间；个人份额不是团队总数。
-        private readonly Dictionary<string, RoomLedgerEntry> remoteRoomLedger =
-            new Dictionary<string, RoomLedgerEntry>(StringComparer.Ordinal);
-        private readonly List<string> remoteRoomOrder = new List<string>();
-        private long remoteRoomLedgerRevision = -1;
-
         private bool TryRemoteRoomLedger(out Dictionary<string, RoomLedgerEntry> table,
             out List<string> order)
         {
@@ -1581,16 +1603,16 @@ namespace EtgMultiplayer
             order = null;
             if (!IsClient || !settlementFinalized) return false;
             RebuildRemoteRoomLedger();
-            table = remoteRoomLedger;
-            order = remoteRoomOrder;
-            return remoteRoomLedger.Count > 0;
+            table = scoreboardState.remoteRoomLedger;
+            order = scoreboardState.remoteRoomOrder;
+            return scoreboardState.remoteRoomLedger.Count > 0;
         }
 
         private void RebuildRemoteRoomLedger()
         {
-            if (remoteRoomLedgerRevision == settlementRevision && remoteRoomLedger.Count > 0) return;
-            remoteRoomLedger.Clear();
-            remoteRoomOrder.Clear();
+            if (scoreboardState.remoteRoomLedgerRevision == settlementRevision && scoreboardState.remoteRoomLedger.Count > 0) return;
+            scoreboardState.remoteRoomLedger.Clear();
+            scoreboardState.remoteRoomOrder.Clear();
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 PlayerRunStats stats;
@@ -1603,19 +1625,19 @@ namespace EtgMultiplayer
                     if (share == null || string.IsNullOrEmpty(share.room)) continue;
                     string key = share.wireRoom.Value.ToString("x16");
                     RoomLedgerEntry entry;
-                    if (!remoteRoomLedger.TryGetValue(key, out entry))
+                    if (!scoreboardState.remoteRoomLedger.TryGetValue(key, out entry))
                     {
                         entry = new RoomLedgerEntry();
                         entry.room = share.room;
-                        remoteRoomLedger[key] = entry;
-                        remoteRoomOrder.Add(key);
+                        scoreboardState.remoteRoomLedger[key] = entry;
+                        scoreboardState.remoteRoomOrder.Add(key);
                     }
                     entry.damage += share.damage;
                     entry.kills += share.kills;
                     entry.bosses += share.bosses;
                 }
             }
-            remoteRoomLedgerRevision = settlementRevision;
+            scoreboardState.remoteRoomLedgerRevision = settlementRevision;
         }
 
         // 每人本局的装备 id 列表（枪 + 被动 + 主动），按**身份**存在权威端：结算卡片要用真实图标，
@@ -2029,14 +2051,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, SettlementIcon> settlementIcons = new Dictionary<int, SettlementIcon>();
         private readonly Dictionary<int, SettlementIcon> settlementRuntimeWeaponIcons =
             new Dictionary<int, SettlementIcon>();
-        private readonly HashSet<int> settlementIconMissing = new HashSet<int>();
-        private readonly HashSet<int> settlementIconDiagLogged = new HashSet<int>();
-        private GameObject settlementIconStage;
-        private Camera settlementIconCamera;
-        private Material settlementIconDisplayMaterial;
-        private long settlementIconNativeRenders;
-        private long settlementIconNativeRenderFailures;
-        private long settlementIconMaterialNormalizations;
 
         private static void DestroySettlementTexture(SettlementIcon icon)
         {
@@ -2053,14 +2067,14 @@ namespace EtgMultiplayer
                 if (!settlementIcons.ContainsValue(icon)) DestroySettlementTexture(icon);
             settlementIcons.Clear();
             settlementRuntimeWeaponIcons.Clear();
-            settlementIconMissing.Clear();
-            if (settlementIconStage != null) UnityEngine.Object.Destroy(settlementIconStage);
-            if (settlementIconCamera != null) UnityEngine.Object.Destroy(settlementIconCamera.gameObject);
-            if (settlementIconDisplayMaterial != null)
-                UnityEngine.Object.Destroy(settlementIconDisplayMaterial);
-            settlementIconStage = null;
-            settlementIconCamera = null;
-            settlementIconDisplayMaterial = null;
+            scoreboardState.settlementIconMissing.Clear();
+            if (scoreboardState.settlementIconStage != null) UnityEngine.Object.Destroy(scoreboardState.settlementIconStage);
+            if (scoreboardState.settlementIconCamera != null) UnityEngine.Object.Destroy(scoreboardState.settlementIconCamera.gameObject);
+            if (scoreboardState.settlementIconDisplayMaterial != null)
+                UnityEngine.Object.Destroy(scoreboardState.settlementIconDisplayMaterial);
+            scoreboardState.settlementIconStage = null;
+            scoreboardState.settlementIconCamera = null;
+            scoreboardState.settlementIconDisplayMaterial = null;
         }
 
         private SettlementIcon ResolveRuntimeGunIcon(Gun gun)
@@ -2081,33 +2095,33 @@ namespace EtgMultiplayer
         {
             try
             {
-                if (settlementIconCamera == null)
+                if (scoreboardState.settlementIconCamera == null)
                 {
                     GameObject cameraObject = new GameObject("EtgmSettlementIconCamera");
                     cameraObject.hideFlags = HideFlags.HideAndDontSave;
-                    settlementIconCamera = cameraObject.AddComponent<Camera>();
-                    settlementIconCamera.enabled = false;
-                    settlementIconCamera.orthographic = true;
-                    settlementIconCamera.clearFlags = CameraClearFlags.SolidColor;
-                    settlementIconCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                    settlementIconCamera.cullingMask = 1 << 31;
-                    settlementIconCamera.useOcclusionCulling = false;
-                    settlementIconCamera.allowHDR = false;
-                    settlementIconCamera.allowMSAA = false;
+                    scoreboardState.settlementIconCamera = cameraObject.AddComponent<Camera>();
+                    scoreboardState.settlementIconCamera.enabled = false;
+                    scoreboardState.settlementIconCamera.orthographic = true;
+                    scoreboardState.settlementIconCamera.clearFlags = CameraClearFlags.SolidColor;
+                    scoreboardState.settlementIconCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                    scoreboardState.settlementIconCamera.cullingMask = 1 << 31;
+                    scoreboardState.settlementIconCamera.useOcclusionCulling = false;
+                    scoreboardState.settlementIconCamera.allowHDR = false;
+                    scoreboardState.settlementIconCamera.allowMSAA = false;
                     cameraObject.transform.position = new Vector3(0f, 0f, -10f);
                     cameraObject.transform.rotation = Quaternion.identity;
                 }
-                if (settlementIconStage == null)
+                if (scoreboardState.settlementIconStage == null)
                 {
-                    settlementIconStage = new GameObject("EtgmSettlementIconSprite");
-                    settlementIconStage.hideFlags = HideFlags.HideAndDontSave;
-                    settlementIconStage.layer = 31;
+                    scoreboardState.settlementIconStage = new GameObject("EtgmSettlementIconSprite");
+                    scoreboardState.settlementIconStage.hideFlags = HideFlags.HideAndDontSave;
+                    scoreboardState.settlementIconStage.layer = 31;
                 }
                 return true;
             }
             catch (Exception e)
             {
-                settlementIconNativeRenderFailures++;
+                scoreboardState.settlementIconNativeRenderFailures++;
                 LogBoth("Settlement native icon renderer setup failed: " + e.GetType().Name + " " + e.Message);
                 return false;
             }
@@ -2138,17 +2152,17 @@ namespace EtgMultiplayer
                     clean.name = "EtgmSettlementIconDisplay";
                     clean.mainTexture = source.mainTexture;
                     clean.color = Color.white;
-                    if (settlementIconDisplayMaterial != null)
-                        UnityEngine.Object.Destroy(settlementIconDisplayMaterial);
+                    if (scoreboardState.settlementIconDisplayMaterial != null)
+                        UnityEngine.Object.Destroy(scoreboardState.settlementIconDisplayMaterial);
                     renderer.material = clean;
-                    settlementIconDisplayMaterial = clean;
-                    settlementIconMaterialNormalizations++;
+                    scoreboardState.settlementIconDisplayMaterial = clean;
+                    scoreboardState.settlementIconMaterialNormalizations++;
                     return;
                 }
                 source = renderer.material;
-                if (settlementIconDisplayMaterial != null && settlementIconDisplayMaterial != source)
-                    UnityEngine.Object.Destroy(settlementIconDisplayMaterial);
-                settlementIconDisplayMaterial = source;
+                if (scoreboardState.settlementIconDisplayMaterial != null && scoreboardState.settlementIconDisplayMaterial != source)
+                    UnityEngine.Object.Destroy(scoreboardState.settlementIconDisplayMaterial);
+                scoreboardState.settlementIconDisplayMaterial = source;
                 if (source.HasProperty("_Color")) source.SetColor("_Color", Color.white);
                 if (source.HasProperty("_TintColor")) source.SetColor("_TintColor", Color.white);
                 if (source.HasProperty("_Saturation")) source.SetFloat("_Saturation", 1f);
@@ -2156,7 +2170,7 @@ namespace EtgMultiplayer
                 if (source.HasProperty("_EmissionColor")) source.SetColor("_EmissionColor", Color.black);
                 if (source.HasProperty("_EmissiveColor")) source.SetColor("_EmissiveColor", Color.black);
                 if (source.HasProperty("_EmissivePower")) source.SetFloat("_EmissivePower", 0f);
-                settlementIconMaterialNormalizations++;
+                scoreboardState.settlementIconMaterialNormalizations++;
             }
             catch (Exception e)
             {
@@ -2174,10 +2188,10 @@ namespace EtgMultiplayer
             try
             {
                 if (!EnsureSettlementIconRenderer()) return null;
-                tk2dClippedSprite sprite = settlementIconStage.GetComponent<tk2dClippedSprite>();
+                tk2dClippedSprite sprite = scoreboardState.settlementIconStage.GetComponent<tk2dClippedSprite>();
                 if (sprite == null)
                 {
-                    sprite = tk2dBaseSprite.AddComponent<tk2dClippedSprite>(settlementIconStage,
+                    sprite = tk2dBaseSprite.AddComponent<tk2dClippedSprite>(scoreboardState.settlementIconStage,
                         collection, spriteId);
                 }
                 else
@@ -2186,12 +2200,12 @@ namespace EtgMultiplayer
                     sprite.scale = Vector3.one;
                     sprite.Build();
                 }
-                settlementIconStage.layer = 31;
-                settlementIconStage.transform.localScale = Vector3.one;
-                settlementIconStage.transform.localRotation = Quaternion.identity;
+                scoreboardState.settlementIconStage.layer = 31;
+                scoreboardState.settlementIconStage.transform.localScale = Vector3.one;
+                scoreboardState.settlementIconStage.transform.localRotation = Quaternion.identity;
                 sprite.color = Color.white;
                 sprite.ignoresTiltworldDepth = true;
-                MeshRenderer renderer = settlementIconStage.GetComponent<MeshRenderer>();
+                MeshRenderer renderer = scoreboardState.settlementIconStage.GetComponent<MeshRenderer>();
                 if (renderer == null) return null;
                 renderer.enabled = true;
                 NormalizeSettlementIconMaterial(renderer);
@@ -2213,12 +2227,12 @@ namespace EtgMultiplayer
                 target.filterMode = FilterMode.Point;
                 target.wrapMode = TextureWrapMode.Clamp;
                 target.Create();
-                settlementIconStage.transform.position = new Vector3(-untrimmed.center.x,
+                scoreboardState.settlementIconStage.transform.position = new Vector3(-untrimmed.center.x,
                     -untrimmed.center.y, 0f);
-                settlementIconCamera.aspect = renderWidth / (float)renderHeight;
-                settlementIconCamera.orthographicSize = height * 0.5f * 1.08f;
-                settlementIconCamera.targetTexture = target;
-                settlementIconCamera.Render();
+                scoreboardState.settlementIconCamera.aspect = renderWidth / (float)renderHeight;
+                scoreboardState.settlementIconCamera.orthographicSize = height * 0.5f * 1.08f;
+                scoreboardState.settlementIconCamera.targetTexture = target;
+                scoreboardState.settlementIconCamera.Render();
 
                 icon = new SettlementIcon();
                 icon.texture = target;
@@ -2226,18 +2240,18 @@ namespace EtgMultiplayer
                 icon.uv = new Rect(0f, 0f, 1f, 1f);
                 icon.aspect = aspect;
                 icon.rotateClockwise = false;
-                settlementIconNativeRenders++;
+                scoreboardState.settlementIconNativeRenders++;
                 return icon;
             }
             catch (Exception e)
             {
-                settlementIconNativeRenderFailures++;
+                scoreboardState.settlementIconNativeRenderFailures++;
                 LogBoth("Settlement native icon render failed: " + e.GetType().Name + " " + e.Message);
                 return null;
             }
             finally
             {
-                if (settlementIconCamera != null) settlementIconCamera.targetTexture = null;
+                if (scoreboardState.settlementIconCamera != null) scoreboardState.settlementIconCamera.targetTexture = null;
                 if (icon == null && target != null) UnityEngine.Object.Destroy(target);
             }
         }
@@ -2409,9 +2423,9 @@ namespace EtgMultiplayer
             if (definition == null || definition.uvs == null || definition.uvs.Length < 4) return null;
             Material material = definition.materialInst != null ? definition.materialInst : definition.material;
             if (material == null || material.mainTexture == null) return null;
-            if (!settlementIconDiagLogged.Contains(pickupId))
+            if (!scoreboardState.settlementIconDiagLogged.Contains(pickupId))
             {
-                settlementIconDiagLogged.Add(pickupId);
+                scoreboardState.settlementIconDiagLogged.Add(pickupId);
                 StringBuilder uvText = new StringBuilder();
                 for (int i = 0; i < 4; i++)
                 {
@@ -2443,69 +2457,60 @@ namespace EtgMultiplayer
                     SettlementIcon icon;
                     if (settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon)
                         && icon != null && icon.texture != null) continue;
-                    if (settlementIcons.ContainsKey(pickupId) || settlementIconMissing.Contains(pickupId)) continue;
+                    if (settlementIcons.ContainsKey(pickupId) || scoreboardState.settlementIconMissing.Contains(pickupId)) continue;
                     icon = ResolvePickupIcon(pickupId);
                     settlementIcons[pickupId] = icon;
-                    if (icon == null) settlementIconMissing.Add(pickupId);
+                    if (icon == null) scoreboardState.settlementIconMissing.Add(pickupId);
                 }
             }
         }
 
-        // P5-27（用户要求 2026-09-20）：结算页的字号也必须随分辨率走。
-        // 原先 `title=20 / head=13 / cell=14 / pickupName=9` 是**写死**的，而且标题那行还把刚取到的
-        // 原生字号立刻覆盖掉（旧 :3051-3052 相邻两行自相矛盾）。这里统一按屏幕高度缩放，并缓存上次的
-        // 比例 —— 分辨率变化时把已建好的样式置空，让它们按新比例重建。
-        private float settlementPanelScale = -1f;
-
         private float SettlementPanelScale()
         {
             float wanted = Mathf.Clamp(Screen.height / 1080f, 1f, 2.25f);
-            if (Mathf.Abs(wanted - settlementPanelScale) > 0.001f)
+            if (Mathf.Abs(wanted - scoreboardState.settlementPanelScale) > 0.001f)
             {
-                settlementPanelScale = wanted;
-                settlementTitleStyle = null;
-                settlementHeadStyle = null;
-                settlementCellStyle = null;
-                settlementNameStyle = null;
-                settlementPickupNameStyle = null;
+                scoreboardState.settlementPanelScale = wanted;
+                scoreboardState.settlementTitleStyle = null;
+                scoreboardState.settlementHeadStyle = null;
+                scoreboardState.settlementCellStyle = null;
+                scoreboardState.settlementNameStyle = null;
+                scoreboardState.settlementPickupNameStyle = null;
             }
-            return Mathf.Clamp(settlementPanelScale, 1f, 2.25f);
+            return Mathf.Clamp(scoreboardState.settlementPanelScale, 1f, 2.25f);
         }
 
         private GUIStyle CardCellStyle(float zoom, Color color)
         {
-            if (settlementCardCellStyles == null) settlementCardCellStyles = new Dictionary<int, GUIStyle>();
+            if (scoreboardState.settlementCardCellStyles == null) scoreboardState.settlementCardCellStyles = new Dictionary<int, GUIStyle>();
             int key = Mathf.RoundToInt(Mathf.Clamp(zoom, 0.5f, 1.5f) * 100f);
             GUIStyle style;
-            if (!settlementCardCellStyles.TryGetValue(key, out style) || style == null)
+            if (!scoreboardState.settlementCardCellStyles.TryGetValue(key, out style) || style == null)
             {
                 style = new GUIStyle(GUI.skin.label);
                 style.fontSize = Mathf.Max(11, Mathf.RoundToInt(14f * zoom));
                 style.alignment = TextAnchor.UpperLeft;
                 style.clipping = TextClipping.Clip;
                 style.wordWrap = false;
-                settlementCardCellStyles[key] = style;
+                scoreboardState.settlementCardCellStyles[key] = style;
             }
             style.normal.textColor = color;
             return style;
         }
 
-        private Dictionary<int, GUIStyle> settlementCardCellStyles;
-        private GUIStyle settlementPickupNameStyle;
-
         private GUIStyle PickupNameStyle()
         {
             float panelScale = SettlementPanelScale();
-            if (settlementPickupNameStyle == null)
+            if (scoreboardState.settlementPickupNameStyle == null)
             {
-                settlementPickupNameStyle = new GUIStyle(GUI.skin.label);
-                settlementPickupNameStyle.fontSize = Mathf.Max(1, Mathf.RoundToInt(9f * panelScale));
-                settlementPickupNameStyle.alignment = TextAnchor.LowerCenter;
-                settlementPickupNameStyle.clipping = TextClipping.Clip;
-                settlementPickupNameStyle.wordWrap = false;
+                scoreboardState.settlementPickupNameStyle = new GUIStyle(GUI.skin.label);
+                scoreboardState.settlementPickupNameStyle.fontSize = Mathf.Max(1, Mathf.RoundToInt(9f * panelScale));
+                scoreboardState.settlementPickupNameStyle.alignment = TextAnchor.LowerCenter;
+                scoreboardState.settlementPickupNameStyle.clipping = TextClipping.Clip;
+                scoreboardState.settlementPickupNameStyle.wordWrap = false;
             }
-            settlementPickupNameStyle.normal.textColor = new Color(1f, 0.86f, 0.58f);
-            return settlementPickupNameStyle;
+            scoreboardState.settlementPickupNameStyle.normal.textColor = new Color(1f, 0.86f, 0.58f);
+            return scoreboardState.settlementPickupNameStyle;
         }
 
         private PlayerRunStats RowStatsOf(SettlementViewRow row)
@@ -2534,30 +2539,30 @@ namespace EtgMultiplayer
             // them, including the very first frame (scale starts at -1), not inside an
             // assignment whose next statement dereferences an invalidated field.
             float panelScale = SettlementPanelScale();
-            if (settlementTitleStyle == null)
+            if (scoreboardState.settlementTitleStyle == null)
             {
                 ResolveNativeSkin();
-                settlementTitleStyle = new GUIStyle(GUI.skin.label);
+                scoreboardState.settlementTitleStyle = new GUIStyle(GUI.skin.label);
                 // 有原生字号就用它（+4 是标题的加大），否则按分辨率回退到 20×缩放。
-                settlementTitleStyle.fontSize = nativeFontSize > 0
-                    ? nativeFontSize + 4 : Mathf.RoundToInt(20f * panelScale);
-                settlementTitleStyle.alignment = TextAnchor.MiddleLeft;
-                settlementHeadStyle = new GUIStyle(GUI.skin.label);
-                settlementHeadStyle.fontSize = Mathf.RoundToInt(13f * panelScale);
-                settlementHeadStyle.alignment = TextAnchor.MiddleCenter;
-                settlementHeadStyle.normal.textColor = new Color(0.78f, 0.8f, 0.83f);
+                scoreboardState.settlementTitleStyle.fontSize = scoreboardState.nativeFontSize > 0
+                    ? scoreboardState.nativeFontSize + 4 : Mathf.RoundToInt(20f * panelScale);
+                scoreboardState.settlementTitleStyle.alignment = TextAnchor.MiddleLeft;
+                scoreboardState.settlementHeadStyle = new GUIStyle(GUI.skin.label);
+                scoreboardState.settlementHeadStyle.fontSize = Mathf.RoundToInt(13f * panelScale);
+                scoreboardState.settlementHeadStyle.alignment = TextAnchor.MiddleCenter;
+                scoreboardState.settlementHeadStyle.normal.textColor = new Color(0.78f, 0.8f, 0.83f);
                 // §11.95 实测（`20260918-072327-632` 的 960/640 截图）：游戏皮肤的 label 是自动换行的，
                 // 明细行一长就折成第二行压到表格上。面板里所有文字都必须单行：放不下就按矩形裁掉，
                 // 完整内容走 tooltip。三个样式都由这一份派生，设在这里就够了。
-                settlementHeadStyle.wordWrap = false;
-                settlementHeadStyle.clipping = TextClipping.Clip;
-                settlementPanelTextWrapFree = !settlementHeadStyle.wordWrap
-                    && settlementHeadStyle.clipping == TextClipping.Clip;
-                settlementCellStyle = new GUIStyle(settlementHeadStyle);
-                settlementCellStyle.fontSize = Mathf.RoundToInt(14f * panelScale);
-                settlementCellStyle.normal.textColor = Color.white;
-                settlementNameStyle = new GUIStyle(settlementCellStyle);
-                settlementNameStyle.alignment = TextAnchor.MiddleLeft;
+                scoreboardState.settlementHeadStyle.wordWrap = false;
+                scoreboardState.settlementHeadStyle.clipping = TextClipping.Clip;
+                scoreboardState.settlementPanelTextWrapFree = !scoreboardState.settlementHeadStyle.wordWrap
+                    && scoreboardState.settlementHeadStyle.clipping == TextClipping.Clip;
+                scoreboardState.settlementCellStyle = new GUIStyle(scoreboardState.settlementHeadStyle);
+                scoreboardState.settlementCellStyle.fontSize = Mathf.RoundToInt(14f * panelScale);
+                scoreboardState.settlementCellStyle.normal.textColor = Color.white;
+                scoreboardState.settlementNameStyle = new GUIStyle(scoreboardState.settlementCellStyle);
+                scoreboardState.settlementNameStyle.alignment = TextAnchor.MiddleLeft;
             }
             // 【已停用绘制】用户 2026-09-18：结算只看游戏自己那本原生结算页。
             // 这里**保留数据层**再停：视图构建（冻结账、参与度、逐槽位卡片数据）是事实，
@@ -2566,7 +2571,7 @@ namespace EtgMultiplayer
             // 直接 NRE（实测 `r1-20260918-200519-917`：A 端 `scenario exception`）。
             SettlementEnsureView();
             SettlementViewModel view = settlementView;
-            settlementViewModelDraws++;
+            scoreboardState.settlementViewModelDraws++;
             DrawTeamSettlement(view);
             return;
         }

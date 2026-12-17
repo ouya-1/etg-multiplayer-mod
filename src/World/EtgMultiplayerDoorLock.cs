@@ -41,7 +41,7 @@ namespace EtgMultiplayer
         private const float DoorStateLifetime = 15f;
         private const float DoorIndexRefreshSeconds = 5.0f;
         private const float DoorIndexMaxBackoffSeconds = 15.0f;
-        private int doorIndexMissStreak;
+
         // 主机每帧应用的门锁请求数（原生 `Unlock()` 会带动画与 `unregister`，与 `HostEnvironmentRequestsPerFrame`
         // 同一个"不做无界工作"的取舍；门锁的真正并发量远小于环境物件）。
         private const int DoorLockAppliesPerFrame = 2;
@@ -51,7 +51,6 @@ namespace EtgMultiplayer
         private const byte DoorLockLedgerRejected = 4;
         private static readonly FieldInfo PassiveItemPickedUp = typeof(PassiveItem).GetField(
             "m_pickedUp", BindingFlags.Instance | BindingFlags.NonPublic);
-        private int ratLairSpecialKeyItemId = -1;
 
         // 客户端：未确认的请求（丢了就重发，直到权威状态或超时）。
         private sealed class PendingDoorLockRequest
@@ -67,15 +66,55 @@ namespace EtgMultiplayer
             public int attempts;
         }
 
-        private readonly List<PendingDoorLockRequest> pendingDoorRequests = new List<PendingDoorLockRequest>();
-        private readonly Dictionary<uint, PendingDoorLockRequest> pendingDoorRequestsByTxn =
-            new Dictionary<uint, PendingDoorLockRequest>();
+        private sealed class DoorLockState
+        {
+            public int doorIndexMissStreak;
+
+            public int ratLairSpecialKeyItemId = -1;
+
+            public readonly List<PendingDoorLockRequest> pendingDoorRequests = new List<PendingDoorLockRequest>();
+            public readonly Dictionary<uint, PendingDoorLockRequest> pendingDoorRequestsByTxn =
+                new Dictionary<uint, PendingDoorLockRequest>();
+            public readonly Dictionary<int, byte> doorUnlockerById = new Dictionary<int, byte>();
+            public readonly Dictionary<int, byte> doorRevisionById = new Dictionary<int, byte>();
+
+            public readonly List<int> doorStateOrder = new List<int>();
+            public readonly HashSet<int> expiredDoorStates = new HashSet<int>();
+            public float doorStateDrainAt;
+            public bool doorStateDrainReady;
+            public readonly HashSet<DungeonDoorController> doorControllers = new HashSet<DungeonDoorController>();
+            public readonly List<GameObject> doorIndexRoots = new List<GameObject>();
+            public readonly List<DungeonDoorController> doorIndexControllerScratch = new List<DungeonDoorController>();
+            public readonly List<InteractableLock> doorIndexLockScratch = new List<InteractableLock>();
+            public readonly List<InteractableLock> placedDoorLocks = new List<InteractableLock>();
+            public Dungeon doorIndexDungeon;
+            public GameObject doorIndexRoomsHost;
+            public uint doorIndexEpoch;
+            public int doorIndexFloor, doorIndexRoomCount;
+            public float doorIndexRefreshAt;
+
+            public readonly List<PendingDoorLockApply> pendingDoorApplies = new List<PendingDoorLockApply>();
+            public int doorApplyCursor;
+            public float doorSnapshotAt;
+            public int doorSnapshotFloor = -1;
+            public int doorSnapshotIndex;
+            public readonly List<object> doorSnapshotTargets = new List<object>();
+            public readonly List<object> doorReplayTargets = new List<object>();
+            public long doorLockRequestRetries, doorLockRequestExpired;
+            public long doorLockBustedApplied;
+            public long doorLockStateDuplicates, doorLockSnapshots;
+            public long doorLockDuplicates, doorLockRatRefunds, doorLockQueueDrops;
+            public readonly Dictionary<string, float> doorLockLogLast = new Dictionary<string, float>();
+            public long doorLockLogSuppressed;
+        }
+
+        private readonly DoorLockState doorLockState = new DoorLockState();
+
         // 已先收到他人 UNLOCKED 广播、但仍可能收到主机针对本机迟到 WantUnlocked 单播退款的鼠锁事务（doorId -> txn）。
         private readonly Dictionary<int, uint> ratRefundPendingById = new Dictionary<int, uint>();
         // 本层每个门 id 的**权威状态**镜像（客户端）/权威账（主机）：state + unlockedBy + revision。
         private readonly Dictionary<int, byte> doorStateById = new Dictionary<int, byte>();
-        private readonly Dictionary<int, byte> doorUnlockerById = new Dictionary<int, byte>();
-        private readonly Dictionary<int, byte> doorRevisionById = new Dictionary<int, byte>();
+
         // Admission advances the mirror revision; native application can wait for this world's objects.
         private sealed class PendingDoorLockState
         {
@@ -88,21 +127,9 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, PendingDoorLockState> pendingDoorStates =
             new Dictionary<int, PendingDoorLockState>();
-        private readonly List<int> doorStateOrder = new List<int>();
-        private readonly HashSet<int> expiredDoorStates = new HashSet<int>();
-        private float doorStateDrainAt;
-        private bool doorStateDrainReady;
-        private readonly HashSet<DungeonDoorController> doorControllers = new HashSet<DungeonDoorController>();
-        private readonly List<GameObject> doorIndexRoots = new List<GameObject>();
-        private readonly List<DungeonDoorController> doorIndexControllerScratch = new List<DungeonDoorController>();
-        private readonly List<InteractableLock> doorIndexLockScratch = new List<InteractableLock>();
-        private readonly List<InteractableLock> placedDoorLocks = new List<InteractableLock>();
+
         private readonly Dictionary<int, object> doorObjectById = new Dictionary<int, object>();
-        private Dungeon doorIndexDungeon;
-        private GameObject doorIndexRoomsHost;
-        private uint doorIndexEpoch;
-        private int doorIndexFloor, doorIndexRoomCount;
-        private float doorIndexRefreshAt;
+
         // 主机：已应用的请求（事务去重用的 `connection.environmentLedger` 之外，这里只排队）。
         private sealed class PendingDoorLockApply
         {
@@ -120,22 +147,13 @@ namespace EtgMultiplayer
             public float receivedAt;
         }
 
-        private readonly List<PendingDoorLockApply> pendingDoorApplies = new List<PendingDoorLockApply>();
-        private int doorApplyCursor;
         private bool applyingDoorState;
-        private float doorSnapshotAt;
-        private int doorSnapshotFloor = -1;
-        private int doorSnapshotIndex;
-        private readonly List<object> doorSnapshotTargets = new List<object>();
-        private readonly List<object> doorReplayTargets = new List<object>();
 
         // 诊断计数 + 节流日志。
-        private long doorLockRequests, doorLockRequestRetries, doorLockRequestExpired, doorLockRejects;
-        private long doorLockUnlocksApplied, doorLockBustedApplied, doorLockRelocks, doorLockStatesSent;
-        private long doorLockStatesReceived, doorLockStateDuplicates, doorLockSnapshots, doorLockLookupMisses;
-        private long doorLockDuplicates, doorLockKeysCharged, doorLockRatRefunds, doorLockQueueDrops;
-        private readonly Dictionary<string, float> doorLockLogLast = new Dictionary<string, float>();
-        private long doorLockLogSuppressed;
+        private long doorLockRequests, doorLockRejects;
+        private long doorLockUnlocksApplied, doorLockRelocks, doorLockStatesSent;
+        private long doorLockStatesReceived, doorLockLookupMisses;
+        private long doorLockKeysCharged;
 
         // 旧开关仍控制鼠锁和撬锁同步；共享池激活时，普通钥匙的扣费和状态回放不可关闭。
         private static bool doorLockSyncEnabled = true;
@@ -221,20 +239,20 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            plugin.doorControllers.Add(__instance);
-            if (plugin.doorIndexDungeon != null && plugin.DoorInIndexScene(__instance))
+            plugin.doorLockState.doorControllers.Add(__instance);
+            if (plugin.doorLockState.doorIndexDungeon != null && plugin.DoorInIndexScene(__instance))
                 plugin.doorObjectById[plugin.DoorIdFor(DoorLockWire.ClassDoorController, 0, __instance.transform.position)] = __instance;
         }
 
         public static void DoorControllerDestroyPostfix(DungeonDoorController __instance)
         {
-            if (Instance != null) Instance.doorControllers.Remove(__instance);
+            if (Instance != null) Instance.doorLockState.doorControllers.Remove(__instance);
         }
 
         public static void DoorLockAwakePostfix(InteractableLock __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.doorIndexDungeon != null) plugin.IndexDoorLock(__instance);
+            if (plugin != null && plugin.doorLockState.doorIndexDungeon != null) plugin.IndexDoorLock(__instance);
         }
 
         // ------------------------------------------------------------------
@@ -297,7 +315,7 @@ namespace EtgMultiplayer
                         if (specialKey != null
                             && specialKey.keyType == SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR)
                         {
-                            plugin.ratLairSpecialKeyItemId = specialKey.PickupObjectId;
+                            plugin.doorLockState.ratLairSpecialKeyItemId = specialKey.PickupObjectId;
                             break;
                         }
                     }
@@ -307,7 +325,7 @@ namespace EtgMultiplayer
                 byte known;
                 if (id > 0 && plugin.doorStateById.TryGetValue(id, out known) && known != DoorLockWire.StateLocked)
                 {
-                    plugin.doorLockStateDuplicates++;
+                    plugin.doorLockState.doorLockStateDuplicates++;
                     __state = false;
                     return false;
                 }
@@ -345,7 +363,7 @@ namespace EtgMultiplayer
             byte known;
             if (doorStateById.TryGetValue(id, out known) && known != DoorLockWire.StateLocked)
             {
-                doorLockStateDuplicates++;
+                doorLockState.doorLockStateDuplicates++;
                 return false;
             }
             if (IsClient) SendDoorLockRequest(doorClass, lockMode, DoorLockWire.WantKey, id, position);
@@ -447,7 +465,7 @@ namespace EtgMultiplayer
                     state == DoorLockWire.StateBusted ? DoorLockWire.WantBusted : DoorLockWire.WantUnlocked, id, position);
                 return true;
             }
-            if (state == DoorLockWire.StateBusted) doorLockBustedApplied++;
+            if (state == DoorLockWire.StateBusted) doorLockState.doorLockBustedApplied++;
             else doorLockUnlocksApplied++;
             byte unlockedBy = state == DoorLockWire.StateUnlocked ? (byte)LocalDoorSlot : DoorLockWire.NoUnlocker;
             PublishDoorState(doorClass, lockMode, state, id, position, unlockedBy, 0u, 0);
@@ -496,16 +514,16 @@ namespace EtgMultiplayer
             // `connection.environmentLedger` 可以原样用来做重包去重，不需要第二本台账。
             uint txn = ResolveEnvironmentTransaction();
             // 同一扇门已经有一条未确认的"按交互键"请求时，不重复取号：重发走同一条。
-            for (int i = 0; i < pendingDoorRequests.Count; i++)
+            for (int i = 0; i < doorLockState.pendingDoorRequests.Count; i++)
             {
-                PendingDoorLockRequest existing = pendingDoorRequests[i];
+                PendingDoorLockRequest existing = doorLockState.pendingDoorRequests[i];
                 if (existing.id != id || existing.want != want) continue;
                 float now0 = Time.unscaledTime;
                 if (want == DoorLockWire.WantKey && now0 - existing.firstSentAt >= DoorLockTotalTimeout) return;
                 if (now0 - existing.firstSentAt < DoorLockTotalTimeout)
                 {
                     existing.nextRetryAt = now0 + DoorLockRetryInterval;
-                    doorLockRequestRetries++;
+                    doorLockState.doorLockRequestRetries++;
                     SendWorldPacket(BuildDoorRequest(existing.txn, existing.id, existing.doorClass, existing.lockMode,
                         existing.want, existing.position), manualPeer);
                     return;
@@ -521,8 +539,8 @@ namespace EtgMultiplayer
             pending.firstSentAt = Time.unscaledTime;
             pending.nextRetryAt = pending.firstSentAt + DoorLockRetryInterval;
             pending.attempts = 1;
-            pendingDoorRequests.Add(pending);
-            pendingDoorRequestsByTxn[txn] = pending;
+            doorLockState.pendingDoorRequests.Add(pending);
+            doorLockState.pendingDoorRequestsByTxn[txn] = pending;
             doorLockRequests++;
             SendWorldPacket(BuildDoorRequest(txn, id, doorClass, lockMode, want, position), manualPeer);
             DoorLog("request", "DOOR: request sent key=" + id + " want=" + want + " class=" + doorClass
@@ -538,17 +556,17 @@ namespace EtgMultiplayer
 
         private void TickDoorLockRequests()
         {
-            if (pendingDoorRequests.Count == 0) return;
+            if (doorLockState.pendingDoorRequests.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = pendingDoorRequests.Count - 1; i >= 0; i--)
+            for (int i = doorLockState.pendingDoorRequests.Count - 1; i >= 0; i--)
             {
-                PendingDoorLockRequest pending = pendingDoorRequests[i];
+                PendingDoorLockRequest pending = doorLockState.pendingDoorRequests[i];
                 if (pending.want != DoorLockWire.WantKey && pendingDoorStates.ContainsKey(pending.id)) continue;
                 if (now - pending.firstSentAt >= DoorLockTotalTimeout)
                 {
-                    pendingDoorRequests.RemoveAt(i);
-                    pendingDoorRequestsByTxn.Remove(pending.txn);
-                    doorLockRequestExpired++;
+                    doorLockState.pendingDoorRequests.RemoveAt(i);
+                    doorLockState.pendingDoorRequestsByTxn.Remove(pending.txn);
+                    doorLockState.doorLockRequestExpired++;
                     if (pending.want == DoorLockWire.WantKey)
                     {
                         DoorLog("expired", "DOOR: request expired key=" + pending.id + " txn=" + pending.txn
@@ -574,7 +592,7 @@ namespace EtgMultiplayer
                 float backoff = Mathf.Min(1.6f, DoorLockRetryInterval * Mathf.Pow(1.6f, pending.attempts - 1));
                 pending.nextRetryAt = now + backoff;
                 pending.attempts++;
-                doorLockRequestRetries++;
+                doorLockState.doorLockRequestRetries++;
                 SendWorldPacket(BuildDoorRequest(pending.txn, pending.id, pending.doorClass, pending.lockMode,
                     pending.want, pending.position), manualPeer);
             }
@@ -610,10 +628,10 @@ namespace EtgMultiplayer
                 byte known = ledger.StatusOf(txn);
                 if (known != TransactionLedger.Unknown)
                 {
-                    doorLockDuplicates++;
+                    doorLockState.doorLockDuplicates++;
                     if (want == DoorLockWire.WantKey)
                     {
-                        foreach (PendingDoorLockApply queued in pendingDoorApplies)
+                        foreach (PendingDoorLockApply queued in doorLockState.pendingDoorApplies)
                             if (queued.ledger == ledger && queued.txn == txn) return;
                     }
                     // 重发的请求：把**当前**权威状态再回一条给这个请求者（那正是它的重发在等的东西）。
@@ -634,9 +652,9 @@ namespace EtgMultiplayer
                 }
             }
             if (ledger != null) ledger.Admit(txn, TransactionLedger.Accepted);
-            if (pendingDoorApplies.Count >= DoorLockQueueLimit)
+            if (doorLockState.pendingDoorApplies.Count >= DoorLockQueueLimit)
             {
-                doorLockQueueDrops++;
+                doorLockState.doorLockQueueDrops++;
                 byte rejectFlags = RatRejectRefundFlags(want, doorClass, lockMode, id, txn, ledger);
                 SendDoorStateTo(connection.handle, doorClass, lockMode, id, position, txn, rejectFlags);
                 return;
@@ -654,18 +672,18 @@ namespace EtgMultiplayer
             pending.epoch = sessionEpoch;
             pending.floor = hostFloorCounter;
             pending.receivedAt = Time.unscaledTime;
-            pendingDoorApplies.Add(pending);
+            doorLockState.pendingDoorApplies.Add(pending);
         }
 
         private void TickDoorLockApplies()
         {
             for (int budget = 0; budget < DoorLockAppliesPerFrame; budget++)
             {
-                if (pendingDoorApplies.Count == 0) return;
-                if (doorApplyCursor >= pendingDoorApplies.Count) doorApplyCursor = 0;
-                PendingDoorLockApply pending = pendingDoorApplies[doorApplyCursor];
-                pendingDoorApplies.RemoveAt(doorApplyCursor);
-                if (doorApplyCursor >= pendingDoorApplies.Count) doorApplyCursor = 0;
+                if (doorLockState.pendingDoorApplies.Count == 0) return;
+                if (doorLockState.doorApplyCursor >= doorLockState.pendingDoorApplies.Count) doorLockState.doorApplyCursor = 0;
+                PendingDoorLockApply pending = doorLockState.pendingDoorApplies[doorLockState.doorApplyCursor];
+                doorLockState.pendingDoorApplies.RemoveAt(doorLockState.doorApplyCursor);
+                if (doorLockState.doorApplyCursor >= doorLockState.pendingDoorApplies.Count) doorLockState.doorApplyCursor = 0;
                 ApplyDoorLockRequest(pending);
             }
         }
@@ -732,7 +750,7 @@ namespace EtgMultiplayer
                     try { BreakDoorLock(target); }
                     catch (Exception error) { LogBoth("Door lock bust apply failed: " + error.Message); }
                     finally { applyingDoorState = false; }
-                    doorLockBustedApplied++;
+                    doorLockState.doorLockBustedApplied++;
                 }
                 PublishDoorState(pending.doorClass, pending.lockMode, DoorLockWire.StateBusted, pending.id, centre,
                     DoorLockWire.NoUnlocker, pending.txn, pending.slot);
@@ -749,7 +767,7 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    doorLockStateDuplicates++;
+                    doorLockState.doorLockStateDuplicates++;
                 }
                 byte flags = pending.want == DoorLockWire.WantUnlocked
                     && pending.slot != 0
@@ -797,12 +815,12 @@ namespace EtgMultiplayer
             byte unlockedBy, uint txn, int actorSlot)
         {
             byte revision;
-            if (doorRevisionById.TryGetValue(id, out revision)) revision = (byte)(revision + 1);
+            if (doorLockState.doorRevisionById.TryGetValue(id, out revision)) revision = (byte)(revision + 1);
             else revision = 1;
             if (revision == 0) revision = 1;
-            doorRevisionById[id] = revision;
+            doorLockState.doorRevisionById[id] = revision;
             doorStateById[id] = state;
-            doorUnlockerById[id] = unlockedBy;
+            doorLockState.doorUnlockerById[id] = unlockedBy;
             byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
                 lockMode, revision);
             doorLockStatesSent++;
@@ -817,8 +835,8 @@ namespace EtgMultiplayer
         {
             byte state, unlockedBy, revision;
             if (!doorStateById.TryGetValue(id, out state)) state = DoorLockWire.StateLocked;
-            if (!doorUnlockerById.TryGetValue(id, out unlockedBy)) unlockedBy = DoorLockWire.NoUnlocker;
-            if (!doorRevisionById.TryGetValue(id, out revision)) revision = 1;
+            if (!doorLockState.doorUnlockerById.TryGetValue(id, out unlockedBy)) unlockedBy = DoorLockWire.NoUnlocker;
+            if (!doorLockState.doorRevisionById.TryGetValue(id, out revision)) revision = 1;
             if (revision == 0) revision = 1;
             byte[] packet = DoorLockWire.BuildState(doorClass, state, id, txn, position.x, position.y, unlockedBy,
                 lockMode, revision, flags);
@@ -846,15 +864,15 @@ namespace EtgMultiplayer
             {
                 if (txn == 0u) return;
                 PendingDoorLockRequest matchedPending;
-                if (pendingDoorRequestsByTxn.TryGetValue(txn, out matchedPending)
+                if (doorLockState.pendingDoorRequestsByTxn.TryGetValue(txn, out matchedPending)
                     && matchedPending.id == id && matchedPending.want == DoorLockWire.WantUnlocked)
                 {
                     if ((flags & DoorLockWire.StateFlagRefund) != 0)
                         TryRefundRatKey(id, txn, lockMode);
                     else
                     {
-                        pendingDoorRequests.Remove(matchedPending);
-                        pendingDoorRequestsByTxn.Remove(txn);
+                        doorLockState.pendingDoorRequests.Remove(matchedPending);
+                        doorLockState.pendingDoorRequestsByTxn.Remove(txn);
                         ratRefundPendingById.Remove(id);
                     }
                     doorLockStatesReceived++;
@@ -881,41 +899,41 @@ namespace EtgMultiplayer
             if (state == DoorLockWire.StateLocked && lockMode == DoorLockWire.LockModeNormal && txn != 0u)
             {
                 PendingDoorLockRequest refusedRequest;
-                if (pendingDoorRequestsByTxn.TryGetValue(txn, out refusedRequest)
+                if (doorLockState.pendingDoorRequestsByTxn.TryGetValue(txn, out refusedRequest)
                     && refusedRequest.id == id && refusedRequest.doorClass == doorClass && refusedRequest.lockMode == lockMode)
                 {
-                    pendingDoorRequests.Remove(refusedRequest);
-                    pendingDoorRequestsByTxn.Remove(txn);
+                    doorLockState.pendingDoorRequests.Remove(refusedRequest);
+                    doorLockState.pendingDoorRequestsByTxn.Remove(txn);
                     if (refusedRequest.want != DoorLockWire.WantKey) matchedRefused = true;
                 }
             }
             byte known;
-            bool seen = doorRevisionById.TryGetValue(id, out known);
+            bool seen = doorLockState.doorRevisionById.TryGetValue(id, out known);
             if (seen && DoorLockWire.IsNewerRevision(known, revision)) return;
             if (!(matchedRefused && (!seen || revision == known)) && seen && !DoorLockWire.IsNewerRevision(revision, known)
-                && (revision != known || !expiredDoorStates.Contains(id)
-                    || doorStateById[id] != state || doorUnlockerById[id] != unlockedBy)) return;
+                && (revision != known || !doorLockState.expiredDoorStates.Contains(id)
+                    || doorStateById[id] != state || doorLockState.doorUnlockerById[id] != unlockedBy)) return;
             if (lockMode == DoorLockWire.LockModeNormal && state != DoorLockWire.StateLocked)
             {
-                for (int index = pendingDoorRequests.Count - 1; index >= 0; index--)
+                for (int index = doorLockState.pendingDoorRequests.Count - 1; index >= 0; index--)
                 {
-                    PendingDoorLockRequest request = pendingDoorRequests[index];
+                    PendingDoorLockRequest request = doorLockState.pendingDoorRequests[index];
                     if (request.id != id || request.doorClass != doorClass || request.lockMode != lockMode
                         || request.want != DoorLockWire.WantKey) continue;
-                    pendingDoorRequests.RemoveAt(index);
-                    pendingDoorRequestsByTxn.Remove(request.txn);
+                    doorLockState.pendingDoorRequests.RemoveAt(index);
+                    doorLockState.pendingDoorRequestsByTxn.Remove(request.txn);
                 }
             }
             bool queued = pendingDoorStates.ContainsKey(id);
             if (!queued && pendingDoorStates.Count >= DoorLockQueueLimit)
             {
-                doorLockQueueDrops++;
+                doorLockState.doorLockQueueDrops++;
                 return;
             }
-            doorRevisionById[id] = revision;
+            doorLockState.doorRevisionById[id] = revision;
             doorStateById[id] = state;
-            doorUnlockerById[id] = unlockedBy;
-            expiredDoorStates.Remove(id);
+            doorLockState.doorUnlockerById[id] = unlockedBy;
+            doorLockState.expiredDoorStates.Remove(id);
             doorLockStatesReceived++;
             PendingDoorLockState pending = new PendingDoorLockState();
             pending.id = id;
@@ -931,13 +949,13 @@ namespace EtgMultiplayer
             pending.expiresAt = Time.unscaledTime + DoorStateLifetime;
             pending.backoff = DoorLockRetryInterval;
             pendingDoorStates[id] = pending;
-            if (!queued) doorStateOrder.Add(id);
+            if (!queued) doorLockState.doorStateOrder.Add(id);
             if (TryApplyDoorState(pending))
             {
                 pendingDoorStates.Remove(id);
-                doorStateOrder.Remove(id);
+                doorLockState.doorStateOrder.Remove(id);
             }
-            else doorStateDrainAt = Math.Min(doorStateDrainAt, pending.nextAttemptAt);
+            else doorLockState.doorStateDrainAt = Math.Min(doorLockState.doorStateDrainAt, pending.nextAttemptAt);
         }
 
         private bool DoorLockSceneReady()
@@ -1035,24 +1053,24 @@ namespace EtgMultiplayer
         private void DrainDoorStates(bool sceneReady = true)
         {
             float now = Time.unscaledTime;
-            bool becameReady = sceneReady && !doorStateDrainReady;
-            doorStateDrainReady = sceneReady;
-            if (doorStateOrder.Count == 0 || (!becameReady && now < doorStateDrainAt)) return;
-            int budget = Math.Min(DoorLockAppliesPerFrame, doorStateOrder.Count);
-            doorStateDrainAt = float.PositiveInfinity;
+            bool becameReady = sceneReady && !doorLockState.doorStateDrainReady;
+            doorLockState.doorStateDrainReady = sceneReady;
+            if (doorLockState.doorStateOrder.Count == 0 || (!becameReady && now < doorLockState.doorStateDrainAt)) return;
+            int budget = Math.Min(DoorLockAppliesPerFrame, doorLockState.doorStateOrder.Count);
+            doorLockState.doorStateDrainAt = float.PositiveInfinity;
             int index = 0;
-            while (index < doorStateOrder.Count)
+            while (index < doorLockState.doorStateOrder.Count)
             {
-                int id = doorStateOrder[index];
+                int id = doorLockState.doorStateOrder[index];
                 PendingDoorLockState pending;
                 if (!pendingDoorStates.TryGetValue(id, out pending))
                 {
-                    doorStateOrder.RemoveAt(index);
+                    doorLockState.doorStateOrder.RemoveAt(index);
                     continue;
                 }
                 bool current = pending.epoch == sessionEpoch && pending.floor == myFloor;
                 bool remove = !current || now >= pending.expiresAt;
-                if (remove && current) expiredDoorStates.Add(id);
+                if (remove && current) doorLockState.expiredDoorStates.Add(id);
                 if (!remove && sceneReady && budget > 0 && now >= pending.nextAttemptAt)
                 {
                     budget--;
@@ -1061,69 +1079,68 @@ namespace EtgMultiplayer
                 if (remove)
                 {
                     pendingDoorStates.Remove(id);
-                    doorStateOrder.RemoveAt(index);
+                    doorLockState.doorStateOrder.RemoveAt(index);
                     continue;
                 }
                 float due = sceneReady ? Math.Min(pending.nextAttemptAt, pending.expiresAt) : pending.expiresAt;
-                doorStateDrainAt = Math.Min(doorStateDrainAt, due);
+                doorLockState.doorStateDrainAt = Math.Min(doorLockState.doorStateDrainAt, due);
                 index++;
             }
         }
 
         private void ClearDoorLockState()
         {
-            pendingDoorRequests.Clear();
-            pendingDoorRequestsByTxn.Clear();
+            doorLockState.pendingDoorRequests.Clear();
+            doorLockState.pendingDoorRequestsByTxn.Clear();
             ratRefundPendingById.Clear();
-            pendingDoorApplies.Clear();
+            doorLockState.pendingDoorApplies.Clear();
             pendingDoorStates.Clear();
-            doorStateOrder.Clear();
-            expiredDoorStates.Clear();
-            doorStateDrainAt = 0f;
-            doorStateDrainReady = false;
+            doorLockState.doorStateOrder.Clear();
+            doorLockState.expiredDoorStates.Clear();
+            doorLockState.doorStateDrainAt = 0f;
+            doorLockState.doorStateDrainReady = false;
             doorStateById.Clear();
-            doorUnlockerById.Clear();
-            doorRevisionById.Clear();
-            doorControllers.Clear();
-            placedDoorLocks.Clear();
+            doorLockState.doorUnlockerById.Clear();
+            doorLockState.doorRevisionById.Clear();
+            doorLockState.doorControllers.Clear();
+            doorLockState.placedDoorLocks.Clear();
             doorObjectById.Clear();
-            doorIndexDungeon = null;
-            doorIndexRoomsHost = null;
-            doorIndexRefreshAt = 0f;
-            doorSnapshotTargets.Clear();
-            doorReplayTargets.Clear();
-            doorApplyCursor = doorSnapshotIndex = 0;
-            doorSnapshotAt = 0f;
-            doorSnapshotFloor = -1;
+            doorLockState.doorIndexDungeon = null;
+            doorLockState.doorIndexRoomsHost = null;
+            doorLockState.doorIndexRefreshAt = 0f;
+            doorLockState.doorSnapshotTargets.Clear();
+            doorLockState.doorReplayTargets.Clear();
+            doorLockState.doorApplyCursor = doorLockState.doorSnapshotIndex = 0;
+            doorLockState.doorSnapshotAt = 0f;
+            doorLockState.doorSnapshotFloor = -1;
             applyingDoorState = false;
-            doorLockLogLast.Clear();
-            doorLockLogSuppressed = 0;
+            doorLockState.doorLockLogLast.Clear();
+            doorLockState.doorLockLogSuppressed = 0;
         }
 
         private PendingDoorLockRequest TakePendingDoorRequest(int id)
         {
-            for (int i = pendingDoorRequests.Count - 1; i >= 0; i--)
+            for (int i = doorLockState.pendingDoorRequests.Count - 1; i >= 0; i--)
             {
-                if (pendingDoorRequests[i].id != id) continue;
-                PendingDoorLockRequest pending = pendingDoorRequests[i];
-                pendingDoorRequests.RemoveAt(i);
-                pendingDoorRequestsByTxn.Remove(pending.txn);
+                if (doorLockState.pendingDoorRequests[i].id != id) continue;
+                PendingDoorLockRequest pending = doorLockState.pendingDoorRequests[i];
+                doorLockState.pendingDoorRequests.RemoveAt(i);
+                doorLockState.pendingDoorRequestsByTxn.Remove(pending.txn);
                 return pending;
             }
             return null;
         }
-
 
         private bool TryRefundRatKey(int id, uint txn, byte lockMode)
         {
             if (txn == 0u) return false;
             PendingDoorLockRequest pending;
             bool matched = false;
-            if (pendingDoorRequestsByTxn.TryGetValue(txn, out pending)
+            if (doorLockState.pendingDoorRequestsByTxn.TryGetValue(txn, out pending)
                 && pending.id == id && pending.want == DoorLockWire.WantUnlocked)
             {
-                pendingDoorRequests.Remove(pending);
-                pendingDoorRequestsByTxn.Remove(txn);
+                doorLockState.pendingDoorRequests.Remove(pending);
+                doorLockState.pendingDoorRequestsByTxn.Remove(txn);
                 ratRefundPendingById.Remove(id);
                 matched = true;
             }
@@ -1147,8 +1164,8 @@ namespace EtgMultiplayer
             }
             else if (lockMode == DoorLockWire.LockModeResourcefulRat)
             {
-                PickupObject prefab = ratLairSpecialKeyItemId > 0
-                    ? PickupObjectDatabase.GetById(ratLairSpecialKeyItemId) : null;
+                PickupObject prefab = doorLockState.ratLairSpecialKeyItemId > 0
+                    ? PickupObjectDatabase.GetById(doorLockState.ratLairSpecialKeyItemId) : null;
                 if (prefab == null || prefab.GetComponent<SpecialKeyItem>() == null)
                 {
                     prefab = null;
@@ -1164,7 +1181,7 @@ namespace EtgMultiplayer
                             if (candidateKey != null
                                 && candidateKey.keyType == SpecialKeyItem.SpecialKeyType.RESOURCEFUL_RAT_LAIR)
                             {
-                                ratLairSpecialKeyItemId = candidate.PickupObjectId;
+                                doorLockState.ratLairSpecialKeyItemId = candidate.PickupObjectId;
                                 prefab = candidate;
                                 break;
                             }
@@ -1195,9 +1212,9 @@ namespace EtgMultiplayer
                 }
             }
             else return false;
-            doorLockRatRefunds++;
+            doorLockState.doorLockRatRefunds++;
             DoorLog("refund", "DOOR: rat key refunded key=" + id + " txn=" + txn + " lockMode=" + lockMode
-                + " total=" + doorLockRatRefunds);
+                + " total=" + doorLockState.doorLockRatRefunds);
             return true;
         }
 
@@ -1249,39 +1266,39 @@ namespace EtgMultiplayer
         private void TickDoorSnapshots(float now)
         {
             if (IsClient) return;
-            if (doorSnapshotFloor != hostFloorCounter)
+            if (doorLockState.doorSnapshotFloor != hostFloorCounter)
             {
-                doorSnapshotFloor = hostFloorCounter;
-                doorSnapshotAt = now + 1f;   // 等原生层加载完（与 `LaunchChestSpawns` 的 `yield return null` 同口径）
-                doorSnapshotIndex = 0;
-                doorSnapshotTargets.Clear();
+                doorLockState.doorSnapshotFloor = hostFloorCounter;
+                doorLockState.doorSnapshotAt = now + 1f;   // 等原生层加载完（与 `LaunchChestSpawns` 的 `yield return null` 同口径）
+                doorLockState.doorSnapshotIndex = 0;
+                doorLockState.doorSnapshotTargets.Clear();
             }
-            if (doorSnapshotAt <= 0f || now < doorSnapshotAt) return;
-            if (doorSnapshotTargets.Count == 0 && doorSnapshotIndex == 0)
+            if (doorLockState.doorSnapshotAt <= 0f || now < doorLockState.doorSnapshotAt) return;
+            if (doorLockState.doorSnapshotTargets.Count == 0 && doorLockState.doorSnapshotIndex == 0)
             {
-                if (Dungeon.IsGenerating) { doorSnapshotAt = now + 0.25f; return; }
+                if (Dungeon.IsGenerating) { doorLockState.doorSnapshotAt = now + 0.25f; return; }
                 CollectDoorSnapshotTargets();
-                if (doorSnapshotTargets.Count == 0) { doorSnapshotAt = 0f; return; }
+                if (doorLockState.doorSnapshotTargets.Count == 0) { doorLockState.doorSnapshotAt = 0f; return; }
             }
             // 每帧只发 2 条：一层的锁数量是个位数，但这里仍然不做无界工作。
             int sent = 0;
-            while (sent < 2 && doorSnapshotIndex < doorSnapshotTargets.Count)
+            while (sent < 2 && doorLockState.doorSnapshotIndex < doorLockState.doorSnapshotTargets.Count)
             {
-                object target = doorSnapshotTargets[doorSnapshotIndex++];
+                object target = doorLockState.doorSnapshotTargets[doorLockState.doorSnapshotIndex++];
                 if (IsDoorObjectLive(target)) PublishSnapshotFor(target);
                 sent++;
             }
-            if (doorSnapshotIndex >= doorSnapshotTargets.Count)
+            if (doorLockState.doorSnapshotIndex >= doorLockState.doorSnapshotTargets.Count)
             {
-                doorSnapshotTargets.Clear();
-                doorSnapshotAt = 0f;
-                doorSnapshotIndex = 0;
+                doorLockState.doorSnapshotTargets.Clear();
+                doorLockState.doorSnapshotAt = 0f;
+                doorLockState.doorSnapshotIndex = 0;
             }
         }
 
         private void CollectDoorSnapshotTargets()
         {
-            CollectDoorSnapshotTargetsInto(doorSnapshotTargets);
+            CollectDoorSnapshotTargetsInto(doorLockState.doorSnapshotTargets);
         }
 
         private void CollectDoorSnapshotTargetsInto(List<object> outputTargets)
@@ -1314,11 +1331,11 @@ namespace EtgMultiplayer
         {
             if (IsClient || !sessionStarted || !SyncDoorMode(DoorLockWire.LockModeNormal)) return;
             if (!DoorLockSceneReady()) return;
-            doorReplayTargets.Clear();
-            CollectDoorSnapshotTargetsInto(doorReplayTargets);
-            for (int i = 0; i < doorReplayTargets.Count; i++)
+            doorLockState.doorReplayTargets.Clear();
+            CollectDoorSnapshotTargetsInto(doorLockState.doorReplayTargets);
+            for (int i = 0; i < doorLockState.doorReplayTargets.Count; i++)
             {
-                object item = doorReplayTargets[i];
+                object item = doorLockState.doorReplayTargets[i];
                 if (!IsDoorObjectLive(item)) continue;
                 byte doorClass, lockMode;
                 Vector2 position;
@@ -1333,14 +1350,14 @@ namespace EtgMultiplayer
                 if (!doorStateById.ContainsKey(id))
                 {
                     doorStateById[id] = state;
-                    doorUnlockerById[id] = DoorLockWire.NoUnlocker;
+                    doorLockState.doorUnlockerById[id] = DoorLockWire.NoUnlocker;
                 }
-                if (!doorRevisionById.ContainsKey(id))
-                    doorRevisionById[id] = 1;
+                if (!doorLockState.doorRevisionById.ContainsKey(id))
+                    doorLockState.doorRevisionById[id] = 1;
                 SendDoorStateTo(target, doorClass, lockMode, id, position, 0u);
-                doorLockSnapshots++;
+                doorLockState.doorLockSnapshots++;
             }
-            doorReplayTargets.Clear();
+            doorLockState.doorReplayTargets.Clear();
         }
 
         private void PublishSnapshotFor(object target)
@@ -1357,11 +1374,11 @@ namespace EtgMultiplayer
                 && DoorLockWire.IsRatLockMode(lockMode)
                 && state == DoorLockWire.StateLocked) return;
             byte unlockedBy = state == DoorLockWire.StateUnlocked
-                ? (doorUnlockerById.ContainsKey(id) ? doorUnlockerById[id] : DoorLockWire.NoUnlocker)
+                ? (doorLockState.doorUnlockerById.ContainsKey(id) ? doorLockState.doorUnlockerById[id] : DoorLockWire.NoUnlocker)
                 : DoorLockWire.NoUnlocker;
             // 快照不做"变化才发"的优化：它的用途正是把**未变**的状态也说清（反方向收敛）。
             PublishDoorState(doorClass, lockMode, state, id, position, unlockedBy, 0u, LocalDoorSlot);
-            doorLockSnapshots++;
+            doorLockState.doorLockSnapshots++;
         }
 
         // ------------------------------------------------------------------
@@ -1389,61 +1406,61 @@ namespace EtgMultiplayer
         {
             float now = Time.unscaledTime;
             bool sameFloor = DoorIndexIsCurrent(dungeon);
-            if (sameFloor && now < doorIndexRefreshAt) return;
+            if (sameFloor && now < doorLockState.doorIndexRefreshAt) return;
             int prevCount = sameFloor ? doorObjectById.Count : -1;
-            if (!sameFloor) doorIndexMissStreak = 0;
-            doorIndexDungeon = dungeon;
-            doorIndexRoomsHost = GameObject.Find("_Rooms");
-            if (doorIndexRoomsHost == null || doorIndexRoomsHost.scene == dungeon.gameObject.scene)
-                doorIndexRoomsHost = GameObject.Find("_Doors");
-            if (doorIndexRoomsHost != null && doorIndexRoomsHost.scene == dungeon.gameObject.scene)
-                doorIndexRoomsHost = null;
-            doorIndexEpoch = sessionEpoch;
-            doorIndexFloor = IsClient ? myFloor : hostFloorCounter;
-            doorIndexRoomCount = dungeon.data.rooms.Count;
-            doorControllers.Clear();
-            placedDoorLocks.Clear();
+            if (!sameFloor) doorLockState.doorIndexMissStreak = 0;
+            doorLockState.doorIndexDungeon = dungeon;
+            doorLockState.doorIndexRoomsHost = GameObject.Find("_Rooms");
+            if (doorLockState.doorIndexRoomsHost == null || doorLockState.doorIndexRoomsHost.scene == dungeon.gameObject.scene)
+                doorLockState.doorIndexRoomsHost = GameObject.Find("_Doors");
+            if (doorLockState.doorIndexRoomsHost != null && doorLockState.doorIndexRoomsHost.scene == dungeon.gameObject.scene)
+                doorLockState.doorIndexRoomsHost = null;
+            doorLockState.doorIndexEpoch = sessionEpoch;
+            doorLockState.doorIndexFloor = IsClient ? myFloor : hostFloorCounter;
+            doorLockState.doorIndexRoomCount = dungeon.data.rooms.Count;
+            doorLockState.doorControllers.Clear();
+            doorLockState.placedDoorLocks.Clear();
             for (int pass = 0; pass < 2; pass++)
             {
                 if (pass == 0)
-                    dungeon.gameObject.scene.GetRootGameObjects(doorIndexRoots);
-                else if (doorIndexRoomsHost != null)
-                    doorIndexRoomsHost.scene.GetRootGameObjects(doorIndexRoots);
+                    dungeon.gameObject.scene.GetRootGameObjects(doorLockState.doorIndexRoots);
+                else if (doorLockState.doorIndexRoomsHost != null)
+                    doorLockState.doorIndexRoomsHost.scene.GetRootGameObjects(doorLockState.doorIndexRoots);
                 else
                     break;
-                foreach (GameObject root in doorIndexRoots)
+                foreach (GameObject root in doorLockState.doorIndexRoots)
                 {
-                    root.GetComponentsInChildren(true, doorIndexControllerScratch);
-                    foreach (DungeonDoorController door in doorIndexControllerScratch) doorControllers.Add(door);
-                    root.GetComponentsInChildren(true, doorIndexLockScratch);
-                    placedDoorLocks.AddRange(doorIndexLockScratch);
+                    root.GetComponentsInChildren(true, doorLockState.doorIndexControllerScratch);
+                    foreach (DungeonDoorController door in doorLockState.doorIndexControllerScratch) doorLockState.doorControllers.Add(door);
+                    root.GetComponentsInChildren(true, doorLockState.doorIndexLockScratch);
+                    doorLockState.placedDoorLocks.AddRange(doorLockState.doorIndexLockScratch);
                 }
-                doorIndexRoots.Clear();
+                doorLockState.doorIndexRoots.Clear();
             }
-            doorIndexControllerScratch.Clear();
-            doorIndexLockScratch.Clear();
+            doorLockState.doorIndexControllerScratch.Clear();
+            doorLockState.doorIndexLockScratch.Clear();
             doorObjectById.Clear();
-            foreach (DungeonDoorController door in doorControllers)
+            foreach (DungeonDoorController door in doorLockState.doorControllers)
                 if (DoorInIndexScene(door))
                     doorObjectById[DoorIdFor(DoorLockWire.ClassDoorController, 0, door.transform.position)] = door;
-            foreach (InteractableLock placed in placedDoorLocks) IndexDoorLock(placed);
+            foreach (InteractableLock placed in doorLockState.placedDoorLocks) IndexDoorLock(placed);
             List<InteractableLock> locks = StaticReferenceManager.AllLocks;
             if (locks != null)
                 foreach (InteractableLock candidate in locks) IndexDoorLock(candidate);
             if (!sameFloor || doorObjectById.Count != prevCount)
-                doorIndexMissStreak = 0;
-            else if (doorIndexMissStreak < 3)
-                doorIndexMissStreak++;
-            float interval = doorIndexMissStreak == 0 ? DoorIndexRefreshSeconds
-                : (doorIndexMissStreak == 1 ? 10.0f : DoorIndexMaxBackoffSeconds);
-            doorIndexRefreshAt = now + interval;
+                doorLockState.doorIndexMissStreak = 0;
+            else if (doorLockState.doorIndexMissStreak < 3)
+                doorLockState.doorIndexMissStreak++;
+            float interval = doorLockState.doorIndexMissStreak == 0 ? DoorIndexRefreshSeconds
+                : (doorLockState.doorIndexMissStreak == 1 ? 10.0f : DoorIndexMaxBackoffSeconds);
+            doorLockState.doorIndexRefreshAt = now + interval;
         }
 
         private bool DoorIndexIsCurrent(Dungeon dungeon)
         {
-            return doorIndexDungeon == dungeon && doorIndexEpoch == sessionEpoch
-                && doorIndexFloor == (IsClient ? myFloor : hostFloorCounter)
-                && doorIndexRoomCount == dungeon.data.rooms.Count;
+            return doorLockState.doorIndexDungeon == dungeon && doorLockState.doorIndexEpoch == sessionEpoch
+                && doorLockState.doorIndexFloor == (IsClient ? myFloor : hostFloorCounter)
+                && doorLockState.doorIndexRoomCount == dungeon.data.rooms.Count;
         }
 
         private void IndexDoorLock(InteractableLock target)
@@ -1455,9 +1472,9 @@ namespace EtgMultiplayer
 
         private bool DoorInIndexScene(BraveBehaviour door)
         {
-            return door != null && doorIndexDungeon != null
-                && (door.gameObject.scene == doorIndexDungeon.gameObject.scene
-                    || (doorIndexRoomsHost != null && door.gameObject.scene == doorIndexRoomsHost.scene));
+            return door != null && doorLockState.doorIndexDungeon != null
+                && (door.gameObject.scene == doorLockState.doorIndexDungeon.gameObject.scene
+                    || (doorLockState.doorIndexRoomsHost != null && door.gameObject.scene == doorLockState.doorIndexRoomsHost.scene));
         }
 
         private string DoorMissDetails(byte doorClass, Vector2 position)
@@ -1742,27 +1759,27 @@ namespace EtgMultiplayer
         private void DoorLog(string channel, string message)
         {
             float last;
-            if (doorLockLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
+            if (doorLockState.doorLockLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
-                doorLockLogSuppressed++;
+                doorLockState.doorLockLogSuppressed++;
                 return;
             }
-            doorLockLogLast[channel] = Time.unscaledTime;
-            LogBoth(message + (doorLockLogSuppressed > 0 ? " (+" + doorLockLogSuppressed + " suppressed)" : ""));
-            doorLockLogSuppressed = 0;
+            doorLockState.doorLockLogLast[channel] = Time.unscaledTime;
+            LogBoth(message + (doorLockState.doorLockLogSuppressed > 0 ? " (+" + doorLockState.doorLockLogSuppressed + " suppressed)" : ""));
+            doorLockState.doorLockLogSuppressed = 0;
         }
 
         // 诊断行（夹具抓 `DOOR:` 前缀）：门锁链路的现场读数。
         private string DoorLockDiagnostics()
         {
-            return "doorLock requests=" + doorLockRequests + " retries=" + doorLockRequestRetries
-                + " expired=" + doorLockRequestExpired + " rejects=" + doorLockRejects
-                + " unlocks=" + doorLockUnlocksApplied + " busted=" + doorLockBustedApplied
+            return "doorLock requests=" + doorLockRequests + " retries=" + doorLockState.doorLockRequestRetries
+                + " expired=" + doorLockState.doorLockRequestExpired + " rejects=" + doorLockRejects
+                + " unlocks=" + doorLockUnlocksApplied + " busted=" + doorLockState.doorLockBustedApplied
                 + " relocks=" + doorLockRelocks + " statesSent=" + doorLockStatesSent
-                + " statesRecv=" + doorLockStatesReceived + " dup=" + doorLockStateDuplicates
-                + " snapshots=" + doorLockSnapshots + " lookupMiss=" + doorLockLookupMisses
-                + " keysCharged=" + doorLockKeysCharged + " ratRefunds=" + doorLockRatRefunds
-                + " queueDrops=" + doorLockQueueDrops + " pendingStates=" + pendingDoorStates.Count;
+                + " statesRecv=" + doorLockStatesReceived + " dup=" + doorLockState.doorLockStateDuplicates
+                + " snapshots=" + doorLockState.doorLockSnapshots + " lookupMiss=" + doorLockLookupMisses
+                + " keysCharged=" + doorLockKeysCharged + " ratRefunds=" + doorLockState.doorLockRatRefunds
+                + " queueDrops=" + doorLockState.doorLockQueueDrops + " pendingStates=" + pendingDoorStates.Count;
         }
     }
 }

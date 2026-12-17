@@ -115,63 +115,68 @@ namespace EtgMultiplayer
         private static readonly FieldInfo DuelActiveEffectsField =
             AccessTools.Field(typeof(GameActor), "m_activeEffects");
 
-        private CoopPastController coopPastController;
+        private sealed class CoopPastDuelState
+        {
+            public CoopPastController coopPastController;
+            public byte coopPastDuelPhase;
+            public uint coopPastDuelSequence;
+            public ushort coopPastDuelRound;
+            public byte coopPastDuelParticipantMask;
+            public byte coopPastDuelConnectedMask;
+            public byte coopPastDuelSpectatorMask;
+            public byte coopPastDuelOvertimeMask;
+            public byte coopPastDuelFlags;
+            public int coopPastDuelCultistSlot = -1;
+            public int coopPastDuelLeadNonCultistSlot = -1;
+            public int coopPastDuelSpectateTarget = -1;
+            public bool coopPastDuelRewardsPublished;
+            public bool coopPastDuelCreditsTriggered;
+            public float coopPastDuelWaitingSince = -1f;
+            public float coopPastDuelStateResendAt;
+            public byte coopPastDuelDialogueStep;
+            public int coopPastDuelDialogueSpeaker = CoopPastDuelWire.NoSlot;
+            public float coopPastDuelDialogueLineStartedAt = -1f;
+            public string coopPastDuelActiveDialogueText;
+            public float coopPastDuelLastAdvancePressAt = -10f;
+            public uint coopPastDuelLocalAttackSeq;
+            public uint coopPastDuelLocalSyntheticShotId = 0x80000000u;
+            public object duelLastSwordSlashToken;
+            public uint duelLastSwordSlashShotId;
+
+            // Terminal-candidate hard window (Spec §7.5: 300-500ms, never extended by new packets).
+            public bool coopPastDuelTerminalCandidateActive;
+            public float coopPastDuelTerminalDeadline = -1f;
+            public byte coopPastDuelTerminalBatchStartAliveMask;
+            public float coopPastDuelOvertimeGraceUntil = -1f;
+
+            public readonly Dictionary<Projectile, DuelTrackedProjectile> duelLocalProjectiles =
+                new Dictionary<Projectile, DuelTrackedProjectile>();
+            public readonly HashSet<ulong> duelConsumedHits = new HashSet<ulong>();
+            public readonly List<DuelPendingHit> duelQueuedClientHits = new List<DuelPendingHit>();
+            public readonly Dictionary<int, float> duelBeamLastStepAt = new Dictionary<int, float>();
+            public readonly Dictionary<int, uint> duelBeamStepCounter = new Dictionary<int, uint>();
+            public readonly List<DuelLockedParticipant> duelLockedParticipants =
+                new List<DuelLockedParticipant>();
+            public readonly Dictionary<int, Vector2> duelAssignedSpawns = new Dictionary<int, Vector2>();
+
+            public Vector2 coopPastDuelArenaCenter;
+            public bool coopPastDuelArenaReady;
+        }
+
+        private readonly CoopPastDuelState duelState = new CoopPastDuelState();
         private bool coopPastDuelActive;
-        private byte coopPastDuelPhase;
-        private uint coopPastDuelSequence;
-        private ushort coopPastDuelRound;
         private byte coopPastDuelAliveMask;
-        private byte coopPastDuelParticipantMask;
-        private byte coopPastDuelConnectedMask;
-        private byte coopPastDuelSpectatorMask;
-        private byte coopPastDuelOvertimeMask;
-        private byte coopPastDuelFlags;
         private int coopPastDuelWinner = -1;
-        private int coopPastDuelCultistSlot = -1;
-        private int coopPastDuelLeadNonCultistSlot = -1;
-        private int coopPastDuelSpectateTarget = -1;
         private bool coopPastDuelInputLocked;
         private bool coopPastDuelLocalSpectator;
         private bool coopPastDuelLocalDead;
         private bool coopPastDuelCameraManual;
-        private bool coopPastDuelRewardsPublished;
-        private bool coopPastDuelCreditsTriggered;
-        private float coopPastDuelWaitingSince = -1f;
-        private float coopPastDuelStateResendAt;
-        private byte coopPastDuelDialogueStep;
-        private int coopPastDuelDialogueSpeaker = CoopPastDuelWire.NoSlot;
-        private float coopPastDuelDialogueLineStartedAt = -1f;
-        private string coopPastDuelActiveDialogueText;
-        private float coopPastDuelLastAdvancePressAt = -10f;
-        private uint coopPastDuelLocalAttackSeq;
-        private uint coopPastDuelLocalSyntheticShotId = 0x80000000u;
-        private object duelLastSwordSlashToken;
-        private uint duelLastSwordSlashShotId;
-
-        // Terminal-candidate hard window (Spec §7.5: 300-500ms, never extended by new packets).
-        private bool coopPastDuelTerminalCandidateActive;
-        private float coopPastDuelTerminalDeadline = -1f;
-        private byte coopPastDuelTerminalBatchStartAliveMask;
-        private float coopPastDuelOvertimeGraceUntil = -1f;
-
-        private readonly Dictionary<Projectile, DuelTrackedProjectile> duelLocalProjectiles =
-            new Dictionary<Projectile, DuelTrackedProjectile>();
         private readonly Dictionary<ulong, DuelRemoteShotState> duelRemoteShotStates =
             new Dictionary<ulong, DuelRemoteShotState>();
-        private readonly HashSet<ulong> duelConsumedHits = new HashSet<ulong>();
         private readonly HashSet<ulong> duelBlankTerminatedShots = new HashSet<ulong>();
-        private readonly List<DuelPendingHit> duelQueuedClientHits = new List<DuelPendingHit>();
         private readonly List<DuelPendingHit> duelBatchHits = new List<DuelPendingHit>();
-        private readonly Dictionary<int, float> duelBeamLastStepAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, uint> duelBeamStepCounter = new Dictionary<int, uint>();
         private readonly Dictionary<SilencerInstance, int> duelBlankerSlots =
             new Dictionary<SilencerInstance, int>();
-        private readonly List<DuelLockedParticipant> duelLockedParticipants =
-            new List<DuelLockedParticipant>();
-        private readonly Dictionary<int, Vector2> duelAssignedSpawns = new Dictionary<int, Vector2>();
-
-        private Vector2 coopPastDuelArenaCenter;
-        private bool coopPastDuelArenaReady;
 
         static partial void OnCoopPastDuelPlayerRestored(object playerBody);
 
@@ -211,7 +216,7 @@ namespace EtgMultiplayer
             if (dungeon != null && !string.IsNullOrEmpty(dungeon.gameObject.scene.name)
                 && string.Equals(dungeon.gameObject.scene.name, "fs_coop", StringComparison.OrdinalIgnoreCase))
                 return true;
-            return coopPastController != null;
+            return duelState.coopPastController != null;
         }
 
         private bool CoopPastDuelActive()
@@ -221,23 +226,23 @@ namespace EtgMultiplayer
 
         private bool CoopPastDuelFighting()
         {
-            return coopPastDuelActive && coopPastDuelPhase == CoopPastDuelWire.PhaseFight;
+            return coopPastDuelActive && duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight;
         }
 
         private bool CoopPastDuelFinalDialogueOrCreditsActive()
         {
             if (!coopPastDuelActive) return false;
-            return coopPastDuelPhase == CoopPastDuelWire.PhaseOutro
-                || coopPastDuelPhase == CoopPastDuelWire.PhaseComplete
-                || coopPastDuelCreditsTriggered;
+            return duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseOutro
+                || duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseComplete
+                || duelState.coopPastDuelCreditsTriggered;
         }
 
         private bool CoopPastDuelOwnsCamera()
         {
             return coopPastDuelActive
-                && (coopPastDuelPhase == CoopPastDuelWire.PhaseIntro
-                    || coopPastDuelPhase == CoopPastDuelWire.PhaseFight
-                    || coopPastDuelPhase == CoopPastDuelWire.PhaseOutro);
+                && (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseIntro
+                    || duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight
+                    || duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseOutro);
         }
 
         private int CoopPastLocalSlot()
@@ -274,44 +279,44 @@ namespace EtgMultiplayer
 
         private void BeginCoopPastDuel(CoopPastController controller)
         {
-            coopPastController = controller;
+            duelState.coopPastController = controller;
             coopPastDuelActive = true;
-            coopPastDuelPhase = CoopPastDuelWire.PhaseWaiting;
-            coopPastDuelRound = 0;
+            duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseWaiting;
+            duelState.coopPastDuelRound = 0;
             coopPastDuelAliveMask = 0;
-            coopPastDuelParticipantMask = 0;
-            coopPastDuelConnectedMask = 0;
-            coopPastDuelSpectatorMask = 0;
-            coopPastDuelOvertimeMask = 0;
-            coopPastDuelFlags = 0;
+            duelState.coopPastDuelParticipantMask = 0;
+            duelState.coopPastDuelConnectedMask = 0;
+            duelState.coopPastDuelSpectatorMask = 0;
+            duelState.coopPastDuelOvertimeMask = 0;
+            duelState.coopPastDuelFlags = 0;
             coopPastDuelWinner = -1;
-            coopPastDuelSpectateTarget = -1;
+            duelState.coopPastDuelSpectateTarget = -1;
             coopPastDuelLocalSpectator = false;
             coopPastDuelLocalDead = false;
-            coopPastDuelRewardsPublished = false;
-            coopPastDuelCreditsTriggered = false;
-            coopPastDuelWaitingSince = Time.unscaledTime;
-            coopPastDuelStateResendAt = 0f;
-            coopPastDuelDialogueStep = 0;
-            coopPastDuelDialogueSpeaker = CoopPastDuelWire.NoSlot;
-            coopPastDuelDialogueLineStartedAt = -1f;
-            coopPastDuelActiveDialogueText = null;
-            coopPastDuelTerminalCandidateActive = false;
-            coopPastDuelTerminalDeadline = -1f;
-            coopPastDuelTerminalBatchStartAliveMask = 0;
-            coopPastDuelArenaReady = false;
-            duelLocalProjectiles.Clear();
+            duelState.coopPastDuelRewardsPublished = false;
+            duelState.coopPastDuelCreditsTriggered = false;
+            duelState.coopPastDuelWaitingSince = Time.unscaledTime;
+            duelState.coopPastDuelStateResendAt = 0f;
+            duelState.coopPastDuelDialogueStep = 0;
+            duelState.coopPastDuelDialogueSpeaker = CoopPastDuelWire.NoSlot;
+            duelState.coopPastDuelDialogueLineStartedAt = -1f;
+            duelState.coopPastDuelActiveDialogueText = null;
+            duelState.coopPastDuelTerminalCandidateActive = false;
+            duelState.coopPastDuelTerminalDeadline = -1f;
+            duelState.coopPastDuelTerminalBatchStartAliveMask = 0;
+            duelState.coopPastDuelArenaReady = false;
+            duelState.duelLocalProjectiles.Clear();
             duelRemoteShotStates.Clear();
-            duelConsumedHits.Clear();
+            duelState.duelConsumedHits.Clear();
             duelBlankTerminatedShots.Clear();
-            duelQueuedClientHits.Clear();
+            duelState.duelQueuedClientHits.Clear();
             duelBatchHits.Clear();
-            duelBeamLastStepAt.Clear();
-            duelBeamStepCounter.Clear();
-            duelLastSwordSlashToken = null;
-            duelLastSwordSlashShotId = 0u;
-            duelLockedParticipants.Clear();
-            duelAssignedSpawns.Clear();
+            duelState.duelBeamLastStepAt.Clear();
+            duelState.duelBeamStepCounter.Clear();
+            duelState.duelLastSwordSlashToken = null;
+            duelState.duelLastSwordSlashShotId = 0u;
+            duelState.duelLockedParticipants.Clear();
+            duelState.duelAssignedSpawns.Clear();
 
             WriteLocalCoopPastArrivalFlags();
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -341,48 +346,48 @@ namespace EtgMultiplayer
                 ReleaseCoopPastDuelCamera();
                 AlignCoopLivesAfterDuelExit();
             }
-            coopPastController = null;
+            duelState.coopPastController = null;
             coopPastDuelActive = false;
-            coopPastDuelPhase = CoopPastDuelWire.PhaseWaiting;
-            coopPastDuelSequence = 0u;
-            coopPastDuelOvertimeGraceUntil = -1f;
-            coopPastDuelRound = 0;
+            duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseWaiting;
+            duelState.coopPastDuelSequence = 0u;
+            duelState.coopPastDuelOvertimeGraceUntil = -1f;
+            duelState.coopPastDuelRound = 0;
             coopPastDuelAliveMask = 0;
-            coopPastDuelParticipantMask = 0;
-            coopPastDuelConnectedMask = 0;
-            coopPastDuelSpectatorMask = 0;
-            coopPastDuelOvertimeMask = 0;
-            coopPastDuelFlags = 0;
+            duelState.coopPastDuelParticipantMask = 0;
+            duelState.coopPastDuelConnectedMask = 0;
+            duelState.coopPastDuelSpectatorMask = 0;
+            duelState.coopPastDuelOvertimeMask = 0;
+            duelState.coopPastDuelFlags = 0;
             coopPastDuelWinner = -1;
-            coopPastDuelCultistSlot = -1;
-            coopPastDuelLeadNonCultistSlot = -1;
-            coopPastDuelSpectateTarget = -1;
+            duelState.coopPastDuelCultistSlot = -1;
+            duelState.coopPastDuelLeadNonCultistSlot = -1;
+            duelState.coopPastDuelSpectateTarget = -1;
             coopPastDuelLocalSpectator = false;
             coopPastDuelLocalDead = false;
-            coopPastDuelRewardsPublished = false;
-            coopPastDuelCreditsTriggered = false;
-            coopPastDuelWaitingSince = -1f;
-            coopPastDuelDialogueStep = 0;
-            coopPastDuelDialogueSpeaker = CoopPastDuelWire.NoSlot;
-            coopPastDuelDialogueLineStartedAt = -1f;
-            coopPastDuelActiveDialogueText = null;
-            coopPastDuelTerminalCandidateActive = false;
-            coopPastDuelTerminalDeadline = -1f;
-            coopPastDuelTerminalBatchStartAliveMask = 0;
-            coopPastDuelArenaReady = false;
-            duelLocalProjectiles.Clear();
+            duelState.coopPastDuelRewardsPublished = false;
+            duelState.coopPastDuelCreditsTriggered = false;
+            duelState.coopPastDuelWaitingSince = -1f;
+            duelState.coopPastDuelDialogueStep = 0;
+            duelState.coopPastDuelDialogueSpeaker = CoopPastDuelWire.NoSlot;
+            duelState.coopPastDuelDialogueLineStartedAt = -1f;
+            duelState.coopPastDuelActiveDialogueText = null;
+            duelState.coopPastDuelTerminalCandidateActive = false;
+            duelState.coopPastDuelTerminalDeadline = -1f;
+            duelState.coopPastDuelTerminalBatchStartAliveMask = 0;
+            duelState.coopPastDuelArenaReady = false;
+            duelState.duelLocalProjectiles.Clear();
             duelRemoteShotStates.Clear();
-            duelConsumedHits.Clear();
+            duelState.duelConsumedHits.Clear();
             duelBlankTerminatedShots.Clear();
-            duelQueuedClientHits.Clear();
+            duelState.duelQueuedClientHits.Clear();
             duelBatchHits.Clear();
-            duelBeamLastStepAt.Clear();
-            duelBeamStepCounter.Clear();
-            duelLastSwordSlashToken = null;
-            duelLastSwordSlashShotId = 0u;
+            duelState.duelBeamLastStepAt.Clear();
+            duelState.duelBeamStepCounter.Clear();
+            duelState.duelLastSwordSlashToken = null;
+            duelState.duelLastSwordSlashShotId = 0u;
             duelBlankerSlots.Clear();
-            duelLockedParticipants.Clear();
-            duelAssignedSpawns.Clear();
+            duelState.duelLockedParticipants.Clear();
+            duelState.duelAssignedSpawns.Clear();
         }
 
         // Spec §7.5: On duel exit align life.deaths and life.revivedDeaths so stale duel deaths never trigger co-op down.
@@ -430,10 +435,10 @@ namespace EtgMultiplayer
             if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.platformInterface != null)
                 GameManager.Instance.platformInterface.AchievementUnlock(Achievement.DIE_IN_PAST);
             EnterLocalDuelSpectator(player);
-            if (!IsClient && coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
+            if (!IsClient && duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
             {
                 coopPastDuelAliveMask = CoopPastDuelRules.RemoveSlot(coopPastDuelAliveMask, 0);
-                coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, coopPastDuelConnectedMask);
+                duelState.coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, duelState.coopPastDuelConnectedMask);
             }
             return true;
         }
@@ -468,21 +473,21 @@ namespace EtgMultiplayer
 
         private bool EnsureCoopPastArenaReady()
         {
-            if (coopPastDuelArenaReady) return true;
+            if (duelState.coopPastDuelArenaReady) return true;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
                 || gm.PrimaryPlayer == null || gm.PrimaryPlayer.CurrentRoom == null)
                 return false;
             RoomHandler room = gm.PrimaryPlayer.CurrentRoom;
-            coopPastDuelArenaCenter = room.GetCenterCell().ToCenterVector2();
-            if (coopPastController != null
-                && (coopPastController.startingP1Position != Vector2.zero || coopPastController.startingP2Position != Vector2.zero))
+            duelState.coopPastDuelArenaCenter = room.GetCenterCell().ToCenterVector2();
+            if (duelState.coopPastController != null
+                && (duelState.coopPastController.startingP1Position != Vector2.zero || duelState.coopPastController.startingP2Position != Vector2.zero))
             {
-                Vector2 p1 = coopPastController.startingP1Position;
-                Vector2 p2 = coopPastController.startingP2Position;
-                coopPastDuelArenaCenter = (p1 + p2) * 0.5f;
+                Vector2 p1 = duelState.coopPastController.startingP1Position;
+                Vector2 p2 = duelState.coopPastController.startingP2Position;
+                duelState.coopPastDuelArenaCenter = (p1 + p2) * 0.5f;
             }
-            coopPastDuelArenaReady = true;
+            duelState.coopPastDuelArenaReady = true;
             return true;
         }
 
@@ -533,7 +538,7 @@ namespace EtgMultiplayer
         private Vector2 ComputeSafeDuelSpawnForSlot(int slot, byte participantMask)
         {
             Vector2 cached;
-            if (duelAssignedSpawns.TryGetValue(slot, out cached)) return cached;
+            if (duelState.duelAssignedSpawns.TryGetValue(slot, out cached)) return cached;
             int[] slots = CoopPastDuelRules.ConnectedSlots(participantMask);
             int index = 0;
             for (int i = 0; i < slots.Length; i++)
@@ -546,17 +551,17 @@ namespace EtgMultiplayer
                 for (int a = 0; a < 12; a++)
                 {
                     float angle = baseAngle + (a * 30f * Mathf.Deg2Rad);
-                    Vector2 candidate = coopPastDuelArenaCenter
+                    Vector2 candidate = duelState.coopPastDuelArenaCenter
                         + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radii[r];
                     if (IsSafeDuelSpawnPoint(candidate))
                     {
-                        duelAssignedSpawns[slot] = candidate;
+                        duelState.duelAssignedSpawns[slot] = candidate;
                         return candidate;
                     }
                 }
             }
-            duelAssignedSpawns[slot] = coopPastDuelArenaCenter;
-            return coopPastDuelArenaCenter;
+            duelState.duelAssignedSpawns[slot] = duelState.coopPastDuelArenaCenter;
+            return duelState.coopPastDuelArenaCenter;
         }
 
         private void PlaceLocalPlayerAtSafeDuelSpawn(byte participantMask)
@@ -601,8 +606,8 @@ namespace EtgMultiplayer
 
         private void ResolveDuelRoleSlots(byte participantMask)
         {
-            coopPastDuelCultistSlot = -1;
-            coopPastDuelLeadNonCultistSlot = -1;
+            duelState.coopPastDuelCultistSlot = -1;
+            duelState.coopPastDuelLeadNonCultistSlot = -1;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
@@ -618,19 +623,19 @@ namespace EtgMultiplayer
                     if (remotePlayers.TryGetValue(slot, out peer) && peer != null && peer.charIdentity != byte.MaxValue)
                         identity = (PlayableCharacters)peer.charIdentity;
                 }
-                if (identity == PlayableCharacters.CoopCultist && coopPastDuelCultistSlot < 0)
-                    coopPastDuelCultistSlot = slot;
-                else if (identity != PlayableCharacters.CoopCultist && coopPastDuelLeadNonCultistSlot < 0)
-                    coopPastDuelLeadNonCultistSlot = slot;
+                if (identity == PlayableCharacters.CoopCultist && duelState.coopPastDuelCultistSlot < 0)
+                    duelState.coopPastDuelCultistSlot = slot;
+                else if (identity != PlayableCharacters.CoopCultist && duelState.coopPastDuelLeadNonCultistSlot < 0)
+                    duelState.coopPastDuelLeadNonCultistSlot = slot;
             }
-            if (coopPastDuelCultistSlot < 0) coopPastDuelCultistSlot = CoopPastDuelRules.LowestSlot(participantMask);
-            if (coopPastDuelLeadNonCultistSlot < 0)
+            if (duelState.coopPastDuelCultistSlot < 0) duelState.coopPastDuelCultistSlot = CoopPastDuelRules.LowestSlot(participantMask);
+            if (duelState.coopPastDuelLeadNonCultistSlot < 0)
             {
                 for (int slot = 0; slot <= MaxPeers; slot++)
-                    if (CoopPastDuelRules.IsSlotInMask(participantMask, slot) && slot != coopPastDuelCultistSlot)
-                    { coopPastDuelLeadNonCultistSlot = slot; break; }
+                    if (CoopPastDuelRules.IsSlotInMask(participantMask, slot) && slot != duelState.coopPastDuelCultistSlot)
+                    { duelState.coopPastDuelLeadNonCultistSlot = slot; break; }
             }
-            if (coopPastDuelLeadNonCultistSlot < 0) coopPastDuelLeadNonCultistSlot = coopPastDuelCultistSlot;
+            if (duelState.coopPastDuelLeadNonCultistSlot < 0) duelState.coopPastDuelLeadNonCultistSlot = duelState.coopPastDuelCultistSlot;
         }
 
         // --- Main Tick ---
@@ -664,28 +669,28 @@ namespace EtgMultiplayer
         private void TickHostCoopPastDuel()
         {
             float now = Time.unscaledTime;
-            coopPastDuelConnectedMask = CurrentDuelConnectedMask();
+            duelState.coopPastDuelConnectedMask = CurrentDuelConnectedMask();
 
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseWaiting)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseWaiting)
             {
                 bool ready = AllConnectedPeersFloorReadyForDuel();
-                bool timedOut = coopPastDuelWaitingSince >= 0f && now - coopPastDuelWaitingSince >= CoopPastDuelFloorGatherTimeout;
+                bool timedOut = duelState.coopPastDuelWaitingSince >= 0f && now - duelState.coopPastDuelWaitingSince >= CoopPastDuelFloorGatherTimeout;
                 if (!ready && !timedOut) return;
 
-                byte participants = coopPastDuelConnectedMask;
+                byte participants = duelState.coopPastDuelConnectedMask;
                 if (CoopPastDuelRules.BitCount(participants) < 2)
                 {
                     LogBoth("COOP-PAST-FFA: fewer than 2 connected players at fs_coop start; ending cleanly.");
-                    coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
+                    duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
                     coopPastDuelWinner = CoopPastDuelRules.LowestSlot(participants);
                     TriggerCoopPastFinalSettlement();
                     return;
                 }
-                coopPastDuelRound = 1;
-                coopPastDuelParticipantMask = participants;
+                duelState.coopPastDuelRound = 1;
+                duelState.coopPastDuelParticipantMask = participants;
                 coopPastDuelAliveMask = participants;
-                coopPastDuelSpectatorMask = 0;
-                coopPastDuelOvertimeMask = 0;
+                duelState.coopPastDuelSpectatorMask = 0;
+                duelState.coopPastDuelOvertimeMask = 0;
                 coopPastDuelWinner = -1;
                 ResolveDuelRoleSlots(participants);
                 PlaceLocalPlayerAtSafeDuelSpawn(participants);
@@ -694,27 +699,27 @@ namespace EtgMultiplayer
             }
 
             // Periodic LAN UDP reliable state retransmission.
-            if (now >= coopPastDuelStateResendAt)
+            if (now >= duelState.coopPastDuelStateResendAt)
             {
                 BroadcastHostCoopPastDuelState(false);
-                coopPastDuelStateResendAt = now + CoopPastDuelStateRetransmitInterval;
+                duelState.coopPastDuelStateResendAt = now + CoopPastDuelStateRetransmitInterval;
             }
 
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseIntro)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseIntro)
             {
                 UpdateDuelDialogueInput(true);
                 UpdateDuelCamera();
                 return;
             }
 
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
             {
                 TickHostCoopPastFight(now);
                 UpdateDuelCamera();
                 return;
             }
 
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseOutro)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseOutro)
             {
                 UpdateDuelDialogueInput(false);
                 UpdateDuelCamera();
@@ -724,13 +729,13 @@ namespace EtgMultiplayer
 
         private void TickClientCoopPastDuel()
         {
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseIntro || coopPastDuelPhase == CoopPastDuelWire.PhaseOutro)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseIntro || duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseOutro)
             {
-                UpdateDuelDialogueInput(coopPastDuelPhase == CoopPastDuelWire.PhaseIntro);
+                UpdateDuelDialogueInput(duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseIntro);
                 UpdateDuelCamera();
                 return;
             }
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
             {
                 if (!coopPastDuelLocalSpectator)
                     ScanIncomingDuelTeammateShots(true);
@@ -743,33 +748,33 @@ namespace EtgMultiplayer
         private int ResolveIntroSpeaker(byte step)
         {
             bool isCultistLine = step < CoopPastIntroLineIsCultist.Length && CoopPastIntroLineIsCultist[step];
-            return isCultistLine ? coopPastDuelCultistSlot : coopPastDuelLeadNonCultistSlot;
+            return isCultistLine ? duelState.coopPastDuelCultistSlot : duelState.coopPastDuelLeadNonCultistSlot;
         }
 
         private int ResolveOutroSpeaker(byte step)
         {
-            bool winnerIsCultist = coopPastDuelWinner == coopPastDuelCultistSlot;
-            if (winnerIsCultist) return coopPastDuelCultistSlot;
+            bool winnerIsCultist = coopPastDuelWinner == duelState.coopPastDuelCultistSlot;
+            if (winnerIsCultist) return duelState.coopPastDuelCultistSlot;
             // Non-Cultist wins: line 0 = Cultist speaks (#COOPPAST_PLAYER_WIN_02), line 1 = winner speaks (#COOPPAST_PLAYER_WIN_01).
-            return step == 0 ? coopPastDuelCultistSlot : coopPastDuelWinner;
+            return step == 0 ? duelState.coopPastDuelCultistSlot : coopPastDuelWinner;
         }
 
         private string ResolveDialogueKey(bool isIntro, byte step)
         {
             if (isIntro)
                 return step < CoopPastIntroLines.Length ? CoopPastIntroLines[step] : null;
-            bool winnerIsCultist = coopPastDuelWinner == coopPastDuelCultistSlot;
+            bool winnerIsCultist = coopPastDuelWinner == duelState.coopPastDuelCultistSlot;
             string[] lines = winnerIsCultist ? CoopPastCultistWinLines : CoopPastOtherWinLines;
             return step < lines.Length ? lines[step] : null;
         }
 
         private void EnterDuelPhaseIntro()
         {
-            coopPastDuelPhase = CoopPastDuelWire.PhaseIntro;
-            coopPastDuelDialogueStep = 0;
-            coopPastDuelDialogueSpeaker = ResolveIntroSpeaker(0);
-            coopPastDuelDialogueLineStartedAt = Time.unscaledTime;
-            ShowDuelDialogueLine(true, 0, coopPastDuelDialogueSpeaker);
+            duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseIntro;
+            duelState.coopPastDuelDialogueStep = 0;
+            duelState.coopPastDuelDialogueSpeaker = ResolveIntroSpeaker(0);
+            duelState.coopPastDuelDialogueLineStartedAt = Time.unscaledTime;
+            ShowDuelDialogueLine(true, 0, duelState.coopPastDuelDialogueSpeaker);
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.PrimaryPlayer != null) SetCoopPastDuelInputLock(gm.PrimaryPlayer, true);
             BroadcastHostCoopPastDuelState(true);
@@ -778,21 +783,21 @@ namespace EtgMultiplayer
         private void EnterDuelPhaseFight(bool isOvertimeReset, byte overtimeMask)
         {
             ClearDuelDialogueBox();
-            coopPastDuelPhase = CoopPastDuelWire.PhaseFight;
-            coopPastDuelOvertimeMask = isOvertimeReset ? overtimeMask : (byte)0;
-            coopPastDuelFlags = isOvertimeReset ? CoopPastDuelWire.FlagOvertimeReset : (byte)0;
-            coopPastDuelTerminalCandidateActive = false;
-            coopPastDuelTerminalDeadline = -1f;
-            duelLocalProjectiles.Clear();
+            duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseFight;
+            duelState.coopPastDuelOvertimeMask = isOvertimeReset ? overtimeMask : (byte)0;
+            duelState.coopPastDuelFlags = isOvertimeReset ? CoopPastDuelWire.FlagOvertimeReset : (byte)0;
+            duelState.coopPastDuelTerminalCandidateActive = false;
+            duelState.coopPastDuelTerminalDeadline = -1f;
+            duelState.duelLocalProjectiles.Clear();
             duelRemoteShotStates.Clear();
-            duelConsumedHits.Clear();
+            duelState.duelConsumedHits.Clear();
             duelBlankTerminatedShots.Clear();
-            duelQueuedClientHits.Clear();
+            duelState.duelQueuedClientHits.Clear();
             duelBatchHits.Clear();
-            duelBeamLastStepAt.Clear();
-            duelBeamStepCounter.Clear();
-            duelLastSwordSlashToken = null;
-            duelLastSwordSlashShotId = 0u;
+            duelState.duelBeamLastStepAt.Clear();
+            duelState.duelBeamStepCounter.Clear();
+            duelState.duelLastSwordSlashToken = null;
+            duelState.duelLastSwordSlashShotId = 0u;
 
             int localSlot = CoopPastLocalSlot();
             bool localAlive = CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, localSlot);
@@ -818,28 +823,28 @@ namespace EtgMultiplayer
         private void EnterDuelPhaseOutro(int winnerSlot)
         {
             coopPastDuelWinner = winnerSlot;
-            coopPastDuelPhase = CoopPastDuelWire.PhaseOutro;
-            coopPastDuelFlags = CoopPastDuelWire.FlagFinalDialogueHostDeadExempt;
-            coopPastDuelDialogueStep = 0;
-            coopPastDuelDialogueSpeaker = ResolveOutroSpeaker(0);
-            coopPastDuelDialogueLineStartedAt = Time.unscaledTime;
+            duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseOutro;
+            duelState.coopPastDuelFlags = CoopPastDuelWire.FlagFinalDialogueHostDeadExempt;
+            duelState.coopPastDuelDialogueStep = 0;
+            duelState.coopPastDuelDialogueSpeaker = ResolveOutroSpeaker(0);
+            duelState.coopPastDuelDialogueLineStartedAt = Time.unscaledTime;
             LockEligibleParticipantsOnChampion();
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.PrimaryPlayer != null) SetCoopPastDuelInputLock(gm.PrimaryPlayer, true);
-            ShowDuelDialogueLine(false, 0, coopPastDuelDialogueSpeaker);
+            ShowDuelDialogueLine(false, 0, duelState.coopPastDuelDialogueSpeaker);
             if (!IsClient)
             {
                 byte[] pkt = CoopPastDuelWire.BuildWinner(
-                    ++coopPastDuelSequence, coopPastDuelRound, coopPastDuelAliveMask,
-                    coopPastDuelParticipantMask, coopPastDuelConnectedMask, coopPastDuelWinner,
-                    coopPastDuelFlags, coopPastDuelDialogueStep, coopPastDuelDialogueSpeaker, ProtocolRevision);
+                    ++duelState.coopPastDuelSequence, duelState.coopPastDuelRound, coopPastDuelAliveMask,
+                    duelState.coopPastDuelParticipantMask, duelState.coopPastDuelConnectedMask, coopPastDuelWinner,
+                    duelState.coopPastDuelFlags, duelState.coopPastDuelDialogueStep, duelState.coopPastDuelDialogueSpeaker, ProtocolRevision);
                 if (pkt != null) BroadcastWorldPacket(pkt);
             }
         }
 
         private Transform ResolveDuelDialogueAnchor()
         {
-            if (coopPastController != null) return coopPastController.transform;
+            if (duelState.coopPastController != null) return duelState.coopPastController.transform;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.PrimaryPlayer != null) return gm.PrimaryPlayer.transform;
             return null;
@@ -863,8 +868,8 @@ namespace EtgMultiplayer
             {
                 text = key;
             }
-            coopPastDuelActiveDialogueText = text;
-            Vector2 speakerPos = coopPastDuelArenaCenter;
+            duelState.coopPastDuelActiveDialogueText = text;
+            Vector2 speakerPos = duelState.coopPastDuelArenaCenter;
             Vector2 resolvedPos;
             if (TryGetDuelSlotPosition(speakerSlot, out resolvedPos)) speakerPos = resolvedPos;
             Transform anchor = ResolveDuelDialogueAnchor();
@@ -877,7 +882,7 @@ namespace EtgMultiplayer
 
         private void ClearDuelDialogueBox()
         {
-            coopPastDuelActiveDialogueText = null;
+            duelState.coopPastDuelActiveDialogueText = null;
             Transform anchor = ResolveDuelDialogueAnchor();
             if (anchor != null)
             {
@@ -887,10 +892,10 @@ namespace EtgMultiplayer
 
         private bool LocalPressedDialogueAdvance()
         {
-            if (Time.unscaledTime - coopPastDuelLastAdvancePressAt < 0.25f) return false;
+            if (Time.unscaledTime - duelState.coopPastDuelLastAdvancePressAt < 0.25f) return false;
             bool pressed = Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return)
                 || Input.GetKeyDown(KeyCode.E) || Input.GetMouseButtonDown(0);
-            if (pressed) coopPastDuelLastAdvancePressAt = Time.unscaledTime;
+            if (pressed) duelState.coopPastDuelLastAdvancePressAt = Time.unscaledTime;
             return pressed;
         }
 
@@ -901,35 +906,35 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 byte[] req = CoopPastDuelWire.BuildDialogueAdvance(
-                    ++coopPastDuelLocalAttackSeq, coopPastDuelRound, coopPastDuelPhase,
-                    coopPastDuelDialogueStep, localSlot, ProtocolRevision);
+                    ++duelState.coopPastDuelLocalAttackSeq, duelState.coopPastDuelRound, duelState.coopPastDuelPhase,
+                    duelState.coopPastDuelDialogueStep, localSlot, ProtocolRevision);
                 if (req != null && HasManualPeer) SendWorldPacket(req, manualPeer);
                 return;
             }
-            TryHostAdvanceDialogue(0, coopPastDuelPhase, coopPastDuelDialogueStep);
+            TryHostAdvanceDialogue(0, duelState.coopPastDuelPhase, duelState.coopPastDuelDialogueStep);
         }
 
         private void TryHostAdvanceDialogue(int senderSlot, byte phase, byte step)
         {
-            if (IsClient || !coopPastDuelActive || phase != coopPastDuelPhase || step != coopPastDuelDialogueStep)
+            if (IsClient || !coopPastDuelActive || phase != duelState.coopPastDuelPhase || step != duelState.coopPastDuelDialogueStep)
                 return;
-            bool speakerConnected = CoopPastDuelRules.IsSlotInMask(coopPastDuelConnectedMask, coopPastDuelDialogueSpeaker);
-            float elapsed = coopPastDuelDialogueLineStartedAt >= 0f
-                ? Time.unscaledTime - coopPastDuelDialogueLineStartedAt : 0f;
+            bool speakerConnected = CoopPastDuelRules.IsSlotInMask(duelState.coopPastDuelConnectedMask, duelState.coopPastDuelDialogueSpeaker);
+            float elapsed = duelState.coopPastDuelDialogueLineStartedAt >= 0f
+                ? Time.unscaledTime - duelState.coopPastDuelDialogueLineStartedAt : 0f;
             if (!CoopPastDuelRules.CanAdvanceDialogue(
-                    senderSlot, coopPastDuelDialogueSpeaker, speakerConnected,
+                    senderSlot, duelState.coopPastDuelDialogueSpeaker, speakerConnected,
                     elapsed, CoopPastDuelDialogueHostFallbackSeconds))
                 return;
 
             bool isIntro = phase == CoopPastDuelWire.PhaseIntro;
-            byte nextStep = (byte)(coopPastDuelDialogueStep + 1);
+            byte nextStep = (byte)(duelState.coopPastDuelDialogueStep + 1);
             int maxLines = isIntro ? CoopPastIntroLines.Length : 2;
             if (nextStep < maxLines)
             {
-                coopPastDuelDialogueStep = nextStep;
-                coopPastDuelDialogueSpeaker = isIntro ? ResolveIntroSpeaker(nextStep) : ResolveOutroSpeaker(nextStep);
-                coopPastDuelDialogueLineStartedAt = Time.unscaledTime;
-                ShowDuelDialogueLine(isIntro, nextStep, coopPastDuelDialogueSpeaker);
+                duelState.coopPastDuelDialogueStep = nextStep;
+                duelState.coopPastDuelDialogueSpeaker = isIntro ? ResolveIntroSpeaker(nextStep) : ResolveOutroSpeaker(nextStep);
+                duelState.coopPastDuelDialogueLineStartedAt = Time.unscaledTime;
+                ShowDuelDialogueLine(isIntro, nextStep, duelState.coopPastDuelDialogueSpeaker);
                 BroadcastHostCoopPastDuelState(true);
                 return;
             }
@@ -954,21 +959,21 @@ namespace EtgMultiplayer
             byte batchStartAliveMask = coopPastDuelAliveMask;
 
             // 2. Remove disconnected slots immediately.
-            byte departedMask = (byte)(coopPastDuelAliveMask & ~coopPastDuelConnectedMask);
+            byte departedMask = (byte)(coopPastDuelAliveMask & ~duelState.coopPastDuelConnectedMask);
             bool anyDeparted = departedMask != 0;
             if (anyDeparted)
             {
-                coopPastDuelAliveMask = (byte)(coopPastDuelAliveMask & coopPastDuelConnectedMask);
-                coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, coopPastDuelConnectedMask);
+                coopPastDuelAliveMask = (byte)(coopPastDuelAliveMask & duelState.coopPastDuelConnectedMask);
+                duelState.coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, duelState.coopPastDuelConnectedMask);
             }
 
             // 3. Collect all hits in this batch (victim-authoritative incoming shots for host + queued client victim/beam/sword hits).
             duelBatchHits.Clear();
             if (!coopPastDuelLocalSpectator)
                 ScanIncomingDuelTeammateShots(false);
-            for (int i = 0; i < duelQueuedClientHits.Count; i++)
-                duelBatchHits.Add(duelQueuedClientHits[i]);
-            duelQueuedClientHits.Clear();
+            for (int i = 0; i < duelState.duelQueuedClientHits.Count; i++)
+                duelBatchHits.Add(duelState.duelQueuedClientHits[i]);
+            duelState.duelQueuedClientHits.Clear();
 
             // 4. Apply all hits against batch-start alive combatants.
             for (int i = 0; i < duelBatchHits.Count; i++)
@@ -981,7 +986,7 @@ namespace EtgMultiplayer
                 if (duelBlankTerminatedShots.Contains(PlayerShotKey(hit.Attacker, hit.ShotId)))
                     continue;
                 ulong hitKey = DuelHitDedupeKey(hit.Attacker, hit.Target, hit.ShotId, hit.HitStep);
-                if (!duelConsumedHits.Add(hitKey)) continue;
+                if (!duelState.duelConsumedHits.Add(hitKey)) continue;
                 ApplyAuthoritativeDuelHit(hit);
             }
 
@@ -992,21 +997,21 @@ namespace EtgMultiplayer
             int aliveCount = CoopPastDuelRules.BitCount(coopPastDuelAliveMask);
             if (aliveCount <= 1)
             {
-                if (!coopPastDuelTerminalCandidateActive)
+                if (!duelState.coopPastDuelTerminalCandidateActive)
                 {
-                    coopPastDuelTerminalCandidateActive = true;
-                    coopPastDuelTerminalDeadline = now + CoopPastDuelTerminalWindowSeconds;
-                    coopPastDuelTerminalBatchStartAliveMask = batchStartAliveMask;
+                    duelState.coopPastDuelTerminalCandidateActive = true;
+                    duelState.coopPastDuelTerminalDeadline = now + CoopPastDuelTerminalWindowSeconds;
+                    duelState.coopPastDuelTerminalBatchStartAliveMask = batchStartAliveMask;
                     BroadcastHostCoopPastDuelState(true);
                 }
-                bool allRemainingDeparted = aliveCount == 0 && (coopPastDuelConnectedMask & coopPastDuelTerminalBatchStartAliveMask) == 0;
-                if (allRemainingDeparted || CoopPastDuelRules.TerminalCandidateExpired(now, coopPastDuelTerminalDeadline))
+                bool allRemainingDeparted = aliveCount == 0 && (duelState.coopPastDuelConnectedMask & duelState.coopPastDuelTerminalBatchStartAliveMask) == 0;
+                if (allRemainingDeparted || CoopPastDuelRules.TerminalCandidateExpired(now, duelState.coopPastDuelTerminalDeadline))
                 {
-                    coopPastDuelTerminalCandidateActive = false;
+                    duelState.coopPastDuelTerminalCandidateActive = false;
                     int winnerSlot;
                     byte overtimeMask;
                     CoopPastDuelRules.DuelBatchDecision decision = CoopPastDuelRules.EvaluateDuelBatchOutcome(
-                        coopPastDuelTerminalBatchStartAliveMask, coopPastDuelAliveMask, allRemainingDeparted,
+                        duelState.coopPastDuelTerminalBatchStartAliveMask, coopPastDuelAliveMask, allRemainingDeparted,
                         out winnerSlot, out overtimeMask);
                     if (decision == CoopPastDuelRules.DuelBatchDecision.DeclareWinner)
                     {
@@ -1018,16 +1023,16 @@ namespace EtgMultiplayer
                     }
                     else if (decision == CoopPastDuelRules.DuelBatchDecision.AbortNoParticipants)
                     {
-                        coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
+                        duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
                         coopPastDuelWinner = -1;
                         TriggerCoopPastFinalSettlement();
                     }
                 }
             }
-            else if (coopPastDuelTerminalCandidateActive)
+            else if (duelState.coopPastDuelTerminalCandidateActive)
             {
-                coopPastDuelTerminalCandidateActive = false;
-                coopPastDuelTerminalDeadline = -1f;
+                duelState.coopPastDuelTerminalCandidateActive = false;
+                duelState.coopPastDuelTerminalDeadline = -1f;
             }
         }
 
@@ -1048,8 +1053,8 @@ namespace EtgMultiplayer
                     coopPastDuelAliveMask = CoopPastDuelRules.RemoveSlot(coopPastDuelAliveMask, slot);
                     continue;
                 }
-                if (coopPastDuelOvertimeGraceUntil > 0f && Time.realtimeSinceStartup < coopPastDuelOvertimeGraceUntil
-                    && CoopPastDuelRules.IsSlotInMask(coopPastDuelOvertimeMask, slot))
+                if (duelState.coopPastDuelOvertimeGraceUntil > 0f && Time.realtimeSinceStartup < duelState.coopPastDuelOvertimeGraceUntil
+                    && CoopPastDuelRules.IsSlotInMask(duelState.coopPastDuelOvertimeMask, slot))
                     continue;
                 PlayerVitals v;
                 if (playerVitals.TryGetValue(slot, out v) && v != null)
@@ -1058,14 +1063,14 @@ namespace EtgMultiplayer
                     if (dead) coopPastDuelAliveMask = CoopPastDuelRules.RemoveSlot(coopPastDuelAliveMask, slot);
                 }
             }
-            coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, coopPastDuelConnectedMask);
+            duelState.coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, duelState.coopPastDuelConnectedMask);
         }
 
         private void ApplyAuthoritativeDuelHit(DuelPendingHit hit)
         {
             byte[] pkt = CoopPastDuelWire.BuildHit(
-                ++coopPastDuelSequence, coopPastDuelRound, coopPastDuelAliveMask,
-                coopPastDuelParticipantMask, coopPastDuelConnectedMask,
+                ++duelState.coopPastDuelSequence, duelState.coopPastDuelRound, coopPastDuelAliveMask,
+                duelState.coopPastDuelParticipantMask, duelState.coopPastDuelConnectedMask,
                 hit.Attacker, hit.Target, hit.ShotId, hit.Damage, hit.DamageTypes,
                 hit.Direction.x, hit.Direction.y, hit.HitPoint.x, hit.HitPoint.y,
                 hit.AttackKind, hit.HitStep, ProtocolRevision);
@@ -1110,23 +1115,23 @@ namespace EtgMultiplayer
         // Spec §7.5: Overtime resets ONLY the last-alive batch players; prior dead spectators stay spectating.
         private void StartOvertimeRound(byte overtimeResetMask)
         {
-            byte resetMask = (byte)(overtimeResetMask & coopPastDuelConnectedMask);
+            byte resetMask = (byte)(overtimeResetMask & duelState.coopPastDuelConnectedMask);
             if (CoopPastDuelRules.BitCount(resetMask) < 2)
             {
                 if (CoopPastDuelRules.BitCount(resetMask) == 1)
                     EnterDuelPhaseOutro(CoopPastDuelRules.LowestSlot(resetMask));
                 else
                 {
-                    coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
+                    duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
                     coopPastDuelWinner = -1;
                     TriggerCoopPastFinalSettlement();
                 }
                 return;
             }
-            coopPastDuelRound++;
+            duelState.coopPastDuelRound++;
             coopPastDuelAliveMask = resetMask;
-            coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, coopPastDuelConnectedMask);
-            coopPastDuelOvertimeGraceUntil = Time.realtimeSinceStartup + 1.0f;
+            duelState.coopPastDuelSpectatorMask = CoopPastDuelWire.ComputeSpectatorMask(coopPastDuelAliveMask, duelState.coopPastDuelConnectedMask);
+            duelState.coopPastDuelOvertimeGraceUntil = Time.realtimeSinceStartup + 1.0f;
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 if (!CoopPastDuelRules.IsSlotInMask(resetMask, slot)) continue;
@@ -1137,7 +1142,7 @@ namespace EtgMultiplayer
                     if (staleVitals.health <= 0f && staleVitals.armor <= 0f) staleVitals.health = 1f;
                 }
             }
-            LogBoth("COOP-PAST-FFA: all-dead tie -> overtime round " + coopPastDuelRound + " resetMask=0x" + resetMask.ToString("X"));
+            LogBoth("COOP-PAST-FFA: all-dead tie -> overtime round " + duelState.coopPastDuelRound + " resetMask=0x" + resetMask.ToString("X"));
             EnterDuelPhaseFight(true, resetMask);
         }
 
@@ -1195,7 +1200,7 @@ namespace EtgMultiplayer
                 }
             }
             player.Blanks = Mathf.Max(player.Blanks, 2);
-            PlaceLocalPlayerAtSafeDuelSpawn(coopPastDuelParticipantMask);
+            PlaceLocalPlayerAtSafeDuelSpawn(duelState.coopPastDuelParticipantMask);
         }
 
         private static void ClearAllDuelProjectilesLocally()
@@ -1212,9 +1217,9 @@ namespace EtgMultiplayer
 
         private void TrackCoopPastDuelShadowProjectile(Projectile projectile)
         {
-            if (!CoopPastDuelFighting() || projectile == null || duelLocalProjectiles.ContainsKey(projectile)) return;
+            if (!CoopPastDuelFighting() || projectile == null || duelState.duelLocalProjectiles.ContainsKey(projectile)) return;
             if (projectile.GetComponent<BeamController>() != null) return;
-            AddLocalDuelProjectile(projectile, ++coopPastDuelLocalSyntheticShotId);
+            AddLocalDuelProjectile(projectile, ++duelState.coopPastDuelLocalSyntheticShotId);
         }
 
         private void AddLocalDuelProjectile(Projectile projectile, uint shotId)
@@ -1226,7 +1231,7 @@ namespace EtgMultiplayer
                 ? int.MaxValue
                 : (pierce != null && !pierce.preventPenetrationOfActors ? pierce.penetration : 0);
             Vector2 pos = projectile.sprite != null ? projectile.sprite.WorldCenter : projectile.transform.position.XY();
-            duelLocalProjectiles[projectile] = new DuelTrackedProjectile
+            duelState.duelLocalProjectiles[projectile] = new DuelTrackedProjectile
             {
                 ShotId = shotId,
                 Projectile = projectile,
@@ -1330,16 +1335,16 @@ namespace EtgMultiplayer
             if (!CoopPastDuelRules.IsSlotInMask(plugin.coopPastDuelAliveMask, localSlot)) return;
 
             uint slashShotId;
-            if (alreadyHit != null && object.ReferenceEquals(alreadyHit, plugin.duelLastSwordSlashToken)
-                && plugin.duelLastSwordSlashShotId != 0u)
+            if (alreadyHit != null && object.ReferenceEquals(alreadyHit, plugin.duelState.duelLastSwordSlashToken)
+                && plugin.duelState.duelLastSwordSlashShotId != 0u)
             {
-                slashShotId = plugin.duelLastSwordSlashShotId;
+                slashShotId = plugin.duelState.duelLastSwordSlashShotId;
             }
             else
             {
-                slashShotId = ++plugin.coopPastDuelLocalSyntheticShotId;
-                plugin.duelLastSwordSlashToken = alreadyHit;
-                plugin.duelLastSwordSlashShotId = slashShotId;
+                slashShotId = ++plugin.duelState.coopPastDuelLocalSyntheticShotId;
+                plugin.duelState.duelLastSwordSlashToken = alreadyHit;
+                plugin.duelState.duelLastSwordSlashShotId = slashShotId;
             }
             float dmg = overrideDamage > 0f ? overrideDamage : 0.5f;
             float radiusSq = (arcRadius + CoopPastDuelHitboxHalfWidth) * (arcRadius + CoopPastDuelHitboxHalfWidth);
@@ -1368,7 +1373,7 @@ namespace EtgMultiplayer
                     HitStep = 0u
                 };
                 if (plugin.IsClient) plugin.SendClientDuelAttackUplink(hit);
-                else plugin.duelQueuedClientHits.Add(hit);
+                else plugin.duelState.duelQueuedClientHits.Add(hit);
             }
         }
 
@@ -1386,13 +1391,13 @@ namespace EtgMultiplayer
             int beamId = __instance.GetInstanceID();
             float now = Time.unscaledTime;
             float lastAt;
-            if (plugin.duelBeamLastStepAt.TryGetValue(beamId, out lastAt) && now - lastAt < CoopPastDuelBeamStepSeconds)
+            if (plugin.duelState.duelBeamLastStepAt.TryGetValue(beamId, out lastAt) && now - lastAt < CoopPastDuelBeamStepSeconds)
                 return;
-            plugin.duelBeamLastStepAt[beamId] = now;
+            plugin.duelState.duelBeamLastStepAt[beamId] = now;
             uint step;
-            plugin.duelBeamStepCounter.TryGetValue(beamId, out step);
+            plugin.duelState.duelBeamStepCounter.TryGetValue(beamId, out step);
             step++;
-            plugin.duelBeamStepCounter[beamId] = step;
+            plugin.duelState.duelBeamStepCounter[beamId] = step;
 
             if (DuelBeamBonesField == null || DuelBeamGetBonePositionDelegate == null) return;
             LinkedList<BasicBeamController.BeamBone> bones =
@@ -1443,7 +1448,7 @@ namespace EtgMultiplayer
                     HitStep = step
                 };
                 if (plugin.IsClient) plugin.SendClientDuelAttackUplink(hit);
-                else plugin.duelQueuedClientHits.Add(hit);
+                else plugin.duelState.duelQueuedClientHits.Add(hit);
             }
         }
 
@@ -1451,7 +1456,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !HasManualPeer) return;
             byte[] pkt = CoopPastDuelWire.BuildAttack(
-                ++coopPastDuelLocalAttackSeq, coopPastDuelRound, hit.Attacker, hit.Target,
+                ++duelState.coopPastDuelLocalAttackSeq, duelState.coopPastDuelRound, hit.Attacker, hit.Target,
                 hit.ShotId, hit.Damage, hit.DamageTypes, hit.Direction.x, hit.Direction.y,
                 hit.HitPoint.x, hit.HitPoint.y, hit.AttackKind, hit.HitStep, ProtocolRevision);
             if (pkt != null) SendWorldPacket(pkt, manualPeer);
@@ -1507,7 +1512,7 @@ namespace EtgMultiplayer
                 }
 
                 List<Projectile> toRemove = null;
-                foreach (KeyValuePair<Projectile, DuelTrackedProjectile> pair in duelLocalProjectiles)
+                foreach (KeyValuePair<Projectile, DuelTrackedProjectile> pair in duelState.duelLocalProjectiles)
                 {
                     Projectile proj = pair.Key;
                     if (proj == null || !proj.gameObject.activeInHierarchy)
@@ -1525,7 +1530,7 @@ namespace EtgMultiplayer
                     toRemove.Add(proj);
                 }
                 if (toRemove != null)
-                    for (int i = 0; i < toRemove.Count; i++) duelLocalProjectiles.Remove(toRemove[i]);
+                    for (int i = 0; i < toRemove.Count; i++) duelState.duelLocalProjectiles.Remove(toRemove[i]);
             }
 
             // 2. Clear remote teammate shot visuals belonging to ownerSlot != blankerSlot and latch blank termination on both Host and Client.
@@ -1558,18 +1563,18 @@ namespace EtgMultiplayer
             CameraController cam = gm != null ? gm.MainCameraController : null;
             if (cam == null) return;
 
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseIntro || coopPastDuelPhase == CoopPastDuelWire.PhaseOutro)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseIntro || duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseOutro)
             {
-                Vector2 focus = coopPastDuelArenaCenter;
+                Vector2 focus = duelState.coopPastDuelArenaCenter;
                 Vector2 speakerPos;
-                if (TryGetDuelSlotPosition(coopPastDuelDialogueSpeaker, out speakerPos)) focus = speakerPos;
+                if (TryGetDuelSlotPosition(duelState.coopPastDuelDialogueSpeaker, out speakerPos)) focus = speakerPos;
                 cam.SetManualControl(true, true);
                 cam.OverridePosition = new Vector3(focus.x, focus.y, cam.transform.position.z);
                 coopPastDuelCameraManual = true;
                 return;
             }
 
-            if (coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
+            if (duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseFight)
             {
                 if (!coopPastDuelLocalSpectator)
                 {
@@ -1578,12 +1583,12 @@ namespace EtgMultiplayer
                 }
                 // Spectator camera: follow an alive combatant, switchable via Tab or right-click.
                 if (Input.GetKeyDown(KeyCode.Tab) || Input.GetMouseButtonDown(1)
-                    || !CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, coopPastDuelSpectateTarget))
+                    || !CoopPastDuelRules.IsSlotInMask(coopPastDuelAliveMask, duelState.coopPastDuelSpectateTarget))
                 {
                     PickNextSpectatorTarget();
                 }
                 Vector2 targetPos;
-                if (TryGetDuelSlotPosition(coopPastDuelSpectateTarget, out targetPos))
+                if (TryGetDuelSlotPosition(duelState.coopPastDuelSpectateTarget, out targetPos))
                 {
                     cam.SetManualControl(true, true);
                     cam.OverridePosition = new Vector3(targetPos.x, targetPos.y, cam.transform.position.z);
@@ -1595,16 +1600,16 @@ namespace EtgMultiplayer
         private void PickNextSpectatorTarget()
         {
             int[] alive = CoopPastDuelRules.ConnectedSlots(coopPastDuelAliveMask);
-            if (alive.Length == 0) { coopPastDuelSpectateTarget = -1; return; }
+            if (alive.Length == 0) { duelState.coopPastDuelSpectateTarget = -1; return; }
             for (int i = 0; i < alive.Length; i++)
             {
-                if (alive[i] > coopPastDuelSpectateTarget)
+                if (alive[i] > duelState.coopPastDuelSpectateTarget)
                 {
-                    coopPastDuelSpectateTarget = alive[i];
+                    duelState.coopPastDuelSpectateTarget = alive[i];
                     return;
                 }
             }
-            coopPastDuelSpectateTarget = alive[0];
+            duelState.coopPastDuelSpectateTarget = alive[0];
         }
 
         private void ReleaseCoopPastDuelCamera()
@@ -1620,17 +1625,17 @@ namespace EtgMultiplayer
 
         private void LockEligibleParticipantsOnChampion()
         {
-            if (IsClient || duelLockedParticipants.Count > 0) return;
+            if (IsClient || duelState.duelLockedParticipants.Count > 0) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
-                if (!CoopPastDuelRules.IsSlotInMask(coopPastDuelParticipantMask, slot)) continue;
+                if (!CoopPastDuelRules.IsSlotInMask(duelState.coopPastDuelParticipantMask, slot)) continue;
                 if (!CoopSlotConnected(slot)) continue;
                 if (slot == 0)
                 {
                     bool isCultist = gm != null && gm.PrimaryPlayer != null
                         && gm.PrimaryPlayer.characterIdentity == PlayableCharacters.CoopCultist;
-                    duelLockedParticipants.Add(new DuelLockedParticipant
+                    duelState.duelLockedParticipants.Add(new DuelLockedParticipant
                     {
                         Slot = 0,
                         ParticipantId = participantId,
@@ -1642,7 +1647,7 @@ namespace EtgMultiplayer
                     Peer peer;
                     if (remotePlayers.TryGetValue(slot, out peer) && peer != null && peer.participantId != Guid.Empty)
                     {
-                        duelLockedParticipants.Add(new DuelLockedParticipant
+                        duelState.duelLockedParticipants.Add(new DuelLockedParticipant
                         {
                             Slot = slot,
                             ParticipantId = peer.participantId,
@@ -1655,11 +1660,11 @@ namespace EtgMultiplayer
 
         private void PublishLockedCoopPastRewards()
         {
-            if (IsClient || coopPastDuelRewardsPublished) return;
-            coopPastDuelRewardsPublished = true;
-            for (int i = 0; i < duelLockedParticipants.Count; i++)
+            if (IsClient || duelState.coopPastDuelRewardsPublished) return;
+            duelState.coopPastDuelRewardsPublished = true;
+            for (int i = 0; i < duelState.duelLockedParticipants.Count; i++)
             {
-                DuelLockedParticipant entry = duelLockedParticipants[i];
+                DuelLockedParticipant entry = duelState.duelLockedParticipants[i];
                 bool grantAlt = CoopPastDuelRules.ShouldGrantCultistAltCostume(
                     entry.Slot == coopPastDuelWinner, entry.IsCultist);
                 if (entry.Slot == 0)
@@ -1671,10 +1676,10 @@ namespace EtgMultiplayer
 
         private void TriggerCoopPastFinalSettlement()
         {
-            if (IsClient || coopPastDuelCreditsTriggered) return;
-            coopPastDuelCreditsTriggered = true;
-            coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
-            coopPastDuelFlags = (byte)(CoopPastDuelWire.FlagFinalDialogueHostDeadExempt | CoopPastDuelWire.FlagCreditsStarted);
+            if (IsClient || duelState.coopPastDuelCreditsTriggered) return;
+            duelState.coopPastDuelCreditsTriggered = true;
+            duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
+            duelState.coopPastDuelFlags = (byte)(CoopPastDuelWire.FlagFinalDialogueHostDeadExempt | CoopPastDuelWire.FlagCreditsStarted);
             BroadcastHostCoopPastDuelState(true);
             ReleaseCoopPastDuelCamera();
             AlignCoopLivesAfterDuelExit();
@@ -1713,15 +1718,15 @@ namespace EtgMultiplayer
 
         private void BroadcastHostCoopPastDuelState(bool advanceSequence)
         {
-            if (IsClient || !coopPastDuelActive || coopPastDuelRound == 0) return;
-            if (advanceSequence || coopPastDuelSequence == 0u) coopPastDuelSequence++;
+            if (IsClient || !coopPastDuelActive || duelState.coopPastDuelRound == 0) return;
+            if (advanceSequence || duelState.coopPastDuelSequence == 0u) duelState.coopPastDuelSequence++;
             byte[] pkt = CoopPastDuelWire.BuildState(
-                coopPastDuelSequence, coopPastDuelRound, coopPastDuelAliveMask,
-                coopPastDuelParticipantMask, coopPastDuelConnectedMask, coopPastDuelPhase,
-                coopPastDuelPhase == CoopPastDuelWire.PhaseOutro || coopPastDuelPhase == CoopPastDuelWire.PhaseComplete
+                duelState.coopPastDuelSequence, duelState.coopPastDuelRound, coopPastDuelAliveMask,
+                duelState.coopPastDuelParticipantMask, duelState.coopPastDuelConnectedMask, duelState.coopPastDuelPhase,
+                duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseOutro || duelState.coopPastDuelPhase == CoopPastDuelWire.PhaseComplete
                     ? coopPastDuelWinner : CoopPastDuelWire.NoSlot,
-                coopPastDuelFlags, coopPastDuelDialogueStep, coopPastDuelDialogueSpeaker,
-                coopPastDuelOvertimeMask, ProtocolRevision);
+                duelState.coopPastDuelFlags, duelState.coopPastDuelDialogueStep, duelState.coopPastDuelDialogueSpeaker,
+                duelState.coopPastDuelOvertimeMask, ProtocolRevision);
             if (pkt != null) BroadcastWorldPacket(pkt);
         }
 
@@ -1730,7 +1735,7 @@ namespace EtgMultiplayer
             if (IsClient || !hosting || !coopPastDuelActive || connection == null) return;
             CoopPastDuelWire.Packet pkt;
             if (!CoopPastDuelWire.TryRead(data, ProtocolRevision, out pkt)) return;
-            if (pkt.Round != coopPastDuelRound) return;
+            if (pkt.Round != duelState.coopPastDuelRound) return;
             int senderSlot = connection.assignedSlot;
             if (pkt.Kind == CoopPastDuelWire.KindDialogueAdvance)
             {
@@ -1743,8 +1748,8 @@ namespace EtgMultiplayer
                 bool validReporter = pkt.AttackKind == CoopPastDuelWire.AttackProjectile
                     ? (pkt.Target == senderSlot && pkt.Attacker != senderSlot && pkt.Attacker >= 0 && pkt.Attacker <= MaxPeers)
                     : (pkt.Attacker == senderSlot);
-                if (coopPastDuelPhase != CoopPastDuelWire.PhaseFight || !validReporter) return;
-                duelQueuedClientHits.Add(new DuelPendingHit
+                if (duelState.coopPastDuelPhase != CoopPastDuelWire.PhaseFight || !validReporter) return;
+                duelState.duelQueuedClientHits.Add(new DuelPendingHit
                 {
                     Attacker = pkt.Attacker,
                     Target = pkt.Target,
@@ -1772,18 +1777,18 @@ namespace EtgMultiplayer
             if (!IsCoopPastScene()) return;
             if (pkt.Kind == CoopPastDuelWire.KindHit)
             {
-                if (!coopPastDuelActive || pkt.Round != coopPastDuelRound
-                    || coopPastDuelPhase != CoopPastDuelWire.PhaseFight)
+                if (!coopPastDuelActive || pkt.Round != duelState.coopPastDuelRound
+                    || duelState.coopPastDuelPhase != CoopPastDuelWire.PhaseFight)
                     return;
                 ulong hitKey = DuelHitDedupeKey(pkt.Attacker, pkt.Target, pkt.ShotId, pkt.HitStep);
-                if (!duelConsumedHits.Add(hitKey)) return;
-                if (pkt.Sequence > coopPastDuelSequence)
+                if (!duelState.duelConsumedHits.Add(hitKey)) return;
+                if (pkt.Sequence > duelState.coopPastDuelSequence)
                 {
-                    coopPastDuelSequence = pkt.Sequence;
+                    duelState.coopPastDuelSequence = pkt.Sequence;
                     coopPastDuelAliveMask = pkt.AliveMask;
-                    coopPastDuelParticipantMask = pkt.ParticipantMask;
-                    coopPastDuelConnectedMask = pkt.ConnectedMask;
-                    coopPastDuelSpectatorMask = pkt.SpectatorMask;
+                    duelState.coopPastDuelParticipantMask = pkt.ParticipantMask;
+                    duelState.coopPastDuelConnectedMask = pkt.ConnectedMask;
+                    duelState.coopPastDuelSpectatorMask = pkt.SpectatorMask;
                 }
                 if (pkt.AttackKind == CoopPastDuelWire.AttackProjectile && pkt.Attacker == mySlot)
                     RetireLocalDuelProjectileOnHit(pkt.ShotId);
@@ -1793,33 +1798,33 @@ namespace EtgMultiplayer
                     TriggerRemoteHurtPresentation(pkt.Target);
                 return;
             }
-            if (pkt.Sequence <= coopPastDuelSequence) return;
-            coopPastDuelSequence = pkt.Sequence;
+            if (pkt.Sequence <= duelState.coopPastDuelSequence) return;
+            duelState.coopPastDuelSequence = pkt.Sequence;
 
             if (!coopPastDuelActive)
                 BeginCoopPastDuel(UnityEngine.Object.FindObjectOfType<CoopPastController>());
 
-            bool phaseChanged = pkt.Phase != coopPastDuelPhase;
-            bool roundChanged = pkt.Round != coopPastDuelRound;
-            bool dialogueChanged = pkt.DialogueStep != coopPastDuelDialogueStep || pkt.DialogueSpeaker != coopPastDuelDialogueSpeaker;
+            bool phaseChanged = pkt.Phase != duelState.coopPastDuelPhase;
+            bool roundChanged = pkt.Round != duelState.coopPastDuelRound;
+            bool dialogueChanged = pkt.DialogueStep != duelState.coopPastDuelDialogueStep || pkt.DialogueSpeaker != duelState.coopPastDuelDialogueSpeaker;
 
-            coopPastDuelRound = pkt.Round;
+            duelState.coopPastDuelRound = pkt.Round;
             coopPastDuelAliveMask = pkt.AliveMask;
-            coopPastDuelParticipantMask = pkt.ParticipantMask;
-            coopPastDuelConnectedMask = pkt.ConnectedMask;
-            coopPastDuelSpectatorMask = pkt.SpectatorMask;
-            coopPastDuelFlags = pkt.Flags;
-            coopPastDuelOvertimeMask = pkt.OvertimeMask;
+            duelState.coopPastDuelParticipantMask = pkt.ParticipantMask;
+            duelState.coopPastDuelConnectedMask = pkt.ConnectedMask;
+            duelState.coopPastDuelSpectatorMask = pkt.SpectatorMask;
+            duelState.coopPastDuelFlags = pkt.Flags;
+            duelState.coopPastDuelOvertimeMask = pkt.OvertimeMask;
             if (pkt.Winner != CoopPastDuelWire.NoSlot) coopPastDuelWinner = pkt.Winner;
-            coopPastDuelDialogueStep = pkt.DialogueStep;
-            coopPastDuelDialogueSpeaker = pkt.DialogueSpeaker;
+            duelState.coopPastDuelDialogueStep = pkt.DialogueStep;
+            duelState.coopPastDuelDialogueSpeaker = pkt.DialogueSpeaker;
 
             if (roundChanged && pkt.Round == 1)
                 PlaceLocalPlayerAtSafeDuelSpawn(pkt.ParticipantMask);
 
             if (pkt.Phase == CoopPastDuelWire.PhaseIntro)
             {
-                coopPastDuelPhase = CoopPastDuelWire.PhaseIntro;
+                duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseIntro;
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm != null && gm.PrimaryPlayer != null) SetCoopPastDuelInputLock(gm.PrimaryPlayer, true);
                 if (phaseChanged || dialogueChanged)
@@ -1835,7 +1840,7 @@ namespace EtgMultiplayer
             }
             else if (pkt.Phase == CoopPastDuelWire.PhaseOutro)
             {
-                coopPastDuelPhase = CoopPastDuelWire.PhaseOutro;
+                duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseOutro;
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm != null && gm.PrimaryPlayer != null) SetCoopPastDuelInputLock(gm.PrimaryPlayer, true);
                 if (phaseChanged || dialogueChanged)
@@ -1844,8 +1849,8 @@ namespace EtgMultiplayer
             else if (pkt.Phase == CoopPastDuelWire.PhaseComplete)
             {
                 ClearDuelDialogueBox();
-                coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
-                coopPastDuelCreditsTriggered = true;
+                duelState.coopPastDuelPhase = CoopPastDuelWire.PhaseComplete;
+                duelState.coopPastDuelCreditsTriggered = true;
                 ReleaseCoopPastDuelCamera();
                 AlignCoopLivesAfterDuelExit();
             }
@@ -1855,7 +1860,7 @@ namespace EtgMultiplayer
 
         private bool TryGetDuelSlotPosition(int slot, out Vector2 position)
         {
-            position = coopPastDuelArenaCenter;
+            position = duelState.coopPastDuelArenaCenter;
             if (slot < 0 || slot > MaxPeers) return false;
             int localSlot = CoopPastLocalSlot();
             if (slot == localSlot)

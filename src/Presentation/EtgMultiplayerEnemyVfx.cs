@@ -71,23 +71,29 @@ namespace EtgMultiplayer
         [ThreadStatic] private static int enemyVfxCallDepth;
         private static bool enemyVfxReady;
         private static int enemyVfxTraceMode = -1;
-        private int enemyVfxReplayDepth;
-        private uint enemyVfxSequence;
+
+        private sealed class EnemyVfxState
+        {
+            internal int enemyVfxReplayDepth;
+            internal uint enemyVfxSequence;
+            internal readonly HashSet<ushort> enemyVfxWaitingIds = new HashSet<ushort>();
+            internal readonly List<ushort> enemyVfxDyingStale = new List<ushort>();
+            internal readonly EnemyVfxWire.Record[] enemyVfxChunk = new EnemyVfxWire.Record[EnemyVfxWire.MaxRecords];
+            internal long enemyVfxCaptured, enemyVfxSent, enemyVfxBatches, enemyVfxSendFailed, enemyVfxOverflow;
+            internal long enemyVfxCapturedFrame, enemyVfxCapturedDying, enemyVfxSkipChild, enemyVfxSkipNested;
+            internal long enemyVfxSkipExcluded, enemyVfxSkipNoName, enemyVfxSkipUnnetworked, enemyVfxCaptureErrors;
+            internal long enemyVfxReceived, enemyVfxReplayed, enemyVfxQueued, enemyVfxUnresolved, enemyVfxExpired;
+            internal long enemyVfxGone, enemyVfxFailed, enemyVfxInvalid, enemyVfxKilled, enemyVfxPendingOverflow;
+            internal long enemyVfxFrameEvents, enemyVfxSuppressed, enemyVfxDyingNoted, enemyVfxDyingReplays;
+            internal string enemyVfxLastSummary;
+            internal float enemyVfxSummaryAt;
+            internal int enemyVfxTraceLines;
+        }
+
+        private readonly EnemyVfxState vfxState = new EnemyVfxState();
         private readonly List<EnemyVfxWire.Record> enemyVfxQueue = new List<EnemyVfxWire.Record>();
         private readonly List<EnemyVfxPending> enemyVfxPending = new List<EnemyVfxPending>();
-        private readonly HashSet<ushort> enemyVfxWaitingIds = new HashSet<ushort>();
         private readonly Dictionary<ushort, EnemyVfxDyingBody> enemyVfxDying = new Dictionary<ushort, EnemyVfxDyingBody>();
-        private readonly List<ushort> enemyVfxDyingStale = new List<ushort>();
-        private readonly EnemyVfxWire.Record[] enemyVfxChunk = new EnemyVfxWire.Record[EnemyVfxWire.MaxRecords];
-        private long enemyVfxCaptured, enemyVfxSent, enemyVfxBatches, enemyVfxSendFailed, enemyVfxOverflow;
-        private long enemyVfxCapturedFrame, enemyVfxCapturedDying, enemyVfxSkipChild, enemyVfxSkipNested;
-        private long enemyVfxSkipExcluded, enemyVfxSkipNoName, enemyVfxSkipUnnetworked, enemyVfxCaptureErrors;
-        private long enemyVfxReceived, enemyVfxReplayed, enemyVfxQueued, enemyVfxUnresolved, enemyVfxExpired;
-        private long enemyVfxGone, enemyVfxFailed, enemyVfxInvalid, enemyVfxKilled, enemyVfxPendingOverflow;
-        private long enemyVfxFrameEvents, enemyVfxSuppressed, enemyVfxDyingNoted, enemyVfxDyingReplays;
-        private string enemyVfxLastSummary;
-        private float enemyVfxSummaryAt;
-        private int enemyVfxTraceLines;
 
         private static MethodInfo EnemyVfxPlayMethod()
         {
@@ -196,7 +202,7 @@ namespace EtgMultiplayer
                 int id = plugin.EnemyVfxClassify(animator, kind, name, enemyVfxCallDepth > 0, out actor, out chain,
                     out dying, out skip);
                 if (id < 0) return false;
-                plugin.enemyVfxSuppressed++;
+                plugin.vfxState.enemyVfxSuppressed++;
                 if (EnemyVfxTraceAll())
                     plugin.EnemyVfxTrace("frame side=C id=" + id + " guid=" + actor.EnemyGuid
                         + " kind=" + EnemyVfxKindName(kind) + " name=" + EnemyVfxToken(name)
@@ -235,7 +241,7 @@ namespace EtgMultiplayer
                     dying = id >= 0;
                 }
                 if (id < 0) return;
-                plugin.enemyVfxFrameEvents++;
+                plugin.vfxState.enemyVfxFrameEvents++;
                 if (EnemyVfxTraceAll())
                     plugin.EnemyVfxTrace("frame side=" + (plugin.IsClient ? "C" : "H") + " id=" + id
                         + " guid=" + actor.EnemyGuid + " kind=" + EnemyVfxKindName(kind)
@@ -302,7 +308,7 @@ namespace EtgMultiplayer
         private void CaptureEnemyVfx(AIAnimator animator, byte kind, string name, Vector2? normal,
             Vector2? velocity, Vector2? position)
         {
-            if (enemyVfxReplayDepth > 0) return;
+            if (vfxState.enemyVfxReplayDepth > 0) return;
             bool frame = enemyVfxFrameEventDepth > 0;
             AIActor actor;
             int chain;
@@ -357,13 +363,13 @@ namespace EtgMultiplayer
                 }
             }
             record.flags = EnemyVfxWire.WithChainDepth(record.flags, chain);
-            if (!EnemyVfxWire.ValidRecord(record)) { enemyVfxCaptureErrors++; return; }
-            if (enemyVfxQueue.Count >= EnemyVfxQueueMax) { enemyVfxOverflow++; return; }
+            if (!EnemyVfxWire.ValidRecord(record)) { vfxState.enemyVfxCaptureErrors++; return; }
+            if (enemyVfxQueue.Count >= EnemyVfxQueueMax) { vfxState.enemyVfxOverflow++; return; }
             enemyVfxQueue.Add(record);
-            enemyVfxCaptured++;
-            if (frame) enemyVfxCapturedFrame++;
-            if (dying) enemyVfxCapturedDying++;
-            if (EnemyVfxTraceAll() || enemyVfxTraceLines < EnemyVfxTraceBudget)
+            vfxState.enemyVfxCaptured++;
+            if (frame) vfxState.enemyVfxCapturedFrame++;
+            if (dying) vfxState.enemyVfxCapturedDying++;
+            if (EnemyVfxTraceAll() || vfxState.enemyVfxTraceLines < EnemyVfxTraceBudget)
                 EnemyVfxTrace("tx id=" + id + " guid=" + actor.EnemyGuid + " kind=" + EnemyVfxKindName(kind)
                     + " name=" + EnemyVfxToken(name) + " src=" + (frame ? "f" : "b") + (dying ? " dying=1" : "")
                     + (chain > 0 ? " chain=" + chain : "") + " flags=" + record.flags + " ms=" + record.hostMillis
@@ -402,11 +408,11 @@ namespace EtgMultiplayer
 
         private void EnemyVfxCountSkip(string skip, AIActor owner, AIAnimator animator, byte kind, string name, bool frame)
         {
-            if (skip == "nested") { enemyVfxSkipNested++; return; }
-            if (skip == "excluded") { enemyVfxSkipExcluded++; return; }
-            if (skip == "child") enemyVfxSkipChild++;
-            else if (skip == "noName") enemyVfxSkipNoName++;
-            else enemyVfxSkipUnnetworked++;
+            if (skip == "nested") { vfxState.enemyVfxSkipNested++; return; }
+            if (skip == "excluded") { vfxState.enemyVfxSkipExcluded++; return; }
+            if (skip == "child") vfxState.enemyVfxSkipChild++;
+            else if (skip == "noName") vfxState.enemyVfxSkipNoName++;
+            else vfxState.enemyVfxSkipUnnetworked++;
             if (EnemyVfxTraceAll())
                 EnemyVfxTrace("skip reason=" + skip + " guid=" + (owner != null ? owner.EnemyGuid : "-")
                     + " kind=" + EnemyVfxKindName(kind) + " name=" + EnemyVfxToken(name) + " src=" + (frame ? "f" : "b")
@@ -479,7 +485,7 @@ namespace EtgMultiplayer
                 ? EnemyVfxAdvancedDragunDyingSeconds : EnemyVfxDyingSeconds;
             body.until = BraveTime.ScaledTimeSinceStartup + lifetime;
             enemyVfxDying[(ushort)id] = body;
-            enemyVfxDyingNoted++;
+            vfxState.enemyVfxDyingNoted++;
             BossLightEnemyDying(actor);
         }
 
@@ -504,11 +510,11 @@ namespace EtgMultiplayer
         {
             if (enemyVfxDying.Count == 0) return;
             float now = BraveTime.ScaledTimeSinceStartup;
-            enemyVfxDyingStale.Clear();
+            vfxState.enemyVfxDyingStale.Clear();
             foreach (KeyValuePair<ushort, EnemyVfxDyingBody> pair in enemyVfxDying)
-                if (pair.Value.actor == null || now > pair.Value.until) enemyVfxDyingStale.Add(pair.Key);
-            for (int i = 0; i < enemyVfxDyingStale.Count; i++) enemyVfxDying.Remove(enemyVfxDyingStale[i]);
-            enemyVfxDyingStale.Clear();
+                if (pair.Value.actor == null || now > pair.Value.until) vfxState.enemyVfxDyingStale.Add(pair.Key);
+            for (int i = 0; i < vfxState.enemyVfxDyingStale.Count; i++) enemyVfxDying.Remove(vfxState.enemyVfxDyingStale[i]);
+            vfxState.enemyVfxDyingStale.Clear();
         }
 
         private void EvictOldestEnemyVfxDying()
@@ -628,15 +634,15 @@ namespace EtgMultiplayer
             while (start < enemyVfxQueue.Count)
             {
                 int count = Math.Min(EnemyVfxWire.MaxRecords, enemyVfxQueue.Count - start);
-                for (int i = 0; i < count; i++) enemyVfxChunk[i] = enemyVfxQueue[start + i];
-                uint sequence = unchecked(++enemyVfxSequence);
-                if (sequence == 0u) sequence = ++enemyVfxSequence;
-                byte[] packet = EnemyVfxWire.Build(enemyVfxChunk, 0, count, sequence, ProtocolRevision);
-                if (packet == null || !BroadcastWorldPacket(packet)) enemyVfxSendFailed += count;
+                for (int i = 0; i < count; i++) vfxState.enemyVfxChunk[i] = enemyVfxQueue[start + i];
+                uint sequence = unchecked(++vfxState.enemyVfxSequence);
+                if (sequence == 0u) sequence = ++vfxState.enemyVfxSequence;
+                byte[] packet = EnemyVfxWire.Build(vfxState.enemyVfxChunk, 0, count, sequence, ProtocolRevision);
+                if (packet == null || !BroadcastWorldPacket(packet)) vfxState.enemyVfxSendFailed += count;
                 else
                 {
-                    enemyVfxSent += count;
-                    enemyVfxBatches++;
+                    vfxState.enemyVfxSent += count;
+                    vfxState.enemyVfxBatches++;
                 }
                 start += count;
             }
@@ -646,13 +652,13 @@ namespace EtgMultiplayer
         private void HandleEnemyVfx(byte[] data)
         {
             if (!IsClient) return;
-            if (!EnemyVfxWire.Valid(data, ProtocolRevision)) { enemyVfxInvalid++; return; }
+            if (!EnemyVfxWire.Valid(data, ProtocolRevision)) { vfxState.enemyVfxInvalid++; return; }
             int count = EnemyVfxWire.Count(data);
             for (int i = 0; i < count; i++)
             {
                 EnemyVfxWire.Record record;
-                if (!EnemyVfxWire.TryRead(data, i, out record)) { enemyVfxInvalid++; continue; }
-                enemyVfxReceived++;
+                if (!EnemyVfxWire.TryRead(data, i, out record)) { vfxState.enemyVfxInvalid++; continue; }
+                vfxState.enemyVfxReceived++;
                 // 同一敌人前面还有排队的记录时，后来的也排队：播/停的先后不能被重排。
                 if (EnemyVfxHasPending(record.id) || ReplayEnemyVfx(record, false) == EnemyVfxWait)
                     QueueEnemyVfx(record);
@@ -685,12 +691,12 @@ namespace EtgMultiplayer
             pending.record = record;
             pending.expiresAt = Time.unscaledTime + EnemyVfxPendingSeconds;
             enemyVfxPending.Add(pending);
-            enemyVfxQueued++;
+            vfxState.enemyVfxQueued++;
         }
 
         private void EnemyVfxDropOverflow(EnemyVfxWire.Record record)
         {
-            enemyVfxPendingOverflow++;
+            vfxState.enemyVfxPendingOverflow++;
             if (EnemyVfxTraceAll())
                 EnemyVfxTrace("drop reason=overflow id=" + record.id + " kind=" + EnemyVfxKindName(record.kind)
                     + " ms=" + record.hostMillis);
@@ -710,7 +716,7 @@ namespace EtgMultiplayer
             if (root == null)
             {
                 if (!IsEnemyTombstoned(record.id)) return EnemyVfxWait;
-                enemyVfxGone++;
+                vfxState.enemyVfxGone++;
                 if (EnemyVfxTraceAll())
                     EnemyVfxTrace("drop reason=gone id=" + record.id + " kind=" + EnemyVfxKindName(record.kind)
                         + " ms=" + record.hostMillis + " tc=" + EnemyVfxClock());
@@ -720,8 +726,8 @@ namespace EtgMultiplayer
             AIAnimator animator = EnemyVfxChainAt(root, chain);
             if (animator == null)
             {
-                enemyVfxUnresolved++;
-                if (EnemyVfxTraceAll() || enemyVfxTraceLines < EnemyVfxTraceBudget)
+                vfxState.enemyVfxUnresolved++;
+                if (EnemyVfxTraceAll() || vfxState.enemyVfxTraceLines < EnemyVfxTraceBudget)
                     EnemyVfxTrace("drop reason=chain id=" + record.id + " guid=" + actor.EnemyGuid
                         + " kind=" + EnemyVfxKindName(record.kind) + " chain=" + chain + " ms=" + record.hostMillis);
                 return EnemyVfxDrop;
@@ -733,9 +739,9 @@ namespace EtgMultiplayer
                         if (animator.OtherVFX[i] != null && animator.OtherVFX[i].vfxPool != null
                             && animator.OtherVFX[i].vfxPool.effects != null)
                             animator.OtherVFX[i].vfxPool.DestroyAll();
-                enemyVfxKilled++;
-                if (dying) enemyVfxDyingReplays++;
-                if (EnemyVfxTraceAll() || enemyVfxTraceLines < EnemyVfxTraceBudget)
+                vfxState.enemyVfxKilled++;
+                if (dying) vfxState.enemyVfxDyingReplays++;
+                if (EnemyVfxTraceAll() || vfxState.enemyVfxTraceLines < EnemyVfxTraceBudget)
                     EnemyVfxTrace("replay id=" + record.id + " guid=" + actor.EnemyGuid + " kind=kill ms="
                         + record.hostMillis + " tc=" + EnemyVfxClock() + " late=" + (late ? 1 : 0)
                         + (dying ? " dying=1" : "") + (chain > 0 ? " chain=" + chain : ""));
@@ -744,8 +750,8 @@ namespace EtgMultiplayer
             string name = EnemyVfxResolveName(animator, record.nameHash);
             if (name == null)
             {
-                enemyVfxUnresolved++;
-                if (EnemyVfxTraceAll() || enemyVfxTraceLines < EnemyVfxTraceBudget)
+                vfxState.enemyVfxUnresolved++;
+                if (EnemyVfxTraceAll() || vfxState.enemyVfxTraceLines < EnemyVfxTraceBudget)
                     EnemyVfxTrace("drop reason=unresolved id=" + record.id + " guid=" + actor.EnemyGuid
                         + " kind=" + EnemyVfxKindName(record.kind) + " hash=" + record.nameHash.ToString("x8"));
                 return EnemyVfxDrop;
@@ -762,7 +768,7 @@ namespace EtgMultiplayer
                 Vector3 origin = animator.transform.position;
                 position = new Vector2(origin.x + record.positionX, origin.y + record.positionY);
             }
-            enemyVfxReplayDepth++;
+            vfxState.enemyVfxReplayDepth++;
             try
             {
                 if (record.kind == EnemyVfxWire.Play)
@@ -793,16 +799,16 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                enemyVfxFailed++;
-                if (EnemyVfxTraceAll() || enemyVfxTraceLines < EnemyVfxTraceBudget)
+                vfxState.enemyVfxFailed++;
+                if (EnemyVfxTraceAll() || vfxState.enemyVfxTraceLines < EnemyVfxTraceBudget)
                     EnemyVfxTrace("drop reason=failed id=" + record.id + " name=" + EnemyVfxToken(name)
                         + " error=" + e.GetType().Name + ":" + EnemyVfxToken(e.Message));
                 return EnemyVfxDrop;
             }
-            finally { enemyVfxReplayDepth--; }
-            enemyVfxReplayed++;
-            if (dying) enemyVfxDyingReplays++;
-            if (EnemyVfxTraceAll() || enemyVfxTraceLines < EnemyVfxTraceBudget)
+            finally { vfxState.enemyVfxReplayDepth--; }
+            vfxState.enemyVfxReplayed++;
+            if (dying) vfxState.enemyVfxDyingReplays++;
+            if (EnemyVfxTraceAll() || vfxState.enemyVfxTraceLines < EnemyVfxTraceBudget)
             {
                 uint now = EnemyVfxClock();
                 EnemyVfxTrace("replay id=" + record.id + " guid=" + actor.EnemyGuid
@@ -824,23 +830,23 @@ namespace EtgMultiplayer
             if (enemyVfxPending.Count > 0)
             {
                 float now = Time.unscaledTime;
-                enemyVfxWaitingIds.Clear();
+                vfxState.enemyVfxWaitingIds.Clear();
                 for (int i = 0; i < enemyVfxPending.Count; )
                 {
                     EnemyVfxPending pending = enemyVfxPending[i];
                     if (now > pending.expiresAt)
                     {
-                        enemyVfxExpired++;
+                        vfxState.enemyVfxExpired++;
                         if (EnemyVfxTraceAll())
                             EnemyVfxTrace("drop reason=expired id=" + pending.record.id
                                 + " kind=" + EnemyVfxKindName(pending.record.kind) + " ms=" + pending.record.hostMillis);
                         enemyVfxPending.RemoveAt(i);
                         continue;
                     }
-                    if (enemyVfxWaitingIds.Contains(pending.record.id)) { i++; continue; }
+                    if (vfxState.enemyVfxWaitingIds.Contains(pending.record.id)) { i++; continue; }
                     if (ReplayEnemyVfx(pending.record, true) == EnemyVfxWait)
                     {
-                        enemyVfxWaitingIds.Add(pending.record.id);
+                        vfxState.enemyVfxWaitingIds.Add(pending.record.id);
                         i++;
                         continue;
                     }
@@ -854,38 +860,38 @@ namespace EtgMultiplayer
         {
             enemyVfxQueue.Clear();
             enemyVfxPending.Clear();
-            enemyVfxWaitingIds.Clear();
+            vfxState.enemyVfxWaitingIds.Clear();
             enemyVfxDying.Clear();
         }
 
         private void LogEnemyVfxSummary()
         {
-            if (Time.unscaledTime < enemyVfxSummaryAt) return;
-            enemyVfxSummaryAt = Time.unscaledTime + EnemyVfxSummarySeconds;
+            if (Time.unscaledTime < vfxState.enemyVfxSummaryAt) return;
+            vfxState.enemyVfxSummaryAt = Time.unscaledTime + EnemyVfxSummarySeconds;
             string summary = IsClient
-                ? "client rx=" + enemyVfxReceived + " replayed=" + enemyVfxReplayed + " queued=" + enemyVfxQueued
-                    + " pending=" + enemyVfxPending.Count + " unresolved=" + enemyVfxUnresolved
-                    + " expired=" + enemyVfxExpired + " gone=" + enemyVfxGone + " failed=" + enemyVfxFailed
-                    + " invalid=" + enemyVfxInvalid + " killed=" + enemyVfxKilled
-                    + " pendingOverflow=" + enemyVfxPendingOverflow + " frameEvents=" + enemyVfxFrameEvents
-                    + " suppressed=" + enemyVfxSuppressed + " dyingNoted=" + enemyVfxDyingNoted
-                    + " dyingReplays=" + enemyVfxDyingReplays
-                : "host captured=" + enemyVfxCaptured + " frame=" + enemyVfxCapturedFrame
-                    + " dying=" + enemyVfxCapturedDying + " sent=" + enemyVfxSent + " batches=" + enemyVfxBatches
-                    + " sendFailed=" + enemyVfxSendFailed + " overflow=" + enemyVfxOverflow
-                    + " skip(child=" + enemyVfxSkipChild
-                    + " nested=" + enemyVfxSkipNested + " excluded=" + enemyVfxSkipExcluded
-                    + " noName=" + enemyVfxSkipNoName + " unnetworked=" + enemyVfxSkipUnnetworked + ")"
-                    + " errors=" + enemyVfxCaptureErrors + " frameEvents=" + enemyVfxFrameEvents;
-            if (summary == enemyVfxLastSummary) return;
-            enemyVfxLastSummary = summary;
+                ? "client rx=" + vfxState.enemyVfxReceived + " replayed=" + vfxState.enemyVfxReplayed + " queued=" + vfxState.enemyVfxQueued
+                    + " pending=" + enemyVfxPending.Count + " unresolved=" + vfxState.enemyVfxUnresolved
+                    + " expired=" + vfxState.enemyVfxExpired + " gone=" + vfxState.enemyVfxGone + " failed=" + vfxState.enemyVfxFailed
+                    + " invalid=" + vfxState.enemyVfxInvalid + " killed=" + vfxState.enemyVfxKilled
+                    + " pendingOverflow=" + vfxState.enemyVfxPendingOverflow + " frameEvents=" + vfxState.enemyVfxFrameEvents
+                    + " suppressed=" + vfxState.enemyVfxSuppressed + " dyingNoted=" + vfxState.enemyVfxDyingNoted
+                    + " dyingReplays=" + vfxState.enemyVfxDyingReplays
+                : "host captured=" + vfxState.enemyVfxCaptured + " frame=" + vfxState.enemyVfxCapturedFrame
+                    + " dying=" + vfxState.enemyVfxCapturedDying + " sent=" + vfxState.enemyVfxSent + " batches=" + vfxState.enemyVfxBatches
+                    + " sendFailed=" + vfxState.enemyVfxSendFailed + " overflow=" + vfxState.enemyVfxOverflow
+                    + " skip(child=" + vfxState.enemyVfxSkipChild
+                    + " nested=" + vfxState.enemyVfxSkipNested + " excluded=" + vfxState.enemyVfxSkipExcluded
+                    + " noName=" + vfxState.enemyVfxSkipNoName + " unnetworked=" + vfxState.enemyVfxSkipUnnetworked + ")"
+                    + " errors=" + vfxState.enemyVfxCaptureErrors + " frameEvents=" + vfxState.enemyVfxFrameEvents;
+            if (summary == vfxState.enemyVfxLastSummary) return;
+            vfxState.enemyVfxLastSummary = summary;
             LogBoth("[enemy-vfx] " + summary);
         }
 
         private void EnemyVfxCaptureFailed(Exception e)
         {
-            enemyVfxCaptureErrors++;
-            if (enemyVfxCaptureErrors <= 3) LogBoth("[enemy-vfx] capture failed: " + e);
+            vfxState.enemyVfxCaptureErrors++;
+            if (vfxState.enemyVfxCaptureErrors <= 3) LogBoth("[enemy-vfx] capture failed: " + e);
         }
 
         private static bool EnemyVfxTraceAll()
@@ -902,7 +908,7 @@ namespace EtgMultiplayer
 
         private void EnemyVfxTrace(string line)
         {
-            enemyVfxTraceLines++;
+            vfxState.enemyVfxTraceLines++;
             LogBoth("[enemy-vfx] " + line);
         }
 
@@ -969,10 +975,10 @@ namespace EtgMultiplayer
         }
 
         // 只读证据出口（供原生夹具读取通道计数；不改变任何发送/接收行为）。
-        public static long EnemyVfxCapturedCount { get { return Instance == null ? 0 : Instance.enemyVfxCaptured; } }
-        public static long EnemyVfxSentCount { get { return Instance == null ? 0 : Instance.enemyVfxSent; } }
-        public static long EnemyVfxReceivedCount { get { return Instance == null ? 0 : Instance.enemyVfxReceived; } }
-        public static long EnemyVfxReplayedCount { get { return Instance == null ? 0 : Instance.enemyVfxReplayed; } }
-        public static long EnemyVfxSuppressedCount { get { return Instance == null ? 0 : Instance.enemyVfxSuppressed; } }
+        public static long EnemyVfxCapturedCount { get { return Instance == null ? 0 : Instance.vfxState.enemyVfxCaptured; } }
+        public static long EnemyVfxSentCount { get { return Instance == null ? 0 : Instance.vfxState.enemyVfxSent; } }
+        public static long EnemyVfxReceivedCount { get { return Instance == null ? 0 : Instance.vfxState.enemyVfxReceived; } }
+        public static long EnemyVfxReplayedCount { get { return Instance == null ? 0 : Instance.vfxState.enemyVfxReplayed; } }
+        public static long EnemyVfxSuppressedCount { get { return Instance == null ? 0 : Instance.vfxState.enemyVfxSuppressed; } }
     }
 }

@@ -207,45 +207,50 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private readonly List<SequentialPastEntry> hostSequentialPastQueue = new List<SequentialPastEntry>();
+        private sealed class SequentialPastsState
+        {
+            public readonly List<SequentialPastEntry> hostSequentialPastQueue = new List<SequentialPastEntry>();
+            public bool hasLastAdvancedSequentialPast;
+            public uint lastAdvancedEpoch;
+            public int lastAdvancedSourceFloor = -1;
+            public int hostSequentialPastTransitionToken;
+            public Coroutine hostSequentialPastCoroutine;
+            public float seqPastDupBlockedLogAt;
+            public readonly SeqPastSuppressionScope seqPastSuppression = new SeqPastSuppressionScope();
+            public float seqPastOverlayElapsed;
+            public float seqPastFadeOutElapsed;
+            public float seqPastWatchdogTimer;
+            public float seqPastTransitionDuration = 2.4f;
+            public int seqPastTransitionNextSlot = -1;
+            public int seqPastTransitionRemaining;
+            public PlayableCharacters seqPastTransitionNextChar = PlayableCharacters.Pilot;
+            public string seqPastTransitionNextName = "";
+            public string seqPastTransitionNextScene = "";
+            public PlayerController seqPastLockedPlayer;
+            public bool hasClientSeqActiveEpoch;
+            public uint clientSeqActiveEpoch;
+            public int clientSeqActiveTransitionId;
+            public int clientSeqExpectedTargetFloor;
+            public int clientSeqSourceFloor = -1;
+            public bool hasClientSeqLastCompletedEpoch;
+            public uint clientSeqLastCompletedEpoch;
+            public int clientSeqLastCompletedTransitionId;
+            public Texture seqPastCachedPortrait;
+            public Color seqPastCachedSlotColor = Color.white;
+            public string seqPastCachedBadgeText = "?";
+            public string seqPastCachedTitleText = "";
+            public string seqPastCachedSubtitleText = "";
+            public string seqPastCachedQueueNoteText = "";
+        }
+
+        private readonly SequentialPastsState seqPastState = new SequentialPastsState();
         private SequentialPastPhase sequentialPastPhase = SequentialPastPhase.Idle;
-        private bool hasLastAdvancedSequentialPast;
-        private uint lastAdvancedEpoch;
-        private int lastAdvancedSourceFloor = -1;
-        private int hostSequentialPastTransitionToken;
-        private Coroutine hostSequentialPastCoroutine;
-        private float seqPastDupBlockedLogAt;
         private PreArkLoadoutSnapshot preArkLoadoutSnapshot;
         private bool preArkLoadoutClearedByPriorPast;
         private static int cachedPastBulletPickupId = -1;
-        private readonly SeqPastSuppressionScope seqPastSuppression = new SeqPastSuppressionScope();
         private SeqPastOverlayPhase seqPastOverlayPhase = SeqPastOverlayPhase.Hidden;
-        private float seqPastOverlayElapsed;
-        private float seqPastFadeOutElapsed;
-        private float seqPastWatchdogTimer;
-        private float seqPastTransitionDuration = 2.4f;
-        private int seqPastTransitionNextSlot = -1;
-        private int seqPastTransitionRemaining;
-        private PlayableCharacters seqPastTransitionNextChar = PlayableCharacters.Pilot;
-        private string seqPastTransitionNextName = "";
-        private string seqPastTransitionNextScene = "";
         private bool seqPastInputLocked;
         private int seqPastLockedSourceFloor = -1;
-        private PlayerController seqPastLockedPlayer;
-        private bool hasClientSeqActiveEpoch;
-        private uint clientSeqActiveEpoch;
-        private int clientSeqActiveTransitionId;
-        private int clientSeqExpectedTargetFloor;
-        private int clientSeqSourceFloor = -1;
-        private bool hasClientSeqLastCompletedEpoch;
-        private uint clientSeqLastCompletedEpoch;
-        private int clientSeqLastCompletedTransitionId;
-        private Texture seqPastCachedPortrait;
-        private Color seqPastCachedSlotColor = Color.white;
-        private string seqPastCachedBadgeText = "?";
-        private string seqPastCachedTitleText = "";
-        private string seqPastCachedSubtitleText = "";
-        private string seqPastCachedQueueNoteText = "";
 
         internal bool IsSequentialPastTransitionLocked()
         {
@@ -566,8 +571,8 @@ namespace EtgMultiplayer
 
         internal bool HasEligibleQueuedSequentialPast()
         {
-            for (int i = 0; i < hostSequentialPastQueue.Count; i++)
-                if (IsSequentialPastEntryEligible(hostSequentialPastQueue[i])) return true;
+            for (int i = 0; i < seqPastState.hostSequentialPastQueue.Count; i++)
+                if (IsSequentialPastEntryEligible(seqPastState.hostSequentialPastQueue[i])) return true;
             return false;
         }
 
@@ -593,30 +598,30 @@ namespace EtgMultiplayer
 
         internal bool FirstQueuedPastIsCoopPast()
         {
-            return hostSequentialPastQueue.Count > 0 && hostSequentialPastQueue[0].isCoopPast;
+            return seqPastState.hostSequentialPastQueue.Count > 0 && seqPastState.hostSequentialPastQueue[0].isCoopPast;
         }
 
         private void PrepareSequentialPastQueueOnArk()
         {
             if (IsClient || !hosting) return;
             CapturePreArkLoadoutSnapshot();
-            hostSequentialPastQueue.Clear();
+            seqPastState.hostSequentialPastQueue.Clear();
             sequentialPastPhase = SequentialPastPhase.Idle;
-            hasLastAdvancedSequentialPast = false;
-            lastAdvancedSourceFloor = -1;
+            seqPastState.hasLastAdvancedSequentialPast = false;
+            seqPastState.lastAdvancedSourceFloor = -1;
             hostSeqTransitionPackets = null;
             List<SequentialPastEntry> holders = BuildPastBulletHoldersSnapshot();
-            for (int i = 0; i < holders.Count; i++) hostSequentialPastQueue.Add(holders[i]);
-            if (hostSequentialPastQueue.Count > 0)
+            for (int i = 0; i < holders.Count; i++) seqPastState.hostSequentialPastQueue.Add(holders[i]);
+            if (seqPastState.hostSequentialPastQueue.Count > 0)
             {
                 string summary = "";
-                for (int i = 0; i < hostSequentialPastQueue.Count; i++)
+                for (int i = 0; i < seqPastState.hostSequentialPastQueue.Count; i++)
                 {
-                    SequentialPastEntry e = hostSequentialPastQueue[i];
+                    SequentialPastEntry e = seqPastState.hostSequentialPastQueue[i];
                     if (i > 0) summary += ", ";
                     summary += "s" + e.slot + ":" + e.character + "->" + e.scene;
                 }
-                LogBoth("SEQUENTIAL-PAST: queued " + hostSequentialPastQueue.Count + " holder(s): " + summary);
+                LogBoth("SEQUENTIAL-PAST: queued " + seqPastState.hostSequentialPastQueue.Count + " holder(s): " + summary);
             }
         }
 
@@ -628,22 +633,22 @@ namespace EtgMultiplayer
             if (IsClient || !hosting || IsSequentialPastTransitionLocked() || string.IsNullOrEmpty(custom)) return;
             if (custom == "tt_bullethell" && !GameManager.IsGunslingerPast)
             {
-                if (hostSequentialPastQueue.Count > 0)
+                if (seqPastState.hostSequentialPastQueue.Count > 0)
                 {
                     LogBoth("SEQUENTIAL-PAST: party entered normal Bullet Hell; clearing sequential past queue.");
-                    hostSequentialPastQueue.Clear();
+                    seqPastState.hostSequentialPastQueue.Clear();
                 }
                 return;
             }
-            if (hostSequentialPastQueue.Count == 0) return;
-            for (int i = 0; i < hostSequentialPastQueue.Count; i++)
+            if (seqPastState.hostSequentialPastQueue.Count == 0) return;
+            for (int i = 0; i < seqPastState.hostSequentialPastQueue.Count; i++)
             {
-                SequentialPastEntry e = hostSequentialPastQueue[i];
+                SequentialPastEntry e = seqPastState.hostSequentialPastQueue[i];
                 if (string.Equals(e.scene, custom, StringComparison.Ordinal)
                     && e.isGunslingerPast == GameManager.IsGunslingerPast)
                 {
-                    hostSequentialPastQueue.RemoveAt(i);
-                    LogBoth("SEQUENTIAL-PAST: started s" + e.slot + " (" + e.scene + "), remaining=" + hostSequentialPastQueue.Count);
+                    seqPastState.hostSequentialPastQueue.RemoveAt(i);
+                    LogBoth("SEQUENTIAL-PAST: started s" + e.slot + " (" + e.scene + "), remaining=" + seqPastState.hostSequentialPastQueue.Count);
                     break;
                 }
             }
@@ -668,42 +673,42 @@ namespace EtgMultiplayer
         {
             if (IsClient || !hosting) return false;
             if (IsSequentialPastTransitionLocked()) return true;
-            if (hostSequentialPastQueue.Count == 0) return false;
-            if (hasLastAdvancedSequentialPast && lastAdvancedEpoch == sessionEpoch && lastAdvancedSourceFloor == hostFloorCounter)
+            if (seqPastState.hostSequentialPastQueue.Count == 0) return false;
+            if (seqPastState.hasLastAdvancedSequentialPast && seqPastState.lastAdvancedEpoch == sessionEpoch && seqPastState.lastAdvancedSourceFloor == hostFloorCounter)
             {
                 float now = Time.unscaledTime;
-                if (now >= seqPastDupBlockedLogAt)
+                if (now >= seqPastState.seqPastDupBlockedLogAt)
                 {
-                    seqPastDupBlockedLogAt = now + 1f;
+                    seqPastState.seqPastDupBlockedLogAt = now + 1f;
                     LogBoth("SEQ-PAST-DUP-BLOCKED: epoch=" + sessionEpoch + " floor=" + hostFloorCounter);
                 }
                 return true;
             }
-            while (hostSequentialPastQueue.Count > 0)
+            while (seqPastState.hostSequentialPastQueue.Count > 0)
             {
-                SequentialPastEntry next = hostSequentialPastQueue[0];
-                hostSequentialPastQueue.RemoveAt(0);
+                SequentialPastEntry next = seqPastState.hostSequentialPastQueue[0];
+                seqPastState.hostSequentialPastQueue.RemoveAt(0);
                 if (!IsSequentialPastEntryEligible(next))
                 {
                     LogBoth("SEQUENTIAL-PAST: skipping ineligible queued past s"
                         + (next != null ? next.slot.ToString() : "?")
-                        + " (" + (next != null ? next.scene : "null") + "), remaining=" + hostSequentialPastQueue.Count);
+                        + " (" + (next != null ? next.scene : "null") + "), remaining=" + seqPastState.hostSequentialPastQueue.Count);
                     continue;
                 }
-                hasLastAdvancedSequentialPast = true;
-                lastAdvancedEpoch = sessionEpoch;
-                lastAdvancedSourceFloor = hostFloorCounter;
+                seqPastState.hasLastAdvancedSequentialPast = true;
+                seqPastState.lastAdvancedEpoch = sessionEpoch;
+                seqPastState.lastAdvancedSourceFloor = hostFloorCounter;
                 sequentialPastPhase = SequentialPastPhase.TransitionOverlay;
-                hostSequentialPastTransitionToken++;
-                int token = hostSequentialPastTransitionToken;
+                seqPastState.hostSequentialPastTransitionToken++;
+                int token = seqPastState.hostSequentialPastTransitionToken;
                 LogBoth("SEQUENTIAL-PAST: deferring final victory to run next holder s" + next.slot
-                    + " (" + next.character + " -> " + next.scene + "), remaining=" + hostSequentialPastQueue.Count);
-                if (hostSequentialPastCoroutine != null)
+                    + " (" + next.character + " -> " + next.scene + "), remaining=" + seqPastState.hostSequentialPastQueue.Count);
+                if (seqPastState.hostSequentialPastCoroutine != null)
                 {
-                    StopCoroutine(hostSequentialPastCoroutine);
-                    hostSequentialPastCoroutine = null;
+                    StopCoroutine(seqPastState.hostSequentialPastCoroutine);
+                    seqPastState.hostSequentialPastCoroutine = null;
                 }
-                hostSequentialPastCoroutine = StartCoroutine(
+                seqPastState.hostSequentialPastCoroutine = StartCoroutine(
                     AdvanceToNextQueuedPastCR(next, token, sessionEpoch, hostFloorCounter));
                 return true;
             }
@@ -763,15 +768,15 @@ namespace EtgMultiplayer
             if (!frame.Visible || frame.Values == null || frame.Values.Length < 4)
             {
                 clientEndingReplayAborted = false;
-                if (transitionId == 0 || transitionId == clientSeqActiveTransitionId)
+                if (transitionId == 0 || transitionId == seqPastState.clientSeqActiveTransitionId)
                 {
                     if (transitionId != 0)
                     {
-                        hasClientSeqLastCompletedEpoch = true;
-                        clientSeqLastCompletedEpoch = sessionEpoch;
-                        clientSeqLastCompletedTransitionId = transitionId;
+                        seqPastState.hasClientSeqLastCompletedEpoch = true;
+                        seqPastState.clientSeqLastCompletedEpoch = sessionEpoch;
+                        seqPastState.clientSeqLastCompletedTransitionId = transitionId;
                     }
-                    seqPastSuppression.Restore();
+                    seqPastState.seqPastSuppression.Restore();
                     ResetPixelatorForSequentialPastExit(true, true);
                     BeginFadeOutSequentialPastTransitionOverlay(true);
                 }
@@ -780,32 +785,32 @@ namespace EtgMultiplayer
 
             if (transitionId != 0)
             {
-                if (hasClientSeqActiveEpoch && clientSeqActiveEpoch == sessionEpoch
-                    && clientSeqActiveTransitionId == transitionId
+                if (seqPastState.hasClientSeqActiveEpoch && seqPastState.clientSeqActiveEpoch == sessionEpoch
+                    && seqPastState.clientSeqActiveTransitionId == transitionId
                     && seqPastOverlayPhase == SeqPastOverlayPhase.Opaque)
                 {
                     return;
                 }
-                if (hasClientSeqLastCompletedEpoch && clientSeqLastCompletedEpoch == sessionEpoch
-                    && clientSeqLastCompletedTransitionId == transitionId)
+                if (seqPastState.hasClientSeqLastCompletedEpoch && seqPastState.clientSeqLastCompletedEpoch == sessionEpoch
+                    && seqPastState.clientSeqLastCompletedTransitionId == transitionId)
                 {
                     return;
                 }
             }
-            else if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque && hasClientSeqActiveEpoch
-                && clientSeqActiveEpoch == sessionEpoch)
+            else if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque && seqPastState.hasClientSeqActiveEpoch
+                && seqPastState.clientSeqActiveEpoch == sessionEpoch)
             {
                 int sameSlot = Mathf.RoundToInt(frame.Values[0]);
-                if (sameSlot == seqPastTransitionNextSlot
-                    && string.Equals(frame.Source ?? "", seqPastTransitionNextScene, StringComparison.Ordinal))
+                if (sameSlot == seqPastState.seqPastTransitionNextSlot
+                    && string.Equals(frame.Source ?? "", seqPastState.seqPastTransitionNextScene, StringComparison.Ordinal))
                     return;
             }
 
-            hasClientSeqActiveEpoch = true;
-            clientSeqActiveEpoch = sessionEpoch;
-            clientSeqActiveTransitionId = transitionId;
-            clientSeqExpectedTargetFloor = expectedTargetFloor;
-            clientSeqSourceFloor = myFloor;
+            seqPastState.hasClientSeqActiveEpoch = true;
+            seqPastState.clientSeqActiveEpoch = sessionEpoch;
+            seqPastState.clientSeqActiveTransitionId = transitionId;
+            seqPastState.clientSeqExpectedTargetFloor = expectedTargetFloor;
+            seqPastState.clientSeqSourceFloor = myFloor;
 
             if (convictEndingReplay != null)
             {
@@ -828,7 +833,7 @@ namespace EtgMultiplayer
             ClearBossDeathView();
             ClearCoopPastDuel();
             AkSoundEngine.PostEvent("Stop_MUS_All", gameObject);
-            seqPastSuppression.Acquire();
+            seqPastState.seqPastSuppression.Acquire();
 
             TimeTubeCreditsController.IsTimeTubing = false;
             if (Pixelator.HasInstance && Pixelator.Instance != null)
@@ -841,37 +846,37 @@ namespace EtgMultiplayer
         private bool IsClientSeqPastOverlayBlockingSceneFrames(ushort pktFloor)
         {
             if (seqPastOverlayPhase != SeqPastOverlayPhase.Opaque) return false;
-            return clientSeqSourceFloor >= 0 && pktFloor == clientSeqSourceFloor;
+            return seqPastState.clientSeqSourceFloor >= 0 && pktFloor == seqPastState.clientSeqSourceFloor;
         }
 
         private void ShowSequentialPastTransitionOverlay(int nextSlot, PlayableCharacters nextChar,
             string nextName, string nextScene, int remaining, float duration, int sourceFloor)
         {
             seqPastOverlayPhase = SeqPastOverlayPhase.Opaque;
-            seqPastOverlayElapsed = 0f;
-            seqPastFadeOutElapsed = 0f;
-            seqPastWatchdogTimer = 0f;
-            seqPastTransitionDuration = duration;
-            seqPastTransitionNextSlot = nextSlot;
-            seqPastTransitionNextChar = nextChar;
-            seqPastTransitionNextName = nextName ?? "";
-            seqPastTransitionNextScene = nextScene ?? "";
-            seqPastTransitionRemaining = remaining;
+            seqPastState.seqPastOverlayElapsed = 0f;
+            seqPastState.seqPastFadeOutElapsed = 0f;
+            seqPastState.seqPastWatchdogTimer = 0f;
+            seqPastState.seqPastTransitionDuration = duration;
+            seqPastState.seqPastTransitionNextSlot = nextSlot;
+            seqPastState.seqPastTransitionNextChar = nextChar;
+            seqPastState.seqPastTransitionNextName = nextName ?? "";
+            seqPastState.seqPastTransitionNextScene = nextScene ?? "";
+            seqPastState.seqPastTransitionRemaining = remaining;
 
-            seqPastCachedSlotColor = nextSlot >= 0 ? SlotColor(nextSlot) : (Color)UiTheme.Brass;
-            seqPastCachedBadgeText = nextSlot >= 0 ? "P" + (nextSlot + 1) : "?";
-            seqPastCachedPortrait = null;
+            seqPastState.seqPastCachedSlotColor = nextSlot >= 0 ? SlotColor(nextSlot) : (Color)UiTheme.Brass;
+            seqPastState.seqPastCachedBadgeText = nextSlot >= 0 ? "P" + (nextSlot + 1) : "?";
+            seqPastState.seqPastCachedPortrait = null;
             if (IsVanillaKnownCharacter(nextChar))
             {
                 Texture tex;
                 if (WikiSettlementPortraits.TryGet((byte)nextChar, out tex) && tex != null)
-                    seqPastCachedPortrait = tex;
+                    seqPastState.seqPastCachedPortrait = tex;
             }
-            seqPastCachedTitleText = !string.IsNullOrEmpty(seqPastTransitionNextName)
-                ? seqPastTransitionNextName
-                : (IsVanillaKnownCharacter(nextChar) ? ShortNameOf((byte)nextChar) : seqPastCachedBadgeText);
-            seqPastCachedSubtitleText = MenuText("Entering: ", "即将进入：") + seqPastTransitionNextScene;
-            seqPastCachedQueueNoteText = remaining > 0
+            seqPastState.seqPastCachedTitleText = !string.IsNullOrEmpty(seqPastState.seqPastTransitionNextName)
+                ? seqPastState.seqPastTransitionNextName
+                : (IsVanillaKnownCharacter(nextChar) ? ShortNameOf((byte)nextChar) : seqPastState.seqPastCachedBadgeText);
+            seqPastState.seqPastCachedSubtitleText = MenuText("Entering: ", "即将进入：") + seqPastState.seqPastTransitionNextScene;
+            seqPastState.seqPastCachedQueueNoteText = remaining > 0
                 ? MenuText(remaining + " other teammate Past(s) queued after this",
                     "之后还有 " + remaining + " 位队友的过去")
                 : MenuText("Final Past in queue", "队列中的最后一位过去");
@@ -880,10 +885,10 @@ namespace EtgMultiplayer
             seqPastLockedSourceFloor = sourceFloor;
             if (gm != null && gm.PrimaryPlayer != null)
             {
-                if (seqPastLockedPlayer != null && seqPastLockedPlayer != gm.PrimaryPlayer)
-                    seqPastLockedPlayer.ClearInputOverride("seq_past_transition");
+                if (seqPastState.seqPastLockedPlayer != null && seqPastState.seqPastLockedPlayer != gm.PrimaryPlayer)
+                    seqPastState.seqPastLockedPlayer.ClearInputOverride("seq_past_transition");
                 gm.PrimaryPlayer.SetInputOverride("seq_past_transition");
-                seqPastLockedPlayer = gm.PrimaryPlayer;
+                seqPastState.seqPastLockedPlayer = gm.PrimaryPlayer;
                 seqPastInputLocked = true;
             }
         }
@@ -892,10 +897,10 @@ namespace EtgMultiplayer
         {
             if (!seqPastInputLocked) return;
             seqPastInputLocked = false;
-            if (seqPastLockedPlayer != null)
+            if (seqPastState.seqPastLockedPlayer != null)
             {
-                seqPastLockedPlayer.ClearInputOverride("seq_past_transition");
-                seqPastLockedPlayer = null;
+                seqPastState.seqPastLockedPlayer.ClearInputOverride("seq_past_transition");
+                seqPastState.seqPastLockedPlayer = null;
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.PrimaryPlayer != null)
@@ -906,32 +911,32 @@ namespace EtgMultiplayer
         {
             if (releaseInputNow) ReleaseSequentialPastInputLockOnly();
             if (!IsClient) hostSeqTransitionPackets = null;
-            if (IsClient && clientSeqActiveTransitionId != 0)
+            if (IsClient && seqPastState.clientSeqActiveTransitionId != 0)
             {
-                hasClientSeqLastCompletedEpoch = true;
-                clientSeqLastCompletedEpoch = sessionEpoch;
-                clientSeqLastCompletedTransitionId = clientSeqActiveTransitionId;
+                seqPastState.hasClientSeqLastCompletedEpoch = true;
+                seqPastState.clientSeqLastCompletedEpoch = sessionEpoch;
+                seqPastState.clientSeqLastCompletedTransitionId = seqPastState.clientSeqActiveTransitionId;
             }
-            seqPastSuppression.ReleaseWithoutRestore();
+            seqPastState.seqPastSuppression.ReleaseWithoutRestore();
             ResetPixelatorForSequentialPastExit(true, true);
             if (seqPastOverlayPhase == SeqPastOverlayPhase.Opaque)
             {
                 seqPastOverlayPhase = SeqPastOverlayPhase.FadingOut;
-                seqPastFadeOutElapsed = 0f;
+                seqPastState.seqPastFadeOutElapsed = 0f;
             }
         }
 
         private void ClearSequentialPastTransitionOverlay(bool releaseInputNow = true)
         {
             seqPastOverlayPhase = SeqPastOverlayPhase.Hidden;
-            seqPastOverlayElapsed = 0f;
-            seqPastFadeOutElapsed = 0f;
-            seqPastWatchdogTimer = 0f;
-            seqPastTransitionNextSlot = -1;
-            seqPastTransitionRemaining = 0;
-            seqPastTransitionNextName = "";
-            seqPastTransitionNextScene = "";
-            seqPastCachedPortrait = null;
+            seqPastState.seqPastOverlayElapsed = 0f;
+            seqPastState.seqPastFadeOutElapsed = 0f;
+            seqPastState.seqPastWatchdogTimer = 0f;
+            seqPastState.seqPastTransitionNextSlot = -1;
+            seqPastState.seqPastTransitionRemaining = 0;
+            seqPastState.seqPastTransitionNextName = "";
+            seqPastState.seqPastTransitionNextScene = "";
+            seqPastState.seqPastCachedPortrait = null;
             if (!IsClient) hostSeqTransitionPackets = null;
             if (releaseInputNow) ReleaseSequentialPastInputLockOnly();
         }
@@ -968,23 +973,23 @@ namespace EtgMultiplayer
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.25f);
             if (seqPastOverlayPhase == SeqPastOverlayPhase.FadingOut)
             {
-                seqPastFadeOutElapsed += dt;
-                if (seqPastFadeOutElapsed >= SeqPastFadeOutDuration)
+                seqPastState.seqPastFadeOutElapsed += dt;
+                if (seqPastState.seqPastFadeOutElapsed >= SeqPastFadeOutDuration)
                     ClearSequentialPastTransitionOverlay(false);
                 return;
             }
 
-            seqPastOverlayElapsed += dt;
+            seqPastState.seqPastOverlayElapsed += dt;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             bool isLoading = gm != null && gm.IsLoadingLevel;
-            if (!isLoading) seqPastWatchdogTimer += dt;
-            else seqPastWatchdogTimer += dt * (SeqPastWatchdogNormalTimeout / SeqPastWatchdogLoadingTimeout);
+            if (!isLoading) seqPastState.seqPastWatchdogTimer += dt;
+            else seqPastState.seqPastWatchdogTimer += dt * (SeqPastWatchdogNormalTimeout / SeqPastWatchdogLoadingTimeout);
 
-            if (seqPastWatchdogTimer >= SeqPastWatchdogNormalTimeout)
+            if (seqPastState.seqPastWatchdogTimer >= SeqPastWatchdogNormalTimeout)
             {
                 bool allowReleaseInput = !sessionStarted || settlementPending || settlementFinalized
                     || (currentFloorDescriptor != null && currentFloorDescriptor.generation != seqPastLockedSourceFloor);
-                LogBoth("SEQ-PAST-WATCHDOG: overlay timeout elapsed=" + seqPastOverlayElapsed.ToString("F1")
+                LogBoth("SEQ-PAST-WATCHDOG: overlay timeout elapsed=" + seqPastState.seqPastOverlayElapsed.ToString("F1")
                     + "s loading=" + (isLoading ? 1 : 0) + " releaseInput=" + (allowReleaseInput ? 1 : 0));
                 ResetPixelatorForSequentialPastExit(true, true);
                 if (!IsClient && sequentialPastPhase != SequentialPastPhase.ActivePast && !hostFloorLoading)
@@ -1009,13 +1014,13 @@ namespace EtgMultiplayer
                     Pixelator.Instance.DoFinalNonFadedLayer = false;
                 }
                 AkSoundEngine.PostEvent("Stop_MUS_All", gameObject);
-                seqPastSuppression.Acquire();
+                seqPastState.seqPastSuppression.Acquire();
 
                 const float duration = 2.4f;
                 int expectedTargetFloor = hostFloorCounter + 1;
                 hostSeqTransitionToken = token;
                 ShowSequentialPastTransitionOverlay(next.slot, next.character, next.displayName, next.scene,
-                    hostSequentialPastQueue.Count, duration, startFloor);
+                    seqPastState.hostSequentialPastQueue.Count, duration, startFloor);
 
                 PublishSequentialPastTransition(new PastSceneWire.Frame
                 {
@@ -1026,18 +1031,18 @@ namespace EtgMultiplayer
                     SortingOrder = token,
                     Source = next.scene ?? "",
                     Text = next.displayName ?? "",
-                    Values = new float[] { (float)next.slot, (float)next.character, (float)hostSequentialPastQueue.Count, duration }
+                    Values = new float[] { (float)next.slot, (float)next.character, (float)seqPastState.hostSequentialPastQueue.Count, duration }
                 });
 
                 float waitElapsed = 0f;
-                while (waitElapsed < 1.9f && sessionStarted && !IsClient && hostSequentialPastTransitionToken == token)
+                while (waitElapsed < 1.9f && sessionStarted && !IsClient && seqPastState.hostSequentialPastTransitionToken == token)
                 {
                     waitElapsed += Mathf.Min(Time.unscaledDeltaTime, 0.25f);
                     yield return null;
                 }
 
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-                if (gm == null || !sessionStarted || IsClient || hostSequentialPastTransitionToken != token)
+                if (gm == null || !sessionStarted || IsClient || seqPastState.hostSequentialPastTransitionToken != token)
                     yield break;
 
                 if (!IsSequentialPastEntryEligible(next))
@@ -1045,7 +1050,7 @@ namespace EtgMultiplayer
                     LogBoth("SEQUENTIAL-PAST: queued past s" + next.slot + " (" + next.scene
                         + ") became ineligible during transition; advancing or falling back to victory.");
                     ResetPixelatorForSequentialPastExit(true, true);
-                    seqPastSuppression.Restore();
+                    seqPastState.seqPastSuppression.Restore();
                     ClearSequentialPastTransitionOverlay(true);
                     if (sessionStarted && !IsClient && hosting)
                     {
@@ -1090,7 +1095,7 @@ namespace EtgMultiplayer
                     if (seqPastInputLocked)
                     {
                         gm.PrimaryPlayer.SetInputOverride("seq_past_transition");
-                        seqPastLockedPlayer = gm.PrimaryPlayer;
+                        seqPastState.seqPastLockedPlayer = gm.PrimaryPlayer;
                     }
                 }
                 gm.LoadCustomLevel(next.scene);
@@ -1098,15 +1103,15 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (hostSequentialPastTransitionToken == token)
-                    hostSequentialPastCoroutine = null;
-                if (!loadedNextLevel && hostSequentialPastTransitionToken == token)
+                if (seqPastState.hostSequentialPastTransitionToken == token)
+                    seqPastState.hostSequentialPastCoroutine = null;
+                if (!loadedNextLevel && seqPastState.hostSequentialPastTransitionToken == token)
                 {
                     ResetPixelatorForSequentialPastExit(true, true);
                     hostSeqTransitionPackets = null;
                     sequentialPastPhase = SequentialPastPhase.Idle;
-                    hasLastAdvancedSequentialPast = false;
-                    lastAdvancedSourceFloor = -1;
+                    seqPastState.hasLastAdvancedSequentialPast = false;
+                    seqPastState.lastAdvancedSourceFloor = -1;
                     if (retryNextOrSettle && sessionStarted && !IsClient && hosting)
                     {
                         if (!TryAdvanceToNextQueuedPast())
@@ -1125,13 +1130,13 @@ namespace EtgMultiplayer
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
 
             float overlayAlpha = seqPastOverlayPhase == SeqPastOverlayPhase.FadingOut
-                ? 1f - Mathf.Clamp01(seqPastFadeOutElapsed / SeqPastFadeOutDuration)
+                ? 1f - Mathf.Clamp01(seqPastState.seqPastFadeOutElapsed / SeqPastFadeOutDuration)
                 : 1f;
             if (overlayAlpha <= 0f) return;
             float cardAlpha = seqPastOverlayPhase == SeqPastOverlayPhase.FadingOut
                 ? overlayAlpha
-                : Mathf.Clamp01(seqPastOverlayElapsed / SeqPastCardFadeInDuration);
-            float t = seqPastOverlayElapsed / Mathf.Max(0.5f, seqPastTransitionDuration);
+                : Mathf.Clamp01(seqPastState.seqPastOverlayElapsed / SeqPastCardFadeInDuration);
+            float t = seqPastState.seqPastOverlayElapsed / Mathf.Max(0.5f, seqPastState.seqPastTransitionDuration);
             float progress = 1f - Mathf.Exp(-1.6f * t);
 
             float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
@@ -1146,7 +1151,7 @@ namespace EtgMultiplayer
             Rect card = new Rect(o.x + 290f * s, o.y + 188f * s, 700f * s, 344f * s);
             UiTheme.Panel(card, UiTheme.SurfaceRaised, UiTheme.Brass, s, cardAlpha);
 
-            Color slotCol = UiTheme.WithAlpha(seqPastCachedSlotColor, seqPastCachedSlotColor.a * cardAlpha);
+            Color slotCol = UiTheme.WithAlpha(seqPastState.seqPastCachedSlotColor, seqPastState.seqPastCachedSlotColor.a * cardAlpha);
             UiTheme.Fill(new Rect(card.x + 6f * s, card.y + 6f * s, card.width - 12f * s, 4f * s), slotCol);
 
             UiTheme.ShadowedLabel(
@@ -1157,34 +1162,34 @@ namespace EtgMultiplayer
             Rect portraitFrame = new Rect(card.x + 42f * s, card.y + 92f * s, 128f * s, 128f * s);
             UiTheme.Fill(portraitFrame, UiTheme.WithAlpha(UiTheme.Backdrop, cardAlpha));
             UiTheme.Frame(portraitFrame, slotCol, Mathf.Max(2f, Mathf.Round(2f * s)));
-            if (seqPastCachedPortrait != null)
+            if (seqPastState.seqPastCachedPortrait != null)
             {
                 GUI.color = new Color(1f, 1f, 1f, cardAlpha);
                 GUI.DrawTextureWithTexCoords(
                     new Rect(portraitFrame.x + 4f * s, portraitFrame.y + 4f * s, 120f * s, 120f * s),
-                    seqPastCachedPortrait, new Rect(0f, 0f, 1f, 1f), true);
+                    seqPastState.seqPastCachedPortrait, new Rect(0f, 0f, 1f, 1f), true);
                 GUI.color = before;
             }
             else
             {
-                UiTheme.Label(portraitFrame, seqPastCachedBadgeText,
+                UiTheme.Label(portraitFrame, seqPastState.seqPastCachedBadgeText,
                     Mathf.Max(14, Mathf.RoundToInt(32f * s)), UiTheme.WithAlpha(UiTheme.Ink, cardAlpha), TextAnchor.MiddleCenter, true);
             }
 
-            if (seqPastTransitionNextSlot >= 0)
+            if (seqPastState.seqPastTransitionNextSlot >= 0)
             {
                 UiTheme.Chip(new Rect(card.x + 194f * s, card.y + 98f * s, 46f * s, 24f * s),
-                    seqPastCachedBadgeText,
+                    seqPastState.seqPastCachedBadgeText,
                     Mathf.Max(10, Mathf.RoundToInt(14f * s)), slotCol, UiTheme.WithAlpha(UiTheme.Backdrop, cardAlpha));
             }
             UiTheme.Label(new Rect(card.x + 252f * s, card.y + 92f * s, card.width - 280f * s, 36f * s),
-                seqPastCachedTitleText, Mathf.Max(12, Mathf.RoundToInt(26f * s)), UiTheme.WithAlpha(UiTheme.Ink, cardAlpha), TextAnchor.MiddleLeft, true);
+                seqPastState.seqPastCachedTitleText, Mathf.Max(12, Mathf.RoundToInt(26f * s)), UiTheme.WithAlpha(UiTheme.Ink, cardAlpha), TextAnchor.MiddleLeft, true);
 
             UiTheme.Label(new Rect(card.x + 194f * s, card.y + 142f * s, card.width - 224f * s, 28f * s),
-                seqPastCachedQueueNoteText, Mathf.Max(10, Mathf.RoundToInt(16f * s)), UiTheme.WithAlpha(UiTheme.Muted, cardAlpha), TextAnchor.MiddleLeft, false);
+                seqPastState.seqPastCachedQueueNoteText, Mathf.Max(10, Mathf.RoundToInt(16f * s)), UiTheme.WithAlpha(UiTheme.Muted, cardAlpha), TextAnchor.MiddleLeft, false);
 
             UiTheme.Label(new Rect(card.x + 194f * s, card.y + 178f * s, card.width - 224f * s, 24f * s),
-                seqPastCachedSubtitleText,
+                seqPastState.seqPastCachedSubtitleText,
                 Mathf.Max(10, Mathf.RoundToInt(14f * s)), UiTheme.WithAlpha(UiTheme.Faint, cardAlpha), TextAnchor.MiddleLeft, false);
 
             Rect barBg = new Rect(card.x + 42f * s, card.y + 264f * s, card.width - 84f * s, 14f * s);
@@ -1203,19 +1208,19 @@ namespace EtgMultiplayer
 
         private void AbortSequentialPastQueue(string reason)
         {
-            if (hostSequentialPastCoroutine != null)
+            if (seqPastState.hostSequentialPastCoroutine != null)
             {
-                StopCoroutine(hostSequentialPastCoroutine);
-                hostSequentialPastCoroutine = null;
+                StopCoroutine(seqPastState.hostSequentialPastCoroutine);
+                seqPastState.hostSequentialPastCoroutine = null;
             }
             bool wasTransitioning = IsSequentialPastTransitionLocked();
-            int token = hostSequentialPastTransitionToken;
-            hostSequentialPastQueue.Clear();
+            int token = seqPastState.hostSequentialPastTransitionToken;
+            seqPastState.hostSequentialPastQueue.Clear();
             sequentialPastPhase = SequentialPastPhase.Idle;
-            hasLastAdvancedSequentialPast = false;
-            lastAdvancedSourceFloor = -1;
+            seqPastState.hasLastAdvancedSequentialPast = false;
+            seqPastState.lastAdvancedSourceFloor = -1;
             hostSeqTransitionPackets = null;
-            seqPastSuppression.Restore();
+            seqPastState.seqPastSuppression.Restore();
             ResetPixelatorForSequentialPastExit(true, true);
             ClearSequentialPastTransitionOverlay(true);
             if (wasTransitioning && sessionStarted && !IsClient && hosting)
@@ -1235,25 +1240,25 @@ namespace EtgMultiplayer
 
         private void ResetSequentialPastQueue(bool preservePastFlags = false)
         {
-            if (hostSequentialPastCoroutine != null)
+            if (seqPastState.hostSequentialPastCoroutine != null)
             {
-                StopCoroutine(hostSequentialPastCoroutine);
-                hostSequentialPastCoroutine = null;
+                StopCoroutine(seqPastState.hostSequentialPastCoroutine);
+                seqPastState.hostSequentialPastCoroutine = null;
             }
-            hostSequentialPastQueue.Clear();
+            seqPastState.hostSequentialPastQueue.Clear();
             sequentialPastPhase = SequentialPastPhase.Idle;
-            hasLastAdvancedSequentialPast = false;
-            lastAdvancedSourceFloor = -1;
+            seqPastState.hasLastAdvancedSequentialPast = false;
+            seqPastState.lastAdvancedSourceFloor = -1;
             hostSeqTransitionPackets = null;
-            hasClientSeqActiveEpoch = false;
-            clientSeqActiveEpoch = 0u;
-            clientSeqActiveTransitionId = 0;
-            clientSeqExpectedTargetFloor = 0;
-            clientSeqSourceFloor = -1;
-            hasClientSeqLastCompletedEpoch = false;
-            clientSeqLastCompletedEpoch = 0u;
-            clientSeqLastCompletedTransitionId = 0;
-            seqPastSuppression.ReleaseWithoutRestore();
+            seqPastState.hasClientSeqActiveEpoch = false;
+            seqPastState.clientSeqActiveEpoch = 0u;
+            seqPastState.clientSeqActiveTransitionId = 0;
+            seqPastState.clientSeqExpectedTargetFloor = 0;
+            seqPastState.clientSeqSourceFloor = -1;
+            seqPastState.hasClientSeqLastCompletedEpoch = false;
+            seqPastState.clientSeqLastCompletedEpoch = 0u;
+            seqPastState.clientSeqLastCompletedTransitionId = 0;
+            seqPastState.seqPastSuppression.ReleaseWithoutRestore();
             ResetPixelatorForSequentialPastExit(true, false);
             ClearSequentialPastTransitionOverlay(true);
             if (!preservePastFlags)

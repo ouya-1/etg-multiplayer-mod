@@ -228,15 +228,74 @@ namespace EtgMultiplayer
             public int Next;
         }
 
-        private readonly Dictionary<Component, string> pastSceneControllers = new Dictionary<Component, string>();
+        private sealed class PastSceneState
+        {
+            public readonly Dictionary<Component, string> pastSceneControllers = new Dictionary<Component, string>();
+            public readonly Dictionary<PlayerController, bool> localArkScenePlayers = new Dictionary<PlayerController, bool>();
+            public readonly Dictionary<PlayerController, bool> localArkFollowerVisibility = new Dictionary<PlayerController, bool>();
+            public readonly Dictionary<Renderer, bool> localArkFollowerRenderers = new Dictionary<Renderer, bool>();
+            public readonly Dictionary<Behaviour, bool> localArkFollowerBehaviours = new Dictionary<Behaviour, bool>();
+            public readonly Dictionary<string, dfPanel> clientPastCompletePanels = new Dictionary<string, dfPanel>();
+            public readonly Dictionary<uint, PastSceneSource> pastSceneSampleStates = new Dictionary<uint, PastSceneSource>();
+            public BulletPastRoomController cachedBulletPastRoomController;
+            public bool cachedBulletPastRoomChecked;
+            public readonly Dictionary<uint, Transform> pastSceneTextAnchors = new Dictionary<uint, Transform>();
+            public readonly Dictionary<Transform, uint> hostPastSceneTextIds = new Dictionary<Transform, uint>();
+            public readonly Dictionary<Transform, PastSceneWire.Frame> hostPastSceneTexts = new Dictionary<Transform, PastSceneWire.Frame>();
+            public readonly Dictionary<uint, string> pastSceneShownTexts = new Dictionary<uint, string>();
+            public readonly Dictionary<uint, Camera> pastSceneCameras = new Dictionary<uint, Camera>();
+            public readonly Dictionary<uint, Material> pastScenePasses = new Dictionary<uint, Material>();
+            public readonly Dictionary<uint, Kvant.Tunnel> pastSceneTunnels = new Dictionary<uint, Kvant.Tunnel>();
+            public GameObject pastSceneTunnelTemplate;
+            public GameObject pastSceneTunnelContainer;
+            public ClockhairController hostPastClockhair;
+            public Dungeon arkSceneDungeon;
+            public bool arkSceneSavedEndTimes;
+            public bool arkSceneSavedMinimap;
+            public EndTimesNebulaController arkSceneNebula;
+            public bool arkSceneSavedNebulaActive;
+            public Camera arkSceneSavedBackgroundCamera;
+            public dfPanel hostPastCompletePanel;
+            public string hostPastCompletePanelSource;
+            public Material pastClockDistortion;
+            public Material pastClockDesaturation;
+            public TerminatorPanelController hostPastTerminator;
+            public dfPanel clientPastTerminator;
+            public bool pastSceneSavedManual;
+            public bool pastSceneSavedPause;
+            public bool pastSceneSavedVisible;
+            public Vector3 pastSceneSavedPosition;
+            public float pastSceneSavedZoom;
+            public float pastSceneSavedCurrentZoom;
+            public float pastSceneSavedFade;
+            public Color pastSceneSavedFadeColor;
+            public Material pastSceneSavedCorePass;
+            public Camera pastSceneSavedPreCamera;
+            public bool pastSceneSavedGBuffer, pastSceneSavedFinalLayer, pastSceneSavedOcclusion, pastSceneSavedMinimap;
+            public bool pastSceneSavedUICamera, pastSceneSavedLockToRoom, pastSceneSavedTransitioning;
+            public float pastSceneSavedTubiness, pastSceneSavedBloom, pastSceneSavedSaturation, pastSceneSavedGamma;
+            public SENaturalBloomAndDirtyLens pastSceneBloom;
+            public CameraController pastSceneCamera;
+            public readonly List<GameObject> pastScenePrunedRoots = new List<GameObject>();
+            public readonly List<Component> pastScenePrunedControllers = new List<Component>();
+            public float pastSceneSampleAt;
+            public float pastSceneControllerScanAt;
+            public float pastSceneControlAt;
+            public float pastSceneHostScanAt;
+            public bool pastSceneHostInitialScanComplete;
+            public int pastSceneHostScanStage;
+            public Component[] pastSceneCachedDioramas = EmptyPastComponents;
+            public Component[] pastSceneCachedTunnels = EmptyPastComponents;
+            public float pastSceneDiagAt;
+            public StatusLogSample pastSceneQuadLog;
+            public long pastBeamCalls;
+            public long pastBeamNonNull;
+        }
+
+        private readonly PastSceneState pastState = new PastSceneState();
         private readonly Dictionary<Renderer, PastSceneSource> hostPastSceneSources = new Dictionary<Renderer, PastSceneSource>();
         private readonly Dictionary<string, Renderer> localPastSceneSources = new Dictionary<string, Renderer>();
         private readonly Dictionary<Renderer, bool> localArkSceneRenderers = new Dictionary<Renderer, bool>();
-        private readonly Dictionary<PlayerController, bool> localArkScenePlayers = new Dictionary<PlayerController, bool>();
-        private readonly Dictionary<PlayerController, bool> localArkFollowerVisibility = new Dictionary<PlayerController, bool>();
-        private readonly Dictionary<Renderer, bool> localArkFollowerRenderers = new Dictionary<Renderer, bool>();
-        private readonly Dictionary<Behaviour, bool> localArkFollowerBehaviours = new Dictionary<Behaviour, bool>();
-        private readonly Dictionary<string, dfPanel> clientPastCompletePanels = new Dictionary<string, dfPanel>();
         private readonly Dictionary<string, Component> localPastSceneTargets = new Dictionary<string, Component>();
         private readonly Dictionary<uint, PastSceneVisual> pastSceneViews = new Dictionary<uint, PastSceneVisual>();
         private readonly Dictionary<string, uint> pastSceneIds = new Dictionary<string, uint>();
@@ -246,7 +305,6 @@ namespace EtgMultiplayer
         private int hostSeqTransitionToken;
         private readonly Dictionary<uint, byte[][]> pastSceneLatestStates = new Dictionary<uint, byte[][]>();
         private readonly Dictionary<uint, PastSceneSend> pastSceneSends = new Dictionary<uint, PastSceneSend>();
-        private readonly Dictionary<uint, PastSceneSource> pastSceneSampleStates = new Dictionary<uint, PastSceneSource>();
         private readonly HashSet<uint> pastSceneEndedViews = new HashSet<uint>();
         private readonly Dictionary<int, PastSceneBody> pastSceneBodies = new Dictionary<int, PastSceneBody>();
         private readonly HashSet<int> pastSceneEndedBodies = new HashSet<int>();
@@ -265,35 +323,11 @@ namespace EtgMultiplayer
             new Dictionary<string, Texture>(StringComparer.Ordinal);
         private static float pastSceneTextureIndexBuiltAt = -10f;
         private static bool pastSceneStaticResourcesLoaded;
-        private BulletPastRoomController cachedBulletPastRoomController;
-        private bool cachedBulletPastRoomChecked;
-        private readonly Dictionary<uint, Transform> pastSceneTextAnchors = new Dictionary<uint, Transform>();
-        private readonly Dictionary<Transform, uint> hostPastSceneTextIds = new Dictionary<Transform, uint>();
-        private readonly Dictionary<Transform, PastSceneWire.Frame> hostPastSceneTexts = new Dictionary<Transform, PastSceneWire.Frame>();
-        private readonly Dictionary<uint, string> pastSceneShownTexts = new Dictionary<uint, string>();
         private readonly Dictionary<uint, PastSceneWire.Frame> pastSceneDeferredTargets = new Dictionary<uint, PastSceneWire.Frame>();
         private readonly PastSceneWire.Assembler pastSceneAssembler = new PastSceneWire.Assembler();
-        private readonly Dictionary<uint, Camera> pastSceneCameras = new Dictionary<uint, Camera>();
-        private readonly Dictionary<uint, Material> pastScenePasses = new Dictionary<uint, Material>();
         private PastSceneWire.Frame pastScenePlayerFrame;
-        private readonly Dictionary<uint, Kvant.Tunnel> pastSceneTunnels = new Dictionary<uint, Kvant.Tunnel>();
-        private GameObject pastSceneTunnelTemplate;
-        private GameObject pastSceneTunnelContainer;
-        private ClockhairController hostPastClockhair;
         private ArkController pastSceneArk;
-        private Dungeon arkSceneDungeon;
-        private bool arkSceneSavedEndTimes;
-        private bool arkSceneSavedMinimap;
-        private EndTimesNebulaController arkSceneNebula;
-        private bool arkSceneSavedNebulaActive;
-        private Camera arkSceneSavedBackgroundCamera;
         private PastSceneWire.Frame pastSceneWorldFrame;
-        private dfPanel hostPastCompletePanel;
-        private string hostPastCompletePanelSource;
-        private Material pastClockDistortion;
-        private Material pastClockDesaturation;
-        private TerminatorPanelController hostPastTerminator;
-        private dfPanel clientPastTerminator;
         private PastSceneWire.Frame pastSceneViewFrame;
         private float pastSceneLastViewAt;
         private PastSceneWire.ViewFlags pastSceneViewFlags;
@@ -303,49 +337,20 @@ namespace EtgMultiplayer
         private bool pastSceneIsPilot;
         private bool pastSceneApplyingControl;
         private bool pastSceneLocked;
-        private bool pastSceneSavedManual;
-        private bool pastSceneSavedPause;
-        private bool pastSceneSavedVisible;
         private bool pastSceneViewAcquired;
-        private Vector3 pastSceneSavedPosition;
-        private float pastSceneSavedZoom;
-        private float pastSceneSavedCurrentZoom;
-        private float pastSceneSavedFade;
-        private Color pastSceneSavedFadeColor;
-        private Material pastSceneSavedCorePass;
-        private Camera pastSceneSavedPreCamera;
-        private bool pastSceneSavedGBuffer, pastSceneSavedFinalLayer, pastSceneSavedOcclusion, pastSceneSavedMinimap;
-        private bool pastSceneSavedUICamera, pastSceneSavedLockToRoom, pastSceneSavedTransitioning;
-        private float pastSceneSavedTubiness, pastSceneSavedBloom, pastSceneSavedSaturation, pastSceneSavedGamma;
-        private SENaturalBloomAndDirtyLens pastSceneBloom;
         private PlayerController pastScenePlayer;
-        private CameraController pastSceneCamera;
         private uint pastSceneNextId = 32;
         private uint pastSceneSequence;
         private static readonly Component[] EmptyPastComponents = new Component[0];
         private readonly List<Renderer> pastSceneRemovedScratch = new List<Renderer>();
         private readonly Dictionary<GameObject, float> pastSceneRootScans = new Dictionary<GameObject, float>();
-        private readonly List<GameObject> pastScenePrunedRoots = new List<GameObject>();
-        private readonly List<Component> pastScenePrunedControllers = new List<Component>();
         private readonly List<uint> pastSceneSendIds = new List<uint>();
-        private float pastSceneSampleAt;
-        private float pastSceneControllerScanAt;
         private float pastSceneClientFogAt;
-        private float pastSceneControlAt;
         private float pastSceneDiscoverAt;
-        private float pastSceneHostScanAt;
-        private bool pastSceneHostInitialScanComplete;
         private int pastSceneDiscoverStage;
-        private int pastSceneHostScanStage;
-        private Component[] pastSceneCachedDioramas = EmptyPastComponents;
-        private Component[] pastSceneCachedTunnels = EmptyPastComponents;
         private Component[] pastSceneCachedFog = EmptyPastComponents;
-        private float pastSceneDiagAt;
-        private StatusLogSample pastSceneQuadLog;
         private long pastSceneSent;
         private long pastSceneReceived;
-        private long pastBeamCalls;
-        private long pastBeamNonNull;
         // #620：`body/` 视图从没在客机建成（m17 `deathBodyViews=none(body/)`），而主机确实
         // 登记并解析到 id。这两个计数分开回答「主机有没有真的发布 body 帧」与「有没有读成 null」。
         private long pastBodyFrames;
@@ -608,17 +613,17 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || plugin.IsClient || !plugin.sessionStarted || !plugin.pastSceneActive) return;
             if (prefab.name != "PastGameCompletePanel" && prefab.name != "StandardGameCompletePanel") return;
-            plugin.hostPastCompletePanel = (dfPanel)__result;
-            plugin.hostPastCompletePanelSource = "complete/" + prefab.name;
+            plugin.pastState.hostPastCompletePanel = (dfPanel)__result;
+            plugin.pastState.hostPastCompletePanelSource = "complete/" + prefab.name;
         }
 
         private void RegisterPastSceneController(Component controller)
         {
-            if (pastSceneControllers.ContainsKey(controller)) return;
+            if (pastState.pastSceneControllers.ContainsKey(controller)) return;
             string identity = controller.GetType().Name + "/" + BossChildPath(controller.transform, controller.transform.root);
             BulletPastRoomController bullet = controller as BulletPastRoomController;
             if (bullet != null) identity = "BulletPastRoomController/" + bullet.RoomIdentifier;
-            pastSceneControllers[controller] = identity;
+            pastState.pastSceneControllers[controller] = identity;
             localPastSceneTargets[identity] = controller;
             pastSceneActive = true;
             if (controller is ArkController) pastSceneArk = (ArkController)controller;
@@ -763,9 +768,9 @@ namespace EtgMultiplayer
             // #619：w32 实测 rogue-beam 一条都没登记，但 rogue-gun 每帧都在——
             // 要么这个 postfix 根本没被调（patch 没挂上），要么 `m_laserBeam` 一直 null。
             // 两个计数直接分开这两种情况。
-            plugin.pastBeamCalls++;
+            plugin.pastState.pastBeamCalls++;
             BasicBeamController beam = __instance.m_laserBeam;
-            if (beam != null) { plugin.pastBeamNonNull++; plugin.RegisterPastSceneObject(beam.gameObject, "rogue-beam/" + plugin.PastSceneId("rogue-beam-instance/" + beam.GetInstanceID())); }
+            if (beam != null) { plugin.pastState.pastBeamNonNull++; plugin.RegisterPastSceneObject(beam.gameObject, "rogue-beam/" + plugin.PastSceneId("rogue-beam-instance/" + beam.GetInstanceID())); }
             plugin.RegisterPastSceneObject(__instance.gameObject, "rogue-gun/" + BossChildPath(__instance.transform, __instance.ship.transform));
         }
 
@@ -774,7 +779,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && !plugin.IsClient && plugin.pastSceneActive)
             {
-                plugin.hostPastClockhair = __instance;
+                plugin.pastState.hostPastClockhair = __instance;
                 plugin.RegisterPastSceneObject(__instance.gameObject, "Clockhair");
             }
         }
@@ -782,7 +787,7 @@ namespace EtgMultiplayer
         public static void PastSceneTerminatorPostfix(TerminatorPanelController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.sessionStarted && !plugin.IsClient && plugin.pastSceneActive) plugin.hostPastTerminator = __instance;
+            if (plugin != null && plugin.sessionStarted && !plugin.IsClient && plugin.pastSceneActive) plugin.pastState.hostPastTerminator = __instance;
         }
 
         public static void PastSceneSpawnPostfix(GameObject prefab, GameObject __result)
@@ -880,14 +885,14 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted || !plugin.pastSceneActive || parent == null) return;
             uint id;
-            if (!plugin.hostPastSceneTextIds.TryGetValue(parent, out id))
+            if (!plugin.pastState.hostPastSceneTextIds.TryGetValue(parent, out id))
             {
                 id = ++plugin.pastSceneNextId;
-                plugin.hostPastSceneTextIds[parent] = id;
+                plugin.pastState.hostPastSceneTextIds[parent] = id;
             }
             PastSceneWire.Frame frame = new PastSceneWire.Frame { Kind = PastSceneWire.Dialogue, Id = id, Visible = true,
                 Source = audioTag, Text = text, Values = new[] { worldPosition.x, worldPosition.y, worldPosition.z, duration } };
-            plugin.hostPastSceneTexts[parent] = frame;
+            plugin.pastState.hostPastSceneTexts[parent] = frame;
             plugin.PublishPastScene(frame, true);
         }
 
@@ -896,7 +901,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || plugin.IsClient || !plugin.hosting || parent == null) return;
             PastSceneWire.Frame frame;
-            if (!plugin.hostPastSceneTexts.TryGetValue(parent, out frame)) return;
+            if (!plugin.pastState.hostPastSceneTexts.TryGetValue(parent, out frame)) return;
             frame.Visible = false;
             plugin.PublishPastScene(frame, true);
         }
@@ -1014,8 +1019,8 @@ namespace EtgMultiplayer
                 && frame.Kind != PastSceneWire.Outcome)
                 return;
             PastSceneSource source;
-            if (!pastSceneSampleStates.TryGetValue(frame.Id, out source))
-                pastSceneSampleStates[frame.Id] = source = new PastSceneSource();
+            if (!pastState.pastSceneSampleStates.TryGetValue(frame.Id, out source))
+                pastState.pastSceneSampleStates[frame.Id] = source = new PastSceneSource();
             if (!source.ShouldPublishSample(frame, Time.unscaledTime)) return;
             PublishPastScene(frame, control);
         }
@@ -1122,19 +1127,19 @@ namespace EtgMultiplayer
 
         private void RefreshPastSceneRoots(float now)
         {
-            if (now < pastSceneControllerScanAt) return;
-            pastSceneControllerScanAt = now + 0.5f;
-            pastScenePrunedControllers.Clear();
-            foreach (KeyValuePair<Component, string> entry in pastSceneControllers)
+            if (now < pastState.pastSceneControllerScanAt) return;
+            pastState.pastSceneControllerScanAt = now + 0.5f;
+            pastState.pastScenePrunedControllers.Clear();
+            foreach (KeyValuePair<Component, string> entry in pastState.pastSceneControllers)
             {
-                if (entry.Key == null) pastScenePrunedControllers.Add(entry.Key);
+                if (entry.Key == null) pastState.pastScenePrunedControllers.Add(entry.Key);
                 else CollectPastSceneController(entry.Key, entry.Value);
             }
-            foreach (Component destroyed in pastScenePrunedControllers) pastSceneControllers.Remove(destroyed);
-            pastScenePrunedRoots.Clear();
+            foreach (Component destroyed in pastState.pastScenePrunedControllers) pastState.pastSceneControllers.Remove(destroyed);
+            pastState.pastScenePrunedRoots.Clear();
             foreach (GameObject root in pastSceneRootScans.Keys)
-                if (root == null) pastScenePrunedRoots.Add(root);
-            foreach (GameObject destroyed in pastScenePrunedRoots) pastSceneRootScans.Remove(destroyed);
+                if (root == null) pastState.pastScenePrunedRoots.Add(root);
+            foreach (GameObject destroyed in pastState.pastScenePrunedRoots) pastSceneRootScans.Remove(destroyed);
         }
 
         private void TickPastScene()
@@ -1198,9 +1203,9 @@ namespace EtgMultiplayer
             if (!IsClient && IsSequentialPastTransitionLocked()) return;
             if (!pastSceneActive) return;
             RefreshPastSceneRoots(Time.unscaledTime);
-            if (Time.unscaledTime >= pastSceneDiagAt)
+            if (Time.unscaledTime >= pastState.pastSceneDiagAt)
             {
-                pastSceneDiagAt = Time.unscaledTime + 5f;
+                pastState.pastSceneDiagAt = Time.unscaledTime + 5f;
                 LogBoth("PAST-SCENE tx=" + pastSceneSent + " rx=" + pastSceneReceived + " sources=" + hostPastSceneSources.Count
                     + " views=" + pastSceneViews.Count + " controls=" + pastSceneControls.Count + " pending=" + pastSceneSends.Count
                     + " bodyFrames=" + pastBodyFrames + " bodyNull=" + pastBodyNullFrames
@@ -1245,7 +1250,7 @@ namespace EtgMultiplayer
                         quadLocal++;
                         if (entry.Value != null && !entry.Value.enabled) quadOff++;
                     }
-                    LogStatusSample(ref pastSceneQuadLog, "PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
+                    LogStatusSample(ref pastState.pastSceneQuadLog, "PAST-QUAD-DIAG local=" + quadLocal + " disabled=" + quadOff
                         + " tracked=" + localPastSceneSources.Count + " names=" + namesBuilder.ToString(), Time.unscaledTime, quadLocal == quadOff);
                 }
                 else
@@ -1253,7 +1258,7 @@ namespace EtgMultiplayer
                     int quadHost = 0;
                     foreach (KeyValuePair<Renderer, PastSceneSource> entry in hostPastSceneSources)
                         if (entry.Value.Identity.IndexOf("/Quad", StringComparison.Ordinal) >= 0) quadHost++;
-                    LogStatusSample(ref pastSceneQuadLog, "PAST-QUAD-DIAG host=" + quadHost
+                    LogStatusSample(ref pastState.pastSceneQuadLog, "PAST-QUAD-DIAG host=" + quadHost
                         + " tracked=" + hostPastSceneSources.Count, Time.unscaledTime, true);
                 }
                 // #619：主机那两道巨型激光（`BossFinalRogueLaserGun`，`FireBeam` 里
@@ -1305,7 +1310,7 @@ namespace EtgMultiplayer
                                 ? beamMat.mainTexture.width + "x" + beamMat.mainTexture.height : "0x0");
                     }
                     LogBoth("PAST-BEAM-DIAG host sources=" + hostPastSceneSources.Count
-                        + " calls=" + pastBeamCalls + " beamNonNull=" + pastBeamNonNull
+                        + " calls=" + pastState.pastBeamCalls + " beamNonNull=" + pastState.pastBeamNonNull
                         + " rogue=" + (beams.Length == 0 ? "none" : beams));
                 }
             }
@@ -1333,24 +1338,24 @@ namespace EtgMultiplayer
             }
             if (!hosting) return;
             SendPastSceneStates();
-            if (Time.unscaledTime < pastSceneSampleAt) return;
-            pastSceneSampleAt = Time.unscaledTime + 0.05f;
+            if (Time.unscaledTime < pastState.pastSceneSampleAt) return;
+            pastState.pastSceneSampleAt = Time.unscaledTime + 0.05f;
             bool marine = false;
             bool bullet = false;
-            foreach (Component controller in pastSceneControllers.Keys)
+            foreach (Component controller in pastState.pastSceneControllers.Keys)
             {
                 if (controller is PastLabMarineController) marine = true;
                 if (controller is BulletPastRoomController) bullet = true;
             }
-            bool hostScanDue = Time.unscaledTime >= pastSceneHostScanAt;
-            int scanStage = pastSceneHostScanStage;
+            bool hostScanDue = Time.unscaledTime >= pastState.pastSceneHostScanAt;
+            int scanStage = pastState.pastSceneHostScanStage;
             if (hostScanDue)
             {
-                pastSceneHostScanStage = (scanStage + 1) % 6;
-                if (pastSceneHostScanStage == 0) pastSceneHostInitialScanComplete = true;
-                pastSceneHostScanAt = Time.unscaledTime + (pastSceneHostInitialScanComplete ? 0.25f : 0.05f);
-                if (scanStage == 0) pastSceneCachedDioramas = UnityEngine.Object.FindObjectsOfType<TitleDioramaController>();
-                else if (scanStage == 1) pastSceneCachedTunnels = UnityEngine.Object.FindObjectsOfType<TunnelThatCanKillThePast>();
+                pastState.pastSceneHostScanStage = (scanStage + 1) % 6;
+                if (pastState.pastSceneHostScanStage == 0) pastState.pastSceneHostInitialScanComplete = true;
+                pastState.pastSceneHostScanAt = Time.unscaledTime + (pastState.pastSceneHostInitialScanComplete ? 0.25f : 0.05f);
+                if (scanStage == 0) pastState.pastSceneCachedDioramas = UnityEngine.Object.FindObjectsOfType<TitleDioramaController>();
+                else if (scanStage == 1) pastState.pastSceneCachedTunnels = UnityEngine.Object.FindObjectsOfType<TunnelThatCanKillThePast>();
                 else if (scanStage == 5 && marine) pastSceneCachedFog = UnityEngine.Object.FindObjectsOfType<DimensionFogController>();
             }
             if (marine)
@@ -1364,13 +1369,13 @@ namespace EtgMultiplayer
                         Values = new[] { fog.radius, fog.targetRadius, (float)(int)fog.m_state } }, false);
                 }
             }
-            foreach (TitleDioramaController diorama in pastSceneCachedDioramas)
+            foreach (TitleDioramaController diorama in pastState.pastSceneCachedDioramas)
                 if (diorama != null && diorama.PastIslandSprite != null)
                 {
                     RegisterPastSceneObject(diorama.gameObject, "past-diorama");
                     if (diorama.m_fadeCamera != null) PublishPastSceneCamera(diorama.m_fadeCamera, "past-diorama/camera");
                 }
-            foreach (TunnelThatCanKillThePast tunnel in pastSceneCachedTunnels)
+            foreach (TunnelThatCanKillThePast tunnel in pastState.pastSceneCachedTunnels)
             {
                 if (tunnel == null) continue;
                 RegisterPastSceneObject(tunnel.gameObject, "credits-tunnel");
@@ -1383,7 +1388,7 @@ namespace EtgMultiplayer
                 : EmptyPastComponents))
                 if (sprite != null && sprite.name == "ending sprite") RegisterPastSceneObject(sprite.gameObject, "bullet-ending-art");
             if (hostScanDue && scanStage == 3)
-                foreach (Component candidate in pastSceneControllers.Keys)
+                foreach (Component candidate in pastState.pastSceneControllers.Keys)
                 {
                     BulletPastRoomController controller = candidate as BulletPastRoomController;
                     if (controller == null || controller.RoomIdentifier != BulletPastRoomController.BulletRoomCategory.ROOM_D
@@ -1400,7 +1405,7 @@ namespace EtgMultiplayer
                 if (animator.name == "TimefallCorpse(Clone)") RegisterPastSceneObject(animator.gameObject,
                     "timefall-corpse/" + PastSceneId("timefall-instance/" + animator.GetInstanceID()));
                 if (pastSceneArk != null && animator.transform.root.name == pastSceneArk.GunPrefab.name + "(Clone)")
-                    RegisterPastSceneObject(animator.transform.root.gameObject, pastSceneControllers[pastSceneArk] + "/gun");
+                    RegisterPastSceneObject(animator.transform.root.gameObject, pastState.pastSceneControllers[pastSceneArk] + "/gun");
             }
             pastSceneRemovedScratch.Clear();
             float now = Time.unscaledTime;
@@ -1427,9 +1432,9 @@ namespace EtgMultiplayer
                 if (frame != null) PublishPastSceneRenderer(source, frame, now);
             }
             for (int i = 0; i < pastSceneRemovedScratch.Count; i++) hostPastSceneSources.Remove(pastSceneRemovedScratch[i]);
-            foreach (Transform parent in new List<Transform>(hostPastSceneTexts.Keys))
+            foreach (Transform parent in new List<Transform>(pastState.hostPastSceneTexts.Keys))
             {
-                PastSceneWire.Frame frame = hostPastSceneTexts[parent];
+                PastSceneWire.Frame frame = pastState.hostPastSceneTexts[parent];
                 if (frame.Visible && (parent == null || !TextBoxManager.HasTextBox(parent)))
                 {
                     frame.Visible = false;
@@ -1462,9 +1467,9 @@ namespace EtgMultiplayer
             PublishPastScenePlayer(manager);
             PublishPastClockhair();
             PublishPastSceneUi();
-            if (Time.unscaledTime >= pastSceneControlAt)
+            if (Time.unscaledTime >= pastState.pastSceneControlAt)
             {
-                pastSceneControlAt = Time.unscaledTime + 0.2f;
+                pastState.pastSceneControlAt = Time.unscaledTime + 0.2f;
                 foreach (byte[][] packets in pastSceneControls.Values)
                     foreach (byte[] packet in packets) BroadcastWorldPacket(packet);
             }
@@ -1530,7 +1535,7 @@ namespace EtgMultiplayer
 
         private void PublishPastClockhair()
         {
-            if (hostPastClockhair == null)
+            if (pastState.hostPastClockhair == null)
             {
                 if (pastSceneIds.ContainsKey("clockhair-observed"))
                 {
@@ -1540,14 +1545,14 @@ namespace EtgMultiplayer
                 return;
             }
             PastSceneId("clockhair-observed");
-            Vector2 center = hostPastClockhair.sprite.WorldCenter;
+            Vector2 center = pastState.hostPastClockhair.sprite.WorldCenter;
             PublishPastSceneSample(new PastSceneWire.Frame { Kind = PastSceneWire.Clockhair, Id = 2, Visible = true,
-                Values = new[] { center.x, center.y, hostPastClockhair.transform.position.z,
-                    hostPastClockhair.m_shouldDesat ? 1f : 0f,
-                    hostPastClockhair.m_desatRadius,
-                    hostPastClockhair.m_distortIntensity,
-                    hostPastClockhair.m_distortRadius,
-                    hostPastClockhair.m_edgeRadius } }, false);
+                Values = new[] { center.x, center.y, pastState.hostPastClockhair.transform.position.z,
+                    pastState.hostPastClockhair.m_shouldDesat ? 1f : 0f,
+                    pastState.hostPastClockhair.m_desatRadius,
+                    pastState.hostPastClockhair.m_distortIntensity,
+                    pastState.hostPastClockhair.m_distortRadius,
+                    pastState.hostPastClockhair.m_edgeRadius } }, false);
         }
 
         private void PublishPastSceneCamera(Camera camera, string identity)
@@ -1606,24 +1611,24 @@ namespace EtgMultiplayer
 
         private void PublishPastSceneUi()
         {
-            if (hostPastTerminator != null)
+            if (pastState.hostPastTerminator != null)
             {
-                PublishPastSceneLabel(hostPastTerminator.GetComponent<dfPanel>(), "terminator/panel");
-                PublishPastSceneLabel(hostPastTerminator.leftLabel, "terminator/left");
-                PublishPastSceneLabel(hostPastTerminator.rightLabel, "terminator/right");
-                PublishPastSceneLabel(hostPastTerminator.bottomLabel, "terminator/bottom");
+                PublishPastSceneLabel(pastState.hostPastTerminator.GetComponent<dfPanel>(), "terminator/panel");
+                PublishPastSceneLabel(pastState.hostPastTerminator.leftLabel, "terminator/left");
+                PublishPastSceneLabel(pastState.hostPastTerminator.rightLabel, "terminator/right");
+                PublishPastSceneLabel(pastState.hostPastTerminator.bottomLabel, "terminator/bottom");
             }
             GameUIRoot ui = GameUIRoot.Instance;
             if (ui == null || ui.Manager == null) return;
-            if (hostPastCompletePanel != null)
+            if (pastState.hostPastCompletePanel != null)
             {
-                PublishPastSceneLabel(hostPastCompletePanel, hostPastCompletePanelSource);
-                foreach (dfLabel label in hostPastCompletePanel.GetComponentsInChildren<dfLabel>(true))
-                    PublishPastSceneLabel(label, hostPastCompletePanelSource + "/" + BossChildPath(label.transform, hostPastCompletePanel.transform));
+                PublishPastSceneLabel(pastState.hostPastCompletePanel, pastState.hostPastCompletePanelSource);
+                foreach (dfLabel label in pastState.hostPastCompletePanel.GetComponentsInChildren<dfLabel>(true))
+                    PublishPastSceneLabel(label, pastState.hostPastCompletePanelSource + "/" + BossChildPath(label.transform, pastState.hostPastCompletePanel.transform));
             }
-            else if (hostPastCompletePanelSource != null)
+            else if (pastState.hostPastCompletePanelSource != null)
                 PublishPastSceneSample(new PastSceneWire.Frame { Kind = PastSceneWire.Label,
-                    Id = PastSceneId(hostPastCompletePanelSource), Source = hostPastCompletePanelSource, Values = new float[6] }, false);
+                    Id = PastSceneId(pastState.hostPastCompletePanelSource), Source = pastState.hostPastCompletePanelSource, Values = new float[6] }, false);
             Transform panelTransform = ui.Manager.transform.Find("CreditsPanel");
             dfScrollPanel panel = panelTransform != null ? panelTransform.GetComponent<dfScrollPanel>() : null;
             if (panel == null)
@@ -2020,9 +2025,9 @@ namespace EtgMultiplayer
             if (currentFloorDescriptor != null && !string.IsNullOrEmpty(currentFloorDescriptor.scene)
                 && !string.Equals(currentFloorDescriptor.scene, "fs_bullet", StringComparison.OrdinalIgnoreCase))
                 return null;
-            if (cachedBulletPastRoomController == null && !cachedBulletPastRoomChecked)
+            if (pastState.cachedBulletPastRoomController == null && !pastState.cachedBulletPastRoomChecked)
             {
-                cachedBulletPastRoomChecked = true;
+                pastState.cachedBulletPastRoomChecked = true;
                 BulletPastRoomController[] controllers = UnityEngine.Object.FindObjectsOfType<BulletPastRoomController>();
                 if (controllers != null)
                 {
@@ -2031,13 +2036,13 @@ namespace EtgMultiplayer
                         BulletPastRoomController ctrl = controllers[i];
                         if (ctrl != null && ctrl.BulletmanEndingFrames != null && ctrl.BulletmanEndingFrames.Length > 0)
                         {
-                            cachedBulletPastRoomController = ctrl;
+                            pastState.cachedBulletPastRoomController = ctrl;
                             break;
                         }
                     }
                 }
             }
-            BulletPastRoomController roomCtrl = cachedBulletPastRoomController;
+            BulletPastRoomController roomCtrl = pastState.cachedBulletPastRoomController;
             if (roomCtrl == null || roomCtrl.BulletmanEndingFrames == null) return null;
             Texture2D[] frames = roomCtrl.BulletmanEndingFrames;
             for (int j = 0; j < frames.Length; j++)
@@ -2198,19 +2203,19 @@ namespace EtgMultiplayer
         private void ApplyPastSceneTunnel(PastSceneWire.Frame frame)
         {
             Kvant.Tunnel tunnel;
-            if (!pastSceneTunnels.TryGetValue(frame.Id, out tunnel))
+            if (!pastState.pastSceneTunnels.TryGetValue(frame.Id, out tunnel))
             {
                 GameObject prefab = (GameObject)BraveResources.Load("Global Prefabs/ModTunnel_02");
-                pastSceneTunnelContainer = new GameObject("EtgmPastTunnelContainer");
-                pastSceneTunnelContainer.SetActive(false);
-                pastSceneTunnelTemplate = UnityEngine.Object.Instantiate(prefab, pastSceneTunnelContainer.transform);
-                tunnel = pastSceneTunnelTemplate.GetComponentInChildren<Kvant.Tunnel>(true);
-                foreach (MonoBehaviour behaviour in pastSceneTunnelTemplate.GetComponentsInChildren<MonoBehaviour>(true))
+                pastState.pastSceneTunnelContainer = new GameObject("EtgmPastTunnelContainer");
+                pastState.pastSceneTunnelContainer.SetActive(false);
+                pastState.pastSceneTunnelTemplate = UnityEngine.Object.Instantiate(prefab, pastState.pastSceneTunnelContainer.transform);
+                tunnel = pastState.pastSceneTunnelTemplate.GetComponentInChildren<Kvant.Tunnel>(true);
+                foreach (MonoBehaviour behaviour in pastState.pastSceneTunnelTemplate.GetComponentsInChildren<MonoBehaviour>(true))
                     if (!(behaviour is Kvant.Tunnel)) UnityEngine.Object.DestroyImmediate(behaviour);
-                foreach (Renderer renderer in pastSceneTunnelTemplate.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
-                pastSceneTunnelTemplate.SetActive(true);
-                pastSceneTunnelContainer.SetActive(true);
-                pastSceneTunnels[frame.Id] = tunnel;
+                foreach (Renderer renderer in pastState.pastSceneTunnelTemplate.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
+                pastState.pastSceneTunnelTemplate.SetActive(true);
+                pastState.pastSceneTunnelContainer.SetActive(true);
+                pastState.pastSceneTunnels[frame.Id] = tunnel;
             }
             tunnel.transform.position = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
             tunnel.transform.rotation = Quaternion.Euler(frame.Values[3], frame.Values[4], frame.Values[5]);
@@ -2245,24 +2250,24 @@ namespace EtgMultiplayer
             Pixelator pixelator = Pixelator.Instance;
             if (!pastSceneViewAcquired)
             {
-                pastScenePlayer = player; pastSceneCamera = camera;
-                pastSceneSavedManual = camera.ManualControl; pastSceneSavedPosition = camera.OverridePosition;
+                pastScenePlayer = player; pastState.pastSceneCamera = camera;
+                pastState.pastSceneSavedManual = camera.ManualControl; pastState.pastSceneSavedPosition = camera.OverridePosition;
                 AcquireZoomLease(ZoomLeasePastScene, camera);
-                pastSceneSavedZoom = LocalZoomBaselineTarget(); pastSceneSavedCurrentZoom = camera.CurrentZoomScale;
-                pastSceneSavedFade = pixelator.fade; pastSceneSavedFadeColor = pixelator.FadeColor;
-                pastSceneSavedPause = manager.PreventPausing; pastSceneSavedVisible = player.IsVisible;
-                pastSceneSavedCorePass = pixelator.AdditionalCoreStackRenderPass;
-                pastSceneSavedPreCamera = pixelator.AdditionalPreBGCamera;
-                pastSceneSavedGBuffer = pixelator.DoRenderGBuffer;
-                pastSceneSavedFinalLayer = pixelator.DoFinalNonFadedLayer;
-                pastSceneSavedOcclusion = pixelator.DoOcclusionLayer;
-                pastSceneSavedMinimap = pixelator.DoMinimap;
-                pastSceneSavedTubiness = Shader.GetGlobalFloat("_Tubiness");
-                pastSceneBloom = pixelator.GetComponent<SENaturalBloomAndDirtyLens>();
-                if (pastSceneBloom != null) pastSceneSavedBloom = pastSceneBloom.bloomIntensity;
-                pastSceneSavedSaturation = pixelator.saturation;
-                pastSceneSavedGamma = pixelator.m_gammaAdjustment;
-                pastSceneSavedUICamera = true;
+                pastState.pastSceneSavedZoom = LocalZoomBaselineTarget(); pastState.pastSceneSavedCurrentZoom = camera.CurrentZoomScale;
+                pastState.pastSceneSavedFade = pixelator.fade; pastState.pastSceneSavedFadeColor = pixelator.FadeColor;
+                pastState.pastSceneSavedPause = manager.PreventPausing; pastState.pastSceneSavedVisible = player.IsVisible;
+                pastState.pastSceneSavedCorePass = pixelator.AdditionalCoreStackRenderPass;
+                pastState.pastSceneSavedPreCamera = pixelator.AdditionalPreBGCamera;
+                pastState.pastSceneSavedGBuffer = pixelator.DoRenderGBuffer;
+                pastState.pastSceneSavedFinalLayer = pixelator.DoFinalNonFadedLayer;
+                pastState.pastSceneSavedOcclusion = pixelator.DoOcclusionLayer;
+                pastState.pastSceneSavedMinimap = pixelator.DoMinimap;
+                pastState.pastSceneSavedTubiness = Shader.GetGlobalFloat("_Tubiness");
+                pastState.pastSceneBloom = pixelator.GetComponent<SENaturalBloomAndDirtyLens>();
+                if (pastState.pastSceneBloom != null) pastState.pastSceneSavedBloom = pastState.pastSceneBloom.bloomIntensity;
+                pastState.pastSceneSavedSaturation = pixelator.saturation;
+                pastState.pastSceneSavedGamma = pixelator.m_gammaAdjustment;
+                pastState.pastSceneSavedUICamera = true;
                 if (GameUIRoot.HasInstance && GameUIRoot.Instance != null
                     && GameUIRoot.Instance.gunNameLabels != null
                     && GameUIRoot.Instance.gunNameLabels.Count > 0
@@ -2270,10 +2275,10 @@ namespace EtgMultiplayer
                 {
                     dfGUIManager uiMgr = GameUIRoot.Instance.gunNameLabels[0].GetManager();
                     if (uiMgr != null && uiMgr.RenderCamera != null)
-                        pastSceneSavedUICamera = uiMgr.RenderCamera.enabled;
+                        pastState.pastSceneSavedUICamera = uiMgr.RenderCamera.enabled;
                 }
-                pastSceneSavedLockToRoom = camera.LockToRoom;
-                pastSceneSavedTransitioning = camera.controllerCamera != null && camera.controllerCamera.isTransitioning;
+                pastState.pastSceneSavedLockToRoom = camera.LockToRoom;
+                pastState.pastSceneSavedTransitioning = camera.controllerCamera != null && camera.controllerCamera.isTransitioning;
                 pastSceneViewAcquired = true;
             }
             bool manual = frame.Values[10] != 0f;
@@ -2289,10 +2294,10 @@ namespace EtgMultiplayer
                 if (pastScenePlayer != null)
                 {
                     pastScenePlayer.ClearInputOverride(PastSceneInput);
-                    pastScenePlayer.IsVisible = pastSceneSavedVisible;
+                    pastScenePlayer.IsVisible = pastState.pastSceneSavedVisible;
                 }
                 pastScenePlayer = player;
-                pastSceneSavedVisible = player.IsVisible;
+                pastState.pastSceneSavedVisible = player.IsVisible;
                 if (pastSceneLocked && !arkScene)
                     player.SetInputOverride(PastSceneInput);
             }
@@ -2316,28 +2321,28 @@ namespace EtgMultiplayer
             }
             if (arkScene)
             {
-                if (arkSceneDungeon == null)
+                if (pastState.arkSceneDungeon == null)
                 {
-                    arkSceneDungeon = manager.Dungeon;
-                    arkSceneSavedEndTimes = arkSceneDungeon.IsEndTimes;
-                    arkSceneSavedMinimap = Minimap.Instance.TemporarilyPreventMinimap;
-                    arkSceneSavedBackgroundCamera = pixelator.AdditionalBGCamera;
-                    arkSceneNebula = UnityEngine.Object.FindObjectOfType<EndTimesNebulaController>();
-                    arkSceneSavedNebulaActive = arkSceneNebula != null && arkSceneNebula.m_isActive;
-                    arkSceneDungeon.IsEndTimes = true;
+                    pastState.arkSceneDungeon = manager.Dungeon;
+                    pastState.arkSceneSavedEndTimes = pastState.arkSceneDungeon.IsEndTimes;
+                    pastState.arkSceneSavedMinimap = Minimap.Instance.TemporarilyPreventMinimap;
+                    pastState.arkSceneSavedBackgroundCamera = pixelator.AdditionalBGCamera;
+                    pastState.arkSceneNebula = UnityEngine.Object.FindObjectOfType<EndTimesNebulaController>();
+                    pastState.arkSceneSavedNebulaActive = pastState.arkSceneNebula != null && pastState.arkSceneNebula.m_isActive;
+                    pastState.arkSceneDungeon.IsEndTimes = true;
                     Minimap.Instance.ToggleMinimap(false);
                     Minimap.Instance.TemporarilyPreventMinimap = true;
-                    if (arkSceneNebula != null && (pastSceneWorldFrame == null || pastSceneWorldFrame.Values[0] != 0f))
-                        arkSceneNebula.BecomeActive();
+                    if (pastState.arkSceneNebula != null && (pastSceneWorldFrame == null || pastSceneWorldFrame.Values[0] != 0f))
+                        pastState.arkSceneNebula.BecomeActive();
                 }
                 bool allPlayersHidden = (pastSceneViewFlags & PastSceneWire.ViewFlags.AllPlayersHidden) != 0;
                 foreach (PlayerController participant in manager.AllPlayers)
                 {
                     bool wasVisible;
-                    if (!localArkScenePlayers.TryGetValue(participant, out wasVisible))
+                    if (!pastState.localArkScenePlayers.TryGetValue(participant, out wasVisible))
                     {
                         wasVisible = participant.IsVisible;
-                        localArkScenePlayers[participant] = wasVisible;
+                        pastState.localArkScenePlayers[participant] = wasVisible;
                     }
                     if (locked) participant.SetInputOverride(PastSceneInput); else participant.ClearInputOverride(PastSceneInput);
                     participant.IsVisible = wasVisible && !allPlayersHidden;
@@ -2366,47 +2371,47 @@ namespace EtgMultiplayer
             if (frame.Materials.Length > 1)
             {
                 Material material;
-                if (!pastScenePasses.TryGetValue(1, out material) || material == null)
+                if (!pastState.pastScenePasses.TryGetValue(1, out material) || material == null)
                 {
                     Shader shader = PastSceneVisual.FindLoadedShader(frame.Materials[1].Shader);
                     if (shader == null) return;
                     material = new Material(shader);
-                    pastScenePasses[1] = material;
+                    pastState.pastScenePasses[1] = material;
                 }
                 PastSceneCapture.ApplyMaterial(material, frame.Materials[1], ResolvePastSceneTexture);
                 pixelator.AdditionalCoreStackRenderPass = material;
             }
-            else if (pastScenePasses.ContainsKey(1)) pixelator.AdditionalCoreStackRenderPass = pastSceneSavedCorePass;
+            else if (pastState.pastScenePasses.ContainsKey(1)) pixelator.AdditionalCoreStackRenderPass = pastState.pastSceneSavedCorePass;
         }
 
         private void ApplyPastClockhair(PastSceneWire.Frame frame)
         {
             if (!frame.Visible)
             {
-                if (pastClockDistortion != null)
+                if (pastState.pastClockDistortion != null)
                 {
-                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastClockDistortion);
-                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastClockDesaturation);
-                    UnityEngine.Object.Destroy(pastClockDistortion); UnityEngine.Object.Destroy(pastClockDesaturation);
-                    pastClockDistortion = null; pastClockDesaturation = null;
+                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastState.pastClockDistortion);
+                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastState.pastClockDesaturation);
+                    UnityEngine.Object.Destroy(pastState.pastClockDistortion); UnityEngine.Object.Destroy(pastState.pastClockDesaturation);
+                    pastState.pastClockDistortion = null; pastState.pastClockDesaturation = null;
                 }
                 return;
             }
             Vector3 center = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
-            if (pastClockDistortion == null)
+            if (pastState.pastClockDistortion == null)
             {
                 Shader distortion = PastSceneVisual.FindLoadedShader("Brave/Internal/DistortionWave");
                 Shader desaturation = PastSceneVisual.FindLoadedShader("Brave/Internal/RadialDesaturateAndDarken");
                 if (distortion == null || desaturation == null) return;
-                pastClockDistortion = new Material(distortion);
-                pastClockDesaturation = new Material(desaturation);
-                Pixelator.Instance.RegisterAdditionalRenderPass(pastClockDistortion);
-                Pixelator.Instance.RegisterAdditionalRenderPass(pastClockDesaturation);
+                pastState.pastClockDistortion = new Material(distortion);
+                pastState.pastClockDesaturation = new Material(desaturation);
+                Pixelator.Instance.RegisterAdditionalRenderPass(pastState.pastClockDistortion);
+                Pixelator.Instance.RegisterAdditionalRenderPass(pastState.pastClockDesaturation);
             }
             Vector3 viewport = GameManager.Instance.MainCameraController.Camera.WorldToViewportPoint(center);
-            pastClockDistortion.SetVector("_WaveCenter", new Vector4(viewport.x, viewport.y, frame.Values[6], frame.Values[5]));
-            pastClockDistortion.SetFloat("_DistortProgress", Mathf.Clamp01(frame.Values[7] / 30f));
-            pastClockDesaturation.SetVector("_WaveCenter", new Vector4(viewport.x, viewport.y, frame.Values[4], frame.Values[3]));
+            pastState.pastClockDistortion.SetVector("_WaveCenter", new Vector4(viewport.x, viewport.y, frame.Values[6], frame.Values[5]));
+            pastState.pastClockDistortion.SetFloat("_DistortProgress", Mathf.Clamp01(frame.Values[7] / 30f));
+            pastState.pastClockDesaturation.SetVector("_WaveCenter", new Vector4(viewport.x, viewport.y, frame.Values[4], frame.Values[3]));
         }
 
         private void ApplyPastSceneDialogue(PastSceneWire.Frame frame)
@@ -2415,27 +2420,27 @@ namespace EtgMultiplayer
             // #620：本端建的 anchor 可能在字典里变成 Unity 假 null（对象已被销毁、引用还在；
             // `== null` 为 true 但 `TryGetValue` 照样命中）。此时 `anchor.position = …` 抛 NRE——
             // m10 实测 `ApplyPastSceneDialogue` 抛出过一次。拿到假 null 就重建，不追查销毁来源。
-            if (!pastSceneTextAnchors.TryGetValue(frame.Id, out anchor) || anchor == null)
+            if (!pastState.pastSceneTextAnchors.TryGetValue(frame.Id, out anchor) || anchor == null)
             {
                 anchor = new GameObject("EtgmPastDialogue_" + frame.Id).transform;
-                pastSceneTextAnchors[frame.Id] = anchor;
+                pastState.pastSceneTextAnchors[frame.Id] = anchor;
                 // 重建了 anchor 就等于这条对白已经不在画面上，把「上次显示过的文本」一并清掉，
                 // 否则主机继续发同一句时 `shown == frame.Text` 会让新 anchor 不再弹出。
-                pastSceneShownTexts.Remove(frame.Id);
+                pastState.pastSceneShownTexts.Remove(frame.Id);
             }
             anchor.position = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
             string shown;
-            pastSceneShownTexts.TryGetValue(frame.Id, out shown);
+            pastState.pastSceneShownTexts.TryGetValue(frame.Id, out shown);
             if (!frame.Visible)
             {
                 TextBoxManager.ClearTextBox(anchor);
-                pastSceneShownTexts.Remove(frame.Id);
+                pastState.pastSceneShownTexts.Remove(frame.Id);
             }
             else if (shown != frame.Text)
             {
                 TextBoxManager.ShowTextBox(anchor.position, anchor, frame.Values[3], frame.Text, frame.Source,
                     true, TextBoxManager.BoxSlideOrientation.NO_ADJUSTMENT, true);
-                pastSceneShownTexts[frame.Id] = frame.Text;
+                pastState.pastSceneShownTexts[frame.Id] = frame.Text;
             }
         }
 
@@ -2446,11 +2451,11 @@ namespace EtgMultiplayer
                 string[] path = frame.Source.Split(new[] { '/' }, 3);
                 if (path[1] != "PastGameCompletePanel" && path[1] != "StandardGameCompletePanel") return;
                 dfPanel panel;
-                if (!clientPastCompletePanels.TryGetValue(path[1], out panel))
+                if (!pastState.clientPastCompletePanels.TryGetValue(path[1], out panel))
                 {
                     if (!frame.Visible) return;
                     panel = (dfPanel)GameUIRoot.Instance.Manager.AddPrefab((GameObject)BraveResources.Load("Global Prefabs/" + path[1]));
-                    clientPastCompletePanels[path[1]] = panel;
+                    pastState.clientPastCompletePanels[path[1]] = panel;
                     panel.BringToFront();
                     panel.PerformLayout();
                 }
@@ -2471,19 +2476,19 @@ namespace EtgMultiplayer
                 if (completeText != null) completeText.Text = frame.Text;
                 return;
             }
-            if (clientPastTerminator == null)
+            if (pastState.clientPastTerminator == null)
             {
                 dfControl control = GameUIRoot.Instance.Manager.AddPrefab((GameObject)BraveResources.Load("Global Prefabs/TerminatorPanel"));
-                clientPastTerminator = control as dfPanel;
+                pastState.clientPastTerminator = control as dfPanel;
                 TerminatorPanelController controller = control.GetComponent<TerminatorPanelController>();
                 if (controller != null) UnityEngine.Object.Destroy(controller);
-                clientPastTerminator.BringToFront();
+                pastState.clientPastTerminator.BringToFront();
             }
-            dfControl target = clientPastTerminator;
+            dfControl target = pastState.clientPastTerminator;
             if (frame.Source != "terminator/panel")
             {
                 string label = frame.Source.Substring("terminator/".Length);
-                foreach (dfLabel candidate in clientPastTerminator.GetComponentsInChildren<dfLabel>(true))
+                foreach (dfLabel candidate in pastState.clientPastTerminator.GetComponentsInChildren<dfLabel>(true))
                     if (candidate.name.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0) { target = candidate; break; }
             }
             target.gameObject.SetActive(frame.Visible);
@@ -2541,10 +2546,10 @@ namespace EtgMultiplayer
         private void ApplyPastSceneCamera(PastSceneWire.Frame frame)
         {
             Camera camera;
-            if (!pastSceneCameras.TryGetValue(frame.Id, out camera))
+            if (!pastState.pastSceneCameras.TryGetValue(frame.Id, out camera))
             {
                 camera = new GameObject("EtgmPastCamera_" + frame.Id).AddComponent<Camera>();
-                pastSceneCameras[frame.Id] = camera;
+                pastState.pastSceneCameras[frame.Id] = camera;
             }
             camera.transform.position = new Vector3(frame.Values[0], frame.Values[1], frame.Values[2]);
             camera.transform.rotation = Quaternion.Euler(frame.Values[3], frame.Values[4], frame.Values[5]);
@@ -2568,8 +2573,8 @@ namespace EtgMultiplayer
             {
                 foreach (PlayerController participant in GameManager.Instance.AllPlayers)
                 {
-                    if (!localArkFollowerVisibility.ContainsKey(participant))
-                        localArkFollowerVisibility[participant] = participant.LastFollowerVisibilityState;
+                    if (!pastState.localArkFollowerVisibility.ContainsKey(participant))
+                        pastState.localArkFollowerVisibility[participant] = participant.LastFollowerVisibilityState;
                     List<Transform> followers = new List<Transform>();
                     foreach (IPlayerOrbital orbital in participant.orbitals) followers.Add(orbital.GetTransform());
                     foreach (PlayerOrbitalFollower orbital in participant.trailOrbitals) if (orbital != null) followers.Add(orbital.transform);
@@ -2577,10 +2582,10 @@ namespace EtgMultiplayer
                     foreach (Transform follower in followers)
                     {
                         foreach (Renderer renderer in follower.GetComponentsInChildren<Renderer>(true))
-                            if (!localArkFollowerRenderers.ContainsKey(renderer)) localArkFollowerRenderers[renderer] = renderer.enabled;
+                            if (!pastState.localArkFollowerRenderers.ContainsKey(renderer)) pastState.localArkFollowerRenderers[renderer] = renderer.enabled;
                         foreach (Behaviour behaviour in follower.GetComponentsInChildren<Behaviour>(true))
-                            if ((behaviour is tk2dBaseSprite || behaviour is tk2dSpriteAnimator) && !localArkFollowerBehaviours.ContainsKey(behaviour))
-                                localArkFollowerBehaviours[behaviour] = behaviour.enabled;
+                            if ((behaviour is tk2dBaseSprite || behaviour is tk2dSpriteAnimator) && !pastState.localArkFollowerBehaviours.ContainsKey(behaviour))
+                                pastState.localArkFollowerBehaviours[behaviour] = behaviour.enabled;
                     }
                     participant.ToggleFollowerRenderers(false);
                 }
@@ -2589,18 +2594,18 @@ namespace EtgMultiplayer
                         if (proxy.go != null)
                             foreach (Renderer renderer in proxy.go.GetComponentsInChildren<Renderer>(true))
                             {
-                                if (!localArkFollowerRenderers.ContainsKey(renderer)) localArkFollowerRenderers[renderer] = renderer.enabled;
+                                if (!pastState.localArkFollowerRenderers.ContainsKey(renderer)) pastState.localArkFollowerRenderers[renderer] = renderer.enabled;
                                 renderer.enabled = false;
                             }
                 return;
             }
-            foreach (KeyValuePair<PlayerController, bool> entry in localArkFollowerVisibility)
+            foreach (KeyValuePair<PlayerController, bool> entry in pastState.localArkFollowerVisibility)
                 if (entry.Key != null) entry.Key.LastFollowerVisibilityState = entry.Value;
-            foreach (KeyValuePair<Renderer, bool> entry in localArkFollowerRenderers)
+            foreach (KeyValuePair<Renderer, bool> entry in pastState.localArkFollowerRenderers)
                 if (entry.Key != null) entry.Key.enabled = entry.Value;
-            foreach (KeyValuePair<Behaviour, bool> entry in localArkFollowerBehaviours)
+            foreach (KeyValuePair<Behaviour, bool> entry in pastState.localArkFollowerBehaviours)
                 if (entry.Key != null) entry.Key.enabled = entry.Value;
-            localArkFollowerVisibility.Clear(); localArkFollowerRenderers.Clear(); localArkFollowerBehaviours.Clear();
+            pastState.localArkFollowerVisibility.Clear(); pastState.localArkFollowerRenderers.Clear(); pastState.localArkFollowerBehaviours.Clear();
         }
 
         private void ClearPastScene()
@@ -2613,39 +2618,39 @@ namespace EtgMultiplayer
                 && !settlementPending && !settlementFinalized && sessionStarted;
             ClearClientPilotPastPlay();
             ApplyArkSceneFollowers(false);
-            if (arkSceneDungeon != null)
+            if (pastState.arkSceneDungeon != null)
             {
-                arkSceneDungeon.IsEndTimes = arkSceneSavedEndTimes;
-                if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = arkSceneSavedMinimap;
-                if (arkSceneNebula != null && !arkSceneSavedNebulaActive)
+                pastState.arkSceneDungeon.IsEndTimes = pastState.arkSceneSavedEndTimes;
+                if (Minimap.Instance != null) Minimap.Instance.TemporarilyPreventMinimap = pastState.arkSceneSavedMinimap;
+                if (pastState.arkSceneNebula != null && !pastState.arkSceneSavedNebulaActive)
                 {
-                    arkSceneNebula.BecomeInactive(false);
-                    if (arkSceneNebula.m_partiallyActiveRenderTarget == null)
+                    pastState.arkSceneNebula.BecomeInactive(false);
+                    if (pastState.arkSceneNebula.m_partiallyActiveRenderTarget == null)
                     {
                         if (GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.LOW
                             || GameManager.Options.ShaderQuality == GameOptions.GenericHighMedLowOption.VERY_LOW)
                         {
                             RenderTexture target = RenderTexture.GetTemporary(Pixelator.Instance.CurrentMacroResolutionX,
                                 Pixelator.Instance.CurrentMacroResolutionY, 0, RenderTextureFormat.Default);
-                            arkSceneNebula.m_partiallyActiveRenderTarget = target;
-                            arkSceneNebula.NebulaCamera.targetTexture = target;
-                            arkSceneNebula.NebulaCamera.enabled = true;
-                            Material portal = arkSceneNebula.m_portalMaterial;
+                            pastState.arkSceneNebula.m_partiallyActiveRenderTarget = target;
+                            pastState.arkSceneNebula.NebulaCamera.targetTexture = target;
+                            pastState.arkSceneNebula.NebulaCamera.enabled = true;
+                            Material portal = pastState.arkSceneNebula.m_portalMaterial;
                             if (portal != null) portal.SetTexture("_PortalTex", target);
                             Shader.SetGlobalTexture("_EndTimesVortex", target);
                         }
-                        else arkSceneNebula.BecomePartiallyActive();
+                        else pastState.arkSceneNebula.BecomePartiallyActive();
                     }
                 }
-                if (Pixelator.HasInstance) Pixelator.Instance.AdditionalBGCamera = arkSceneSavedBackgroundCamera;
+                if (Pixelator.HasInstance) Pixelator.Instance.AdditionalBGCamera = pastState.arkSceneSavedBackgroundCamera;
             }
-            arkSceneDungeon = null; arkSceneNebula = null; arkSceneSavedBackgroundCamera = null; pastSceneWorldFrame = null;
+            pastState.arkSceneDungeon = null; pastState.arkSceneNebula = null; pastState.arkSceneSavedBackgroundCamera = null; pastSceneWorldFrame = null;
             if (pastSceneViewAcquired)
             {
                 if (pastScenePlayer != null)
                 {
                     pastScenePlayer.ClearInputOverride(PastSceneInput);
-                    pastScenePlayer.IsVisible = pastSceneSavedVisible;
+                    pastScenePlayer.IsVisible = pastState.pastSceneSavedVisible;
                 }
                 if (GameManager.HasInstance && GameManager.Instance != null
                     && GameManager.Instance.PrimaryPlayer != null
@@ -2653,65 +2658,65 @@ namespace EtgMultiplayer
                 {
                     GameManager.Instance.PrimaryPlayer.ClearInputOverride(PastSceneInput);
                 }
-                if (GameManager.HasInstance) GameManager.Instance.PreventPausing = pastSceneSavedPause;
-                if (pastSceneCamera != null)
+                if (GameManager.HasInstance) GameManager.Instance.PreventPausing = pastState.pastSceneSavedPause;
+                if (pastState.pastSceneCamera != null)
                 {
-                    pastSceneCamera.SetManualControl(pastSceneSavedManual, false);
-                    pastSceneCamera.OverridePosition = pastSceneSavedPosition;
-                    ReleaseZoomLease(ZoomLeasePastScene, pastSceneCamera, false, false);
-                    if (pastSceneSavedZoom < 0f && pastSceneSavedCurrentZoom < 0f) { }
-                    pastSceneCamera.LockToRoom = pastSceneSavedLockToRoom;
-                    if (pastSceneCamera.controllerCamera != null)
-                        pastSceneCamera.controllerCamera.isTransitioning = pastSceneSavedTransitioning;
+                    pastState.pastSceneCamera.SetManualControl(pastState.pastSceneSavedManual, false);
+                    pastState.pastSceneCamera.OverridePosition = pastState.pastSceneSavedPosition;
+                    ReleaseZoomLease(ZoomLeasePastScene, pastState.pastSceneCamera, false, false);
+                    if (pastState.pastSceneSavedZoom < 0f && pastState.pastSceneSavedCurrentZoom < 0f) { }
+                    pastState.pastSceneCamera.LockToRoom = pastState.pastSceneSavedLockToRoom;
+                    if (pastState.pastSceneCamera.controllerCamera != null)
+                        pastState.pastSceneCamera.controllerCamera.isTransitioning = pastState.pastSceneSavedTransitioning;
                 }
-                Shader.SetGlobalFloat("_Tubiness", pastSceneSavedTubiness);
-                if (pastSceneBloom != null) pastSceneBloom.bloomIntensity = pastSceneSavedBloom;
+                Shader.SetGlobalFloat("_Tubiness", pastState.pastSceneSavedTubiness);
+                if (pastState.pastSceneBloom != null) pastState.pastSceneBloom.bloomIntensity = pastState.pastSceneSavedBloom;
                 if (Pixelator.HasInstance && !preserveOpaqueSeqPast)
                 {
-                    Pixelator.Instance.fade = pastSceneSavedFade; Pixelator.Instance.FadeColor = pastSceneSavedFadeColor;
-                    Pixelator.Instance.AdditionalCoreStackRenderPass = pastSceneSavedCorePass;
-                    Pixelator.Instance.AdditionalPreBGCamera = pastSceneSavedPreCamera;
-                    Pixelator.Instance.DoRenderGBuffer = pastSceneSavedGBuffer;
-                    Pixelator.Instance.DoFinalNonFadedLayer = pastSceneSavedFinalLayer;
-                    Pixelator.Instance.DoOcclusionLayer = pastSceneSavedOcclusion;
-                    Pixelator.Instance.DoMinimap = pastSceneSavedMinimap;
-                    Pixelator.Instance.saturation = pastSceneSavedSaturation;
-                    Pixelator.Instance.m_gammaAdjustment = pastSceneSavedGamma;
+                    Pixelator.Instance.fade = pastState.pastSceneSavedFade; Pixelator.Instance.FadeColor = pastState.pastSceneSavedFadeColor;
+                    Pixelator.Instance.AdditionalCoreStackRenderPass = pastState.pastSceneSavedCorePass;
+                    Pixelator.Instance.AdditionalPreBGCamera = pastState.pastSceneSavedPreCamera;
+                    Pixelator.Instance.DoRenderGBuffer = pastState.pastSceneSavedGBuffer;
+                    Pixelator.Instance.DoFinalNonFadedLayer = pastState.pastSceneSavedFinalLayer;
+                    Pixelator.Instance.DoOcclusionLayer = pastState.pastSceneSavedOcclusion;
+                    Pixelator.Instance.DoMinimap = pastState.pastSceneSavedMinimap;
+                    Pixelator.Instance.saturation = pastState.pastSceneSavedSaturation;
+                    Pixelator.Instance.m_gammaAdjustment = pastState.pastSceneSavedGamma;
                 }
                 if (GameUIRoot.Instance != null)
                 {
                     GameUIRoot.Instance.ShowCoreUI(PastSceneInput);
                     GameUIRoot.Instance.ToggleLowerPanels(true, false, PastSceneInput);
-                    GameUIRoot.Instance.ToggleUICamera(pastSceneSavedUICamera);
+                    GameUIRoot.Instance.ToggleUICamera(pastState.pastSceneSavedUICamera);
                 }
             }
-            pastSceneBloom = null;
+            pastState.pastSceneBloom = null;
             foreach (PastSceneVisual visual in pastSceneViews.Values) visual.Dispose();
-            foreach (Transform anchor in pastSceneTextAnchors.Values)
+            foreach (Transform anchor in pastState.pastSceneTextAnchors.Values)
                 if (anchor != null) { TextBoxManager.ClearTextBoxImmediate(anchor); UnityEngine.Object.Destroy(anchor.gameObject); }
             foreach (int id in new List<int>(pastSceneBodies.Keys)) ReleasePastSceneBody(id, RetiringVisualReason.Reset);
-            foreach (Camera camera in pastSceneCameras.Values) if (camera != null) UnityEngine.Object.Destroy(camera.gameObject);
-            foreach (Material material in pastScenePasses.Values) UnityEngine.Object.Destroy(material);
-            if (pastSceneTunnelTemplate != null) UnityEngine.Object.Destroy(pastSceneTunnelTemplate);
-            if (pastSceneTunnelContainer != null) UnityEngine.Object.Destroy(pastSceneTunnelContainer);
-            if (pastClockDistortion != null)
+            foreach (Camera camera in pastState.pastSceneCameras.Values) if (camera != null) UnityEngine.Object.Destroy(camera.gameObject);
+            foreach (Material material in pastState.pastScenePasses.Values) UnityEngine.Object.Destroy(material);
+            if (pastState.pastSceneTunnelTemplate != null) UnityEngine.Object.Destroy(pastState.pastSceneTunnelTemplate);
+            if (pastState.pastSceneTunnelContainer != null) UnityEngine.Object.Destroy(pastState.pastSceneTunnelContainer);
+            if (pastState.pastClockDistortion != null)
             {
                 if (Pixelator.HasInstance)
                 {
-                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastClockDistortion);
-                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastClockDesaturation);
+                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastState.pastClockDistortion);
+                    Pixelator.Instance.DeregisterAdditionalRenderPass(pastState.pastClockDesaturation);
                 }
-                UnityEngine.Object.Destroy(pastClockDistortion); UnityEngine.Object.Destroy(pastClockDesaturation);
+                UnityEngine.Object.Destroy(pastState.pastClockDistortion); UnityEngine.Object.Destroy(pastState.pastClockDesaturation);
             }
-            if (clientPastTerminator != null) UnityEngine.Object.Destroy(clientPastTerminator.gameObject);
-            foreach (dfPanel panel in clientPastCompletePanels.Values) if (panel != null) UnityEngine.Object.Destroy(panel.gameObject);
-            clientPastCompletePanels.Clear(); hostPastCompletePanel = null; hostPastCompletePanelSource = null;
+            if (pastState.clientPastTerminator != null) UnityEngine.Object.Destroy(pastState.clientPastTerminator.gameObject);
+            foreach (dfPanel panel in pastState.clientPastCompletePanels.Values) if (panel != null) UnityEngine.Object.Destroy(panel.gameObject);
+            pastState.clientPastCompletePanels.Clear(); pastState.hostPastCompletePanel = null; pastState.hostPastCompletePanelSource = null;
             if (!preserveOpaqueSeqPast)
             {
                 foreach (KeyValuePair<Renderer, bool> entry in localArkSceneRenderers)
                     if (entry.Key != null) entry.Key.enabled = entry.Value;
             }
-            foreach (KeyValuePair<PlayerController, bool> entry in localArkScenePlayers)
+            foreach (KeyValuePair<PlayerController, bool> entry in pastState.localArkScenePlayers)
                 if (entry.Key != null)
                 {
                     entry.Key.ClearInputOverride(PastSceneInput);
@@ -2719,13 +2724,13 @@ namespace EtgMultiplayer
                     entry.Key.ToggleGunRenderers(true, PastSceneInput);
                     entry.Key.ToggleHandRenderers(true, PastSceneInput);
                 }
-            localArkScenePlayers.Clear(); pastSceneViewFlags = PastSceneWire.ViewFlags.None;
+            pastState.localArkScenePlayers.Clear(); pastSceneViewFlags = PastSceneWire.ViewFlags.None;
             localArkSceneRenderers.Clear(); pastSceneArk = null;
-            pastSceneControllers.Clear(); hostPastSceneSources.Clear(); localPastSceneSources.Clear(); localPastSceneTargets.Clear();
+            pastState.pastSceneControllers.Clear(); hostPastSceneSources.Clear(); localPastSceneSources.Clear(); localPastSceneTargets.Clear();
             pastSceneViews.Clear(); pastSceneIds.Clear(); pastSceneControls.Clear(); pastSceneBodies.Clear(); pastSceneEndedBodies.Clear();
             pastSceneSends.Clear(); pastSceneLatestStates.Clear(); pastSceneEndedViews.Clear();
-            pastSceneSampleStates.Clear();
-            pastSceneVfxPrefabs.Clear(); pastSceneTextures.Clear(); pastSceneTextAnchors.Clear(); hostPastSceneTextIds.Clear();
+            pastState.pastSceneSampleStates.Clear();
+            pastSceneVfxPrefabs.Clear(); pastSceneTextures.Clear(); pastState.pastSceneTextAnchors.Clear(); pastState.hostPastSceneTextIds.Clear();
             pastSceneCollections.Clear();
             pastSceneBundlePrefabIndex.Clear();
             pastSceneLiveBundlesScratch.Clear();
@@ -2733,28 +2738,28 @@ namespace EtgMultiplayer
             pastSceneLoadedTextureIndex.Clear();
             pastSceneTextureIndexBuiltAt = -10f;
             pastSceneStaticResourcesLoaded = false;
-            cachedBulletPastRoomController = null;
-            cachedBulletPastRoomChecked = false;
-            hostPastSceneTexts.Clear(); pastSceneShownTexts.Clear(); pastSceneDeferredTargets.Clear();
-            pastSceneCameras.Clear(); pastScenePasses.Clear(); pastSceneAssembler.Clear();
-            pastSceneTunnels.Clear(); pastSceneTunnelTemplate = null; pastSceneTunnelContainer = null;
+            pastState.cachedBulletPastRoomController = null;
+            pastState.cachedBulletPastRoomChecked = false;
+            pastState.hostPastSceneTexts.Clear(); pastState.pastSceneShownTexts.Clear(); pastSceneDeferredTargets.Clear();
+            pastState.pastSceneCameras.Clear(); pastState.pastScenePasses.Clear(); pastSceneAssembler.Clear();
+            pastState.pastSceneTunnels.Clear(); pastState.pastSceneTunnelTemplate = null; pastState.pastSceneTunnelContainer = null;
             pastSceneActive = false; pastSceneIsPilot = false; pastSceneApplyingControl = false; pastSceneLocked = false; pastSceneViewAcquired = false;
-            pastSceneViewFrame = null; pastSceneLastViewAt = 0f; pastScenePlayer = null; pastSceneCamera = null; hostPastClockhair = null;
+            pastSceneViewFrame = null; pastSceneLastViewAt = 0f; pastScenePlayer = null; pastState.pastSceneCamera = null; pastState.hostPastClockhair = null;
             pastScenePlayerFrame = null;
-            hostPastTerminator = null; clientPastTerminator = null; pastClockDistortion = null; pastClockDesaturation = null;
+            pastState.hostPastTerminator = null; pastState.clientPastTerminator = null; pastState.pastClockDistortion = null; pastState.pastClockDesaturation = null;
             pastSceneRemovedScratch.Clear();
-            pastSceneRootScans.Clear(); pastScenePrunedRoots.Clear(); pastScenePrunedControllers.Clear(); pastSceneSendIds.Clear();
+            pastSceneRootScans.Clear(); pastState.pastScenePrunedRoots.Clear(); pastState.pastScenePrunedControllers.Clear(); pastSceneSendIds.Clear();
             if (!preserveOpaqueSeqPast)
                 localArkSceneRenderers.Clear();
-            localArkScenePlayers.Clear();
-            pastSceneNextId = 32; pastSceneSequence = 0; pastSceneSampleAt = 0f; pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
-            pastSceneHostScanAt = 0f; pastSceneDiagAt = Time.unscaledTime + 5f;
-            pastSceneControllerScanAt = 0f; pastSceneClientFogAt = 0f; pastSceneHostInitialScanComplete = false;
-            pastSceneQuadLog = default(StatusLogSample);
-            pastSceneHostScanStage = 0; pastSceneDiscoverStage = 0;
+            pastState.localArkScenePlayers.Clear();
+            pastSceneNextId = 32; pastSceneSequence = 0; pastState.pastSceneSampleAt = 0f; pastState.pastSceneControlAt = 0f; pastSceneDiscoverAt = 0f;
+            pastState.pastSceneHostScanAt = 0f; pastState.pastSceneDiagAt = Time.unscaledTime + 5f;
+            pastState.pastSceneControllerScanAt = 0f; pastSceneClientFogAt = 0f; pastState.pastSceneHostInitialScanComplete = false;
+            pastState.pastSceneQuadLog = default(StatusLogSample);
+            pastState.pastSceneHostScanStage = 0; pastSceneDiscoverStage = 0;
             pastSceneCachedFog = EmptyPastComponents;
             clientEndingAnthemPlayed = false; hostEndingWatchdogActive = false;
-            pastSceneCachedDioramas = EmptyPastComponents; pastSceneCachedTunnels = EmptyPastComponents;
+            pastState.pastSceneCachedDioramas = EmptyPastComponents; pastState.pastSceneCachedTunnels = EmptyPastComponents;
         }
 
         static partial void OnPastSceneObstacleReinitialized(object obstacle);

@@ -107,38 +107,52 @@ namespace EtgMultiplayer
         }
 
         private DropInfoRow dropInfoRow;
-        private DropInfoVisualModel dropInfoVisual;
-        private DropInfoVisualLayout dropInfoVisualLayout, dropInfoPreviousLayout;
-        private readonly List<DropInfoHeaderBadgeRect> dropInfoHeaderBadges = new List<DropInfoHeaderBadgeRect>();
-        private float dropInfoHeaderWidth = -1f;
-        private float dropInfoHeaderScale = -1f;
-        private float dropInfoHeaderNameWidth = -1f;
-        private float dropInfoHeaderNameHeight;
-        private float dropInfoHeaderBadgesHeight;
-        private string dropInfoHeaderDisplayName = "";
-        private int dropInfoSignature = -1;
-        private float dropInfoLayoutScale = -1f;
-        private float dropInfoStyleScale = -1f;
-        private int dropInfoTextStyleGeneration = -1;
-        private Vector2 dropInfoScroll;
-        private tk2dSpriteCollectionData dropInfoIconCollection;
-        private int dropInfoIconSpriteId = -1;
-        private SettlementIcon dropInfoCurrentIcon;
-        private bool dropInfoIconResolved;
-        private GUIStyle dropInfoTitleStyle, dropInfoNameStyle, dropInfoQualityStyle, dropInfoSubStyle,
-            dropInfoHintStyle, dropInfoIconFallbackStyle;
-        private GUIStyle dropInfoBadgeStyle, dropInfoSectionStyle, dropInfoSummaryStyle,
-            dropInfoStatLabelStyle, dropInfoStatValueStyle, dropInfoStatPrimaryValueStyle,
-            dropInfoSynergyNameStyle, dropInfoSynergyNeedsStyle, dropInfoSynergyActiveNameStyle,
-            dropInfoSynergyActiveNeedsStyle, dropInfoOwnerNoteStyle, dropInfoScrollCueStyle,
-            dropInfoShareStyle, dropInfoScrollTrackStyle;
-        private long dropInfoBuilds, dropInfoDraws, dropInfoIconMissing;
-        private float dropInfoLogAt;
+        private sealed class DropInfoPanelState
+        {
+            internal DropInfoVisualModel dropInfoVisual;
+            internal DropInfoVisualLayout dropInfoVisualLayout, dropInfoPreviousLayout;
+            internal readonly List<DropInfoHeaderBadgeRect> dropInfoHeaderBadges = new List<DropInfoHeaderBadgeRect>();
+            internal float dropInfoHeaderWidth = -1f;
+            internal float dropInfoHeaderScale = -1f;
+            internal float dropInfoHeaderNameWidth = -1f;
+            internal float dropInfoHeaderNameHeight;
+            internal float dropInfoHeaderBadgesHeight;
+            internal string dropInfoHeaderDisplayName = "";
+            internal int dropInfoSignature = -1;
+            internal float dropInfoLayoutScale = -1f;
+            internal float dropInfoStyleScale = -1f;
+            internal int dropInfoTextStyleGeneration = -1;
+            internal Vector2 dropInfoScroll;
+            internal tk2dSpriteCollectionData dropInfoIconCollection;
+            internal int dropInfoIconSpriteId = -1;
+            internal SettlementIcon dropInfoCurrentIcon;
+            internal bool dropInfoIconResolved;
+            internal GUIStyle dropInfoTitleStyle;
+            internal GUIStyle dropInfoQualityStyle;
+            internal GUIStyle dropInfoSubStyle;
+            internal GUIStyle dropInfoSectionStyle;
+            internal GUIStyle dropInfoStatLabelStyle;
+            internal GUIStyle dropInfoStatValueStyle;
+            internal GUIStyle dropInfoStatPrimaryValueStyle;
+            internal GUIStyle dropInfoSynergyNameStyle;
+            internal GUIStyle dropInfoSynergyNeedsStyle;
+            internal GUIStyle dropInfoSynergyActiveNameStyle;
+            internal GUIStyle dropInfoSynergyActiveNeedsStyle;
+            internal GUIStyle dropInfoOwnerNoteStyle;
+            internal GUIStyle dropInfoShareStyle;
+            internal GUIStyle dropInfoScrollTrackStyle;
+            internal long dropInfoBuilds, dropInfoDraws, dropInfoIconMissing;
+            internal float dropInfoLogAt;
+            internal bool dropInfoVisible;
+            internal long dropInfoAppearLogs, dropInfoDisappearLogs;
+        }
+
+        private readonly DropInfoPanelState dropInfoState = new DropInfoPanelState();
+        private GUIStyle dropInfoNameStyle, dropInfoHintStyle, dropInfoIconFallbackStyle;
+        private GUIStyle dropInfoBadgeStyle, dropInfoSummaryStyle, dropInfoScrollCueStyle;
         private int dropInfoRectX, dropInfoRectY, dropInfoRectW, dropInfoRectH;
         private int dropInfoScreenW, dropInfoScreenH;
         private float dropInfoRectScale = 1f;
-        private bool dropInfoVisible;
-        private long dropInfoAppearLogs, dropInfoDisappearLogs;
         private const int DropInfoTransitionLogCap = 8;
 
         private void DrawDropInfoPanel()
@@ -147,7 +161,7 @@ namespace EtgMultiplayer
             if (!DropInfoPanelGate())
             {
                 ClearDropInfoIcon();
-                dropInfoVisible = false;
+                dropInfoState.dropInfoVisible = false;
                 RecordDropInfoRect(0, 0, 0, 0, scale);
                 EmitDropInfoLine();
                 return;
@@ -158,12 +172,12 @@ namespace EtgMultiplayer
             if (dropInfoRow == null)
             {
                 ClearDropInfoIcon();
-                if (dropInfoVisible)
+                if (dropInfoState.dropInfoVisible)
                 {
-                    dropInfoVisible = false;
-                    if (dropInfoDisappearLogs < DropInfoTransitionLogCap)
+                    dropInfoState.dropInfoVisible = false;
+                    if (dropInfoState.dropInfoDisappearLogs < DropInfoTransitionLogCap)
                     {
-                        dropInfoDisappearLogs++;
+                        dropInfoState.dropInfoDisappearLogs++;
                         LogBoth("DROP-INFO off reason=no-candidate");
                     }
                 }
@@ -172,8 +186,8 @@ namespace EtgMultiplayer
                 EmitDropInfoLine();
                 return;
             }
-            if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
-            dropInfoDraws++;
+            if (dropInfoState.dropInfoVisual == null) dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            dropInfoState.dropInfoDraws++;
 
             float pad = DropInfoPanelPad * scale;
             float unit = Mathf.Max(1f, Mathf.Round(scale));
@@ -208,8 +222,8 @@ namespace EtgMultiplayer
                 : textWidth;
             SyncDropInfoHeader(textWidth, nameWidth, scale);
 
-            float badgesGap = dropInfoHeaderBadges.Count > 0 ? 4f * scale : 0f;
-            float headerTextHeight = dropInfoHeaderNameHeight + badgesGap + dropInfoHeaderBadgesHeight;
+            float badgesGap = dropInfoState.dropInfoHeaderBadges.Count > 0 ? 4f * scale : 0f;
+            float headerTextHeight = dropInfoState.dropInfoHeaderNameHeight + badgesGap + dropInfoState.dropInfoHeaderBadgesHeight;
             float headerContentHeight = Mathf.Max(iconSize, headerTextHeight);
             float headerBottomPad = 8f * scale;
             float headerBandHeight = pad + headerContentHeight + headerBottomPad;
@@ -229,7 +243,7 @@ namespace EtgMultiplayer
             float shareTextWidth = width - pad * 2f - 4f * unit;
             float shareGap = shareHint.Length > 0 ? DropInfoPanelGap * scale : 0f;
             float shareBoxHeight = shareHint.Length > 0
-                ? DropInfoTextHeight(dropInfoShareStyle, shareHint, shareTextWidth) + pad * 1.4f
+                ? DropInfoTextHeight(dropInfoState.dropInfoShareStyle, shareHint, shareTextWidth) + pad * 1.4f
                 : 0f;
 
             float bodyTopGap = 8f * scale;
@@ -240,21 +254,21 @@ namespace EtgMultiplayer
             float fullWidth = Mathf.Max(40f, width - pad * 2f);
             DropInfoLayoutDetails(fullWidth, scale);
 
-            float bodyTotal = dropInfoVisualLayout != null ? dropInfoVisualLayout.totalHeight : 0f;
+            float bodyTotal = dropInfoState.dropInfoVisualLayout != null ? dropInfoState.dropInfoVisualLayout.totalHeight : 0f;
             float scrollbarReserve = (DropInfoScrollbarWidth + DropInfoScrollbarGap) * scale;
             bool needsScroll = bodyTotal > (maxPanelHeight - baseChrome - 1f);
             if (needsScroll)
             {
                 float narrowedWidth = Mathf.Max(40f, fullWidth - scrollbarReserve);
                 DropInfoLayoutDetails(narrowedWidth, scale);
-                bodyTotal = dropInfoVisualLayout != null ? dropInfoVisualLayout.totalHeight : 0f;
+                bodyTotal = dropInfoState.dropInfoVisualLayout != null ? dropInfoState.dropInfoVisualLayout.totalHeight : 0f;
             }
             else
             {
                 scrollCueHeight = 0f;
             }
 
-            float minDetails = DropInfoLineHeight(dropInfoSubStyle) * 2f;
+            float minDetails = DropInfoLineHeight(dropInfoState.dropInfoSubStyle) * 2f;
             if (maxPanelHeight < baseChrome + scrollCueHeight + minDetails)
             {
                 ClearDropInfoIcon();
@@ -298,9 +312,9 @@ namespace EtgMultiplayer
                 UiSkin.ShadowLabel(tagRect, topRightTag, dropInfoBadgeStyle);
             }
             dropInfoNameStyle.normal.textColor = dropInfoRow.qualityColor;
-            UiSkin.ShadowLabel(new Rect(textX, textTop, nameWidth, dropInfoHeaderNameHeight),
-                dropInfoHeaderDisplayName, dropInfoNameStyle);
-            DrawDropInfoHeaderBadges(textX, textTop + dropInfoHeaderNameHeight + badgesGap, unit, scale);
+            UiSkin.ShadowLabel(new Rect(textX, textTop, nameWidth, dropInfoState.dropInfoHeaderNameHeight),
+                dropInfoState.dropInfoHeaderDisplayName, dropInfoNameStyle);
+            DrawDropInfoHeaderBadges(textX, textTop + dropInfoState.dropInfoHeaderNameHeight + badgesGap, unit, scale);
 
             // 可滚动详情区
             float viewportTop = panel.y + headerBandHeight + unit + bodyTopGap;
@@ -317,7 +331,7 @@ namespace EtgMultiplayer
                 Rect cueRect = new Rect(panel.x + pad, scrollCueTop, fullWidth, scrollCueHeight);
                 UiTheme.Fill(cueRect, UiTheme.WithAlpha(UiTheme.Band, 0.85f));
                 float maxScroll = Mathf.Max(0f, bodyTotal - viewportHeight);
-                bool canScrollDown = dropInfoScroll.y < maxScroll - 2f;
+                bool canScrollDown = dropInfoState.dropInfoScroll.y < maxScroll - 2f;
                 string cueText = canScrollDown
                     ? "▼ " + DropInfoTextLabel(DropInfoLabel.Scroll)
                     : MenuText("▲ End of Entry", "▲ 已到底部");
@@ -351,15 +365,15 @@ namespace EtgMultiplayer
                 UiSkin.ShadowLabel(new Rect(shareBox.x + pad + 4f * unit,
                     shareBox.y + pad * 0.7f,
                     shareTextWidth,
-                    shareBox.height - pad * 1.4f), shareHint, dropInfoShareStyle);
+                    shareBox.height - pad * 1.4f), shareHint, dropInfoState.dropInfoShareStyle);
             }
 
-            if (!dropInfoVisible)
+            if (!dropInfoState.dropInfoVisible)
             {
-                dropInfoVisible = true;
-                if (dropInfoAppearLogs < DropInfoTransitionLogCap)
+                dropInfoState.dropInfoVisible = true;
+                if (dropInfoState.dropInfoAppearLogs < DropInfoTransitionLogCap)
                 {
-                    dropInfoAppearLogs++;
+                    dropInfoState.dropInfoAppearLogs++;
                     LogBoth("DROP-INFO on name=" + dropInfoRow.name + " id=" + dropInfoRow.pickupId
                         + " dist=" + dropInfoRow.distance.ToString("F2")
                         + " sel=" + DropInfoSelectionText() + " mode="
@@ -433,33 +447,33 @@ namespace EtgMultiplayer
         private void SyncDropInfoHeader(float badgeMaxWidth, float nameWidth, float scale)
         {
             if (dropInfoRow == null) return;
-            if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
-            if (Mathf.Abs(dropInfoHeaderWidth - badgeMaxWidth) < 0.5f
-                && Mathf.Abs(dropInfoHeaderNameWidth - nameWidth) < 0.5f
-                && Mathf.Abs(dropInfoHeaderScale - scale) < 0.001f)
+            if (dropInfoState.dropInfoVisual == null) dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            if (Mathf.Abs(dropInfoState.dropInfoHeaderWidth - badgeMaxWidth) < 0.5f
+                && Mathf.Abs(dropInfoState.dropInfoHeaderNameWidth - nameWidth) < 0.5f
+                && Mathf.Abs(dropInfoState.dropInfoHeaderScale - scale) < 0.001f)
             {
                 return;
             }
-            dropInfoHeaderWidth = badgeMaxWidth;
-            dropInfoHeaderNameWidth = nameWidth;
-            dropInfoHeaderScale = scale;
+            dropInfoState.dropInfoHeaderWidth = badgeMaxWidth;
+            dropInfoState.dropInfoHeaderNameWidth = nameWidth;
+            dropInfoState.dropInfoHeaderScale = scale;
 
             dropInfoRow.nameWidth = nameWidth;
             dropInfoRow.name = FitDropInfoText(dropInfoRow.fullName, nameWidth, 16f * scale);
             float twoLineMax = DropInfoLineHeight(dropInfoNameStyle) * 2f + 2f * scale;
-            dropInfoHeaderDisplayName = FitDropInfoMultiline(dropInfoRow.fullName, nameWidth, twoLineMax);
-            dropInfoHeaderNameHeight = DropInfoTextHeight(dropInfoNameStyle, dropInfoHeaderDisplayName, nameWidth);
+            dropInfoState.dropInfoHeaderDisplayName = FitDropInfoMultiline(dropInfoRow.fullName, nameWidth, twoLineMax);
+            dropInfoState.dropInfoHeaderNameHeight = DropInfoTextHeight(dropInfoNameStyle, dropInfoState.dropInfoHeaderDisplayName, nameWidth);
 
-            dropInfoHeaderBadges.Clear();
+            dropInfoState.dropInfoHeaderBadges.Clear();
             float chipPadX = 6f * scale;
             float chipGapX = 4f * scale;
             float chipGapY = 3f * scale;
             float chipHeight = DropInfoLineHeight(dropInfoBadgeStyle) + 2f * scale;
             float cursorX = 0f;
             float cursorY = 0f;
-            for (int i = 0; i < dropInfoVisual.badges.Count; i++)
+            for (int i = 0; i < dropInfoState.dropInfoVisual.badges.Count; i++)
             {
-                DropInfoBadge badge = dropInfoVisual.badges[i];
+                DropInfoBadge badge = dropInfoState.dropInfoVisual.badges[i];
                 float chipWidth = Mathf.Min(badgeMaxWidth,
                     MeasureDropInfoWidth(dropInfoBadgeStyle, badge.text) + chipPadX * 2f);
                 if (cursorX > 0f && cursorX + chipWidth > badgeMaxWidth + 0.5f)
@@ -473,10 +487,10 @@ namespace EtgMultiplayer
                 placement.width = chipWidth;
                 placement.height = chipHeight;
                 placement.badge = badge;
-                dropInfoHeaderBadges.Add(placement);
+                dropInfoState.dropInfoHeaderBadges.Add(placement);
                 cursorX += chipWidth + chipGapX;
             }
-            dropInfoHeaderBadgesHeight = dropInfoHeaderBadges.Count > 0 ? cursorY + chipHeight : 0f;
+            dropInfoState.dropInfoHeaderBadgesHeight = dropInfoState.dropInfoHeaderBadges.Count > 0 ? cursorY + chipHeight : 0f;
         }
 
         private string FitDropInfoMultiline(string text, float width, float maxHeight)
@@ -500,9 +514,9 @@ namespace EtgMultiplayer
         private void DrawDropInfoHeaderBadges(float startX, float startY, float unit, float scale)
         {
             if (dropInfoRow == null) return;
-            for (int i = 0; i < dropInfoHeaderBadges.Count; i++)
+            for (int i = 0; i < dropInfoState.dropInfoHeaderBadges.Count; i++)
             {
-                DropInfoHeaderBadgeRect item = dropInfoHeaderBadges[i];
+                DropInfoHeaderBadgeRect item = dropInfoState.dropInfoHeaderBadges[i];
                 Rect rect = new Rect(startX + item.x, startY + item.y, item.width, item.height);
                 Color fill, border, ink;
                 DropInfoBadgeColors(item.badge.tone, dropInfoRow.qualityColor, out fill, out border, out ink);
@@ -550,14 +564,14 @@ namespace EtgMultiplayer
         private void DropInfoLayoutDetails(float contentWidth, float scale)
         {
             if (dropInfoRow == null) return;
-            if (dropInfoVisual == null) dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
-            if (dropInfoVisualLayout != null && dropInfoVisualLayout.Fits(contentWidth, scale)) return;
+            if (dropInfoState.dropInfoVisual == null) dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+            if (dropInfoState.dropInfoVisualLayout != null && dropInfoState.dropInfoVisualLayout.Fits(contentWidth, scale)) return;
             // A scrollable card measures at full width, then draws at scrollbar width every OnGUI.
-            DropInfoVisualLayout next = dropInfoPreviousLayout;
+            DropInfoVisualLayout next = dropInfoState.dropInfoPreviousLayout;
             if (next == null || !next.Fits(contentWidth, scale))
-                next = BuildDropInfoVisualLayout(dropInfoVisual, contentWidth, scale);
-            dropInfoPreviousLayout = dropInfoVisualLayout;
-            dropInfoVisualLayout = next;
+                next = BuildDropInfoVisualLayout(dropInfoState.dropInfoVisual, contentWidth, scale);
+            dropInfoState.dropInfoPreviousLayout = dropInfoState.dropInfoVisualLayout;
+            dropInfoState.dropInfoVisualLayout = next;
         }
 
         private DropInfoVisualLayout BuildDropInfoVisualLayout(DropInfoVisualModel visual, float width, float scale)
@@ -567,7 +581,7 @@ namespace EtgMultiplayer
             layout.scale = scale;
             float y = 0f;
             float sectionGap = DropInfoSectionGap * scale;
-            float headerLineHeight = DropInfoLineHeight(dropInfoSectionStyle);
+            float headerLineHeight = DropInfoLineHeight(dropInfoState.dropInfoSectionStyle);
             float headerMarginBottom = 4f * scale;
 
             // 1. 一句话简介置顶高亮条
@@ -595,14 +609,14 @@ namespace EtgMultiplayer
                 {
                     float cardPadX = 8f * scale;
                     float cardPadY = 6f * scale;
-                    float rowH = Mathf.Max(DropInfoLineHeight(dropInfoStatLabelStyle),
-                        DropInfoLineHeight(dropInfoStatPrimaryValueStyle));
+                    float rowH = Mathf.Max(DropInfoLineHeight(dropInfoState.dropInfoStatLabelStyle),
+                        DropInfoLineHeight(dropInfoState.dropInfoStatPrimaryValueStyle));
                     float rowGap = 3f * scale;
                     float innerW = Mathf.Max(40f, width - cardPadX * 2f);
                     float colGap = 14f * scale;
                     float colW = Mathf.Max(20f, (innerW - colGap) * 0.5f);
                     float gridH = PopulateStatRows(layout.primaryRows, visual.primaryStats, innerW, colW,
-                        rowH, rowGap, dropInfoStatLabelStyle, dropInfoStatPrimaryValueStyle, scale);
+                        rowH, rowGap, dropInfoState.dropInfoStatLabelStyle, dropInfoState.dropInfoStatPrimaryValueStyle, scale);
                     layout.primaryCardY = y;
                     layout.primaryCardHeight = gridH + cardPadY * 2f;
                     y += layout.primaryCardHeight;
@@ -612,14 +626,14 @@ namespace EtgMultiplayer
                 {
                     if (visual.primaryStats.Count > 0) y += 5f * scale;
                     float padX = 4f * scale;
-                    float rowH = Mathf.Max(DropInfoLineHeight(dropInfoStatLabelStyle),
-                        DropInfoLineHeight(dropInfoStatValueStyle));
+                    float rowH = Mathf.Max(DropInfoLineHeight(dropInfoState.dropInfoStatLabelStyle),
+                        DropInfoLineHeight(dropInfoState.dropInfoStatValueStyle));
                     float rowGap = 2f * scale;
                     float innerW = Mathf.Max(40f, width - padX * 2f);
                     float colGap = 14f * scale;
                     float colW = Mathf.Max(20f, (innerW - colGap) * 0.5f);
                     float gridH = PopulateStatRows(layout.secondaryRows, visual.secondaryStats, innerW, colW,
-                        rowH, rowGap, dropInfoStatLabelStyle, dropInfoStatValueStyle, scale);
+                        rowH, rowGap, dropInfoState.dropInfoStatLabelStyle, dropInfoState.dropInfoStatValueStyle, scale);
                     layout.secondaryGridY = y;
                     layout.secondaryGridHeight = gridH;
                     y += layout.secondaryGridHeight;
@@ -647,8 +661,8 @@ namespace EtgMultiplayer
                         ? MeasureDropInfoWidth(dropInfoBadgeStyle, badgeText) + 10f * scale + 6f * scale
                         : 0f;
                     float titleW = Mathf.Max(24f, innerW - badgeW);
-                    GUIStyle nameStyle = syn.active ? dropInfoSynergyActiveNameStyle : dropInfoSynergyNameStyle;
-                    GUIStyle needsStyle = syn.active ? dropInfoSynergyActiveNeedsStyle : dropInfoSynergyNeedsStyle;
+                    GUIStyle nameStyle = syn.active ? dropInfoState.dropInfoSynergyActiveNameStyle : dropInfoState.dropInfoSynergyNameStyle;
+                    GUIStyle needsStyle = syn.active ? dropInfoState.dropInfoSynergyActiveNeedsStyle : dropInfoState.dropInfoSynergyNeedsStyle;
                     string displayName = syn.name.Length > 0 ? syn.name : syn.needs;
                     string displayNeeds = syn.name.Length > 0 ? syn.needs : "";
                     float nameH = displayName.Length > 0
@@ -690,7 +704,7 @@ namespace EtgMultiplayer
                 layout.fullEntryHeaderHeight = headerLineHeight;
                 y += headerLineHeight + headerMarginBottom;
                 layout.fullEntryTextY = y;
-                layout.fullEntryTextHeight = DropInfoTextHeight(dropInfoSubStyle, visual.fullEntryText, width);
+                layout.fullEntryTextHeight = DropInfoTextHeight(dropInfoState.dropInfoSubStyle, visual.fullEntryText, width);
                 y += layout.fullEntryTextHeight;
             }
 
@@ -702,7 +716,7 @@ namespace EtgMultiplayer
                 y += 6f * scale;
                 if (!string.IsNullOrEmpty(visual.ownerNote))
                 {
-                    layout.ownerNoteHeight = DropInfoTextHeight(dropInfoOwnerNoteStyle, visual.ownerNote, width);
+                    layout.ownerNoteHeight = DropInfoTextHeight(dropInfoState.dropInfoOwnerNoteStyle, visual.ownerNote, width);
                     y += layout.ownerNoteHeight;
                 }
                 if (!string.IsNullOrEmpty(visual.itemNote))
@@ -778,31 +792,31 @@ namespace EtgMultiplayer
         private void DrawDropInfoDescription(Rect viewport, float scale)
         {
             // 先按现有高度判断要不要滚动条；滚动条占宽后由布局函数按新宽度重算。
-            float baseContentHeight = dropInfoVisualLayout != null ? dropInfoVisualLayout.totalHeight : 0f;
+            float baseContentHeight = dropInfoState.dropInfoVisualLayout != null ? dropInfoState.dropInfoVisualLayout.totalHeight : 0f;
             bool needsScrollbar = baseContentHeight > viewport.height + 1f;
             float scrollbarReserve = (DropInfoScrollbarWidth + DropInfoScrollbarGap) * scale;
             float contentWidth = Mathf.Max(1f, viewport.width - (needsScrollbar ? scrollbarReserve : 0f));
             DropInfoLayoutDetails(contentWidth, scale);
-            DropInfoVisualLayout layout = dropInfoVisualLayout;
-            DropInfoVisualModel visual = dropInfoVisual;
+            DropInfoVisualLayout layout = dropInfoState.dropInfoVisualLayout;
+            DropInfoVisualModel visual = dropInfoState.dropInfoVisual;
             float contentHeight = layout != null ? layout.totalHeight : 0f;
             bool scrolling = contentHeight > viewport.height + 1f;
-            if (!scrolling) dropInfoScroll = Vector2.zero;
+            if (!scrolling) dropInfoState.dropInfoScroll = Vector2.zero;
             if (scrolling)
             {
                 float trackWidth = DropInfoScrollbarWidth * scale;
                 Rect trackRect = new Rect(viewport.xMax - trackWidth, viewport.y, trackWidth, viewport.height);
                 if (Event.current.type == EventType.ScrollWheel && viewport.Contains(Event.current.mousePosition))
                 {
-                    dropInfoScroll.y += Event.current.delta.y * DropInfoLineHeight(dropInfoSubStyle) * 1.8f;
+                    dropInfoState.dropInfoScroll.y += Event.current.delta.y * DropInfoLineHeight(dropInfoState.dropInfoSubStyle) * 1.8f;
                     Event.current.Use();
                 }
-                dropInfoScroll.y = GUI.VerticalScrollbar(trackRect, dropInfoScroll.y, viewport.height,
-                    0f, contentHeight, dropInfoScrollTrackStyle);
-                dropInfoScroll.y = Mathf.Clamp(dropInfoScroll.y, 0f, contentHeight - viewport.height);
-                DrawDropInfoScrollbarVisual(trackRect, dropInfoScroll.y, viewport.height, contentHeight, scale);
+                dropInfoState.dropInfoScroll.y = GUI.VerticalScrollbar(trackRect, dropInfoState.dropInfoScroll.y, viewport.height,
+                    0f, contentHeight, dropInfoState.dropInfoScrollTrackStyle);
+                dropInfoState.dropInfoScroll.y = Mathf.Clamp(dropInfoState.dropInfoScroll.y, 0f, contentHeight - viewport.height);
+                DrawDropInfoScrollbarVisual(trackRect, dropInfoState.dropInfoScroll.y, viewport.height, contentHeight, scale);
             }
-            GUI.BeginScrollView(viewport, dropInfoScroll, new Rect(0f, 0f, contentWidth,
+            GUI.BeginScrollView(viewport, dropInfoState.dropInfoScroll, new Rect(0f, 0f, contentWidth,
                 contentHeight), GUIStyle.none, GUIStyle.none);
             if (layout != null && visual != null)
             {
@@ -866,14 +880,14 @@ namespace EtgMultiplayer
                     UiTheme.Frame(card, UiTheme.Line, unit);
                     DrawDropInfoStatGrid(card.x + 8f * scale, card.y + 6f * scale,
                         Mathf.Max(40f, card.width - 16f * scale), layout.primaryRows,
-                        dropInfoStatPrimaryValueStyle, false, unit, scale);
+                        dropInfoState.dropInfoStatPrimaryValueStyle, false, unit, scale);
                 }
 
                 if (layout.secondaryGridHeight > 0f && layout.secondaryRows.Count > 0)
                 {
                     DrawDropInfoStatGrid(4f * scale, layout.secondaryGridY,
                         Mathf.Max(40f, width - 8f * scale), layout.secondaryRows,
-                        dropInfoStatValueStyle, true, unit, scale);
+                        dropInfoState.dropInfoStatValueStyle, true, unit, scale);
                 }
             }
 
@@ -910,8 +924,8 @@ namespace EtgMultiplayer
                         UiSkin.ShadowLabel(pillRect, badgeText, dropInfoBadgeStyle);
                         dropInfoBadgeStyle.normal.textColor = UiTheme.BrassBright;
                     }
-                    GUIStyle nameStyle = syn.active ? dropInfoSynergyActiveNameStyle : dropInfoSynergyNameStyle;
-                    GUIStyle needsStyle = syn.active ? dropInfoSynergyActiveNeedsStyle : dropInfoSynergyNeedsStyle;
+                    GUIStyle nameStyle = syn.active ? dropInfoState.dropInfoSynergyActiveNameStyle : dropInfoState.dropInfoSynergyNameStyle;
+                    GUIStyle needsStyle = syn.active ? dropInfoState.dropInfoSynergyActiveNeedsStyle : dropInfoState.dropInfoSynergyNeedsStyle;
                     string displayName = syn.name.Length > 0 ? syn.name : syn.needs;
                     string displayNeeds = syn.name.Length > 0 ? syn.needs : "";
                     float titleW = badgeW > 0f ? Mathf.Max(24f, innerW - badgeW - 6f * scale) : innerW;
@@ -942,7 +956,7 @@ namespace EtgMultiplayer
                 DrawDropInfoSectionHeader(layout.fullEntrySectionY, width, layout.fullEntryHeaderHeight,
                     title, unit, scale);
                 UiSkin.ShadowLabel(new Rect(0f, layout.fullEntryTextY, width, layout.fullEntryTextHeight),
-                    visual.fullEntryText, dropInfoSubStyle);
+                    visual.fullEntryText, dropInfoState.dropInfoSubStyle);
             }
 
             // 5. 归属与自定义备注
@@ -953,7 +967,7 @@ namespace EtgMultiplayer
                 if (layout.ownerNoteHeight > 0f)
                 {
                     UiSkin.ShadowLabel(new Rect(0f, noteY, width, layout.ownerNoteHeight),
-                        visual.ownerNote, dropInfoOwnerNoteStyle);
+                        visual.ownerNote, dropInfoState.dropInfoOwnerNoteStyle);
                     noteY += layout.ownerNoteHeight + 3f * scale;
                 }
                 if (layout.itemNoteHeight > 0f)
@@ -968,8 +982,8 @@ namespace EtgMultiplayer
         private void DrawDropInfoSectionHeader(float y, float width, float height, string title,
             float unit, float scale)
         {
-            UiSkin.ShadowLabel(new Rect(0f, y, width, height), title, dropInfoSectionStyle);
-            float labelWidth = MeasureDropInfoWidth(dropInfoSectionStyle, title);
+            UiSkin.ShadowLabel(new Rect(0f, y, width, height), title, dropInfoState.dropInfoSectionStyle);
+            float labelWidth = MeasureDropInfoWidth(dropInfoState.dropInfoSectionStyle, title);
             float lineX = labelWidth + 8f * scale;
             if (lineX + 12f * scale < width)
             {
@@ -1016,7 +1030,7 @@ namespace EtgMultiplayer
             DropInfoStatItem item, GUIStyle valueStyle)
         {
             if (item == null) return;
-            UiSkin.ShadowLabel(new Rect(x, y, width, height), item.label, dropInfoStatLabelStyle);
+            UiSkin.ShadowLabel(new Rect(x, y, width, height), item.label, dropInfoState.dropInfoStatLabelStyle);
             if (string.IsNullOrEmpty(item.value)) return;
             Color before = valueStyle.normal.textColor;
             valueStyle.normal.textColor = DropInfoStatToneColor(item.tone);
@@ -1091,37 +1105,37 @@ namespace EtgMultiplayer
             if (!drawn)
             {
                 dropInfoRow = null;
-                dropInfoVisual = null;
-                dropInfoVisualLayout = dropInfoPreviousLayout = null;
-                dropInfoHeaderWidth = -1f;
-                dropInfoSignature = 0;
-                dropInfoLayoutScale = scale;
+                dropInfoState.dropInfoVisual = null;
+                dropInfoState.dropInfoVisualLayout = dropInfoState.dropInfoPreviousLayout = null;
+                dropInfoState.dropInfoHeaderWidth = -1f;
+                dropInfoState.dropInfoSignature = 0;
+                dropInfoState.dropInfoLayoutScale = scale;
                 return;
             }
-            if (dropInfoRow != null && dropInfoSignature == signature
-                && Mathf.Abs(dropInfoLayoutScale - scale) < 0.001f) return;
-            if (dropInfoSignature != signature)
+            if (dropInfoRow != null && dropInfoState.dropInfoSignature == signature
+                && Mathf.Abs(dropInfoState.dropInfoLayoutScale - scale) < 0.001f) return;
+            if (dropInfoState.dropInfoSignature != signature)
             {
-                dropInfoScroll = Vector2.zero;
+                dropInfoState.dropInfoScroll = Vector2.zero;
             }
-            dropInfoSignature = signature;
-            dropInfoLayoutScale = scale;
+            dropInfoState.dropInfoSignature = signature;
+            dropInfoState.dropInfoLayoutScale = scale;
             try
             {
                 // 名称按实际字宽限制；正文保留完整文本并换行。
                 float textWidth = (DropInfoPanelMaxWidth - DropInfoPanelPad * 2f
                     - DropInfoPanelIconSize - 10f) * scale;
                 dropInfoRow = BuildDropInfoRow(candidate, textWidth, scale);
-                dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
-                dropInfoVisualLayout = dropInfoPreviousLayout = null;
-                dropInfoHeaderWidth = -1f;
-                dropInfoBuilds++;
+                dropInfoState.dropInfoVisual = BuildDropInfoVisual(dropInfoRow);
+                dropInfoState.dropInfoVisualLayout = dropInfoState.dropInfoPreviousLayout = null;
+                dropInfoState.dropInfoHeaderWidth = -1f;
+                dropInfoState.dropInfoBuilds++;
             }
             catch (Exception e)
             {
                 dropInfoRow = null;
-                dropInfoVisual = null;
-                dropInfoVisualLayout = dropInfoPreviousLayout = null;
+                dropInfoState.dropInfoVisual = null;
+                dropInfoState.dropInfoVisualLayout = dropInfoState.dropInfoPreviousLayout = null;
                 LogBoth("DROP-INFO build failed: " + e.GetType().Name + " " + e.Message);
             }
         }
@@ -1412,7 +1426,7 @@ namespace EtgMultiplayer
         private string FitDropInfoText(string text, float maxWidth, float fontSize)
         {
             if (string.IsNullOrEmpty(text)) return "";
-            GUIStyle style = dropInfoNameStyle != null ? dropInfoNameStyle : dropInfoSubStyle;
+            GUIStyle style = dropInfoNameStyle != null ? dropInfoNameStyle : dropInfoState.dropInfoSubStyle;
             if (style == null || MeasureDropInfoWidth(style, text) <= maxWidth) return text;
             string ellipsis = DropInfoTextEllipsis();
             float suffix = MeasureDropInfoWidth(style, ellipsis);
@@ -1474,115 +1488,115 @@ namespace EtgMultiplayer
 
         private void EnsureDropInfoStyles(float scale)
         {
-            if (dropInfoTitleStyle != null && Mathf.Abs(dropInfoStyleScale - scale) < 0.001f
-                && dropInfoTextStyleGeneration == DropInfoTextGeneration) return;
-            dropInfoStyleScale = scale;
-            dropInfoTextStyleGeneration = DropInfoTextGeneration;
-            dropInfoHeaderWidth = -1f;
-            dropInfoVisualLayout = dropInfoPreviousLayout = null;
+            if (dropInfoState.dropInfoTitleStyle != null && Mathf.Abs(dropInfoState.dropInfoStyleScale - scale) < 0.001f
+                && dropInfoState.dropInfoTextStyleGeneration == DropInfoTextGeneration) return;
+            dropInfoState.dropInfoStyleScale = scale;
+            dropInfoState.dropInfoTextStyleGeneration = DropInfoTextGeneration;
+            dropInfoState.dropInfoHeaderWidth = -1f;
+            dropInfoState.dropInfoVisualLayout = dropInfoState.dropInfoPreviousLayout = null;
 
-            dropInfoTitleStyle = new GUIStyle(GUI.skin.label);
+            dropInfoState.dropInfoTitleStyle = new GUIStyle(GUI.skin.label);
             // 游戏自带的 IMGUI skin 把 label 的 clipping 设成了裁切（`Clip`），而位图字体的字形高度比
             // `lineHeight` 还高 ⇒ 按行高给的矩形会把小字的**下半截裁掉**。这里显式改成 `Overflow`。
-            dropInfoTitleStyle.clipping = TextClipping.Overflow;
-            dropInfoTitleStyle.wordWrap = false;
-            dropInfoTitleStyle.padding = new RectOffset(0, 0, 0, 0);
-            dropInfoTitleStyle.margin = new RectOffset(0, 0, 0, 0);
-            dropInfoTitleStyle.fontSize = Mathf.RoundToInt(14f * scale);
-            dropInfoTitleStyle.fontStyle = FontStyle.Bold;
-            dropInfoTitleStyle.normal.textColor = UiTheme.BrassBright;
+            dropInfoState.dropInfoTitleStyle.clipping = TextClipping.Overflow;
+            dropInfoState.dropInfoTitleStyle.wordWrap = false;
+            dropInfoState.dropInfoTitleStyle.padding = new RectOffset(0, 0, 0, 0);
+            dropInfoState.dropInfoTitleStyle.margin = new RectOffset(0, 0, 0, 0);
+            dropInfoState.dropInfoTitleStyle.fontSize = Mathf.RoundToInt(14f * scale);
+            dropInfoState.dropInfoTitleStyle.fontStyle = FontStyle.Bold;
+            dropInfoState.dropInfoTitleStyle.normal.textColor = UiTheme.BrassBright;
 
-            dropInfoNameStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoNameStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
             dropInfoNameStyle.fontSize = Mathf.RoundToInt(16f * scale);
             dropInfoNameStyle.fontStyle = FontStyle.Bold;
             dropInfoNameStyle.wordWrap = true;
             dropInfoNameStyle.alignment = TextAnchor.UpperLeft;
 
-            dropInfoQualityStyle = new GUIStyle(dropInfoTitleStyle);
-            dropInfoQualityStyle.fontSize = Mathf.RoundToInt(12f * scale);
-            dropInfoQualityStyle.fontStyle = FontStyle.Normal;
-            dropInfoQualityStyle.alignment = TextAnchor.UpperLeft;
+            dropInfoState.dropInfoQualityStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
+            dropInfoState.dropInfoQualityStyle.fontSize = Mathf.RoundToInt(12f * scale);
+            dropInfoState.dropInfoQualityStyle.fontStyle = FontStyle.Normal;
+            dropInfoState.dropInfoQualityStyle.alignment = TextAnchor.UpperLeft;
 
-            dropInfoBadgeStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoBadgeStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
             dropInfoBadgeStyle.fontSize = Mathf.RoundToInt(11f * scale);
             dropInfoBadgeStyle.fontStyle = FontStyle.Bold;
             dropInfoBadgeStyle.alignment = TextAnchor.MiddleCenter;
             dropInfoBadgeStyle.normal.textColor = UiTheme.BrassBright;
 
-            dropInfoSectionStyle = new GUIStyle(dropInfoTitleStyle);
-            dropInfoSectionStyle.fontSize = Mathf.RoundToInt(11f * scale);
-            dropInfoSectionStyle.fontStyle = FontStyle.Bold;
-            dropInfoSectionStyle.alignment = TextAnchor.MiddleLeft;
-            dropInfoSectionStyle.normal.textColor = UiTheme.Brass;
+            dropInfoState.dropInfoSectionStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
+            dropInfoState.dropInfoSectionStyle.fontSize = Mathf.RoundToInt(11f * scale);
+            dropInfoState.dropInfoSectionStyle.fontStyle = FontStyle.Bold;
+            dropInfoState.dropInfoSectionStyle.alignment = TextAnchor.MiddleLeft;
+            dropInfoState.dropInfoSectionStyle.normal.textColor = UiTheme.Brass;
 
-            dropInfoSummaryStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoSummaryStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
             dropInfoSummaryStyle.fontSize = Mathf.RoundToInt(13f * scale);
             dropInfoSummaryStyle.fontStyle = FontStyle.Normal;
             dropInfoSummaryStyle.wordWrap = true;
             dropInfoSummaryStyle.alignment = TextAnchor.UpperLeft;
             dropInfoSummaryStyle.normal.textColor = UiTheme.Ink;
 
-            dropInfoStatLabelStyle = new GUIStyle(dropInfoTitleStyle);
-            dropInfoStatLabelStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
-            dropInfoStatLabelStyle.fontStyle = FontStyle.Normal;
-            dropInfoStatLabelStyle.alignment = TextAnchor.MiddleLeft;
-            dropInfoStatLabelStyle.normal.textColor = UiTheme.Muted;
+            dropInfoState.dropInfoStatLabelStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
+            dropInfoState.dropInfoStatLabelStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
+            dropInfoState.dropInfoStatLabelStyle.fontStyle = FontStyle.Normal;
+            dropInfoState.dropInfoStatLabelStyle.alignment = TextAnchor.MiddleLeft;
+            dropInfoState.dropInfoStatLabelStyle.normal.textColor = UiTheme.Muted;
 
-            dropInfoStatValueStyle = new GUIStyle(dropInfoTitleStyle);
-            dropInfoStatValueStyle.fontSize = Mathf.RoundToInt(12f * scale);
-            dropInfoStatValueStyle.fontStyle = FontStyle.Bold;
-            dropInfoStatValueStyle.alignment = TextAnchor.MiddleRight;
-            dropInfoStatValueStyle.normal.textColor = UiTheme.Ink;
+            dropInfoState.dropInfoStatValueStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
+            dropInfoState.dropInfoStatValueStyle.fontSize = Mathf.RoundToInt(12f * scale);
+            dropInfoState.dropInfoStatValueStyle.fontStyle = FontStyle.Bold;
+            dropInfoState.dropInfoStatValueStyle.alignment = TextAnchor.MiddleRight;
+            dropInfoState.dropInfoStatValueStyle.normal.textColor = UiTheme.Ink;
 
-            dropInfoStatPrimaryValueStyle = new GUIStyle(dropInfoStatValueStyle);
-            dropInfoStatPrimaryValueStyle.fontSize = Mathf.RoundToInt(13f * scale);
+            dropInfoState.dropInfoStatPrimaryValueStyle = new GUIStyle(dropInfoState.dropInfoStatValueStyle);
+            dropInfoState.dropInfoStatPrimaryValueStyle.fontSize = Mathf.RoundToInt(13f * scale);
 
-            dropInfoSynergyNameStyle = new GUIStyle(dropInfoSummaryStyle);
-            dropInfoSynergyNameStyle.fontSize = Mathf.RoundToInt(12.5f * scale);
-            dropInfoSynergyNameStyle.fontStyle = FontStyle.Bold;
-            dropInfoSynergyNameStyle.normal.textColor = UiTheme.Sky;
+            dropInfoState.dropInfoSynergyNameStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoState.dropInfoSynergyNameStyle.fontSize = Mathf.RoundToInt(12.5f * scale);
+            dropInfoState.dropInfoSynergyNameStyle.fontStyle = FontStyle.Bold;
+            dropInfoState.dropInfoSynergyNameStyle.normal.textColor = UiTheme.Sky;
 
-            dropInfoSynergyNeedsStyle = new GUIStyle(dropInfoSummaryStyle);
-            dropInfoSynergyNeedsStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
-            dropInfoSynergyNeedsStyle.fontStyle = FontStyle.Normal;
-            dropInfoSynergyNeedsStyle.normal.textColor = UiTheme.Muted;
+            dropInfoState.dropInfoSynergyNeedsStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoState.dropInfoSynergyNeedsStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
+            dropInfoState.dropInfoSynergyNeedsStyle.fontStyle = FontStyle.Normal;
+            dropInfoState.dropInfoSynergyNeedsStyle.normal.textColor = UiTheme.Muted;
 
-            dropInfoSynergyActiveNameStyle = new GUIStyle(dropInfoSynergyNameStyle);
-            dropInfoSynergyActiveNameStyle.normal.textColor = UiTheme.Mint;
+            dropInfoState.dropInfoSynergyActiveNameStyle = new GUIStyle(dropInfoState.dropInfoSynergyNameStyle);
+            dropInfoState.dropInfoSynergyActiveNameStyle.normal.textColor = UiTheme.Mint;
 
-            dropInfoSynergyActiveNeedsStyle = new GUIStyle(dropInfoSynergyNeedsStyle);
-            dropInfoSynergyActiveNeedsStyle.normal.textColor = UiTheme.Ink;
+            dropInfoState.dropInfoSynergyActiveNeedsStyle = new GUIStyle(dropInfoState.dropInfoSynergyNeedsStyle);
+            dropInfoState.dropInfoSynergyActiveNeedsStyle.normal.textColor = UiTheme.Ink;
 
-            dropInfoSubStyle = new GUIStyle(dropInfoSummaryStyle);
-            dropInfoSubStyle.fontSize = Mathf.RoundToInt(12.5f * scale);
-            dropInfoSubStyle.normal.textColor = UiTheme.WithAlpha(UiTheme.Ink, 0.92f);
+            dropInfoState.dropInfoSubStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoState.dropInfoSubStyle.fontSize = Mathf.RoundToInt(12.5f * scale);
+            dropInfoState.dropInfoSubStyle.normal.textColor = UiTheme.WithAlpha(UiTheme.Ink, 0.92f);
 
             dropInfoHintStyle = new GUIStyle(dropInfoSummaryStyle);
             dropInfoHintStyle.fontSize = Mathf.RoundToInt(11.5f * scale);
             dropInfoHintStyle.normal.textColor = UiTheme.Brass;
 
-            dropInfoOwnerNoteStyle = new GUIStyle(dropInfoHintStyle);
-            dropInfoOwnerNoteStyle.normal.textColor = UiTheme.Sky;
+            dropInfoState.dropInfoOwnerNoteStyle = new GUIStyle(dropInfoHintStyle);
+            dropInfoState.dropInfoOwnerNoteStyle.normal.textColor = UiTheme.Sky;
 
-            dropInfoScrollCueStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoScrollCueStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
             dropInfoScrollCueStyle.fontSize = Mathf.RoundToInt(11f * scale);
             dropInfoScrollCueStyle.fontStyle = FontStyle.Bold;
             dropInfoScrollCueStyle.alignment = TextAnchor.MiddleCenter;
             dropInfoScrollCueStyle.normal.textColor = UiTheme.Brass;
 
-            dropInfoShareStyle = new GUIStyle(dropInfoSummaryStyle);
-            dropInfoShareStyle.fontSize = Mathf.RoundToInt(12f * scale);
-            dropInfoShareStyle.fontStyle = FontStyle.Bold;
-            dropInfoShareStyle.alignment = TextAnchor.MiddleLeft;
-            dropInfoShareStyle.normal.textColor = UiTheme.BrassBright;
+            dropInfoState.dropInfoShareStyle = new GUIStyle(dropInfoSummaryStyle);
+            dropInfoState.dropInfoShareStyle.fontSize = Mathf.RoundToInt(12f * scale);
+            dropInfoState.dropInfoShareStyle.fontStyle = FontStyle.Bold;
+            dropInfoState.dropInfoShareStyle.alignment = TextAnchor.MiddleLeft;
+            dropInfoState.dropInfoShareStyle.normal.textColor = UiTheme.BrassBright;
 
-            dropInfoIconFallbackStyle = new GUIStyle(dropInfoTitleStyle);
+            dropInfoIconFallbackStyle = new GUIStyle(dropInfoState.dropInfoTitleStyle);
             dropInfoIconFallbackStyle.fontSize = Mathf.RoundToInt(12f * scale);
             dropInfoIconFallbackStyle.alignment = TextAnchor.MiddleCenter;
 
-            dropInfoScrollTrackStyle = new GUIStyle();
-            dropInfoScrollTrackStyle.name = "etgDropInfoScroll";
-            dropInfoScrollTrackStyle.fixedWidth = DropInfoScrollbarWidth * scale;
+            dropInfoState.dropInfoScrollTrackStyle = new GUIStyle();
+            dropInfoState.dropInfoScrollTrackStyle.name = "etgDropInfoScroll";
+            dropInfoState.dropInfoScrollTrackStyle.fixedWidth = DropInfoScrollbarWidth * scale;
         }
 
         // 只解析选中展示 sprite 的资源对，复用结算页原生 mesh 渲染；当前资源最多缓存一张。
@@ -1603,7 +1617,7 @@ namespace EtgMultiplayer
                 }
             }
             catch (Exception) { }
-            dropInfoIconMissing++;
+            dropInfoState.dropInfoIconMissing++;
             Color slot = GUI.color;
             GUI.color = new Color(0.06f, 0.06f, 0.10f, 0.9f);
             GUI.DrawTexture(cell, Texture2D.whiteTexture);
@@ -1620,26 +1634,26 @@ namespace EtgMultiplayer
 
         private SettlementIcon DropInfoIcon(DropInfoRow row)
         {
-            if (dropInfoIconCollection != row.collection || dropInfoIconSpriteId != row.spriteId)
+            if (dropInfoState.dropInfoIconCollection != row.collection || dropInfoState.dropInfoIconSpriteId != row.spriteId)
             {
                 ClearDropInfoIcon();
-                dropInfoIconCollection = row.collection;
-                dropInfoIconSpriteId = row.spriteId;
+                dropInfoState.dropInfoIconCollection = row.collection;
+                dropInfoState.dropInfoIconSpriteId = row.spriteId;
             }
-            if (dropInfoIconResolved) return dropInfoCurrentIcon;
+            if (dropInfoState.dropInfoIconResolved) return dropInfoState.dropInfoCurrentIcon;
             // 缺失也缓存：只要选中资源对不变，不每帧重试离屏渲染。
-            dropInfoCurrentIcon = ResolveCollectionIcon(row.collection, row.spriteId);
-            dropInfoIconResolved = true;
-            return dropInfoCurrentIcon;
+            dropInfoState.dropInfoCurrentIcon = ResolveCollectionIcon(row.collection, row.spriteId);
+            dropInfoState.dropInfoIconResolved = true;
+            return dropInfoState.dropInfoCurrentIcon;
         }
 
         private void ClearDropInfoIcon()
         {
-            DestroySettlementTexture(dropInfoCurrentIcon);
-            dropInfoCurrentIcon = null;
-            dropInfoIconCollection = null;
-            dropInfoIconSpriteId = -1;
-            dropInfoIconResolved = false;
+            DestroySettlementTexture(dropInfoState.dropInfoCurrentIcon);
+            dropInfoState.dropInfoCurrentIcon = null;
+            dropInfoState.dropInfoIconCollection = null;
+            dropInfoState.dropInfoIconSpriteId = -1;
+            dropInfoState.dropInfoIconResolved = false;
         }
 
         private static Rect FitDropInfoIcon(Rect cell, SettlementIcon icon)
@@ -1675,8 +1689,8 @@ namespace EtgMultiplayer
         {
             if (!verboseLogs) return;
             float now = Time.unscaledTime;
-            if (dropInfoLogAt > 0f && now < dropInfoLogAt) return;
-            dropInfoLogAt = now + DropInfoLogInterval;
+            if (dropInfoState.dropInfoLogAt > 0f && now < dropInfoState.dropInfoLogAt) return;
+            dropInfoState.dropInfoLogAt = now + DropInfoLogInterval;
             LogBoth("DROP-INFO win=" + DropInfoLogInterval.ToString("F0") + "s"
                 + " rows=" + (dropInfoRow != null && dropInfoRectW > 0 ? 1 : 0)
                 + " name=" + (dropInfoRow != null ? dropInfoRow.name : "-")
@@ -1687,9 +1701,9 @@ namespace EtgMultiplayer
                 + dropInfoRectW + "x" + dropInfoRectH
                 + " screen=" + dropInfoScreenW + "x" + dropInfoScreenH
                 + " scale=" + dropInfoRectScale.ToString("F3")
-                + " builds=" + dropInfoBuilds
-                + " draws=" + dropInfoDraws
-                + " iconMiss=" + dropInfoIconMissing
+                + " builds=" + dropInfoState.dropInfoBuilds
+                + " draws=" + dropInfoState.dropInfoDraws
+                + " iconMiss=" + dropInfoState.dropInfoIconMissing
                 + " text=" + DropInfoTextSource()
                 + " textFail=" + DropInfoTextFailures);
         }

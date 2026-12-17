@@ -30,21 +30,29 @@ namespace EtgMultiplayer
         private const string DisplacerFadeProperty = "_DisplacerFade";
         private const string DisplacerOutlineKeyword = "EXCLUDE_INTERIOR";
 
-        private readonly List<EnemyFormWire.Record> enemyFormBatch = new List<EnemyFormWire.Record>();
-        private readonly Dictionary<int, EnemyFormWire.Record> enemyFormLastSent = new Dictionary<int, EnemyFormWire.Record>();
-        private readonly Dictionary<int, byte> enemyFormSeqSeen = new Dictionary<int, byte>();
-        private readonly List<int> enemyFormScratchIds = new List<int>();
-        private readonly HashSet<int> enemyFormSkipped = new HashSet<int>();
-        private readonly Dictionary<int, Material> enemyFormDisplacerOutlineMaterials = new Dictionary<int, Material>();
-        private float enemyFormNextAt;
-        private float enemyFormRefreshAt;
-        private long enemyFormSent, enemyFormReceived, enemyFormApplied, enemyFormUnknown, enemyFormInvalid;
+        private sealed class EnemyFormState
+        {
+            public readonly List<EnemyFormWire.Record> Batch = new List<EnemyFormWire.Record>();
+            public readonly Dictionary<int, EnemyFormWire.Record> LastSent = new Dictionary<int, EnemyFormWire.Record>();
+            public readonly Dictionary<int, byte> SeqSeen = new Dictionary<int, byte>();
+            public readonly List<int> ScratchIds = new List<int>();
+            public readonly HashSet<int> Skipped = new HashSet<int>();
+            public readonly Dictionary<int, Material> DisplacerOutlineMaterials = new Dictionary<int, Material>();
+            public float NextAt;
+            public float RefreshAt;
+            public long Sent, Received, Applied, Unknown, Invalid;
+            public int TraceLines;
+
+            public long LoggedRecv = -1, LoggedApplied = -1;
+            public int ClientLogFrame;
+        }
+
+        private readonly EnemyFormState enemyFormState = new EnemyFormState();
         private int enemyFormLogLines;
         // #371 逐项判据的只读证据出口：`ETGM_ENEMY_FORM_TRACE=1` 时按记录打一行
         // 「谁 / 哪个适配器 / 哪个状态 / 哪些标志 / seq / 同机毫秒」。默认关闭，不改变发送与接收行为；
         // 主机的行是「提交给编码器的采样事实」，客机的行是「这一条真正被应用之后的状态」。
         private static int enemyFormTraceMode = -1;
-        private int enemyFormTraceLines;
 
         private static bool EnemyFormTraceAll()
         {
@@ -60,7 +68,7 @@ namespace EtgMultiplayer
 
         private void EnemyFormTrace(string line)
         {
-            enemyFormTraceLines++;
+            enemyFormState.TraceLines++;
             LogBoth("[enemy-form] " + line);
         }
 
@@ -314,16 +322,16 @@ namespace EtgMultiplayer
         {
             if (!hosting || !sessionStarted) return;
             float now = Time.unscaledTime;
-            if (now < enemyFormNextAt) return;
-            enemyFormNextAt = now + EnemyFormSendInterval;
-            bool refresh = now >= enemyFormRefreshAt;
-            if (refresh) enemyFormRefreshAt = now + EnemyFormRefreshInterval;
-            enemyFormBatch.Clear();
-            enemyFormScratchIds.Clear();
-            foreach (KeyValuePair<int, EnemyState> kv in enemyStates) enemyFormScratchIds.Add(kv.Key);
-            for (int i = 0; i < enemyFormScratchIds.Count; i++)
+            if (now < enemyFormState.NextAt) return;
+            enemyFormState.NextAt = now + EnemyFormSendInterval;
+            bool refresh = now >= enemyFormState.RefreshAt;
+            if (refresh) enemyFormState.RefreshAt = now + EnemyFormRefreshInterval;
+            enemyFormState.Batch.Clear();
+            enemyFormState.ScratchIds.Clear();
+            foreach (KeyValuePair<int, EnemyState> kv in enemyStates) enemyFormState.ScratchIds.Add(kv.Key);
+            for (int i = 0; i < enemyFormState.ScratchIds.Count; i++)
             {
-                int id = enemyFormScratchIds[i];
+                int id = enemyFormState.ScratchIds[i];
                 EnemyState state;
                 if (!enemyStates.TryGetValue(id, out state) || state == null || state.actor == null) continue;
                 byte adapter, formState, flags, shadowAlpha = 0;
@@ -335,21 +343,21 @@ namespace EtgMultiplayer
                 }
                 else if (!ReadEnemyForm(state, out adapter, out formState, out flags))
                 {
-                    if (EnemyFormTraceAll() && enemyFormSkipped.Add(id))
+                    if (EnemyFormTraceAll() && enemyFormState.Skipped.Add(id))
                         EnemyFormTrace("skip id=" + id + " guid=" + EnemyFormGuid(state.actor)
                             + " reason=" + EnemyFormSkipReason(state.actor) + " tc=" + EnemyFormClock());
                     continue;
                 }
                 if (!EnemyFormWire.StateKnown(adapter, formState))
                 {
-                    if (EnemyFormTraceAll() && enemyFormSkipped.Add(id))
+                    if (EnemyFormTraceAll() && enemyFormState.Skipped.Add(id))
                         EnemyFormTrace("skip id=" + id + " guid=" + EnemyFormGuid(state.actor)
                             + " reason=state-unknown adapter=" + adapter + " state=" + formState
                             + " tc=" + EnemyFormClock());
                     continue;
                 }
                 EnemyFormWire.Record last;
-                bool changed = !enemyFormLastSent.TryGetValue(id, out last) || last.adapter != adapter
+                bool changed = !enemyFormState.LastSent.TryGetValue(id, out last) || last.adapter != adapter
                     || last.state != formState || last.flags != flags || last.shadowAlpha != shadowAlpha;
                 if (!changed && !refresh) continue;
                 byte seq = last.seq;
@@ -361,13 +369,13 @@ namespace EtgMultiplayer
                 record.flags = flags;
                 record.seq = seq;
                 record.shadowAlpha = shadowAlpha;
-                enemyFormLastSent[id] = record;
-                if (EnemyFormTraceAll() || (verboseLogs && enemyFormTraceLines < 512))
+                enemyFormState.LastSent[id] = record;
+                if (EnemyFormTraceAll() || (verboseLogs && enemyFormState.TraceLines < 512))
                     EnemyFormTrace("tx id=" + id + " guid=" + EnemyFormGuid(state.actor)
                         + " adapter=" + EnemyFormWire.AdapterName(adapter) + "(" + adapter + ")"
                         + " state=" + formState + " flags=" + flags + " seq=" + seq + " tc=" + EnemyFormClock());
-                enemyFormBatch.Add(record);
-                if (enemyFormBatch.Count >= EnemyFormMaxRecords) FlushEnemyForm();
+                enemyFormState.Batch.Add(record);
+                if (enemyFormState.Batch.Count >= EnemyFormMaxRecords) FlushEnemyForm();
             }
             FlushEnemyForm();
         }
@@ -391,10 +399,10 @@ namespace EtgMultiplayer
 
         private void FlushEnemyForm()
         {
-            if (enemyFormBatch.Count == 0) return;
-            int queued = enemyFormBatch.Count;
-            IList<EnemyFormWire.Record> snapshot = enemyFormBatch;
-            if (queued > EnemyFormWire.MaxRecords) snapshot = enemyFormBatch.ToArray();
+            if (enemyFormState.Batch.Count == 0) return;
+            int queued = enemyFormState.Batch.Count;
+            IList<EnemyFormWire.Record> snapshot = enemyFormState.Batch;
+            if (queued > EnemyFormWire.MaxRecords) snapshot = enemyFormState.Batch.ToArray();
             int start = 0;
             while (start < queued)
             {
@@ -402,10 +410,10 @@ namespace EtgMultiplayer
                 byte[] packet = EnemyFormWire.BuildBatch(ProtocolRevision, snapshot, start, count);
                 if (packet == null) { start++; continue; }
                 if (!BroadcastWorldPacket(packet)) break;
-                enemyFormSent += count;
+                enemyFormState.Sent += count;
                 start += count;
             }
-            enemyFormBatch.Clear();
+            enemyFormState.Batch.Clear();
         }
 
         // ---- 客机 ------------------------------------------------------------------------------
@@ -413,22 +421,22 @@ namespace EtgMultiplayer
         private void HandleEnemyForm(byte[] data)
         {
             if (!IsClient) return;
-            if (!EnemyFormWire.Valid(data, ProtocolRevision)) { enemyFormInvalid++; return; }
+            if (!EnemyFormWire.Valid(data, ProtocolRevision)) { enemyFormState.Invalid++; return; }
             int count = data[5];
             for (int i = 0; i < count; i++)
             {
                 EnemyFormWire.Record record;
-                if (!EnemyFormWire.TryRead(data, i, out record)) { enemyFormInvalid++; continue; }
-                enemyFormReceived++;
-                if (!EnemyFormWire.StateKnown(record.adapter, record.state)) { enemyFormUnknown++; continue; }
+                if (!EnemyFormWire.TryRead(data, i, out record)) { enemyFormState.Invalid++; continue; }
+                enemyFormState.Received++;
+                if (!EnemyFormWire.StateKnown(record.adapter, record.state)) { enemyFormState.Unknown++; continue; }
                 EnemyState state;
                 if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
                 {
-                    enemyFormUnknown++;
+                    enemyFormState.Unknown++;
                     continue;
                 }
                 byte previous;
-                if (enemyFormSeqSeen.TryGetValue(record.id, out previous))
+                if (enemyFormState.SeqSeen.TryGetValue(record.id, out previous))
                 {
                     int delta = record.seq - previous;
                     if (delta < 0) delta += 255;
@@ -472,9 +480,9 @@ namespace EtgMultiplayer
                         TrackClientGunjurerSpin(record.id, enemy);
                     }
                 }
-                enemyFormApplied++;
-                enemyFormSeqSeen[record.id] = record.seq;
-                if (EnemyFormTraceAll() || (verboseLogs && enemyFormTraceLines < 512))
+                enemyFormState.Applied++;
+                enemyFormState.SeqSeen[record.id] = record.seq;
+                if (EnemyFormTraceAll() || (verboseLogs && enemyFormState.TraceLines < 512))
                     EnemyFormTrace("rx id=" + record.id + " guid=" + EnemyFormGuid(actor)
                         + " adapter=" + EnemyFormWire.AdapterName(record.adapter) + "(" + record.adapter + ")"
                         + " state=" + record.state + " flags=" + record.flags + " seq=" + record.seq
@@ -484,7 +492,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                enemyFormInvalid++;
+                enemyFormState.Invalid++;
                 if (enemyFormLogLines < 8)
                 {
                     enemyFormLogLines++;
@@ -517,17 +525,17 @@ namespace EtgMultiplayer
             }
             if (!outlined)
             {
-                enemyFormDisplacerOutlineMaterials.Remove(actor.GetInstanceID());
+                enemyFormState.DisplacerOutlineMaterials.Remove(actor.GetInstanceID());
                 return;
             }
             int instanceId = actor.GetInstanceID();
             Material previousOutline;
-            if (outline == null || (enemyFormDisplacerOutlineMaterials.TryGetValue(instanceId, out previousOutline)
+            if (outline == null || (enemyFormState.DisplacerOutlineMaterials.TryGetValue(instanceId, out previousOutline)
                 && object.ReferenceEquals(previousOutline, outline))) return;
             outline.SetColor("_OverrideColor", new Color(0f, 11f, 33f, 1f));
             outline.EnableKeyword(DisplacerOutlineKeyword);
             outline.DisableKeyword("INCLUDE_INTERIOR");
-            enemyFormDisplacerOutlineMaterials[instanceId] = outline;
+            enemyFormState.DisplacerOutlineMaterials[instanceId] = outline;
         }
 
         // 与 `EnemyVfxClock` 同一时钟（系统启动毫秒数），夹具与分析器用同一把尺子配对两端。
@@ -539,22 +547,19 @@ namespace EtgMultiplayer
             catch (Exception) { return "-"; }
         }
 
-        private long enemyFormLoggedRecv = -1, enemyFormLoggedApplied = -1;
-        private int enemyFormClientLogFrame;
-
         // 客机侧读数（#370 踩过的坑：只写主机计数，客机端就只能证明「跑完」）：计数器一变就打一行，
         // 时标与夹具同源（Environment.TickCount），分析器才能按主机 ROSTER-KILL 窗口归到每个 GUID。
         private void LogEnemyFormClient()
         {
             if (!IsClient || (!verboseLogs && !EnemyFormTraceAll())) return;
-            if (enemyFormReceived == enemyFormLoggedRecv && enemyFormApplied == enemyFormLoggedApplied) return;
-            if (Time.frameCount - enemyFormClientLogFrame < 15 && enemyFormLoggedRecv >= 0) return;
-            enemyFormClientLogFrame = Time.frameCount;
-            enemyFormLoggedRecv = enemyFormReceived;
-            enemyFormLoggedApplied = enemyFormApplied;
+            if (enemyFormState.Received == enemyFormState.LoggedRecv && enemyFormState.Applied == enemyFormState.LoggedApplied) return;
+            if (Time.frameCount - enemyFormState.ClientLogFrame < 15 && enemyFormState.LoggedRecv >= 0) return;
+            enemyFormState.ClientLogFrame = Time.frameCount;
+            enemyFormState.LoggedRecv = enemyFormState.Received;
+            enemyFormState.LoggedApplied = enemyFormState.Applied;
             LogBoth("FORM-CLIENT tc=" + unchecked((uint)Environment.TickCount)
-                + " recv=" + enemyFormReceived + " applied=" + enemyFormApplied
-                + " unknown=" + enemyFormUnknown + " invalid=" + enemyFormInvalid);
+                + " recv=" + enemyFormState.Received + " applied=" + enemyFormState.Applied
+                + " unknown=" + enemyFormState.Unknown + " invalid=" + enemyFormState.Invalid);
         }
 
         private void TickEnemyFormClient()
@@ -564,31 +569,31 @@ namespace EtgMultiplayer
 
         private void ClearEnemyForm()
         {
-            enemyFormBatch.Clear();
-            enemyFormLastSent.Clear();
-            enemyFormSeqSeen.Clear();
-            enemyFormScratchIds.Clear();
-            enemyFormSkipped.Clear();
-            enemyFormDisplacerOutlineMaterials.Clear();
-            enemyFormNextAt = 0f;
-            enemyFormRefreshAt = 0f;
+            enemyFormState.Batch.Clear();
+            enemyFormState.LastSent.Clear();
+            enemyFormState.SeqSeen.Clear();
+            enemyFormState.ScratchIds.Clear();
+            enemyFormState.Skipped.Clear();
+            enemyFormState.DisplacerOutlineMaterials.Clear();
+            enemyFormState.NextAt = 0f;
+            enemyFormState.RefreshAt = 0f;
         }
 
         // 只读证据出口（原生夹具读；不改变发送/接收行为）。
-        public static long EnemyFormSent { get { return Instance == null ? 0 : Instance.enemyFormSent; } }
-        public static long EnemyFormReceived { get { return Instance == null ? 0 : Instance.enemyFormReceived; } }
-        public static long EnemyFormApplied { get { return Instance == null ? 0 : Instance.enemyFormApplied; } }
-        public static long EnemyFormUnknown { get { return Instance == null ? 0 : Instance.enemyFormUnknown; } }
-        public static long EnemyFormInvalid { get { return Instance == null ? 0 : Instance.enemyFormInvalid; } }
+        public static long EnemyFormSent { get { return Instance == null ? 0 : Instance.enemyFormState.Sent; } }
+        public static long EnemyFormReceived { get { return Instance == null ? 0 : Instance.enemyFormState.Received; } }
+        public static long EnemyFormApplied { get { return Instance == null ? 0 : Instance.enemyFormState.Applied; } }
+        public static long EnemyFormUnknown { get { return Instance == null ? 0 : Instance.enemyFormState.Unknown; } }
+        public static long EnemyFormInvalid { get { return Instance == null ? 0 : Instance.enemyFormState.Invalid; } }
 
         private void LogEnemyForm()
         {
             if (enemyFormLogLines >= 16) return;
-            if (enemyFormSent == 0 && enemyFormReceived == 0) return;
+            if (enemyFormState.Sent == 0 && enemyFormState.Received == 0) return;
             enemyFormLogLines++;
-            LogBoth("FORM sent=" + enemyFormSent + " recv=" + enemyFormReceived
-                + " applied=" + enemyFormApplied + " unknown=" + enemyFormUnknown
-                + " invalid=" + enemyFormInvalid);
+            LogBoth("FORM sent=" + enemyFormState.Sent + " recv=" + enemyFormState.Received
+                + " applied=" + enemyFormState.Applied + " unknown=" + enemyFormState.Unknown
+                + " invalid=" + enemyFormState.Invalid);
         }
     }
 }

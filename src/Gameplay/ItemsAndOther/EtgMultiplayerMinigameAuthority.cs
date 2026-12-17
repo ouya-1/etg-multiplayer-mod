@@ -12,25 +12,53 @@ namespace EtgMultiplayer
         private const string MinigameInput = "etgm-minigame";
         private const int MinigameActionCount = 7;
         private readonly MinigameAuthorityState minigameAuthority = new MinigameAuthorityState();
-        private readonly List<byte> minigameConnected = new List<byte>();
+        private sealed class MinigameRuntimeState
+        {
+            internal readonly List<byte> minigameConnected = new List<byte>();
+            internal PunchoutController minigamePunchout;
+            internal PunchoutAIActor minigameOpponent;
+            internal dfLabel minigameResultLabel;
+            internal float minigameResultTimer;
+            internal byte minigameOpponentPhase;
+            internal int minigameObservedPhase;
+            internal uint minigameSequence;
+            internal float minigameStateTimer;
+            internal bool minigameTerminalSent;
+            internal MinigameOutcome minigamePendingOutcome;
+            internal byte minigameTerminalOutcome;
+            internal byte minigameTerminalWinner;
+            internal byte minigameTerminalKeys;
+            internal int[] minigameTerminalRewards;
+            internal bool minigameHooksInstalled;
+            internal readonly List<tk2dSpriteCollectionData> minigameCollections =
+                new List<tk2dSpriteCollectionData>();
+            internal readonly Dictionary<uint, tk2dSpriteCollectionData> minigameCollectionMap =
+                new Dictionary<uint, tk2dSpriteCollectionData>();
+            internal float minigameCollectionRefresh;
+            internal bool minigameSourceCollected;
+            internal GameObject minigameSourcePrefab;
+            internal readonly ParallelPunchoutState parallelPunchoutState = new ParallelPunchoutState();
+            internal byte parallelPunchoutSessionCounter;
+            internal byte parallelPunchoutStartFlags;
+            internal float parallelPunchoutStartResendTimer;
+            internal float parallelPunchoutSyncTimer;
+            internal bool parallelPunchoutPitfallHeld;
+            internal bool parallelPunchoutSpawningOutcome;
+            internal bool parallelPunchoutPostFightSpawned;
+            internal bool parallelPunchoutClientFinished;
+            internal ParallelPunchoutReport parallelPunchoutClientFinalReport;
+            internal byte parallelPunchoutSettledSessionId;
+            internal bool parallelPunchoutHasLastTerminal;
+            internal ParallelPunchoutTerminal parallelPunchoutLastTerminal;
+            internal readonly float[] parallelPunchoutTerminalRetryAt = new float[MinigameAuthorityWire.MaxSlots];
+            internal ParallelPunchoutStatus parallelPunchoutLastStatus;
+            internal dfLabel parallelWaitingLabel;
+        }
+
+        private readonly MinigameRuntimeState minigameRuntime = new MinigameRuntimeState();
         private readonly bool[] minigamePressed = new bool[MinigameActionCount];
-        private PunchoutController minigamePunchout;
-        private PunchoutAIActor minigameOpponent;
-        private dfLabel minigameResultLabel;
-        private float minigameResultTimer;
-        private byte minigameOpponentPhase;
-        private int minigameObservedPhase;
         private byte minigameActionSlot;
         private byte minigameActionRound;
-        private uint minigameSequence;
-        private float minigameStateTimer;
-        private bool minigameTerminalSent;
-        private MinigameOutcome minigamePendingOutcome;
-        private byte minigameTerminalOutcome;
-        private byte minigameTerminalWinner;
-        private byte minigameTerminalKeys;
-        private int[] minigameTerminalRewards;
-        private bool minigameHooksInstalled;
         private sealed class PunchoutPart
         {
             public GameObject root;
@@ -60,34 +88,11 @@ namespace EtgMultiplayer
         }
 
         private PunchoutView minigameView;
-        private readonly List<tk2dSpriteCollectionData> minigameCollections =
-            new List<tk2dSpriteCollectionData>();
-        private readonly Dictionary<uint, tk2dSpriteCollectionData> minigameCollectionMap =
-            new Dictionary<uint, tk2dSpriteCollectionData>();
-        private float minigameCollectionRefresh;
-        private bool minigameSourceCollected;
-        private GameObject minigameSourcePrefab;
 
         private bool parallelPunchoutMode = true;
-        private readonly ParallelPunchoutState parallelPunchoutState = new ParallelPunchoutState();
         private PunchoutController parallelPunchoutLocal;
         private MinigameOutcome parallelPunchoutPendingOutcome;
-        private byte parallelPunchoutSessionCounter;
         private byte parallelPunchoutActiveSessionId;
-        private byte parallelPunchoutStartFlags;
-        private float parallelPunchoutStartResendTimer;
-        private float parallelPunchoutSyncTimer;
-        private bool parallelPunchoutPitfallHeld;
-        private bool parallelPunchoutSpawningOutcome;
-        private bool parallelPunchoutPostFightSpawned;
-        private bool parallelPunchoutClientFinished;
-        private ParallelPunchoutReport parallelPunchoutClientFinalReport;
-        private byte parallelPunchoutSettledSessionId;
-        private bool parallelPunchoutHasLastTerminal;
-        private ParallelPunchoutTerminal parallelPunchoutLastTerminal;
-        private readonly float[] parallelPunchoutTerminalRetryAt = new float[MinigameAuthorityWire.MaxSlots];
-        private ParallelPunchoutStatus parallelPunchoutLastStatus;
-        private dfLabel parallelWaitingLabel;
         private static readonly MethodInfo PunchoutTeardownMethod =
             AccessTools.Method(typeof(PunchoutController), "TeardownPunchout");
         private const float ParallelPunchoutMaxTotalSeconds = 180f;
@@ -95,7 +100,7 @@ namespace EtgMultiplayer
 
         private void InstallMinigameAuthorityHooks(Harmony harmony)
         {
-            if (minigameHooksInstalled) return;
+            if (minigameRuntime.minigameHooksInstalled) return;
             MethodInfo init = AccessTools.Method(typeof(PunchoutController), "Init");
             MethodInfo pressed = typeof(PunchoutPlayerController).GetMethod("WasPressedRaw",
                 BindingFlags.Instance | BindingFlags.NonPublic);
@@ -127,7 +132,7 @@ namespace EtgMultiplayer
             if (placeNote != null)
                 harmony.Patch(placeNote, prefix: new HarmonyMethod(
                     typeof(EtgMultiplayerPlugin).GetMethod("MinigamePunchoutPlaceNotePrefix")));
-            minigameHooksInstalled = true;
+            minigameRuntime.minigameHooksInstalled = true;
             // Optional diagnostics must never break the native minigame hooks.
             try
             {
@@ -143,22 +148,22 @@ namespace EtgMultiplayer
         public bool IsParallelPunchoutActive()
         {
             return parallelPunchoutActiveSessionId != 0
-                || parallelPunchoutState.IsActive
+                || minigameRuntime.parallelPunchoutState.IsActive
                 || parallelPunchoutLocal != null
-                || parallelPunchoutClientFinished;
+                || minigameRuntime.parallelPunchoutClientFinished;
         }
 
         public bool IsParallelPunchoutPitfallHeld()
         {
-            return parallelPunchoutPitfallHeld;
+            return minigameRuntime.parallelPunchoutPitfallHeld;
         }
 
         private byte[] ConnectedMinigameSlots()
         {
-            minigameConnected.Clear();
+            minigameRuntime.minigameConnected.Clear();
             for (byte slot = 0; slot <= MaxPeers; slot++)
-                if (CoopSlotConnected(slot)) minigameConnected.Add(slot);
-            return minigameConnected.ToArray();
+                if (CoopSlotConnected(slot)) minigameRuntime.minigameConnected.Add(slot);
+            return minigameRuntime.minigameConnected.ToArray();
         }
 
         public static void MinigamePunchoutInitPostfix(PunchoutController __instance)
@@ -179,14 +184,14 @@ namespace EtgMultiplayer
             byte[] connected = ConnectedMinigameSlots();
             if (connected.Length == 0
                 || !minigameAuthority.BeginPunchout(connected, connected.Length, connected[0])) return;
-            minigamePunchout = instance;
-            minigameOpponent = instance.Opponent;
-            minigameObservedPhase = minigameOpponent == null ? -1 : minigameOpponent.Phase;
-            minigameOpponentPhase = (byte)(minigameObservedPhase + 1);
-            minigameAuthority.ApplyPhase(minigameOpponentPhase);
-            minigameTerminalSent = false;
-            minigamePendingOutcome = MinigameOutcome.None;
-            minigameStateTimer = 0f;
+            minigameRuntime.minigamePunchout = instance;
+            minigameRuntime.minigameOpponent = instance.Opponent;
+            minigameRuntime.minigameObservedPhase = minigameRuntime.minigameOpponent == null ? -1 : minigameRuntime.minigameOpponent.Phase;
+            minigameRuntime.minigameOpponentPhase = (byte)(minigameRuntime.minigameObservedPhase + 1);
+            minigameAuthority.ApplyPhase(minigameRuntime.minigameOpponentPhase);
+            minigameRuntime.minigameTerminalSent = false;
+            minigameRuntime.minigamePendingOutcome = MinigameOutcome.None;
+            minigameRuntime.minigameStateTimer = 0f;
             BroadcastMinigameState(true);
         }
 
@@ -227,15 +232,15 @@ namespace EtgMultiplayer
 
         private void HandlePunchoutPhase(PunchoutAIActor opponent)
         {
-            if (IsClient || !hosting || opponent == null || opponent != minigameOpponent
+            if (IsClient || !hosting || opponent == null || opponent != minigameRuntime.minigameOpponent
                 || minigameAuthority.Kind != MinigameKind.Punchout) return;
-            if (opponent.Phase <= minigameObservedPhase) return;
+            if (opponent.Phase <= minigameRuntime.minigameObservedPhase) return;
             byte[] connected = ConnectedMinigameSlots();
             if (connected.Length == 0) return;
             if (!minigameAuthority.AdvanceController(connected, connected.Length,
                 (byte)(opponent.Phase + 1))) return;
-            minigameObservedPhase = opponent.Phase;
-            minigameOpponentPhase = minigameAuthority.Phase;
+            minigameRuntime.minigameObservedPhase = opponent.Phase;
+            minigameRuntime.minigameOpponentPhase = minigameAuthority.Phase;
             ClearMinigamePressed();
             minigameActionRound = minigameAuthority.Round;
             BroadcastMinigameState(true);
@@ -268,16 +273,16 @@ namespace EtgMultiplayer
             }
             if (plugin.IsClient || !plugin.minigameAuthority.IsActive
                 || plugin.minigameAuthority.Kind != MinigameKind.Punchout) return;
-            if (plugin.minigamePunchout == null) plugin.minigamePunchout = instance;
-            if (plugin.minigamePunchout != instance) return;
-            if (plugin.minigamePendingOutcome == MinigameOutcome.None)
-                plugin.minigamePendingOutcome = outcome;
+            if (plugin.minigameRuntime.minigamePunchout == null) plugin.minigameRuntime.minigamePunchout = instance;
+            if (plugin.minigameRuntime.minigamePunchout != instance) return;
+            if (plugin.minigameRuntime.minigamePendingOutcome == MinigameOutcome.None)
+                plugin.minigameRuntime.minigamePendingOutcome = outcome;
         }
 
         public static bool MinigamePunchoutPlaceNpcPrefix(PunchoutController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.parallelPunchoutSpawningOutcome) return true;
+            if (plugin == null || plugin.minigameRuntime.parallelPunchoutSpawningOutcome) return true;
             if (plugin.IsParallelPunchoutActive() && (__instance == null || ReferenceEquals(__instance, plugin.parallelPunchoutLocal)))
                 return false;
             return true;
@@ -286,7 +291,7 @@ namespace EtgMultiplayer
         public static bool MinigamePunchoutPlaceNotePrefix(PunchoutController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.parallelPunchoutSpawningOutcome) return true;
+            if (plugin == null || plugin.minigameRuntime.parallelPunchoutSpawningOutcome) return true;
             if (plugin.IsParallelPunchoutActive() && (__instance == null || ReferenceEquals(__instance, plugin.parallelPunchoutLocal)))
                 return false;
             return true;
@@ -307,7 +312,7 @@ namespace EtgMultiplayer
                 && ReferenceEquals(plugin.parallelPunchoutLocal, __instance))
             {
                 plugin.parallelPunchoutLocal = null;
-                if (!plugin.IsClient && plugin.hosting && plugin.parallelPunchoutState.AllDone)
+                if (!plugin.IsClient && plugin.hosting && plugin.minigameRuntime.parallelPunchoutState.AllDone)
                     plugin.SettleHostParallelPunchout();
                 return;
             }
@@ -320,34 +325,34 @@ namespace EtgMultiplayer
             if (plugin == null || plugin.IsClient
                 || !plugin.minigameAuthority.IsActive
                 || plugin.minigameAuthority.Kind != MinigameKind.Punchout) return;
-            if (plugin.minigamePunchout == null) plugin.minigamePunchout = instance;
-            if (plugin.minigamePunchout != instance) return;
-            plugin.CapturePunchoutTerminal(plugin.minigamePendingOutcome);
+            if (plugin.minigameRuntime.minigamePunchout == null) plugin.minigameRuntime.minigamePunchout = instance;
+            if (plugin.minigameRuntime.minigamePunchout != instance) return;
+            plugin.CapturePunchoutTerminal(plugin.minigameRuntime.minigamePendingOutcome);
         }
 
         private void CapturePunchoutTerminal(MinigameOutcome outcome)
         {
-            if (minigameTerminalSent) return;
+            if (minigameRuntime.minigameTerminalSent) return;
             if (outcome == MinigameOutcome.None) outcome = MinigameOutcome.Aborted;
             byte winner = outcome == MinigameOutcome.PunchoutWin
                 ? minigameAuthority.ControllerSlot : (byte)255;
             int[] rewards = null;
             byte keys = 0;
-            if (minigamePunchout != null && minigamePunchout.Opponent != null)
+            if (minigameRuntime.minigamePunchout != null && minigameRuntime.minigamePunchout.Opponent != null)
             {
-                keys = (byte)Math.Min(255, Math.Max(0, minigamePunchout.Opponent.NumKeysDropped));
-                rewards = CopyPunchoutRewards(minigamePunchout.Opponent.DroppedRewardIds, 4, true);
+                keys = (byte)Math.Min(255, Math.Max(0, minigameRuntime.minigamePunchout.Opponent.NumKeysDropped));
+                rewards = CopyPunchoutRewards(minigameRuntime.minigamePunchout.Opponent.DroppedRewardIds, 4, true);
             }
-            minigameTerminalSent = true;
-            byte[] packet = MinigameAuthorityWire.BuildTerminal(++minigameSequence, ProtocolRevision,
+            minigameRuntime.minigameTerminalSent = true;
+            byte[] packet = MinigameAuthorityWire.BuildTerminal(++minigameRuntime.minigameSequence, ProtocolRevision,
                 MinigameKind.Punchout, outcome, winner, minigameAuthority.ControllerSlot,
                 minigameAuthority.SpectatorMask, keys, rewards);
             BroadcastWorldPacket(packet);
-            minigamePunchout = null;
-            minigameOpponent = null;
-            minigamePendingOutcome = MinigameOutcome.None;
+            minigameRuntime.minigamePunchout = null;
+            minigameRuntime.minigameOpponent = null;
+            minigameRuntime.minigamePendingOutcome = MinigameOutcome.None;
             ClearMinigamePressed();
-            minigameStateTimer = 0f;
+            minigameRuntime.minigameStateTimer = 0f;
             minigameAuthority.Clear();
             DestroyPunchoutView();
             UnlockMinigamePlayers();
@@ -370,16 +375,16 @@ namespace EtgMultiplayer
             if (actions.PunchoutPunchRight.WasPressed) mask |= 1 << 5;
             if (actions.PunchoutSuper.WasPressed) mask |= 1 << 6;
             if (mask == 0) return;
-            SendWorldPacket(MinigameAuthorityWire.BuildAction(++minigameSequence, ProtocolRevision,
+            SendWorldPacket(MinigameAuthorityWire.BuildAction(++minigameRuntime.minigameSequence, ProtocolRevision,
                 MinigameKind.Punchout, mySlot, mask, minigameAuthority.Round), manualPeer);
         }
 
         public void TickMinigameAuthority(float dt)
         {
-            if (minigameResultLabel != null)
+            if (minigameRuntime.minigameResultLabel != null)
             {
-                minigameResultTimer -= dt;
-                if (minigameResultTimer <= 0f) ClearMinigameResult();
+                minigameRuntime.minigameResultTimer -= dt;
+                if (minigameRuntime.minigameResultTimer <= 0f) ClearMinigameResult();
             }
             if (!sessionStarted) return;
             if (parallelPunchoutMode || IsParallelPunchoutActive())
@@ -390,24 +395,24 @@ namespace EtgMultiplayer
             if (!minigameAuthority.IsActive) return;
             SendMinigameActions();
             if (IsClient) return;
-            if (!hosting || minigamePunchout == null)
+            if (!hosting || minigameRuntime.minigamePunchout == null)
             {
-                if (!minigameTerminalSent)
-                    BroadcastWorldPacket(MinigameAuthorityWire.BuildTerminal(++minigameSequence,
+                if (!minigameRuntime.minigameTerminalSent)
+                    BroadcastWorldPacket(MinigameAuthorityWire.BuildTerminal(++minigameRuntime.minigameSequence,
                         ProtocolRevision, MinigameKind.Punchout, MinigameOutcome.Aborted,
                         255, minigameAuthority.ControllerSlot, minigameAuthority.SpectatorMask, 0, null));
                 ClearMinigameAuthority(true);
                 return;
             }
-            if (minigameOpponent != null && minigameOpponent.Phase != minigameObservedPhase)
-                HandlePunchoutPhase(minigameOpponent);
+            if (minigameRuntime.minigameOpponent != null && minigameRuntime.minigameOpponent.Phase != minigameRuntime.minigameObservedPhase)
+                HandlePunchoutPhase(minigameRuntime.minigameOpponent);
             if (minigameAuthority.Kind == MinigameKind.Punchout
                 && !CoopSlotConnected(minigameAuthority.ControllerSlot))
             {
                 byte[] connected = ConnectedMinigameSlots();
                 if (connected.Length == 0)
                 {
-                    BroadcastWorldPacket(MinigameAuthorityWire.BuildTerminal(++minigameSequence,
+                    BroadcastWorldPacket(MinigameAuthorityWire.BuildTerminal(++minigameRuntime.minigameSequence,
                         ProtocolRevision, MinigameKind.Punchout, MinigameOutcome.Aborted,
                         255, minigameAuthority.ControllerSlot, minigameAuthority.SpectatorMask, 0, null));
                     ClearMinigameAuthority(true);
@@ -422,9 +427,9 @@ namespace EtgMultiplayer
                     BroadcastMinigameState(true);
                 }
             }
-            minigameStateTimer -= dt;
-            if (minigameStateTimer > 0f) return;
-            minigameStateTimer = 0.033f;
+            minigameRuntime.minigameStateTimer -= dt;
+            if (minigameRuntime.minigameStateTimer > 0f) return;
+            minigameRuntime.minigameStateTimer = 0.033f;
             BroadcastMinigameState(false);
         }
 
@@ -443,9 +448,9 @@ namespace EtgMultiplayer
             float timer = snapshot.Timer;
             byte roomX = 0, roomY = 0;
             ushort width = 0, height = 0;
-            if (minigamePunchout != null && minigamePunchout.Player != null)
+            if (minigameRuntime.minigamePunchout != null && minigameRuntime.minigamePunchout.Player != null)
             {
-                RoomHandler room = minigamePunchout.Player.transform.position.GetAbsoluteRoom();
+                RoomHandler room = minigameRuntime.minigamePunchout.Player.transform.position.GetAbsoluteRoom();
                 if (room != null)
                 {
                     roomX = (byte)(room.area.basePosition.x & 0xFF);
@@ -454,7 +459,7 @@ namespace EtgMultiplayer
                     height = (ushort)Math.Max(0, room.area.dimensions.y);
                 }
             }
-            BroadcastWorldPacket(MinigameAuthorityWire.BuildState(++minigameSequence, ProtocolRevision,
+            BroadcastWorldPacket(MinigameAuthorityWire.BuildState(++minigameRuntime.minigameSequence, ProtocolRevision,
                 minigameAuthority.Kind, minigameAuthority.Phase, minigameAuthority.ControllerSlot,
                 minigameAuthority.SpectatorMask, minigameAuthority.Round, minigameAuthority.ConnectedMask,
                 roomX, roomY, width, height, playerHealth, opponentHealth, timer, snapshot));
@@ -463,33 +468,33 @@ namespace EtgMultiplayer
         private MinigamePunchoutSnapshot SamplePunchoutSnapshot()
         {
             MinigamePunchoutSnapshot snapshot = new MinigamePunchoutSnapshot();
-            if (minigamePunchout == null) return snapshot;
-            snapshot.Player = SamplePunchoutPart(minigamePunchout.Player);
-            snapshot.Opponent = SamplePunchoutPart(minigamePunchout.Opponent);
-            if (minigamePunchout.Player != null)
+            if (minigameRuntime.minigamePunchout == null) return snapshot;
+            snapshot.Player = SamplePunchoutPart(minigameRuntime.minigamePunchout.Player);
+            snapshot.Opponent = SamplePunchoutPart(minigameRuntime.minigamePunchout.Opponent);
+            if (minigameRuntime.minigamePunchout.Player != null)
             {
-                PunchoutPlayerController player = minigamePunchout.Player;
+                PunchoutPlayerController player = minigameRuntime.minigamePunchout.Player;
                 snapshot.PlayerId = (byte)Math.Max(0, Math.Min(255, player.PlayerID));
                 snapshot.PlayerStars = (byte)Math.Max(0, Math.Min(3, player.Stars));
                 snapshot.PlayerVisible = player.gameObject.activeInHierarchy ? (byte)1 : (byte)0;
                 snapshot.PlayerHealth = player.Health;
             }
-            if (minigamePunchout.Opponent != null)
+            if (minigameRuntime.minigamePunchout.Opponent != null)
             {
-                snapshot.OpponentPhase = (byte)Math.Max(0, Math.Min(255, minigamePunchout.Opponent.Phase));
-                snapshot.OpponentVisible = minigamePunchout.Opponent.gameObject.activeInHierarchy ? (byte)1 : (byte)0;
-                snapshot.OpponentHealth = minigamePunchout.Opponent.Health;
+                snapshot.OpponentPhase = (byte)Math.Max(0, Math.Min(255, minigameRuntime.minigamePunchout.Opponent.Phase));
+                snapshot.OpponentVisible = minigameRuntime.minigamePunchout.Opponent.gameObject.activeInHierarchy ? (byte)1 : (byte)0;
+                snapshot.OpponentHealth = minigameRuntime.minigamePunchout.Opponent.Health;
             }
-            snapshot.Timer = minigamePunchout.Timer;
-            int seconds = Math.Max(0, (int)Math.Ceiling(minigamePunchout.Timer));
+            snapshot.Timer = minigameRuntime.minigamePunchout.Timer;
+            int seconds = Math.Max(0, (int)Math.Ceiling(minigameRuntime.minigamePunchout.Timer));
             int minutes = seconds / 60;
             seconds -= minutes * 60;
             snapshot.TimerMinuteTens = (byte)((minutes / 10) % 10);
             snapshot.TimerMinuteOnes = (byte)(minutes % 10);
             snapshot.TimerSecondTens = (byte)((seconds / 10) % 10);
             snapshot.TimerSecondOnes = (byte)(seconds % 10);
-            snapshot.HideUi = Math.Max(0f, Math.Min(1f, minigamePunchout.HideUiAmount));
-            snapshot.HideControls = Math.Max(0f, Math.Min(1f, minigamePunchout.HideControlsUiAmount));
+            snapshot.HideUi = Math.Max(0f, Math.Min(1f, minigameRuntime.minigamePunchout.HideUiAmount));
+            snapshot.HideControls = Math.Max(0f, Math.Min(1f, minigameRuntime.minigamePunchout.HideControlsUiAmount));
             snapshot.HudVisible = snapshot.HideUi < 0.99f ? (byte)1 : (byte)0;
             return snapshot;
         }
@@ -547,24 +552,24 @@ namespace EtgMultiplayer
             {
                 int[] rewards = MinigameAuthorityWire.ReadRewards(data, data[21]);
                 if (!TryLocalizePunchoutRewards(rewards)) return;
-                minigameTerminalOutcome = data[16];
-                minigameTerminalWinner = data[17];
-                minigameTerminalKeys = data[20];
-                minigameTerminalRewards = rewards;
-                LogBoth("MINIGAME-TERMINAL outcome=" + minigameTerminalOutcome
-                    + " winnerSlot=" + minigameTerminalWinner + " keys=" + minigameTerminalKeys
-                    + " rewards=" + (minigameTerminalRewards == null ? 0 : minigameTerminalRewards.Length));
+                minigameRuntime.minigameTerminalOutcome = data[16];
+                minigameRuntime.minigameTerminalWinner = data[17];
+                minigameRuntime.minigameTerminalKeys = data[20];
+                minigameRuntime.minigameTerminalRewards = rewards;
+                LogBoth("MINIGAME-TERMINAL outcome=" + minigameRuntime.minigameTerminalOutcome
+                    + " winnerSlot=" + minigameRuntime.minigameTerminalWinner + " keys=" + minigameRuntime.minigameTerminalKeys
+                    + " rewards=" + (minigameRuntime.minigameTerminalRewards == null ? 0 : minigameRuntime.minigameTerminalRewards.Length));
                 if (data[12] == (byte)MinigameKind.Punchout
-                    && minigameTerminalOutcome != (byte)MinigameOutcome.Aborted
-                    && minigameTerminalOutcome != (byte)MinigameOutcome.None)
+                    && minigameRuntime.minigameTerminalOutcome != (byte)MinigameOutcome.Aborted
+                    && minigameRuntime.minigameTerminalOutcome != (byte)MinigameOutcome.None)
                 {
                     if (GameStatsManager.HasInstance)
                     {
                         GameStatsManager.Instance.SetFlag(GungeonFlags.ITEMSPECIFIC_BOXING_GLOVE, true);
-                        if (minigameTerminalOutcome == (byte)MinigameOutcome.PunchoutWin)
+                        if (minigameRuntime.minigameTerminalOutcome == (byte)MinigameOutcome.PunchoutWin)
                             GameStatsManager.Instance.SetFlag(GungeonFlags.RESOURCEFUL_RAT_PUNCHOUT_BEATEN, true);
                     }
-                    if (minigameTerminalOutcome == (byte)MinigameOutcome.PunchoutWin)
+                    if (minigameRuntime.minigameTerminalOutcome == (byte)MinigameOutcome.PunchoutWin)
                         PickupObject.RatBeatenAtPunchout = true;
                 }
                 ClearMinigameAuthority(false);
@@ -579,19 +584,19 @@ namespace EtgMultiplayer
             {
                 if (data[17] != assignedSlot) return;
                 ParallelPunchoutReport report = MinigameAuthorityWire.ReadParallelReport(data);
-                if (!parallelPunchoutState.IsActive)
+                if (!minigameRuntime.parallelPunchoutState.IsActive)
                 {
-                    if (!sessionStarted || assignedSlot <= 0 || !parallelPunchoutHasLastTerminal
-                        || report.SessionId != parallelPunchoutLastTerminal.SessionId
-                        || (parallelPunchoutLastTerminal.ParticipantsMask & (1 << assignedSlot)) == 0
-                        || Time.unscaledTime < parallelPunchoutTerminalRetryAt[assignedSlot]
+                    if (!sessionStarted || assignedSlot <= 0 || !minigameRuntime.parallelPunchoutHasLastTerminal
+                        || report.SessionId != minigameRuntime.parallelPunchoutLastTerminal.SessionId
+                        || (minigameRuntime.parallelPunchoutLastTerminal.ParticipantsMask & (1 << assignedSlot)) == 0
+                        || Time.unscaledTime < minigameRuntime.parallelPunchoutTerminalRetryAt[assignedSlot]
                         || !TryLocalizePunchoutRewards(report.Rewards)) return;
                     foreach (Peer peer in peers.Values)
                         if (peer.assignedSlot == assignedSlot && !peer.transportRecoveryPending)
                         {
-                            parallelPunchoutTerminalRetryAt[assignedSlot] = Time.unscaledTime + 0.5f;
-                            SendWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameSequence,
-                                ProtocolRevision, parallelPunchoutLastTerminal), peer.handle);
+                            minigameRuntime.parallelPunchoutTerminalRetryAt[assignedSlot] = Time.unscaledTime + 0.5f;
+                            SendWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameRuntime.minigameSequence,
+                                ProtocolRevision, minigameRuntime.parallelPunchoutLastTerminal), peer.handle);
                             break;
                         }
                     return;
@@ -599,11 +604,11 @@ namespace EtgMultiplayer
                 if (!TryLocalizePunchoutRewards(report.Rewards)) return;
                 bool finished = (report.Flags & MinigameAuthorityWire.ReportFlagFinished) != 0;
                 bool skipped = (report.Flags & MinigameAuthorityWire.ReportFlagSkipped) != 0;
-                if (parallelPunchoutState.ApplyReport(report.Slot, report.SessionId, finished, skipped,
+                if (minigameRuntime.parallelPunchoutState.ApplyReport(report.Slot, report.SessionId, finished, skipped,
                     report.Outcome, report.Phase, report.HealthPct, report.KeysDropped, report.Rewards))
                 {
                     BroadcastParallelPunchoutStatus();
-                    if (parallelPunchoutState.AllDone) SettleHostParallelPunchout();
+                    if (minigameRuntime.parallelPunchoutState.AllDone) SettleHostParallelPunchout();
                 }
                 return;
             }
@@ -829,15 +834,15 @@ namespace EtgMultiplayer
         private tk2dSpriteCollectionData LookupCachedMinigameCollection(uint key)
         {
             tk2dSpriteCollectionData cached;
-            if (minigameCollectionMap.TryGetValue(key, out cached) && cached != null)
+            if (minigameRuntime.minigameCollectionMap.TryGetValue(key, out cached) && cached != null)
                 return cached;
-            for (int index = 0; index < minigameCollections.Count; index++)
+            for (int index = 0; index < minigameRuntime.minigameCollections.Count; index++)
             {
-                tk2dSpriteCollectionData candidate = minigameCollections[index];
+                tk2dSpriteCollectionData candidate = minigameRuntime.minigameCollections[index];
                 if (candidate == null || string.IsNullOrEmpty(candidate.name)) continue;
                 uint candidateKey = BossChildrenWire.Key(candidate.name);
-                if (!minigameCollectionMap.ContainsKey(candidateKey))
-                    minigameCollectionMap[candidateKey] = candidate;
+                if (!minigameRuntime.minigameCollectionMap.ContainsKey(candidateKey))
+                    minigameRuntime.minigameCollectionMap[candidateKey] = candidate;
                 if (candidateKey == key) return candidate;
             }
             return null;
@@ -847,9 +852,9 @@ namespace EtgMultiplayer
         {
             if (collection == null || string.IsNullOrEmpty(collection.name)) return;
             uint key = BossChildrenWire.Key(collection.name);
-            if (minigameCollectionMap.ContainsKey(key) && minigameCollectionMap[key] != null) return;
-            minigameCollectionMap[key] = collection;
-            minigameCollections.Add(collection);
+            if (minigameRuntime.minigameCollectionMap.ContainsKey(key) && minigameRuntime.minigameCollectionMap[key] != null) return;
+            minigameRuntime.minigameCollectionMap[key] = collection;
+            minigameRuntime.minigameCollections.Add(collection);
         }
 
         private tk2dSpriteCollectionData ResolveMinigameCollection(uint key)
@@ -860,8 +865,8 @@ namespace EtgMultiplayer
             CollectMinigameSourceCollections();
             found = LookupCachedMinigameCollection(key);
             if (found != null) return found;
-            if (Time.unscaledTime < minigameCollectionRefresh) return null;
-            minigameCollectionRefresh = Time.unscaledTime + 1f;
+            if (Time.unscaledTime < minigameRuntime.minigameCollectionRefresh) return null;
+            minigameRuntime.minigameCollectionRefresh = Time.unscaledTime + 1f;
             UnityEngine.Object[] loaded = Resources.FindObjectsOfTypeAll(typeof(tk2dSpriteCollectionData));
             for (int index = 0; index < loaded.Length; index++)
             {
@@ -875,17 +880,17 @@ namespace EtgMultiplayer
 
         private void CollectMinigameSourceCollections()
         {
-            GameObject prefab = minigameSourcePrefab;
+            GameObject prefab = minigameRuntime.minigameSourcePrefab;
             if (prefab == null)
             {
                 AIActor rat = EnemyDatabase.GetOrLoadByGuid("4d164ba3f62648809a4a82c90fc22cae");
                 MetalGearRatDeathController death = rat == null
                     ? null : rat.GetComponent<MetalGearRatDeathController>();
-                if (death != null) minigameSourcePrefab = death.PunchoutMinigamePrefab;
-                prefab = minigameSourcePrefab;
+                if (death != null) minigameRuntime.minigameSourcePrefab = death.PunchoutMinigamePrefab;
+                prefab = minigameRuntime.minigameSourcePrefab;
             }
             if (prefab == null) return;
-            if (minigameSourceCollected && minigameCollections.Count > 0) return;
+            if (minigameRuntime.minigameSourceCollected && minigameRuntime.minigameCollections.Count > 0) return;
             tk2dBaseSprite[] sprites = prefab.GetComponentsInChildren<tk2dBaseSprite>(true);
             for (int index = 0; index < sprites.Length; index++)
             {
@@ -893,7 +898,7 @@ namespace EtgMultiplayer
                 if (sprite != null && sprite.Collection != null)
                     CacheMinigameCollection(sprite.Collection);
             }
-            minigameSourceCollected = true;
+            minigameRuntime.minigameSourceCollected = true;
         }
 
         private void ApplyPunchoutHud(MinigamePunchoutSnapshot snapshot)
@@ -1009,9 +1014,9 @@ namespace EtgMultiplayer
 
         private PunchoutController PunchoutSource()
         {
-            if (minigameSourcePrefab == null) CollectMinigameSourceCollections();
-            if (minigameSourcePrefab == null) return null;
-            PunchoutController source = minigameSourcePrefab.GetComponent<PunchoutController>();
+            if (minigameRuntime.minigameSourcePrefab == null) CollectMinigameSourceCollections();
+            if (minigameRuntime.minigameSourcePrefab == null) return null;
+            PunchoutController source = minigameRuntime.minigameSourcePrefab.GetComponent<PunchoutController>();
             if (source == null || source.UiPanel == null) return null;
             return source;
         }
@@ -1100,31 +1105,31 @@ namespace EtgMultiplayer
             label.RelativePosition = new Vector3(0f, 80f, 0f);
             label.Text = MinigameResultText();
             label.IsVisible = true;
-            minigameResultLabel = label;
-            minigameResultTimer = 5f;
+            minigameRuntime.minigameResultLabel = label;
+            minigameRuntime.minigameResultTimer = 5f;
         }
 
         private string MinigameResultText()
         {
             string outcome;
-            MinigameOutcome terminal = (MinigameOutcome)minigameTerminalOutcome;
+            MinigameOutcome terminal = (MinigameOutcome)minigameRuntime.minigameTerminalOutcome;
             if (terminal == MinigameOutcome.PunchoutWin) outcome = "PUNCHOUT WIN";
             else if (terminal == MinigameOutcome.PunchoutLose) outcome = "PUNCHOUT LOSE";
             else if (terminal == MinigameOutcome.PunchoutEscape) outcome = "PUNCHOUT ESCAPE";
             else outcome = "PUNCHOUT ABORTED";
-            string winner = minigameTerminalWinner < MinigameAuthorityWire.MaxSlots
-                ? " WINNER SLOT " + minigameTerminalWinner : " WINNER NONE";
-            string rewards = minigameTerminalRewards == null || minigameTerminalRewards.Length == 0
-                ? " REWARDS 0" : " REWARDS " + minigameTerminalRewards.Length;
-            return outcome + winner + " KEYS " + minigameTerminalKeys + rewards;
+            string winner = minigameRuntime.minigameTerminalWinner < MinigameAuthorityWire.MaxSlots
+                ? " WINNER SLOT " + minigameRuntime.minigameTerminalWinner : " WINNER NONE";
+            string rewards = minigameRuntime.minigameTerminalRewards == null || minigameRuntime.minigameTerminalRewards.Length == 0
+                ? " REWARDS 0" : " REWARDS " + minigameRuntime.minigameTerminalRewards.Length;
+            return outcome + winner + " KEYS " + minigameRuntime.minigameTerminalKeys + rewards;
         }
 
         private void ClearMinigameResult()
         {
-            minigameResultTimer = 0f;
-            if (minigameResultLabel != null)
-                UnityEngine.Object.Destroy(minigameResultLabel.gameObject);
-            minigameResultLabel = null;
+            minigameRuntime.minigameResultTimer = 0f;
+            if (minigameRuntime.minigameResultLabel != null)
+                UnityEngine.Object.Destroy(minigameRuntime.minigameResultLabel.gameObject);
+            minigameRuntime.minigameResultLabel = null;
         }
 
         private void DestroyPunchoutView()
@@ -1137,17 +1142,17 @@ namespace EtgMultiplayer
             if (minigameView.opponent.sprite != null) UnityEngine.Object.Destroy(minigameView.opponent.sprite.gameObject);
             if (minigameView.hud != null) UnityEngine.Object.Destroy(minigameView.hud.gameObject);
             minigameView = null;
-            minigameCollections.Clear();
-            minigameCollectionMap.Clear();
-            minigameCollectionRefresh = 0f;
-            minigameSourceCollected = false;
-            minigameSourcePrefab = null;
+            minigameRuntime.minigameCollections.Clear();
+            minigameRuntime.minigameCollectionMap.Clear();
+            minigameRuntime.minigameCollectionRefresh = 0f;
+            minigameRuntime.minigameSourceCollected = false;
+            minigameRuntime.minigameSourcePrefab = null;
         }
 
         public void ClearMinigameAuthority(bool native)
         {
-            minigamePunchout = null;
-            minigameOpponent = null;
+            minigameRuntime.minigamePunchout = null;
+            minigameRuntime.minigameOpponent = null;
             DestroyPunchoutView();
             if (native)
             {
@@ -1160,9 +1165,9 @@ namespace EtgMultiplayer
             ClearMinigamePressed();
             minigameActionSlot = 0;
             minigameActionRound = 0;
-            minigameStateTimer = 0f;
-            minigameTerminalSent = false;
-            minigamePendingOutcome = MinigameOutcome.None;
+            minigameRuntime.minigameStateTimer = 0f;
+            minigameRuntime.minigameTerminalSent = false;
+            minigameRuntime.minigamePendingOutcome = MinigameOutcome.None;
             minigameAuthority.Clear();
             UnlockMinigameLocalPlayer();
             if (native) UnlockMinigamePlayers();
@@ -1234,32 +1239,32 @@ namespace EtgMultiplayer
                 TickPendingParallelPunchoutLoot();
                 ClearParallelPunchoutRuntime(false);
             }
-            if (++parallelPunchoutSessionCounter == 0) parallelPunchoutSessionCounter++;
-            if (!parallelPunchoutState.Begin(parallelPunchoutSessionCounter, connected, connected.Length)) return;
+            if (++minigameRuntime.parallelPunchoutSessionCounter == 0) minigameRuntime.parallelPunchoutSessionCounter++;
+            if (!minigameRuntime.parallelPunchoutState.Begin(minigameRuntime.parallelPunchoutSessionCounter, connected, connected.Length)) return;
             ClearMinigameResult();
-            parallelPunchoutActiveSessionId = parallelPunchoutState.SessionId;
-            parallelPunchoutSettledSessionId = 0;
-            parallelPunchoutHasLastTerminal = false;
-            parallelPunchoutPostFightSpawned = false;
-            parallelPunchoutClientFinished = false;
+            parallelPunchoutActiveSessionId = minigameRuntime.parallelPunchoutState.SessionId;
+            minigameRuntime.parallelPunchoutSettledSessionId = 0;
+            minigameRuntime.parallelPunchoutHasLastTerminal = false;
+            minigameRuntime.parallelPunchoutPostFightSpawned = false;
+            minigameRuntime.parallelPunchoutClientFinished = false;
             parallelPunchoutLocal = instance;
             parallelPunchoutPendingOutcome = MinigameOutcome.None;
-            parallelPunchoutStartFlags = connected.Length > 1 ? MinigameAuthorityWire.StartFlagCoopCultist : (byte)0;
-            parallelPunchoutStartResendTimer = 1.0f;
-            parallelPunchoutSyncTimer = 0.5f;
+            minigameRuntime.parallelPunchoutStartFlags = connected.Length > 1 ? MinigameAuthorityWire.StartFlagCoopCultist : (byte)0;
+            minigameRuntime.parallelPunchoutStartResendTimer = 1.0f;
+            minigameRuntime.parallelPunchoutSyncTimer = 0.5f;
             if (instance.CoopCultist != null)
-                instance.CoopCultist.gameObject.SetActive(parallelPunchoutStartFlags != 0);
+                instance.CoopCultist.gameObject.SetActive(minigameRuntime.parallelPunchoutStartFlags != 0);
             SetParallelPunchoutPitfallHeld(true);
-            BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameSequence,
+            BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameRuntime.minigameSequence,
                 ProtocolRevision, parallelPunchoutActiveSessionId,
-                parallelPunchoutState.ParticipantMask, parallelPunchoutStartFlags));
+                minigameRuntime.parallelPunchoutState.ParticipantMask, minigameRuntime.parallelPunchoutStartFlags));
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm == null ? null : gm.PrimaryPlayer;
             if (localDowned || player == null || player.IsGhost
                 || (player.healthHaver != null && player.healthHaver.IsDead))
             {
                 ClearParallelPunchoutLocalInstance();
-                parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId, true, true,
+                minigameRuntime.parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId, true, true,
                     MinigameOutcome.Aborted, 0, 0, 0, null);
             }
             else
@@ -1276,15 +1281,15 @@ namespace EtgMultiplayer
             byte sessionId, participantsMask, flags;
             MinigameAuthorityWire.ReadParallelStart(data, out sessionId, out participantsMask, out flags);
             if (sessionId == 0 || sessionId == parallelPunchoutActiveSessionId
-                || sessionId == parallelPunchoutSettledSessionId) return;
+                || sessionId == minigameRuntime.parallelPunchoutSettledSessionId) return;
             ClearMinigameResult();
             ClearParallelPunchoutLocalInstance();
             parallelPunchoutActiveSessionId = sessionId;
-            parallelPunchoutStartFlags = flags;
+            minigameRuntime.parallelPunchoutStartFlags = flags;
             parallelPunchoutPendingOutcome = MinigameOutcome.None;
-            parallelPunchoutClientFinished = false;
-            parallelPunchoutPostFightSpawned = false;
-            parallelPunchoutSyncTimer = 0.5f;
+            minigameRuntime.parallelPunchoutClientFinished = false;
+            minigameRuntime.parallelPunchoutPostFightSpawned = false;
+            minigameRuntime.parallelPunchoutSyncTimer = 0.5f;
             SetParallelPunchoutPitfallHeld(true);
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController player = gm == null ? null : gm.PrimaryPlayer;
@@ -1304,10 +1309,10 @@ namespace EtgMultiplayer
                     room.EnablePitfalls(false);
                     WarpPlayerAroundRatRoom(player, room.transform.position, mySlot);
                 }
-                if (minigameSourcePrefab == null) CollectMinigameSourceCollections();
-                if (minigameSourcePrefab != null)
+                if (minigameRuntime.minigameSourcePrefab == null) CollectMinigameSourceCollections();
+                if (minigameRuntime.minigameSourcePrefab != null)
                 {
-                    GameObject go = UnityEngine.Object.Instantiate(minigameSourcePrefab);
+                    GameObject go = UnityEngine.Object.Instantiate(minigameRuntime.minigameSourcePrefab);
                     PunchoutController punchout = go == null ? null : go.GetComponent<PunchoutController>();
                     if (punchout != null)
                     {
@@ -1322,8 +1327,8 @@ namespace EtgMultiplayer
                     if (go != null) UnityEngine.Object.Destroy(go);
                 }
             }
-            parallelPunchoutClientFinished = true;
-            parallelPunchoutClientFinalReport = new ParallelPunchoutReport
+            minigameRuntime.parallelPunchoutClientFinished = true;
+            minigameRuntime.parallelPunchoutClientFinalReport = new ParallelPunchoutReport
             {
                 SessionId = sessionId,
                 Slot = (byte)mySlot,
@@ -1334,29 +1339,29 @@ namespace EtgMultiplayer
                 KeysDropped = 0,
                 Rewards = null,
             };
-            SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameSequence,
-                ProtocolRevision, parallelPunchoutClientFinalReport), manualPeer);
-            parallelPunchoutSyncTimer = 1.0f;
-            UpdateParallelPunchoutWaitingHud(parallelPunchoutLastStatus);
+            SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameRuntime.minigameSequence,
+                ProtocolRevision, minigameRuntime.parallelPunchoutClientFinalReport), manualPeer);
+            minigameRuntime.parallelPunchoutSyncTimer = 1.0f;
+            UpdateParallelPunchoutWaitingHud(minigameRuntime.parallelPunchoutLastStatus);
         }
 
         private void HandleParallelPunchoutStatus(byte[] data)
         {
             ParallelPunchoutStatus status = MinigameAuthorityWire.ReadParallelStatus(data);
             if (status.SessionId == 0 || status.SessionId != parallelPunchoutActiveSessionId) return;
-            parallelPunchoutLastStatus = status;
-            if (parallelPunchoutClientFinished || parallelPunchoutLocal == null)
+            minigameRuntime.parallelPunchoutLastStatus = status;
+            if (minigameRuntime.parallelPunchoutClientFinished || parallelPunchoutLocal == null)
                 UpdateParallelPunchoutWaitingHud(status);
         }
 
         private void HandleParallelPunchoutTerminal(byte[] data)
         {
             ParallelPunchoutTerminal terminal = MinigameAuthorityWire.ReadParallelTerminal(data);
-            if (terminal.SessionId == 0 || terminal.SessionId == parallelPunchoutSettledSessionId
+            if (terminal.SessionId == 0 || terminal.SessionId == minigameRuntime.parallelPunchoutSettledSessionId
                 || !TryLocalizePunchoutRewards(terminal.Rewards)) return;
-            parallelPunchoutSettledSessionId = terminal.SessionId;
+            minigameRuntime.parallelPunchoutSettledSessionId = terminal.SessionId;
             parallelPunchoutActiveSessionId = 0;
-            parallelPunchoutClientFinished = false;
+            minigameRuntime.parallelPunchoutClientFinished = false;
             ClearParallelPunchoutLocalInstance();
             SetParallelPunchoutPitfallHeld(false);
             HideParallelWaitingHud();
@@ -1504,15 +1509,15 @@ namespace EtgMultiplayer
             SetParallelPunchoutPitfallHeld(true);
             if (!IsClient && hosting)
             {
-                parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId,
+                minigameRuntime.parallelPunchoutState.ApplyReport(0, parallelPunchoutActiveSessionId,
                     true, false, outcome, phase, healthPct, keys, rewards);
-                if (parallelPunchoutState.AllDone) return;
+                if (minigameRuntime.parallelPunchoutState.AllDone) return;
                 BroadcastParallelPunchoutStatus();
-                UpdateParallelPunchoutWaitingHud(parallelPunchoutLastStatus);
+                UpdateParallelPunchoutWaitingHud(minigameRuntime.parallelPunchoutLastStatus);
                 return;
             }
-            parallelPunchoutClientFinished = true;
-            parallelPunchoutClientFinalReport = new ParallelPunchoutReport
+            minigameRuntime.parallelPunchoutClientFinished = true;
+            minigameRuntime.parallelPunchoutClientFinalReport = new ParallelPunchoutReport
             {
                 SessionId = parallelPunchoutActiveSessionId,
                 Slot = (byte)mySlot,
@@ -1523,10 +1528,10 @@ namespace EtgMultiplayer
                 KeysDropped = keys,
                 Rewards = rewards,
             };
-            SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameSequence,
-                ProtocolRevision, parallelPunchoutClientFinalReport), manualPeer);
-            parallelPunchoutSyncTimer = 1.0f;
-            UpdateParallelPunchoutWaitingHud(parallelPunchoutLastStatus);
+            SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameRuntime.minigameSequence,
+                ProtocolRevision, minigameRuntime.parallelPunchoutClientFinalReport), manualPeer);
+            minigameRuntime.parallelPunchoutSyncTimer = 1.0f;
+            UpdateParallelPunchoutWaitingHud(minigameRuntime.parallelPunchoutLastStatus);
         }
 
         private void TickParallelPunchout(float dt)
@@ -1534,19 +1539,19 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 if (parallelPunchoutActiveSessionId == 0) return;
-                parallelPunchoutSyncTimer -= dt;
-                if (parallelPunchoutSyncTimer > 0f) return;
-                if (parallelPunchoutClientFinished)
+                minigameRuntime.parallelPunchoutSyncTimer -= dt;
+                if (minigameRuntime.parallelPunchoutSyncTimer > 0f) return;
+                if (minigameRuntime.parallelPunchoutClientFinished)
                 {
-                    parallelPunchoutSyncTimer = 1.0f;
-                    SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameSequence,
-                        ProtocolRevision, parallelPunchoutClientFinalReport), manualPeer);
-                    UpdateParallelPunchoutWaitingHud(parallelPunchoutLastStatus);
+                    minigameRuntime.parallelPunchoutSyncTimer = 1.0f;
+                    SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameRuntime.minigameSequence,
+                        ProtocolRevision, minigameRuntime.parallelPunchoutClientFinalReport), manualPeer);
+                    UpdateParallelPunchoutWaitingHud(minigameRuntime.parallelPunchoutLastStatus);
                     return;
                 }
                 if (parallelPunchoutLocal != null)
                 {
-                    parallelPunchoutSyncTimer = 0.5f;
+                    minigameRuntime.parallelPunchoutSyncTimer = 0.5f;
                     byte phase = parallelPunchoutLocal.Opponent != null
                         ? ClampPhase(parallelPunchoutLocal.Opponent.Phase) : (byte)0;
                     byte healthPct = parallelPunchoutLocal.Player != null
@@ -1560,34 +1565,34 @@ namespace EtgMultiplayer
             }
             if (!hosting) return;
             if (parallelPunchoutRewardLedger.PendingCount > 0) TickPendingParallelPunchoutLoot();
-            if (!parallelPunchoutState.IsActive) return;
-            bool pruned = parallelPunchoutState.PruneDisconnected(ConnectedSlotMask());
-            bool timedOut = parallelPunchoutState.ExpireTimedOut(dt,
+            if (!minigameRuntime.parallelPunchoutState.IsActive) return;
+            bool pruned = minigameRuntime.parallelPunchoutState.PruneDisconnected(ConnectedSlotMask());
+            bool timedOut = minigameRuntime.parallelPunchoutState.ExpireTimedOut(dt,
                 ParallelPunchoutMaxTotalSeconds, ParallelPunchoutMaxWaitAfterFirstSeconds);
-            if (!parallelPunchoutState.AllReported)
+            if (!minigameRuntime.parallelPunchoutState.AllReported)
             {
-                parallelPunchoutStartResendTimer -= dt;
-                if (parallelPunchoutStartResendTimer <= 0f)
+                minigameRuntime.parallelPunchoutStartResendTimer -= dt;
+                if (minigameRuntime.parallelPunchoutStartResendTimer <= 0f)
                 {
-                    parallelPunchoutStartResendTimer = 1.0f;
-                    BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameSequence,
+                    minigameRuntime.parallelPunchoutStartResendTimer = 1.0f;
+                    BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameRuntime.minigameSequence,
                         ProtocolRevision, parallelPunchoutActiveSessionId,
-                        parallelPunchoutState.ParticipantMask, parallelPunchoutStartFlags));
+                        minigameRuntime.parallelPunchoutState.ParticipantMask, minigameRuntime.parallelPunchoutStartFlags));
                 }
             }
-            parallelPunchoutSyncTimer -= dt;
-            if (parallelPunchoutLocal != null && (parallelPunchoutSyncTimer <= 0f || pruned || timedOut))
+            minigameRuntime.parallelPunchoutSyncTimer -= dt;
+            if (parallelPunchoutLocal != null && (minigameRuntime.parallelPunchoutSyncTimer <= 0f || pruned || timedOut))
                 SampleLocalParallelProgress(0, false, false, MinigameOutcome.None);
-            if (parallelPunchoutState.AllDone)
+            if (minigameRuntime.parallelPunchoutState.AllDone)
             {
                 SettleHostParallelPunchout();
                 return;
             }
-            if (pruned || timedOut || parallelPunchoutSyncTimer <= 0f)
+            if (pruned || timedOut || minigameRuntime.parallelPunchoutSyncTimer <= 0f)
             {
-                parallelPunchoutSyncTimer = 0.5f;
+                minigameRuntime.parallelPunchoutSyncTimer = 0.5f;
                 BroadcastParallelPunchoutStatus();
-                if (parallelPunchoutLocal == null) UpdateParallelPunchoutWaitingHud(parallelPunchoutLastStatus);
+                if (parallelPunchoutLocal == null) UpdateParallelPunchoutWaitingHud(minigameRuntime.parallelPunchoutLastStatus);
             }
         }
 
@@ -1601,7 +1606,7 @@ namespace EtgMultiplayer
             byte keys = parallelPunchoutLocal.Opponent != null
                 ? (byte)Math.Min(MinigameAuthorityWire.MaxParallelKeys, Math.Max(0, parallelPunchoutLocal.Opponent.NumKeysDropped))
                 : (byte)0;
-            parallelPunchoutState.ApplyReport(slot, parallelPunchoutActiveSessionId, finished, skipped,
+            minigameRuntime.parallelPunchoutState.ApplyReport(slot, parallelPunchoutActiveSessionId, finished, skipped,
                 outcome, phase, healthPct, keys, null);
         }
 
@@ -1615,16 +1620,16 @@ namespace EtgMultiplayer
                 HealthPct = healthPct,
                 KeysDropped = keys,
             };
-            SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameSequence,
+            SendWorldPacket(MinigameAuthorityWire.BuildParallelReport(++minigameRuntime.minigameSequence,
                 ProtocolRevision, report), manualPeer);
         }
 
         private void BroadcastParallelPunchoutStatus()
         {
-            if (!parallelPunchoutState.IsActive) return;
-            parallelPunchoutLastStatus = parallelPunchoutState.BuildStatus();
-            BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStatus(++minigameSequence,
-                ProtocolRevision, parallelPunchoutLastStatus));
+            if (!minigameRuntime.parallelPunchoutState.IsActive) return;
+            minigameRuntime.parallelPunchoutLastStatus = minigameRuntime.parallelPunchoutState.BuildStatus();
+            BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelStatus(++minigameRuntime.minigameSequence,
+                ProtocolRevision, minigameRuntime.parallelPunchoutLastStatus));
         }
 
         private void TickPendingParallelPunchoutLoot()
@@ -1702,22 +1707,22 @@ namespace EtgMultiplayer
 
         private void SettleHostParallelPunchout()
         {
-            if (!hosting || !parallelPunchoutState.IsActive || parallelPunchoutState.IsSettled) return;
-            ParallelPunchoutTerminal terminal = parallelPunchoutState.ComputeTerminal();
-            parallelPunchoutState.MarkSettled();
-            parallelPunchoutSettledSessionId = terminal.SessionId;
+            if (!hosting || !minigameRuntime.parallelPunchoutState.IsActive || minigameRuntime.parallelPunchoutState.IsSettled) return;
+            ParallelPunchoutTerminal terminal = minigameRuntime.parallelPunchoutState.ComputeTerminal();
+            minigameRuntime.parallelPunchoutState.MarkSettled();
+            minigameRuntime.parallelPunchoutSettledSessionId = terminal.SessionId;
             parallelPunchoutActiveSessionId = 0;
-            parallelPunchoutLastTerminal = terminal;
-            parallelPunchoutLastTerminal.Rewards = CopyPunchoutRewards(terminal.Rewards,
+            minigameRuntime.parallelPunchoutLastTerminal = terminal;
+            minigameRuntime.parallelPunchoutLastTerminal.Rewards = CopyPunchoutRewards(terminal.Rewards,
                 MinigameAuthorityWire.MaxParallelRewards, true);
-            Array.Clear(parallelPunchoutTerminalRetryAt, 0, parallelPunchoutTerminalRetryAt.Length);
-            parallelPunchoutHasLastTerminal = true;
+            Array.Clear(minigameRuntime.parallelPunchoutTerminalRetryAt, 0, minigameRuntime.parallelPunchoutTerminalRetryAt.Length);
+            minigameRuntime.parallelPunchoutHasLastTerminal = true;
             ClearParallelPunchoutLocalInstance();
             SetParallelPunchoutPitfallHeld(false);
             HideParallelWaitingHud();
             ApplyParallelPunchoutTeamOutcome(terminal);
-            BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameSequence,
-                ProtocolRevision, parallelPunchoutLastTerminal));
+            BroadcastWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameRuntime.minigameSequence,
+                ProtocolRevision, minigameRuntime.parallelPunchoutLastTerminal));
             ShowParallelMinigameResult(terminal);
             LogBoth("PARALLEL-PUNCHOUT-SETTLE outcome=" + (byte)terminal.TeamOutcome
                 + " winner=" + terminal.WinnerSlot + " keys=" + terminal.TeamKeys
@@ -1899,7 +1904,7 @@ namespace EtgMultiplayer
                 if (terminal.TeamOutcome == MinigameOutcome.PunchoutWin)
                     PickupObject.RatBeatenAtPunchout = true;
             }
-            if (parallelPunchoutPostFightSpawned) return;
+            if (minigameRuntime.parallelPunchoutPostFightSpawned) return;
             PunchoutController source = PunchoutSource();
             if (source == null) return;
             GameObject prefab = null;
@@ -1910,10 +1915,10 @@ namespace EtgMultiplayer
                 && source.PlayerLostNotePrefab != null)
                 prefab = source.PlayerLostNotePrefab.gameObject;
             if (prefab == null) return;
-            parallelPunchoutPostFightSpawned = true;
-            parallelPunchoutSpawningOutcome = true;
+            minigameRuntime.parallelPunchoutPostFightSpawned = true;
+            minigameRuntime.parallelPunchoutSpawningOutcome = true;
             try { SpawnParallelPunchoutPostFightActor(prefab); }
-            finally { parallelPunchoutSpawningOutcome = false; }
+            finally { minigameRuntime.parallelPunchoutSpawningOutcome = false; }
         }
 
         private static void SpawnParallelPunchoutPostFightActor(GameObject prefab)
@@ -1936,11 +1941,11 @@ namespace EtgMultiplayer
 
         private void SetParallelPunchoutPitfallHeld(bool held)
         {
-            if (parallelPunchoutPitfallHeld == held)
+            if (minigameRuntime.parallelPunchoutPitfallHeld == held)
             {
                 if (!held) return;
             }
-            parallelPunchoutPitfallHeld = held;
+            minigameRuntime.parallelPunchoutPitfallHeld = held;
             if (applicationQuitting) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsLoadingLevel) return;
@@ -1957,14 +1962,14 @@ namespace EtgMultiplayer
             if (!GameUIRoot.HasInstance || GameUIRoot.Instance == null) return;
             dfGUIManager manager = GameUIRoot.Instance.Manager;
             if (manager == null) return;
-            if (parallelWaitingLabel == null)
+            if (minigameRuntime.parallelWaitingLabel == null)
             {
                 dfLabel label = manager.AddControl<dfLabel>();
                 label.name = "EtgmPunchoutWaiting";
                 label.AutoSize = true;
                 label.TextScale = 1.0f;
                 label.RelativePosition = new Vector3(16f, 80f, 0f);
-                parallelWaitingLabel = label;
+                minigameRuntime.parallelWaitingLabel = label;
             }
             int doneCount = 0;
             int totalCount = 0;
@@ -1976,30 +1981,30 @@ namespace EtgMultiplayer
             }
             if (totalCount == 0)
             {
-                parallelWaitingLabel.Text = "WAITING FOR TEAMMATES... BEST KEYS 0/6";
+                minigameRuntime.parallelWaitingLabel.Text = "WAITING FOR TEAMMATES... BEST KEYS 0/6";
             }
             else
             {
-                parallelWaitingLabel.Text = "WAITING TEAMMATES " + doneCount + "/" + totalCount
+                minigameRuntime.parallelWaitingLabel.Text = "WAITING TEAMMATES " + doneCount + "/" + totalCount
                     + " | BEST KEYS " + status.BestKeys + "/6";
             }
-            parallelWaitingLabel.IsVisible = true;
+            minigameRuntime.parallelWaitingLabel.IsVisible = true;
         }
 
         private void HideParallelWaitingHud()
         {
-            if (parallelWaitingLabel != null)
-                UnityEngine.Object.Destroy(parallelWaitingLabel.gameObject);
-            parallelWaitingLabel = null;
+            if (minigameRuntime.parallelWaitingLabel != null)
+                UnityEngine.Object.Destroy(minigameRuntime.parallelWaitingLabel.gameObject);
+            minigameRuntime.parallelWaitingLabel = null;
         }
 
         private void ShowParallelMinigameResult(ParallelPunchoutTerminal terminal)
         {
             ClearMinigameResult();
-            minigameTerminalOutcome = (byte)terminal.TeamOutcome;
-            minigameTerminalWinner = terminal.WinnerSlot;
-            minigameTerminalKeys = terminal.TeamKeys;
-            minigameTerminalRewards = terminal.Rewards;
+            minigameRuntime.minigameTerminalOutcome = (byte)terminal.TeamOutcome;
+            minigameRuntime.minigameTerminalWinner = terminal.WinnerSlot;
+            minigameRuntime.minigameTerminalKeys = terminal.TeamKeys;
+            minigameRuntime.minigameTerminalRewards = terminal.Rewards;
             if (!GameUIRoot.HasInstance || GameUIRoot.Instance == null) return;
             dfGUIManager manager = GameUIRoot.Instance.Manager;
             if (manager == null) return;
@@ -2018,44 +2023,44 @@ namespace EtgMultiplayer
                 ? " BEST P" + (terminal.WinnerSlot + 1) : " BEST NONE";
             label.Text = outcome + winner + " | KEYS " + terminal.TeamKeys + "/6 | REWARDS " + rewardCount;
             label.IsVisible = true;
-            minigameResultLabel = label;
-            minigameResultTimer = 5f;
+            minigameRuntime.minigameResultLabel = label;
+            minigameRuntime.minigameResultTimer = 5f;
         }
 
         private void ReplayParallelPunchoutTo(PeerHandle target)
         {
             if (IsClient || !hosting || !sessionStarted || !parallelPunchoutMode) return;
-            if (parallelPunchoutState.IsActive)
+            if (minigameRuntime.parallelPunchoutState.IsActive)
             {
-                SendWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameSequence,
+                SendWorldPacket(MinigameAuthorityWire.BuildParallelStart(++minigameRuntime.minigameSequence,
                     ProtocolRevision, parallelPunchoutActiveSessionId,
-                    parallelPunchoutState.ParticipantMask, parallelPunchoutStartFlags), target);
-                SendWorldPacket(MinigameAuthorityWire.BuildParallelStatus(++minigameSequence,
-                    ProtocolRevision, parallelPunchoutState.BuildStatus()), target);
+                    minigameRuntime.parallelPunchoutState.ParticipantMask, minigameRuntime.parallelPunchoutStartFlags), target);
+                SendWorldPacket(MinigameAuthorityWire.BuildParallelStatus(++minigameRuntime.minigameSequence,
+                    ProtocolRevision, minigameRuntime.parallelPunchoutState.BuildStatus()), target);
             }
-            else if (parallelPunchoutHasLastTerminal)
+            else if (minigameRuntime.parallelPunchoutHasLastTerminal)
             {
-                SendWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameSequence,
-                    ProtocolRevision, parallelPunchoutLastTerminal), target);
+                SendWorldPacket(MinigameAuthorityWire.BuildParallelTerminal(++minigameRuntime.minigameSequence,
+                    ProtocolRevision, minigameRuntime.parallelPunchoutLastTerminal), target);
             }
         }
 
         private void ClearParallelPunchoutRuntime(bool clearFloorTerminal)
         {
             EndLocalPunchoutTrace("reset");
-            parallelPunchoutState.Reset();
+            minigameRuntime.parallelPunchoutState.Reset();
             parallelPunchoutLocal = null;
             parallelPunchoutPendingOutcome = MinigameOutcome.None;
             parallelPunchoutActiveSessionId = 0;
-            parallelPunchoutStartFlags = 0;
-            parallelPunchoutStartResendTimer = 0f;
-            parallelPunchoutSyncTimer = 0f;
-            parallelPunchoutPitfallHeld = false;
-            parallelPunchoutSpawningOutcome = false;
-            parallelPunchoutPostFightSpawned = false;
-            parallelPunchoutClientFinished = false;
-            parallelPunchoutClientFinalReport = new ParallelPunchoutReport();
-            parallelPunchoutLastStatus = new ParallelPunchoutStatus();
+            minigameRuntime.parallelPunchoutStartFlags = 0;
+            minigameRuntime.parallelPunchoutStartResendTimer = 0f;
+            minigameRuntime.parallelPunchoutSyncTimer = 0f;
+            minigameRuntime.parallelPunchoutPitfallHeld = false;
+            minigameRuntime.parallelPunchoutSpawningOutcome = false;
+            minigameRuntime.parallelPunchoutPostFightSpawned = false;
+            minigameRuntime.parallelPunchoutClientFinished = false;
+            minigameRuntime.parallelPunchoutClientFinalReport = new ParallelPunchoutReport();
+            minigameRuntime.parallelPunchoutLastStatus = new ParallelPunchoutStatus();
             HideParallelWaitingHud();
             if (clearFloorTerminal)
             {
@@ -2063,9 +2068,9 @@ namespace EtgMultiplayer
                     parallelPunchoutLogDelegate = LogParallelPunchoutDeferred;
                 parallelPunchoutRewardLedger.ClearAll("floor-or-runtime-reset", parallelPunchoutLogDelegate);
                 parallelPunchoutLastWakeRoom = null;
-                parallelPunchoutSettledSessionId = 0;
-                parallelPunchoutHasLastTerminal = false;
-                parallelPunchoutLastTerminal = new ParallelPunchoutTerminal();
+                minigameRuntime.parallelPunchoutSettledSessionId = 0;
+                minigameRuntime.parallelPunchoutHasLastTerminal = false;
+                minigameRuntime.parallelPunchoutLastTerminal = new ParallelPunchoutTerminal();
             }
         }
 

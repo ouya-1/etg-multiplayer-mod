@@ -326,23 +326,13 @@ namespace EtgMultiplayer
         private ConfigEntry<string> cfgTeamHudDock;
         private ConfigEntry<float> cfgTeamHudOffsetX;
         private ConfigEntry<float> cfgTeamHudOffsetY;
-        private ConfigEntry<bool> cfgDebugMode;
-        // V-1 遗留①：全帧序列采样开关（默认关）。见 `EtgMultiplayerProfiler` 的同名字段注释。
-        private ConfigEntry<bool> cfgProfileFrameSeries;
+        private EtgMultiplayerRuntimeConfigState runtimeConfig;
         private ConfigEntry<bool> cfgDebugFakeJoin;
         // P4-1（D17）：夹具无法通过存档打开 Turbo，用这个默认关闭的调试开关强制打开，
         // 才能在实跑里读到 ×1.3 这个有效倍率（而不是只靠源码推断）。
         private ConfigEntry<bool> cfgDebugForceTurbo;
         // 强制 Turbo 生效的次数（调试开关用，证明该路径确实执行）。
         private long turboForceApplied;
-        private ConfigEntry<bool> cfgGodMode;
-        // P5-7/P5-8 与 P5-11 的 feature gate（默认关；见各自的 Config.Bind 注释）。
-        private ConfigEntry<string> cfgHostDifficultyV1;
-        private ConfigEntry<bool> cfgShrineAuthority;
-        private ConfigEntry<bool> cfgHeartStorageAuthority;
-        // 门锁与 P5-19 宝箱传送器的开关（默认开；见各自的 Config.Bind 注释）。
-        private ConfigEntry<bool> cfgDoorLockSync;
-        private ConfigEntry<bool> cfgChestCarryAuthority;
         // 规格 B：本端已按"原生保存退出"离开会话（停发表决 + 待办的本地清理）。
         private bool localSessionLeftNatively;
         private bool nativeSessionExitTeardownPending;
@@ -532,34 +522,34 @@ namespace EtgMultiplayer
             cfgDebugForceTurbo = Config.Bind("Debug", "ForceTurbo", false,
                 "调试：强制打开 Turbo（写入存档标志 isTurboMode）以便在夹具里实测 D17 的敌人子弹速度倍率；只在显式打开时生效，默认关。");
             BindLayoutBarrierConfig();
-            cfgDebugMode = Config.Bind("Debug", "Enabled", false,
+            runtimeConfig.DebugMode = Config.Bind("Debug", "Enabled", false,
                 "Enable debug-only controls in the F9 panel.");
             // V-1 遗留①：逐帧记录帧时长（真实帧序）并在会话离开/卸载时落成 CSV
             // （`BepInEx/plugins/etgm_logs/frame-series-<pid>-<n>.csv`）。默认关：直方图
             // 回答不了"绝对 fps"与"停顿后是否回落"，而弱网归档需要这两条。
-            cfgProfileFrameSeries = Config.Bind("Debug", "ProfileFrameSeries", false,
+            runtimeConfig.ProfileFrameSeries = Config.Bind("Debug", "ProfileFrameSeries", false,
                 "Record a per-frame series (real order) and dump it to etgm_logs/frame-series-*.csv "
                 + "on session leave; needed for absolute fps and post-stall recovery.");
-            FrameSeriesEnabled = cfgProfileFrameSeries.Value;
-            cfgGodMode = Config.Bind("Debug", "GodMode", true,
+            FrameSeriesEnabled = runtimeConfig.ProfileFrameSeries.Value;
+            runtimeConfig.GodMode = Config.Bind("Debug", "GodMode", true,
                 "Debug-only local invulnerability. Ignored when debug mode is disabled.");
             // P5-7/P5-8：默认开启神龛主机权威（包括客机与 Challenge Shrine / Blank 神龛交互）。
-            cfgHostDifficultyV1 = Config.Bind("Gameplay", "HostDifficultyV1", "",
+            runtimeConfig.HostDifficultyV1 = Config.Bind("Gameplay", "HostDifficultyV1", "",
                 "Difficulty preference for new locally hosted rooms.");
-            cfgShrineAuthority = Config.Bind("Gameplay", "ShrineAuthorityV2", true,
+            runtimeConfig.ShrineAuthority = Config.Bind("Gameplay", "ShrineAuthorityV2", true,
                 "P5-7/P5-8：神龛的消耗登记与收益由主机裁决（默认开，确保客机交互挑战神龛等由主机权威执行）。");
-            ShrineAuthorityEnabled = cfgShrineAuthority.Value;
-            cfgHeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthorityV2", true,
+            ShrineAuthorityEnabled = runtimeConfig.ShrineAuthority.Value;
+            runtimeConfig.HeartStorageAuthority = Config.Bind("Gameplay", "HeartStorageAuthorityV2", true,
                 "P5-11：生命分配器的 4 槽存储由主机权威（默认开，确保四端同步存心与取出）。");
-            HeartStorageAuthorityEnabled = cfgHeartStorageAuthority.Value;
+            HeartStorageAuthorityEnabled = runtimeConfig.HeartStorageAuthority.Value;
             // 门锁（本批判定④"任一人解锁即对全队开启"）与 P5-19 宝箱传送器：这两项**默认开**
             // （它们修的是"四端各自为政"的既有缺陷，关掉就等于退回原样，所以默认打开）。
-            cfgDoorLockSync = Config.Bind("Gameplay", "DoorLockSync", true,
+            runtimeConfig.DoorLockSync = Config.Bind("Gameplay", "DoorLockSync", true,
                 "门锁同步：任一人解锁即对全队开启（默认开；关 = 每端各自的原生解锁行为）。");
-            doorLockSyncEnabled = cfgDoorLockSync.Value;
-            cfgChestCarryAuthority = Config.Bind("Gameplay", "ChestCarryAuthority", true,
+            doorLockSyncEnabled = runtimeConfig.DoorLockSync.Value;
+            runtimeConfig.ChestCarryAuthority = Config.Bind("Gameplay", "ChestCarryAuthority", true,
                 "P5-19：宝箱传送器由主机裁决落点与外观、跨层重放与权威移除（默认开）。");
-            chestCarryAuthorityEnabled = cfgChestCarryAuthority.Value;
+            chestCarryAuthorityEnabled = runtimeConfig.ChestCarryAuthority.Value;
         }
 
         private void InstallStartupCoreHooks(Harmony h)
@@ -1020,13 +1010,13 @@ namespace EtgMultiplayer
         private RunDifficultyRules LoadLocalHostDifficultyPreference()
         {
             RunDifficultyRules rules;
-            return RunDifficultyRules.TryParseConfigString(cfgHostDifficultyV1.Value, out rules)
+            return RunDifficultyRules.TryParseConfigString(runtimeConfig.HostDifficultyV1.Value, out rules)
                 ? rules : RunDifficultyRules.CreateNormal();
         }
 
         private void SaveLocalHostDifficultyPreference(RunDifficultyRules rules)
         {
-            cfgHostDifficultyV1.Value = rules.ToConfigString();
+            runtimeConfig.HostDifficultyV1.Value = rules.ToConfigString();
         }
 
         private void ParseArgs()
@@ -1652,19 +1642,19 @@ namespace EtgMultiplayer
 
         private bool DebugModeEnabled
         {
-            get { return debugModeOverride.HasValue ? debugModeOverride.Value : cfgDebugMode.Value; }
+            get { return debugModeOverride.HasValue ? debugModeOverride.Value : runtimeConfig.DebugMode.Value; }
         }
 
         private bool DebugGodModeSelected
         {
-            get { return godModeOverride.HasValue ? godModeOverride.Value : cfgGodMode.Value; }
+            get { return godModeOverride.HasValue ? godModeOverride.Value : runtimeConfig.GodMode.Value; }
         }
 
         private void SetDebugGodMode(bool enabled)
         {
             if (!DebugModeEnabled) return;
             godModeOverride = enabled;
-            cfgGodMode.Value = enabled;
+            runtimeConfig.GodMode.Value = enabled;
             godModeTimer = 0f;
             TickGodMode(0f);
         }

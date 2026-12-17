@@ -135,21 +135,32 @@ namespace EtgMultiplayer
         private const int ShrineReplayCapacity = 128;
         private const int ShrineReplaysPerTick = 1;
         private const float ShrineReplayLifetime = 15f;
-        private readonly List<int> spentShrineScratch = new List<int>();
-        private uint shrineRequestCounter;
+
+        private sealed class ShrinesState
+        {
+            public readonly List<int> spentShrineScratch = new List<int>();
+            public uint shrineRequestCounter;
+            public UnityEngine.Object shrineFloorDungeon;
+            public long shrineRequestsSent, shrineRequestsGranted, shrineRequestsSpent, shrineRequestsRejected,
+                shrineRequestsExpired, shrineRequestsDropped, shrineRelaysApplied, shrineRelaysDeduped,
+                shrineRollbacks, shrineHostQueueMax, shrineGateFailures, shrineDonationsMirrored,
+                shrineReplaysDropped, shrineEffectsSkipped;
+            // #1447：shrineRelayTimeouts（:relayTimeout=）与 shrineRollCacheHits（:rollHit=）已退役——
+            // 已提交神龛中继按层重播无独立超时分支（执行前超时记入 shrineRequestsExpired），主机掷点去重已统一收归 shrineLedger（记入 shrineRequestsDuplicate）。
+            public float shrineReadyLogged;
+
+            public CheckpointNativeContext shrineAppliedContext;
+        }
+
+        private readonly ShrinesState shrinesState = new ShrinesState();
+
         private bool replayingShrine;
         private bool capturingShrineOutcome;
         private ShrineOutcome capturedShrineOutcome;
         private IntVector2 capturedShrineCell;
-        private UnityEngine.Object shrineFloorDungeon;
-        private long shrineRequestsSent, shrineRequestsAnswered, shrineRequestsGranted, shrineRequestsSpent,
-            shrineRequestsRejected, shrineRequestsDuplicate, shrineRequestsExpired, shrineRequestsDropped,
-            shrineRelaysSent, shrineRelaysApplied, shrineRelaysDeduped, shrineEffectsRun, shrineRollbacks,
-            shrineFloorResets, shrineHostQueueMax, shrineGateFailures, shrineDonationsMirrored, shrineStateBroadcasts,
-            shrineReplaysDeferred, shrineReplaysDropped, shrineEffectsSkipped;
-        // #1447：shrineRelayTimeouts（:relayTimeout=）与 shrineRollCacheHits（:rollHit=）已退役——
-        // 已提交神龛中继按层重播无独立超时分支（执行前超时记入 shrineRequestsExpired），主机掷点去重已统一收归 shrineLedger（记入 shrineRequestsDuplicate）。
-        private float shrineReadyLogged;
+
+        private long shrineRequestsAnswered, shrineRequestsDuplicate, shrineRelaysSent, shrineEffectsRun,
+            shrineFloorResets, shrineStateBroadcasts, shrineReplaysDeferred;
 
         // Keep the key lease attached to the existing shrine transaction.
         // A replayed outcome, cancellation or timeout never pays a second time.
@@ -399,8 +410,8 @@ namespace EtgMultiplayer
         // Slot and binding are part of the transaction key. IDs never wrap within this process.
         private uint NextShrineTxn()
         {
-            if (shrineRequestCounter >= uint.MaxValue - 1) return 0;
-            return ++shrineRequestCounter;
+            if (shrinesState.shrineRequestCounter >= uint.MaxValue - 1) return 0;
+            return ++shrinesState.shrineRequestCounter;
         }
 
         // ------------------------------------------------------------------ 挂点
@@ -777,7 +788,7 @@ namespace EtgMultiplayer
                 if (gateFailed || !PendingShrineCurrent(pending) || shrine == null || ShrineIdOf(shrine) != id
                     || (pending.requiresPaymentGun && !ReferenceEquals(pending.paymentGun, player.CurrentGun)))
                 {
-                    if (gateFailed) shrineGateFailures++;
+                    if (gateFailed) shrinesState.shrineGateFailures++;
                     RemovePendingShrine(pending, true);
                     return false;
                 }
@@ -796,7 +807,7 @@ namespace EtgMultiplayer
             finally { pending.admitting = false; }
             pending.attempts = 1;
             TrySendWorldPacketToPeer(pending.packet, lease.host);
-            shrineRequestsSent++;
+            shrinesState.shrineRequestsSent++;
             return PendingShrineCurrent(pending);
         }
 
@@ -885,13 +896,13 @@ namespace EtgMultiplayer
                 || fields.requesterBinding != lease.ownerBinding || !ShrineLeaseCurrent(lease)
                 || (fields.decision & (ShrineRules.UseOutcomeRelay | ShrineRules.UseOutcomeHostDecided)) != 0)
             {
-                shrineRequestsDropped++;
+                shrinesState.shrineRequestsDropped++;
                 return;
             }
             if (pendingHostShrineUses.Count >= PendingHostShrineCapacity)
             {
                 // 满了就丢：客户端的重发循环会再来一次（既不给假裁决、也不占队列）。
-                shrineRequestsDropped++;
+                shrinesState.shrineRequestsDropped++;
                 return;
             }
             PendingHostShrineUse pending = new PendingHostShrineUse();
@@ -904,7 +915,7 @@ namespace EtgMultiplayer
             pending.source = connection.handle;
             pending.receivedAt = Time.unscaledTime;
             pendingHostShrineUses.Enqueue(pending);
-            if (pendingHostShrineUses.Count > shrineHostQueueMax) shrineHostQueueMax = pendingHostShrineUses.Count;
+            if (pendingHostShrineUses.Count > shrinesState.shrineHostQueueMax) shrinesState.shrineHostQueueMax = pendingHostShrineUses.Count;
         }
 
         private void TickHostShrineUses()
@@ -1021,9 +1032,9 @@ namespace EtgMultiplayer
                 transaction.cell = new IntVector2(request.cellX, request.cellY);
             }
             if (decision.duplicate) shrineRequestsDuplicate++;
-            if (decision.verdict == ShrineVerdict.Granted) shrineRequestsGranted++;
-            else if (decision.verdict == ShrineVerdict.Spent) shrineRequestsSpent++;
-            else if (decision.verdict == ShrineVerdict.Rejected || decision.verdict == ShrineVerdict.Failed) shrineRequestsRejected++;
+            if (decision.verdict == ShrineVerdict.Granted) shrinesState.shrineRequestsGranted++;
+            else if (decision.verdict == ShrineVerdict.Spent) shrinesState.shrineRequestsSpent++;
+            else if (decision.verdict == ShrineVerdict.Rejected || decision.verdict == ShrineVerdict.Failed) shrinesState.shrineRequestsRejected++;
             if (decision.verdict != ShrineVerdict.Reserved)
                 FinishSharedShrineKeys(key, decision.verdict == ShrineVerdict.Granted);
             PublishShrineDecision(transaction, decision, pending.source, true);
@@ -1127,7 +1138,7 @@ namespace EtgMultiplayer
             if (accepted == null)
             {
                 int count = repeat ? repeatedShrineStates.Count : acceptedShrineStates.Count;
-                if (count >= ShrineUseLedger.MaxVerdicts) { shrineReplaysDropped++; return; }
+                if (count >= ShrineUseLedger.MaxVerdicts) { shrinesState.shrineReplaysDropped++; return; }
                 accepted = NewShrineAcceptedState(key, fields.flags, lease, fields.verdict);
                 accepted.donationEvent = fields.verdict == ShrineVerdict.Granted;
                 accepted.donationRevision = fields.donationRevision;
@@ -1331,7 +1342,7 @@ namespace EtgMultiplayer
             try
             {
                 GameStatsManager.Instance.SetFlag(BeholsterFlagForSlot(slot), true);
-                shrineDonationsMirrored++;
+                shrinesState.shrineDonationsMirrored++;
                 return true;
             }
             catch (Exception e) { LogBoth("Beholster flag mirror failed: " + e.Message); return false; }
@@ -1444,7 +1455,7 @@ namespace EtgMultiplayer
             ShrineReplayEntry previous;
             if (replayedShrineOutcomes.TryGetValue(entry.key, out previous))
             {
-                shrineRelaysDeduped++;
+                shrinesState.shrineRelaysDeduped++;
                 return previous.done && previous.outcome == entry.outcome
                     && previous.cell.x == entry.cell.x && previous.cell.y == entry.cell.y;
             }
@@ -1467,7 +1478,7 @@ namespace EtgMultiplayer
                     if (!ShrineLeaseCurrent(entry.lease)) { entry.failed = true; return false; }
                 }
                 entry.done = true;
-                shrineRelaysApplied++;
+                shrinesState.shrineRelaysApplied++;
                 return true;
             }
             catch (Exception e)
@@ -1488,7 +1499,7 @@ namespace EtgMultiplayer
             pending.lockReleased = true;
             if (pending.conversation != null) return;
             if (!ShrineHeldStateCurrent(pending)) return;
-            shrineRollbacks++;
+            shrinesState.shrineRollbacks++;
             try
             {
                 ReleaseShrineConversationLock(pending.shrine);
@@ -1525,7 +1536,7 @@ namespace EtgMultiplayer
                         if (!pending.effectStarted && !pending.cancelled && !pending.failed
                             && (now < pending.firstSentAt || now - pending.firstSentAt >= ShrineRequestTotalTimeout))
                         {
-                            shrineRequestsExpired++;
+                            shrinesState.shrineRequestsExpired++;
                             pending.cancelled = true;
                             RollbackLocalShrine(pending);
                             if (PendingShrineCurrent(pending)) RequestShrineOutcome(pending);
@@ -1553,7 +1564,7 @@ namespace EtgMultiplayer
                             if (pending.sharedKeyReceipt != null && !pending.failed && !pending.cancelled)
                                 TrySendWorldPacketToPeer(pending.sharedKeyReceipt, pending.lease.host);
                             TrySendWorldPacketToPeer(pending.packet, pending.lease.host);
-                            shrineRequestsSent++;
+                            shrinesState.shrineRequestsSent++;
                         }
                         catch (Exception error) { LogBoth("Shrine send deferred: " + error.Message); }
                     }
@@ -1581,9 +1592,9 @@ namespace EtgMultiplayer
                     RepeatSpentShrineStates();
                     FlushShrineDeliveries();
                 }
-                if (shrineReadyLogged <= 0f)
+                if (shrinesState.shrineReadyLogged <= 0f)
                 {
-                    shrineReadyLogged = now;
+                    shrinesState.shrineReadyLogged = now;
                     LogBoth("Shrine authority ready | " + shrineLedger.Describe());
                 }
             }
@@ -1620,7 +1631,7 @@ namespace EtgMultiplayer
                 || !ShrineHeldStateCurrent(pending)
                 || (pending.requiresPaymentGun && !ReferenceEquals(pending.paymentGun, pending.player.CurrentGun)))
             {
-                shrineEffectsSkipped++;
+                shrinesState.shrineEffectsSkipped++;
                 pending.cancelled = true;
                 RollbackLocalShrine(pending);
                 if (PendingShrineCurrent(pending)) RequestShrineOutcome(pending);
@@ -1801,11 +1812,10 @@ namespace EtgMultiplayer
                 if (newRun || newFloor || admissionChanged) RetireShrineWork(newRun, newRun || newFloor);
             }
             shrineContext = CaptureShrineLease(null);
-            shrineFloorDungeon = shrineContext.dungeon;
+            shrinesState.shrineFloorDungeon = shrineContext.dungeon;
         }
 
         // ------------------------------------------------------------------ P5-9 持久（checkpoint）
-        private CheckpointNativeContext shrineAppliedContext;
 
         // checkpoint 恢复的观测点：`ApplyCheckpointNativeContext`（主机与客户端两条路都调它，
         // `src/EtgMultiplayerHostContinuation.cs:268-283,319,389`）把整份 native context 挂到
@@ -1813,8 +1823,8 @@ namespace EtgMultiplayer
         private void ApplyRestoredShrineMeta()
         {
             CheckpointNativeContext context = checkpointGenerationContext;
-            if (context == null || ReferenceEquals(context, shrineAppliedContext)) return;
-            shrineAppliedContext = context;
+            if (context == null || ReferenceEquals(context, shrinesState.shrineAppliedContext)) return;
+            shrinesState.shrineAppliedContext = context;
             InstallShrineMetaFromCheckpoint(context.shrine);
         }
 
@@ -1837,17 +1847,17 @@ namespace EtgMultiplayer
         {
             StringBuilder sb = new StringBuilder();
             sb.Append("shrine[on=").Append(ShrineAuthorityEnabled ? 1 : 0)
-                .Append(":sent=").Append(shrineRequestsSent).Append(":ans=").Append(shrineRequestsAnswered)
-                .Append(":grant=").Append(shrineRequestsGranted).Append(":spent=").Append(shrineRequestsSpent)
-                .Append(":rej=").Append(shrineRequestsRejected).Append(":dup=").Append(shrineRequestsDuplicate)
-                .Append(":exp=").Append(shrineRequestsExpired).Append(":drop=").Append(shrineRequestsDropped)
+                .Append(":sent=").Append(shrinesState.shrineRequestsSent).Append(":ans=").Append(shrineRequestsAnswered)
+                .Append(":grant=").Append(shrinesState.shrineRequestsGranted).Append(":spent=").Append(shrinesState.shrineRequestsSpent)
+                .Append(":rej=").Append(shrinesState.shrineRequestsRejected).Append(":dup=").Append(shrineRequestsDuplicate)
+                .Append(":exp=").Append(shrinesState.shrineRequestsExpired).Append(":drop=").Append(shrinesState.shrineRequestsDropped)
                 .Append(":cast=").Append(shrineStateBroadcasts).Append(":relay=").Append(shrineRelaysSent)
-                .Append(":replay=").Append(shrineReplaysDeferred).Append(":replayDrop=").Append(shrineReplaysDropped)
-                .Append(":fxSkip=").Append(shrineEffectsSkipped)
-                .Append(":relayOk=").Append(shrineRelaysApplied).Append(":relayDup=").Append(shrineRelaysDeduped)
-                .Append(":fx=").Append(shrineEffectsRun).Append(":rollback=").Append(shrineRollbacks)
-                .Append(":gateFail=").Append(shrineGateFailures).Append(":donMirror=").Append(shrineDonationsMirrored)
-                .Append(":floor=").Append(shrineFloorResets).Append(":qMax=").Append(shrineHostQueueMax)
+                .Append(":replay=").Append(shrineReplaysDeferred).Append(":replayDrop=").Append(shrinesState.shrineReplaysDropped)
+                .Append(":fxSkip=").Append(shrinesState.shrineEffectsSkipped)
+                .Append(":relayOk=").Append(shrinesState.shrineRelaysApplied).Append(":relayDup=").Append(shrinesState.shrineRelaysDeduped)
+                .Append(":fx=").Append(shrineEffectsRun).Append(":rollback=").Append(shrinesState.shrineRollbacks)
+                .Append(":gateFail=").Append(shrinesState.shrineGateFailures).Append(":donMirror=").Append(shrinesState.shrineDonationsMirrored)
+                .Append(":floor=").Append(shrineFloorResets).Append(":qMax=").Append(shrinesState.shrineHostQueueMax)
                 .Append(":pending=").Append(pendingShrineUses.Count)
                 .Append(":retired=").Append(retiredShrineSettlements.Count).Append(']').Append(shrineLedger.Describe());
             return sb.ToString();

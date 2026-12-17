@@ -1,8 +1,14 @@
 #requires -Version 7.0
 # C# 5 product-slice tests for the four extracted domains; no Unity or game.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src'
-function Source($name) { Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$name.cs") }
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
+function Source($name) {
+    $leaf = "EtgMultiplayer$name.cs"
+    $found = @($sourceFiles | Where-Object Name -eq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
+}
 function Member($text,$name) {
     $pattern = '(?ms)^        (?:private|public) [^;{}\r\n]* ' + [regex]::Escape($name) + '(?:<T>)?\([^;{}]*\)\s*(?:where T : Component\s*)?\{.*?^        \}'
     $m = [regex]::Matches($text,$pattern)
@@ -15,9 +21,22 @@ $envSource = Source EnvMechanisms
 $chests = Source ChestMimicPassives
 $remote = Source RemoteOccupancyPassives
 $rules = Source MasteryHiddenFloorRules
-$finderCalls = [regex]::Matches($root,'PatchSleepingEnvFinder\(harmony, hooks, "[^"]+", "(?<hook>[^"]+)"\)')
-if ($finderCalls.Count -ne 10) { throw 'Expected ten registered sleeping finders in the original file' }
-foreach($call in $finderCalls) { $null = Member $sleep $call.Groups['hook'].Value }
+$entry = Member $root InstallMasteryAndHiddenFloorHooks
+if ([regex]::Matches($entry,'(?m)^            InstallMasterySceneHooks\(harmony, hooks\);').Count -ne 1) {
+    throw 'Expected one direct Scene installer call'
+}
+$scene = Member (Source MasterySceneHooks) InstallMasterySceneHooks
+$null = Member $root PatchSleepingEnvFinder
+$finderCalls = [regex]::Matches($scene,'(?m)^            PatchSleepingEnvFinder\(harmony, hooks, "Find(?<target>\w+)", "(?<hook>\w+)"\);')
+$targets = 'Hanging','Trap','CrushDoor','AlarmMushroom','InvisibleBridge','GungeonEgg','FlamePipe','Brazier','MineCartSwitch','Column'
+if ($finderCalls.Count -ne $targets.Count) { throw 'Expected ten registered sleeping finders in Scene' }
+for ($i = 0; $i -lt $targets.Count; $i++) {
+    $hook = "FindSleeping$($targets[$i])Postfix"
+    if ($finderCalls[$i].Groups['target'].Value -cne $targets[$i] -or $finderCalls[$i].Groups['hook'].Value -cne $hook) {
+        throw "Wrong finder order or binding: $hook"
+    }
+    $null = Member $sleep $hook
+}
 foreach($name in 'ApplySupplyDropTrapPrefix','ApplyFireplaceExtinguishTrapPrefix','ApplyGungeonEggTrapPrefix','TablePitFallPrefix') {
     $null = Member $envSource $name
 }
@@ -69,11 +88,14 @@ $ruleMembers
     static EtgMultiplayerPlugin Instance;
     const byte EnvironmentTrap=6;
     const int MaxPeers=3;
-    bool hosting=true,sessionStarted=true,IsClient,replayingChestFuse;
+    bool hosting=true,sessionStarted=true,IsClient;
+    sealed class EnvironmentState { public bool replayingChestFuse; }
+    sealed class ProjectilesState { public readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>(); }
+    readonly EnvironmentState environmentState=new EnvironmentState();
+    readonly ProjectilesState projectilesState=new ProjectilesState();
     static int scans;
     static HangingObjectController[] candidates;
     int wakes,achievements;
-    readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();
     readonly HashSet<int> clientChestFuseTimedOut=new HashSet<int>();
     readonly Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
     readonly int[] cachedGundromedaPickupIds={12,13}, cachedEnemyBulletSpeedPickupIds={34};
@@ -111,7 +133,7 @@ $members
         Check(!MirrorProjectileCollisionPrefix(hit),"guest mirror collision is not authoritative");
         plugin.IsClient=false;
         Check(MirrorProjectileCollisionPrefix(hit),"host local collision is native");
-        plugin.remoteProjectileIds.Add(hit.OtherRigidbody.projectile,1);
+        plugin.projectilesState.remoteProjectileIds.Add(hit.OtherRigidbody.projectile,1);
         Check(!MirrorProjectileCollisionPrefix(hit),"host does not replay mirror collision from remote proxy");
         plugin.sessionStarted=false;Check(MirrorProjectileCollisionPrefix(hit),"solo mirror remains native");plugin.sessionStarted=true;
         var chest=new Chest{id=3,IsMimic=true};bool before;
@@ -126,7 +148,7 @@ $members
         Check(!before,"NPC personal rewards are not prefire targets");
         plugin.IsClient=true;
         Check(ClientChestFuseTimeoutPrefix(chest)&&plugin.clientChestFuseTimedOut.Contains(3),"client remembers native fuse timeout but allows original");
-        plugin.replayingChestFuse=true;
+        plugin.environmentState.replayingChestFuse=true;
         Check(ClientChestFuseTimeoutPrefix(new Chest{id=4})&&!plugin.clientChestFuseTimedOut.Contains(4),"inbound replay does not create outgoing fuse evidence");
         plugin.IsClient=false;
         plugin.playerVitals[1]=new PlayerVitals{equipText="12,13,34"};

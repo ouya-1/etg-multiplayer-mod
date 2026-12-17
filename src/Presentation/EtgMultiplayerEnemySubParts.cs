@@ -81,50 +81,55 @@ namespace EtgMultiplayer
             public bool stopped;
         }
 
-        private readonly Dictionary<int, SubPartView> enemySubPartViews = new Dictionary<int, SubPartView>();
-        private readonly Dictionary<long, PendingSubPart> enemySubPartsPending = new Dictionary<long, PendingSubPart>();
-        private readonly Dictionary<long, uint> enemySubPartsAppliedSeq = new Dictionary<long, uint>();
-        // #77 part 2 的三张独立表：**绝不**复用 (id<<1)|part 的既有键（part=2 会与 id+1 的 part=0 撞键）。
-        private readonly Dictionary<int, ToadieScepterView> toadieScepterViews =
-            new Dictionary<int, ToadieScepterView>();
-        private readonly Dictionary<int, PendingSubPart> toadieScepterPending =
-            new Dictionary<int, PendingSubPart>();
-        private readonly Dictionary<int, uint> toadieScepterAppliedSeq = new Dictionary<int, uint>();
-        private readonly List<EnemySubPartsWire.Record> enemySubPartsBatch = new List<EnemySubPartsWire.Record>();
-        private readonly EnemySubPartsWire.Record enemySubPartsScratch = new EnemySubPartsWire.Record();
-        private readonly List<int> enemySubPartsScratchIds = new List<int>();
-        private readonly List<long> enemySubPartsScratchKeys = new List<long>();
-        private readonly List<int> enemySubPartsScratchKeysToadie = new List<int>();
-        private float enemySubPartsLastSample;
-        private float enemySubPartsPendingTimer;
-        private float enemySubPartsLogTimer;
-        private int enemySubPartsQueued;
+        private sealed class EnemySubPartsState
+        {
+            internal readonly Dictionary<int, SubPartView> enemySubPartViews = new Dictionary<int, SubPartView>();
+            internal readonly Dictionary<long, PendingSubPart> enemySubPartsPending = new Dictionary<long, PendingSubPart>();
+            internal readonly Dictionary<long, uint> enemySubPartsAppliedSeq = new Dictionary<long, uint>();
+            // #77 part 2 的三张独立表：**绝不**复用 (id<<1)|part 的既有键（part=2 会与 id+1 的 part=0 撞键）。
+            internal readonly Dictionary<int, ToadieScepterView> toadieScepterViews =
+                new Dictionary<int, ToadieScepterView>();
+            internal readonly Dictionary<int, PendingSubPart> toadieScepterPending =
+                new Dictionary<int, PendingSubPart>();
+            internal readonly Dictionary<int, uint> toadieScepterAppliedSeq = new Dictionary<int, uint>();
+            internal readonly List<EnemySubPartsWire.Record> enemySubPartsBatch = new List<EnemySubPartsWire.Record>();
+            internal readonly EnemySubPartsWire.Record enemySubPartsScratch = new EnemySubPartsWire.Record();
+            internal readonly List<int> enemySubPartsScratchIds = new List<int>();
+            internal readonly List<long> enemySubPartsScratchKeys = new List<long>();
+            internal readonly List<int> enemySubPartsScratchKeysToadie = new List<int>();
+            internal float enemySubPartsLastSample;
+            internal float enemySubPartsPendingTimer;
+            internal float enemySubPartsLogTimer;
+            internal int enemySubPartsQueued;
+            internal long toadieSceptersSent, toadieSceptersApplied, toadieSceptersStopped;
+            internal long toadieSceptersDetached, toadieSceptersStale, toadieSceptersClipMissing;
+            internal long enemySubPartsLogLines;
+        }
+
+        private readonly EnemySubPartsState partsState = new EnemySubPartsState();
         private long enemySubPartsSentRecords, enemySubPartsReceived, enemySubPartsApplied;
         private long enemySubPartsInvalid, enemySubPartsStaleSeq, enemySubPartsMissing;
         private long enemySubPartsClipMissing, enemySubPartsAnimatorEnabled, enemySubPartsShadowApplied;
         private long enemySubPartsSpriteMismatch, enemySubPartsPendingDropped, enemySubPartsResolveFailed;
-        private long toadieSceptersSent, toadieSceptersApplied, toadieSceptersStopped;
-        private long toadieSceptersDetached, toadieSceptersStale, toadieSceptersClipMissing;
-        private long enemySubPartsLogLines;
 
         // 0xC3 的缓存、序号和待发记录都属于当前楼层；新楼层会从同一 id / seq=1 重建。
         // 视图只借用 actor 的原生子物体，不拥有 sprite；reparent 后的权杖由 0xCE 专线负责。
         private void ClearEnemySubPartsState()
         {
-            enemySubPartViews.Clear();
-            enemySubPartsPending.Clear();
-            enemySubPartsAppliedSeq.Clear();
-            toadieScepterViews.Clear();
-            toadieScepterPending.Clear();
-            toadieScepterAppliedSeq.Clear();
-            enemySubPartsBatch.Clear();
-            enemySubPartsQueued = 0;
-            enemySubPartsScratchIds.Clear();
-            enemySubPartsScratchKeys.Clear();
-            enemySubPartsScratchKeysToadie.Clear();
-            enemySubPartsLastSample = 0f;
-            enemySubPartsPendingTimer = 0f;
-            enemySubPartsLogTimer = 0f;
+            partsState.enemySubPartViews.Clear();
+            partsState.enemySubPartsPending.Clear();
+            partsState.enemySubPartsAppliedSeq.Clear();
+            partsState.toadieScepterViews.Clear();
+            partsState.toadieScepterPending.Clear();
+            partsState.toadieScepterAppliedSeq.Clear();
+            partsState.enemySubPartsBatch.Clear();
+            partsState.enemySubPartsQueued = 0;
+            partsState.enemySubPartsScratchIds.Clear();
+            partsState.enemySubPartsScratchKeys.Clear();
+            partsState.enemySubPartsScratchKeysToadie.Clear();
+            partsState.enemySubPartsLastSample = 0f;
+            partsState.enemySubPartsPendingTimer = 0f;
+            partsState.enemySubPartsLogTimer = 0f;
         }
 
         private static Transform FindEnemySubPartChild(Transform root, string path)
@@ -154,7 +159,7 @@ namespace EtgMultiplayer
             view = null;
             if (actor == null) return false;
             SubPartView cached;
-            if (enemySubPartViews.TryGetValue(id, out cached) && cached != null && ReferenceEquals(cached.actor, actor)
+            if (partsState.enemySubPartViews.TryGetValue(id, out cached) && cached != null && ReferenceEquals(cached.actor, actor)
                 && cached.shadow != null && cached.shadowSprite != null
                 && (shadowOnly ? cached.shadow.gameObject == actor.ShadowObject
                     : cached.vfx != null && cached.vfxAnimator != null && cached.vfxSprite != null))
@@ -199,30 +204,30 @@ namespace EtgMultiplayer
                 enemySubPartsResolveFailed++;
                 return false;
             }
-            enemySubPartViews[id] = fresh;
+            partsState.enemySubPartViews[id] = fresh;
             view = fresh;
             return true;
         }
 
         private EnemySubPartsWire.Record GetEnemySubPartRecord(int index)
         {
-            while (enemySubPartsBatch.Count <= index) enemySubPartsBatch.Add(new EnemySubPartsWire.Record());
-            return enemySubPartsBatch[index];
+            while (partsState.enemySubPartsBatch.Count <= index) partsState.enemySubPartsBatch.Add(new EnemySubPartsWire.Record());
+            return partsState.enemySubPartsBatch[index];
         }
 
         // 主机：与 0x10 同节拍（0.1s）对每个注册实体发一对记录（vfx / shadow）。
         // 每拍重发当前值，丢包由下一拍补回；seq 逐实体逐轨道递增（接收端只接受更新的）。
         private void BroadcastEnemySubParts()
         {
-            enemySubPartsLogTimer += Time.unscaledDeltaTime;
-            if (enemySubPartsLogTimer >= EnemySubPartsLogSeconds)
+            partsState.enemySubPartsLogTimer += Time.unscaledDeltaTime;
+            if (partsState.enemySubPartsLogTimer >= EnemySubPartsLogSeconds)
             {
-                enemySubPartsLogTimer = 0f;
+                partsState.enemySubPartsLogTimer = 0f;
                 LogEnemySubParts();
             }
             if (!sessionStarted) return;
-            if (Time.unscaledTime - enemySubPartsLastSample < EnemySubPartsSampleInterval) return;
-            enemySubPartsLastSample = Time.unscaledTime;
+            if (Time.unscaledTime - partsState.enemySubPartsLastSample < EnemySubPartsSampleInterval) return;
+            partsState.enemySubPartsLastSample = Time.unscaledTime;
             PruneEnemySubPartViews();
             if (enemyStates.Count == 0) return;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
@@ -252,8 +257,8 @@ namespace EtgMultiplayer
 
         private void QueueEnemySubPartRecord(ushort id, byte part, SubPartView view, bool vfx)
         {
-            if (enemySubPartsQueued >= EnemySubPartsWire.MaxRecords) FlushEnemySubPartsBatch();
-            EnemySubPartsWire.Record record = GetEnemySubPartRecord(enemySubPartsQueued);
+            if (partsState.enemySubPartsQueued >= EnemySubPartsWire.MaxRecords) FlushEnemySubPartsBatch();
+            EnemySubPartsWire.Record record = GetEnemySubPartRecord(partsState.enemySubPartsQueued);
             record.id = id;
             record.part = part;
             if (vfx)
@@ -304,7 +309,7 @@ namespace EtgMultiplayer
                 else { record.x = 0; record.y = 0; record.angle = 0; record.scaleX = 0; record.scaleY = 0; }
                 record.seq = view.shadowSeq + 1u;
             }
-            enemySubPartsQueued++;
+            partsState.enemySubPartsQueued++;
         }
 
         private static void FillEnemySubPartTransform(EnemySubPartsWire.Record record, Transform child)
@@ -321,16 +326,16 @@ namespace EtgMultiplayer
 
         private void FlushEnemySubPartsBatch()
         {
-            int queued = enemySubPartsQueued;
-            enemySubPartsQueued = 0;
+            int queued = partsState.enemySubPartsQueued;
+            partsState.enemySubPartsQueued = 0;
             int start = 0;
             while (start < queued)
             {
                 int count = Math.Min(EnemySubPartsWire.MaxRecords, queued - start);
-                byte[] packet = EnemySubPartsWire.Build(ProtocolRevision, enemySubPartsBatch, start, count);
+                byte[] packet = EnemySubPartsWire.Build(ProtocolRevision, partsState.enemySubPartsBatch, start, count);
                 if (packet == null) break;
                 if (!BroadcastWorldPacket(packet)) break;   // 会话未开：不留账，下一拍重来
-                for (int i = 0; i < count; i++) CommitEnemySubPartHost(enemySubPartsBatch[start + i]);
+                for (int i = 0; i < count; i++) CommitEnemySubPartHost(partsState.enemySubPartsBatch[start + i]);
                 enemySubPartsSentRecords += count;
                 start += count;
             }
@@ -339,7 +344,7 @@ namespace EtgMultiplayer
         private void CommitEnemySubPartHost(EnemySubPartsWire.Record record)
         {
             SubPartView view;
-            if (!enemySubPartViews.TryGetValue(record.id, out view) || view == null) return;
+            if (!partsState.enemySubPartViews.TryGetValue(record.id, out view) || view == null) return;
             if (record.part == EnemySubPartsWire.PartVfx) view.vfxSeq = record.seq;
             else view.shadowSeq = record.seq;
         }
@@ -356,7 +361,7 @@ namespace EtgMultiplayer
             int count = data[EnemySubPartsWire.CountOffset];
             for (int i = 0; i < count; i++)
             {
-                EnemySubPartsWire.Record record = enemySubPartsScratch;
+                EnemySubPartsWire.Record record = partsState.enemySubPartsScratch;
                 if (!EnemySubPartsWire.ReadRecord(data, i, record))
                 {
                     enemySubPartsInvalid++;
@@ -371,14 +376,14 @@ namespace EtgMultiplayer
                 }
                 long key = ((long)record.id << 1) | record.part;
                 uint lastApplied;
-                if (enemySubPartsAppliedSeq.TryGetValue(key, out lastApplied)
+                if (partsState.enemySubPartsAppliedSeq.TryGetValue(key, out lastApplied)
                     && !IsEnemySampleNewer(record.seq, lastApplied))
                 {
                     enemySubPartsStaleSeq++;
                     continue;
                 }
                 PendingSubPart existing;
-                if (enemySubPartsPending.TryGetValue(key, out existing))
+                if (partsState.enemySubPartsPending.TryGetValue(key, out existing))
                 {
                     if (!IsEnemySampleNewer(record.seq, existing.seq))
                     {
@@ -386,7 +391,7 @@ namespace EtgMultiplayer
                         continue;
                     }
                 }
-                else if (enemySubPartsPending.Count >= EnemySubPartsPendingMax)
+                else if (partsState.enemySubPartsPending.Count >= EnemySubPartsPendingMax)
                 {
                     enemySubPartsPendingDropped++;
                     continue;
@@ -404,7 +409,7 @@ namespace EtgMultiplayer
                 pending.scaleY = record.scaleY;
                 pending.seq = record.seq;
                 pending.until = Time.unscaledTime + EnemySubPartsPendingSeconds;
-                enemySubPartsPending[key] = pending;
+                partsState.enemySubPartsPending[key] = pending;
             }
         }
 
@@ -422,22 +427,22 @@ namespace EtgMultiplayer
         private void TickEnemySubParts(float dt)
         {
             if (!IsClient) return;
-            enemySubPartsLogTimer += dt;
-            if (enemySubPartsLogTimer >= EnemySubPartsLogSeconds)
+            partsState.enemySubPartsLogTimer += dt;
+            if (partsState.enemySubPartsLogTimer >= EnemySubPartsLogSeconds)
             {
-                enemySubPartsLogTimer = 0f;
+                partsState.enemySubPartsLogTimer = 0f;
                 LogEnemySubParts();
             }
-            enemySubPartsPendingTimer += dt;
-            if (enemySubPartsPendingTimer >= 0.5f)
+            partsState.enemySubPartsPendingTimer += dt;
+            if (partsState.enemySubPartsPendingTimer >= 0.5f)
             {
-                enemySubPartsPendingTimer = 0f;
+                partsState.enemySubPartsPendingTimer = 0f;
                 PruneEnemySubPartViews();
             }
             TickToadieScepterParts();
-            if (enemySubPartsPending.Count != 0) ApplyPendingEnemySubParts();
+            if (partsState.enemySubPartsPending.Count != 0) ApplyPendingEnemySubParts();
             // 根姿态刷新和剪影栈都可能重写影子；两者之后只恢复独立轨道的可见位。
-            foreach (KeyValuePair<int, SubPartView> pair in enemySubPartViews)
+            foreach (KeyValuePair<int, SubPartView> pair in partsState.enemySubPartViews)
             {
                 SubPartView view = pair.Value;
                 EnemyState state;
@@ -454,24 +459,24 @@ namespace EtgMultiplayer
 
         private void ApplyPendingEnemySubParts()
         {
-            enemySubPartsScratchKeys.Clear();
-            foreach (KeyValuePair<long, PendingSubPart> kv in enemySubPartsPending)
-                enemySubPartsScratchKeys.Add(kv.Key);
-            for (int i = 0; i < enemySubPartsScratchKeys.Count; i++)
+            partsState.enemySubPartsScratchKeys.Clear();
+            foreach (KeyValuePair<long, PendingSubPart> kv in partsState.enemySubPartsPending)
+                partsState.enemySubPartsScratchKeys.Add(kv.Key);
+            for (int i = 0; i < partsState.enemySubPartsScratchKeys.Count; i++)
             {
-                long key = enemySubPartsScratchKeys[i];
+                long key = partsState.enemySubPartsScratchKeys[i];
                 PendingSubPart pending;
-                if (!enemySubPartsPending.TryGetValue(key, out pending)) continue;
+                if (!partsState.enemySubPartsPending.TryGetValue(key, out pending)) continue;
                 int id = (int)(key >> 1);
                 byte part = (byte)(key & 1);
-                if (ApplyEnemySubPart(id, part, pending)) enemySubPartsPending.Remove(key);
+                if (ApplyEnemySubPart(id, part, pending)) partsState.enemySubPartsPending.Remove(key);
                 else if (Time.unscaledTime >= pending.until)
                 {
-                    enemySubPartsPending.Remove(key);
+                    partsState.enemySubPartsPending.Remove(key);
                     enemySubPartsPendingDropped++;
                 }
             }
-            enemySubPartsScratchKeys.Clear();
+            partsState.enemySubPartsScratchKeys.Clear();
         }
 
         private bool ApplyEnemySubPart(int id, byte part, PendingSubPart pending)
@@ -487,7 +492,7 @@ namespace EtgMultiplayer
             else if (part == EnemySubPartsWire.PartVfx) ApplyEnemySubPartVfx(view, pending);
             else ApplyEnemySubPartShadow(view, pending);
             long key = ((long)id << 1) | part;
-            enemySubPartsAppliedSeq[key] = pending.seq;
+            partsState.enemySubPartsAppliedSeq[key] = pending.seq;
             enemySubPartsApplied++;
             return true;
         }
@@ -587,26 +592,26 @@ namespace EtgMultiplayer
         // 实体退场后视图/已应用 seq 就没有意义了：只在表显著大于当前敌人数时扫一次，稳态零成本。
         private void PruneEnemySubPartViews()
         {
-            if (enemySubPartViews.Count > enemyStates.Count + 16)
+            if (partsState.enemySubPartViews.Count > enemyStates.Count + 16)
             {
-                enemySubPartsScratchIds.Clear();
-                foreach (KeyValuePair<int, SubPartView> kv in enemySubPartViews)
-                    if (!enemyStates.ContainsKey(kv.Key)) enemySubPartsScratchIds.Add(kv.Key);
-                for (int i = 0; i < enemySubPartsScratchIds.Count; i++)
-                    enemySubPartViews.Remove(enemySubPartsScratchIds[i]);
-                enemySubPartsScratchIds.Clear();
+                partsState.enemySubPartsScratchIds.Clear();
+                foreach (KeyValuePair<int, SubPartView> kv in partsState.enemySubPartViews)
+                    if (!enemyStates.ContainsKey(kv.Key)) partsState.enemySubPartsScratchIds.Add(kv.Key);
+                for (int i = 0; i < partsState.enemySubPartsScratchIds.Count; i++)
+                    partsState.enemySubPartViews.Remove(partsState.enemySubPartsScratchIds[i]);
+                partsState.enemySubPartsScratchIds.Clear();
             }
-            if (enemySubPartsAppliedSeq.Count > enemyStates.Count * 2 + 16)
+            if (partsState.enemySubPartsAppliedSeq.Count > enemyStates.Count * 2 + 16)
             {
-                enemySubPartsScratchKeys.Clear();
-                foreach (KeyValuePair<long, uint> kv in enemySubPartsAppliedSeq)
+                partsState.enemySubPartsScratchKeys.Clear();
+                foreach (KeyValuePair<long, uint> kv in partsState.enemySubPartsAppliedSeq)
                 {
                     int id = (int)(kv.Key >> 1);
-                    if (!enemyStates.ContainsKey(id)) enemySubPartsScratchKeys.Add(kv.Key);
+                    if (!enemyStates.ContainsKey(id)) partsState.enemySubPartsScratchKeys.Add(kv.Key);
                 }
-                for (int i = 0; i < enemySubPartsScratchKeys.Count; i++)
-                    enemySubPartsAppliedSeq.Remove(enemySubPartsScratchKeys[i]);
-                enemySubPartsScratchKeys.Clear();
+                for (int i = 0; i < partsState.enemySubPartsScratchKeys.Count; i++)
+                    partsState.enemySubPartsAppliedSeq.Remove(partsState.enemySubPartsScratchKeys[i]);
+                partsState.enemySubPartsScratchKeys.Clear();
             }
         }
 
@@ -619,7 +624,7 @@ namespace EtgMultiplayer
             view = null;
             if (actor == null) return false;
             ToadieScepterView cached;
-            if (toadieScepterViews.TryGetValue(id, out cached) && cached != null
+            if (partsState.toadieScepterViews.TryGetValue(id, out cached) && cached != null
                 && ReferenceEquals(cached.actor, actor) && cached.scepter != null
                 && cached.animator != null && cached.sprite != null)
             {
@@ -664,7 +669,7 @@ namespace EtgMultiplayer
                 return false;
             }
             fresh.lastSeenAt = Time.unscaledTime;
-            toadieScepterViews[id] = fresh;
+            partsState.toadieScepterViews[id] = fresh;
             view = fresh;
             return true;
         }
@@ -684,15 +689,15 @@ namespace EtgMultiplayer
             if (view.scepter.parent != actor.transform)
             {
                 view.stopped = true;
-                toadieSceptersStopped++;
-                if (enemySubPartsLogLines < EnemySubPartsLogCap)
+                partsState.toadieSceptersStopped++;
+                if (partsState.enemySubPartsLogLines < EnemySubPartsLogCap)
                     LogBoth("ENEMY-SUB-PARTS toadie-scepter stopped id=" + id + " reason=reparent");
                 return;
             }
             tk2dSpriteAnimator animator = view.animator;
             if (animator == null) { enemySubPartsMissing++; return; }
-            if (enemySubPartsQueued >= EnemySubPartsWire.MaxRecords) FlushEnemySubPartsBatch();
-            EnemySubPartsWire.Record record = GetEnemySubPartRecord(enemySubPartsQueued);
+            if (partsState.enemySubPartsQueued >= EnemySubPartsWire.MaxRecords) FlushEnemySubPartsBatch();
+            EnemySubPartsWire.Record record = GetEnemySubPartRecord(partsState.enemySubPartsQueued);
             record.id = (ushort)id;
             record.part = EnemySubPartsWire.PartToadieScepter;
             record.clipFps = 0f;
@@ -717,8 +722,8 @@ namespace EtgMultiplayer
             FillEnemySubPartTransform(record, view.scepter);
             view.seq++;
             record.seq = view.seq;
-            enemySubPartsQueued++;
-            toadieSceptersSent++;
+            partsState.enemySubPartsQueued++;
+            partsState.toadieSceptersSent++;
         }
 
         // 客机：part 2 记录进独立的有界 pending（时间窗与既有 pending 一致）。
@@ -731,14 +736,14 @@ namespace EtgMultiplayer
                 return;
             }
             uint lastApplied;
-            if (toadieScepterAppliedSeq.TryGetValue(id, out lastApplied)
+            if (partsState.toadieScepterAppliedSeq.TryGetValue(id, out lastApplied)
                 && !IsEnemySampleNewer(record.seq, lastApplied))
             {
                 enemySubPartsStaleSeq++;
                 return;
             }
             PendingSubPart existing;
-            if (toadieScepterPending.TryGetValue(id, out existing))
+            if (partsState.toadieScepterPending.TryGetValue(id, out existing))
             {
                 if (!IsEnemySampleNewer(record.seq, existing.seq))
                 {
@@ -746,7 +751,7 @@ namespace EtgMultiplayer
                     return;
                 }
             }
-            else if (toadieScepterPending.Count >= ToadieScepterPendingMax)
+            else if (partsState.toadieScepterPending.Count >= ToadieScepterPendingMax)
             {
                 enemySubPartsPendingDropped++;
                 return;
@@ -763,30 +768,30 @@ namespace EtgMultiplayer
             pending.scaleY = record.scaleY;
             pending.seq = record.seq;
             pending.until = Time.unscaledTime + EnemySubPartsPendingSeconds;
-            toadieScepterPending[id] = pending;
+            partsState.toadieScepterPending[id] = pending;
         }
 
         private void TickToadieScepterParts()
         {
             if (!IsClient) return;
-            if (toadieScepterPending.Count > 0)
+            if (partsState.toadieScepterPending.Count > 0)
             {
-                enemySubPartsScratchIds.Clear();
-                foreach (KeyValuePair<int, PendingSubPart> kv in toadieScepterPending)
-                    enemySubPartsScratchIds.Add(kv.Key);
-                for (int i = 0; i < enemySubPartsScratchIds.Count; i++)
+                partsState.enemySubPartsScratchIds.Clear();
+                foreach (KeyValuePair<int, PendingSubPart> kv in partsState.toadieScepterPending)
+                    partsState.enemySubPartsScratchIds.Add(kv.Key);
+                for (int i = 0; i < partsState.enemySubPartsScratchIds.Count; i++)
                 {
-                    int id = enemySubPartsScratchIds[i];
+                    int id = partsState.enemySubPartsScratchIds[i];
                     PendingSubPart pending;
-                    if (!toadieScepterPending.TryGetValue(id, out pending)) continue;
-                    if (ApplyToadieScepterPart(id, pending)) toadieScepterPending.Remove(id);
+                    if (!partsState.toadieScepterPending.TryGetValue(id, out pending)) continue;
+                    if (ApplyToadieScepterPart(id, pending)) partsState.toadieScepterPending.Remove(id);
                     else if (Time.unscaledTime >= pending.until)
                     {
-                        toadieScepterPending.Remove(id);
+                        partsState.toadieScepterPending.Remove(id);
                         enemySubPartsPendingDropped++;
                     }
                 }
-                enemySubPartsScratchIds.Clear();
+                partsState.enemySubPartsScratchIds.Clear();
             }
             PruneStaleToadieScepters();
         }
@@ -801,8 +806,8 @@ namespace EtgMultiplayer
             // 本端已经先收到 0xCE 并让权杖落地：不再把它拽回侍从身上（两条通道不交叉）。
             if (view.scepter.parent != state.actor.transform)
             {
-                toadieSceptersDetached++;
-                toadieScepterAppliedSeq[id] = pending.seq;
+                partsState.toadieSceptersDetached++;
+                partsState.toadieScepterAppliedSeq[id] = pending.seq;
                 return true;
             }
             bool clipPresent = (pending.flags & EnemySubPartsWire.FlagClipPresent) != 0;
@@ -811,7 +816,7 @@ namespace EtgMultiplayer
                 tk2dSpriteAnimationClip clip = FindEnemySubPartClip(view.animator, pending.clipKey);
                 if (clip == null || clip.frames == null || clip.frames.Length == 0)
                 {
-                    toadieSceptersClipMissing++;
+                    partsState.toadieSceptersClipMissing++;
                     enemySubPartsClipMissing++;
                 }
                 else
@@ -830,15 +835,15 @@ namespace EtgMultiplayer
                         else if (EnemyChildPlayback.Drift(view.animator.CurrentFrame, frame, clip) > EnemySubPartsFrameTolerance)
                             EnemyChildPlayback.Seek(view.animator, frame, true);
                     }
-                    catch (Exception) { toadieSceptersClipMissing++; }
+                    catch (Exception) { partsState.toadieSceptersClipMissing++; }
                 }
             }
             if (view.sprite.renderer != null)
                 view.sprite.renderer.enabled = (pending.flags & EnemySubPartsWire.FlagVisible) != 0;
             ApplyEnemySubPartTransform(view.scepter, pending);
             view.lastSeenAt = Time.unscaledTime;
-            toadieScepterAppliedSeq[id] = pending.seq;
-            toadieSceptersApplied++;
+            partsState.toadieScepterAppliedSeq[id] = pending.seq;
+            partsState.toadieSceptersApplied++;
             enemySubPartsApplied++;
             return true;
         }
@@ -848,15 +853,15 @@ namespace EtgMultiplayer
         // 因此落地后的权杖仍由 0xCE 通道负责显示。
         private void PruneStaleToadieScepters()
         {
-            if (toadieScepterViews.Count == 0 && toadieScepterAppliedSeq.Count == 0) return;
+            if (partsState.toadieScepterViews.Count == 0 && partsState.toadieScepterAppliedSeq.Count == 0) return;
             float now = Time.unscaledTime;
-            enemySubPartsScratchIds.Clear();
-            foreach (KeyValuePair<int, ToadieScepterView> kv in toadieScepterViews)
+            partsState.enemySubPartsScratchIds.Clear();
+            foreach (KeyValuePair<int, ToadieScepterView> kv in partsState.toadieScepterViews)
             {
                 ToadieScepterView view = kv.Value;
                 if (view == null)
                 {
-                    enemySubPartsScratchIds.Add(kv.Key);
+                    partsState.enemySubPartsScratchIds.Add(kv.Key);
                     continue;
                 }
                 AIActor actor = null;
@@ -864,33 +869,33 @@ namespace EtgMultiplayer
                 if (enemyStates.TryGetValue(kv.Key, out state) && state != null) actor = state.actor;
                 bool detached = view.scepter == null || actor == null || view.scepter.parent != actor.transform;
                 if (detached && now - view.lastSeenAt >= ToadieScepterStaleSeconds)
-                    enemySubPartsScratchIds.Add(kv.Key);
+                    partsState.enemySubPartsScratchIds.Add(kv.Key);
             }
-            for (int i = 0; i < enemySubPartsScratchIds.Count; i++)
+            for (int i = 0; i < partsState.enemySubPartsScratchIds.Count; i++)
             {
-                int id = enemySubPartsScratchIds[i];
-                toadieScepterViews.Remove(id);
-                toadieScepterAppliedSeq.Remove(id);
-                toadieSceptersStale++;
-                if (enemySubPartsLogLines < EnemySubPartsLogCap)
+                int id = partsState.enemySubPartsScratchIds[i];
+                partsState.toadieScepterViews.Remove(id);
+                partsState.toadieScepterAppliedSeq.Remove(id);
+                partsState.toadieSceptersStale++;
+                if (partsState.enemySubPartsLogLines < EnemySubPartsLogCap)
                     LogBoth("ENEMY-SUB-PARTS toadie-scepter stale-cleared id=" + id
                         + " after=" + ToadieScepterStaleSeconds);
             }
-            enemySubPartsScratchIds.Clear();
-            if (toadieScepterAppliedSeq.Count > enemyStates.Count * 2 + 16)
+            partsState.enemySubPartsScratchIds.Clear();
+            if (partsState.toadieScepterAppliedSeq.Count > enemyStates.Count * 2 + 16)
             {
-                foreach (KeyValuePair<int, uint> kv in toadieScepterAppliedSeq)
-                    if (!enemyStates.ContainsKey(kv.Key)) enemySubPartsScratchKeysToadie.Add(kv.Key);
-                for (int i = 0; i < enemySubPartsScratchKeysToadie.Count; i++)
-                    toadieScepterAppliedSeq.Remove(enemySubPartsScratchKeysToadie[i]);
-                enemySubPartsScratchKeysToadie.Clear();
+                foreach (KeyValuePair<int, uint> kv in partsState.toadieScepterAppliedSeq)
+                    if (!enemyStates.ContainsKey(kv.Key)) partsState.enemySubPartsScratchKeysToadie.Add(kv.Key);
+                for (int i = 0; i < partsState.enemySubPartsScratchKeysToadie.Count; i++)
+                    partsState.toadieScepterAppliedSeq.Remove(partsState.enemySubPartsScratchKeysToadie[i]);
+                partsState.enemySubPartsScratchKeysToadie.Clear();
             }
         }
 
         private void LogEnemySubParts()
         {
-            if (enemySubPartsLogLines >= EnemySubPartsLogCap) return;
-            enemySubPartsLogLines++;
+            if (partsState.enemySubPartsLogLines >= EnemySubPartsLogCap) return;
+            partsState.enemySubPartsLogLines++;
             LogBoth("ENEMY-SUB-PARTS sent=" + enemySubPartsSentRecords
                 + " rx=" + enemySubPartsReceived
                 + " applied=" + enemySubPartsApplied
@@ -901,15 +906,15 @@ namespace EtgMultiplayer
                 + " animatorEnabled=" + enemySubPartsAnimatorEnabled
                 + " shadowApplied=" + enemySubPartsShadowApplied
                 + " spriteMismatch=" + enemySubPartsSpriteMismatch
-                + " pending=" + enemySubPartsPending.Count
+                + " pending=" + partsState.enemySubPartsPending.Count
                 + " pendingDropped=" + enemySubPartsPendingDropped
                 + " resolveFailed=" + enemySubPartsResolveFailed
-                + " toadieScepterSent=" + toadieSceptersSent
-                + " toadieScepterApplied=" + toadieSceptersApplied
-                + " toadieScepterStopped=" + toadieSceptersStopped
-                + " toadieScepterDetached=" + toadieSceptersDetached
-                + " toadieScepterStale=" + toadieSceptersStale
-                + " toadieScepterClipMissing=" + toadieSceptersClipMissing);
+                + " toadieScepterSent=" + partsState.toadieSceptersSent
+                + " toadieScepterApplied=" + partsState.toadieSceptersApplied
+                + " toadieScepterStopped=" + partsState.toadieSceptersStopped
+                + " toadieScepterDetached=" + partsState.toadieSceptersDetached
+                + " toadieScepterStale=" + partsState.toadieSceptersStale
+                + " toadieScepterClipMissing=" + partsState.toadieSceptersClipMissing);
         }
     }
 }

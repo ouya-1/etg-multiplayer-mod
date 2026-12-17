@@ -1,0 +1,137 @@
+#requires -Version 7.0
+# Offline F6: real nested field initializers and selected production methods.
+# No history lookup, Unity, file emission, or baseline checkout is required.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+$opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$parts = [Collections.Generic.List[string]]::new()
+$root = Join-Path $PSScriptRoot '../src/Gameplay'
+$before = $after = $moved = 0
+foreach ($row in @(
+    @('ItemsAndOther/EtgMultiplayerScoreboard.cs','ScoreboardState','ResetSettlement',83,47),
+    @('ItemsAndOther/EtgMultiplayerDropInfoPanel.cs','DropInfoPanelState','ClearDropInfoIcon',54,40),
+    @('ItemsAndOther/EtgMultiplayerMinigameAuthority.cs','MinigameRuntimeState','ClearMinigameResult',51,37),
+    @('Combat/EtgMultiplayerDeathSummary.cs','DeathSummaryState','CountDeathSummaryWrite',40,28)
+)) {
+    $path,$state,$method,$old,$expected = $row
+    $file = Get-Item -LiteralPath (Join-Path $root $path)
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw $path }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName),$opts)
+    if (@($tree.GetDiagnostics()).Count) { throw "$path syntax: $($tree.GetDiagnostics())" }
+    $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
+    $nested = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $state })
+    if ($nested.Count -ne 1 -or $nested[0].Modifiers.ToString() -cne 'private sealed') { throw "$state type" }
+    $members = @($nested[0].Members)
+    foreach ($item in $members) {
+        if ($item -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+            $item.Modifiers.Text -contains 'static') { throw "$state must contain only instance fields" }
+    }
+    $n = @($members.Declaration.Variables).Count
+    $fields = @($plugin.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const'
+    })
+    $remaining = @($fields.Declaration.Variables).Count
+    $owner = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
+    if ($n -ne $expected -or $remaining -ne ($old - $expected + 1) -or $owner.Count -ne 1 -or
+        $owner[0].Modifiers.ToString() -cne 'private readonly' -or
+        $owner[0].Declaration.Variables.Count -ne 1 -or
+        $owner[0].Declaration.Variables[0].Initializer.Value.ToString() -cne "new $state()") { throw "$state shape" }
+    $fn = $plugin.Members | Where-Object { $_.Identifier.Text -ceq $method }
+    $tokens = @($fn.DescendantTokens().Text)
+    $parts.Add($nested[0].ToString())
+    $parts.Add($owner[0].ToString())
+    foreach ($field in $fields) {
+        if ($field.Declaration.Type.ToString() -ceq $state) { continue }
+        foreach ($v in $field.Declaration.Variables) {
+            if ($tokens -ccontains $v.Identifier.Text) { $parts.Add($field.ToString()); break }
+        }
+    }
+    $parts.Add($fn.ToString())
+    $before += $old
+    $after += $remaining
+    $moved += $n
+    "$state direct $old -> $remaining moved=$n"
+}
+if ($before - $after -ne 148 -or $moved -ne 152) { throw 'F6 reduction' }
+
+# Unrelated Unity types have no behavior in this projection except destruction counters.
+$code = @'
+using System;
+using System.Collections.Generic;
+namespace UnityEngine {
+    static class Object {
+        public static int destroyed;
+        public static void Destroy(object target) { if (target != null) destroyed++; }
+    }
+}
+public sealed class F6Check {
+    class Texture {} struct Rect {} class SettlementPortrait {} class GUIStyle {}
+    class RoomLedgerEntry {} class GameObject {} class Camera {} class Material {}
+    class PlayerRunStats {} class SettlementViewModel {} class SettlementIcon {}
+    class DropInfoVisualModel {} class DropInfoVisualLayout {} class DropInfoHeaderBadgeRect {}
+    struct Vector2 {} class tk2dSpriteCollectionData {} class PunchoutController {}
+    class PunchoutAIActor {} class dfLabel { public object gameObject = new object(); }
+    enum MinigameOutcome { None } class ParallelPunchoutState {}
+    struct ParallelPunchoutReport {} struct ParallelPunchoutTerminal {} struct ParallelPunchoutStatus {}
+    static class MinigameAuthorityWire { public const int MaxSlots = 4; }
+    class AmmonomiconDeathPageController {} class AmmonomiconPageRenderer {}
+    class Transform {} class dfPanel {} class tk2dBaseSprite {} class DeathSummaryCell {}
+    class GameManager { public enum GameType { Single } }
+    int textures;
+    string order = "";
+    void DestroySettlementTexture(SettlementIcon icon) { if (icon != null) textures++; }
+    void ResetTerminalCoordination() { order += "T"; }
+    void ClearSettlementIconCache() { order += "C"; }
+'@ + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + @'
+
+    static void Require(bool ok, string name) { if (!ok) throw new Exception(name); }
+    public static void Run() {
+        F6Check a = new F6Check(), b = new F6Check();
+        Require(a.scoreboardState.settlementDrainStarted == -1f && a.scoreboardState.nativeFontSize == 16
+            && a.scoreboardState.settlementCorrectionCut == -1, "settlement defaults");
+        Require(a.dropInfoState.dropInfoSignature == -1 && a.dropInfoState.dropInfoIconSpriteId == -1,
+            "panel defaults");
+        Require(a.minigameRuntime.minigameConnected.Count == 0 &&
+            a.minigameRuntime.parallelPunchoutTerminalRetryAt.Length == MinigameAuthorityWire.MaxSlots,
+            "minigame defaults");
+        Require(a.deathSummaryState.deathSummarySlot == -1 && a.deathSummaryState.deathSummaryLastApply == -99f
+            && a.deathSummaryState.deathSummaryCaptureSkip == "none", "summary defaults");
+        a.scoreboardState.settlementAcknowledged.Add(Guid.Empty);
+        a.scoreboardState.settlementDrainStarted = 9f;
+        a.scoreboardState.closingStatsRevision = 55;
+        a.scoreboardState.settlementDeathRecorded = true;
+        a.dropInfoState.dropInfoCurrentIcon = new SettlementIcon();
+        a.dropInfoState.dropInfoIconCollection = new tk2dSpriteCollectionData();
+        a.dropInfoState.dropInfoIconSpriteId = 99;
+        a.dropInfoState.dropInfoIconResolved = true;
+        a.minigameRuntime.minigameResultLabel = new dfLabel();
+        a.minigameRuntime.minigameResultTimer = 3f;
+        a.deathSummaryState.deathSummarySlot = 2;
+        Require(b.scoreboardState.settlementAcknowledged.Count == 0 && b.dropInfoState.dropInfoCurrentIcon == null &&
+            b.minigameRuntime.minigameResultLabel == null && b.deathSummaryState.deathSummarySlot == -1,"isolation");
+        int initial = UnityEngine.Object.destroyed;
+        for (int i=1; i<=2; i++) {
+            a.ResetSettlement();
+            a.ClearDropInfoIcon();
+            a.ClearMinigameResult();
+            a.CountDeathSummaryWrite();
+            Require(a.scoreboardState.settlementAcknowledged.Count == 0 &&
+                a.scoreboardState.settlementDrainStarted == -1f && a.scoreboardState.closingStatsRevision == 0 &&
+                !a.scoreboardState.settlementDeathRecorded && a.order == (i == 1 ? "TC" : "TCTC"), "reset");
+            Require(a.dropInfoState.dropInfoCurrentIcon == null && a.dropInfoState.dropInfoIconCollection == null &&
+                a.dropInfoState.dropInfoIconSpriteId == -1 && !a.dropInfoState.dropInfoIconResolved &&
+                a.textures == 1, "icon");
+            Require(a.minigameRuntime.minigameResultTimer == 0f && a.minigameRuntime.minigameResultLabel == null &&
+                UnityEngine.Object.destroyed == initial+1, "result");
+            Require(a.deathSummaryState.deathSummaryWrites == i &&
+                a.deathSummaryState.deathSummaryTitles == "slot=2", "summary");
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
+[F6Check]::Run()
+"F6 C#5 projection: direct $before -> $after, net=$($before-$after), defaults, isolation and repeat paths passed."
+
