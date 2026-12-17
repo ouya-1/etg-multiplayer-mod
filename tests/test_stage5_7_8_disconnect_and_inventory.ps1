@@ -13,12 +13,12 @@ $authority = Get-SessionAuthorityProjection (Split-Path -Parent (Resolve-EtgmSrc
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'Signatures.cs'; Text = 'public class PlayerController {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private class Peer {} private class ClientRecoveryJournal {} } }' }
-    foreach ($part in 'Session','Reconnect','Floors','RecoveryState','Transport','RecoveryCommit') {
+    foreach ($part in 'Lifecycle','Session','Reconnect','Floors','RecoveryState','Transport','RecoveryCommit') {
         $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
 )
-$methods = 'DropConnection ClearClientDisconnectExtras ClearClientInventoryPreparation RetireClientInventoryPreparation CheckRecoveryInventoryQuarantine ClientInventoryPreparationOwnerMatches ClientInventoryPreparationMatches RequireClientInventoryPreparation PrepareRecoveryForFloorLoad ResetCurrentClientForReconnect RebindSteamClientForReconnect ResetUnstartedClientForRebind RequireRecovery' -split ' '
+$methods = 'RunCleanupStepIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation DropConnection ClearClientDisconnectExtras ClearClientInventoryPreparation RetireClientInventoryPreparation CheckRecoveryInventoryQuarantine ClientInventoryPreparationOwnerMatches ClientInventoryPreparationMatches RequireClientInventoryPreparation PrepareRecoveryForFloorLoad ResetCurrentClientForReconnect RebindSteamClientForReconnect ResetUnstartedClientForRebind RequireRecovery' -split ' '
 $projection = New-TestProjection -Index $index -MemberIds @(
     "F:$owner.recoveryInventoryQuarantine"
     "T:$owner.ClientInventoryPreparationPhase"
@@ -41,7 +41,8 @@ using System.IO;
 using System.Collections.Generic;
 using EtgMultiplayer;
 public sealed class Stage578 {
-    /* PRODUCT */
+    /* R3 */
+/* PRODUCT */
     /* NOOPS */
     class PlayerController {
         public object inventory = new object(), carriedConsumables = new object();
@@ -93,19 +94,24 @@ public sealed class Stage578 {
     int heroSacrificeSlot, rosterRevision;
     const float PeerTimeout = 10f;
     float sinceLastRx, helloTimer, recoveryFlagSearchAt;
-    object recoveryFlagSearchFoyer, recoveryFlagSearchJournal, clientRecoveryHandshake = new object(), gunSoulReset;
+    object recoveryFlagSearchFoyer, recoveryFlagSearchJournal, gunSoulReset;
     bool localDowned = true, localMidRunGhostWaiting = true, personalPauseActive;
-    bool IsClient = true, recoveryRuntimeEnabled = true, clientRecoveryRequired = true;
+    bool IsClient = true, recoveryRuntimeEnabled = true;
     bool clientRecoveryApplied, clientHostResumeRequired, clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
     bool hasRosterRevision = true, HasManualPeer = true, ghostKept, recoveryProtected, bossLease = true, mechLease = true;
     ClientInventoryPreparation clientInventoryPreparation, clientInventoryPreparationInFlight;
-    ClientRecoveryJournal pendingClientJournal;
+    class ClientRecoveryHandshake {}
     FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
     Ledger shrineLedger = new Ledger();
     Sockets steamSocketsTransport = new Sockets();
     TransportKind activeTransportKind = TransportKind.Steam;
     ulong steamSocketsBoundHost = 7UL;
     PeerHandle manualPeer = new PeerHandle { id = 1 }, steamSocketsBoundPeer;
+    Stage578 connectionState { get { return this; } }
+    void SetLinkWithError(LinkState state,string errorText){link=state;linkError=errorText;}
+    void SetLink(LinkState state){link=state;}
+    void ClearLinkError(){linkError="";}
+    void SetSinceLastRx(float value){sinceLastRx=value;}
     LinkState link = LinkState.Connected;
     string linkError = "", error;
     Guid admissionAttemptId;
@@ -122,9 +128,9 @@ public sealed class Stage578 {
         SeedSessionAuthority(started:true, slot:1, floor:8, epoch:3);
         Instance = this;
         GameManager.Instance = new GameManager();
-        pendingClientJournal = new ClientRecoveryJournal {
+        clientRecoveryGate.RequireJournalRecovery(); clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake()); clientRecoveryGate.StageJournal(new ClientRecoveryJournal {
             identity = participantId, host = hostId, epoch = sessionEpoch, slot = mySlot, floor = floor
-        };
+        });
     }
     void DiscardConnectionWork(Peer p) { events.Add("discard"); }
     void SetCoopChestMode(bool b) {}
@@ -255,7 +261,7 @@ public sealed class Stage578 {
 $noops = 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ClearBossRevival ClearChestRevival ClearCookieRevival ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearHeroSacrifice ClearPastScene CancelLocalClone ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation ClearPendingEnemyHits ResetLobbyReadiness' -split ' '
 $noopCode = ($noops | ForEach-Object {"void $_() {}"}) -join [char]10
 $projected = $projection.Code + [Environment]::NewLine + $authority.Members
-$code = $fixture.Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
+$code = $fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
     [Environment]::NewLine + $authority.Core
 Add-Type -TypeDefinition $code -CompilerOptions ($projection.CompilerOptions + '/nowarn:0169,0414,0649')
 [Stage578]::Run()

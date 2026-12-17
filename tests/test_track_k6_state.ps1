@@ -10,7 +10,7 @@ $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLangu
 $plan = [ordered]@{
     Lifecycle = 43,30,'coopPitRecoveries coopStrandedHideClears coopStrandedHideLogAt coopLastDodgeRolling coopDodgeEndRetryUntilFrame coopDodgeEndEdges coopGunHideGuardErrorLogged pendingCoopUiRestore coopLastLocalGhostState coopLastTrackedUiPlayer coopWipeStateReleases gameOverRequests gameOverRequestFailures settlementVisibleTrace'
     Identity = 28,20,'explicitParticipantId contentFingerprintReady contentFingerprintDetail contentFingerprintError contentHelloHeld contentDeferralLogTimer contentPrewarmTimer contentPrewarmRan contentPrewarmFailureLogged'
-    Reconnect = 42,35,'clientRecoveryWrite writingClientJournal writingClientJournalBytes recoveryHandshakeRejectReason recoveryHandshakeRejectTimer recoveryInvalidEscrow recoveryCeaseSkipped recoveryCeaseFailures'
+    Reconnect = 42,32,'clientRecoveryWrite writingClientJournal writingClientJournalBytes recoveryHandshakeRejectReason recoveryHandshakeRejectTimer recoveryInvalidEscrow recoveryCeaseSkipped recoveryCeaseFailures'
     ModSessionFloorBridge = 7,2,'floorFingerprintLogged floorFingerprintLastHash floorFingerprintLines floorFingerprintRoomCount floorFingerprintDungeonId nextFloorFingerprintCheck'
     ModNetworkHeartbeat = 51,45,'readyFilePath sendBufferBytes localPosePilot localPoseClipIndex'
     Session = 23,20,'relaySlots relayPackets relaySamples relayOrigins'
@@ -94,6 +94,18 @@ foreach ($unit in $plan.Keys) {
         $reverse = $reverse.Replace('localPoseRefs.RememberClip(current, clips);', "localPoseClip = current;" + [char]10 + '                                localPoseClips = clips;')
         $new = Plugin $reverse
     }
+    $reverseGate = $current
+    if ($unit -in 'Reconnect','Session') {
+        # R3: reverse only the named transitions for historical equality; run the live projection below.
+        $reverseGate = $current.Replace('private ClientRecoveryJournal availableClientJournal;', 'private ClientRecoveryJournal availableClientJournal, pendingClientJournal;').Replace('private bool clientRecoveryApplied, recoverySelectingCharacter;', 'private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;')
+        $reverseGate = $reverseGate.Replace('private byte[] pendingRecoveryHandshakePacket;',('private ClientRecoveryHandshake clientRecoveryHandshake;' + [char]10 + '        private byte[] pendingRecoveryHandshakePacket;'))
+        $reverseGate = $reverseGate.Replace('clientRecoveryGate.DiscardJournal();'+[char]10+'            availableClientJournal = null;', 'availableClientJournal = pendingClientJournal = null;')
+        $reverseGate = $reverseGate -creplace 'clientRecoveryApplied = recoverySelectingCharacter = false;\n +clientRecoveryGate\.ClearRequirement\(\);','clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;'
+        $reverseGate = $reverseGate.Replace('clientRecoveryGate.StageJournal(availableClientJournal);','pendingClientJournal = availableClientJournal;').Replace('clientRecoveryGate.DiscardJournal();','pendingClientJournal = null;')
+        $reverseGate = $reverseGate.Replace('clientRecoveryGate.InvalidateHandshake();','clientRecoveryHandshake = null;').Replace('clientRecoveryGate.BindValidatedHandshake(pending);','clientRecoveryHandshake = pending;')
+        $reverseGate = $reverseGate.Replace('clientRecoveryGate.YieldToHostResume();',('clientRecoveryRequired = false;'+[char]10+'                pendingClientJournal = null;')).Replace('clientRecoveryGate.RequireJournalRecovery();','clientRecoveryRequired = true;')
+        $new = Plugin $reverseGate
+    }
     $kind = $unit + 'TailState'
     $key = $kind.Substring(0,1).ToLowerInvariant() + $kind.Substring(1)
     $classes = @($new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind })
@@ -105,7 +117,7 @@ foreach ($unit in $plan.Keys) {
     $owner = @($b | Where-Object Name -ceq $key)
     if ($owner.Count -ne 1 -or $owner[0].Source -cne "private readonly $kind $key = new $kind();" -or
         @(Rest $box $null).Count -or ($inner.Name -join ' ') -cne $plan[$unit][2] -or
-        $a.Count -ne $plan[$unit][0] -or $b.Count -ne $(if ($unit -ceq 'ModNetworkHeartbeat') { 48 } else { $liveCount })) { throw "$unit field set" }
+        $a.Count -ne $plan[$unit][0] -or $b.Count -ne $(if ($unit -ceq 'ModNetworkHeartbeat') { 48 } elseif ($unit -ceq 'Reconnect') {35} else { $liveCount })) { throw "$unit field set" }
 
     $expected = foreach ($f in $a) {
         if ($f.Name -cin $inner.Name) {
@@ -159,9 +171,9 @@ foreach ($unit in $plan.Keys) {
             @('[System.Runtime.InteropServices.StructLayout(', 'private const string RecoveryInput'),
             @('private ClientRecoveryHandshake clientRecoveryHandshake;', 'private bool ClientRecoveryBlocked')
         )) {
-            $part = Slice $current $bounds[0] $bounds[1]
+            $part = Slice $reverseGate $bounds[0] $bounds[1]
             if ($part -cne (Slice $original $bounds[0] $bounds[1])) { throw 'R26A/R28A handshake interval' }
-            $projection.Add($part)
+            $projection.Add((Slice $current ($bounds[0].Replace('private ClientRecoveryHandshake clientRecoveryHandshake;','private byte[] pendingRecoveryHandshakePacket;')) $bounds[1]))
         }
     }
     # For legacy text projections the holder and reference MUST travel together.
@@ -176,7 +188,7 @@ foreach ($unit in $plan.Keys) {
     $liveAfter += $liveCount
     $before += $a.Count; $after += $b.Count; $moved += $inner.Count; $references += $uses
 }
-if ($before -ne 247 -or $after -ne 192 -or $liveAfter -ne 189 -or $moved -ne 64) { throw 'K6 direct instance count' }
+if ($before -ne 247 -or $after -ne 192 -or $liveAfter -ne 186 -or $moved -ne 64) { throw 'K6 direct instance count' }
 
 $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
@@ -185,6 +197,7 @@ $probe = @(
     'static class WireProtocol { public const byte Revision=255, MsgPlayerPoseBatch=10, ScopeFloor=2; public const uint Magic=0x4D475445; public const int CompatibilityRevision=410, MaxInnerPayload=1164; public static uint OriginKey(uint id) { return id; } }'
     'public class K6Probe {'
     $projection
+    & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
     Members Lifecycle 'coopWipeVerdictSnapshot TickCoopUiRestore'
     Members Identity 'ContentPrewarmRetrySeconds TickContentPrewarm ReadParticipantId ProtocolRevision'
     Members ModSessionFloorBridge 'LogFloorFingerprint'
@@ -193,7 +206,7 @@ $probe = @(
     'return idx; }'
     Members Session 'PeerTimeout ResetRemotePoseState'
     Members Reconnect ('connectionProcessId recoveryRuntimeEnabled recoveryDirectory availableClientJournal lastClientJournalBytes ' +
-        'clientRecoveryRequired clientRecoveryDirty clientRecoveryReloadRequired failedClientRecoveryWrites clientRecoveryWrites ' +
+        'clientRecoveryApplied clientRecoveryDirty clientRecoveryReloadRequired failedClientRecoveryWrites clientRecoveryWrites ' +
         'BuildRecoveryHandshake CompleteClientRecoveryWrite RetryFailedClientRecoveryWrite')
     Members DemonWallDeathTransport ('DemonWallDeathStream demonWallDeathStreams demonWallDeathErrors EnsureDemonWallDeathScope ' +
         'AdvanceDemonWallDeathClock DisposeDemonWallDeathView CloseDemonWallDeathStream ClearDemonWallDeathStreams')
@@ -408,7 +421,7 @@ $probe = @(
         Check(CompleteClientRecoveryWrite(true) && CompleteClientRecoveryWrite(false) && acknowledged==1 &&
             availableClientJournal==journal && !clientRecoveryReloadRequired && lastClientJournalBytes==bytes,"single durable ack");
         Instance=this; coopLives[mySlot]=new CoopLife { identity=participantId };
-        pendingClientJournal=journal; clientRecoveryRequired=clientRecoveryApplied=true;
+        clientRecoveryGate.StageJournal(journal); clientRecoveryGate.RequireJournalRecovery(); clientRecoveryApplied=true;
         peers[manualPeer]=remotePlayers[0]=new Peer { handle=manualPeer, participantId=host, originBinding=42 };
         SendClientRecoveryHandshake(); var first=last;
         Check(first.Length==124 && ClientRecoveryHandshakeMatches(first,manualPeer),"bound handshake");

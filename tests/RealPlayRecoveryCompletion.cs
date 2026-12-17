@@ -39,7 +39,7 @@ public sealed partial class RealPlayProbe
         if (Arg("-etgm-recovery-completion") != "true") return;
         Type product = typeof(EtgMultiplayer.EtgMultiplayerPlugin);
         foreach (string name in RecoveryProbeManagedFields)
-            if (AccessTools.Field(product, name) == null) throw new MissingFieldException(product.FullName, name);
+            if (AccessTools.Field(product, name) == null && (AccessTools.Property(product, name) == null || AccessTools.Property(product, name).GetGetMethod(true) == null)) throw new MissingFieldException(product.FullName, name);
         Log("RECOVERY startup handshake-observer");
         observation.Patch(AccessTools.Method(product, "HandleRecoveryHandshake"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveRecoveryCompletionHandshake"));
@@ -76,7 +76,17 @@ public sealed partial class RealPlayProbe
     }
 
     private void RecoveryProbeSetField(string name, object value)
-    { RecoveryProbeSet(mod, name, value); }
+    {
+        if (name == "pendingClientJournal" || name == "clientRecoveryRequired")
+        {
+            object gate = AccessTools.Field(mod.GetType(), "clientRecoveryGate").GetValue(mod);
+            bool journal = name == "pendingClientJournal";
+            string method = journal ? "StageJournal" : ((bool)value ? "RequireJournalRecovery" : "ClearRequirement");
+            AccessTools.Method(gate.GetType(), method).Invoke(gate, journal ? new object[] { value } : null);
+            return;
+        }
+        RecoveryProbeSet(mod, name, value);
+    }
 
     public static bool ObserveRecoveryCompletionHandshake(object[] __args)
     {
@@ -139,7 +149,7 @@ public sealed partial class RealPlayProbe
     {
         List<string> values = new List<string>();
         foreach (string name in RecoveryProbeManagedFields)
-            values.Add(name + "=" + AccessTools.Field(mod.GetType(), name).GetValue(mod));
+            values.Add(name + "=" + Field<object>(name));
         object vitals = Field<object>("localVitals");
         foreach (FieldInfo field in vitals.GetType().GetFields(Hidden))
             values.Add("vitals." + field.Name + "=" + Convert.ToString(field.GetValue(vitals), CultureInfo.InvariantCulture));

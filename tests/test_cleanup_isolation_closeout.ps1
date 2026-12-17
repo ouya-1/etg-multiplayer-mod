@@ -97,7 +97,7 @@ public sealed class CleanupCloseoutProbe {
         public static bool HasInstance { get { return Instance != null; } }
         public PlayerController PrimaryPlayer = new PlayerController();
     }
-    object clientRecoveryHandshake, clientInventoryPreparation = new object();
+    class ClientRecoveryHandshake {} class ClientRecoveryJournal {} $(& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly) object clientInventoryPreparation = new object();
     void RetireClientInventoryPreparation(object item) {
         Step(clientRecoveryHandshake == null && item == clientInventoryPreparation ? "DisconnectInventory" : "bad inventory");
     }
@@ -279,7 +279,7 @@ public sealed class CleanupCloseoutProbe {
         foreach (string phase in new string[] { "disconnect", "reconnect" })
         foreach (string fail in steps) {
             trace.Clear(); fault = fail; diagnostic = null;
-            clientRecoveryHandshake = new object();
+            clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake());
             ClearTransientRevivals(phase);
             ClearClientLinkEffects(phase);
             ClearClientLinkPresentation(phase);

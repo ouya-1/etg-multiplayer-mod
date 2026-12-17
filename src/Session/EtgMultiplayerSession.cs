@@ -402,12 +402,11 @@ namespace EtgMultiplayer
             if (data[6] == 2 && (!sessionStarted || clientHostResumeCompletedEpoch != sessionEpoch))
             {
                 clientHostResumeRequired = true;
-                clientRecoveryRequired = false;
-                pendingClientJournal = null;
+                clientRecoveryGate.YieldToHostResume();
             }
             if (data[6] == 1 && !clientHostResumeRequired
                 && (!sessionStarted || clientRecoveryCompletedEpoch != sessionEpoch))
-                clientRecoveryRequired = true;
+                clientRecoveryGate.RequireJournalRecovery();
             if (firstSlotAssignment || sessionChanged || bindingChanged || mySlot != data[5])
                 ClearLocalActiveItemBinding(mySlot, data[5], sessionChanged, false);
             if (mySlot != data[5])
@@ -1547,7 +1546,7 @@ namespace EtgMultiplayer
         // The transport owns these leases, not the saved participant or recovery journal.
         private void ClearClientDisconnectExtras(string phase)
         {
-            clientRecoveryHandshake = null;
+            clientRecoveryGate.InvalidateHandshake();
             RunCleanupStepIsolated(phase, "DisconnectInventory", delegate { RetireClientInventoryPreparation(clientInventoryPreparation); });
             RunCleanupStepIsolated(phase, "DisconnectCheeseWheel", delegate { ForceCleanupCheeseWheel(null, null); });
             RunCleanupStepIsolated(phase, "DisconnectMinigame", delegate { ClearMinigameAuthority(true); });

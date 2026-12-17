@@ -895,7 +895,7 @@ namespace EtgMultiplayer
 
         private void ResetClientHostContinuation()
         {
-            clientRecoveryHandshake = null;
+            clientRecoveryGate.InvalidateHandshake();
             clientHostResumeRequired = clientHostResumePrepared = clientHostResumeApplied = clientHostSelectingCharacter = false;
             clientHostCheckpoint = null; clientHostReceiver = null; clientHostTransfer = Guid.Empty;
             clientHostResumeCompletedEpoch = 0;

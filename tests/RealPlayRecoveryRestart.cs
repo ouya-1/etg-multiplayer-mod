@@ -84,7 +84,7 @@ public sealed partial class RealPlayProbe
             "availableClientJournal", "clientRecoveryRequired", "clientRecoveryRestores",
             "clientJournalRestoreActive", "clientJournalRestores", "clientRecoveryCompletions",
             "networkMenu", "menuIpTab", "networkReconnectButton" })
-            if (AccessTools.Field(product, name) == null) throw new MissingFieldException(product.FullName, name);
+            if (AccessTools.Field(product, name) == null && (AccessTools.Property(product, name) == null || AccessTools.Property(product, name).GetGetMethod(true) == null)) throw new MissingFieldException(product.FullName, name);
         observation.Patch(AccessTools.Method(product, "RestoreClientJournal"),
             prefix: new HarmonyMethod(typeof(RealPlayProbe), "ObserveRecoveryRestartJournal"));
         observation.Patch(AccessTools.Method(typeof(GunInventory), "DestroyAllGuns"),

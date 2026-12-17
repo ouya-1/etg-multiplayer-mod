@@ -190,7 +190,8 @@ namespace EtgMultiplayer {
     Slice MidRunJoin 'private enum ClientGameplayReadiness' 'private const string MidRunHydrateInput'
     Member MidRunJoin 'private ClientGameplayReadiness ComputeClientGameplayReadiness('
     Slice Reconnect '[System.Runtime.InteropServices.StructLayout(' 'private const string RecoveryInput'
-    Slice Reconnect 'private ClientRecoveryHandshake clientRecoveryHandshake;' 'private bool ClientRecoveryBlocked'
+    & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
+        Slice Reconnect 'private byte[] pendingRecoveryHandshakePacket;' 'private bool ClientRecoveryBlocked'
     Member Reconnect 'private static byte[] BuildRecoveryHandshake('
     Member Reconnect 'private void TickPendingRecoveryHandshake('
     Member RecoveryState 'private static void RequireRecovery('
@@ -204,7 +205,7 @@ namespace EtgMultiplayer {
         const byte RecoveryKindNpcHost=4;const ushort NpcHostJournalFormat=2;
         static Mod Instance;
         bool IsClient=true,hosting,sessionStarted=true,TransportReady=true,HasManualPeer=true,verboseLogs;
-        bool clientTeamEntryGranted,clientHostResumeRequired,clientRecoveryRequired,clientRecoveryApplied;
+        bool clientTeamEntryGranted,clientHostResumeRequired,clientRecoveryApplied;
         bool recoveryRuntimeEnabled=true,clientRecoveryCompletionActive,clientHostResumeApplied,clientHostResumePrepared;
         bool clientRecoveryInventoryPrepared,settlementFinalized,localDowned,localCloneWaiting,localMidRunGhostWaiting,clientHotJoinWarpPending;
         uint clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch,localOriginBinding=10,sessionEpoch=5,lastRosterEpoch=5,lastRosterRevision=1;
@@ -385,7 +386,7 @@ namespace EtgMultiplayer {
         static List<NpcWinchesterGame> ReadNpcWinchesterGames(BinaryReader r,RecoveryInventory i,RecoveryPickupRefs m){return new List<NpcWinchesterGame>();}
         static CrestRecoverySnapshot ReadCrestRecovery(BinaryReader r){return null;}
         static void ValidateRecoveryAssets(RecoveryInventory i){}
-        ClientRecoveryJournal pendingClientJournal,availableClientJournal;
+        ClientRecoveryJournal availableClientJournal;
         ClientJournalRestore pendingTeleporterJournalPosition;
         WalletApplication wallet=new WalletApplication();
         WalletApplication LocalWallet(){return wallet;}
@@ -452,7 +453,7 @@ namespace EtgMultiplayer {
         int published;
         void CompleteClientRecoveryHandshake(byte[] packet,PeerHandle handle){
             if(!ClientRecoveryHandshakeMatches(packet,handle))throw new Exception("wrong ACK");
-            published++;clientRecoveryRequired=false;pendingClientJournal=null;clientRecoveryHandshake=null;
+            clientRecoveryGate.ClearRequirement();RequireRecovery(clientRecoveryGate.TryConsumePublishedHandshake(clientRecoveryHandshake),"consume");published++;
         }
 
         static int checks;const int N=8192;
@@ -620,7 +621,7 @@ namespace EtgMultiplayer {
             var j=DecodeClientJournal(UnpackRecoveryFile(2,file));
             GameManager.Instance=new GameManager();
             var c=Instance=new Mod{participantId=j.identity,host=j.host,wireSessionId=differentWire?Guid.NewGuid():j.damageWire,
-                myFloor=nextFloor?j.floor+1:j.floor,lastFollowedFloor=nextFloor?j.floor+1:j.floor,pendingClientJournal=j};
+                myFloor=nextFloor?j.floor+1:j.floor,lastFollowedFloor=nextFloor?j.floor+1:j.floor}; c.clientRecoveryGate.StageJournal(j);
             c.currentFloorDescriptor=new FloorDescriptor{epoch=c.sessionEpoch,generation=c.myFloor};
             c.coopLives[1]=new CoopLife{identity=c.participantId};
             c.Connect(1,11,true);
@@ -696,7 +697,7 @@ namespace EtgMultiplayer {
             var installedWallet=c.wallet;c.wallet=new WalletApplication();deny("replaced wallet");c.wallet=installedWallet;
             var vitals=c.localVitals;c.localVitals=new PlayerVitals();deny("vitals");c.localVitals=vitals;
             journal.damageApplied++;deny("payload changed");journal.damageApplied--;
-            c.pendingClientJournal=DecodeClientJournal(EncodeClientJournal(journal));deny("replaced journal");c.pendingClientJournal=journal;
+            c.clientRecoveryGate.StageJournal(DecodeClientJournal(EncodeClientJournal(journal)));deny("replaced journal");c.clientRecoveryGate.StageJournal(journal);
             GameManager.Instance.PrimaryPlayer=new PlayerController();deny("player");GameManager.Instance.PrimaryPlayer=player;
             c.pendingRecoveryHandshakePacket=old;c.TickReady();
             Check(c.ClientJournalRestoreCommitted(journal)&&c.clientRecoveryHandshake.nonce!=nonce&&c.pendingRecoveryHandshakePacket==null,

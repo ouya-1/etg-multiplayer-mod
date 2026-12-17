@@ -243,13 +243,14 @@ namespace EtgMultiplayer {
     Slice (Source HeroSacrifice) 'internal enum CoopRevivalKind' 'public partial class EtgMultiplayerPlugin'
     'public partial class EtgMultiplayerPlugin {'
     Slice (Source Lifecycle) 'private const byte LifePhaseAlive' 'private sealed class RescueChannel'
+    & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
     $spans
     $meter
 @'
     int ActiveItemWireId(int id){return id;}
     PlayerItem ReadActiveItem(int id){return PickupObjectDatabase.GetById(id) as PlayerItem;}
     const int PacketSize=24,PeerTimeout=10;
-    int myFloor=1;bool localDowned,settlementPending,settlementFinalized,clientRecoveryRequired;
+    int myFloor=1;bool localDowned,settlementPending,settlementFinalized;
     PlayerController cookieRevivingPlayer,heroSacrificePlayer,bossRevivingPlayer;
     class PlayerVitals {public int flags; public Vector2 hitboxOffset;}
     readonly Dictionary<int,PlayerVitals> playerVitals=new Dictionary<int,PlayerVitals>();
@@ -264,7 +265,7 @@ namespace EtgMultiplayer {
     Action onBroadcast;
     void BroadcastCoopLife(){broadcasts++; if(onBroadcast!=null)onBroadcast();}
     uint localOriginBinding=9,clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch;
-    bool clientTeamEntryGranted,clientHostResumeRequired; object pendingClientJournal;
+    bool clientTeamEntryGranted,clientHostResumeRequired; class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
     Guid wire=Guid.NewGuid();
     Guid ReadParticipantId(byte[] p,int offset){var b=new byte[16];Buffer.BlockCopy(p,offset,b,0,16);return new Guid(b);}
     bool AcceptWireSession(Guid id){bool changed=id!=wire;wire=id;return changed;}
@@ -399,7 +400,7 @@ namespace EtgMultiplayer {
         Check(activeItemEscapeAppliedKeys.Count+activeItemRopeAppliedKeys.Count+teleporterFlashApplied.Count==0,"world reset");
         ClearLocalActiveItemBinding(1,1,true);
         Check(activeItemUseOrdinal==8 && activeItemRestoredOrdinal==8,"recovery preserves reservation across wire change");
-        clientRecoveryRequired=false;
+        clientRecoveryGate.ClearRequirement();
         ClearLocalActiveItemBinding(1,1,true);
         Check(activeItemUseOrdinal==0 && activeItemRestoredOrdinal==0,"new wire starts ordinal namespace");
     }

@@ -59,7 +59,8 @@ namespace EtgMultiplayer {
 }
 /* READINESS */
 public sealed class Stage5912 {
-    /* PRODUCT */
+    /* R3 */
+/* PRODUCT */
     enum PlayerInputState { AllInput }
     class Health { public bool PreventAllDamage=true; }
     class PlayerController {
@@ -117,17 +118,17 @@ public sealed class Stage5912 {
     const string RecoveryInput="etgm-recovery";
     const int ClientRecoveryCompletionCapacity=8, RecoveryHandshakeVitalsOffset=0;
     PeerHandle manualPeer=new PeerHandle {id=1};
-    ClientRecoveryHandshake clientRecoveryHandshake;
+
     Dictionary<PlayerController,ClientRecoveryCompletion> clientRecoveryCompletions =
         new Dictionary<PlayerController,ClientRecoveryCompletion>();
     Lobby steamLobby=new Lobby();
     bool diskFailure, nativeFailure, protectionSeen;
     Stage5912(){
         Instance=this; GameManager.Instance=new GameManager();
-        clientRecoveryHandshake=new ClientRecoveryHandshake {
+        clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake {
             player=GameManager.Instance.PrimaryPlayer, manager=GameManager.Instance, wire=wireSessionId, run=runId,
             participant=participantId, epoch=sessionEpoch, binding=localOriginBinding, slot=mySlot, floor=myFloor, connection=manualPeer
-        };
+        });
     }
     static void RequireRecovery(bool valid, string error){ if(!valid) throw new InvalidOperationException(error); }
     bool ClientRecoveryHandshakeCurrent(ClientRecoveryHandshake p) {
@@ -150,7 +151,7 @@ public sealed class Stage5912 {
         applied++; protectionSeen=c.player.Locked && c.health.PreventAllDamage; if(nativeFailure)throw new Exception("native");
     }
     void PublishClientRecoveryCompletion(ClientRecoveryCompletion c) {
-        RequireClientRecoveryCompletion(c); c.completed=true; clientRecoveryHandshake=null;
+        RequireClientRecoveryCompletion(c); clientRecoveryGate.ClearRequirement(); RequireRecovery(clientRecoveryGate.TryConsumePublishedHandshake(c.handshake),"publish owner"); c.completed=true;
         clientRecoveryCompletedEpoch=sessionEpoch; clientRecoveryCompletions.Remove(c.player);
     }
     void SetRecoveryError(string error){ errors++; }
@@ -368,5 +369,5 @@ public sealed class Stage5912 {
 '@
 $fixture = $fixture.Replace('class Domain :','class FixtureDomain :').Replace('new Domain {','new FixtureDomain {')
 $fixture = $fixture.Replace('/* GATE */', (& (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly))
-Add-Type -TypeDefinition ($fixture.Replace('/* PRODUCT */',$slice.Code).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
+Add-Type -TypeDefinition ($fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */',$slice.Code).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
 [Stage5912]::Run()

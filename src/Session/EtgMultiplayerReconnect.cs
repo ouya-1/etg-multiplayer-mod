@@ -69,9 +69,9 @@ namespace EtgMultiplayer
         private bool recoveryRuntimeEnabled = true;
         private string recoveryDirectory, clientRecoveryPath, recoveryError = "";
         private SaveManager.SaveSlot? recoverySaveSlot;
-        private ClientRecoveryJournal availableClientJournal, pendingClientJournal;
+        private ClientRecoveryJournal availableClientJournal;
         private byte[] lastClientJournalBytes, bufferedClientJournal;
-        private bool clientRecoveryRequired, clientRecoveryApplied, recoverySelectingCharacter;
+        private bool clientRecoveryApplied, recoverySelectingCharacter;
         private Foyer recoveryFlagSearchFoyer;
         private ClientRecoveryJournal recoveryFlagSearchJournal;
         private float recoveryFlagSearchAt;
@@ -98,7 +98,6 @@ namespace EtgMultiplayer
         private PlayerController recoveryProtectedPlayer;
         private bool recoverySavedPreventDamage;
         private long clientRecoveryWrites, clientRecoveryRestores;
-        private ClientRecoveryHandshake clientRecoveryHandshake;
         private byte[] pendingRecoveryHandshakePacket;
         private PeerHandle pendingRecoveryHandshakePeer;
 
@@ -179,12 +178,12 @@ namespace EtgMultiplayer
             if (clientRecoveryCompletionActive) return;
             if (!RecoveryHandshakeOwnerReady())
             {
-                clientRecoveryHandshake = null;
+                clientRecoveryGate.InvalidateHandshake();
                 return;
             }
             if (!ClientRecoveryHandshakeCurrent(clientRecoveryHandshake))
             {
-                clientRecoveryHandshake = null;
+                clientRecoveryGate.InvalidateHandshake();
                 Peer transport, identity;
                 if (!peers.TryGetValue(manualPeer, out transport) || transport == null
                     || !remotePlayers.TryGetValue(0, out identity) || identity == null) return;
@@ -205,7 +204,7 @@ namespace EtgMultiplayer
                     checkpointEpoch = clientHostCheckpoint == null ? 0u : clientHostCheckpoint.epoch,
                     checkpointLayout = clientHostCheckpoint == null ? 0u : clientHostCheckpoint.layout };
                 if (pending.host == Guid.Empty || !ClientRecoveryHandshakeCurrent(pending)) return;
-                clientRecoveryHandshake = pending;
+                clientRecoveryGate.BindValidatedHandshake(pending);
             }
             byte[] packet = BuildRecoveryHandshake(1, mySlot, sessionEpoch, myFloor, connectionProcessId);
             Array.Copy(clientRecoveryHandshake.nonce.ToByteArray(), 0, packet, RecoveryHandshakeNonceOffset, 16);
@@ -280,10 +279,12 @@ namespace EtgMultiplayer
             ResetClientHostContinuation();
             ReleaseClientCheckpoint();
             lastClientCheckpoint = Guid.Empty;
-            availableClientJournal = pendingClientJournal = null;
+            clientRecoveryGate.DiscardJournal();
+            availableClientJournal = null;
             clientRecoveryReloadRequired = false;
             lastClientJournalBytes = bufferedClientJournal = null;
-            clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+            clientRecoveryApplied = recoverySelectingCharacter = false;
+            clientRecoveryGate.ClearRequirement();
             clientRecoveryCompletedEpoch = 0;
             ClearClientInventoryPreparation();
             clientJournalRestores.Clear();
@@ -324,7 +325,7 @@ namespace EtgMultiplayer
             LoadBufferedClientJournal();
             if (HasManualPeer && availableClientJournal != null && !availableClientJournal.ended
                 && ConnectionMatches(manualPeer, availableClientJournal.address))
-                pendingClientJournal = availableClientJournal;
+                clientRecoveryGate.StageJournal(availableClientJournal);
         }
 
         private void LoadBufferedClientJournal()
@@ -367,7 +368,7 @@ namespace EtgMultiplayer
                 || availableClientJournal.epoch != sessionEpoch
                 || availableClientJournal.host != hostIdentity)
                 return false;
-            pendingClientJournal = availableClientJournal;
+            clientRecoveryGate.StageJournal(availableClientJournal);
             LogBoth("Recovery: matched cross-transport client journal epoch=" + sessionEpoch
                 + " slot=" + mySlot + " host=" + hostIdentity);
             return true;
@@ -384,8 +385,9 @@ namespace EtgMultiplayer
             ClearHeroSacrifice();
             ResetClientHostContinuation();
             ReleaseRecoveryProtection();
-            pendingClientJournal = null;
-            clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+            clientRecoveryGate.DiscardJournal();
+            clientRecoveryApplied = recoverySelectingCharacter = false;
+            clientRecoveryGate.ClearRequirement();
             ClearClientInventoryPreparation();
             clientRecoveryCompletedEpoch = 0;
             lastClientJournalBytes = null;
@@ -408,7 +410,7 @@ namespace EtgMultiplayer
             // 所以匹配走 transport-neutral 的比较，而不是把文本解析回 IP。
             if (availableClientJournal != null && !availableClientJournal.ended
                 && ConnectionMatches(target, availableClientJournal.address))
-                pendingClientJournal = availableClientJournal;
+                clientRecoveryGate.StageJournal(availableClientJournal);
         }
 
         private void ProtectForRecovery()
@@ -614,9 +616,10 @@ namespace EtgMultiplayer
             {
                 ResetNpcContributions();
                 ResetNpcWinchesterGames();
-                clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = false;
+                clientRecoveryApplied = recoverySelectingCharacter = false;
+                clientRecoveryGate.ClearRequirement();
                 ClearClientInventoryPreparation();
-                pendingClientJournal = null;
+                clientRecoveryGate.DiscardJournal();
                 clientRecoveryCompletedEpoch = 0;
                 ResetClientHostContinuation();
                 ReleaseRecoveryProtection();
@@ -1147,7 +1150,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (pendingClientJournal != null && pendingClientJournal.epoch != sessionEpoch)
-                pendingClientJournal = null;
+                clientRecoveryGate.DiscardJournal();
             TickClientRecoveryPersistence(dt);
         }
 
@@ -1337,7 +1340,7 @@ namespace EtgMultiplayer
                 RunCleanupStepIsolated(cleanupPhase, "EndPersonalBook", delegate { EndPersonalBook(); });
                 RunCleanupStepIsolated(cleanupPhase, "HandoffPersonalPause", delegate { HandoffPersonalPause(); });
             }
-            clientRecoveryHandshake = null;
+            clientRecoveryGate.InvalidateHandshake();
             // 原生表现已在连接内逐项隔离。其余错误不能当成成功换绑；先退完其余连接再报告。
             InvalidOperationException retirementFailure = null;
             foreach (Peer existing in new System.Collections.Generic.List<Peer>(peers.Values))

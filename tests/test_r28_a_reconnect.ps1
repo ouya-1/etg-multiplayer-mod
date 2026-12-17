@@ -135,7 +135,8 @@ function Session-Probe {
         Slice MidRunJoin 'private enum ClientGameplayReadiness' 'private const string MidRunHydrateInput'
         Member MidRunJoin 'private ClientGameplayReadiness ComputeClientGameplayReadiness('
         Slice Reconnect '[System.Runtime.InteropServices.StructLayout(' 'private const string RecoveryInput'
-        Slice Reconnect 'private ClientRecoveryHandshake clientRecoveryHandshake;' 'private bool ClientRecoveryBlocked'
+        & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
+        Slice Reconnect 'private byte[] pendingRecoveryHandshakePacket;' 'private bool ClientRecoveryBlocked'
         Member Reconnect 'private static byte[] BuildRecoveryHandshake('
         Member Reconnect 'private void TickPendingRecoveryHandshake('
         Member RecoveryState 'private static void RequireRecovery('

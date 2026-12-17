@@ -170,6 +170,8 @@ public static class WorldPacketOwnershipTests
     {
         object instance = RuntimeHelpers.GetUninitializedObject(plugin);
         InitializeSessionCore(instance);
+        var gate = plugin.GetField("clientRecoveryGate", Members);
+        gate.SetValue(instance, Activator.CreateInstance(gate.FieldType, true));
         Set(instance, "HasManualPeer", client);
         Set(instance, "hosting", !client);
         Set(instance, "manualPeer", peerHandle);
@@ -371,7 +373,7 @@ public static class WorldPacketOwnershipTests
     private static void EnvironmentRetention(bool host, bool npc, bool coalesced)
     {
         object instance = NewReceiver(!host);
-        if (!host) Set(instance, "clientRecoveryRequired", true);
+        if (!host) Call(Read(instance, "clientRecoveryGate"), "RequireJournalRecovery");
         byte[] first = EnvironmentPacket(110, 51, host, npc), second = EnvironmentPacket(111, 52, host, npc);
         string label = (npc ? "NPC variant" : host ? "host environment" : "client environment") + (coalesced ? " coalesced" : " envelope");
         ClearObservations();

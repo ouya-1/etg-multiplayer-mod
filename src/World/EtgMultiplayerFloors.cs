@@ -1410,8 +1410,7 @@ namespace EtgMultiplayer
             if (floor.resume)
             {
                 clientHostResumeRequired = true;
-                clientRecoveryRequired = false;
-                pendingClientJournal = null;
+                clientRecoveryGate.YieldToHostResume();
             }
             if (newSession && floor.restart && gm != null && gm.PrimaryPlayer != null)
             {

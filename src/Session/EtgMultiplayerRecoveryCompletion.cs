@@ -379,7 +379,7 @@ namespace EtgMultiplayer
             if (completion.debug && completion.godMode) godModePlayers.Add(completion.player);
             if (completion.journalReceipt != null) clientJournalRestores.Remove(completion.player);
             ClearClientInventoryPreparation();
-            clientRecoveryRequired = false;
+            clientRecoveryGate.ClearRequirement();
             if (completion.handshake.hostResume)
             {
                 clientHostResumeRequired = false;
@@ -387,8 +387,7 @@ namespace EtgMultiplayer
                 clientHostCheckpoint = null;
             }
             clientRecoveryCompletedEpoch = sessionEpoch;
-            pendingClientJournal = null;
-            clientRecoveryHandshake = null;
+            RequireRecovery(clientRecoveryGate.TryConsumePublishedHandshake(completion.handshake), "client recovery publication owner");
             CompleteGunSoulWorldRecovery();
             vitalsSendTimer = 0f;
             completion.completed = true;

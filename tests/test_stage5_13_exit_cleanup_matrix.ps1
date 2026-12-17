@@ -105,6 +105,7 @@ public sealed class Stage513
         return p;
     }
     Stage513(bool host) {
+        clientRecoveryGate.RequireJournalRecovery(); clientRecoveryGate.StageJournal(new ClientRecoveryJournal());
         connectionState.SetLinkWithError(LinkState.Connected, "old");
         connectionState.ResetSinceLastRx();
         steamNoticeCore.Show("old", 0f, 9f);
@@ -207,9 +208,9 @@ public sealed class Stage513
     class CheckpointPlayer { public Guid identity, host; public byte slot; public Inventory inventory = new Inventory(); }
     class HostCheckpoint { public Guid host; public Dictionary<int,CheckpointPlayer> players = new Dictionary<int,CheckpointPlayer>(); }
     HostCheckpoint clientHostCheckpoint, continuingHostCheckpoint;
-    CheckpointPlayer pendingClientJournal = new CheckpointPlayer();
+    Stage513 currencyState { get { return this; } } class ClientRecoveryJournal : CheckpointPlayer {} class ClientRecoveryHandshake {}
     object activeCheckpointNativeRestore, hostCheckpointNativeRestore, clientCheckpointNativeRestore, crestConversation;
-    bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter, clientRecoveryRequired = true;
+    bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter;
     bool clientRecoveryApplied, recoverySelectingCharacter;
     uint clientRecoveryCompletedEpoch;
     List<int> stateCoalescer = new List<int>(), personalGunSelectSources = new List<int>(), peerFloorMismatchSince = new List<int>();
@@ -542,6 +543,7 @@ public sealed class Stage513
 }
 '@
 $projected = $product.Code + [Environment]::NewLine + $authority.Members
+$projected = (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly) + [Environment]::NewLine + $projected
 $code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerSteamNoticeCore.cs'))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerConnectionStateCore.cs'))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')

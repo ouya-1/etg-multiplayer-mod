@@ -85,9 +85,13 @@ if ($ProductPath) {
         $type = $assembly.MainModule.GetType('EtgMultiplayer.EtgMultiplayerPlugin')
         if ($null -eq $type) { throw 'Product plugin type is missing.' }
         $actual = @($type.Fields.Name)
-        $missing = @($fields | Where-Object { $_ -cnotin $actual })
+        $missing = @(foreach ($field in $fields) {
+            $props = @($type.Properties | Where-Object { $_.Name -ceq $field -and $_.GetMethod -and !$_.GetMethod.IsStatic -and !$_.SetMethod -and !$_.Parameters.Count })
+            $members = @($type.Fields | Where-Object { $_.Name -ceq $field -and !$_.IsStatic })
+            if (($members.Count + $props.Count) -ne 1) { $field }
+        })
         $results.Add([pscustomobject]@{
-            name='actual-dll-managed-fields'; passed=($fields.Count -eq 9 -and $missing.Count -eq 0)
+            name='actual-dll-managed-fields'; passed=($fields.Count -eq 9 -and @($fields|Sort-Object -Unique).Count -eq 9 -and $missing.Count -eq 0)
             rejected=$false; reason=($missing -join ',')
         })
         foreach ($obsolete in @('nextRescueSequence','nextLocalShotSequence','localMeshSequence')) {

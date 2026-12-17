@@ -3,10 +3,10 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection $src
+$authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
 $index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess')) {
-    Join-Path $src "EtgMultiplayer$unit.cs"
+    (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
 $checks = 0
@@ -125,11 +125,11 @@ class SlotTrace {
     LinkState link;
     string linkError, trace;
     byte clientFloorWaitSlot, lastSentIdentity;
-    bool clientTeamEntryGranted, clientHostResumeRequired, clientRecoveryRequired, lobbyGameplayBegun,
+    bool clientTeamEntryGranted, clientHostResumeRequired, lobbyGameplayBegun,
         lobbyGameplayBeginSeen, clientHotJoinWarpPending, pendingRuleEditMenu, changeWire;
     int lobbyLoadMembers, clientHotJoinWarpFloor, clientReadyAdvertisedFloor, manualPeer, clientFloorWaitHost;
     uint clientReadyAdvertisedEpoch, clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, localOriginBinding;
-    object pendingClientJournal;
+    class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
     Guid wireSessionId, clientFloorWaitWire;
     class Peer { public bool checkpointDeflate, playerShotShell, stablePoof; }
     class Floor { public int generation, lobbyMembers; public uint epoch; }
@@ -175,6 +175,7 @@ class SlotTrace {
 }
 '@
 $members = $authority.Members + [Environment]::NewLine + $methods['Session.ApplyAdmittedSlot'][0].ToString()
+$members = (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly) + [Environment]::NewLine + $members
 $code = $fixture.Replace('/* MEMBERS */', $members) + [Environment]::NewLine + $authority.Core
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
