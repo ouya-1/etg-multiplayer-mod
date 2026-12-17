@@ -1,0 +1,273 @@
+#requires -Version 7.0
+# Offline I6: only parse source and compile the real state fields and lifecycle
+# methods in memory. Do not invoke legacy runners, build the mod, or load Unity.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$cases = @(
+    @('GoopBaseline',254,3,'TryGoopBaselineWarmUp'),
+    @('Corpses',55,31,'ResetCorpseState ReleaseCorpseFollowers'),
+    @('SpecialBosses',19,17,'ClearClientDragunSpotlight ClearClientDemonWallPlay ClearClientBossArenaPlay'),
+    @('HelicopterDeath',17,16,'ClearHelicopterDeaths NextHelicopterSequence'),
+    @('MineFlayerTrailHost',14,13,'ClearMineFlayerTrailSender'),
+    @('FuselierTraps',13,13,'ClearFuselierTraps'),
+    @('BabyDragun',15,11,'ClearBabyDragun EnsureBabyDragunScope BabyDragunScopeCurrent'),
+    @('DemonWallDeathHost',10,10,'ClearDemonWallDeathSender'),
+    @('Targets',17,14,'ClearRemoteTargets'),
+    @('MovingHazards',11,11,'ClearMovingHazards')
+)
+$dir = Join-Path $PSScriptRoot '../src/Gameplay/ItemsAndOther'
+$index = New-TestInputIndex -SourceFiles @(foreach ($row in $cases) {
+    Join-Path $dir "EtgMultiplayer$($row[0]).cs"
+})
+$parts = [Collections.Generic.List[string]]::new()
+$before = $after = $moved = 0
+foreach ($row in $cases) {
+    $name,$old,$count,$extract = $row
+    $state = $name + 'State'
+    $owner = $state.Substring(0,1).ToLowerInvariant() + $state.Substring(1)
+    $tree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ceq "EtgMultiplayer$name.cs" }
+    $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
+    $boxes = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $state })
+    if ($boxes.Count -ne 1 -or $boxes[0].Modifiers.ToString() -cne 'private sealed') { throw "$state type" }
+    $box = $boxes[0]
+    foreach ($f in $box.Members) {
+        if ($f -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -or
+            $f.Modifiers.ToString() -cnotin 'internal','internal readonly') { throw "$state non-instance member: $f" }
+    }
+    $fields = @($plugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
+    $direct = @($fields | Where-Object { $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const' })
+    $refs = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
+    $n = @($box.Members.Declaration.Variables).Count
+    $left = @($direct.Declaration.Variables).Count
+    if ($refs.Count -ne 1 -or $refs[0].ToString() -cne "private readonly $state $owner = new $state();" -or
+        $n -ne $count -or $left -ne ($old - $n + 1)) { throw "$state shape or count" }
+    $parts.Add($box.ToString())
+    $parts.Add($refs[0].ToString())
+
+    # Goop fixtures take named methods and their direct fields but not nested
+    # classes. A field can be required even if its name never occurs in a test.
+    if ($name -ceq 'GoopBaseline') {
+        $anchors = @('GoopBaselineCutCollectStep') # R12 adds this to R8 + R9.
+        foreach ($fixture in 'test_r8_a_goopbaseline','test_r9_a_mod','test_r34_a_goop','test_r36_c_goopbaseline') {
+            $tokens = $errors = $null
+            $path = (Get-TestInputPlainItem (Join-Path $PSScriptRoot "$fixture.ps1")).FullName
+            $null = [Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+            $lists = @($tokens | Where-Object Kind -eq HereStringLiteral)
+            if ($errors -or !$lists.Count) { throw "$fixture member list" }
+            $anchors += $lists[0].Value -split '\s+'
+        }
+        foreach ($method in $plugin.Members | Where-Object { $_.Identifier.Text -cin $anchors }) {
+            if ($method.DescendantTokens().ValueText -ccontains $owner) { throw "Goop projection: $($method.Identifier)" }
+        }
+    }
+
+    # Project the actual clear paths and the retained plugin fields they use.
+    $needed = @()
+    foreach ($method in $extract.Split(' ')) {
+        $fn = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $method })
+        if ($fn.Count -ne 1) { throw "$state method $method" }
+        $parts.Add($fn[0].ToString())
+        $needed += $fn[0].DescendantTokens().ValueText
+    }
+    if ($name -ceq 'Corpses') {
+        $needed += 'CorpseKickRecordSize','CorpseRecordSize','CorpseMaxRecordsPerPacket',
+            'CorpseRemovalMaxPerPacket','CorpseStateSendLimit','CorpseRemovalSendLimit'
+    }
+    foreach ($f in $fields) {
+        if ($f -eq $refs[0]) { continue }
+        foreach ($var in $f.Declaration.Variables) {
+            if ($var.Identifier.ValueText -cin $needed) { $parts.Add($f.ToString()); break }
+        }
+    }
+    $before += $old
+    $after += $left
+    $moved += $n
+    "$name direct $old -> $left (moved $n)"
+}
+if ($before - $after -ne 129 -or $moved -ne 139) { throw 'I6 totals' }
+
+$code = @'
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+namespace UnityEngine {
+    static class Object { public static void Destroy(object obj) {} }
+}
+public sealed class TrackI6Check {
+    // Engine and adjacent modules are substitutes. The state, field initializers
+    // and methods below come directly from the production partials.
+    struct IntVector2 {} struct Vector2 {} struct Vector3 { public static Vector3 zero; }
+    class GameObject {} class RoomHandler {} class AIActor { public SpeculativeRigidbody OverrideTarget; }
+    class SpeculativeRigidbody {
+        public delegate void MovementRestrictorDelegate();
+        public MovementRestrictorDelegate MovementRestrictor;
+        public GameObject gameObject; public bool enabled, CollideWithOthers;
+    }
+    class AdditionalBraveLight { public GameObject gameObject; }
+    void ClientBossArenaMovementRestrictor() {} void ClientDemonWallMovementRestrictor() {}
+    void ReleaseClientAgunimCameraFocus() {}
+
+    bool IsClient, hosting, sessionStarted;
+    Guid wireSessionId = Guid.NewGuid();
+    uint sessionEpoch = 1;
+    int myFloor = 3, hostFloorCounter = 1;
+    bool IsWorldSessionEnvelopeReady() { return true; }
+    void LogBoth(string message) {}
+
+    struct GoopCellRecord {} struct GoopNativeCell {} struct GoopNativeLightCell {}
+    class DeadlyDeadlyGoopManager {}
+    DeadlyDeadlyGoopManager manager;
+    int conversions, restores;
+    void GoopWireCellToNative(GoopCellRecord w, out GoopNativeCell c) { conversions++; c = new GoopNativeCell(); }
+    void GoopNativeLightToWire(GoopNativeLightCell c, int t) { conversions++; }
+    DeadlyDeadlyGoopManager GoopBaselineWarmupManager() { return manager; }
+    void GoopNativeRestoreBatch(DeadlyDeadlyGoopManager m, List<IntVector2> p, List<GoopNativeCell> c,
+        bool authoritative, int start, int end, object keep, bool sweep) { restores++; }
+
+    static class WireProtocol { public const int MaxInnerPayload = 512; }
+    class CorpseRemoval {} struct CorpseSample {} struct CorpseFollower {} struct CorpseClaim {}
+    struct CorpseCandidate {} struct CorpseStamp {} struct CorpseRefresh {} struct PendingCorpsePosition {}
+    class CorpseDelivery { public void Reset() {} }
+    const int MaxPeers = 3;
+    void ResetNativeCorpseCapture() {} void ClearGullOutro() {}
+
+    class HelicopterDeathCapture {}
+    class HelicopterDeathEffect { public GameObject Instance; }
+    class HelicopterDeathLease {
+        public bool Ended;
+        public List<HelicopterDeathEffect> Effects = new List<HelicopterDeathEffect>();
+    }
+    static class HelicopterDeathWire { public struct Record {} public const int MaxRecords = 4; }
+    class VisualWireScratch<T> { public VisualWireScratch(int count) {} }
+    int retired;
+    void RetireHelicopterDeath(HelicopterDeathLease l) { retired++; }
+
+    struct PeerHandle { public int id; } enum SendResult { Sent }
+    class MineFlayerTrailCapture {}
+    class MineFlayerTrailSender { public int clears; public void Clear() { clears++; } }
+    class DemonWallDeathCapture {}
+    class FuselierTrapOwner { public int enemy; } class FuselierTrapBinding {}
+    class FuselierTrapReplica { public GameObject instance; } class FuselierTrapPoof { public GameObject instance; }
+    static class FuselierTrapWire { public const int KindClear = 1; public struct Record {} }
+    static class SpawnManager { public static void Despawn(GameObject obj) {} }
+    int sent;
+    void SendFuselierTrap(int kind, int enemy, int ordinal, Vector3 pos) { sent++; }
+
+    class PlayerOrbital {} class BabyDragunLife {} class BabyDragunHost {}
+    class BabyDragunCapture {} class BabyDragunController {}
+    class SceneAssetCache<T,U> { public void Clear() {} }
+    void RetireBabyDragunView(string reason) {} void RetireBabyDragunHost(string reason) {}
+    class EnemyTargetTrack {} struct TargetCandidate {}
+    class MovingPathHazardEntry {} class MovingSpinHazardEntry {}
+    static class MovingHazardWire { public struct Record {} }
+    void ClearMovingHazardCorrections() {}
+'@ + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + @'
+
+    static void Check(bool condition, string message) {
+        if (!condition) throw new Exception(message);
+    }
+    public static void Run() {
+        TrackI6Check a = new TrackI6Check(), b = new TrackI6Check();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        int boxes = 0;
+        foreach (FieldInfo ownerField in typeof(TrackI6Check).GetFields(flags)) {
+            if (!ownerField.FieldType.Name.EndsWith("State", StringComparison.Ordinal)) continue;
+            object first = ownerField.GetValue(a), second = ownerField.GetValue(b);
+            Check(first != null && second != null && first != second, ownerField.Name + " isolation");
+            foreach (FieldInfo slot in ownerField.FieldType.GetFields(flags)) {
+                if (slot.FieldType.IsValueType || slot.GetValue(first) == null) continue;
+                Check(slot.GetValue(first) != slot.GetValue(second), slot.Name + " shared reference");
+            }
+            boxes++;
+        }
+        Check(boxes == 10, "ten independent states");
+        var g = a.goopBaselineState;
+        Check(!g.goopBaselineWarmupConversionsDone && g.goopBaselineRoomFallbackLoggedCut == uint.MaxValue &&
+            g.goopBaselineRoomFallbacks == 0, "goop defaults");
+        a.TryGoopBaselineWarmUp();
+        Check(g.goopBaselineWarmupConversionsDone && a.conversions == 2 && !a.goopBaselineWarmupDone, "warmup pending");
+        a.manager = new DeadlyDeadlyGoopManager();
+        a.TryGoopBaselineWarmUp();
+        a.TryGoopBaselineWarmUp();
+        Check(a.conversions == 2 && a.restores == 1 && a.goopBaselineWarmupDone &&
+            !b.goopBaselineState.goopBaselineWarmupConversionsDone, "warmup once");
+
+        var c = a.corpsesState;
+        Check(c.corpseOffersLeft == 1 && c.corpseOfferPacket.Length == 8 &&
+            c.corpseQueryPacket.Length == 8 + 3 * CorpseKickRecordSize &&
+            c.corpseBatch.Length == CorpseStateSendLimit && c.corpseRemovalPacketScratch.Length == CorpseRemovalSendLimit + 1,
+            "corpse buffers");
+        c.corpseRemovals.Add(3); c.corpseScanInstances.Add(5); c.corpseKickScratch.Add(7);
+        c.corpseSendTimer = c.corpseRemovalResendTimer = 1; c.corpseCanEcho = true; c.corpseOffersLeft = 0;
+        c.corpseSampleSequence = 4;
+        var s = a.specialBossesState;
+        s.clientDragunSpotlightElapsed = 3; s.clientDemonWallActor = new AIActor();
+        s.clientBossArenaHasMinY = true; s.clientBossArenaMinY = 22;
+        var h = a.helicopterDeathState;
+        h.helicopterCaptures.Add(2,new HelicopterDeathCapture());
+        h.helicopterEnded.Add(new HelicopterDeathLease());
+        h.helicopterSequence = uint.MaxValue;
+        Check(a.NextHelicopterSequence() == 1, "sequence wrap");
+        var m = a.mineFlayerTrailHostState;
+        m.mineFlayerTrailBound = true; m.mineFlayerTrailEpoch = 6; m.mineFlayerTrailQueued.Add(2);
+        m.mineFlayerTrailWorld = new object(); m.mineFlayerTrailHostClock = 7;
+        var f = a.fuselierTrapsState;
+        f.fuselierTrapOwners.Add(1,new FuselierTrapOwner()); f.fuselierTrapRetryKeys.Add(1);
+        f.fuselierTrapRoomKnown = true; f.fuselierTrapRetryCursor = 4; f.fuselierTrapSequence = 42;
+        a.hosting = a.sessionStarted = true;
+        var bdy = a.babyDragunState;
+        bdy.babyDragunOrbitals.Add(1,new PlayerOrbital()); bdy.babyDragunLatest = 2;
+        bdy.babyDragunCapture = new BabyDragunCapture(); bdy.existingNativeBabyDragun = new BabyDragunController();
+        var d = a.demonWallDeathHostState;
+        Check(d.demonWallSendClock == -1f && d.demonWallNextPeers.Length == 3, "wall defaults");
+        d.demonWallSendPeers[0].id = 1; d.demonWallSentFrame = true; d.demonWallAdapterBytes = 8;
+        d.demonWallSendOrder.Add(new DemonWallDeathCapture()); d.demonWallSendClock = 7;
+        var t = a.targetsState;
+        Check(t.targetLocalFootprintFrame == -1 && t.targetCandidateScratch.Length == 8 &&
+            t.targetLosIgnoreScratch.Length == 16, "target defaults");
+        t.targetLocalFootprintFrame = 6; t.targetSelectionTimer = 2; t.targetSelectionRooms.Add(new RoomHandler());
+        var v = a.movingHazardsState;
+        Check(v.movingHazardCacheFloor == -1 && v.movingHazardRebuildAt == -10, "hazard defaults");
+        v.movingPathById.Add(3,new MovingPathHazardEntry()); v.movingHazardRxSeq = 5;
+        v.movingHazardCacheFloor = 6; v.movingHazardRebuildAt = 4;
+        Check(b.corpsesState.corpseRemovals.Count == 0 && b.helicopterDeathState.helicopterSequence == 0 &&
+            b.demonWallDeathHostState.demonWallSendPeers[0].id == 0, "second instance");
+        for (int i=1; i<=2; ++i) {
+            a.ResetCorpseState("test");
+            a.ClearClientDragunSpotlight(); a.ClearClientDemonWallPlay(); a.ClearClientBossArenaPlay();
+            a.ClearHelicopterDeaths(); a.ClearMineFlayerTrailSender(); a.ClearFuselierTraps();
+            a.ClearBabyDragun(); a.ClearDemonWallDeathSender(); a.ClearRemoteTargets(); a.ClearMovingHazards();
+            Check(c.corpseRemovals.Count == 0 && c.corpseScanInstances.Count == 0 && c.corpseKickScratch.Count == 0 &&
+                c.corpseSendTimer == 0 && c.corpseRemovalResendTimer == 0 && !c.corpseCanEcho &&
+                c.corpseOffersLeft == 1 && c.corpseSampleSequence == 4, "corpse reset");
+            Check(s.clientDragunSpotlightElapsed == 0 && s.clientDemonWallActor == null &&
+                !s.clientBossArenaHasMinY && s.clientBossArenaMinY == 0, "boss cleanup");
+            Check(h.helicopterCaptures.Count == 0 && h.helicopterEnded.Count == 0 &&
+                h.helicopterCaptureGeneration == i && a.retired == 1, "helicopter generation");
+            Check(!m.mineFlayerTrailBound && m.mineFlayerTrailEpoch == 0 && m.mineFlayerTrailQueued.Count == 0 &&
+                m.mineFlayerTrailWorld == null && m.mineFlayerTrailHostClock == 0 && m.mineFlayerTrailSender.clears == i,
+                "trail reset");
+            Check(f.fuselierTrapOwners.Count == 0 && f.fuselierTrapRetryKeys.Count == 0 &&
+                !f.fuselierTrapRoomKnown && f.fuselierTrapRetryCursor == 0 && f.fuselierTrapSequence == 42 && a.sent == 1,
+                "trap cleanup once");
+            Check(bdy.babyDragunCapture == null && bdy.existingNativeBabyDragun == null &&
+                bdy.babyDragunLatest == 0 && bdy.babyDragunOrbitals.Count == 0 && a.BabyDragunScopeCurrent(), "baby scope");
+            Check(d.demonWallSendPeers[0].id == 0 && !d.demonWallSentFrame && d.demonWallAdapterBytes == 0 &&
+                d.demonWallSendOrder.Count == 0 && d.demonWallSendClock == -1f, "wall reset");
+            Check(t.targetSelectionRooms.Count == 0 && t.targetSelectionTimer == 0 &&
+                t.targetLocalFootprintFrame == -1, "targets reset");
+            Check(v.movingPathById.Count == 0 && v.movingHazardRxSeq == 0 &&
+                v.movingHazardCacheFloor == -1 && v.movingHazardRebuildAt == -10f, "hazards reset");
+        }
+        bdy.babyDragunOrbitals.Add(2, new PlayerOrbital());
+        a.ClearBabyDragun();
+        Check(bdy.babyDragunOrbitals.Count == 1, "same-scope orbital witness");
+        a.sessionEpoch++;
+        a.ClearBabyDragun();
+        Check(bdy.babyDragunOrbitals.Count == 0 && bdy.babyDragunEpoch == 2, "new-scope cleanup");
+    }
+}
+'@
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
+[TrackI6Check]::Run()
+"PASS I6 C#5: direct $before -> $after, moved $moved, net $($before-$after); Goop anchors, defaults, isolation, repeated cleanup."

@@ -8,10 +8,18 @@ namespace EtgMultiplayer
     {
         private long reflectionSnapshotsPublished, reflectionSnapshotsApplied, reflectionSnapshotsRejected;
         private long reflectionReplicaComponentsRestored, reflectionReplicaComponentsRejected;
-        private long reflectionReplicaMotionRestored, reflectionReplicaMotionSkipped;
-        // How often the adopted collision bits had to be put back after the world
-        // layer rewrote the object from its own sample.
-        private long reflectionReplicaAuthorityReasserted;
+        private sealed class ProjectileReflectionReplicasState
+        {
+            public long reflectionReplicaMotionRestored, reflectionReplicaMotionSkipped;
+            // How often the adopted collision bits had to be put back after the world
+            // layer rewrote the object from its own sample.
+            public long reflectionReplicaAuthorityReasserted;
+            public ulong reflectionSnapshotRevision;
+            public readonly List<KeyValuePair<uint, ProjectileReflectionReplicaState>> pendingReflectionScratch =
+                new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(ProjectileReflectionDeliveryChannel.Window);
+        }
+
+        private readonly ProjectileReflectionReplicasState projectileReflectionReplicasState = new ProjectileReflectionReplicasState();
 
         // Only completed adoptions can be published. A quiet stream does not
         // walk the entire projectile table (or copy every key) on each tick.
@@ -25,12 +33,11 @@ namespace EtgMultiplayer
         private readonly ReflectionPublication[] reflectionPublications = new ReflectionPublication[4];
         private readonly Dictionary<uint, HostProjectileReflection> reflectionSnapshotSources =
             new Dictionary<uint, HostProjectileReflection>();
-        private ulong reflectionSnapshotRevision;
 
         private void NoteReflectionSnapshot(HostProjectileReflection entry)
         {
             reflectionSnapshotSources[entry.id] = entry;
-            reflectionSnapshotRevision++;
+            projectileReflectionReplicasState.reflectionSnapshotRevision++;
         }
 
         private void RetireReflectionSnapshot(uint id)
@@ -47,10 +54,10 @@ namespace EtgMultiplayer
             int slot = channel.Route.Remote.Slot;
             ReflectionPublication cursor = reflectionPublications[slot];
             if (cursor.complete && cursor.stream == channel.Route.Stream && ReferenceEquals(cursor.versions, published)
-                && cursor.revision == reflectionSnapshotRevision) return;
+                && cursor.revision == projectileReflectionReplicasState.reflectionSnapshotRevision) return;
             cursor.stream = channel.Route.Stream;
             cursor.versions = published;
-            cursor.revision = reflectionSnapshotRevision;
+            cursor.revision = projectileReflectionReplicasState.reflectionSnapshotRevision;
             cursor.complete = false;
             reflectionPublications[slot] = cursor;
             if (channel.OutboxCount >= ProjectileReflectionDeliveryChannel.Window) return;
@@ -78,20 +85,17 @@ namespace EtgMultiplayer
             reflectionPublications[slot].complete = true;
         }
 
-        private readonly List<KeyValuePair<uint, ProjectileReflectionReplicaState>> pendingReflectionScratch =
-            new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(ProjectileReflectionDeliveryChannel.Window);
-
         private void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer peer)
         {
             if (peer == null || peer.pendingReflections.Count == 0) return;
             // Only the outer transport tick drains pending metadata.
-            pendingReflectionScratch.Clear();
+            projectileReflectionReplicasState.pendingReflectionScratch.Clear();
             foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in peer.pendingReflections)
-                pendingReflectionScratch.Add(pair);
-            foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in pendingReflectionScratch)
+                projectileReflectionReplicasState.pendingReflectionScratch.Add(pair);
+            foreach (KeyValuePair<uint, ProjectileReflectionReplicaState> pair in projectileReflectionReplicasState.pendingReflectionScratch)
                 if (ApplyProjectileReflectionSnapshot(pair.Value, peer.delivery.Route, peer.delivery))
                     peer.pendingReflections.Remove(pair.Key);
-            pendingReflectionScratch.Clear();
+            projectileReflectionReplicasState.pendingReflectionScratch.Clear();
         }
 
         private bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer peer,
@@ -242,7 +246,7 @@ namespace EtgMultiplayer
                     projectile.collidesWithEnemies = observation.EnemyCollision;
                     projectile.collidesWithProjectiles = observation.ProjectileCollision;
                     SetProjectileBlackBullet(projectile, observation.Black);
-                    reflectionReplicaAuthorityReasserted++;
+                    projectileReflectionReplicasState.reflectionReplicaAuthorityReasserted++;
                 }
                 return;
             }
@@ -268,9 +272,9 @@ namespace EtgMultiplayer
                     projectile.collidesWithProjectiles = observation.ProjectileCollision;
                     SetProjectileBlackBullet(projectile, observation.Black);
                     state.reflectionMotionRestored = true;
-                    reflectionReplicaMotionRestored++;
+                    projectileReflectionReplicasState.reflectionReplicaMotionRestored++;
                 }
-                else reflectionReplicaMotionSkipped++;
+                else projectileReflectionReplicasState.reflectionReplicaMotionSkipped++;
                 state.reflectionComponentsRestored = ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
                 if (state.reflectionComponentsRestored) reflectionReplicaComponentsRestored++;
                 else

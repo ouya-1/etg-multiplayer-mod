@@ -92,29 +92,35 @@ namespace EtgMultiplayer
         private bool magnificenceHaveState;      // 客户端：是否已经采纳过至少一份权威状态
         private bool magnificenceRunActive;      // 本局是否已被本模块接管
         private bool magnificenceStateDirty;     // 有待广播的状态变化（主机）
-        private uint magnificenceSeenEpoch;      // 上一次看到的 `sessionEpoch`（换会话 = 换局）
+        private sealed class MagnificenceLocalState
+        {
+            public uint magnificenceSeenEpoch;      // 上一次看到的 `sessionEpoch`（换会话 = 换局）
 
-        // ---- 计数（夹具读取；类型固定，见交付说明） ----
-        private long magnificenceDowngrades;         // 实际发生的降级次数（A/S → D/C/B）
-        private long magnificenceDowngradeChecks;    // 经过降级判定的次数（A/S 掷点的总数）
-        private float magnificenceDowngradeLastM = -1f;
-        private long magnificencePickupReports;      // 主机收到的拾取上报包数（含重复）
-        private long magnificencePickupReportsRejected;
-        private long magnificenceLedgerResets;       // 主机观察到的"上报方换了一本账"次数
-        private long magnificenceStateSends;         // 主机实际发出的状态包数
+            // ---- 计数（夹具读取；类型固定，见交付说明） ----
+            public long magnificenceDowngrades;         // 实际发生的降级次数（A/S → D/C/B）
+            public long magnificenceDowngradeChecks;    // 经过降级判定的次数（A/S 掷点的总数）
+            public float magnificenceDowngradeLastM = -1f;
+            public long magnificencePickupReports;      // 主机收到的拾取上报包数（含重复）
+            public long magnificencePickupReportsRejected;
+            public long magnificenceLedgerResets;       // 主机观察到的"上报方换了一本账"次数
+            public long magnificenceStateSends;         // 主机实际发出的状态包数
+            public long magnificenceLocalPickups;       // 本端观察到的、真正计分的拾取（含本地已上报的）
+            public long magnificencePickupsIgnored;     // 走 `HandleMagnficence` 但增量为 0（心容器、消耗品…）
+            public long magnificenceCurrentReads;       // `DetermineCurrentMagnificence` 被接管改写 M 的次数
+            public long magnificenceBroadcastSkips;
+            // 交叉验证用（只读）：原生自己的账面动了多少次、一共动了多少。拾取钩子若因任何原因没生效，
+            // 诊断里就会是"`nadd` 涨了而 `pk/lop` 不动"这种一眼可辨的形状，而不是静默丢分。
+            public long magnificenceNativeAdds;
+            public float magnificenceNativeAddTotal;
+            public float magnificenceBroadcastTimer;
+            public float magnificenceReportTimer;
+        }
+        private readonly MagnificenceLocalState magnificenceLocalState = new MagnificenceLocalState();
         private long magnificenceStateReceives;      // 客户端收到的状态包数
         private long magnificenceStateApplies;       // 客户端实际采纳的状态数
         private long magnificencePickupsApplied;     // 已计入 item 分量的拾取事件数
-        private long magnificenceLocalPickups;       // 本端观察到的、真正计分的拾取（含本地已上报的）
-        private long magnificencePickupsIgnored;     // 走 `HandleMagnficence` 但增量为 0（心容器、消耗品…）
-        private long magnificenceCurrentReads;       // `DetermineCurrentMagnificence` 被接管改写 M 的次数
         private long magnificenceResets;
-        private long magnificenceBroadcastSkips;
         private long magnificenceLogged;
-        // 交叉验证用（只读）：原生自己的账面动了多少次、一共动了多少。拾取钩子若因任何原因没生效，
-        // 诊断里就会是"`nadd` 涨了而 `pk/lop` 不动"这种一眼可辨的形状，而不是静默丢分。
-        private long magnificenceNativeAdds;
-        private float magnificenceNativeAddTotal;
 
         // ---- 客户端上报账本 ----
         private float magnificenceLocalSum;          // 本端累计的 A/S 增量（本账内核单调不减；上报的就是它）
@@ -123,8 +129,6 @@ namespace EtgMultiplayer
         private int magnificenceLocalLastPickupId;
         private byte magnificenceAdoptedEpoch;       // 客户端采纳的本局标识（0 = 还不知道，先不上报）
         private int magnificenceReportedFloor;       // 客户端：主机状态包里的层号（只读诊断）
-        private float magnificenceBroadcastTimer;
-        private float magnificenceReportTimer;
 
         private static FieldInfo magnificencePermanentField;
         private static FieldInfo magnificenceFloorField;
@@ -203,8 +207,8 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __0 <= 0f) return true;
-            plugin.magnificenceNativeAdds++;
-            plugin.magnificenceNativeAddTotal += __0;
+            plugin.magnificenceLocalState.magnificenceNativeAdds++;
+            plugin.magnificenceLocalState.magnificenceNativeAddTotal += __0;
             return true;
         }
 
@@ -224,7 +228,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return;
-            plugin.magnificenceCurrentReads++;
+            plugin.magnificenceLocalState.magnificenceCurrentReads++;
             __result = plugin.MagnificenceM(__0);
         }
 
@@ -241,10 +245,10 @@ namespace EtgMultiplayer
             PickupObject.ItemQuality result)
         {
             if (target != PickupObject.ItemQuality.A && target != PickupObject.ItemQuality.S) return;
-            magnificenceDowngradeChecks++;
-            magnificenceDowngradeLastM = m;
+            magnificenceLocalState.magnificenceDowngradeChecks++;
+            magnificenceLocalState.magnificenceDowngradeLastM = m;
             if (result == target) return;
-            magnificenceDowngrades++;
+            magnificenceLocalState.magnificenceDowngrades++;
             if (magnificenceLogged < 12)
             {
                 magnificenceLogged++;
@@ -263,10 +267,10 @@ namespace EtgMultiplayer
             float delta = MagnificencePickupAmount(quality, respectsHeartMagnificence, additionalModifier);
             if (delta <= 0f)
             {
-                magnificencePickupsIgnored++;
+                magnificenceLocalState.magnificencePickupsIgnored++;
                 return;
             }
-            magnificenceLocalPickups++;
+            magnificenceLocalState.magnificenceLocalPickups++;
             magnificenceLocalLastPickupId = pickupId;
             if (!IsClient)
             {
@@ -341,9 +345,9 @@ namespace EtgMultiplayer
             }
             // 换会话（新的 epoch）= 换局：item 分量从这里归零，原版"层间保存/退出把 magnificence
             // 重置为 0"的那条捷径在 mod 里没有立足点（权威值是主机进程内的内存）。
-            if (sessionEpoch != magnificenceSeenEpoch)
+            if (sessionEpoch != magnificenceLocalState.magnificenceSeenEpoch)
             {
-                magnificenceSeenEpoch = sessionEpoch;
+                magnificenceLocalState.magnificenceSeenEpoch = sessionEpoch;
                 ResetMagnificenceRun("session epoch changed");
             }
             // 换层（也含"回到 0 层/前厅"）：item 分量**跨层保留**，generated 分量跟着本层重算（不跨层）。
@@ -386,18 +390,18 @@ namespace EtgMultiplayer
                 magnificenceRevision++;
                 magnificenceStateDirty = true;
             }
-            magnificenceBroadcastTimer += dt;
-            if (!magnificenceStateDirty && magnificenceBroadcastTimer < MagnificenceBroadcastInterval) return;
-            magnificenceBroadcastTimer = 0f;
+            magnificenceLocalState.magnificenceBroadcastTimer += dt;
+            if (!magnificenceStateDirty && magnificenceLocalState.magnificenceBroadcastTimer < MagnificenceBroadcastInterval) return;
+            magnificenceLocalState.magnificenceBroadcastTimer = 0f;
             magnificenceStateDirty = false;
             BroadcastMagnificenceState();
         }
 
         private void TickMagnificenceClient(float dt)
         {
-            magnificenceReportTimer += dt;
-            if (magnificenceReportTimer < MagnificenceReportInterval) return;
-            magnificenceReportTimer = 0f;
+            magnificenceLocalState.magnificenceReportTimer += dt;
+            if (magnificenceLocalState.magnificenceReportTimer < MagnificenceReportInterval) return;
+            magnificenceLocalState.magnificenceReportTimer = 0f;
             if (!MagnificenceReportOutstanding()) return;
             SendMagnificenceReport();
         }
@@ -445,8 +449,8 @@ namespace EtgMultiplayer
         private void BroadcastMagnificenceState()
         {
             if (IsClient) return;
-            if (BroadcastWorldPacket(BuildMagnificenceStatePacket())) magnificenceStateSends++;
-            else magnificenceBroadcastSkips++;
+            if (BroadcastWorldPacket(BuildMagnificenceStatePacket())) magnificenceLocalState.magnificenceStateSends++;
+            else magnificenceLocalState.magnificenceBroadcastSkips++;
         }
 
         private void AcceptMagnificenceState(byte[] data)
@@ -543,11 +547,11 @@ namespace EtgMultiplayer
             if (IsClient || !sessionStarted) return false;
             if (slot <= 0 || slot >= MagnificenceSlots) return false;
             if (float.IsNaN(sum) || float.IsInfinity(sum) || sum < 0f) return false;
-            magnificencePickupReports++;
+            magnificenceLocalState.magnificencePickupReports++;
             if (epoch != magnificenceRunEpoch)
             {
                 // 上一局的上报：丢弃，并立刻重播本局状态，让那个客户端带上新的 epoch 重新起算。
-                magnificencePickupReportsRejected++;
+                magnificenceLocalState.magnificencePickupReportsRejected++;
                 magnificenceStateDirty = true;
                 return false;
             }
@@ -559,7 +563,7 @@ namespace EtgMultiplayer
                 // 那份旧上报重复计一次，宁可多一个往返。）
                 magnificenceAcceptedLedger[slot] = ledger;
                 magnificenceAcceptedSum[slot] = 0f;
-                magnificenceLedgerResets++;
+                magnificenceLocalState.magnificenceLedgerResets++;
                 magnificenceStateDirty = true;
                 return false;
             }
@@ -669,22 +673,22 @@ namespace EtgMultiplayer
                 sb.Append(']');
             }
             sb.Append(":pk=").Append(magnificencePickupsApplied)
-                .Append(":lop=").Append(magnificenceLocalPickups)
-                .Append(":ign=").Append(magnificencePickupsIgnored)
-                .Append(":nadd=").Append(magnificenceNativeAdds).Append('/')
-                .Append(magnificenceNativeAddTotal.ToString("0.##", CultureInfo.InvariantCulture))
-                .Append(":rep=").Append(magnificencePickupReports)
-                .Append(":rej=").Append(magnificencePickupReportsRejected)
-                .Append(":ledRst=").Append(magnificenceLedgerResets)
-                .Append(":tx=").Append(magnificenceStateSends)
+                .Append(":lop=").Append(magnificenceLocalState.magnificenceLocalPickups)
+                .Append(":ign=").Append(magnificenceLocalState.magnificencePickupsIgnored)
+                .Append(":nadd=").Append(magnificenceLocalState.magnificenceNativeAdds).Append('/')
+                .Append(magnificenceLocalState.magnificenceNativeAddTotal.ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(":rep=").Append(magnificenceLocalState.magnificencePickupReports)
+                .Append(":rej=").Append(magnificenceLocalState.magnificencePickupReportsRejected)
+                .Append(":ledRst=").Append(magnificenceLocalState.magnificenceLedgerResets)
+                .Append(":tx=").Append(magnificenceLocalState.magnificenceStateSends)
                 .Append(":rx=").Append(magnificenceStateReceives)
                 .Append(":app=").Append(magnificenceStateApplies)
-                .Append(":down=").Append(magnificenceDowngrades).Append('/').Append(magnificenceDowngradeChecks)
-                .Append(":read=").Append(magnificenceCurrentReads)
+                .Append(":down=").Append(magnificenceLocalState.magnificenceDowngrades).Append('/').Append(magnificenceLocalState.magnificenceDowngradeChecks)
+                .Append(":read=").Append(magnificenceLocalState.magnificenceCurrentReads)
                 .Append(":rst=").Append(magnificenceResets);
-            if (magnificenceBroadcastSkips > 0) sb.Append(":ns").Append(magnificenceBroadcastSkips);
-            if (magnificenceDowngradeLastM >= 0f)
-                sb.Append(":lastM=").Append(magnificenceDowngradeLastM.ToString("0.##", CultureInfo.InvariantCulture));
+            if (magnificenceLocalState.magnificenceBroadcastSkips > 0) sb.Append(":ns").Append(magnificenceLocalState.magnificenceBroadcastSkips);
+            if (magnificenceLocalState.magnificenceDowngradeLastM >= 0f)
+                sb.Append(":lastM=").Append(magnificenceLocalState.magnificenceDowngradeLastM.ToString("0.##", CultureInfo.InvariantCulture));
             if (!string.IsNullOrEmpty(magnificenceResetReason))
                 sb.Append(":rstWhy=").Append(magnificenceResetReason);
             return sb.ToString();

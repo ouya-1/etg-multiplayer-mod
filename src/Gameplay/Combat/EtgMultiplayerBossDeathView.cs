@@ -33,15 +33,20 @@ namespace EtgMultiplayer
         private uint bossDeathViewSequence;
         private BossDeathViewStream bossDeathView;
         private CameraController bossDeathCamera;
-        private Pixelator bossDeathPixelator;
-        private PlayerController bossDeathPlayer;
-        private GameUIRoot bossDeathUi;
-        private GameManager bossDeathManager;
-        private bool bossDeathSavedManual, bossDeathSavedPause, bossDeathViewLocked;
-        private Vector3 bossDeathSavedPosition, bossDeathAppliedPosition;
-        private float bossDeathSavedZoom, bossDeathSavedCurrentZoom, bossDeathSavedFade;
-        private float bossDeathAppliedZoom, bossDeathAppliedCurrentZoom, bossDeathAppliedFade;
-        private Color bossDeathSavedColor, bossDeathAppliedColor;
+        private sealed class BossDeathViewState
+        {
+            public Pixelator bossDeathPixelator;
+            public PlayerController bossDeathPlayer;
+            public GameUIRoot bossDeathUi;
+            public GameManager bossDeathManager;
+            public bool bossDeathSavedManual, bossDeathSavedPause, bossDeathViewLocked;
+            public Vector3 bossDeathSavedPosition, bossDeathAppliedPosition;
+            public float bossDeathSavedZoom, bossDeathSavedCurrentZoom, bossDeathSavedFade;
+            public float bossDeathAppliedZoom, bossDeathAppliedCurrentZoom, bossDeathAppliedFade;
+            public Color bossDeathSavedColor, bossDeathAppliedColor;
+        }
+
+        private readonly BossDeathViewState bossDeathViewState = new BossDeathViewState();
 
         private void BeginBossDeathView(int id, AIActor actor)
         {
@@ -108,19 +113,19 @@ namespace EtgMultiplayer
 
         private void SetBossDeathViewLocked(bool locked)
         {
-            if (bossDeathViewLocked == locked) return;
-            bossDeathViewLocked = locked;
-            if (bossDeathPlayer != null)
+            if (bossDeathViewState.bossDeathViewLocked == locked) return;
+            bossDeathViewState.bossDeathViewLocked = locked;
+            if (bossDeathViewState.bossDeathPlayer != null)
             {
-                if (locked) bossDeathPlayer.SetInputOverride(BossDeathViewReason);
-                else bossDeathPlayer.ClearInputOverride(BossDeathViewReason);
+                if (locked) bossDeathViewState.bossDeathPlayer.SetInputOverride(BossDeathViewReason);
+                else bossDeathViewState.bossDeathPlayer.ClearInputOverride(BossDeathViewReason);
             }
-            if (bossDeathManager != null) bossDeathManager.PreventPausing = locked || bossDeathSavedPause;
-            if (bossDeathUi != null)
+            if (bossDeathViewState.bossDeathManager != null) bossDeathViewState.bossDeathManager.PreventPausing = locked || bossDeathViewState.bossDeathSavedPause;
+            if (bossDeathViewState.bossDeathUi != null)
             {
-                if (locked) bossDeathUi.HideCoreUI(BossDeathViewReason);
-                else bossDeathUi.ShowCoreUI(BossDeathViewReason);
-                bossDeathUi.ToggleLowerPanels(!locked, false, BossDeathViewReason);
+                if (locked) bossDeathViewState.bossDeathUi.HideCoreUI(BossDeathViewReason);
+                else bossDeathViewState.bossDeathUi.ShowCoreUI(BossDeathViewReason);
+                bossDeathViewState.bossDeathUi.ToggleLowerPanels(!locked, false, BossDeathViewReason);
             }
         }
 
@@ -141,39 +146,39 @@ namespace EtgMultiplayer
             if (packet == null || gm.MainCameraController == null || !Pixelator.HasInstance) return;
             if (bossDeathCamera == null)
             {
-                bossDeathManager = gm; bossDeathPlayer = player; bossDeathUi = GameUIRoot.Instance;
-                bossDeathSavedPause = gm.PreventPausing;
-                bossDeathCamera = gm.MainCameraController; bossDeathPixelator = Pixelator.Instance;
-                bossDeathSavedManual = bossDeathCamera.ManualControl;
-                bossDeathSavedPosition = bossDeathCamera.OverridePosition;
+                bossDeathViewState.bossDeathManager = gm; bossDeathViewState.bossDeathPlayer = player; bossDeathViewState.bossDeathUi = GameUIRoot.Instance;
+                bossDeathViewState.bossDeathSavedPause = gm.PreventPausing;
+                bossDeathCamera = gm.MainCameraController; bossDeathViewState.bossDeathPixelator = Pixelator.Instance;
+                bossDeathViewState.bossDeathSavedManual = bossDeathCamera.ManualControl;
+                bossDeathViewState.bossDeathSavedPosition = bossDeathCamera.OverridePosition;
                 AcquireZoomLease(ZoomLeaseBossDeath, bossDeathCamera);
-                bossDeathSavedZoom = LocalZoomBaselineTarget();
-                bossDeathSavedCurrentZoom = bossDeathCamera.CurrentZoomScale;
-                bossDeathSavedFade = bossDeathPixelator.fade; bossDeathSavedColor = bossDeathPixelator.FadeColor;
+                bossDeathViewState.bossDeathSavedZoom = LocalZoomBaselineTarget();
+                bossDeathViewState.bossDeathSavedCurrentZoom = bossDeathCamera.CurrentZoomScale;
+                bossDeathViewState.bossDeathSavedFade = bossDeathViewState.bossDeathPixelator.fade; bossDeathViewState.bossDeathSavedColor = bossDeathViewState.bossDeathPixelator.FadeColor;
                 // #91 独立核验：若 `#91` 的镜头租约正持有这把锁，这里的 `savedManual` 会是 true，
                 // 而退出时 `SetManualControl(true)` 会把 manual 留在别人已经放手的镜头上。
                 // 这一行的作用是把「租约是不是在死亡演出之前拿到了锁」变成可读事实，
                 // 否则该路径的可达性只能靠猜。顺序由 `EtgMultiplayerMod.cs` 的 tick 链决定：
                 // `TickBossSync` 在前、`TickBossDeathView` 在后（死亡演出后写）——
                 // 引方法名不引行号，行号会随无关改动漂移。
-                LogBoth("BOSS-DEATH-VIEW acquire savedManual=" + (bossDeathSavedManual ? 1 : 0)
+                LogBoth("BOSS-DEATH-VIEW acquire savedManual=" + (bossDeathViewState.bossDeathSavedManual ? 1 : 0)
                     + " manual=" + (bossDeathCamera.ManualControl ? 1 : 0));
             }
-            if (bossDeathCamera != gm.MainCameraController || bossDeathPixelator != Pixelator.Instance
-                || bossDeathPlayer != player) { ClearBossDeathView(); return; }
-            bossDeathAppliedPosition = new Vector3(BitConverter.ToSingle(packet, 24),
+            if (bossDeathCamera != gm.MainCameraController || bossDeathViewState.bossDeathPixelator != Pixelator.Instance
+                || bossDeathViewState.bossDeathPlayer != player) { ClearBossDeathView(); return; }
+            bossDeathViewState.bossDeathAppliedPosition = new Vector3(BitConverter.ToSingle(packet, 24),
                 BitConverter.ToSingle(packet, 28), bossDeathCamera.transform.position.z);
-            bossDeathAppliedZoom = BitConverter.ToSingle(packet, 32);
-            bossDeathAppliedCurrentZoom = BitConverter.ToSingle(packet, 36);
-            bossDeathAppliedFade = BitConverter.ToSingle(packet, 40);
-            bossDeathAppliedColor = new Color32(packet[44], packet[45], packet[46], packet[47]);
+            bossDeathViewState.bossDeathAppliedZoom = BitConverter.ToSingle(packet, 32);
+            bossDeathViewState.bossDeathAppliedCurrentZoom = BitConverter.ToSingle(packet, 36);
+            bossDeathViewState.bossDeathAppliedFade = BitConverter.ToSingle(packet, 40);
+            bossDeathViewState.bossDeathAppliedColor = new Color32(packet[44], packet[45], packet[46], packet[47]);
             // Manual control already bypasses tracking; leave its private tracking state untouched.
             bossDeathCamera.SetManualControl(true, false);
-            bossDeathCamera.OverridePosition = bossDeathAppliedPosition;
+            bossDeathCamera.OverridePosition = bossDeathViewState.bossDeathAppliedPosition;
             ApplyZoomLeaseRelative(ZoomLeaseBossDeath, bossDeathCamera,
-                bossDeathAppliedZoom, bossDeathAppliedCurrentZoom, true, false);
-            bossDeathPixelator.fade = bossDeathAppliedFade;
-            bossDeathPixelator.FadeColor = bossDeathAppliedColor;
+                bossDeathViewState.bossDeathAppliedZoom, bossDeathViewState.bossDeathAppliedCurrentZoom, true, false);
+            bossDeathViewState.bossDeathPixelator.fade = bossDeathViewState.bossDeathAppliedFade;
+            bossDeathViewState.bossDeathPixelator.FadeColor = bossDeathViewState.bossDeathAppliedColor;
             SetBossDeathViewLocked((packet[5] & BossDeathViewWire.Locked) != 0);
         }
 
@@ -183,16 +188,16 @@ namespace EtgMultiplayer
             // A loading fade or a newer local camera owner must not be overwritten on cleanup.
             bool noOtherBossOwner = !clientBossIntro && !bossCameraLeaseApplied && !bossHostManualCamera;
             bool owned = bossDeathCamera != null && bossDeathCamera.ManualControl
-                && (bossDeathCamera.OverridePosition == bossDeathAppliedPosition || noOtherBossOwner);
+                && (bossDeathCamera.OverridePosition == bossDeathViewState.bossDeathAppliedPosition || noOtherBossOwner);
             if (owned)
             {
-                bool restoreManual = bossDeathSavedManual;
+                bool restoreManual = bossDeathViewState.bossDeathSavedManual;
                 if (restoreManual && noOtherBossOwner)
                     restoreManual = false;
                 bossDeathCamera.SetManualControl(restoreManual, false);
-                bossDeathCamera.OverridePosition = bossDeathSavedPosition;
+                bossDeathCamera.OverridePosition = bossDeathViewState.bossDeathSavedPosition;
                 if (!restoreManual) bossDeathCamera.StartTrackingPlayer();
-                if (bossDeathSavedZoom < 0f && bossDeathSavedCurrentZoom < 0f) { }
+                if (bossDeathViewState.bossDeathSavedZoom < 0f && bossDeathViewState.bossDeathSavedCurrentZoom < 0f) { }
             }
             bool yieldedZoom = clientBossIntro || GameManager.IsBossIntro || pastSceneActive
                 || minigameAuthority.IsActive || IsParallelPunchoutActive()
@@ -227,16 +232,16 @@ namespace EtgMultiplayer
             // ② `TickBossDeathView` 自己的早退（换房 / `IsBossIntro` / 视图超时）—— 同样会散锁，
             //    只不过发生在演出中途，不如 ① 好读。**不要**把 ① 的结论反过来当成「别处无害」。
             LogBoth("BOSS-DEATH-VIEW release owned=" + (owned ? 1 : 0)
-                + " restored=" + (bossDeathSavedManual ? 1 : 0)
+                + " restored=" + (bossDeathViewState.bossDeathSavedManual ? 1 : 0)
                 + " manual=" + (bossDeathCamera != null && bossDeathCamera.ManualControl ? 1 : 0));
-            if (bossDeathPixelator != null && bossDeathPixelator.fade == bossDeathAppliedFade
-                && bossDeathPixelator.FadeColor == bossDeathAppliedColor)
+            if (bossDeathViewState.bossDeathPixelator != null && bossDeathViewState.bossDeathPixelator.fade == bossDeathViewState.bossDeathAppliedFade
+                && bossDeathViewState.bossDeathPixelator.FadeColor == bossDeathViewState.bossDeathAppliedColor)
             {
-                bossDeathPixelator.fade = bossDeathSavedFade;
-                bossDeathPixelator.FadeColor = bossDeathSavedColor;
+                bossDeathViewState.bossDeathPixelator.fade = bossDeathViewState.bossDeathSavedFade;
+                bossDeathViewState.bossDeathPixelator.FadeColor = bossDeathViewState.bossDeathSavedColor;
             }
-            bossDeathView = null; bossDeathCamera = null; bossDeathPixelator = null;
-            bossDeathPlayer = null; bossDeathUi = null; bossDeathManager = null;
+            bossDeathView = null; bossDeathCamera = null; bossDeathViewState.bossDeathPixelator = null;
+            bossDeathViewState.bossDeathPlayer = null; bossDeathViewState.bossDeathUi = null; bossDeathViewState.bossDeathManager = null;
         }
     }
 }

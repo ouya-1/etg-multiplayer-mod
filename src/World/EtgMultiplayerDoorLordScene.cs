@@ -39,25 +39,30 @@ namespace EtgMultiplayer
             public DoorLordSceneWire.Frame frame;
         }
 
-        private readonly Dictionary<int, DoorLordScene> doorLordScenes =
-            new Dictionary<int, DoorLordScene>();
-        private uint doorLordSequence;
-        // #617：主机侧「到底发过哪几种 kind」。客机读的是 scene.frame，同帧内多条包会互相
-        // 覆盖（EndIntro 里 Seal 先发 kind=3，紧接着 EndIntroPostfix 发 kind=2，客机只留后者），
-        // 所以「客机没见到 kind 3」不能当作「主机没发」。这个掩码只在发布点累加。
-        private int doorLordPublishKindMask;
-        // w4 的 5 秒点采样看不见 1 秒级的 clip。改成在发布点做全量普查：每发一帧就按位或一次
-        // flags，并单独记「eyeClip >= 0 的帧数」，这样一次窗口就能回答「主机有没有过 Eye Fire 状态」。
-        private int doorLordPublishFlagMask;
-        private long doorLordPublished;
-        private long doorLordPublishedEyeValid;
-        private float doorLordTxLogAt;
-        private int doorLordHostFloor;
-        private bool doorLordHooksInstalled;
+        private sealed class DoorLordSceneState
+        {
+            internal readonly Dictionary<int, DoorLordScene> doorLordScenes =
+                new Dictionary<int, DoorLordScene>();
+            internal uint doorLordSequence;
+            // #617：主机侧「到底发过哪几种 kind」。客机读的是 scene.frame，同帧内多条包会互相
+            // 覆盖（EndIntro 里 Seal 先发 kind=3，紧接着 EndIntroPostfix 发 kind=2，客机只留后者），
+            // 所以「客机没见到 kind 3」不能当作「主机没发」。这个掩码只在发布点累加。
+            internal int doorLordPublishKindMask;
+            // w4 的 5 秒点采样看不见 1 秒级的 clip。改成在发布点做全量普查：每发一帧就按位或一次
+            // flags，并单独记「eyeClip >= 0 的帧数」，这样一次窗口就能回答「主机有没有过 Eye Fire 状态」。
+            internal int doorLordPublishFlagMask;
+            internal long doorLordPublished;
+            internal long doorLordPublishedEyeValid;
+            internal float doorLordTxLogAt;
+            internal int doorLordHostFloor;
+            internal bool doorLordHooksInstalled;
+        }
+
+        private readonly DoorLordSceneState doorLordState = new DoorLordSceneState();
 
         private void InstallDoorLordSceneHooks(Harmony harmony)
         {
-            if (doorLordHooksInstalled) return;
+            if (doorLordState.doorLordHooksInstalled) return;
             MethodInfo walked = AccessTools.Method(typeof(BossDoorMimicIntroDoer), "PlayerWalkedIn",
                 new Type[] { typeof(PlayerController), typeof(List<tk2dSpriteAnimator>) });
             MethodInfo start = AccessTools.Method(typeof(BossDoorMimicIntroDoer), "StartIntro",
@@ -83,7 +88,7 @@ namespace EtgMultiplayer
                 postfix: new HarmonyMethod(hooks.GetMethod("DoorLordBlockerUnsealedPostfix")));
             harmony.Patch(instantiate,
                 postfix: new HarmonyMethod(hooks.GetMethod("DoorLordInstantiatePostfix")));
-            doorLordHooksInstalled = true;
+            doorLordState.doorLordHooksInstalled = true;
         }
 
         public static void DoorLordWalkedInPostfix(BossDoorMimicIntroDoer __instance)
@@ -159,7 +164,7 @@ namespace EtgMultiplayer
             if (blockerPlaceable != __instance || __instance.variantTiers == null) return;
             int variant = __instance.variantTiers.IndexOf(__0);
             if (variant < 0) return;
-            foreach (DoorLordScene scene in plugin.doorLordScenes.Values)
+            foreach (DoorLordScene scene in plugin.doorLordState.doorLordScenes.Values)
             {
                 if (scene.actor == null || scene.actor.ParentRoom != __1) continue;
                 scene.blockerVariant = variant;
@@ -171,7 +176,7 @@ namespace EtgMultiplayer
 
         private DoorLordScene FindDoorLordBlockerScene(DungeonDoorSubsidiaryBlocker blocker)
         {
-            foreach (DoorLordScene scene in doorLordScenes.Values)
+            foreach (DoorLordScene scene in doorLordState.doorLordScenes.Values)
                 if (scene.blocker == blocker || scene.blockerInstance == blocker.gameObject
                     || scene.intro != null && scene.intro.PhantomDoorBlocker == blocker)
                     return scene;
@@ -185,11 +190,11 @@ namespace EtgMultiplayer
             if (actor == null || enemy < 0 || enemy > ushort.MaxValue) return null;
             RoomHandler room = actor.ParentRoom;
             DoorLordScene scene;
-            if (!doorLordScenes.TryGetValue(enemy, out scene) || scene.actor != actor)
+            if (!doorLordState.doorLordScenes.TryGetValue(enemy, out scene) || scene.actor != actor)
             {
-                if (doorLordHostFloor == 0) doorLordHostFloor = hostFloorCounter;
+                if (doorLordState.doorLordHostFloor == 0) doorLordState.doorLordHostFloor = hostFloorCounter;
                 scene = new DoorLordScene { enemy = enemy, actor = actor };
-                doorLordScenes[enemy] = scene;
+                doorLordState.doorLordScenes[enemy] = scene;
             }
             scene.intro = intro;
             if (scene.door == null)
@@ -222,7 +227,7 @@ namespace EtgMultiplayer
                 kind = kind,
                 enemy = scene.enemy,
                 ordinal = ++scene.ordinal,
-                sequence = ++doorLordSequence,
+                sequence = ++doorLordState.doorLordSequence,
                 doorX = doorPosition.x,
                 doorY = doorPosition.y,
                 doorZ = doorPosition.z,
@@ -246,10 +251,10 @@ namespace EtgMultiplayer
                 frame.flags |= DoorLordSceneWire.FlagEyeVisible;
             if (eye != null && eye.Playing) frame.flags |= DoorLordSceneWire.FlagEyePlaying;
             if (eye != null && eye.Paused) frame.flags |= DoorLordSceneWire.FlagEyePaused;
-            doorLordPublishKindMask |= 1 << kind;
-            doorLordPublished++;
-            doorLordPublishFlagMask |= frame.flags;
-            if ((frame.flags & DoorLordSceneWire.FlagEyeValid) != 0) doorLordPublishedEyeValid++;
+            doorLordState.doorLordPublishKindMask |= 1 << kind;
+            doorLordState.doorLordPublished++;
+            doorLordState.doorLordPublishFlagMask |= frame.flags;
+            if ((frame.flags & DoorLordSceneWire.FlagEyeValid) != 0) doorLordState.doorLordPublishedEyeValid++;
             BroadcastWorldPacket(DoorLordSceneWire.Build(ProtocolRevision, frame));
         }
 
@@ -283,9 +288,9 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted) return;
             DoorLordSceneWire.Frame frame;
             if (!DoorLordSceneWire.TryRead(data, ProtocolRevision, out frame)) return;
-            if (doorLordHostFloor == 0) doorLordHostFloor = myFloor;
+            if (doorLordState.doorLordHostFloor == 0) doorLordState.doorLordHostFloor = myFloor;
             DoorLordScene scene;
-            if (!doorLordScenes.TryGetValue(frame.enemy, out scene)) scene = null;
+            if (!doorLordState.doorLordScenes.TryGetValue(frame.enemy, out scene)) scene = null;
             if (frame.kind == DoorLordSceneWire.KindClear)
             {
                 if (scene != null) RemoveDoorLordScene(scene);
@@ -294,7 +299,7 @@ namespace EtgMultiplayer
             if (scene == null)
             {
                 scene = new DoorLordScene { enemy = frame.enemy };
-                doorLordScenes[frame.enemy] = scene;
+                doorLordState.doorLordScenes[frame.enemy] = scene;
             }
             if (scene.lastSequence != 0 && unchecked((int)(frame.sequence - scene.lastSequence)) <= 0)
                 return;
@@ -422,17 +427,17 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted)
             {
-                if (doorLordScenes.Count != 0) ClearDoorLordScene();
+                if (doorLordState.doorLordScenes.Count != 0) ClearDoorLordScene();
                 return;
             }
             if (IsClient)
             {
-                if (doorLordHostFloor != 0 && doorLordHostFloor != myFloor)
+                if (doorLordState.doorLordHostFloor != 0 && doorLordState.doorLordHostFloor != myFloor)
                 {
                     ClearDoorLordScene();
                     return;
                 }
-                foreach (DoorLordScene scene in doorLordScenes.Values)
+                foreach (DoorLordScene scene in doorLordState.doorLordScenes.Values)
                 {
                     if (!scene.hasFrame) continue;
                     if (scene.door == null) scene.door = FindDoorLordDoor(scene, scene.frame);
@@ -448,16 +453,16 @@ namespace EtgMultiplayer
             }
             if (!hosting)
             {
-                if (doorLordScenes.Count != 0) ClearDoorLordScene();
+                if (doorLordState.doorLordScenes.Count != 0) ClearDoorLordScene();
                 return;
             }
-            if (doorLordHostFloor != 0 && doorLordHostFloor != hostFloorCounter)
+            if (doorLordState.doorLordHostFloor != 0 && doorLordState.doorLordHostFloor != hostFloorCounter)
             {
                 ClearDoorLordScene();
                 return;
             }
             List<int> remove = null;
-            foreach (KeyValuePair<int, DoorLordScene> pair in doorLordScenes)
+            foreach (KeyValuePair<int, DoorLordScene> pair in doorLordState.doorLordScenes)
             {
                 DoorLordScene scene = pair.Value;
                 if (scene.actor == null)
@@ -466,7 +471,7 @@ namespace EtgMultiplayer
                         kind = DoorLordSceneWire.KindClear,
                         enemy = scene.enemy,
                         ordinal = ++scene.ordinal,
-                        sequence = ++doorLordSequence
+                        sequence = ++doorLordState.doorLordSequence
                     };
                     BroadcastWorldPacket(DoorLordSceneWire.Build(ProtocolRevision, frame));
                     if (remove == null) remove = new List<int>();
@@ -480,16 +485,16 @@ namespace EtgMultiplayer
                 }
             }
             if (remove != null)
-                for (int index = 0; index < remove.Count; index++) doorLordScenes.Remove(remove[index]);
+                for (int index = 0; index < remove.Count; index++) doorLordState.doorLordScenes.Remove(remove[index]);
             // #617：主机只打一行「发过哪些 kind」，用来区分「客机没收到」与「同帧被覆盖后没采到」。
             // w3 证伪了 KindBlockerSealed 缺口，但暴露新问题：主机从未发出 eyeClip>=0 的帧，
             // 而 bundle 里 Eye Fire 的 animator 是 playAutomatically=1 / defaultClipId=1。
             // 所以这一行同时报主机自己看到的 eye 状态，回答「是没找到动画器，还是找到但没在播」。
-            if (verboseLogs && Time.unscaledTime >= doorLordTxLogAt)
+            if (verboseLogs && Time.unscaledTime >= doorLordState.doorLordTxLogAt)
             {
-                doorLordTxLogAt = Time.unscaledTime + 5f;
+                doorLordState.doorLordTxLogAt = Time.unscaledTime + 5f;
                 string eyeState = "no-door";
-                foreach (DoorLordScene scene in doorLordScenes.Values)
+                foreach (DoorLordScene scene in doorLordState.doorLordScenes.Values)
                 {
                     if (scene.door == null) continue;
                     tk2dSpriteAnimator eye = FindDoorLordEye(scene.door);
@@ -502,26 +507,26 @@ namespace EtgMultiplayer
                             && eye.Sprite.renderer.enabled ? 1 : 0);
                     break;
                 }
-                LogBoth("DOORLORD-TX seq=" + doorLordSequence + " scenes=" + doorLordScenes.Count
-                    + " publishKindMask=" + doorLordPublishKindMask
-                    + " published=" + doorLordPublished
-                    + " publishFlagMask=" + doorLordPublishFlagMask
-                    + " publishedEyeValid=" + doorLordPublishedEyeValid
+                LogBoth("DOORLORD-TX seq=" + doorLordState.doorLordSequence + " scenes=" + doorLordState.doorLordScenes.Count
+                    + " publishKindMask=" + doorLordState.doorLordPublishKindMask
+                    + " published=" + doorLordState.doorLordPublished
+                    + " publishFlagMask=" + doorLordState.doorLordPublishFlagMask
+                    + " publishedEyeValid=" + doorLordState.doorLordPublishedEyeValid
                     + " eye=" + eyeState);
             }
         }
 
         private void ClearDoorLordScene()
         {
-            List<DoorLordScene> scenes = new List<DoorLordScene>(doorLordScenes.Values);
+            List<DoorLordScene> scenes = new List<DoorLordScene>(doorLordState.doorLordScenes.Values);
             for (int index = 0; index < scenes.Count; index++) RemoveDoorLordScene(scenes[index]);
-            doorLordScenes.Clear();
-            doorLordSequence = 0;
-            doorLordPublishKindMask = 0;
-            doorLordPublishFlagMask = 0;
-            doorLordPublished = 0;
-            doorLordPublishedEyeValid = 0;
-            doorLordHostFloor = 0;
+            doorLordState.doorLordScenes.Clear();
+            doorLordState.doorLordSequence = 0;
+            doorLordState.doorLordPublishKindMask = 0;
+            doorLordState.doorLordPublishFlagMask = 0;
+            doorLordState.doorLordPublished = 0;
+            doorLordState.doorLordPublishedEyeValid = 0;
+            doorLordState.doorLordHostFloor = 0;
         }
 
         private void RemoveDoorLordScene(DoorLordScene scene)
@@ -534,8 +539,8 @@ namespace EtgMultiplayer
             scene.blocker = null;
             scene.blockerInstance = null;
             DoorLordScene current;
-            if (doorLordScenes.TryGetValue(scene.enemy, out current) && current == scene)
-                doorLordScenes.Remove(scene.enemy);
+            if (doorLordState.doorLordScenes.TryGetValue(scene.enemy, out current) && current == scene)
+                doorLordState.doorLordScenes.Remove(scene.enemy);
         }
 
         private static void RestoreDoorLordDoor(DungeonDoorController door)

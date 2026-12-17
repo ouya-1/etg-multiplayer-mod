@@ -45,22 +45,27 @@ namespace EtgMultiplayer
 
         private const float HelicopterDeathDeadlineSeconds = 20f;
 
-        private readonly Dictionary<int, HelicopterDeathCapture> helicopterCaptures =
-            new Dictionary<int, HelicopterDeathCapture>();
+        private sealed class HelicopterDeathState
+        {
+            internal readonly Dictionary<int, HelicopterDeathCapture> helicopterCaptures =
+                new Dictionary<int, HelicopterDeathCapture>();
+            internal readonly List<HelicopterDeathLease> helicopterEnded = new List<HelicopterDeathLease>();
+            internal readonly List<HelicopterDeathLease> helicopterLeaseScratch = new List<HelicopterDeathLease>();
+            internal readonly List<int> helicopterExpired = new List<int>();
+            internal readonly List<HelicopterDeathWire.Record> helicopterSamples = new List<HelicopterDeathWire.Record>();
+            internal readonly VisualWireScratch<HelicopterDeathWire.Record> helicopterBuffer =
+                new VisualWireScratch<HelicopterDeathWire.Record>(HelicopterDeathWire.MaxRecords);
+            internal int helicopterCaptureGeneration;
+            internal uint helicopterSequence;
+            internal long helicopterShows, helicopterFrames, helicopterSent, helicopterInvalid;
+            internal long helicopterReceived, helicopterReplayed, helicopterRetired;
+            internal bool helicopterReplayHooksInstalled;
+        }
+
+        private readonly HelicopterDeathState helicopterDeathState = new HelicopterDeathState();
         private readonly Dictionary<int, HelicopterDeathLease> helicopterDeaths =
             new Dictionary<int, HelicopterDeathLease>();
-        private readonly List<HelicopterDeathLease> helicopterEnded = new List<HelicopterDeathLease>();
-        private readonly List<HelicopterDeathLease> helicopterLeaseScratch = new List<HelicopterDeathLease>();
-        private readonly List<int> helicopterExpired = new List<int>();
-        private readonly List<HelicopterDeathWire.Record> helicopterSamples = new List<HelicopterDeathWire.Record>();
-        private readonly VisualWireScratch<HelicopterDeathWire.Record> helicopterBuffer =
-            new VisualWireScratch<HelicopterDeathWire.Record>(HelicopterDeathWire.MaxRecords);
         [ThreadStatic] private static HelicopterDeathCapture helicopterCaptureScope;
-        private int helicopterCaptureGeneration;
-        private uint helicopterSequence;
-        private long helicopterShows, helicopterFrames, helicopterSent, helicopterInvalid;
-        private long helicopterReceived, helicopterReplayed, helicopterRetired;
-        private bool helicopterReplayHooksInstalled;
         private static readonly MethodInfo HelicopterDeathRoutine = AccessTools.Method(
             typeof(HelicopterDeathController), "HandleBossDeath");
         private static readonly MethodInfo HelicopterLittleRoutine = AccessTools.Method(
@@ -90,7 +95,7 @@ namespace EtgMultiplayer
             harmony.Patch(AccessTools.Method(typeof(SpawnManager), "SpawnVFX",
                 new Type[] { typeof(GameObject), typeof(Vector3), typeof(Quaternion) }),
                 postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "HelicopterDeathEffectPostfix"));
-            helicopterReplayHooksInstalled = true;
+            helicopterDeathState.helicopterReplayHooksInstalled = true;
         }
 
         private static void HelicopterDeathEntryPrefix(HelicopterDeathController __instance)
@@ -153,13 +158,13 @@ namespace EtgMultiplayer
             if (actor == null) return;
             int id = EnemyIdForActor(actor);
             if (id < 0) return;
-            if (helicopterCaptures.ContainsKey(id)) return;
-            helicopterCaptures[id] = new HelicopterDeathCapture {
+            if (helicopterDeathState.helicopterCaptures.ContainsKey(id)) return;
+            helicopterDeathState.helicopterCaptures[id] = new HelicopterDeathCapture {
                 Enemy = id, Floor = hostFloorCounter, Actor = actor, Controller = controller,
-                Generation = helicopterCaptureGeneration, Sequence = NextHelicopterSequence(),
+                Generation = helicopterDeathState.helicopterCaptureGeneration, Sequence = NextHelicopterSequence(),
                 StartedAt = Time.unscaledTime
             };
-            ++helicopterShows;
+            ++helicopterDeathState.helicopterShows;
         }
 
         private HelicopterDeathCapture BeginHelicopterCapture(HelicopterDeathController controller)
@@ -170,8 +175,8 @@ namespace EtgMultiplayer
             int id = EnemyIdForActor(actor);
             if (id < 0) return null;
             HelicopterDeathCapture capture;
-            if (!helicopterCaptures.TryGetValue(id, out capture)) PrepareHelicopterDeath(controller);
-            if (!helicopterCaptures.TryGetValue(id, out capture)) return null;
+            if (!helicopterDeathState.helicopterCaptures.TryGetValue(id, out capture)) PrepareHelicopterDeath(controller);
+            if (!helicopterDeathState.helicopterCaptures.TryGetValue(id, out capture)) return null;
             if (!ReferenceEquals(capture.Actor, actor)) return null;
             return capture;
         }
@@ -179,30 +184,30 @@ namespace EtgMultiplayer
         private bool HelicopterCaptureCurrent(HelicopterDeathCapture capture)
         {
             return capture != null && !capture.Ended && !IsClient && hosting && sessionStarted
-                && capture.Generation == helicopterCaptureGeneration && capture.Floor == hostFloorCounter
+                && capture.Generation == helicopterDeathState.helicopterCaptureGeneration && capture.Floor == hostFloorCounter
                 && capture.Actor != null && capture.Actor.gameObject != null;
         }
 
         private void SampleHelicopterDeath(HelicopterDeathCapture capture, bool ended)
         {
             if (capture == null || capture.Ended || IsClient || !hosting || !sessionStarted
-                || capture.Generation != helicopterCaptureGeneration || capture.Floor != hostFloorCounter)
+                || capture.Generation != helicopterDeathState.helicopterCaptureGeneration || capture.Floor != hostFloorCounter)
                 return;
             HelicopterDeathWire.Record[] records = HelicopterDeathRecords(capture);
             if (records.Length > 0)
             {
                 FrameHelicopterDeath(capture, records, false);
-                ++helicopterFrames;
+                ++helicopterDeathState.helicopterFrames;
             }
             if (!ended) return;
             capture.Ended = true;
-            helicopterCaptures.Remove(capture.Enemy);
-            FrameHelicopterDeath(capture, helicopterBuffer.Get(0), true);
+            helicopterDeathState.helicopterCaptures.Remove(capture.Enemy);
+            FrameHelicopterDeath(capture, helicopterDeathState.helicopterBuffer.Get(0), true);
         }
 
         private HelicopterDeathWire.Record[] HelicopterDeathRecords(HelicopterDeathCapture capture)
         {
-            List<HelicopterDeathWire.Record> records = helicopterSamples;
+            List<HelicopterDeathWire.Record> records = helicopterDeathState.helicopterSamples;
             records.Clear();
             AIActor actor = capture.Actor;
             if (actor != null && actor.gameObject != null)
@@ -229,7 +234,7 @@ namespace EtgMultiplayer
                     });
                 }
             }
-            if (records.Count + capture.Effects.Count > HelicopterDeathWire.MaxRecords) return helicopterBuffer.Copy(records);
+            if (records.Count + capture.Effects.Count > HelicopterDeathWire.MaxRecords) return helicopterDeathState.helicopterBuffer.Copy(records);
             for (int index = 0; index < capture.Effects.Count; index++)
             {
                 HelicopterDeathEffect effect = capture.Effects[index];
@@ -251,7 +256,7 @@ namespace EtgMultiplayer
                 });
             }
             capture.Effects.Clear();
-            return helicopterBuffer.Copy(records);
+            return helicopterDeathState.helicopterBuffer.Copy(records);
         }
 
         private static int HelicopterFrame(AIActor actor)
@@ -277,8 +282,8 @@ namespace EtgMultiplayer
 
         private uint NextHelicopterSequence()
         {
-            if (++helicopterSequence == 0) ++helicopterSequence;
-            return helicopterSequence;
+            if (++helicopterDeathState.helicopterSequence == 0) ++helicopterDeathState.helicopterSequence;
+            return helicopterDeathState.helicopterSequence;
         }
 
         private void FrameHelicopterDeath(HelicopterDeathCapture capture,
@@ -298,12 +303,12 @@ namespace EtgMultiplayer
             };
             byte[] data = HelicopterDeathWire.Encode(frame, ProtocolRevision);
             if (data == null || !BroadcastWorldPacket(data)) return;
-            ++helicopterSent;
+            ++helicopterDeathState.helicopterSent;
         }
 
         private void HelicopterCaptureFailed(Exception error)
         {
-            if (++helicopterInvalid <= 8) LogBoth("Helicopter death capture failed: " + error);
+            if (++helicopterDeathState.helicopterInvalid <= 8) LogBoth("Helicopter death capture failed: " + error);
         }
 
         private static void HelicopterDeathEffectPostfix(GameObject prefab, GameObject __result)
@@ -323,7 +328,7 @@ namespace EtgMultiplayer
         private void ReplayHelicopterDeathShow(AIActor actor, Component controller, int token)
         {
             if (!IsClient) throw new InvalidOperationException("Helicopter replay is a client replica path");
-            if (!helicopterReplayHooksInstalled)
+            if (!helicopterDeathState.helicopterReplayHooksInstalled)
                 throw new InvalidOperationException("Helicopter death capture hooks are not installed");
             if (actor == null || controller == null) throw new ArgumentNullException("actor");
             EnemyState state = null;
@@ -334,7 +339,7 @@ namespace EtgMultiplayer
                 Actor = actor, Controller = controller, Token = token, LastFrameAt = Time.unscaledTime
             };
             helicopterDeaths[id] = lease;
-            ++helicopterReceived;
+            ++helicopterDeathState.helicopterReceived;
             if (actor.aiAnimator != null)
             {
                 actor.aiAnimator.enabled = true;
@@ -358,7 +363,7 @@ namespace EtgMultiplayer
                 Token = actor.gameObject.GetInstanceID(), LastFrameAt = Time.unscaledTime
             };
             helicopterDeaths[id] = lease;
-            ++helicopterReceived;
+            ++helicopterDeathState.helicopterReceived;
             if (actor.aiAnimator != null)
             {
                 actor.aiAnimator.enabled = true;
@@ -372,7 +377,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient) return;
             HelicopterDeathWire.Frame frame;
-            if (!HelicopterDeathWire.TryRead(data, ProtocolRevision, out frame)) { ++helicopterInvalid; return; }
+            if (!HelicopterDeathWire.TryRead(data, ProtocolRevision, out frame)) { ++helicopterDeathState.helicopterInvalid; return; }
             HelicopterDeathLease lease;
             if (!helicopterDeaths.TryGetValue(frame.Enemy, out lease))
             {
@@ -390,11 +395,11 @@ namespace EtgMultiplayer
             {
                 helicopterDeaths.Remove(frame.Enemy);
                 lease.Ended = true;
-                helicopterEnded.Add(lease);
+                helicopterDeathState.helicopterEnded.Add(lease);
                 RetireBossBody(lease.Actor, lease.Token, RetiringVisualReason.ClipDone);
-                ++helicopterRetired;
+                ++helicopterDeathState.helicopterRetired;
             }
-            ++helicopterReplayed;
+            ++helicopterDeathState.helicopterReplayed;
         }
 
         private void ApplyHelicopterRecord(HelicopterDeathLease lease, HelicopterDeathWire.Record record)
@@ -482,7 +487,7 @@ namespace EtgMultiplayer
         {
             if (helicopterDeaths.Count == 0) return;
             float now = Time.unscaledTime;
-            List<int> expired = helicopterExpired;
+            List<int> expired = helicopterDeathState.helicopterExpired;
             expired.Clear();
             foreach (KeyValuePair<int, HelicopterDeathLease> pair in helicopterDeaths)
             {
@@ -514,18 +519,18 @@ namespace EtgMultiplayer
                 if (effect.Instance != null) UnityEngine.Object.Destroy(effect.Instance);
             lease.Effects.Clear();
             RetireBossBody(lease.Actor, lease.Token, RetiringVisualReason.ClipDone);
-            ++helicopterRetired;
+            ++helicopterDeathState.helicopterRetired;
         }
 
         private void ClearHelicopterDeaths()
         {
             helicopterCaptureScope = null;
-            helicopterCaptures.Clear();
-            ++helicopterCaptureGeneration;
-            List<HelicopterDeathLease> leases = helicopterLeaseScratch;
+            helicopterDeathState.helicopterCaptures.Clear();
+            ++helicopterDeathState.helicopterCaptureGeneration;
+            List<HelicopterDeathLease> leases = helicopterDeathState.helicopterLeaseScratch;
             leases.Clear();
             leases.AddRange(helicopterDeaths.Values);
-            leases.AddRange(helicopterEnded);
+            leases.AddRange(helicopterDeathState.helicopterEnded);
             for (int index = 0; index < leases.Count; index++)
             {
                 HelicopterDeathLease lease = leases[index];
@@ -535,16 +540,16 @@ namespace EtgMultiplayer
                 if (!lease.Ended) RetireHelicopterDeath(lease);
             }
             helicopterDeaths.Clear();
-            helicopterEnded.Clear();
+            helicopterDeathState.helicopterEnded.Clear();
             leases.Clear();
         }
 
         private string DescribeHelicopterDeath()
         {
-            return "heli[show=" + helicopterShows + ":frames=" + helicopterFrames
-                + ":tx=" + helicopterSent + ":rx=" + helicopterReceived
-                + ":app=" + helicopterReplayed + ":ret=" + helicopterRetired
-                + ":bad=" + helicopterInvalid + ":cap=" + helicopterCaptures.Count
+            return "heli[show=" + helicopterDeathState.helicopterShows + ":frames=" + helicopterDeathState.helicopterFrames
+                + ":tx=" + helicopterDeathState.helicopterSent + ":rx=" + helicopterDeathState.helicopterReceived
+                + ":app=" + helicopterDeathState.helicopterReplayed + ":ret=" + helicopterDeathState.helicopterRetired
+                + ":bad=" + helicopterDeathState.helicopterInvalid + ":cap=" + helicopterDeathState.helicopterCaptures.Count
                 + ":live=" + helicopterDeaths.Count + "]";
         }
     }

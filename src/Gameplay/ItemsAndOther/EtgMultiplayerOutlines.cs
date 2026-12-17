@@ -38,17 +38,25 @@ namespace EtgMultiplayer
             }
         }
 
-        private readonly OutlineBinding[] remoteOutlines = new OutlineBinding[MaxPeers + 1];
-        private OutlineBinding localOutline;
-        private PlayerController localOutlineOwner;
-        private Color localOutlineOriginal;
-        private int localOutlineSlot, localOutlineMissingCount;
-        private bool localOutlineFlashing;
+        private sealed class OutlinesDisplayState
+        {
+            internal readonly OutlineBinding[] remoteOutlines = new OutlineBinding[MaxPeers + 1];
+            internal OutlineBinding localOutline;
+            internal PlayerController localOutlineOwner;
+            internal Color localOutlineOriginal;
+            internal int localOutlineSlot, localOutlineMissingCount;
+            internal bool localOutlineFlashing;
+            internal long outlineReleased, outlineToggles, outlineForeignSkipped, outlineRebinds, outlineMissingChild;
+            internal int outlineCpuOver;
+            internal long outlineCpuOverAll;
+            internal float outlineCpuWorstMs, outlineCreateWorstMs;
+        }
+
+        private readonly OutlinesDisplayState outlinesDisplayState = new OutlinesDisplayState();
         // Plan 11.5: "低亮度 slot/participant colorIndex".  The slot colours already exist for
         // ghosts; dimming them keeps a teammate's outline from reading as a game effect.
         private const float OutlineLuminance = 0.55f;
-        private long outlineCreated, outlineReleased, outlineToggles, outlineForeignSkipped,
-            outlineUnavailable, outlineRebinds, outlineMissingChild, outlineEeveeSkipped;
+        private long outlineCreated, outlineUnavailable, outlineEeveeSkipped;
         private int outlineSpritesLive;
         // CPU budget (plan 11.5: outline CPU p95 <= 0.2ms).  The ring is fixed size and the
         // accounting is allocation-free: the p95 criterion is evaluated as "fewer than 5% of the
@@ -58,9 +66,8 @@ namespace EtgMultiplayer
         // own line instead of being averaged into (or hidden by) the warm samples.
         private const int OutlineCpuRing = 512;
         private readonly float[] outlineCpuMs = new float[OutlineCpuRing];
-        private int outlineCpuCount, outlineCpuCursor, outlineCpuOver;
-        private long outlineFrames, outlineCpuOverAll, outlineColdFrames;
-        private float outlineCpuWorstMs, outlineCreateWorstMs;
+        private int outlineCpuCount, outlineCpuCursor;
+        private long outlineFrames, outlineColdFrames;
 
         // 原生参数：PlayerController 给每一具玩家身体加描边用的是
         // SpriteOutlineManager.AddOutlineToSprite(sprite, outlineColor, 0.1f, 0f, NORMAL)
@@ -86,13 +93,13 @@ namespace EtgMultiplayer
         private void RecordOutlineCpu(float ms, bool warm)
         {
             outlineFrames++;
-            if (ms > OutlineCpuBudgetMs) outlineCpuOverAll++;
-            if (ms > outlineCpuWorstMs) outlineCpuWorstMs = ms;
+            if (ms > OutlineCpuBudgetMs) outlinesDisplayState.outlineCpuOverAll++;
+            if (ms > outlinesDisplayState.outlineCpuWorstMs) outlinesDisplayState.outlineCpuWorstMs = ms;
             if (!warm) { outlineColdFrames++; return; }
             outlineCpuMs[outlineCpuCursor] = ms;
             outlineCpuCursor = (outlineCpuCursor + 1) % OutlineCpuRing;
             if (outlineCpuCount < OutlineCpuRing) outlineCpuCount++;
-            if (ms > OutlineCpuBudgetMs) outlineCpuOver++;
+            if (ms > OutlineCpuBudgetMs) outlinesDisplayState.outlineCpuOver++;
         }
 
         private const float OutlineCpuBudgetMs = 0.2f;
@@ -117,34 +124,34 @@ namespace EtgMultiplayer
                 && GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             tk2dBaseSprite body = player != null && player.characterIdentity != PlayableCharacters.Eevee
                 ? player.sprite : null;
-            if (body == null || localOutlineOwner != player || localOutline.body != body)
+            if (body == null || outlinesDisplayState.localOutlineOwner != player || outlinesDisplayState.localOutline.body != body)
             {
                 RestoreLocalOutline();
                 if (body == null) return;
-                localOutlineOwner = player;
-                localOutline.body = body;
-                localOutlineMissingCount = -1;
+                outlinesDisplayState.localOutlineOwner = player;
+                outlinesDisplayState.localOutline.body = body;
+                outlinesDisplayState.localOutlineMissingCount = -1;
             }
             // FlashOnHit interpolates the outline itself. Never capture white as
             // the native colour or write over an in-progress flash.
-            if (LocalOutlineInHitFlash(player)) { localOutlineFlashing = true; return; }
-            bool afterFlash = localOutlineFlashing;
-            localOutlineFlashing = false;
+            if (LocalOutlineInHitFlash(player)) { outlinesDisplayState.localOutlineFlashing = true; return; }
+            bool afterFlash = outlinesDisplayState.localOutlineFlashing;
+            outlinesDisplayState.localOutlineFlashing = false;
             int slot = client ? mySlot : 0;
-            if (localOutline.sprite != null && localOutline.sprite.transform.parent == body.transform)
+            if (outlinesDisplayState.localOutline.sprite != null && outlinesDisplayState.localOutline.sprite.transform.parent == body.transform)
             {
-                if (!localOutline.Matches()) return; // material replaced by another effect
-                Color current = localOutline.material.GetColor(RemoteOverrideColorId);
-                if (current == localOutline.color && slot == localOutlineSlot) return;
-                if (current != localOutline.color && !(afterFlash && current == localOutlineOriginal)) return;
+                if (!outlinesDisplayState.localOutline.Matches()) return; // material replaced by another effect
+                Color current = outlinesDisplayState.localOutline.material.GetColor(RemoteOverrideColorId);
+                if (current == outlinesDisplayState.localOutline.color && slot == outlinesDisplayState.localOutlineSlot) return;
+                if (current != outlinesDisplayState.localOutline.color && !(afterFlash && current == outlinesDisplayState.localOutlineOriginal)) return;
             }
             else
             {
                 int children = body.transform.childCount;
-                if (ReferenceEquals(localOutline.sprite, null) && localOutlineMissingCount == children) return;
-                localOutline = default(OutlineBinding);
-                localOutline.body = body;
-                localOutlineMissingCount = children;
+                if (ReferenceEquals(outlinesDisplayState.localOutline.sprite, null) && outlinesDisplayState.localOutlineMissingCount == children) return;
+                outlinesDisplayState.localOutline = default(OutlineBinding);
+                outlinesDisplayState.localOutline.body = body;
+                outlinesDisplayState.localOutlineMissingCount = children;
                 Transform node = body.transform.Find("BraveOutlineSprite");
                 if (node == null) return;
                 tk2dBaseSprite child = node.GetComponent<tk2dBaseSprite>();
@@ -155,37 +162,37 @@ namespace EtgMultiplayer
                     || !material.HasProperty(RemoteOverrideColorId)) return;
                 Color original = material.GetColor(RemoteOverrideColorId);
                 if (original != player.outlineColor) return;
-                localOutline.sprite = child;
-                localOutline.renderer = renderer;
-                localOutline.material = material;
-                localOutline.shader = material.shader;
-                localOutlineOriginal = original;
+                outlinesDisplayState.localOutline.sprite = child;
+                outlinesDisplayState.localOutline.renderer = renderer;
+                outlinesDisplayState.localOutline.material = material;
+                outlinesDisplayState.localOutline.shader = material.shader;
+                outlinesDisplayState.localOutlineOriginal = original;
                 outlineCreatedThisFrame = true;
             }
-            localOutlineSlot = slot;
-            localOutline.color = OutlineColorForSlot(slot);
-            localOutline.material.SetColor(RemoteOverrideColorId, localOutline.color);
+            outlinesDisplayState.localOutlineSlot = slot;
+            outlinesDisplayState.localOutline.color = OutlineColorForSlot(slot);
+            outlinesDisplayState.localOutline.material.SetColor(RemoteOverrideColorId, outlinesDisplayState.localOutline.color);
             // EndFlashOnHit may replay sourceColors even after the white phase.
             if (player.healthHaver != null)
-                player.healthHaver.UpdateCachedOutlineColor(localOutline.material, localOutline.color);
+                player.healthHaver.UpdateCachedOutlineColor(outlinesDisplayState.localOutline.material, outlinesDisplayState.localOutline.color);
         }
 
         private void RestoreLocalOutline()
         {
-            if (ReferenceEquals(localOutlineOwner, null)) return;
-            if (localOutline.Matches())
+            if (ReferenceEquals(outlinesDisplayState.localOutlineOwner, null)) return;
+            if (outlinesDisplayState.localOutline.Matches())
             {
-                bool flashing = localOutlineOwner != null && LocalOutlineInHitFlash(localOutlineOwner);
-                if (flashing || localOutline.material.GetColor(RemoteOverrideColorId) == localOutline.color)
+                bool flashing = outlinesDisplayState.localOutlineOwner != null && LocalOutlineInHitFlash(outlinesDisplayState.localOutlineOwner);
+                if (flashing || outlinesDisplayState.localOutline.material.GetColor(RemoteOverrideColorId) == outlinesDisplayState.localOutline.color)
                 {
-                    if (localOutlineOwner != null && localOutlineOwner.healthHaver != null)
-                        localOutlineOwner.healthHaver.UpdateCachedOutlineColor(localOutline.material, localOutlineOriginal);
-                    if (!flashing) localOutline.material.SetColor(RemoteOverrideColorId, localOutlineOriginal);
+                    if (outlinesDisplayState.localOutlineOwner != null && outlinesDisplayState.localOutlineOwner.healthHaver != null)
+                        outlinesDisplayState.localOutlineOwner.healthHaver.UpdateCachedOutlineColor(outlinesDisplayState.localOutline.material, outlinesDisplayState.localOutlineOriginal);
+                    if (!flashing) outlinesDisplayState.localOutline.material.SetColor(RemoteOverrideColorId, outlinesDisplayState.localOutlineOriginal);
                 }
             }
-            localOutlineOwner = null;
-            localOutline = default(OutlineBinding);
-            localOutlineFlashing = false;
+            outlinesDisplayState.localOutlineOwner = null;
+            outlinesDisplayState.localOutline = default(OutlineBinding);
+            outlinesDisplayState.localOutlineFlashing = false;
         }
 
         private bool HighlightTeammates
@@ -195,7 +202,7 @@ namespace EtgMultiplayer
 
         private void EnsureRemoteOutline(int slot, tk2dBaseSprite body, byte character)
         {
-            OutlineBinding old = remoteOutlines[slot];
+            OutlineBinding old = outlinesDisplayState.remoteOutlines[slot];
             if (!ReferenceEquals(old.body, null))
             {
                 if (old.body == body)
@@ -203,16 +210,16 @@ namespace EtgMultiplayer
                     // Actual null: cold creation skipped or unavailable. Unity fake
                     // null: a previously bound child was destroyed and can be rebuilt.
                     if (ReferenceEquals(old.sprite, null) || old.sprite != null) return;
-                    outlineMissingChild++;
+                    outlinesDisplayState.outlineMissingChild++;
                 }
-                else outlineRebinds++;
+                else outlinesDisplayState.outlineRebinds++;
                 ReleaseRemoteOutline(slot, "body-rebuilt", false);
             }
             if (body == null || !HighlightTeammates) return;
-            remoteOutlines[slot].body = body;
+            outlinesDisplayState.remoteOutlines[slot].body = body;
             if (character == (byte)PlayableCharacters.Eevee) { outlineEeveeSkipped++; return; }
             // Native Add removes any existing outline first. Do not take one over.
-            if (FindOutlineChild(body) != null) { outlineForeignSkipped++; return; }
+            if (FindOutlineChild(body) != null) { outlinesDisplayState.outlineForeignSkipped++; return; }
             outlineCreatedThisFrame = true;
             long start = Stopwatch.GetTimestamp();
             try
@@ -225,10 +232,10 @@ namespace EtgMultiplayer
                 Renderer renderer = child.renderer;
                 Material material = renderer != null ? renderer.sharedMaterial : null;
                 if (material == null) { outlineUnavailable++; return; }
-                remoteOutlines[slot].sprite = child;
-                remoteOutlines[slot].renderer = renderer;
-                remoteOutlines[slot].material = material;
-                remoteOutlines[slot].shader = material.shader;
+                outlinesDisplayState.remoteOutlines[slot].sprite = child;
+                outlinesDisplayState.remoteOutlines[slot].renderer = renderer;
+                outlinesDisplayState.remoteOutlines[slot].material = material;
+                outlinesDisplayState.remoteOutlines[slot].shader = material.shader;
                 outlineCreated++;
                 outlineSpritesLive++;
             }
@@ -238,7 +245,7 @@ namespace EtgMultiplayer
                 LogBoth("outline for slot " + slot + " failed: " + e.Message);
             }
             float elapsed = (float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);
-            if (elapsed > outlineCreateWorstMs) outlineCreateWorstMs = elapsed;
+            if (elapsed > outlinesDisplayState.outlineCreateWorstMs) outlinesDisplayState.outlineCreateWorstMs = elapsed;
         }
 
         private static tk2dBaseSprite FindOutlineChild(tk2dBaseSprite body)
@@ -254,21 +261,21 @@ namespace EtgMultiplayer
 
         private void SetRemoteOutlineVisible(int slot, bool value)
         {
-            OutlineBinding binding = remoteOutlines[slot];
+            OutlineBinding binding = outlinesDisplayState.remoteOutlines[slot];
             if (!binding.Matches() || binding.renderer.enabled == value) return;
             binding.renderer.enabled = value;
-            outlineToggles++;
+            outlinesDisplayState.outlineToggles++;
         }
 
         private void ReleaseRemoteOutline(int slot, string reason, bool count)
         {
             // Orphan cleanup can pass a ghost key after its slot mapping was lost.
-            if ((uint)slot >= (uint)remoteOutlines.Length) return;
-            OutlineBinding binding = remoteOutlines[slot];
-            remoteOutlines[slot] = default(OutlineBinding);
+            if ((uint)slot >= (uint)outlinesDisplayState.remoteOutlines.Length) return;
+            OutlineBinding binding = outlinesDisplayState.remoteOutlines[slot];
+            outlinesDisplayState.remoteOutlines[slot] = default(OutlineBinding);
             if (ReferenceEquals(binding.sprite, null)) return;
             outlineSpritesLive--;
-            if (!binding.Matches()) { outlineForeignSkipped++; return; }
+            if (!binding.Matches()) { outlinesDisplayState.outlineForeignSkipped++; return; }
             // Native RemoveOutlineFromSprite destroys *all* Brave children. Undo
             // our own subscription and child only, including after an external add.
             binding.body.SpriteChanged -= SpriteOutlineManager.HandleSpriteChanged;
@@ -276,7 +283,7 @@ namespace EtgMultiplayer
             binding.sprite.transform.parent = null;
             UnityEngine.Object.Destroy(binding.sprite.gameObject);
             UnityEngine.Object.Destroy(binding.material);
-            if (count) outlineReleased++;
+            if (count) outlinesDisplayState.outlineReleased++;
         }
 
         private string DescribeOutlines()
@@ -289,16 +296,16 @@ namespace EtgMultiplayer
             // builds and the cumulative count are printed beside it so a spike is visible rather
             // than smoothed away.
             bool budgetOk = outlineCpuCount == 0 || (over * 20 <= sampled);
-            bool allOk = outlineFrames == 0 || (outlineCpuOverAll * 20 <= outlineFrames);
-            return "outlines=live" + outlineSpritesLive + ":made" + outlineCreated + ":rel" + outlineReleased
-                + ":tog" + outlineToggles + ":re" + outlineRebinds + ":na" + outlineUnavailable
-                + ":foreign" + outlineForeignSkipped + ":miss" + outlineMissingChild
+            bool allOk = outlineFrames == 0 || (outlinesDisplayState.outlineCpuOverAll * 20 <= outlineFrames);
+            return "outlines=live" + outlineSpritesLive + ":made" + outlineCreated + ":rel" + outlinesDisplayState.outlineReleased
+                + ":tog" + outlinesDisplayState.outlineToggles + ":re" + outlinesDisplayState.outlineRebinds + ":na" + outlineUnavailable
+                + ":foreign" + outlinesDisplayState.outlineForeignSkipped + ":miss" + outlinesDisplayState.outlineMissingChild
                 + ":eevee" + outlineEeveeSkipped
                 + " cpu=warm" + outlineCpuCount + ":" + outlineFrames + ":over" + over
                 + (budgetOk ? "<=p95budget" : ">p95budget")
-                + ":overAll" + outlineCpuOverAll + (allOk ? "<=5pct" : ">5pct")
-                + ":cold" + outlineColdFrames + ":cworst" + outlineCreateWorstMs.ToString("F3", CultureInfo.InvariantCulture)
-                + ":worst" + outlineCpuWorstMs.ToString("F3", CultureInfo.InvariantCulture);
+                + ":overAll" + outlinesDisplayState.outlineCpuOverAll + (allOk ? "<=5pct" : ">5pct")
+                + ":cold" + outlineColdFrames + ":cworst" + outlinesDisplayState.outlineCreateWorstMs.ToString("F3", CultureInfo.InvariantCulture)
+                + ":worst" + outlinesDisplayState.outlineCpuWorstMs.ToString("F3", CultureInfo.InvariantCulture);
         }
     }
 }

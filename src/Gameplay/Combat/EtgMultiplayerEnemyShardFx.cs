@@ -63,20 +63,25 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ushort> shardDeathWireIds = new Dictionary<int, ushort>();
         private readonly HashSet<int> shardCaptureBeforeIds = new HashSet<int>();
         private readonly List<EnemyShardBurstRecord> shardBurstBatch = new List<EnemyShardBurstRecord>();
-        private readonly List<EnemyShardBurstRecord> shardBurstPending = new List<EnemyShardBurstRecord>();
-        private EnemyShardBurstRecord shardBurstScratch = new EnemyShardBurstRecord();
+        private sealed class EnemyShardFxState
+        {
+            public readonly List<EnemyShardBurstRecord> shardBurstPending = new List<EnemyShardBurstRecord>();
+            public EnemyShardBurstRecord shardBurstScratch = new EnemyShardBurstRecord();
+            public int shardReplayFrameMax;
+            public long shardBurstLogLines;
+            public bool shardHookLogged;
+            public int shardTraceLines;
+        }
+
+        private readonly EnemyShardFxState enemyShardFxState = new EnemyShardFxState();
         private SpawnShardsOnDeath shardCaptureOwner;
         private bool shardCaptureActive;
         private long shardBurstsCaptured, shardRecordsSent, shardRecordsReceived;
         private long shardReplays, shardReplayMissing, shardDropped, shardInvalid;
-        private int shardReplayFrameMax;
-        private long shardBurstLogLines;
-        private bool shardHookLogged;
         // #370 逐项判据的只读证据出口：`ETGM_SHARD_TRACE=1` 时每条碎片事实打一行
         // 「哪一具 / 第几个簇 / 第几个对象 / 同机毫秒」。默认关闭，不改变捕获、发送与重放行为。
         private long shardCapTruncated;
         private static int shardTraceMode = -1;
-        private int shardTraceLines;
 
         private bool CanTraceShard()
         {
@@ -87,12 +92,12 @@ namespace EtgMultiplayer
                 catch (Exception) { value = null; }
                 shardTraceMode = value == "1" ? 1 : 0;
             }
-            return shardTraceMode == 1 && shardTraceLines < 4096;
+            return shardTraceMode == 1 && enemyShardFxState.shardTraceLines < 4096;
         }
 
         private void ShardTrace(string line)
         {
-            shardTraceLines++;
+            enemyShardFxState.shardTraceLines++;
             LogBoth("[shard] " + line);
         }
 
@@ -438,8 +443,8 @@ namespace EtgMultiplayer
 
         private void LogShardCaptureOnce(int captured)
         {
-            if (shardHookLogged) return;
-            shardHookLogged = true;
+            if (enemyShardFxState.shardHookLogged) return;
+            enemyShardFxState.shardHookLogged = true;
             LogBoth("SHARD-FX capture first wireId=" + ShardWireIdFor(shardCaptureOwner)
                 + " newDebris=" + captured
                 + " clusters=" + (shardCaptureOwner == null || shardCaptureOwner.shardClusters == null
@@ -506,7 +511,7 @@ namespace EtgMultiplayer
             int count = data[6];
             for (int i = 0; i < count; i++)
             {
-                EnemyShardBurstRecord record = shardBurstScratch;
+                EnemyShardBurstRecord record = enemyShardFxState.shardBurstScratch;
                 if (!ReadEnemyShardBurstRecord(data, i, record))
                 {
                     shardInvalid++;
@@ -521,15 +526,15 @@ namespace EtgMultiplayer
                         + " pending=" + (shardReplayed ? 0 : 1) + " tc=" + ShardClock());
                 if (!shardReplayed)
                 {
-                    if (shardBurstPending.Count >= EnemyShardBurstPendingMax)
+                    if (enemyShardFxState.shardBurstPending.Count >= EnemyShardBurstPendingMax)
                     {
                         shardDropped++;
                         continue;
                     }
                     // The queue owns this decoded record until replay or expiry.
                     record.expiresAt = Time.unscaledTime + 6f;
-                    shardBurstPending.Add(record);
-                    shardBurstScratch = new EnemyShardBurstRecord();
+                    enemyShardFxState.shardBurstPending.Add(record);
+                    enemyShardFxState.shardBurstScratch = new EnemyShardBurstRecord();
                 }
             }
         }
@@ -588,7 +593,7 @@ namespace EtgMultiplayer
             debris.Trigger(force, height, angular);
             debris.additionalHeightBoost = record.additionalHeightBoost / EnemyDeathDropWire.HeightUnits;
             int replayDelayFrames = Time.frameCount - replayStartFrame;
-            if (replayDelayFrames > shardReplayFrameMax) shardReplayFrameMax = replayDelayFrames;
+            if (replayDelayFrames > enemyShardFxState.shardReplayFrameMax) enemyShardFxState.shardReplayFrameMax = replayDelayFrames;
             shardReplays++;
             return true;
         }
@@ -611,15 +616,15 @@ namespace EtgMultiplayer
 
         private void TickEnemyShardFx()
         {
-            if (shardBurstPending.Count == 0) return;
+            if (enemyShardFxState.shardBurstPending.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = shardBurstPending.Count - 1; i >= 0; i--)
+            for (int i = enemyShardFxState.shardBurstPending.Count - 1; i >= 0; i--)
             {
-                EnemyShardBurstRecord pending = shardBurstPending[i];
-                if (pending == null) { shardBurstPending.RemoveAt(i); continue; }
+                EnemyShardBurstRecord pending = enemyShardFxState.shardBurstPending[i];
+                if (pending == null) { enemyShardFxState.shardBurstPending.RemoveAt(i); continue; }
                 if (now > pending.expiresAt)
                 {
-                    shardBurstPending.RemoveAt(i);
+                    enemyShardFxState.shardBurstPending.RemoveAt(i);
                     shardDropped++;
                     continue;
                 }
@@ -629,7 +634,7 @@ namespace EtgMultiplayer
                         ShardTrace("rx-late id=" + pending.id + " guid=" + ShardGuidFor(pending.id)
                             + " cluster=" + pending.cluster + " object=" + pending.objectIndex
                             + " hframe=" + pending.hostFrame + " ok=1 pending=0 tc=" + ShardClock());
-                    shardBurstPending.RemoveAt(i);
+                    enemyShardFxState.shardBurstPending.RemoveAt(i);
                 }
             }
         }
@@ -643,7 +648,7 @@ namespace EtgMultiplayer
             shardDeathWireIds.Clear();
             shardCaptureBeforeIds.Clear();
             shardBurstBatch.Clear();
-            shardBurstPending.Clear();
+            enemyShardFxState.shardBurstPending.Clear();
         }
 
         // 只读证据出口（供原生夹具发布 Axis A 的通道计数；不改变任何发送/接收行为）。
@@ -653,7 +658,7 @@ namespace EtgMultiplayer
         public static long ShardFxReplays { get { return Instance == null ? 0 : Instance.shardReplays; } }
         public static long ShardFxReplayMissing { get { return Instance == null ? 0 : Instance.shardReplayMissing; } }
         public static long ShardFxDropped { get { return Instance == null ? 0 : Instance.shardDropped; } }
-        public static int ShardFxReplayFrameMax { get { return Instance == null ? 0 : Instance.shardReplayFrameMax; } }
+        public static int ShardFxReplayFrameMax { get { return Instance == null ? 0 : Instance.enemyShardFxState.shardReplayFrameMax; } }
         public static long ShardFxInvalid { get { return Instance == null ? 0 : Instance.shardInvalid; } }
         public static long ShardFxCapTruncated { get { return Instance == null ? 0 : Instance.shardCapTruncated; } }
         public static int ShardFxRecordSize { get { return EnemyShardBurstRecordSize; } }
@@ -662,8 +667,8 @@ namespace EtgMultiplayer
 
         private void LogEnemyShardFx()
         {
-            if (shardBurstLogLines >= 24) return;
-            shardBurstLogLines++;
+            if (enemyShardFxState.shardBurstLogLines >= 24) return;
+            enemyShardFxState.shardBurstLogLines++;
             LogBoth("SHARD-FX captured=" + shardBurstsCaptured
                 + " sent=" + shardRecordsSent
                 + " recv=" + shardRecordsReceived

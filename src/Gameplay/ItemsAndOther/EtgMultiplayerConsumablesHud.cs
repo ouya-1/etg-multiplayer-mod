@@ -24,15 +24,27 @@ namespace EtgMultiplayer
         //     不做"每帧覆盖所有 UI"；
         //   * 只动硬币标签与它的图标；键/特殊钥匙/Blank 面板一概不碰（那是原生布局，我们要的是
         //     "被藏起来的东西重新看得见"，不是重排 HUD）。
-        private bool consumablesHudCached;
-        private bool consumablesHudModifiedByUs;
-        private bool consumablesHudSpriteLookupAttempted;
-        private float consumablesHudSpriteRetryAt;
-        private GameUIRoot consumablesHudCachedUiRoot;
-        private dfLabel consumablesHudCachedLabel;
-        private dfSprite consumablesHudCachedSprite;
-        private bool consumablesHudCoinLabelVisible = true;
-        private bool consumablesHudCoinSpriteVisible = true;
+        private sealed class ConsumablesHudLocalState
+        {
+            public bool consumablesHudCached;
+            public bool consumablesHudModifiedByUs;
+            public bool consumablesHudSpriteLookupAttempted;
+            public float consumablesHudSpriteRetryAt;
+            public GameUIRoot consumablesHudCachedUiRoot;
+            public dfLabel consumablesHudCachedLabel;
+            public dfSprite consumablesHudCachedSprite;
+            public bool consumablesHudCoinLabelVisible = true;
+            public bool consumablesHudCoinSpriteVisible = true;
+            public long consumablesHudWrites;
+            public long consumablesHudRestores;
+            // `acted` = 会话内**真的检查/必要时写**的帧；`idle` = 不在会话里（前厅/单机/未开局）的帧。
+            // 两个计数分开，测试才能说清"前厅那一档一帧都没动过 UI"，而不是把"看过"也算成"动过"。
+            public long consumablesHudActedFrames;
+            public long consumablesHudIdleFrames;
+            public float consumablesHudFoyerSince = -1f;
+            public GameManager.LevelOverrideState? consumablesHudLastState;
+        }
+        private readonly ConsumablesHudLocalState consumablesHudLocalState = new ConsumablesHudLocalState();
         // #E4: C# 5 DynamicMethod(skipVisibility: true) accessors with FieldInfo fallback (safe on Unity 2017.4 Mono 2.0).
         private static readonly FieldInfo dfControlRawVisibleField = AccessTools.Field(typeof(dfControl), "isVisible");
         private static readonly FieldInfo uiRootCoinSpriteField = AccessTools.Field(typeof(GameUIRoot), "p_playerCoinSprite");
@@ -85,14 +97,6 @@ namespace EtgMultiplayer
             if (dfControlRawVisibleGetter != null) return dfControlRawVisibleGetter(control);
             return control.IsVisible;
         }
-        private long consumablesHudWrites;
-        private long consumablesHudRestores;
-        // `acted` = 会话内**真的检查/必要时写**的帧；`idle` = 不在会话里（前厅/单机/未开局）的帧。
-        // 两个计数分开，测试才能说清"前厅那一档一帧都没动过 UI"，而不是把"看过"也算成"动过"。
-        private long consumablesHudActedFrames;
-        private long consumablesHudIdleFrames;
-        private float consumablesHudFoyerSince = -1f;
-        private GameManager.LevelOverrideState? consumablesHudLastState;
 
         private void InstallConsumablesHudHooks(Harmony harmony)
         {
@@ -125,12 +129,12 @@ namespace EtgMultiplayer
             if (!GameManager.HasInstance) return;
             GameManager gm = GameManager.Instance;
             bool inRun = ConsumablesHudShouldShow();
-            if (inRun) { consumablesHudFoyerSince = -1f; return; }
+            if (inRun) { consumablesHudLocalState.consumablesHudFoyerSince = -1f; return; }
             if (gm == null || (!gm.IsFoyer && gm.CurrentLevelOverrideState
                 != GameManager.LevelOverrideState.FOYER)) return;
-            if (consumablesHudFoyerSince < 0f) consumablesHudFoyerSince = Time.unscaledTime;
-            if (Time.unscaledTime - consumablesHudFoyerSince < 0.5f) return;
-            if (consumablesHudCached) ResetConsumablesHudSession();
+            if (consumablesHudLocalState.consumablesHudFoyerSince < 0f) consumablesHudLocalState.consumablesHudFoyerSince = Time.unscaledTime;
+            if (Time.unscaledTime - consumablesHudLocalState.consumablesHudFoyerSince < 0.5f) return;
+            if (consumablesHudLocalState.consumablesHudCached) ResetConsumablesHudSession();
         }
 
         public static void ConsumablesHudPostfix(GameUIRoot __instance, PlayerConsumables playerConsumables)
@@ -151,17 +155,17 @@ namespace EtgMultiplayer
             if (ui == null) return;
             dfLabel label = ui.p_playerCoinLabel;
             if (label == null) return;
-            if (consumablesHudCachedUiRoot != ui)
+            if (consumablesHudLocalState.consumablesHudCachedUiRoot != ui)
             {
-                consumablesHudCachedUiRoot = ui;
-                consumablesHudCachedLabel = null;
-                consumablesHudCachedSprite = null;
-                consumablesHudSpriteLookupAttempted = false;
-                consumablesHudSpriteRetryAt = 0f;
+                consumablesHudLocalState.consumablesHudCachedUiRoot = ui;
+                consumablesHudLocalState.consumablesHudCachedLabel = null;
+                consumablesHudLocalState.consumablesHudCachedSprite = null;
+                consumablesHudLocalState.consumablesHudSpriteLookupAttempted = false;
+                consumablesHudLocalState.consumablesHudSpriteRetryAt = 0f;
             }
-            dfSprite sprite = consumablesHudCachedSprite;
-            bool needLookup = consumablesHudCachedLabel != label
-                || (sprite == null && (!consumablesHudSpriteLookupAttempted || Time.unscaledTime >= consumablesHudSpriteRetryAt));
+            dfSprite sprite = consumablesHudLocalState.consumablesHudCachedSprite;
+            bool needLookup = consumablesHudLocalState.consumablesHudCachedLabel != label
+                || (sprite == null && (!consumablesHudLocalState.consumablesHudSpriteLookupAttempted || Time.unscaledTime >= consumablesHudLocalState.consumablesHudSpriteRetryAt));
             if (needLookup)
             {
                 sprite = null;
@@ -173,77 +177,77 @@ namespace EtgMultiplayer
                         sprite = label.Parent.GetComponentInChildren<dfSprite>();
                 }
                 catch (Exception) { }
-                consumablesHudCachedLabel = label;
-                consumablesHudCachedSprite = sprite;
-                consumablesHudSpriteLookupAttempted = true;
-                consumablesHudSpriteRetryAt = sprite == null ? Time.unscaledTime + 1.0f : 0f;
+                consumablesHudLocalState.consumablesHudCachedLabel = label;
+                consumablesHudLocalState.consumablesHudCachedSprite = sprite;
+                consumablesHudLocalState.consumablesHudSpriteLookupAttempted = true;
+                consumablesHudLocalState.consumablesHudSpriteRetryAt = sprite == null ? Time.unscaledTime + 1.0f : 0f;
             }
             // 进会话之前先记住原生当时的样子（一次就够，之后每帧都用它做还原基准）。
-            if (!consumablesHudCached)
+            if (!consumablesHudLocalState.consumablesHudCached)
             {
-                consumablesHudCoinLabelVisible = GetControlRawVisible(label);
-                consumablesHudCoinSpriteVisible = sprite == null || GetControlRawVisible(sprite);
-                consumablesHudCached = true;
+                consumablesHudLocalState.consumablesHudCoinLabelVisible = GetControlRawVisible(label);
+                consumablesHudLocalState.consumablesHudCoinSpriteVisible = sprite == null || GetControlRawVisible(sprite);
+                consumablesHudLocalState.consumablesHudCached = true;
             }
             if (ConsumablesHudShouldShow())
             {
                 // 诊断：作用域一旦判错，第一件要看清的就是"判的时候游戏在哪"——`IsFoyer` 与覆盖态
                 // 分别是什么。只在状态**变化**时打一行，不是每帧。
                 GameManager.LevelOverrideState state = GameManager.Instance.CurrentLevelOverrideState;
-                if (state != consumablesHudLastState)
+                if (state != consumablesHudLocalState.consumablesHudLastState)
                 {
-                    consumablesHudLastState = state;
+                    consumablesHudLocalState.consumablesHudLastState = state;
                     LogBoth("Consumables HUD scope -> " + state.ToString() + " (sessionStarted=" + sessionStarted
                         + " epoch=" + sessionEpoch + " floor=" + myFloor + ")");
                 }
-                consumablesHudActedFrames++;
+                consumablesHudLocalState.consumablesHudActedFrames++;
                 // #E4: Yield for this frame if parent container is intentionally hidden (cutscene / 3rd-party HUD mod).
                 if (label.Parent != null && !GetControlRawVisible(label.Parent)) return;
                 if (!GetControlRawVisible(label))
                 {
                     label.IsVisible = true;
-                    consumablesHudModifiedByUs = true;
-                    consumablesHudWrites++;
+                    consumablesHudLocalState.consumablesHudModifiedByUs = true;
+                    consumablesHudLocalState.consumablesHudWrites++;
                 }
                 if (sprite != null && (sprite.Parent == null || GetControlRawVisible(sprite.Parent))
                     && !GetControlRawVisible(sprite))
                 {
                     sprite.IsVisible = true;
-                    consumablesHudModifiedByUs = true;
-                    consumablesHudWrites++;
+                    consumablesHudLocalState.consumablesHudModifiedByUs = true;
+                    consumablesHudLocalState.consumablesHudWrites++;
                 }
                 return;
             }
             // 不在会话里：把**我们改过的**东西还回原生状态（用户单机界面上不该留下联机的痕迹）。
-            consumablesHudIdleFrames++;
-            if (consumablesHudCached && (consumablesHudModifiedByUs || GetControlRawVisible(label) != consumablesHudCoinLabelVisible))
+            consumablesHudLocalState.consumablesHudIdleFrames++;
+            if (consumablesHudLocalState.consumablesHudCached && (consumablesHudLocalState.consumablesHudModifiedByUs || GetControlRawVisible(label) != consumablesHudLocalState.consumablesHudCoinLabelVisible))
             {
-                if (GetControlRawVisible(label) != consumablesHudCoinLabelVisible)
+                if (GetControlRawVisible(label) != consumablesHudLocalState.consumablesHudCoinLabelVisible)
                 {
-                    label.IsVisible = consumablesHudCoinLabelVisible;
-                    consumablesHudRestores++;
+                    label.IsVisible = consumablesHudLocalState.consumablesHudCoinLabelVisible;
+                    consumablesHudLocalState.consumablesHudRestores++;
                 }
-                if (sprite != null && GetControlRawVisible(sprite) != consumablesHudCoinSpriteVisible)
+                if (sprite != null && GetControlRawVisible(sprite) != consumablesHudLocalState.consumablesHudCoinSpriteVisible)
                 {
-                    sprite.IsVisible = consumablesHudCoinSpriteVisible;
-                    consumablesHudRestores++;
+                    sprite.IsVisible = consumablesHudLocalState.consumablesHudCoinSpriteVisible;
+                    consumablesHudLocalState.consumablesHudRestores++;
                 }
-                consumablesHudModifiedByUs = false;
+                consumablesHudLocalState.consumablesHudModifiedByUs = false;
             }
         }
 
         // 会话结束/换局时复位：下一次进联机重新采样原生状态。
         private void ResetConsumablesHudSession()
         {
-            consumablesHudCached = false;
-            consumablesHudModifiedByUs = false;
-            consumablesHudSpriteLookupAttempted = false;
-            consumablesHudSpriteRetryAt = 0f;
-            consumablesHudCachedUiRoot = null;
-            consumablesHudCachedLabel = null;
-            consumablesHudCachedSprite = null;
-            consumablesHudActedFrames = 0;
-            consumablesHudIdleFrames = 0;
+            consumablesHudLocalState.consumablesHudCached = false;
+            consumablesHudLocalState.consumablesHudModifiedByUs = false;
+            consumablesHudLocalState.consumablesHudSpriteLookupAttempted = false;
+            consumablesHudLocalState.consumablesHudSpriteRetryAt = 0f;
+            consumablesHudLocalState.consumablesHudCachedUiRoot = null;
+            consumablesHudLocalState.consumablesHudCachedLabel = null;
+            consumablesHudLocalState.consumablesHudCachedSprite = null;
+            consumablesHudLocalState.consumablesHudActedFrames = 0;
+            consumablesHudLocalState.consumablesHudIdleFrames = 0;
         }
     }
 }

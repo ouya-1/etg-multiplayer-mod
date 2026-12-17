@@ -30,22 +30,28 @@ namespace EtgMultiplayer
             public float nextSend;
             public string lastSent;
         }
-        private readonly Dictionary<int, BossDialogueState> bossDialogues = new Dictionary<int, BossDialogueState>();
-        private uint bossDialogueSequence;
-        private bool bossDialogueHookInstalled;
-        private long bossDialogueSent, bossDialogueRx, bossDialogueApplied, bossDialogueCleared;
-        // 客机侧：本端最后一次画上去的文本，用来避免每 0.2s 重建一次框（会闪）。
-        private readonly Dictionary<int, string> bossDialogueShown = new Dictionary<int, string>();
-        private readonly Dictionary<int, uint> bossDialogueSequences = new Dictionary<int, uint>();
-        private bool bossDialogueTimeInvariant;
+        private sealed class BossDialoguesState
+        {
+            public readonly Dictionary<int, BossDialogueState> bossDialogues = new Dictionary<int, BossDialogueState>();
+            public uint bossDialogueSequence;
+            public bool bossDialogueHookInstalled;
+            public long bossDialogueSent, bossDialogueRx, bossDialogueApplied, bossDialogueCleared;
+            // 客机侧：本端最后一次画上去的文本，用来避免每 0.2s 重建一次框（会闪）。
+            public readonly Dictionary<int, string> bossDialogueShown = new Dictionary<int, string>();
+            public readonly Dictionary<int, uint> bossDialogueSequences = new Dictionary<int, uint>();
+            public bool bossDialogueTimeInvariant;
+            public float bossDialogueDiagAt;
+        }
+
+        private readonly BossDialoguesState bossDialoguesState = new BossDialoguesState();
 
         private void InstallBossDialogueHook(Harmony harmony)
         {
-            if (bossDialogueHookInstalled) return;
+            if (bossDialoguesState.bossDialogueHookInstalled) return;
             MethodInfo method = AccessTools.Method(typeof(TextBoxManager), "ShowTextBox");
             if (method == null) return;
             harmony.Patch(method, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "ObserveBossDialogueShow"));
-            bossDialogueHookInstalled = true;
+            bossDialoguesState.bossDialogueHookInstalled = true;
         }
 
         // 参数名必须与原生逐字一致，Harmony 按名绑定。
@@ -64,10 +70,10 @@ namespace EtgMultiplayer
             int id = BossDialogueWireId(actor);
             if (id < 0 || id > ushort.MaxValue) return;
             BossDialogueState state;
-            if (!bossDialogues.TryGetValue(id, out state))
+            if (!bossDialoguesState.bossDialogues.TryGetValue(id, out state))
             {
                 state = new BossDialogueState();
-                bossDialogues[id] = state;
+                bossDialoguesState.bossDialogues[id] = state;
             }
             state.actor = actor;
             state.text = text;
@@ -84,26 +90,24 @@ namespace EtgMultiplayer
                 if (entry.Value != null && ReferenceEquals(entry.Value.actor, actor)) return entry.Key;
             return -1;
         }
-
-        private float bossDialogueDiagAt;
         private void TickBossDialogue()
         {
-            if (bossDialogueTimeInvariant && !clientBossIntro)
+            if (bossDialoguesState.bossDialogueTimeInvariant && !clientBossIntro)
             {
                 TextBoxManager.TIME_INVARIANT = false;
-                bossDialogueTimeInvariant = false;
+                bossDialoguesState.bossDialogueTimeInvariant = false;
             }
-            if (Time.unscaledTime >= bossDialogueDiagAt
-                && (bossDialogues.Count > 0 || bossDialogueSent > 0 || bossDialogueRx > 0 || bossDialogueApplied > 0))
+            if (Time.unscaledTime >= bossDialoguesState.bossDialogueDiagAt
+                && (bossDialoguesState.bossDialogues.Count > 0 || bossDialoguesState.bossDialogueSent > 0 || bossDialoguesState.bossDialogueRx > 0 || bossDialoguesState.bossDialogueApplied > 0))
             {
-                bossDialogueDiagAt = Time.unscaledTime + 5f;
-                LogBoth("BOSS-DIALOGUE tracks=" + bossDialogues.Count + " sent=" + bossDialogueSent
-                    + " rx=" + bossDialogueRx + " applied=" + bossDialogueApplied
-                    + " cleared=" + bossDialogueCleared + " hook=" + (bossDialogueHookInstalled ? 1 : 0));
+                bossDialoguesState.bossDialogueDiagAt = Time.unscaledTime + 5f;
+                LogBoth("BOSS-DIALOGUE tracks=" + bossDialoguesState.bossDialogues.Count + " sent=" + bossDialoguesState.bossDialogueSent
+                    + " rx=" + bossDialoguesState.bossDialogueRx + " applied=" + bossDialoguesState.bossDialogueApplied
+                    + " cleared=" + bossDialoguesState.bossDialogueCleared + " hook=" + (bossDialoguesState.bossDialogueHookInstalled ? 1 : 0));
             }
-            if (bossDialogues.Count == 0) return;
+            if (bossDialoguesState.bossDialogues.Count == 0) return;
             List<int> drop = null;
-            foreach (KeyValuePair<int, BossDialogueState> entry in bossDialogues)
+            foreach (KeyValuePair<int, BossDialogueState> entry in bossDialoguesState.bossDialogues)
             {
                 BossDialogueState state = entry.Value;
                 if (state.actor == null || state.actor.gameObject == null)
@@ -130,7 +134,7 @@ namespace EtgMultiplayer
                 }
             }
             if (drop != null)
-                for (int i = 0; i < drop.Count; i++) bossDialogues.Remove(drop[i]);
+                for (int i = 0; i < drop.Count; i++) bossDialoguesState.bossDialogues.Remove(drop[i]);
         }
 
         private bool BroadcastBossDialogue(int id, BossDialogueState state, string text, bool visible)
@@ -139,7 +143,7 @@ namespace EtgMultiplayer
                 ? state.actor.transform.position + new Vector3(2.25f, 7.5f, 0f) : Vector3.zero;
             BossDialogueWire.Frame frame = new BossDialogueWire.Frame
             {
-                Sequence = ++bossDialogueSequence,
+                Sequence = ++bossDialoguesState.bossDialogueSequence,
                 Enemy = (ushort)id,
                 Flags = visible ? BossDialogueWire.FlagVisible : (byte)0,
                 X = at.x, Y = at.y, Z = at.z,
@@ -148,7 +152,7 @@ namespace EtgMultiplayer
             };
             byte[] packet = BossDialogueWire.Encode(frame, ProtocolRevision);
             if (packet == null || !BroadcastWorldPacket(packet)) return false;
-            bossDialogueSent++;
+            bossDialoguesState.bossDialogueSent++;
             return true;
         }
 
@@ -156,11 +160,11 @@ namespace EtgMultiplayer
         {
             BossDialogueWire.Frame frame;
             if (!BossDialogueWire.TryRead(packet, ProtocolRevision, out frame)) return;
-            bossDialogueRx++;
+            bossDialoguesState.bossDialogueRx++;
             uint sequence;
-            if (bossDialogueSequences.TryGetValue(frame.Enemy, out sequence)
+            if (bossDialoguesState.bossDialogueSequences.TryGetValue(frame.Enemy, out sequence)
                 && (int)(frame.Sequence - sequence) <= 0) return;
-            bossDialogueSequences[frame.Enemy] = frame.Sequence;
+            bossDialoguesState.bossDialogueSequences[frame.Enemy] = frame.Sequence;
             // 按**两端共享的 wire id** 找副本，不是 InstanceID。
             EnemyState found;
             if (!enemyStates.TryGetValue(frame.Enemy, out found) || found == null || found.actor == null) return;
@@ -168,41 +172,41 @@ namespace EtgMultiplayer
             if ((frame.Flags & BossDialogueWire.FlagVisible) == 0)
             {
                 TextBoxManager.ClearTextBox(actor.transform);
-                bossDialogueShown.Remove(frame.Enemy);
-                bossDialogueCleared++;
-                if (bossDialogueTimeInvariant && bossDialogueShown.Count == 0)
+                bossDialoguesState.bossDialogueShown.Remove(frame.Enemy);
+                bossDialoguesState.bossDialogueCleared++;
+                if (bossDialoguesState.bossDialogueTimeInvariant && bossDialoguesState.bossDialogueShown.Count == 0)
                 {
                     TextBoxManager.TIME_INVARIANT = false;
-                    bossDialogueTimeInvariant = false;
+                    bossDialoguesState.bossDialogueTimeInvariant = false;
                 }
                 return;
             }
-            if (clientBossIntro && !bossDialogueTimeInvariant)
+            if (clientBossIntro && !bossDialoguesState.bossDialogueTimeInvariant)
             {
                 TextBoxManager.TIME_INVARIANT = true;
-                bossDialogueTimeInvariant = true;
+                bossDialoguesState.bossDialogueTimeInvariant = true;
             }
             string shown;
-            if (bossDialogueShown.TryGetValue(frame.Enemy, out shown) && shown == frame.Text
+            if (bossDialoguesState.bossDialogueShown.TryGetValue(frame.Enemy, out shown) && shown == frame.Text
                 && TextBoxManager.HasTextBox(actor.transform)) return;
             if (TextBoxManager.HasTextBox(actor.transform)) TextBoxManager.ClearTextBoxImmediate(actor.transform);
             TextBoxManager.ShowTextBox(new Vector3(frame.X, frame.Y, frame.Z), actor.transform,
                 frame.Seconds, frame.Text, BossDialogueAudioTag, false);
-            bossDialogueShown[frame.Enemy] = frame.Text;
-            bossDialogueApplied++;
+            bossDialoguesState.bossDialogueShown[frame.Enemy] = frame.Text;
+            bossDialoguesState.bossDialogueApplied++;
         }
 
         private void ClearBossDialogues()
         {
-            if (bossDialogueTimeInvariant)
+            if (bossDialoguesState.bossDialogueTimeInvariant)
             {
                 TextBoxManager.TIME_INVARIANT = false;
-                bossDialogueTimeInvariant = false;
+                bossDialoguesState.bossDialogueTimeInvariant = false;
             }
-            bossDialogues.Clear();
-            bossDialogueShown.Clear();
-            bossDialogueSequences.Clear();
-            bossDialogueSequence = 0;
+            bossDialoguesState.bossDialogues.Clear();
+            bossDialoguesState.bossDialogueShown.Clear();
+            bossDialoguesState.bossDialogueSequences.Clear();
+            bossDialoguesState.bossDialogueSequence = 0;
         }
     }
 }

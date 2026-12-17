@@ -25,12 +25,21 @@ namespace EtgMultiplayer
         private readonly CheeseView[] cheeseViews = new CheeseView[MaxPeers + 1];
         private PlayerController cheeseOwner;
         private GameObject cheeseSource;
-        private tk2dSprite cheeseSourceSprite;
-        private tk2dSpriteAnimator cheeseSourceAnimator;
-        private uint cheeseInstance, cheeseSequence;
-        private float cheeseNextSample, cheeseEndUntil;
-        private readonly PoseBufferSlot cheeseStateSend = new PoseBufferSlot(PlayerCheeseWire.StateSize);
-        private readonly PoseBufferSlot cheeseEndSend = new PoseBufferSlot(PlayerCheeseWire.HeaderSize);
+        private sealed class PlayerCheeseDisplayState
+        {
+            internal tk2dSprite cheeseSourceSprite;
+            internal tk2dSpriteAnimator cheeseSourceAnimator;
+            internal uint cheeseInstance;
+            internal float cheeseNextSample, cheeseEndUntil;
+            internal readonly PoseBufferSlot cheeseStateSend = new PoseBufferSlot(PlayerCheeseWire.StateSize);
+            internal readonly PoseBufferSlot cheeseEndSend = new PoseBufferSlot(PlayerCheeseWire.HeaderSize);
+            internal readonly CheeseSuckSlot[] cheeseSuckPool = new CheeseSuckSlot[CheeseSuckPoolSize];
+            internal int cheeseSuckSpawnFrame = -1;
+            internal tk2dSpriteAnimator cheeseTemplate;
+        }
+
+        private readonly PlayerCheeseDisplayState playerCheeseDisplayState = new PlayerCheeseDisplayState();
+        private uint cheeseSequence;
         private const int CheeseSuckPoolSize = 8;
         private const int CheeseSuckMaxPerFrame = 4;
         private const float CheeseSuckDuration = 0.25f;
@@ -48,10 +57,7 @@ namespace EtgMultiplayer
             internal Vector2 FallbackEndPos;
         }
 
-        private readonly CheeseSuckSlot[] cheeseSuckPool = new CheeseSuckSlot[CheeseSuckPoolSize];
-        private int cheeseSuckSpawnFrame = -1;
         private int cheeseSuckSpawnCount;
-        private tk2dSpriteAnimator cheeseTemplate;
 
         private void InstallPlayerCheeseHooks(Harmony harmony)
         {
@@ -87,11 +93,11 @@ namespace EtgMultiplayer
             {
                 plugin.cheeseOwner = (PlayerController)owner;
                 plugin.cheeseSource = source;
-                plugin.cheeseSourceSprite = source.GetComponent<tk2dSprite>();
-                plugin.cheeseSourceAnimator = source.GetComponent<tk2dSpriteAnimator>();
-                if (++plugin.cheeseInstance == 0) ++plugin.cheeseInstance;
-                plugin.cheeseNextSample = 0f;
-                plugin.cheeseEndUntil = 0f;
+                plugin.playerCheeseDisplayState.cheeseSourceSprite = source.GetComponent<tk2dSprite>();
+                plugin.playerCheeseDisplayState.cheeseSourceAnimator = source.GetComponent<tk2dSpriteAnimator>();
+                if (++plugin.playerCheeseDisplayState.cheeseInstance == 0) ++plugin.playerCheeseDisplayState.cheeseInstance;
+                plugin.playerCheeseDisplayState.cheeseNextSample = 0f;
+                plugin.playerCheeseDisplayState.cheeseEndUntil = 0f;
                 plugin.RefreshReplicaContactGateNow(true);
             }
             return source;
@@ -109,10 +115,10 @@ namespace EtgMultiplayer
         {
             cheeseSource = null;
             cheeseOwner = null;
-            cheeseSourceSprite = null;
-            cheeseSourceAnimator = null;
-            cheeseEndUntil = Time.unscaledTime + PlayerCheeseLeaseSeconds;
-            cheeseNextSample = 0f;
+            playerCheeseDisplayState.cheeseSourceSprite = null;
+            playerCheeseDisplayState.cheeseSourceAnimator = null;
+            playerCheeseDisplayState.cheeseEndUntil = Time.unscaledTime + PlayerCheeseLeaseSeconds;
+            playerCheeseDisplayState.cheeseNextSample = 0f;
             RefreshReplicaContactGateNow(true);
         }
 
@@ -121,18 +127,18 @@ namespace EtgMultiplayer
             if (target == null || target.sprite == null || ownerRigidbody == null
                 || !SpawnManager.HasInstance || SpawnManager.Instance == null) return;
             int frame = Time.frameCount;
-            if (cheeseSuckSpawnFrame != frame)
+            if (playerCheeseDisplayState.cheeseSuckSpawnFrame != frame)
             {
-                cheeseSuckSpawnFrame = frame;
+                playerCheeseDisplayState.cheeseSuckSpawnFrame = frame;
                 cheeseSuckSpawnCount = 0;
             }
             if (cheeseSuckSpawnCount >= CheeseSuckMaxPerFrame) return;
 
             int pick = -1;
             float maxProgress = -1f;
-            for (int i = 0; i < cheeseSuckPool.Length; i++)
+            for (int i = 0; i < playerCheeseDisplayState.cheeseSuckPool.Length; i++)
             {
-                CheeseSuckSlot slot = cheeseSuckPool[i];
+                CheeseSuckSlot slot = playerCheeseDisplayState.cheeseSuckPool[i];
                 if (slot == null || !slot.Active)
                 {
                     pick = i;
@@ -147,7 +153,7 @@ namespace EtgMultiplayer
             }
             if (pick < 0) return;
 
-            CheeseSuckSlot chosen = cheeseSuckPool[pick];
+            CheeseSuckSlot chosen = playerCheeseDisplayState.cheeseSuckPool[pick];
             if (chosen == null || chosen.Root == null || chosen.Sprite == null)
             {
                 chosen = new CheeseSuckSlot();
@@ -157,7 +163,7 @@ namespace EtgMultiplayer
                 child.transform.localPosition = Vector3.zero;
                 chosen.Sprite = child.AddComponent<tk2dSprite>();
                 chosen.PropBlock = new MaterialPropertyBlock();
-                cheeseSuckPool[pick] = chosen;
+                playerCheeseDisplayState.cheeseSuckPool[pick] = chosen;
             }
 
             if (SpawnManager.Instance.VFX != null)
@@ -201,9 +207,9 @@ namespace EtgMultiplayer
         private void TickCheeseSuckVisualPool()
         {
             float dt = BraveTime.DeltaTime;
-            for (int i = 0; i < cheeseSuckPool.Length; i++)
+            for (int i = 0; i < playerCheeseDisplayState.cheeseSuckPool.Length; i++)
             {
-                CheeseSuckSlot slot = cheeseSuckPool[i];
+                CheeseSuckSlot slot = playerCheeseDisplayState.cheeseSuckPool[i];
                 if (slot == null || !slot.Active) continue;
                 if (slot.Root == null || slot.Sprite == null)
                 {
@@ -230,16 +236,16 @@ namespace EtgMultiplayer
 
         private void ClearCheeseSuckVisualPool()
         {
-            for (int i = 0; i < cheeseSuckPool.Length; i++)
+            for (int i = 0; i < playerCheeseDisplayState.cheeseSuckPool.Length; i++)
             {
-                CheeseSuckSlot slot = cheeseSuckPool[i];
+                CheeseSuckSlot slot = playerCheeseDisplayState.cheeseSuckPool[i];
                 if (slot == null) continue;
                 slot.Active = false;
                 slot.OwnerBody = null;
                 if (slot.Root != null) UnityEngine.Object.Destroy(slot.Root);
-                cheeseSuckPool[i] = null;
+                playerCheeseDisplayState.cheeseSuckPool[i] = null;
             }
-            cheeseSuckSpawnFrame = -1;
+            playerCheeseDisplayState.cheeseSuckSpawnFrame = -1;
             cheeseSuckSpawnCount = 0;
         }
 
@@ -289,13 +295,13 @@ namespace EtgMultiplayer
             }
             else ClearPlayerCheeseGhosts();
 
-            if ((cheeseSource == null && now >= cheeseEndUntil) || now < cheeseNextSample || !LocalVitalsReady()) return;
+            if ((cheeseSource == null && now >= playerCheeseDisplayState.cheeseEndUntil) || now < playerCheeseDisplayState.cheeseNextSample || !LocalVitalsReady()) return;
             if (cheeseSource != null && cheeseOwner != GameManager.Instance.PrimaryPlayer) EndPlayerCheeseSource();
-            cheeseNextSample = now + ProjectileSnapshotInterval;
+            playerCheeseDisplayState.cheeseNextSample = now + ProjectileSnapshotInterval;
             if (++cheeseSequence == 0) ++cheeseSequence;
             // The world sender wraps or copies before returning, including coalescing and reset queues.
             bool live = cheeseSource != null;
-            PoseBufferSlot send = live ? cheeseStateSend : cheeseEndSend;
+            PoseBufferSlot send = live ? playerCheeseDisplayState.cheeseStateSend : playerCheeseDisplayState.cheeseEndSend;
             byte[] packet = send.Rent(live ? PlayerCheeseWire.StateSize : PlayerCheeseWire.HeaderSize);
             try
             {
@@ -305,7 +311,7 @@ namespace EtgMultiplayer
                 packet[6] = 0;
                 packet[7] = ProtocolRevision;
                 ProjectileWire.WriteUInt32(packet, 8, cheeseSequence);
-                ProjectileWire.WriteUInt32(packet, 12, live ? cheeseInstance : 0u);
+                ProjectileWire.WriteUInt32(packet, 12, live ? playerCheeseDisplayState.cheeseInstance : 0u);
                 ProjectileWire.WriteUInt32(packet, 16, unchecked((uint)Environment.TickCount));
                 if (live) WritePlayerCheeseState(packet);
                 if (IsClient) SendWorldPacket(packet, manualPeer);
@@ -317,9 +323,9 @@ namespace EtgMultiplayer
         // Sample straight into the 0x65 state layout; PlayerCheeseWire.Encode is the byte oracle.
         private void WritePlayerCheeseState(byte[] packet)
         {
-            tk2dSprite sprite = cheeseSourceSprite;
+            tk2dSprite sprite = playerCheeseDisplayState.cheeseSourceSprite;
             tk2dSpriteCollectionData collection = sprite.Collection.inst;
-            tk2dSpriteAnimator animator = cheeseSourceAnimator;
+            tk2dSpriteAnimator animator = playerCheeseDisplayState.cheeseSourceAnimator;
             tk2dSpriteAnimationClip clip = animator.CurrentClip;
             Transform transform = cheeseSource.transform;
             Vector3 position = transform.localPosition, scale = transform.localScale, spriteScale = sprite.scale;
@@ -386,17 +392,17 @@ namespace EtgMultiplayer
             GameObject ghost;
             if (!view.Owner.hasPos || view.Owner.floor != view.Floor
                 || !ghosts.TryGetValue(frame.Slot, out ghost) || ghost == null) return false;
-            if (cheeseTemplate == null)
+            if (playerCheeseDisplayState.cheeseTemplate == null)
             {
                 CheeseWheelItem item = PickupObjectDatabase.GetById(PlayerCheeseWire.ItemId) as CheeseWheelItem;
                 if (item == null || item.TransformationVFX == null) return false;
-                cheeseTemplate = item.TransformationVFX.GetComponent<tk2dSpriteAnimator>();
-                if (cheeseTemplate == null) return false;
+                playerCheeseDisplayState.cheeseTemplate = item.TransformationVFX.GetComponent<tk2dSpriteAnimator>();
+                if (playerCheeseDisplayState.cheeseTemplate == null) return false;
             }
-            tk2dSpriteCollectionData collection = cheeseTemplate.Sprite.Collection.inst;
+            tk2dSpriteCollectionData collection = playerCheeseDisplayState.cheeseTemplate.Sprite.Collection.inst;
             if (frame.Clip != PlayerCheeseWire.NoClip)
             {
-                tk2dSpriteAnimationClip[] clips = cheeseTemplate.Library.clips;
+                tk2dSpriteAnimationClip[] clips = playerCheeseDisplayState.cheeseTemplate.Library.clips;
                 if (frame.Clip >= clips.Length || frame.AnimationFrame >= clips[frame.Clip].frames.Length) return false;
                 collection = clips[frame.Clip].frames[frame.AnimationFrame].spriteCollection.inst;
             }

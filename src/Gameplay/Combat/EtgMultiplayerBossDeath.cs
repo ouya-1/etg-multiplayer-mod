@@ -271,8 +271,15 @@ namespace EtgMultiplayer
             StartCoroutine(playback.routine);
         }
 
-        // ------------------------------------------------------------------ M4
-        private long bossDeathDirectorRefusals;
+        private sealed class BossDeathState
+        {
+            // ------------------------------------------------------------------ M4
+            public long bossDeathDirectorRefusals;
+            public long ratBurrowShows;
+            public long mechDeathShows;
+        }
+
+        private readonly BossDeathState bossDeathState = new BossDeathState();
 
         // M4 (#98/#102): a death controller whose OnBossDeath also runs the next-stage director
         // must never be entered on a replica. Two known cases, both read from the decompiled
@@ -296,9 +303,9 @@ namespace EtgMultiplayer
 
         private void RefuseBossDeathDirector(AIActor actor, Component controller, int token)
         {
-            bossDeathDirectorRefusals++;
+            bossDeathState.bossDeathDirectorRefusals++;
             LogBoth("boss death director refused on replica: controller=" + controller.GetType().Name
-                + " refusals=" + bossDeathDirectorRefusals
+                + " refusals=" + bossDeathState.bossDeathDirectorRefusals
                 + " reason=OnBossDeath-also-runs-the-next-stage-director; reclaiming the replica");
             RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
         }
@@ -338,7 +345,7 @@ namespace EtgMultiplayer
         // → 等当前剪辑长度 → 销毁。房间侧与击杀镜头在客机不执行（见 `ReplayBossDeathShow` 的注释）。
         private IEnumerator ReplayRatBurrowDeathShowRoutine(AIActor actor, int token)
         {
-            long shows = ++ratBurrowShows;
+            long shows = ++bossDeathState.ratBurrowShows;
             Vector2 deathPosition = actor.transform.position;
             Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
             CellData cell = dungeon != null && dungeon.data != null ? dungeon.data.GetCellSafe(
@@ -410,8 +417,6 @@ namespace EtgMultiplayer
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
         }
 
-        private long ratBurrowShows;
-
         // `decompiled/ResourcefulRatDeathController.cs:32` 的目标点：房间 `UnitBottomLeft + (17,12)`。
         // 副本的 `ParentRoom` 是 null，所以按脚下格子查房间（与 `BeginBossDeathView` 同一条解析）。
         // 查不到时退回自身位置偏移 —— 方向不变，位移量可能比原版短，不会更长。
@@ -472,7 +477,7 @@ namespace EtgMultiplayer
         // 与鼠王/Meduzi 同一条「播完再退休」的形状。
         private IEnumerator ReplayMechDeathShowRoutine(AIActor actor, int token)
         {
-            long shows = ++mechDeathShows;
+            long shows = ++bossDeathState.mechDeathShows;
             bool started = false;
             float clipLength = 0f;
             try
@@ -510,8 +515,6 @@ namespace EtgMultiplayer
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
             RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
         }
-
-        private long mechDeathShows;
 
         private IEnumerator WatchBossDeathShow(AIActor actor, int token)
         {

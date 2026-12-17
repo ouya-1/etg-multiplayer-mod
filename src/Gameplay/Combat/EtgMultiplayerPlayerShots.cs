@@ -219,17 +219,38 @@ namespace EtgMultiplayer
         private float remoteCasingLogAt;
         private long remoteCasingVolleys, remoteCasingNoConfig;
         private long remoteCasingMountFallbacks, remoteCasingRetiredSkips;
-        // Per-tick reuse: the sync pass ran every 50ms and allocated both a
-        // live list and a full dictionary snapshot.
-        private readonly List<PlayerShot> scratchLiveShots = new List<PlayerShot>();
-        private readonly List<KeyValuePair<Projectile, PlayerShot>> scratchShotSnapshot =
-            new List<KeyValuePair<Projectile, PlayerShot>>();
-        private readonly List<KeyValuePair<uint, float>> scratchShotEnds =
-            new List<KeyValuePair<uint, float>>();
-        private readonly List<KeyValuePair<ulong, PlayerShot>> scratchTeammateShotSnapshot =
-            new List<KeyValuePair<ulong, PlayerShot>>();
-        private readonly List<Collider> scratchTeammateShotColliders = new List<Collider>();
-        private bool teammateShotScratchInUse;
+        private sealed class PlayerShotsState
+        {
+            // Per-tick reuse: the sync pass ran every 50ms and allocated both a
+            // live list and a full dictionary snapshot.
+            public readonly List<PlayerShot> scratchLiveShots = new List<PlayerShot>();
+            public readonly List<KeyValuePair<Projectile, PlayerShot>> scratchShotSnapshot =
+                new List<KeyValuePair<Projectile, PlayerShot>>();
+            public readonly List<KeyValuePair<uint, float>> scratchShotEnds =
+                new List<KeyValuePair<uint, float>>();
+            public readonly List<KeyValuePair<ulong, PlayerShot>> scratchTeammateShotSnapshot =
+                new List<KeyValuePair<ulong, PlayerShot>>();
+            public readonly List<Collider> scratchTeammateShotColliders = new List<Collider>();
+            public bool teammateShotScratchInUse;
+            public float shotMakeLogWindowAt;
+            public int shotMakeLogsInWindow;
+            public float shotMakeSendLogAt, shotMakeRecvLogAt;
+            public long shotMakeLogSuppressed;
+            // 闩那一行的有界日志（1s 节流 + 每 id 只报一次 + 总量上限），与 `MineCartLog`/`TrapAuthorityLog`
+            // 同一套写法：诊断行永远不能变成洪水。
+            public readonly HashSet<uint> loggedEndedLatchIds = new HashSet<uint>();
+            public readonly HashSet<string> unknownPlayerShotBodies = new HashSet<string>();
+            public readonly HashSet<string> unknownPlayerShotVisuals = new HashSet<string>();
+            public readonly List<PlayerShot> scratchShotReplays = new List<PlayerShot>();
+            public long playerShotModelFramesRendered, playerShotModelCorrectionsApplied,
+                playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotionsObserved;
+            // #619 诊断：这一条只回答「钩子有没有被调用、命中的是哪一类 owner」，
+            // 有界（前 8 条）。首版没有它时无法区分「patch 没挂上」与「挂了但没命中飞船」。
+            public long shipBulletHookCalls;
+            public long shipBulletHookMatched;
+        }
+
+        private readonly PlayerShotsState playerShotsState = new PlayerShotsState();
         private uint nextPlayerShotId;
         private uint playerShotSequence;
         private float playerShotTimer;
@@ -309,17 +330,8 @@ namespace EtgMultiplayer
         // 靠后，全程 60 条 @1s 会在它开火前就把预算花光（那样这次仪器就白装了）。
         private const int ShotMakeLogLimit = 60;
         private const float ShotMakeLogWindow = 60f;
-        private float shotMakeLogWindowAt;
-        private int shotMakeLogsInWindow;
-        private float shotMakeSendLogAt, shotMakeRecvLogAt;
-        private long shotMakeLogSuppressed;
-        // 闩那一行的有界日志（1s 节流 + 每 id 只报一次 + 总量上限），与 `MineCartLog`/`TrapAuthorityLog`
-        // 同一套写法：诊断行永远不能变成洪水。
-        private readonly HashSet<uint> loggedEndedLatchIds = new HashSet<uint>();
         private float shotDropLogAt;
         private long shotDropLogSuppressed;
-        private readonly HashSet<string> unknownPlayerShotBodies = new HashSet<string>();
-        private readonly HashSet<string> unknownPlayerShotVisuals = new HashSet<string>();
         // A shot that only ever produced one snapshot - a charged projectile that detonates on its
         // first wall or enemy contact, for example - is invisible to every teammate if that single
         // datagram is lost: 0x77's only recovery is its periodic resend, and that needs the
@@ -333,14 +345,11 @@ namespace EtgMultiplayer
         // （四端实测 `rply`=77/45/73/238 对 `latch`=280/304/283/147）⇒ 这个窗口等于白开。
         private const float PlayerShotReplayWindow = 0.2f;
         private readonly List<PlayerShot> pendingPlayerShotReplays = new List<PlayerShot>(PlayerShotLocalCapacity);
-        private readonly List<PlayerShot> scratchShotReplays = new List<PlayerShot>();
         private long playerShotReplayFramesSent;
         // #247 hybrid-player-linear 计数（发送端在 PlayerShotProduction 计数，收端在 Handle/Tick 计数）。
         private long playerShotModelCreated, playerShotModelWarmups, playerShotModelCorrectionsVisual,
             playerShotModelCorrectionsAngle, playerShotModelCorrectionsPosition, playerShotModelKeepalives,
             playerShotModelDemotions, playerShotModelBounceReanchors, playerShotModelFramesSent, playerShotModelBytesSent, playerShotModelIneligible;
-        private long playerShotModelFramesRendered, playerShotModelCorrectionsApplied,
-            playerShotModelExtrapFrames, playerShotModelHoldFrames, playerShotModelDemotionsObserved;
         private long playerShotModelScanTicks, playerShotModelEncodeTicks;
         private float playerShotModelDiagAt;
         // #280：客机 trail zone 复现的有界读数：每次成功 spawn 记 1 行（与夹具 TRAILZONE-ZONE 行
@@ -515,11 +524,6 @@ namespace EtgMultiplayer
             LogBoth("Teammate projectile visuals use native sprite assets without projectile or damage components.");
         }
 
-        // #619 诊断：这一条只回答「钩子有没有被调用、命中的是哪一类 owner」，
-        // 有界（前 8 条）。首版没有它时无法区分「patch 没挂上」与「挂了但没命中飞船」。
-        private long shipBulletHookCalls;
-        private long shipBulletHookMatched;
-
         // 只认「owner 是本端玩家、且该玩家是 `PlayerSpaceshipController`」的弹丸，其余第一行返回。
         // 走的是与枪械同一条 `CaptureLocalPlayerShot`，所以 0x77/0x78 的记账、射程解除、
         // 结束包全部共用，没有第二条通道。
@@ -527,12 +531,12 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null || __0 == null) return;
-            plugin.shipBulletHookCalls++;
+            plugin.playerShotsState.shipBulletHookCalls++;
             if (!(__0 is PlayerSpaceshipController)) return;
-            plugin.shipBulletHookMatched++;
-            if (plugin.verboseLogs && (plugin.shipBulletHookCalls <= 8 || plugin.shipBulletHookMatched <= 4))
-                plugin.LogBoth("SHIP-SHOT hook calls=" + plugin.shipBulletHookCalls
-                    + " matched=" + plugin.shipBulletHookMatched
+            plugin.playerShotsState.shipBulletHookMatched++;
+            if (plugin.verboseLogs && (plugin.playerShotsState.shipBulletHookCalls <= 8 || plugin.playerShotsState.shipBulletHookMatched <= 4))
+                plugin.LogBoth("SHIP-SHOT hook calls=" + plugin.playerShotsState.shipBulletHookCalls
+                    + " matched=" + plugin.playerShotsState.shipBulletHookMatched
                     + " owner=" + __0.GetType().Name + " name=" + __instance.name);
             plugin.CaptureLocalPlayerShot(__instance);
         }
@@ -909,10 +913,10 @@ namespace EtgMultiplayer
         private void NoteUnknownPlayerShotBody(Projectile projectile)
         {
             playerShotNoSprite++;
-            if (!verboseLogs || unknownPlayerShotBodies.Count >= 30) return;
+            if (!verboseLogs || playerShotsState.unknownPlayerShotBodies.Count >= 30) return;
             Gun gun = projectile.PossibleSourceGun;
             string key = (gun != null ? gun.PickupObjectId.ToString() : "-") + ":" + projectile.name;
-            if (!unknownPlayerShotBodies.Add(key)) return;
+            if (!playerShotsState.unknownPlayerShotBodies.Add(key)) return;
             List<string> parts = new List<string>();
             foreach (Component component in projectile.GetComponents<Component>())
                 if (component != null) parts.Add(component.GetType().Name);
@@ -927,9 +931,9 @@ namespace EtgMultiplayer
         private void NotePlayerShotVisualMissing(NetworkProjectile frame, string reason)
         {
             if (reason == "prefab") playerShotNoPrefab++; else playerShotNoVisual++;
-            if (!verboseLogs || unknownPlayerShotVisuals.Count >= 30) return;
+            if (!verboseLogs || playerShotsState.unknownPlayerShotVisuals.Count >= 30) return;
             string key = frame.template + ":" + frame.kind + ":" + frame.module + ":" + frame.variant + ":" + reason;
-            if (!unknownPlayerShotVisuals.Add(key)) return;
+            if (!playerShotsState.unknownPlayerShotVisuals.Add(key)) return;
             LogBoth("Teammate projectile visual unresolved (" + reason + "): " + key);
         }
 
@@ -1071,25 +1075,25 @@ namespace EtgMultiplayer
         private void ShotMakeLog(bool sending, NetworkProjectile frame)
         {
             if (!verboseLogs && !PlayerShotModel.Diag && !PlayerShotModel.Trace) return;
-            if (Time.unscaledTime - shotMakeLogWindowAt > ShotMakeLogWindow)
+            if (Time.unscaledTime - playerShotsState.shotMakeLogWindowAt > ShotMakeLogWindow)
             {
-                shotMakeLogWindowAt = Time.unscaledTime;
-                shotMakeLogsInWindow = 0;
+                playerShotsState.shotMakeLogWindowAt = Time.unscaledTime;
+                playerShotsState.shotMakeLogsInWindow = 0;
             }
-            if (shotMakeLogsInWindow >= ShotMakeLogLimit
-                || Time.unscaledTime - (sending ? shotMakeSendLogAt : shotMakeRecvLogAt) < 1f)
+            if (playerShotsState.shotMakeLogsInWindow >= ShotMakeLogLimit
+                || Time.unscaledTime - (sending ? playerShotsState.shotMakeSendLogAt : playerShotsState.shotMakeRecvLogAt) < 1f)
             {
-                shotMakeLogSuppressed++;
+                playerShotsState.shotMakeLogSuppressed++;
                 return;
             }
-            if (sending) shotMakeSendLogAt = Time.unscaledTime; else shotMakeRecvLogAt = Time.unscaledTime;
-            shotMakeLogsInWindow++;
+            if (sending) playerShotsState.shotMakeSendLogAt = Time.unscaledTime; else playerShotsState.shotMakeRecvLogAt = Time.unscaledTime;
+            playerShotsState.shotMakeLogsInWindow++;
             LogBoth((sending ? "[shots-make] send: " : "[shots-make] recv: slot=" + frame.owner + " ")
                 + "id=" + frame.id + " tmpl=" + frame.template + " kind=" + frame.kind
                 + " mv=" + frame.module + ":" + frame.variant + " flags=" + frame.flags
                 + " pos=" + frame.position.x.ToString("F1") + "," + frame.position.y.ToString("F1")
-                + (shotMakeLogSuppressed > 0 ? " (+" + shotMakeLogSuppressed + " suppressed)" : ""));
-            shotMakeLogSuppressed = 0;
+                + (playerShotsState.shotMakeLogSuppressed > 0 ? " (+" + playerShotsState.shotMakeLogSuppressed + " suppressed)" : ""));
+            playerShotsState.shotMakeLogSuppressed = 0;
         }
 
         private bool ValidatePlayerShotFrames(byte[] packet, int slot)
@@ -1257,7 +1261,7 @@ namespace EtgMultiplayer
                     // 这一发的结束宣告已经到过 ⇒ 之后的帧一律忽略。**这是"队友再也看不到这发"的
                     // 一个候选根因**（0x77 的补发帧与 0x78 的到达顺序），所以计数 + 按 id 报一次。
                     shotEndedLatchDrops++;
-                    if (verboseLogs && loggedEndedLatchIds.Count < 20 && loggedEndedLatchIds.Add(id) && TakeShotDropLog())
+                    if (verboseLogs && playerShotsState.loggedEndedLatchIds.Count < 20 && playerShotsState.loggedEndedLatchIds.Add(id) && TakeShotDropLog())
                         WriteShotDropLog("ended-latch", "0x77 frame ignored: slot=" + slot + " id=" + id
                             + " was already announced as ended (latch=" + shotEndedLatchDrops + ")");
                     continue;
@@ -1794,11 +1798,11 @@ namespace EtgMultiplayer
         {
             DrainDeferredShotDestroys(DeferredShotDestroysPerFrame);
             // Native callbacks may re-enter rendering; each nested pass keeps its own snapshot.
-            bool ownsScratch = !teammateShotScratchInUse;
+            bool ownsScratch = !playerShotsState.teammateShotScratchInUse;
             List<KeyValuePair<ulong, PlayerShot>> snapshot = ownsScratch
-                ? scratchTeammateShotSnapshot : new List<KeyValuePair<ulong, PlayerShot>>();
-            List<Collider> colliders = ownsScratch ? scratchTeammateShotColliders : new List<Collider>();
-            if (ownsScratch) teammateShotScratchInUse = true;
+                ? playerShotsState.scratchTeammateShotSnapshot : new List<KeyValuePair<ulong, PlayerShot>>();
+            List<Collider> colliders = ownsScratch ? playerShotsState.scratchTeammateShotColliders : new List<Collider>();
+            if (ownsScratch) playerShotsState.teammateShotScratchInUse = true;
             try
             {
                 foreach (KeyValuePair<ulong, PlayerShot> entry in teammateShots) snapshot.Add(entry);
@@ -1809,7 +1813,7 @@ namespace EtgMultiplayer
             {
                 snapshot.Clear();
                 colliders.Clear();
-                if (ownsScratch) teammateShotScratchInUse = false;
+                if (ownsScratch) playerShotsState.teammateShotScratchInUse = false;
             }
         }
 
@@ -1882,8 +1886,8 @@ namespace EtgMultiplayer
                     float forward = shot.clock.DisplayTime - shot.motion.NewestTime;
                     float capped = forward < PlayerShotModelExtrapolationLimit ? forward : PlayerShotModelExtrapolationLimit;
                     shot.model.EvalForward(capped, out x, out y, out z);
-                    if (forward < PlayerShotModelExtrapolationLimit) { mode = SourceSampleClock.ModeExtrap; playerShotModelExtrapFrames++; }
-                    else { mode = SourceSampleClock.ModeHold; playerShotModelHoldFrames++; }
+                    if (forward < PlayerShotModelExtrapolationLimit) { mode = SourceSampleClock.ModeExtrap; playerShotsState.playerShotModelExtrapFrames++; }
+                    else { mode = SourceSampleClock.ModeHold; playerShotsState.playerShotModelHoldFrames++; }
                 }
                 else
                 {
@@ -2425,11 +2429,11 @@ namespace EtgMultiplayer
                 shot.modelLinear = false;
                 shot.modelBounceReanchors = 0;
                 shot.modelLastReanchorTime = -10f;
-                if (shot.modelEligible) playerShotModelFramesRendered++;
+                if (shot.modelEligible) playerShotsState.playerShotModelFramesRendered++;
             }
             else if (shot.modelEligible)
             {
-                playerShotModelCorrectionsApplied++;
+                playerShotsState.playerShotModelCorrectionsApplied++;
             }
             if (!shot.modelEligible) return;
             float vx = frame.velocity.x, vy = frame.velocity.y;
@@ -2458,7 +2462,7 @@ namespace EtgMultiplayer
                 // 速度持续变化 => 单向退模（此后按 120ms HOLD/外推路径，不再长续算）。
                 shot.modelEligible = false;
                 shot.modelLinear = false;
-                playerShotModelDemotionsObserved++;
+                playerShotsState.playerShotModelDemotionsObserved++;
                 return;
             }
             shot.model.Seed(mappedSource, frame.position.x, frame.position.y, frame.position.z, vx, vy);
@@ -2480,9 +2484,9 @@ namespace EtgMultiplayer
                 + " keep=" + playerShotModelKeepalives + " demote=" + playerShotModelDemotions
                 + " ineligible=" + playerShotModelIneligible
                 + " frames=" + playerShotModelFramesSent + " bytes=" + playerShotModelBytesSent
-                + " recvFrames=" + playerShotModelFramesRendered + " recvCorr=" + playerShotModelCorrectionsApplied
-                + " extrap=" + playerShotModelExtrapFrames + " hold=" + playerShotModelHoldFrames
-                + " recvDemote=" + playerShotModelDemotionsObserved
+                + " recvFrames=" + playerShotsState.playerShotModelFramesRendered + " recvCorr=" + playerShotsState.playerShotModelCorrectionsApplied
+                + " extrap=" + playerShotsState.playerShotModelExtrapFrames + " hold=" + playerShotsState.playerShotModelHoldFrames
+                + " recvDemote=" + playerShotsState.playerShotModelDemotionsObserved
                 + " scanUs=" + TicksToMicros(playerShotModelScanTicks)
                 + " encodeUs=" + TicksToMicros(playerShotModelEncodeTicks));
         }
@@ -2511,7 +2515,7 @@ namespace EtgMultiplayer
             pendingPlayerShotReplays.Clear();
             ClearAllEndedTeammateShots();
             pendingPlayerShotEnds.Clear();
-            loggedEndedLatchIds.Clear();
+            playerShotsState.loggedEndedLatchIds.Clear();
             playerShotTemplates.Clear();
             unresolvedPlayerShotKeys.Clear();
             shotDropLogSuppressed = 0;

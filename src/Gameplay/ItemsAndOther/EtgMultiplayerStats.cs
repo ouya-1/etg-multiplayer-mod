@@ -34,28 +34,35 @@ namespace EtgMultiplayer
         private readonly PlayerStatsTable statsTable =
             new PlayerStatsTable(MaxPeers, PlayerStatsWire.StatIndexCount);
         // 本机自己那一槽的采集缓冲 / 上一次真正发出去的终值（变化去重的比较对象）。
-        private readonly float[] statsScratch = new float[PlayerStatsWire.StatIndexCount];
-        private readonly float[] statsLastSent = new float[PlayerStatsWire.StatIndexCount];
-        private readonly List<int> statsMirrorScratch = new List<int>();
-        private readonly Dictionary<int, float[]> statsSnapshotRows = new Dictionary<int, float[]>();
+        private sealed class StatsLocalState
+        {
+            public readonly float[] statsScratch = new float[PlayerStatsWire.StatIndexCount];
+            public readonly float[] statsLastSent = new float[PlayerStatsWire.StatIndexCount];
+            public readonly List<int> statsMirrorScratch = new List<int>();
+            public readonly Dictionary<int, float[]> statsSnapshotRows = new Dictionary<int, float[]>();
+            public int statsFloor = -1;
+            public int[] statsSnapshotSlots = new int[0];
+            public float[][] statsSnapshotValues = new float[0][];
+            public float statsSendTimer;
+            public float statsSnapshotTimer;
+            public float statsDiagTimer;
+            public bool statsDirty;
+            public bool statsBaselineSent;
+            public bool hasStatsSnapshot;
+            public uint statsSnapshotRevision;
+            public long statsReportsSent, statsSendSkipped, statsDedupSkipped, statsAccepted;
+            public long playerStatsSnapshotsSent, statsSnapshotsApplied;
+            public long statsCollected;
+        }
+        private readonly StatsLocalState statsLocalState = new StatsLocalState();
         private readonly Dictionary<int, Peer> statsReportOwners = new Dictionary<int, Peer>();
-        private int statsFloor = -1;
-        private int[] statsSnapshotSlots = new int[0];
-        private float[][] statsSnapshotValues = new float[0][];
 
-        private float statsSendTimer;
-        private float statsSnapshotTimer;
-        private float statsDiagTimer;
         private float statsDiagRepeatAt;
         private int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
         private long statsDiagFaults, statsDiagMeterFaults;
-        private bool statsDirty;
-        private bool statsBaselineSent;
-        private bool hasStatsSnapshot;
-        private uint statsSnapshotRevision;
-        private long statsReportsSent, statsSendSkipped, statsDedupSkipped, statsAccepted, statsRejected;
-        private long statsSlotMismatch, playerStatsSnapshotsSent, statsSnapshotRejected, statsSnapshotsApplied;
-        private long statsSelfDrift, statsCollected, statsCollectFailed, statsNonFinite, statsResendsQueued;
+        private long statsRejected;
+        private long statsSlotMismatch, statsSnapshotRejected;
+        private long statsSelfDrift, statsCollectFailed, statsNonFinite, statsResendsQueued;
 
         // 本端"自己那一槽"：主机是 0，客户端是 mySlot。
         private int LocalStatsSlot()
@@ -67,7 +74,7 @@ namespace EtgMultiplayer
         // 发包要过 `LocalVitalsReady` 的闸门，而且要被 0.25s 的下界夹住）。
         private void NoteLocalStatDirty()
         {
-            statsDirty = true;
+            statsLocalState.statsDirty = true;
         }
 
         // 采集本机自己那名玩家的 21 项有效值。`GetStatValue` 就是重算后的终值
@@ -95,7 +102,7 @@ namespace EtgMultiplayer
                     into[i] = PlayerStatsWire.Sanitize(value);
                 }
                 statsNonFinite += clamped;
-                statsCollected++;
+                statsLocalState.statsCollected++;
                 return true;
             }
             catch (Exception)
@@ -111,55 +118,55 @@ namespace EtgMultiplayer
             if (!sessionStarted) return;
             RefreshPlayerStatsFloor();
             float now = Time.unscaledTime;
-            statsDiagTimer -= dt;
+            statsLocalState.statsDiagTimer -= dt;
             if (IsClient)
             {
                 if (!LocalVitalsReady()) return;
-                statsSendTimer -= dt;
-                if (statsSendTimer > 0f) return;
+                statsLocalState.statsSendTimer -= dt;
+                if (statsLocalState.statsSendTimer > 0f) return;
                 // 基线：会话/换层后的第一份必须发（一名从不重算的玩家否则永远不上报）。
-                bool baseline = !statsBaselineSent;
-                if (!statsDirty && !baseline) { statsSendSkipped++; return; }
-                if (!CollectLocalStatValues(statsScratch)) return;
-                statsSendTimer = StatsMinSendInterval;
-                if (!baseline && SameStatistics(statsLastSent, statsScratch))
+                bool baseline = !statsLocalState.statsBaselineSent;
+                if (!statsLocalState.statsDirty && !baseline) { statsLocalState.statsSendSkipped++; return; }
+                if (!CollectLocalStatValues(statsLocalState.statsScratch)) return;
+                statsLocalState.statsSendTimer = StatsMinSendInterval;
+                if (!baseline && SameStatistics(statsLocalState.statsLastSent, statsLocalState.statsScratch))
                 {
-                    statsDirty = false;
-                    statsDedupSkipped++;
+                    statsLocalState.statsDirty = false;
+                    statsLocalState.statsDedupSkipped++;
                     return;
                 }
-                SendResult result = TrySendWorldPacketToPeer(BuildPlayerStatsPacket(mySlot, statsScratch), manualPeer);
+                SendResult result = TrySendWorldPacketToPeer(BuildPlayerStatsPacket(mySlot, statsLocalState.statsScratch), manualPeer);
                 if (result != SendResult.Sent && result != SendResult.BufferConsumed) return;
-                Array.Copy(statsScratch, statsLastSent, statsScratch.Length);
-                statsBaselineSent = true;
-                statsDirty = false;
+                Array.Copy(statsLocalState.statsScratch, statsLocalState.statsLastSent, statsLocalState.statsScratch.Length);
+                statsLocalState.statsBaselineSent = true;
+                statsLocalState.statsDirty = false;
                 // 本机自己那一槽也进镜像表：客户端用它做"主机对我的看法"的对账（见快照路径）。
-                statsTable.Apply(LocalStatsSlot(), statsScratch);
-                statsReportsSent++;
+                statsTable.Apply(LocalStatsSlot(), statsLocalState.statsScratch);
+                statsLocalState.statsReportsSent++;
             }
             else if (hosting)
             {
                 // 主机自己那一槽没人会替它上报：本地采集，直接进权威表。基线同样要发（一名
                 // 从不重算的主机否则在表里永远是空的）。
-                if (LocalVitalsReady() && (statsDirty || !statsBaselineSent))
+                if (LocalVitalsReady() && (statsLocalState.statsDirty || !statsLocalState.statsBaselineSent))
                 {
-                    if (CollectLocalStatValues(statsScratch))
+                    if (CollectLocalStatValues(statsLocalState.statsScratch))
                     {
-                        statsBaselineSent = true;
-                        statsDirty = false;
-                        if (statsTable.Apply(0, statsScratch)) statsSnapshotTimer = 0f;
+                        statsLocalState.statsBaselineSent = true;
+                        statsLocalState.statsDirty = false;
+                        if (statsTable.Apply(0, statsLocalState.statsScratch)) statsLocalState.statsSnapshotTimer = 0f;
                     }
                 }
-                statsSnapshotTimer -= dt;
-                if (statsSnapshotTimer <= 0f)
+                statsLocalState.statsSnapshotTimer -= dt;
+                if (statsLocalState.statsSnapshotTimer <= 0f)
                 {
-                    statsSnapshotTimer = StatsSnapshotInterval;
+                    statsLocalState.statsSnapshotTimer = StatsSnapshotInterval;
                     BroadcastPlayerStats();
                 }
             }
-            if (statsDiagTimer <= 0f)
+            if (statsLocalState.statsDiagTimer <= 0f)
             {
-                statsDiagTimer = StatsDiagInterval;
+                statsLocalState.statsDiagTimer = StatsDiagInterval;
                 LogPlayerStatsWindow(now);
             }
         }
@@ -212,8 +219,8 @@ namespace EtgMultiplayer
             RefreshPlayerStatsFloor();
             statsReportOwners[slot] = FindPeerBySlot(slot);
             if (!statsTable.Apply(slot, values)) return;      // 值没变 / 槽位越界（表内已计数）
-            statsAccepted++;
-            statsSnapshotTimer = 0f;                          // 变化立刻广播，不等下一拍
+            statsLocalState.statsAccepted++;
+            statsLocalState.statsSnapshotTimer = 0f;                          // 变化立刻广播，不等下一拍
         }
 
         // 主机全量快照：允许重复 revision；接收端只拒旧版本，同版本仍用于 self drift 对账。
@@ -221,24 +228,24 @@ namespace EtgMultiplayer
         {
             byte[] slots = statsTable.Slots();
             int count = Math.Min(slots.Length, PlayerStatsMaxRecordsPerPacket);
-            if (statsSnapshotSlots.Length < count) statsSnapshotSlots = new int[count];
-            if (statsSnapshotValues.Length < count) statsSnapshotValues = new float[count][];
+            if (statsLocalState.statsSnapshotSlots.Length < count) statsLocalState.statsSnapshotSlots = new int[count];
+            if (statsLocalState.statsSnapshotValues.Length < count) statsLocalState.statsSnapshotValues = new float[count][];
             for (int i = 0; i < count; i++)
             {
-                statsSnapshotSlots[i] = slots[i];
-                statsSnapshotValues[i] = statsTable.ValuesFor(slots[i]);
+                statsLocalState.statsSnapshotSlots[i] = slots[i];
+                statsLocalState.statsSnapshotValues[i] = statsTable.ValuesFor(slots[i]);
             }
             return PlayerStatsWire.BuildSnapshot(Magic, (uint)statsTable.Revision, ProtocolRevision,
-                statsSnapshotSlots, statsSnapshotValues, count);
+                statsLocalState.statsSnapshotSlots, statsLocalState.statsSnapshotValues, count);
         }
 
         private void BroadcastPlayerStats()
         {
             byte[] packet = BuildPlayerStatsSnapshot();
             if (packet == null) return;
-            statsSnapshotRevision = (uint)statsTable.Revision;
+            statsLocalState.statsSnapshotRevision = (uint)statsTable.Revision;
             BroadcastWorldPacket(packet);
-            playerStatsSnapshotsSent++;
+            statsLocalState.playerStatsSnapshotsSent++;
         }
 
         // 客户端侧：主机的逐槽位镜像。终值**原样**落地（不重算、不解释语义）；自己那一槽只对账。
@@ -246,30 +253,30 @@ namespace EtgMultiplayer
         {
             RefreshPlayerStatsFloor();
             uint revision;
-            if (!PlayerStatsWire.ReadSnapshot(data, ProtocolRevision, out revision, statsSnapshotRows))
+            if (!PlayerStatsWire.ReadSnapshot(data, ProtocolRevision, out revision, statsLocalState.statsSnapshotRows))
             {
                 statsSnapshotRejected++;
                 return;
             }
-            if (hasStatsSnapshot && unchecked((int)(revision - statsSnapshotRevision)) < 0) return;
-            bool newer = !hasStatsSnapshot || revision != statsSnapshotRevision;
-            hasStatsSnapshot = true;
-            statsSnapshotRevision = revision;
-            if (newer) statsSnapshotsApplied++;
+            if (statsLocalState.hasStatsSnapshot && unchecked((int)(revision - statsLocalState.statsSnapshotRevision)) < 0) return;
+            bool newer = !statsLocalState.hasStatsSnapshot || revision != statsLocalState.statsSnapshotRevision;
+            statsLocalState.hasStatsSnapshot = true;
+            statsLocalState.statsSnapshotRevision = revision;
+            if (newer) statsLocalState.statsSnapshotsApplied++;
             int mine = LocalStatsSlot();
-            if (!statsSnapshotRows.ContainsKey(mine))
+            if (!statsLocalState.statsSnapshotRows.ContainsKey(mine))
             {
-                statsBaselineSent = false;
-                statsDirty = true;
+                statsLocalState.statsBaselineSent = false;
+                statsLocalState.statsDirty = true;
                 statsResendsQueued++;
             }
-            statsMirrorScratch.Clear();
-            foreach (KeyValuePair<int, float[]> pair in statsSnapshotRows) statsMirrorScratch.Add(pair.Key);
-            statsMirrorScratch.Sort();
-            for (int i = 0; i < statsMirrorScratch.Count; i++)
+            statsLocalState.statsMirrorScratch.Clear();
+            foreach (KeyValuePair<int, float[]> pair in statsLocalState.statsSnapshotRows) statsLocalState.statsMirrorScratch.Add(pair.Key);
+            statsLocalState.statsMirrorScratch.Sort();
+            for (int i = 0; i < statsLocalState.statsMirrorScratch.Count; i++)
             {
-                int slot = statsMirrorScratch[i];
-                float[] row = statsSnapshotRows[slot];
+                int slot = statsLocalState.statsMirrorScratch[i];
+                float[] row = statsLocalState.statsSnapshotRows[slot];
                 if (slot != mine)
                 {
                     statsTable.Apply(slot, row);
@@ -282,8 +289,8 @@ namespace EtgMultiplayer
                 // 还没有本地基线（刚换层/刚重连）：先按主机那份建镜像，再推我自己的真值。
                 if (own == null) statsTable.Apply(mine, row);
                 statsSelfDrift++;
-                statsBaselineSent = false;                       // 强制补发，不能被本地同值去重吞掉
-                statsDirty = true;
+                statsLocalState.statsBaselineSent = false;                       // 强制补发，不能被本地同值去重吞掉
+                statsLocalState.statsDirty = true;
                 statsResendsQueued++;
             }
         }
@@ -294,33 +301,33 @@ namespace EtgMultiplayer
         {
             StringBuilder sb = new StringBuilder();
             sb.Append(statsTable.Describe());
-            sb.Append(":tx").Append(statsReportsSent).Append(":skip").Append(statsSendSkipped)
-                .Append(":dedup").Append(statsDedupSkipped).Append(":rx").Append(statsAccepted)
+            sb.Append(":tx").Append(statsLocalState.statsReportsSent).Append(":skip").Append(statsLocalState.statsSendSkipped)
+                .Append(":dedup").Append(statsLocalState.statsDedupSkipped).Append(":rx").Append(statsLocalState.statsAccepted)
                 .Append(":pktrej").Append(statsRejected).Append(":mismatch").Append(statsSlotMismatch)
-                .Append(":snap").Append(playerStatsSnapshotsSent).Append(":snaprx").Append(statsSnapshotsApplied)
+                .Append(":snap").Append(statsLocalState.playerStatsSnapshotsSent).Append(":snaprx").Append(statsLocalState.statsSnapshotsApplied)
                 .Append(":snaprej").Append(statsSnapshotRejected).Append(":drift").Append(statsSelfDrift)
-                .Append(":collect").Append(statsCollected).Append(":collectFail").Append(statsCollectFailed)
+                .Append(":collect").Append(statsLocalState.statsCollected).Append(":collectFail").Append(statsCollectFailed)
                 .Append(":nonFinite").Append(statsNonFinite).Append(":resend").Append(statsResendsQueued);
             return sb.ToString();
         }
 
         private void RefreshPlayerStatsFloor()
         {
-            if (statsFloor != (IsClient ? myFloor : hostFloorCounter)) ResetPlayerStatsSession();
+            if (statsLocalState.statsFloor != (IsClient ? myFloor : hostFloorCounter)) ResetPlayerStatsSession();
         }
 
         private void ResetPlayerStatsSession()
         {
             statsTable.Clear();
             statsReportOwners.Clear();
-            statsFloor = IsClient ? myFloor : hostFloorCounter;
-            statsDirty = false;
-            statsBaselineSent = false;
-            hasStatsSnapshot = false;
-            statsSnapshotRevision = 0u;
-            statsSendTimer = statsSnapshotTimer = 0f;
+            statsLocalState.statsFloor = IsClient ? myFloor : hostFloorCounter;
+            statsLocalState.statsDirty = false;
+            statsLocalState.statsBaselineSent = false;
+            statsLocalState.hasStatsSnapshot = false;
+            statsLocalState.statsSnapshotRevision = 0u;
+            statsLocalState.statsSendTimer = statsLocalState.statsSnapshotTimer = 0f;
             statsDiagRepeatAt = 0f;
-            statsSnapshotRows.Clear();
+            statsLocalState.statsSnapshotRows.Clear();
         }
 
         // ---------------------------------------------------------------------------------------

@@ -8,49 +8,55 @@ namespace EtgMultiplayer
     {
         private const float DemonWallSendSeconds = 0.20f;
         private const int DemonWallSendLimit = 32;
-        private readonly PeerHandle[] demonWallSendPeers = new PeerHandle[3];
-        private readonly PeerHandle[] demonWallNextPeers = new PeerHandle[3];
-        private readonly List<DemonWallDeathCapture> demonWallSendOrder = new List<DemonWallDeathCapture>(32);
-        private uint demonWallSendFrame;
-        private bool demonWallSentFrame;
-        private int demonWallSendCursor, demonWallSendErrors;
-        private float demonWallSendClock = -1f;
-        private long demonWallAdapterPackets, demonWallAdapterBytes;
+
+        private sealed class DemonWallDeathHostState
+        {
+            internal readonly PeerHandle[] demonWallSendPeers = new PeerHandle[3];
+            internal readonly PeerHandle[] demonWallNextPeers = new PeerHandle[3];
+            internal readonly List<DemonWallDeathCapture> demonWallSendOrder = new List<DemonWallDeathCapture>(32);
+            internal uint demonWallSendFrame;
+            internal bool demonWallSentFrame;
+            internal int demonWallSendCursor, demonWallSendErrors;
+            internal float demonWallSendClock = -1f;
+            internal long demonWallAdapterPackets, demonWallAdapterBytes;
+        }
+
+        private readonly DemonWallDeathHostState demonWallDeathHostState = new DemonWallDeathHostState();
 
         private void TickDemonWallDeathSender()
         {
             if (!EnsureDemonWallCaptureScope()) return;
             float now = Time.unscaledTime;
-            if (!DemonWallDeathWire.Finite(now) || now < 0f || now < demonWallSendClock) return;
-            demonWallSendClock = now;
+            if (!DemonWallDeathWire.Finite(now) || now < 0f || now < demonWallDeathHostState.demonWallSendClock) return;
+            demonWallDeathHostState.demonWallSendClock = now;
             if (demonWallDeathCaptures.Count == 0) return;
-            if (demonWallSentFrame && demonWallSendFrame == workGovernor.FrameId) return;
-            demonWallSentFrame = true;
-            demonWallSendFrame = workGovernor.FrameId;
+            if (demonWallDeathHostState.demonWallSentFrame && demonWallDeathHostState.demonWallSendFrame == workGovernor.FrameId) return;
+            demonWallDeathHostState.demonWallSentFrame = true;
+            demonWallDeathHostState.demonWallSendFrame = workGovernor.FrameId;
 
-            Array.Clear(demonWallNextPeers, 0, demonWallNextPeers.Length);
+            Array.Clear(demonWallDeathHostState.demonWallNextPeers, 0, demonWallDeathHostState.demonWallNextPeers.Length);
             foreach (var pair in peers)
                 if (pair.Key.IsValid && pair.Value.assignedSlot > 0 && pair.Value.assignedSlot <= 3
                     && pair.Value.lastRx < PeerTimeout)
-                    demonWallNextPeers[pair.Value.assignedSlot - 1] = pair.Key;
+                    demonWallDeathHostState.demonWallNextPeers[pair.Value.assignedSlot - 1] = pair.Key;
             bool anyPeer = false;
             for (int peer = 0; peer < 3; peer++)
             {
-                if (!demonWallSendPeers[peer].Equals(demonWallNextPeers[peer]))
+                if (!demonWallDeathHostState.demonWallSendPeers[peer].Equals(demonWallDeathHostState.demonWallNextPeers[peer]))
                 {
-                    demonWallSendPeers[peer] = demonWallNextPeers[peer];
+                    demonWallDeathHostState.demonWallSendPeers[peer] = demonWallDeathHostState.demonWallNextPeers[peer];
                     foreach (var capture in demonWallDeathCaptures.Values) capture.sentSequence[peer] = 0;
                 }
-                anyPeer |= demonWallSendPeers[peer].IsValid;
+                anyPeer |= demonWallDeathHostState.demonWallSendPeers[peer].IsValid;
             }
             if (!anyPeer) return;
-            demonWallSendOrder.Clear();
+            demonWallDeathHostState.demonWallSendOrder.Clear();
             foreach (var capture in demonWallDeathCaptures.Values)
             {
                 Array.Clear(capture.attemptedSequence, 0, capture.attemptedSequence.Length);
-                demonWallSendOrder.Add(capture);
+                demonWallDeathHostState.demonWallSendOrder.Add(capture);
             }
-            int slots = demonWallSendOrder.Count * 3, attempts = 0;
+            int slots = demonWallDeathHostState.demonWallSendOrder.Count * 3, attempts = 0;
             workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             try
             {
@@ -59,11 +65,11 @@ namespace EtgMultiplayer
                 for (int pass = 0; pass < 2; pass++)
                 for (int scanned = 0; scanned < slots && attempts < DemonWallSendLimit; scanned++)
                 {
-                    int index = demonWallSendCursor % slots;
-                    demonWallSendCursor = (index + 1) % slots;
-                    var capture = demonWallSendOrder[index / 3];
+                    int index = demonWallDeathHostState.demonWallSendCursor % slots;
+                    demonWallDeathHostState.demonWallSendCursor = (index + 1) % slots;
+                    var capture = demonWallDeathHostState.demonWallSendOrder[index / 3];
                     int peer = index % 3;
-                    if (!demonWallSendPeers[peer].IsValid || capture.frame == null
+                    if (!demonWallDeathHostState.demonWallSendPeers[peer].IsValid || capture.frame == null
                         || capture.sentSequence[peer] == capture.sequence) continue;
                     if (capture.packet != null && (capture.encodedAt < 0 || now < capture.encodedAt
                         || now - capture.encodedAt >= DemonWallSendSeconds))
@@ -108,12 +114,12 @@ namespace EtgMultiplayer
                     try
                     {
                         // Only the actual adapter receipt consumes this peer's sequence.
-                        SendResult result = TrySendWorldPacketToPeer(capture.packet, demonWallSendPeers[peer]);
+                        SendResult result = TrySendWorldPacketToPeer(capture.packet, demonWallDeathHostState.demonWallSendPeers[peer]);
                         if (result == SendResult.Sent)
                         {
                             capture.sentSequence[peer] = capture.encodedSequence;
-                            demonWallAdapterPackets++;
-                            demonWallAdapterBytes += capture.packet.Length;
+                            demonWallDeathHostState.demonWallAdapterPackets++;
+                            demonWallDeathHostState.demonWallAdapterBytes += capture.packet.Length;
                         }
                     }
                     catch (Exception error) { DemonWallSendFailed(error); }
@@ -122,7 +128,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                demonWallSendOrder.Clear();
+                demonWallDeathHostState.demonWallSendOrder.Clear();
                 workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             }
         }
@@ -144,19 +150,19 @@ namespace EtgMultiplayer
 
         private void DemonWallSendFailed(Exception error)
         {
-            if (++demonWallSendErrors <= 8)
+            if (++demonWallDeathHostState.demonWallSendErrors <= 8)
                 try { LogBoth("DemonWall death send failed: " + error); } catch { }
         }
 
         private void ClearDemonWallDeathSender()
         {
-            Array.Clear(demonWallSendPeers, 0, demonWallSendPeers.Length);
-            Array.Clear(demonWallNextPeers, 0, demonWallNextPeers.Length);
-            demonWallSendOrder.Clear();
-            demonWallSentFrame = false;
-            demonWallSendCursor = demonWallSendErrors = 0;
-            demonWallSendClock = -1f;
-            demonWallAdapterPackets = demonWallAdapterBytes = 0;
+            Array.Clear(demonWallDeathHostState.demonWallSendPeers, 0, demonWallDeathHostState.demonWallSendPeers.Length);
+            Array.Clear(demonWallDeathHostState.demonWallNextPeers, 0, demonWallDeathHostState.demonWallNextPeers.Length);
+            demonWallDeathHostState.demonWallSendOrder.Clear();
+            demonWallDeathHostState.demonWallSentFrame = false;
+            demonWallDeathHostState.demonWallSendCursor = demonWallDeathHostState.demonWallSendErrors = 0;
+            demonWallDeathHostState.demonWallSendClock = -1f;
+            demonWallDeathHostState.demonWallAdapterPackets = demonWallDeathHostState.demonWallAdapterBytes = 0;
         }
     }
 }

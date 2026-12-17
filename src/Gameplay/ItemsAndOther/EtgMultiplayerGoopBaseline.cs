@@ -522,7 +522,6 @@ namespace EtgMultiplayer
         // batches=0).  Warm those paths once in the earliest loading/pending-start window.
         // The conversions need no manager and only run once; the empty restore batch needs a
         // manager and is retried on each loading/pending frame until one is available.
-        private bool goopBaselineWarmupConversionsDone;
         private bool goopBaselineWarmupAttempted;
         private bool goopBaselineWarmupDone;
         private long goopBaselineClaimUnexplained;
@@ -533,12 +532,21 @@ namespace EtgMultiplayer
         private bool goopBaselineClaimManagerMissing;
         private long goopBaselineClaimHolesLogged;
         private string goopBaselineClaimHoleSample = string.Empty;
-        // #267: goop cells whose tile resolves to no room (outside the stamped floor grid, in the
-        // generator's null band, or nulled later by PostGenerationCleanup).  They keep roomId 0 and
-        // are still cut; the first one per cut is logged and the running total stays visible in the
-        // ":gb" line as ":rrf".
-        private long goopBaselineRoomFallbacks;
-        private uint goopBaselineRoomFallbackLoggedCut = uint.MaxValue;
+
+        // The installer and cut fixtures extract methods with their direct fields, not nested types.
+        private sealed class GoopBaselineState
+        {
+            internal bool goopBaselineWarmupConversionsDone;
+            // #267: goop cells whose tile resolves to no room (outside the stamped floor grid, in the
+            // generator's null band, or nulled later by PostGenerationCleanup).  They keep roomId 0 and
+            // are still cut; the first one per cut is logged and the running total stays visible in the
+            // ":gb" line as ":rrf".
+            internal long goopBaselineRoomFallbacks;
+            internal uint goopBaselineRoomFallbackLoggedCut = uint.MaxValue;
+        }
+
+        private readonly GoopBaselineState goopBaselineState = new GoopBaselineState();
+
         // Definition/manager resolution cache for one claim.  GoopDefinitionByIndex itself
         // fingerprints the definition on every call, so the conversion must resolve each
         // definitionIndex once (A3), not once per cell.
@@ -1691,14 +1699,14 @@ namespace EtgMultiplayer
             CellData roomCell = inBounds ? gm.Dungeon.data[position] : null;
             if (roomCell == null)
             {
-                goopBaselineRoomFallbacks++;
-                if (goopBaselineRoomFallbackLoggedCut != hostGoopBaselineId)
+                goopBaselineState.goopBaselineRoomFallbacks++;
+                if (goopBaselineState.goopBaselineRoomFallbackLoggedCut != hostGoopBaselineId)
                 {
-                    goopBaselineRoomFallbackLoggedCut = hostGoopBaselineId;
+                    goopBaselineState.goopBaselineRoomFallbackLoggedCut = hostGoopBaselineId;
                     LogBoth("Goop baseline room-less cell cut=" + hostGoopBaselineId
                         + " native=" + cell.x + "," + cell.y + " tile=" + position.x + "," + position.y
                         + " floor=" + GoopTransferFloor + " inBounds=" + (inBounds ? 1 : 0)
-                        + ": roomId 0 (fallbacks=" + goopBaselineRoomFallbacks + ")");
+                        + ": roomId 0 (fallbacks=" + goopBaselineState.goopBaselineRoomFallbacks + ")");
                 }
                 return 0;
             }
@@ -2896,9 +2904,9 @@ namespace EtgMultiplayer
         {
             if (goopBaselineWarmupDone) return;
             goopBaselineWarmupAttempted = true;
-            if (!goopBaselineWarmupConversionsDone)
+            if (!goopBaselineState.goopBaselineWarmupConversionsDone)
             {
-                goopBaselineWarmupConversionsDone = true;
+                goopBaselineState.goopBaselineWarmupConversionsDone = true;
                 GoopCellRecord warmWire = new GoopCellRecord();
                 GoopNativeCell warmNative;
                 GoopWireCellToNative(warmWire, out warmNative);
@@ -4005,7 +4013,7 @@ namespace EtgMultiplayer
                 + ":vr" + goopBaselineVerifiedReports
                 + ":hr" + goopBaselineHalfReadyRejects
                 + ":cf" + goopBaselineCutFresh + ":bm" + goopBaselineCutPeakMs.ToString("F1")
-                + ":rrf" + goopBaselineRoomFallbacks
+                + ":rrf" + goopBaselineState.goopBaselineRoomFallbacks
                 // H2 (#252b): per-claim manifest-sweep work.  :ex / :installs no longer include
                 // these removals (they used to ride the legacy authoritative batch); :msk/:msr do.
                 + ":msk" + goopBaselineManifestSweepKeysScanned + ":msr" + goopBaselineManifestSweepRemoved

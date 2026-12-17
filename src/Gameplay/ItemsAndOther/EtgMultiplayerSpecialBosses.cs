@@ -19,20 +19,29 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ClientBossPlayCandidate> clientBossPlayCandidates =
             new Dictionary<int, ClientBossPlayCandidate>();
         private readonly Dictionary<int, EnemyState> clientGunjurerSpins = new Dictionary<int, EnemyState>();
-        private AdditionalBraveLight clientDragunSpotlight;
-        private GameObject clientDragunSpotlightSprite;
-        private float clientDragunSpotlightElapsed;
-        private SpeculativeRigidbody clientDemonWallBoundBody;
-        private AIActor clientDemonWallActor;
-        private RoomHandler clientDemonWallRoom;
-        private int clientDemonWallCachedCameraMinY;
-        private float clientDemonWallNextKnockbackAt;
-        private SpeculativeRigidbody clientBossArenaBoundBody;
-        private bool clientBossArenaHasMinY, clientBossArenaHasMaxY;
-        private int clientBossArenaMinY, clientBossArenaMaxY;
-        private bool clientAgunimCameraApplied, clientAgunimSavedPreventAimLook;
-        private GameObject clientAgunimFocusPoint;
-        private RoomHandler clientAgunimTorchesClearedRoom;
+
+        private sealed class SpecialBossesState
+        {
+            internal AdditionalBraveLight clientDragunSpotlight;
+            internal GameObject clientDragunSpotlightSprite;
+            internal float clientDragunSpotlightElapsed;
+
+            internal SpeculativeRigidbody clientDemonWallBoundBody;
+            internal AIActor clientDemonWallActor;
+            internal RoomHandler clientDemonWallRoom;
+            internal int clientDemonWallCachedCameraMinY;
+            internal float clientDemonWallNextKnockbackAt;
+
+            internal SpeculativeRigidbody clientBossArenaBoundBody;
+            internal bool clientBossArenaHasMinY, clientBossArenaHasMaxY;
+            internal int clientBossArenaMinY, clientBossArenaMaxY;
+
+            internal bool clientAgunimCameraApplied, clientAgunimSavedPreventAimLook;
+            internal GameObject clientAgunimFocusPoint;
+            internal RoomHandler clientAgunimTorchesClearedRoom;
+        }
+
+        private readonly SpecialBossesState specialBossesState = new SpecialBossesState();
 
         private void TrackClientBossPlayCandidate(EnemyState state)
         {
@@ -132,58 +141,58 @@ namespace EtgMultiplayer
                 }
                 if (dragun != null && matched != null)
                 {
-                    if (!gm.IsPaused) clientDragunSpotlightElapsed += BraveTime.DeltaTime;
-                    if (clientDragunSpotlight == null)
+                    if (!gm.IsPaused) specialBossesState.clientDragunSpotlightElapsed += BraveTime.DeltaTime;
+                    if (specialBossesState.clientDragunSpotlight == null)
                     {
                         GameObject go = new GameObject("etgmDragunSpotlight");
-                        clientDragunSpotlight = go.AddComponent<AdditionalBraveLight>();
-                        clientDragunSpotlight.CustomLightMaterial = dragun.SpotlightMaterial;
-                        clientDragunSpotlight.UsesCustomMaterial = true;
-                        clientDragunSpotlight.LightColor = new Color(1f, 0.28627452f, 0.41960785f);
+                        specialBossesState.clientDragunSpotlight = go.AddComponent<AdditionalBraveLight>();
+                        specialBossesState.clientDragunSpotlight.CustomLightMaterial = dragun.SpotlightMaterial;
+                        specialBossesState.clientDragunSpotlight.UsesCustomMaterial = true;
+                        specialBossesState.clientDragunSpotlight.LightColor = new Color(1f, 0.28627452f, 0.41960785f);
                         if (dragun.SpotlightSprite != null)
                         {
-                            clientDragunSpotlightSprite = UnityEngine.Object.Instantiate(dragun.SpotlightSprite);
-                            clientDragunSpotlightSprite.transform.parent = go.transform;
-                            clientDragunSpotlightSprite.transform.localPosition = Vector3.zero;
+                            specialBossesState.clientDragunSpotlightSprite = UnityEngine.Object.Instantiate(dragun.SpotlightSprite);
+                            specialBossesState.clientDragunSpotlightSprite.transform.parent = go.transform;
+                            specialBossesState.clientDragunSpotlightSprite.transform.localPosition = Vector3.zero;
                         }
                     }
-                    else if (!clientDragunSpotlight.gameObject.activeSelf)
-                        clientDragunSpotlight.gameObject.SetActive(true);
+                    else if (!specialBossesState.clientDragunSpotlight.gameObject.activeSelf)
+                        specialBossesState.clientDragunSpotlight.gameObject.SetActive(true);
 
                     float targetIntensity = GameManager.Options.LightingQuality != 0 ? 92f : 50f;
-                    clientDragunSpotlight.LightIntensity = Mathf.Lerp(0f, targetIntensity,
-                        Mathf.Clamp01(clientDragunSpotlightElapsed / 5f));
-                    clientDragunSpotlight.LightRadius = dragun.SpotlightRadius * 2f + 1.25f;
+                    specialBossesState.clientDragunSpotlight.LightIntensity = Mathf.Lerp(0f, targetIntensity,
+                        Mathf.Clamp01(specialBossesState.clientDragunSpotlightElapsed / 5f));
+                    specialBossesState.clientDragunSpotlight.LightRadius = dragun.SpotlightRadius * 2f + 1.25f;
                     Vector2 origin = dragun.headShootPoint != null
                         ? (Vector2)dragun.headShootPoint.transform.position
                         : (Vector2)dragun.transform.position;
-                    if (clientDragunSpotlight.CustomLightMaterial != null)
-                        clientDragunSpotlight.CustomLightMaterial.SetVector("_LightOrigin",
+                    if (specialBossesState.clientDragunSpotlight.CustomLightMaterial != null)
+                        specialBossesState.clientDragunSpotlight.CustomLightMaterial.SetVector("_LightOrigin",
                             new Vector4(origin.x, origin.y, 0f, 0f));
                     Vector2 pos = new Vector2(matched.introPosition.x, matched.introPosition.y);
-                    clientDragunSpotlight.transform.position = pos.ToVector3ZisY();
-                    if (clientDragunSpotlightSprite != null)
+                    specialBossesState.clientDragunSpotlight.transform.position = pos.ToVector3ZisY();
+                    if (specialBossesState.clientDragunSpotlightSprite != null)
                     {
                         float shrink = Mathf.Clamp(matched.introPosition.z, 0f, 2f);
-                        clientDragunSpotlightSprite.transform.localScale = new Vector3(shrink, shrink, 1f);
+                        specialBossesState.clientDragunSpotlightSprite.transform.localScale = new Vector3(shrink, shrink, 1f);
                     }
                     return;
                 }
             }
-            clientDragunSpotlightElapsed = 0f;
-            if (clientDragunSpotlight != null && clientDragunSpotlight.gameObject.activeSelf)
-                clientDragunSpotlight.gameObject.SetActive(false);
+            specialBossesState.clientDragunSpotlightElapsed = 0f;
+            if (specialBossesState.clientDragunSpotlight != null && specialBossesState.clientDragunSpotlight.gameObject.activeSelf)
+                specialBossesState.clientDragunSpotlight.gameObject.SetActive(false);
         }
 
         private void ClearClientDragunSpotlight()
         {
-            clientDragunSpotlightElapsed = 0f;
-            if (clientDragunSpotlight != null)
+            specialBossesState.clientDragunSpotlightElapsed = 0f;
+            if (specialBossesState.clientDragunSpotlight != null)
             {
-                UnityEngine.Object.Destroy(clientDragunSpotlight.gameObject);
-                clientDragunSpotlight = null;
+                UnityEngine.Object.Destroy(specialBossesState.clientDragunSpotlight.gameObject);
+                specialBossesState.clientDragunSpotlight = null;
             }
-            clientDragunSpotlightSprite = null;
+            specialBossesState.clientDragunSpotlightSprite = null;
         }
 
         internal static bool CanClientBeHitByBeam(PlayerController player)
@@ -279,24 +288,24 @@ namespace EtgMultiplayer
         private void ClientDemonWallMovementRestrictor(SpeculativeRigidbody playerSpecRigidbody,
             IntVector2 prevPixelOffset, IntVector2 pixelOffset, ref bool validLocation)
         {
-            if (!validLocation || clientDemonWallActor == null || clientDemonWallActor.specRigidbody == null
-                || clientDemonWallRoom == null || clientDemonWallRoom.area == null
+            if (!validLocation || specialBossesState.clientDemonWallActor == null || specialBossesState.clientDemonWallActor.specRigidbody == null
+                || specialBossesState.clientDemonWallRoom == null || specialBossesState.clientDemonWallRoom.area == null
                 || playerSpecRigidbody == null || playerSpecRigidbody.PixelColliders == null
                 || playerSpecRigidbody.PixelColliders.Count == 0)
                 return;
             // Sibling of #20261129-11: Never restrict a player who is no longer inside the Demon Wall room.
             PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (localPlayer != null && localPlayer.specRigidbody == playerSpecRigidbody
-                && localPlayer.CurrentRoom != null && localPlayer.CurrentRoom != clientDemonWallRoom)
+                && localPlayer.CurrentRoom != null && localPlayer.CurrentRoom != specialBossesState.clientDemonWallRoom)
                 return;
 
             PixelCollider playerHit = playerSpecRigidbody.PixelColliders.Count > 1
                 ? playerSpecRigidbody.PixelColliders[1]
                 : playerSpecRigidbody.HitboxPixelCollider;
-            PixelCollider wallHit = clientDemonWallActor.specRigidbody.PixelColliders != null
-                && clientDemonWallActor.specRigidbody.PixelColliders.Count > 1
-                ? clientDemonWallActor.specRigidbody.PixelColliders[1]
-                : clientDemonWallActor.specRigidbody.HitboxPixelCollider;
+            PixelCollider wallHit = specialBossesState.clientDemonWallActor.specRigidbody.PixelColliders != null
+                && specialBossesState.clientDemonWallActor.specRigidbody.PixelColliders.Count > 1
+                ? specialBossesState.clientDemonWallActor.specRigidbody.PixelColliders[1]
+                : specialBossesState.clientDemonWallActor.specRigidbody.HitboxPixelCollider;
             if (playerHit != null && wallHit != null
                 && playerHit.MaxY + pixelOffset.y >= wallHit.MinY
                 && pixelOffset.y > prevPixelOffset.y)
@@ -306,7 +315,7 @@ namespace EtgMultiplayer
             }
 
             IntVector2 delta = pixelOffset - prevPixelOffset;
-            CellArea area = clientDemonWallRoom.area;
+            CellArea area = specialBossesState.clientDemonWallRoom.area;
             PixelCollider baseCollider = playerSpecRigidbody.PixelColliders[0];
             if (delta.x < 0)
             {
@@ -321,11 +330,11 @@ namespace EtgMultiplayer
                 if (maxX > rightWall) { validLocation = false; return; }
             }
             if (delta.y < 0 && bossCameraLeaseApplied && bossHostManualCamera
-                && clientDemonWallActor.healthHaver != null && !clientDemonWallActor.healthHaver.IsDead)
+                && specialBossesState.clientDemonWallActor.healthHaver != null && !specialBossesState.clientDemonWallActor.healthHaver.IsDead)
             {
                 int minY = baseCollider.MinY + pixelOffset.y;
                 int roomFloorMinY = area.basePosition.y * 16;
-                int effectiveMinY = Mathf.Max(roomFloorMinY, clientDemonWallCachedCameraMinY);
+                int effectiveMinY = Mathf.Max(roomFloorMinY, specialBossesState.clientDemonWallCachedCameraMinY);
                 if (baseCollider.MinY >= effectiveMinY && minY < effectiveMinY) validLocation = false;
             }
         }
@@ -368,23 +377,23 @@ namespace EtgMultiplayer
                 return;
             }
 
-            clientDemonWallActor = wall;
-            clientDemonWallRoom = wall.ParentRoom != null ? wall.ParentRoom : player.CurrentRoom;
+            specialBossesState.clientDemonWallActor = wall;
+            specialBossesState.clientDemonWallRoom = wall.ParentRoom != null ? wall.ParentRoom : player.CurrentRoom;
             if (gm.MainCameraController != null && gm.MainCameraController.Camera != null)
-                clientDemonWallCachedCameraMinY = PhysicsEngine.UnitToPixel(
+                specialBossesState.clientDemonWallCachedCameraMinY = PhysicsEngine.UnitToPixel(
                     BraveUtility.ViewportToWorldpoint(new Vector2(0.5f, 0f), ViewportType.Camera).y);
 
-            if (!ReferenceEquals(clientDemonWallBoundBody, player.specRigidbody))
+            if (!ReferenceEquals(specialBossesState.clientDemonWallBoundBody, player.specRigidbody))
             {
-                if (clientDemonWallBoundBody != null)
+                if (specialBossesState.clientDemonWallBoundBody != null)
                 {
-                    clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
-                        clientDemonWallBoundBody.MovementRestrictor,
+                    specialBossesState.clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                        specialBossesState.clientDemonWallBoundBody.MovementRestrictor,
                         new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
                 }
-                clientDemonWallBoundBody = player.specRigidbody;
-                clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Combine(
-                    clientDemonWallBoundBody.MovementRestrictor,
+                specialBossesState.clientDemonWallBoundBody = player.specRigidbody;
+                specialBossesState.clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Combine(
+                    specialBossesState.clientDemonWallBoundBody.MovementRestrictor,
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
             }
 
@@ -412,27 +421,27 @@ namespace EtgMultiplayer
             if (player.healthHaver.IsVulnerable)
                 player.healthHaver.ApplyDamage(dmg, -Vector2.up, wallName,
                     CoreDamageTypes.None, DamageCategory.Collision, false, pHit, false);
-            if (player.knockbackDoer != null && Time.unscaledTime >= clientDemonWallNextKnockbackAt)
+            if (player.knockbackDoer != null && Time.unscaledTime >= specialBossesState.clientDemonWallNextKnockbackAt)
             {
                 float kb = wall.CollisionKnockbackStrength > 0f ? wall.CollisionKnockbackStrength : 50f;
                 player.knockbackDoer.ApplySourcedKnockback(-Vector2.up, kb, wall.gameObject, true);
-                clientDemonWallNextKnockbackAt = Time.unscaledTime + 0.25f;
+                specialBossesState.clientDemonWallNextKnockbackAt = Time.unscaledTime + 0.25f;
             }
         }
 
         private void ClearClientDemonWallPlay()
         {
-            if (clientDemonWallBoundBody != null)
+            if (specialBossesState.clientDemonWallBoundBody != null)
             {
-                clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
-                    clientDemonWallBoundBody.MovementRestrictor,
+                specialBossesState.clientDemonWallBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                    specialBossesState.clientDemonWallBoundBody.MovementRestrictor,
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientDemonWallMovementRestrictor));
-                clientDemonWallBoundBody = null;
+                specialBossesState.clientDemonWallBoundBody = null;
             }
-            clientDemonWallActor = null;
-            clientDemonWallRoom = null;
-            clientDemonWallCachedCameraMinY = 0;
-            clientDemonWallNextKnockbackAt = 0f;
+            specialBossesState.clientDemonWallActor = null;
+            specialBossesState.clientDemonWallRoom = null;
+            specialBossesState.clientDemonWallCachedCameraMinY = 0;
+            specialBossesState.clientDemonWallNextKnockbackAt = 0f;
         }
 
         internal static bool IsBossArenaMoveBlocked(int prevOffsetY, int offsetY,
@@ -452,23 +461,23 @@ namespace EtgMultiplayer
             PixelCollider baseCol = playerSpecRigidbody.PixelColliders[0];
             // Sibling of #20261129-11: If the player is still in the prep hallway below clientBossArenaMinY
             // (e.g. Dragun hall before crossing HallHeight), do not enforce minY until they enter the arena.
-            bool enforceMinY = clientBossArenaHasMinY && baseCol.MinY >= clientBossArenaMinY;
+            bool enforceMinY = specialBossesState.clientBossArenaHasMinY && baseCol.MinY >= specialBossesState.clientBossArenaMinY;
             if (IsBossArenaMoveBlocked(prevPixelOffset.y, pixelOffset.y, baseCol.MinY, baseCol.MaxY,
-                enforceMinY, clientBossArenaMinY, clientBossArenaHasMaxY, clientBossArenaMaxY))
+                enforceMinY, specialBossesState.clientBossArenaMinY, specialBossesState.clientBossArenaHasMaxY, specialBossesState.clientBossArenaMaxY))
                 validLocation = false;
         }
 
         private void ReleaseClientAgunimCameraFocus()
         {
-            if (!clientAgunimCameraApplied) return;
-            clientAgunimCameraApplied = false;
+            if (!specialBossesState.clientAgunimCameraApplied) return;
+            specialBossesState.clientAgunimCameraApplied = false;
             if (GameManager.HasInstance && GameManager.Instance.MainCameraController != null)
             {
                 CameraController cam = GameManager.Instance.MainCameraController;
-                cam.PreventAimLook = clientAgunimSavedPreventAimLook;
-                if (clientAgunimFocusPoint != null) cam.RemoveFocusPoint(clientAgunimFocusPoint);
+                cam.PreventAimLook = specialBossesState.clientAgunimSavedPreventAimLook;
+                if (specialBossesState.clientAgunimFocusPoint != null) cam.RemoveFocusPoint(specialBossesState.clientAgunimFocusPoint);
             }
-            clientAgunimFocusPoint = null;
+            specialBossesState.clientAgunimFocusPoint = null;
         }
 
         private void TickClientBossArenaPlay(GameManager gm)
@@ -522,22 +531,22 @@ namespace EtgMultiplayer
                         minY = PhysicsEngine.UnitToPixel(
                             BraveUtility.ViewportToWorldpoint(new Vector2(0.5f, 0f), ViewportType.Camera).y) + 20;
                     }
-                    if (!ReferenceEquals(clientAgunimTorchesClearedRoom, room))
+                    if (!ReferenceEquals(specialBossesState.clientAgunimTorchesClearedRoom, room))
                     {
-                        clientAgunimTorchesClearedRoom = room;
+                        specialBossesState.clientAgunimTorchesClearedRoom = room;
                         List<TorchController> torches = room.GetComponentsInRoom<TorchController>();
                         if (torches != null)
                             for (int i = 0; i < torches.Count; i++)
                                 if (torches[i] != null && torches[i].specRigidbody != null)
                                     torches[i].specRigidbody.CollideWithOthers = false;
                     }
-                    if (agunim.cameraPoint != null && gm.MainCameraController != null && !clientAgunimCameraApplied)
+                    if (agunim.cameraPoint != null && gm.MainCameraController != null && !specialBossesState.clientAgunimCameraApplied)
                     {
-                        clientAgunimSavedPreventAimLook = gm.MainCameraController.PreventAimLook;
+                        specialBossesState.clientAgunimSavedPreventAimLook = gm.MainCameraController.PreventAimLook;
                         gm.MainCameraController.PreventAimLook = true;
                         gm.MainCameraController.AddFocusPoint(agunim.cameraPoint);
-                        clientAgunimFocusPoint = agunim.cameraPoint;
-                        clientAgunimCameraApplied = true;
+                        specialBossesState.clientAgunimFocusPoint = agunim.cameraPoint;
+                        specialBossesState.clientAgunimCameraApplied = true;
                     }
                     break;
                 }
@@ -557,39 +566,39 @@ namespace EtgMultiplayer
                 return;
             }
 
-            clientBossArenaHasMinY = hasMinY;
-            clientBossArenaMinY = minY;
-            clientBossArenaHasMaxY = hasMaxY;
-            clientBossArenaMaxY = maxY;
-            if (!ReferenceEquals(clientBossArenaBoundBody, player.specRigidbody))
+            specialBossesState.clientBossArenaHasMinY = hasMinY;
+            specialBossesState.clientBossArenaMinY = minY;
+            specialBossesState.clientBossArenaHasMaxY = hasMaxY;
+            specialBossesState.clientBossArenaMaxY = maxY;
+            if (!ReferenceEquals(specialBossesState.clientBossArenaBoundBody, player.specRigidbody))
             {
-                if (clientBossArenaBoundBody != null)
+                if (specialBossesState.clientBossArenaBoundBody != null)
                 {
-                    clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
-                        clientBossArenaBoundBody.MovementRestrictor,
+                    specialBossesState.clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                        specialBossesState.clientBossArenaBoundBody.MovementRestrictor,
                         new SpeculativeRigidbody.MovementRestrictorDelegate(ClientBossArenaMovementRestrictor));
                 }
-                clientBossArenaBoundBody = player.specRigidbody;
-                clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Combine(
-                    clientBossArenaBoundBody.MovementRestrictor,
+                specialBossesState.clientBossArenaBoundBody = player.specRigidbody;
+                specialBossesState.clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Combine(
+                    specialBossesState.clientBossArenaBoundBody.MovementRestrictor,
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientBossArenaMovementRestrictor));
             }
         }
 
         private void ClearClientBossArenaPlay()
         {
-            if (clientBossArenaBoundBody != null)
+            if (specialBossesState.clientBossArenaBoundBody != null)
             {
-                clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
-                    clientBossArenaBoundBody.MovementRestrictor,
+                specialBossesState.clientBossArenaBoundBody.MovementRestrictor = (SpeculativeRigidbody.MovementRestrictorDelegate)Delegate.Remove(
+                    specialBossesState.clientBossArenaBoundBody.MovementRestrictor,
                     new SpeculativeRigidbody.MovementRestrictorDelegate(ClientBossArenaMovementRestrictor));
-                clientBossArenaBoundBody = null;
+                specialBossesState.clientBossArenaBoundBody = null;
             }
-            clientBossArenaHasMinY = false;
-            clientBossArenaHasMaxY = false;
-            clientBossArenaMinY = 0;
-            clientBossArenaMaxY = 0;
-            clientAgunimTorchesClearedRoom = null;
+            specialBossesState.clientBossArenaHasMinY = false;
+            specialBossesState.clientBossArenaHasMaxY = false;
+            specialBossesState.clientBossArenaMinY = 0;
+            specialBossesState.clientBossArenaMaxY = 0;
+            specialBossesState.clientAgunimTorchesClearedRoom = null;
             ReleaseClientAgunimCameraFocus();
         }
 

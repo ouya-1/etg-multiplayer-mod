@@ -530,7 +530,28 @@ namespace EtgMultiplayer
         private float companionStateTimer;
         private bool companionEmptyFollowup;
         private float companionNextDefinitionAt;
-        private float companionDiagnosticTimer;
+        private sealed class CompanionsState
+        {
+            public float companionDiagnosticTimer;
+            public readonly List<HoveringGunController> companionHoverScratch = new List<HoveringGunController>();
+            public bool companionHoverHooksInstalled;
+            public bool companionHoverHooksFailed;
+            // ═══════════════════════════════════════════════════════════════════
+            // 持有端：kind=4 创建入口登记（悬浮召唤枪）
+            // ═══════════════════════════════════════════════════════════════════
+            // 原生两条创建链都把新实例放进各自 processor 的私有 m_hovers；实例自身只有 private m_targetGun。
+            // 身份因此只能在"实际创建入口"登记，不能从 SourceItem / PlayerOrbital 类型猜（后者本来就不成立）。
+            // 钩子在本文件首次 tick 惰性安装一次（不改 `EtgMultiplayerMod.cs` 的安装入口）；
+            // 私有签名变化时记一次日志并由 2s 兜底扫描自愈。
+            public readonly List<KageBunshinController> clones820 = new List<KageBunshinController>();
+            public bool cloneHooks820;
+            public uint cloneScannedBinding820;
+            public PlayerController cloneScannedOwner820;
+            public bool companionReplicaHooksFailed;
+            public int companionReplicaDestroyGuarded;
+        }
+
+        private readonly CompanionsState companionsState = new CompanionsState();
         private int companionFloor = -1;
 
         // ── 接收端（其它槽位）的表现副本 ───────────────────────────────────
@@ -616,9 +637,6 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<HoveringGunController, OwnedHover> companionHovers =
             new Dictionary<HoveringGunController, OwnedHover>();
-        private readonly List<HoveringGunController> companionHoverScratch = new List<HoveringGunController>();
-        private bool companionHoverHooksInstalled;
-        private bool companionHoverHooksFailed;
         private float companionHoverScanAt;
         private long companionHoverRegistered, companionHoverFallbackRegistered, companionHoverProxyCreated,
             companionHoverProxyAwaitingAnchor, companionHoverResourceMissing;
@@ -687,7 +705,7 @@ namespace EtgMultiplayer
             }
             else
             {
-                cloneScannedBinding820 = 0;
+                companionsState.cloneScannedBinding820 = 0;
                 ReleaseLocalCompanions("local player not in play");
             }
             SendCompanionChannel(dt, localReady);
@@ -827,11 +845,11 @@ namespace EtgMultiplayer
             // 身份来自创建入口登记表；兜底扫描只补漏钩子的实例。
             RefreshCompanionHoverRegistrations(player, stamp);
             RefreshKnifeShields(player, stamp);
-            for (int n = clones820.Count - 1; n >= 0; --n)
+            for (int n = companionsState.clones820.Count - 1; n >= 0; --n)
             {
-                var clone = clones820[n];
+                var clone = companionsState.clones820[n];
                 if (clone == null || clone.Owner != player || player.IsGhost || IsShadowPlayer(player))
-                { clones820.RemoveAt(n); continue; }
+                { companionsState.clones820.RemoveAt(n); continue; }
                 var body = clone.sprite;
                 if (body == null || body.Collection == null || player.sprite == null
                     || body.Collection != player.sprite.Collection || (uint)body.spriteId > 65535u) continue;
@@ -1130,18 +1148,6 @@ namespace EtgMultiplayer
             companionLastEvent = "release " + reason;
         }
 
-        // ═══════════════════════════════════════════════════════════════════
-        // 持有端：kind=4 创建入口登记（悬浮召唤枪）
-        // ═══════════════════════════════════════════════════════════════════
-        // 原生两条创建链都把新实例放进各自 processor 的私有 m_hovers；实例自身只有 private m_targetGun。
-        // 身份因此只能在"实际创建入口"登记，不能从 SourceItem / PlayerOrbital 类型猜（后者本来就不成立）。
-        // 钩子在本文件首次 tick 惰性安装一次（不改 `EtgMultiplayerMod.cs` 的安装入口）；
-        // 私有签名变化时记一次日志并由 2s 兜底扫描自愈。
-        private readonly List<KageBunshinController> clones820 = new List<KageBunshinController>();
-        private bool cloneHooks820;
-        private uint cloneScannedBinding820;
-        private PlayerController cloneScannedOwner820;
-
         // A short reconnect may retain native clones without another InitializeOwner call.
         // Scan once per ready owner/binding; don't borrow controllers from an unloaded floor.
         private void RecoverLocalClones820(GameManager gm)
@@ -1149,12 +1155,12 @@ namespace EtgMultiplayer
             var owner = gm.PrimaryPlayer;
             uint binding = LocalOriginBinding();
             if (binding == 0 || owner == null || owner.IsGhost || IsShadowPlayer(owner)
-                || (cloneScannedBinding820 == binding && cloneScannedOwner820 == owner)) return;
+                || (companionsState.cloneScannedBinding820 == binding && companionsState.cloneScannedOwner820 == owner)) return;
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
             var dungeon = gm.Dungeon;
             var data = dungeon != null ? dungeon.data : null;
             if (!scene.isLoaded || (!gm.IsFoyer && data == null)) return;
-            clones820.Clear();
+            companionsState.clones820.Clear();
             foreach (var clone in UnityEngine.Object.FindObjectsOfType<KageBunshinController>())
             {
                 if (clone == null || !clone.isActiveAndEnabled || clone.Owner != owner || clone.sprite == null
@@ -1164,15 +1170,15 @@ namespace EtgMultiplayer
                     var cell = ((Vector2)clone.transform.position).ToIntVector2(VectorConversions.Floor);
                     if (!data.CheckInBounds(cell) || data[cell] == null || data[cell].parentRoom == null) continue;
                 }
-                clones820.Add(clone);
+                companionsState.clones820.Add(clone);
             }
-            cloneScannedBinding820 = binding;
-            cloneScannedOwner820 = owner;
+            companionsState.cloneScannedBinding820 = binding;
+            companionsState.cloneScannedOwner820 = owner;
         }
         private void EnsureCloneHooks()
         {
-            if (cloneHooks820) return;
-            cloneHooks820 = true;
+            if (companionsState.cloneHooks820) return;
+            companionsState.cloneHooks820 = true;
             try
             {
                 var h = new Harmony("etgm.820.clone");
@@ -1192,13 +1198,13 @@ namespace EtgMultiplayer
             var p = Instance;
             if (p == null || !p.CompanionLocalReady() || __instance == null
                 || __instance.Owner != GameManager.Instance.PrimaryPlayer || IsShadowPlayer(__instance.Owner)
-                || __instance.Owner.IsGhost || p.clones820.Contains(__instance)) return;
-            p.clones820.Add(__instance);
+                || __instance.Owner.IsGhost || p.companionsState.clones820.Contains(__instance)) return;
+            p.companionsState.clones820.Add(__instance);
         }
 
         private static void CloneGone820(KageBunshinController __instance)
         {
-            if (Instance != null && Instance.clones820.Remove(__instance)) Instance.companionStateTimer = 0f;
+            if (Instance != null && Instance.companionsState.clones820.Remove(__instance)) Instance.companionStateTimer = 0f;
         }
 
         // Only this native copy site, after owner and shooter assignment. No gun fire callback.
@@ -1234,7 +1240,7 @@ namespace EtgMultiplayer
 
         private void EnsureCompanionHoverHooks()
         {
-            if (companionHoverHooksInstalled || companionHoverHooksFailed) return;
+            if (companionsState.companionHoverHooksInstalled || companionsState.companionHoverHooksFailed) return;
             try
             {
                 Harmony harmony = new Harmony("etgm.226.hover-owned");
@@ -1252,16 +1258,16 @@ namespace EtgMultiplayer
                 if (destroy != null)
                     harmony.Patch(destroy, prefix: new HarmonyMethod(
                         AccessTools.Method(typeof(EtgMultiplayerPlugin), "CompanionHoverDestroyPrefix")));
-                companionHoverHooksInstalled = enable != null;
-                if (!companionHoverHooksInstalled)
+                companionsState.companionHoverHooksInstalled = enable != null;
+                if (!companionsState.companionHoverHooksInstalled)
                 {
-                    companionHoverHooksFailed = true;
+                    companionsState.companionHoverHooksFailed = true;
                     LogBoth("COMPANION: hover creation entry not found; hover sync uses the bounded scan only.");
                 }
             }
             catch (Exception error)
             {
-                companionHoverHooksFailed = true;
+                companionsState.companionHoverHooksFailed = true;
                 LogBoth("COMPANION: hover creation hooks failed: " + error.Message);
             }
         }
@@ -1284,11 +1290,9 @@ namespace EtgMultiplayer
         //    不能作为 `enemyStates` 条目登记。这里只在转换前后捕获真实幼龙、itemId、companion key、
         //    owner slot 和 segments，交给独立的 pose/terminal 通道，客机仅重建纯 sprite 表现。
         private bool companionReplicaHooksInstalled;
-        private bool companionReplicaHooksFailed;
-        private int companionReplicaDestroyGuarded;
         private void EnsureCompanionReplicaHooks()
         {
-            if (companionReplicaHooksInstalled || companionReplicaHooksFailed) return;
+            if (companionReplicaHooksInstalled || companionsState.companionReplicaHooksFailed) return;
             try
             {
                 Harmony harmony = new Harmony("etgm.93.companion-replica");
@@ -1317,7 +1321,7 @@ namespace EtgMultiplayer
                         typeof(EtgMultiplayerPlugin), "CompanionBabyReceiptPostfix")));
                 if (!companionReplicaHooksInstalled)
                 {
-                    companionReplicaHooksFailed = true;
+                    companionsState.companionReplicaHooksFailed = true;
                     LogBoth("COMPANION: replica teardown or conversion hook missing; native promotion disabled.");
                 }
                 if (becomeEnemy == null)
@@ -1325,7 +1329,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                companionReplicaHooksFailed = true;
+                companionsState.companionReplicaHooksFailed = true;
                 LogBoth("COMPANION: replica hooks failed: " + error.Message);
             }
         }
@@ -1338,11 +1342,11 @@ namespace EtgMultiplayer
             {
                 // 真轨道：原逻辑必须照跑（原生路径 owner 全程非空）。
                 if (__instance.Owner != null) return true;
-                plugin.companionReplicaDestroyGuarded++;
-                if (plugin.companionReplicaDestroyGuarded <= 3)
+                plugin.companionsState.companionReplicaDestroyGuarded++;
+                if (plugin.companionsState.companionReplicaDestroyGuarded <= 3)
                     plugin.LogBoth("COMPANION: replica orbital " + __instance.gameObject.name
                         + " has no owner; native OnDestroy skipped ("
-                        + plugin.companionReplicaDestroyGuarded + ")");
+                        + plugin.companionsState.companionReplicaDestroyGuarded + ")");
                 return false;
             }
             catch (Exception error)
@@ -1359,11 +1363,11 @@ namespace EtgMultiplayer
             try
             {
                 if (companionOrbitalFollowerOwnerField.GetValue(__instance) != null) return true;
-                plugin.companionReplicaDestroyGuarded++;
-                if (plugin.companionReplicaDestroyGuarded <= 3)
+                plugin.companionsState.companionReplicaDestroyGuarded++;
+                if (plugin.companionsState.companionReplicaDestroyGuarded <= 3)
                     plugin.LogBoth("COMPANION: replica follower " + __instance.gameObject.name
                         + " has no owner; native OnDestroy skipped ("
-                        + plugin.companionReplicaDestroyGuarded + ")");
+                        + plugin.companionsState.companionReplicaDestroyGuarded + ")");
                 return false;
             }
             catch (Exception error)
@@ -1465,9 +1469,9 @@ namespace EtgMultiplayer
 
         private void ClearCompanionHoverRegistrations()
         {
-            clones820.Clear();
-            cloneScannedBinding820 = 0;
-            cloneScannedOwner820 = null;
+            companionsState.clones820.Clear();
+            companionsState.cloneScannedBinding820 = 0;
+            companionsState.cloneScannedOwner820 = null;
             knifeShields.Clear();
             companionHovers.Clear();
             companionHoverScanAt = 0f;
@@ -1482,22 +1486,22 @@ namespace EtgMultiplayer
                 companionHoverScanAt = Time.unscaledTime + CompanionHoverScanInterval;
                 ScanCompanionHoverFallback(player);
             }
-            companionHoverScratch.Clear();
+            companionsState.companionHoverScratch.Clear();
             foreach (KeyValuePair<HoveringGunController, OwnedHover> pair in companionHovers)
             {
                 HoveringGunController controller = pair.Key;
                 OwnedHover owned = pair.Value;
                 if (controller == null || owned == null)
                 {
-                    companionHoverScratch.Add(controller);
+                    companionsState.companionHoverScratch.Add(controller);
                     continue;
                 }
                 MarkLocalCompanion(controller, CompanionKindHover, "", owned.targetGunId, stamp,
                     owned.creatorKind, owned.creatorIndex);
             }
             // 兜底剔除：Unity 的 `== null` 对已销毁对象为真，但字典删除按引用，所以这里**无条件**删。
-            for (int i = 0; i < companionHoverScratch.Count; i++)
-                companionHovers.Remove(companionHoverScratch[i]);
+            for (int i = 0; i < companionsState.companionHoverScratch.Count; i++)
+                companionHovers.Remove(companionsState.companionHoverScratch[i]);
         }
 
         // 兜底：只在钩子漏接的实例上自愈。创建者仍按原生实例引用定位（m_hovers 里是同一个 controller），
@@ -3157,9 +3161,9 @@ namespace EtgMultiplayer
         private void ReportCompanionDiagnostics(float dt, bool localReady)
         {
             if (!verboseLogs) return;
-            companionDiagnosticTimer -= dt;
-            if (dt > 0f && companionDiagnosticTimer > 0f) return;
-            companionDiagnosticTimer = CompanionDiagnosticInterval;
+            companionsState.companionDiagnosticTimer -= dt;
+            if (dt > 0f && companionsState.companionDiagnosticTimer > 0f) return;
+            companionsState.companionDiagnosticTimer = CompanionDiagnosticInterval;
             if (companionLocalLive.Count == 0 && companionProxiesLive == 0
                 && companionSpawned == companionDestroyed && companionPrefabUnresolved == 0
                 && companionVariantRejected == 0 && companionVariantUnpublishable == 0

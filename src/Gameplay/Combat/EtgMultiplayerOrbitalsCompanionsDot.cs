@@ -83,21 +83,19 @@ namespace EtgMultiplayer
 
         private const byte HammerOfDawnFireGoopTrapAction = 0xCC;
 
-        private int clientReloadAuraFloor = int.MinValue;
+        private sealed class OrbitalsCompanionsDotState
+        {
+            public int clientReloadAuraFloor = int.MinValue;
+            public readonly Dictionary<int, float> clientReloadAuraPendingDamage = new Dictionary<int, float>();
+            public readonly Dictionary<int, float> clientReloadAuraLastFlushAt = new Dictionary<int, float>();
+            public float clientReloadAuraIgniteLastSentAt = -999f;
+            public int clientHammerAuraFloor = int.MinValue;
+            public readonly Dictionary<int, float> clientHammerPendingDamage = new Dictionary<int, float>();
+            public readonly Dictionary<int, float> clientHammerLastFlushAt = new Dictionary<int, float>();
+            public float clientHammerGoopLastSentAt = -999f;
+        }
 
-        private readonly Dictionary<int, float> clientReloadAuraPendingDamage = new Dictionary<int, float>();
-
-        private readonly Dictionary<int, float> clientReloadAuraLastFlushAt = new Dictionary<int, float>();
-
-        private float clientReloadAuraIgniteLastSentAt = -999f;
-
-        private int clientHammerAuraFloor = int.MinValue;
-
-        private readonly Dictionary<int, float> clientHammerPendingDamage = new Dictionary<int, float>();
-
-        private readonly Dictionary<int, float> clientHammerLastFlushAt = new Dictionary<int, float>();
-
-        private float clientHammerGoopLastSentAt = -999f;
+        private readonly OrbitalsCompanionsDotState orbitalsCompanionsDotState = new OrbitalsCompanionsDotState();
 
         private static void ClientRatPackEatBulletPrefix(RatPackItem __instance, Projectile __0)
         {
@@ -636,15 +634,15 @@ namespace EtgMultiplayer
                 radius,
                 frameDamage,
                 __instance.damageTypes,
-                ref plugin.clientReloadAuraFloor,
-                plugin.clientReloadAuraPendingDamage,
-                plugin.clientReloadAuraLastFlushAt);
+                ref plugin.orbitalsCompanionsDotState.clientReloadAuraFloor,
+                plugin.orbitalsCompanionsDotState.clientReloadAuraPendingDamage,
+                plugin.orbitalsCompanionsDotState.clientReloadAuraLastFlushAt);
             if (hitAny && (__instance.IgnitesEnemies || frameDamage > 0f))
             {
                 owner.DidUnstealthyAction();
             }
             float now = Time.unscaledTime;
-            float elapsed = now - plugin.clientReloadAuraIgniteLastSentAt;
+            float elapsed = now - plugin.orbitalsCompanionsDotState.clientReloadAuraIgniteLastSentAt;
             if (MasteryHiddenFloorRules.ShouldSendClientAuraOnReloadIgniteRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
@@ -655,7 +653,7 @@ namespace EtgMultiplayer
                 elapsed,
                 0.4f))
             {
-                plugin.clientReloadAuraIgniteLastSentAt = now;
+                plugin.orbitalsCompanionsDotState.clientReloadAuraIgniteLastSentAt = now;
                 byte action = synergyActive ? AuraOnReloadIgniteSynergyTrapAction : AuraOnReloadIgniteTrapAction;
                 plugin.SendCustomEnvironmentTrapRequest(gun.PickupObjectId, owner.CenterPosition, action);
             }
@@ -929,13 +927,13 @@ namespace EtgMultiplayer
                     radius,
                     __instance.DamagePerSecond * BraveTime.DeltaTime,
                     CoreDamageTypes.Fire,
-                    ref plugin.clientHammerAuraFloor,
-                    plugin.clientHammerPendingDamage,
-                    plugin.clientHammerLastFlushAt);
+                    ref plugin.orbitalsCompanionsDotState.clientHammerAuraFloor,
+                    plugin.orbitalsCompanionsDotState.clientHammerPendingDamage,
+                    plugin.orbitalsCompanionsDotState.clientHammerLastFlushAt);
             }
             float goopRadius = __instance.FireGoopRadius * scale;
             float now = Time.unscaledTime;
-            float elapsed = now - plugin.clientHammerGoopLastSentAt;
+            float elapsed = now - plugin.orbitalsCompanionsDotState.clientHammerGoopLastSentAt;
             if (MasteryHiddenFloorRules.ShouldSendClientHammerOfDawnGoopRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
@@ -946,7 +944,7 @@ namespace EtgMultiplayer
                 elapsed,
                 0.15f))
             {
-                plugin.clientHammerGoopLastSentAt = now;
+                plugin.orbitalsCompanionsDotState.clientHammerGoopLastSentAt = now;
                 int encodedRadius = MasteryHiddenFloorRules.EncodeCompanionIgniteRadius(goopRadius);
                 plugin.SendCustomEnvironmentTrapRequest(encodedRadius, pos, HammerOfDawnFireGoopTrapAction);
             }
@@ -1012,12 +1010,12 @@ namespace EtgMultiplayer
 
         private void ClearMasteryOrbitalDotState()
         {
-            clientReloadAuraFloor = int.MinValue;
-            clientReloadAuraPendingDamage.Clear();
-            clientReloadAuraLastFlushAt.Clear();
-            clientHammerAuraFloor = int.MinValue;
-            clientHammerPendingDamage.Clear();
-            clientHammerLastFlushAt.Clear();
+            orbitalsCompanionsDotState.clientReloadAuraFloor = int.MinValue;
+            orbitalsCompanionsDotState.clientReloadAuraPendingDamage.Clear();
+            orbitalsCompanionsDotState.clientReloadAuraLastFlushAt.Clear();
+            orbitalsCompanionsDotState.clientHammerAuraFloor = int.MinValue;
+            orbitalsCompanionsDotState.clientHammerPendingDamage.Clear();
+            orbitalsCompanionsDotState.clientHammerLastFlushAt.Clear();
         }
     }
 }

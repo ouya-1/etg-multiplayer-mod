@@ -40,25 +40,29 @@ namespace EtgMultiplayer
             new Dictionary<int, VitalsEquipmentWire.Assembly>();
         private readonly Dictionary<uint, PendingProjectileContact> pendingProjectileContacts =
             new Dictionary<uint, PendingProjectileContact>();
-        private readonly List<uint> expiredProjectileContacts = new List<uint>();
+        private sealed class VitalsLocalState
+        {
+            public readonly List<uint> expiredProjectileContacts = new List<uint>();
+            // 因为"会话还没开"而没排队的接触包（裸包对端不认）。
+            public long pendingContactsDroppedNoSession;
+            public readonly List<int> selfEquipScratch = new List<int>();
+            public readonly List<int> selfEquipIds = new List<int>();
+            public string selfEquipCachedText = "";
+            public uint contactProjectileId;
+            public readonly VitalsEquipmentWire.EncodedText[] vitalsSendEquipment = new VitalsEquipmentWire.EncodedText[MaxPeers + 1];
+            public int vitalsReportPage, vitalsSnapshotPage;
+        }
+        private readonly VitalsLocalState vitalsLocalState = new VitalsLocalState();
         private const float ProjectileContactLifetime = 5f;
         private const float ProjectileContactRetrySeconds = 0.15f;
-        // 因为"会话还没开"而没排队的接触包（裸包对端不认）。
-        private long pendingContactsDroppedNoSession;
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
         private PlayerVitals localVitals = new PlayerVitals();
-        private readonly List<int> selfEquipScratch = new List<int>();
-        private readonly List<int> selfEquipIds = new List<int>();
-        private string selfEquipCachedText = "";
         private float vitalsSendTimer;
         private float vitalsBroadcastTimer;
         private uint vitalsRevision;
         private uint receivedVitalsRevision;
         private bool hasReceivedVitals;
-        private uint contactProjectileId;
         private long projectileContactsAccepted;
-        private readonly VitalsEquipmentWire.EncodedText[] vitalsSendEquipment = new VitalsEquipmentWire.EncodedText[MaxPeers + 1];
-        private int vitalsReportPage, vitalsSnapshotPage;
         private const int VitalsPagesPerTick = 2;
 
         private sealed class PlayerVitals
@@ -177,9 +181,9 @@ namespace EtgMultiplayer
                     return;
                 ProjectileContactObservation state = new ProjectileContactObservation();
                 state.id = id;
-                state.previous = plugin.contactProjectileId;
+                state.previous = plugin.vitalsLocalState.contactProjectileId;
                 __state = state;
-                plugin.contactProjectileId = id;
+                plugin.vitalsLocalState.contactProjectileId = id;
                 if (plugin.IsClient) plugin.localProjectileContacts.Add(id);
             }
 
@@ -195,7 +199,7 @@ namespace EtgMultiplayer
             public static Exception Finalizer(object __state, Exception __exception)
             {
                 ProjectileContactObservation state = __state as ProjectileContactObservation;
-                if (state != null && Instance != null) Instance.contactProjectileId = state.previous;
+                if (state != null && Instance != null) Instance.vitalsLocalState.contactProjectileId = state.previous;
                 return __exception;
             }
         }
@@ -209,7 +213,7 @@ namespace EtgMultiplayer
             PlayerDamageObservation state = new PlayerDamageObservation();
             state.health = health.GetCurrentHealth();
             state.armor = health.Armor;
-            state.projectile = contactProjectileId;
+            state.projectile = vitalsLocalState.contactProjectileId;
             observation = state;
             return true;
         }
@@ -235,7 +239,7 @@ namespace EtgMultiplayer
             ProjectileWire.WriteUInt32(packet, 8, id);
             PendingProjectileContact pending = new PendingProjectileContact();
             pending.packet = WrapWorldPacket(packet);
-            if (pending.packet == null) { pendingContactsDroppedNoSession++; return; }
+            if (pending.packet == null) { vitalsLocalState.pendingContactsDroppedNoSession++; return; }
             float now = Time.unscaledTime;
             pending.host = manualPeer;
             pending.epoch = sessionEpoch;
@@ -258,15 +262,15 @@ namespace EtgMultiplayer
                 if (!sessionStarted || pending.epoch != sessionEpoch || pending.floor != myFloor
                     || pending.binding != binding || !pending.host.Equals(manualPeer) || now >= pending.expiresAt)
                 {
-                    expiredProjectileContacts.Add(entry.Key);
+                    vitalsLocalState.expiredProjectileContacts.Add(entry.Key);
                     continue;
                 }
                 if (now < pending.nextSend || !TransportReady) continue;
                 pending.nextSend = now + ProjectileContactRetrySeconds;
                 SendTo(pending.packet, pending.host);
             }
-            foreach (uint id in expiredProjectileContacts) pendingProjectileContacts.Remove(id);
-            expiredProjectileContacts.Clear();
+            foreach (uint id in vitalsLocalState.expiredProjectileContacts) pendingProjectileContacts.Remove(id);
+            vitalsLocalState.expiredProjectileContacts.Clear();
         }
 
         private void HandleProjectileContact(byte[] packet, PeerHandle source)
@@ -363,12 +367,12 @@ namespace EtgMultiplayer
                 {
                     vitalsSendTimer = 0.2f;
                     byte[] packet = BuildVitalsReportPacket(mySlot);
-                    int pages = VitalsEquipmentWire.PageCount(vitalsSendEquipment[mySlot].Get(pickupWireMap, localVitals.equipText));
+                    int pages = VitalsEquipmentWire.PageCount(vitalsLocalState.vitalsSendEquipment[mySlot].Get(pickupWireMap, localVitals.equipText));
                     for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
                     {
                         byte[] pagePacket = sent == 0 ? packet : (byte[])packet.Clone();
-                        WriteVitalsNetworkRecord(pagePacket, 8, mySlot, localVitals, vitalsReportPage);
-                        vitalsReportPage = (vitalsReportPage + 1) % pages;
+                        WriteVitalsNetworkRecord(pagePacket, 8, mySlot, localVitals, vitalsLocalState.vitalsReportPage);
+                        vitalsLocalState.vitalsReportPage = (vitalsLocalState.vitalsReportPage + 1) % pages;
                         if (IsClient) SendWorldPacket(pagePacket, manualPeer);
                         else AcceptVitalsReport(0, pagePacket);
                     }
@@ -403,7 +407,7 @@ namespace EtgMultiplayer
             {
                 localVitals.equipText = equipment;
                 localVitals.equipmentRevision++;
-                vitalsReportPage = 0;
+                vitalsLocalState.vitalsReportPage = 0;
             }
             WriteVitalsNetworkRecord(packet, 8, slot, localVitals, 0);
             ProjectileWire.WriteSingle(packet, 8 + VitalsRecordSize, localDownAnchor.x);
@@ -502,7 +506,7 @@ namespace EtgMultiplayer
         private void WriteVitalsNetworkRecord(byte[] packet, int offset, int slot, PlayerVitals vitals, int page)
         {
             WriteVitalsCore(packet, offset, slot, vitals);
-            string wire = vitalsSendEquipment[slot].Get(pickupWireMap, vitals.equipText);
+            string wire = vitalsLocalState.vitalsSendEquipment[slot].Get(pickupWireMap, vitals.equipText);
             VitalsEquipmentWire.Write(packet, offset + VitalsCoreSize, wire,
                 wire == null ? 0u : vitals.equipmentRevision, page);
         }
@@ -563,7 +567,7 @@ namespace EtgMultiplayer
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
                 if (player == null || player.inventory == null) return null;
-                List<int> items = selfEquipScratch;
+                List<int> items = vitalsLocalState.selfEquipScratch;
                 items.Clear();
                 if (player.healthHaver != null && player.healthHaver.HasCrest)
                     items.Add(GlobalItemIds.CathedralCrest);
@@ -581,11 +585,11 @@ namespace EtgMultiplayer
                     if (player.passiveItems[i] != null && player.passiveItems[i].PickupObjectId > 0
                         && !items.Contains(player.passiveItems[i].PickupObjectId))
                         items.Add(player.passiveItems[i].PickupObjectId);
-                if (items.Count == selfEquipIds.Count)
+                if (items.Count == vitalsLocalState.selfEquipIds.Count)
                 {
                     int index = 0;
-                    while (index < items.Count && items[index] == selfEquipIds[index]) index++;
-                    if (index == items.Count) return selfEquipCachedText;
+                    while (index < items.Count && items[index] == vitalsLocalState.selfEquipIds[index]) index++;
+                    if (index == items.Count) return vitalsLocalState.selfEquipCachedText;
                 }
                 StringBuilder text = new StringBuilder();
                 for (int i = 0; i < items.Count; i++)
@@ -593,10 +597,10 @@ namespace EtgMultiplayer
                     if (text.Length > 0) text.Append(',');
                     text.Append(items[i].ToString(CultureInfo.InvariantCulture));
                 }
-                selfEquipCachedText = text.ToString();
-                selfEquipIds.Clear();
-                selfEquipIds.AddRange(items);
-                return selfEquipCachedText;
+                vitalsLocalState.selfEquipCachedText = text.ToString();
+                vitalsLocalState.selfEquipIds.Clear();
+                vitalsLocalState.selfEquipIds.AddRange(items);
+                return vitalsLocalState.selfEquipCachedText;
             }
             catch (Exception) { return null; }
         }
@@ -835,11 +839,11 @@ namespace EtgMultiplayer
         {
             int pages = 1;
             foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
-                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitalsSendEquipment[entry.Key].Get(pickupWireMap, entry.Value.equipText)));
+                pages = Math.Max(pages, VitalsEquipmentWire.PageCount(vitalsLocalState.vitalsSendEquipment[entry.Key].Get(pickupWireMap, entry.Value.equipText)));
             for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
             {
-                int page = vitalsSnapshotPage % pages;
-                vitalsSnapshotPage = (page + 1) % pages;
+                int page = vitalsLocalState.vitalsSnapshotPage % pages;
+                vitalsLocalState.vitalsSnapshotPage = (page + 1) % pages;
                 byte[] packet = new byte[12 + playerVitals.Count * VitalsRecordSize];
                 ProjectileWire.WriteUInt32(packet, 0, Magic);
                 packet[4] = MsgVitalsSnapshot;
@@ -849,7 +853,7 @@ namespace EtgMultiplayer
                 foreach (KeyValuePair<int, PlayerVitals> entry in playerVitals)
                 {
                     PlayerVitals vitals = entry.Value;
-                    int count = VitalsEquipmentWire.PageCount(vitalsSendEquipment[entry.Key].Get(pickupWireMap, vitals.equipText));
+                    int count = VitalsEquipmentWire.PageCount(vitalsLocalState.vitalsSendEquipment[entry.Key].Get(pickupWireMap, vitals.equipText));
                     WriteVitalsNetworkRecord(packet, 12 + index++ * VitalsRecordSize, entry.Key, vitals,
                         Math.Min(page, count - 1));
                 }
@@ -914,11 +918,11 @@ namespace EtgMultiplayer
             vitalsSnapshotIncoming.Clear();
             vitalsEquipment.Clear();
             localVitals = new PlayerVitals();
-            selfEquipScratch.Clear();
-            selfEquipIds.Clear();
-            selfEquipCachedText = "";
+            vitalsLocalState.selfEquipScratch.Clear();
+            vitalsLocalState.selfEquipIds.Clear();
+            vitalsLocalState.selfEquipCachedText = "";
             vitalsRevision = 0;
-            vitalsReportPage = vitalsSnapshotPage = 0;
+            vitalsLocalState.vitalsReportPage = vitalsLocalState.vitalsSnapshotPage = 0;
             hasReceivedVitals = false;
             hasPlayerArmorDropSequence = false;
             vitalsSendTimer = vitalsBroadcastTimer = 0f;

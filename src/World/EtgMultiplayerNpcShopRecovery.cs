@@ -104,11 +104,22 @@ namespace EtgMultiplayer
         private static readonly FieldInfo NpcShopInteractableTimer = AccessTools.Field(typeof(TalkDoerLite), "m_setInteractableTimer");
         private readonly Dictionary<BaseShopController, NpcShopRuntime> npcShopRuntimes =
             new Dictionary<BaseShopController, NpcShopRuntime>();
-        private Dungeon npcShopDungeon;
-        private NpcShopRecovery npcShopRestored;
-        private bool npcShopRebuilding, npcShopRecoverySetup;
+        private bool npcShopRebuilding;
         private int npcShopPurchasing;
-        private tk2dSpriteAnimator npcShopRestoringAnimator;
+
+        private sealed class NpcShopRecoveryState
+        {
+            internal Dungeon npcShopDungeon;
+            internal NpcShopRecovery npcShopRestored;
+            internal bool npcShopRecoverySetup;
+            internal tk2dSpriteAnimator npcShopRestoringAnimator;
+
+            internal UnityEngine.Random.State npcShopSavedRandomState;
+            internal System.Random npcShopSavedBraveRandom;
+            internal bool npcShopRandomSalted;
+        }
+
+        private readonly NpcShopRecoveryState npcShopRecoveryState = new NpcShopRecoveryState();
 
         partial void InstallNpcShopRecoveryHooks(Harmony harmony)
         {
@@ -177,34 +188,34 @@ namespace EtgMultiplayer
         private void RefreshNpcShopDungeon()
         {
             Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
-            if (npcShopDungeon == dungeon) return;
+            if (npcShopRecoveryState.npcShopDungeon == dungeon) return;
             npcShopRuntimes.Clear();
-            npcShopRestored = null;
-            npcShopDungeon = dungeon;
+            npcShopRecoveryState.npcShopRestored = null;
+            npcShopRecoveryState.npcShopDungeon = dungeon;
         }
 
         private void ResetNpcShopRecovery()
         {
             npcShopRuntimes.Clear();
-            npcShopRestored = null;
-            npcShopDungeon = null;
+            npcShopRecoveryState.npcShopRestored = null;
+            npcShopRecoveryState.npcShopDungeon = null;
         }
 
         private NpcShopRuntime BindNpcShop(BaseShopController shop)
         {
             RefreshNpcShopDungeon();
-            if (shop == null || npcShopDungeon == null || GameManager.Instance.IsFoyer
+            if (shop == null || npcShopRecoveryState.npcShopDungeon == null || GameManager.Instance.IsFoyer
                 || shop.baseShopType == BaseShopController.AdditionalShopType.FOYER_META
                 || !CurrentRecoveryScenes().Contains(shop.gameObject)) return null;
             NpcShopRuntime runtime;
             if (npcShopRuntimes.TryGetValue(shop, out runtime)) return runtime;
-            if (npcShopRestored == null && IsClient && clientRecoveryRequired && !clientRecoveryApplied && !clientHostResumeRequired
+            if (npcShopRecoveryState.npcShopRestored == null && IsClient && clientRecoveryRequired && !clientRecoveryApplied && !clientHostResumeRequired
                 && pendingClientJournal != null && pendingClientJournal.floor == myFloor)
-                npcShopRestored = pendingClientJournal.shop;
+                npcShopRecoveryState.npcShopRestored = pendingClientJournal.shop;
             runtime = new NpcShopRuntime { shop = shop };
             npcShopRuntimes.Add(shop, runtime);
-            if (npcShopRestored != null)
-                runtime.pending = npcShopRestored.shops.Find(saved => saved.kind == (byte)shop.baseShopType
+            if (npcShopRecoveryState.npcShopRestored != null)
+                runtime.pending = npcShopRecoveryState.npcShopRestored.shops.Find(saved => saved.kind == (byte)shop.baseShopType
                     && (saved.position - (Vector2)shop.transform.position).sqrMagnitude < 0.01f);
             return runtime;
         }
@@ -276,23 +287,20 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo BraveRandomGenField =
             AccessTools.Field(typeof(BraveRandom), "m_generationRandom");
-        private UnityEngine.Random.State npcShopSavedRandomState;
-        private System.Random npcShopSavedBraveRandom;
-        private bool npcShopRandomSalted;
 
         public static void NpcShopSetupPrefix(BaseShopController __instance, out bool __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            __state = plugin != null && plugin.npcShopRecoverySetup;
+            __state = plugin != null && plugin.npcShopRecoveryState.npcShopRecoverySetup;
             NpcShopRuntime runtime = plugin == null ? null : plugin.BindNpcShop(__instance);
             if (plugin != null)
             {
-                plugin.npcShopRecoverySetup = runtime != null && runtime.pending != null;
-                if (plugin.sessionStarted && !plugin.npcShopRebuilding && !plugin.npcShopRecoverySetup
-                    && !plugin.npcShopRandomSalted && __instance != null
+                plugin.npcShopRecoveryState.npcShopRecoverySetup = runtime != null && runtime.pending != null;
+                if (plugin.sessionStarted && !plugin.npcShopRebuilding && !plugin.npcShopRecoveryState.npcShopRecoverySetup
+                    && !plugin.npcShopRecoveryState.npcShopRandomSalted && __instance != null
                     && __instance.baseShopType != BaseShopController.AdditionalShopType.FOYER_META)
                 {
-                    plugin.npcShopSavedRandomState = UnityEngine.Random.state;
+                    plugin.npcShopRecoveryState.npcShopSavedRandomState = UnityEngine.Random.state;
                     int slotSalt = plugin.IsClient ? (plugin.mySlot + 1) * 7919 : 104729;
                     int pidSalt = plugin.participantId.GetHashCode();
                     int posSalt = Mathf.RoundToInt(__instance.transform.position.x * 31f)
@@ -304,10 +312,10 @@ namespace EtgMultiplayer
                     // UnityEngine.Random. Salt m_generationRandom per player/shop and restore in Finalizer.
                     if (BraveRandomGenField != null)
                     {
-                        plugin.npcShopSavedBraveRandom = BraveRandomGenField.GetValue(null) as System.Random;
+                        plugin.npcShopRecoveryState.npcShopSavedBraveRandom = BraveRandomGenField.GetValue(null) as System.Random;
                         BraveRandomGenField.SetValue(null, new System.Random(seed));
                     }
-                    plugin.npcShopRandomSalted = true;
+                    plugin.npcShopRecoveryState.npcShopRandomSalted = true;
                 }
             }
         }
@@ -317,15 +325,15 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null)
             {
-                if (plugin.npcShopRandomSalted)
+                if (plugin.npcShopRecoveryState.npcShopRandomSalted)
                 {
-                    UnityEngine.Random.state = plugin.npcShopSavedRandomState;
-                    if (BraveRandomGenField != null && plugin.npcShopSavedBraveRandom != null)
-                        BraveRandomGenField.SetValue(null, plugin.npcShopSavedBraveRandom);
-                    plugin.npcShopSavedBraveRandom = null;
-                    plugin.npcShopRandomSalted = false;
+                    UnityEngine.Random.state = plugin.npcShopRecoveryState.npcShopSavedRandomState;
+                    if (BraveRandomGenField != null && plugin.npcShopRecoveryState.npcShopSavedBraveRandom != null)
+                        BraveRandomGenField.SetValue(null, plugin.npcShopRecoveryState.npcShopSavedBraveRandom);
+                    plugin.npcShopRecoveryState.npcShopSavedBraveRandom = null;
+                    plugin.npcShopRecoveryState.npcShopRandomSalted = false;
                 }
-                plugin.npcShopRecoverySetup = __state;
+                plugin.npcShopRecoveryState.npcShopRecoverySetup = __state;
             }
         }
 
@@ -383,7 +391,7 @@ namespace EtgMultiplayer
 
         public static void NpcShopAnimationPlay(tk2dSpriteAnimator __instance, ref bool __3)
         {
-            if (Instance != null && Instance.npcShopRestoringAnimator == __instance) __3 = true;
+            if (Instance != null && Instance.npcShopRecoveryState.npcShopRestoringAnimator == __instance) __3 = true;
         }
 
         public static IEnumerable<CodeInstruction> NpcShopStartTranspiler(IEnumerable<CodeInstruction> original)
@@ -441,7 +449,7 @@ namespace EtgMultiplayer
 
         public static bool NpcShopRebuildNativeEffect()
         {
-            return Instance == null || (!Instance.npcShopRebuilding && !Instance.npcShopRecoverySetup);
+            return Instance == null || (!Instance.npcShopRebuilding && !Instance.npcShopRecoveryState.npcShopRecoverySetup);
         }
 
         public static IEnumerable<CodeInstruction> NpcShopPurchaseTranspiler(IEnumerable<CodeInstruction> original)
@@ -587,8 +595,8 @@ namespace EtgMultiplayer
                 if (runtime.pending != null)
                 {
                     saved.shops.Add(runtime.pending);
-                    NpcShopState init = npcShopRestored != null && npcShopRestored.initial != null
-                        ? npcShopRestored.initial.Find(value => value != null
+                    NpcShopState init = npcShopRecoveryState.npcShopRestored != null && npcShopRecoveryState.npcShopRestored.initial != null
+                        ? npcShopRecoveryState.npcShopRestored.initial.Find(value => value != null
                             && value.kind == runtime.pending.kind && value.position == runtime.pending.position)
                         : null;
                     if (init == null) init = runtime.initial;
@@ -620,7 +628,7 @@ namespace EtgMultiplayer
             NpcShopRecovery saved = restore.snapshot.shop;
             if (saved == null) return;
             RefreshNpcShopDungeon();
-            npcShopRestored = saved;
+            npcShopRecoveryState.npcShopRestored = saved;
             foreach (BaseShopController shop in Resources.FindObjectsOfTypeAll<BaseShopController>())
             {
                 NpcShopRuntime runtime = BindNpcShop(shop);
@@ -647,9 +655,9 @@ namespace EtgMultiplayer
                 if (room != null) room.DeregisterInteractable(item);
                 GameUIRoot.Instance.DeregisterDefaultLabel(item.transform);
             }
-            if (ReferenceEquals(npcShopRestored, restore.snapshot.shop))
+            if (ReferenceEquals(npcShopRecoveryState.npcShopRestored, restore.snapshot.shop))
             {
-                npcShopRestored = null;
+                npcShopRecoveryState.npcShopRestored = null;
                 foreach (NpcShopRuntime runtime in npcShopRuntimes.Values) runtime.pending = null;
             }
         }
@@ -657,7 +665,7 @@ namespace EtgMultiplayer
         private void RestoreNpcShopCheckpointFloor()
         {
             RefreshNpcShopDungeon();
-            npcShopRestored = null;
+            npcShopRecoveryState.npcShopRestored = null;
             MidGameStaticShopData native = BaseShopController.GetStaticShopDataForMidGameSave();
             foreach (NpcShopRuntime runtime in npcShopRuntimes.Values)
             {
@@ -831,7 +839,7 @@ namespace EtgMultiplayer
             keeper.SuppressRoomEnterExitEvents = saved.suppressEvents;
             keeper.ForceNonInteractable = saved.forceNonInteractable;
             NpcShopInteractableTimer.SetValue(keeper, saved.interactableTimer);
-            npcShopRestoringAnimator = keeper.spriteAnimator;
+            npcShopRecoveryState.npcShopRestoringAnimator = keeper.spriteAnimator;
             try
             {
                 if (shop.cat != null)
@@ -874,7 +882,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            finally { npcShopRestoringAnimator = null; }
+            finally { npcShopRecoveryState.npcShopRestoringAnimator = null; }
         }
 
         public static void NpcShopFsmEnabled(PlayMakerFSM __instance)
@@ -900,10 +908,10 @@ namespace EtgMultiplayer
                 variables.FindFsmString("PurchaseChatKey").Value = saved.bello.purchaseChat;
                 variables.FindFsmString("TalkAnimName").Value = saved.bello.talkAnimation;
                 EtgMultiplayerPlugin plugin = Instance;
-                tk2dSpriteAnimator previous = plugin.npcShopRestoringAnimator;
-                plugin.npcShopRestoringAnimator = keeper.spriteAnimator;
+                tk2dSpriteAnimator previous = plugin.npcShopRecoveryState.npcShopRestoringAnimator;
+                plugin.npcShopRecoveryState.npcShopRestoringAnimator = keeper.spriteAnimator;
                 try { if (__instance.enabled) __instance.Fsm.SetState("Idlin"); }
-                finally { plugin.npcShopRestoringAnimator = previous; }
+                finally { plugin.npcShopRecoveryState.npcShopRestoringAnimator = previous; }
             }
             else if (__instance.enabled
                 && Array.Exists(__instance.FsmStates, state => state.Name == "Idle")) __instance.Fsm.SetState("Idle");

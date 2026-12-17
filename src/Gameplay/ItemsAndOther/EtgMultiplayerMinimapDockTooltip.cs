@@ -36,23 +36,28 @@ namespace EtgMultiplayer
         private static float[] minimapDockHoverScratchX = new float[32];
         private static float[] minimapDockHoverScratchY = new float[32];
 
-        private PassiveItem minimapDockTooltipItem;
-        private int minimapDockTooltipSignature = -1;
-        private DropInfoRow minimapDockTooltipRow;
-        private DropInfoVisualModel minimapDockTooltipVisual;
-        private DropInfoVisualLayout minimapDockTooltipLayout;
-        private readonly List<DropInfoHeaderBadgeRect> minimapDockTooltipHeaderBadges =
+        private sealed class MinimapDockTooltipDisplayState
+        {
+            internal PassiveItem minimapDockTooltipItem;
+            internal int minimapDockTooltipSignature = -1;
+            internal DropInfoRow minimapDockTooltipRow;
+            internal DropInfoVisualModel minimapDockTooltipVisual;
+            internal DropInfoVisualLayout minimapDockTooltipLayout;
+            internal readonly List<DropInfoHeaderBadgeRect> minimapDockTooltipHeaderBadges =
             new List<DropInfoHeaderBadgeRect>();
-        private float minimapDockTooltipHeaderWidth = -1f;
-        private float minimapDockTooltipHeaderScale = -1f;
-        private float minimapDockTooltipHeaderNameHeight;
-        private float minimapDockTooltipHeaderBadgesHeight;
-        private string minimapDockTooltipHeaderDisplayName = "";
+            internal float minimapDockTooltipHeaderWidth = -1f;
+            internal float minimapDockTooltipHeaderScale = -1f;
+            internal float minimapDockTooltipHeaderNameHeight;
+            internal float minimapDockTooltipHeaderBadgesHeight;
+            internal string minimapDockTooltipHeaderDisplayName = "";
+            internal tk2dSpriteCollectionData minimapDockTooltipIconCollection;
+            internal int minimapDockTooltipIconSpriteId = -1;
+            internal SettlementIcon minimapDockTooltipIcon;
+            internal bool minimapDockTooltipIconResolved;
+        }
 
-        private tk2dSpriteCollectionData minimapDockTooltipIconCollection;
-        private int minimapDockTooltipIconSpriteId = -1;
-        private SettlementIcon minimapDockTooltipIcon;
-        private bool minimapDockTooltipIconResolved;
+        private readonly MinimapDockTooltipDisplayState minimapDockTooltipDisplayState = new MinimapDockTooltipDisplayState();
+
 
         private static void SuppressMinimapDockHoverThisFrame()
         {
@@ -76,27 +81,27 @@ namespace EtgMultiplayer
 
         private void ClearMinimapDockTooltipCache()
         {
-            minimapDockTooltipItem = null;
-            minimapDockTooltipSignature = -1;
-            minimapDockTooltipRow = null;
-            minimapDockTooltipVisual = null;
-            minimapDockTooltipLayout = null;
-            minimapDockTooltipHeaderBadges.Clear();
-            minimapDockTooltipHeaderWidth = -1f;
-            minimapDockTooltipHeaderScale = -1f;
-            minimapDockTooltipHeaderNameHeight = 0f;
-            minimapDockTooltipHeaderBadgesHeight = 0f;
-            minimapDockTooltipHeaderDisplayName = "";
+            minimapDockTooltipDisplayState.minimapDockTooltipItem = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipSignature = -1;
+            minimapDockTooltipDisplayState.minimapDockTooltipRow = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipVisual = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipLayout = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges.Clear();
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderWidth = -1f;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderScale = -1f;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderNameHeight = 0f;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadgesHeight = 0f;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderDisplayName = "";
             ClearMinimapDockTooltipIcon();
         }
 
         private void ClearMinimapDockTooltipIcon()
         {
-            DestroySettlementTexture(minimapDockTooltipIcon);
-            minimapDockTooltipIcon = null;
-            minimapDockTooltipIconCollection = null;
-            minimapDockTooltipIconSpriteId = -1;
-            minimapDockTooltipIconResolved = false;
+            DestroySettlementTexture(minimapDockTooltipDisplayState.minimapDockTooltipIcon);
+            minimapDockTooltipDisplayState.minimapDockTooltipIcon = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipIconCollection = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipIconSpriteId = -1;
+            minimapDockTooltipDisplayState.minimapDockTooltipIconResolved = false;
         }
 
         private static bool IsMinimapDockTooltipBlocked()
@@ -337,8 +342,8 @@ namespace EtgMultiplayer
                 || !IsHoveredDockItemStillPresent())
             {
                 ClearMinimapDockHoverState();
-                if (minimapDockTooltipItem != null || minimapDockTooltipIcon != null
-                    || minimapDockTooltipIconResolved || minimapDockTooltipIconCollection != null)
+                if (minimapDockTooltipDisplayState.minimapDockTooltipItem != null || minimapDockTooltipDisplayState.minimapDockTooltipIcon != null
+                    || minimapDockTooltipDisplayState.minimapDockTooltipIconResolved || minimapDockTooltipDisplayState.minimapDockTooltipIconCollection != null)
                     ClearMinimapDockTooltipCache();
                 return;
             }
@@ -379,21 +384,21 @@ namespace EtgMultiplayer
             float textWidth = Mathf.Max(40f, width - pad * 2f - iconSize - iconGap);
 
             SyncMinimapDockTooltipData(item, sprite, owner, canDrop, textWidth, scale);
-            if (minimapDockTooltipRow == null || minimapDockTooltipVisual == null) return;
+            if (minimapDockTooltipDisplayState.minimapDockTooltipRow == null || minimapDockTooltipDisplayState.minimapDockTooltipVisual == null) return;
 
             SyncMinimapDockTooltipHeader(textWidth, scale);
 
-            float badgesGap = minimapDockTooltipHeaderBadges.Count > 0 ? 4f * scale : 0f;
-            float headerTextHeight = minimapDockTooltipHeaderNameHeight + badgesGap + minimapDockTooltipHeaderBadgesHeight;
+            float badgesGap = minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges.Count > 0 ? 4f * scale : 0f;
+            float headerTextHeight = minimapDockTooltipDisplayState.minimapDockTooltipHeaderNameHeight + badgesGap + minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadgesHeight;
             float headerContentHeight = Mathf.Max(iconSize, headerTextHeight);
             float headerBottomPad = 8f * scale;
             float headerBandHeight = pad + headerContentHeight + headerBottomPad;
 
             float fullWidth = Mathf.Max(40f, width - pad * 2f);
-            if (minimapDockTooltipLayout == null || !minimapDockTooltipLayout.Fits(fullWidth, scale))
-                minimapDockTooltipLayout = BuildDropInfoVisualLayout(minimapDockTooltipVisual, fullWidth, scale);
+            if (minimapDockTooltipDisplayState.minimapDockTooltipLayout == null || !minimapDockTooltipDisplayState.minimapDockTooltipLayout.Fits(fullWidth, scale))
+                minimapDockTooltipDisplayState.minimapDockTooltipLayout = BuildDropInfoVisualLayout(minimapDockTooltipDisplayState.minimapDockTooltipVisual, fullWidth, scale);
 
-            float bodyTotal = minimapDockTooltipLayout != null ? minimapDockTooltipLayout.totalHeight : 0f;
+            float bodyTotal = minimapDockTooltipDisplayState.minimapDockTooltipLayout != null ? minimapDockTooltipDisplayState.minimapDockTooltipLayout.totalHeight : 0f;
             float bodyTopGap = bodyTotal > 0f ? 8f * scale : 0f;
             float rawHeight = bodyTotal > 0f
                 ? headerBandHeight + unit + bodyTopGap + bodyTotal + pad + 2f * scale
@@ -445,22 +450,22 @@ namespace EtgMultiplayer
                 float iconTop = panel.y + pad + Mathf.Max(0f, (headerContentHeight - iconSize) * 0.5f);
                 Rect iconSlot = new Rect(panel.x + pad, iconTop, iconSize, iconSize);
                 UiTheme.Fill(iconSlot, UiTheme.Backdrop);
-                UiTheme.Frame(iconSlot, UiTheme.WithAlpha(minimapDockTooltipRow.qualityColor, 0.85f), unit);
+                UiTheme.Frame(iconSlot, UiTheme.WithAlpha(minimapDockTooltipDisplayState.minimapDockTooltipRow.qualityColor, 0.85f), unit);
                 float inset = 3f * scale;
-                DrawMinimapDockTooltipIcon(minimapDockTooltipRow, new Rect(iconSlot.x + inset, iconSlot.y + inset,
+                DrawMinimapDockTooltipIcon(minimapDockTooltipDisplayState.minimapDockTooltipRow, new Rect(iconSlot.x + inset, iconSlot.y + inset,
                     Mathf.Max(4f, iconSlot.width - inset * 2f),
                     Mathf.Max(4f, iconSlot.height - inset * 2f)));
 
                 // 物品名称 + 品质/类型/状态徽章
                 float textX = iconSlot.xMax + iconGap;
                 float textTop = panel.y + pad + Mathf.Max(0f, (headerContentHeight - headerTextHeight) * 0.5f);
-                dropInfoNameStyle.normal.textColor = minimapDockTooltipRow.qualityColor;
-                UiSkin.ShadowLabel(new Rect(textX, textTop, textWidth, minimapDockTooltipHeaderNameHeight),
-                    minimapDockTooltipHeaderDisplayName, dropInfoNameStyle);
-                DrawMinimapDockTooltipHeaderBadges(textX, textTop + minimapDockTooltipHeaderNameHeight + badgesGap, unit);
+                dropInfoNameStyle.normal.textColor = minimapDockTooltipDisplayState.minimapDockTooltipRow.qualityColor;
+                UiSkin.ShadowLabel(new Rect(textX, textTop, textWidth, minimapDockTooltipDisplayState.minimapDockTooltipHeaderNameHeight),
+                    minimapDockTooltipDisplayState.minimapDockTooltipHeaderDisplayName, dropInfoNameStyle);
+                DrawMinimapDockTooltipHeaderBadges(textX, textTop + minimapDockTooltipDisplayState.minimapDockTooltipHeaderNameHeight + badgesGap, unit);
 
                 // 正文（用非交互的 GUI.BeginGroup 裁切，绝不接管鼠标或滚轮）
-                if (bodyTotal > 0f && minimapDockTooltipLayout != null)
+                if (bodyTotal > 0f && minimapDockTooltipDisplayState.minimapDockTooltipLayout != null)
                 {
                     float viewportTop = panel.y + headerBandHeight + unit + bodyTopGap;
                     float cueReserve = overflowCueHeight > 0f ? overflowCueHeight + 2f * scale : 0f;
@@ -471,7 +476,7 @@ namespace EtgMultiplayer
                         GUI.BeginGroup(viewport);
                         try
                         {
-                            DrawDropInfoVisualBody(minimapDockTooltipVisual, minimapDockTooltipLayout, scale);
+                            DrawDropInfoVisualBody(minimapDockTooltipDisplayState.minimapDockTooltipVisual, minimapDockTooltipDisplayState.minimapDockTooltipLayout, scale);
                         }
                         finally
                         {
@@ -526,24 +531,24 @@ namespace EtgMultiplayer
             bool canDrop, float textWidth, float scale)
         {
             int signature = ComputeMinimapDockTooltipSignature(item, owner, canDrop);
-            if (minimapDockTooltipItem == item && minimapDockTooltipSignature == signature
-                && minimapDockTooltipRow != null && minimapDockTooltipVisual != null)
+            if (minimapDockTooltipDisplayState.minimapDockTooltipItem == item && minimapDockTooltipDisplayState.minimapDockTooltipSignature == signature
+                && minimapDockTooltipDisplayState.minimapDockTooltipRow != null && minimapDockTooltipDisplayState.minimapDockTooltipVisual != null)
                 return;
 
-            minimapDockTooltipItem = item;
-            minimapDockTooltipSignature = signature;
-            minimapDockTooltipRow = BuildMinimapDockTooltipRow(item, sprite, textWidth, scale);
-            minimapDockTooltipVisual = BuildDropInfoVisual(minimapDockTooltipRow);
-            if (!canDrop && minimapDockTooltipVisual != null)
+            minimapDockTooltipDisplayState.minimapDockTooltipItem = item;
+            minimapDockTooltipDisplayState.minimapDockTooltipSignature = signature;
+            minimapDockTooltipDisplayState.minimapDockTooltipRow = BuildMinimapDockTooltipRow(item, sprite, textWidth, scale);
+            minimapDockTooltipDisplayState.minimapDockTooltipVisual = BuildDropInfoVisual(minimapDockTooltipDisplayState.minimapDockTooltipRow);
+            if (!canDrop && minimapDockTooltipDisplayState.minimapDockTooltipVisual != null)
             {
                 DropInfoBadge lockedBadge = new DropInfoBadge();
                 lockedBadge.text = MenuText("Undroppable", "不可丢弃");
                 lockedBadge.tone = DropInfoBadgeTone.Muted;
-                minimapDockTooltipVisual.badges.Add(lockedBadge);
+                minimapDockTooltipDisplayState.minimapDockTooltipVisual.badges.Add(lockedBadge);
             }
-            minimapDockTooltipLayout = null;
-            minimapDockTooltipHeaderWidth = -1f;
-            minimapDockTooltipHeaderScale = -1f;
+            minimapDockTooltipDisplayState.minimapDockTooltipLayout = null;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderWidth = -1f;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderScale = -1f;
         }
 
         private DropInfoRow BuildMinimapDockTooltipRow(PassiveItem item, tk2dSprite sprite,
@@ -589,30 +594,30 @@ namespace EtgMultiplayer
 
         private void SyncMinimapDockTooltipHeader(float textWidth, float scale)
         {
-            if (minimapDockTooltipRow == null || minimapDockTooltipVisual == null) return;
-            if (Mathf.Abs(minimapDockTooltipHeaderWidth - textWidth) < 0.5f
-                && Mathf.Abs(minimapDockTooltipHeaderScale - scale) < 0.001f)
+            if (minimapDockTooltipDisplayState.minimapDockTooltipRow == null || minimapDockTooltipDisplayState.minimapDockTooltipVisual == null) return;
+            if (Mathf.Abs(minimapDockTooltipDisplayState.minimapDockTooltipHeaderWidth - textWidth) < 0.5f
+                && Mathf.Abs(minimapDockTooltipDisplayState.minimapDockTooltipHeaderScale - scale) < 0.001f)
                 return;
 
-            minimapDockTooltipHeaderWidth = textWidth;
-            minimapDockTooltipHeaderScale = scale;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderWidth = textWidth;
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderScale = scale;
 
             float twoLineMax = DropInfoLineHeight(dropInfoNameStyle) * 2f + 2f * scale;
-            minimapDockTooltipHeaderDisplayName = FitDropInfoMultiline(
-                minimapDockTooltipRow.fullName, textWidth, twoLineMax);
-            minimapDockTooltipHeaderNameHeight = DropInfoTextHeight(
-                dropInfoNameStyle, minimapDockTooltipHeaderDisplayName, textWidth);
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderDisplayName = FitDropInfoMultiline(
+                minimapDockTooltipDisplayState.minimapDockTooltipRow.fullName, textWidth, twoLineMax);
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderNameHeight = DropInfoTextHeight(
+                dropInfoNameStyle, minimapDockTooltipDisplayState.minimapDockTooltipHeaderDisplayName, textWidth);
 
-            minimapDockTooltipHeaderBadges.Clear();
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges.Clear();
             float chipPadX = 6f * scale;
             float chipGapX = 4f * scale;
             float chipGapY = 3f * scale;
             float chipHeight = DropInfoLineHeight(dropInfoBadgeStyle) + 2f * scale;
             float cursorX = 0f;
             float cursorY = 0f;
-            for (int i = 0; i < minimapDockTooltipVisual.badges.Count; i++)
+            for (int i = 0; i < minimapDockTooltipDisplayState.minimapDockTooltipVisual.badges.Count; i++)
             {
-                DropInfoBadge badge = minimapDockTooltipVisual.badges[i];
+                DropInfoBadge badge = minimapDockTooltipDisplayState.minimapDockTooltipVisual.badges[i];
                 float chipWidth = Mathf.Min(textWidth,
                     MeasureDropInfoWidth(dropInfoBadgeStyle, badge.text) + chipPadX * 2f);
                 if (cursorX > 0f && cursorX + chipWidth > textWidth + 0.5f)
@@ -626,22 +631,22 @@ namespace EtgMultiplayer
                 placement.width = chipWidth;
                 placement.height = chipHeight;
                 placement.badge = badge;
-                minimapDockTooltipHeaderBadges.Add(placement);
+                minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges.Add(placement);
                 cursorX += chipWidth + chipGapX;
             }
-            minimapDockTooltipHeaderBadgesHeight = minimapDockTooltipHeaderBadges.Count > 0
+            minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadgesHeight = minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges.Count > 0
                 ? cursorY + chipHeight : 0f;
         }
 
         private void DrawMinimapDockTooltipHeaderBadges(float startX, float startY, float unit)
         {
-            if (minimapDockTooltipRow == null) return;
-            for (int i = 0; i < minimapDockTooltipHeaderBadges.Count; i++)
+            if (minimapDockTooltipDisplayState.minimapDockTooltipRow == null) return;
+            for (int i = 0; i < minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges.Count; i++)
             {
-                DropInfoHeaderBadgeRect item = minimapDockTooltipHeaderBadges[i];
+                DropInfoHeaderBadgeRect item = minimapDockTooltipDisplayState.minimapDockTooltipHeaderBadges[i];
                 Rect rect = new Rect(startX + item.x, startY + item.y, item.width, item.height);
                 Color fill, border, ink;
-                DropInfoBadgeColors(item.badge.tone, minimapDockTooltipRow.qualityColor, out fill, out border, out ink);
+                DropInfoBadgeColors(item.badge.tone, minimapDockTooltipDisplayState.minimapDockTooltipRow.qualityColor, out fill, out border, out ink);
                 UiTheme.Fill(rect, fill);
                 UiTheme.Frame(rect, border, unit);
                 dropInfoBadgeStyle.normal.textColor = ink;
@@ -682,32 +687,32 @@ namespace EtgMultiplayer
 
         private void PrewarmMinimapDockTooltipIcon(tk2dSpriteCollectionData collection, int spriteId)
         {
-            if (minimapDockTooltipIconCollection != collection
-                || minimapDockTooltipIconSpriteId != spriteId)
+            if (minimapDockTooltipDisplayState.minimapDockTooltipIconCollection != collection
+                || minimapDockTooltipDisplayState.minimapDockTooltipIconSpriteId != spriteId)
             {
                 ClearMinimapDockTooltipIcon();
-                minimapDockTooltipIconCollection = collection;
-                minimapDockTooltipIconSpriteId = spriteId;
+                minimapDockTooltipDisplayState.minimapDockTooltipIconCollection = collection;
+                minimapDockTooltipDisplayState.minimapDockTooltipIconSpriteId = spriteId;
             }
-            if (minimapDockTooltipIconResolved) return;
+            if (minimapDockTooltipDisplayState.minimapDockTooltipIconResolved) return;
             try
             {
-                minimapDockTooltipIcon = collection != null && spriteId >= 0
+                minimapDockTooltipDisplayState.minimapDockTooltipIcon = collection != null && spriteId >= 0
                     ? ResolveCollectionIcon(collection, spriteId) : null;
             }
             catch (Exception)
             {
-                minimapDockTooltipIcon = null;
+                minimapDockTooltipDisplayState.minimapDockTooltipIcon = null;
             }
-            minimapDockTooltipIconResolved = true;
+            minimapDockTooltipDisplayState.minimapDockTooltipIconResolved = true;
         }
 
         private SettlementIcon MinimapDockTooltipIcon(DropInfoRow row)
         {
-            if (minimapDockTooltipIconResolved
-                && minimapDockTooltipIconCollection == row.collection
-                && minimapDockTooltipIconSpriteId == row.spriteId)
-                return minimapDockTooltipIcon;
+            if (minimapDockTooltipDisplayState.minimapDockTooltipIconResolved
+                && minimapDockTooltipDisplayState.minimapDockTooltipIconCollection == row.collection
+                && minimapDockTooltipDisplayState.minimapDockTooltipIconSpriteId == row.spriteId)
+                return minimapDockTooltipDisplayState.minimapDockTooltipIcon;
             return null;
         }
     }

@@ -146,13 +146,19 @@ namespace EtgMultiplayer
         private bool pickupHighlightManual;                  // true = 由切换键指定（否则自动取最近）
         private int pickupHighlightSelectedId;               // 手动模式下记住目标的 InstanceID
 
-        private long pickupHighlightApplied, pickupHighlightRestored, pickupHighlightCreated,
-            pickupHighlightForeign, pickupHighlightMissing, pickupHighlightDisabled,
-            pickupHighlightLeftNative, pickupHighlightReasserted, pickupHighlightCycles;
-        private long pickupHighlightScans, pickupHighlightHitPeak, pickupHighlightDebrisSeen;
-        private long pickupHighlightOnLogs, pickupHighlightOffLogs;
-        private float pickupHighlightLogAt;
-        private float pickupHighlightScanAt;
+        private sealed class PickupHighlightLocalState
+        {
+            public long pickupHighlightRestored, pickupHighlightCreated, pickupHighlightForeign,
+                pickupHighlightMissing, pickupHighlightDisabled, pickupHighlightLeftNative, pickupHighlightReasserted;
+            public long pickupHighlightHitPeak;
+            public long pickupHighlightOnLogs, pickupHighlightOffLogs;
+            public float pickupHighlightLogAt;
+            public float pickupHighlightScanAt;
+            public int pickupHighlightLastMissingId;
+        }
+        private readonly PickupHighlightLocalState pickupHighlightLocalState = new PickupHighlightLocalState();
+        private long pickupHighlightApplied, pickupHighlightCycles;
+        private long pickupHighlightScans, pickupHighlightDebrisSeen;
 
         private void TickPickupHighlight()
         {
@@ -166,7 +172,7 @@ namespace EtgMultiplayer
             if (outlinesDisabled)
             {
                 // 计数器语义：被调试开关收回的次数（也让窗口行的 `disabled=` 有读数可查）。
-                if (pickupHighlight != null) pickupHighlightDisabled++;
+                if (pickupHighlight != null) pickupHighlightLocalState.pickupHighlightDisabled++;
                 ReleasePickupHighlight("disabled");
             }
 
@@ -183,9 +189,9 @@ namespace EtgMultiplayer
                 return;
             }
 
-            if (now >= pickupHighlightScanAt)
+            if (now >= pickupHighlightLocalState.pickupHighlightScanAt)
             {
-                pickupHighlightScanAt = now + PickupHighlightScanInterval;
+                pickupHighlightLocalState.pickupHighlightScanAt = now + PickupHighlightScanInterval;
                 CollectPickupHighlightCandidates(position, GameManager.Instance.PrimaryPlayer.CurrentRoom);
                 ResolvePickupHighlightSelection();
             }
@@ -235,7 +241,7 @@ namespace EtgMultiplayer
             // 最近优先 + 同距按 InstanceID：自动模式取 [0]，切换键按这个顺序轮换。
             pickupHighlightCandidates.Sort(PickupHighlightCandidateOrder);
             int count = pickupHighlightCandidates.Count;
-            if (count > pickupHighlightHitPeak) pickupHighlightHitPeak = count;
+            if (count > pickupHighlightLocalState.pickupHighlightHitPeak) pickupHighlightLocalState.pickupHighlightHitPeak = count;
         }
 
         // 选中项解析（每次扫描后一次）：自动 = 最近；手动 = 记住的那件（还在候选里就保持，不在就回自动）。
@@ -306,7 +312,6 @@ namespace EtgMultiplayer
             return Input.GetKeyDown(PickupCycleKey);
         }
 
-        private int pickupHighlightLastMissingId;
 
         // 描边只服务"选中"那一件：选中变了 ⇒ 先把上一件还回去，再给新的一件上白。
         private void SyncPickupOutline(Vector2 position)
@@ -316,19 +321,19 @@ namespace EtgMultiplayer
             if (pickupHighlight != null
                 && (!haveSelection || pickupHighlight.candidateId != selected.instanceId))
                 ReleasePickupHighlight(haveSelection ? "switch" : "left");
-            if (!haveSelection) { pickupHighlightLastMissingId = 0; return; }
+            if (!haveSelection) { pickupHighlightLocalState.pickupHighlightLastMissingId = 0; return; }
             if (pickupHighlight == null)
             {
                 if (!PickupHighlightDrawn(selected.sprite))
                 {
-                    if (pickupHighlightLastMissingId != selected.instanceId)
+                    if (pickupHighlightLocalState.pickupHighlightLastMissingId != selected.instanceId)
                     {
-                        pickupHighlightLastMissingId = selected.instanceId;
-                        pickupHighlightMissing++;
+                        pickupHighlightLocalState.pickupHighlightLastMissingId = selected.instanceId;
+                        pickupHighlightLocalState.pickupHighlightMissing++;
                     }
                     return;
                 }
-                pickupHighlightLastMissingId = 0;
+                pickupHighlightLocalState.pickupHighlightLastMissingId = 0;
                 BeginPickupHighlight(selected, Mathf.Sqrt(selected.distanceSquared));
             }
             // 奖励台/商店的展示 sprite 还没画出来时**不描边也不补边**，别在一件看不见的东西上建材质。
@@ -342,7 +347,7 @@ namespace EtgMultiplayer
             tk2dBaseSprite sprite = candidate.sprite;
             if (!PickupHighlightDrawn(sprite))
             {
-                pickupHighlightMissing++;
+                pickupHighlightLocalState.pickupHighlightMissing++;
                 return;
             }
             Material material;
@@ -359,15 +364,15 @@ namespace EtgMultiplayer
                     owned = true;
                     if (material == null)
                     {
-                        pickupHighlightMissing++;
+                        pickupHighlightLocalState.pickupHighlightMissing++;
                         return;
                     }
-                    pickupHighlightCreated++;
+                    pickupHighlightLocalState.pickupHighlightCreated++;
                 }
             }
             catch (Exception e)
             {
-                pickupHighlightMissing++;
+                pickupHighlightLocalState.pickupHighlightMissing++;
                 LogBoth("PICKUP-HIGHLIGHT create failed id=" + PickupHighlightId(pickup) + " err=" + e.Message);
                 return;
             }
@@ -403,13 +408,13 @@ namespace EtgMultiplayer
                     current = SpriteOutlineManager.GetOutlineMaterial(binding.sprite);
                     if (current == null)
                     {
-                        pickupHighlightMissing++;
+                        pickupHighlightLocalState.pickupHighlightMissing++;
                         return;
                     }
                     binding.material = current;
                     binding.owned = true;
                     binding.savedCutoff = 0f;
-                    pickupHighlightCreated++;
+                    pickupHighlightLocalState.pickupHighlightCreated++;
                 }
                 else if (current != binding.material)
                 {
@@ -421,11 +426,11 @@ namespace EtgMultiplayer
                 }
                 // 每帧重写是有意的：双方写的是同一个属性，逐帧重写保证"谁最后写都收敛到白"。
                 WritePickupOutlineWhite(binding);
-                pickupHighlightReasserted++;
+                pickupHighlightLocalState.pickupHighlightReasserted++;
             }
             catch (Exception)
             {
-                pickupHighlightMissing++;
+                pickupHighlightLocalState.pickupHighlightMissing++;
             }
         }
 
@@ -450,7 +455,7 @@ namespace EtgMultiplayer
                 {
                     // 掉落物（连同描边子物体）已经销毁：我们自己建的材质实例要销毁，否则泄漏。
                     if (binding.owned && binding.material != null) UnityEngine.Object.Destroy(binding.material);
-                    pickupHighlightRestored++;
+                    pickupHighlightLocalState.pickupHighlightRestored++;
                     LogPickupHighlightOff(binding, "gone", reason);
                     return;
                 }
@@ -458,7 +463,7 @@ namespace EtgMultiplayer
                 if (current != binding.material)
                 {
                     // 描边已被原生换成新的一条 ⇒ 当前这条不归我们管，什么都不做（只动自己建的）。
-                    pickupHighlightForeign++;
+                    pickupHighlightLocalState.pickupHighlightForeign++;
                     LogPickupHighlightOff(binding, "foreign", reason);
                     return;
                 }
@@ -468,7 +473,7 @@ namespace EtgMultiplayer
                 {
                     // 原生此刻自己就想把它点亮（它在房间的未注册可交互表里、且玩家在它 1f 内）⇒
                     // 把颜色写回黑会盖掉原生刚写的白，玩家站在物件上却看到黑边。这种时刻只放弃所有权。
-                    pickupHighlightLeftNative++;
+                    pickupHighlightLocalState.pickupHighlightLeftNative++;
                     LogPickupHighlightOff(binding, "native-lit", reason);
                     return;
                 }
@@ -484,11 +489,11 @@ namespace EtgMultiplayer
                     binding.material.SetFloat("_LuminanceCutoff", binding.savedCutoff);
                     LogPickupHighlightOff(binding, "rest", reason);
                 }
-                pickupHighlightRestored++;
+                pickupHighlightLocalState.pickupHighlightRestored++;
             }
             catch (Exception e)
             {
-                pickupHighlightMissing++;
+                pickupHighlightLocalState.pickupHighlightMissing++;
                 LogBoth("PICKUP-HIGHLIGHT restore failed: " + e.Message);
             }
         }
@@ -541,8 +546,8 @@ namespace EtgMultiplayer
 
         private void LogPickupHighlightOn(PickupHighlightBinding binding, float distance)
         {
-            if (pickupHighlightOnLogs >= PickupHighlightTransitionLogCap) return;
-            pickupHighlightOnLogs++;
+            if (pickupHighlightLocalState.pickupHighlightOnLogs >= PickupHighlightTransitionLogCap) return;
+            pickupHighlightLocalState.pickupHighlightOnLogs++;
             LogBoth("PICKUP-HIGHLIGHT on id=" + binding.pickupId
                 + " name=" + (binding.pickup != null ? binding.pickup.name : "-")
                 + " kind=" + (binding.owned ? "created" : "recolored")
@@ -553,8 +558,8 @@ namespace EtgMultiplayer
 
         private void LogPickupHighlightOff(PickupHighlightBinding binding, string state, string reason)
         {
-            if (pickupHighlightOffLogs >= PickupHighlightTransitionLogCap) return;
-            pickupHighlightOffLogs++;
+            if (pickupHighlightLocalState.pickupHighlightOffLogs >= PickupHighlightTransitionLogCap) return;
+            pickupHighlightLocalState.pickupHighlightOffLogs++;
             LogBoth("PICKUP-HIGHLIGHT off state=" + state + " reason=" + reason
                 + " id=" + binding.pickupId
                 + " name=" + (binding.pickup != null ? binding.pickup.name : "-"));
@@ -564,11 +569,11 @@ namespace EtgMultiplayer
         // `live=` 恒 ≤1（用户要求：只描边选中那一件）。
         private void EmitPickupHighlightLine(float now)
         {
-            if (!verboseLogs || (pickupHighlightLogAt > 0f && now < pickupHighlightLogAt)) return;
-            pickupHighlightLogAt = now + PickupHighlightLogInterval;
-            if (!sessionStarted && pickupHighlightApplied == 0 && pickupHighlightRestored == 0
-                && pickupHighlightMissing == 0 && pickupHighlightDisabled == 0
-                && pickupHighlightLeftNative == 0) return;
+            if (!verboseLogs || (pickupHighlightLocalState.pickupHighlightLogAt > 0f && now < pickupHighlightLocalState.pickupHighlightLogAt)) return;
+            pickupHighlightLocalState.pickupHighlightLogAt = now + PickupHighlightLogInterval;
+            if (!sessionStarted && pickupHighlightApplied == 0 && pickupHighlightLocalState.pickupHighlightRestored == 0
+                && pickupHighlightLocalState.pickupHighlightMissing == 0 && pickupHighlightLocalState.pickupHighlightDisabled == 0
+                && pickupHighlightLocalState.pickupHighlightLeftNative == 0) return;
             int count = pickupHighlightCandidates.Count;
             LogBoth("PICKUP-HIGHLIGHT win=" + PickupHighlightLogInterval.ToString("F0") + "s"
                 + " live=" + (pickupHighlight != null ? 1 : 0)
@@ -576,16 +581,16 @@ namespace EtgMultiplayer
                 + " sel=" + (pickupHighlightSelection >= 0 ? pickupHighlightSelection + 1 : 0) + "/" + count
                 + " mode=" + (pickupHighlightManual ? "manual" : "auto")
                 + " applied=" + pickupHighlightApplied
-                + " restored=" + pickupHighlightRestored
-                + " created=" + pickupHighlightCreated
-                + " foreign=" + pickupHighlightForeign
-                + " nativeLit=" + pickupHighlightLeftNative
-                + " reassert=" + pickupHighlightReasserted
+                + " restored=" + pickupHighlightLocalState.pickupHighlightRestored
+                + " created=" + pickupHighlightLocalState.pickupHighlightCreated
+                + " foreign=" + pickupHighlightLocalState.pickupHighlightForeign
+                + " nativeLit=" + pickupHighlightLocalState.pickupHighlightLeftNative
+                + " reassert=" + pickupHighlightLocalState.pickupHighlightReasserted
                 + " cycles=" + pickupHighlightCycles
-                + " miss=" + pickupHighlightMissing
-                + " disabled=" + pickupHighlightDisabled
+                + " miss=" + pickupHighlightLocalState.pickupHighlightMissing
+                + " disabled=" + pickupHighlightLocalState.pickupHighlightDisabled
                 + " scans=" + pickupHighlightScans
-                + " hitPeak=" + pickupHighlightHitPeak
+                + " hitPeak=" + pickupHighlightLocalState.pickupHighlightHitPeak
                 + " debris=" + pickupHighlightDebrisSeen
                 // #375：三条来源各自的命中最多个数，用来看清「这一次是谁进来的」。
                 + " srcGround=" + pickupHighlightGroundSeen
@@ -594,7 +599,7 @@ namespace EtgMultiplayer
                 + " hitPedestal=" + pickupHighlightPedestalHits
                 + " hitShop=" + pickupHighlightShopHits
                 + " hitChildGun=" + pickupHighlightChildGunHits);
-            pickupHighlightHitPeak = 0;
+            pickupHighlightLocalState.pickupHighlightHitPeak = 0;
         }
     }
 }

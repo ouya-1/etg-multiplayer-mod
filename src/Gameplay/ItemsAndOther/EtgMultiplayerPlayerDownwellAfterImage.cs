@@ -25,9 +25,17 @@ namespace EtgMultiplayer
         private static readonly PropertyInfo downwellNodeValueProp = downwellListFirstProp != null ? downwellListFirstProp.PropertyType.GetProperty("Value") : null;
         private readonly List<object> downwellDestroyedScratch = new List<object>(8);
 
-        private readonly List<PlayerDownwellAfterImageWire.Frame> downwellDue = new List<PlayerDownwellAfterImageWire.Frame>(8);
-        private readonly List<DownwellShadow> downwellDueShadows = new List<DownwellShadow>(8);
-        private readonly List<PlayerDownwellAfterImageWire.Frame> downwellIncoming = new List<PlayerDownwellAfterImageWire.Frame>(8);
+        private sealed class PlayerDownwellAfterImageDisplayState
+        {
+            internal readonly List<PlayerDownwellAfterImageWire.Frame> downwellDue = new List<PlayerDownwellAfterImageWire.Frame>(8);
+            internal readonly List<DownwellShadow> downwellDueShadows = new List<DownwellShadow>(8);
+            internal readonly List<PlayerDownwellAfterImageWire.Frame> downwellIncoming = new List<PlayerDownwellAfterImageWire.Frame>(8);
+            internal tk2dSpriteAnimation downwellMaskLibrary, downwellKnightLibrary, downwellRatLibrary;
+            internal PlayerController downwellObservedPlayer;
+            internal uint downwellSourceInstance, downwellShadowInstance, downwellSequence;
+        }
+
+        private readonly PlayerDownwellAfterImageDisplayState playerDownwellAfterImageDisplayState = new PlayerDownwellAfterImageDisplayState();
 
         private sealed class DownwellSource
         {
@@ -65,9 +73,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, DownwellView> downwellViews = new Dictionary<ulong, DownwellView>();
         private readonly List<DownwellView> downwellVisibleTails = new List<DownwellView>();
         private readonly Dictionary<string, tk2dSpriteCollectionData> downwellCollections = new Dictionary<string, tk2dSpriteCollectionData>();
-        private tk2dSpriteAnimation downwellMaskLibrary, downwellKnightLibrary, downwellRatLibrary;
-        private PlayerController downwellObservedPlayer;
-        private uint downwellSourceInstance, downwellShadowInstance, downwellSequence;
 
         private void InstallPlayerDownwellAfterImageHooks(Harmony harmony)
         {
@@ -93,7 +98,7 @@ namespace EtgMultiplayer
         {
             AfterImageTrailController controller = (AfterImageTrailController)downwellControllerField.GetValue(item);
             if (controller == null || downwellSources.ContainsKey(controller)) return;
-            downwellSources.Add(controller, new DownwellSource { Instance = ++downwellSourceInstance,
+            downwellSources.Add(controller, new DownwellSource { Instance = ++playerDownwellAfterImageDisplayState.downwellSourceInstance,
                 Owner = player, Controller = controller, Lifetime = controller.shadowLifetime });
         }
 
@@ -157,7 +162,7 @@ namespace EtgMultiplayer
             DownwellShadow shadow;
             if (!source.Shadows.TryGetValue(native, out shadow))
             {
-                shadow = new DownwellShadow { Instance = ++downwellShadowInstance, Generation = 1,
+                shadow = new DownwellShadow { Instance = ++playerDownwellAfterImageDisplayState.downwellShadowInstance, Generation = 1,
                     Character = (byte)source.Owner.characterIdentity, Ship = (byte)(source.Owner is PlayerSpaceshipController ? 1 : 0),
                     Native = native, Sprite = (tk2dSprite)downwellSpriteField.GetValue(native) };
                 source.Shadows.Add(native, shadow);
@@ -197,8 +202,8 @@ namespace EtgMultiplayer
             if (controllerAlive && !ready) return;
             float gameTime = controllerAlive ? 0f : BraveTime.ScaledTimeSinceStartup;
             downwellDestroyedScratch.Clear();
-            downwellDue.Clear();
-            downwellDueShadows.Clear();
+            playerDownwellAfterImageDisplayState.downwellDue.Clear();
+            playerDownwellAfterImageDisplayState.downwellDueShadows.Clear();
             foreach (var pair in source.Shadows)
             {
                 DownwellShadow shadow = pair.Value;
@@ -237,18 +242,18 @@ namespace EtgMultiplayer
             }
             try
             {
-                for (int start = 0; start < downwellDue.Count; )
+                for (int start = 0; start < playerDownwellAfterImageDisplayState.downwellDue.Count; )
                 {
                     int count;
-                    byte[] packet = PlayerDownwellAfterImageWire.EncodeBatch(downwellDue, start, ProtocolRevision, out count);
+                    byte[] packet = PlayerDownwellAfterImageWire.EncodeBatch(playerDownwellAfterImageDisplayState.downwellDue, start, ProtocolRevision, out count);
                     if (packet != null)
                     {
                         if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
                         float sentAt = Time.unscaledTime;
                         for (int i = start; i < start + count; i++)
                         {
-                            DownwellShadow sentShadow = downwellDueShadows[i];
-                            PlayerDownwellAfterImageWire.Frame sentFrame = downwellDue[i];
+                            DownwellShadow sentShadow = playerDownwellAfterImageDisplayState.downwellDueShadows[i];
+                            PlayerDownwellAfterImageWire.Frame sentFrame = playerDownwellAfterImageDisplayState.downwellDue[i];
                             sentShadow.Last = sentFrame;
                             sentShadow.Sent = true;
                             sentShadow.SentFlags = sentFrame.Flags;
@@ -262,8 +267,8 @@ namespace EtgMultiplayer
             }
             finally
             {
-                downwellDue.Clear();
-                downwellDueShadows.Clear();
+                playerDownwellAfterImageDisplayState.downwellDue.Clear();
+                playerDownwellAfterImageDisplayState.downwellDueShadows.Clear();
             }
             for (int i = 0; i < downwellDestroyedScratch.Count; i++)
                 source.Shadows.Remove(downwellDestroyedScratch[i]);
@@ -342,7 +347,7 @@ namespace EtgMultiplayer
                 frame.Lifetime = source.Lifetime;
             }
             frame.Slot = IsClient ? mySlot : (byte)0;
-            frame.Sequence = ++downwellSequence;
+            frame.Sequence = ++playerDownwellAfterImageDisplayState.downwellSequence;
             frame.SourceTick = unchecked((uint)Environment.TickCount);
             if (lifecycle)
             {
@@ -359,8 +364,8 @@ namespace EtgMultiplayer
             }
             else
             {
-                downwellDue.Add(frame);
-                downwellDueShadows.Add(shadow);
+                playerDownwellAfterImageDisplayState.downwellDue.Add(frame);
+                playerDownwellAfterImageDisplayState.downwellDueShadows.Add(shadow);
             }
         }
 
@@ -377,9 +382,9 @@ namespace EtgMultiplayer
                 downwellVisibleTails.RemoveAt(i);
             }
             PlayerController player = GameManager.Instance.PrimaryPlayer;
-            if (player != downwellObservedPlayer)
+            if (player != playerDownwellAfterImageDisplayState.downwellObservedPlayer)
             {
-                downwellObservedPlayer = player;
+                playerDownwellAfterImageDisplayState.downwellObservedPlayer = player;
                 if (player != null)
                     foreach (PassiveItem item in player.passiveItems)
                     {
@@ -427,12 +432,12 @@ namespace EtgMultiplayer
             }
             if (collection == null)
             {
-                if (downwellMaskLibrary == null) downwellMaskLibrary = ((BankMaskItem)PickupObjectDatabase.GetById(607)).OverrideAnimLib;
-                if (downwellKnightLibrary == null) downwellKnightLibrary = ((BulletArmorItem)PickupObjectDatabase.GetById(160)).knightLibrary;
-                if (downwellRatLibrary == null) downwellRatLibrary = ((RatBootsItem)PickupObjectDatabase.GetById(667)).RatAnimationLibrary;
-                collection = FindPlayerDownwellCollection(downwellMaskLibrary, frame.CollectionGuid)
-                    ?? FindPlayerDownwellCollection(downwellKnightLibrary, frame.CollectionGuid)
-                    ?? FindPlayerDownwellCollection(downwellRatLibrary, frame.CollectionGuid);
+                if (playerDownwellAfterImageDisplayState.downwellMaskLibrary == null) playerDownwellAfterImageDisplayState.downwellMaskLibrary = ((BankMaskItem)PickupObjectDatabase.GetById(607)).OverrideAnimLib;
+                if (playerDownwellAfterImageDisplayState.downwellKnightLibrary == null) playerDownwellAfterImageDisplayState.downwellKnightLibrary = ((BulletArmorItem)PickupObjectDatabase.GetById(160)).knightLibrary;
+                if (playerDownwellAfterImageDisplayState.downwellRatLibrary == null) playerDownwellAfterImageDisplayState.downwellRatLibrary = ((RatBootsItem)PickupObjectDatabase.GetById(667)).RatAnimationLibrary;
+                collection = FindPlayerDownwellCollection(playerDownwellAfterImageDisplayState.downwellMaskLibrary, frame.CollectionGuid)
+                    ?? FindPlayerDownwellCollection(playerDownwellAfterImageDisplayState.downwellKnightLibrary, frame.CollectionGuid)
+                    ?? FindPlayerDownwellCollection(playerDownwellAfterImageDisplayState.downwellRatLibrary, frame.CollectionGuid);
             }
             if (collection != null) downwellCollections.Add(collectionKey, collection);
             return collection;
@@ -463,9 +468,9 @@ namespace EtgMultiplayer
 
         private void ApplyPlayerDownwellPacket(byte[] packet)
         {
-            PlayerDownwellAfterImageWire.ReadValidated(packet, downwellIncoming);
-            for (int i = 0; i < downwellIncoming.Count; i++) ApplyPlayerDownwellFrame(downwellIncoming[i]);
-            downwellIncoming.Clear();
+            PlayerDownwellAfterImageWire.ReadValidated(packet, playerDownwellAfterImageDisplayState.downwellIncoming);
+            for (int i = 0; i < playerDownwellAfterImageDisplayState.downwellIncoming.Count; i++) ApplyPlayerDownwellFrame(playerDownwellAfterImageDisplayState.downwellIncoming[i]);
+            playerDownwellAfterImageDisplayState.downwellIncoming.Clear();
         }
 
         private void ApplyPlayerDownwellFrame(PlayerDownwellAfterImageWire.Frame frame)
@@ -516,7 +521,7 @@ namespace EtgMultiplayer
         {
             foreach (DownwellView view in downwellViews.Values) view.Visual.Clear();
             downwellVisibleTails.Clear();
-            downwellViews.Clear(); downwellSources.Clear(); downwellCollections.Clear(); downwellObservedPlayer = null;
+            downwellViews.Clear(); downwellSources.Clear(); downwellCollections.Clear(); playerDownwellAfterImageDisplayState.downwellObservedPlayer = null;
         }
     }
 }

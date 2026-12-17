@@ -89,7 +89,6 @@ namespace EtgMultiplayer
         private int sharedKeyFloor, sharedKeyBalance;
         private long sharedKeyVersion = -1;
         private bool sharedKeyMirrorApplying;
-        private float sharedKeyNextSnapshot;
         private long sharedKeyNextTx = DateTime.UtcNow.Ticks;
         private bool SharedKeysActive
         {
@@ -200,17 +199,17 @@ namespace EtgMultiplayer
             sharedKeyLeases.Clear();
             sharedKeyShrines.Clear();
             sharedShrineRoll = null;
-            sharedKeyAvailability.Clear();
-            sharedKeyProbe = sharedKeyProbePending = 0;
+            sharedKeysLocalState.sharedKeyAvailability.Clear();
+            sharedKeysLocalState.sharedKeyProbe = sharedKeysLocalState.sharedKeyProbePending = 0;
             sharedKeyReplaying = null;
-            sharedKeyNextSnapshot = 0f;
+            sharedKeysLocalState.sharedKeyNextSnapshot = 0f;
         }
 
         private void ResetSharedKeysForNewRun()
         {
             ClearSharedKeyFloorState();
-            sharedKeyBottleBook.Clear();
-            sharedKeyBottles.Clear();
+            sharedKeysLocalState.sharedKeyBottleBook.Clear();
+            sharedKeysLocalState.sharedKeyBottles.Clear();
             sharedKeyRun = Guid.Empty;
             sharedKeyFloor = 1;
             sharedKeyVersion = -1;
@@ -251,8 +250,8 @@ namespace EtgMultiplayer
             if (IsClient || checkpoint == null) return;
             sharedKeyLedger.ImportCheckpoint(checkpoint);
             ClearSharedKeyFloorState();
-            sharedKeyBottleBook.Clear();
-            sharedKeyBottles.Clear();
+            sharedKeysLocalState.sharedKeyBottleBook.Clear();
+            sharedKeysLocalState.sharedKeyBottles.Clear();
             sharedKeyRun = checkpoint.RunId;
             sharedKeyFloor = checkpoint.FloorGeneration;
             sharedKeyVersion = -1;
@@ -274,12 +273,12 @@ namespace EtgMultiplayer
             // empty pool, poll each peer rather than guessing from the host wallet.
             if (sharedKeyFloor == 1 && packet.Balance == 0 && SharedKeyCastle())
             {
-                packet.TxId = sharedKeyProbe = ++sharedKeyNextTx;
+                packet.TxId = sharedKeysLocalState.sharedKeyProbe = ++sharedKeyNextTx;
                 packet.Flags = SharedKeyCheckStock;
             }
-            else sharedKeyProbe = 0;
+            else sharedKeysLocalState.sharedKeyProbe = 0;
             ApplySharedKeyMirror(packet.Balance, packet.Version);
-            sharedKeyNextSnapshot = Time.unscaledTime + 3f;
+            sharedKeysLocalState.sharedKeyNextSnapshot = Time.unscaledTime + 3f;
             BroadcastWorldPacket(SharedKeyWire.Encode(packet));
         }
 
@@ -296,9 +295,22 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private readonly SharedKeyBottleBook sharedKeyBottleBook = new SharedKeyBottleBook();
-        private readonly Dictionary<EmptyBottleItem, SharedKeyOrder> sharedKeyBottles =
-            new Dictionary<EmptyBottleItem, SharedKeyOrder>();
+        private sealed class SharedKeysLocalState
+        {
+            public float sharedKeyNextSnapshot;
+            public readonly SharedKeyBottleBook sharedKeyBottleBook = new SharedKeyBottleBook();
+            public readonly Dictionary<EmptyBottleItem, SharedKeyOrder> sharedKeyBottles =
+                new Dictionary<EmptyBottleItem, SharedKeyOrder>();
+            public readonly Dictionary<Transform, SharedKeyStock> sharedKeyStocks =
+                new Dictionary<Transform, SharedKeyStock>();
+            public Dungeon sharedKeyStockDungeon;
+            public SharedKeyOrder sharedKeyBuying;
+            public SecretFloorInteractableController sharedKeyEntrance;
+            public long sharedKeyProbe, sharedKeyProbePending;
+            public readonly Dictionary<Guid, SharedKeyAvailability> sharedKeyAvailability =
+                new Dictionary<Guid, SharedKeyAvailability>();
+        }
+        private readonly SharedKeysLocalState sharedKeysLocalState = new SharedKeysLocalState();
 
         // DoEffect destroys the selected debris. Capture its identity first, but
         // do nothing unless the native effect actually changes NONE to KEY.
@@ -342,7 +354,7 @@ namespace EtgMultiplayer
                     Reason = SharedKeyReason.Direct, Amount = 1, RunId = p.sharedKeyRun, FloorGeneration = p.myFloor,
                     PlayerId = p.participantId, TxId = ++p.sharedKeyNextTx,
                     TargetId = SharedKeyBottleBook.Source(p.myFloor, entry.netId) } };
-            p.sharedKeyBottles[__instance] = order;
+            p.sharedKeysLocalState.sharedKeyBottles[__instance] = order;
             p.QueueSharedKeyOrder(order);
         }
 
@@ -365,7 +377,7 @@ namespace EtgMultiplayer
             else
             {
                 SharedKeyOrder order;
-                if (!p.sharedKeyBottles.TryGetValue(__instance, out order) || order.packet.RunId != p.sharedKeyRun
+                if (!p.sharedKeysLocalState.sharedKeyBottles.TryGetValue(__instance, out order) || order.packet.RunId != p.sharedKeyRun
                     || p.myFloor != p.sharedKeyFloor || !p.HasManualPeer) return false;
                 order.packet.FloorGeneration = p.myFloor;
                 order.packet.Flags = SharedKeyBottleBook.Drink;
@@ -468,25 +480,22 @@ namespace EtgMultiplayer
             public ShopItemController view;
             public int generation;
         }
-        private readonly Dictionary<Transform, SharedKeyStock> sharedKeyStocks =
-            new Dictionary<Transform, SharedKeyStock>();
-        private Dungeon sharedKeyStockDungeon;
 
         public static void SharedKeyStockPostfix(ShopItemController __instance, BaseShopController __1)
         {
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !p.SharedKeysActive || p.npcShopRebuilding || __instance == null || __1 == null
                 || !GameManager.HasInstance) return;
-            if (p.sharedKeyStockDungeon != GameManager.Instance.Dungeon)
+            if (p.sharedKeysLocalState.sharedKeyStockDungeon != GameManager.Instance.Dungeon)
             {
-                p.sharedKeyStocks.Clear();
-                p.sharedKeyStockDungeon = GameManager.Instance.Dungeon;
+                p.sharedKeysLocalState.sharedKeyStocks.Clear();
+                p.sharedKeysLocalState.sharedKeyStockDungeon = GameManager.Instance.Dungeon;
             }
             Transform anchor = __instance.transform.parent;
             if (anchor == null) return;
             SharedKeyStock stock;
-            if (!p.sharedKeyStocks.TryGetValue(anchor, out stock))
-                p.sharedKeyStocks[anchor] = stock = new SharedKeyStock();
+            if (!p.sharedKeysLocalState.sharedKeyStocks.TryGetValue(anchor, out stock))
+                p.sharedKeysLocalState.sharedKeyStocks[anchor] = stock = new SharedKeyStock();
             else if (!ReferenceEquals(stock.view, __instance)) stock.generation++;
             stock.view = __instance;
         }
@@ -494,7 +503,7 @@ namespace EtgMultiplayer
         private int SharedKeyStockGen(NpcShopSlotRuntime slot)
         {
             SharedKeyStock stock;
-            return slot.anchor != null && sharedKeyStocks.TryGetValue(slot.anchor, out stock) ? stock.generation : 0;
+            return slot.anchor != null && sharedKeysLocalState.sharedKeyStocks.TryGetValue(slot.anchor, out stock) ? stock.generation : 0;
         }
 
         // Shop packet fields: TargetId = shop, Draw = stable shelf index,
@@ -519,7 +528,7 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<long, SharedKeyOrder> sharedKeyOrders = new Dictionary<long, SharedKeyOrder>();
         private readonly Dictionary<long, SharedKeyLease> sharedKeyLeases = new Dictionary<long, SharedKeyLease>();
-        private SharedKeyOrder sharedKeyReplaying, sharedKeyBuying;
+        private SharedKeyOrder sharedKeyReplaying;
         private const ushort SharedKeyPaid = 1;
 
         private bool DescribeSharedKeyOrder(ShopItemController view, BaseShopController shop,
@@ -606,7 +615,7 @@ namespace EtgMultiplayer
                     && shop.baseShopType == BaseShopController.AdditionalShopType.KEY
                     && !forced && !SharedKeyStealing(shop, __0) && __instance.ModifiedPrice > 0;
                 if (!flynt && !IsOrdinarySharedKey(__instance.item)) return true;
-                if (p.sharedKeyBuying != null || (!forced && __instance.Locked) || !p.CanUseLocalNpc(__0)) return false;
+                if (p.sharedKeysLocalState.sharedKeyBuying != null || (!forced && __instance.Locked) || !p.CanUseLocalNpc(__0)) return false;
                 SharedKeyOrder order;
                 if (flynt && p.sharedKeyReplaying != null)
                 {
@@ -631,7 +640,7 @@ namespace EtgMultiplayer
                             SharedKeyCategory.Lock, false, out order.hold)) return false;
                     }
                 }
-                p.sharedKeyBuying = order;
+                p.sharedKeysLocalState.sharedKeyBuying = order;
                 __state = order;
                 return true;
             }
@@ -642,7 +651,7 @@ namespace EtgMultiplayer
             {
                 EtgMultiplayerPlugin p = Instance;
                 if (!__runOriginal || p == null || p.directPrefabGrantDepth <= 0 || !IsOrdinarySharedKey(__instance)) return;
-                SharedKeyOrder order = p.sharedKeyBuying;
+                SharedKeyOrder order = p.sharedKeysLocalState.sharedKeyBuying;
                 if (order != null && order.packet.Phase == SharedKeyPhase.Credit && order.buyer == __0)
                     order.granted = true;
             }
@@ -650,16 +659,16 @@ namespace EtgMultiplayer
             public static void SharedKeyPurchasePrefix(ShopItemController __0, bool __1)
             {
                 EtgMultiplayerPlugin p = Instance;
-                if (p != null && __1 && p.sharedKeyBuying != null && ReferenceEquals(p.sharedKeyBuying.view, __0))
-                    p.sharedKeyBuying.paid = true;
+                if (p != null && __1 && p.sharedKeysLocalState.sharedKeyBuying != null && ReferenceEquals(p.sharedKeysLocalState.sharedKeyBuying.view, __0))
+                    p.sharedKeysLocalState.sharedKeyBuying.paid = true;
             }
 
             public static Exception SharedKeyShopFinalizer(Exception __exception, object __state)
             {
                 EtgMultiplayerPlugin p = Instance;
                 SharedKeyOrder order = __state as SharedKeyOrder;
-                if (p == null || order == null || !ReferenceEquals(p.sharedKeyBuying, order)) return __exception;
-                p.sharedKeyBuying = null;
+                if (p == null || order == null || !ReferenceEquals(p.sharedKeysLocalState.sharedKeyBuying, order)) return __exception;
+                p.sharedKeysLocalState.sharedKeyBuying = null;
                 bool credit = order.packet.Phase == SharedKeyPhase.Credit;
                 bool success = SharedKeySettlement.SettleShop(credit, order.granted, order.paid, __exception != null);
                 if (credit)
@@ -709,9 +718,9 @@ namespace EtgMultiplayer
             if (packet.Reason == SharedKeyReason.OublietteWaiver)
             {
                 if (packet.Phase == SharedKeyPhase.Reserve && packet.Category == SharedKeyCategory.Oubliette
-                    && sharedKeyProbe > 0 && packet.TxId == sharedKeyProbe && packet.TargetId == sharedKeyProbe
+                    && sharedKeysLocalState.sharedKeyProbe > 0 && packet.TxId == sharedKeysLocalState.sharedKeyProbe && packet.TargetId == sharedKeysLocalState.sharedKeyProbe
                     && packet.Cost == 0 && packet.Amount == 0 && packet.Token == 0 && packet.Flags <= 1)
-                    sharedKeyAvailability[packet.PlayerId] = new SharedKeyAvailability {
+                    sharedKeysLocalState.sharedKeyAvailability[packet.PlayerId] = new SharedKeyAvailability {
                         canObtain = packet.Flags != 0, at = Time.unscaledTime };
                 return true; // An availability report can never authorize a debit or a waiver.
             }
@@ -726,7 +735,7 @@ namespace EtgMultiplayer
             if (packet.Reason == SharedKeyReason.Direct)
             {
                 bool credited;
-                if (!sharedKeyBottleBook.Apply(packet, sharedKeyLedger,
+                if (!sharedKeysLocalState.sharedKeyBottleBook.Apply(packet, sharedKeyLedger,
                     id => RetireSharedBottleKey(connection, id), out credited)) return true;
                 if (credited) BroadcastSharedKeySnapshot();
                 reply.Phase = SharedKeyPhase.Committed;
@@ -794,7 +803,7 @@ namespace EtgMultiplayer
             if (packet.Phase == SharedKeyPhase.Snapshot)
             {
                 if (packet.Flags == SharedKeyCheckStock && packet.TxId > 0 && packet.Version >= sharedKeyVersion
-                    && packet.Balance == 0 && myFloor == 1) sharedKeyProbePending = packet.TxId;
+                    && packet.Balance == 0 && myFloor == 1) sharedKeysLocalState.sharedKeyProbePending = packet.TxId;
                 ApplySharedKeyMirror(packet.Balance, packet.Version);
                 return true;
             }
@@ -842,20 +851,20 @@ namespace EtgMultiplayer
                             sharedKeyLeases.Remove(lease.hold.Token);
                             SettleSharedKeys(lease.hold, false);
                         }
-                if (now >= sharedKeyNextSnapshot) BroadcastSharedKeySnapshot();
+                if (now >= sharedKeysLocalState.sharedKeyNextSnapshot) BroadcastSharedKeySnapshot();
                 return;
             }
             if (sharedKeyVersion >= 0) ApplySharedKeyMirror(sharedKeyBalance, sharedKeyVersion);
-            if (sharedKeyProbePending > 0 && HasManualPeer && participantId != Guid.Empty && sharedKeyBalance == 0
+            if (sharedKeysLocalState.sharedKeyProbePending > 0 && HasManualPeer && participantId != Guid.Empty && sharedKeyBalance == 0
                 && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null && SharedKeyCastle())
             {
                 SharedKeyPacket report = new SharedKeyPacket {
                     MessageCode = SharedKeyWire.Request, Phase = SharedKeyPhase.Reserve,
                     Category = SharedKeyCategory.Oubliette, Reason = SharedKeyReason.OublietteWaiver,
                     RunId = sharedKeyRun, FloorGeneration = sharedKeyFloor, PlayerId = participantId,
-                    TargetId = sharedKeyProbePending, TxId = sharedKeyProbePending,
+                    TargetId = sharedKeysLocalState.sharedKeyProbePending, TxId = sharedKeysLocalState.sharedKeyProbePending,
                     Flags = LocalShopHasAffordableKey() ? (ushort)1 : (ushort)0 };
-                sharedKeyProbePending = 0;
+                sharedKeysLocalState.sharedKeyProbePending = 0;
                 SendWorldPacket(SharedKeyWire.Encode(report), manualPeer);
             }
             if (sharedKeyOrders.Count == 0 || !HasManualPeer) return;
@@ -865,10 +874,10 @@ namespace EtgMultiplayer
                 {
                     sharedKeyOrders.Remove(order.packet.TxId);
                     SharedKeyOrder current;
-                    if (order.bottle != null && sharedKeyBottles.TryGetValue(order.bottle, out current)
+                    if (order.bottle != null && sharedKeysLocalState.sharedKeyBottles.TryGetValue(order.bottle, out current)
                         && ReferenceEquals(current, order))
                     {
-                        sharedKeyBottles.Remove(order.bottle);
+                        sharedKeysLocalState.sharedKeyBottles.Remove(order.bottle);
                         if (order.bottle.Contents == EmptyBottleItem.EmptyBottleContents.KEY)
                             order.bottle.Contents = EmptyBottleItem.EmptyBottleContents.NONE;
                         NoteSharedKeyCollected();
@@ -905,7 +914,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private SecretFloorInteractableController sharedKeyEntrance;
 
         private static bool IsSharedKeyEntrance(SecretFloorInteractableController entry)
         {
@@ -921,14 +929,14 @@ namespace EtgMultiplayer
         public static void SharedKeyEntrancePostfix(SecretFloorInteractableController __instance)
         {
             EtgMultiplayerPlugin p = Instance;
-            if (p != null && p.SharedKeysActive && IsSharedKeyEntrance(__instance)) p.sharedKeyEntrance = __instance;
+            if (p != null && p.SharedKeysActive && IsSharedKeyEntrance(__instance)) p.sharedKeysLocalState.sharedKeyEntrance = __instance;
         }
 
         public static bool SharedKeyEntrancePrefix(SecretFloorInteractableController __instance, PlayerController __0)
         {
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !p.SharedKeysActive || !IsSharedKeyEntrance(__instance)) return true;
-            p.sharedKeyEntrance = __instance;
+            p.sharedKeysLocalState.sharedKeyEntrance = __instance;
             foreach (InteractableLock latch in __instance.WorldLocks)
                 if (latch.IsLocked)
                 {
@@ -941,18 +949,15 @@ namespace EtgMultiplayer
         private bool IsSharedKeyEntranceLock(object target)
         {
             InteractableLock latch = target as InteractableLock;
-            return latch != null && IsSharedKeyEntrance(sharedKeyEntrance) && sharedKeyEntrance.WorldLocks.Contains(latch);
+            return latch != null && IsSharedKeyEntrance(sharedKeysLocalState.sharedKeyEntrance) && sharedKeysLocalState.sharedKeyEntrance.WorldLocks.Contains(latch);
         }
 
         private const ushort SharedKeyCheckStock = 2;
-        private long sharedKeyProbe, sharedKeyProbePending;
         private struct SharedKeyAvailability
         {
             public bool canObtain;
             public float at;
         }
-        private readonly Dictionary<Guid, SharedKeyAvailability> sharedKeyAvailability =
-            new Dictionary<Guid, SharedKeyAvailability>();
 
         private bool TeamCanAcquireOrdinaryKey()
         {
@@ -963,7 +968,7 @@ namespace EtgMultiplayer
                 if (slot == 0 || !remotePlayers.TryGetValue(slot, out remote) || remote.floor != hostFloorCounter
                     || Time.unscaledTime - remote.lastPacketTime > 3f || !remote.hasPos) continue;
                 SharedKeyAvailability availability;
-                if (!sharedKeyAvailability.TryGetValue(remote.participantId, out availability)
+                if (!sharedKeysLocalState.sharedKeyAvailability.TryGetValue(remote.participantId, out availability)
                     || Time.unscaledTime - availability.at > 6f || availability.canObtain) return true;
             }
             foreach (NetPickup entry in netPickupsById.Values)
@@ -1010,7 +1015,7 @@ namespace EtgMultiplayer
                 if (!sewer || hold.Reason != SharedKeyReason.InsufficientKeys
                     || sharedKeyLedger.SharedKeyCount != 0 || sharedKeyLedger.TotalReserved != 0) return false;
                 int left = 0, paid, waived;
-                foreach (InteractableLock other in sharedKeyEntrance.WorldLocks) if (other.IsLocked) left++;
+                foreach (InteractableLock other in sharedKeysLocalState.sharedKeyEntrance.WorldLocks) if (other.IsLocked) left++;
                 if (!sharedKeyLedger.TryApplyOublietteDeficitWaiver(left, TeamCanAcquireOrdinaryKey(),
                     out paid, out waived)) return false;
                 BroadcastSharedKeySnapshot();
@@ -1020,7 +1025,7 @@ namespace EtgMultiplayer
             {
                 UnlockDoor(target);
                 if (!held)
-                    foreach (InteractableLock other in sharedKeyEntrance.WorldLocks)
+                    foreach (InteractableLock other in sharedKeysLocalState.sharedKeyEntrance.WorldLocks)
                     {
                         if (!other.IsLocked || other == latch) continue;
                         UnlockDoor(other);

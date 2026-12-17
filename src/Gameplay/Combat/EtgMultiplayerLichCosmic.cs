@@ -29,15 +29,20 @@ namespace EtgMultiplayer
             public bool ownedActive;
         }
 
-        private readonly Dictionary<int, LichCosmicState> lichCosmics =
-            new Dictionary<int, LichCosmicState>();
-        private readonly Dictionary<int, LichCosmicState> pendingLichCosmics =
-            new Dictionary<int, LichCosmicState>();
-        private readonly List<int> lichCosmicRetryKeys = new List<int>();
-        private int lichCosmicRetryCursor;
+        private sealed class LichCosmicsState
+        {
+            public readonly Dictionary<int, LichCosmicState> lichCosmics =
+                new Dictionary<int, LichCosmicState>();
+            public readonly Dictionary<int, LichCosmicState> pendingLichCosmics =
+                new Dictionary<int, LichCosmicState>();
+            public readonly List<int> lichCosmicRetryKeys = new List<int>();
+            public int lichCosmicRetryCursor;
+            public long lichCosmicSent, lichCosmicReceived, lichCosmicApplied, lichCosmicRestored;
+        }
+
+        private readonly LichCosmicsState lichCosmicsState = new LichCosmicsState();
         private const int LichCosmicPendingCapacity = 32, LichCosmicPendingPerTick = 4;
         private const float LichCosmicPendingLifetime = 15f;
-        private long lichCosmicSent, lichCosmicReceived, lichCosmicApplied, lichCosmicRestored;
 
         private void TickLichCosmic(float deltaTime)
         {
@@ -51,12 +56,12 @@ namespace EtgMultiplayer
                 ApplyPendingLichCosmics();
                 return;
             }
-            if (!HasLiveBosses && lichCosmics.Count == 0) return;
+            if (!HasLiveBosses && lichCosmicsState.lichCosmics.Count == 0) return;
             foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
             {
                 AIActor actor = pair.Value == null ? null : pair.Value.actor;
                 LichCosmicState state;
-                lichCosmics.TryGetValue(pair.Key, out state);
+                lichCosmicsState.lichCosmics.TryGetValue(pair.Key, out state);
                 bool cosmic = false;
                 Material material = null;
                 Texture texture = null;
@@ -78,7 +83,7 @@ namespace EtgMultiplayer
                     if (state == null)
                     {
                         state = new LichCosmicState();
-                        lichCosmics[pair.Key] = state;
+                        lichCosmicsState.lichCosmics[pair.Key] = state;
                     }
                     byte keywords = material.IsKeywordEnabled("BRIGHTNESS_CLAMP_OFF")
                         ? LichCosmicWire.BrightnessClampOff : (byte)0;
@@ -112,7 +117,7 @@ namespace EtgMultiplayer
                 state.nextSendAt = Time.unscaledTime + (state.active ? 0.5f : 2f);
                 byte[] packet = LichCosmicWire.Build((ushort)pair.Key, state.sequence, state.active,
                     state.shader, state.texture, state.keywords, ProtocolRevision);
-                if (BroadcastWorldPacket(packet)) lichCosmicSent++;
+                if (BroadcastWorldPacket(packet)) lichCosmicsState.lichCosmicSent++;
             }
         }
 
@@ -122,17 +127,17 @@ namespace EtgMultiplayer
             int id = LichCosmicWire.ReadId(data);
             uint sequence = LichCosmicWire.ReadSequence(data);
             LichCosmicState current;
-            if (lichCosmics.TryGetValue(id, out current) && current.sequence != 0
+            if (lichCosmicsState.lichCosmics.TryGetValue(id, out current) && current.sequence != 0
                 && (int)(sequence - current.sequence) <= 0)
             {
                 if (sequence != current.sequence || current.appliedSequence == sequence
-                    || pendingLichCosmics.ContainsKey(id) || pendingLichCosmics.Count >= LichCosmicPendingCapacity) return;
+                    || lichCosmicsState.pendingLichCosmics.ContainsKey(id) || lichCosmicsState.pendingLichCosmics.Count >= LichCosmicPendingCapacity) return;
                 current.pendingUntil = Time.unscaledTime + LichCosmicPendingLifetime;
-                pendingLichCosmics[id] = current;
+                lichCosmicsState.pendingLichCosmics[id] = current;
                 TryApplyPendingLichCosmic(id, current);
                 return;
             }
-            if (pendingLichCosmics.Count >= LichCosmicPendingCapacity && !pendingLichCosmics.ContainsKey(id)) return;
+            if (lichCosmicsState.pendingLichCosmics.Count >= LichCosmicPendingCapacity && !lichCosmicsState.pendingLichCosmics.ContainsKey(id)) return;
             LichCosmicState state = current ?? new LichCosmicState();
             state.sequence = sequence;
             state.active = LichCosmicWire.IsActive(data);
@@ -140,25 +145,25 @@ namespace EtgMultiplayer
             state.texture = LichCosmicWire.ReadTexture(data);
             state.keywords = LichCosmicWire.ReadKeywords(data);
             state.pendingUntil = Time.unscaledTime + LichCosmicPendingLifetime;
-            lichCosmics[id] = state;
-            pendingLichCosmics[id] = state;
-            lichCosmicReceived++;
+            lichCosmicsState.lichCosmics[id] = state;
+            lichCosmicsState.pendingLichCosmics[id] = state;
+            lichCosmicsState.lichCosmicReceived++;
             TryApplyPendingLichCosmic(id, state);
         }
 
         private void ApplyPendingLichCosmics()
         {
-            if (pendingLichCosmics.Count == 0) return;
-            lichCosmicRetryKeys.Clear();
-            lichCosmicRetryKeys.AddRange(pendingLichCosmics.Keys);
-            int count = lichCosmicRetryKeys.Count;
-            lichCosmicRetryCursor %= count;
+            if (lichCosmicsState.pendingLichCosmics.Count == 0) return;
+            lichCosmicsState.lichCosmicRetryKeys.Clear();
+            lichCosmicsState.lichCosmicRetryKeys.AddRange(lichCosmicsState.pendingLichCosmics.Keys);
+            int count = lichCosmicsState.lichCosmicRetryKeys.Count;
+            lichCosmicsState.lichCosmicRetryCursor %= count;
             for (int index = 0; index < Math.Min(count, LichCosmicPendingPerTick); index++)
             {
-                int id = lichCosmicRetryKeys[lichCosmicRetryCursor];
-                if (++lichCosmicRetryCursor == count) lichCosmicRetryCursor = 0;
+                int id = lichCosmicsState.lichCosmicRetryKeys[lichCosmicsState.lichCosmicRetryCursor];
+                if (++lichCosmicsState.lichCosmicRetryCursor == count) lichCosmicsState.lichCosmicRetryCursor = 0;
                 LichCosmicState state;
-                if (pendingLichCosmics.TryGetValue(id, out state)) TryApplyPendingLichCosmic(id, state);
+                if (lichCosmicsState.pendingLichCosmics.TryGetValue(id, out state)) TryApplyPendingLichCosmic(id, state);
             }
         }
 
@@ -166,13 +171,13 @@ namespace EtgMultiplayer
         {
             if (Time.unscaledTime >= state.pendingUntil)
             {
-                pendingLichCosmics.Remove(id);
-                if (state.appliedSequence == 0) lichCosmics.Remove(id);
+                lichCosmicsState.pendingLichCosmics.Remove(id);
+                if (state.appliedSequence == 0) lichCosmicsState.lichCosmics.Remove(id);
             }
             else if (ApplyLichCosmic(id, state))
             {
                 state.appliedSequence = state.sequence;
-                pendingLichCosmics.Remove(id);
+                lichCosmicsState.pendingLichCosmics.Remove(id);
             }
         }
 
@@ -229,7 +234,7 @@ namespace EtgMultiplayer
             }
             actor.OverrideBlackPhantomShader = shader;
             state.ownedActive = true;
-            lichCosmicApplied++;
+            lichCosmicsState.lichCosmicApplied++;
             return true;
         }
 
@@ -276,25 +281,25 @@ namespace EtgMultiplayer
             state.cosmicMaterial = null;
             state.ownsMaterial = false;
             state.ownedActive = false;
-            lichCosmicRestored++;
+            lichCosmicsState.lichCosmicRestored++;
         }
 
         private void RestoreLichCosmic(int id)
         {
             LichCosmicState state;
-            if (lichCosmics.TryGetValue(id, out state)) RestoreLichCosmicState(state);
-            lichCosmics.Remove(id);
-            pendingLichCosmics.Remove(id);
+            if (lichCosmicsState.lichCosmics.TryGetValue(id, out state)) RestoreLichCosmicState(state);
+            lichCosmicsState.lichCosmics.Remove(id);
+            lichCosmicsState.pendingLichCosmics.Remove(id);
         }
 
         private void ClearLichCosmic()
         {
-            List<int> ids = new List<int>(lichCosmics.Keys);
+            List<int> ids = new List<int>(lichCosmicsState.lichCosmics.Keys);
             for (int i = 0; i < ids.Count; i++) RestoreLichCosmic(ids[i]);
-            lichCosmics.Clear();
-            pendingLichCosmics.Clear();
-            lichCosmicRetryKeys.Clear();
-            lichCosmicRetryCursor = 0;
+            lichCosmicsState.lichCosmics.Clear();
+            lichCosmicsState.pendingLichCosmics.Clear();
+            lichCosmicsState.lichCosmicRetryKeys.Clear();
+            lichCosmicsState.lichCosmicRetryCursor = 0;
         }
     }
 }

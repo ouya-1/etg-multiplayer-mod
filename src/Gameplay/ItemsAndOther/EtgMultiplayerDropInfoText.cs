@@ -100,24 +100,28 @@ namespace EtgMultiplayer
 
         // 装载状态（全部只在主线程读写）。
         private DropInfoTextDocument dropInfoTextActive;
-        private Dictionary<string, string> dropInfoTextQualityText;
-        private Dictionary<string, string> dropInfoTextStyleText;
-        private string dropInfoTextPath;
-        private string dropInfoTextCycleHintText;
-        private KeyCode dropInfoTextCycleHintKey;
+        private sealed class DropInfoTextLocalState
+        {
+            public Dictionary<string, string> dropInfoTextQualityText;
+            public Dictionary<string, string> dropInfoTextStyleText;
+            public string dropInfoTextPath;
+            public string dropInfoTextCycleHintText;
+            public KeyCode dropInfoTextCycleHintKey;
+            public bool dropInfoTextStampKnown;
+            public float dropInfoTextPollAt;
+            public long dropInfoTextLogs;
+            public Dictionary<string, string> dropInfoTextClassText;
+            public Dictionary<string, string> dropInfoTextCurrencyText;
+            public Dictionary<string, string> dropInfoTextItemNote;
+            public int dropInfoTextGeneration;
+            public bool dropInfoTextLanguageKnown;
+            public bool dropInfoTextLastEnglish;
+        }
+        private readonly DropInfoTextLocalState dropInfoTextLocalState = new DropInfoTextLocalState();
         private long dropInfoTextStamp = -1;
-        private bool dropInfoTextStampKnown;
-        private float dropInfoTextPollAt;
         private long dropInfoTextLoads, dropInfoTextFailures, dropInfoTextReloads;
-        private long dropInfoTextLogs;
         private static DropInfoTextDocument dropInfoTextBuiltin;
         private static DropInfoTextDocument dropInfoTextBuiltinEn;
-        private Dictionary<string, string> dropInfoTextClassText;
-        private Dictionary<string, string> dropInfoTextCurrencyText;
-        private Dictionary<string, string> dropInfoTextItemNote;
-        private int dropInfoTextGeneration;
-        private bool dropInfoTextLanguageKnown;
-        private bool dropInfoTextLastEnglish;
 
         private static bool DropInfoIsEnglish()
         {
@@ -279,17 +283,17 @@ namespace EtgMultiplayer
         {
             float now = Time.unscaledTime;
             bool english = DropInfoIsEnglish();
-            bool languageChanged = dropInfoTextLanguageKnown && english != dropInfoTextLastEnglish;
-            if (dropInfoTextPollAt > 0f && now < dropInfoTextPollAt && !languageChanged) return;
-            dropInfoTextPollAt = now + DropInfoTextPollInterval;
-            dropInfoTextLanguageKnown = true;
-            dropInfoTextLastEnglish = english;
-            if (dropInfoTextPath == null) dropInfoTextPath = ResolveDropInfoTextPath();
-            string path = dropInfoTextPath;
+            bool languageChanged = dropInfoTextLocalState.dropInfoTextLanguageKnown && english != dropInfoTextLocalState.dropInfoTextLastEnglish;
+            if (dropInfoTextLocalState.dropInfoTextPollAt > 0f && now < dropInfoTextLocalState.dropInfoTextPollAt && !languageChanged) return;
+            dropInfoTextLocalState.dropInfoTextPollAt = now + DropInfoTextPollInterval;
+            dropInfoTextLocalState.dropInfoTextLanguageKnown = true;
+            dropInfoTextLocalState.dropInfoTextLastEnglish = english;
+            if (dropInfoTextLocalState.dropInfoTextPath == null) dropInfoTextLocalState.dropInfoTextPath = ResolveDropInfoTextPath();
+            string path = dropInfoTextLocalState.dropInfoTextPath;
             if (languageChanged && dropInfoTextActive == null) BindDropInfoText(null);
             long stamp = DropInfoTextStampOf(path);
-            if (dropInfoTextStampKnown && stamp == dropInfoTextStamp && !languageChanged) return;
-            dropInfoTextStampKnown = true;
+            if (dropInfoTextLocalState.dropInfoTextStampKnown && stamp == dropInfoTextStamp && !languageChanged) return;
+            dropInfoTextLocalState.dropInfoTextStampKnown = true;
             if (stamp < 0)
             {
                 // 文件不在（首次运行 / 被删）：把内置默认写成模板；写不出去就静静用内置默认。
@@ -407,20 +411,20 @@ namespace EtgMultiplayer
             string[] qualityTexts = document != null ? document.qualityTexts : null;
             string[] styleKeys = document != null ? document.styleKeys : null;
             string[] styleTexts = document != null ? document.styleTexts : null;
-            dropInfoTextQualityText = MergeDropInfoTextEntries(builtin.qualityKeys, builtin.qualityTexts,
+            dropInfoTextLocalState.dropInfoTextQualityText = MergeDropInfoTextEntries(builtin.qualityKeys, builtin.qualityTexts,
                 qualityKeys, qualityTexts);
             // 风格表**不合并内置**：它是"用户指定了吗"的覆盖层，后面的游戏字符串表还要问一次。
-            dropInfoTextStyleText = MergeDropInfoTextEntries(null, null, styleKeys, styleTexts);
-            dropInfoTextClassText = MergeDropInfoTextEntries(builtin.classKeys, builtin.classTexts,
+            dropInfoTextLocalState.dropInfoTextStyleText = MergeDropInfoTextEntries(null, null, styleKeys, styleTexts);
+            dropInfoTextLocalState.dropInfoTextClassText = MergeDropInfoTextEntries(builtin.classKeys, builtin.classTexts,
                 document != null ? document.classKeys : null, document != null ? document.classTexts : null);
-            dropInfoTextCurrencyText = MergeDropInfoTextEntries(builtin.currencyKeys, builtin.currencyTexts,
+            dropInfoTextLocalState.dropInfoTextCurrencyText = MergeDropInfoTextEntries(builtin.currencyKeys, builtin.currencyTexts,
                 document != null ? document.currencyKeys : null, document != null ? document.currencyTexts : null);
             // 逐件备注没有内置表：键 = 物品 ID，值 = 面板末段的补充文字；空表就不画这一段。
-            dropInfoTextItemNote = MergeDropInfoTextEntries(null, null,
+            dropInfoTextLocalState.dropInfoTextItemNote = MergeDropInfoTextEntries(null, null,
                 document != null ? document.noteKeys : null, document != null ? document.noteTexts : null);
             // 重新绑定文案时，已按旧模板展开的提示也失效。
-            dropInfoTextCycleHintText = null;
-            dropInfoTextGeneration++;
+            dropInfoTextLocalState.dropInfoTextCycleHintText = null;
+            dropInfoTextLocalState.dropInfoTextGeneration++;
         }
 
         private static Dictionary<string, string> MergeDropInfoTextEntries(string[] baselineKeys,
@@ -455,8 +459,8 @@ namespace EtgMultiplayer
         // 有界日志（常驻规则 R2）：装载/失败/模板一共最多 DropInfoTextLogCap 行，计数器进窗口行。
         private void NoteDropInfoText(string message)
         {
-            if (dropInfoTextLogs >= DropInfoTextLogCap) return;
-            dropInfoTextLogs++;
+            if (dropInfoTextLocalState.dropInfoTextLogs >= DropInfoTextLogCap) return;
+            dropInfoTextLocalState.dropInfoTextLogs++;
             LogBoth("DROP-INFO-TEXT " + message);
         }
 
@@ -497,20 +501,20 @@ namespace EtgMultiplayer
         internal string DropInfoTextCycleHint()
         {
             KeyCode key = PickupCycleKey;
-            if (dropInfoTextCycleHintText == null || key != dropInfoTextCycleHintKey)
+            if (dropInfoTextLocalState.dropInfoTextCycleHintText == null || key != dropInfoTextLocalState.dropInfoTextCycleHintKey)
             {
                 string hint = DropInfoTextOr(DropInfoTextCurrent().cycleHint, DropInfoTextBuiltin().cycleHint);
-                dropInfoTextCycleHintText = hint.Replace("{0}", key.ToString());
-                dropInfoTextCycleHintKey = key;
+                dropInfoTextLocalState.dropInfoTextCycleHintText = hint.Replace("{0}", key.ToString());
+                dropInfoTextLocalState.dropInfoTextCycleHintKey = key;
             }
-            return dropInfoTextCycleHintText;
+            return dropInfoTextLocalState.dropInfoTextCycleHintText;
         }
 
         // 品质词：JSON 表（按枚举名）> 内置表 > 枚举名本身（任何情况下都有内容可画）。
         internal string DropInfoTextQuality(PickupObject.ItemQuality quality)
         {
             string key = quality.ToString();
-            return DropInfoTextTableValue(dropInfoTextQualityText, key, BuiltinDropInfoQualityText(quality));
+            return DropInfoTextTableValue(dropInfoTextLocalState.dropInfoTextQualityText, key, BuiltinDropInfoQualityText(quality));
         }
 
         private static string BuiltinDropInfoQualityText(PickupObject.ItemQuality quality)
@@ -527,7 +531,7 @@ namespace EtgMultiplayer
         internal string DropInfoTextStyleOverride(ProjectileModule.ShootStyle style)
         {
             string text;
-            if (DropInfoTextTextMap(dropInfoTextStyleText, style.ToString(), out text)) return text;
+            if (DropInfoTextTextMap(dropInfoTextLocalState.dropInfoTextStyleText, style.ToString(), out text)) return text;
             return "";
         }
 
@@ -595,7 +599,7 @@ namespace EtgMultiplayer
         }
 
         internal long DropInfoTextFailures { get { return dropInfoTextFailures; } }
-        internal int DropInfoTextGeneration { get { return dropInfoTextGeneration; } }
+        internal int DropInfoTextGeneration { get { return dropInfoTextLocalState.dropInfoTextGeneration; } }
 
         private enum DropInfoLabel
         {
@@ -655,7 +659,7 @@ namespace EtgMultiplayer
         {
             string text;
             string key = pickupId.ToString(CultureInfo.InvariantCulture);
-            if (!DropInfoTextTextMap(dropInfoTextItemNote, key, out text)) return "";
+            if (!DropInfoTextTextMap(dropInfoTextLocalState.dropInfoTextItemNote, key, out text)) return "";
             return text;
         }
 
@@ -664,12 +668,12 @@ namespace EtgMultiplayer
             string fallback;
             BuiltinDropInfoTextTable(DropInfoTextBuiltin().classKeys, DropInfoTextBuiltin().classTexts,
                 gunClass.ToString(), out fallback);
-            return DropInfoTextTableValue(dropInfoTextClassText, gunClass.ToString(), fallback);
+            return DropInfoTextTableValue(dropInfoTextLocalState.dropInfoTextClassText, gunClass.ToString(), fallback);
         }
 
         internal string DropInfoTextCurrency(ShopItemController.ShopCurrencyType currency)
         {
-            return DropInfoTextTableValue(dropInfoTextCurrencyText, currency.ToString(), currency.ToString());
+            return DropInfoTextTableValue(dropInfoTextLocalState.dropInfoTextCurrencyText, currency.ToString(), currency.ToString());
         }
 
     }

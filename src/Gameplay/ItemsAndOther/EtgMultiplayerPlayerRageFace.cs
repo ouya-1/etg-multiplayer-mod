@@ -71,12 +71,17 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<tk2dSpriteAnimator, RageFaceSource> rageFaceSources = new Dictionary<tk2dSpriteAnimator, RageFaceSource>();
         private readonly Dictionary<ulong, RageFaceView> rageFaceViews = new Dictionary<ulong, RageFaceView>();
-        private readonly List<RageFaceSource> rageFaceSourcesScratch = new List<RageFaceSource>();
-        private readonly List<ulong> rageFaceViewsScratch = new List<ulong>();
+        private sealed class PlayerRageFaceDisplayState
+        {
+            internal readonly List<RageFaceSource> rageFaceSourcesScratch = new List<RageFaceSource>();
+            internal readonly List<ulong> rageFaceViewsScratch = new List<ulong>();
+            internal uint rageFaceInstance, rageFaceSequence;
+        }
+
+        private readonly PlayerRageFaceDisplayState playerRageFaceDisplayState = new PlayerRageFaceDisplayState();
         private readonly List<RageFacePendingSend> rageFaceSends = new List<RageFacePendingSend>();
         private readonly List<PeerHandle> rageFaceBlockedPeers = new List<PeerHandle>();
         private readonly RageFaceCursor[] rageFaceCursors = new RageFaceCursor[MaxPeers + 1];
-        private uint rageFaceInstance, rageFaceSequence;
         private tk2dSprite rageFaceTemplate;
 
         private void InstallPlayerRageFaceHooks(Harmony harmony)
@@ -114,7 +119,7 @@ namespace EtgMultiplayer
             PlayerRageFacePoolReference reference = root.GetComponent<PlayerRageFacePoolReference>();
             if (reference == null) reference = root.AddComponent<PlayerRageFacePoolReference>();
             var source = new RageFaceSource { Plugin = plugin, Owner = owner, Animator = animator,
-                Reference = reference, Instance = ++plugin.rageFaceInstance };
+                Reference = reference, Instance = ++plugin.playerRageFaceDisplayState.rageFaceInstance };
             reference.Source = source;
             plugin.rageFaceSources.Add(animator, source);
         }
@@ -133,7 +138,7 @@ namespace EtgMultiplayer
             bool lifecycle = !source.Sent || frame.Flags != source.Flags || frame.Clip != source.Clip;
             if (!lifecycle && Time.unscaledTime < source.NextSample) return;
             frame.Slot = IsClient ? mySlot : (byte)0;
-            frame.Sequence = ++rageFaceSequence; frame.SourceTick = unchecked((uint)Environment.TickCount);
+            frame.Sequence = ++playerRageFaceDisplayState.rageFaceSequence; frame.SourceTick = unchecked((uint)Environment.TickCount);
             byte[] packet = PlayerRageFaceWire.Encode(frame, ProtocolRevision, lifecycle);
             if (lifecycle) QueuePlayerRageFaceEvent(packet, null);
             else if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
@@ -316,20 +321,20 @@ namespace EtgMultiplayer
             { ClearPlayerRageFace(); return; }
             if (rageFaceSources.Count == 0 && rageFaceViews.Count == 0 && rageFaceSends.Count == 0) return;
             TickPlayerRageFaceSends();
-            rageFaceSourcesScratch.Clear();
-            rageFaceSourcesScratch.AddRange(rageFaceSources.Values);
-            foreach (RageFaceSource source in rageFaceSourcesScratch)
+            playerRageFaceDisplayState.rageFaceSourcesScratch.Clear();
+            playerRageFaceDisplayState.rageFaceSourcesScratch.AddRange(rageFaceSources.Values);
+            foreach (RageFaceSource source in playerRageFaceDisplayState.rageFaceSourcesScratch)
             {
                 if (source.Ended || source.Animator == null || source.Owner == null) SamplePlayerRageFace(source);
             }
-            rageFaceViewsScratch.Clear();
+            playerRageFaceDisplayState.rageFaceViewsScratch.Clear();
             foreach (var pair in rageFaceViews)
             {
                 RageFaceView view = pair.Value;
                 Peer owner = PlayerShotPeer(view.Frame.Slot);
                 if (Time.unscaledTime - view.At >= PlayerRageFaceLeaseSeconds
                     || owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
-                { view.Visual.Clear(); rageFaceViewsScratch.Add(pair.Key); continue; }
+                { view.Visual.Clear(); playerRageFaceDisplayState.rageFaceViewsScratch.Add(pair.Key); continue; }
                 GameObject ghost;
                 PlayerVitals vitals;
                 if (!ghosts.TryGetValue(view.Frame.Slot, out ghost) || ghost == null
@@ -341,15 +346,15 @@ namespace EtgMultiplayer
                     rageFaceTemplate = ((RagePassiveItem)PickupObjectDatabase.GetById(PlayerRageFaceWire.ItemId)).OverheadVFX.GetComponent<tk2dSprite>();
                 view.Visual.Apply(view.Frame, ghost.transform, body, rageFaceTemplate);
             }
-            foreach (ulong key in rageFaceViewsScratch) rageFaceViews.Remove(key);
+            foreach (ulong key in playerRageFaceDisplayState.rageFaceViewsScratch) rageFaceViews.Remove(key);
         }
 
         private void ClearPlayerRageFaceSlot(int slot)
         {
-            rageFaceViewsScratch.Clear();
+            playerRageFaceDisplayState.rageFaceViewsScratch.Clear();
             foreach (var pair in rageFaceViews)
-                if ((int)(pair.Key >> 32) == slot) { pair.Value.Visual.Clear(); rageFaceViewsScratch.Add(pair.Key); }
-            foreach (ulong key in rageFaceViewsScratch) rageFaceViews.Remove(key);
+                if ((int)(pair.Key >> 32) == slot) { pair.Value.Visual.Clear(); playerRageFaceDisplayState.rageFaceViewsScratch.Add(pair.Key); }
+            foreach (ulong key in playerRageFaceDisplayState.rageFaceViewsScratch) rageFaceViews.Remove(key);
             if (slot >= 0 && slot < rageFaceCursors.Length)
                 rageFaceCursors[slot] = null;
             for (int index = rageFaceSends.Count - 1; index >= 0; index--)
@@ -359,11 +364,11 @@ namespace EtgMultiplayer
                 pending.Targets.RemoveAll(target => target.Slot == slot);
                 if (pending.Targets.Count == 0) rageFaceSends.RemoveAt(index);
             }
-            rageFaceSourcesScratch.Clear();
+            playerRageFaceDisplayState.rageFaceSourcesScratch.Clear();
             if ((IsClient ? mySlot : (byte)0) == slot)
                 foreach (RageFaceSource source in rageFaceSources.Values)
-                    { if (source.Reference != null) source.Reference.Source = null; rageFaceSourcesScratch.Add(source); }
-            foreach (RageFaceSource source in rageFaceSourcesScratch) rageFaceSources.Remove(source.Animator);
+                    { if (source.Reference != null) source.Reference.Source = null; playerRageFaceDisplayState.rageFaceSourcesScratch.Add(source); }
+            foreach (RageFaceSource source in playerRageFaceDisplayState.rageFaceSourcesScratch) rageFaceSources.Remove(source.Animator);
         }
 
         private void ClearPlayerRageFace()
@@ -371,7 +376,7 @@ namespace EtgMultiplayer
             foreach (RageFaceSource source in rageFaceSources.Values)
                 if (source.Reference != null) source.Reference.Source = null;
             rageFaceSources.Clear();
-            rageFaceSourcesScratch.Clear(); rageFaceSends.Clear(); rageFaceBlockedPeers.Clear();
+            playerRageFaceDisplayState.rageFaceSourcesScratch.Clear(); rageFaceSends.Clear(); rageFaceBlockedPeers.Clear();
             foreach (RageFaceView view in rageFaceViews.Values) view.Visual.Clear();
             rageFaceViews.Clear();
             Array.Clear(rageFaceCursors, 0, rageFaceCursors.Length);

@@ -33,19 +33,24 @@ namespace EtgMultiplayer
         private static readonly FieldInfo OptionsLastShortcutTargetField = AccessTools.Field(typeof(GameOptions), "lastUsedShortcutTarget");
 
         private ShortcutElevatorController foyerRushElevator;
-        private ShortcutElevatorController foyerShortcutController;
+        private sealed class FoyerBossRushDisplayState
+        {
+            internal ShortcutElevatorController foyerShortcutController;
+            internal bool suppressClientShortcutStartRotate;
+            internal bool lastHostShortcutDirRight = true;
+            internal ushort hostFoyerShortcutSeq;
+            internal ushort clientFoyerShortcutSeq;
+            internal bool hasPendingFoyerShortcutState;
+            internal byte pendingFoyerShortcutFlags;
+            internal int pendingFoyerShortcutDefinedIndex = -1;
+            internal string pendingFoyerShortcutTarget = "";
+            internal float nextClientShortcutRequestAt;
+        }
+
+        private readonly FoyerBossRushDisplayState foyerBossRushDisplayState = new FoyerBossRushDisplayState();
         private SpeculativeRigidbody foyerRushFloor;
         private ShortcutDefinition? foyerRushSelection;
         private bool foyerRushFrozen;
-        private bool suppressClientShortcutStartRotate;
-        private bool lastHostShortcutDirRight = true;
-        private ushort hostFoyerShortcutSeq;
-        private ushort clientFoyerShortcutSeq;
-        private bool hasPendingFoyerShortcutState;
-        private byte pendingFoyerShortcutFlags;
-        private int pendingFoyerShortcutDefinedIndex = -1;
-        private string pendingFoyerShortcutTarget = "";
-        private float nextClientShortcutRequestAt;
 
         private void InstallFoyerBossRushHooks(Harmony harmony)
         {
@@ -102,23 +107,23 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return;
-            plugin.foyerShortcutController = __instance;
+            plugin.foyerBossRushDisplayState.foyerShortcutController = __instance;
             if (plugin.IsClient && GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.IsFoyer)
-                plugin.suppressClientShortcutStartRotate = true;
+                plugin.foyerBossRushDisplayState.suppressClientShortcutStartRotate = true;
         }
 
         public static void FoyerShortcutStartFinalizer(ShortcutElevatorController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            plugin.suppressClientShortcutStartRotate = false;
+            plugin.foyerBossRushDisplayState.suppressClientShortcutStartRotate = false;
             if (__instance == null || !GameManager.HasInstance || GameManager.Instance == null || !GameManager.Instance.IsFoyer) return;
-            plugin.foyerShortcutController = __instance;
+            plugin.foyerBossRushDisplayState.foyerShortcutController = __instance;
 
             if (plugin.IsClient)
             {
                 EnsureClientShortcutPlatesBound(__instance);
-                if (plugin.hasPendingFoyerShortcutState)
+                if (plugin.foyerBossRushDisplayState.hasPendingFoyerShortcutState)
                     plugin.ApplyClientFoyerShortcutState(false);
             }
         }
@@ -160,7 +165,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (plugin == null || elevator == null || gm == null || !gm.IsFoyer) return true;
             if (!plugin.hosting && !plugin.IsClient) return true;
-            plugin.foyerShortcutController = elevator;
+            plugin.foyerBossRushDisplayState.foyerShortcutController = elevator;
             if (plugin.IsClient)
             {
                 plugin.SendFoyerShortcutRotateRequest(dirRight);
@@ -175,14 +180,14 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || __instance == null) return true;
-            plugin.foyerShortcutController = __instance;
-            if (plugin.IsClient && plugin.suppressClientShortcutStartRotate)
+            plugin.foyerBossRushDisplayState.foyerShortcutController = __instance;
+            if (plugin.IsClient && plugin.foyerBossRushDisplayState.suppressClientShortcutStartRotate)
             {
                 __result = EmptyShortcutEnumerator();
                 return false;
             }
             if (plugin.hosting && !plugin.IsClient)
-                plugin.lastHostShortcutDirRight = change >= 0;
+                plugin.foyerBossRushDisplayState.lastHostShortcutDirRight = change >= 0;
             return true;
         }
 
@@ -220,7 +225,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.hosting || plugin.IsClient || __instance == null) return;
-            plugin.foyerShortcutController = __instance;
+            plugin.foyerBossRushDisplayState.foyerShortcutController = __instance;
             if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.IsFoyer)
                 plugin.BroadcastFoyerShortcutStateFromHost(false);
         }
@@ -235,7 +240,7 @@ namespace EtgMultiplayer
             bool playersClear = RushCheckPlayers == null || (bool)RushCheckPlayers.Invoke(elevator, null);
             if (!playersClear) return false;
 
-            lastHostShortcutDirRight = dirRight;
+            foyerBossRushDisplayState.lastHostShortcutDirRight = dirRight;
             bool rotating = (bool)RushRotating.GetValue(elevator);
             if (!rotating)
             {
@@ -254,8 +259,8 @@ namespace EtgMultiplayer
         private void SendFoyerShortcutRotateRequest(bool dirRight)
         {
             if (!IsClient || mySlot == 0 || !HasManualPeer || sessionStarted) return;
-            if (Time.unscaledTime < nextClientShortcutRequestAt) return;
-            nextClientShortcutRequestAt = Time.unscaledTime + 0.35f;
+            if (Time.unscaledTime < foyerBossRushDisplayState.nextClientShortcutRequestAt) return;
+            foyerBossRushDisplayState.nextClientShortcutRequestAt = Time.unscaledTime + 0.35f;
             byte[] packet = BuildFoyerShortcutRequestPacket((byte)mySlot, dirRight);
             SendTo(packet, manualPeer);
         }
@@ -334,10 +339,10 @@ namespace EtgMultiplayer
 
         private ShortcutElevatorController ResolveFoyerShortcutController()
         {
-            if (foyerShortcutController != null) return foyerShortcutController;
+            if (foyerBossRushDisplayState.foyerShortcutController != null) return foyerBossRushDisplayState.foyerShortcutController;
             if (foyerRushElevator != null) return foyerRushElevator;
-            foyerShortcutController = UnityEngine.Object.FindObjectOfType<ShortcutElevatorController>();
-            return foyerShortcutController;
+            foyerBossRushDisplayState.foyerShortcutController = UnityEngine.Object.FindObjectOfType<ShortcutElevatorController>();
+            return foyerBossRushDisplayState.foyerShortcutController;
         }
 
         private byte[] CaptureHostFoyerShortcutStatePacket(bool animate)
@@ -365,9 +370,9 @@ namespace EtgMultiplayer
                 }
             }
             bool paid = RushPaid != null && (bool)RushPaid.GetValue(elevator);
-            hostFoyerShortcutSeq++;
-            if (hostFoyerShortcutSeq == 0) hostFoyerShortcutSeq = 1;
-            return BuildFoyerShortcutStatePacket(hostFoyerShortcutSeq, animate, lastHostShortcutDirRight,
+            foyerBossRushDisplayState.hostFoyerShortcutSeq++;
+            if (foyerBossRushDisplayState.hostFoyerShortcutSeq == 0) foyerBossRushDisplayState.hostFoyerShortcutSeq = 1;
+            return BuildFoyerShortcutStatePacket(foyerBossRushDisplayState.hostFoyerShortcutSeq, animate, foyerBossRushDisplayState.lastHostShortcutDirRight,
                 paid, definedIdx, target);
         }
 
@@ -412,12 +417,12 @@ namespace EtgMultiplayer
             int definedIndex;
             string target;
             if (!TryParseFoyerShortcutStatePacket(data, out seq, out flags, out definedIndex, out target)) return;
-            if (clientFoyerShortcutSeq != 0 && (short)(seq - clientFoyerShortcutSeq) <= 0) return;
-            clientFoyerShortcutSeq = seq;
-            hasPendingFoyerShortcutState = true;
-            pendingFoyerShortcutFlags = flags;
-            pendingFoyerShortcutDefinedIndex = definedIndex;
-            pendingFoyerShortcutTarget = target ?? "";
+            if (foyerBossRushDisplayState.clientFoyerShortcutSeq != 0 && (short)(seq - foyerBossRushDisplayState.clientFoyerShortcutSeq) <= 0) return;
+            foyerBossRushDisplayState.clientFoyerShortcutSeq = seq;
+            foyerBossRushDisplayState.hasPendingFoyerShortcutState = true;
+            foyerBossRushDisplayState.pendingFoyerShortcutFlags = flags;
+            foyerBossRushDisplayState.pendingFoyerShortcutDefinedIndex = definedIndex;
+            foyerBossRushDisplayState.pendingFoyerShortcutTarget = target ?? "";
             bool animate = (flags & FoyerShortcutFlagAnimate) != 0;
             ApplyClientFoyerShortcutState(animate);
         }
@@ -474,19 +479,19 @@ namespace EtgMultiplayer
 
         private void ApplyClientFoyerShortcutState(bool animate)
         {
-            if (!IsClient || !hasPendingFoyerShortcutState) return;
+            if (!IsClient || !foyerBossRushDisplayState.hasPendingFoyerShortcutState) return;
             if (!GameManager.HasInstance || GameManager.Instance == null || !GameManager.Instance.IsFoyer) return;
             ShortcutElevatorController elevator = ResolveFoyerShortcutController();
             if (elevator == null) return;
 
-            bool paid = (pendingFoyerShortcutFlags & FoyerShortcutFlagBossRushPaid) != 0;
-            bool dirRight = (pendingFoyerShortcutFlags & FoyerShortcutFlagDirRight) != 0;
-            bool hasTarget = (pendingFoyerShortcutFlags & FoyerShortcutFlagHasTarget) != 0;
+            bool paid = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutFlagBossRushPaid) != 0;
+            bool dirRight = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutFlagDirRight) != 0;
+            bool hasTarget = (foyerBossRushDisplayState.pendingFoyerShortcutFlags & FoyerShortcutFlagHasTarget) != 0;
             if (RushPaid != null) RushPaid.SetValue(elevator, paid);
             if (!hasTarget) return;
 
             ShortcutDefinition def;
-            if (!TryResolveShortcutDefinition(elevator, pendingFoyerShortcutDefinedIndex, pendingFoyerShortcutTarget, out def))
+            if (!TryResolveShortcutDefinition(elevator, foyerBossRushDisplayState.pendingFoyerShortcutDefinedIndex, foyerBossRushDisplayState.pendingFoyerShortcutTarget, out def))
                 return;
             int availIdx = EnsureClientAvailableShortcutIndex(elevator, def);
             if (availIdx < 0) return;
@@ -496,7 +501,7 @@ namespace EtgMultiplayer
             {
                 string baseAnim = dirRight ? "bullet_elevator_turn" : "bullet_elevator_turn_reverse";
                 string shellAnim = dirRight ? "bullet_elevator_bullet_turn" : "bullet_elevator_bullet_turn_reverse";
-                suppressClientShortcutStartRotate = false;
+                foyerBossRushDisplayState.suppressClientShortcutStartRotate = false;
                 elevator.StartCoroutine(elevator.RotateRight(baseAnim, shellAnim, dirRight ? 1 : -1, availIdx));
                 return;
             }
@@ -594,14 +599,14 @@ namespace EtgMultiplayer
             foyerRushSelection = null;
             foyerRushElevator = null;
             foyerRushFloor = null;
-            foyerShortcutController = null;
-            suppressClientShortcutStartRotate = false;
-            hostFoyerShortcutSeq = 0;
-            clientFoyerShortcutSeq = 0;
-            hasPendingFoyerShortcutState = false;
-            pendingFoyerShortcutFlags = 0;
-            pendingFoyerShortcutDefinedIndex = -1;
-            pendingFoyerShortcutTarget = "";
+            foyerBossRushDisplayState.foyerShortcutController = null;
+            foyerBossRushDisplayState.suppressClientShortcutStartRotate = false;
+            foyerBossRushDisplayState.hostFoyerShortcutSeq = 0;
+            foyerBossRushDisplayState.clientFoyerShortcutSeq = 0;
+            foyerBossRushDisplayState.hasPendingFoyerShortcutState = false;
+            foyerBossRushDisplayState.pendingFoyerShortcutFlags = 0;
+            foyerBossRushDisplayState.pendingFoyerShortcutDefinedIndex = -1;
+            foyerBossRushDisplayState.pendingFoyerShortcutTarget = "";
         }
 
         public static bool FoyerBossRushPrefix(ShortcutElevatorController __instance,

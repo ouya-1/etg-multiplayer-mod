@@ -92,7 +92,7 @@ namespace EtgMultiplayer
         private readonly PeerHandle[] lobbyLoadReadyHandle = new PeerHandle[MaxPeers + 1];
         private readonly uint[] lobbyLoadReadyOrigin = new uint[MaxPeers + 1];
         private bool lobbyGameplayBeginSeen, lobbyGameplayBegun;
-        private float lobbyLoadDeadline, lobbyBeginBroadcastAt, lobbyLoadStartedAt;
+        private float lobbyLoadDeadline, lobbyLoadStartedAt;
         private PlayerController lobbyLoadLockedPlayer;
         private static readonly FieldInfo NativeNextFloor = typeof(GameManager).GetField("nextLevelIndex",
             BindingFlags.Instance | BindingFlags.NonPublic);
@@ -106,12 +106,6 @@ namespace EtgMultiplayer
         private Guid clientFloorWaitWire;
         private PeerHandle clientFloorWaitHost;
         private byte clientFloorWaitSlot;
-        private float clientFloorWaitStartedAt;
-        private bool clientFloorNativeWaitStarted, clientFloorWaitFailed;
-        private float clientNativeLoadStartedAt, clientNativeLoadLogAt;
-        private int clientNativeLoadErrors;
-        private int clientNativeLoadExceptions;
-        private int clientNativeLoadNoiseSuppressed;
         private bool hostFloorLoading;
         private byte pendingArkReset;
         private byte clientArkReset;
@@ -120,34 +114,70 @@ namespace EtgMultiplayer
         private bool hasPendingRoomSeal;
         private bool pendingRoomSealed;
         private long nativeDescriptorLoads;
-
-        // ================= #237 换层并行：描述符前移 + FLOOR-TIMING =================
-        // 前移用的幂等键：同一 epoch+generation 只前移广播一次（客机侧另有
-        // `generation <= currentFloorDescriptor.generation` 兜底，见 :686-687）。
-        private int earlyDescriptorFloor = -1;
-        private uint earlyDescriptorEpoch;
-        private float earlyDescriptorAt = -1f;
-        private int earlyDescriptorSkipFloor = -1;
-        private long earlyDescriptorSends, earlyDescriptorSkips;
-        // 主机：一次换层的计时锚点（本端单调时钟 + 当日墙钟毫秒）。
         private int floorTimingHostFloor = -1;
-        private uint floorTimingHostEpoch;
-        private float floorTimingHostBroadcastAt = -1f;
-        private float floorTimingHostEarlyAt = -1f;
-        private long floorTimingHostBroadcastWall;
-        private bool floorTimingHostLogged;
-        private float floorTimingHostPeerReadyAt = -1f;
-        // 客机：同一次换层在接收端的计时锚点。
-        private int floorTimingClientFloor = -1;
-        private uint floorTimingClientEpoch;
-        private float floorTimingClientDescriptorAt = -1f;
-        private long floorTimingClientDescriptorWall;
-        private float floorTimingClientTimerAt = -1f;
-        private float floorTimingClientSnapshotAt = -1f;
-        private float floorTimingClientLoadStartAt = -1f;
-        private float floorTimingClientLoadEndAt = -1f;
-        private float floorTimingClientReadyAt = -1f;
-        private bool floorTimingClientLogged;
+
+        private sealed class FloorsState
+        {
+            internal float lobbyBeginBroadcastAt;
+            internal float clientFloorWaitStartedAt;
+            internal bool clientFloorNativeWaitStarted, clientFloorWaitFailed;
+            internal float clientNativeLoadStartedAt, clientNativeLoadLogAt;
+            internal int clientNativeLoadErrors;
+            internal int clientNativeLoadExceptions;
+            internal int clientNativeLoadNoiseSuppressed;
+
+            // ================= #237 换层并行：描述符前移 + FLOOR-TIMING =================
+            // 前移用的幂等键：同一 epoch+generation 只前移广播一次（客机侧另有
+            // `generation <= currentFloorDescriptor.generation` 兜底，见 :686-687）。
+            internal int earlyDescriptorFloor = -1;
+            internal uint earlyDescriptorEpoch;
+            internal float earlyDescriptorAt = -1f;
+            internal int earlyDescriptorSkipFloor = -1;
+            internal long earlyDescriptorSends, earlyDescriptorSkips;
+            // 主机：一次换层的计时锚点（本端单调时钟 + 当日墙钟毫秒）。
+            internal uint floorTimingHostEpoch;
+            internal float floorTimingHostBroadcastAt = -1f;
+            internal float floorTimingHostEarlyAt = -1f;
+            internal long floorTimingHostBroadcastWall;
+            internal bool floorTimingHostLogged;
+            internal float floorTimingHostPeerReadyAt = -1f;
+            // 客机：同一次换层在接收端的计时锚点。
+            internal int floorTimingClientFloor = -1;
+            internal uint floorTimingClientEpoch;
+            internal float floorTimingClientDescriptorAt = -1f;
+            internal long floorTimingClientDescriptorWall;
+            internal float floorTimingClientTimerAt = -1f;
+            internal float floorTimingClientSnapshotAt = -1f;
+            internal float floorTimingClientLoadStartAt = -1f;
+            internal float floorTimingClientLoadEndAt = -1f;
+            internal float floorTimingClientReadyAt = -1f;
+            internal bool floorTimingClientLogged;
+
+            internal long pastDestinations;       // 主机：作为团队目的地广播出去的 Past 层数
+            internal long pastEnterLogged;        // 本端：PAST-ENTER 打印次数（每层一次，有界）
+            internal long pastDoorRefusals;       // 客户端：被拒的 Ark 交互次数（P5-18 防软锁）
+
+            internal readonly DeferredFloorRequest[] deferredFloorRequest = new DeferredFloorRequest[DeferredFloorSlots];
+            internal long deferredFloorSuperseded;
+            internal long deferredFloorRearm, deferredFloorCleared, deferredFloorLogs;
+
+            internal float floorDescriptorInvalidLogAt;
+            internal TimedOutFloorGate timedOutFloorGate;
+            internal int timedOutFloorSuppressLogged;
+            internal FloorDescriptor pendingRecoveryFloor;
+            internal Guid pendingRecoveryFloorWire;
+            internal PeerHandle pendingRecoveryFloorPeer;
+
+            internal bool floorWaitNoticeShown;
+            internal int floorWaitNoticeFloor = -1;
+            internal uint floorWaitNoticeEpoch;
+            internal float floorWaitNoticeStartedAt = -1f;
+            internal int floorWaitNoticeSeconds = -1;
+            internal bool floorWaitNoticeTimedOut, floorWaitNoticeTimeoutLogged;
+            internal string floorWaitNoticeText;
+        }
+
+        private readonly FloorsState floorsState = new FloorsState();
 
         // P5-18：六个角色 Past 的场景名，取自原生目的地分派表
         // （`decompiled/ArkController.cs:436-472` 的 switch；`fs_coop` 是邪教徒 Past，:427）。
@@ -157,9 +187,6 @@ namespace EtgMultiplayer
         private static readonly string[] PastSceneNames = {
             "fs_convict", "fs_pilot", "fs_guide", "fs_soldier", "fs_robot", "fs_bullet", "fs_coop" };
 
-        private long pastDestinations;       // 主机：作为团队目的地广播出去的 Past 层数
-        private long pastEnterLogged;        // 本端：PAST-ENTER 打印次数（每层一次，有界）
-        private long pastDoorRefusals;       // 客户端：被拒的 Ark 交互次数（P5-18 防软锁）
         private const int PastDoorRefusalLogLimit = 3;
 
         // #237：客机在**非 follow 窗口**收到的原生换层请求不能"吞掉就忘"。
@@ -185,9 +212,8 @@ namespace EtgMultiplayer
             public int floor;
         }
 
-        private readonly DeferredFloorRequest[] deferredFloorRequest = new DeferredFloorRequest[DeferredFloorSlots];
-        private long deferredFloorEnqueued, deferredFloorSuperseded;
-        private long deferredFloorConsumed, deferredFloorRearm, deferredFloorCleared, deferredFloorLogs;
+        private long deferredFloorEnqueued;
+        private long deferredFloorConsumed;
 
         private string DeferredFloorKindName(byte kind)
         {
@@ -199,8 +225,8 @@ namespace EtgMultiplayer
         private int DeferredFloorPending()
         {
             int pending = 0;
-            for (int i = 0; i < deferredFloorRequest.Length; i++)
-                if (deferredFloorRequest[i] != null) pending++;
+            for (int i = 0; i < floorsState.deferredFloorRequest.Length; i++)
+                if (floorsState.deferredFloorRequest[i] != null) pending++;
             return pending;
         }
 
@@ -208,24 +234,24 @@ namespace EtgMultiplayer
         // 不同入口互不覆盖；日志另有 DeferredFloorLogLimit 行上限 ⇒ 这条链在本端有界。
         private void DeferNativeFloorRequest(byte kind, float delay, string custom)
         {
-            DeferredFloorRequest slot = deferredFloorRequest[kind];
+            DeferredFloorRequest slot = floorsState.deferredFloorRequest[kind];
             if (slot == null)
             {
                 slot = new DeferredFloorRequest();
-                deferredFloorRequest[kind] = slot;
+                floorsState.deferredFloorRequest[kind] = slot;
             }
-            else deferredFloorSuperseded++;
+            else floorsState.deferredFloorSuperseded++;
             slot.kind = kind;
             slot.epoch = sessionEpoch;
             slot.floor = myFloor;
             deferredFloorEnqueued++;
-            if (deferredFloorLogs >= DeferredFloorLogLimit) return;
-            deferredFloorLogs++;
+            if (floorsState.deferredFloorLogs >= DeferredFloorLogLimit) return;
+            floorsState.deferredFloorLogs++;
             LogBoth("FLOOR-DEFERRED pending=" + DeferredFloorPending() + " kind=" + DeferredFloorKindName(kind)
                 + " reason=no-follow-window epoch=" + slot.epoch + " floor=" + slot.floor
                 + " delay=" + delay.ToString("0.00")
                 + (string.IsNullOrEmpty(custom) ? "" : " scene=" + custom)
-                + " superseded=" + deferredFloorSuperseded + " consumed=" + deferredFloorConsumed
+                + " superseded=" + floorsState.deferredFloorSuperseded + " consumed=" + deferredFloorConsumed
                 + " enqueued=" + deferredFloorEnqueued);
         }
 
@@ -239,51 +265,51 @@ namespace EtgMultiplayer
         //     禁止的事，所以"再执行一次"落在 follow 装载上而不是原生入口上。
         private void ConsumeDeferredFloorRequests(int loadedGeneration, string where)
         {
-            if (deferredFloorRequest == null) return;
-            for (int i = 0; i < deferredFloorRequest.Length; i++)
+            if (floorsState.deferredFloorRequest == null) return;
+            for (int i = 0; i < floorsState.deferredFloorRequest.Length; i++)
             {
-                DeferredFloorRequest slot = deferredFloorRequest[i];
+                DeferredFloorRequest slot = floorsState.deferredFloorRequest[i];
                 if (slot == null) continue;
                 // 上一个会话世代留下的请求不可能再由本会话执行（`AcceptSessionControl` 换 epoch 时
                 // 不经过 `ResetFloorDescriptors`），显式丢弃并记账，不能让它一直重新武装。
                 if (slot.epoch != sessionEpoch)
                 {
-                    deferredFloorRequest[i] = null;
-                    deferredFloorCleared++;
+                    floorsState.deferredFloorRequest[i] = null;
+                    floorsState.deferredFloorCleared++;
                     LogBoth("FLOOR-DEFERRED-CLEARED pending=" + DeferredFloorPending() + " kind="
                         + DeferredFloorKindName(slot.kind) + " reason=cross-epoch epoch=" + slot.epoch
-                        + " session=" + sessionEpoch + " at=" + where + " cleared=" + deferredFloorCleared);
+                        + " session=" + sessionEpoch + " at=" + where + " cleared=" + floorsState.deferredFloorCleared);
                     continue;
                 }
                 if (slot.floor <= loadedGeneration)
                 {
-                    deferredFloorRequest[i] = null;
+                    floorsState.deferredFloorRequest[i] = null;
                     deferredFloorConsumed++;
                     LogBoth("FLOOR-DEFERRED-CONSUMED pending=" + DeferredFloorPending() + " kind="
                         + DeferredFloorKindName(slot.kind) + " floor=" + slot.floor
                         + " generation=" + loadedGeneration + " epoch=" + slot.epoch + " at=" + where);
                     continue;
                 }
-                deferredFloorRearm++;
+                floorsState.deferredFloorRearm++;
                 followLoadTimer = 0f;
                 pendingStartSeen = true;
-                if (deferredFloorLogs >= DeferredFloorLogLimit) continue;
-                deferredFloorLogs++;
+                if (floorsState.deferredFloorLogs >= DeferredFloorLogLimit) continue;
+                floorsState.deferredFloorLogs++;
                 LogBoth("FLOOR-DEFERRED-REPLAY-ARMED pending=" + DeferredFloorPending() + " kind="
                     + DeferredFloorKindName(slot.kind) + " floor=" + slot.floor
                     + " generation=" + loadedGeneration + " epoch=" + slot.epoch + " at=" + where
-                    + " rearm=" + deferredFloorRearm + " (kept for the next host-authorized follow load)");
+                    + " rearm=" + floorsState.deferredFloorRearm + " (kept for the next host-authorized follow load)");
             }
         }
 
         private void ClearDeferredFloorRequests(string reason)
         {
             int pending = DeferredFloorPending();
-            for (int i = 0; i < deferredFloorRequest.Length; i++) deferredFloorRequest[i] = null;
+            for (int i = 0; i < floorsState.deferredFloorRequest.Length; i++) floorsState.deferredFloorRequest[i] = null;
             if (pending == 0) return;
-            deferredFloorCleared += pending;
+            floorsState.deferredFloorCleared += pending;
             LogBoth("FLOOR-DEFERRED-CLEARED pending=" + pending + " reason=" + reason
-                + " cleared=" + deferredFloorCleared);
+                + " cleared=" + floorsState.deferredFloorCleared);
         }
 
         internal static bool IsPastScene(string scene)
@@ -520,10 +546,10 @@ namespace EtgMultiplayer
                 return false;
             }
             if (!plugin.IsClient) return true;
-            plugin.pastDoorRefusals++;
-            if (plugin.pastDoorRefusals <= PastDoorRefusalLogLimit)
+            plugin.floorsState.pastDoorRefusals++;
+            if (plugin.floorsState.pastDoorRefusals <= PastDoorRefusalLogLimit)
                 plugin.LogBoth("PAST-DOOR refused: the Ark decides the whole party's destination; only the host "
-                    + "may start a Past (slot=" + plugin.mySlot + " refusals=" + plugin.pastDoorRefusals + ")");
+                    + "may start a Past (slot=" + plugin.mySlot + " refusals=" + plugin.floorsState.pastDoorRefusals + ")");
             return false;
         }
 
@@ -883,26 +909,26 @@ namespace EtgMultiplayer
             // 世代 1 带着大厅冻结掩码，而 `lobbyMembers` 只有 `BeginHostFloor` 才填（本文件 :613），
             // 前移会把首层的屏障语义改掉 ⇒ 首层永远不前移。
             if (floor == null || floor.generation < 2) return;
-            if (floor.epoch == earlyDescriptorEpoch && floor.generation == earlyDescriptorFloor) return;
+            if (floor.epoch == floorsState.earlyDescriptorEpoch && floor.generation == floorsState.earlyDescriptorFloor) return;
             if (!HostEarlyFloorDescriptorAllowed(floor))
             {
-                earlyDescriptorSkips++;
-                if (earlyDescriptorSkipFloor == floor.generation) return;
-                earlyDescriptorSkipFloor = floor.generation;
+                floorsState.earlyDescriptorSkips++;
+                if (floorsState.earlyDescriptorSkipFloor == floor.generation) return;
+                floorsState.earlyDescriptorSkipFloor = floor.generation;
                 LogBoth("FLOOR-DESCRIPTOR-EARLY-SKIP gen=" + floor.generation + " scene=" + floor.scene
                     + " reason=checkpoint-barrier-pending (descriptor stays at BeginHostFloor;"
                     + " moving it earlier would cancel the client's checkpoint upload) skips="
-                    + earlyDescriptorSkips);
+                    + floorsState.earlyDescriptorSkips);
                 return;
             }
-            earlyDescriptorEpoch = floor.epoch;
-            earlyDescriptorFloor = floor.generation;
+            floorsState.earlyDescriptorEpoch = floor.epoch;
+            floorsState.earlyDescriptorFloor = floor.generation;
             int sent = SendEarlyFloorDescriptor(floor);
-            earlyDescriptorSends++;
-            earlyDescriptorAt = Time.unscaledTime;
+            floorsState.earlyDescriptorSends++;
+            floorsState.earlyDescriptorAt = Time.unscaledTime;
             LogBoth("FLOOR-DESCRIPTOR-EARLY gen=" + floor.generation + " epoch=" + floor.epoch
                 + " scene=" + floor.scene + " seed=" + floor.seed + " nativeNext=" + floor.nextIndex
-                + " peers=" + sent + " sends=" + earlyDescriptorSends
+                + " peers=" + sent + " sends=" + floorsState.earlyDescriptorSends
                 + " (destination fixed, host native load not started)");
         }
 
@@ -945,85 +971,85 @@ namespace EtgMultiplayer
         private void BeginHostFloorTiming(FloorDescriptor floor)
         {
             floorTimingHostFloor = floor.generation;
-            floorTimingHostEpoch = floor.epoch;
-            floorTimingHostBroadcastAt = Time.unscaledTime;
-            floorTimingHostBroadcastWall = FloorTimingWallMs();
+            floorsState.floorTimingHostEpoch = floor.epoch;
+            floorsState.floorTimingHostBroadcastAt = Time.unscaledTime;
+            floorsState.floorTimingHostBroadcastWall = FloorTimingWallMs();
             // 这一层的描述符是不是"前移"出去的，按前移时记下的幂等键判定（不是按时间先后猜）。
-            floorTimingHostEarlyAt =
-                earlyDescriptorEpoch == floor.epoch && earlyDescriptorFloor == floor.generation
-                    ? earlyDescriptorAt : -1f;
-            floorTimingHostLogged = false;
-            floorTimingHostPeerReadyAt = -1f;
+            floorsState.floorTimingHostEarlyAt =
+                floorsState.earlyDescriptorEpoch == floor.epoch && floorsState.earlyDescriptorFloor == floor.generation
+                    ? floorsState.earlyDescriptorAt : -1f;
+            floorsState.floorTimingHostLogged = false;
+            floorsState.floorTimingHostPeerReadyAt = -1f;
         }
 
         private void LogHostFloorTiming()
         {
-            if (floorTimingHostLogged || floorTimingHostBroadcastAt < 0f) return;
-            floorTimingHostLogged = true;
-            bool early = floorTimingHostEarlyAt >= 0f;
+            if (floorsState.floorTimingHostLogged || floorsState.floorTimingHostBroadcastAt < 0f) return;
+            floorsState.floorTimingHostLogged = true;
+            bool early = floorsState.floorTimingHostEarlyAt >= 0f;
             LogBoth("FLOOR-TIMING role=host event=load-end gen=" + floorTimingHostFloor
-                + " epoch=" + floorTimingHostEpoch
+                + " epoch=" + floorsState.floorTimingHostEpoch
                 + " scene=" + (currentFloorDescriptor == null ? "?" : currentFloorDescriptor.scene)
                 + " early=" + (early ? 1 : 0)
-                + " earlyLeadMs=" + (early ? FloorTimingDeltaMs(floorTimingHostBroadcastAt, floorTimingHostEarlyAt)
+                + " earlyLeadMs=" + (early ? FloorTimingDeltaMs(floorsState.floorTimingHostBroadcastAt, floorsState.floorTimingHostEarlyAt)
                     : "none")
-                + " descriptorWallMs=" + floorTimingHostBroadcastWall
+                + " descriptorWallMs=" + floorsState.floorTimingHostBroadcastWall
                 // 主机这一端的"广播"就是原生装载入口本身（`BeginHostFloor` 由 `LoadNextLevel` /
                 // `LoadCustomLevel` 的 Harmony 前缀调用），所以它同时也是 load-start。
-                + " loadMs=" + FloorTimingDeltaMs(Time.unscaledTime, floorTimingHostBroadcastAt)
-                + " earlySendsTotal=" + earlyDescriptorSends + " earlySkipsTotal=" + earlyDescriptorSkips
-                + " peerReady=" + (floorTimingHostPeerReadyAt >= 0f
-                    ? FloorTimingDeltaMs(floorTimingHostPeerReadyAt, floorTimingHostBroadcastAt) : "none")
+                + " loadMs=" + FloorTimingDeltaMs(Time.unscaledTime, floorsState.floorTimingHostBroadcastAt)
+                + " earlySendsTotal=" + floorsState.earlyDescriptorSends + " earlySkipsTotal=" + floorsState.earlyDescriptorSkips
+                + " peerReady=" + (floorsState.floorTimingHostPeerReadyAt >= 0f
+                    ? FloorTimingDeltaMs(floorsState.floorTimingHostPeerReadyAt, floorsState.floorTimingHostBroadcastAt) : "none")
                 + " wallMs=" + FloorTimingWallMs());
         }
 
         private void BeginClientFloorTiming(FloorDescriptor floor)
         {
-            floorTimingClientFloor = floor.generation;
-            floorTimingClientEpoch = floor.epoch;
-            floorTimingClientDescriptorAt = Time.unscaledTime;
-            floorTimingClientDescriptorWall = FloorTimingWallMs();
-            floorTimingClientTimerAt = -1f;
-            floorTimingClientSnapshotAt = -1f;
-            floorTimingClientLoadStartAt = -1f;
-            floorTimingClientLoadEndAt = -1f;
-            floorTimingClientReadyAt = -1f;
-            floorTimingClientLogged = false;
+            floorsState.floorTimingClientFloor = floor.generation;
+            floorsState.floorTimingClientEpoch = floor.epoch;
+            floorsState.floorTimingClientDescriptorAt = Time.unscaledTime;
+            floorsState.floorTimingClientDescriptorWall = FloorTimingWallMs();
+            floorsState.floorTimingClientTimerAt = -1f;
+            floorsState.floorTimingClientSnapshotAt = -1f;
+            floorsState.floorTimingClientLoadStartAt = -1f;
+            floorsState.floorTimingClientLoadEndAt = -1f;
+            floorsState.floorTimingClientReadyAt = -1f;
+            floorsState.floorTimingClientLogged = false;
         }
 
         private void LogClientFloorTimingLoadEnd()
         {
-            if (floorTimingClientLogged || floorTimingClientDescriptorAt < 0f) return;
-            floorTimingClientLogged = true;
-            LogBoth("FLOOR-TIMING role=client event=load-end gen=" + floorTimingClientFloor
-                + " epoch=" + floorTimingClientEpoch
+            if (floorsState.floorTimingClientLogged || floorsState.floorTimingClientDescriptorAt < 0f) return;
+            floorsState.floorTimingClientLogged = true;
+            LogBoth("FLOOR-TIMING role=client event=load-end gen=" + floorsState.floorTimingClientFloor
+                + " epoch=" + floorsState.floorTimingClientEpoch
                 + " scene=" + (currentFloorDescriptor == null ? "?" : currentFloorDescriptor.scene)
-                + " descriptorWallMs=" + floorTimingClientDescriptorWall
-                + " descriptorToLoadStartMs=" + FloorTimingDeltaMs(floorTimingClientLoadStartAt, floorTimingClientDescriptorAt)
-                + " startup=[timerMs=" + FloorTimingDeltaMs(floorTimingClientTimerAt, floorTimingClientDescriptorAt)
-                + ",snapshotWaitMs=" + FloorTimingDeltaMs(floorTimingClientSnapshotAt, floorTimingClientTimerAt)
-                + ",prepareMs=" + FloorTimingDeltaMs(floorTimingClientLoadStartAt, floorTimingClientSnapshotAt) + "]"
-                + " loadMs=" + FloorTimingDeltaMs(floorTimingClientLoadEndAt, floorTimingClientLoadStartAt)
+                + " descriptorWallMs=" + floorsState.floorTimingClientDescriptorWall
+                + " descriptorToLoadStartMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientLoadStartAt, floorsState.floorTimingClientDescriptorAt)
+                + " startup=[timerMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientTimerAt, floorsState.floorTimingClientDescriptorAt)
+                + ",snapshotWaitMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientSnapshotAt, floorsState.floorTimingClientTimerAt)
+                + ",prepareMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientLoadStartAt, floorsState.floorTimingClientSnapshotAt) + "]"
+                + " loadMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientLoadEndAt, floorsState.floorTimingClientLoadStartAt)
                 + " wallMs=" + FloorTimingWallMs());
         }
 
         private void LogClientFloorTimingReadySent()
         {
-            if (floorTimingClientReadyAt < 0f || floorTimingClientDescriptorAt < 0f) return;
-            LogBoth("FLOOR-TIMING role=client event=ready-sent gen=" + floorTimingClientFloor
-                + " epoch=" + floorTimingClientEpoch + " slot=" + mySlot
-                + " loadEndToReadyMs=" + FloorTimingDeltaMs(floorTimingClientReadyAt, floorTimingClientLoadEndAt)
-                + " descriptorToReadyMs=" + FloorTimingDeltaMs(floorTimingClientReadyAt, floorTimingClientDescriptorAt)
+            if (floorsState.floorTimingClientReadyAt < 0f || floorsState.floorTimingClientDescriptorAt < 0f) return;
+            LogBoth("FLOOR-TIMING role=client event=ready-sent gen=" + floorsState.floorTimingClientFloor
+                + " epoch=" + floorsState.floorTimingClientEpoch + " slot=" + mySlot
+                + " loadEndToReadyMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientReadyAt, floorsState.floorTimingClientLoadEndAt)
+                + " descriptorToReadyMs=" + FloorTimingDeltaMs(floorsState.floorTimingClientReadyAt, floorsState.floorTimingClientDescriptorAt)
                 + " wallMs=" + FloorTimingWallMs());
         }
 
         private void LogHostPeerFloorTiming(int slot, float now)
         {
-            if (floorTimingHostPeerReadyAt >= 0f || floorTimingHostBroadcastAt < 0f) return;
-            floorTimingHostPeerReadyAt = now;
+            if (floorsState.floorTimingHostPeerReadyAt >= 0f || floorsState.floorTimingHostBroadcastAt < 0f) return;
+            floorsState.floorTimingHostPeerReadyAt = now;
             LogBoth("FLOOR-TIMING role=host event=peer-ready gen=" + hostFloorCounter
                 + " epoch=" + sessionEpoch + " slot=" + slot
-                + " descriptorToPeerReadyMs=" + FloorTimingDeltaMs(now, floorTimingHostBroadcastAt)
+                + " descriptorToPeerReadyMs=" + FloorTimingDeltaMs(now, floorsState.floorTimingHostBroadcastAt)
                 + " wallMs=" + FloorTimingWallMs());
         }
 
@@ -1070,15 +1096,13 @@ namespace EtgMultiplayer
             if (IsPastScene(floor.scene))
             {
                 // P5-18 判据：`BeginHostFloor` 每层只跑一次 ⇒ 这一行每层恰好一条（有界）。
-                pastDestinations++;
+                floorsState.pastDestinations++;
                 PlayerController local = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
                 LogBoth("PAST-ENTER scene=" + floor.scene + " gen=" + floor.generation + " star=self char="
                     + (local == null ? "unknown" : local.characterIdentity.ToString())
-                    + " participants=" + (CountAssigned() + 1) + " following=0 destinations=" + pastDestinations);
+                    + " participants=" + (CountAssigned() + 1) + " following=0 destinations=" + floorsState.pastDestinations);
             }
         }
-
-        private float floorDescriptorInvalidLogAt;
 
         private bool TryBuildFloorDescriptor(FloorDescriptor floor, string source, out byte[] packet)
         {
@@ -1092,9 +1116,9 @@ namespace EtgMultiplayer
             catch (InvalidOperationException error)
             {
                 float now = Time.unscaledTime;
-                if (now >= floorDescriptorInvalidLogAt)
+                if (now >= floorsState.floorDescriptorInvalidLogAt)
                 {
-                    floorDescriptorInvalidLogAt = now + 5f;
+                    floorsState.floorDescriptorInvalidLogAt = now + 5f;
                     LogBoth("FLOOR-DESC-SKIP source=" + source + " scene=" + (floor.scene ?? "")
                         + " customKey=" + (floor.customFloorKey ?? "") + " error=" + error.Message);
                 }
@@ -1261,9 +1285,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private TimedOutFloorGate timedOutFloorGate;
-        private int timedOutFloorSuppressLogged;
-
         private void ArmTimedOutFloorGate(FloorDescriptor floor, string reason)
         {
             if (floor == null) return;
@@ -1273,36 +1294,32 @@ namespace EtgMultiplayer
         private void ArmTimedOutFloorGate(uint floorEpoch, int floorGeneration, string reason)
         {
             if (floorEpoch == 0 || floorGeneration < 1) return;
-            timedOutFloorGate.Arm(floorEpoch, floorGeneration, wireSessionId);
-            timedOutFloorSuppressLogged = 0;
+            floorsState.timedOutFloorGate.Arm(floorEpoch, floorGeneration, wireSessionId);
+            floorsState.timedOutFloorSuppressLogged = 0;
             LogBoth("FLOOR-RECOVERY-GATE armed epoch=" + floorEpoch + " gen=" + floorGeneration
                 + " reason=" + (reason ?? ""));
         }
 
         private void ClearTimedOutFloorGate()
         {
-            timedOutFloorGate.Clear();
-            timedOutFloorSuppressLogged = 0;
+            floorsState.timedOutFloorGate.Clear();
+            floorsState.timedOutFloorSuppressLogged = 0;
         }
 
         private bool ShouldSuppressTimedOutFloor(FloorDescriptor floor)
         {
             if (floor == null) return false;
-            if (!timedOutFloorGate.ShouldSuppressAndUpdate(floor.epoch, floor.generation, wireSessionId))
+            if (!floorsState.timedOutFloorGate.ShouldSuppressAndUpdate(floor.epoch, floor.generation, wireSessionId))
                 return false;
-            if (timedOutFloorSuppressLogged == 0)
+            if (floorsState.timedOutFloorSuppressLogged == 0)
             {
-                timedOutFloorSuppressLogged++;
+                floorsState.timedOutFloorSuppressLogged++;
                 LogBoth("FLOOR-RECOVERY-GATE suppressed re-entry of failed floor epoch=" + floor.epoch
                     + " gen=" + floor.generation + " scene=" + (floor.scene ?? "")
                     + " (waiting for new session or newer floor)");
             }
             return true;
         }
-
-        private FloorDescriptor pendingRecoveryFloor;
-        private Guid pendingRecoveryFloorWire;
-        private PeerHandle pendingRecoveryFloorPeer;
 
         private void QueueRecoveryFloor(FloorDescriptor floor)
         {
@@ -1314,29 +1331,29 @@ namespace EtgMultiplayer
             if (!newSession && currentFloorDescriptor != null && floor.generation <= currentFloorDescriptor.generation)
                 return;
             if (!newSession && floor.generation < myFloor) return;
-            if (pendingRecoveryFloor != null && (unchecked((int)(floor.epoch - pendingRecoveryFloor.epoch)) < 0
-                || (floor.epoch == pendingRecoveryFloor.epoch && floor.generation <= pendingRecoveryFloor.generation))) return;
+            if (floorsState.pendingRecoveryFloor != null && (unchecked((int)(floor.epoch - floorsState.pendingRecoveryFloor.epoch)) < 0
+                || (floor.epoch == floorsState.pendingRecoveryFloor.epoch && floor.generation <= floorsState.pendingRecoveryFloor.generation))) return;
             // The transport may reuse its receive buffer while recovery writes drain.
             floor.pendingDifficultyPacket = (byte[])floor.pendingDifficultyPacket.Clone();
-            pendingRecoveryFloor = floor;
-            pendingRecoveryFloorWire = wireSessionId;
-            pendingRecoveryFloorPeer = manualPeer;
+            floorsState.pendingRecoveryFloor = floor;
+            floorsState.pendingRecoveryFloorWire = wireSessionId;
+            floorsState.pendingRecoveryFloorPeer = manualPeer;
         }
 
         private void TickRecoveryFloor()
         {
             if (pendingFoyerRestart) return;
-            FloorDescriptor floor = pendingRecoveryFloor;
+            FloorDescriptor floor = floorsState.pendingRecoveryFloor;
             if (floor == null) return;
-            if (!IsClient || pendingRecoveryFloorWire != wireSessionId || !pendingRecoveryFloorPeer.Equals(manualPeer))
+            if (!IsClient || floorsState.pendingRecoveryFloorWire != wireSessionId || !floorsState.pendingRecoveryFloorPeer.Equals(manualPeer))
             {
-                pendingRecoveryFloor = null;
+                floorsState.pendingRecoveryFloor = null;
                 return;
             }
             bool captureClient = sessionStarted && currentFloorDescriptor != null && myFloor > 0
                 && lastFollowedFloor == myFloor && !clientRecoveryRequired && !clientHostResumeRequired;
             if (!FlushRecoveryWrites(captureClient)) return;
-            pendingRecoveryFloor = null;
+            floorsState.pendingRecoveryFloor = null;
             ApplyRecoveryFloor(floor);
         }
 
@@ -1540,8 +1557,8 @@ namespace EtgMultiplayer
             clientFloorWaitWire = wireSessionId;
             clientFloorWaitHost = manualPeer;
             clientFloorWaitSlot = mySlot;
-            clientFloorWaitStartedAt = Time.realtimeSinceStartup;
-            clientFloorNativeWaitStarted = clientFloorWaitFailed = false;
+            floorsState.clientFloorWaitStartedAt = Time.realtimeSinceStartup;
+            floorsState.clientFloorNativeWaitStarted = floorsState.clientFloorWaitFailed = false;
         }
 
         private bool ClientFloorWaitMatches()
@@ -1562,7 +1579,7 @@ namespace EtgMultiplayer
 
         private bool ClientFloorWaitExpired()
         {
-            float elapsed = Time.realtimeSinceStartup - clientFloorWaitStartedAt;
+            float elapsed = Time.realtimeSinceStartup - floorsState.clientFloorWaitStartedAt;
             return elapsed < 0f || float.IsNaN(elapsed) || float.IsInfinity(elapsed)
                 || elapsed >= ClientFloorWaitSeconds;
         }
@@ -1570,20 +1587,20 @@ namespace EtgMultiplayer
         private bool ClientFloorWaitAllowsReady()
         {
             // Recovery can ask before the floor tick. Expiry must not become a late Ready.
-            return !clientFloorWaitFailed && (clientFloorWait == null
+            return !floorsState.clientFloorWaitFailed && (clientFloorWait == null
                 || (ClientFloorWaitMatches() && !ClientFloorWaitExpired()));
         }
 
         private void FailClientFloorWait()
         {
             // Latch before calling teardown: even a failed native menu load cannot publish Ready.
-            clientFloorWaitFailed = true;
+            floorsState.clientFloorWaitFailed = true;
             pendingStartSeen = true;
             followLoadTimer = -1f;
             connectionState.SetLinkError("Timed out waiting for the host's native floor.");
-            TraceFloorTransition(clientFloorNativeWaitStarted ? "native-timeout" : "admission-timeout", true);
+            TraceFloorTransition(floorsState.clientFloorNativeWaitStarted ? "native-timeout" : "admission-timeout", true);
             LogBoth("FLOOR-LOAD-TIMEOUT floor=" + clientFloorWait.generation
-                + " epoch=" + clientFloorWait.epoch + " nativeStarted=" + clientFloorNativeWaitStarted
+                + " epoch=" + clientFloorWait.epoch + " nativeStarted=" + floorsState.clientFloorNativeWaitStarted
                 + " (leaving session; readiness remains false)");
             LeaveMultiplayerToMainMenu();
         }
@@ -1696,7 +1713,7 @@ namespace EtgMultiplayer
                     lobbyGameplayBegun = true;
                     lobbyLoadAcks |= 1;
                     ReleaseLobbyLoadInput();
-                    lobbyBeginBroadcastAt = 0f;
+                    floorsState.lobbyBeginBroadcastAt = 0f;
                     LogBoth("LOBBY GAMEPLAY_BEGIN host epoch=" + sessionEpoch);
                 }
                 else if (Time.unscaledTime >= lobbyLoadDeadline)
@@ -1715,14 +1732,14 @@ namespace EtgMultiplayer
                 }
             }
             if (lobbyGameplayBegun && (lobbyLoadAcks & lobbyLoadMembers) != lobbyLoadMembers
-                && Time.unscaledTime >= lobbyBeginBroadcastAt)
+                && Time.unscaledTime >= floorsState.lobbyBeginBroadcastAt)
             {
                 byte[] packet = BuildPacket(MsgLobbyGameplayBegin, 0, Vector3.zero);
                 packet[7] = ProtocolRevision;
                 WriteFloorsWire(packet, 8, sessionEpoch);
                 WriteFloorsWire(packet, 12, 1);
                 BroadcastPacket(packet);
-                lobbyBeginBroadcastAt = Time.unscaledTime + 0.5f;
+                floorsState.lobbyBeginBroadcastAt = Time.unscaledTime + 0.5f;
             }
         }
 
@@ -1790,13 +1807,6 @@ namespace EtgMultiplayer
         private const float FloorWaitTimeoutSeconds = 20f;
         // 超时后不再转圈的配色（沿用倒地提示的暖色，见 DrawCenteredHint）。
         private static readonly Color FloorWaitTimeoutColor = new Color(1f, 0.55f, 0.4f);
-        private bool floorWaitNoticeShown;
-        private int floorWaitNoticeFloor = -1;
-        private uint floorWaitNoticeEpoch;
-        private float floorWaitNoticeStartedAt = -1f;
-        private int floorWaitNoticeSeconds = -1;
-        private bool floorWaitNoticeTimedOut, floorWaitNoticeTimeoutLogged;
-        private string floorWaitNoticeText;
 
         // 本帧是否真的"在等主机加载这一层"。返回 false 时不产生任何分配。
         private bool ClientWaitingForHostFloor(out int generation)
@@ -1822,7 +1832,7 @@ namespace EtgMultiplayer
             if (!sessionStarted) return "session-ended";
             FloorDescriptor floor = currentFloorDescriptor;
             if (floor == null || floor.epoch != sessionEpoch) return "session-ended";
-            if (clientFloorWaitFailed) return "wait-failed";
+            if (floorsState.clientFloorWaitFailed) return "wait-failed";
             if (!ClientFloorWaitAllowsReady()) return "wait-invalidated";
             if (clientLoadingFloor != null) return "native-start";
             if (lastFollowedFloor == floor.generation) return "followed";
@@ -1844,53 +1854,53 @@ namespace EtgMultiplayer
             int generation;
             if (!ClientWaitingForHostFloor(out generation))
             {
-                if (!floorWaitNoticeShown) return;
+                if (!floorsState.floorWaitNoticeShown) return;
                 string reason = FloorWaitEndReason();
-                LogBoth("FLOOR-WAIT role=client phase=hide gen=" + floorWaitNoticeFloor
-                    + " epoch=" + floorWaitNoticeEpoch
-                    + " waitedMs=" + FloorWaitMsText(Time.unscaledTime - floorWaitNoticeStartedAt)
+                LogBoth("FLOOR-WAIT role=client phase=hide gen=" + floorsState.floorWaitNoticeFloor
+                    + " epoch=" + floorsState.floorWaitNoticeEpoch
+                    + " waitedMs=" + FloorWaitMsText(Time.unscaledTime - floorsState.floorWaitNoticeStartedAt)
                     + " reason=" + reason);
-                floorWaitNoticeShown = false;
-                floorWaitNoticeStartedAt = -1f;
-                floorWaitNoticeSeconds = -1;
-                floorWaitNoticeTimedOut = floorWaitNoticeTimeoutLogged = false;
-                floorWaitNoticeText = null;
+                floorsState.floorWaitNoticeShown = false;
+                floorsState.floorWaitNoticeStartedAt = -1f;
+                floorsState.floorWaitNoticeSeconds = -1;
+                floorsState.floorWaitNoticeTimedOut = floorsState.floorWaitNoticeTimeoutLogged = false;
+                floorsState.floorWaitNoticeText = null;
                 return;
             }
-            if (!floorWaitNoticeShown || floorWaitNoticeFloor != generation
-                || floorWaitNoticeEpoch != sessionEpoch)
+            if (!floorsState.floorWaitNoticeShown || floorsState.floorWaitNoticeFloor != generation
+                || floorsState.floorWaitNoticeEpoch != sessionEpoch)
             {
                 // 新的一段等待（世代变了就是新的一层）：重置计时，并且只在这里打一行 show。
-                floorWaitNoticeShown = true;
-                floorWaitNoticeFloor = generation;
-                floorWaitNoticeEpoch = sessionEpoch;
-                floorWaitNoticeStartedAt = Time.unscaledTime;
-                floorWaitNoticeSeconds = -1;
-                floorWaitNoticeTimedOut = floorWaitNoticeTimeoutLogged = false;
-                floorWaitNoticeText = null;
+                floorsState.floorWaitNoticeShown = true;
+                floorsState.floorWaitNoticeFloor = generation;
+                floorsState.floorWaitNoticeEpoch = sessionEpoch;
+                floorsState.floorWaitNoticeStartedAt = Time.unscaledTime;
+                floorsState.floorWaitNoticeSeconds = -1;
+                floorsState.floorWaitNoticeTimedOut = floorsState.floorWaitNoticeTimeoutLogged = false;
+                floorsState.floorWaitNoticeText = null;
                 LogBoth("FLOOR-WAIT role=client phase=show gen=" + generation
                     + " epoch=" + sessionEpoch + " slot=" + mySlot
                     + " waitedMs=0 reason=host-layout-pending");
             }
-            float waited = Time.unscaledTime - floorWaitNoticeStartedAt;
+            float waited = Time.unscaledTime - floorsState.floorWaitNoticeStartedAt;
             bool timedOut = waited >= FloorWaitTimeoutSeconds;
             int seconds = Mathf.Max(0, Mathf.FloorToInt(waited));
             // 只有"整数秒"或"超时状态"变了才重建一次字符串：其余帧完全零分配。
-            if (floorWaitNoticeText == null || seconds != floorWaitNoticeSeconds
-                || timedOut != floorWaitNoticeTimedOut)
+            if (floorsState.floorWaitNoticeText == null || seconds != floorsState.floorWaitNoticeSeconds
+                || timedOut != floorsState.floorWaitNoticeTimedOut)
             {
-                floorWaitNoticeSeconds = seconds;
-                floorWaitNoticeTimedOut = timedOut;
+                floorsState.floorWaitNoticeSeconds = seconds;
+                floorsState.floorWaitNoticeTimedOut = timedOut;
                 // 不显示进度百分比：主机真实进度客机看不到，编一个数字只会误导。
-                floorWaitNoticeText = timedOut
+                floorsState.floorWaitNoticeText = timedOut
                     ? MenuText("WAITING FOR HOST LOAD TIMED OUT", "等待主机加载楼层超时")
                         + MenuText("  " + seconds + "s elapsed", "  已等待 " + seconds + " 秒")
                     : MenuText("WAITING FOR HOST TO LOAD THE FLOOR", "正在等待主机加载楼层")
                         + MenuText("  " + seconds + "s elapsed", "  已等待 " + seconds + " 秒");
             }
-            if (timedOut && !floorWaitNoticeTimeoutLogged)
+            if (timedOut && !floorsState.floorWaitNoticeTimeoutLogged)
             {
-                floorWaitNoticeTimeoutLogged = true;
+                floorsState.floorWaitNoticeTimeoutLogged = true;
                 LogBoth("FLOOR-WAIT role=client phase=timeout gen=" + generation
                     + " epoch=" + sessionEpoch
                     + " waitedMs=" + FloorWaitMsText(waited)
@@ -1900,7 +1910,7 @@ namespace EtgMultiplayer
             Rect rect = new Rect((Screen.width - 460f * scale) * 0.5f,
                 Screen.height - 164f * scale, Mathf.Min(460f * scale, Screen.width - 32f * scale),
                 30f * scale);
-            UiSkin.DrawTip(rect, floorWaitNoticeText, Mathf.Max(14, Mathf.RoundToInt(14f * scale)),
+            UiSkin.DrawTip(rect, floorsState.floorWaitNoticeText, Mathf.Max(14, Mathf.RoundToInt(14f * scale)),
                 timedOut ? FloorWaitTimeoutColor : UiSkin.InkColor);
         }
 
@@ -1980,19 +1990,19 @@ namespace EtgMultiplayer
             if (!isException && !string.IsNullOrEmpty(message)
                 && message.IndexOf("BraveInput.GetInstanceForPlayer", StringComparison.Ordinal) >= 0)
             {
-                clientNativeLoadNoiseSuppressed++;
-                if (clientNativeLoadNoiseSuppressed > 1) return;
+                floorsState.clientNativeLoadNoiseSuppressed++;
+                if (floorsState.clientNativeLoadNoiseSuppressed > 1) return;
             }
             int count;
             if (isException)
             {
-                if (clientNativeLoadExceptions >= 16) { FlushFileLog(); return; }
-                count = ++clientNativeLoadExceptions;
+                if (floorsState.clientNativeLoadExceptions >= 16) { FlushFileLog(); return; }
+                count = ++floorsState.clientNativeLoadExceptions;
             }
             else
             {
-                if (clientNativeLoadErrors >= 16) { FlushFileLog(); return; }
-                count = ++clientNativeLoadErrors;
+                if (floorsState.clientNativeLoadErrors >= 16) { FlushFileLog(); return; }
+                count = ++floorsState.clientNativeLoadErrors;
             }
             // Do not feed Unity's log callback back through the Unity/BepInEx logger.
             try
@@ -2001,7 +2011,7 @@ namespace EtgMultiplayer
                     + " FLOOR-NATIVE-ERROR floor=" + clientLoadingFloor.generation
                     + " epoch=" + clientLoadingFloor.epoch + " type=" + type
                     + " count=" + count
-                    + (clientNativeLoadNoiseSuppressed > 0 ? " noise=" + clientNativeLoadNoiseSuppressed : "")
+                    + (floorsState.clientNativeLoadNoiseSuppressed > 0 ? " noise=" + floorsState.clientNativeLoadNoiseSuppressed : "")
                     + " " + message);
                 fileLog.WriteLine(stackTrace);
                 fileLog.Flush();
@@ -2054,7 +2064,7 @@ namespace EtgMultiplayer
                 TickLobbyLoadBarrier();
                 return;
             }
-            if (clientFloorWaitFailed) return;
+            if (floorsState.clientFloorWaitFailed) return;
             if (clientFloorWait != null)
             {
                 if (!ClientFloorWaitBelongsToCurrentFloor()) return;
@@ -2070,12 +2080,12 @@ namespace EtgMultiplayer
                 {
                     TraceFloorTransition("native-wait");
                     float now = Time.unscaledTime;
-                    if (now >= clientNativeLoadLogAt)
+                    if (now >= floorsState.clientNativeLoadLogAt)
                     {
-                        clientNativeLoadLogAt = now + 5f;
+                        floorsState.clientNativeLoadLogAt = now + 5f;
                         LogBoth("FLOOR-NATIVE-WAIT floor=" + clientLoadingFloor.generation
                             + " epoch=" + clientLoadingFloor.epoch
-                            + " waited=" + (now - clientNativeLoadStartedAt).ToString("0.0")
+                            + " waited=" + (now - floorsState.clientNativeLoadStartedAt).ToString("0.0")
                             + " assemblyOpen=" + generationAssemblyOpen
                             + " stages=[" + NativeGenerationTraceSummary() + "]"
                             + " " + NativeFloorReadyBreakdown(clientLoadingFloor));
@@ -2084,13 +2094,13 @@ namespace EtgMultiplayer
                 }
                 LogBoth("FLOOR-NATIVE-READY floor=" + clientLoadingFloor.generation
                     + " epoch=" + clientLoadingFloor.epoch
-                    + " waited=" + (Time.unscaledTime - clientNativeLoadStartedAt).ToString("0.0"));
+                    + " waited=" + (Time.unscaledTime - floorsState.clientNativeLoadStartedAt).ToString("0.0"));
                 TraceFloorTransition("native-ready");
                 OnClientFloorNativeReady(gm);
                 if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
-                if (floorTimingClientFloor == clientLoadingFloor.generation)
+                if (floorsState.floorTimingClientFloor == clientLoadingFloor.generation)
                 {
-                    floorTimingClientLoadEndAt = Time.unscaledTime;
+                    floorsState.floorTimingClientLoadEndAt = Time.unscaledTime;
                     LogClientFloorTimingLoadEnd();
                 }
                 lastFollowedFloor = clientLoadingFloor.generation;
@@ -2153,9 +2163,9 @@ namespace EtgMultiplayer
                     clientReadyAdvertisedEpoch = sessionEpoch;
                     clientReadyAdvertisedFloor = myFloor;
                     // FLOOR-TIMING：客机第一条 MsgFloorReady 发出的时刻（之后每 0.5 秒重发不再记）。
-                    if (floorTimingClientFloor == myFloor && floorTimingClientReadyAt < 0f)
+                    if (floorsState.floorTimingClientFloor == myFloor && floorsState.floorTimingClientReadyAt < 0f)
                     {
-                        floorTimingClientReadyAt = Time.unscaledTime;
+                        floorsState.floorTimingClientReadyAt = Time.unscaledTime;
                         LogClientFloorTimingReadySent();
                     }
                     TraceFloorTransition("ready-send-attempt", true);
@@ -2177,8 +2187,8 @@ namespace EtgMultiplayer
             followLoadTimer = FloorWindowState.Decay(followLoadTimer, dt);
             if (followLoadTimer > 0f) { TraceFloorTransition("initial-delay"); return; }
             // FLOOR-TIMING：描述符已到 -> follow 延迟到期，这个分界点用于拆开启动耗时。
-            if (floorTimingClientFloor == currentFloorDescriptor.generation && floorTimingClientTimerAt < 0f)
-                floorTimingClientTimerAt = Time.unscaledTime;
+            if (floorsState.floorTimingClientFloor == currentFloorDescriptor.generation && floorsState.floorTimingClientTimerAt < 0f)
+                floorsState.floorTimingClientTimerAt = Time.unscaledTime;
             GameLevelDefinition destination = gm.GetLevelDefinitionFromName(currentFloorDescriptor.scene);
             if (destination == null || string.IsNullOrEmpty(destination.dungeonPrefabPath)
                 || !FloorDestinationAvailable(currentFloorDescriptor, gm))
@@ -2209,8 +2219,8 @@ namespace EtgMultiplayer
                 return;
             }
             // FLOOR-TIMING：本层主机权威快照到齐（客机可以开始生成的唯一前置）。
-            if (floorTimingClientFloor == currentFloorDescriptor.generation && floorTimingClientSnapshotAt < 0f)
-                floorTimingClientSnapshotAt = Time.unscaledTime;
+            if (floorsState.floorTimingClientFloor == currentFloorDescriptor.generation && floorsState.floorTimingClientSnapshotAt < 0f)
+                floorsState.floorTimingClientSnapshotAt = Time.unscaledTime;
             if (!PrepareHostContinuationForFloorLoad(true))
             {
                 TraceFloorTransition("continuation-prepare");
@@ -2231,9 +2241,9 @@ namespace EtgMultiplayer
             if (IsPastScene(currentFloorDescriptor.scene))
             {
                 // P5-18 判据：follow 装载每次一条（`clientLoadingFloor` 已把这条路收敛成一次）。
-                pastEnterLogged++;
+                floorsState.pastEnterLogged++;
                 LogBoth("PAST-ENTER scene=" + currentFloorDescriptor.scene + " gen="
-                    + currentFloorDescriptor.generation + " following=1 enter=" + pastEnterLogged);
+                    + currentFloorDescriptor.generation + " following=1 enter=" + floorsState.pastEnterLogged);
             }
             else
             {
@@ -2244,19 +2254,19 @@ namespace EtgMultiplayer
             int followedGeneration = currentFloorDescriptor.generation;
             clientLoadingFloor = currentFloorDescriptor;
             // Admission and native generation have separate budgets. Retries never renew either.
-            if (!clientFloorNativeWaitStarted)
+            if (!floorsState.clientFloorNativeWaitStarted)
             {
-                clientFloorNativeWaitStarted = true;
-                clientFloorWaitStartedAt = Time.realtimeSinceStartup;
+                floorsState.clientFloorNativeWaitStarted = true;
+                floorsState.clientFloorWaitStartedAt = Time.realtimeSinceStartup;
             }
-            clientNativeLoadStartedAt = Time.unscaledTime;
-            clientNativeLoadLogAt = clientNativeLoadStartedAt + 5f;
-            clientNativeLoadErrors = 0;
-            clientNativeLoadExceptions = 0;
-            clientNativeLoadNoiseSuppressed = 0;
+            floorsState.clientNativeLoadStartedAt = Time.unscaledTime;
+            floorsState.clientNativeLoadLogAt = floorsState.clientNativeLoadStartedAt + 5f;
+            floorsState.clientNativeLoadErrors = 0;
+            floorsState.clientNativeLoadExceptions = 0;
+            floorsState.clientNativeLoadNoiseSuppressed = 0;
             // FLOOR-TIMING：客机真正开始原生生成的时刻（与主机同一锚点口径，可直接相减）。
-            if (floorTimingClientFloor == currentFloorDescriptor.generation)
-                floorTimingClientLoadStartAt = clientNativeLoadStartedAt;
+            if (floorsState.floorTimingClientFloor == currentFloorDescriptor.generation)
+                floorsState.floorTimingClientLoadStartAt = floorsState.clientNativeLoadStartedAt;
             followingHostLoad = true;
             pendingStartSeen = false;
             try
@@ -2471,7 +2481,7 @@ namespace EtgMultiplayer
         {
             ResetRunDifficultyState();
             recoveryReceiveQueue.Clear();
-            pendingRecoveryFloor = null;
+            floorsState.pendingRecoveryFloor = null;
             ClearNativeGenerationTrace();
             TraceFloorTransition("reset", true);
             ClearGenAuthority();
@@ -2485,7 +2495,7 @@ namespace EtgMultiplayer
                 lobbyLoadReadyOrigin[slot] = 0u;
             }
             lobbyGameplayBegun = lobbyGameplayBeginSeen = false;
-            lobbyLoadDeadline = lobbyBeginBroadcastAt = 0f;
+            lobbyLoadDeadline = floorsState.lobbyBeginBroadcastAt = 0f;
             CancelCheckpointTransactions();
             currentFloorDescriptor = null;
             clientLoadingFloor = null;
@@ -2495,8 +2505,8 @@ namespace EtgMultiplayer
             clientFloorWaitWire = Guid.Empty;
             clientFloorWaitHost = default(PeerHandle);
             clientFloorWaitSlot = 0;
-            clientFloorWaitStartedAt = 0f;
-            clientFloorNativeWaitStarted = clientFloorWaitFailed = false;
+            floorsState.clientFloorWaitStartedAt = 0f;
+            floorsState.clientFloorNativeWaitStarted = floorsState.clientFloorWaitFailed = false;
             hostFloorLoading = false;
             nativeFloorLoadDepth = 0;
             pendingArkReset = 0;
@@ -2504,25 +2514,25 @@ namespace EtgMultiplayer
             hasPendingRoomSeal = false;
             floorReadySendTimer = 0f;
             // 前移广播的幂等键与 FLOOR-TIMING 锚点跟着世代一起清，避免下一会话拿旧世代复用。
-            earlyDescriptorFloor = -1;
-            earlyDescriptorEpoch = 0u;
-            earlyDescriptorAt = -1f;
-            earlyDescriptorSkipFloor = -1;
+            floorsState.earlyDescriptorFloor = -1;
+            floorsState.earlyDescriptorEpoch = 0u;
+            floorsState.earlyDescriptorAt = -1f;
+            floorsState.earlyDescriptorSkipFloor = -1;
             floorTimingHostFloor = -1;
-            floorTimingHostEpoch = 0u;
-            floorTimingHostBroadcastAt = -1f;
-            floorTimingHostEarlyAt = -1f;
-            floorTimingHostPeerReadyAt = -1f;
-            floorTimingHostLogged = false;
-            floorTimingClientFloor = -1;
-            floorTimingClientEpoch = 0u;
-            floorTimingClientDescriptorAt = -1f;
-            floorTimingClientTimerAt = -1f;
-            floorTimingClientSnapshotAt = -1f;
-            floorTimingClientLoadStartAt = -1f;
-            floorTimingClientLoadEndAt = -1f;
-            floorTimingClientReadyAt = -1f;
-            floorTimingClientLogged = false;
+            floorsState.floorTimingHostEpoch = 0u;
+            floorsState.floorTimingHostBroadcastAt = -1f;
+            floorsState.floorTimingHostEarlyAt = -1f;
+            floorsState.floorTimingHostPeerReadyAt = -1f;
+            floorsState.floorTimingHostLogged = false;
+            floorsState.floorTimingClientFloor = -1;
+            floorsState.floorTimingClientEpoch = 0u;
+            floorsState.floorTimingClientDescriptorAt = -1f;
+            floorsState.floorTimingClientTimerAt = -1f;
+            floorsState.floorTimingClientSnapshotAt = -1f;
+            floorsState.floorTimingClientLoadStartAt = -1f;
+            floorsState.floorTimingClientLoadEndAt = -1f;
+            floorsState.floorTimingClientReadyAt = -1f;
+            floorsState.floorTimingClientLogged = false;
             // #237：会话/世代被重置时，待办槽里的原生换层请求已经没有"宿主授权的 follow"可以承接，
             // 必须显式丢弃并记账，不能留给下一个会话（跨 epoch 的请求正是旧代码静默丢失的那批）。
             ClearDeferredFloorRequests("floor-descriptors-reset");

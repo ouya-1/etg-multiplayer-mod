@@ -23,39 +23,82 @@ namespace EtgMultiplayer
         private const int EnemySnapshotChunkSize =
             (WireProtocol.MaxInnerPayload - EnemySnapWire.HeaderSize) / EnemySnapWire.BaseRecordSize;
 
-        // One buffer per pass (not shared) so a future edit cannot alias two
-        // live lists onto the same storage.
-        private readonly List<int> scratchGoneIds = new List<int>();
+        private sealed class EnemyLifecycleState
+        {
+            // One buffer per pass (not shared) so a future edit cannot alias two
+            // live lists onto the same storage.
+            public readonly List<int> scratchGoneIds = new List<int>();
+            public readonly List<int> scratchRemoveIds = new List<int>();
+            public readonly List<int> scratchBossDeathIds = new List<int>();
+            public readonly List<int> scratchDisplacerImageIds = new List<int>();
+            // R81：客户端收到 0x04 静默退役后收掉复制体的次数。
+            public long companionReplicaRetiredClient;
+            public readonly List<EnemyDeathDescriptor> scratchDeaths = new List<EnemyDeathDescriptor>();
+            public readonly List<KeyValuePair<int, EnemyState>> scratchAliveEnemies =
+                new List<KeyValuePair<int, EnemyState>>();
+            public readonly List<KeyValuePair<int, EnemyState>> scratchChangedEnemies =
+                new List<KeyValuePair<int, EnemyState>>();
+            public float enemyChildPoseTimer;
+            public float enemySnapTimer;
+            public int lastActiveEnemySnapCount;
+            public uint lastObservedDatagramLoss;
+            public int unseenSnapWarnings;
+            public long enemyTickLog;
+            public readonly HashSet<string> loggedDummyTypes = new HashSet<string>();
+            // 已流放的本地生成实体（实例 id）：`AIActor.OnEnable` 会重复触发，位移只能叠加一次。
+            public readonly HashSet<int> exiledActors = new HashSet<int>();
+            // 条目是 `AIActorDummy` 的 guid 在复制体侧换成 `realPrefab` 的次数（原生同一处理，见 `HandleEnemySpawn`）。
+            public long replicaDummyPrefabsResolved;
+            // 复制体的 prefab 模板是未激活的、被我们显式激活的次数（见 `HandleEnemySpawn` 的 `replica activated`）。
+            public long replicaBodiesActivated;
+            // 前几只复制体的解析诊断（有界 6 条）：条目 prefab / 是否 dummy / 定义包的 realBody 位 / 包长。
+            public long replicaSpawnDiag;
+            // #81：`HandleEnemySpawn` 的有界接收回执（见该方法的注释）。只增计数与日志。
+            public long spawnReceiveDiag;
+            // Grow-only pool: the decode phase runs at 10Hz per entity and must not
+            // allocate per datagram.
+            public readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
+            // R10.3 (plan 13.4): the deaths the authority's own chain ran this tick, keyed by the actor's
+            // instance id - the id the native call handed us - consumed by the removal sweep in the same tick.
+            // Bounded and cleared with the cap: a stale entry can only waste a lookup.
+            public readonly Dictionary<int, byte> hostDeathAngles = new Dictionary<int, byte>();
+            public readonly Dictionary<int, int> hostDeathCauses = new Dictionary<int, int>();
+            public int enemyRemovalSweepLogs;
+            public int enemyRemovalSendLogs;
+            public long deathPolicyCorpseAuthoritative;
+            public long deathPolicyCorpseByRegistry, deathPolicyCorpseByPrefab;
+            // R10.3 (plan 13.5, fire row): how many terminals carried the corpse colour the authority's own
+            // corpse path wrote (the burn death tint is the one this row's counterexample is about).
+            public long deathTintCarried;
+            // R10.3 (plan 13.5, explosion row): the explosion half's own accounting on the authority - how
+            // many terminals carried the flag, and how many armed exploders had no effect to present (the
+            // latter must never be silently claimed as "the explosion was sent").
+            public long deathPublishesExplosion, deathExplosionArmedNoEffect;
+            public bool eraseHookLogged;
+            public bool finalizedDeathHookLogged;
+            public int replicaStrictOffCount;
+            public readonly List<MonoBehaviour> enemySpawnBehaviours = new List<MonoBehaviour>();
+            public RoomHandler enemyDummiesRoom;
+            public List<RoomHandler> enemyDummiesRooms;
+            public bool canCreateEnemyDummiesThisFrame;
+        }
+
+        private readonly EnemyLifecycleState enemyLifecycleState = new EnemyLifecycleState();
         private readonly List<int> scratchDeadIds = new List<int>();
-        private readonly List<int> scratchRemoveIds = new List<int>();
-        private readonly List<int> scratchBossDeathIds = new List<int>();
-        private readonly List<int> scratchDisplacerImageIds = new List<int>();
         // R81：主机把"已经变成同伴的存量登记"静默退役的次数（无死亡描述符/掉落/统计）。
         private long companionReplicaRetired;
-        // R81：客户端收到 0x04 静默退役后收掉复制体的次数。
-        private long companionReplicaRetiredClient;
         // R81：出生这一拍被创建作用域/同伴判据拒绝登记的次数。
         private long companionAdmissionSuppressed;
         // R12（计划 14.4）：这一局里权威端**原生**判定为首领的身体死掉的次数（结算面板的首领数）。
         private long bossesKilled;
-        private readonly List<EnemyDeathDescriptor> scratchDeaths = new List<EnemyDeathDescriptor>();
-        private readonly List<KeyValuePair<int, EnemyState>> scratchAliveEnemies =
-            new List<KeyValuePair<int, EnemyState>>();
-        private readonly List<KeyValuePair<int, EnemyState>> scratchChangedEnemies =
-            new List<KeyValuePair<int, EnemyState>>();
-        private float enemyChildPoseTimer;
 
         // ----         // ---- enemy sync (v0.6.11): registration via AIActor.OnEnable ----
         private int nextEnemyId;
         // E03: how often the host refused to allocate because the ushort id space was
         // exhausted.  A refusal is an explicit error path (logged), never a wrap.
         private long enemyIdSpaceExhausted;
-        private float enemySnapTimer;
         private uint enemySnapBatchSeq;
-        private int lastActiveEnemySnapCount;
         private float lastStateBackpressureAt = -100f;
-        private uint lastObservedDatagramLoss;
-        private int unseenSnapWarnings;
         private bool spawningDummy;
 
         private long snapRxCount;
@@ -69,20 +112,6 @@ namespace EtgMultiplayer
         // a mixed-version pair and a corrupt datagram need different explanations, and one
         // merged number cannot be split after the fact.
         private long snapUndefinedFlagCount;
-
-        private long enemyTickLog;
-        private readonly HashSet<string> loggedDummyTypes = new HashSet<string>();
-        // 已流放的本地生成实体（实例 id）：`AIActor.OnEnable` 会重复触发，位移只能叠加一次。
-        private readonly HashSet<int> exiledActors = new HashSet<int>();
-
-        // 条目是 `AIActorDummy` 的 guid 在复制体侧换成 `realPrefab` 的次数（原生同一处理，见 `HandleEnemySpawn`）。
-        private long replicaDummyPrefabsResolved;
-        // 复制体的 prefab 模板是未激活的、被我们显式激活的次数（见 `HandleEnemySpawn` 的 `replica activated`）。
-        private long replicaBodiesActivated;
-        // 前几只复制体的解析诊断（有界 6 条）：条目 prefab / 是否 dummy / 定义包的 realBody 位 / 包长。
-        private long replicaSpawnDiag;
-        // #81：`HandleEnemySpawn` 的有界接收回执（见该方法的注释）。只增计数与日志。
-        private long spawnReceiveDiag;
 
         private sealed class EnemyState
         {
@@ -254,16 +283,6 @@ namespace EtgMultiplayer
             public float clipFps;
             public float rootTimeScale;
         }
-
-        // Grow-only pool: the decode phase runs at 10Hz per entity and must not
-        // allocate per datagram.
-        private readonly List<EnemySample> enemySamplePool = new List<EnemySample>();
-
-        // R10.3 (plan 13.4): the deaths the authority's own chain ran this tick, keyed by the actor's
-        // instance id - the id the native call handed us - consumed by the removal sweep in the same tick.
-        // Bounded and cleared with the cap: a stale entry can only waste a lookup.
-        private readonly Dictionary<int, byte> hostDeathAngles = new Dictionary<int, byte>();
-        private readonly Dictionary<int, int> hostDeathCauses = new Dictionary<int, int>();
         private const int MaxHostDeathRecords = 512;
         // The receiver's side of the same contract: a descriptor that arrives before its terminal waits
         // here, and one whose terminal never comes is dropped by the TTL.
@@ -308,9 +327,7 @@ namespace EtgMultiplayer
         private readonly List<PendingDeathResend> recentEnemyRemovals = new List<PendingDeathResend>();
         private const int RecentEnemyRemovalCapacity = 24;
         private long enemyRemovalResendsSent;
-        private int enemyRemovalSweepLogs;
         private int enemyRemoveArrivals;
-        private int enemyRemovalSendLogs;
         // diag `:res`。W-1（Revision 65）后语义 = **按水位补发的次数**（P3-1 盲重发已退役）。
         private long deathDescriptorResendsSent;
         // #1447：deathDescriptorResendDeferred（:rdef）已退役——W-1 退役盲重发队列后改走 DrainDeathStreamRedelivery 水位补发，已无对应推迟分支。
@@ -327,8 +344,6 @@ namespace EtgMultiplayer
         // authority counts what it published - the two together say whether a disagreement is in the
         // decision or on the wire, which is exactly what a four-end run needs to see.
         private long deathDescriptorsCorpseNone, deathDescriptorsCorpseVisual;
-        private long deathPolicyCorpseAuthoritative;
-        private long deathPolicyCorpseByRegistry, deathPolicyCorpseByPrefab;
         // 尸体登记的扫描半径：尸体就落在死亡位置的原地（原生用 `actor.transform.position`），
         // 半径只用来排除同房里别的旧尸体。
         private const float CorpseScanRadius = 1.5f;
@@ -336,20 +351,12 @@ namespace EtgMultiplayer
         // the victim really carried - the two facts the terminal descriptor now publishes.
         private long deathVariantNormal, deathVariantFreeze, deathVariantShatter, deathVariantQuickShatter;
         private long deathVariantDissolve, deathStatusFrozen, deathStatusBurning, deathStatusPoisoned;
-        // R10.3 (plan 13.5, fire row): how many terminals carried the corpse colour the authority's own
-        // corpse path wrote (the burn death tint is the one this row's counterexample is about).
-        private long deathTintCarried;
         private long deathPublishesErased, deathPublishesCorpse;
-        // R10.3 (plan 13.5, explosion row): the explosion half's own accounting on the authority - how
-        // many terminals carried the flag, and how many armed exploders had no effect to present (the
-        // latter must never be silently claimed as "the explosion was sent").
-        private long deathPublishesExplosion, deathExplosionArmedNoEffect;
         // Why a body was or was not published as erased: the assembly path's own outcomes, so a run can
         // tell "the erase hook never fired for this body" from "it fired for a different object".
         // `deathPolicyNoActor` counts the records the assembly could only honour from the record itself,
         // because the game's own erase had already destroyed the actor object by then.
         private long deathPolicyEraseHits, deathPolicyNoActor, deathEraseHookFires;
-        private bool eraseHookLogged;
         // The bodies whose native removal was `AIActor.EraseFromExistence` (the dissolving path that
         // registers no corpse), recorded by the entity's own wire id - resolved in the hook, where the
         // actor is in hand.  Two earlier keyings were wrong and four-end runs showed both: Unity instance
@@ -377,7 +384,6 @@ namespace EtgMultiplayer
             new Dictionary<int, FinalizedHostDeath>();
         private const int MaxFinalizedHostDeaths = 512;
         private long finalizedDeathCaptures, finalizedDeathPublishes;
-        private bool finalizedDeathHookLogged;
         private long deathDescriptorsApplied, deathDescriptorMisses;
         // Where the descriptor's own inputs came from: a death whose direction the host never saw (the
         // enemy was already dead when the hooks started, a non-enemy health haver, a floor change between
@@ -386,8 +392,6 @@ namespace EtgMultiplayer
         private long deathDescriptorsTombstoned;
 
         private readonly Dictionary<int, EnemyState> enemyStates = new Dictionary<int, EnemyState>();
-
-        private int replicaStrictOffCount;
         private readonly PendingCreationQueue<int, byte[]> pendingEnemySpawns = new PendingCreationQueue<int, byte[]>();
 
         // Client enemy replicas. Below PeerTimeout the outage has to explain the replica's own silence; from
@@ -412,9 +416,9 @@ namespace EtgMultiplayer
             int wireId = plugin.EnemyIdForActor(__instance);
             // Say what the hook really saw, once per process: whether the erased actor is the one the
             // table holds is exactly what a four-end run could not tell from a match count alone.
-            if (!plugin.eraseHookLogged)
+            if (!plugin.enemyLifecycleState.eraseHookLogged)
             {
-                plugin.eraseHookLogged = true;
+                plugin.enemyLifecycleState.eraseHookLogged = true;
                 string guid = null;
                 try { guid = __instance.EnemyGuid; } catch (Exception) { }
                 plugin.LogBoth("erase hook: actor=" + __instance.name + " guid=" + guid
@@ -440,8 +444,8 @@ namespace EtgMultiplayer
                 if (actor.CorpseObject == null || actor.StealthDeath || actor.IsFalling || actor.IsBlackPhantom) return false;
                 NativeCorpsePolicy policy = actor.GetComponent<NativeCorpsePolicy>();
                 if (policy != null && !policy.allowCorpse) return false;
-                if (CorpseRegisteredNear(actor)) deathPolicyCorpseByRegistry++;
-                else deathPolicyCorpseByPrefab++;
+                if (CorpseRegisteredNear(actor)) enemyLifecycleState.deathPolicyCorpseByRegistry++;
+                else enemyLifecycleState.deathPolicyCorpseByPrefab++;
                 return true;
             }
             catch (Exception) { return null; }
@@ -666,9 +670,9 @@ namespace EtgMultiplayer
             finalizedHostDeaths[id] = record;
             finalizedDeathCaptures++;
             // 每进程说一次钩子真正看到了什么，与 erase 钩子那一行同一形态。
-            if (!finalizedDeathHookLogged)
+            if (!enemyLifecycleState.finalizedDeathHookLogged)
             {
-                finalizedDeathHookLogged = true;
+                enemyLifecycleState.finalizedDeathHookLogged = true;
                 string guid = null;
                 try { guid = actor.EnemyGuid; } catch (Exception) { }
                 LogBoth("finalize hook: actor=" + actor.name + " guid=" + guid
@@ -697,15 +701,15 @@ namespace EtgMultiplayer
             AIActor actor = null;
             try { actor = health != null ? health.aiActor : null; } catch { }
             if (actor == null || actor.gameObject == null) return;
-            if (hostDeathAngles.Count >= MaxHostDeathRecords)
+            if (enemyLifecycleState.hostDeathAngles.Count >= MaxHostDeathRecords)
             {
-                hostDeathAngles.Clear();
-                hostDeathCauses.Clear();
+                enemyLifecycleState.hostDeathAngles.Clear();
+                enemyLifecycleState.hostDeathCauses.Clear();
             }
             // A lethal hit may be applied more than once (a repeat call with health already at zero
             // returns early in the native method); the last direction that reached `Die` is the one the
             // clip was selected with, so recording it again is the correct behaviour, not a conflict.
-            hostDeathAngles[actor.gameObject.GetInstanceID()] =
+            enemyLifecycleState.hostDeathAngles[actor.gameObject.GetInstanceID()] =
                 EnemyDeathProfiles.QuantiseAngle(direction.ToAngle());
         }
 
@@ -715,8 +719,8 @@ namespace EtgMultiplayer
             AIActor actor = null;
             try { actor = health != null ? health.aiActor : null; } catch { }
             if (actor == null || actor.gameObject == null) return;
-            if (hostDeathCauses.Count >= MaxHostDeathRecords) hostDeathCauses.Clear();
-            hostDeathCauses[actor.gameObject.GetInstanceID()] =
+            if (enemyLifecycleState.hostDeathCauses.Count >= MaxHostDeathRecords) enemyLifecycleState.hostDeathCauses.Clear();
+            enemyLifecycleState.hostDeathCauses[actor.gameObject.GetInstanceID()] =
                 (int)damageTypes | ((int)damageCategory << 8);
         }
 
@@ -762,7 +766,7 @@ namespace EtgMultiplayer
                     // 位移叠加成 +1000,+1000；虽然都在屏外，但按位置反查实体的路径会读到一个更离谱的
                     // 坐标）。按实例 id 记账，换层时随 `ClearEnemies` 清空。
                     int exiledInstance = actor.gameObject.GetInstanceID();
-                    bool firstExile = exiledActors.Add(exiledInstance);
+                    bool firstExile = enemyLifecycleState.exiledActors.Add(exiledInstance);
                     MonoBehaviour[] comps = actor.GetComponentsInChildren<MonoBehaviour>(true);
                     for (int i = 0; i < comps.Length; i++)
                     {
@@ -839,8 +843,6 @@ namespace EtgMultiplayer
             }
             catch (Exception e) { LogBoth("OnEnemyEnabled failed: " + e.Message); }
         }
-
-        private readonly List<MonoBehaviour> enemySpawnBehaviours = new List<MonoBehaviour>();
         private readonly List<Collider> enemySpawnColliders = new List<Collider>();
 
         private void HandleEnemySpawn(byte[] data)
@@ -852,9 +854,9 @@ namespace EtgMultiplayer
             // （`inEnemyStates=1`），客机却始终没有那个对象；此前只有 dummy 条目会打日志，
             // 普通 guid 一律静默，无法区分「没收到包」与「收到了但被某道闸门挡掉」。
             // 有界 8 条，只读，不改任何分支。
-            if (spawnReceiveDiag < 8)
+            if (enemyLifecycleState.spawnReceiveDiag < 8)
             {
-                spawnReceiveDiag++;
+                enemyLifecycleState.spawnReceiveDiag++;
                 LogBoth("SPAWN-RX id=" + id + " guid=" + EnemyGuidFromSpawnPacket(data) + " len=" + data.Length
                     + " tombstoned=" + (IsEnemyTombstoned(id) ? 1 : 0)
                     + " existing=" + (enemyStates.ContainsKey(id) ? 1 : 0)
@@ -1021,9 +1023,9 @@ namespace EtgMultiplayer
             // children instead resolve to their own templates through EnemyResourceIdentity.
             bool hostRealBody = data.Length >= 22 + guidLen && (data[21 + guidLen] & 1) != 0;
             // 只对"条目是 dummy"这一类打（有界 6 条）——普通条目这里没有可判定性，打出来只会淹日志。
-            if (prefab is AIActorDummy && replicaSpawnDiag < 6)
+            if (prefab is AIActorDummy && enemyLifecycleState.replicaSpawnDiag < 6)
             {
-                replicaSpawnDiag++;
+                enemyLifecycleState.replicaSpawnDiag++;
                 LogBoth("replica spawn diag id=" + id + " guid=" + guid
                     + " entry=" + prefab.name + " realBodyFlag=" + (hostRealBody ? 1 : 0)
                     + " len=" + data.Length + " resolved=" + prefab.name);
@@ -1041,8 +1043,8 @@ namespace EtgMultiplayer
                 if (realActor != null)
                 {
                     prefab = realActor;
-                    replicaDummyPrefabsResolved++;
-                    if (replicaDummyPrefabsResolved <= 3)
+                    enemyLifecycleState.replicaDummyPrefabsResolved++;
+                    if (enemyLifecycleState.replicaDummyPrefabsResolved <= 3)
                         LogBoth("replica dummy resolved guid=" + guid + " -> " + dummy.realPrefab.name);
                 }
             }
@@ -1063,8 +1065,8 @@ namespace EtgMultiplayer
                 if (go != null && !go.activeSelf)
                 {
                     go.SetActive(true);
-                    replicaBodiesActivated++;
-                    if (replicaBodiesActivated <= 3)
+                    enemyLifecycleState.replicaBodiesActivated++;
+                    if (enemyLifecycleState.replicaBodiesActivated <= 3)
                         LogBoth("replica activated id=" + id + " name=" + go.name + " guid=" + guid);
                 }
             }
@@ -1088,7 +1090,7 @@ namespace EtgMultiplayer
             if (haveSpawnPosition) go.transform.position = spawnPosition;
 
             // Keep sprite geometry, but never replay native AI or animation events.
-            List<MonoBehaviour> comps = enemySpawnBehaviours;
+            List<MonoBehaviour> comps = enemyLifecycleState.enemySpawnBehaviours;
             go.GetComponentsInChildren(true, comps);
             for (int i = 0; i < comps.Count; i++)
             {
@@ -1099,7 +1101,7 @@ namespace EtgMultiplayer
                 // 进像素光照列表），它们是客户端比主机多出来的、不受本插件 Update 计时的负载。
                 // `ETGM_REPLICA_STRICT_OFF=1` 把它们也一起关掉，用来 A/B 判定"多出来的对象是不是
                 // 分配/耗时的源头"。默认关，不改变正式行为。
-                if (replicaStrictOff) { mb.enabled = false; replicaStrictOffCount++; continue; }
+                if (replicaStrictOff) { mb.enabled = false; enemyLifecycleState.replicaStrictOffCount++; continue; }
                 if (mb is tk2dBaseSprite) continue;
                 // 演出期光效（用户 2026-09-22 报"入场动画开始四个画面就不同步、左上角的 Boss 明显不一样"）：
                 // 原生 `PlayParticleSystemDuringBossIntro` 在 `GameManager.IsBossIntro` 期间**手动推进**
@@ -1130,8 +1132,8 @@ namespace EtgMultiplayer
                 mb.enabled = false;
             }
             // 放在组件循环**之后**：计数在循环里累加，放在前面永远是 0（本轮踩过一次）。
-            if (replicaStrictOff && replicaStrictOffCount > 0 && replicaStrictOffCount <= 3)
-                LogBoth("replica strict-off applied count=" + replicaStrictOffCount + " name=" + go.name);
+            if (replicaStrictOff && enemyLifecycleState.replicaStrictOffCount > 0 && enemyLifecycleState.replicaStrictOffCount <= 3)
+                LogBoth("replica strict-off applied count=" + enemyLifecycleState.replicaStrictOffCount + " name=" + go.name);
             comps.Clear();
             go.GetComponentsInChildren(true, enemySpawnColliders);
             for (int i = 0; i < enemySpawnColliders.Count; i++) enemySpawnColliders[i].enabled = false;
@@ -1253,7 +1255,7 @@ namespace EtgMultiplayer
 
         private void LogDummyStructure(GameObject go, int id, string guid)
         {
-            if (loggedDummyTypes.Count >= 4 || !loggedDummyTypes.Add(guid)) return;
+            if (enemyLifecycleState.loggedDummyTypes.Count >= 4 || !enemyLifecycleState.loggedDummyTypes.Add(guid)) return;
             StringBuilder tree = new StringBuilder("dummy[" + id + "] tree guid=" + guid + ": ");
             Transform[] nodes = go.GetComponentsInChildren<Transform>(true);
             int count = Math.Min(nodes.Length, 32);
@@ -1361,11 +1363,11 @@ namespace EtgMultiplayer
                 DrainDeathDescriptorResends();
                 // P3-2: 移除播报同样有界重发（否则一次丢包 = 客户端永久幽灵）。
                 DrainEnemyRemovalResends();
-                enemySnapTimer -= dt;
-                if (enemySnapTimer <= 0f)
+                enemyLifecycleState.enemySnapTimer -= dt;
+                if (enemyLifecycleState.enemySnapTimer <= 0f)
                 {
                     BroadcastEnemySnap();
-                    enemySnapTimer = SelectCurrentEnemySnapInterval();
+                    enemyLifecycleState.enemySnapTimer = SelectCurrentEnemySnapInterval();
                 }
                 // #203：独立子物体相位的采样/广播（本票 GUID 的 vfx/shadow 路径/挂点 + clip 名
                 // + frame + 局部变换；10 Hz 与 0x10 同节拍，加法型、不改根通道）。
@@ -1427,15 +1429,12 @@ namespace EtgMultiplayer
         }
 
         private int enemyDummiesFrame = -1;
-        private RoomHandler enemyDummiesRoom;
-        private List<RoomHandler> enemyDummiesRooms;
-        private bool canCreateEnemyDummiesThisFrame;
 
         private bool CanCreateEnemyDummies()
         {
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || Dungeonator.Dungeon.IsGenerating) return false;
-            if (gm.IsFoyer && enemyDummiesRooms != null) ClearEnemyDummiesRoomCache();
+            if (gm.IsFoyer && enemyLifecycleState.enemyDummiesRooms != null) ClearEnemyDummiesRoomCache();
             if (!sessionStarted) return true;
             if (pendingStartSeen || followLoadTimer >= 0f || gm.IsFoyer || gm.Dungeon == null
                 || gm.Dungeon.data == null || gm.PrimaryPlayer == null) return false;
@@ -1445,14 +1444,14 @@ namespace EtgMultiplayer
                 return true;
             if (player.IsFalling || room == null) return false;
             List<RoomHandler> rooms = gm.Dungeon.data.rooms;
-            if (enemyDummiesFrame != Time.frameCount || room != enemyDummiesRoom || rooms != enemyDummiesRooms)
+            if (enemyDummiesFrame != Time.frameCount || room != enemyLifecycleState.enemyDummiesRoom || rooms != enemyLifecycleState.enemyDummiesRooms)
             {
                 enemyDummiesFrame = Time.frameCount;
-                enemyDummiesRoom = room;
-                enemyDummiesRooms = rooms;
-                canCreateEnemyDummiesThisFrame = rooms.Contains(room);
+                enemyLifecycleState.enemyDummiesRoom = room;
+                enemyLifecycleState.enemyDummiesRooms = rooms;
+                enemyLifecycleState.canCreateEnemyDummiesThisFrame = rooms.Contains(room);
             }
-            return canCreateEnemyDummiesThisFrame;
+            return enemyLifecycleState.canCreateEnemyDummiesThisFrame;
         }
 
         // Both observations start at a death in a running host session; neither needs
@@ -1486,16 +1485,16 @@ namespace EtgMultiplayer
         {
             if (!TransportReady || enemyStates.Count == 0) return;
 
-            scratchRemoveIds.Clear();
-            List<int> removeIds = scratchRemoveIds;
-            scratchAliveEnemies.Clear();
-            List<KeyValuePair<int, EnemyState>> alive = scratchAliveEnemies;
-            scratchBossDeathIds.Clear();
-            List<int> removeBossDeathIds = scratchBossDeathIds;
-            scratchDisplacerImageIds.Clear();
+            enemyLifecycleState.scratchRemoveIds.Clear();
+            List<int> removeIds = enemyLifecycleState.scratchRemoveIds;
+            enemyLifecycleState.scratchAliveEnemies.Clear();
+            List<KeyValuePair<int, EnemyState>> alive = enemyLifecycleState.scratchAliveEnemies;
+            enemyLifecycleState.scratchBossDeathIds.Clear();
+            List<int> removeBossDeathIds = enemyLifecycleState.scratchBossDeathIds;
+            enemyLifecycleState.scratchDisplacerImageIds.Clear();
             scratchPrunedDeadIds.Clear();
-            scratchDeaths.Clear();
-            List<EnemyDeathDescriptor> deaths = scratchDeaths;
+            enemyLifecycleState.scratchDeaths.Clear();
+            List<EnemyDeathDescriptor> deaths = enemyLifecycleState.scratchDeaths;
             int viewportCount = sessionStarted ? CollectEnemyScopeViewports() : 0;
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
@@ -1545,7 +1544,7 @@ namespace EtgMultiplayer
                     if (kv.Value.displacerImage || (deaths.Count > 0
                         && deaths[deaths.Count - 1].id == kv.Key
                         && (deaths[deaths.Count - 1].flags & EnemyDeathProfiles.FlagDisplacerImage) != 0))
-                        scratchDisplacerImageIds.Add(kv.Key);
+                        enemyLifecycleState.scratchDisplacerImageIds.Add(kv.Key);
                     removeIds.Add(kv.Key);
                     continue;
                 }
@@ -1580,7 +1579,7 @@ namespace EtgMultiplayer
                         if (manual) removeBossDeathIds.Add(kv.Key);
                         deaths.Add(death);
                     }
-                    if (IsDisplacerImage(kv.Value, a)) scratchDisplacerImageIds.Add(kv.Key);
+                    if (IsDisplacerImage(kv.Value, a)) enemyLifecycleState.scratchDisplacerImageIds.Add(kv.Key);
                     // #94：死亡到移除之间，主机还会让尸体继续移动（`IsDead` 之后
                     // `AIActor` 仍写 `m_knockbackVelocity`，#412 量到 5.3 单位）。
                     // 快照只发 `alive`，所以客机永远收不到那一帧 —— 尸体会停在死亡瞬间。
@@ -1607,7 +1606,7 @@ namespace EtgMultiplayer
                 int prunedId = scratchPrunedDeadIds[i];
                 EnemyState pruned;
                 if (enemyStates.TryGetValue(prunedId, out pruned) && pruned != null && pruned.displacerImage)
-                    scratchDisplacerImageIds.Add(prunedId);
+                    enemyLifecycleState.scratchDisplacerImageIds.Add(prunedId);
                 if (RemoveEnemyState(prunedId)) hostDeadReplicaPruned++;
                 if (!removeIds.Contains(prunedId)) removeIds.Add(prunedId);
                 BuryEnemyId(prunedId);
@@ -1664,14 +1663,14 @@ namespace EtgMultiplayer
             // #94：快照必须**先于**描述符与移除包发出。这一帧的 `alive` 里包含刚判死的那几具
             // （见上面 dead 分支），客机要先把它们的最终位置记进 `EnemyState`，才能让尸体停对地方；
             // 一旦移除包先到，客机会为这个 id 建墓碑，之后所有快照都被 `IsEnemyTombstoned` 丢弃。
-            lastActiveEnemySnapCount = alive.Count;
-            scratchChangedEnemies.Clear();
-            SampleAndFilterEnemySnapshots(alive, scratchChangedEnemies);
+            enemyLifecycleState.lastActiveEnemySnapCount = alive.Count;
+            enemyLifecycleState.scratchChangedEnemies.Clear();
+            SampleAndFilterEnemySnapshots(alive, enemyLifecycleState.scratchChangedEnemies);
             int snapStart = 0;
-            while (snapStart < scratchChangedEnemies.Count)
+            while (snapStart < enemyLifecycleState.scratchChangedEnemies.Count)
             {
-                int count = PackEnemySnapshotChunkCount(scratchChangedEnemies, snapStart);
-                BroadcastEnemySnapshotChunk(scratchChangedEnemies, snapStart, count);
+                int count = PackEnemySnapshotChunkCount(enemyLifecycleState.scratchChangedEnemies, snapStart);
+                BroadcastEnemySnapshotChunk(enemyLifecycleState.scratchChangedEnemies, snapStart, count);
                 snapStart += count;
             }
 
@@ -1679,7 +1678,7 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(255, removeIds.Count - start);
                 byte[] removalPacket = BuildEnemyRemovalPacket(removeIds, start, count, removeBossDeathIds,
-                    scratchDisplacerImageIds);
+                    enemyLifecycleState.scratchDisplacerImageIds);
 
                 BroadcastWorldPacket(removalPacket);
                 // P3-2：登记一次有界重发（与死亡描述符同一条环的形状）。
@@ -1699,9 +1698,9 @@ namespace EtgMultiplayer
                     recentEnemyRemovals.RemoveAt(0);
             }
 
-            if (Time.unscaledTime >= enemyChildPoseTimer)
+            if (Time.unscaledTime >= enemyLifecycleState.enemyChildPoseTimer)
             {
-                enemyChildPoseTimer = Time.unscaledTime + EnemyChildPoseInterval;
+                enemyLifecycleState.enemyChildPoseTimer = Time.unscaledTime + EnemyChildPoseInterval;
                 BroadcastEnemyChildPose(alive);
             }
         }
@@ -1726,16 +1725,16 @@ namespace EtgMultiplayer
                 if (sockets != null && sockets.IsPeerCongested(kv.Key)) peerCongested = true;
                 if (peer.hasDatagramBaseline) totalLoss += DatagramLossOf(peer);
             }
-            if (totalLoss > lastObservedDatagramLoss)
+            if (totalLoss > enemyLifecycleState.lastObservedDatagramLoss)
             {
-                lastObservedDatagramLoss = totalLoss;
+                enemyLifecycleState.lastObservedDatagramLoss = totalLoss;
                 lastStateBackpressureAt = now;
             }
-            else if (totalLoss < lastObservedDatagramLoss)
+            else if (totalLoss < enemyLifecycleState.lastObservedDatagramLoss)
             {
-                lastObservedDatagramLoss = totalLoss;
+                enemyLifecycleState.lastObservedDatagramLoss = totalLoss;
             }
-            return EnemySnapRatePolicy.SelectInterval(lastActiveEnemySnapCount, now, lastStateBackpressureAt, peerCongested);
+            return EnemySnapRatePolicy.SelectInterval(enemyLifecycleState.lastActiveEnemySnapCount, now, lastStateBackpressureAt, peerCongested);
         }
 
         private static byte ResolveHostClipIndex(EnemyState state, tk2dSpriteAnimation library, tk2dSpriteAnimationClip currentClip)
@@ -1921,20 +1920,20 @@ namespace EtgMultiplayer
             if (deathInstance != 0)
             {
                 byte angle;
-                if (hostDeathAngles.TryGetValue(deathInstance, out angle))
+                if (enemyLifecycleState.hostDeathAngles.TryGetValue(deathInstance, out angle))
                 {
                     death.angle = angle;
                     deathAnglesRecorded++;
                 }
                 else deathAnglesMissing++;
                 int cause;
-                if (hostDeathCauses.TryGetValue(deathInstance, out cause))
+                if (enemyLifecycleState.hostDeathCauses.TryGetValue(deathInstance, out cause))
                 {
                     death.cause = (byte)(cause & 0xFF);
                     death.category = (byte)((cause >> 8) & 0xFF);
                 }
-                hostDeathAngles.Remove(deathInstance);
-                hostDeathCauses.Remove(deathInstance);
+                enemyLifecycleState.hostDeathAngles.Remove(deathInstance);
+                enemyLifecycleState.hostDeathCauses.Remove(deathInstance);
                 // R10.3 (plan 13.4.6): the corpse is a *native* fact of this end's own chain.
                 // `persistsOnDeath` is not it - no enemy prefab in this build sets that flag
                 // (measured over all 257 database entries) - while the game really does register
@@ -1953,7 +1952,7 @@ namespace EtgMultiplayer
                 // behaviour.
                 bool? nativeCorpse = erased ? false : CorpseExpectedNatively(a);
                 bool corpseLeft = nativeCorpse == true;
-                if (corpseLeft) deathPolicyCorpseAuthoritative++;
+                if (corpseLeft) enemyLifecycleState.deathPolicyCorpseAuthoritative++;
                 // R11：这一具的尸体运动会广播出去，所以在这里把实体 id 与死亡位置记成一条认领，
                 // 由尸体同步 tick 在自己的注册表里绑到那一具体的对象上（一具只绑一次）。
                 if (corpseLeft && a != null)
@@ -1967,7 +1966,7 @@ namespace EtgMultiplayer
                 death.causeFlags = NativeStatusFlags(a);
                 // 尸体颜色：原生尸体路径给这一具上的色（见 `NativeDeathTint`）。
                 NativeDeathTint(a, out death.tintFlags, out death.deathTint);
-                if (death.tintFlags != 0) deathTintCarried++;
+                if (death.tintFlags != 0) enemyLifecycleState.deathTintCarried++;
                 if (death.causeFlags != 0)
                 {
                     if ((death.causeFlags & EnemyDeathProfiles.StatusFrozen) != 0) deathStatusFrozen++;
@@ -2165,8 +2164,8 @@ namespace EtgMultiplayer
 
         private EnemySample GetEnemySample(int index)
         {
-            while (enemySamplePool.Count <= index) enemySamplePool.Add(new EnemySample());
-            return enemySamplePool[index];
+            while (enemyLifecycleState.enemySamplePool.Count <= index) enemyLifecycleState.enemySamplePool.Add(new EnemySample());
+            return enemyLifecycleState.enemySamplePool[index];
         }
 
         // B1 (plan 6.1): decode the whole datagram into plain data first, then
@@ -2251,7 +2250,7 @@ namespace EtgMultiplayer
             if (invalid > 0) { ProfileInvalidPacket(MsgEnemySnap); snapInvalidCount += invalid; }
             for (int i = 0; i < decoded; i++)
             {
-                EnemySample s = enemySamplePool[i];
+                EnemySample s = enemyLifecycleState.enemySamplePool[i];
                 if (IsEnemyTombstoned(s.id)) continue;
                 EnemyState st;
                 if (!enemyStates.TryGetValue(s.id, out st) || st.actor == null)
@@ -2319,9 +2318,9 @@ namespace EtgMultiplayer
             }
             if (missing > 0)
             {
-                unseenSnapWarnings++;
-                if (unseenSnapWarnings == 1 || unseenSnapWarnings % 50 == 0)
-                    LogBoth("snap: " + missing + "/" + n + " unknown ids, warnings=" + unseenSnapWarnings);
+                enemyLifecycleState.unseenSnapWarnings++;
+                if (enemyLifecycleState.unseenSnapWarnings == 1 || enemyLifecycleState.unseenSnapWarnings % 50 == 0)
+                    LogBoth("snap: " + missing + "/" + n + " unknown ids, warnings=" + enemyLifecycleState.unseenSnapWarnings);
             }
         }
 
@@ -2552,7 +2551,7 @@ namespace EtgMultiplayer
                 DropReplicaBodyParts(id);
             }
             DropClientSpecialEnemyReplica(id);
-            if (hadState && RemoveEnemyState(id)) companionReplicaRetiredClient++;
+            if (hadState && RemoveEnemyState(id)) enemyLifecycleState.companionReplicaRetiredClient++;
         }
 
         // The spawn packet's guid field, read without decoding the rest: the deferred
@@ -2570,12 +2569,12 @@ namespace EtgMultiplayer
             if (IsClient && corpseGraces.Count > 0) ExpireCorpseGraces();
             TickReplicaDiscards();
             if (enemyStates.Count == 0) { TickReplicaBodyParts(); return; }
-            enemyTickLog++;
-            if (verboseLogs && enemyTickLog % 300 == 1)
+            enemyLifecycleState.enemyTickLog++;
+            if (verboseLogs && enemyLifecycleState.enemyTickLog % 300 == 1)
                 LogBoth("enemy tick: driving " + enemyStates.Count + " frozen enemies");
             float interval = EnemySnapInterval;
-            scratchGoneIds.Clear();
-            List<int> gone = scratchGoneIds;
+            enemyLifecycleState.scratchGoneIds.Clear();
+            List<int> gone = enemyLifecycleState.scratchGoneIds;
             Rect localViewport;
             bool hasViewport = LocalGameplayViewport(out localViewport);
             float now = Time.unscaledTime;
@@ -2705,8 +2704,8 @@ namespace EtgMultiplayer
         private void ClearEnemyDummiesRoomCache()
         {
             enemyDummiesFrame = -1;
-            enemyDummiesRoom = null;
-            enemyDummiesRooms = null;
+            enemyLifecycleState.enemyDummiesRoom = null;
+            enemyLifecycleState.enemyDummiesRooms = null;
         }
 
         private void ClearEnemies()
@@ -2733,7 +2732,7 @@ namespace EtgMultiplayer
             ClearAuthoredAudioCapture();
             ClearAuthoredAudioTransport();
             enemyScriptAudioPerId.Clear();
-            exiledActors.Clear();
+            enemyLifecycleState.exiledActors.Clear();
             ClearExitState();
             ClearMasteryAndHiddenFloorState();
             ClearRemoteTargets();

@@ -184,13 +184,45 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, DropReceiptWindow> dropReceiptWindows = new Dictionary<Guid, DropReceiptWindow>();
         private readonly Dictionary<int, byte[]> pendingPickupSpawns = new Dictionary<int, byte[]>();
         private readonly Dictionary<int, PickupWait> pickupSpawnRetryAt = new Dictionary<int, PickupWait>();
-        private readonly List<KeyValuePair<int, byte[]>> scratchPickupSpawns = new List<KeyValuePair<int, byte[]>>();
+        private sealed class PickupsLocalState
+        {
+            public readonly List<KeyValuePair<int, byte[]>> scratchPickupSpawns = new List<KeyValuePair<int, byte[]>>();
+            public float pickupDiagAt;
+            // `TickSharedPickups` retires entries of both drop maps on every frame, so
+            // the two snapshots are reused instead of copying the maps each tick.
+            public readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot =
+                new List<KeyValuePair<int, LocalDrop>>();
+            public readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot =
+                new List<KeyValuePair<int, PendingDrop>>();
+            // 撤回路径（收包 `RemovePendingRetract` 与每帧 `TickPendingDropRetracts`）各自复用这一份，
+            // 不与上面 `TickSharedPickups` 迭代中的 `scratchPendingDropSnapshot` 共用，避免互相清空。
+            public readonly List<KeyValuePair<int, PendingDrop>> scratchPendingRetracts =
+                new List<KeyValuePair<int, PendingDrop>>();
+            public long pickupOutcomesDeferred;
+            public long pickupOutcomeDeferPeak;
+            public long pickupOutcomeWaitPeak;
+            // R6-P13: how the pickup object table and the room registries are reached.
+            // `...Fallbacks` must stay 0 (it counts the legacy full scans); the `...Scanned`
+            // numbers are what those scans would have visited, so the row shows the avoided
+            // work instead of asserting it.
+            public long pickupUnregisterIndexed, pickupUnregisterFallbacks, pickupUnregisterEntriesScanned;
+            public long pickupUnregisterEntriesAvoided;
+            public float dropBlockLogAt;
+            public long localDropLogCount;
+            public long thrownGroundedLogCount, dropRejectedByGateTotal, dropGateLogCount;
+            public long throwGunLogCount, ceaseAttackCalls;
+            public long dropRetractsSent, pickupRetracted, pickupRetractRejected;
+            public long pickupRetractMissing;
+            // V04（0x5A）：`retractResends` = 待发队列里的重发次数，`retractConfirmed` = 主机移除广播证明
+            // 落地、条目收工的条数，`retractTimeouts` = 次数用尽后明确放弃的条数。
+            public long pickupRetractResends, pickupRetractConfirmed, pickupRetractTimeouts;
+        }
+        private readonly PickupsLocalState pickupsLocalState = new PickupsLocalState();
         private readonly HashSet<int> pickupDefinitionsLogged = new HashSet<int>();
         private readonly HashSet<int> pickupSpawnFailuresLogged = new HashSet<int>();
         private int pickupSpawnCursor;
         private int pendingDropCursor;
         private long masteryTokensCounted;   // V-3b：个人 Master Round 记入 run 记录的次数
-        private float pickupDiagAt;
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
         private bool pickupOutcomeCapacityBlocked;
         // 重发循环原先每帧遍历全表；
@@ -199,17 +231,7 @@ namespace EtgMultiplayer
         // `count/上限` 帧 ≈ 数十毫秒被扫到，远小于 0.35 s 的重发间隔。
         private const int PickupOutcomeSweepPerTick = 64;
         private int pickupOutcomeCursor;
-        // `TickSharedPickups` retires entries of both drop maps on every frame, so
-        // the two snapshots are reused instead of copying the maps each tick.
-        private readonly List<KeyValuePair<int, LocalDrop>> scratchLocalDropSnapshot =
-            new List<KeyValuePair<int, LocalDrop>>();
-        private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingDropSnapshot =
-            new List<KeyValuePair<int, PendingDrop>>();
         private readonly List<NetPickup> scratchPickupSnapshot = new List<NetPickup>();
-        // 撤回路径（收包 `RemovePendingRetract` 与每帧 `TickPendingDropRetracts`）各自复用这一份，
-        // 不与上面 `TickSharedPickups` 迭代中的 `scratchPendingDropSnapshot` 共用，避免互相清空。
-        private readonly List<KeyValuePair<int, PendingDrop>> scratchPendingRetracts =
-            new List<KeyValuePair<int, PendingDrop>>();
         // P1-2: pickup removals arrive in floods when a room is cleared (measured: 0x53
         // MsgPickupRemove was 537 of the RECV-SLOW samples, with one frame queueing several
         // and spiking 40-50ms).  The expensive part - the winner's native Pickup() and the
@@ -223,13 +245,10 @@ namespace EtgMultiplayer
         private int pickupOutcomeScene;
         private bool pickupOutcomeRecoveryTurn = true;
         private const int DeferredPickupOutcomesPerFrame = 2;
-        private long pickupOutcomesDeferred;
-        private long pickupOutcomeDeferPeak;
         // P2-4 (H3): a won pickup whose settlement precondition is not met yet (not ready,
         // downed, settlement in flight) must be retried, not dropped.  Before this the
         // outcome stayed registered but nothing re-drove it, so the reward vanished.
         private long pickupOutcomeWaits;
-        private long pickupOutcomeWaitPeak;
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
         private int nextPickupNetId = 1;
@@ -238,19 +257,13 @@ namespace EtgMultiplayer
         private bool applyingPickupGrant;
         private int directPrefabGrantDepth;
         private float pickupSnapshotTimer;
-        // R6-P13: how the pickup object table and the room registries are reached.
-        // `...Fallbacks` must stay 0 (it counts the legacy full scans); the `...Scanned`
-        // numbers are what those scans would have visited, so the row shows the avoided
-        // work instead of asserting it.
-        private long pickupUnregisterIndexed, pickupUnregisterFallbacks, pickupUnregisterEntriesScanned;
-        private long pickupUnregisterEntriesAvoided;
         private static long pickupDetachIndexed, pickupDetachFallbacks, pickupDetachRoomsScanned;
         private static long pickupDetachRoomsAvoided, pickupDetachNotRegistered, pickupDetachOutOfBounds;
 
         private string DescribePickupCounters()
         {
-            return "unreg" + pickupUnregisterIndexed + "/" + pickupUnregisterFallbacks
-                + ":" + pickupUnregisterEntriesScanned + ":" + pickupUnregisterEntriesAvoided
+            return "unreg" + pickupsLocalState.pickupUnregisterIndexed + "/" + pickupsLocalState.pickupUnregisterFallbacks
+                + ":" + pickupsLocalState.pickupUnregisterEntriesScanned + ":" + pickupsLocalState.pickupUnregisterEntriesAvoided
                 + ":detach" + pickupDetachIndexed + "/" + pickupDetachFallbacks
                 + ":" + pickupDetachRoomsScanned + ":" + pickupDetachRoomsAvoided
                 // Why the indexed detach could not be used: the object's own room does not
@@ -260,7 +273,7 @@ namespace EtgMultiplayer
                 + "/nr" + pickupDetachNotRegistered + ":oob" + pickupDetachOutOfBounds
                 // P1-2: pickup removals whose native Pickup()/destroy was moved out of the
                 // receive pump, and the worst backlog the deferred queue reached.
-                + ":pd" + pickupOutcomesDeferred + ":pk" + pickupOutcomeDeferPeak
+                + ":pd" + pickupsLocalState.pickupOutcomesDeferred + ":pk" + pickupsLocalState.pickupOutcomeDeferPeak
                 + ":pq" + deferredPickupOutcomes.Count + "/" + pickupOutcomeRecovery.Count
                 + ":pw" + pickupOutcomeWaits
                 // P2-5: personal-copy backfills for late-joining participants, and the
@@ -356,7 +369,6 @@ namespace EtgMultiplayer
             return operation > 0 && operation < int.MaxValue - 1;
         }
 
-        private float dropBlockLogAt;
 
         private bool CanBeginLocalEquipmentDrop(PickupObject item, out string blockReason)
         {
@@ -401,8 +413,8 @@ namespace EtgMultiplayer
         private void LogDropBlockThrottled(string reason, PickupObject item)
         {
             float now = Time.unscaledTime;
-            if (now < dropBlockLogAt) return;
-            dropBlockLogAt = now + 1f;
+            if (now < pickupsLocalState.dropBlockLogAt) return;
+            pickupsLocalState.dropBlockLogAt = now + 1f;
             LogBoth("DROP-BLOCK reason=" + (reason ?? "unknown")
                 + " item=" + (item != null ? item.name : "-")
                 + " id=" + (item != null ? item.PickupObjectId : -1));
@@ -505,9 +517,9 @@ namespace EtgMultiplayer
         {
             if (Instance == null) return;
             Instance.throwGunCalls++;
-            if (Instance.throwGunLogCount < 4)
+            if (Instance.pickupsLocalState.throwGunLogCount < 4)
             {
-                Instance.throwGunLogCount++;
+                Instance.pickupsLocalState.throwGunLogCount++;
                 Instance.LogBoth("native throw gun: " + (__instance != null ? __instance.name : "-")
                     + " id=" + (__instance != null ? __instance.PickupObjectId : -1));
             }
@@ -516,7 +528,7 @@ namespace EtgMultiplayer
         public static void CeaseAttackPostfix(Gun __instance)
         {
             if (Instance == null || __instance == null) return;
-            Instance.ceaseAttackCalls++;
+            Instance.pickupsLocalState.ceaseAttackCalls++;
         }
 
         public static void ThrownGunGroundedPostfix(Gun __instance, DebrisObject obj)
@@ -524,9 +536,9 @@ namespace EtgMultiplayer
             if (Instance != null)
             {
                 Instance.thrownGroundedSeen++;
-                if (Instance.thrownGroundedLogCount < 4)
+                if (Instance.pickupsLocalState.thrownGroundedLogCount < 4)
                 {
-                    Instance.thrownGroundedLogCount++;
+                    Instance.pickupsLocalState.thrownGroundedLogCount++;
                     Instance.LogBoth("thrown gun grounded: " + (__instance != null ? __instance.name : "-")
                         + " debris=" + (obj != null) + " id=" + (__instance != null ? __instance.PickupObjectId : -1));
                 }
@@ -569,10 +581,10 @@ namespace EtgMultiplayer
             }
             if (gate != null)
             {
-                dropRejectedByGateTotal++;
-                if (dropGateLogCount < 8)
+                pickupsLocalState.dropRejectedByGateTotal++;
+                if (pickupsLocalState.dropGateLogCount < 8)
                 {
-                    dropGateLogCount++;
+                    pickupsLocalState.dropGateLogCount++;
                     LogBoth("local drop rejected: " + gate + " pickup="
                         + (pickup != null ? pickup.name : "-") + " debris=" + (debris != null));
                 }
@@ -595,9 +607,9 @@ namespace EtgMultiplayer
             pendingLocalDrops[instanceId] = drop;
             TraceNpcRewardOrigin(pickup, "drop-observed", debris);
             localDropsObserved++;
-            if (localDropLogCount < 6)
+            if (pickupsLocalState.localDropLogCount < 6)
             {
-                localDropLogCount++;
+                pickupsLocalState.localDropLogCount++;
                 LogBoth("local drop observed: " + pickup.name + " id=" + pickup.PickupObjectId
                     + " kind=" + EquipmentKind(pickup) + " static=" + debris.Static
                     + " triggered=" + debris.HasBeenTriggered + " gun=" + (pickup is Gun));
@@ -1291,14 +1303,10 @@ namespace EtgMultiplayer
             UnityEngine.Object.Destroy(root);
         }
 
-        private long localDropsObserved, localDropLogCount, localDropsGrounded;
-        private long thrownGroundedSeen, thrownGroundedLogCount, dropRejectedByGateTotal, dropGateLogCount;
-        private long throwGunCalls, throwGunLogCount, ceaseAttackCalls;
-        private long dropAckKeptLocal, dropRetractsSent, pickupRetracted, pickupRetractRejected;
-        private long pickupRetractMissing;
-        // V04（0x5A）：`retractResends` = 待发队列里的重发次数，`retractConfirmed` = 主机移除广播证明
-        // 落地、条目收工的条数，`retractTimeouts` = 次数用尽后明确放弃的条数。
-        private long pickupRetractResends, pickupRetractConfirmed, pickupRetractTimeouts;
+        private long localDropsObserved, localDropsGrounded;
+        private long thrownGroundedSeen;
+        private long throwGunCalls;
+        private long dropAckKeptLocal;
         private const int GroundDestroyReasons = 8;
         private readonly long[] groundDestroyByReason = new long[GroundDestroyReasons];
         private long groundPickupsDestroyed, groundDestroyLogCount;
@@ -1328,11 +1336,11 @@ namespace EtgMultiplayer
 
         private string DescribeThrowPath()
         {
-            return "throw=native" + throwGunCalls + ":cease" + ceaseAttackCalls + ":grounded" + thrownGroundedSeen
-                + ":obs" + localDropsObserved + ":rej" + dropRejectedByGateTotal + ":ground" + localDropsGrounded
-                + ":kept" + dropAckKeptLocal + ":retract" + dropRetractsSent + "/" + pickupRetracted
-                + "/rej" + pickupRetractRejected + "/miss" + pickupRetractMissing
-                + "/resend" + pickupRetractResends + ":ok" + pickupRetractConfirmed + ":giveup" + pickupRetractTimeouts
+            return "throw=native" + throwGunCalls + ":cease" + pickupsLocalState.ceaseAttackCalls + ":grounded" + thrownGroundedSeen
+                + ":obs" + localDropsObserved + ":rej" + pickupsLocalState.dropRejectedByGateTotal + ":ground" + localDropsGrounded
+                + ":kept" + dropAckKeptLocal + ":retract" + pickupsLocalState.dropRetractsSent + "/" + pickupsLocalState.pickupRetracted
+                + "/rej" + pickupsLocalState.pickupRetractRejected + "/miss" + pickupsLocalState.pickupRetractMissing
+                + "/resend" + pickupsLocalState.pickupRetractResends + ":ok" + pickupsLocalState.pickupRetractConfirmed + ":giveup" + pickupsLocalState.pickupRetractTimeouts
                 + " " + DescribeGroundDestroys();
         }
 
@@ -1359,26 +1367,26 @@ namespace EtgMultiplayer
                 retiredPickupObjects.Add(entry.groundObjectId);
                 netPickupsByObject.Remove(entry.groundObjectId);
                 entry.groundObjectId = 0;
-                pickupUnregisterIndexed++;
+                pickupsLocalState.pickupUnregisterIndexed++;
                 // What the legacy value-scan would have visited for this removal: the whole
                 // table as it stands now.  Recorded so the field row carries the avoided
                 // work instead of a claim about it.
-                pickupUnregisterEntriesAvoided += netPickupsByObject.Count;
+                pickupsLocalState.pickupUnregisterEntriesAvoided += netPickupsByObject.Count;
             }
             else
             {
-                pickupUnregisterFallbacks++;
+                pickupsLocalState.pickupUnregisterFallbacks++;
                 List<int> stale = new List<int>();
                 foreach (KeyValuePair<int, NetPickup> item in netPickupsByObject)
                 {
-                    pickupUnregisterEntriesScanned++;
+                    pickupsLocalState.pickupUnregisterEntriesScanned++;
                     if (item.Value == entry) stale.Add(item.Key);
                 }
                 foreach (int key in stale)
                 {
                     retiredPickupObjects.Add(key);
                     netPickupsByObject.Remove(key);
-                    pickupUnregisterEntriesScanned++;
+                    pickupsLocalState.pickupUnregisterEntriesScanned++;
                 }
             }
             if (!keepGroundObject) DestroyGroundPickup(entry.pickup, "unregister-private");
@@ -1567,15 +1575,15 @@ namespace EtgMultiplayer
             int found = 0;
             // 复用快照而不是每次新建整表：0x53 移除广播在清房时会成串到达（见 `:122-126`
             // 的 P1-2 注释），这里原来每条广播都分配一份随 `pendingDrops` 增长的 List。
-            scratchPendingRetracts.Clear();
-            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingRetracts.Add(entry);
-            foreach (KeyValuePair<int, PendingDrop> pair in scratchPendingRetracts)
+            pickupsLocalState.scratchPendingRetracts.Clear();
+            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) pickupsLocalState.scratchPendingRetracts.Add(entry);
+            foreach (KeyValuePair<int, PendingDrop> pair in pickupsLocalState.scratchPendingRetracts)
             {
                 if (pair.Value.retractNetId != netId) continue;
                 pendingDrops.Remove(pair.Key);
                 found++;
             }
-            if (found > 0) pickupRetractConfirmed += found;
+            if (found > 0) pickupsLocalState.pickupRetractConfirmed += found;
         }
 
         // V04（0x5A）：待发撤回的有界重发（从 `TickSharedPickups` 拆出，便于离线见证）。**不**重发
@@ -1583,16 +1591,16 @@ namespace EtgMultiplayer
         private void TickPendingDropRetracts()
         {
             if (pendingDrops.Count == 0) return;
-            scratchPendingRetracts.Clear();
-            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingRetracts.Add(entry);
-            foreach (KeyValuePair<int, PendingDrop> pair in scratchPendingRetracts)
+            pickupsLocalState.scratchPendingRetracts.Clear();
+            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) pickupsLocalState.scratchPendingRetracts.Add(entry);
+            foreach (KeyValuePair<int, PendingDrop> pair in pickupsLocalState.scratchPendingRetracts)
             {
                 PendingDrop drop = pair.Value;
                 if (drop.retractNetId <= 0) continue;
                 if (Time.unscaledTime < drop.retractAt) continue;
                 if (drop.retractAttempts >= PickupRetractResendCount)
                 {
-                    pickupRetractTimeouts++;
+                    pickupsLocalState.pickupRetractTimeouts++;
                     LogBoth("Pickup retract gave up net=" + drop.retractNetId + " operation=" + pair.Key
                         + " attempts=" + drop.retractAttempts + " (host copy stays until teardown)");
                     pendingDrops.Remove(pair.Key);
@@ -1600,7 +1608,7 @@ namespace EtgMultiplayer
                 }
                 drop.retractAttempts++;
                 drop.retractAt = Time.unscaledTime + PickupRetractResendInterval;
-                pickupRetractResends++;
+                pickupsLocalState.pickupRetractResends++;
                 SendPickupRetract(drop.retractNetId, pair.Key);
             }
         }
@@ -1611,9 +1619,9 @@ namespace EtgMultiplayer
             outcome.retryAt = now + PickupRetryInterval;
             outcome.retryUntil = now + PickupWaitTtl;
             QueuePickupOutcome(new KeyValuePair<int, PickupOutcome>(id, outcome), now, false);
-            pickupOutcomesDeferred++;
-            if (deferredPickupOutcomes.Count > pickupOutcomeDeferPeak)
-                pickupOutcomeDeferPeak = deferredPickupOutcomes.Count;
+            pickupsLocalState.pickupOutcomesDeferred++;
+            if (deferredPickupOutcomes.Count > pickupsLocalState.pickupOutcomeDeferPeak)
+                pickupsLocalState.pickupOutcomeDeferPeak = deferredPickupOutcomes.Count;
         }
 
         private void QueuePickupOutcome(KeyValuePair<int, PickupOutcome> pair, float now, bool recovery)
@@ -1670,7 +1678,7 @@ namespace EtgMultiplayer
                         current.retryAt = retryFrom + current.retryDelay;
                         QueuePickupOutcome(pair, retryFrom, recovery || scene != pickupOutcomeScene);
                         int waiting = deferredPickupOutcomes.Count + pickupOutcomeRecovery.Count;
-                        if (waiting > pickupOutcomeWaitPeak) pickupOutcomeWaitPeak = waiting;
+                        if (waiting > pickupsLocalState.pickupOutcomeWaitPeak) pickupsLocalState.pickupOutcomeWaitPeak = waiting;
                     }
                 }
             }
@@ -1996,17 +2004,17 @@ namespace EtgMultiplayer
             if (!dropReceiptWindows.TryGetValue(connection.participantId, out window) || !window.TryGet(operation, out known)
                 || known != netId)
             {
-                pickupRetractRejected++;
+                pickupsLocalState.pickupRetractRejected++;
                 return;
             }
             NetPickup entry;
             if (!netPickupsById.TryGetValue(netId, out entry))
             {
-                pickupRetractMissing++;
+                pickupsLocalState.pickupRetractMissing++;
                 return;
             }
             if (entry.claimed) return;
-            pickupRetracted++;
+            pickupsLocalState.pickupRetracted++;
             // The same authoritative removal a claim uses: the host destroys its copy and every
             // client retires its replica (including the retracting client, whose own object is not
             // in that registry - it kept it locally).
@@ -2020,7 +2028,7 @@ namespace EtgMultiplayer
             if (netId <= 0 || operation <= 0) return;
             byte[] packet = BuildPickupControl(MsgPickupRetract, netId);
             PickupWireBytes.Write(packet, 12, operation);
-            dropRetractsSent++;
+            pickupsLocalState.dropRetractsSent++;
             SendRunPacket(packet, manualPeer);
         }
 
@@ -2047,16 +2055,16 @@ namespace EtgMultiplayer
             TickNpcRewardDelivery();
             if (!sessionStarted) return;
             TickPedestalViews();
-            scratchLocalDropSnapshot.Clear();
-            foreach (KeyValuePair<int, LocalDrop> entry in pendingLocalDrops) scratchLocalDropSnapshot.Add(entry);
-            foreach (KeyValuePair<int, LocalDrop> pair in scratchLocalDropSnapshot)
+            pickupsLocalState.scratchLocalDropSnapshot.Clear();
+            foreach (KeyValuePair<int, LocalDrop> entry in pendingLocalDrops) pickupsLocalState.scratchLocalDropSnapshot.Add(entry);
+            foreach (KeyValuePair<int, LocalDrop> pair in pickupsLocalState.scratchLocalDropSnapshot)
                 if (pair.Value.pickup == null || pair.Value.debris == null) pendingLocalDrops.Remove(pair.Key);
             if (IsClient)
             {
                 // V-3b 诊断：只在这张表非空时、每秒一行，回答"为什么个人定义没被物化"。
-                if (verboseLogs && pendingPickupSpawns.Count > 0 && Time.unscaledTime - pickupDiagAt > 1f)
+                if (verboseLogs && pendingPickupSpawns.Count > 0 && Time.unscaledTime - pickupsLocalState.pickupDiagAt > 1f)
                 {
-                    pickupDiagAt = Time.unscaledTime;
+                    pickupsLocalState.pickupDiagAt = Time.unscaledTime;
                     LogBoth("V3B-TICK pending=" + pendingPickupSpawns.Count + " blocked=" + ClientRecoveryBlocked
                         + " canCreate=" + CanCreateEnemyDummies() + " outcomes=" + pickupOutcomes.Count);
                 }
@@ -2119,17 +2127,17 @@ namespace EtgMultiplayer
         private void TickPendingDrops()
         {
             if (pendingDrops.Count == 0) return;
-            scratchPendingDropSnapshot.Clear();
-            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) scratchPendingDropSnapshot.Add(entry);
+            pickupsLocalState.scratchPendingDropSnapshot.Clear();
+            foreach (KeyValuePair<int, PendingDrop> entry in pendingDrops) pickupsLocalState.scratchPendingDropSnapshot.Add(entry);
             float now = Time.unscaledTime;
-            int count = scratchPendingDropSnapshot.Count;
+            int count = pickupsLocalState.scratchPendingDropSnapshot.Count;
             int start = pendingDropCursor % count;
             int budget = 4;
             for (int index = 0; index < count && budget > 0; index++)
             {
                 int position = (start + index) % count;
                 pendingDropCursor = (position + 1) % count;
-                KeyValuePair<int, PendingDrop> pair = scratchPendingDropSnapshot[position];
+                KeyValuePair<int, PendingDrop> pair = pickupsLocalState.scratchPendingDropSnapshot[position];
                 PendingDrop drop = pair.Value;
                 PendingDrop current;
                 if (drop.retractNetId > 0 || !pendingDrops.TryGetValue(pair.Key, out current) || !ReferenceEquals(drop, current)) continue;
@@ -2156,14 +2164,14 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            scratchPendingDropSnapshot.Clear();
+            pickupsLocalState.scratchPendingDropSnapshot.Clear();
         }
 
         private void DrainPendingPickupSpawns()
         {
             if (pendingPickupSpawns.Count == 0) return;
             int budget = 4;
-            List<KeyValuePair<int, byte[]>> queued = scratchPickupSpawns;
+            List<KeyValuePair<int, byte[]>> queued = pickupsLocalState.scratchPickupSpawns;
             queued.Clear();
             foreach (KeyValuePair<int, byte[]> entry in pendingPickupSpawns) queued.Add(entry);
             float now = Time.unscaledTime;

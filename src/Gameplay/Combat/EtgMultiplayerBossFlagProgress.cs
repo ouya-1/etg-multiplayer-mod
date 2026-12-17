@@ -81,20 +81,25 @@ namespace EtgMultiplayer
             new Dictionary<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>>();
         private HashSet<uint> appliedBossFlagProgress = new HashSet<uint>();
         private readonly HashSet<uint> carriedBossFlagProgress = new HashSet<uint>();
-        private bool bossFlagRelayClient;
-        private readonly byte[] bossFlagProgressAck = new byte[12];
-        private readonly List<uint> finishedBossFlagProgress = new List<uint>();
-        private readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
+        private sealed class BossFlagProgressState
+        {
+            public bool bossFlagRelayClient;
+            public readonly byte[] bossFlagProgressAck = new byte[12];
+            public readonly List<uint> finishedBossFlagProgress = new List<uint>();
+            public readonly List<PeerHandle> departedBossFlagRecipients = new List<PeerHandle>();
+            public WireSessionKey normalLichParadoxRun;
+            public uint relayPreviousEpoch;
+            public PlayableCharacters? relayPreviousCharacter;
+            public bool relayPreviousTemporaryEevee;
+        }
+
+        private readonly BossFlagProgressState bossFlagProgressState = new BossFlagProgressState();
         private WireSessionKey bossFlagProgressRun;
-        private WireSessionKey normalLichParadoxRun;
         private uint bossFlagProgressEvent;
-        private uint relayPreviousEpoch;
-        private PlayableCharacters? relayPreviousCharacter;
-        private bool relayPreviousTemporaryEevee;
 
         private bool NormalLichParadoxReached
         {
-            get { return normalLichParadoxRun.Equals(new WireSessionKey(wireSessionId, sessionEpoch)); }
+            get { return bossFlagProgressState.normalLichParadoxRun.Equals(new WireSessionKey(wireSessionId, sessionEpoch)); }
         }
 
         partial void NoteNpcBlocknerReward(GungeonFlags flag);
@@ -111,16 +116,16 @@ namespace EtgMultiplayer
                     && currentFloorDescriptor.restart : gunslingerRelayStarting);
             // ApplyRecoveryFloor locks the outgoing player before native replacement. Do not
             // resolve a delayed Lich clear against the incoming run's PrimaryPlayer.
-            relayPreviousCharacter = null;
-            bossFlagRelayClient = relay && IsClient;
-            if (bossFlagRelayClient && networkRestartLockedPlayer != null)
+            bossFlagProgressState.relayPreviousCharacter = null;
+            bossFlagProgressState.bossFlagRelayClient = relay && IsClient;
+            if (bossFlagProgressState.bossFlagRelayClient && networkRestartLockedPlayer != null)
             {
-                relayPreviousEpoch = bossFlagProgressRun.SessionEpoch;
-                relayPreviousCharacter = networkRestartLockedPlayer.characterIdentity;
-                relayPreviousTemporaryEevee = networkRestartLockedPlayer.IsTemporaryEeveeForUnlock;
+                bossFlagProgressState.relayPreviousEpoch = bossFlagProgressRun.SessionEpoch;
+                bossFlagProgressState.relayPreviousCharacter = networkRestartLockedPlayer.characterIdentity;
+                bossFlagProgressState.relayPreviousTemporaryEevee = networkRestartLockedPlayer.IsTemporaryEeveeForUnlock;
             }
             pendingGunslingerProgress.Clear();
-            if (bossFlagRelayClient) carriedBossFlagProgress.UnionWith(appliedBossFlagProgress);
+            if (bossFlagProgressState.bossFlagRelayClient) carriedBossFlagProgress.UnionWith(appliedBossFlagProgress);
             appliedBossFlagProgress.Clear();
             if (!relay)
             {
@@ -234,7 +239,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && !plugin.IsClient)
             {
-                plugin.normalLichParadoxRun = new WireSessionKey(plugin.wireSessionId, plugin.sessionEpoch);
+                plugin.bossFlagProgressState.normalLichParadoxRun = new WireSessionKey(plugin.wireSessionId, plugin.sessionEpoch);
                 plugin.PublishBossFlagProgress((int)GungeonFlags.FLAG_EEVEE_UNLOCKED, NormalLichParadoxProgress);
             }
             return eligible;
@@ -243,7 +248,7 @@ namespace EtgMultiplayer
         private void ApplyNormalLichParadoxProgress()
         {
             if (NormalLichParadoxReached) return;
-            normalLichParadoxRun = new WireSessionKey(wireSessionId, sessionEpoch);
+            bossFlagProgressState.normalLichParadoxRun = new WireSessionKey(wireSessionId, sessionEpoch);
             if (GameManager.Instance.PrimaryPlayer.IsTemporaryEeveeForUnlock)
                 GameStatsManager.Instance.SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
         }
@@ -522,7 +527,7 @@ namespace EtgMultiplayer
             // HandleBossFlagProgress, and can handle kind 0 without calling it.
             RefreshBossFlagProgressRun();
             if (packet[6] == 0) { HandleBossFlagProgress(packet); return; }
-            if (!bossFlagRelayClient) return;
+            if (!bossFlagProgressState.bossFlagRelayClient) return;
             HashSet<uint> current = appliedBossFlagProgress;
             appliedBossFlagProgress = carriedBossFlagProgress;
             try { HandleBossFlagProgress(packet); }
@@ -537,9 +542,9 @@ namespace EtgMultiplayer
             bool carry = packet[6] == BossFlagRelayRetry;
             bool personalRelay = carry && UsesCurrentBossProgressCharacter(packet[5]);
             // A run-scoped retry can arrive after leaving the restart floor.
-            if (personalRelay && (!relayPreviousCharacter.HasValue
-                || BitConverter.ToUInt32(packet, 20) != relayPreviousEpoch
-                || packet[24] != (int)relayPreviousCharacter.Value)) return;
+            if (personalRelay && (!bossFlagProgressState.relayPreviousCharacter.HasValue
+                || BitConverter.ToUInt32(packet, 20) != bossFlagProgressState.relayPreviousEpoch
+                || packet[24] != (int)bossFlagProgressState.relayPreviousCharacter.Value)) return;
             HashSet<uint> receipts = carry ? carriedBossFlagProgress : appliedBossFlagProgress;
             if (!receipts.Contains(eventId))
             {
@@ -547,10 +552,10 @@ namespace EtgMultiplayer
                 {
                     if (packet[5] == NormalLichParadoxProgress)
                     {
-                        if (relayPreviousTemporaryEevee)
+                        if (bossFlagProgressState.relayPreviousTemporaryEevee)
                             GameStatsManager.Instance.SetFlag(GungeonFlags.FLAG_EEVEE_UNLOCKED, true);
                     }
-                    else GameStatsManager.Instance.SetCharacterSpecificFlag(relayPreviousCharacter.Value,
+                    else GameStatsManager.Instance.SetCharacterSpecificFlag(bossFlagProgressState.relayPreviousCharacter.Value,
                         (CharacterSpecificGungeonFlags)BitConverter.ToInt32(packet, 16), true);
                 }
                 else if (packet[5] == 1)
@@ -598,9 +603,9 @@ namespace EtgMultiplayer
                 receipts.Add(eventId);
             }
             // SendWorldPacket copies this event into the outgoing envelope synchronously.
-            Array.Copy(packet, 0, bossFlagProgressAck, 0, 12);
-            bossFlagProgressAck[4] = MsgBossFlagProgressAck;
-            SendWorldPacket(bossFlagProgressAck, manualPeer);
+            Array.Copy(packet, 0, bossFlagProgressState.bossFlagProgressAck, 0, 12);
+            bossFlagProgressState.bossFlagProgressAck[4] = MsgBossFlagProgressAck;
+            SendWorldPacket(bossFlagProgressState.bossFlagProgressAck, manualPeer);
         }
 
         private void HandleBossFlagProgressAck(byte[] packet, Peer connection)
@@ -627,16 +632,16 @@ namespace EtgMultiplayer
         private void TickBossFlagProgress()
         {
             RefreshBossFlagProgressRun();
-            finishedBossFlagProgress.Clear();
+            bossFlagProgressState.finishedBossFlagProgress.Clear();
             foreach (KeyValuePair<uint, Dictionary<PeerHandle, BossFlagProgressRecipient>> pending in pendingBossFlagProgress)
             {
-                departedBossFlagRecipients.Clear();
+                bossFlagProgressState.departedBossFlagRecipients.Clear();
                 foreach (KeyValuePair<PeerHandle, BossFlagProgressRecipient> target in pending.Value)
                 {
                     Peer current;
                     if (!peers.TryGetValue(target.Key, out current) || current.originBinding != target.Value.binding)
                     {
-                        departedBossFlagRecipients.Add(target.Key);
+                        bossFlagProgressState.departedBossFlagRecipients.Add(target.Key);
                         continue;
                     }
                     if (Time.unscaledTime < target.Value.nextSend) continue;
@@ -651,10 +656,10 @@ namespace EtgMultiplayer
                     SendWorldPacket(target.Value.packet, target.Key);
                     target.Value.nextSend = Time.unscaledTime + BossFlagProgressRetryInterval;
                 }
-                foreach (PeerHandle target in departedBossFlagRecipients) pending.Value.Remove(target);
-                if (pending.Value.Count == 0) finishedBossFlagProgress.Add(pending.Key);
+                foreach (PeerHandle target in bossFlagProgressState.departedBossFlagRecipients) pending.Value.Remove(target);
+                if (pending.Value.Count == 0) bossFlagProgressState.finishedBossFlagProgress.Add(pending.Key);
             }
-            foreach (uint eventId in finishedBossFlagProgress) FinishBossFlagProgress(eventId);
+            foreach (uint eventId in bossFlagProgressState.finishedBossFlagProgress) FinishBossFlagProgress(eventId);
         }
     }
 }

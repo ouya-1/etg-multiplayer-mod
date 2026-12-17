@@ -43,13 +43,24 @@ namespace EtgMultiplayer
         }
 
         private readonly List<BabyDragunLife> babyDragunLives = new List<BabyDragunLife>();
-        // Recovery can release and re-enumerate LocalCompanion entries while the
-        // original PlayerOrbital survives. Retain that exact witness, never guess by item ID.
-        private readonly Dictionary<ulong, PlayerOrbital> babyDragunOrbitals = new Dictionary<ulong, PlayerOrbital>();
-        private Guid babyDragunSession;
-        private uint babyDragunEpoch, babyDragunLatest;
-        private int babyDragunFloor;
-        private bool babyDragunClient;
+
+        private sealed class BabyDragunState
+        {
+            // Recovery can release and re-enumerate LocalCompanion entries while the
+            // original PlayerOrbital survives. Retain that exact witness, never guess by item ID.
+            internal readonly Dictionary<ulong, PlayerOrbital> babyDragunOrbitals = new Dictionary<ulong, PlayerOrbital>();
+            internal Guid babyDragunSession;
+            internal uint babyDragunEpoch, babyDragunLatest;
+            internal int babyDragunFloor;
+            internal bool babyDragunClient;
+            internal BabyDragunCapture babyDragunCapture;
+            internal BabyDragunController existingNativeBabyDragun;
+            internal uint babyDragunNextInstance;
+            internal int babyDragunMissingIdentity;
+            internal int babyDragunBuildRejected;
+        }
+
+        private readonly BabyDragunState babyDragunState = new BabyDragunState();
 
         private sealed class BabyDragunHost
         {
@@ -84,25 +95,20 @@ namespace EtgMultiplayer
             public readonly BabyDragunPart[] parts = new BabyDragunPart[BabyDragunWire.MaxParts];
         }
 
-        private BabyDragunCapture babyDragunCapture;
         private BabyDragunHost babyDragunHost;
         private BabyDragunView babyDragunView;
-        private BabyDragunController existingNativeBabyDragun;
         private readonly SceneAssetCache<GameObject, BabyDragunController> babyDragunPrefabChecks =
             new SceneAssetCache<GameObject, BabyDragunController>();
-        private uint babyDragunNextInstance;
-        private int babyDragunMissingIdentity;
-        private int babyDragunBuildRejected;
 
         private void CaptureConvertedBabyDragun(BabyDragunController baby)
         {
-            babyDragunCapture = null;
+            babyDragunState.babyDragunCapture = null;
             if (IsClient || !hosting || baby == null || baby.IsEnemy) return;
             BabyDragunCapture capture = new BabyDragunCapture();
             capture.orbital = baby.GetComponent<PlayerOrbital>();
             if (capture.orbital == null)
             {
-                if (babyDragunMissingIdentity++ < 3) LogBoth("BABY613 capture skipped: no PlayerOrbital");
+                if (babyDragunState.babyDragunMissingIdentity++ < 3) LogBoth("BABY613 capture skipped: no PlayerOrbital");
                 return;
             }
             capture.owner = capture.orbital != null ? capture.orbital.Owner : null;
@@ -117,7 +123,7 @@ namespace EtgMultiplayer
                     capture.itemId = proxy.itemId;
                     // 副本没有本地库存，只借同步Decouple的上下文；postfix恢复，不能借到OnDestroy去重排主机orbitals。
                     babyDragunOrbitalOwnerField.SetValue(capture.orbital, GameManager.Instance.PrimaryPlayer);
-                    babyDragunCapture = capture;
+                    babyDragunState.babyDragunCapture = capture;
                     return;
                 }
             if (capture.orbital != null && capture.orbital.SourceItem != null)
@@ -133,13 +139,13 @@ namespace EtgMultiplayer
                 capture.companionKey = entry.key;
                 break;
             }
-            babyDragunCapture = capture;
+            babyDragunState.babyDragunCapture = capture;
         }
 
         private void RegisterConvertedBabyDragun(BabyDragunController baby)
         {
-            BabyDragunCapture capture = babyDragunCapture;
-            babyDragunCapture = null;
+            BabyDragunCapture capture = babyDragunState.babyDragunCapture;
+            babyDragunState.babyDragunCapture = null;
             if (capture != null && capture.remoteProxy != null)
                 babyDragunOrbitalOwnerField.SetValue(capture.orbital, capture.owner);
             if (IsClient || !hosting || baby == null || !baby.IsEnemy || capture == null) return;
@@ -157,7 +163,7 @@ namespace EtgMultiplayer
             }
             if (!EnsureBabyDragunScope())
             {
-                if (babyDragunMissingIdentity++ < 3)
+                if (babyDragunState.babyDragunMissingIdentity++ < 3)
                     LogBoth("BABY613 capture skipped: session=" + sessionStarted + " floor=" + hostFloorCounter);
                 return;
             }
@@ -165,7 +171,7 @@ namespace EtgMultiplayer
             if (wireItem <= 0 || capture.companionKey == 0 || capture.ownerSlot > 3 || baby.Segments == null
                 || baby.Segments.Count < 1 || baby.Segments.Count > BabyDragunWire.MaxSegments)
             {
-                if (babyDragunMissingIdentity++ < 3)
+                if (babyDragunState.babyDragunMissingIdentity++ < 3)
                     LogBoth("BABY613 capture skipped: item=" + capture.itemId + " companion="
                         + capture.companionKey + " owner=" + capture.ownerSlot + " segments="
                         + (baby.Segments == null ? 0 : baby.Segments.Count));
@@ -185,8 +191,8 @@ namespace EtgMultiplayer
             RetireBabyDragunHost("replaced");
             BabyDragunHost host = new BabyDragunHost();
             host.controller = baby;
-            host.instanceKey = ++babyDragunNextInstance;
-            if (host.instanceKey == 0) host.instanceKey = ++babyDragunNextInstance;
+            host.instanceKey = ++babyDragunState.babyDragunNextInstance;
+            if (host.instanceKey == 0) host.instanceKey = ++babyDragunState.babyDragunNextInstance;
             host.companionKey = capture.companionKey;
             host.itemId = capture.itemId;
             host.ownerSlot = capture.ownerSlot;
@@ -210,9 +216,9 @@ namespace EtgMultiplayer
 
         private bool BabyDragunScopeCurrent()
         {
-            return IsWorldSessionEnvelopeReady() && babyDragunClient == IsClient && babyDragunFloor > 0
-                && babyDragunSession == wireSessionId
-                && babyDragunEpoch == sessionEpoch && babyDragunFloor == (IsClient ? myFloor : hostFloorCounter);
+            return IsWorldSessionEnvelopeReady() && babyDragunState.babyDragunClient == IsClient && babyDragunState.babyDragunFloor > 0
+                && babyDragunState.babyDragunSession == wireSessionId
+                && babyDragunState.babyDragunEpoch == sessionEpoch && babyDragunState.babyDragunFloor == (IsClient ? myFloor : hostFloorCounter);
         }
 
         private bool EnsureBabyDragunScope()
@@ -221,19 +227,19 @@ namespace EtgMultiplayer
             babyDragunHost = null;
             RetireBabyDragunView("scope changed");
             babyDragunLives.Clear();
-            babyDragunOrbitals.Clear();
-            babyDragunLatest = 0;
-            babyDragunClient = IsClient;
-            babyDragunSession = wireSessionId;
-            babyDragunEpoch = sessionEpoch;
-            babyDragunFloor = IsClient ? myFloor : hostFloorCounter;
-            return IsWorldSessionEnvelopeReady() && babyDragunFloor > 0;
+            babyDragunState.babyDragunOrbitals.Clear();
+            babyDragunState.babyDragunLatest = 0;
+            babyDragunState.babyDragunClient = IsClient;
+            babyDragunState.babyDragunSession = wireSessionId;
+            babyDragunState.babyDragunEpoch = sessionEpoch;
+            babyDragunState.babyDragunFloor = IsClient ? myFloor : hostFloorCounter;
+            return IsWorldSessionEnvelopeReady() && babyDragunState.babyDragunFloor > 0;
         }
 
         private void RememberBabyDragunOrbital(uint companionKey, PlayerOrbital orbital)
         {
             if (!EnsureBabyDragunScope()) return;
-            babyDragunOrbitals[((ulong)LocalOriginBinding() << 32) | companionKey] = orbital;
+            babyDragunState.babyDragunOrbitals[((ulong)LocalOriginBinding() << 32) | companionKey] = orbital;
         }
 
         private uint BabyDragunOwnerBinding(byte slot)
@@ -363,9 +369,9 @@ namespace EtgMultiplayer
                         { needsBaby = true; break; }
                     }
                     if (!needsBaby) continue;
-                    if (existingNativeBabyDragun == null || !existingNativeBabyDragun.gameObject.activeInHierarchy)
-                        existingNativeBabyDragun = UnityEngine.Object.FindObjectOfType<BabyDragunController>();
-                    if (existingNativeBabyDragun != null) return;
+                    if (babyDragunState.existingNativeBabyDragun == null || !babyDragunState.existingNativeBabyDragun.gameObject.activeInHierarchy)
+                        babyDragunState.existingNativeBabyDragun = UnityEngine.Object.FindObjectOfType<BabyDragunController>();
+                    if (babyDragunState.existingNativeBabyDragun != null) return;
                     GameObject previous = proxy.go;
                     // 与 BuildCompanionProxy 同语义：本 mod 自己实例化出来、代表远端玩家物品的对象，
                     // 不能借 AIActor.OnEnable 被主机登记成场上敌人（它若带 AIActor 会变成第四份敌兵）。
@@ -499,7 +505,7 @@ namespace EtgMultiplayer
 
             if (data[5] == BabyDragunWire.KindPose)
             {
-                if (life == null || instanceKey != babyDragunLatest || life.packet[5] != BabyDragunWire.KindBirth
+                if (life == null || instanceKey != babyDragunState.babyDragunLatest || life.packet[5] != BabyDragunWire.KindBirth
                     || unchecked((int)(sequence - life.sequence)) <= 0) return;
                 BabyDragunView view = babyDragunView;
                 if (view == null || view.root == null)
@@ -516,7 +522,7 @@ namespace EtgMultiplayer
             }
 
             bool terminal = data[5] == BabyDragunWire.KindTerminal;
-            bool newest = babyDragunLatest == 0 || unchecked((int)(instanceKey - babyDragunLatest)) > 0;
+            bool newest = babyDragunState.babyDragunLatest == 0 || unchecked((int)(instanceKey - babyDragunState.babyDragunLatest)) > 0;
             if (life == null)
             {
                 if (!terminal && !newest) return;
@@ -535,9 +541,9 @@ namespace EtgMultiplayer
                 if (life.packet == null) babyDragunLives.Add(life);
                 life.packet = (byte[])data.Clone();
                 life.sequence = sequence;
-                if (newest || instanceKey == babyDragunLatest)
+                if (newest || instanceKey == babyDragunState.babyDragunLatest)
                 {
-                    babyDragunLatest = instanceKey;
+                    babyDragunState.babyDragunLatest = instanceKey;
                     RetireBabyDragunView(terminal ? "terminal" : "replaced");
                     babyDragunView = next;
                 }
@@ -556,7 +562,7 @@ namespace EtgMultiplayer
                 {
                     ulong key = ((ulong)life.ownerBinding << 32) | companionKey;
                     PlayerOrbital orbital;
-                    if (!babyDragunOrbitals.TryGetValue(key, out orbital) && life.ownerBinding == LocalOriginBinding())
+                    if (!babyDragunState.babyDragunOrbitals.TryGetValue(key, out orbital) && life.ownerBinding == LocalOriginBinding())
                     {
                         foreach (LocalCompanion entry in companionLocalLive)
                             if (entry.key == companionKey) { orbital = entry.target as PlayerOrbital; break; }
@@ -573,7 +579,7 @@ namespace EtgMultiplayer
                             UnityEngine.Object.Destroy(root);
                         }
                     }
-                    babyDragunOrbitals.Remove(key);
+                    babyDragunState.babyDragunOrbitals.Remove(key);
                 }
                 else if (life.ownerBinding == BabyDragunOwnerBinding(slot))
                     RetireBabyDragunProxy(slot, companionKey);
@@ -594,7 +600,7 @@ namespace EtgMultiplayer
             PlayerOrbitalItem item = pickup as PlayerOrbitalItem;
             if (item == null || item.OrbitalPrefab == null)
             {
-                if (++babyDragunBuildRejected <= 8)
+                if (++babyDragunState.babyDragunBuildRejected <= 8)
                     LogBoth("BABY613 client source rejected item=" + itemId);
                 return null;
             }
@@ -603,7 +609,7 @@ namespace EtgMultiplayer
             if (source == null || source.Segments == null || source.HeadAnimator == null
                 || source.HeadAnimator.sprite == null || source.Segments.Count != segmentCount)
             {
-                if (++babyDragunBuildRejected <= 8)
+                if (++babyDragunState.babyDragunBuildRejected <= 8)
                     LogBoth("BABY613 client prefab mismatch item=" + itemId);
                 return null;
             }
@@ -622,7 +628,7 @@ namespace EtgMultiplayer
                 if (segment == null)
                 {
                     UnityEngine.Object.Destroy(root);
-                    if (++babyDragunBuildRejected <= 8) LogBoth("BABY613 client segment source missing");
+                    if (++babyDragunState.babyDragunBuildRejected <= 8) LogBoth("BABY613 client segment source missing");
                     return null;
                 }
                 sprites[index + 1] = CreateBabyDragunSprite(segment, "segment_" + index);
@@ -750,8 +756,8 @@ namespace EtgMultiplayer
 
         private void ClearBabyDragun()
         {
-            babyDragunCapture = null;
-            existingNativeBabyDragun = null;
+            babyDragunState.babyDragunCapture = null;
+            babyDragunState.existingNativeBabyDragun = null;
             babyDragunPrefabChecks.Clear();
             EnsureBabyDragunScope();
             RetireBabyDragunHost("clear");

@@ -62,11 +62,21 @@ namespace EtgMultiplayer
         }
         private readonly Queue<HeldPlayerItemPoof> heldPlayerItemPoofs = new Queue<HeldPlayerItemPoof>();
         private uint playerItemPoofNextSeq;
-        private long playerItemPoofCaptured, playerItemPoofUnidentified, playerItemPoofQueueFull;
-        private long playerItemPoofSent, playerItemPoofSendFailed, playerItemPoofSendNotConnected;
-        private long playerItemPoofReceived, playerItemPoofReplayed, playerItemPoofRejected;
-        private long playerItemPoofOwnSlot, playerItemPoofReplayFailures, playerItemPoofPrefabMissing;
-        private long playerItemPoofLogLines, playerItemPoofDuplicate;
+        private sealed class PlayerItemPoofDisplayState
+        {
+            internal long playerItemPoofUnidentified, playerItemPoofQueueFull;
+            internal long playerItemPoofSent, playerItemPoofSendFailed;
+            internal long playerItemPoofReceived;
+            internal long playerItemPoofPrefabMissing;
+            internal long playerItemPoofLogLines;
+        }
+
+        private readonly PlayerItemPoofDisplayState playerItemPoofDisplayState = new PlayerItemPoofDisplayState();
+        private long playerItemPoofCaptured;
+        private long playerItemPoofSendNotConnected;
+        private long playerItemPoofReplayed, playerItemPoofRejected;
+        private long playerItemPoofOwnSlot, playerItemPoofReplayFailures;
+        private long playerItemPoofDuplicate;
         private static bool playerItemPoofHooksReady;
         private static MethodInfo playerItemPoofEffectMethod;
 
@@ -118,13 +128,13 @@ namespace EtgMultiplayer
             string field;
             if (!PlayerItemPoofIdentify(player, effect, out itemId, out field))
             {
-                playerItemPoofUnidentified++;
+                playerItemPoofDisplayState.playerItemPoofUnidentified++;
                 return;
             }
             if (playerItemPoofQueue.Count >= PlayerItemPoofQueueLimit)
             {
                 playerItemPoofQueue.Dequeue();
-                playerItemPoofQueueFull++;
+                playerItemPoofDisplayState.playerItemPoofQueueFull++;
             }
             PlayerItemPoofWire.Record record;
             record.itemId = (uint)itemId;
@@ -135,7 +145,7 @@ namespace EtgMultiplayer
             record.z = position.z;
             if (!PlayerItemPoofWire.ValidRecord(record))
             {
-                playerItemPoofUnidentified++;
+                playerItemPoofDisplayState.playerItemPoofUnidentified++;
                 return;
             }
             playerItemPoofQueue.Enqueue(record);
@@ -311,7 +321,7 @@ namespace EtgMultiplayer
             {
                 PlayerItemPoofWire.Record record = playerItemPoofQueue.Dequeue();
                 int wire = pickupWireMap != null ? pickupWireMap.ToWirePickupId((int)record.itemId) : -1;
-                if (wire <= 0) { playerItemPoofUnidentified++; continue; }
+                if (wire <= 0) { playerItemPoofDisplayState.playerItemPoofUnidentified++; continue; }
                 record.itemId = (uint)wire;
                 records[ready++] = record;
             }
@@ -321,7 +331,7 @@ namespace EtgMultiplayer
                 ProtocolRevision);
             if (packet == null)
             {
-                playerItemPoofSendFailed += count;
+                playerItemPoofDisplayState.playerItemPoofSendFailed += count;
                 return;
             }
             if (IsClient)
@@ -329,7 +339,7 @@ namespace EtgMultiplayer
                 SendResult result = TrySendWorldPacketToPeer(packet, manualPeer);
                 if (result != SendResult.Sent && result != SendResult.BufferConsumed)
                 {
-                    playerItemPoofSendFailed += count;
+                    playerItemPoofDisplayState.playerItemPoofSendFailed += count;
                     return;
                 }
             }
@@ -338,7 +348,7 @@ namespace EtgMultiplayer
                 playerItemPoofSendNotConnected += count;
                 return;
             }
-            playerItemPoofSent += count;
+            playerItemPoofDisplayState.playerItemPoofSent += count;
         }
 
         private void HandlePlayerItemPoof(byte[] data)
@@ -389,7 +399,7 @@ namespace EtgMultiplayer
             else if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
             {
                 if (heldPlayerItemPoofs.Count == PlayerItemPoofQueueLimit)
-                    playerItemPoofQueueFull += heldPlayerItemPoofs.Dequeue().Packet[5];
+                    playerItemPoofDisplayState.playerItemPoofQueueFull += heldPlayerItemPoofs.Dequeue().Packet[5];
                 heldPlayerItemPoofs.Enqueue(new HeldPlayerItemPoof { Packet = (byte[])data.Clone(),
                     Binding = binding, Reset = gunSoulReset.frame });
             }
@@ -402,7 +412,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < records.Length; i++)
             {
                 PlayerItemPoofWire.Record record = records[i];
-                playerItemPoofReceived++;
+                playerItemPoofDisplayState.playerItemPoofReceived++;
                 if (!AcceptPlayerVfxEvent(playerItemPoofSeen, ownerSlot, binding, record.eventSeq))
                 {
                     playerItemPoofDuplicate++;
@@ -412,8 +422,8 @@ namespace EtgMultiplayer
                 GameObject prefab = localId > 0 ? PlayerItemPoofPrefab(localId, record.field) : null;
                 if (prefab == null)
                 {
-                    playerItemPoofPrefabMissing++;
-                    if (playerItemPoofLogLines >= PlayerItemPoofLogLimit) continue;
+                    playerItemPoofDisplayState.playerItemPoofPrefabMissing++;
+                    if (playerItemPoofDisplayState.playerItemPoofLogLines >= PlayerItemPoofLogLimit) continue;
                     string failure;
                     PlayerItemPoofLog("prefab missing item=" + record.itemId + " field=" + record.field
                         + " reason=" + (playerItemPoofLookupFailure.TryGetValue(
@@ -425,7 +435,7 @@ namespace EtgMultiplayer
                     GameObject instance = SpawnManager.SpawnVFX(prefab);
                     instance.transform.position = new Vector3(record.x, record.y, record.z);
                     playerItemPoofReplayed++;
-                    if (playerItemPoofLogLines < PlayerItemPoofLogLimit)
+                    if (playerItemPoofDisplayState.playerItemPoofLogLines < PlayerItemPoofLogLimit)
                         PlayerItemPoofLog("replay item=" + record.itemId + " field=" + record.field
                             + " seq=" + record.eventSeq + " at=" + record.x.ToString("0.000") + ","
                             + record.y.ToString("0.000"));
@@ -440,8 +450,8 @@ namespace EtgMultiplayer
 
         private void PlayerItemPoofLog(string line)
         {
-            if (playerItemPoofLogLines >= PlayerItemPoofLogLimit) return;
-            playerItemPoofLogLines++;
+            if (playerItemPoofDisplayState.playerItemPoofLogLines >= PlayerItemPoofLogLimit) return;
+            playerItemPoofDisplayState.playerItemPoofLogLines++;
             LogBoth("[item-poof] " + line);
         }
     }

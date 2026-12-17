@@ -32,21 +32,26 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, GameObject> minimapMarkers = new Dictionary<int, GameObject>();
         // 每个远端槽位那个角色自己的地图图标 prefab，在 MakeGhost 里随角色 prefab 一起解析。
         private readonly Dictionary<int, GameObject> ghostMinimapIcons = new Dictionary<int, GameObject>();
-        private readonly List<int> scratchMinimapLive = new List<int>();
-        private readonly HashSet<RoomHandler> pendingPartyExploredMinimapRooms = new HashSet<RoomHandler>();
-        private readonly List<RoomHandler> scratchPartyExploredRooms = new List<RoomHandler>();
+        private sealed class MinimapDisplayState
+        {
+            internal readonly List<int> scratchMinimapLive = new List<int>();
+            internal readonly HashSet<RoomHandler> pendingPartyExploredMinimapRooms = new HashSet<RoomHandler>();
+            internal readonly List<RoomHandler> scratchPartyExploredRooms = new List<RoomHandler>();
+            internal bool minimapCoopHooksInstalled;
+            internal long minimapMarkersBuilt, minimapMarkersReleased, minimapMarkerFrames, minimapMarkerHiddenFrames, minimapMarkerNoIcon;
+            internal readonly List<int> scratchMinimapStale = new List<int>();
+        }
 
-        private bool minimapCoopHooksInstalled;
+        private readonly MinimapDisplayState minimapDisplayState = new MinimapDisplayState();
+
         private static FieldInfo minimapPlayerMarkersField;
         private static FieldInfo minimapShouldBuildTilemapField;
         private static FieldInfo minimapRevealProcessedMapField;
 
-        private long minimapMarkersBuilt, minimapMarkersReleased, minimapMarkerFrames,
-            minimapMarkerHiddenFrames, minimapMarkerNoIcon;
 
         private void InstallMinimapCoopHooks(Harmony harmony)
         {
-            if (minimapCoopHooksInstalled || harmony == null) return;
+            if (minimapDisplayState.minimapCoopHooksInstalled || harmony == null) return;
             try
             {
                 const BindingFlags instanceFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -84,7 +89,7 @@ namespace EtgMultiplayer
             {
                 LogBoth("Minimap coop hooks failed: " + e.Message);
             }
-            minimapCoopHooksInstalled = true;
+            minimapDisplayState.minimapCoopHooksInstalled = true;
         }
 
         private static void MinimapCameraBasePositionPostfix(Minimap __instance, ref Vector3 __result)
@@ -145,14 +150,14 @@ namespace EtgMultiplayer
                 __0.visibility == RoomHandler.VisibilityStatus.OBSCURED,
                 __0.IsSecretRoom))
             {
-                plugin.pendingPartyExploredMinimapRooms.Add(__0);
+                plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Add(__0);
             }
         }
 
         private static void MinimapLateUpdatePartyFillPrefix(Minimap __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.pendingPartyExploredMinimapRooms.Count == 0) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Count == 0) return;
             if (__instance == null || __instance.tilemap == null || minimapShouldBuildTilemapField == null) return;
             bool shouldBuild;
             try { shouldBuild = (bool)minimapShouldBuildTilemapField.GetValue(__instance); }
@@ -162,19 +167,19 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null)
             {
-                plugin.pendingPartyExploredMinimapRooms.Clear();
+                plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Clear();
                 return;
             }
             PlayerController local = gm.PrimaryPlayer;
             RoomHandler localRoom = local != null ? local.CurrentRoom : null;
-            plugin.scratchPartyExploredRooms.Clear();
-            foreach (RoomHandler room in plugin.pendingPartyExploredMinimapRooms)
-                if (room != null) plugin.scratchPartyExploredRooms.Add(room);
-            plugin.pendingPartyExploredMinimapRooms.Clear();
+            plugin.minimapDisplayState.scratchPartyExploredRooms.Clear();
+            foreach (RoomHandler room in plugin.minimapDisplayState.pendingPartyExploredMinimapRooms)
+                if (room != null) plugin.minimapDisplayState.scratchPartyExploredRooms.Add(room);
+            plugin.minimapDisplayState.pendingPartyExploredMinimapRooms.Clear();
 
-            for (int i = 0; i < plugin.scratchPartyExploredRooms.Count; i++)
+            for (int i = 0; i < plugin.minimapDisplayState.scratchPartyExploredRooms.Count; i++)
             {
-                RoomHandler room = plugin.scratchPartyExploredRooms[i];
+                RoomHandler room = plugin.minimapDisplayState.scratchPartyExploredRooms[i];
                 if (room.visibility != RoomHandler.VisibilityStatus.OBSCURED || room == localRoom
                     || room.OverrideTilemap != null || room.IsSecretRoom)
                 {
@@ -182,7 +187,7 @@ namespace EtgMultiplayer
                 }
                 PaintPartyExploredObscuredRoom(__instance, gm.Dungeon.data, room);
             }
-            plugin.scratchPartyExploredRooms.Clear();
+            plugin.minimapDisplayState.scratchPartyExploredRooms.Clear();
         }
 
         private static void PaintPartyExploredObscuredRoom(Minimap minimap, DungeonData data, RoomHandler room)
@@ -296,7 +301,7 @@ namespace EtgMultiplayer
                 ReleaseMinimapMarkers();
                 return;
             }
-            scratchMinimapLive.Clear();
+            minimapDisplayState.scratchMinimapLive.Clear();
             int localSlot = IsClient ? mySlot : 0;
             if (localDowned && (!IsClient || mySlot > 0))
             {
@@ -311,7 +316,7 @@ namespace EtgMultiplayer
                             && !local.CurrentRoom.PreventMinimapUpdates;
                         ApplyMinimapMarker(localMarker, minimap, local.transform.position,
                             DimMinimapSlotColor(localSlot), localVisible);
-                        scratchMinimapLive.Add(localSlot);
+                        minimapDisplayState.scratchMinimapLive.Add(localSlot);
                     }
                 }
             }
@@ -342,14 +347,14 @@ namespace EtgMultiplayer
                 if (marker == null) continue;
                 ApplyMinimapMarker(marker, minimap, ghost.transform.position,
                     downed ? DimMinimapSlotColor(peer.assignedSlot) : SlotColor(peer.assignedSlot), visible);
-                if (visible) minimapMarkerFrames++;
-                else minimapMarkerHiddenFrames++;
-                scratchMinimapLive.Add(peer.assignedSlot);
+                if (visible) minimapDisplayState.minimapMarkerFrames++;
+                else minimapDisplayState.minimapMarkerHiddenFrames++;
+                minimapDisplayState.scratchMinimapLive.Add(peer.assignedSlot);
             }
             // A slot with no live ghost (a disconnect, a floor change, a body that went away) must not
             // leave a marker behind: only this module's own objects are destroyed, and only the ones
             // this frame did not drive.
-            if (minimapMarkers.Count != scratchMinimapLive.Count) ReleaseMinimapMarkersExceptLive();
+            if (minimapMarkers.Count != minimapDisplayState.scratchMinimapLive.Count) ReleaseMinimapMarkersExceptLive();
         }
 
         private void ReleaseAbandonedBossIntroMinimap()
@@ -424,7 +429,7 @@ namespace EtgMultiplayer
             GameObject prefab = MinimapIconPrefabFor(slot);
             if (prefab == null)
             {
-                minimapMarkerNoIcon++;
+                minimapDisplayState.minimapMarkerNoIcon++;
                 return null;
             }
             try
@@ -433,7 +438,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                minimapMarkerNoIcon++;
+                minimapDisplayState.minimapMarkerNoIcon++;
                 LogBoth("minimap marker for slot " + slot + " could not be created: " + e.Message);
                 return null;
             }
@@ -447,7 +452,7 @@ namespace EtgMultiplayer
                 sprite.color = SlotColor(slot);
             }
             minimapMarkers[slot] = marker;
-            minimapMarkersBuilt++;
+            minimapDisplayState.minimapMarkersBuilt++;
             GameObject own;
             bool characterIcon = ghostMinimapIcons.TryGetValue(slot, out own) && own != null;
             LogBoth("Minimap marker for slot " + slot + " built from "
@@ -461,18 +466,17 @@ namespace EtgMultiplayer
             if (!minimapMarkers.TryGetValue(slot, out marker)) return;
             minimapMarkers.Remove(slot);
             if (marker != null) UnityEngine.Object.Destroy(marker);
-            minimapMarkersReleased++;
+            minimapDisplayState.minimapMarkersReleased++;
         }
 
         private void ReleaseMinimapMarkersExceptLive()
         {
-            scratchMinimapStale.Clear();
+            minimapDisplayState.scratchMinimapStale.Clear();
             foreach (KeyValuePair<int, GameObject> kv in minimapMarkers)
-                if (!scratchMinimapLive.Contains(kv.Key)) scratchMinimapStale.Add(kv.Key);
-            for (int i = 0; i < scratchMinimapStale.Count; i++) ReleaseMinimapMarker(scratchMinimapStale[i]);
+                if (!minimapDisplayState.scratchMinimapLive.Contains(kv.Key)) minimapDisplayState.scratchMinimapStale.Add(kv.Key);
+            for (int i = 0; i < minimapDisplayState.scratchMinimapStale.Count; i++) ReleaseMinimapMarker(minimapDisplayState.scratchMinimapStale[i]);
         }
 
-        private readonly List<int> scratchMinimapStale = new List<int>();
 
         private void ClearGhostMinimapIcons()
         {
@@ -487,13 +491,13 @@ namespace EtgMultiplayer
 
         private void ReleaseMinimapMarkers()
         {
-            pendingPartyExploredMinimapRooms.Clear();
-            scratchPartyExploredRooms.Clear();
+            minimapDisplayState.pendingPartyExploredMinimapRooms.Clear();
+            minimapDisplayState.scratchPartyExploredRooms.Clear();
             ReleaseAbandonedBossIntroMinimap();
             if (minimapMarkers.Count == 0) return;
-            scratchMinimapStale.Clear();
-            foreach (KeyValuePair<int, GameObject> kv in minimapMarkers) scratchMinimapStale.Add(kv.Key);
-            for (int i = 0; i < scratchMinimapStale.Count; i++) ReleaseMinimapMarker(scratchMinimapStale[i]);
+            minimapDisplayState.scratchMinimapStale.Clear();
+            foreach (KeyValuePair<int, GameObject> kv in minimapMarkers) minimapDisplayState.scratchMinimapStale.Add(kv.Key);
+            for (int i = 0; i < minimapDisplayState.scratchMinimapStale.Count; i++) ReleaseMinimapMarker(minimapDisplayState.scratchMinimapStale[i]);
         }
     }
 }

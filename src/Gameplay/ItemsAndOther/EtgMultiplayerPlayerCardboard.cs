@@ -32,11 +32,16 @@ namespace EtgMultiplayer
             internal GameObject Ghost;
         }
 
-        private readonly List<CardboardSource> cardboardSources = new List<CardboardSource>();
-        private readonly CardboardView[] cardboardViews = new CardboardView[MaxPeers + 1];
-        private uint cardboardInstance, cardboardSequence;
-        private float cardboardNextSample, cardboardEndUntil;
-        private tk2dSpriteAnimator cardboardTemplate;
+        private sealed class PlayerCardboardDisplayState
+        {
+            internal readonly List<CardboardSource> cardboardSources = new List<CardboardSource>();
+            internal readonly CardboardView[] cardboardViews = new CardboardView[MaxPeers + 1];
+            internal uint cardboardInstance, cardboardSequence;
+            internal float cardboardNextSample, cardboardEndUntil;
+            internal tk2dSpriteAnimator cardboardTemplate;
+        }
+
+        private readonly PlayerCardboardDisplayState playerCardboardDisplayState = new PlayerCardboardDisplayState();
 
         private void InstallPlayerCardboardHooks(Harmony harmony)
         {
@@ -66,10 +71,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && source != null && owner == GameManager.Instance.PrimaryPlayer)
             {
-                plugin.cardboardSources.Add(new CardboardSource { Instance = ++plugin.cardboardInstance,
+                plugin.playerCardboardDisplayState.cardboardSources.Add(new CardboardSource { Instance = ++plugin.playerCardboardDisplayState.cardboardInstance,
                     Owner = owner, Object = source, Sprite = source.GetComponent<tk2dSprite>(),
                     Animator = source.GetComponent<tk2dSpriteAnimator>() });
-                plugin.cardboardNextSample = 0f;
+                plugin.playerCardboardDisplayState.cardboardNextSample = 0f;
             }
             return source;
         }
@@ -79,9 +84,9 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (sessionStarted && !ClientRecoveryBlocked)
             {
-                for (int slot = 0; slot < cardboardViews.Length; slot++)
+                for (int slot = 0; slot < playerCardboardDisplayState.cardboardViews.Length; slot++)
                 {
-                    CardboardView view = cardboardViews[slot];
+                    CardboardView view = playerCardboardDisplayState.cardboardViews[slot];
                     if (view == null || view.Frame.Boxes == null) continue;
                     if (now - view.At >= PlayerCardboardLeaseSeconds
                         || view.Session != wireSessionId || view.Epoch != sessionEpoch
@@ -93,23 +98,23 @@ namespace EtgMultiplayer
             }
             else ClearPlayerCardboardGhosts();
 
-            for (int index = cardboardSources.Count - 1; index >= 0; index--)
+            for (int index = playerCardboardDisplayState.cardboardSources.Count - 1; index >= 0; index--)
             {
-                CardboardSource source = cardboardSources[index];
+                CardboardSource source = playerCardboardDisplayState.cardboardSources[index];
                 if (source.Object == null || !source.Object.activeInHierarchy || source.Owner == null
                     || source.Owner != GameManager.Instance.PrimaryPlayer)
                 {
-                    cardboardSources.RemoveAt(index);
-                    cardboardEndUntil = now + PlayerCardboardLeaseSeconds;
-                    cardboardNextSample = 0f;
+                    playerCardboardDisplayState.cardboardSources.RemoveAt(index);
+                    playerCardboardDisplayState.cardboardEndUntil = now + PlayerCardboardLeaseSeconds;
+                    playerCardboardDisplayState.cardboardNextSample = 0f;
                 }
             }
-            if ((cardboardSources.Count == 0 && now >= cardboardEndUntil) || now < cardboardNextSample || !LocalVitalsReady()) return;
-            cardboardNextSample = now + ProjectileSnapshotInterval;
-            PlayerCardboardWire.State[] boxes = new PlayerCardboardWire.State[cardboardSources.Count];
-            for (int index = 0; index < cardboardSources.Count; index++)
+            if ((playerCardboardDisplayState.cardboardSources.Count == 0 && now >= playerCardboardDisplayState.cardboardEndUntil) || now < playerCardboardDisplayState.cardboardNextSample || !LocalVitalsReady()) return;
+            playerCardboardDisplayState.cardboardNextSample = now + ProjectileSnapshotInterval;
+            PlayerCardboardWire.State[] boxes = new PlayerCardboardWire.State[playerCardboardDisplayState.cardboardSources.Count];
+            for (int index = 0; index < playerCardboardDisplayState.cardboardSources.Count; index++)
             {
-                CardboardSource source = cardboardSources[index];
+                CardboardSource source = playerCardboardDisplayState.cardboardSources[index];
                 tk2dSprite sprite = source.Sprite;
                 tk2dSpriteAnimator animator = source.Animator;
                 tk2dSpriteAnimationClip clip = animator.CurrentClip;
@@ -137,7 +142,7 @@ namespace EtgMultiplayer
                 };
             }
             PlayerCardboardWire.Frame frame = new PlayerCardboardWire.Frame { Slot = IsClient ? mySlot : (byte)0,
-                Sequence = ++cardboardSequence, SourceTick = unchecked((uint)Environment.TickCount), Boxes = boxes };
+                Sequence = ++playerCardboardDisplayState.cardboardSequence, SourceTick = unchecked((uint)Environment.TickCount), Boxes = boxes };
             byte[] packet = PlayerCardboardWire.Encode(frame, ProtocolRevision);
             if (IsClient) SendWorldPacket(packet, manualPeer);
             else BroadcastWorldPacket(packet);
@@ -156,14 +161,14 @@ namespace EtgMultiplayer
             Peer owner = PlayerShotPeer(frame.Slot);
             if (owner == null || owner.originBinding != currentEnvelopeBinding || currentEnvelopeBinding == 0) return false;
             int floor = IsClient ? myFloor : hostFloorCounter;
-            CardboardView view = cardboardViews[frame.Slot];
+            CardboardView view = playerCardboardDisplayState.cardboardViews[frame.Slot];
             if (view == null || !ReferenceEquals(view.Owner, owner) || view.Binding != currentEnvelopeBinding
                 || view.Session != wireSessionId || view.Epoch != sessionEpoch || view.Floor != floor)
             {
                 RetirePlayerCardboardGhost(frame.Slot);
                 view = new CardboardView { Owner = owner, Binding = currentEnvelopeBinding,
                     Session = wireSessionId, Epoch = sessionEpoch, Floor = floor };
-                cardboardViews[frame.Slot] = view;
+                playerCardboardDisplayState.cardboardViews[frame.Slot] = view;
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             var ended = new List<uint>();
@@ -191,12 +196,12 @@ namespace EtgMultiplayer
             if (!ghosts.TryGetValue(view.Frame.Slot, out ghost) || ghost == null || view.Owner.floor != view.Floor) return;
             tk2dBaseSprite body = BodySpriteFor(view.Frame.Slot, ghost);
             if (body == null) return;
-            if (cardboardTemplate == null)
+            if (playerCardboardDisplayState.cardboardTemplate == null)
             {
                 CardboardBoxItem item = PickupObjectDatabase.GetById(PlayerCardboardWire.ItemId) as CardboardBoxItem;
                 if (item == null || item.prefabToAttachToPlayer == null) return;
-                cardboardTemplate = item.prefabToAttachToPlayer.GetComponent<tk2dSpriteAnimator>();
-                if (cardboardTemplate == null) return;
+                playerCardboardDisplayState.cardboardTemplate = item.prefabToAttachToPlayer.GetComponent<tk2dSpriteAnimator>();
+                if (playerCardboardDisplayState.cardboardTemplate == null) return;
             }
             if (view.Ghost != ghost)
             {
@@ -207,10 +212,10 @@ namespace EtgMultiplayer
             }
             foreach (PlayerCardboardWire.State box in view.Frame.Boxes)
             {
-                tk2dSpriteCollectionData collection = cardboardTemplate.Sprite.Collection.inst;
+                tk2dSpriteCollectionData collection = playerCardboardDisplayState.cardboardTemplate.Sprite.Collection.inst;
                 if (box.Clip != PlayerCardboardWire.NoClip)
                 {
-                    tk2dSpriteAnimationClip[] clips = cardboardTemplate.Library.clips;
+                    tk2dSpriteAnimationClip[] clips = playerCardboardDisplayState.cardboardTemplate.Library.clips;
                     if (box.Clip >= clips.Length || box.AnimationFrame >= clips[box.Clip].frames.Length) continue;
                     collection = clips[box.Clip].frames[box.AnimationFrame].spriteCollection.inst;
                 }
@@ -254,7 +259,7 @@ namespace EtgMultiplayer
         private void RetirePlayerCardboardGhost(int slot)
         {
             if (slot < 0) return;
-            CardboardView view = cardboardViews[slot];
+            CardboardView view = playerCardboardDisplayState.cardboardViews[slot];
             if (view == null) return;
             foreach (tk2dSprite sprite in view.Sprites.Values)
                 if (sprite != null) { sprite.renderer.enabled = false; SpawnManager.Despawn(sprite.gameObject); }
@@ -265,7 +270,7 @@ namespace EtgMultiplayer
 
         private void ClearPlayerCardboardGhosts()
         {
-            for (int slot = 0; slot < cardboardViews.Length; slot++) RetirePlayerCardboardGhost(slot);
+            for (int slot = 0; slot < playerCardboardDisplayState.cardboardViews.Length; slot++) RetirePlayerCardboardGhost(slot);
         }
     }
 }

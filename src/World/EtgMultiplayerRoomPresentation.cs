@@ -120,10 +120,6 @@ namespace EtgMultiplayer
         private const float OccDiagBlackTarget = 0.7f;
         private const float OccDiagFullTarget = 0.99f;
         private const int OccDiagTopRooms = 6;
-        private float occDiagNextAt;
-        private string occDiagLast = "";
-        private int occDiagStable;
-        private long occDiagScans;
         private readonly Dictionary<RoomHandler, int> occDiagRoomBlack = new Dictionary<RoomHandler, int>();
         private readonly Dictionary<RoomHandler, int> occDiagRoomMapped = new Dictionary<RoomHandler, int>();
         private readonly List<OccDiagRoomStat> occDiagRooms = new List<OccDiagRoomStat>();
@@ -135,15 +131,26 @@ namespace EtgMultiplayer
             public int mapped;
         }
 
-        private readonly Dictionary<int, RoomWater> roomWaterHelpers = new Dictionary<int, RoomWater>();
+        private sealed class RoomPresentationState
+        {
+            internal float occDiagNextAt;
+            internal string occDiagLast = "";
+            internal int occDiagStable;
+            internal long occDiagScans;
+
+            internal readonly Dictionary<int, RoomWater> roomWaterHelpers = new Dictionary<int, RoomWater>();
+            internal float roomPresentationTimer;
+            internal float roomPresentationLogAt;
+            internal long roomPresentationScans;
+            internal long roomPresentationApplies;
+            internal long roomPresentationFailures;
+            internal long roomPresentationSuppressed;
+            internal bool roomPresentationMissingLogged;
+        }
+
+        private readonly RoomPresentationState roomPresentationState = new RoomPresentationState();
+
         private readonly HashSet<string> roomEventsLogged = new HashSet<string>();
-        private float roomPresentationTimer;
-        private float roomPresentationLogAt;
-        private long roomPresentationScans;
-        private long roomPresentationApplies;
-        private long roomPresentationFailures;
-        private long roomPresentationSuppressed;
-        private bool roomPresentationMissingLogged;
 
         private static Type ResolveNativeWaterHelperType()
         {
@@ -181,9 +188,9 @@ namespace EtgMultiplayer
         private void TickRoomPresentation(float dt)
         {
             if (!sessionStarted) return;
-            roomPresentationTimer -= dt;
-            if (roomPresentationTimer > 0f) return;
-            roomPresentationTimer = RoomPresentationInterval;
+            roomPresentationState.roomPresentationTimer -= dt;
+            if (roomPresentationState.roomPresentationTimer > 0f) return;
+            roomPresentationState.roomPresentationTimer = RoomPresentationInterval;
             GameManager gm = GameManager.Instance;
             // `GameManager.Options` 是**静态**属性，不是实例成员：与
             // `EtgMultiplayerEnemyStatus.cs:604` 一样按类型名读。
@@ -211,8 +218,8 @@ namespace EtgMultiplayer
             try
             {
                 float now = Time.unscaledTime;
-                if (now < occDiagNextAt) return;
-                occDiagNextAt = now + OccDiagInterval;
+                if (now < roomPresentationState.occDiagNextAt) return;
+                roomPresentationState.occDiagNextAt = now + OccDiagInterval;
 
                 GameManager gm = GameManager.Instance;
                 Dungeon dungeon = gm != null ? gm.Dungeon : null;
@@ -223,7 +230,7 @@ namespace EtgMultiplayer
                 // 不把"读不到"折成"不是 FOYER"再继续算。
                 bool isFoyer = gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER;
 
-                occDiagScans++;
+                roomPresentationState.occDiagScans++;
                 int scanned = 0;
                 int mapped = 0;
                 int black = 0;
@@ -395,7 +402,7 @@ namespace EtgMultiplayer
                 worstBlack = occDiagRooms[0].black;
             }
             string line = "tag=- src=" + Side()
-                + " scans=" + occDiagScans
+                + " scans=" + roomPresentationState.occDiagScans
                 + " cells=" + scanned
                 + " black=" + blackCount + "/" + mapped
                 + " full=" + full
@@ -407,9 +414,9 @@ namespace EtgMultiplayer
                 + " footRoom=" + SafeRoomName(footRoom)
                 + " footVis=" + OccDiagVisibility(footRoom)
                 + " top=[" + top.ToString() + "]";
-            if (line == occDiagLast) occDiagStable++;
-            else { occDiagStable = 0; occDiagLast = line; }
-            LogBoth("[occ-diag] " + line + " stable=" + occDiagStable);
+            if (line == roomPresentationState.occDiagLast) roomPresentationState.occDiagStable++;
+            else { roomPresentationState.occDiagStable = 0; roomPresentationState.occDiagLast = line; }
+            LogBoth("[occ-diag] " + line + " stable=" + roomPresentationState.occDiagStable);
         }
 
         private static void AppendOccDiagRoom(StringBuilder top, RoomHandler room, int black, int mapped)
@@ -453,9 +460,9 @@ namespace EtgMultiplayer
         {
             if (NativeWaterHelperType == null || NativeWaterToggle == null)
             {
-                if (!roomPresentationMissingLogged)
+                if (!roomPresentationState.roomPresentationMissingLogged)
                 {
-                    roomPresentationMissingLogged = true;
+                    roomPresentationState.roomPresentationMissingLogged = true;
                     LogBoth("[room-pres] this build has no MeduziWaterHelper"
                         + " (type=" + (NativeWaterHelperType == null ? "missing" : "ok")
                         + " toggle=" + (NativeWaterToggle == null ? "missing" : "ok")
@@ -465,15 +472,15 @@ namespace EtgMultiplayer
             }
             int key = NetworkRoomKey(room.area.basePosition);
             RoomWater cached;
-            if (roomWaterHelpers.TryGetValue(key, out cached) && cached != null && cached.room == room)
+            if (roomPresentationState.roomWaterHelpers.TryGetValue(key, out cached) && cached != null && cached.room == room)
             {
                 if (cached.helper != null) return cached;
                 // 这间房扫过、当前没有 helper：冷却期内不重扫（晚生成的 Boss 由冷却到期的
                 // 那一次重扫补上）。冷却 10s ⇒ 找不到 helper 的 boss 房也只有 0.1 次/秒扫描。
                 if (cached.scanned && Time.unscaledTime < cached.nextScanAt) return cached;
             }
-            if (roomWaterHelpers.Count > 16) roomWaterHelpers.Clear();
-            roomPresentationScans++;
+            if (roomPresentationState.roomWaterHelpers.Count > 16) roomPresentationState.roomWaterHelpers.Clear();
+            roomPresentationState.roomPresentationScans++;
             RoomWater entry = cached != null && cached.room == room ? cached : new RoomWater();
             entry.room = room;
             entry.helper = null;
@@ -485,7 +492,7 @@ namespace EtgMultiplayer
             entry.helper = ScanForWaterHelper(room, entry);
             entry.scanned = true;
             entry.nextScanAt = Time.unscaledTime + RoomPresentationRescanInterval;
-            roomWaterHelpers[key] = entry;
+            roomPresentationState.roomWaterHelpers[key] = entry;
             return entry;
         }
 
@@ -543,13 +550,13 @@ namespace EtgMultiplayer
                 NativeWaterToggle.Invoke(helper, new object[] { reflections });
                 entry.applied = true;
                 entry.appliedRefl = reflections;
-                roomPresentationApplies++;
+                roomPresentationState.roomPresentationApplies++;
                 return true;
             }
             catch (Exception e)
             {
                 entry.applied = false;
-                roomPresentationFailures++;
+                roomPresentationState.roomPresentationFailures++;
                 LogBoth("[room-pres] re-assert failed: " + e.GetType().Name + ": " + e.Message);
                 return false;
             }
@@ -633,12 +640,12 @@ namespace EtgMultiplayer
             }
             float now = Time.unscaledTime;
             float interval = bossRoom ? RoomPresentationBossLogInterval : RoomPresentationQuietLogInterval;
-            if (now - roomPresentationLogAt < interval)
+            if (now - roomPresentationState.roomPresentationLogAt < interval)
             {
-                roomPresentationSuppressed++;
+                roomPresentationState.roomPresentationSuppressed++;
                 return;
             }
-            roomPresentationLogAt = now;
+            roomPresentationState.roomPresentationLogAt = now;
             Component helper = entry != null ? entry.helper : null;
             GameManager gm = GameManager.Instance;
             Dungeon dungeon = gm != null ? gm.Dungeon : null;
@@ -649,15 +656,15 @@ namespace EtgMultiplayer
                 + " refl=" + (reflections ? 1 : 0)
                 + " caustic=" + (helper != null ? FormatColor(Caustic(helper)) : "none")
                 + " quad=" + (helper != null ? QuadLabel(helper) : "-")
-                + " fail=" + roomPresentationFailures
+                + " fail=" + roomPresentationState.roomPresentationFailures
                 + " | found=" + (entry != null ? entry.found : "no-scan")
                 + " reason=" + Reason(bossRoom, entry, helper)
                 + " roomFrom=" + (entry != null ? entry.roomFrom : "-")
                 + " cached=" + (helper != null ? CachedLabel(helper) : "-")
                 + " appliedRefl=" + (entry != null && entry.applied ? (entry.appliedRefl ? "1" : "0") : "-")
                 + " appliedNow=" + (applied ? 1 : 0)
-                + " applies=" + roomPresentationApplies
-                + " scans=" + roomPresentationScans
+                + " applies=" + roomPresentationState.roomPresentationApplies
+                + " scans=" + roomPresentationState.roomPresentationScans
                 + " | dark=" + (room.IsDarkAndTerrifying ? 1 : 0)
                 + " ambient=" + RenderSettings.ambientIntensity.ToString("0.00")
                 + " playerLight=" + (dungeon != null && dungeon.PlayerIsLight ? 1 : 0)
@@ -665,8 +672,8 @@ namespace EtgMultiplayer
                 + "/" + (dungeon != null ? dungeon.PlayerLightIntensity.ToString("0.0") : "-")
                 + " pointLightMult=" + (pixelator != null ? pixelator.pointLightMultiplier.ToString("0.00") : "-")
                 + " vis=" + room.visibility
-                + (roomPresentationSuppressed > 0 ? " (+" + roomPresentationSuppressed + " suppressed)" : ""));
-            roomPresentationSuppressed = 0;
+                + (roomPresentationState.roomPresentationSuppressed > 0 ? " (+" + roomPresentationState.roomPresentationSuppressed + " suppressed)" : ""));
+            roomPresentationState.roomPresentationSuppressed = 0;
         }
 
         private static string Reason(bool bossRoom, RoomWater entry, Component helper)

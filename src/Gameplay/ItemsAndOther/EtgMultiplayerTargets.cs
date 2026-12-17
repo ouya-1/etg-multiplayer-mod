@@ -41,22 +41,29 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, SpeculativeRigidbody> remoteTargetBodies =
             new Dictionary<int, SpeculativeRigidbody>();
-        private readonly HashSet<int> remoteTargetScratchLive = new HashSet<int>();
-        private readonly List<int> remoteTargetScratchRetired = new List<int>();
-        private readonly List<AIActor> remoteTargetScratchRelease = new List<AIActor>(16);
-        private readonly HashSet<RoomHandler> targetSelectionRooms = new HashSet<RoomHandler>();
+
+        private sealed class TargetsState
+        {
+            internal readonly HashSet<int> remoteTargetScratchLive = new HashSet<int>();
+            internal readonly List<int> remoteTargetScratchRetired = new List<int>();
+            internal readonly List<AIActor> remoteTargetScratchRelease = new List<AIActor>(16);
+            internal readonly HashSet<RoomHandler> targetSelectionRooms = new HashSet<RoomHandler>();
+            internal readonly Dictionary<AIActor, EnemyTargetTrack> enemyTargetTracks =
+                new Dictionary<AIActor, EnemyTargetTrack>();
+            internal readonly TargetCandidate[] targetCandidateScratch = new TargetCandidate[8];
+            internal readonly SpeculativeRigidbody[] targetLosIgnoreScratch = new SpeculativeRigidbody[16];
+            internal int targetLosIgnoreCount;
+            internal int targetLocalFootprintFrame = -1;
+            internal RoomHandler targetLocalFootprintRoom;
+            internal Func<SpeculativeRigidbody, bool> targetLosInnerExcluder;
+            internal Func<SpeculativeRigidbody, bool> targetLosExcluderDelegate;
+            internal float targetSelectionTimer;
+            internal readonly List<SpeculativeRigidbody> ratBeamCandidateScratch = new List<SpeculativeRigidbody>();
+        }
+
+        private readonly TargetsState targetsState = new TargetsState();
         private readonly Dictionary<AIActor, SpeculativeRigidbody> networkEnemyTargets =
             new Dictionary<AIActor, SpeculativeRigidbody>();
-        private readonly Dictionary<AIActor, EnemyTargetTrack> enemyTargetTracks =
-            new Dictionary<AIActor, EnemyTargetTrack>();
-        private readonly TargetCandidate[] targetCandidateScratch = new TargetCandidate[8];
-        private readonly SpeculativeRigidbody[] targetLosIgnoreScratch = new SpeculativeRigidbody[16];
-        private int targetLosIgnoreCount;
-        private int targetLocalFootprintFrame = -1;
-        private RoomHandler targetLocalFootprintRoom;
-        private Func<SpeculativeRigidbody, bool> targetLosInnerExcluder;
-        private Func<SpeculativeRigidbody, bool> targetLosExcluderDelegate;
-        private float targetSelectionTimer;
         private readonly HashSet<AIActor> targetDropLogged = new HashSet<AIActor>();
         private static readonly FieldInfo CubeChargePrimeTime = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_primeAnimTime");
         private static readonly FieldInfo CubeChargeDirection = AccessTools.Field(typeof(ZeldaChargeBehavior), "m_chargeDir");
@@ -66,7 +73,6 @@ namespace EtgMultiplayer
         private static readonly Type RatBeamTargetDataType = typeof(MetalGearRatBeamsBehavior).GetNestedType("TargetData", BindingFlags.NonPublic);
         private static readonly FieldInfo RatBeamHasFixedTargetField = RatBeamTargetDataType != null ? RatBeamTargetDataType.GetField("hasFixedTarget") : null;
         private static readonly FieldInfo RatBeamTargetRigidbodyField = RatBeamTargetDataType != null ? RatBeamTargetDataType.GetField("targetRigidbody") : null;
-        private readonly List<SpeculativeRigidbody> ratBeamCandidateScratch = new List<SpeculativeRigidbody>();
 
         private void InstallTargetHooks(Harmony harmony)
         {
@@ -99,7 +105,7 @@ namespace EtgMultiplayer
             AIActor actor = NativeBehaviorActor.GetValue(__instance) as AIActor;
             RoomHandler room = actor != null ? actor.GetAbsoluteParentRoom() : null;
             if (room == null) return;
-            List<SpeculativeRigidbody> candidates = plugin.ratBeamCandidateScratch;
+            List<SpeculativeRigidbody> candidates = plugin.targetsState.ratBeamCandidateScratch;
             candidates.Clear();
             PlayerController local = GameManager.HasInstance && GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
             if (plugin.IsLivingLocalRoomOccupant(local) && local.CurrentRoom == room && !local.IsStealthed && local.specRigidbody != null)
@@ -223,31 +229,31 @@ namespace EtgMultiplayer
                 return true;
 
             int ignoreCount = 0;
-            targetLosIgnoreScratch[ignoreCount++] = actor.specRigidbody;
+            targetsState.targetLosIgnoreScratch[ignoreCount++] = actor.specRigidbody;
             if (local != null && local.specRigidbody != null && local.specRigidbody != targetRigidbody
-                && ignoreCount < targetLosIgnoreScratch.Length)
+                && ignoreCount < targetsState.targetLosIgnoreScratch.Length)
             {
-                targetLosIgnoreScratch[ignoreCount++] = local.specRigidbody;
+                targetsState.targetLosIgnoreScratch[ignoreCount++] = local.specRigidbody;
             }
             foreach (SpeculativeRigidbody proxy in remoteTargetBodies.Values)
             {
-                if (proxy != null && proxy != targetRigidbody && ignoreCount < targetLosIgnoreScratch.Length)
-                    targetLosIgnoreScratch[ignoreCount++] = proxy;
+                if (proxy != null && proxy != targetRigidbody && ignoreCount < targetsState.targetLosIgnoreScratch.Length)
+                    targetsState.targetLosIgnoreScratch[ignoreCount++] = proxy;
             }
             // Only re-cast when there is at least one other player/proxy that could have occluded the ray.
             if (ignoreCount <= 1) return false;
-            targetLosIgnoreCount = ignoreCount;
-            targetLosInnerExcluder = actor.m_rigidbodyExcluder;
-            if (targetLosExcluderDelegate == null)
-                targetLosExcluderDelegate = TargetLosExcluderCallback;
+            targetsState.targetLosIgnoreCount = ignoreCount;
+            targetsState.targetLosInnerExcluder = actor.m_rigidbodyExcluder;
+            if (targetsState.targetLosExcluderDelegate == null)
+                targetsState.targetLosExcluderDelegate = TargetLosExcluderCallback;
 
             Vector2 targetCenter = targetRigidbody.GetUnitCenter(ColliderType.HitBox);
             Vector2 delta = targetCenter - origin;
             float dist = delta.magnitude;
             if (dist <= 0.001f)
             {
-                targetLosIgnoreCount = 0;
-                targetLosInnerExcluder = null;
+                targetsState.targetLosIgnoreCount = 0;
+                targetsState.targetLosInnerExcluder = null;
                 return true;
             }
             int mask = CollisionMask.GetComplexEnemyVisibilityMask(actor.CanTargetPlayers, actor.CanTargetEnemies);
@@ -256,15 +262,15 @@ namespace EtgMultiplayer
             try
             {
                 bool hit = PhysicsEngine.Instance.Raycast(origin, delta, dist, out result,
-                    true, true, mask, null, false, targetLosExcluderDelegate, actor.specRigidbody);
+                    true, true, mask, null, false, targetsState.targetLosExcluderDelegate, actor.specRigidbody);
                 ok = hit && result != null && result.SpeculativeRigidbody == targetRigidbody;
             }
             finally
             {
                 if (result != null) RaycastResult.Pool.Free(ref result);
-                for (int i = 0; i < ignoreCount; i++) targetLosIgnoreScratch[i] = null;
-                targetLosIgnoreCount = 0;
-                targetLosInnerExcluder = null;
+                for (int i = 0; i < ignoreCount; i++) targetsState.targetLosIgnoreScratch[i] = null;
+                targetsState.targetLosIgnoreCount = 0;
+                targetsState.targetLosInnerExcluder = null;
             }
             return ok;
         }
@@ -273,12 +279,12 @@ namespace EtgMultiplayer
         {
             if (body != null)
             {
-                for (int i = 0; i < targetLosIgnoreCount; i++)
+                for (int i = 0; i < targetsState.targetLosIgnoreCount; i++)
                 {
-                    if (ReferenceEquals(targetLosIgnoreScratch[i], body)) return true;
+                    if (ReferenceEquals(targetsState.targetLosIgnoreScratch[i], body)) return true;
                 }
             }
-            return targetLosInnerExcluder != null && targetLosInnerExcluder(body);
+            return targetsState.targetLosInnerExcluder != null && targetsState.targetLosInnerExcluder(body);
         }
 
         public static bool RemoteBulletBankPlayerPosition(AIBulletBank __instance, ref Vector2 __result)
@@ -329,7 +335,7 @@ namespace EtgMultiplayer
                 if (remoteTargetBodies.Count > 0) ClearRemoteTargets();
                 return;
             }
-            remoteTargetScratchLive.Clear();
+            targetsState.remoteTargetScratchLive.Clear();
             foreach (KeyValuePair<int, Peer> entry in remotePlayers)
             {
                 if (!IsRemoteTargetEligible(entry.Key, entry.Value)) continue;
@@ -385,17 +391,17 @@ namespace EtgMultiplayer
                     if (physical.x != position.x || physical.y != position.y) body.Position = new Position(position);
                 }
                 body.Velocity = entry.Value.velocity;
-                remoteTargetScratchLive.Add(entry.Key);
+                targetsState.remoteTargetScratchLive.Add(entry.Key);
             }
-            remoteTargetScratchRetired.Clear();
+            targetsState.remoteTargetScratchRetired.Clear();
             foreach (int slot in remoteTargetBodies.Keys)
-                if (!remoteTargetScratchLive.Contains(slot)) remoteTargetScratchRetired.Add(slot);
-            foreach (int slot in remoteTargetScratchRetired) RemoveRemoteTarget(slot);
+                if (!targetsState.remoteTargetScratchLive.Contains(slot)) targetsState.remoteTargetScratchRetired.Add(slot);
+            foreach (int slot in targetsState.remoteTargetScratchRetired) RemoveRemoteTarget(slot);
 
-            targetSelectionTimer -= dt;
-            if (targetSelectionTimer > 0f) return;
-            targetSelectionTimer = 0.2f;
-            targetSelectionRooms.Clear();
+            targetsState.targetSelectionTimer -= dt;
+            if (targetsState.targetSelectionTimer > 0f) return;
+            targetsState.targetSelectionTimer = 0.2f;
+            targetsState.targetSelectionRooms.Clear();
             PlayerController local = GameManager.Instance.PrimaryPlayer;
             if (IsLivingLocalRoomOccupant(local)) AddTargetSelectionRoom(local.CurrentRoom);
             foreach (int slot in remoteTargetBodies.Keys) AddTargetSelectionRoom(ResolveRemoteRoom(remotePlayers[slot]));
@@ -403,7 +409,7 @@ namespace EtgMultiplayer
             {
                 AIActor actor = state.actor;
                 if (actor == null || state.floor != hostFloorCounter) continue;
-                if (targetSelectionRooms.Contains(actor.GetAbsoluteParentRoom())) UpdateNetworkEnemyTarget(actor);
+                if (targetsState.targetSelectionRooms.Contains(actor.GetAbsoluteParentRoom())) UpdateNetworkEnemyTarget(actor);
                 else
                 {
                     SpeculativeRigidbody previous;
@@ -412,7 +418,7 @@ namespace EtgMultiplayer
                         if (actor.OverrideTarget == previous) actor.OverrideTarget = null;
                         networkEnemyTargets.Remove(actor);
                     }
-                    enemyTargetTracks.Remove(actor);
+                    targetsState.enemyTargetTracks.Remove(actor);
                 }
             }
         }
@@ -420,8 +426,8 @@ namespace EtgMultiplayer
         private void AddTargetSelectionRoom(RoomHandler room)
         {
             if (room == null) return;
-            targetSelectionRooms.Add(room);
-            foreach (RoomHandler adjacent in room.connectedRooms) targetSelectionRooms.Add(adjacent);
+            targetsState.targetSelectionRooms.Add(room);
+            foreach (RoomHandler adjacent in room.connectedRooms) targetsState.targetSelectionRooms.Add(adjacent);
         }
 
         private RoomHandler ResolveRemoteTargetRoomReadOnly(Peer peer)
@@ -446,37 +452,37 @@ namespace EtgMultiplayer
                 if (localRoom == null)
                 {
                     int curFrame = Time.frameCount;
-                    if (targetLocalFootprintFrame != curFrame)
+                    if (targetsState.targetLocalFootprintFrame != curFrame)
                     {
-                        targetLocalFootprintFrame = curFrame;
-                        targetLocalFootprintRoom = ResolveFootprintRoom(SampleRoomFootprint(local), null);
+                        targetsState.targetLocalFootprintFrame = curFrame;
+                        targetsState.targetLocalFootprintRoom = ResolveFootprintRoom(SampleRoomFootprint(local), null);
                     }
-                    localRoom = targetLocalFootprintRoom;
+                    localRoom = targetsState.targetLocalFootprintRoom;
                 }
-                if (localRoom == room && count < targetCandidateScratch.Length)
+                if (localRoom == room && count < targetsState.targetCandidateScratch.Length)
                 {
-                    targetCandidateScratch[count].IsLocal = true;
-                    targetCandidateScratch[count].Slot = 0;
-                    targetCandidateScratch[count].Body = local.specRigidbody;
-                    targetCandidateScratch[count].Position = local.specRigidbody.GetUnitCenter(ColliderType.HitBox);
-                    targetCandidateScratch[count].Room = room;
+                    targetsState.targetCandidateScratch[count].IsLocal = true;
+                    targetsState.targetCandidateScratch[count].Slot = 0;
+                    targetsState.targetCandidateScratch[count].Body = local.specRigidbody;
+                    targetsState.targetCandidateScratch[count].Position = local.specRigidbody.GetUnitCenter(ColliderType.HitBox);
+                    targetsState.targetCandidateScratch[count].Room = room;
                     count++;
                 }
             }
             foreach (KeyValuePair<int, SpeculativeRigidbody> pair in remoteTargetBodies)
             {
-                if (count >= targetCandidateScratch.Length) break;
+                if (count >= targetsState.targetCandidateScratch.Length) break;
                 SpeculativeRigidbody body = pair.Value;
                 Peer peer;
                 if (body == null || !body.enabled || !body.gameObject.activeInHierarchy || !body.m_initialized) continue;
                 if (!remotePlayers.TryGetValue(pair.Key, out peer) || peer == null || peer.remoteStealthed) continue;
                 if (!IsRemoteTargetEligible(pair.Key, peer)) continue;
                 if (ResolveRemoteTargetRoomReadOnly(peer) != room) continue;
-                targetCandidateScratch[count].IsLocal = false;
-                targetCandidateScratch[count].Slot = pair.Key;
-                targetCandidateScratch[count].Body = body;
-                targetCandidateScratch[count].Position = body.GetUnitCenter(ColliderType.HitBox);
-                targetCandidateScratch[count].Room = room;
+                targetsState.targetCandidateScratch[count].IsLocal = false;
+                targetsState.targetCandidateScratch[count].Slot = pair.Key;
+                targetsState.targetCandidateScratch[count].Body = body;
+                targetsState.targetCandidateScratch[count].Position = body.GetUnitCenter(ColliderType.HitBox);
+                targetsState.targetCandidateScratch[count].Room = room;
                 count++;
             }
             return count;
@@ -487,7 +493,7 @@ namespace EtgMultiplayer
             if (actor == null) return;
             float now = Time.unscaledTime;
             EnemyTargetTrack track;
-            bool hasTrack = enemyTargetTracks.TryGetValue(actor, out track);
+            bool hasTrack = targetsState.enemyTargetTracks.TryGetValue(actor, out track);
             if (fromViewportHook && hasTrack && now - track.LastViewportUpdateAt < TargetViewportThrottleSeconds
                 && track.Target != null && track.Target.enabled && track.Target.gameObject.activeInHierarchy)
                 return;
@@ -500,7 +506,7 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                enemyTargetTracks.Remove(actor);
+                targetsState.enemyTargetTracks.Remove(actor);
                 return;
             }
             if (!actor.CanTargetPlayers || actor.CanTargetEnemies || actor.CompanionOwner != null
@@ -508,7 +514,7 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                enemyTargetTracks.Remove(actor);
+                targetsState.enemyTargetTracks.Remove(actor);
                 if (previous != null && CanLogTargetDrop(actor))
                     LogTargetDropDiagnostic(actor, "ineligible canPlayers=" + actor.CanTargetPlayers
                         + " canEnemies=" + actor.CanTargetEnemies + " companion=" + (actor.CompanionOwner != null)
@@ -522,7 +528,7 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                enemyTargetTracks.Remove(actor);
+                targetsState.enemyTargetTracks.Remove(actor);
                 return;
             }
             if (actor.IsGone)
@@ -533,7 +539,7 @@ namespace EtgMultiplayer
                 {
                     if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                     networkEnemyTargets.Remove(actor);
-                    enemyTargetTracks.Remove(actor);
+                    targetsState.enemyTargetTracks.Remove(actor);
                 }
                 return;
             }
@@ -546,7 +552,7 @@ namespace EtgMultiplayer
             {
                 if (previous != null && actor.OverrideTarget == previous) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                enemyTargetTracks.Remove(actor);
+                targetsState.enemyTargetTracks.Remove(actor);
                 if (previous != null && CanLogTargetDrop(actor))
                 {
                     LogTargetDropDiagnostic(actor, "no candidate room=" + (room != null ? room.GetRoomName() : "null")
@@ -564,7 +570,7 @@ namespace EtgMultiplayer
             }
             track.Kind = kind;
             track.Target = nextBody;
-            enemyTargetTracks[actor] = track;
+            targetsState.enemyTargetTracks[actor] = track;
 
             if (kind == NetworkTargetSelectionKind.LocalHost)
             {
@@ -623,10 +629,10 @@ namespace EtgMultiplayer
             {
                 for (int i = 0; i < candidateCount; i++)
                 {
-                    if (targetCandidateScratch[i].Body == track.Target)
+                    if (targetsState.targetCandidateScratch[i].Body == track.Target)
                     {
                         prevIdx = i;
-                        prevDistSq = (targetCandidateScratch[i].Position - origin).sqrMagnitude;
+                        prevDistSq = (targetsState.targetCandidateScratch[i].Position - origin).sqrMagnitude;
                         break;
                     }
                 }
@@ -634,8 +640,8 @@ namespace EtgMultiplayer
 
             if (prevIdx >= 0 && actor.SuppressTargetSwitch)
             {
-                selectedBody = targetCandidateScratch[prevIdx].Body;
-                return targetCandidateScratch[prevIdx].IsLocal
+                selectedBody = targetsState.targetCandidateScratch[prevIdx].Body;
+                return targetsState.targetCandidateScratch[prevIdx].IsLocal
                     ? NetworkTargetSelectionKind.LocalHost
                     : NetworkTargetSelectionKind.RemoteProxy;
             }
@@ -649,14 +655,14 @@ namespace EtgMultiplayer
 
             for (int i = 0; i < candidateCount; i++)
             {
-                float dSq = (targetCandidateScratch[i].Position - origin).sqrMagnitude;
+                float dSq = (targetsState.targetCandidateScratch[i].Position - origin).sqrMagnitude;
                 if (dSq < bestFallbackDistSq)
                 {
                     bestFallbackDistSq = dSq;
                     bestFallbackIdx = i;
                 }
                 bool hasLos = (i == prevIdx && hasPermanence)
-                    || actor.HasLineOfSightToRigidbody(targetCandidateScratch[i].Body);
+                    || actor.HasLineOfSightToRigidbody(targetsState.targetCandidateScratch[i].Body);
                 if (i == prevIdx) prevHasLos = hasLos;
                 if (hasLos && dSq < bestLosDistSq)
                 {
@@ -685,8 +691,8 @@ namespace EtgMultiplayer
             }
 
             if (chosenIdx < 0) return NetworkTargetSelectionKind.None;
-            selectedBody = targetCandidateScratch[chosenIdx].Body;
-            return targetCandidateScratch[chosenIdx].IsLocal
+            selectedBody = targetsState.targetCandidateScratch[chosenIdx].Body;
+            return targetsState.targetCandidateScratch[chosenIdx].IsLocal
                 ? NetworkTargetSelectionKind.LocalHost
                 : NetworkTargetSelectionKind.RemoteProxy;
         }
@@ -695,17 +701,17 @@ namespace EtgMultiplayer
         {
             SpeculativeRigidbody body;
             if (!remoteTargetBodies.TryGetValue(slot, out body)) return;
-            remoteTargetScratchRelease.Clear();
+            targetsState.remoteTargetScratchRelease.Clear();
             foreach (KeyValuePair<AIActor, SpeculativeRigidbody> entry in networkEnemyTargets)
-                if (entry.Value == body) remoteTargetScratchRelease.Add(entry.Key);
-            for (int i = 0; i < remoteTargetScratchRelease.Count; i++)
+                if (entry.Value == body) targetsState.remoteTargetScratchRelease.Add(entry.Key);
+            for (int i = 0; i < targetsState.remoteTargetScratchRelease.Count; i++)
             {
-                AIActor actor = remoteTargetScratchRelease[i];
+                AIActor actor = targetsState.remoteTargetScratchRelease[i];
                 if (actor != null && actor.OverrideTarget == body) actor.OverrideTarget = null;
                 networkEnemyTargets.Remove(actor);
-                enemyTargetTracks.Remove(actor);
+                targetsState.enemyTargetTracks.Remove(actor);
             }
-            remoteTargetScratchRelease.Clear();
+            targetsState.remoteTargetScratchRelease.Clear();
             remoteTargetBodies.Remove(slot);
             if (body != null)
             {
@@ -720,9 +726,9 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<AIActor, SpeculativeRigidbody> entry in networkEnemyTargets)
                 if (entry.Key != null && entry.Key.OverrideTarget == entry.Value) entry.Key.OverrideTarget = null;
             networkEnemyTargets.Clear();
-            enemyTargetTracks.Clear();
-            targetLocalFootprintFrame = -1;
-            targetLocalFootprintRoom = null;
+            targetsState.enemyTargetTracks.Clear();
+            targetsState.targetLocalFootprintFrame = -1;
+            targetsState.targetLocalFootprintRoom = null;
             targetDropLogged.Clear();
             foreach (SpeculativeRigidbody body in remoteTargetBodies.Values)
                 if (body != null)
@@ -732,8 +738,8 @@ namespace EtgMultiplayer
                     UnityEngine.Object.Destroy(body.gameObject);
                 }
             remoteTargetBodies.Clear();
-            targetSelectionRooms.Clear();
-            targetSelectionTimer = 0f;
+            targetsState.targetSelectionRooms.Clear();
+            targetsState.targetSelectionTimer = 0f;
         }
     }
 }

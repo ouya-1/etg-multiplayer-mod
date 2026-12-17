@@ -24,19 +24,30 @@ namespace EtgMultiplayer
         // 逐次死亡有界：每具身体最多 8 个附属物、单包 8 条、待重放 128 条、TTL 6 s。
         private const float DeathDropPendingTtl = 6f;
 
-        private readonly List<EnemyDeathDropWire.Record> deathDropBatch = new List<EnemyDeathDropWire.Record>();
-        private readonly List<EnemyDeathDropWire.Record> deathDropPending = new List<EnemyDeathDropWire.Record>();
-        private readonly List<float> deathDropPendingAt = new List<float>();
+        private sealed class EnemyDeathDropState
+        {
+            public readonly List<EnemyDeathDropWire.Record> deathDropBatch = new List<EnemyDeathDropWire.Record>();
+            public readonly List<EnemyDeathDropWire.Record> deathDropPending = new List<EnemyDeathDropWire.Record>();
+            public readonly List<float> deathDropPendingAt = new List<float>();
+            public long deathDropCaptured, deathDropSent, deathDropReceived, deathDropReplayed;
+            // #318: bone records are counted on their own so the window line can show them arriving on the
+            // client instead of hiding them inside the shared totals.
+            public long deathDropBonesCaptured, deathDropBonesReplayed, deathDropBonesMissing;
+            // One-shot diagnosis of the bone path: without it a silent skip (no tracked id, no matching
+            // prefab, depth already held) looks exactly like "the native code never ran".
+            public bool deathDropBonesProbeLogged;
+            public int deathDropLogLines;
+            public bool deathDropHookLogged;
+            public int deathDropTraceLines;
+            public long deathDropLoggedRecv = -1, deathDropLoggedReplay = -1, deathDropLoggedMissing = -1;
+            public long deathDropLoggedShardRecv = -1, deathDropLoggedShardReplay = -1;
+            public int deathDropClientLogFrame;
+        }
+
+        private readonly EnemyDeathDropState enemyDeathDropState = new EnemyDeathDropState();
         private readonly HashSet<int> deathDropBeforeIds = new HashSet<int>();
         private int deathDropCaptureDepth;
-        private long deathDropCaptured, deathDropSent, deathDropReceived, deathDropReplayed;
         private long deathDropMissing, deathDropDropped, deathDropInvalid;
-        // #318: bone records are counted on their own so the window line can show them arriving on the
-        // client instead of hiding them inside the shared totals.
-        private long deathDropBonesCaptured, deathDropBonesReplayed, deathDropBonesMissing;
-        // One-shot diagnosis of the bone path: without it a silent skip (no tracked id, no matching
-        // prefab, depth already held) looks exactly like "the native code never ran".
-        private bool deathDropBonesProbeLogged;
         // The Dragun bone coroutine reaches `SpawnBones` 9.3 s after the killing blow
         // (decompiled/DraGunDeathController.cs: 0.3 + heart_burst + 3 + 1.5 + 0.75 + 0.75), by which
         // time #368's 8 s dying-body entry has expired and `enemyStates` has long dropped the body.
@@ -47,13 +58,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ushort> deathDropDeathIds = new Dictionary<int, ushort>();
         private readonly Dictionary<int, float> deathDropDeathIdAt = new Dictionary<int, float>();
         private readonly List<int> deathDropDeathIdStale = new List<int>();
-        private int deathDropLogLines;
-        private bool deathDropHookLogged;
         // #370 逐项判据的只读证据出口：`ETGM_DEATH_DROP_TRACE=1` 时每条事实打一行
         // 「哪一具 / 哪一类附属物 / 索引 / 同机毫秒」。默认关闭，不改变捕获、发送与重放行为；
         // 主机的行是「原生 OnPreDeath 真的甩出来了」，客机的行是「这一条被真的重放/没被重放」。
         private static int deathDropTraceMode = -1;
-        private int deathDropTraceLines;
 
         private bool CanTraceDeathDrop()
         {
@@ -64,12 +72,12 @@ namespace EtgMultiplayer
                 catch (Exception) { value = null; }
                 deathDropTraceMode = value == "1" ? 1 : 0;
             }
-            return deathDropTraceMode == 1 && deathDropTraceLines < 4096;
+            return deathDropTraceMode == 1 && enemyDeathDropState.deathDropTraceLines < 4096;
         }
 
         private void DeathDropTrace(string line)
         {
-            deathDropTraceLines++;
+            enemyDeathDropState.deathDropTraceLines++;
             LogBoth("[death-drop] " + line);
         }
 
@@ -314,7 +322,7 @@ namespace EtgMultiplayer
                     record.id = (ushort)id;
                     record.kind = EnemyDeathDropWire.KindSpawnBones;
                     record.index = (byte)Mathf.Clamp(index, 0, 255);
-                    deathDropBonesCaptured++;
+                    enemyDeathDropState.deathDropBonesCaptured++;
                     record.nameHash = EnemyDeathDropWire.NameHash(
                         prefabs[index] != null ? prefabs[index].name : string.Empty);
                     record.forceX = EnemyDeathDropWire.QuantizeForce(force.x);
@@ -342,7 +350,7 @@ namespace EtgMultiplayer
                     // The capped window line (24 per process) is spent long before the boss's staged
                     // death reaches its debris, so the capture reports its own totals here.
                     LogBoth("DEATH-DROP bones id=" + id + " captured=" + captured
-                        + " totalCaptured=" + deathDropCaptured + " totalSent=" + deathDropSent);
+                        + " totalCaptured=" + enemyDeathDropState.deathDropCaptured + " totalSent=" + enemyDeathDropState.deathDropSent);
                 }
             }
             catch (Exception error)
@@ -352,12 +360,12 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (!deathDropBonesProbeLogged)
+                if (!enemyDeathDropState.deathDropBonesProbeLogged)
                 {
-                    deathDropBonesProbeLogged = true;
+                    enemyDeathDropState.deathDropBonesProbeLogged = true;
                     LogBoth("death-drop spawnbones probe id=" + bonesId + " dying=" + dyingBones
                         + " scanned=" + scanned + " fresh=" + fresh + " matched=" + matched
-                        + " captured=" + deathDropBonesCaptured);
+                        + " captured=" + enemyDeathDropState.deathDropBonesCaptured);
                 }
                 deathDropBeforeIds.Clear();
             }
@@ -584,23 +592,23 @@ namespace EtgMultiplayer
 
         private void CaptureDeathDrop(EnemyDeathDropWire.Record record)
         {
-            deathDropCaptured++;
-            deathDropBatch.Add(record);
+            enemyDeathDropState.deathDropCaptured++;
+            enemyDeathDropState.deathDropBatch.Add(record);
             if (CanTraceDeathDrop())
                 DeathDropTrace("tx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
                     + " kind=" + DeathDropKindName(record.kind) + "(" + record.kind + ")"
                     + " index=" + record.index + " hframe=" + record.hostFrame
                     + " tc=" + DeathDropClock());
-            if (deathDropBatch.Count >= EnemyDeathDropWire.ChunkMax) FlushDeathDropBatch();
+            if (enemyDeathDropState.deathDropBatch.Count >= EnemyDeathDropWire.ChunkMax) FlushDeathDropBatch();
         }
 
         private void FlushDeathDropBatch()
         {
-            if (deathDropBatch.Count == 0) return;
-            int queued = deathDropBatch.Count;
+            if (enemyDeathDropState.deathDropBatch.Count == 0) return;
+            int queued = enemyDeathDropState.deathDropBatch.Count;
             int chunk = Math.Min(EnemyDeathDropWire.ChunkMax, EnemyDeathDropWire.MaxRecords);
-            IList<EnemyDeathDropWire.Record> snapshot = deathDropBatch;
-            if (queued > chunk) snapshot = deathDropBatch.ToArray();
+            IList<EnemyDeathDropWire.Record> snapshot = enemyDeathDropState.deathDropBatch;
+            if (queued > chunk) snapshot = enemyDeathDropState.deathDropBatch.ToArray();
             int start = 0;
             while (start < queued)
             {
@@ -608,16 +616,16 @@ namespace EtgMultiplayer
                 byte[] packet = EnemyDeathDropWire.BuildBatch(ProtocolRevision, snapshot, start, count);
                 if (packet == null) { deathDropDropped += count; break; }
                 if (!BroadcastWorldPacket(packet)) { deathDropDropped += count; break; }
-                deathDropSent += count;
+                enemyDeathDropState.deathDropSent += count;
                 start += count;
             }
-            if (start > 0) deathDropBatch.RemoveRange(0, Math.Min(start, deathDropBatch.Count));
+            if (start > 0) enemyDeathDropState.deathDropBatch.RemoveRange(0, Math.Min(start, enemyDeathDropState.deathDropBatch.Count));
         }
 
         private void LogDeathDropOnce(string what)
         {
-            if (deathDropHookLogged) return;
-            deathDropHookLogged = true;
+            if (enemyDeathDropState.deathDropHookLogged) return;
+            enemyDeathDropState.deathDropHookLogged = true;
             LogBoth("DEATH-DROP capture first kind=" + what + " frame=" + Time.frameCount);
         }
 
@@ -640,7 +648,7 @@ namespace EtgMultiplayer
                     deathDropInvalid++;
                     continue;
                 }
-                deathDropReceived++;
+                enemyDeathDropState.deathDropReceived++;
                 bool replayed = ReplayDeathDrop(record, true);
                 if (CanTraceDeathDrop())
                     DeathDropTrace("rx id=" + record.id + " guid=" + DeathDropGuidFor(record.id)
@@ -650,13 +658,13 @@ namespace EtgMultiplayer
                         + " tc=" + DeathDropClock());
                 if (!replayed)
                 {
-                    if (deathDropPending.Count >= EnemyDeathDropWire.PendingMax)
+                    if (enemyDeathDropState.deathDropPending.Count >= EnemyDeathDropWire.PendingMax)
                     {
                         deathDropDropped++;
                         continue;
                     }
-                    deathDropPending.Add(record);
-                    deathDropPendingAt.Add(Time.unscaledTime + DeathDropPendingTtl);
+                    enemyDeathDropState.deathDropPending.Add(record);
+                    enemyDeathDropState.deathDropPendingAt.Add(Time.unscaledTime + DeathDropPendingTtl);
                 }
             }
         }
@@ -717,11 +725,11 @@ namespace EtgMultiplayer
                 // controller. Resolve the same field on this end, and refuse (no substitution) when the
                 // prefab name does not match the host's record.
                 GameObject bone = BonePrefabAt(body, record.index);
-                if (bone == null) { deathDropMissing += miss; deathDropBonesMissing += miss; return false; }
+                if (bone == null) { deathDropMissing += miss; enemyDeathDropState.deathDropBonesMissing += miss; return false; }
                 if (EnemyDeathDropWire.NameHash(bone.name) != record.nameHash)
                 {
                     deathDropMissing += miss;
-                    deathDropBonesMissing += miss;
+                    enemyDeathDropState.deathDropBonesMissing += miss;
                     return false;
                 }
                 spawned = SpawnManager.SpawnDebris(bone, position, Quaternion.identity);
@@ -765,8 +773,8 @@ namespace EtgMultiplayer
             // 仅通用无参launcher有此原生额外高度速度；头盔/骨屑不改。
             if (record.kind == EnemyDeathDropWire.KindDebris)
                 debris.additionalHeightBoost = EnemyDeathDropWire.AdditionalHeightBoostOf(record.additionalHeightBoost);
-            deathDropReplayed++;
-            if (record.kind == EnemyDeathDropWire.KindSpawnBones) deathDropBonesReplayed++;
+            enemyDeathDropState.deathDropReplayed++;
+            if (record.kind == EnemyDeathDropWire.KindSpawnBones) enemyDeathDropState.deathDropBonesReplayed++;
             return true;
         }
 
@@ -789,10 +797,6 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private long deathDropLoggedRecv = -1, deathDropLoggedReplay = -1, deathDropLoggedMissing = -1;
-        private long deathDropLoggedShardRecv = -1, deathDropLoggedShardReplay = -1;
-        private int deathDropClientLogFrame;
-
         // 客机侧读数：计数器一变就打一行，用与夹具同源的 Environment.TickCount 时标，
         // 分析器才能按主机的 ROSTER-KILL 窗口把每一具身体的到达/重放量归到对应的 GUID。
         private void LogEnemyDeathDropClient()
@@ -800,65 +804,65 @@ namespace EtgMultiplayer
             if (!IsClient) return;
             // 0x1B 的碎片通道在同一次死亡里也会动；两条一起看，客户端才有一行能回答「这一具的
             // 附属物与碎片各自到了多少」。
-            if (deathDropReceived == deathDropLoggedRecv && deathDropReplayed == deathDropLoggedReplay
-                && deathDropMissing == deathDropLoggedMissing
-                && shardRecordsReceived == deathDropLoggedShardRecv
-                && shardReplays == deathDropLoggedShardReplay) return;
-            if (Time.frameCount - deathDropClientLogFrame < 15 && deathDropLoggedRecv >= 0) return;
-            deathDropClientLogFrame = Time.frameCount;
-            deathDropLoggedRecv = deathDropReceived;
-            deathDropLoggedReplay = deathDropReplayed;
-            deathDropLoggedMissing = deathDropMissing;
-            deathDropLoggedShardRecv = shardRecordsReceived;
-            deathDropLoggedShardReplay = shardReplays;
+            if (enemyDeathDropState.deathDropReceived == enemyDeathDropState.deathDropLoggedRecv && enemyDeathDropState.deathDropReplayed == enemyDeathDropState.deathDropLoggedReplay
+                && deathDropMissing == enemyDeathDropState.deathDropLoggedMissing
+                && shardRecordsReceived == enemyDeathDropState.deathDropLoggedShardRecv
+                && shardReplays == enemyDeathDropState.deathDropLoggedShardReplay) return;
+            if (Time.frameCount - enemyDeathDropState.deathDropClientLogFrame < 15 && enemyDeathDropState.deathDropLoggedRecv >= 0) return;
+            enemyDeathDropState.deathDropClientLogFrame = Time.frameCount;
+            enemyDeathDropState.deathDropLoggedRecv = enemyDeathDropState.deathDropReceived;
+            enemyDeathDropState.deathDropLoggedReplay = enemyDeathDropState.deathDropReplayed;
+            enemyDeathDropState.deathDropLoggedMissing = deathDropMissing;
+            enemyDeathDropState.deathDropLoggedShardRecv = shardRecordsReceived;
+            enemyDeathDropState.deathDropLoggedShardReplay = shardReplays;
             LogBoth("DEATH-DROP-CLIENT tc=" + unchecked((uint)Environment.TickCount)
-                + " recv=" + deathDropReceived + " replay=" + deathDropReplayed
+                + " recv=" + enemyDeathDropState.deathDropReceived + " replay=" + enemyDeathDropState.deathDropReplayed
                 + " missing=" + deathDropMissing + " dropped=" + deathDropDropped
                 + " invalid=" + deathDropInvalid
                 + " shardRecv=" + shardRecordsReceived + " shardReplay=" + shardReplays
                 + " shardMissing=" + shardReplayMissing + " shardDropped=" + shardDropped
                 + " shardInvalid=" + shardInvalid
-                + " bonesReplay=" + deathDropBonesReplayed
-                + " bonesMissing=" + deathDropBonesMissing);
+                + " bonesReplay=" + enemyDeathDropState.deathDropBonesReplayed
+                + " bonesMissing=" + enemyDeathDropState.deathDropBonesMissing);
         }
 
         private void TickEnemyDeathDrop()
         {
             LogEnemyDeathDropClient();
-            if (deathDropPending.Count == 0) return;
+            if (enemyDeathDropState.deathDropPending.Count == 0) return;
             float now = Time.unscaledTime;
-            for (int i = deathDropPending.Count - 1; i >= 0; i--)
+            for (int i = enemyDeathDropState.deathDropPending.Count - 1; i >= 0; i--)
             {
-                if (i >= deathDropPendingAt.Count || now > deathDropPendingAt[i])
+                if (i >= enemyDeathDropState.deathDropPendingAt.Count || now > enemyDeathDropState.deathDropPendingAt[i])
                 {
-                    deathDropPending.RemoveAt(i);
-                    if (i < deathDropPendingAt.Count) deathDropPendingAt.RemoveAt(i);
+                    enemyDeathDropState.deathDropPending.RemoveAt(i);
+                    if (i < enemyDeathDropState.deathDropPendingAt.Count) enemyDeathDropState.deathDropPendingAt.RemoveAt(i);
                     deathDropDropped++;
                     continue;
                 }
-                if (ReplayDeathDrop(deathDropPending[i], false))
+                if (ReplayDeathDrop(enemyDeathDropState.deathDropPending[i], false))
                 {
                     // 迟到的重放也要留一行：票面判据是「脱落阶段什么时候真的开始」，
                     // 只记首次尝试会把「等了 N 帧才落地」写成「当场没落地」。
                     if (CanTraceDeathDrop())
                     {
-                        EnemyDeathDropWire.Record late = deathDropPending[i];
+                        EnemyDeathDropWire.Record late = enemyDeathDropState.deathDropPending[i];
                         DeathDropTrace("rx-late id=" + late.id + " guid=" + DeathDropGuidFor(late.id)
                             + " kind=" + DeathDropKindName(late.kind) + "(" + late.kind + ")"
                             + " index=" + late.index + " hframe=" + late.hostFrame
                             + " ok=1 pending=0 tc=" + DeathDropClock());
                     }
-                    deathDropPending.RemoveAt(i);
-                    deathDropPendingAt.RemoveAt(i);
+                    enemyDeathDropState.deathDropPending.RemoveAt(i);
+                    enemyDeathDropState.deathDropPendingAt.RemoveAt(i);
                 }
             }
         }
 
         private void ClearEnemyDeathDrop()
         {
-            deathDropBatch.Clear();
-            deathDropPending.Clear();
-            deathDropPendingAt.Clear();
+            enemyDeathDropState.deathDropBatch.Clear();
+            enemyDeathDropState.deathDropPending.Clear();
+            enemyDeathDropState.deathDropPendingAt.Clear();
             deathDropBeforeIds.Clear();
             // Floor reset re-zeroes the id allocator and Unity recycles instance ids for destroyed
             // objects, so a mapping kept across a floor could name a different body: drop it here.
@@ -868,28 +872,28 @@ namespace EtgMultiplayer
         }
 
         // 只读证据出口（原生夹具读；不改变发送/接收行为）。
-        public static long DeathDropCaptured { get { return Instance == null ? 0 : Instance.deathDropCaptured; } }
-        public static long DeathDropSent { get { return Instance == null ? 0 : Instance.deathDropSent; } }
-        public static long DeathDropReceived { get { return Instance == null ? 0 : Instance.deathDropReceived; } }
-        public static long DeathDropReplayed { get { return Instance == null ? 0 : Instance.deathDropReplayed; } }
+        public static long DeathDropCaptured { get { return Instance == null ? 0 : Instance.enemyDeathDropState.deathDropCaptured; } }
+        public static long DeathDropSent { get { return Instance == null ? 0 : Instance.enemyDeathDropState.deathDropSent; } }
+        public static long DeathDropReceived { get { return Instance == null ? 0 : Instance.enemyDeathDropState.deathDropReceived; } }
+        public static long DeathDropReplayed { get { return Instance == null ? 0 : Instance.enemyDeathDropState.deathDropReplayed; } }
         public static long DeathDropMissing { get { return Instance == null ? 0 : Instance.deathDropMissing; } }
         public static long DeathDropDropped { get { return Instance == null ? 0 : Instance.deathDropDropped; } }
         public static long DeathDropInvalid { get { return Instance == null ? 0 : Instance.deathDropInvalid; } }
 
         private void LogEnemyDeathDrop()
         {
-            if (deathDropLogLines >= 24) return;
-            deathDropLogLines++;
-            LogBoth("DEATH-DROP captured=" + deathDropCaptured
-                + " sent=" + deathDropSent
-                + " recv=" + deathDropReceived
-                + " replay=" + deathDropReplayed
+            if (enemyDeathDropState.deathDropLogLines >= 24) return;
+            enemyDeathDropState.deathDropLogLines++;
+            LogBoth("DEATH-DROP captured=" + enemyDeathDropState.deathDropCaptured
+                + " sent=" + enemyDeathDropState.deathDropSent
+                + " recv=" + enemyDeathDropState.deathDropReceived
+                + " replay=" + enemyDeathDropState.deathDropReplayed
                 + " missing=" + deathDropMissing
                 + " dropped=" + deathDropDropped
                 + " invalid=" + deathDropInvalid
-                + " bonesCaptured=" + deathDropBonesCaptured
-                + " bonesReplay=" + deathDropBonesReplayed
-                + " bonesMissing=" + deathDropBonesMissing);
+                + " bonesCaptured=" + enemyDeathDropState.deathDropBonesCaptured
+                + " bonesReplay=" + enemyDeathDropState.deathDropBonesReplayed
+                + " bonesMissing=" + enemyDeathDropState.deathDropBonesMissing);
         }
     }
 }

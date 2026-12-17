@@ -85,11 +85,16 @@ namespace EtgMultiplayer
 
         private static readonly CoinAttractCandidate[] coinAttractScratch = new CoinAttractCandidate[CoinAttractMaxCandidates];
         private int coinAttractSnapshotFrame = -1;
-        private int coinAttractSnapshotFloor = -1;
-        private int coinAttractSnapshotCount;
-        private readonly Dictionary<int, int> coinAttractMoverCoin = new Dictionary<int, int>();
-        private long coinAttractRedirects, coinAttractFreezes, coinAttractLocalKeeps, coinAttractSwitches;
-        private long coinAttractRoomUnknown, coinAttractTargetClears, coinAttractErrors, coinAttractCacheResets;
+        private sealed class CoinAttractLocalState
+        {
+            public int coinAttractSnapshotFloor = -1;
+            public int coinAttractSnapshotCount;
+            public readonly Dictionary<int, int> coinAttractMoverCoin = new Dictionary<int, int>();
+            public long coinAttractRedirects, coinAttractFreezes, coinAttractLocalKeeps, coinAttractSwitches;
+            public long coinAttractRoomUnknown, coinAttractTargetClears, coinAttractCacheResets;
+        }
+        private readonly CoinAttractLocalState coinAttractLocalState = new CoinAttractLocalState();
+        private long coinAttractErrors;
 
         private void InstallCoinAttractHook(Harmony harmony)
         {
@@ -113,16 +118,16 @@ namespace EtgMultiplayer
             coinId = 0u;
             int key = mover.GetInstanceID();
             int cached;
-            if (coinAttractMoverCoin.TryGetValue(key, out cached))
+            if (coinAttractLocalState.coinAttractMoverCoin.TryGetValue(key, out cached))
             {
                 if (cached <= 0) return false;
                 coinId = (uint)cached;
                 return true;
             }
             WorldCoin known;
-            if (coinAttractMoverCoin.Count > CoinAttractCacheLimit) { coinAttractMoverCoin.Clear(); coinAttractCacheResets++; }
+            if (coinAttractLocalState.coinAttractMoverCoin.Count > CoinAttractCacheLimit) { coinAttractLocalState.coinAttractMoverCoin.Clear(); coinAttractLocalState.coinAttractCacheResets++; }
             CurrencyPickup pickup = mover.GetComponent<CurrencyPickup>();
-            if (pickup == null) { coinAttractMoverCoin[key] = 0; return false; }
+            if (pickup == null) { coinAttractLocalState.coinAttractMoverCoin[key] = 0; return false; }
             uint id;
             if (!currencyState.coinIdByObject.TryGetValue(pickup.GetInstanceID(), out id) || !currencyState.worldCoins.TryGetValue(id, out known))
             {
@@ -131,10 +136,10 @@ namespace EtgMultiplayer
             }
             if (!PersonalCoinRules.ShouldAttractToRemote(known.isMeta, known.personalOwnerSlot))
             {
-                coinAttractMoverCoin[key] = 0;
+                coinAttractLocalState.coinAttractMoverCoin[key] = 0;
                 return false;
             }
-            coinAttractMoverCoin[key] = unchecked((int)id);
+            coinAttractLocalState.coinAttractMoverCoin[key] = unchecked((int)id);
             coinId = id;
             return true;
         }
@@ -201,10 +206,10 @@ namespace EtgMultiplayer
                 bool hasLocal = !plugin.IsCoopDown(localSlot);
                 Vector2 localPos = hasLocal ? local.CenterPosition : Vector2.zero;
                 int frame = Time.frameCount;
-                if (plugin.coinAttractSnapshotFrame != frame || plugin.coinAttractSnapshotFloor != coin.floor)
+                if (plugin.coinAttractSnapshotFrame != frame || plugin.coinAttractLocalState.coinAttractSnapshotFloor != coin.floor)
                 {
                     plugin.coinAttractSnapshotFrame = frame;
-                    plugin.coinAttractSnapshotFloor = coin.floor;
+                    plugin.coinAttractLocalState.coinAttractSnapshotFloor = coin.floor;
                     int count = 0;
                     foreach (KeyValuePair<int, Peer> pair in plugin.remotePlayers)
                     {
@@ -218,9 +223,9 @@ namespace EtgMultiplayer
                         coinAttractScratch[count].position = peer.netPos;
                         count++;
                     }
-                    plugin.coinAttractSnapshotCount = count;
+                    plugin.coinAttractLocalState.coinAttractSnapshotCount = count;
                 }
-                int candidateCount = plugin.coinAttractSnapshotCount;
+                int candidateCount = plugin.coinAttractLocalState.coinAttractSnapshotCount;
                 int chosen;
                 bool keepCurrent = false;
                 if (coin.attractSlot >= 0)
@@ -262,7 +267,7 @@ namespace EtgMultiplayer
                         coin.attractSlot = localSlot;
                         coin.attractSince = now;
                     }
-                    plugin.coinAttractLocalKeeps++;
+                    plugin.coinAttractLocalState.coinAttractLocalKeeps++;
                     return;
                 }
                 Peer target;
@@ -273,7 +278,7 @@ namespace EtgMultiplayer
                 RoomHandler coinRoom = CoinAttractRoomAt(coinPos);
                 RoomHandler remoteRoom = target.remoteOccupiedRoom;
                 if (remoteRoom == null) remoteRoom = CoinAttractRoomAt(target.netPos);
-                if (coinRoom == null || remoteRoom == null) plugin.coinAttractRoomUnknown++;
+                if (coinRoom == null || remoteRoom == null) plugin.coinAttractLocalState.coinAttractRoomUnknown++;
                 if (coinRoom != null && remoteRoom != null && !ReferenceEquals(coinRoom, remoteRoom))
                 {
                     // 目标在别的房间：原地冻结，既不跨房漂移，也不让本端 magnet 把它偷吸走。
@@ -282,9 +287,9 @@ namespace EtgMultiplayer
                     {
                         coin.attractSlot = chosen;
                         coin.attractSince = now;
-                        plugin.coinAttractSwitches++;
+                        plugin.coinAttractLocalState.coinAttractSwitches++;
                     }
-                    plugin.coinAttractFreezes++;
+                    plugin.coinAttractLocalState.coinAttractFreezes++;
                     return;
                 }
                 Vector2 direction = (Vector2)target.netPos - coinPos;
@@ -297,15 +302,15 @@ namespace EtgMultiplayer
                 {
                     coin.attractSlot = chosen;
                     coin.attractSince = now;
-                    plugin.coinAttractSwitches++;
-                    if (plugin.coinAttractSwitches <= CoinAttractLogLimit)
+                    plugin.coinAttractLocalState.coinAttractSwitches++;
+                    if (plugin.coinAttractLocalState.coinAttractSwitches <= CoinAttractLogLimit)
                         plugin.LogBoth("COIN-ATTRACT coin=" + coin.coinId + " slot=" + chosen
                             + " mode=redirect dRemote=" + direction.magnitude.ToString("F1")
                             + " poseAge=" + (now - target.poseUpdatedAt).ToString("F2")
                             + " live=" + coinPos);
                 }
                 __instance.specRigidbody.Velocity = direction.normalized * nativeVelocity.magnitude;
-                plugin.coinAttractRedirects++;
+                plugin.coinAttractLocalState.coinAttractRedirects++;
             }
             catch (Exception e)
             {
@@ -322,10 +327,10 @@ namespace EtgMultiplayer
         private void TickCoinAttract(float now)
         {
             if (currencyState.worldCoins.Count == 0) return;
-            if (coinAttractMoverCoin.Count > CoinAttractCacheLimit)
+            if (coinAttractLocalState.coinAttractMoverCoin.Count > CoinAttractCacheLimit)
             {
-                coinAttractMoverCoin.Clear();
-                coinAttractCacheResets++;
+                coinAttractLocalState.coinAttractMoverCoin.Clear();
+                coinAttractLocalState.coinAttractCacheResets++;
             }
             int localSlot = IsClient ? mySlot : 0;
             bool localAlive = GameManager.HasInstance && GameManager.Instance != null
@@ -342,7 +347,7 @@ namespace EtgMultiplayer
                     if (!localAlive)
                     {
                         coin.attractSlot = -1;
-                        coinAttractTargetClears++;
+                        coinAttractLocalState.coinAttractTargetClears++;
                     }
                     continue;
                 }
@@ -353,7 +358,7 @@ namespace EtgMultiplayer
                     || IsCoopDown(coin.attractSlot))
                 {
                     coin.attractSlot = -1;
-                    coinAttractTargetClears++;
+                    coinAttractLocalState.coinAttractTargetClears++;
                 }
             }
         }

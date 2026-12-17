@@ -88,7 +88,39 @@ namespace EtgMultiplayer
         // 主机侧命中请求的可见账（收到多少、因为什么没落地）。见 `HandleEnemyHit` 里的注释。
         private long hostHitRequestsReceived, hostHitNoSuchEnemy, hostHitWrongFloor, hostHitActorGone;
         private string hostHitUnexplainedLast = "none";
-        private float preHitHealth, postHitHealth;
+        private sealed class CombatState
+        {
+            public float preHitHealth, postHitHealth;
+            // 正在替客户端落地一发命中。这个窗口里的嵌套 `ApplyDamage`（就是落地本身）
+            // 不能再被观察一次，否则记账归属会被内层覆盖。见 `NetworkDamagePrefix`。
+            public bool landingRemoteHit;
+            public long effectAttributedDamageEvents;
+            public long worldUnknownDamageEvents;
+            public long statsRetainedRecords, statsRetiredRecordsSent, statsRetiredRecordsApplied;
+            // 只在“版本没前进、但离局标志翻转了”这条路径上计数：它是权威端状态压过本端累计
+            // 版本号的证据（客户端上那一份读数就是靠这一条路才跟得上）。
+            public long statsDepartureFlagUpdates;
+            public readonly Dictionary<Guid, uint> statsLastSentEquipRevision = new Dictionary<Guid, uint>();
+            public long hostHitsInlineOverflow;
+            public readonly List<CollectedHitAck> hitReplies = new List<CollectedHitAck>(32);
+            // 历史里**已经不在现役表**上的记录（座位被别的人接了，或者座位已经没了）。它们要跟着
+            // 快照一起走，否则接收端只会看到 4 张椅子，历史里多出来的人就永远是本机的私事。
+            public readonly List<PlayerRunStats> statsRetiredScratch = new List<PlayerRunStats>();
+            // R11（计划 14.3.7）：参战时长只有**权威端**在算，客户端收到的就是权威端那一刻的数——四端
+            // 因此按构造一致，客户端也不需要自己维护一套时钟。只在"这一拍这个人真的在场"时累加：
+            // 座位没有活连接的那几拍不加（离场不算参战），所以一个中途离开再回来的人拿到的是**在场上
+            // 的那部分时间**，而不是"从加入到现在的墙上时间"。
+            public float participationTickUnscaled = -1f;
+            public long statsParticipationTicks;
+            public readonly List<int> statsSendScratch = new List<int>();
+            public readonly List<PlayerRunStats> statsRecordScratch = new List<PlayerRunStats>();
+            public int statsSnapshotTick;
+            public int lastStatsSlots = -1;
+            public int lastStatsHistory = -1;
+            public readonly List<RoomLedgerShare> statsShareScratch = new List<RoomLedgerShare>();
+        }
+
+        private readonly CombatState combatState = new CombatState();
         private long hostHitEnemyDead, hostHitNoCollider, hostHitUnexplained;
         private readonly Dictionary<Peer, HitHistory> hitHistories = new Dictionary<Peer, HitHistory>();
         private readonly Dictionary<int, PlayerRunStats> runStats = new Dictionary<int, PlayerRunStats>();
@@ -577,9 +609,6 @@ namespace EtgMultiplayer
                         }, null);
             }
         }
-        // 正在替客户端落地一发命中。这个窗口里的嵌套 `ApplyDamage`（就是落地本身）
-        // 不能再被观察一次，否则记账归属会被内层覆盖。见 `NetworkDamagePrefix`。
-        private bool landingRemoteHit;
         // 权威端最近一次伤害记账的归属（见 `NetworkDamagePostfix`）。
         private int hostAttributionSlot = -1;
         private double hostAttributionTotal;
@@ -593,11 +622,9 @@ namespace EtgMultiplayer
         private string applyingEffectCause = "none";
         // 显式因果归到参与者账上的伤害（与窗口启发式分开计数，便于逐端对照）。
         private double effectAttributedDamage;
-        private long effectAttributedDamageEvents;
         // 归属不到的伤害：world/unknown。计划 14.2 的恒等式把它算在左边第二项，
         // 因此它必须是**独立可读**的量，而不是"没人记账所以看起来不存在"。
         private double worldUnknownDamage;
-        private long worldUnknownDamageEvents;
         // R11（计划 14.3.1）：快照的带宽与内容要能实测——"目标约 1Hz、不每次 hit 广播全榜"这条
         // 只有在字节数被记下来之后才算做到，所以发送/接收两侧都记。
         private long statsSnapshotsSent, statsSnapshotBytes, statsRecordsSent, statsFullSnapshots;
@@ -614,16 +641,11 @@ namespace EtgMultiplayer
         // 每一个来过的人（含已经离局的），所以"这一局谁打了多少"不随座位易主而改变。
         private readonly Dictionary<Guid, PlayerRunStats> participantHistory = new Dictionary<Guid, PlayerRunStats>();
         private readonly Dictionary<int, Guid> statsSlotOwners = new Dictionary<int, Guid>();
-        private long statsRetainedRecords, statsRetiredRecordsSent, statsRetiredRecordsApplied;
         private long statsInheritanceBlocked, statsIdentitiesSent, statsIdentitiesApplied;
-        // 只在“版本没前进、但离局标志翻转了”这条路径上计数：它是权威端状态压过本端累计
-        // 版本号的证据（客户端上那一份读数就是靠这一条路才跟得上）。
-        private long statsDepartureFlagUpdates;
         private uint statsRevision;
         private uint receivedStatsRevision;
         private bool hasReceivedStats;
         private float statsTimer;
-        private readonly Dictionary<Guid, uint> statsLastSentEquipRevision = new Dictionary<Guid, uint>();
         private void MarkStatsBroadcastDirty()
         {
             if (statsTimer > 0.25f) statsTimer = 0.25f;
@@ -657,7 +679,6 @@ namespace EtgMultiplayer
         private long hostHitsDeferred;
         private long hostHitsAppliedDeferred;
         private long hostHitsQueueMax;
-        private long hostHitsInlineOverflow;
 
         private sealed class DeferredHostHitQueue
         {
@@ -1194,7 +1215,7 @@ namespace EtgMultiplayer
             if (stats == null)
             {
                 worldUnknownDamage += applied;
-                worldUnknownDamageEvents++;
+                combatState.worldUnknownDamageEvents++;
                 return;
             }
             // 归属诊断：主机把这一发算到了谁的头上、算了多少。判据读的是 `runStats[slot].damageDealt`，
@@ -1214,7 +1235,7 @@ namespace EtgMultiplayer
             if (observation.explicitCause)
             {
                 effectAttributedDamage += applied;
-                effectAttributedDamageEvents++;
+                combatState.effectAttributedDamageEvents++;
             }
             statsRevision++;
             MarkStatsBroadcastDirty();
@@ -1656,7 +1677,6 @@ namespace EtgMultiplayer
             public byte[] bytes;
             public uint waiting, binding;
         }
-        private readonly List<CollectedHitAck> hitReplies = new List<CollectedHitAck>(32);
         private bool collectingHitReplies;
         private void ReplyToEnemyHit(byte[] ack, PeerHandle source, Peer peer, uint waiting = 0)
         {
@@ -1665,7 +1685,7 @@ namespace EtgMultiplayer
                 SendWorldPacket(ack, source);
                 return;
             }
-            hitReplies.Add(new CollectedHitAck { peer = peer, source = source, bytes = ack,
+            combatState.hitReplies.Add(new CollectedHitAck { peer = peer, source = source, bytes = ack,
                 waiting = waiting, binding = peer.originBinding });
             if (!collectingHitReplies) FlushHitReplies();
         }
@@ -1675,17 +1695,17 @@ namespace EtgMultiplayer
             collectingHitReplies = false;
             try
             {
-                while (hitReplies.Count > 0)
+                while (combatState.hitReplies.Count > 0)
                 {
-                    CollectedHitAck first = hitReplies[0];
+                    CollectedHitAck first = combatState.hitReplies[0];
                     bool waiting = first.waiting != 0;
                     int count = 0;
-                    for (int i = 0; i < hitReplies.Count; i++)
-                        if (hitReplies[i].peer == first.peer && hitReplies[i].binding == first.binding
-                            && (hitReplies[i].waiting != 0) == waiting) count++;
+                    for (int i = 0; i < combatState.hitReplies.Count; i++)
+                        if (combatState.hitReplies[i].peer == first.peer && combatState.hitReplies[i].binding == first.binding
+                            && (combatState.hitReplies[i].waiting != 0) == waiting) count++;
                     if (!waiting && (count == 1 || count > 64 || !HitBatchEnabled()))
                     {
-                        hitReplies.RemoveAt(0);
+                        combatState.hitReplies.RemoveAt(0);
                         SendWorldPacket(first.bytes, first.source);
                         continue;
                     }
@@ -1703,21 +1723,21 @@ namespace EtgMultiplayer
                         WriteCombatUInt32(data, 24, (uint)hostFloorCounter);
                         p = 28;
                     }
-                    for (int i = 0; i < hitReplies.Count; )
+                    for (int i = 0; i < combatState.hitReplies.Count; )
                     {
-                        CollectedHitAck reply = hitReplies[i];
+                        CollectedHitAck reply = combatState.hitReplies[i];
                         if (reply.peer != first.peer || reply.binding != first.binding
                             || (reply.waiting != 0) != waiting) { i++; continue; }
                         if (waiting) WriteCombatUInt32(data, p, reply.waiting);
                         else Buffer.BlockCopy(reply.bytes, 8, data, p, 14);
                         p += waiting ? 4 : 14;
-                        hitReplies.RemoveAt(i);
+                        combatState.hitReplies.RemoveAt(i);
                     }
                     try { SendWorldPacket(data, first.source); }
                     finally { hitBatchBuffers[data.Length] = data; }
                 }
             }
-            finally { hitReplies.Clear(); }
+            finally { combatState.hitReplies.Clear(); }
         }
 
         private void HandleEnemyHitBatch(byte[] packet, PeerHandle source, Peer connection)
@@ -1936,7 +1956,7 @@ namespace EtgMultiplayer
                     history.highest = sequence;
                 history.hasHighest = true;
                 float before = health.GetCurrentHealth();
-                preHitHealth = before;
+                combatState.preHitHealth = before;
                 int previousSlot = applyingHitSlot;
                 applyingHitSlot = connection.assignedSlot;
                 long inlineApplyStart = profileClock.ElapsedTicks;
@@ -1957,7 +1977,7 @@ namespace EtgMultiplayer
                 }
                 finally { applyingHitSlot = previousSlot; }
                 remaining = health.GetCurrentHealth();
-                postHitHealth = remaining;
+                combatState.postHitHealth = remaining;
                 applied = Mathf.Max(0f, before - remaining);
                 if (applied > 0f) enemyHitsApplied++;
                 if (corpse && applied > 0f) ConvertRemoteCorpse(health, before, direction);
@@ -1999,8 +2019,8 @@ namespace EtgMultiplayer
                 // 条件全过还是没落地：`ApplyDamage` 抛了异常（被上面 `finally` 吃掉），
                 // 于是 `preHitHealth` 还是上一次的值。把前后血量与本次伤害记下来。
                 hostHitUnexplained++;
-                hostHitUnexplainedLast = "pre=" + preHitHealth.ToString("0.##", CultureInfo.InvariantCulture)
-                    + " post=" + postHitHealth.ToString("0.##", CultureInfo.InvariantCulture)
+                hostHitUnexplainedLast = "pre=" + combatState.preHitHealth.ToString("0.##", CultureInfo.InvariantCulture)
+                    + " post=" + combatState.postHitHealth.ToString("0.##", CultureInfo.InvariantCulture)
                     + " dmg=" + damage.ToString("0.##", CultureInfo.InvariantCulture)
                     + " seq=" + sequence;
             }
@@ -2156,8 +2176,8 @@ namespace EtgMultiplayer
                 packet = history.acknowledgements[oldest];
                 history.acknowledgements.Remove(oldest);
                 // An earlier retry in this same batch may still own the evicted reply.
-                for (int i = 0; i < hitReplies.Count; i++)
-                    if (hitReplies[i].bytes == packet) { packet = null; break; }
+                for (int i = 0; i < combatState.hitReplies.Count; i++)
+                    if (combatState.hitReplies[i].bytes == packet) { packet = null; break; }
             }
             packet = BuildHitAck(sequence, id, applied, remaining, packet);
             if (history != null)
@@ -2300,7 +2320,7 @@ namespace EtgMultiplayer
             retired.departed = true;
             retired.retired = true;
             participantHistory[stats.participantId] = retired;
-            statsRetainedRecords++;
+            combatState.statsRetainedRecords++;
             statsRetiredDirty = true;
             LogBoth("Participant record retained: " + stats.participantId.ToString("N") + " slot=" + slot
                 + " damage=" + stats.damageDealt.ToString("F1", CultureInfo.InvariantCulture)
@@ -2321,21 +2341,17 @@ namespace EtgMultiplayer
             }
         }
 
-        // 历史里**已经不在现役表**上的记录（座位被别的人接了，或者座位已经没了）。它们要跟着
-        // 快照一起走，否则接收端只会看到 4 张椅子，历史里多出来的人就永远是本机的私事。
-        private readonly List<PlayerRunStats> statsRetiredScratch = new List<PlayerRunStats>();
-
         private List<PlayerRunStats> RetiredParticipantRecords()
         {
-            statsRetiredScratch.Clear();
+            combatState.statsRetiredScratch.Clear();
             foreach (KeyValuePair<Guid, PlayerRunStats> pair in participantHistory)
             {
                 PlayerRunStats live;
                 if (runStats.TryGetValue(pair.Value.slot, out live) && live != null
                     && live.participantId == pair.Key) continue;
-                statsRetiredScratch.Add(pair.Value);
+                combatState.statsRetiredScratch.Add(pair.Value);
             }
-            return statsRetiredScratch;
+            return combatState.statsRetiredScratch;
         }
 
         // R11（计划 14.4 的"房间"页签）：按房间记账。加害的那一具身体在**哪个房间**由它自己的
@@ -2571,24 +2587,17 @@ namespace EtgMultiplayer
             }
         }
 
-        // R11（计划 14.3.7）：参战时长只有**权威端**在算，客户端收到的就是权威端那一刻的数——四端
-        // 因此按构造一致，客户端也不需要自己维护一套时钟。只在"这一拍这个人真的在场"时累加：
-        // 座位没有活连接的那几拍不加（离场不算参战），所以一个中途离开再回来的人拿到的是**在场上
-        // 的那部分时间**，而不是"从加入到现在的墙上时间"。
-        private float participationTickUnscaled = -1f;
-        private long statsParticipationTicks;
-
         private void AccumulateParticipation()
         {
             float now = Time.unscaledTime;
-            float previous = participationTickUnscaled;
-            participationTickUnscaled = now;
+            float previous = combatState.participationTickUnscaled;
+            combatState.participationTickUnscaled = now;
             if (previous < 0f || now <= previous) return;
             float delta = now - previous;
             // 一次引擎侧长停顿（实测有过 39 秒的单帧）不能整段算成参战时间：超过几拍就只记几拍。
             float cap = StatsSnapshotSeconds * 4f;
             if (delta > cap) delta = cap;
-            statsParticipationTicks++;
+            combatState.statsParticipationTicks++;
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
                 PlayerRunStats stats = GetRunStats(slot);
@@ -2610,15 +2619,15 @@ namespace EtgMultiplayer
             // 或槽位集合变化时来一次全量。变化过的记录一条不落（不然丢包会让某一格永远停在旧值）。
             // R12（计划 14.3.2）：除了 4 张椅子，还要把历史里**已经不在场上的参与者**一起带走。
             // 退场记录也可能因延迟状态伤害再次变更，整拍或有变更时一并发送。
-            statsSnapshotTick++;
+            combatState.statsSnapshotTick++;
             // 诊断：广播真跑了多少次、这一拍判定为"变化过"的记录有几条。
             // `post/attr` 都对而客户端仍读不到，就只可能是这一层没发出去（实测路径：
             // 20260918-141503-250 主机 `attr[slot=1 applied=6 tot=18]` 而四端判据全红）。
             statsBroadcasts++;
-            bool full = (statsSnapshotTick % StatsFullRefreshEvery) == 0
-                || lastStatsSlots != runStats.Count
-                || lastStatsHistory != participantHistory.Count;
-            List<int> slots = statsSendScratch;
+            bool full = (combatState.statsSnapshotTick % StatsFullRefreshEvery) == 0
+                || combatState.lastStatsSlots != runStats.Count
+                || combatState.lastStatsHistory != participantHistory.Count;
+            List<int> slots = combatState.statsSendScratch;
             slots.Clear();
             foreach (KeyValuePair<int, PlayerRunStats> pair in runStats)
             {
@@ -2633,8 +2642,8 @@ namespace EtgMultiplayer
             }
             statsChangedRecordsLast += slots.Count;
             if (slots.Count > statsChangedRecordsMax) statsChangedRecordsMax = slots.Count;
-            lastStatsSlots = runStats.Count;
-            lastStatsHistory = participantHistory.Count;
+            combatState.lastStatsSlots = runStats.Count;
+            combatState.lastStatsHistory = participantHistory.Count;
             List<PlayerRunStats> retiredRecords = RetiredParticipantRecords();
             List<PlayerRunStats> retired = full || statsRetiredDirty ? retiredRecords : null;
             if (retired != null && retired.Count > StatsMaxHistoryRecords)
@@ -2643,12 +2652,12 @@ namespace EtgMultiplayer
             {
                 uint sentEquip;
                 if (full || stats.participantId == Guid.Empty
-                    || !statsLastSentEquipRevision.TryGetValue(stats.participantId, out sentEquip)
+                    || !combatState.statsLastSentEquipRevision.TryGetValue(stats.participantId, out sentEquip)
                     || sentEquip != stats.equipmentRevision)
                 {
                     SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
                     if (stats.participantId != Guid.Empty)
-                        statsLastSentEquipRevision[stats.participantId] = stats.equipmentRevision;
+                        combatState.statsLastSentEquipRevision[stats.participantId] = stats.equipmentRevision;
                 }
             }
             if (retired != null)
@@ -2656,17 +2665,17 @@ namespace EtgMultiplayer
                 {
                     uint sentEquip;
                     if (full || stats.participantId == Guid.Empty
-                        || !statsLastSentEquipRevision.TryGetValue(stats.participantId, out sentEquip)
+                        || !combatState.statsLastSentEquipRevision.TryGetValue(stats.participantId, out sentEquip)
                         || sentEquip != stats.equipmentRevision)
                     {
                         SendStatsEquipment(stats, Guid.Empty, stats.equipmentRevision, value => BroadcastWorldPacket(value));
                         if (stats.participantId != Guid.Empty)
-                            statsLastSentEquipRevision[stats.participantId] = stats.equipmentRevision;
+                            combatState.statsLastSentEquipRevision[stats.participantId] = stats.equipmentRevision;
                     }
                 }
             if (slots.Count == 0 && (retired == null || retired.Count == 0)) return;
             // 现役记录先发、退场记录跟在同一包后面：接收端按标志位分流，包内的顺序只是一种约定。
-            List<PlayerRunStats> records = statsRecordScratch;
+            List<PlayerRunStats> records = combatState.statsRecordScratch;
             records.Clear();
             foreach (int slot in slots) records.Add(runStats[slot]);
             if (retired != null) records.AddRange(retired);
@@ -2690,7 +2699,7 @@ namespace EtgMultiplayer
                     WriteRunStatsNetworkRecord(packet, 12 + i * StatsRecordSize, record.slot, record);
                     if (record.participantId == Guid.Empty) continue;
                     statsLastSentRevision[record.participantId] = record.revision;
-                    if (record.retired) statsRetiredRecordsSent++;
+                    if (record.retired) combatState.statsRetiredRecordsSent++;
                 }
                 BroadcastWorldPacket(packet);
                 statsSnapshotsSent++;
@@ -2702,13 +2711,7 @@ namespace EtgMultiplayer
             }
             statsRetiredDirty = false;
         }
-
-        private readonly List<int> statsSendScratch = new List<int>();
-        private readonly List<PlayerRunStats> statsRecordScratch = new List<PlayerRunStats>();
         private readonly Dictionary<Guid, uint> statsLastSentRevision = new Dictionary<Guid, uint>();
-        private int statsSnapshotTick;
-        private int lastStatsSlots = -1;
-        private int lastStatsHistory = -1;
         private bool statsRetiredDirty;
 
         private void HandleRunStats(byte[] packet)
@@ -2771,7 +2774,7 @@ namespace EtgMultiplayer
                     && unchecked((int)(pair.Value.revision - known.revision)) <= 0) continue;
                 participantHistory[pair.Key] = pair.Value;
                 ApplyReceivedStatsEquipment(pair.Key);
-                statsRetiredRecordsApplied++;
+                combatState.statsRetiredRecordsApplied++;
             }
         }
 
@@ -2813,7 +2816,7 @@ namespace EtgMultiplayer
                     if (existing.departed != record.departed)
                     {
                         existing.departed = record.departed;
-                        statsDepartureFlagUpdates++;
+                        combatState.statsDepartureFlagUpdates++;
                     }
                     statsRecordsStale++;
                     return;
@@ -2982,14 +2985,14 @@ namespace EtgMultiplayer
             int written = 0;
             // 临时表每一拍都要清：它是 partial class 的常驻字段，上一次调用的份额会留下来
             // （记录一多就会写到记录区外面去——"Destination array was not long enough"）。
-            statsShareScratch.Clear();
+            combatState.statsShareScratch.Clear();
             for (int i = 0; i < stats.rooms.Count; i++)
-                if (stats.rooms[i] != null) statsShareScratch.Add(stats.rooms[i]);
-            statsShareScratch.Sort(StatsShareOrder);
-            bool hasOverflow = statsShareScratch.Count > StatsMaxShares;
-            for (int i = 0; i < statsShareScratch.Count; i++)
+                if (stats.rooms[i] != null) combatState.statsShareScratch.Add(stats.rooms[i]);
+            combatState.statsShareScratch.Sort(StatsShareOrder);
+            bool hasOverflow = combatState.statsShareScratch.Count > StatsMaxShares;
+            for (int i = 0; i < combatState.statsShareScratch.Count; i++)
             {
-                RoomLedgerShare share = statsShareScratch[i];
+                RoomLedgerShare share = combatState.statsShareScratch[i];
                 // 已有的聚合桶不是独立房间；把它和本次溢出的房间一起写到最后一格。
                 if (share.wireRoom == 0UL || (hasOverflow && written >= StatsMaxShares - 1))
                 {
@@ -3021,8 +3024,6 @@ namespace EtgMultiplayer
             if (written < StatsMaxShares)
                 Array.Clear(packet, offset + written * StatsShareSize, (StatsMaxShares - written) * StatsShareSize);
         }
-
-        private readonly List<RoomLedgerShare> statsShareScratch = new List<RoomLedgerShare>();
         private static readonly Comparison<RoomLedgerShare> StatsShareOrder = StatsShareCompare;
         private static int StatsShareCompare(RoomLedgerShare a, RoomLedgerShare b)
         {
@@ -3185,26 +3186,26 @@ namespace EtgMultiplayer
             settlementEquipmentPages.Clear();
             statsSlotOwners.Clear();
             statsLastSentRevision.Clear();
-            statsLastSentEquipRevision.Clear();
+            combatState.statsLastSentEquipRevision.Clear();
             nextHitSequence = 0;
             statsRevision = 0;
             hasReceivedStats = false;
             statsTimer = 0f;
-            statsSendScratch.Clear();
-            statsRecordScratch.Clear();
-            statsSnapshotTick = 0;
-            lastStatsSlots = -1;
-            lastStatsHistory = -1;
+            combatState.statsSendScratch.Clear();
+            combatState.statsRecordScratch.Clear();
+            combatState.statsSnapshotTick = 0;
+            combatState.lastStatsSlots = -1;
+            combatState.lastStatsHistory = -1;
             statsRetiredDirty = false;
-            statsDepartureFlagUpdates = 0;
+            combatState.statsDepartureFlagUpdates = 0;
             // R11：因果上下文与两个归属桶都属于这一段会话，不能跨层/跨会话留下。
             ResetEffectAttributionScope();
             applyingEffectSlot = -1;
             applyingEffectCause = "none";
             effectAttributedDamage = 0d;
-            effectAttributedDamageEvents = 0;
+            combatState.effectAttributedDamageEvents = 0;
             worldUnknownDamage = 0d;
-            worldUnknownDamageEvents = 0;
+            combatState.worldUnknownDamageEvents = 0;
         }
 
         private static bool IsFinite(float value)

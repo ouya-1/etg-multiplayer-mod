@@ -6,32 +6,37 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly MineFlayerTrailSender mineFlayerTrailSender = new MineFlayerTrailSender();
+        private sealed class MineFlayerTrailHostState
+        {
+            internal readonly MineFlayerTrailSender mineFlayerTrailSender = new MineFlayerTrailSender();
+            internal readonly List<uint> mineFlayerTrailQueued = new List<uint>();
+            internal readonly List<PeerHandle> mineFlayerTrailPeers = new List<PeerHandle>();
+            internal object mineFlayerTrailWorld;
+            internal Guid mineFlayerTrailSession;
+            internal uint mineFlayerTrailEpoch, mineFlayerTrailPumpFrame;
+            internal int mineFlayerTrailFloor, mineFlayerTrailHostErrors;
+            internal bool mineFlayerTrailBound, mineFlayerTrailPumped;
+            internal float mineFlayerTrailHostClock;
+            internal Func<PeerHandle, byte[], SendResult> mineFlayerTrailSend;
+        }
+
+        private readonly MineFlayerTrailHostState mineFlayerTrailHostState = new MineFlayerTrailHostState();
         private readonly Dictionary<uint, MineFlayerTrailCapture> mineFlayerTrailPending =
             new Dictionary<uint, MineFlayerTrailCapture>();
-        private readonly List<uint> mineFlayerTrailQueued = new List<uint>();
-        private readonly List<PeerHandle> mineFlayerTrailPeers = new List<PeerHandle>();
-        private object mineFlayerTrailWorld;
-        private Guid mineFlayerTrailSession;
-        private uint mineFlayerTrailEpoch, mineFlayerTrailPumpFrame;
-        private int mineFlayerTrailFloor, mineFlayerTrailHostErrors;
-        private bool mineFlayerTrailBound, mineFlayerTrailPumped;
-        private float mineFlayerTrailHostClock;
-        private Func<PeerHandle, byte[], SendResult> mineFlayerTrailSend;
 
         private bool MineFlayerTrailHostScope()
         {
             var gm = GameManager.Instance;
-            return mineFlayerTrailBound && CanCaptureMineFlayerTrails()
+            return mineFlayerTrailHostState.mineFlayerTrailBound && CanCaptureMineFlayerTrails()
                 && gm != null && !gm.IsLoadingLevel && gm.Dungeon != null
                 && MineFlayerTrailScopeMatches(gm);
         }
 
         private bool MineFlayerTrailScopeMatches(GameManager gm)
         {
-            return object.ReferenceEquals(mineFlayerTrailWorld, gm.Dungeon)
-                && mineFlayerTrailFloor == hostFloorCounter
-                && mineFlayerTrailEpoch == sessionEpoch && mineFlayerTrailSession == wireSessionId;
+            return object.ReferenceEquals(mineFlayerTrailHostState.mineFlayerTrailWorld, gm.Dungeon)
+                && mineFlayerTrailHostState.mineFlayerTrailFloor == hostFloorCounter
+                && mineFlayerTrailHostState.mineFlayerTrailEpoch == sessionEpoch && mineFlayerTrailHostState.mineFlayerTrailSession == wireSessionId;
         }
 
         private void TickMineFlayerTrailSender()
@@ -40,36 +45,36 @@ namespace EtgMultiplayer
             if (!CanCaptureMineFlayerTrails() || gm == null || gm.IsLoadingLevel || gm.Dungeon == null
                 || sessionEpoch == 0 || wireSessionId == Guid.Empty)
             {
-                if (mineFlayerTrailBound) ClearMineFlayerTrailCaptures();
+                if (mineFlayerTrailHostState.mineFlayerTrailBound) ClearMineFlayerTrailCaptures();
                 ClearMineFlayerTrailSender();
                 return;
             }
             float now = Time.unscaledTime;
-            if (!MineFlayerTrailWire.Finite(now) || now < mineFlayerTrailHostClock) return;
-            if (mineFlayerTrailBound && !MineFlayerTrailScopeMatches(gm))
+            if (!MineFlayerTrailWire.Finite(now) || now < mineFlayerTrailHostState.mineFlayerTrailHostClock) return;
+            if (mineFlayerTrailHostState.mineFlayerTrailBound && !MineFlayerTrailScopeMatches(gm))
             {
                 ClearMineFlayerTrailCaptures();
                 ClearMineFlayerTrailSender();
             }
-            mineFlayerTrailBound = true;
-            mineFlayerTrailWorld = gm.Dungeon;
-            mineFlayerTrailFloor = hostFloorCounter;
-            mineFlayerTrailEpoch = sessionEpoch;
-            mineFlayerTrailSession = wireSessionId;
-            mineFlayerTrailHostClock = now;
-            if (mineFlayerTrailPending.Count == 0 && mineFlayerTrailSender.ActiveCount == 0) return;
-            if (mineFlayerTrailPumped && mineFlayerTrailPumpFrame == workGovernor.FrameId) return;
-            mineFlayerTrailPumped = true;
-            mineFlayerTrailPumpFrame = workGovernor.FrameId;
-            mineFlayerTrailPeers.Clear();
+            mineFlayerTrailHostState.mineFlayerTrailBound = true;
+            mineFlayerTrailHostState.mineFlayerTrailWorld = gm.Dungeon;
+            mineFlayerTrailHostState.mineFlayerTrailFloor = hostFloorCounter;
+            mineFlayerTrailHostState.mineFlayerTrailEpoch = sessionEpoch;
+            mineFlayerTrailHostState.mineFlayerTrailSession = wireSessionId;
+            mineFlayerTrailHostState.mineFlayerTrailHostClock = now;
+            if (mineFlayerTrailPending.Count == 0 && mineFlayerTrailHostState.mineFlayerTrailSender.ActiveCount == 0) return;
+            if (mineFlayerTrailHostState.mineFlayerTrailPumped && mineFlayerTrailHostState.mineFlayerTrailPumpFrame == workGovernor.FrameId) return;
+            mineFlayerTrailHostState.mineFlayerTrailPumped = true;
+            mineFlayerTrailHostState.mineFlayerTrailPumpFrame = workGovernor.FrameId;
+            mineFlayerTrailHostState.mineFlayerTrailPeers.Clear();
             foreach (var pair in peers)
                 if (pair.Value.assignedSlot > 0 && pair.Value.assignedSlot <= MineFlayerTrailSender.MaxPeers
                     && pair.Value.lastRx < PeerTimeout)
-                    mineFlayerTrailPeers.Add(pair.Key);
-            if (!mineFlayerTrailSender.SetPeers(mineFlayerTrailPeers))
+                    mineFlayerTrailHostState.mineFlayerTrailPeers.Add(pair.Key);
+            if (!mineFlayerTrailHostState.mineFlayerTrailSender.SetPeers(mineFlayerTrailHostState.mineFlayerTrailPeers))
             { ClearMineFlayerTrailSender(); return; }
-            mineFlayerTrailSender.Expire(now);
-            mineFlayerTrailQueued.Clear();
+            mineFlayerTrailHostState.mineFlayerTrailSender.Expire(now);
+            mineFlayerTrailHostState.mineFlayerTrailQueued.Clear();
             workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             try
             {
@@ -78,7 +83,7 @@ namespace EtgMultiplayer
                 // get a budget opportunity before encoding replacement geometry.
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    if (pass == 1 && mineFlayerTrailSender.HasPending)
+                    if (pass == 1 && mineFlayerTrailHostState.mineFlayerTrailSender.HasPending)
                     {
                         PumpMineFlayerTrailSender(now);
                         pumped = true;
@@ -89,19 +94,19 @@ namespace EtgMultiplayer
                         if (capture.ended != (pass == 0)) continue;
                         if (capture.floor != hostFloorCounter || !MineFlayerTrailWire.Finite(capture.sampledAt)
                             || now < capture.sampledAt || now - capture.sampledAt >= MineFlayerTrailSender.SendSeconds)
-                        { mineFlayerTrailQueued.Add(pair.Key); continue; }
-                        if (mineFlayerTrailPeers.Count == 0) continue;
+                        { mineFlayerTrailHostState.mineFlayerTrailQueued.Add(pair.Key); continue; }
+                        if (mineFlayerTrailHostState.mineFlayerTrailPeers.Count == 0) continue;
                         double estimate, start;
                         if (!ReserveMineFlayerTrailWork(out estimate, out start)) break;
                         try
                         {
                             // Encoding owns the arrays before the next native EOF sample.
-                            if (mineFlayerTrailSender.Queue(new MineFlayerTrailWire.Frame {
+                            if (mineFlayerTrailHostState.mineFlayerTrailSender.Queue(new MineFlayerTrailWire.Frame {
                                 ProjectileId = capture.id, Sequence = capture.sequence,
                                 Owner = (ushort)capture.owner, Template = capture.template,
                                 Ended = capture.ended, Mesh = capture.frame
                             }, ProtocolRevision, now, capture.sampledAt))
-                                mineFlayerTrailQueued.Add(pair.Key);
+                                mineFlayerTrailHostState.mineFlayerTrailQueued.Add(pair.Key);
                         }
                         finally { SettleMineFlayerTrailWork(estimate, start); }
                     }
@@ -110,22 +115,22 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                if (++mineFlayerTrailHostErrors <= 8)
+                if (++mineFlayerTrailHostState.mineFlayerTrailHostErrors <= 8)
                     try { LogBoth("Mine Flayer trail send failed: " + error); } catch { }
             }
             finally
             {
-                foreach (uint id in mineFlayerTrailQueued) mineFlayerTrailPending.Remove(id);
-                mineFlayerTrailQueued.Clear();
+                foreach (uint id in mineFlayerTrailHostState.mineFlayerTrailQueued) mineFlayerTrailPending.Remove(id);
+                mineFlayerTrailHostState.mineFlayerTrailQueued.Clear();
                 workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             }
         }
 
         private void PumpMineFlayerTrailSender(float now)
         {
-            if (mineFlayerTrailSend == null) mineFlayerTrailSend = SendMineFlayerTrailPacket;
-            mineFlayerTrailSender.Pump(now, ProtocolRevision, MineFlayerTrailSender.MaxDatagramsPerPump,
-                MineFlayerTrailSender.MaxDatagramsPerPump * WireProtocol.MaxInnerPayload, mineFlayerTrailSend);
+            if (mineFlayerTrailHostState.mineFlayerTrailSend == null) mineFlayerTrailHostState.mineFlayerTrailSend = SendMineFlayerTrailPacket;
+            mineFlayerTrailHostState.mineFlayerTrailSender.Pump(now, ProtocolRevision, MineFlayerTrailSender.MaxDatagramsPerPump,
+                MineFlayerTrailSender.MaxDatagramsPerPump * WireProtocol.MaxInnerPayload, mineFlayerTrailHostState.mineFlayerTrailSend);
         }
 
         private bool ReserveMineFlayerTrailWork(out double estimate, out double start)
@@ -153,16 +158,16 @@ namespace EtgMultiplayer
 
         private void ClearMineFlayerTrailSender()
         {
-            mineFlayerTrailSender.Clear();
+            mineFlayerTrailHostState.mineFlayerTrailSender.Clear();
             mineFlayerTrailPending.Clear();
-            mineFlayerTrailQueued.Clear();
-            mineFlayerTrailPeers.Clear();
-            mineFlayerTrailWorld = null;
-            mineFlayerTrailSession = Guid.Empty;
-            mineFlayerTrailEpoch = 0;
-            mineFlayerTrailBound = mineFlayerTrailPumped = false;
-            mineFlayerTrailHostClock = 0;
-            mineFlayerTrailHostErrors = 0;
+            mineFlayerTrailHostState.mineFlayerTrailQueued.Clear();
+            mineFlayerTrailHostState.mineFlayerTrailPeers.Clear();
+            mineFlayerTrailHostState.mineFlayerTrailWorld = null;
+            mineFlayerTrailHostState.mineFlayerTrailSession = Guid.Empty;
+            mineFlayerTrailHostState.mineFlayerTrailEpoch = 0;
+            mineFlayerTrailHostState.mineFlayerTrailBound = mineFlayerTrailHostState.mineFlayerTrailPumped = false;
+            mineFlayerTrailHostState.mineFlayerTrailHostClock = 0;
+            mineFlayerTrailHostState.mineFlayerTrailHostErrors = 0;
         }
     }
 }

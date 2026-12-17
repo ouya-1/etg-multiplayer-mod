@@ -69,14 +69,33 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ClientRoomClearBirthStamp> pendingClientRoomClearBirths = new Dictionary<int, ClientRoomClearBirthStamp>();
         private readonly Queue<PendingClientRoomClearTerminal> pendingClientRoomClearTerminals = new Queue<PendingClientRoomClearTerminal>();
         private readonly HashSet<PendingClientRoomClearTerminal> pendingClientRoomClearKeys = new HashSet<PendingClientRoomClearTerminal>();
-        private readonly Dictionary<int, uint> roomClearTerminalRoomsScratch = new Dictionary<int, uint>();
+
+        private sealed class RoomsState
+        {
+            internal readonly Dictionary<int, uint> roomClearTerminalRoomsScratch = new Dictionary<int, uint>();
+            // Reusable per-frame scratch (ObserveNetworkRooms runs every frame and
+            // used to allocate four collections each time).
+            internal readonly Dictionary<int, RoomHandler> scratchCurrentRooms = new Dictionary<int, RoomHandler>();
+            internal readonly HashSet<RoomHandler> scratchEnteredRooms = new HashSet<RoomHandler>();
+            internal readonly List<RoomHandler> scratchRoomList = new List<RoomHandler>();
+            internal readonly List<int> scratchRoomSlots = new List<int>();
+
+            // Why a remote entry was not counted.  The exploration scenario waits on
+            // remoteRoomEntries >= 2 and a silent zero is the difference between "the
+            // peer never moved" and "we refused to believe it moved".
+            internal long roomProbeNoPosition;
+            internal long roomProbeFloorMismatch;
+            internal long roomProbeStale;
+            internal long roomProbeCellInvalid;
+            internal long roomEntryNotLiving;
+            internal long roomEntryLocalRoom;
+            internal float roomEntryDiagAt;
+            internal float clientSealDiagAt;
+        }
+
+        private readonly RoomsState roomsState = new RoomsState();
+
         private uint latestClientRoomSequence, clientRoomClearCycle;
-        // Reusable per-frame scratch (ObserveNetworkRooms runs every frame and
-        // used to allocate four collections each time).
-        private readonly Dictionary<int, RoomHandler> scratchCurrentRooms = new Dictionary<int, RoomHandler>();
-        private readonly HashSet<RoomHandler> scratchEnteredRooms = new HashSet<RoomHandler>();
-        private readonly List<RoomHandler> scratchRoomList = new List<RoomHandler>();
-        private readonly List<int> scratchRoomSlots = new List<int>();
         private readonly Dictionary<int, byte[]> roomStateSendBuffers = new Dictionary<int, byte[]>();
         private uint roomStateSequence;
         private bool publishingNetworkRoom;
@@ -85,17 +104,6 @@ namespace EtgMultiplayer
         private bool applyingNetworkRoom;
         private int remoteRoomEntryDepth;
         private long remoteRoomEntries;
-        // Why a remote entry was not counted.  The exploration scenario waits on
-        // remoteRoomEntries >= 2 and a silent zero is the difference between "the
-        // peer never moved" and "we refused to believe it moved".
-        private long roomProbeNoPosition;
-        private long roomProbeFloorMismatch;
-        private long roomProbeStale;
-        private long roomProbeCellInvalid;
-        private long roomEntryNotLiving;
-        private long roomEntryLocalRoom;
-        private float roomEntryDiagAt;
-        private float clientSealDiagAt;
 
         private sealed class NetworkRoom
         {
@@ -525,7 +533,7 @@ namespace EtgMultiplayer
             if (!peer.hasPos)
             {
                 peer.remoteOccupiedRoom = null;
-                roomProbeNoPosition++;
+                roomsState.roomProbeNoPosition++;
                 return null;
             }
             // Same convention the combat and lifecycle paths use: the host tracks
@@ -536,19 +544,19 @@ namespace EtgMultiplayer
             if (peer.floor != expectedFloor)
             {
                 peer.remoteOccupiedRoom = null;
-                roomProbeFloorMismatch++;
+                roomsState.roomProbeFloorMismatch++;
                 return null;
             }
             if (Time.unscaledTime - peer.lastPacketTime > 1.5f)
             {
                 peer.remoteOccupiedRoom = null;
-                roomProbeStale++;
+                roomsState.roomProbeStale++;
                 return null;
             }
             if (peer.remoteOccupiedFloor != expectedFloor) peer.remoteOccupiedRoom = null;
             peer.remoteOccupiedFloor = expectedFloor;
             peer.remoteOccupiedRoom = ResolveFootprintRoom(peer.roomFootprint, peer.remoteOccupiedRoom);
-            if (peer.remoteOccupiedRoom == null) roomProbeCellInvalid++;
+            if (peer.remoteOccupiedRoom == null) roomsState.roomProbeCellInvalid++;
             return peer.remoteOccupiedRoom;
         }
 
@@ -562,7 +570,7 @@ namespace EtgMultiplayer
                 ? ResolveFootprintRoom(SampleRoomFootprint(gm.PrimaryPlayer), visibleLocal) : null;
             if (local != null) gunSoulVisitedRooms.Add(local);
             if (local != null) occupiedNetworkRooms.Add(local);
-            Dictionary<int, RoomHandler> current = scratchCurrentRooms;
+            Dictionary<int, RoomHandler> current = roomsState.scratchCurrentRooms;
             current.Clear();
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
             {
@@ -589,21 +597,21 @@ namespace EtgMultiplayer
             // Alive-set convergence: only now is the roster a real answer, so only now may
             // the snapshot trim act on an empty one (see ShouldSyncEnemy).
             enemyScopeRosterObserved = true;
-            scratchRoomList.Clear();
+            roomsState.scratchRoomList.Clear();
             foreach (RoomHandler previous in observedPlayerRooms.Values)
-                if (!occupiedNetworkRooms.Contains(previous) && !scratchRoomList.Contains(previous))
-                    scratchRoomList.Add(previous);
-            if (scratchRoomList.Count > 0)
+                if (!occupiedNetworkRooms.Contains(previous) && !roomsState.scratchRoomList.Contains(previous))
+                    roomsState.scratchRoomList.Add(previous);
+            if (roomsState.scratchRoomList.Count > 0)
             {
                 remoteRoomEntryDepth++;
                 try
                 {
-                    for (int i = 0; i < scratchRoomList.Count; i++)
-                        NativeRoomExited.Invoke(scratchRoomList[i], new object[] { gm.PrimaryPlayer });
+                    for (int i = 0; i < roomsState.scratchRoomList.Count; i++)
+                        NativeRoomExited.Invoke(roomsState.scratchRoomList[i], new object[] { gm.PrimaryPlayer });
                 }
                 finally { remoteRoomEntryDepth--; }
             }
-            HashSet<RoomHandler> entered = scratchEnteredRooms;
+            HashSet<RoomHandler> entered = roomsState.scratchEnteredRooms;
             entered.Clear();
             foreach (KeyValuePair<int, RoomHandler> pair in current)
             {
@@ -611,8 +619,8 @@ namespace EtgMultiplayer
                 bool changed = !activatedPlayerRooms.TryGetValue(pair.Key, out previous) || previous != pair.Value;
                 PlayerVitals vitals;
                 bool living = playerVitals.TryGetValue(pair.Key, out vitals) && (vitals.flags & 1) == 0;
-                if (!living) roomEntryNotLiving++;
-                else if (pair.Value == local) roomEntryLocalRoom++;
+                if (!living) roomsState.roomEntryNotLiving++;
+                else if (pair.Value == local) roomsState.roomEntryLocalRoom++;
                 if (changed && living && pair.Value != local && !BossAssemblyHolding(pair.Value) && entered.Add(pair.Value))
                 {
                     // Forward native events, but never retarget local physics,
@@ -621,15 +629,15 @@ namespace EtgMultiplayer
                     remoteRoomEntries++;
                     LogBoth("Remote slot " + pair.Key + " entered " + pair.Value.GetRoomName());
                 }
-                else if (remoteRoomEntries == 0 && Time.unscaledTime - roomEntryDiagAt > 2f)
+                else if (remoteRoomEntries == 0 && Time.unscaledTime - roomsState.roomEntryDiagAt > 2f)
                 {
-                    roomEntryDiagAt = Time.unscaledTime;
+                    roomsState.roomEntryDiagAt = Time.unscaledTime;
                     LogBoth("room entry diag: slot=" + pair.Key + " changed=" + changed + " living=" + living
                         + " local=" + (pair.Value == local) + " boss=" + BossAssemblyHolding(pair.Value)
                         + " seen=" + entered.Contains(pair.Value) + " tracked=" + activatedPlayerRooms.Count
-                        + " probe[noPos=" + roomProbeNoPosition + " floor=" + roomProbeFloorMismatch
-                        + " stale=" + roomProbeStale + " cell=" + roomProbeCellInvalid
-                        + "] notLiving=" + roomEntryNotLiving + " localRoom=" + roomEntryLocalRoom
+                        + " probe[noPos=" + roomsState.roomProbeNoPosition + " floor=" + roomsState.roomProbeFloorMismatch
+                        + " stale=" + roomsState.roomProbeStale + " cell=" + roomsState.roomProbeCellInvalid
+                        + "] notLiving=" + roomsState.roomEntryNotLiving + " localRoom=" + roomsState.roomEntryLocalRoom
                         + " entries=" + remoteRoomEntries);
                 }
                 if (living && !BossAssemblyHolding(pair.Value))
@@ -641,10 +649,10 @@ namespace EtgMultiplayer
             }
             observedPlayerRooms.Clear();
             foreach (KeyValuePair<int, RoomHandler> pair in current) observedPlayerRooms[pair.Key] = pair.Value;
-            scratchRoomSlots.Clear();
-            foreach (int slot in activatedPlayerRooms.Keys) scratchRoomSlots.Add(slot);
-            for (int i = 0; i < scratchRoomSlots.Count; i++)
-                if (!current.ContainsKey(scratchRoomSlots[i])) activatedPlayerRooms.Remove(scratchRoomSlots[i]);
+            roomsState.scratchRoomSlots.Clear();
+            foreach (int slot in activatedPlayerRooms.Keys) roomsState.scratchRoomSlots.Add(slot);
+            for (int i = 0; i < roomsState.scratchRoomSlots.Count; i++)
+                if (!current.ContainsKey(roomsState.scratchRoomSlots[i])) activatedPlayerRooms.Remove(roomsState.scratchRoomSlots[i]);
             ReplayDeferredRoomEngagement();
         }
 
@@ -1019,7 +1027,7 @@ namespace EtgMultiplayer
 
         private void DrainPendingClientRoomClearTerminals()
         {
-            roomClearTerminalRoomsScratch.Clear();
+            roomsState.roomClearTerminalRoomsScratch.Clear();
             int remaining = 16;
             while (pendingClientRoomClearTerminals.Count != 0 && remaining-- > 0)
             {
@@ -1031,8 +1039,8 @@ namespace EtgMultiplayer
                     if (room != null) stamp.roomKey = NetworkRoomKey(room.area.basePosition);
                 }
                 uint sequence;
-                if (roomClearTerminalRoomsScratch.TryGetValue(stamp.roomKey, out sequence) && sequence != stamp.roomBirthSeq) break;
-                roomClearTerminalRoomsScratch[stamp.roomKey] = stamp.roomBirthSeq;
+                if (roomsState.roomClearTerminalRoomsScratch.TryGetValue(stamp.roomKey, out sequence) && sequence != stamp.roomBirthSeq) break;
+                roomsState.roomClearTerminalRoomsScratch[stamp.roomKey] = stamp.roomBirthSeq;
                 ApplyPendingClientRoomClearTerminal();
             }
         }
@@ -1086,7 +1094,7 @@ namespace EtgMultiplayer
         {
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.PrimaryPlayer == null) return;
-            Dictionary<int, RoomHandler> current = scratchCurrentRooms;
+            Dictionary<int, RoomHandler> current = roomsState.scratchCurrentRooms;
             current.Clear();
             foreach (KeyValuePair<int, Peer> pair in remotePlayers)
             {
@@ -1109,20 +1117,20 @@ namespace EtgMultiplayer
                 LogBoth("Remote slot " + pair.Key + " entered " + pair.Value.GetRoomName()
                     + " (client observation)");
             }
-            if (remoteRoomEntries == 0 && Time.unscaledTime - roomEntryDiagAt > 2f)
+            if (remoteRoomEntries == 0 && Time.unscaledTime - roomsState.roomEntryDiagAt > 2f)
             {
-                roomEntryDiagAt = Time.unscaledTime;
+                roomsState.roomEntryDiagAt = Time.unscaledTime;
                 LogBoth("client room entry diag: tracked=" + activatedPlayerRooms.Count
                     + " remotes=" + remotePlayers.Count
-                    + " probe[noPos=" + roomProbeNoPosition + " floor=" + roomProbeFloorMismatch
-                    + " stale=" + roomProbeStale + " cell=" + roomProbeCellInvalid
-                    + "] notLiving=" + roomEntryNotLiving + " localRoom=" + roomEntryLocalRoom
+                    + " probe[noPos=" + roomsState.roomProbeNoPosition + " floor=" + roomsState.roomProbeFloorMismatch
+                    + " stale=" + roomsState.roomProbeStale + " cell=" + roomsState.roomProbeCellInvalid
+                    + "] notLiving=" + roomsState.roomEntryNotLiving + " localRoom=" + roomsState.roomEntryLocalRoom
                     + " entries=" + remoteRoomEntries);
             }
-            scratchRoomSlots.Clear();
-            foreach (int slot in activatedPlayerRooms.Keys) scratchRoomSlots.Add(slot);
-            for (int i = 0; i < scratchRoomSlots.Count; i++)
-                if (!current.ContainsKey(scratchRoomSlots[i])) activatedPlayerRooms.Remove(scratchRoomSlots[i]);
+            roomsState.scratchRoomSlots.Clear();
+            foreach (int slot in activatedPlayerRooms.Keys) roomsState.scratchRoomSlots.Add(slot);
+            for (int i = 0; i < roomsState.scratchRoomSlots.Count; i++)
+                if (!current.ContainsKey(roomsState.scratchRoomSlots[i])) activatedPlayerRooms.Remove(roomsState.scratchRoomSlots[i]);
         }
 
         // Drill replay is cumulative. Require the prefix through the last room/shape
@@ -1249,13 +1257,13 @@ namespace EtgMultiplayer
                             }
                         }
                         else if ((state.flags & 1) != 0 && state.enemies == 0
-                            && room.IsSealed && Time.unscaledTime - clientSealDiagAt > 2f)
+                            && room.IsSealed && Time.unscaledTime - roomsState.clientSealDiagAt > 2f)
                         {
                             // The occupant's own doors are released by the host's
                             // authoritative "unsealed and empty" state.  When that
                             // never arrives the room stays locked for the player
                             // standing in it, so say which half disagreed.
-                            clientSealDiagAt = Time.unscaledTime;
+                            roomsState.clientSealDiagAt = Time.unscaledTime;
                             LogBoth("client own-room seal: room=" + room.GetRoomName()
                                 + " netSealed=" + ((state.flags & 1) != 0)
                                 + " netEnemies=" + state.enemies

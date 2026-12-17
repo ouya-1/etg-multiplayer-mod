@@ -37,7 +37,63 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, BossFrame> incomingBossFrames = new Dictionary<int, BossFrame>();
         private readonly Dictionary<int, tk2dSprite> bossIntroSprites = new Dictionary<int, tk2dSprite>();
         private readonly Dictionary<int, tk2dSprite> bossIntroGuns = new Dictionary<int, tk2dSprite>();
-        private readonly Dictionary<int, ParticleSystem> bossIntroFeathers = new Dictionary<int, ParticleSystem>();
+        private sealed class BossesState
+        {
+            public readonly Dictionary<int, ParticleSystem> bossIntroFeathers = new Dictionary<int, ParticleSystem>();
+            public bool gullFeatherLogged;
+            public float bossGateClosedSeconds;
+            // 去抖诊断（纯计数，不改行为、不进断言）：闸门关闭帧数 与 其中真正触发释放的次数。
+            // 修复前二者逐帧相等（= 频闪）；修复后 `gateRescue` 应远小于 `gateFrames`。
+            public long bossGateClosedFrames, bossGateClosedRescues;
+            public int bossCameraLeaseFrames;
+            // Host gather caps frames at 12. The reset queue clones, and both
+            // coalescing and wrapping copy the inner bytes during broadcast.
+            public readonly byte[][] bossStatePackets = new byte[13][];
+            public readonly List<HealthHaver> bossScratchVisible = new List<HealthHaver>();
+            public readonly HashSet<int> bossScratchExtant = new HashSet<int>();
+            public readonly List<int> bossScratchIntroIds = new List<int>();
+            // ── #242 判据仪器（只读观测，不改任何行为）────────────────────────────
+            // 客机 boss 入场流程从未执行：历史 7 个 run、22+ 条 BOSS-ANIM 采样里 intro 恒为 0，
+            // 即 BeginClientBossIntro() 一次都没被调用过。唯一闸门是 TickBossSync 里那条
+            // room 判据（不满足就 continue ⇒ 永不设 running ⇒ 永不进入场流程）。
+            // 下面是**精确计数**（每帧每 Boss 累加，不抽样），打在 [diag] 行；
+            // 日志行本身是状态翻转 + 每秒一条的有界输出，只用来定位是哪一边对不上。
+            public long bossLoopFrames, bossLoopActorNull, bossLoopRoomOk, bossLoopRoomBad;
+            public bool bossRoomMatchKnown, bossRoomMatchLast;
+            public float bossRoomMatchLoggedAt = -100f;
+            public int bossRoomMatchLogs;
+            // Boss 本体动画采样点（对所有 boss 都采样；原来埋在 DrawBossIntroActors 的
+            // (frame.flags & 9) != 9 早退之后，只有 Gatling Gull 会被观测到）。
+            public readonly Dictionary<int, float> bossAnimSampleAt = new Dictionary<int, float>();
+            public long bossAnimSamples;
+            // #242：把 boss 副本从 ActorState.Inactive 推进到 Normal 的次数 / 清掉 IsGone 的次数。
+            public long bossReplicaAwakened, bossReplicaGoneCleared;
+            // #317：入场素材通道收据（只读计数，打在 [diag] 行；不改行为）。
+            //   主机：通用素材已发帧数/已发 Boss 数（每进程每 id 最多 1 条 BOSS-INTRO-MATERIAL）、
+            //         入场在跑但 sprite 缺失的记录数（纯防御路径，正常应由 :189 的 actor.sprite 过滤挡住）。
+            //   客机：入场在跑但本帧无素材的帧数/已记录 Boss 数（Meduzi 专属 clip 通道属预期，每入场 1 条）。
+            public long bossIntroMaterialFrames, bossIntroMaterialBosses;
+            public readonly HashSet<int> bossIntroDummyMissLogged = new HashSet<int>();
+            public long bossIntroMaterialUnavailableFrames, bossIntroMaterialUnavailableBosses;
+            public long bossIntroNoMaterialFrames, bossIntroNoMaterialBosses;
+            public float bossZoomWritten = -1f, bossZoomWrittenCurrent = -1f;
+            public int bossZoomWrites;
+            // 主机侧：frame.room 是从 `actor.ParentRoom.area.basePosition` 来的。若它不等于 actor 实际
+            // 所在房间或主机玩家所在房间，客户端的 room 闸门就永远不开（且主机侧看不出异常）。
+            public float bossHostRoomLoggedAt = -100f;
+            public int bossHostRoomLogs;
+            public float bossLoopLoggedAt = -100f;
+            public int bossLoopLogs;
+            public long bossBarNoFlag, bossBarNoHealth;
+            // #621：逐帧占比。`bossBarFramesWant` = 该有血条的帧（收到过带 bit1 的 boss 帧），
+            // `bossBarFramesLit` = 那一刻原生 bossController 真的亮着的帧。
+            // 只看「曾经 active=1」会把闪一下就灭也算通过，这两个数才回答「是否持续可见」。
+            public long bossBarFramesWant, bossBarFramesLit;
+            public float bossBarHostDiagAt = -99f;
+            public string bossBarDiagLast = "";
+        }
+
+        private readonly BossesState bossesState = new BossesState();
         // Gatling Gull's intro bursts feathers in native phase 11
         // ("awaken_feathered").  Clients replay the intro from the synced
         // animator sprite, so the sprites are right but the native burst never
@@ -49,7 +105,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, byte> bossIntroFlagsSeen = new Dictionary<int, byte>();
         private long gullFeatherBursts;
         private long gullFeatherReplaySkips;
-        private bool gullFeatherLogged;
         private readonly HashSet<int> shownBossPortraits = new HashSet<int>();
         private float bossSendTimer;
         private uint bossSequence;
@@ -60,10 +115,6 @@ namespace EtgMultiplayer
         // 闸门（`sessionStarted && CanCreateEnemyDummies()`）**连续**关闭的秒数，用于把“提前释放”
         // 去抖成“持续关闭才释放”（见 `TickBossSync` 开头的注释）。
         private const float BossGateClosedRescueSeconds = 3f;
-        private float bossGateClosedSeconds;
-        // 去抖诊断（纯计数，不改行为、不进断言）：闸门关闭帧数 与 其中真正触发释放的次数。
-        // 修复前二者逐帧相等（= 频闪）；修复后 `gateRescue` 应远小于 `gateFrames`。
-        private long bossGateClosedFrames, bossGateClosedRescues;
         private bool bossSavedPreventPausing;
         // #91：主机在战斗期用原生 `DemonWallController`/`DemonWallMovementBehavior` 锁住镜头
         // （`decompiled/DemonWallController.cs:51` 取锁、`:69-72` 的 OnDestroy 释放），客机副本
@@ -75,7 +126,6 @@ namespace EtgMultiplayer
         private bool bossCameraLeaseSavedManual;
         private Vector3 bossCameraLeaseSavedPosition;
         private Vector3 bossCameraLeaseAppliedPosition;
-        private int bossCameraLeaseFrames;
         // 最近一包 0x70 里主机那一位的读数（包级事实，见 `BossPacketFlagHostManualCamera`）。
         // 新鲜度沿用整条 Boss 帧通道的 3s 窗口：主机停发就等于这个事实不再成立。
         private bool bossHostManualCamera;
@@ -112,15 +162,11 @@ namespace EtgMultiplayer
                 if (current[i] != previous[i]) return false;
             return true;
         }
-
-        // Host gather caps frames at 12. The reset queue clones, and both
-        // coalescing and wrapping copy the inner bytes during broadcast.
-        private readonly byte[][] bossStatePackets = new byte[13][];
         private byte[] GetBossStatePacket(int count)
         {
-            byte[] packet = bossStatePackets[count];
+            byte[] packet = bossesState.bossStatePackets[count];
             if (packet == null)
-                bossStatePackets[count] = packet = new byte[12 + count * BossRecordSize];
+                bossesState.bossStatePackets[count] = packet = new byte[12 + count * BossRecordSize];
             packet[5] = 0; // Flags are ORed; every other byte is overwritten.
             return packet;
         }
@@ -135,37 +181,9 @@ namespace EtgMultiplayer
         // #317：入场素材字段契约违规计数（与其它坏帧分开；违规必须显式记录，见 BOSS-RX-REJECT INVALID）。
         private long bossRxIntroInvalid;
         private int bossRxIntroInvalidLogged;
-        private readonly List<HealthHaver> bossScratchVisible = new List<HealthHaver>();
         private List<long> bossScratchSignature = new List<long>(12);
-        private readonly HashSet<int> bossScratchExtant = new HashSet<int>();
-        private readonly List<int> bossScratchIntroIds = new List<int>();
-
-        // ── #242 判据仪器（只读观测，不改任何行为）────────────────────────────
-        // 客机 boss 入场流程从未执行：历史 7 个 run、22+ 条 BOSS-ANIM 采样里 intro 恒为 0，
-        // 即 BeginClientBossIntro() 一次都没被调用过。唯一闸门是 TickBossSync 里那条
-        // room 判据（不满足就 continue ⇒ 永不设 running ⇒ 永不进入场流程）。
-        // 下面是**精确计数**（每帧每 Boss 累加，不抽样），打在 [diag] 行；
-        // 日志行本身是状态翻转 + 每秒一条的有界输出，只用来定位是哪一边对不上。
-        private long bossLoopFrames, bossLoopActorNull, bossLoopRoomOk, bossLoopRoomBad;
-        private bool bossRoomMatchKnown, bossRoomMatchLast;
-        private float bossRoomMatchLoggedAt = -100f;
-        private int bossRoomMatchLogs;
-        // Boss 本体动画采样点（对所有 boss 都采样；原来埋在 DrawBossIntroActors 的
-        // (frame.flags & 9) != 9 早退之后，只有 Gatling Gull 会被观测到）。
-        private readonly Dictionary<int, float> bossAnimSampleAt = new Dictionary<int, float>();
-        private long bossAnimSamples;
-        // #242：把 boss 副本从 ActorState.Inactive 推进到 Normal 的次数 / 清掉 IsGone 的次数。
-        private long bossReplicaAwakened, bossReplicaGoneCleared;
-        // #317：入场素材通道收据（只读计数，打在 [diag] 行；不改行为）。
-        //   主机：通用素材已发帧数/已发 Boss 数（每进程每 id 最多 1 条 BOSS-INTRO-MATERIAL）、
-        //         入场在跑但 sprite 缺失的记录数（纯防御路径，正常应由 :189 的 actor.sprite 过滤挡住）。
-        //   客机：入场在跑但本帧无素材的帧数/已记录 Boss 数（Meduzi 专属 clip 通道属预期，每入场 1 条）。
-        private long bossIntroMaterialFrames, bossIntroMaterialBosses;
         private readonly HashSet<int> bossIntroMaterialLogged = new HashSet<int>();
-        private readonly HashSet<int> bossIntroDummyMissLogged = new HashSet<int>();
-        private long bossIntroMaterialUnavailableFrames, bossIntroMaterialUnavailableBosses;
         private readonly HashSet<int> bossIntroMaterialUnavailableLogged = new HashSet<int>();
-        private long bossIntroNoMaterialFrames, bossIntroNoMaterialBosses;
         private readonly HashSet<int> bossIntroNoMaterialLogged = new HashSet<int>();
         // #332：主机 BroadcastBossState 的逐具过滤分项（只读）。广播空帧表时，靠它定位是哪一
         // 条过滤条件把那一具挡在门外——否则客机侧只能看到 loop 冻结而无法归因。
@@ -221,16 +239,16 @@ namespace EtgMultiplayer
         {
             return "bossRx=acc:" + bossRxAccepted + "/stale:" + bossRxStale + "/bad:" + bossRxInvalid
                 + "/rootSkip:" + bossRootPinsSkipped
-                + "/gateFrames:" + bossGateClosedFrames + "/gateRescue:" + bossGateClosedRescues
+                + "/gateFrames:" + bossesState.bossGateClosedFrames + "/gateRescue:" + bossesState.bossGateClosedRescues
                 // #242 判据精确计数（不抽样）：boss 帧循环走到哪一步、room 判据真/假各多少帧。
-                + "/loop:" + bossLoopFrames + "/actorNull:" + bossLoopActorNull
-                + "/roomOk:" + bossLoopRoomOk + "/roomBad:" + bossLoopRoomBad
-                + "/animSamples:" + bossAnimSamples
-                + "/awake:" + bossReplicaAwakened + "/goneClr:" + bossReplicaGoneCleared
+                + "/loop:" + bossesState.bossLoopFrames + "/actorNull:" + bossesState.bossLoopActorNull
+                + "/roomOk:" + bossesState.bossLoopRoomOk + "/roomBad:" + bossesState.bossLoopRoomBad
+                + "/animSamples:" + bossesState.bossAnimSamples
+                + "/awake:" + bossesState.bossReplicaAwakened + "/goneClr:" + bossesState.bossReplicaGoneCleared
                 // #317：入场素材通道收据（只读；不改行为）。
-                + "/introMat:" + bossIntroMaterialFrames + "/" + bossIntroMaterialBosses
-                + "/introMatMiss:" + bossIntroMaterialUnavailableFrames + "/" + bossIntroMaterialUnavailableBosses
-                + "/introNoMat:" + bossIntroNoMaterialFrames + "/" + bossIntroNoMaterialBosses
+                + "/introMat:" + bossesState.bossIntroMaterialFrames + "/" + bossesState.bossIntroMaterialBosses
+                + "/introMatMiss:" + bossesState.bossIntroMaterialUnavailableFrames + "/" + bossesState.bossIntroMaterialUnavailableBosses
+                + "/introNoMat:" + bossesState.bossIntroNoMaterialFrames + "/" + bossesState.bossIntroNoMaterialBosses
                 + "/introBad:" + bossRxIntroInvalid
                 // #332：主机广播过滤分项（只读）。顺序与 :307 的筛法一致，前一项命中即计入并跳过。
                 + "/sendCand:" + bossSendCandidateFrames
@@ -582,9 +600,9 @@ namespace EtgMultiplayer
                     | (bodyRendererEnabled ? 4 : 0) | (gull != null ? 8 : 0));
                 // #621：bit1 是三个条件的合取，客机血条只看得到结果。分开记，
                 // 才能回答「主机自己那一条血条到底亮没亮、为什么没亮」。
-                if (verboseLogs && Time.unscaledTime - bossBarHostDiagAt >= 5f)
+                if (verboseLogs && Time.unscaledTime - bossesState.bossBarHostDiagAt >= 5f)
                 {
-                    bossBarHostDiagAt = Time.unscaledTime;
+                    bossesState.bossBarHostDiagAt = Time.unscaledTime;
                     LogBoth("BOSS-BAR-HOST id=" + entry.Key
                         + " ui=" + (ui != null ? 1 : 0)
                         + " active=" + (ui != null && ui.IsActive ? 1 : 0)
@@ -674,7 +692,7 @@ namespace EtgMultiplayer
                     if (dummySource && material.active) frame.flags |= BossIntroFlagDummySource;
                     // #93 诊断：本体关着却没找到替身时打一次，说明是「找不到」而不是「没置位」。
                     if (!dummySource && introSource != null && introSource.renderer != null
-                        && !introSource.renderer.enabled && bossIntroDummyMissLogged.Add(frame.id))
+                        && !introSource.renderer.enabled && bossesState.bossIntroDummyMissLogged.Add(frame.id))
                     {
                         // 找出"最接近"的候选：同 collection、或在播、或亮着的，各报一个，用来分辨
                         // 是「没有替身」还是「替身存在但条件没满足」。
@@ -982,18 +1000,18 @@ namespace EtgMultiplayer
                 if (clientBossIntro && !holdClientIntro && bossReceivedAt > 0f
                     && Time.unscaledTime - bossReceivedAt <= 3f)
                 {
-                    bossGateClosedRescues++;
+                    bossesState.bossGateClosedRescues++;
                     EndClientBossIntro();
                     return;
                 }
                 if (!holdClientIntro)
                 {
-                    bossGateClosedFrames++;
-                    bossGateClosedSeconds += dt;
-                    if (bossGateClosedSeconds >= BossGateClosedRescueSeconds)
+                    bossesState.bossGateClosedFrames++;
+                    bossesState.bossGateClosedSeconds += dt;
+                    if (bossesState.bossGateClosedSeconds >= BossGateClosedRescueSeconds)
                     {
                         // 越过阈值后每帧再调都是空操作（幂等），不额外加闩锁。
-                        bossGateClosedRescues++;
+                        bossesState.bossGateClosedRescues++;
                         EndClientBossIntro();
                         ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
                         if (bossPitTilesAppliedRoom != null)
@@ -1008,7 +1026,7 @@ namespace EtgMultiplayer
                 // 早退会让整段入场只写一次镜头；实测 run32/34 客机 local=(117.4,165.5) 已在
                 // boss 房，画面却整段停在走廊。放行到下面的客机分支，逐帧刷新镜头/动画/血条。
             }
-            else bossGateClosedSeconds = 0f;
+            else bossesState.bossGateClosedSeconds = 0f;
             if (!IsClient)
             {
                 TickHostBossSync(dt);
@@ -1020,22 +1038,22 @@ namespace EtgMultiplayer
             // 性能（v4 F.233）：客户端每帧都走这里；原来每帧 new 一个 List/StringBuilder/HashSet，
             // 外加末尾 `new List<int>(bossIntroSprites.Keys)` ⇒ 每帧 4 次托管分配（与有没有 Boss 无关）。
             // 改为复用本类的暂存容器，语义不变。
-            List<HealthHaver> visible = bossScratchVisible; visible.Clear();
+            List<HealthHaver> visible = bossesState.bossScratchVisible; visible.Clear();
             List<long> signature = bossScratchSignature; signature.Clear();
             BossFrame running = null;
             PortraitSlideSettings runningPortrait = null;
             // #317 E8：肖像相位不能再用 bit3 判 Gull（bit3 语义改后非 Gull 入场期也会置位）；
             // 用组件判定保持 Gull=12、其它=3 的既有行为。
             bool runningGull = false;
-            HashSet<int> extant = bossScratchExtant; extant.Clear();
+            HashSet<int> extant = bossesState.bossScratchExtant; extant.Clear();
             if (Time.unscaledTime - bossReceivedAt <= 3f)
                 foreach (BossFrame frame in bossFrames.Values)
                 {
-                    bossLoopFrames++;
+                    bossesState.bossLoopFrames++;
                     EnemyState state;
                     if (!enemyStates.TryGetValue(frame.id, out state) || state.actor == null)
                     {
-                        bossLoopActorNull++;
+                        bossesState.bossLoopActorNull++;
                         continue;
                     }
                     AIActor actor = state.actor;
@@ -1054,12 +1072,12 @@ namespace EtgMultiplayer
                         if (actor.State != AIActor.ActorState.Normal)
                         {
                             actor.State = AIActor.ActorState.Normal;
-                            bossReplicaAwakened++;
+                            bossesState.bossReplicaAwakened++;
                         }
                         if (actor.IsGone)
                         {
                             actor.IsGone = false;
-                            bossReplicaGoneCleared++;
+                            bossesState.bossReplicaGoneCleared++;
                         }
                     }
                     if (actor.sprite != null)
@@ -1121,7 +1139,7 @@ namespace EtgMultiplayer
                     // 坐标是否相等、玩家/房间是否为空），判据本身与跳出时机一律不变。
                     bool roomMatch = player != null && player.CurrentRoom != null
                         && player.CurrentRoom.area.basePosition == frame.room;
-                    if (roomMatch) bossLoopRoomOk++; else bossLoopRoomBad++;
+                    if (roomMatch) bossesState.bossLoopRoomOk++; else bossesState.bossLoopRoomBad++;
                     ReportBossRoomMatch(frame, player, roomMatch, actor);
                     if (!roomMatch) continue;
                     if ((frame.flags & 1) != 0)
@@ -1134,7 +1152,7 @@ namespace EtgMultiplayer
                     {
                         // #621：这一条是客机血条「无声消失」最可能的入口，分两项记，
                         // 免得把「主机没发血条位」和「replica 没有 HealthHaver」混成同一个数。
-                        if ((frame.flags & 2) == 0) bossBarNoFlag++; else bossBarNoHealth++;
+                        if ((frame.flags & 2) == 0) bossesState.bossBarNoFlag++; else bossesState.bossBarNoHealth++;
                         continue;
                     }
                     HealthHaver health = actor.healthHaver;
@@ -1148,7 +1166,7 @@ namespace EtgMultiplayer
             TickMeduziVisuals();
             if (bossIntroSprites.Count > 0)
             {
-                List<int> introIds = bossScratchIntroIds; introIds.Clear();
+                List<int> introIds = bossesState.bossScratchIntroIds; introIds.Clear();
                 foreach (int id in bossIntroSprites.Keys) introIds.Add(id);
                 for (int i = 0; i < introIds.Count; i++)
                     if (!extant.Contains(introIds[i])) DestroyBossIntroActors(introIds[i]);
@@ -1184,7 +1202,7 @@ namespace EtgMultiplayer
             else EndClientBossIntro();
             if (clientBossIntro)
             {
-                foreach (ParticleSystem system in bossIntroFeathers.Values)
+                foreach (ParticleSystem system in bossesState.bossIntroFeathers.Values)
                     if (system != null) system.Simulate(dt, true, false);
                 // 原生用 `realDeltaTime` 手动泵入场动画器（decompiled/GatlingGullIntroDoer.cs:354-357），
                 // 客机入场期间时间缩放为 0，必须走未缩放增量（函数内部自取）。
@@ -1199,16 +1217,14 @@ namespace EtgMultiplayer
         // 逐帧打会刷屏，而这一条要回答的只是「客机到底把什么值写进了镜头」。
         private void ReportBossZoomWrite(int id, float target, float current)
         {
-            if (bossZoomWritten == target && bossZoomWrittenCurrent == current) return;
-            if (bossZoomWrites >= 32) return;
-            bossZoomWritten = target; bossZoomWrittenCurrent = current;
-            bossZoomWrites++;
+            if (bossesState.bossZoomWritten == target && bossesState.bossZoomWrittenCurrent == current) return;
+            if (bossesState.bossZoomWrites >= 32) return;
+            bossesState.bossZoomWritten = target; bossesState.bossZoomWrittenCurrent = current;
+            bossesState.bossZoomWrites++;
             LogBoth("BOSS-ZOOM-WRITE id=" + id + " target=" + target.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " current=" + current.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " now=" + (Time.unscaledTime - bossReceivedAt).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         }
-        private float bossZoomWritten = -1f, bossZoomWrittenCurrent = -1f;
-        private int bossZoomWrites;
 
         private void DrawBossIntroActors(BossFrame frame, AIActor actor)
         {
@@ -1290,9 +1306,9 @@ namespace EtgMultiplayer
         // #317：主机侧首次为某个 Boss 发通用入场素材（每进程每 id 最多 1 条；帧数走 [diag] introMat 精确计数）。
         private void RecordBossIntroMaterialSent(BossFrame frame, AIActor actor)
         {
-            bossIntroMaterialFrames++;
+            bossesState.bossIntroMaterialFrames++;
             if (!bossIntroMaterialLogged.Add(frame.id)) return;
-            bossIntroMaterialBosses++;
+            bossesState.bossIntroMaterialBosses++;
             LogBoth("BOSS-INTRO-MATERIAL id=" + frame.id + " sprite=" + frame.introSprite
                 + " phase=" + frame.phase + " flags=" + frame.flags
                 + " height=" + frame.introHeight.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
@@ -1304,9 +1320,9 @@ namespace EtgMultiplayer
         // 显式记录（不静默跳过），与客机侧的 BOSS-INTRO-NOMAT 对称。
         private void RecordBossIntroMaterialUnavailable(BossFrame frame)
         {
-            bossIntroMaterialUnavailableFrames++;
+            bossesState.bossIntroMaterialUnavailableFrames++;
             if (!bossIntroMaterialUnavailableLogged.Add(frame.id)) return;
-            bossIntroMaterialUnavailableBosses++;
+            bossesState.bossIntroMaterialUnavailableBosses++;
             LogBoth("BOSS-INTRO-NOMAT host id=" + frame.id + " flags=" + frame.flags
                 + " phase=" + frame.phase + " reason=sprite-missing");
         }
@@ -1316,9 +1332,9 @@ namespace EtgMultiplayer
         // 帧数走 [diag] introNoMat 的精确计数，所以同一入场内多次无素材帧不会刷屏。
         private void RecordBossIntroMaterialMissing(BossFrame frame, AIActor actor)
         {
-            bossIntroNoMaterialFrames++;
+            bossesState.bossIntroNoMaterialFrames++;
             if (!bossIntroNoMaterialLogged.Add(frame.id)) return;
-            bossIntroNoMaterialBosses++;
+            bossesState.bossIntroNoMaterialBosses++;
             string reason = "no-material";
             if (actor != null && actor.GetComponent<MeduziIntroDoer>() != null) reason = "dedicated-meduzi-clip";
             LogBoth("BOSS-INTRO-NOMAT id=" + frame.id + " flags=" + frame.flags + " phase=" + frame.phase
@@ -1330,14 +1346,14 @@ namespace EtgMultiplayer
         private void ReportBossRoomMatch(BossFrame frame, PlayerController player, bool match, AIActor actor)
         {
             if (!verboseLogs) return;
-            if (bossRoomMatchLogs >= 200) return;
+            if (bossesState.bossRoomMatchLogs >= 200) return;
             float now = Time.unscaledTime;
-            bool flipped = bossRoomMatchKnown && match != bossRoomMatchLast;
-            if (bossRoomMatchKnown && !flipped && now - bossRoomMatchLoggedAt < 1f) return;
-            bossRoomMatchKnown = true;
-            bossRoomMatchLast = match;
-            bossRoomMatchLoggedAt = now;
-            bossRoomMatchLogs++;
+            bool flipped = bossesState.bossRoomMatchKnown && match != bossesState.bossRoomMatchLast;
+            if (bossesState.bossRoomMatchKnown && !flipped && now - bossesState.bossRoomMatchLoggedAt < 1f) return;
+            bossesState.bossRoomMatchKnown = true;
+            bossesState.bossRoomMatchLast = match;
+            bossesState.bossRoomMatchLoggedAt = now;
+            bossesState.bossRoomMatchLogs++;
             string playerRoom = "null";
             if (player != null && player.CurrentRoom != null)
             {
@@ -1380,18 +1396,13 @@ namespace EtgMultiplayer
             return "null";
         }
 
-        // 主机侧：frame.room 是从 `actor.ParentRoom.area.basePosition` 来的。若它不等于 actor 实际
-        // 所在房间或主机玩家所在房间，客户端的 room 闸门就永远不开（且主机侧看不出异常）。
-        private float bossHostRoomLoggedAt = -100f;
-        private int bossHostRoomLogs;
-
         private void ReportBossHostRoom(AIActor actor, BossFrame frame)
         {
             if (!verboseLogs) return;
             float now = Time.unscaledTime;
-            if (now - bossHostRoomLoggedAt < 1f || bossHostRoomLogs >= 400) return;
-            bossHostRoomLoggedAt = now;
-            bossHostRoomLogs++;
+            if (now - bossesState.bossHostRoomLoggedAt < 1f || bossesState.bossHostRoomLogs >= 400) return;
+            bossesState.bossHostRoomLoggedAt = now;
+            bossesState.bossHostRoomLogs++;
             string posRoom = "null";
             try
             {
@@ -1443,17 +1454,17 @@ namespace EtgMultiplayer
         {
             if (!verboseLogs) return;
             float now = Time.unscaledTime;
-            if (now - bossLoopLoggedAt < 1f) return;
-            bossLoopLoggedAt = now;
-            if (bossLoopLogs++ >= 300) return;
+            if (now - bossesState.bossLoopLoggedAt < 1f) return;
+            bossesState.bossLoopLoggedAt = now;
+            if (bossesState.bossLoopLogs++ >= 300) return;
             string playerRoom = "null";
             if (player != null && player.CurrentRoom != null)
             {
                 IntVector2 p = player.CurrentRoom.area.basePosition;
                 playerRoom = "(" + p.x + "," + p.y + ")";
             }
-            LogBoth("BOSS-LOOP frames=" + bossLoopFrames + " actorNull=" + bossLoopActorNull
-                + " roomOk=" + bossLoopRoomOk + " roomBad=" + bossLoopRoomBad
+            LogBoth("BOSS-LOOP frames=" + bossesState.bossLoopFrames + " actorNull=" + bossesState.bossLoopActorNull
+                + " roomOk=" + bossesState.bossLoopRoomOk + " roomBad=" + bossesState.bossLoopRoomBad
                 + " extant=" + extantCount + " running=" + (running != null ? 1 : 0)
                 + " intro=" + (clientBossIntro ? 1 : 0)
                 + " player.Room=" + playerRoom
@@ -1474,10 +1485,10 @@ namespace EtgMultiplayer
             if (!verboseLogs) return;
             float now = Time.unscaledTime;
             float last;
-            if (bossAnimSampleAt.TryGetValue(frame.id, out last) && now - last < 1f) return;
-            if (bossAnimSampleAt.Count > 64) bossAnimSampleAt.Clear();
-            bossAnimSampleAt[frame.id] = now;
-            if (bossAnimSamples++ >= 1200) return;
+            if (bossesState.bossAnimSampleAt.TryGetValue(frame.id, out last) && now - last < 1f) return;
+            if (bossesState.bossAnimSampleAt.Count > 64) bossesState.bossAnimSampleAt.Clear();
+            bossesState.bossAnimSampleAt[frame.id] = now;
+            if (bossesState.bossAnimSamples++ >= 1200) return;
             tk2dSpriteAnimator anim = actor.spriteAnimator;
             // #242：客机到底在画什么。boss 在入场期分三层：本体（host 侧隐藏）、入场替身
             // （host 侧由独立的 gullAnimator 逐帧画，客户端由 DrawBossIntroActors 按 10Hz 复制），
@@ -1531,9 +1542,6 @@ namespace EtgMultiplayer
                 + " phase=" + frame.phase);
         }
 
-        private float bossLoopLoggedAt = -100f;
-        private int bossLoopLogs;
-
         // The phase is only tracked while the intro actually runs, so a later
         // intro (e.g. after a reconnect) starts from a clean entry.
         private void TrackGullFeatherPhase(BossFrame frame, AIActor actor)
@@ -1567,7 +1575,7 @@ namespace EtgMultiplayer
             {
                 // Native Gull advances this system explicitly while the intro
                 // pauses scaled time. Play alone leaves client feathers frozen.
-                bossIntroFeathers[id] = system;
+                bossesState.bossIntroFeathers[id] = system;
                 system.Play();
             }
             if (gull.feathersDebris != null)
@@ -1589,9 +1597,9 @@ namespace EtgMultiplayer
             if (gm != null && gm.MainCameraController != null && gull.featherShakeSettings != null)
                 gm.MainCameraController.DoScreenShake(gull.featherShakeSettings, null);
             gullFeatherBursts++;
-            if (!gullFeatherLogged)
+            if (!bossesState.gullFeatherLogged)
             {
-                gullFeatherLogged = true;
+                bossesState.gullFeatherLogged = true;
                 LogBoth("gull intro feather burst replayed on this process");
             }
         }
@@ -1601,11 +1609,11 @@ namespace EtgMultiplayer
             if (bossIntroSprites.TryGetValue(id, out sprite) && sprite != null) UnityEngine.Object.Destroy(sprite.gameObject);
             if (bossIntroGuns.TryGetValue(id, out sprite) && sprite != null) UnityEngine.Object.Destroy(sprite.gameObject);
             ParticleSystem feathers;
-            if (bossIntroFeathers.TryGetValue(id, out feathers) && feathers != null)
+            if (bossesState.bossIntroFeathers.TryGetValue(id, out feathers) && feathers != null)
                 UnityEngine.Object.Destroy(feathers.gameObject);
             bossIntroSprites.Remove(id);
             bossIntroGuns.Remove(id);
-            bossIntroFeathers.Remove(id);
+            bossesState.bossIntroFeathers.Remove(id);
             // #80：取消勾选 bit3/bit0 的那一帧就是原生相位 14 的 Destroy 点（decompiled/GatlingGullIntroDoer.cs:563）。
             FinishGullIntroPresentation(id);
         }
@@ -1834,7 +1842,7 @@ namespace EtgMultiplayer
             row.spriteId = sprite.spriteId;
             tk2dSprite gun;
             row.gunSpriteId = bossIntroGuns.TryGetValue(bossId, out gun) && gun != null ? gun.spriteId : -1;
-            row.featherCount = bossIntroFeathers.ContainsKey(bossId) ? 1 : 0;
+            row.featherCount = bossesState.bossIntroFeathers.ContainsKey(bossId) ? 1 : 0;
             BossFrame frame;
             row.phase = bossFrames.TryGetValue(bossId, out frame) ? (int)frame.phase : -1;
             row.rendererReadable = sprite.renderer != null;
@@ -2082,13 +2090,13 @@ namespace EtgMultiplayer
                     bossCameraLeaseApplied = true;
                     bossCameraLeaseSavedManual = camera.ManualControl;
                     bossCameraLeaseSavedPosition = camera.OverridePosition;
-                    bossCameraLeaseFrames = 0;
+                    bossesState.bossCameraLeaseFrames = 0;
                     camera.StopTrackingPlayer();
                     camera.SetManualControl(true, false);
                 }
                 camera.OverridePosition = frame.camera.ToVector3ZUp(-10f);
                 bossCameraLeaseAppliedPosition = camera.OverridePosition;
-                bossCameraLeaseFrames++;
+                bossesState.bossCameraLeaseFrames++;
                 return;
             }
             if (!bossCameraLeaseApplied) return;
@@ -2133,7 +2141,7 @@ namespace EtgMultiplayer
                     camera.SetManualControl(bossCameraLeaseSavedManual, false);
                 if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
             }
-            LogBoth("BOSS-CAMERA-LEASE release frames=" + bossCameraLeaseFrames
+            LogBoth("BOSS-CAMERA-LEASE release frames=" + bossesState.bossCameraLeaseFrames
                 + " restored=" + (deathViewOwns ? (bossCameraLeaseSavedManual ? 1 : 0) : 0));
         }
 
@@ -2142,11 +2150,6 @@ namespace EtgMultiplayer
         // 光看结果分不清停在哪一步。按「变化时各打一条」记录：进入次数、注册/注销次数，
         // 以及三个 bossController 的 IsActive —— 后者是原生真正决定画不画血条的量。
         private long bossBarUpdates, bossBarRegisters, bossBarDeregisters, bossBarClears;
-        private long bossBarNoFlag, bossBarNoHealth;
-        // #621：逐帧占比。`bossBarFramesWant` = 该有血条的帧（收到过带 bit1 的 boss 帧），
-        // `bossBarFramesLit` = 那一刻原生 bossController 真的亮着的帧。
-        // 只看「曾经 active=1」会把闪一下就灭也算通过，这两个数才回答「是否持续可见」。
-        private long bossBarFramesWant, bossBarFramesLit;
 
         internal static bool IsAnyBossBarActive(bool primary, bool secondary, bool side)
         {
@@ -2170,10 +2173,8 @@ namespace EtgMultiplayer
                 ui.bossController != null && ui.bossController.IsActive,
                 ui.bossController2 != null && ui.bossController2.IsActive,
                 ui.bossControllerSide != null && ui.bossControllerSide.IsActive);
-            AccumulateBossBarFrames(visibleCount, anyActive, ref bossBarFramesWant, ref bossBarFramesLit);
+            AccumulateBossBarFrames(visibleCount, anyActive, ref bossesState.bossBarFramesWant, ref bossesState.bossBarFramesLit);
         }
-        private float bossBarHostDiagAt = -99f;
-        private string bossBarDiagLast = "";
         private static readonly FieldInfo BossBarHealthHaversField =
             AccessTools.Field(typeof(GameUIBossHealthController), "m_healthHavers");
         private static readonly FieldInfo BossBarActiveField =
@@ -2187,12 +2188,12 @@ namespace EtgMultiplayer
                     + (ui.bossController2 != null && ui.bossController2.IsActive ? 1 : 0) + "/"
                     + (ui.bossControllerSide != null && ui.bossControllerSide.IsActive ? 1 : 0))
                 + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
-                + " skipNoFlag=" + bossBarNoFlag + " skipNoHealth=" + bossBarNoHealth
+                + " skipNoFlag=" + bossesState.bossBarNoFlag + " skipNoHealth=" + bossesState.bossBarNoHealth
                 + " hp=" + BossBarDiagHealth()
                 + " ctrl=" + BossBarDiagController(ui == null ? null : ui.bossController)
-                + " lit=" + bossBarFramesLit + "/" + bossBarFramesWant;
-            if (now == bossBarDiagLast) return;
-            bossBarDiagLast = now;
+                + " lit=" + bossesState.bossBarFramesLit + "/" + bossesState.bossBarFramesWant;
+            if (now == bossesState.bossBarDiagLast) return;
+            bossesState.bossBarDiagLast = now;
             LogBoth("BOSS-BAR " + now);
         }
 

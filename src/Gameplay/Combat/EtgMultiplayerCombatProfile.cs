@@ -13,16 +13,21 @@ namespace EtgMultiplayer
 
         private static readonly string[] CombatProfileNames =
             { "core", "consumablesHud", "deathSummary", "projectiles", "playerShots", "playerMeshes", "rockets", "bossPresentation", "telegraphs" };
-        private readonly double[] combatProfileFrame = new double[(int)CombatProfilePart.Count];
-        private readonly double[] combatProfileTotal = new double[(int)CombatProfilePart.Count];
-        private readonly double[] combatProfileMax = new double[(int)CombatProfilePart.Count];
-        private readonly long[] combatProfileCount = new long[(int)CombatProfilePart.Count];
-        private readonly int[] combatProfilePeakFrame = new int[(int)CombatProfilePart.Count];
-        private long combatProfileMark;
+        private sealed class CombatProfileState
+        {
+            public readonly double[] combatProfileFrame = new double[(int)CombatProfilePart.Count];
+            public readonly double[] combatProfileTotal = new double[(int)CombatProfilePart.Count];
+            public readonly double[] combatProfileMax = new double[(int)CombatProfilePart.Count];
+            public readonly long[] combatProfileCount = new long[(int)CombatProfilePart.Count];
+            public readonly int[] combatProfilePeakFrame = new int[(int)CombatProfilePart.Count];
+            public long combatProfileMark;
+        }
+
+        private readonly CombatProfileState combatProfileState = new CombatProfileState();
 
         private void ProfileCombatBegin()
         {
-            if (profileEnabled) combatProfileMark = profileClock.ElapsedTicks;
+            if (profileEnabled) combatProfileState.combatProfileMark = profileClock.ElapsedTicks;
         }
 
         // Nested measurements never enter ProfileMark or perfFramePluginMs:
@@ -31,22 +36,22 @@ namespace EtgMultiplayer
         {
             if (!profileEnabled) return;
             long now = profileClock.ElapsedTicks;
-            double ms = ProfileSeconds(now - combatProfileMark) * 1000.0;
-            combatProfileMark = now;
+            double ms = ProfileSeconds(now - combatProfileState.combatProfileMark) * 1000.0;
+            combatProfileState.combatProfileMark = now;
             int i = (int)part;
-            combatProfileFrame[i] += ms;
-            combatProfileTotal[i] += ms;
-            combatProfileCount[i]++;
-            if (ms > combatProfileMax[i])
+            combatProfileState.combatProfileFrame[i] += ms;
+            combatProfileState.combatProfileTotal[i] += ms;
+            combatProfileState.combatProfileCount[i]++;
+            if (ms > combatProfileState.combatProfileMax[i])
             {
-                combatProfileMax[i] = ms;
-                combatProfilePeakFrame[i] = UnityEngine.Time.frameCount;
+                combatProfileState.combatProfileMax[i] = ms;
+                combatProfileState.combatProfilePeakFrame[i] = UnityEngine.Time.frameCount;
             }
         }
 
         private void ClearCombatProfileFrame()
         {
-            Array.Clear(combatProfileFrame, 0, combatProfileFrame.Length);
+            Array.Clear(combatProfileState.combatProfileFrame, 0, combatProfileState.combatProfileFrame.Length);
         }
 
         private string CombatProfileFrameDetails()
@@ -54,7 +59,7 @@ namespace EtgMultiplayer
             StringBuilder text = new StringBuilder();
             for (int i = 0; i < CombatProfileNames.Length; i++)
                 text.Append(' ').Append(CombatProfileNames[i]).Append('=')
-                    .Append(combatProfileFrame[i].ToString("0.000", CultureInfo.InvariantCulture)).Append("ms");
+                    .Append(combatProfileState.combatProfileFrame[i].ToString("0.000", CultureInfo.InvariantCulture)).Append("ms");
             return text.ToString();
         }
 
@@ -64,34 +69,34 @@ namespace EtgMultiplayer
             StringBuilder packed = null;
             for (int i = 0; i < CombatProfileNames.Length; i++)
             {
-                if (combatProfileCount[i] <= 0) continue;
-                string total = combatProfileTotal[i].ToString("0.000", CultureInfo.InvariantCulture);
-                string max = combatProfileMax[i].ToString("0.000", CultureInfo.InvariantCulture);
+                if (combatProfileState.combatProfileCount[i] <= 0) continue;
+                string total = combatProfileState.combatProfileTotal[i].ToString("0.000", CultureInfo.InvariantCulture);
+                string max = combatProfileState.combatProfileMax[i].ToString("0.000", CultureInfo.InvariantCulture);
                 if (detailed)
                 {
                     LogBoth("PROFILE   combat-part=" + CombatProfileNames[i]
-                        + " n=" + combatProfileCount[i]
+                        + " n=" + combatProfileState.combatProfileCount[i]
                         + " total=" + total + "ms"
                         + " max=" + max + "ms"
-                        + " peakFrame=" + combatProfilePeakFrame[i]);
+                        + " peakFrame=" + combatProfileState.combatProfilePeakFrame[i]);
                     continue;
                 }
                 if (packed == null)
                     packed = new StringBuilder("PROFILE   combat-parts(name,n,totalMs,maxMs,peakFrame):");
                 packed.Append(' ').Append(CombatProfileNames[i]).Append(',')
-                    .Append(combatProfileCount[i].ToString(CultureInfo.InvariantCulture)).Append(',')
+                    .Append(combatProfileState.combatProfileCount[i].ToString(CultureInfo.InvariantCulture)).Append(',')
                     .Append(total).Append(',').Append(max).Append(',')
-                    .Append(combatProfilePeakFrame[i].ToString(CultureInfo.InvariantCulture));
+                    .Append(combatProfileState.combatProfilePeakFrame[i].ToString(CultureInfo.InvariantCulture));
             }
             if (packed != null) LogBoth(packed.ToString());
         }
 
         private void ResetCombatProfileWindow()
         {
-            Array.Clear(combatProfileTotal, 0, combatProfileTotal.Length);
-            Array.Clear(combatProfileMax, 0, combatProfileMax.Length);
-            Array.Clear(combatProfileCount, 0, combatProfileCount.Length);
-            Array.Clear(combatProfilePeakFrame, 0, combatProfilePeakFrame.Length);
+            Array.Clear(combatProfileState.combatProfileTotal, 0, combatProfileState.combatProfileTotal.Length);
+            Array.Clear(combatProfileState.combatProfileMax, 0, combatProfileState.combatProfileMax.Length);
+            Array.Clear(combatProfileState.combatProfileCount, 0, combatProfileState.combatProfileCount.Length);
+            Array.Clear(combatProfileState.combatProfilePeakFrame, 0, combatProfileState.combatProfilePeakFrame.Length);
         }
     }
 }

@@ -48,11 +48,16 @@ namespace EtgMultiplayer
         // timeline this build really has - the body's `FreezeOnDeath.shatterVfx` - so it is spawned here
         // on the receiving end and counted, with the two reasons it could not be.
         private long deathShatterVfxSpawned, deathShatterVfxMissing;
-        // R10/R11（§11.86）：死亡粒子那两条通道各自的"真的做了 / 为什么没做"。
-        private long deathEffectSpawned, deathEffectMissing;
-        private long deathEmberBursts, deathEmberBurstsSkipped;
-        // 仅保留旧 FourPlayerLifecycleScenario 反射字段；不作为现役原生 Trigger stream 的验收证据。
-        private long deathExplosionFlagsSeen, deathExplosionVfxSpawned, deathExplosionVfxMissing;
+        private sealed class DeathFxState
+        {
+            // R10/R11（§11.86）：死亡粒子那两条通道各自的"真的做了 / 为什么没做"。
+            public long deathEffectSpawned, deathEffectMissing;
+            public long deathEmberBursts, deathEmberBurstsSkipped;
+            // 仅保留旧 FourPlayerLifecycleScenario 反射字段；不作为现役原生 Trigger stream 的验收证据。
+            public long deathExplosionFlagsSeen, deathExplosionVfxSpawned, deathExplosionVfxMissing;
+        }
+
+        private readonly DeathFxState deathFxState = new DeathFxState();
         private string deathLastVariantVfx = "none";
         // R10.3 (plan 13.5 dissolve row): the shader timeline the receiving end really ran, its endpoint,
         // and the two reasons it could not run it.  `lastValue` is kept because the body itself is gone by
@@ -198,37 +203,37 @@ namespace EtgMultiplayer
         // 位置与方向由本端自己的 `UnityEngine.Random` 决定，所以不是逐像素一致（原生本身就是随机的）。
         private void PresentDeathParticles(AIActor actor, EnemyDeathDescriptor? descriptor)
         {
-            if (actor == null) { deathEffectMissing++; return; }
+            if (actor == null) { deathFxState.deathEffectMissing++; return; }
             try
             {
                 if (actor.healthHaver != null && actor.healthHaver.deathEffect != null)
                 {
                     SpawnManager.SpawnVFX(actor.healthHaver.deathEffect, actor.transform.position,
                         Quaternion.identity);
-                    deathEffectSpawned++;
+                    deathFxState.deathEffectSpawned++;
                 }
-                else deathEffectMissing++;
+                else deathFxState.deathEffectMissing++;
             }
-            catch (Exception) { deathEffectMissing++; }
+            catch (Exception) { deathFxState.deathEffectMissing++; }
             // 燃烧死亡的火星爆发：描述符里的状态字节说这一具死的时候在烧（权威端那条链真的跑过
             // `DestroyFlames`），这里按同一公式补一次。
             bool burning = descriptor.HasValue
                 && (descriptor.Value.causeFlags & EnemyDeathProfiles.StatusBurning) != 0;
             if (!burning || GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.HIGH)
-            { deathEmberBurstsSkipped++; return; }
+            { deathFxState.deathEmberBurstsSkipped++; return; }
             try
             {
                 SpeculativeRigidbody body = actor.specRigidbody;
-                if (body == null || body.HitboxPixelCollider == null) { deathEmberBurstsSkipped++; return; }
+                if (body == null || body.HitboxPixelCollider == null) { deathFxState.deathEmberBurstsSkipped++; return; }
                 Vector2 bottomLeft = body.HitboxPixelCollider.UnitBottomLeft;
                 Vector2 topRight = body.HitboxPixelCollider.UnitTopRight;
                 float area = (topRight.x - bottomLeft.x) * (topRight.y - bottomLeft.y);
                 GlobalSparksDoer.DoRandomParticleBurst(Mathf.Max(1, (int)(75f * area)), bottomLeft,
                     topRight, new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
                     GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
-                deathEmberBursts++;
+                deathFxState.deathEmberBursts++;
             }
-            catch (Exception) { deathEmberBurstsSkipped++; }
+            catch (Exception) { deathFxState.deathEmberBurstsSkipped++; }
         }
 
         // Runs the native death clip on the (frozen but still renderable)

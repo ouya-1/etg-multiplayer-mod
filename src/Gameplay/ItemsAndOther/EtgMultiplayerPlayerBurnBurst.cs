@@ -56,15 +56,22 @@ namespace EtgMultiplayer
 
         private readonly Queue<PlayerBurnBurstPending> playerBurnBurstQueue
             = new Queue<PlayerBurnBurstPending>();
-        private readonly Dictionary<int, PlayerVfxWindow> playerBurnBurstSeen = new Dictionary<int, PlayerVfxWindow>();
-        private readonly HashSet<PeerHandle> playerBurnBurstBlockedTargets = new HashSet<PeerHandle>();
-        private float playerBurnBurstWakeAt;
-        private uint playerBurnBurstNextEventId;
-        private long playerBurnBurstCaptured, playerBurnBurstMismatch, playerBurnBurstQueueFull;
-        private long playerBurnBurstSent, playerBurnBurstSendFailed, playerBurnBurstSendNotConnected;
-        private long playerBurnBurstExpired;
-        private long playerBurnBurstReceived, playerBurnBurstReplayed, playerBurnBurstRejected;
-        private long playerBurnBurstOwnSlot, playerBurnBurstReplayFailures, playerBurnBurstLogLines;
+        private sealed class PlayerBurnBurstDisplayState
+        {
+            internal readonly Dictionary<int, PlayerVfxWindow> playerBurnBurstSeen = new Dictionary<int, PlayerVfxWindow>();
+            internal readonly HashSet<PeerHandle> playerBurnBurstBlockedTargets = new HashSet<PeerHandle>();
+            internal float playerBurnBurstWakeAt;
+            internal uint playerBurnBurstNextEventId;
+            internal long playerBurnBurstCaptured, playerBurnBurstMismatch, playerBurnBurstQueueFull;
+            internal long playerBurnBurstSent, playerBurnBurstSendFailed, playerBurnBurstSendNotConnected;
+            internal long playerBurnBurstExpired;
+            internal long playerBurnBurstReceived, playerBurnBurstRejected;
+            internal long playerBurnBurstLogLines;
+        }
+
+        private readonly PlayerBurnBurstDisplayState playerBurnBurstDisplayState = new PlayerBurnBurstDisplayState();
+        private long playerBurnBurstReplayed;
+        private long playerBurnBurstOwnSlot, playerBurnBurstReplayFailures;
         private long playerBurnBurstDuplicate;
         private static bool playerBurnBurstHooksReady;
         // `LateUpdate` 的 prefix 写入、`DoRadialParticleBurst` 的 prefix 读走后立刻清空。
@@ -146,16 +153,16 @@ namespace EtgMultiplayer
                 || !startColor.HasValue || startColor.Value != Color.red
                 || systemType != GlobalSparksDoer.SparksType.SPARKS_ADDITIVE_DEFAULT)
             {
-                playerBurnBurstMismatch++;
+                playerBurnBurstDisplayState.playerBurnBurstMismatch++;
                 return;
             }
             PlayerBurnBurstWire.Record record;
-            record.eventId = ++playerBurnBurstNextEventId;
+            record.eventId = ++playerBurnBurstDisplayState.playerBurnBurstNextEventId;
             record.minX = min.x; record.minY = min.y; record.minZ = min.z;
             record.maxX = max.x; record.maxY = max.y; record.maxZ = max.z;
-            if (!PlayerBurnBurstWire.ValidRecord(record)) { playerBurnBurstMismatch++; return; }
+            if (!PlayerBurnBurstWire.ValidRecord(record)) { playerBurnBurstDisplayState.playerBurnBurstMismatch++; return; }
             EnqueuePlayerBurnBurst((byte)LocalPlayerBurnBurstSlot(), LocalOriginBinding(), record);
-            playerBurnBurstCaptured++;
+            playerBurnBurstDisplayState.playerBurnBurstCaptured++;
             PlayerBurnBurstLog("capture slot=" + LocalPlayerBurnBurstSlot() + " id=" + record.eventId
                 + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
                 + " max=" + record.maxX.ToString("0.000") + "," + record.maxY.ToString("0.000"));
@@ -176,7 +183,7 @@ namespace EtgMultiplayer
             };
             if (pending.packet == null)
             {
-                playerBurnBurstSendFailed++;
+                playerBurnBurstDisplayState.playerBurnBurstSendFailed++;
                 return;
             }
             if (IsClient)
@@ -192,16 +199,16 @@ namespace EtgMultiplayer
                         pending.targets.Add(new PlayerBurnBurstTarget { Key = pair.Key, Value = pair.Value });
             if (pending.targets.Count == 0)
             {
-                playerBurnBurstSendNotConnected++;
+                playerBurnBurstDisplayState.playerBurnBurstSendNotConnected++;
                 return;
             }
             if (playerBurnBurstQueue.Count >= PlayerBurnBurstQueueLimit)
             {
                 playerBurnBurstQueue.Dequeue();
-                playerBurnBurstQueueFull++;
+                playerBurnBurstDisplayState.playerBurnBurstQueueFull++;
             }
             playerBurnBurstQueue.Enqueue(pending);
-            playerBurnBurstWakeAt = 0f;
+            playerBurnBurstDisplayState.playerBurnBurstWakeAt = 0f;
         }
 
         private void TickPlayerBurnBurst()
@@ -210,22 +217,22 @@ namespace EtgMultiplayer
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || (IsClient && (mySlot <= 0 || !HasManualPeer)))
             {
-                playerBurnBurstSendNotConnected += playerBurnBurstQueue.Count;
+                playerBurnBurstDisplayState.playerBurnBurstSendNotConnected += playerBurnBurstQueue.Count;
                 playerBurnBurstQueue.Clear();
                 return;
             }
             float now = Time.unscaledTime;
-            if (now < playerBurnBurstWakeAt) return;
+            if (now < playerBurnBurstDisplayState.playerBurnBurstWakeAt) return;
             while (playerBurnBurstQueue.Count > 0 && playerBurnBurstQueue.Peek().expiresAt <= now)
             {
                 playerBurnBurstQueue.Dequeue();
-                playerBurnBurstExpired++;
+                playerBurnBurstDisplayState.playerBurnBurstExpired++;
             }
             if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted
                 && gunSoulReset.frame.phase < 3) return;
             int count = playerBurnBurstQueue.Count;
             float wakeAt = float.MaxValue;
-            HashSet<PeerHandle> blockedTargets = playerBurnBurstBlockedTargets;
+            HashSet<PeerHandle> blockedTargets = playerBurnBurstDisplayState.playerBurnBurstBlockedTargets;
             blockedTargets.Clear();
             for (int queued = 0; queued < count; queued++)
             {
@@ -237,7 +244,7 @@ namespace EtgMultiplayer
                     if (!peers.TryGetValue(target, out peer) || !ReferenceEquals(peer, pending.targets[index].Value)
                         || (!IsClient && (peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout)))
                     {
-                        playerBurnBurstSendNotConnected++;
+                        playerBurnBurstDisplayState.playerBurnBurstSendNotConnected++;
                         pending.targets.RemoveAt(index);
                         continue;
                     }
@@ -255,11 +262,11 @@ namespace EtgMultiplayer
                             (ushort)(IsClient ? myFloor : hostFloorCounter), pending.binding, target);
                         if (result == SendResult.Sent || result == SendResult.BufferConsumed)
                         {
-                            playerBurnBurstSent++;
+                            playerBurnBurstDisplayState.playerBurnBurstSent++;
                             pending.targets.RemoveAt(index);
                             continue;
                         }
-                        playerBurnBurstSendFailed++;
+                        playerBurnBurstDisplayState.playerBurnBurstSendFailed++;
                     }
                     delivery.Retry(now);
                     pending.targets[index] = delivery;
@@ -269,23 +276,23 @@ namespace EtgMultiplayer
                 if (pending.targets.Count > 0) wakeAt = Math.Min(wakeAt, pending.expiresAt);
                 if (pending.targets.Count > 0) playerBurnBurstQueue.Enqueue(pending);
             }
-            playerBurnBurstWakeAt = wakeAt;
+            playerBurnBurstDisplayState.playerBurnBurstWakeAt = wakeAt;
             blockedTargets.Clear();
         }
 
         private void ClearPlayerBurnBurst()
         {
-            playerBurnBurstSendNotConnected += playerBurnBurstQueue.Count;
+            playerBurnBurstDisplayState.playerBurnBurstSendNotConnected += playerBurnBurstQueue.Count;
             playerBurnBurstQueue.Clear();
-            playerBurnBurstWakeAt = 0f;
-            playerBurnBurstSeen.Clear();
+            playerBurnBurstDisplayState.playerBurnBurstWakeAt = 0f;
+            playerBurnBurstDisplayState.playerBurnBurstSeen.Clear();
             playerBurnBurstScope = null;
         }
 
         private void ClearPlayerBurnBurstSlot(int slot)
         {
-            playerBurnBurstSeen.Remove(slot);
-            playerBurnBurstWakeAt = 0f;
+            playerBurnBurstDisplayState.playerBurnBurstSeen.Remove(slot);
+            playerBurnBurstDisplayState.playerBurnBurstWakeAt = 0f;
             int count = playerBurnBurstQueue.Count;
             for (int index = 0; index < count; index++)
             {
@@ -297,7 +304,7 @@ namespace EtgMultiplayer
                         pending.targets.RemoveAt(target);
                         retired = true;
                     }
-                if (retired) playerBurnBurstSendNotConnected++;
+                if (retired) playerBurnBurstDisplayState.playerBurnBurstSendNotConnected++;
                 if (pending.ownerSlot != slot && pending.targets.Count > 0)
                     playerBurnBurstQueue.Enqueue(pending);
             }
@@ -311,7 +318,7 @@ namespace EtgMultiplayer
             PlayerBurnBurstWire.Record[] records;
             if (!PlayerBurnBurstWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
             {
-                playerBurnBurstRejected++;
+                playerBurnBurstDisplayState.playerBurnBurstRejected++;
                 return;
             }
             if (ownerSlot == mySlot)
@@ -323,7 +330,7 @@ namespace EtgMultiplayer
             if (currentEnvelopeBinding == 0 || !remotePlayers.TryGetValue(ownerSlot, out player)
                 || player.originBinding != currentEnvelopeBinding)
             {
-                playerBurnBurstRejected++;
+                playerBurnBurstDisplayState.playerBurnBurstRejected++;
                 return;
             }
             PlayerBurnBurstReplay(records, ownerSlot, currentEnvelopeBinding);
@@ -337,13 +344,13 @@ namespace EtgMultiplayer
             PlayerBurnBurstWire.Record[] records;
             if (!PlayerBurnBurstWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
             {
-                playerBurnBurstRejected++;
+                playerBurnBurstDisplayState.playerBurnBurstRejected++;
                 return;
             }
             if (ownerSlot != connection.assignedSlot || currentEnvelopeBinding == 0
                 || currentEnvelopeBinding != connection.originBinding)
             {
-                playerBurnBurstRejected++;
+                playerBurnBurstDisplayState.playerBurnBurstRejected++;
                 return;
             }
             PlayerBurnBurstReplay(records, ownerSlot, currentEnvelopeBinding);
@@ -388,8 +395,8 @@ namespace EtgMultiplayer
             for (int index = 0; index < records.Length; index++)
             {
                 PlayerBurnBurstWire.Record record = records[index];
-                playerBurnBurstReceived++;
-                if (!AcceptPlayerVfxEvent(playerBurnBurstSeen, ownerSlot, binding, record.eventId))
+                playerBurnBurstDisplayState.playerBurnBurstReceived++;
+                if (!AcceptPlayerVfxEvent(playerBurnBurstDisplayState.playerBurnBurstSeen, ownerSlot, binding, record.eventId))
                 {
                     playerBurnBurstDuplicate++;
                     continue;
@@ -408,7 +415,7 @@ namespace EtgMultiplayer
                     }
                     finally { playerBurnBurstReplayDepth--; }
                     playerBurnBurstReplayed++;
-                    if (playerBurnBurstLogLines < PlayerBurnBurstLogLimit)
+                    if (playerBurnBurstDisplayState.playerBurnBurstLogLines < PlayerBurnBurstLogLimit)
                         PlayerBurnBurstLog("replay id=" + record.eventId
                             + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
                             + " max=" + record.maxX.ToString("0.000") + "," + record.maxY.ToString("0.000"));
@@ -424,8 +431,8 @@ namespace EtgMultiplayer
         // 有界诊断：只印前若干行，避免把 receive pump 刷爆。
         private void PlayerBurnBurstLog(string line)
         {
-            if (playerBurnBurstLogLines >= PlayerBurnBurstLogLimit) return;
-            playerBurnBurstLogLines++;
+            if (playerBurnBurstDisplayState.playerBurnBurstLogLines >= PlayerBurnBurstLogLimit) return;
+            playerBurnBurstDisplayState.playerBurnBurstLogLines++;
             LogBoth("[burn-burst] " + line);
         }
     }

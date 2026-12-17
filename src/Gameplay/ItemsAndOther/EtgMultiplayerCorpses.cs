@@ -43,14 +43,6 @@ namespace EtgMultiplayer
         private const byte CorpseEchoOffer = 0x80;
         private const byte CorpseEchoState = CorpseEchoOffer | CorpseSequencedState;
         private const byte CorpseQueryAnswer = 0x82;
-        private readonly byte[] corpseOfferPacket = new byte[8];
-        private readonly byte[] corpseQueryPacket = new byte[8 + 3 * CorpseKickRecordSize];
-        private bool corpseCanEcho;
-        private uint corpseQuerySequence;
-        private int corpseOffersLeft = 1;
-        private float corpseOfferAt;
-        private bool corpseLegacySeen;
-        private uint corpseSampleSequence;
         private const float CorpseKickReportEpsilon = 0.35f;  // 本地偏离权威位置多少才上报（慢速推动的兜底）
         private const float CorpseKickQuietSeconds = 0.35f;   // 权威端最近有采样时不上报（那是它在动）
         private const float CorpseKickRepeatSeconds = 0.5f;   // 同一具相邻两次上报的最小间隔
@@ -80,6 +72,38 @@ namespace EtgMultiplayer
         private const float CorpseRemovalTombstoneSeconds = 45f;
         private const float CorpseRemovalResendPeriod = 2f;
 
+        private sealed class CorpsesState
+        {
+            internal readonly byte[] corpseOfferPacket = new byte[8];
+            internal readonly byte[] corpseQueryPacket = new byte[8 + 3 * CorpseKickRecordSize];
+            internal bool corpseCanEcho;
+            internal uint corpseQuerySequence;
+            internal int corpseOffersLeft = 1;
+            internal float corpseOfferAt;
+            internal bool corpseLegacySeen;
+            internal uint corpseSampleSequence;
+
+            internal readonly List<ushort> corpseRemovals = new List<ushort>();
+            internal readonly List<int> corpseRemoveScratch = new List<int>();
+            internal readonly List<CorpseRemoval> corpseRemovalJournal = new List<CorpseRemoval>();
+            internal readonly List<ushort> corpseRemoveIdScratch = new List<ushort>();
+            internal readonly byte[][] corpseStatePacketScratch = new byte[CorpseStateSendLimit + 1][];
+            internal readonly byte[][] corpseRemovalPacketScratch = new byte[CorpseRemovalSendLimit + 1][];
+            internal readonly byte[] corpseKickPacketScratch = new byte[8 + CorpseKickRecordSize];
+            internal readonly CorpseSample[] corpseBatch = new CorpseSample[CorpseStateSendLimit];
+            internal readonly HashSet<int> corpseScanInstances = new HashSet<int>();
+            internal readonly List<int> corpseKickScratch = new List<int>();
+
+            internal float corpseSendTimer;
+            internal float corpseRemovalResendTimer;
+            internal long corpseSamplesSent, corpseRecordsSent, corpseRecordsReceived,
+                corpseFollowersMoved, corpseFollowMissing, corpseSamplesSkipped,
+                corpseRemovalsSent, corpseRemovalsReceived, corpseFollowersRemoved, corpseRemovalsResent,
+                corpseDyingSamplesSent;
+        }
+
+        private readonly CorpsesState corpsesState = new CorpsesState();
+
         private sealed class CorpseRemoval
         {
             public ushort entityId;
@@ -97,13 +121,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, ushort> corpseEntityByInstance = new Dictionary<int, ushort>();
         private readonly List<CorpseClaim> corpseClaims = new List<CorpseClaim>();
         private readonly Dictionary<int, GameObject> corpseBoundObjects = new Dictionary<int, GameObject>();
-        private readonly List<ushort> corpseRemovals = new List<ushort>();
-        private readonly List<int> corpseRemoveScratch = new List<int>();
-        private readonly List<CorpseRemoval> corpseRemovalJournal = new List<CorpseRemoval>();
-        private readonly List<ushort> corpseRemoveIdScratch = new List<ushort>();
-        private readonly byte[][] corpseStatePacketScratch = new byte[CorpseStateSendLimit + 1][];
-        private readonly byte[][] corpseRemovalPacketScratch = new byte[CorpseRemovalSendLimit + 1][];
-        private readonly byte[] corpseKickPacketScratch = new byte[8 + CorpseKickRecordSize];
         private struct CorpseSample
         {
             public readonly ushort id;
@@ -157,7 +174,6 @@ namespace EtgMultiplayer
         }
         private readonly CorpseDelivery[] corpseDeliveries = new CorpseDelivery[MaxPeers + 1];
         private readonly List<CorpseSample> corpsePositions = new List<CorpseSample>();
-        private readonly CorpseSample[] corpseBatch = new CorpseSample[CorpseStateSendLimit];
         private struct CorpseCandidate
         {
             public GameObject body;
@@ -166,7 +182,6 @@ namespace EtgMultiplayer
         }
         private readonly List<CorpseCandidate> corpseScan = new List<CorpseCandidate>();
         private readonly Dictionary<long, int> corpseBuckets = new Dictionary<long, int>();
-        private readonly HashSet<int> corpseScanInstances = new HashSet<int>();
         private struct CorpseFollower
         {
             public GameObject body;
@@ -216,7 +231,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, Vector2> corpseFollowerLastPos = new Dictionary<int, Vector2>();
         private readonly Dictionary<int, Vector2> corpseKickPeak = new Dictionary<int, Vector2>();
         private readonly Dictionary<int, float> corpseKickPeakUntil = new Dictionary<int, float>();
-        private readonly List<int> corpseKickScratch = new List<int>();
         // 402 has no kick nonce. Compare exact wire motion and entity within a single
         // origin's repeat window, not approximate velocity across unrelated players.
         private struct CorpseKickEvent
@@ -226,13 +240,8 @@ namespace EtgMultiplayer
             public float at;
         }
 
-        private float corpseSendTimer;
-        private float corpseRemovalResendTimer;
-        private long corpseClaimsBound, corpseSamplesSent, corpseRecordsSent, corpseRecordsReceived,
-            corpseFollowersMoved, corpseFollowMissing, corpseSamplesSkipped,
-            corpseRemovalsSent, corpseRemovalsReceived, corpseFollowersRemoved, corpseRemovalsResent,
-            corpseKicksReported, corpseKicksReceived, corpseKicksApplied, corpseKicksDeduped,
-            corpseDyingSamplesSent, corpseDyingSamplesApplied;
+        private long corpseClaimsBound, corpseKicksReported, corpseKicksReceived, corpseKicksApplied,
+            corpseKicksDeduped, corpseDyingSamplesApplied;
 
         // 权威端在装配死亡描述时调用（策略为 CorpseAuthoritative 的那一具）。
         private void NoteCorpseClaim(ushort entityId, Vector2 at)
@@ -272,10 +281,10 @@ namespace EtgMultiplayer
             pendingCorpsePositions.Clear();
             corpseStamps.Clear();
             corpseRefreshAt.Clear();
-            corpseOffersLeft = 1;
-            corpseOfferAt = 0f;
-            corpseLegacySeen = corpseCanEcho = false;
-            corpseKickScratch.Clear();
+            corpsesState.corpseOffersLeft = 1;
+            corpsesState.corpseOfferAt = 0f;
+            corpsesState.corpseLegacySeen = corpsesState.corpseCanEcho = false;
+            corpsesState.corpseKickScratch.Clear();
             corpseKickOrigin.Clear();
             corpseFollowerAlignedAt.Clear();
             corpseFollowerReportedAt.Clear();
@@ -296,15 +305,15 @@ namespace EtgMultiplayer
             corpseBoundObjects.Clear();
             corpseObjectByEntity.Clear();
             corpseBuckets.Clear();
-            corpseRemovals.Clear();
-            corpseRemovalJournal.Clear();
-            corpseRemovalResendTimer = 0f;
+            corpsesState.corpseRemovals.Clear();
+            corpsesState.corpseRemovalJournal.Clear();
+            corpsesState.corpseRemovalResendTimer = 0f;
             // 扫描缓存也是本模块自己的状态：换层之后旧层的引用不该留在里面（实测 `r1-20260917-202836-153`：
             // A 端的扫描缓存里还留着一个已销毁的尸体引用，六个容器里只有它没被清）。
             corpseScan.Clear();
-            corpseScanInstances.Clear();
+            corpsesState.corpseScanInstances.Clear();
             corpsePositions.Clear();
-            corpseSendTimer = 0f;
+            corpsesState.corpseSendTimer = 0f;
             for (int slot = 1; slot < corpseDeliveries.Length; slot++)
             {
                 CorpseDelivery delivery = corpseDeliveries[slot];
@@ -321,46 +330,46 @@ namespace EtgMultiplayer
             {
                 if (corpseClaims.Count > 0 || corpseEntityByInstance.Count > 0 || corpseBoundObjects.Count > 0
                     || corpseFollowers.Count > 0 || pendingCorpsePositions.Count > 0 || corpsePositions.Count > 0
-                    || corpseRemovals.Count > 0 || corpseRemovalJournal.Count > 0 || corpseStamps.Count > 0
-                    || corpseLegacySeen || corpseOffersLeft != 1)
+                    || corpsesState.corpseRemovals.Count > 0 || corpsesState.corpseRemovalJournal.Count > 0 || corpseStamps.Count > 0
+                    || corpsesState.corpseLegacySeen || corpsesState.corpseOffersLeft != 1)
                     ResetCorpseState("session not started");
                 return;
             }
             if (!hosting)
             {
                 // 首次声明可能被恢复闸门挡住或在途中丢失。见到旧格式时再有限补发，旧主机不常驻轮询。
-                if (corpseOffersLeft > 0 && Time.unscaledTime >= corpseOfferAt && HasManualPeer
+                if (corpsesState.corpseOffersLeft > 0 && Time.unscaledTime >= corpsesState.corpseOfferAt && HasManualPeer
                     && mySlot != 0 && LocalOriginBinding() != 0u)
                 {
-                    corpseOfferAt = Time.unscaledTime + CorpseKickRepeatSeconds;
-                    if (SendCorpseInput(corpseOfferPacket, 0, 0, 0))
+                    corpsesState.corpseOfferAt = Time.unscaledTime + CorpseKickRepeatSeconds;
+                    if (SendCorpseInput(corpsesState.corpseOfferPacket, 0, 0, 0))
                     {
-                        corpseOffersLeft--;
-                        SendCorpseInput(corpseOfferPacket, 0, 0, 0, true);
+                        corpsesState.corpseOffersLeft--;
+                        SendCorpseInput(corpsesState.corpseOfferPacket, 0, 0, 0, true);
                     }
                 }
                 // 手动演出和等待描述符的身体不一定经过普通的死亡剪辑入口。
                 if (pendingCorpsePositions.Count != 0)
                 {
-                    corpseKickScratch.Clear();
+                    corpsesState.corpseKickScratch.Clear();
                     foreach (KeyValuePair<int, PendingCorpsePosition> pair in pendingCorpsePositions)
                         if (!pair.Value.dyingAligned || Time.unscaledTime >= pair.Value.until
-                            || pair.Value.floor != CurrentWorldFloor()) corpseKickScratch.Add(pair.Key);
-                    for (int i = 0; i < corpseKickScratch.Count; i++)
-                        ReplayPendingDyingPosition(corpseKickScratch[i]);
+                            || pair.Value.floor != CurrentWorldFloor()) corpsesState.corpseKickScratch.Add(pair.Key);
+                    for (int i = 0; i < corpsesState.corpseKickScratch.Count; i++)
+                        ReplayPendingDyingPosition(corpsesState.corpseKickScratch[i]);
                 }
                 TickCorpseKickReports(dt);
                 return;
             }
-            corpseSendTimer += dt;
-            bool corpseDue = corpseSendTimer >= CorpseSendInterval;
+            corpsesState.corpseSendTimer += dt;
+            bool corpseDue = corpsesState.corpseSendTimer >= CorpseSendInterval;
             // #412：演死亡剪辑的身体每帧采样，真正的尸体与静止补发维持 10 Hz。
             if (!corpseDue)
             {
                 SendCorpsePositions(false);
                 return;
             }
-            corpseSendTimer = 0f;
+            corpsesState.corpseSendTimer = 0f;
             if (corpseClaims.Count > 0 || corpseBoundObjects.Count > 0) FillCorpseScan();
             // 认领：把刚出现的、位置对得上的那一具绑到实体 id 上（一具只绑一次）。
             if (corpseClaims.Count > 0)
@@ -384,19 +393,19 @@ namespace EtgMultiplayer
             // 移除：绑定的那一具"没了"（被销毁，或被移出注册表）就排队一条移除发给其余端。
             if (corpseBoundObjects.Count > 0)
             {
-                corpseRemoveScratch.Clear();
+                corpsesState.corpseRemoveScratch.Clear();
                 foreach (KeyValuePair<int, GameObject> kv in corpseBoundObjects)
                 {
-                    bool gone = kv.Value == null || !corpseScanInstances.Contains(kv.Key);
-                    if (gone) corpseRemoveScratch.Add(kv.Key);
+                    bool gone = kv.Value == null || !corpsesState.corpseScanInstances.Contains(kv.Key);
+                    if (gone) corpsesState.corpseRemoveScratch.Add(kv.Key);
                 }
-                for (int i = 0; i < corpseRemoveScratch.Count; i++)
+                for (int i = 0; i < corpsesState.corpseRemoveScratch.Count; i++)
                 {
-                    int instance = corpseRemoveScratch[i];
+                    int instance = corpsesState.corpseRemoveScratch[i];
                     ushort entityId;
                     if (corpseEntityByInstance.TryGetValue(instance, out entityId))
                     {
-                        corpseRemovals.Add(entityId);
+                        corpsesState.corpseRemovals.Add(entityId);
                         corpseObjectByEntity.Remove(entityId);
                         for (int slot = 1; slot < corpseDeliveries.Length; slot++)
                         {
@@ -408,14 +417,14 @@ namespace EtgMultiplayer
                                 if (delivery.kicks[k].id == entityId) delivery.kicks.RemoveAt(k);
                         }
                         bool known = false;
-                        for (int j = 0; j < corpseRemovalJournal.Count; j++)
-                            if (corpseRemovalJournal[j].entityId == entityId) { known = true; break; }
+                        for (int j = 0; j < corpsesState.corpseRemovalJournal.Count; j++)
+                            if (corpsesState.corpseRemovalJournal[j].entityId == entityId) { known = true; break; }
                         if (!known)
                         {
                             CorpseRemoval tombstone = new CorpseRemoval();
                             tombstone.entityId = entityId;
                             tombstone.firstSentAt = Time.unscaledTime;
-                            corpseRemovalJournal.Add(tombstone);
+                            corpsesState.corpseRemovalJournal.Add(tombstone);
                         }
                         corpseEntityByInstance.Remove(instance);
                     }
@@ -423,10 +432,10 @@ namespace EtgMultiplayer
                 }
             }
             SendCorpseRemovals();
-            corpseRemovalResendTimer += CorpseSendInterval;
-            if (corpseRemovalResendTimer >= CorpseRemovalResendPeriod)
+            corpsesState.corpseRemovalResendTimer += CorpseSendInterval;
+            if (corpsesState.corpseRemovalResendTimer >= CorpseRemovalResendPeriod)
             {
-                corpseRemovalResendTimer = 0f;
+                corpsesState.corpseRemovalResendTimer = 0f;
                 ResendCorpseRemovals();
             }
 
@@ -472,7 +481,7 @@ namespace EtgMultiplayer
                 }
             }
             if (corpsePositions.Count == 0) return;
-            unchecked { corpseSampleSequence++; }
+            unchecked { corpsesState.corpseSampleSequence++; }
 
             // BroadcastWorldPacket 的 true 也可能只是进了合批队列。按实际投递结果提交，
             // 使慢端可以单独重试，不让已停稳的其它端反复被对齐、无法上报本地踢动。
@@ -493,7 +502,7 @@ namespace EtgMultiplayer
                     {
                         if (count != 0) SendCorpseStatePacket(count, pair.Key, delivery);
                         count = 0;
-                        corpseBatch[0] = sample;
+                        corpsesState.corpseBatch[0] = sample;
                         SendCorpseStatePacket(1, pair.Key, delivery, query);
                         continue;
                     }
@@ -502,10 +511,10 @@ namespace EtgMultiplayer
                         && last.x == sample.x && last.y == sample.y
                         && (sample.at - last.at).sqrMagnitude <= CorpseMotionEpsilon * CorpseMotionEpsilon)
                     {
-                        if (!corpseDue || last.repeats == 0) { corpseSamplesSkipped++; continue; }
+                        if (!corpseDue || last.repeats == 0) { corpsesState.corpseSamplesSkipped++; continue; }
                         sample.repeats = last.repeats - 1;
                     }
-                    corpseBatch[count++] = sample;
+                    corpsesState.corpseBatch[count++] = sample;
                     if (count == limit)
                     {
                         SendCorpseStatePacket(count, pair.Key, delivery);
@@ -526,7 +535,7 @@ namespace EtgMultiplayer
         private void FillCorpseScan()
         {
             corpseScan.Clear();
-            corpseScanInstances.Clear();
+            corpsesState.corpseScanInstances.Clear();
             corpseBuckets.Clear();
             try
             {
@@ -536,7 +545,7 @@ namespace EtgMultiplayer
                     GameObject go = corpses[i];
                     if (go == null) continue;
                     int instance = go.GetInstanceID();
-                    if (!corpseScanInstances.Add(instance)) continue;
+                    if (!corpsesState.corpseScanInstances.Add(instance)) continue;
                     try
                     {
                         if (!corpseEntityByInstance.ContainsKey(instance))
@@ -604,28 +613,28 @@ namespace EtgMultiplayer
         // 移除是一张小包：count 个 2 字节的实体 id。
         private void SendCorpseRemovals()
         {
-            if (corpseRemovals.Count == 0) return;
-            corpseRemovalsSent += SendCorpseRemovalIds(corpseRemovals);
-            corpseRemovals.Clear();
+            if (corpsesState.corpseRemovals.Count == 0) return;
+            corpsesState.corpseRemovalsSent += SendCorpseRemovalIds(corpsesState.corpseRemovals);
+            corpsesState.corpseRemovals.Clear();
         }
 
         // 墓碑窗口内的重播：断流中漏掉移除的那一端，恢复之后靠这里补上（幂等，重复无害）。
         private void ResendCorpseRemovals()
         {
-            if (corpseRemovalJournal.Count == 0) return;
+            if (corpsesState.corpseRemovalJournal.Count == 0) return;
             float now = Time.unscaledTime;
-            corpseRemoveIdScratch.Clear();
-            for (int i = corpseRemovalJournal.Count - 1; i >= 0; i--)
+            corpsesState.corpseRemoveIdScratch.Clear();
+            for (int i = corpsesState.corpseRemovalJournal.Count - 1; i >= 0; i--)
             {
-                if (now - corpseRemovalJournal[i].firstSentAt > CorpseRemovalTombstoneSeconds)
+                if (now - corpsesState.corpseRemovalJournal[i].firstSentAt > CorpseRemovalTombstoneSeconds)
                 {
-                    corpseRemovalJournal.RemoveAt(i);
+                    corpsesState.corpseRemovalJournal.RemoveAt(i);
                     continue;
                 }
-                corpseRemoveIdScratch.Add(corpseRemovalJournal[i].entityId);
+                corpsesState.corpseRemoveIdScratch.Add(corpsesState.corpseRemovalJournal[i].entityId);
             }
-            if (corpseRemoveIdScratch.Count == 0) return;
-            corpseRemovalsResent += SendCorpseRemovalIds(corpseRemoveIdScratch);
+            if (corpsesState.corpseRemoveIdScratch.Count == 0) return;
+            corpsesState.corpseRemovalsResent += SendCorpseRemovalIds(corpsesState.corpseRemoveIdScratch);
         }
 
         private int SendCorpseRemovalIds(List<ushort> ids)
@@ -636,10 +645,10 @@ namespace EtgMultiplayer
             while (start < ids.Count)
             {
                 int count = Math.Min(CorpseRemovalSendLimit, ids.Count - start);
-                byte[] packet = corpseRemovalPacketScratch[count];
+                byte[] packet = corpsesState.corpseRemovalPacketScratch[count];
                 if (packet == null)
                 {
-                    packet = corpseRemovalPacketScratch[count] = new byte[8 + 2 * count];
+                    packet = corpsesState.corpseRemovalPacketScratch[count] = new byte[8 + 2 * count];
                     ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
                     packet[4] = MsgCorpseRemove;
                     packet[6] = (byte)count;
@@ -661,7 +670,7 @@ namespace EtgMultiplayer
                 int off = 8 + 2 * i;
                 if (off + 2 > data.Length) break;
                 int entityId = BitConverter.ToUInt16(data, off);
-                corpseRemovalsReceived++;
+                corpsesState.corpseRemovalsReceived++;
                 pendingCorpsePositions.Remove(entityId);
                 CorpseFollower follower;
                 if (!corpseFollowers.TryGetValue(entityId, out follower)) continue;
@@ -672,7 +681,7 @@ namespace EtgMultiplayer
                 {
                     StaticReferenceManager.AllCorpses.Remove(corpse);
                     if (!SpawnManager.Despawn(corpse)) UnityEngine.Object.Destroy(corpse);
-                    corpseFollowersRemoved++;
+                    corpsesState.corpseFollowersRemoved++;
                 }
                 catch (Exception) { UnityEngine.Object.Destroy(corpse); }
             }
@@ -681,10 +690,10 @@ namespace EtgMultiplayer
         private void SendCorpseStatePacket(int count, PeerHandle target, CorpseDelivery delivery, uint query = 0)
         {
             int records = query != 0 ? 3 : delivery.sequenced ? count + 1 : count;
-            byte[] packet = corpseStatePacketScratch[records];
+            byte[] packet = corpsesState.corpseStatePacketScratch[records];
             if (packet == null)
             {
-                packet = corpseStatePacketScratch[records] = new byte[8 + records * CorpseRecordSize];
+                packet = corpsesState.corpseStatePacketScratch[records] = new byte[8 + records * CorpseRecordSize];
                 ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
                 packet[4] = MsgCorpseState;
                 packet[6] = (byte)records;
@@ -696,11 +705,11 @@ namespace EtgMultiplayer
             if (delivery.sequenced)
             {
                 ProjectileWire.WriteUInt16(packet, start, CurrentWorldFloor());
-                ProjectileWire.WriteUInt32(packet, start + 2, corpseSampleSequence);
+                ProjectileWire.WriteUInt32(packet, start + 2, corpsesState.corpseSampleSequence);
                 start += CorpseRecordSize;
                 if (query != 0)
                 {
-                    ProjectileWire.WriteUInt16(packet, start, corpseBatch[0].id);
+                    ProjectileWire.WriteUInt16(packet, start, corpsesState.corpseBatch[0].id);
                     ProjectileWire.WriteUInt32(packet, start + 2, query);
                     start += CorpseRecordSize;
                 }
@@ -708,22 +717,22 @@ namespace EtgMultiplayer
             for (int i = 0; i < count; i++)
             {
                 int off = start + i * CorpseRecordSize;
-                CorpseSample sample = corpseBatch[i];
+                CorpseSample sample = corpsesState.corpseBatch[i];
                 ProjectileWire.WriteUInt16(packet, off, sample.id);
                 ProjectileWire.WriteUInt16(packet, off + 2, unchecked((ushort)sample.x));
                 ProjectileWire.WriteUInt16(packet, off + 4, unchecked((ushort)sample.y));
             }
             SendResult result = TrySendWorldPacketToPeer(packet, target);
             if (result != SendResult.Sent && result != SendResult.BufferConsumed) return;
-            if (query != 0) delivery.queries.Remove(corpseBatch[0].id);
+            if (query != 0) delivery.queries.Remove(corpsesState.corpseBatch[0].id);
             for (int i = 0; i < count; i++)
             {
-                CorpseSample sample = corpseBatch[i];
+                CorpseSample sample = corpsesState.corpseBatch[i];
                 delivery.last[sample.id] = sample;
-                if (sample.dying) corpseDyingSamplesSent++;
-                else corpseSamplesSent++;
+                if (sample.dying) corpsesState.corpseDyingSamplesSent++;
+                else corpsesState.corpseSamplesSent++;
             }
-            corpseRecordsSent += count;
+            corpsesState.corpseRecordsSent += count;
         }
 
         // 补射方向：0.01 单位一档（方向向量本身是单位级，±320 足够覆盖一屏内的敌人）。
@@ -757,15 +766,15 @@ namespace EtgMultiplayer
                     query = BitConverter.ToUInt32(data, 16);
                     if (query == 0) return;
                 }
-                if (answer || data[5] == CorpseEchoState) corpseCanEcho = true;
-                corpseOffersLeft = 0;
-                corpseLegacySeen = false;
+                if (answer || data[5] == CorpseEchoState) corpsesState.corpseCanEcho = true;
+                corpsesState.corpseOffersLeft = 0;
+                corpsesState.corpseLegacySeen = false;
             }
             else
             {
                 if (data[5] != 0 || count == 0) return;
-                if (!corpseLegacySeen) corpseOffersLeft = 3;
-                corpseLegacySeen = true;
+                if (!corpsesState.corpseLegacySeen) corpsesState.corpseOffersLeft = 3;
+                corpsesState.corpseLegacySeen = true;
             }
             for (int i = answer ? 2 : sequenced ? 1 : 0; i < count; i++)
             {
@@ -778,7 +787,7 @@ namespace EtgMultiplayer
                 if (sequenced) corpseStamps[entityId] = new CorpseStamp { floor = floor, sequence = sequence };
                 float x = BitConverter.ToInt16(data, off + 2) / CorpsePositionScale;
                 float y = BitConverter.ToInt16(data, off + 4) / CorpsePositionScale;
-                corpseRecordsReceived++;
+                corpsesState.corpseRecordsReceived++;
                 Vector2 at = new Vector2(x, y);
                 CorpseFollower follower;
                 if (corpseFollowers.TryGetValue(entityId, out follower) && follower.body != null)
@@ -789,7 +798,7 @@ namespace EtgMultiplayer
                 // 只留位置值，不留借来的包。
                 // 死亡中本体已经对齐也要保留到建尸体：原生 Trigger 会再赋初速。
                 bool applied = AlignDyingCorpse(entityId, at);
-                if (!applied) corpseFollowMissing++;
+                if (!applied) corpsesState.corpseFollowMissing++;
                 pendingCorpsePositions[entityId] = new PendingCorpsePosition {
                     floor = floor, at = at, until = Time.unscaledTime + PendingCorpseSeconds,
                     dyingAligned = applied };
@@ -837,7 +846,7 @@ namespace EtgMultiplayer
                 if ((corpse.transform.position - target).sqrMagnitude > 1e-6f)
                 {
                     corpse.transform.position = target;
-                    corpseFollowersMoved++;
+                    corpsesState.corpseFollowersMoved++;
                 }
                 DebrisObject debris = follower.debris;
                 if (debris != null)
@@ -857,7 +866,7 @@ namespace EtgMultiplayer
                     corpseRefreshAt[entityId] = new CorpseRefresh(at);
                 // A pre-echo 402 peer only understands the old zero-velocity request.
                 // Preserve its quiet-position heuristic, never use it after opt-in.
-                else if (corpseCanEcho ? query != 0 && refresh.query == query : refresh.legacyQueried)
+                else if (corpsesState.corpseCanEcho ? query != 0 && refresh.query == query : refresh.legacyQueried)
                     corpseRefreshAt.Remove(entityId);
             }
             SetCorpseKickBaseline(entityId, at);
@@ -891,31 +900,31 @@ namespace EtgMultiplayer
             if (corpseFollowers.Count == 0 || !HasManualPeer) return;
             float now = Time.unscaledTime;
             float step = Mathf.Max(dt, 1e-4f);
-            corpseKickScratch.Clear();
+            corpsesState.corpseKickScratch.Clear();
             foreach (KeyValuePair<int, CorpseFollower> kv in corpseFollowers)
             {
-                if (kv.Value.body == null) { corpseKickScratch.Add(kv.Key); continue; }
+                if (kv.Value.body == null) { corpsesState.corpseKickScratch.Add(kv.Key); continue; }
                 // Sent 不是回执。只问当前位置，不重放已经可能施加的冲量。
                 CorpseRefresh refresh;
                 bool refreshing = corpseRefreshAt.TryGetValue(kv.Key, out refresh);
                 if (refreshing && now >= refresh.due)
                 {
                     // 即使长帧跨过整个重试窗口，恢复时也至少发出这次查询。
-                    if (corpseCanEcho)
+                    if (corpsesState.corpseCanEcho)
                     {
-                        unchecked { if (++corpseQuerySequence == 0) corpseQuerySequence++; }
+                        unchecked { if (++corpsesState.corpseQuerySequence == 0) corpsesState.corpseQuerySequence++; }
                         // Carry the nonce in two extra entity fields. Every velocity stays
                         // zero, so even a pre-extension receiver cannot replay an impulse.
-                        ProjectileWire.WriteUInt16(corpseQueryPacket, 14, unchecked((ushort)corpseQuerySequence));
-                        ProjectileWire.WriteUInt16(corpseQueryPacket, 20, (ushort)(corpseQuerySequence >> 16));
-                        if (SendCorpseInput(corpseQueryPacket, kv.Key, 0, 0, true))
-                            refresh.query = corpseQuerySequence;
+                        ProjectileWire.WriteUInt16(corpsesState.corpseQueryPacket, 14, unchecked((ushort)corpsesState.corpseQuerySequence));
+                        ProjectileWire.WriteUInt16(corpsesState.corpseQueryPacket, 20, (ushort)(corpsesState.corpseQuerySequence >> 16));
+                        if (SendCorpseInput(corpsesState.corpseQueryPacket, kv.Key, 0, 0, true))
+                            refresh.query = corpsesState.corpseQuerySequence;
                     }
                     else
                     {
                         // Retry a lost upgrade alongside the original 402 query.
-                        SendCorpseInput(corpseOfferPacket, 0, 0, 0, true);
-                        refresh.legacyQueried |= SendCorpseInput(corpseKickPacketScratch, kv.Key, 0, 0);
+                        SendCorpseInput(corpsesState.corpseOfferPacket, 0, 0, 0, true);
+                        refresh.legacyQueried |= SendCorpseInput(corpsesState.corpseKickPacketScratch, kv.Key, 0, 0);
                     }
                     if (now - corpseFollowerReportedAt[kv.Key] >= PendingCorpseSeconds)
                         corpseRefreshAt.Remove(kv.Key);
@@ -976,8 +985,8 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            for (int i = 0; i < corpseKickScratch.Count; i++)
-                ForgetCorpseFollower(corpseKickScratch[i]);
+            for (int i = 0; i < corpsesState.corpseKickScratch.Count; i++)
+                ForgetCorpseFollower(corpsesState.corpseKickScratch[i]);
         }
 
         private bool SendCorpseKick(int entityId, Vector2 velocity)
@@ -985,7 +994,7 @@ namespace EtgMultiplayer
             float speed = velocity.magnitude;
             if (speed < 0.05f) return false;
             if (speed > CorpseKickMaxSpeed) velocity = velocity * (CorpseKickMaxSpeed / speed);
-            return SendCorpseInput(corpseKickPacketScratch, entityId,
+            return SendCorpseInput(corpsesState.corpseKickPacketScratch, entityId,
                 QuantiseCorpseVelocity(velocity.x), QuantiseCorpseVelocity(velocity.y));
         }
 
@@ -1088,12 +1097,12 @@ namespace EtgMultiplayer
 
         private string DescribeCorpseSync()
         {
-            return "corpse[claims=" + corpseClaimsBound + ":samples=" + corpseSamplesSent
-                + ":sent=" + corpseRecordsSent + ":got=" + corpseRecordsReceived
-                + ":moved=" + corpseFollowersMoved + ":missing=" + corpseFollowMissing
-                + ":still=" + corpseSamplesSkipped + ":rmSent=" + corpseRemovalsSent
-                + ":rmGot=" + corpseRemovalsReceived + ":rmDone=" + corpseFollowersRemoved
-                + ":rmResent=" + corpseRemovalsResent + ":rmOpen=" + corpseRemovalJournal.Count
+            return "corpse[claims=" + corpseClaimsBound + ":samples=" + corpsesState.corpseSamplesSent
+                + ":sent=" + corpsesState.corpseRecordsSent + ":got=" + corpsesState.corpseRecordsReceived
+                + ":moved=" + corpsesState.corpseFollowersMoved + ":missing=" + corpsesState.corpseFollowMissing
+                + ":still=" + corpsesState.corpseSamplesSkipped + ":rmSent=" + corpsesState.corpseRemovalsSent
+                + ":rmGot=" + corpsesState.corpseRemovalsReceived + ":rmDone=" + corpsesState.corpseFollowersRemoved
+                + ":rmResent=" + corpsesState.corpseRemovalsResent + ":rmOpen=" + corpsesState.corpseRemovalJournal.Count
                 + ":kickSent=" + corpseKicksReported + ":kickGot=" + corpseKicksReceived
                 + ":kickDone=" + corpseKicksApplied + ":kickDup=" + corpseKicksDeduped + "]";
         }

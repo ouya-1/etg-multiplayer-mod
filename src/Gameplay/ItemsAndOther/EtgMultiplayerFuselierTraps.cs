@@ -46,29 +46,35 @@ namespace EtgMultiplayer
             public RoomHandler room;
         }
 
-        private readonly Dictionary<int, FuselierTrapOwner> fuselierTrapOwners =
-            new Dictionary<int, FuselierTrapOwner>();
-        private readonly Dictionary<int, FuselierTrapBinding> fuselierTrapBindings =
-            new Dictionary<int, FuselierTrapBinding>();
-        private readonly Dictionary<int, FuselierTrapReplica> fuselierTrapReplicas =
-            new Dictionary<int, FuselierTrapReplica>();
-        private readonly Dictionary<int, List<FuselierTrapPoof>> fuselierTrapPoofs =
-            new Dictionary<int, List<FuselierTrapPoof>>();
-        private readonly Dictionary<int, List<FuselierTrapWire.Record>> fuselierTrapPending =
-            new Dictionary<int, List<FuselierTrapWire.Record>>();
-        private readonly Dictionary<int, float> fuselierTrapPendingExpiry = new Dictionary<int, float>();
-        private readonly List<int> fuselierTrapRetryKeys = new List<int>();
-        private int fuselierTrapRetryCursor;
+        private sealed class FuselierTrapsState
+        {
+            internal readonly Dictionary<int, FuselierTrapOwner> fuselierTrapOwners =
+                new Dictionary<int, FuselierTrapOwner>();
+            internal readonly Dictionary<int, FuselierTrapBinding> fuselierTrapBindings =
+                new Dictionary<int, FuselierTrapBinding>();
+            internal readonly Dictionary<int, FuselierTrapReplica> fuselierTrapReplicas =
+                new Dictionary<int, FuselierTrapReplica>();
+            internal readonly Dictionary<int, List<FuselierTrapPoof>> fuselierTrapPoofs =
+                new Dictionary<int, List<FuselierTrapPoof>>();
+            internal readonly Dictionary<int, List<FuselierTrapWire.Record>> fuselierTrapPending =
+                new Dictionary<int, List<FuselierTrapWire.Record>>();
+            internal readonly Dictionary<int, float> fuselierTrapPendingExpiry = new Dictionary<int, float>();
+            internal readonly List<int> fuselierTrapRetryKeys = new List<int>();
+            internal int fuselierTrapRetryCursor;
+            internal int fuselierTrapHostFloor;
+            internal int fuselierTrapClientFloor;
+            internal RoomHandler fuselierTrapRoom;
+            internal bool fuselierTrapRoomKnown;
+            internal uint fuselierTrapSequence;
+        }
+
+        private readonly FuselierTrapsState fuselierTrapsState = new FuselierTrapsState();
+
         private const int FuselierPendingCapacity = 128, FuselierPendingPerTrap = 16, FuselierPendingPerTick = 4;
         private const float FuselierPendingLifetime = 15f;
         private static readonly FieldInfo FuselierTrapList =
             AccessTools.Field(typeof(TrapSpawnerController), "m_traps");
         [ThreadStatic] private static FuselierTrapCapture fuselierTrapCapture;
-        private int fuselierTrapHostFloor;
-        private int fuselierTrapClientFloor;
-        private RoomHandler fuselierTrapRoom;
-        private bool fuselierTrapRoomKnown;
-        private uint fuselierTrapSequence;
 
         private sealed class FuselierTrapPoof
         {
@@ -111,7 +117,7 @@ namespace EtgMultiplayer
             if (plugin == null || plugin.IsClient || !plugin.hosting || !plugin.sessionStarted
                 || __instance == null || __0 == null || __result == null) return;
             FuselierTrapBinding binding;
-            if (!plugin.fuselierTrapBindings.TryGetValue(__0.GetInstanceID(), out binding)) return;
+            if (!plugin.fuselierTrapsState.fuselierTrapBindings.TryGetValue(__0.GetInstanceID(), out binding)) return;
             __result = new FuselierDestroyTrapIterator(plugin, binding, __0, __result);
         }
 
@@ -222,15 +228,15 @@ namespace EtgMultiplayer
             if (enemy < 0 || enemy > ushort.MaxValue) return null;
             int key = spawner.GetInstanceID();
             FuselierTrapOwner owner;
-            if (fuselierTrapOwners.TryGetValue(key, out owner)) return owner;
-            if (fuselierTrapHostFloor == 0) fuselierTrapHostFloor = hostFloorCounter;
+            if (fuselierTrapsState.fuselierTrapOwners.TryGetValue(key, out owner)) return owner;
+            if (fuselierTrapsState.fuselierTrapHostFloor == 0) fuselierTrapsState.fuselierTrapHostFloor = hostFloorCounter;
             owner = new FuselierTrapOwner {
                 key = key,
                 spawner = spawner,
                 actor = actor,
                 enemy = enemy
             };
-            fuselierTrapOwners[key] = owner;
+            fuselierTrapsState.fuselierTrapOwners[key] = owner;
             return owner;
         }
 
@@ -254,10 +260,10 @@ namespace EtgMultiplayer
             GameObject added = traps[traps.Count - 1];
             if (added == null) return;
             int instance = added.GetInstanceID();
-            if (fuselierTrapBindings.ContainsKey(instance)) return;
+            if (fuselierTrapsState.fuselierTrapBindings.ContainsKey(instance)) return;
             ushort ordinal = capture.ordinal;
             if (ordinal == 0) ordinal = capture.ordinal = owner.nextOrdinal++;
-            fuselierTrapBindings[instance] = new FuselierTrapBinding {
+            fuselierTrapsState.fuselierTrapBindings[instance] = new FuselierTrapBinding {
                 owner = owner,
                 enemy = owner.enemy,
                 ordinal = ordinal
@@ -270,19 +276,19 @@ namespace EtgMultiplayer
             Vector3 position)
         {
             FuselierTrapBinding current;
-            if (!fuselierTrapBindings.TryGetValue(instance, out current) || current != binding) return;
-            fuselierTrapBindings.Remove(instance);
+            if (!fuselierTrapsState.fuselierTrapBindings.TryGetValue(instance, out current) || current != binding) return;
+            fuselierTrapsState.fuselierTrapBindings.Remove(instance);
             SendFuselierTrap(FuselierTrapWire.KindDestroy, binding.enemy, binding.ordinal, position);
         }
 
         private void SendFuselierTrap(byte kind, int enemy, ushort ordinal, Vector3 position)
         {
-            fuselierTrapSequence++;
+            fuselierTrapsState.fuselierTrapSequence++;
             FuselierTrapWire.Record record = new FuselierTrapWire.Record {
                 enemy = (ushort)enemy,
                 ordinal = ordinal,
                 kind = kind,
-                sequence = fuselierTrapSequence,
+                sequence = fuselierTrapsState.fuselierTrapSequence,
                 positionX = position.x,
                 positionY = position.y,
                 positionZ = position.z
@@ -294,7 +300,7 @@ namespace EtgMultiplayer
         private void ClearFuselierTrapPending(int enemy)
         {
             List<int> keys = new List<int>();
-            foreach (KeyValuePair<int, List<FuselierTrapWire.Record>> pair in fuselierTrapPending)
+            foreach (KeyValuePair<int, List<FuselierTrapWire.Record>> pair in fuselierTrapsState.fuselierTrapPending)
                 if ((pair.Key >> 16) == enemy) keys.Add(pair.Key);
             for (int index = 0; index < keys.Count; index++)
                 RemoveFuselierTrapPending(keys[index]);
@@ -305,55 +311,55 @@ namespace EtgMultiplayer
             SendFuselierTrap(FuselierTrapWire.KindClear, owner.enemy, 0, Vector3.zero);
             ClearFuselierTrapPending(owner.enemy);
             List<int> bindings = new List<int>();
-            foreach (KeyValuePair<int, FuselierTrapBinding> pair in fuselierTrapBindings)
+            foreach (KeyValuePair<int, FuselierTrapBinding> pair in fuselierTrapsState.fuselierTrapBindings)
                 if (pair.Value.owner == owner) bindings.Add(pair.Key);
             for (int index = 0; index < bindings.Count; index++)
-                fuselierTrapBindings.Remove(bindings[index]);
-            fuselierTrapOwners.Remove(owner.key);
+                fuselierTrapsState.fuselierTrapBindings.Remove(bindings[index]);
+            fuselierTrapsState.fuselierTrapOwners.Remove(owner.key);
         }
 
         private void TickFuselierTraps()
         {
             if (!sessionStarted)
             {
-                if (fuselierTrapOwners.Count != 0 || fuselierTrapReplicas.Count != 0
-                    || fuselierTrapPoofs.Count != 0 || fuselierTrapPending.Count != 0)
+                if (fuselierTrapsState.fuselierTrapOwners.Count != 0 || fuselierTrapsState.fuselierTrapReplicas.Count != 0
+                    || fuselierTrapsState.fuselierTrapPoofs.Count != 0 || fuselierTrapsState.fuselierTrapPending.Count != 0)
                     ClearFuselierTraps();
                 return;
             }
             if (IsClient)
             {
-                if (fuselierTrapClientFloor != myFloor)
+                if (fuselierTrapsState.fuselierTrapClientFloor != myFloor)
                 {
-                    if (fuselierTrapClientFloor != 0 && myFloor != 0) ClearFuselierTraps();
-                    fuselierTrapClientFloor = myFloor;
+                    if (fuselierTrapsState.fuselierTrapClientFloor != 0 && myFloor != 0) ClearFuselierTraps();
+                    fuselierTrapsState.fuselierTrapClientFloor = myFloor;
                 }
                 GameManager manager = GameManager.Instance;
                 RoomHandler room = manager != null && manager.PrimaryPlayer != null
                     ? manager.PrimaryPlayer.CurrentRoom : null;
-                if (fuselierTrapRoomKnown && room != null && fuselierTrapRoom != room)
+                if (fuselierTrapsState.fuselierTrapRoomKnown && room != null && fuselierTrapsState.fuselierTrapRoom != room)
                 {
                     ClearFuselierTrapsOutsideRoom(room);
                     ClearFuselierTrapPendingOutsideRoom(room);
-                    fuselierTrapClientFloor = myFloor;
+                    fuselierTrapsState.fuselierTrapClientFloor = myFloor;
                 }
-                fuselierTrapRoom = room;
-                fuselierTrapRoomKnown = room != null;
-                if (fuselierTrapPending.Count != 0) RetryFuselierTrapPending();
+                fuselierTrapsState.fuselierTrapRoom = room;
+                fuselierTrapsState.fuselierTrapRoomKnown = room != null;
+                if (fuselierTrapsState.fuselierTrapPending.Count != 0) RetryFuselierTrapPending();
                 return;
             }
             if (!hosting)
             {
-                if (fuselierTrapOwners.Count != 0) ClearFuselierTraps();
+                if (fuselierTrapsState.fuselierTrapOwners.Count != 0) ClearFuselierTraps();
                 return;
             }
-            if (fuselierTrapHostFloor != 0 && fuselierTrapHostFloor != hostFloorCounter)
+            if (fuselierTrapsState.fuselierTrapHostFloor != 0 && fuselierTrapsState.fuselierTrapHostFloor != hostFloorCounter)
             {
                 ClearFuselierTraps();
                 return;
             }
             List<FuselierTrapOwner> dropped = null;
-            foreach (FuselierTrapOwner owner in fuselierTrapOwners.Values)
+            foreach (FuselierTrapOwner owner in fuselierTrapsState.fuselierTrapOwners.Values)
             {
                 if (owner.spawner != null && owner.actor != null) continue;
                 if (dropped == null) dropped = new List<FuselierTrapOwner>();
@@ -369,7 +375,7 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted) return;
             FuselierTrapWire.Record record;
             if (!FuselierTrapWire.TryRead(data, ProtocolRevision, out record)) return;
-            if (fuselierTrapClientFloor == 0) fuselierTrapClientFloor = myFloor;
+            if (fuselierTrapsState.fuselierTrapClientFloor == 0) fuselierTrapsState.fuselierTrapClientFloor = myFloor;
             if (record.kind == FuselierTrapWire.KindClear)
             {
                 ClearFuselierTrapEnemy(record.enemy);
@@ -377,7 +383,7 @@ namespace EtgMultiplayer
             }
             int key = ((int)record.enemy << 16) | record.ordinal;
             List<FuselierTrapWire.Record> queued;
-            if (fuselierTrapPending.TryGetValue(key, out queued) && Time.unscaledTime >= fuselierTrapPendingExpiry[key])
+            if (fuselierTrapsState.fuselierTrapPending.TryGetValue(key, out queued) && Time.unscaledTime >= fuselierTrapsState.fuselierTrapPendingExpiry[key])
             {
                 RemoveFuselierTrapPending(key);
                 queued = null;
@@ -385,11 +391,11 @@ namespace EtgMultiplayer
             if (queued == null)
             {
                 FuselierTrapReplica existing;
-                if (fuselierTrapReplicas.TryGetValue(key, out existing) || TryCreateFuselierTrapReplica(record, key, out existing))
+                if (fuselierTrapsState.fuselierTrapReplicas.TryGetValue(key, out existing) || TryCreateFuselierTrapReplica(record, key, out existing))
                 { HandleFuselierTrapRecord(record, existing); return; }
-                if (fuselierTrapPending.Count >= FuselierPendingCapacity) return;
-                fuselierTrapPending[key] = queued = new List<FuselierTrapWire.Record>();
-                fuselierTrapPendingExpiry[key] = Time.unscaledTime + FuselierPendingLifetime;
+                if (fuselierTrapsState.fuselierTrapPending.Count >= FuselierPendingCapacity) return;
+                fuselierTrapsState.fuselierTrapPending[key] = queued = new List<FuselierTrapWire.Record>();
+                fuselierTrapsState.fuselierTrapPendingExpiry[key] = Time.unscaledTime + FuselierPendingLifetime;
             }
             if (queued.Count >= FuselierPendingPerTrap)
             {
@@ -402,10 +408,10 @@ namespace EtgMultiplayer
         private void DrainFuselierTrapPending(int key)
         {
             List<FuselierTrapWire.Record> queued;
-            if (!fuselierTrapPending.TryGetValue(key, out queued)) return;
-            if (Time.unscaledTime >= fuselierTrapPendingExpiry[key]) { RemoveFuselierTrapPending(key); return; }
+            if (!fuselierTrapsState.fuselierTrapPending.TryGetValue(key, out queued)) return;
+            if (Time.unscaledTime >= fuselierTrapsState.fuselierTrapPendingExpiry[key]) { RemoveFuselierTrapPending(key); return; }
             FuselierTrapReplica replica;
-            fuselierTrapReplicas.TryGetValue(key, out replica);
+            fuselierTrapsState.fuselierTrapReplicas.TryGetValue(key, out replica);
             int consumed = 0;
             while (consumed < queued.Count)
             {
@@ -421,22 +427,22 @@ namespace EtgMultiplayer
 
         private void RetryFuselierTrapPending()
         {
-            fuselierTrapRetryKeys.Clear();
-            fuselierTrapRetryKeys.AddRange(fuselierTrapPending.Keys);
-            int count = fuselierTrapRetryKeys.Count;
+            fuselierTrapsState.fuselierTrapRetryKeys.Clear();
+            fuselierTrapsState.fuselierTrapRetryKeys.AddRange(fuselierTrapsState.fuselierTrapPending.Keys);
+            int count = fuselierTrapsState.fuselierTrapRetryKeys.Count;
             if (count == 0) return;
-            fuselierTrapRetryCursor %= count;
+            fuselierTrapsState.fuselierTrapRetryCursor %= count;
             for (int index = 0; index < Math.Min(count, FuselierPendingPerTick); index++)
             {
-                DrainFuselierTrapPending(fuselierTrapRetryKeys[fuselierTrapRetryCursor]);
-                if (++fuselierTrapRetryCursor == count) fuselierTrapRetryCursor = 0;
+                DrainFuselierTrapPending(fuselierTrapsState.fuselierTrapRetryKeys[fuselierTrapsState.fuselierTrapRetryCursor]);
+                if (++fuselierTrapsState.fuselierTrapRetryCursor == count) fuselierTrapsState.fuselierTrapRetryCursor = 0;
             }
         }
 
         private void RemoveFuselierTrapPending(int key)
         {
-            fuselierTrapPending.Remove(key);
-            fuselierTrapPendingExpiry.Remove(key);
+            fuselierTrapsState.fuselierTrapPending.Remove(key);
+            fuselierTrapsState.fuselierTrapPendingExpiry.Remove(key);
         }
 
         private void HandleFuselierTrapRecord(FuselierTrapWire.Record record,
@@ -473,7 +479,7 @@ namespace EtgMultiplayer
                 room = FuselierTrapRoomAt(new Vector3(record.positionX, record.positionY,
                     record.positionZ))
             };
-            fuselierTrapReplicas[key] = replica;
+            fuselierTrapsState.fuselierTrapReplicas[key] = replica;
             return true;
         }
 
@@ -494,10 +500,10 @@ namespace EtgMultiplayer
             GameObject poof = SpawnManager.SpawnVFX(poofPrefab, position, Quaternion.identity);
             if (poof == null) return;
             List<FuselierTrapPoof> poofs;
-            if (!fuselierTrapPoofs.TryGetValue(enemy, out poofs))
+            if (!fuselierTrapsState.fuselierTrapPoofs.TryGetValue(enemy, out poofs))
             {
                 poofs = new List<FuselierTrapPoof>();
-                fuselierTrapPoofs[enemy] = poofs;
+                fuselierTrapsState.fuselierTrapPoofs[enemy] = poofs;
             }
             poofs.Add(new FuselierTrapPoof {
                 instance = poof,
@@ -525,31 +531,31 @@ namespace EtgMultiplayer
             RemoveFuselierTrapPending(key);
             if (replica.instance != null)
                 UnityEngine.Object.Destroy(replica.instance);
-            fuselierTrapReplicas.Remove(key);
+            fuselierTrapsState.fuselierTrapReplicas.Remove(key);
         }
 
         private void ClearFuselierTrapEnemy(int enemy)
         {
             ClearFuselierTrapPending(enemy);
             List<int> replicas = new List<int>();
-            foreach (KeyValuePair<int, FuselierTrapReplica> pair in fuselierTrapReplicas)
+            foreach (KeyValuePair<int, FuselierTrapReplica> pair in fuselierTrapsState.fuselierTrapReplicas)
                 if (pair.Value.enemy == enemy) replicas.Add(pair.Key);
             for (int index = 0; index < replicas.Count; index++)
             {
-                FuselierTrapReplica replica = fuselierTrapReplicas[replicas[index]];
+                FuselierTrapReplica replica = fuselierTrapsState.fuselierTrapReplicas[replicas[index]];
                 DestroyFuselierTrapReplica(replica);
             }
             List<FuselierTrapPoof> poofs;
-            if (!fuselierTrapPoofs.TryGetValue(enemy, out poofs)) return;
+            if (!fuselierTrapsState.fuselierTrapPoofs.TryGetValue(enemy, out poofs)) return;
             for (int index = 0; index < poofs.Count; index++)
                 if (poofs[index].instance != null) SpawnManager.Despawn(poofs[index].instance);
-            fuselierTrapPoofs.Remove(enemy);
+            fuselierTrapsState.fuselierTrapPoofs.Remove(enemy);
         }
 
         private void ClearFuselierTrapsOutsideRoom(RoomHandler room)
         {
             List<int> replicas = new List<int>();
-            foreach (KeyValuePair<int, FuselierTrapReplica> pair in fuselierTrapReplicas)
+            foreach (KeyValuePair<int, FuselierTrapReplica> pair in fuselierTrapsState.fuselierTrapReplicas)
             {
                 FuselierTrapReplica replica = pair.Value;
                 RoomHandler current = replica.instance != null
@@ -558,11 +564,11 @@ namespace EtgMultiplayer
                 replicas.Add(pair.Key);
             }
             for (int index = 0; index < replicas.Count; index++)
-                DestroyFuselierTrapReplica(fuselierTrapReplicas[replicas[index]]);
-            List<int> enemies = new List<int>(fuselierTrapPoofs.Keys);
+                DestroyFuselierTrapReplica(fuselierTrapsState.fuselierTrapReplicas[replicas[index]]);
+            List<int> enemies = new List<int>(fuselierTrapsState.fuselierTrapPoofs.Keys);
             for (int index = 0; index < enemies.Count; index++)
             {
-                List<FuselierTrapPoof> poofs = fuselierTrapPoofs[enemies[index]];
+                List<FuselierTrapPoof> poofs = fuselierTrapsState.fuselierTrapPoofs[enemies[index]];
                 int write = 0;
                 for (int read = 0; read < poofs.Count; read++)
                 {
@@ -577,14 +583,14 @@ namespace EtgMultiplayer
                     if (poof.instance != null) SpawnManager.Despawn(poof.instance);
                 }
                 poofs.RemoveRange(write, poofs.Count - write);
-                if (poofs.Count == 0) fuselierTrapPoofs.Remove(enemies[index]);
+                if (poofs.Count == 0) fuselierTrapsState.fuselierTrapPoofs.Remove(enemies[index]);
             }
         }
 
         private void ClearFuselierTrapPendingOutsideRoom(RoomHandler room)
         {
             List<int> keys = new List<int>();
-            foreach (KeyValuePair<int, List<FuselierTrapWire.Record>> pair in fuselierTrapPending)
+            foreach (KeyValuePair<int, List<FuselierTrapWire.Record>> pair in fuselierTrapsState.fuselierTrapPending)
             {
                 RoomHandler source = null;
                 for (int index = 0; index < pair.Value.Count; index++)
@@ -606,26 +612,26 @@ namespace EtgMultiplayer
         private void ClearFuselierTraps()
         {
             if (!IsClient && hosting && sessionStarted)
-                foreach (FuselierTrapOwner owner in new List<FuselierTrapOwner>(fuselierTrapOwners.Values))
+                foreach (FuselierTrapOwner owner in new List<FuselierTrapOwner>(fuselierTrapsState.fuselierTrapOwners.Values))
                     SendFuselierTrap(FuselierTrapWire.KindClear, owner.enemy, 0, Vector3.zero);
-            foreach (FuselierTrapReplica replica in fuselierTrapReplicas.Values)
+            foreach (FuselierTrapReplica replica in fuselierTrapsState.fuselierTrapReplicas.Values)
                 if (replica.instance != null)
                     UnityEngine.Object.Destroy(replica.instance);
-            foreach (List<FuselierTrapPoof> poofs in fuselierTrapPoofs.Values)
+            foreach (List<FuselierTrapPoof> poofs in fuselierTrapsState.fuselierTrapPoofs.Values)
                 for (int index = 0; index < poofs.Count; index++)
                     if (poofs[index].instance != null) SpawnManager.Despawn(poofs[index].instance);
-            fuselierTrapPoofs.Clear();
-            fuselierTrapReplicas.Clear();
-            fuselierTrapBindings.Clear();
-            fuselierTrapOwners.Clear();
-            fuselierTrapPending.Clear();
-            fuselierTrapPendingExpiry.Clear();
-            fuselierTrapRetryKeys.Clear();
-            fuselierTrapRetryCursor = 0;
-            fuselierTrapRoom = null;
-            fuselierTrapRoomKnown = false;
-            fuselierTrapHostFloor = 0;
-            fuselierTrapClientFloor = 0;
+            fuselierTrapsState.fuselierTrapPoofs.Clear();
+            fuselierTrapsState.fuselierTrapReplicas.Clear();
+            fuselierTrapsState.fuselierTrapBindings.Clear();
+            fuselierTrapsState.fuselierTrapOwners.Clear();
+            fuselierTrapsState.fuselierTrapPending.Clear();
+            fuselierTrapsState.fuselierTrapPendingExpiry.Clear();
+            fuselierTrapsState.fuselierTrapRetryKeys.Clear();
+            fuselierTrapsState.fuselierTrapRetryCursor = 0;
+            fuselierTrapsState.fuselierTrapRoom = null;
+            fuselierTrapsState.fuselierTrapRoomKnown = false;
+            fuselierTrapsState.fuselierTrapHostFloor = 0;
+            fuselierTrapsState.fuselierTrapClientFloor = 0;
         }
     }
 }
