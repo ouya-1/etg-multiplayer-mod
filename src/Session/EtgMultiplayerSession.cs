@@ -128,8 +128,7 @@ namespace EtgMultiplayer
             // for the datagram it is about to hand over; handlers read it via
             // SampleArrivalTime().  Anything handled outside the pump (tests,
             // direct calls) sees zero.
-            currentDatagramQueueDelay = pendingDatagramQueueDelay;
-            pendingDatagramQueueDelay = 0.0;
+            pendingDatagramDelay.BeginPacket(out currentDatagramQueueDelay);
             Peer recoveryPeer;
             if (peers.TryGetValue(from, out recoveryPeer) && recoveryPeer != null
                 && recoveryPeer.transportRecoveryPending) return;

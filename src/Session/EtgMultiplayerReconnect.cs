@@ -280,7 +280,7 @@ namespace EtgMultiplayer
             ClearClientInventoryPreparation();
             clientJournalRestores.Clear();
             clientRecoveryCompletions.Clear();
-            clientRecoveryCompletionActive = false;
+            clientRecoveryCompletionGate.Clear();
             clientJournalRestoreGuard.Clear();
             checkpointHandoff.ClearError();
             recoveryError = "";

@@ -198,7 +198,7 @@ namespace EtgMultiplayer
             if (!SettlementFlowRules.ShouldApplyClientCoopPastDuelSettlement(IsClient, settlementReason))
                 return;
             settlementDisplay.ReleaseNativePage();
-            deathSummaryOpenReport = "custom-coop-past-duel";
+            deathSummaryOpening.ClientDuel();
             if (victorySettlementRequested) return;
             victorySettlementRequested = true;
             try

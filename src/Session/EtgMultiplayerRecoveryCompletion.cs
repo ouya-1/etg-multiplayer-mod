@@ -9,7 +9,23 @@ namespace EtgMultiplayer
         private const int ClientRecoveryCompletionCapacity = 8;
         private readonly Dictionary<PlayerController, ClientRecoveryCompletion> clientRecoveryCompletions =
             new Dictionary<PlayerController, ClientRecoveryCompletion>();
-        private bool clientRecoveryCompletionActive;
+        private readonly ClientRecoveryCompletionGateCore clientRecoveryCompletionGate = new ClientRecoveryCompletionGateCore();
+        private bool clientRecoveryCompletionActive { get { return clientRecoveryCompletionGate.Active; } }
+
+        private sealed class ClientRecoveryCompletionGateCore
+        {
+            private bool clientRecoveryCompletionActive;
+            internal bool Active { get { return clientRecoveryCompletionActive; } }
+
+            internal bool TryBegin(EtgMultiplayerPlugin owner, byte[] packet, PeerHandle source)
+            {
+                if (clientRecoveryCompletionActive || !owner.ClientRecoveryHandshakeMatches(packet, source)) return false;
+                clientRecoveryCompletionActive = true;
+                return true;
+            }
+
+            internal void Clear() { clientRecoveryCompletionActive = false; }
+        }
 
         private sealed class ClientRecoveryCompletion
         {
@@ -393,8 +409,7 @@ namespace EtgMultiplayer
 
         private void CompleteClientRecoveryHandshake(byte[] packet, PeerHandle source)
         {
-            if (clientRecoveryCompletionActive || !ClientRecoveryHandshakeMatches(packet, source)) return;
-            clientRecoveryCompletionActive = true;
+            if (!clientRecoveryCompletionGate.TryBegin(this, packet, source)) return;
             ClientRecoveryHandshake attempt = clientRecoveryHandshake;
             ClientRecoveryCompletion completion = null;
             try
@@ -440,7 +455,7 @@ namespace EtgMultiplayer
                     SetRecoveryError("Recovery acknowledgement remains blocked: " + failure);
                 else LogBoth("Discarded retired recovery acknowledgement: " + failure);
             }
-            finally { clientRecoveryCompletionActive = false; }
+            finally { clientRecoveryCompletionGate.Clear(); }
             if (completion == null || !ClientRecoveryPublicationCurrent(completion)) return;
             if (steamLobby != null) steamLobby.NoteBaselineInstalled();
             if (!ClientRecoveryPublicationCurrent(completion)) return;

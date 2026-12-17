@@ -356,7 +356,7 @@ namespace EtgMultiplayer
             // a new host process mints a new one).
             EnsureWireSession();
             runIdentityHello.BindGameplayRun(this);
-            runBranchId = Guid.Empty;
+            gameplayRunBranchIdentity.Clear();
             BeginRecoveryBarrier("session-start", 1);
             TickRecoveryBarrier();
             hostCommittedRecoveryJournals.Clear();

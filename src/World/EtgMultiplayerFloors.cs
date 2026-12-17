@@ -1387,7 +1387,7 @@ namespace EtgMultiplayer
                 runIdentityHello.BindGameplayRun(this);
                 ResetSharedKeysForNewRun();
                 ResetBlankBossCapForNewRun();
-                if (floor.restart) runBranchId = Guid.Empty;
+                if (floor.restart) gameplayRunBranchIdentity.Clear();
                 if (floor.restart || !floor.resume) ResetIncomeState();
                 sessionAuthority.ResetLocalFloor();
                 ResetHeartStorageSession();

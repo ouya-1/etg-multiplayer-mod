@@ -87,8 +87,29 @@ namespace EtgMultiplayer
         // Plan 6.3: the pump records how long a datagram waited in our own
         // backlog, and the handlers that anchor interpolation subtract that
         // wait instead of treating a queued sample as freshly arrived.
-        private double pendingDatagramQueueDelay;
+        private readonly PendingDatagramDelayCore pendingDatagramDelay = new PendingDatagramDelayCore();
         private double currentDatagramQueueDelay;
+
+        private sealed class PendingDatagramDelayCore
+        {
+            private double pendingDatagramQueueDelay;
+
+            internal void RecordImmediate(double elapsedSeconds)
+            {
+                pendingDatagramQueueDelay = Math.Max(0.0, elapsedSeconds);
+            }
+
+            internal void RecordDeferred(double elapsedSeconds)
+            {
+                pendingDatagramQueueDelay = elapsedSeconds;
+            }
+
+            internal void BeginPacket(out double currentDelay)
+            {
+                currentDelay = pendingDatagramQueueDelay;
+                pendingDatagramQueueDelay = 0.0;
+            }
+        }
 
         private float SampleArrivalTime()
         {
@@ -444,7 +465,7 @@ namespace EtgMultiplayer
             if (received.connectionToken != 0UL
                 && (steamSocketsTransport == null || !steamSocketsTransport.IsCurrentReceivedPacket(received))) return false;
             long bufferedStart = profileClock.ElapsedTicks;
-            pendingDatagramQueueDelay = ProfileSeconds(bufferedStart - bufferedReceived);
+            pendingDatagramDelay.RecordDeferred(ProfileSeconds(bufferedStart - bufferedReceived));
             HandlePacket(buffered, bufferedOffset, bufferedCount, bufferedFrom);
             double bufferedMs = ProfileSeconds(profileClock.ElapsedTicks - bufferedStart) * 1000.0;
             if (profileEnabled) ProfileDatagram(buffered, bufferedOffset, bufferedCount, bufferedStart, bufferedReceived);
@@ -646,8 +667,7 @@ namespace EtgMultiplayer
             // R09（细则 §10.3）：同帧立即处理**不等于**零排队——这条包可能在本帧的
             // 批量读取里和别的包一起被读进来，排在前面的包先被处理掉。
             // 以前这里恒写 0，等于把原生批次里的排队时间从延迟统计里删掉。
-            pendingDatagramQueueDelay = Math.Max(0.0,
-                ProfileSeconds(profileClock.ElapsedTicks - receivedTicks));
+            pendingDatagramDelay.RecordImmediate(ProfileSeconds(profileClock.ElapsedTicks - receivedTicks));
             // R6-P12: a chunk datagram that is handed to HandlePacket here but
             // never reaches the dispatcher can only be lost inside HandlePacket
             // (every gate there is counted), so this number splits the

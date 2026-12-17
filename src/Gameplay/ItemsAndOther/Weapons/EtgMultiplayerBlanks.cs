@@ -260,7 +260,32 @@ namespace EtgMultiplayer
         // packet for floor 1 is answered by floor 1's own record.
         private readonly ReliableStreamRegistry blankStreams = new ReliableStreamRegistry();
         // Host requests are per origin. All clients consume one broadcast stream.
-        private Guid runBranchId;
+        private sealed class GameplayRunBranchIdentityCore
+        {
+            private Guid runBranchId;
+            internal Guid Snapshot { get { return runBranchId; } }
+
+            internal Guid GetOrCreate(EtgMultiplayerPlugin plugin)
+            {
+                if (runBranchId == Guid.Empty)
+                    runBranchId = DeriveGuid("etgm-branch|" + plugin.participantId.ToString("N") + "|"
+                        + plugin.sessionSeedCache.ToString() + "|" + plugin.sessionEpoch.ToString());
+                if (runBranchId == Guid.Empty) runBranchId = Guid.NewGuid();
+                return runBranchId;
+            }
+
+            internal Guid ReplaceForCheckpoint()
+            {
+                runBranchId = Guid.NewGuid();
+                if (runBranchId == Guid.Empty) runBranchId = Guid.NewGuid();
+                return runBranchId;
+            }
+
+            internal void Clear() { runBranchId = Guid.Empty; }
+        }
+
+        private readonly GameplayRunBranchIdentityCore gameplayRunBranchIdentity = new GameplayRunBranchIdentityCore();
+        private Guid runBranchId { get { return gameplayRunBranchIdentity.Snapshot; } }
         private uint currentEnvelopeBinding { get { return worldReplayOrigin.EnvelopeBinding; } }
         private long blankFloorNamespacesDropped;
         private long blankCausalOrderDeferrals;
@@ -268,11 +293,7 @@ namespace EtgMultiplayer
 
         private Guid CurrentBranchId()
         {
-            if (runBranchId == Guid.Empty)
-                runBranchId = DeriveGuid("etgm-branch|" + participantId.ToString("N") + "|"
-                    + sessionSeedCache.ToString() + "|" + sessionEpoch.ToString());
-            if (runBranchId == Guid.Empty) runBranchId = Guid.NewGuid();
-            return runBranchId;
+            return gameplayRunBranchIdentity.GetOrCreate(this);
         }
 
         private ReliableStreamRegistry.NamespaceKey BlankNamespace(uint binding, ushort floor)

@@ -878,7 +878,30 @@ namespace EtgMultiplayer
         // 原生只在玩家真的死掉时经 `PlayerController` → `GameManager.DoGameOver` 打开它，
         // 之后又会随流程自己关掉。我们不抢这个生命周期——不人为打开、也不拦着它关闭，
         // 只在它**开着的那段时间**接管显示内容。所以这里没有"打开页面"的入口。
-        private string deathSummaryOpenReport = "custom";
+        private sealed class DeathSummaryOpenReportCore
+        {
+            private string report = "custom";
+            internal string Report { get { return report; } }
+            internal void DowningNoPlayer() { report = "custom-no-player"; }
+            internal void DowningCompleted(bool downed) { report = downed ? "custom" : "custom-not-downed"; }
+            internal void DowningFailed(Exception ex) { report = "custom-failed: " + ex.GetType().Name; }
+            internal void NativeNoPlayer() { report = "no-player"; }
+            internal void NativeMethodMissing() { report = "no-die-method"; }
+            internal void NativeDieCompleted() { report = "die(auto)"; }
+            internal void NativeDieFailed(Exception ex, Exception cause)
+            {
+                report = "die-failed: " + ex.GetType().Name + " <- " + cause.GetType().Name + " " + cause.Message;
+            }
+            internal void Victory(byte reason, bool nativeVictoryPage)
+            {
+                report = reason == 3 ? "custom-coop-past-duel" : nativeVictoryPage ? "native-victory" : "custom-victory";
+            }
+            internal void GameOver() { report = "custom-game-over"; }
+            internal void ClientDuel() { report = "custom-coop-past-duel"; }
+        }
+
+        private readonly DeathSummaryOpenReportCore deathSummaryOpening = new DeathSummaryOpenReportCore();
+        private string deathSummaryOpenReport { get { return deathSummaryOpening.Report; } }
 
         private bool ForceLocalPlayerDownForSettlement()
         {
@@ -888,7 +911,7 @@ namespace EtgMultiplayer
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
                 if (player == null || player.healthHaver == null)
                 {
-                    deathSummaryOpenReport = "custom-no-player";
+                    deathSummaryOpening.DowningNoPlayer();
                     return false;
                 }
                 if (!player.healthHaver.IsDead)
@@ -899,13 +922,13 @@ namespace EtgMultiplayer
                 coopLifeReplication.BeginSettlementKneel();
                 ApplyLocalDowning(player, true);
                 coopLifeReplication.EndSettlementKneel();
-                deathSummaryOpenReport = localDowned ? "custom" : "custom-not-downed";
+                deathSummaryOpening.DowningCompleted(localDowned);
                 return localDowned;
             }
             catch (Exception ex)
             {
                 coopLifeReplication.EndSettlementKneel();
-                deathSummaryOpenReport = "custom-failed: " + ex.GetType().Name;
+                deathSummaryOpening.DowningFailed(ex);
                 LogBoth("Custom settlement downing failed: " + ex.GetType().Name + " " + ex.Message);
                 return false;
             }
@@ -922,7 +945,7 @@ namespace EtgMultiplayer
             try
             {
                 GameManager gm = GameManager.Instance;
-                if (gm == null || gm.PrimaryPlayer == null) { deathSummaryOpenReport = "no-player"; return false; }
+                if (gm == null || gm.PrimaryPlayer == null) { deathSummaryOpening.NativeNoPlayer(); return false; }
                 // **不摆弄游戏模式**：全灭判定交给 mod 自己的 `CoopTeamWiped`（四个连上的
                 // 槽位都倒着才放行）。之前这里强行设成单机模式是为了让原生走全灭，但那等于
                 // 绕开我们自己的玩法判定，而且 `Die` 里的合作分支在单机模式下根本不成立。
@@ -940,9 +963,9 @@ namespace EtgMultiplayer
                 }
                 MethodInfo die = typeof(PlayerController).GetMethod("Die",
                     BindingFlags.Instance | BindingFlags.NonPublic);
-                if (die == null) { deathSummaryOpenReport = "no-die-method"; return false; }
+                if (die == null) { deathSummaryOpening.NativeMethodMissing(); return false; }
                 die.Invoke(player, new object[] { Vector2.zero });
-                deathSummaryOpenReport = "die(auto)";
+                deathSummaryOpening.NativeDieCompleted();
                 return true;
             }
             catch (Exception ex)
@@ -953,8 +976,7 @@ namespace EtgMultiplayer
                 // （实测 `r1-20260918-194507-253`：三个客户端都只有这一句，无从下手）。
                 Exception cause = ex is TargetInvocationException && ex.InnerException != null
                     ? ex.InnerException : ex;
-                deathSummaryOpenReport = "die-failed: " + ex.GetType().Name + " <- "
-                    + cause.GetType().Name + " " + cause.Message;
+                deathSummaryOpening.NativeDieFailed(ex, cause);
                 LogBoth("Death page die() failed on this end: " + cause.GetType().Name + " "
                     + cause.Message + (char)10 + cause.StackTrace);
                 return false;

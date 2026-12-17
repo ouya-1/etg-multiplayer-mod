@@ -566,8 +566,7 @@ namespace EtgMultiplayer
             bool customPage = reason == 3 || !nativeVictoryPage;
             settlementDisplay.SelectResultPage(customPage);
             panelOpen = false;
-            deathSummaryOpenReport = reason == 3 ? "custom-coop-past-duel"
-                : nativeVictoryPage ? "native-victory" : "custom-victory";
+            deathSummaryOpening.Victory(reason, nativeVictoryPage);
             try
             {
                 if (nativeVictoryPage && GameManager.HasInstance && GameManager.Instance.PrimaryPlayer != null)
@@ -628,7 +627,7 @@ namespace EtgMultiplayer
             settlementDisplay.SelectResultPage(true);
             panelOpen = false;
             if (personalPauseActive) HandoffPersonalPause();
-            deathSummaryOpenReport = "custom-game-over";
+            deathSummaryOpening.GameOver();
             if (!IsClient) BeginSettlement(1);
             try
             {

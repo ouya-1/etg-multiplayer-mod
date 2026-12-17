@@ -411,9 +411,8 @@ namespace EtgMultiplayer
                 // new branch that carries the checkpoint's commit and cumulative
                 // forward, so a commit minted before the rollback can never be
                 // applied to the restored wallets.
-                runBranchId = Guid.NewGuid();
-                if (runBranchId == Guid.Empty) runBranchId = Guid.NewGuid();
-                AdoptIncomeContinuation(runBranchId, checkpoint.incomeCommit, checkpoint.incomeCumulative);
+                Guid continuationBranch = gameplayRunBranchIdentity.ReplaceForCheckpoint();
+                AdoptIncomeContinuation(continuationBranch, checkpoint.incomeCommit, checkpoint.incomeCumulative);
                 RestoreHostNpcTrades(checkpoint);
                 checkpointHandoff.BeginContinuation(checkpoint);
                 foreach (KeyValuePair<int, CheckpointPlayer> pair in checkpoint.players)
