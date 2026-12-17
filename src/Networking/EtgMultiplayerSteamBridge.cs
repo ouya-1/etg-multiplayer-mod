@@ -414,14 +414,7 @@ namespace EtgMultiplayer
         private void UninstallSteamSocketsBackend()
         {
             // 被拆掉的实例不能留在 `activeTransport` 里悬空（上层会用 TransportReady 看状态）。
-            hostTransportSelection.DetachSockets(this, steamSocketsTransport);
-            stateCoalescer.Clear();
-            if (steamSocketsTransport != null)
-            {
-                try { steamSocketsTransport.Dispose(); }
-                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
-                steamSocketsTransport = null;
-            }
+            steamBackendTransportSlots.RetireSockets(this);
             if (steamSocketsNative != null)
             {
                 if (steamSocketsContextToken != 0UL)
@@ -1097,14 +1090,7 @@ namespace EtgMultiplayer
             // 计划 7.4 第 7 步：逐步隔离——某一步抛异常不许跳过后面的清理。
             try { UninstallSteamSocketsBackend(); }
             catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
-            if (steamTransport != null)
-            {
-                if (ReferenceEquals(activeTransport, steamTransport))
-                    hostTransportSelection.UnbindSteam(this);
-                try { steamTransport.Dispose(); }
-                catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
-                steamTransport = null;
-            }
+            steamBackendTransportSlots.RetireLegacy(this);
             // R05（细则 §6.1）：卸载 = 这一局彻底结束，绑定与在途尝试的 host/peer 一并清零。
             if (steamSocketsFlow != null) steamSocketsFlow.Clear();
             steamSocketsAttemptHost = 0UL;

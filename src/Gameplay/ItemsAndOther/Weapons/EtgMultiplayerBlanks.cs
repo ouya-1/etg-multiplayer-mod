@@ -144,8 +144,25 @@ namespace EtgMultiplayer
         private readonly long[] blankRequestsBySlot = new long[4];
         private long blankReplays;
         private bool replayingBlank;
-        // Set only while the precise replay or one of its iterator steps runs.
-        private FlippableCover remoteBlankTable;
+        // Table scopes unwind; ordinary world admission leaves its binding in place.
+        private readonly WorldReplayOriginContextCore worldReplayOrigin = new WorldReplayOriginContextCore();
+
+        private sealed class WorldReplayOriginContextCore
+        {
+            private FlippableCover activeBlankTable;
+            private uint envelopeOrigin;
+
+            internal FlippableCover ReplayTable { get { return activeBlankTable; } }
+            internal uint EnvelopeBinding { get { return envelopeOrigin; } }
+
+            internal void EnterTableReplay(FlippableCover table) { activeBlankTable = table; }
+            internal void RestoreTableReplay(FlippableCover previous) { activeBlankTable = previous; }
+            internal void ClearTableReplay() { activeBlankTable = null; }
+
+            internal void AdmitWorldEnvelope(uint binding) { envelopeOrigin = binding; }
+            internal void EnterRecoveryEnvelope(uint binding) { envelopeOrigin = binding; }
+            internal void RestoreRecoveryEnvelope(uint previous) { envelopeOrigin = previous; }
+        }
 
         // ---- diagnostics (read by the four-player fixtures) ----
         private long blankRequestsSent, blankRequestRetries, blankRequestFailures;
@@ -244,7 +261,7 @@ namespace EtgMultiplayer
         private readonly ReliableStreamRegistry blankStreams = new ReliableStreamRegistry();
         // Host requests are per origin. All clients consume one broadcast stream.
         private Guid runBranchId;
-        private uint currentEnvelopeBinding;
+        private uint currentEnvelopeBinding { get { return worldReplayOrigin.EnvelopeBinding; } }
         private long blankFloorNamespacesDropped;
         private long blankCausalOrderDeferrals;
         private long blankHostGapsAbandoned;
@@ -757,7 +774,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.IsClient || !plugin.sessionStarted || __result == null) return;
-            FlippableCover table = plugin.remoteBlankTable;
+            FlippableCover table = plugin.worldReplayOrigin.ReplayTable;
             // A completion event may create the coroutine after Flip returns.
             // Prefer its explicit table to any enclosing replay scope.
             for (int i = 0; __args != null && i < __args.Length; i++)
@@ -777,11 +794,11 @@ namespace EtgMultiplayer
             {
                 while (true)
                 {
-                    FlippableCover previous = remoteBlankTable;
-                    remoteBlankTable = table;
+                    FlippableCover previous = worldReplayOrigin.ReplayTable;
+                    worldReplayOrigin.EnterTableReplay(table);
                     bool next;
                     try { next = routine.MoveNext(); }
-                    finally { remoteBlankTable = previous; }
+                    finally { worldReplayOrigin.RestoreTableReplay(previous); }
                     if (!next) yield break;
                     yield return routine.Current;
                 }
@@ -802,7 +819,7 @@ namespace EtgMultiplayer
             if (plugin.localDowned || (__instance.Owner != null && __instance.Owner.IsGhost)) return;
             // A host flip replayed locally must not bounce back to the network:
             // the flipping player's own event is the authoritative one.
-            if (!ReferenceEquals(plugin.remoteBlankTable, null)) return;
+            if (!ReferenceEquals(plugin.worldReplayOrigin.ReplayTable, null)) return;
             // TableFlipItem.InternalForceBlank(Vector2 center, float
             // overrideRadius, float overrideTimeAtMaxRadius, bool silent,
             // bool breaksWalls, bool breaksObjects, float overrideForce,
@@ -1721,7 +1738,7 @@ namespace EtgMultiplayer
             blankTransactionCounter = 0;
             Array.Clear(blankServiceAt, 0, blankServiceAt.Length);
             blankServiceOrder = 0;
-            remoteBlankTable = null;
+            worldReplayOrigin.ClearTableReplay();
             replayingBlank = false;
         }
 

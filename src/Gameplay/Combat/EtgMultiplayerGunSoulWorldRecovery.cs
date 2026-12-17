@@ -94,27 +94,27 @@ namespace EtgMultiplayer
         private readonly HashSet<uint> gunSoulWorldAppliedPlans = new HashSet<uint>();
         private readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults = new List<GunSoulResetWire.Frame>();
         private readonly Dictionary<Peer, GunSoulWorldReceipt> gunSoulWorldReceipts = new Dictionary<Peer, GunSoulWorldReceipt>();
-        private GunSoulWorldTransfer gunSoulWorldPendingLive;
-        private IEnumerator gunSoulWorldRecoveryRoutine;
-        private uint gunSoulWorldHistoryApplied, gunSoulPersonalSequence;
+        private readonly GunSoulWorldReplayProgressCore gunSoulWorldProgress = new GunSoulWorldReplayProgressCore();
+        private bool gunSoulWorldRecovering { get { return gunSoulWorldProgress.Recovering; } }
+        private bool gunSoulWorldRecoveryReady { get { return gunSoulWorldProgress.Ready; } }
         private uint gunSoulWorldOnlineStartSequence;
-        private bool gunSoulWorldRecovering, gunSoulWorldRecoveryReady, gunSoulWorldOnlineResultApplied;
+        private bool gunSoulWorldOnlineResultApplied;
 
-        private uint CaptureGunSoulPersonalSequence() { return gunSoulPersonalSequence; }
+        private uint CaptureGunSoulPersonalSequence() { return gunSoulWorldProgress.PersonalSequence; }
 
         private void RestoreGunSoulPersonalSequence(uint sequence)
         {
-            gunSoulPersonalSequence = sequence;
+            gunSoulWorldProgress.RestorePersonalSequence(sequence);
         }
 
-        private void CommitGunSoulRecoveryRevival(uint sequence) { gunSoulPersonalSequence = sequence; }
+        private void CommitGunSoulRecoveryRevival(uint sequence) { gunSoulWorldProgress.CommitPersonalRevival(sequence); }
 
         private bool GunSoulWorldRecoveryReady
         {
             get { return !gunSoulWorldRecovering || gunSoulWorldRecoveryReady; }
         }
 
-        private uint GunSoulWorldRecoveryRevision { get { return gunSoulWorldHistoryApplied; } }
+        private uint GunSoulWorldRecoveryRevision { get { return gunSoulWorldProgress.HistoryApplied; } }
 
         private uint? GunSoulWorldRecoveryTopologyCut
         {
@@ -183,45 +183,7 @@ namespace EtgMultiplayer
 
         private void ReceiveGunSoulWorldFrame(GunSoulResetWire.Frame frame)
         {
-            if (frame.mode == GunSoulResetWire.HistoryEnd)
-            {
-                if (gunSoulWorldState.gunSoulWorldEnd == null || frame.history > gunSoulWorldState.gunSoulWorldEnd.history
-                    || (frame.history == gunSoulWorldState.gunSoulWorldEnd.history && (frame.sequence > gunSoulWorldState.gunSoulWorldEnd.sequence
-                        || (frame.sequence == gunSoulWorldState.gunSoulWorldEnd.sequence && (frame.phase > gunSoulWorldState.gunSoulWorldEnd.phase
-                            || (frame.phase == gunSoulWorldState.gunSoulWorldEnd.phase && frame.topologyCut >= gunSoulWorldState.gunSoulWorldEnd.topologyCut))))))
-                    gunSoulWorldState.gunSoulWorldEnd = frame;
-                if (frame.history > gunSoulWorldHistoryApplied || frame.phase < 3
-                    || frame.topologyCut > drillRoomAppliedSequence) gunSoulWorldRecoveryReady = false;
-                return;
-            }
-            GunSoulWorldTransfer transfer;
-            if (frame.mode == GunSoulResetWire.Live)
-            {
-                if (gunSoulWorldPendingLive == null || frame.sequence > gunSoulWorldPendingLive.frame.sequence)
-                    gunSoulWorldPendingLive = new GunSoulWorldTransfer { frame = frame };
-                transfer = gunSoulWorldPendingLive;
-                if (frame.sequence != transfer.frame.sequence || frame.participant != transfer.frame.participant
-                    || frame.deaths != transfer.frame.deaths || frame.members != transfer.frame.members) return;
-                if (frame.phase >= transfer.frame.phase) transfer.frame = frame;
-                if (frame.sequence > gunSoulCompletedSequence) gunSoulWorldRecoveryReady = false;
-                if (frame.phase != 2) return;
-            }
-            else
-            {
-                if (frame.history <= gunSoulWorldHistoryApplied) return;
-                if (!gunSoulWorldState.gunSoulWorldPending.TryGetValue(frame.history, out transfer))
-                {
-                    transfer = new GunSoulWorldTransfer { frame = frame };
-                    gunSoulWorldState.gunSoulWorldPending.Add(frame.history, transfer);
-                }
-                if (frame.mode != transfer.frame.mode || frame.sequence != transfer.frame.sequence
-                    || frame.participant != transfer.frame.participant || frame.deaths != transfer.frame.deaths) return;
-            }
-            if (transfer.parts == null) transfer.parts = new List<GunSoulResetWire.Step>[frame.parts];
-            if (transfer.parts.Length != frame.parts || transfer.parts[frame.part] != null) return;
-            transfer.parts[frame.part] = frame.steps;
-            transfer.received++;
-            gunSoulWorldRecoveryReady = false;
+            gunSoulWorldProgress.ReceiveFrame(this, frame);
         }
 
         private bool GunSoulWorldRoomsReady(GunSoulResetWire.Frame frame, List<GunSoulResetWire.Step> steps)
@@ -276,60 +238,7 @@ namespace EtgMultiplayer
 
         private void TickGunSoulWorldRecovery(bool personalReady, bool topologyReady)
         {
-            if (!IsClient || !gunSoulWorldRecovering || mySlot == 0 || !sessionStarted) return;
-            bool sendDue = Time.unscaledTime >= gunSoulWorldState.gunSoulWorldRequestAt;
-            if (sendDue)
-            {
-                uint next = gunSoulWorldHistoryApplied + 1;
-                GunSoulWorldTransfer pending;
-                gunSoulWorldState.gunSoulWorldPending.TryGetValue(next, out pending);
-                if (pending == null && gunSoulWorldState.gunSoulWorldEnd != null && next > gunSoulWorldState.gunSoulWorldEnd.history) pending = gunSoulWorldPendingLive;
-                byte[] request = new byte[12];
-                GunSoulWorldRecoveryWrite(request, 0, Magic);
-                request[4] = GunSoulResetWire.AckMessage;
-                request[5] = 1;
-                request[6] = (byte)(128 | (pending != null ? pending.MissingPart() : 0));
-                request[7] = ProtocolRevision;
-                GunSoulWorldRecoveryWrite(request, 8, next);
-                SendWorldPacket(request, manualPeer);
-                gunSoulWorldState.gunSoulWorldRequestAt = Time.unscaledTime + 0.35f;
-            }
-            if (!personalReady || !topologyReady || gunSoulWorldState.gunSoulWorldEnd == null || gunSoulWorldRecoveryRoutine != null
-                || drillRoomAppliedSequence < gunSoulWorldState.gunSoulWorldEnd.topologyCut
-                || !GameManager.HasInstance || GameManager.Instance.Dungeon == null || GameManager.Instance.IsLoadingLevel) return;
-            GunSoulWorldTransfer transfer;
-            if (gunSoulWorldState.gunSoulWorldPending.TryGetValue(gunSoulWorldHistoryApplied + 1, out transfer))
-            {
-                if (transfer.parts == null || transfer.received != transfer.parts.Length
-                    || !GunSoulWorldRoomsReady(transfer.frame, transfer.Steps())) return;
-                gunSoulWorldRecoveryRoutine = ReplayGunSoulWorldHistory(transfer, true);
-                StartCoroutine(gunSoulWorldRecoveryRoutine);
-                return;
-            }
-            if (gunSoulWorldState.gunSoulWorldEnd == null || gunSoulWorldHistoryApplied != gunSoulWorldState.gunSoulWorldEnd.history) return;
-            GunSoulWorldTransfer live = gunSoulWorldPendingLive;
-            if (live != null && live.frame.sequence > gunSoulWorldState.gunSoulWorldEnd.sequence) return;
-            if (gunSoulWorldState.gunSoulWorldEnd.participant != Guid.Empty && gunSoulWorldState.gunSoulWorldEnd.phase < 3)
-            {
-                if (live == null || live.frame.sequence != gunSoulWorldState.gunSoulWorldEnd.sequence) return;
-                if (live.frame.phase >= 2 && !gunSoulWorldAppliedPlans.Contains(live.frame.sequence)
-                    && live.parts != null && live.received == live.parts.Length && GunSoulWorldRoomsReady(live.frame, live.Steps()))
-                {
-                    gunSoulWorldRecoveryRoutine = ReplayGunSoulWorldHistory(live, false);
-                    StartCoroutine(gunSoulWorldRecoveryRoutine);
-                }
-                return;
-            }
-            gunSoulWorldRecoveryReady = true;
-            if (!sendDue || (!clientRecoveryRequired && !clientHostResumeRequired)) return;
-            byte[] receipt = new byte[12];
-            GunSoulWorldRecoveryWrite(receipt, 0, Magic);
-            receipt[4] = GunSoulResetWire.AckMessage;
-            receipt[5] = 2;
-            receipt[6] = 128;
-            receipt[7] = ProtocolRevision;
-            GunSoulWorldRecoveryWrite(receipt, 8, gunSoulWorldHistoryApplied);
-            SendWorldPacket(receipt, manualPeer);
+            gunSoulWorldProgress.TickRecovery(this, personalReady, topologyReady);
         }
 
         private void TickGunSoulOnlineRecovery()
@@ -350,7 +259,7 @@ namespace EtgMultiplayer
                 {
                     if (latest == null || frame.sequence > latest.sequence) latest = frame;
                     if (frame.participant == participantId && frame.deaths == localVitals.deaths
-                        && frame.sequence > gunSoulPersonalSequence
+                        && frame.sequence > gunSoulWorldProgress.PersonalSequence
                         && (ownResult == null || frame.sequence > ownResult.sequence)) ownResult = frame;
                 }
             uint sequence = 0;
@@ -370,7 +279,7 @@ namespace EtgMultiplayer
                     saved = new GunSoulRecovery {
                         waiting = true, pendingCursedMaximum = localGunSoulCursedMaximum,
                         hollow = player.IsDarkSoulsHollow, cursedMaximum = player.healthHaver.CursedMaximum,
-                        personalSequence = gunSoulPersonalSequence
+                        personalSequence = gunSoulWorldProgress.PersonalSequence
                     };
                     gunSoulWorldState.gunSoulOnlineRevival = saved;
                 }
@@ -421,7 +330,7 @@ namespace EtgMultiplayer
             receipt[5] = 3;
             receipt[6] = 128;
             receipt[7] = ProtocolRevision;
-            GunSoulWorldRecoveryWrite(receipt, 8, gunSoulWorldHistoryApplied);
+            GunSoulWorldRecoveryWrite(receipt, 8, gunSoulWorldProgress.HistoryApplied);
             SendWorldPacket(receipt, manualPeer);
         }
 
@@ -446,34 +355,12 @@ namespace EtgMultiplayer
 
         private void CompleteGunSoulWorldRecovery()
         {
-            gunSoulWorldRecovering = false;
-            gunSoulWorldRecoveryReady = false;
-            gunSoulWorldOnlineResultApplied = false;
-            gunSoulWorldState.gunSoulOnlineRevivalFailed = false;
-            gunSoulWorldPendingLive = null;
-            gunSoulWorldState.gunSoulWorldEnd = null;
-            gunSoulWorldState.gunSoulOnlineRevival = null;
+            gunSoulWorldProgress.CompleteRecovery(this);
         }
 
         private void ClearGunSoulWorldRecovery()
         {
-            if (gunSoulWorldRecoveryRoutine != null)
-            {
-                StopCoroutine(gunSoulWorldRecoveryRoutine);
-                ((IDisposable)gunSoulWorldRecoveryRoutine).Dispose();
-                gunSoulWorldRecoveryRoutine = null;
-            }
-            foreach (var pair in new List<KeyValuePair<uint, GunSoulWorldObject>>(gunSoulWorldState.gunSoulWorldObjects))
-                ApplyGunSoulWorldRetirement(new GunSoulResetWire.Step { kind = 4, objectId = pair.Key });
-            gunSoulWorldState.gunSoulWorldHistory.Clear();
-            gunSoulWorldState.gunSoulWorldPending.Clear();
-            gunSoulWorldAppliedPlans.Clear();
-            gunSoulWorldReceipts.Clear();
-            gunSoulRecoveryResults.Clear();
-            gunSoulWorldState.gunSoulWorldObjectSequence = gunSoulWorldHistoryApplied = gunSoulPersonalSequence = 0;
-            gunSoulWorldState.gunSoulOnlineRevival = null;
-            gunSoulWorldState.gunSoulOnlineRevivalFailed = false;
-            CompleteGunSoulWorldRecovery();
+            gunSoulWorldProgress.ClearRecovery(this);
         }
     }
 }

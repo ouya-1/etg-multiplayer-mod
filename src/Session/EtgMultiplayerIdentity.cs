@@ -76,7 +76,8 @@ namespace EtgMultiplayer
         // session; it changes when a new host process takes over (resume or
         // coordinated restart) and is carried in every envelope, so a pose from
         // an older host process can never be applied as if it were current.
-        private Guid wireSessionId;
+        private readonly WireSessionAdmissionIdentityCore wireAdmission = new WireSessionAdmissionIdentityCore();
+        private Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
         private long wireSessionHolders;
         private readonly OriginBindingTable originBindings = new OriginBindingTable();
         private Guid localIncarnationId;
@@ -110,10 +111,9 @@ namespace EtgMultiplayer
         private void BeginWireSession()
         {
             ResetGoopWireSession();
-            wireSessionId = DeriveGuid("etgm-wire-session|" + participantId.ToString("N") + "|"
+            wireAdmission.BeginHost(DeriveGuid("etgm-wire-session|" + participantId.ToString("N") + "|"
                 + boundPort.ToString() + "|" + (++wireSessionHolders).ToString()
-                + "|" + DateTime.UtcNow.Ticks.ToString());
-            if (wireSessionId == Guid.Empty) wireSessionId = Guid.NewGuid();
+                + "|" + DateTime.UtcNow.Ticks.ToString()));
             originBindings.Clear();
             localIncarnationId = Guid.Empty;
             connectionNonce = 0;
@@ -132,10 +132,7 @@ namespace EtgMultiplayer
         // real incarnation change and resets the pose namespaces.
         private bool AcceptWireSession(Guid candidate)
         {
-            if (candidate == Guid.Empty || candidate.Equals(wireSessionId)) return false;
-            if (wireSessionId != Guid.Empty) ClearGoopState();
-            ResetGoopWireSession();
-            wireSessionId = candidate;
+            if (!wireAdmission.TryAcceptClient(this, candidate)) return false;
             originBindings.Clear();
             localIncarnationId = Guid.Empty;
             connectionNonce = 0;
@@ -376,9 +373,10 @@ namespace EtgMultiplayer
         private readonly IdentityTailState identityTailState = new IdentityTailState();
         private uint contentFingerprint;
         private bool contentGateReadyLogged;
-        private long contentManifestRejections, contentManifestMatches, contentManifestDeferred;
+        private long contentManifestRejections { get { return wireAdmission.ContentManifestRejections; } }
+        private long contentManifestMatches, contentManifestDeferred;
         private long contentManifestHeldBack;
-        private long protocolMismatchRejects;
+        private long protocolMismatchRejects { get { return wireAdmission.ProtocolMismatchRejects; } }
 
         // A deferred handshake must say why: silently waiting on the content
         // manifest looks identical to a lost hello on the wire.  Throttled to one
@@ -504,7 +502,7 @@ namespace EtgMultiplayer
             {
                 // 设计 §8「版本/必要内容不符 → 分配席位前拒绝」：回一条明确的原因，
                 // 而不是让旧协议端只看到连接超时（reject 是独立 opcode，旧端会忽略）。
-                protocolMismatchRejects++;
+                wireAdmission.RejectProtocolMismatch();
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonProtocol), endpoint);
                 return;
             }
@@ -530,7 +528,7 @@ namespace EtgMultiplayer
             if (peerContent != localContent || !CompatCatalogHello.Matches(packet, ContentManifest.HelloSize,
                 pickupWireMap.CatalogStamp, pickupWireMap.LayoutStamp))
             {
-                contentManifestRejections++;
+                wireAdmission.RejectContentManifest();
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), endpoint);
                 LogBoth("Hello refused: content manifest mismatch from " + endpoint + " peer=0x"
                     + peerContent.ToString("X8") + " local=0x" + LocalContentFingerprint().ToString("X8"));

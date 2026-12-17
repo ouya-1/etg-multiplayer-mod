@@ -534,7 +534,7 @@ namespace EtgMultiplayer
         // 这里不重画任何东西——格子是原版自己摆的，我们只记录归属并按选中的人开合可见性。
         private void InstallDeathSummaryHooks(Harmony harmony)
         {
-            deathSummaryLifecycleHooked = false;
+            deathSummaryHooks.BeginInstallation();
             try
             {
                 MethodInfo init = typeof(AmmonomiconPageRenderer).GetMethod("InitializeDeathPageRight",
@@ -557,7 +557,7 @@ namespace EtgMultiplayer
                         prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("DeathSummaryInitPrefix")),
                         postfix: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("DeathSummaryInitPostfix")),
                         finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin).GetMethod("DeathSummaryInitFinalizer")));
-                deathSummaryLifecycleHooked = init != null && left != null && doInit != null;
+                deathSummaryHooks.FinishInstallation(init, left, doInit);
                 LogBoth("Death summary hooks applied (native death page equipment ownership"
                     + (init != null ? "" : " [InitializeDeathPageRight missing]")
                     + (doInit != null ? "" : " [DoInitialize missing]")

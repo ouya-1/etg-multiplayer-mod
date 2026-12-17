@@ -12,8 +12,27 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private PlayerController bossRevivingPlayer;
-        private IEnumerator bossRevival;
+        private sealed class BossRevivalInvocationCore
+        {
+            private PlayerController bossRevivingPlayer;
+            private IEnumerator bossRevival;
+
+            internal PlayerController Player { get { return bossRevivingPlayer; } }
+            internal IEnumerator Routine { get { return bossRevival; } }
+
+            internal void BindAndCreateRoutine(EtgMultiplayerPlugin owner, PlayerController player)
+            {
+                bossRevivingPlayer = player;
+                bossRevival = owner.RunBossRevival(bossRevivingPlayer);
+            }
+
+            internal void DetachRoutine() { bossRevival = null; }
+            internal void ReleasePlayer() { bossRevivingPlayer = null; }
+        }
+
+        private readonly BossRevivalInvocationCore bossRevivalInvocation = new BossRevivalInvocationCore();
+        private PlayerController bossRevivingPlayer { get { return bossRevivalInvocation.Player; } }
+        private IEnumerator bossRevival { get { return bossRevivalInvocation.Routine; } }
         private IEnumerator bossNativeRevival;
         private bool bossRevivalAborted;
 
@@ -284,7 +303,7 @@ namespace EtgMultiplayer
                         health.Armor = targetArmor;
                     }
                 }
-                bossRevival = null;
+                bossRevivalInvocation.DetachRoutine();
                 RestoreCoopPlayer(false);
                 BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
@@ -295,8 +314,8 @@ namespace EtgMultiplayer
                 IDisposable native = bossNativeRevival as IDisposable;
                 if (native != null) native.Dispose();
                 bossNativeRevival = null;
-                bossRevivingPlayer = null;
-                bossRevival = null;
+                bossRevivalInvocation.ReleasePlayer();
+                bossRevivalInvocation.DetachRoutine();
                 if (player != null)
                 {
                     player.ClearInputOverride("revivepause");
@@ -326,7 +345,7 @@ namespace EtgMultiplayer
             IEnumerator routine = bossRevival;
             if (routine == null)
             {
-                bossRevivingPlayer = null;
+                bossRevivalInvocation.ReleasePlayer();
                 bossNativeRevival = null;
                 return;
             }
@@ -340,9 +359,9 @@ namespace EtgMultiplayer
             finally
             {
                 bossRevivalAborted = false;
-                bossRevival = null;
+                bossRevivalInvocation.DetachRoutine();
                 bossNativeRevival = null;
-                bossRevivingPlayer = null;
+                bossRevivalInvocation.ReleasePlayer();
             }
         }
     }

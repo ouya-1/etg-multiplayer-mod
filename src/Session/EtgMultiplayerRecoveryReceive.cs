@@ -42,7 +42,7 @@ namespace EtgMultiplayer
                     || (WireProtocol.ScopeOf(work.packet[4]) == WireProtocol.ScopeFloor
                         && work.floor != (IsClient ? myFloor : hostFloorCounter))) continue;
                 uint previousBinding = currentEnvelopeBinding;
-                currentEnvelopeBinding = work.binding;
+                worldReplayOrigin.EnterRecoveryEnvelope(work.binding);
                 try
                 {
                     switch (work.packet[4])
@@ -53,7 +53,7 @@ namespace EtgMultiplayer
                         case NpcOxSourceWire.Message: ProcessReceivedNpcOxSource(work.packet); break;
                     }
                 }
-                finally { currentEnvelopeBinding = previousBinding; }
+                finally { worldReplayOrigin.RestoreRecoveryEnvelope(previousBinding); }
             }
         }
     }

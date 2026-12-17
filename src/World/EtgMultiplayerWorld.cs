@@ -960,7 +960,7 @@ namespace EtgMultiplayer
             bool posePayload;
             if (!AdmitWorldEnvelope(envelope, innerType, out posePayload)) return;
 
-            currentEnvelopeBinding = envelope.OriginBindingId;
+            worldReplayOrigin.AdmitWorldEnvelope(envelope.OriginBindingId);
             if (posePayload)
             {
                 TraceFloorTransitionPacket(innerType, FloorPacketTraceGate.PoseRoute);

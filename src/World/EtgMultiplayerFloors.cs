@@ -656,7 +656,7 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.sessionStarted && plugin.hosting && !plugin.IsClient)
             {
                 plugin.floorArrival.QueueArkReset(isGunslingerPast);
-                if (!isGunslingerPast) plugin.preArkLoadoutClearedByPriorPast = true;
+                if (!isGunslingerPast) plugin.pastTransition.RecordClearedLoadout();
             }
         }
 
@@ -681,7 +681,7 @@ namespace EtgMultiplayer
                     player.CharacterUsesRandomGuns = false;
                     if (plugin != null)
                     {
-                        plugin.preArkLoadoutClearedByPriorPast = true;
+                        plugin.pastTransition.RecordClearedLoadout();
                         plugin.ApplyCoopPastLoadoutAndCleanup(player);
                     }
                 }
@@ -2040,8 +2040,7 @@ namespace EtgMultiplayer
                 if (hostFloorLoading && NativeFloorReady(currentFloorDescriptor))
                 {
                     hostFloorLoading = false;
-                    if (sequentialPastPhase == SequentialPastPhase.LoadingTarget)
-                        sequentialPastPhase = SequentialPastPhase.ActivePast;
+                    pastTransition.OnHostFloorReady();
                     BeginFadeOutSequentialPastTransitionOverlay(true);
                     LogBoth("Host world ready: " + currentFloorDescriptor.generation + " " + currentFloorDescriptor.scene);
                     LogHostFloorTiming();

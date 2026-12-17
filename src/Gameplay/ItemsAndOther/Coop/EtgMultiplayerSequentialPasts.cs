@@ -47,6 +47,39 @@ namespace EtgMultiplayer
             LoadingTarget = 3
         }
 
+        private sealed class SequentialPastTransitionStateCore
+        {
+            private SequentialPastPhase sequentialPastPhase = SequentialPastPhase.Idle;
+            private bool preArkLoadoutClearedByPriorPast;
+
+            public bool TransitionLocked
+            {
+                get { return sequentialPastPhase == SequentialPastPhase.TransitionOverlay
+                    || sequentialPastPhase == SequentialPastPhase.LoadingTarget; }
+            }
+
+            public bool NeedsLoadoutRestore { get { return preArkLoadoutClearedByPriorPast; } }
+
+            public void BeginOverlay() { sequentialPastPhase = SequentialPastPhase.TransitionOverlay; }
+            public void BeginTargetLoad() { sequentialPastPhase = SequentialPastPhase.LoadingTarget; }
+            public void ResetTransition() { sequentialPastPhase = SequentialPastPhase.Idle; }
+
+            public void OnHostFloorReady()
+            {
+                if (sequentialPastPhase == SequentialPastPhase.LoadingTarget)
+                    sequentialPastPhase = SequentialPastPhase.ActivePast;
+            }
+
+            public void OnHostOverlayTimeout(bool floorLoading)
+            {
+                if (sequentialPastPhase != SequentialPastPhase.ActivePast && !floorLoading)
+                    ResetTransition();
+            }
+
+            public void RecordClearedLoadout() { preArkLoadoutClearedByPriorPast = true; }
+            public void ForgetClearedLoadout() { preArkLoadoutClearedByPriorPast = false; }
+        }
+
         private enum SeqPastOverlayPhase
         {
             Hidden = 0,
@@ -244,9 +277,8 @@ namespace EtgMultiplayer
         }
 
         private readonly SequentialPastsState seqPastState = new SequentialPastsState();
-        private SequentialPastPhase sequentialPastPhase = SequentialPastPhase.Idle;
+        private readonly SequentialPastTransitionStateCore pastTransition = new SequentialPastTransitionStateCore();
         private PreArkLoadoutSnapshot preArkLoadoutSnapshot;
-        private bool preArkLoadoutClearedByPriorPast;
         private static int cachedPastBulletPickupId = -1;
         private SeqPastOverlayPhase seqPastOverlayPhase = SeqPastOverlayPhase.Hidden;
         private bool seqPastInputLocked;
@@ -254,8 +286,7 @@ namespace EtgMultiplayer
 
         internal bool IsSequentialPastTransitionLocked()
         {
-            return sequentialPastPhase == SequentialPastPhase.TransitionOverlay
-                || sequentialPastPhase == SequentialPastPhase.LoadingTarget;
+            return pastTransition.TransitionLocked;
         }
 
         private void CapturePreArkLoadoutSnapshot()
@@ -298,7 +329,7 @@ namespace EtgMultiplayer
                 snap.currentHealth = player.healthHaver.GetCurrentHealth();
             }
             preArkLoadoutSnapshot = snap;
-            preArkLoadoutClearedByPriorPast = false;
+            pastTransition.ForgetClearedLoadout();
             LogBoth("SEQUENTIAL-PAST: captured pre-Ark loadout snapshot guns=" + snap.guns.Count
                 + " passives=" + snap.passiveIds.Count + " actives=" + snap.activeIds.Count
                 + " keys=" + snap.keys + " shells=" + snap.currency);
@@ -306,7 +337,7 @@ namespace EtgMultiplayer
 
         private void RestorePreArkLoadoutSnapshot(PlayerController player)
         {
-            if (player == null || preArkLoadoutSnapshot == null || !preArkLoadoutClearedByPriorPast) return;
+            if (player == null || preArkLoadoutSnapshot == null || !pastTransition.NeedsLoadoutRestore) return;
             PreArkLoadoutSnapshot snap = preArkLoadoutSnapshot;
             bool prevReset = ArkController.IsResettingPlayers;
             ArkController.IsResettingPlayers = true;
@@ -432,7 +463,7 @@ namespace EtgMultiplayer
                     }
                     player.healthHaver.Armor = Mathf.Max(player.healthHaver.Armor, snap.armor);
                 }
-                preArkLoadoutClearedByPriorPast = false;
+                pastTransition.ForgetClearedLoadout();
                 LogBoth("SEQUENTIAL-PAST: restored pre-Ark loadout snapshot for non-clearing Past.");
             }
             catch (Exception ex)
@@ -606,7 +637,7 @@ namespace EtgMultiplayer
             if (IsClient || !hosting) return;
             CapturePreArkLoadoutSnapshot();
             seqPastState.hostSequentialPastQueue.Clear();
-            sequentialPastPhase = SequentialPastPhase.Idle;
+            pastTransition.ResetTransition();
             seqPastState.hasLastAdvancedSequentialPast = false;
             seqPastState.lastAdvancedSourceFloor = -1;
             hostSeqTransitionPackets = null;
@@ -698,7 +729,7 @@ namespace EtgMultiplayer
                 seqPastState.hasLastAdvancedSequentialPast = true;
                 seqPastState.lastAdvancedEpoch = sessionEpoch;
                 seqPastState.lastAdvancedSourceFloor = hostFloorCounter;
-                sequentialPastPhase = SequentialPastPhase.TransitionOverlay;
+                pastTransition.BeginOverlay();
                 seqPastState.hostSequentialPastTransitionToken++;
                 int token = seqPastState.hostSequentialPastTransitionToken;
                 LogBoth("SEQUENTIAL-PAST: deferring final victory to run next holder s" + next.slot
@@ -985,8 +1016,7 @@ namespace EtgMultiplayer
                 LogBoth("SEQ-PAST-WATCHDOG: overlay timeout elapsed=" + seqPastState.seqPastOverlayElapsed.ToString("F1")
                     + "s loading=" + (isLoading ? 1 : 0) + " releaseInput=" + (allowReleaseInput ? 1 : 0));
                 ResetPixelatorForSequentialPastExit(true, true);
-                if (!IsClient && sequentialPastPhase != SequentialPastPhase.ActivePast && !hostFloorLoading)
-                    sequentialPastPhase = SequentialPastPhase.Idle;
+                if (!IsClient) pastTransition.OnHostOverlayTimeout(hostFloorLoading);
                 BeginFadeOutSequentialPastTransitionOverlay(allowReleaseInput);
             }
         }
@@ -1061,7 +1091,7 @@ namespace EtgMultiplayer
                     yield break;
                 }
 
-                sequentialPastPhase = SequentialPastPhase.LoadingTarget;
+                pastTransition.BeginTargetLoad();
                 ClearPastScene();
                 ClearBossDeathView();
                 ClearCoopPastDuel();
@@ -1101,7 +1131,7 @@ namespace EtgMultiplayer
                 {
                     ResetPixelatorForSequentialPastExit(true, true);
                     hostSeqTransitionPackets = null;
-                    sequentialPastPhase = SequentialPastPhase.Idle;
+                    pastTransition.ResetTransition();
                     seqPastState.hasLastAdvancedSequentialPast = false;
                     seqPastState.lastAdvancedSourceFloor = -1;
                     if (retryNextOrSettle && sessionStarted && !IsClient && hosting)
@@ -1208,7 +1238,7 @@ namespace EtgMultiplayer
             bool wasTransitioning = IsSequentialPastTransitionLocked();
             int token = seqPastState.hostSequentialPastTransitionToken;
             seqPastState.hostSequentialPastQueue.Clear();
-            sequentialPastPhase = SequentialPastPhase.Idle;
+            pastTransition.ResetTransition();
             seqPastState.hasLastAdvancedSequentialPast = false;
             seqPastState.lastAdvancedSourceFloor = -1;
             hostSeqTransitionPackets = null;
@@ -1238,7 +1268,7 @@ namespace EtgMultiplayer
                 seqPastState.hostSequentialPastCoroutine = null;
             }
             seqPastState.hostSequentialPastQueue.Clear();
-            sequentialPastPhase = SequentialPastPhase.Idle;
+            pastTransition.ResetTransition();
             seqPastState.hasLastAdvancedSequentialPast = false;
             seqPastState.lastAdvancedSourceFloor = -1;
             hostSeqTransitionPackets = null;
@@ -1256,7 +1286,7 @@ namespace EtgMultiplayer
             if (!preservePastFlags)
             {
                 preArkLoadoutSnapshot = null;
-                preArkLoadoutClearedByPriorPast = false;
+                pastTransition.ForgetClearedLoadout();
                 floorArrival.ForgetPastStarterGun();
             }
         }

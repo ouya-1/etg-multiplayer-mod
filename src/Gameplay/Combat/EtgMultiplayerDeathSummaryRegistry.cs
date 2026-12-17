@@ -1,13 +1,31 @@
 using System;
+using System.Reflection;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class DeathSummaryHookAvailabilityCore
+    {
+        private bool deathSummaryLifecycleHooked;
+
+        internal bool Available { get { return deathSummaryLifecycleHooked; } }
+
+        internal void BeginInstallation() { deathSummaryLifecycleHooked = false; }
+
+        internal void FinishInstallation(MethodInfo right, MethodInfo left, MethodInfo initialize)
+        {
+            deathSummaryLifecycleHooked = right != null && left != null && initialize != null;
+        }
+
+        internal void PageRegistrationFailed() { deathSummaryLifecycleHooked = false; }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private readonly EtgMultiplayerDeathSummaryPagesCore deathSummaryPages =
             new EtgMultiplayerDeathSummaryPagesCore();
-        private bool deathSummaryLifecycleHooked;
+        private readonly DeathSummaryHookAvailabilityCore deathSummaryHooks = new DeathSummaryHookAvailabilityCore();
+        private bool deathSummaryLifecycleHooked { get { return deathSummaryHooks.Available; } }
 
         private void RegisterDeathSummaryPage(AmmonomiconDeathPageController page)
         {
@@ -24,7 +42,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                deathSummaryLifecycleHooked = false;
+                deathSummaryHooks.PageRegistrationFailed();
                 LogBoth("Death summary discovery fallback: " + e.Message);
             }
         }

@@ -451,7 +451,8 @@ namespace EtgMultiplayer
                     };
                 }
                 coopLifeReplication.BeginHostContinuation();
-                statsRevision = vitalsRevision = 1;
+                localVitalsCheckpoint.BeginHostContinuation();
+                statsRevision = 1;
                 connectionState.SetLinkWithError(LinkState.Listening, "");
                 checkpointHandoff.ClearError();
                 LogBoth("Host continuation opened: epoch=" + epoch + " checkpoint=" + checkpoint.id
@@ -572,7 +573,7 @@ namespace EtgMultiplayer
             RequireCheckpointNativeRestore(restore, true);
             byte[] vitals = new byte[VitalsRecordSize];
             WriteVitalsRecord(vitals, 0, saved.slot, saved.vitals);
-            localVitals = ReadVitalsRecord(vitals, 0);
+            localVitalsCheckpoint.InstallCheckpointSnapshot(ReadVitalsRecord(vitals, 0));
             localVitals.equipText = saved.vitals.equipText;
             player.DeathsThisRun = saved.vitals.deaths;
             if (player.healthHaver.IsDead) ApplyLocalDowning(player, false);

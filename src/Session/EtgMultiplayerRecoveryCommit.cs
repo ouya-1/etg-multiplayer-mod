@@ -571,7 +571,8 @@ namespace EtgMultiplayer
             currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch);
             pickupGrantAndIdentity.RestoreDropId(restore.snapshot.nextDrop);
             nextHitSequence = restore.snapshot.hitSequence;
-            localVitals = restore.vitals; restore.player.DeathsThisRun = localVitals.deaths;
+            localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals);
+            restore.player.DeathsThisRun = localVitals.deaths;
             RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
             // Install with the item cooldowns, never on receipt renewal. A later
             // floor or a restarted host owns a different cumulative ledger.

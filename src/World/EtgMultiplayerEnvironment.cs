@@ -1121,8 +1121,7 @@ namespace EtgMultiplayer
             environmentState.tableFlipPositions.Clear();
             environmentState.tablePushAuthors.Clear();
             tableFlipOrigins.Clear();
-            tableChainOrigin = null;
-            tableRageSource = null;
+            tableEffectSources.ClearEnvironment();
             environmentState.tablePendingPushRevisions.Clear();
             environmentState.tableFlipSentAt.Clear();
             ClearColumnState();

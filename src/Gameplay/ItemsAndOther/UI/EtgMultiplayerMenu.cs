@@ -628,7 +628,7 @@ namespace EtgMultiplayer
                     else
                     {
                         ScanFoyerLanAddresses();
-                        if (foyerLanAddresses.Count > 1) foyerLanIndex = (foyerLanIndex + 1) % foyerLanAddresses.Count;
+                        foyerLobbySelection.TryCycleLanAddress(foyerLanAddresses.Count);
                     }
                     return;
                 }
@@ -1385,7 +1385,7 @@ namespace EtgMultiplayer
             if (networkMenuView == NetworkMenuView.Steam && IsClient && clientTeamEntryGranted
                 && mySlot > 0 && link == LinkState.Connected)
             {
-                foyerLobbyCollapsed = true;
+                foyerLobbySelection.Collapse();
                 EnterFoyerFromNetworkMenu();
                 return;
             }
@@ -1473,7 +1473,7 @@ namespace EtgMultiplayer
                 if (joinClock.ConnectedAt < 0f) joinClock.MarkConnected(Time.unscaledTime);
                 if (Time.unscaledTime - joinClock.ConnectedAt > 0.35f)
                 {
-                    foyerLobbyCollapsed = true;
+                    foyerLobbySelection.Collapse();
                     EnterFoyerFromNetworkMenu();
                 }
                 return;

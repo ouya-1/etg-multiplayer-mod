@@ -21,10 +21,11 @@ namespace EtgMultiplayer
         //   * `TrySend` 返回 `Sent` 表示 Steam 收下了这包（`SendP2PPacket` 返回 true），
         //     **不等于**对端已应用——应用层可靠/ACK 仍是既有那套（计划 16.3 第 1 条）。
         // 传输实例：与 lobby 一样按需安装（Steam 不可用时不创建，也不注册任何东西）。
-        private SteamP2PTransport steamTransport;
+        private readonly SteamBackendTransportSlotsCore steamBackendTransportSlots = new SteamBackendTransportSlotsCore();
+        private SteamP2PTransport steamTransport { get { return steamBackendTransportSlots.Legacy; } }
         // 计划 5.3：Sockets 后端的传输实例。它与 Legacy 实例**不同时存在**：装哪个由
         // `SelectedSteamBackendKind()` 决定，且只有在 bridge 与 context 都就绪后才建得出来。
-        private SteamSocketsTransport steamSocketsTransport;
+        private SteamSocketsTransport steamSocketsTransport { get { return steamBackendTransportSlots.Sockets; } }
 
         // 计划 5.3/6.1 第 4 步：传输工厂。Sockets 分支只使用已经装好的 bridge/context，
         // 不假装 Listening/Connected，也不在失败时退回 Legacy（计划 4.2）。
@@ -42,7 +43,7 @@ namespace EtgMultiplayer
                 // R09（细则 §10.3）：adapter 的 clock 必须与 `ProfileSeconds` 用的是同一口钟
                 // （`profileClock` 是 Stopwatch），否则 SDK 时间戳换算出的 `receivedAt`
                 // 与 profiler 的 receivedAt→appliedAt 落在两个时间轴上，延迟统计整体偏移。
-                steamSocketsTransport = new SteamSocketsTransport(steamSocketsNative.Exports,
+                steamBackendTransportSlots.InstallSockets(steamSocketsNative.Exports,
                     steamSocketsContextToken, delegate { return profileClock.Elapsed.TotalSeconds; });
                 LogBoth("Steam sockets transport installed: backend=" + TransportName(TransportKind.Steam)
                     + " capability=" + ActiveSteamTransportCapability
@@ -52,7 +53,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (steamTransport != null) return;
-            steamTransport = new SteamP2PTransport();
+            steamBackendTransportSlots.InstallLegacy();
             // 后端与能力串都要写进日志：迁移期两种后端同时在世，room metadata 的 `t=` 与实际
             // 收发实现必须是同一处取值，日志里对不上就能立刻看出来（计划 11.1）。
             LogBoth("Steam P2P transport installed: backend=" + TransportName(TransportKind.Steam)

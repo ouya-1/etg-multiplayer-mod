@@ -154,7 +154,7 @@ namespace EtgMultiplayer
         private bool TryApplyTableFlip(FlippableCover target, Vector2 position, byte direction)
         {
             bool previousReplay = environmentState.replayingTableFlip;
-            FlippableCover previousTable = remoteBlankTable;
+            FlippableCover previousTable = worldReplayOrigin.ReplayTable;
             try
             {
                 environmentState.replayQueue.BeginTableReplay();
@@ -163,7 +163,7 @@ namespace EtgMultiplayer
                     // The host also echoes our own authorized flip. Only other
                     // origins are replays: capture the actual cover before Flip
                     // can schedule the Table Tech coroutine or move the table.
-                    remoteBlankTable = IsRemoteBlankTable(target) ? target : null;
+                    worldReplayOrigin.EnterTableReplay(IsRemoteBlankTable(target) ? target : null);
                     target.ForceSetFlipper(GameManager.Instance.PrimaryPlayer);
                     target.Flip((DungeonData.Direction)direction);
                 }
@@ -182,7 +182,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                remoteBlankTable = previousTable;
+                worldReplayOrigin.RestoreTableReplay(previousTable);
                 environmentState.replayQueue.EndTableReplay(previousReplay);
             }
         }

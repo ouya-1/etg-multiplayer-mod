@@ -9,9 +9,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryMagazineRacks()
         {
-            localMagazineRackIds.Clear();
-            replayedMagazineRackFloor = int.MinValue;
-            replayedMagazineRackIds.Clear();
+            magazineRackReplay.Reset();
         }
     }
 }

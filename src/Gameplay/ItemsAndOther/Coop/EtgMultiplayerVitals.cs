@@ -56,14 +56,30 @@ namespace EtgMultiplayer
         private const float ProjectileContactLifetime = 5f;
         private const float ProjectileContactRetrySeconds = 0.15f;
         private readonly HashSet<uint> localProjectileContacts = new HashSet<uint>();
-        private PlayerVitals localVitals = new PlayerVitals();
+        private readonly LocalVitalsCheckpointCore localVitalsCheckpoint = new LocalVitalsCheckpointCore();
+        private PlayerVitals localVitals { get { return localVitalsCheckpoint.Snapshot; } }
+        private uint vitalsRevision { get { return localVitalsCheckpoint.Revision; } }
         private float vitalsSendTimer;
         private float vitalsBroadcastTimer;
-        private uint vitalsRevision;
         private uint receivedVitalsRevision;
         private bool hasReceivedVitals;
         private long projectileContactsAccepted;
         private const int VitalsPagesPerTick = 2;
+
+        private sealed class LocalVitalsCheckpointCore
+        {
+            private PlayerVitals localVitals = new PlayerVitals();
+            private uint vitalsRevision;
+
+            public PlayerVitals Snapshot { get { return localVitals; } }
+            public uint Revision { get { return vitalsRevision; } }
+
+            public void BeginFreshSnapshot() { localVitals = new PlayerVitals(); }
+            public void InstallCheckpointSnapshot(PlayerVitals snapshot) { localVitals = snapshot; }
+            public void ResetSessionRevision() { vitalsRevision = 0; }
+            public void BeginHostContinuation() { vitalsRevision = 1; }
+            public void RecordAcceptedChange() { vitalsRevision++; }
+        }
 
         private sealed class PlayerVitals
         {
@@ -440,7 +456,7 @@ namespace EtgMultiplayer
         public byte[] VitalsReportForTest(int slot, byte curse, float health, float maximum,
             float armor, uint sequence)
         {
-            localVitals = new PlayerVitals();
+            localVitalsCheckpoint.BeginFreshSnapshot();
             localVitals.curse = curse;
             localVitals.health = health;
             localVitals.maximum = maximum;
@@ -459,7 +475,7 @@ namespace EtgMultiplayer
         public byte[] VitalsStatusReportForTest(int slot, byte curse, byte statusBits, float health,
             float maximum, float armor, uint sequence)
         {
-            localVitals = new PlayerVitals();
+            localVitalsCheckpoint.BeginFreshSnapshot();
             localVitals.curse = curse;
             localVitals.statusBits = statusBits;
             localVitals.health = health;
@@ -781,7 +797,7 @@ namespace EtgMultiplayer
                                 equipmentStats.revision++;
                                 statsRevision++;
                                 MarkStatsBroadcastDirty();
-                                vitalsRevision++;
+                                localVitalsCheckpoint.RecordAcceptedChange();
                                 vitalsBroadcastTimer = 0f;
                             }
                         }
@@ -831,7 +847,7 @@ namespace EtgMultiplayer
             }
             statsRevision++;
             MarkStatsBroadcastDirty();
-            vitalsRevision++;
+            localVitalsCheckpoint.RecordAcceptedChange();
             vitalsBroadcastTimer = 0f;
         }
 
@@ -917,11 +933,11 @@ namespace EtgMultiplayer
             playerVitals.Clear();
             vitalsSnapshotIncoming.Clear();
             vitalsEquipment.Clear();
-            localVitals = new PlayerVitals();
+            localVitalsCheckpoint.BeginFreshSnapshot();
             vitalsLocalState.selfEquipScratch.Clear();
             vitalsLocalState.selfEquipIds.Clear();
             vitalsLocalState.selfEquipCachedText = "";
-            vitalsRevision = 0;
+            localVitalsCheckpoint.ResetSessionRevision();
             vitalsLocalState.vitalsReportPage = vitalsLocalState.vitalsSnapshotPage = 0;
             hasReceivedVitals = false;
             hasPlayerArmorDropSequence = false;

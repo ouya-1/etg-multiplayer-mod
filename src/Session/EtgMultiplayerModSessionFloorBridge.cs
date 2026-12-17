@@ -548,7 +548,7 @@ namespace EtgMultiplayer
             ClearPeerState();
             ClearManualPeer();
             PastSceneVisual.ClearShaderCache();
-            wireSessionId = Guid.Empty;
+            wireAdmission.Leave();
             ResetGoopWireSession();
             ResetIdentityAnnouncements();
             sessionAuthority.LeaveSessionFlags();

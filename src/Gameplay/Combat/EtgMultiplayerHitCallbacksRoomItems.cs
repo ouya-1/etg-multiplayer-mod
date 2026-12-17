@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using Dungeonator;
@@ -38,11 +37,7 @@ namespace EtgMultiplayer
 
         private readonly ClientHitCallbackAckHistory clientHitCallbackAckHistory = new ClientHitCallbackAckHistory();
 
-        private readonly Dictionary<int, float> localMagazineRackIds = new Dictionary<int, float>();
-
-        private int replayedMagazineRackFloor = int.MinValue;
-
-        private readonly HashSet<int> replayedMagazineRackIds = new HashSet<int>();
+        private readonly MagazineRackReplayFloorCore magazineRackReplay = new MagazineRackReplayFloorCore();
 
         private static void ClientConfirmedHitCallbacksPrefix(EtgMultiplayerPlugin __instance, byte[] data)
         {
@@ -180,24 +175,6 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private void PruneLocalMagazineRackIds(float now)
-        {
-            if (localMagazineRackIds.Count == 0) return;
-            List<int> expired = null;
-            foreach (KeyValuePair<int, float> kv in localMagazineRackIds)
-            {
-                if (now - kv.Value > 15f)
-                {
-                    if (expired == null) expired = new List<int>();
-                    expired.Add(kv.Key);
-                }
-            }
-            if (expired != null)
-            {
-                for (int i = 0; i < expired.Count; i++) localMagazineRackIds.Remove(expired[i]);
-            }
-        }
-
         private void PublishTransientMagazineRack(Vector2 position, int id)
         {
             if (id <= 0 || !sessionStarted || IsClient) return;
@@ -228,8 +205,7 @@ namespace EtgMultiplayer
             if (plugin.IsClient)
             {
                 float now = Time.unscaledTime;
-                plugin.PruneLocalMagazineRackIds(now);
-                plugin.localMagazineRackIds[id] = now;
+                plugin.magazineRackReplay.RecordLocalUse(id, now);
                 plugin.SendEnvironmentTrapRequest(rack.transform, MagazineRackSpawnTrapAction);
             }
             else if (plugin.hosting)
@@ -275,16 +251,10 @@ namespace EtgMultiplayer
             }
             int id = BitConverter.ToInt32(packet, 8);
             Vector2 position = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
-            if (__instance.replayedMagazineRackFloor != __instance.myFloor)
-            {
-                __instance.replayedMagazineRackFloor = __instance.myFloor;
-                __instance.replayedMagazineRackIds.Clear();
-            }
+            __instance.magazineRackReplay.EnterReplayFloor(__instance.myFloor);
             float now = Time.unscaledTime;
-            __instance.PruneLocalMagazineRackIds(now);
-            float localAt;
-            bool isLocalEcho = __instance.localMagazineRackIds.TryGetValue(id, out localAt) && (now - localAt) <= 15f;
-            bool alreadyReplayed = __instance.replayedMagazineRackIds.Contains(id);
+            bool isLocalEcho = __instance.magazineRackReplay.IsLocalEcho(id, now);
+            bool alreadyReplayed = __instance.magazineRackReplay.HasReplayed(id);
             if (!MasteryHiddenFloorRules.ShouldReplayMagazineRackTrap(
                 __instance.IsClient, __instance.sessionStarted,
                 packet[EnvironmentFlipDirectionOffset], MagazineRackSpawnTrapAction,
@@ -299,7 +269,7 @@ namespace EtgMultiplayer
                 __result = false;
                 return false;
             }
-            __instance.replayedMagazineRackIds.Add(id);
+            __instance.magazineRackReplay.MarkReplayed(id);
             UnityEngine.Object.Instantiate(prefab, position.ToVector3ZisY(), Quaternion.identity, null);
             __result = true;
             return false;

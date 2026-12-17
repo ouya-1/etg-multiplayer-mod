@@ -1272,8 +1272,7 @@ namespace EtgMultiplayer
             if (life.revival == CoopRevivalKind.Boss)
             {
                 if (bossRevivingPlayer != null) return;
-                bossRevivingPlayer = GameManager.Instance.PrimaryPlayer;
-                bossRevival = RunBossRevival(bossRevivingPlayer);
+                bossRevivalInvocation.BindAndCreateRoutine(this, GameManager.Instance.PrimaryPlayer);
                 StartCoroutine(bossRevival);
                 return;
             }

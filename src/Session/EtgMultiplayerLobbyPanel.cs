@@ -528,11 +528,8 @@ namespace EtgMultiplayer
             {
                 if (networkMenuView != NetworkMenuView.Steam || !TeamRoomOpen()) return;
                 ScanFoyerLanAddresses();
-                if (foyerLanAddresses.Count > 1)
-                {
-                    foyerLanIndex = (foyerLanIndex + 1) % foyerLanAddresses.Count;
+                if (foyerLobbySelection.TryCycleLanAddress(foyerLanAddresses.Count))
                     lobbyPanelState.lanCopyFeedbackUntil = 0f;
-                }
             });
             networkLanSwitchButton.IsVisible = false;
             EnsureMidRunJoinButton();

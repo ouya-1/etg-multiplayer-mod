@@ -201,7 +201,7 @@ namespace EtgMultiplayer
             // The menu-to-character-select permission is independent of the later
             // dungeon StartCommit. Repeated slot assignments repair a lost grant.
             teamEntry.CommitEntry();
-            foyerLobbyCollapsed = true;
+            foyerLobbySelection.Collapse();
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 if (pair.Value.assignedSlot > 0 && pair.Value.contentVerified)
                     SendTo(BuildSlotAssignment(pair.Value), pair.Key);

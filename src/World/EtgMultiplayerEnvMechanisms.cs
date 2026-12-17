@@ -970,8 +970,7 @@ namespace EtgMultiplayer
                 RoomHandler room = cover.transform.position.GetAbsoluteRoom();
                 if (room != null)
                 {
-                    TableFlipOrigin? prevChain = __instance.tableChainOrigin;
-                    __instance.tableChainOrigin = origin;
+                    TableFlipOrigin? prevChain = __instance.tableEffectSources.EnterChain(origin);
                     try
                     {
                         System.Collections.ObjectModel.ReadOnlyCollection<IPlayerInteractable> interactables = room.GetRoomInteractables();
@@ -999,7 +998,7 @@ namespace EtgMultiplayer
                             }
                         }
                     }
-                    finally { __instance.tableChainOrigin = prevChain; }
+                    finally { __instance.tableEffectSources.LeaveChain(prevChain); }
                 }
                 __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);
                 return false;

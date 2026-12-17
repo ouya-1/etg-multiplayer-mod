@@ -197,16 +197,7 @@ namespace EtgMultiplayer
             {
                 if (!plugin.IsClient) plugin.CaptureGunSoulWorldRetirements();
                 if (plugin.IsClient && plugin.clientRecoveryRequired && !plugin.clientHostResumeRequired) BeginGunSoulWorldRecovery(plugin);
-                if (plugin.IsClient && !plugin.gunSoulWorldRecovering && plugin.gunSoulWorldPendingLive != null && plugin.GunSoulLivePlayerReady())
-                {
-                    GunSoulWorldTransfer pending = plugin.gunSoulWorldPendingLive;
-                    if (pending.frame.phase == 1)
-                    {
-                        plugin.gunSoulWorldPendingLive = null;
-                        HandleGunSoulResetFrame(plugin, pending.frame);
-                    }
-                    else BeginGunSoulWorldRecovery(plugin);
-                }
+                plugin.gunSoulWorldProgress.ResumePendingLive(plugin);
                 plugin.TickGunSoulOnlineRecovery();
                 plugin.bonfireRecovery.ResendIfDue(plugin);
                 GunSoulResetPlan plan = gunSoulReset;
@@ -312,7 +303,7 @@ namespace EtgMultiplayer
                 HandleGunSoulResetFrame(plugin, frame);
             }
 
-            private void HandleGunSoulResetFrame(EtgMultiplayerPlugin plugin, GunSoulResetWire.Frame frame)
+            internal void HandleGunSoulResetFrame(EtgMultiplayerPlugin plugin, GunSoulResetWire.Frame frame)
             {
                 if ((frame.members & (1 << plugin.mySlot)) == 0) return;
                 if (frame.sequence == gunSoulCompletedSequence) { plugin.SendGunSoulAck(frame.sequence, 3); return; }
@@ -385,7 +376,7 @@ namespace EtgMultiplayer
                     if (!plugin.IsClient && packet[5] <= 3) HandleGunSoulWorldRequest(plugin, packet, slot);
                     else if (plugin.IsClient && packet[5] == 3 && plugin.gunSoulWorldOnlineResultApplied && plugin.gunSoulWorldRecoveryReady
                         && !plugin.clientRecoveryRequired && !plugin.clientHostResumeRequired
-                        && BitConverter.ToUInt32(packet, 8) == plugin.gunSoulWorldHistoryApplied)
+                        && BitConverter.ToUInt32(packet, 8) == plugin.gunSoulWorldProgress.HistoryApplied)
                     {
                         plugin.CompleteGunSoulWorldRecovery();
                         plugin.ReleaseRecoveryProtection();
@@ -414,7 +405,7 @@ namespace EtgMultiplayer
                     plugin.localGunSoulWaiting = false;
                     plugin.RestoreCoopPlayer(false);
                     if (plugin.localDowned) return false;
-                    plugin.gunSoulPersonalSequence = gunSoulReset.frame.sequence;
+                    plugin.gunSoulWorldProgress.CommitPersonalRevival(gunSoulReset.frame.sequence);
                     plugin.BeginLocalRecovery();
                 }
                 else plugin.ApplyCoopDowningNative(GameManager.Instance.PrimaryPlayer, null);
@@ -453,9 +444,7 @@ namespace EtgMultiplayer
 
             internal void BeginGunSoulWorldRecovery(EtgMultiplayerPlugin plugin)
             {
-                if (!plugin.IsClient || plugin.gunSoulWorldRecovering) return;
-                plugin.gunSoulWorldRecovering = true;
-                plugin.gunSoulWorldRecoveryReady = false;
+                if (!plugin.gunSoulWorldProgress.BeginClientRecovery(plugin.IsClient)) return;
                 plugin.gunSoulWorldState.gunSoulWorldEnd = null;
                 plugin.gunSoulWorldState.gunSoulWorldRequestAt = 0f;
                 plugin.gunSoulWorldOnlineStartSequence = gunSoulCompletedSequence;
@@ -587,7 +576,7 @@ namespace EtgMultiplayer
                 yield return null;
                 if (history)
                 {
-                    plugin.gunSoulWorldHistoryApplied = frame.history;
+                    plugin.gunSoulWorldProgress.RecordAppliedHistory(frame.history);
                     plugin.gunSoulWorldState.gunSoulWorldPending.Remove(frame.history);
                     if (frame.mode == GunSoulResetWire.History)
                     {
@@ -595,7 +584,7 @@ namespace EtgMultiplayer
                         gunSoulCompletedSequence = Math.Max(gunSoulCompletedSequence, frame.sequence);
                     }
                 }
-                plugin.gunSoulWorldRecoveryRoutine = null;
+                plugin.gunSoulWorldProgress.FinishReplay();
                 plugin.gunSoulWorldState.gunSoulWorldRequestAt = 0f;
             }
 

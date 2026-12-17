@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             if (packet.Length != ContentManifest.HelloSize + CompatCatalogHello.TrailerBytes
                 || (packet[7] & HelloBoundVisualPages) == 0)
             {
-                protocolMismatchRejects++;
+                wireAdmission.RejectProtocolMismatch();
                 SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonProtocol), from);
                 return;
             }
@@ -527,7 +527,7 @@ namespace EtgMultiplayer
                 {
                     // R5 (plan 8.2.6): the join-time content gate cannot be
                     // bypassed by pinging before the handshake completes.
-                    contentManifestRejections++;
+                    wireAdmission.RejectContentManifest();
                     RemovePeerAndRetire(from);
                     SendTo(BuildPacket(MsgReject, 0, Vector3.zero, RejectReasonContentManifest), from);
                     return;

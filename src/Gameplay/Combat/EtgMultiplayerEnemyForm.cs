@@ -48,7 +48,16 @@ namespace EtgMultiplayer
         }
 
         private readonly EnemyFormState enemyFormState = new EnemyFormState();
-        private int enemyFormLogLines;
+        private sealed partial class EnemyFormDiagnosticBudgetCore
+        {
+            internal bool TryTakeSummary(EnemyFormState traffic)
+            {
+                if (enemyFormLogLines >= 16) return false;
+                if (traffic.Sent == 0 && traffic.Received == 0) return false;
+                enemyFormLogLines++;
+                return true;
+            }
+        }
         // #371 逐项判据的只读证据出口：`ETGM_ENEMY_FORM_TRACE=1` 时按记录打一行
         // 「谁 / 哪个适配器 / 哪个状态 / 哪些标志 / seq / 同机毫秒」。默认关闭，不改变发送与接收行为；
         // 主机的行是「提交给编码器的采样事实」，客机的行是「这一条真正被应用之后的状态」。
@@ -493,9 +502,8 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 enemyFormState.Invalid++;
-                if (enemyFormLogLines < 8)
+                if (enemyFormDiagnosticBudget.TryTakeApplyFailure())
                 {
-                    enemyFormLogLines++;
                     LogBoth("enemy form apply failed id=" + record.id + " " + error.Message);
                 }
             }
@@ -588,9 +596,7 @@ namespace EtgMultiplayer
 
         private void LogEnemyForm()
         {
-            if (enemyFormLogLines >= 16) return;
-            if (enemyFormState.Sent == 0 && enemyFormState.Received == 0) return;
-            enemyFormLogLines++;
+            if (!enemyFormDiagnosticBudget.TryTakeSummary(enemyFormState)) return;
             LogBoth("FORM sent=" + enemyFormState.Sent + " recv=" + enemyFormState.Received
                 + " applied=" + enemyFormState.Applied + " unknown=" + enemyFormState.Unknown
                 + " invalid=" + enemyFormState.Invalid);

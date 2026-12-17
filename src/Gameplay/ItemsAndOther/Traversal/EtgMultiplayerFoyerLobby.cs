@@ -114,10 +114,11 @@ namespace EtgMultiplayer
         // 用户裁定（2026-09-24）：大厅是和设计稿一样的**占满画面**的面板，插入在进入选角大厅之前，
         // 不是悬浮在选角大厅右上角的小窗；面板打开期间本机玩法输入由 UI 接管（设计 §2.5），
         // 收起后才允许在前厅自由移动（夹具的"等待不锁输入"断言配合收起点）。
-        private bool foyerLobbyCollapsed;
+        private readonly FoyerLobbyNavigationCore foyerLobbySelection = new FoyerLobbyNavigationCore();
+        private bool foyerLobbyCollapsed { get { return foyerLobbySelection.IsCollapsed; } }
         private const string FoyerLobbyInput = "etgm-foyer-lobby";
         private readonly List<string> foyerLanAddresses = new List<string>();
-        private int foyerLanIndex;
+        private int foyerLanIndex { get { return foyerLobbySelection.LanIndex; } }
         private bool foyerLanScanned;
 
         private bool LocalFoyerReady()
@@ -201,7 +202,7 @@ namespace EtgMultiplayer
             lobbyMembership.ClearPublishedHolds();
             Array.Clear(lobbyHoldSeconds, 0, lobbyHoldSeconds.Length);
             lobbyMembership.ClearHostLoss();
-            foyerLobbyCollapsed = true;
+            foyerLobbySelection.Collapse();
             pendingRuleEditMenu = false;
             clientTeamEntryGranted = false;
             teamEntry.ResetForLobbyReturn();
@@ -209,7 +210,7 @@ namespace EtgMultiplayer
             lobbyLocalCharacter = 255;
             foyerLanScanned = false;
             foyerLanAddresses.Clear();
-            foyerLanIndex = 0;
+            foyerLobbySelection.ResetLanSelection();
             HideFoyerLobby();
         }
 
@@ -1275,7 +1276,8 @@ namespace EtgMultiplayer
         // 内部/夹具入口：切换大厅面板展开态（收起后本机玩法输入在下一帧交还）。
         internal void SetFoyerLobbyCollapsed(bool collapsed)
         {
-            foyerLobbyCollapsed = collapsed;
+            if (collapsed) foyerLobbySelection.Collapse();
+            else foyerLobbySelection.Expand();
         }
 
         internal bool FoyerLobbyInputHeld()

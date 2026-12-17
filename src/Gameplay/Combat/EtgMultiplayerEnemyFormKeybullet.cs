@@ -22,6 +22,22 @@ namespace EtgMultiplayer
     // （消失由权威端的移除/死亡链自己驱动，客机不抢先抹掉副本）。
     public partial class EtgMultiplayerPlugin
     {
+        // Keep the failure gate with the standalone keybullet projection. The summary gate
+        // lives beside EnemyFormState; both consume the same lifetime budget.
+        private sealed partial class EnemyFormDiagnosticBudgetCore
+        {
+            private int enemyFormLogLines;
+
+            internal bool TryTakeApplyFailure()
+            {
+                if (enemyFormLogLines >= 8) return false;
+                enemyFormLogLines++;
+                return true;
+            }
+        }
+
+        private readonly EnemyFormDiagnosticBudgetCore enemyFormDiagnosticBudget = new EnemyFormDiagnosticBudgetCore();
+
         private const string KeybulletBlendShader = "Brave/LitBlendUber";
         private static readonly int KeybulletVertexColor = Shader.PropertyToID("_VertexColor");
 
@@ -225,9 +241,8 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                if (enemyFormLogLines < 8)
+                if (enemyFormDiagnosticBudget.TryTakeApplyFailure())
                 {
-                    enemyFormLogLines++;
                     LogBoth("keybullet fade apply failed id=" + id + " " + error.GetType().Name + ":" + error.Message);
                 }
             }
