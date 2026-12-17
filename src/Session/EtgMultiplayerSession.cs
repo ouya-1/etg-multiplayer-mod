@@ -437,20 +437,10 @@ namespace EtgMultiplayer
                 clientHotJoinWarpFloor = 0;
             }
             if (!pendingRuleEditMenu) clientTeamEntryGranted |= data[44] == 1;
-            if (firstSlotAssignment)
-            {
-                clientReadyAdvertisedEpoch = 0u;
-                clientReadyAdvertisedFloor = -1;
-            }
+            if (firstSlotAssignment) floorReadyCore.ForgetAdvertisement();
             // UDP can deliver the first descriptor before our seat, and reconnect can
             // rebind manualPeer while clientFloorWait is active. Keep waiter host/wire/slot aligned.
-            if (clientFloorWait != null && clientFloorWait.epoch == sessionEpoch
-                && clientFloorWait.generation == myFloor)
-            {
-                clientFloorWaitHost = manualPeer;
-                clientFloorWaitWire = wireSessionId;
-                clientFloorWaitSlot = mySlot;
-            }
+            floorReadyCore.RebindWait(clientFloorWait, sessionEpoch, myFloor, manualPeer, wireSessionId, mySlot);
         }
 
         private void RouteHostSession(byte type, byte innerType, byte[] data, PeerHandle from,

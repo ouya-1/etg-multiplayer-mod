@@ -203,9 +203,7 @@ namespace EtgMultiplayer
             }
             if (resource == null || resource.collection == null)
             {
-                weaponsState.descriptorCollectionUnresolved++;
-                weaponsState.descriptorLastRefusal = new DescriptorRefusal { gun = peer.remoteGunId,
-                    hash = descriptor.collectionHash, missing = " unresolved at draw" };
+                weaponsState.RefusePrimaryDrawCollection(peer.remoteGunId, descriptor.collectionHash);
                 RetireRemoteCharge(slot, "resource-missing");
                 if (exists) DisposeRemoteGunVisual(slot, "resource-missing");
                 RetireRemoteGunPresentation(slot, "resource-missing");
@@ -222,11 +220,8 @@ namespace EtgMultiplayer
                     descriptor.collectionHash, descriptor.baseSpriteId);
                 if (form == null)
                 {
-                    weaponsState.descriptorHashMismatch++;
-                    // Which gun, and the two numbers: a bare count cannot be told apart from a real
-                    // content difference, and this one gates drawing entirely.
-                    weaponsState.descriptorLastRefusal = new DescriptorRefusal { label = "draw gun", gun = peer.remoteGunId,
-                        hash = descriptor.collectionHash, local = localCollectionHash, sprite = descriptor.baseSpriteId };
+                    weaponsState.RefusePrimaryDrawHash(peer.remoteGunId, descriptor.collectionHash,
+                        localCollectionHash, descriptor.baseSpriteId);
                     RetireRemoteCharge(slot, "collection-mismatch");
                     if (exists) DisposeRemoteGunVisual(slot, "collection-mismatch");
                     RetireRemoteGunPresentation(slot, "collection-mismatch");
@@ -415,10 +410,8 @@ namespace EtgMultiplayer
                     descriptor.secondaryCollectionHash, descriptor.secondaryBaseSpriteId);
                 if (form == null)
                 {
-                    weaponsState.remoteSecondaryCollectionMismatches++;
-                    weaponsState.descriptorLastRefusal = new DescriptorRefusal { label = "secondary gun",
-                        gun = descriptor.secondaryGunId, hash = descriptor.secondaryCollectionHash,
-                        local = localCollectionHash, sprite = descriptor.secondaryBaseSpriteId };
+                    weaponsState.RefuseSecondaryDrawHash(descriptor.secondaryGunId, descriptor.secondaryCollectionHash,
+                        localCollectionHash, descriptor.secondaryBaseSpriteId);
                     if (exists) DisposeRemoteSecondaryGunVisual(slot, "collection-mismatch");
                     return;
                 }

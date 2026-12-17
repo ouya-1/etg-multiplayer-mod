@@ -1172,13 +1172,7 @@ namespace EtgMultiplayer
             environmentState.environmentFlipConvergenceUntil.Clear();
             environmentState.environmentFlipConvergenceRevision.Clear();
             environmentState.environmentFlipBroadcastCursor = environmentState.environmentPushCursor = 0;
-            environmentState.environmentIdsDumped = false;
-            environmentState.environmentKindsRebuiltMask = 0;
-            environmentState.environmentIdsDumpScratch.Clear();
-            // R5：新的一层重新热身（截止时间在第一次调用时按当前时刻起算）。
-            environmentState.environmentIdsWarmPending = true;
-            environmentState.environmentIdsWarmDeadline = 0f;
-            environmentState.environmentProbeDumped = false;
+            environmentState.warmup.ResetForFloor(environmentState.environmentIdsDumpScratch);
             environmentState.environmentIndex.Clear();
             environmentState.environmentTableIdByInstance.Clear();
             if (bossRevival != null) RestoreCoopPlayer(bossRevivingPlayer.healthHaver.IsDead);

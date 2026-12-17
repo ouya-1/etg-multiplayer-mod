@@ -503,30 +503,24 @@ namespace EtgMultiplayer
         // 若到 `EnvironmentIdsWarmDeadlineSeconds` 还没齐（预算一直被占）⇒ 带 `skipped=budget` 照打一次。
         private void WarmEnvironmentKindsForIdsDump()
         {
-            if (environmentState.environmentIdsDumped || !environmentState.environmentIdsWarmPending) return;
+            EnvironmentWarmupCore warmup = environmentState.warmup;
+            if (!warmup.Pending) return;
             float now = Time.unscaledTime;
-            if (environmentState.environmentIdsWarmDeadline <= 0f)
+            if (warmup.TryArmDeadline(now, EnvironmentIdsWarmDeadlineSeconds)) return;
+            if (warmup.TryReportTimeout(now))
             {
-                environmentState.environmentIdsWarmDeadline = now + EnvironmentIdsWarmDeadlineSeconds;
-                return;
-            }
-            if (now >= environmentState.environmentIdsWarmDeadline)
-            {
-                environmentState.environmentIdsDumped = true;
-                environmentState.environmentIdsWarmPending = false;
                 environmentState.environmentIdsDumpSkips++;
                 DumpEnvironmentIds(true);
                 return;
             }
             for (byte kind = EnvironmentMinor; kind <= EnvironmentObject; kind++)
             {
-                if ((environmentState.environmentKindsRebuiltMask & (byte)(1 << kind)) != 0) continue;
+                if (warmup.HasRebuilt(kind)) continue;
                 bool budgetBlocked;
                 if (EnvironmentIndexRebuild(kind, 0f, out budgetBlocked) || budgetBlocked)
                     return;   // 本 tick 只做一类；被预算挡下也一样，下一 tick 继续
             }
-            // 三类都已在掩码里（ENV-IDS 已在重建内部打过）。
-            environmentState.environmentIdsWarmPending = false;
+            warmup.FinishScanPass();
         }
 
         // R4 诊断（第 22 轮）：本层三类（锅/大件/可破坏物）都重建过之后，打**一次**有界 ENV-IDS 转储：
@@ -538,11 +532,10 @@ namespace EtgMultiplayer
         // 只遍历 ENV-IDS 同一时刻已经建好的列表，**不新增场景扫描**；掩码没齐（预算跳过）时照实写明。
         private void ProbeEnvironmentDestructibles()
         {
-            if (environmentState.environmentProbeDumped) return;
-            environmentState.environmentProbeDumped = true;
+            if (!environmentState.warmup.TryBeginProbe()) return;
             StringBuilder sb = new StringBuilder();
             sb.Append("ENV-PROBE floor=").Append(myFloor);
-            if ((environmentState.environmentKindsRebuiltMask & 0x0e) != 0x0e)
+            if (!environmentState.warmup.AllKindsRebuilt)
             {
                 sb.Append(" skipped=budget");
                 LogBoth(sb.ToString());
@@ -854,13 +847,8 @@ namespace EtgMultiplayer
             // room lookup - for every element.  Measured list-walk items are reported next
             // to the seeded entries, so the saving is a number, not a claim.
             // R4 诊断：本层该 kind 的冻结表刚建齐 —— 三类都重建过之后打一次 ENV-IDS（每层一次）。
-            environmentState.environmentKindsRebuiltMask |= (byte)(1 << kind);
-            if (!environmentState.environmentIdsDumped && (environmentState.environmentKindsRebuiltMask & 0x0e) == 0x0e)
-            {
-                environmentState.environmentIdsDumped = true;
-                environmentState.environmentIdsWarmPending = false;
+            if (environmentState.warmup.RecordRebuild(kind))
                 DumpEnvironmentIds(false);
-            }
             SeedEnvironmentKindIndex(kind);
             return true;
         }

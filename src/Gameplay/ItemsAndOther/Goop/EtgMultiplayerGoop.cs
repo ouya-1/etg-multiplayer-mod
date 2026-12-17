@@ -660,9 +660,7 @@ namespace EtgMultiplayer
             goopState.hasAppliedGoopSequence = false;
             goopState.goopSnapshotRequired = false;
             goopState.goopDeferredPrompt = false;
-            goopState.goopRepairSigLowest = goopState.goopRepairSigExpected = 0UL;
-            goopState.goopRepairSigCut = 0;
-            goopState.goopRepairSigCount = 0;
+            goopState.ResetRepairSignature();
             goopState.goopBaselineProactiveAt = -1000f;
             goopState.goopWatermarkThrough = 0;
             goopState.goopWatermarkAt = 0f;

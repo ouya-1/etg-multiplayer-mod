@@ -20,8 +20,7 @@ namespace EtgMultiplayer
         internal readonly List<EtgMultiplayerPlugin.RejectedCoinRef> rejectedCoinRefs =
             new List<EtgMultiplayerPlugin.RejectedCoinRef>();
         internal uint minUnadoptedCoinToken;
-        internal int coinAnnounceRetryCursor;
-        internal float coinAnnounceLastWakeAt = -10f;
+        internal readonly CoinAnnounceCursorCore coinAnnounceCursor = new CoinAnnounceCursorCore();
         internal float rejectedCoinPruneAt;
         internal readonly Dictionary<Guid, EtgMultiplayerPlugin.AnnounceWindow> announceWindows =
             new Dictionary<Guid, EtgMultiplayerPlugin.AnnounceWindow>();
@@ -65,7 +64,6 @@ namespace EtgMultiplayer
 
         internal readonly EtgMultiplayerPlugin.HostRecentTeamMint[] hostRecentTeamMints =
             new EtgMultiplayerPlugin.HostRecentTeamMint[EtgMultiplayerPlugin.HostRecentTeamMintCapacity];
-        internal int hostRecentTeamMintCursor;
         internal readonly HashSet<int> personalSpawnedCoinIds = new HashSet<int>();
         internal int hostDeferredPersonalCurrency;
         internal float lastCoinSoundAt = -10f;

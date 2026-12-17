@@ -61,14 +61,93 @@ namespace EtgMultiplayer
         internal long remoteGunOperationSegments, remoteGunOperationStale, remoteGunOperationResets;
         internal long remoteGunReloadWindows, remoteGunEmptyGuardedSamples;
 
-        internal EtgMultiplayerPlugin.DescriptorRefusal descriptorLastRefusal;
-        internal long descriptorAccepted, descriptorStale, descriptorHashMismatch, descriptorGated,
+        // These diagnostics accumulate for the lifetime of the weapons state, not the visual lease.
+        private readonly DescriptorRefusalCore descriptorRefusals = new DescriptorRefusalCore();
+        internal long descriptorCollectionUnresolved { get { return descriptorRefusals.CollectionUnresolved; } }
+        internal long descriptorHashMismatch { get { return descriptorRefusals.HashMismatch; } }
+        internal EtgMultiplayerPlugin.DescriptorRefusal descriptorLastRefusal { get { return descriptorRefusals.LastRefusal; } }
+
+        internal void RefuseReceivedHash(ushort gun, ushort hash, ushort local, ushort sprite)
+        {
+            descriptorRefusals.ReceivedHashMismatch(this, gun, hash, local, sprite);
+        }
+
+        internal void RefuseReceivedCollection(ushort gun, ushort hash)
+        {
+            descriptorRefusals.ReceivedUnresolved(this, gun, hash);
+        }
+
+        internal void RefusePrimaryDrawHash(ushort gun, ushort hash, ushort local, ushort sprite)
+        {
+            descriptorRefusals.PrimaryHashMismatch(gun, hash, local, sprite);
+        }
+
+        internal void RefusePrimaryDrawCollection(ushort gun, ushort hash)
+        {
+            descriptorRefusals.PrimaryUnresolved(gun, hash);
+        }
+
+        internal void RefuseSecondaryDrawHash(ushort gun, ushort hash, ushort local, ushort sprite)
+        {
+            remoteSecondaryCollectionMismatches++;
+            descriptorRefusals.SecondaryHashMismatch(gun, hash, local, sprite);
+        }
+
+        private sealed class DescriptorRefusalCore
+        {
+            private long descriptorCollectionUnresolved;
+            private long descriptorHashMismatch;
+            private EtgMultiplayerPlugin.DescriptorRefusal descriptorLastRefusal;
+
+            internal long CollectionUnresolved { get { return descriptorCollectionUnresolved; } }
+            internal long HashMismatch { get { return descriptorHashMismatch; } }
+            internal EtgMultiplayerPlugin.DescriptorRefusal LastRefusal { get { return descriptorLastRefusal; } }
+
+            // Only receipt also counts a refused packet, before publishing the diagnostic snapshot.
+            internal void ReceivedHashMismatch(EtgMultiplayerWeaponsState owner, ushort gun, ushort hash, ushort local, ushort sprite)
+            {
+                descriptorHashMismatch++;
+                owner.descriptorRefused++;
+                descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { label = "gun",
+                    gun = gun, hash = hash, local = local, sprite = sprite };
+            }
+
+            internal void ReceivedUnresolved(EtgMultiplayerWeaponsState owner, ushort gun, ushort hash)
+            {
+                descriptorCollectionUnresolved++;
+                owner.descriptorRefused++;
+                descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { gun = gun,
+                    hash = hash, missing = " unresolved" };
+            }
+
+            internal void PrimaryHashMismatch(ushort gun, ushort hash, ushort local, ushort sprite)
+            {
+                descriptorHashMismatch++;
+                descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { label = "draw gun",
+                    gun = gun, hash = hash, local = local, sprite = sprite };
+            }
+
+            internal void PrimaryUnresolved(ushort gun, ushort hash)
+            {
+                descriptorCollectionUnresolved++;
+                descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { gun = gun,
+                    hash = hash, missing = " unresolved at draw" };
+            }
+
+            // Secondary failures have their own counter. Only the last observation is shared.
+            internal void SecondaryHashMismatch(ushort gun, ushort hash, ushort local, ushort sprite)
+            {
+                descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { label = "secondary gun",
+                    gun = gun, hash = hash, local = local, sprite = sprite };
+            }
+        }
+
+        internal long descriptorAccepted, descriptorStale, descriptorGated,
             descriptorRequestsSent, descriptorRequestsAnswered, descriptorRefused;
         // A record whose atlas this process cannot resolve is not drawable; a record whose *id* is
         // unknown here but whose atlas exists is (the mod-asset case).  Both are counted, and the
         // atlas lookup behind the second one is cached, so the search runs at most once per atlas.
-        internal long descriptorCollectionUnresolved, descriptorResolvedByHash, descriptorDrawnFromHash,
-            collectionIndexBuilds;
+        internal long descriptorResolvedByHash, descriptorDrawnFromHash, collectionIndexBuilds;
         internal readonly Dictionary<ushort, EtgMultiplayerPlugin.GunVisualResource> gunVisualResourcesByHash =
             new Dictionary<ushort, EtgMultiplayerPlugin.GunVisualResource>();
         internal readonly List<tk2dSpriteCollectionData> collectionIndex = new List<tk2dSpriteCollectionData>();

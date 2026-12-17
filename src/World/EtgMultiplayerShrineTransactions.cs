@@ -16,7 +16,6 @@ namespace EtgMultiplayer
         private ShrineLease shrineContext;
         private ShrineNativeInvocation shrineNativeInvocation;
         private bool shrineTickActive, shrineHostTickActive, shrineDeferredActive, shrineReplayActive;
-        private int shrineSpentRepeatCursor, shrineDeliveryBudget;
         private const int ShrineDeliverySendsPerTick = 4;
         private const int ShrineDeliveryScanBudget = 128;
         private readonly Dictionary<ShrineTransactionKey, ShrineAcceptedState> acceptedShrineStates =
@@ -267,12 +266,12 @@ namespace EtgMultiplayer
             foreach (ShrineReplayEntry replay in pendingShrineReplays) replay.queued = false;
             pendingShrineReplays.Clear();
             shrineIndex.Clear();
-            shrineScanAgainAt = 0f;
+            shrineDispatch.ResetScan();
             spentShrineRepeatAt.Clear();
             if (newRun || clearLedger)
             {
                 beholsterCompletionMasks.Clear();
-                beholsterRecipeSendAt = 0f;
+                shrineDispatch.ResetRecipe();
                 replayedShrineOutcomes.Clear();
                 acceptedShrineStates.Clear();
                 repeatedShrineStates.Clear();
@@ -280,7 +279,8 @@ namespace EtgMultiplayer
                 shrineTransactionsTail.retainedShrineReplayStates.Clear();
                 shrineDeliveries.Clear();
                 shrineDeliveryOrder.Clear();
-                shrineTransactionsTail.shrineReplayRefillCursor = shrineTransactionsTail.shrineDeliveryCursor = shrineSpentRepeatCursor = 0;
+                shrineDispatch.ResetSpentRotation();
+                shrineTransactionsTail.shrineReplayRefillCursor = shrineTransactionsTail.shrineDeliveryCursor = 0;
                 shrineTransactions.Clear();
                 retiredShrineSettlements.Clear();
                 if (newRun) shrineLedger.ResetRun(); else shrineLedger.ClearFloor();
@@ -536,8 +536,7 @@ namespace EtgMultiplayer
                 invocation.donationMask = (byte)(donationMask | (1 << (BeholsterDonationSlot(shrine, player) - 1)));
             shrineNativeInvocation = invocation;
             replayingShrine = allowEntry;
-            capturedShrineOutcome = ShrineOutcome.None;
-            capturedShrineCell = IntVector2.Zero;
+            shrineDispatch.ResetCapture();
             capturingShrineOutcome = capture;
             return invocation;
         }
@@ -548,16 +547,15 @@ namespace EtgMultiplayer
             shrineNativeInvocation = null;
             replayingShrine = false;
             capturingShrineOutcome = false;
-            capturedShrineOutcome = ShrineOutcome.None;
-            capturedShrineCell = IntVector2.Zero;
+            shrineDispatch.ResetCapture();
         }
 
         private void FinishShrineNative(ShrineNativeInvocation invocation, Exception error)
         {
             if (invocation.finished) return;
             invocation.finished = true;
-            ShrineOutcome outcome = capturedShrineOutcome;
-            IntVector2 cell = capturedShrineCell;
+            ShrineOutcome outcome = shrineDispatch.Outcome;
+            IntVector2 cell = shrineDispatch.Cell;
             capturingShrineOutcome = false;
             try
             {
@@ -575,7 +573,7 @@ namespace EtgMultiplayer
                 {
                     transaction.nativeSucceeded = true;
                     transaction.outcome = outcome; transaction.cell = cell;
-                    shrineEffectsRun++;
+                    shrineDispatch.RecordEffect();
                 }
                 PublishShrineDecision(transaction, decision, new PeerHandle(), false);
             }
@@ -602,7 +600,7 @@ namespace EtgMultiplayer
             try
             {
                 effect.Invoke(shrine, blank ? null : new object[] { player });
-                outcome = capturedShrineOutcome; cell = capturedShrineCell;
+                outcome = shrineDispatch.Outcome; cell = shrineDispatch.Cell;
                 costRejected = ShrineNativePaymentRejected(invocation);
                 return !invocation.allowEntry && !invocation.failed && ShrineLeaseCurrent(lease);
             }
@@ -691,7 +689,7 @@ namespace EtgMultiplayer
         {
             if (shrineTransactionsTail.shrineDeliveryActive || IsClient || !hosting || !TransportReady) return;
             shrineTransactionsTail.shrineDeliveryActive = true;
-            int budget = shrineTickActive || shrineHostTickActive ? shrineDeliveryBudget : ShrineDeliverySendsPerTick;
+            int budget = shrineDispatch.BeginFlush(shrineTickActive || shrineHostTickActive);
             try
             {
                 int scans = Math.Min(ShrineDeliveryScanBudget, shrineDeliveryOrder.Count + ShrineDeliverySendsPerTick);
@@ -724,7 +722,7 @@ namespace EtgMultiplayer
                     if (!ShrineDeliveryCurrent(delivery)) break;
                     if (!ShrineDeliveryTargetCurrent(target)) { target.retired = true; continue; }
                     if (result != SendResult.Sent) continue;
-                    if (relay) shrineRelaysSent++; else shrineStateBroadcasts++;
+                    if (relay) shrineDispatch.RecordRelay(); else shrineStateBroadcasts++;
                     if (!relay && delivery.outcome != null)
                     {
                         target.stateSent = true;
@@ -740,7 +738,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (shrineTickActive || shrineHostTickActive) shrineDeliveryBudget = budget;
+                shrineDispatch.EndFlush(shrineTickActive || shrineHostTickActive, budget);
                 shrineTransactionsTail.shrineDeliveryActive = false;
             }
         }
@@ -755,17 +753,13 @@ namespace EtgMultiplayer
                 request.txn, (byte)request.requesterSlot, decision.stateFlags, request.requesterBinding,
                 decision.donationMask, decision.donationRevision, decision.donationCompletedRevision);
             if (request.donationSlot != 0 && decision.verdict == ShrineVerdict.Granted)
-                beholsterVisualsDirty = true;
+                shrineDispatch.InvalidateVisuals();
             shrineRequestsAnswered++;
             if (decision.verdict != ShrineVerdict.Granted)
             {
                 if (source.IsValid)
                 {
-                    if (shrineTickActive || shrineHostTickActive)
-                    {
-                        if (shrineDeliveryBudget <= 0) return;
-                        shrineDeliveryBudget--;
-                    }
+                    if ((shrineTickActive || shrineHostTickActive) && !shrineDispatch.TrySpendDelivery()) return;
                     try { TrySendWorldPacketToPeer(state, source); }
                     catch (Exception error) { LogBoth("Shrine decision delivery deferred: " + error.Message); }
                 }

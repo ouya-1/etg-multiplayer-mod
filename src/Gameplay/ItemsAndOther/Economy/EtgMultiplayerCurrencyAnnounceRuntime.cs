@@ -419,7 +419,7 @@ namespace EtgMultiplayer
         {
             if (currencyState.minUnadoptedCoinToken == 0u) return;
             if (!CoinAnnounceRingRules.IsCoinTokenBefore(currencyState.minUnadoptedCoinToken, adoptedToken)) return;
-            if (now - currencyState.coinAnnounceLastWakeAt < CoinAnnounceWakeThrottleSeconds) return;
+            if (currencyState.coinAnnounceCursor.IsWakeThrottled(now, CoinAnnounceWakeThrottleSeconds)) return;
             AnnouncedCoin head;
             if (!currencyState.announcedCoins.TryGetValue(currencyState.minUnadoptedCoinToken, out head) || head.adoptedCoinId != 0u)
             {
@@ -429,7 +429,7 @@ namespace EtgMultiplayer
             if (head.nextAttemptAt > now)
             {
                 head.nextAttemptAt = now;
-                currencyState.coinAnnounceLastWakeAt = now;
+                currencyState.coinAnnounceCursor.RecordHeadWake(now);
             }
         }
 
@@ -558,7 +558,7 @@ namespace EtgMultiplayer
             int keyCount = currencyState.coinAnnounceScratchKeys.Count;
             if (keyCount > 0)
             {
-                int start = currencyState.coinAnnounceRetryCursor % keyCount;
+                int start = currencyState.coinAnnounceCursor.RetryStart(keyCount);
                 for (int offset = 0; offset < keyCount && retriesSent < CoinAnnounceRetryBudgetPerFrame && sentThisFrame < CoinAnnounceTotalBudgetPerFrame; offset++)
                 {
                     uint token = currencyState.coinAnnounceScratchKeys[(start + offset) % keyCount];
@@ -582,7 +582,7 @@ namespace EtgMultiplayer
                     retriesSent++;
                     sentThisFrame++;
                 }
-                currencyState.coinAnnounceRetryCursor = (start + 1) % keyCount;
+                currencyState.coinAnnounceCursor.CompleteRetryPass(start, keyCount);
             }
             currencyState.coinAnnounceScratchKeys.Clear();
 
@@ -644,8 +644,8 @@ namespace EtgMultiplayer
             entry.position = world.position;
             entry.time = Time.unscaledTime;
             entry.foldedSlotMask = 0u;
-            currencyState.hostRecentTeamMints[currencyState.hostRecentTeamMintCursor] = entry;
-            currencyState.hostRecentTeamMintCursor = (currencyState.hostRecentTeamMintCursor + 1) % HostRecentTeamMintCapacity;
+            currencyState.hostRecentTeamMints[currencyState.coinAnnounceCursor.TeamMintIndex] = entry;
+            currencyState.coinAnnounceCursor.AdvanceTeamMint();
         }
 
         private bool TryFoldClientTeamAnnounce(int slot, int floor, ushort pickupObjectId, int amount, Vector2 position,

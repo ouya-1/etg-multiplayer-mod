@@ -99,13 +99,9 @@ namespace EtgMultiplayer
         private FloorDescriptor currentFloorDescriptor;
         private FloorDescriptor clientLoadingFloor;
         // #327：客机最近一次向主机报就绪（MsgFloorReady）时的会话与楼层世代，供姿态门判断「本层已确立」。
-        private uint clientReadyAdvertisedEpoch;
-        private int clientReadyAdvertisedFloor = -1;
+        private readonly FloorReadyCore floorReadyCore = new FloorReadyCore();
         private const float ClientFloorWaitSeconds = 180f;
         private FloorDescriptor clientFloorWait;
-        private Guid clientFloorWaitWire;
-        private PeerHandle clientFloorWaitHost;
-        private byte clientFloorWaitSlot;
         private bool hostFloorLoading;
         private byte pendingArkReset;
         private byte clientArkReset;
@@ -1529,7 +1525,7 @@ namespace EtgMultiplayer
         {
             FloorDescriptor floor = currentFloorDescriptor;
             return floor != null && floor.epoch == sessionEpoch && floor.generation == myFloor
-                && clientReadyAdvertisedEpoch == sessionEpoch && clientReadyAdvertisedFloor == floor.generation
+                && floorReadyCore.HasAdvertised(sessionEpoch, floor.generation)
                 && lastFollowedFloor == floor.generation && clientLoadingFloor == null
                 && FloorAlreadyStandsHere(floor);
         }
@@ -1553,9 +1549,7 @@ namespace EtgMultiplayer
             SetCoopChestMode(false);
             ClearHeroSacrifice();
             clientFloorWait = floor;
-            clientFloorWaitWire = wireSessionId;
-            clientFloorWaitHost = manualPeer;
-            clientFloorWaitSlot = mySlot;
+            floorReadyCore.BeginWait(wireSessionId, manualPeer, mySlot);
             floorsState.clientFloorWaitStartedAt = Time.realtimeSinceStartup;
             floorsState.clientFloorNativeWaitStarted = floorsState.clientFloorWaitFailed = false;
         }
@@ -1564,16 +1558,14 @@ namespace EtgMultiplayer
         {
             return clientFloorWait != null && clientFloorWait == currentFloorDescriptor
                 && clientFloorWait.epoch == sessionEpoch && clientFloorWait.generation == myFloor
-                && clientFloorWaitWire == wireSessionId && clientFloorWaitHost.Equals(manualPeer)
-                && clientFloorWaitSlot == mySlot;
+                && floorReadyCore.MatchesWait(wireSessionId, manualPeer, mySlot, false);
         }
 
         private bool ClientFloorWaitBelongsToCurrentFloor()
         {
             return clientFloorWait != null && clientFloorWait == currentFloorDescriptor
                 && clientFloorWait.epoch == sessionEpoch && clientFloorWait.generation == myFloor
-                && clientFloorWaitWire == wireSessionId && clientFloorWaitHost.Equals(manualPeer)
-                && (clientFloorWaitSlot == mySlot || mySlot == 0);
+                && floorReadyCore.MatchesWait(wireSessionId, manualPeer, mySlot, true);
         }
 
         private bool ClientFloorWaitExpired()
@@ -2157,10 +2149,9 @@ namespace EtgMultiplayer
                         && compatPersistentVisualController.PagedHost && compatPersistentVisualController.HasSource(mySlot))
                         SendVisualPages(manualPeer, mySlot, 0, false);
                     if (mySlot != 0 && !clientRecoveryRequired && !clientHostResumeRequired
-                        && (clientReadyAdvertisedEpoch != sessionEpoch || clientReadyAdvertisedFloor != myFloor))
+                        && !floorReadyCore.HasAdvertised(sessionEpoch, myFloor))
                         RepublishLocalDoctorPresentation();
-                    clientReadyAdvertisedEpoch = sessionEpoch;
-                    clientReadyAdvertisedFloor = myFloor;
+                    floorReadyCore.RecordReadySent(sessionEpoch, myFloor);
                     // FLOOR-TIMING：客机第一条 MsgFloorReady 发出的时刻（之后每 0.5 秒重发不再记）。
                     if (floorsState.floorTimingClientFloor == myFloor && floorsState.floorTimingClientReadyAt < 0f)
                     {
@@ -2494,12 +2485,9 @@ namespace EtgMultiplayer
             CancelCheckpointTransactions();
             currentFloorDescriptor = null;
             clientLoadingFloor = null;
-            clientReadyAdvertisedEpoch = 0u;
-            clientReadyAdvertisedFloor = -1;
+            floorReadyCore.ForgetAdvertisement();
             clientFloorWait = null;
-            clientFloorWaitWire = Guid.Empty;
-            clientFloorWaitHost = default(PeerHandle);
-            clientFloorWaitSlot = 0;
+            floorReadyCore.ClearWait();
             floorsState.clientFloorWaitStartedAt = 0f;
             floorsState.clientFloorNativeWaitStarted = floorsState.clientFloorWaitFailed = false;
             hostFloorLoading = false;

@@ -60,8 +60,6 @@ namespace EtgMultiplayer
         private const float TrapAuthorityWindowSeconds = 0.8f;
         private const int LateCreateProjectileCapacity = 256;
         private const float LateCreateProjectileSeconds = 2f;
-        private const int EnemyRescanVisitBudget = 256;
-        private const int EnemyRescanLookupBudget = 32;
         // 与内容指纹并行的类别索引：0=bank（炮塔/LotJ/四柱），1=ProjectileTrapController 的模块弹。
         // 只有 bank 类复制体可以更新炮塔 authority 窗口；模块弹不能把炮塔的 fail-open 抑制门撑开。
         private const byte TrapBulletKindBank = 0;
@@ -570,7 +568,7 @@ namespace EtgMultiplayer
         private void ClearProjectileState()
         {
             projectilesState.corpseCollections.Clear();
-            projectilesState.nextCorpseCollectionScan = 0f;
+            projectilesState.ResetCorpseScan();
             ClearProjectileDestroyAudio();
             ClearRemoteProjectilePresentation();
             ClearMineFlayerTrailCaptures();
@@ -601,8 +599,7 @@ namespace EtgMultiplayer
             projectilesState.remoteProjectiles.Clear();
             projectilesState.remoteProjectileIds.Clear();
             projectilesState.unresolvedEnemyProjectiles.Clear();
-            projectilesState.enemyRescanFrame = -1;
-            projectilesState.enemyRescanCursor = projectilesState.enemyRescanVisits = projectilesState.enemyRescanLookups = 0;
+            projectilesState.ResetEnemyRescan();
             ClearMeduziProjectileVisuals();
             loopCache.Clear(); hostLoopAnimSuppressedResends = 0;
             foreach (Projectile projectile in projectilesState.hostProjectileIds.Keys) ClearHostReflectionFlags(projectile);

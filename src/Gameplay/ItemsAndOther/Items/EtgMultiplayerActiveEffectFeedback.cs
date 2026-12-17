@@ -56,8 +56,7 @@ namespace EtgMultiplayer
 
         private void RecordDamageCredit(float amount, bool fatal)
         {
-            activeEffectsState.damageCreditLedgerTotal += amount;
-            activeEffectsState.damageCreditLedgerEvents++;
+            activeEffectsState.AccumulateDamageCredit(amount);
             activeEffectsState.damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 1, events = activeEffectsState.damageCreditLedgerEvents,
                 total = activeEffectsState.damageCreditLedgerTotal, delta = amount, fatal = fatal };
             // The first events of a session are logged one by one (that is the evidence a fixture
@@ -81,11 +80,8 @@ namespace EtgMultiplayer
             // Hold the cumulative flush, not an untargeted packet for later broadcast.
             if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3) return;
             float now = Time.unscaledTime;
-            if (now < activeEffectsState.damageCreditNextSendAt) return;
-            float delta = activeEffectsState.damageCreditLedgerTotal - activeEffectsState.damageCreditSentTotal;
-            activeEffectsState.damageCreditSentTotal = activeEffectsState.damageCreditLedgerTotal;
-            activeEffectsState.damageCreditNextSendAt = now + ActiveDamageCreditInterval;
-            activeEffectsState.damageCreditSequence++;
+            float delta;
+            if (!activeEffectsState.TryFlushDamageCredit(now, ActiveDamageCreditInterval, out delta)) return;
             byte[] packet = activeEffectsState.damageCreditSend;
             ActiveEffectWord word = new ActiveEffectWord { U32 = unchecked((uint)Magic) };
             word.Put(packet, 0);
@@ -210,17 +206,12 @@ namespace EtgMultiplayer
                 }
                 activeEffectsState.activeItemDamageCreditIgnored++;
                 float now = Time.unscaledTime;
-                if (verboseLogs || now >= activeEffectsState.damageCreditSkipLogAt)
+                if (activeEffectsState.ShouldLogDamageCreditSkip(now, verboseLogs))
                 {
                     LogBoth("Active-item damage credit not applied: local=" + (local != null)
                         + " ghost=" + (local != null && local.IsGhost)
                         + (activeEffectsState.damageCreditSkipLogSuppressed > 0 ? " suppressed=" + activeEffectsState.damageCreditSkipLogSuppressed : ""));
-                    activeEffectsState.damageCreditSkipLogSuppressed = 0;
-                    activeEffectsState.damageCreditSkipLogAt = now + DamageCreditSkipLogIntervalSeconds;
-                }
-                else
-                {
-                    activeEffectsState.damageCreditSkipLogSuppressed++;
+                    activeEffectsState.NoteDamageCreditSkipLogged(now, DamageCreditSkipLogIntervalSeconds);
                 }
                 return;
             }

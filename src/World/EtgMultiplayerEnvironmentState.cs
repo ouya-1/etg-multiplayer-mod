@@ -130,19 +130,10 @@ namespace EtgMultiplayer
 
         internal byte environmentResolveSource;
 
-        internal bool environmentIdsDumped;
-        internal byte environmentKindsRebuiltMask;
+        internal readonly EnvironmentWarmupCore warmup = new EnvironmentWarmupCore();
         internal readonly List<int> environmentIdsDumpScratch = new List<int>();
-
-        internal bool environmentProbeDumped;
         internal readonly List<string> environmentProbeNameScratch = new List<string>();
         internal readonly List<string> environmentProbeEntryScratch = new List<string>();
-        // R5（第 22 轮裁定"做②"）：每层开局的"三类各重建一次"热身状态机。
-        // 目的只有一个：让 ENV-IDS 在**四端**都出现（夹具靠四端列表做真差集点名差额物体）。
-        // 代价 = 每层每端最多 3 次场景扫描、各一次；受既有扫描预算节流，被挡就下一 tick 再来。
-        internal bool environmentIdsWarmPending = true;
-        internal float environmentIdsWarmDeadline;
-
         internal long environmentIdsDumpSkips;
         // R3（第 20 轮裁定）：同一个 id 的排队重放尝试次数与首次尝试时刻 ⇒ "8 次 / 2 秒"的热循环上限。
         internal readonly Dictionary<int, int> pendingEnvironmentReplayAttempts = new Dictionary<int, int>();
@@ -246,5 +237,74 @@ namespace EtgMultiplayer
         internal float hostTablePushTimer;
         internal readonly List<KeyValuePair<int, Vector2>> tablePushScratch =
             new List<KeyValuePair<int, Vector2>>();
+    }
+
+    // 每层三类各重建一次，借用既有扫描预算；主动预热和按需重建共用一次 ENV-IDS。
+    internal sealed class EnvironmentWarmupCore
+    {
+        private bool environmentIdsDumped;
+        private byte environmentKindsRebuiltMask;
+        private bool environmentIdsWarmPending = true;
+        private float environmentIdsWarmDeadline;
+        private bool environmentProbeDumped;
+
+        internal bool Pending { get { return !environmentIdsDumped && environmentIdsWarmPending; } }
+        internal bool AllKindsRebuilt { get { return (environmentKindsRebuiltMask & 0x0e) == 0x0e; } }
+
+        internal bool TryArmDeadline(float now, float duration)
+        {
+            if (environmentIdsWarmDeadline <= 0f)
+            {
+                environmentIdsWarmDeadline = now + duration;
+                return true;
+            }
+            return false;
+        }
+
+        internal bool TryReportTimeout(float now)
+        {
+            return now >= environmentIdsWarmDeadline && TryClaimIdsDump();
+        }
+
+        internal bool HasRebuilt(byte kind)
+        {
+            return (environmentKindsRebuiltMask & (byte)(1 << kind)) != 0;
+        }
+
+        internal bool RecordRebuild(byte kind)
+        {
+            environmentKindsRebuiltMask |= (byte)(1 << kind);
+            return AllKindsRebuilt && TryClaimIdsDump();
+        }
+
+        private bool TryClaimIdsDump()
+        {
+            if (environmentIdsDumped) return false;
+            environmentIdsDumped = true;
+            environmentIdsWarmPending = false;
+            return true;
+        }
+
+        internal void FinishScanPass()
+        {
+            environmentIdsWarmPending = false;
+        }
+
+        internal bool TryBeginProbe()
+        {
+            if (environmentProbeDumped) return false;
+            environmentProbeDumped = true;
+            return true;
+        }
+
+        internal void ResetForFloor(List<int> idsDumpScratch)
+        {
+            environmentIdsDumped = false;
+            environmentKindsRebuiltMask = 0;
+            idsDumpScratch.Clear();
+            environmentIdsWarmPending = true;
+            environmentIdsWarmDeadline = 0f;
+            environmentProbeDumped = false;
+        }
     }
 }

@@ -681,8 +681,7 @@ namespace EtgMultiplayer
                     if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
                     {
                         directoryFriends = false;
-                        browserFilterDirty = true;
-                        browserPage = 0;
+                        browserControls.DirectoryChanged();
                         SetNetworkMenuView(NetworkMenuView.SteamBrowser);
                         RequestSteamDirectory(true);
                     }
@@ -706,8 +705,7 @@ namespace EtgMultiplayer
                     if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
                     {
                         directoryFriends = true;
-                        browserFilterDirty = true;
-                        browserPage = 0;
+                        browserControls.DirectoryChanged();
                         SetNetworkMenuView(NetworkMenuView.SteamBrowser);
                         RequestSteamDirectory(true);
                     }
@@ -995,9 +993,10 @@ namespace EtgMultiplayer
                         networkSteamFriendsButton, networkSteamCreateButton, networkBackButton }
                 : steamBrowser
                     ? new List<dfControl> { networkSteamPublicButton, networkSteamFriendsButton,
-                        browserSearch, browserJoinable, browserCompatible, browserDistance,
+                        browserControls.Search, browserControls.Joinable, browserControls.Compatible,
+                        browserControls.Distance,
                         networkSteamRoomRows[0], networkSteamRoomRows[1], networkSteamRoomRows[2],
-                        networkSteamRoomRows[3], networkSteamRoomRows[4], browserPrevious, browserNext,
+                        networkSteamRoomRows[3], networkSteamRoomRows[4], browserControls.Previous, browserControls.Next,
                         networkSteamBrowseButton, browserJoin, networkSteamCreateButton, networkBackButton }
                 : steam
                     ? new List<dfControl> { networkSteamHostButton, networkSteamJoinButton,
@@ -1517,11 +1516,7 @@ namespace EtgMultiplayer
             networkSteamCopyButton = null;
             networkSteamRoomNameInput = null;
             networkSteamRoomRows = null;
-            browserSearch = null;
-            browserIcons = null;
-            browserSearchIcon = browserStateIcon = null;
-            browserJoin = browserPrevious = browserNext = browserJoinable = browserCompatible = browserDistance = null;
-            browserDetails = null;
+            browserControls.ClearForRebuild();
             menuBackdrop = menuTopBand = menuBottomBand = menuDivider = menuGate = null;
             menuSubtitle = menuFieldTitle = menuVisibilityTitle = menuFacts = menuGateCaption = null;
             menuIpTab = menuRoomIdButton = null;

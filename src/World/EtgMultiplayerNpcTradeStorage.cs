@@ -7,7 +7,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private List<NpcTrade> npcTrades = new List<NpcTrade>();
+        private readonly NpcTradeJournalManager npcTradeJournal = new NpcTradeJournalManager();
+        private int npcTradeGeneration { get { return npcTradeJournal.Generation; } }
 
         private sealed class NpcTradeStorageTailState
         {
@@ -22,7 +23,7 @@ namespace EtgMultiplayer
         private readonly HashSet<NpcGunPayment> npcTradeNativePayments = new HashSet<NpcGunPayment>();
         private readonly HashSet<Guid> npcTradeRecoveredClaims = new HashSet<Guid>();
         private bool npcTradeGrantActive, npcTradeHostInventoryMismatch;
-        private int npcTradeGeneration, npcTradePersistedGeneration = -1;
+        private int npcTradePersistedGeneration = -1;
 
         private static void ValidateNpcTradeEquipment(RecoveryEquipment equipment)
         {
@@ -110,15 +111,12 @@ namespace EtgMultiplayer
         private byte[] CaptureLocalNpcTrades()
         {
             AssertNpcTradeInventoryCapture();
-            List<NpcTrade> local = new List<NpcTrade>();
-            foreach (NpcTrade trade in npcTradeStorageTail.npcTradeHostCandidate ?? npcTrades)
-                if (trade.participant == participantId) local.Add(trade);
-            return NpcTradeCodec.Encode(local);
+            return npcTradeJournal.CaptureLocal(npcTradeStorageTail.npcTradeHostCandidate, participantId);
         }
 
         partial void CaptureNpcHostTransactions(NpcHostJournal journal)
         {
-            journal.transactions = NpcTradeCodec.Encode(npcTradeStorageTail.npcTradeHostCandidate ?? npcTrades);
+            journal.transactions = npcTradeJournal.Encode(npcTradeStorageTail.npcTradeHostCandidate);
         }
 
         private void ValidateNpcTradeAssets(NpcTrade trade)
@@ -166,7 +164,7 @@ namespace EtgMultiplayer
             }
             if (!IsClient)
             {
-                List<NpcTrade> merged = NpcTradeCodec.Copy(npcTrades);
+                List<NpcTrade> merged = npcTradeJournal.Snapshot();
                 foreach (NpcTrade local in restored)
                 {
                     NpcTrade authority = NpcTradeCodec.Find(merged, local.id);
@@ -184,8 +182,8 @@ namespace EtgMultiplayer
         private void InstallLocalNpcTrades(PreparedNpcTradeRestore restored)
         {
             foreach (Guid id in restored.recoveredClaims) npcTradeRecoveredClaims.Add(id);
-            npcTrades = restored.trades;
-            npcTradeGeneration++;
+            npcTradeJournal.BeginRestore(restored.trades);
+            npcTradeJournal.RecordChange();
         }
 
         private static void MergeNpcTradeLocalEvidence(NpcTrade target, NpcTrade local)
@@ -251,8 +249,8 @@ namespace EtgMultiplayer
                             crest = journal.crest }), EncodeNpcHostJournal(journal)),
                         "Runtime NPC evidence conflicts with the durable branch.");
                     if (npcContributions.Count == 0) RestoreNpcContributionRecords(journal.records);
-                    npcTrades = restored;
-                    foreach (NpcTrade trade in npcTrades)
+                    npcTradeJournal.BeginRestore(restored);
+                    foreach (NpcTrade trade in npcTradeJournal)
                     {
                         if (trade.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(trade.pickupId + 1));
                         if (trade.participant != participantId) continue;
@@ -262,7 +260,7 @@ namespace EtgMultiplayer
                     }
                     RestoreCrestTransactions(journal.crest);
                 }
-                npcTradeStorageTail.npcTradeLoadedBranch = branch; npcTradeStorageTail.npcTradeLoadedEpoch = epoch; npcTradeGeneration++;
+                npcTradeStorageTail.npcTradeLoadedBranch = branch; npcTradeStorageTail.npcTradeLoadedEpoch = epoch; npcTradeJournal.RecordChange();
                 return true;
             }
             catch (Exception error) { ReportNpcInteractionError(error); return false; }
@@ -299,7 +297,7 @@ namespace EtgMultiplayer
             object dungeon = GameManager.Instance.Dungeon;
             try
             {
-                NpcTradeCodec.ValidateSuccessor(npcTrades, candidate);
+                npcTradeJournal.ValidateSuccessor(candidate);
                 npcTradeStorageTail.npcTradeHostCandidate = candidate;
                 if (!PersistNpcContributionState()) return false;
                 if (!NpcHostJournalCurrent(player, host, branch, epoch, floor) || generation != npcTradeGeneration
@@ -310,7 +308,7 @@ namespace EtgMultiplayer
                     npcTradeStorageTail.npcTradeLoadedBranch = Guid.Empty; npcTradeStorageTail.npcTradeLoadedEpoch = 0;
                     return false;
                 }
-                npcTrades = candidate; npcTradeGeneration++;
+                if (!npcTradeJournal.TryPublish(generation, candidate)) return false;
                 npcTradePersistedGeneration = npcTradeGeneration;
                 return true;
             }
@@ -326,7 +324,7 @@ namespace EtgMultiplayer
             if (sessionStarted && !string.IsNullOrEmpty(recoveryDirectory)
                 && File.Exists(NpcHostJournalPath(participantId, CurrentBranchId(), sessionEpoch)))
                 RequireRecovery(EnsureNpcHostTransactions(), "NPC host journal has not been consumed.");
-            return NpcTradeCodec.Encode(npcTrades);
+            return npcTradeJournal.Encode();
         }
 
         private void RestoreHostNpcTrades(HostCheckpoint checkpoint)
@@ -345,19 +343,19 @@ namespace EtgMultiplayer
                         if (!payment.authorized) payment.local = NpcTradeLocalPayment.Cancelled;
                     }
             }
-            npcTrades = restored; npcTradeStorageTail.npcTradeLoadedEpoch = sessionEpoch; npcTradeStorageTail.npcTradeLoadedBranch = branch;
+            npcTradeJournal.BeginRestore(restored); npcTradeStorageTail.npcTradeLoadedEpoch = sessionEpoch; npcTradeStorageTail.npcTradeLoadedBranch = branch;
             checkpoint.npcTransactions = NpcTradeCodec.Encode(restored);
             checkpoint.incomeBranch = branch;
             foreach (NpcTrade trade in restored)
                 if (trade.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(trade.pickupId + 1));
-            npcTradeHostInventoryMismatch = false; npcTradeGeneration++;
+            npcTradeHostInventoryMismatch = false; npcTradeJournal.RecordChange();
             foreach (CheckpointPlayer player in checkpoint.players.Values)
             {
                 List<NpcTrade> local = NpcTradeCodec.DecodeOptional(player.npcTransactions);
                 foreach (NpcTrade trade in local)
                 {
                     trade.epoch = sessionEpoch; trade.branch = branch;
-                    NpcTrade authority = NpcTradeCodec.Find(npcTrades, trade.id);
+                    NpcTrade authority = npcTradeJournal.Find(trade.id);
                     RequireRecovery((authority != null && NpcTradeCodec.SameIdentity(authority, trade))
                         || HarmlessUnreservedNpcTrade(trade),
                         "NPC participant checkpoint is not represented by host authority.");
@@ -368,10 +366,10 @@ namespace EtgMultiplayer
 
         partial void ResetNpcTransactions()
         {
-            npcTrades.Clear(); npcTradeStorageTail.npcTradeHostCandidate = null;
+            npcTradeJournal.ClearTransactions(); npcTradeStorageTail.npcTradeHostCandidate = null;
             npcTradeNativePayments.Clear(); npcTradeRecoveredClaims.Clear();
             npcTradeStorageTail.npcTradeLoadedBranch = Guid.Empty; npcTradeStorageTail.npcTradeLoadedEpoch = 0;
-            npcTradeHostInventoryMismatch = false; npcTradeGeneration++;
+            npcTradeHostInventoryMismatch = false; npcTradeJournal.RecordChange();
             ResetNpcTradeRuntime();
         }
     }

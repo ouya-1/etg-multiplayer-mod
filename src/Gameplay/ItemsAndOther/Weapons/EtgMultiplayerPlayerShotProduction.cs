@@ -402,11 +402,47 @@ namespace EtgMultiplayer
         private float playerShotCaptureBudgetAt = float.NaN;
         private float playerShotProductionTickAt = float.NaN;
         private double playerShotProductionNextAt;
-        private bool playerShotCaptureActive, playerShotProductionActive;
-        private long playerShotProductionExpired, playerShotProductionCapacityDrops;
-        private long playerShotProductionDeferred, playerShotProductionRetired, playerShotIdExhausted;
+        private bool playerShotProductionActive;
+        private long playerShotProductionExpired;
+        private long playerShotProductionDeferred, playerShotProductionRetired;
         private long playerShotProductionWouldBlock, playerShotProductionSendFailures;
-        private long playerShotProductionInvalidFrames;
+
+        // A production clear can re-enter during native capture. Only the matching
+        // finally releases the gate; the diagnostic totals live for the plugin instance.
+        private sealed class ShotCaptureCore
+        {
+            private bool playerShotCaptureActive;
+            private long playerShotIdExhausted, playerShotProductionCapacityDrops, playerShotProductionInvalidFrames;
+
+            internal bool Active { get { return playerShotCaptureActive; } }
+            internal long IdExhausted { get { return playerShotIdExhausted; } }
+            internal long CapacityDrops { get { return playerShotProductionCapacityDrops; } }
+            internal long InvalidFrames { get { return playerShotProductionInvalidFrames; } }
+
+            internal bool CheckNextId(uint lastId)
+            {
+                if (lastId != uint.MaxValue) return true;
+                playerShotIdExhausted++;
+                return false;
+            }
+
+            internal bool TryEnter(int remaining)
+            {
+                if (playerShotCaptureActive || remaining <= 0) return false;
+                playerShotCaptureActive = true;
+                return true;
+            }
+
+            internal void Exit() { playerShotCaptureActive = false; }
+            internal void RecordCapacityDrop() { playerShotProductionCapacityDrops++; }
+            internal void RecordInvalidFrame() { playerShotProductionInvalidFrames++; }
+        }
+
+        private readonly ShotCaptureCore shotCapture = new ShotCaptureCore();
+        private bool playerShotCaptureActive { get { return shotCapture.Active; } }
+        private long playerShotIdExhausted { get { return shotCapture.IdExhausted; } }
+        private long playerShotProductionCapacityDrops { get { return shotCapture.CapacityDrops; } }
+        private long playerShotProductionInvalidFrames { get { return shotCapture.InvalidFrames; } }
 
         private PlayerShotProductionContext CapturePlayerShotProductionContext()
         {
@@ -606,15 +642,15 @@ namespace EtgMultiplayer
             if (projectile.Owner != playerShotProductionContext.player)
             { LogBeginCaptureReject("owner-mismatch", projectile); return false; }
             context = playerShotProductionContext;
-            if (nextPlayerShotId == uint.MaxValue) { playerShotIdExhausted++; return false; }
+            if (!shotCapture.CheckNextId(nextPlayerShotId)) return false;
             if (playerShotLocalReserved >= PlayerShotLocalCapacity
                 || playerShotProduction.Count >= PlayerShotProductionCapacity)
-            { playerShotProductionCapacityDrops++; return false; }
+            { shotCapture.RecordCapacityDrop(); return false; }
             RefreshPlayerShotCaptureBudget();
-            if (playerShotCaptureActive || playerShotCaptureRemaining <= 0)
+            if (!shotCapture.TryEnter(playerShotCaptureRemaining))
             {
                 if (playerShotLocalReserved + queuedPlayerShotCaptures.Count >= PlayerShotLocalCapacity)
-                { playerShotProductionCapacityDrops++; return false; }
+                { shotCapture.RecordCapacityDrop(); return false; }
                 if (!queuedPlayerShotCaptures.ContainsKey(projectile))
                 {
                     queuedPlayerShotCaptures.Add(projectile, 0);
@@ -625,7 +661,6 @@ namespace EtgMultiplayer
                 return false;
             }
             playerShotCaptureRemaining--;
-            playerShotCaptureActive = true;
             return true;
         }
 
@@ -688,14 +723,14 @@ namespace EtgMultiplayer
             {
                 PlayerShotProductionTarget host = entry.context.hostTarget;
                 if (host != null && entry.CanPresentTo(host.peer) && !entry.AddTarget(host))
-                    playerShotProductionCapacityDrops++;
+                    shotCapture.RecordCapacityDrop();
                 return;
             }
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
                 var target = PlayerShotRecipient(slot, except);
                 if (target != null && entry.CanPresentTo(target.peer) && !entry.AddTarget(target))
-                    playerShotProductionCapacityDrops++;
+                    shotCapture.RecordCapacityDrop();
             }
         }
 
@@ -913,9 +948,9 @@ namespace EtgMultiplayer
                     }
                     // One source cannot consume the three other shares (including local capture).
                     if (playerShotRelayCounts[owner.slot] >= PlayerShotLocalCapacity)
-                    { playerShotProductionCapacityDrops++; continue; }
+                    { shotCapture.RecordCapacityDrop(); continue; }
                     entry = productionPool.Reserve(key, false);
-                    if (entry == null) { playerShotProductionCapacityDrops++; continue; }
+                    if (entry == null) { shotCapture.RecordCapacityDrop(); continue; }
                 }
                 else
                 {
@@ -959,7 +994,7 @@ namespace EtgMultiplayer
                                 if (!PlayerShotTargetIdentityCurrent(accepted) || !entry.CanPresentTo(accepted.peer)
                                     || ReferenceEquals(accepted.peer, origin) || accepted.peer.recoveryRequired
                                     || accepted.peer.transportRecoveryPending) continue;
-                                if (!entry.AcceptTarget(accepted)) playerShotProductionCapacityDrops++;
+                                if (!entry.AcceptTarget(accepted)) shotCapture.RecordCapacityDrop();
                             }
                     }
                     if (creating && !AddPlayerShotProduction(entry)) continue;
@@ -1064,7 +1099,7 @@ namespace EtgMultiplayer
                     if (entry.ended) return UpdatePlayerShotDeliveries(ticket, now);
                     if (!valid || projectile == null || projectile.Owner != entry.context.player || PlayerShotTrackedByWorld(projectile))
                     {
-                        playerShotProductionInvalidFrames++;
+                        shotCapture.RecordInvalidFrame();
                         RetireLocalPlayerShotWithoutReplay(ticket, now);
                         return UpdatePlayerShotDeliveries(ticket, now);
                     }
@@ -1077,7 +1112,7 @@ namespace EtgMultiplayer
                         {
                             if (!PlayerShotTargetIdentityCurrent(accepted) || !entry.CanPresentTo(accepted.peer)
                                 || accepted.peer.recoveryRequired || accepted.peer.transportRecoveryPending) continue;
-                            if (!entry.AcceptTarget(accepted)) playerShotProductionCapacityDrops++;
+                            if (!entry.AcceptTarget(accepted)) shotCapture.RecordCapacityDrop();
                         }
                     // #247：首采样判定资格（RF-3），此后每采样点算发送决策（ended/replay 不进这里，RF-4）。
                     if (entry.modelPending) SeedPlayerShotModel(ticket);
@@ -1270,7 +1305,7 @@ namespace EtgMultiplayer
             if (queue.rows.Count == PlayerShotProductionCapacity)
             {
                 // Use the existing between-ticks recovery path for this exact connection.
-                playerShotProductionCapacityDrops++;
+                shotCapture.RecordCapacityDrop();
                 peer.transportRecoveryPending = true;
                 pendingTransportRecovery[destination.handle] = peer;
                 queue.Clear();

@@ -115,11 +115,8 @@ namespace EtgMultiplayer
         private readonly ShrineUseLedger shrineLedger = new ShrineUseLedger();
         private readonly Dictionary<BeholsterShrineController, byte> beholsterCompletionMasks =
             new Dictionary<BeholsterShrineController, byte>();
-        private float beholsterRecipeSendAt;
-        private bool beholsterVisualsDirty;
         private readonly Dictionary<int, Component> shrineIndex = new Dictionary<int, Component>();
         private const float ShrineScanMissSeconds = 2f;
-        private float shrineScanAgainAt;
         private readonly Dictionary<uint, PendingShrineInteraction> pendingShrineUses =
             new Dictionary<uint, PendingShrineInteraction>();
         private readonly Dictionary<ShrineTransactionKey, ShrineReplayEntry> replayedShrineOutcomes =
@@ -153,13 +150,98 @@ namespace EtgMultiplayer
         }
 
         private readonly ShrinesState shrinesState = new ShrinesState();
+        private readonly ShrineDispatchManager shrineDispatch = new ShrineDispatchManager();
+
+        private sealed class ShrineDispatchManager
+        {
+            private float beholsterRecipeSendAt, shrineScanAgainAt;
+            private bool beholsterVisualsDirty;
+            private ShrineOutcome capturedShrineOutcome;
+            private IntVector2 capturedShrineCell;
+            private int shrineSpentRepeatCursor, shrineDeliveryBudget;
+            private long shrineRelaysSent, shrineEffectsRun;
+
+            public ShrineOutcome Outcome { get { return capturedShrineOutcome; } }
+            public IntVector2 Cell { get { return capturedShrineCell; } }
+            public long RelaysSent { get { return shrineRelaysSent; } }
+            public long EffectsRun { get { return shrineEffectsRun; } }
+
+            public void ResetCapture()
+            {
+                capturedShrineOutcome = ShrineOutcome.None;
+                capturedShrineCell = IntVector2.Zero;
+            }
+
+            public bool TryCapture(ShrineOutcome outcome, IntVector2 position)
+            {
+                if (capturedShrineOutcome != ShrineOutcome.None
+                    || position.x < -32768 || position.x > 32767 || position.y < -32768 || position.y > 32767)
+                    return false;
+                capturedShrineOutcome = outcome;
+                capturedShrineCell = position;
+                return true;
+            }
+
+            public void RecordEffect() { shrineEffectsRun++; }
+            public void RecordRelay() { shrineRelaysSent++; }
+
+            public void BeginTick() { shrineDeliveryBudget = ShrineDeliverySendsPerTick; }
+            public bool HasDeliveryBudget { get { return shrineDeliveryBudget > 0; } }
+
+            public bool TrySpendDelivery()
+            {
+                if (shrineDeliveryBudget <= 0) return false;
+                shrineDeliveryBudget--;
+                return true;
+            }
+
+            // Tick 内沿用剩余预算，独立 flush 不占用下一次 tick。
+            public int BeginFlush(bool shared)
+            {
+                return shared ? shrineDeliveryBudget : ShrineDeliverySendsPerTick;
+            }
+
+            public void EndFlush(bool shared, int remaining)
+            {
+                if (shared) shrineDeliveryBudget = remaining;
+            }
+
+            public void ResetScan() { shrineScanAgainAt = 0f; }
+            public bool TryBeginScan(float now)
+            {
+                if (now < shrineScanAgainAt) return false;
+                shrineScanAgainAt = now + ShrineScanMissSeconds;
+                return true;
+            }
+
+            public void ResetRecipe() { beholsterRecipeSendAt = 0f; }
+            public bool TryBeginRecipe(float now)
+            {
+                if (!(now >= beholsterRecipeSendAt)) return false;
+                beholsterRecipeSendAt = now + ShrineStateRepeatSeconds;
+                return true;
+            }
+
+            public void InvalidateVisuals() { beholsterVisualsDirty = true; }
+            public bool TakeVisualRefresh()
+            {
+                if (!beholsterVisualsDirty) return false;
+                beholsterVisualsDirty = false;
+                return true;
+            }
+
+            public void ResetSpentRotation() { shrineSpentRepeatCursor = 0; }
+            public int NextSpentIndex(int count)
+            {
+                if (shrineSpentRepeatCursor >= count) shrineSpentRepeatCursor = 0;
+                return shrineSpentRepeatCursor++;
+            }
+        }
 
         private bool replayingShrine;
         private bool capturingShrineOutcome;
-        private ShrineOutcome capturedShrineOutcome;
-        private IntVector2 capturedShrineCell;
 
-        private long shrineRequestsAnswered, shrineRequestsDuplicate, shrineRelaysSent, shrineEffectsRun,
+        private long shrineRequestsAnswered, shrineRequestsDuplicate,
             shrineFloorResets, shrineStateBroadcasts, shrineReplaysDeferred;
 
         // Keep the key lease attached to the existing shrine transaction.
@@ -592,14 +674,11 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.capturingShrineOutcome) return true;
             ShrineNativeInvocation invocation = plugin.shrineNativeInvocation;
             if (invocation == null || !plugin.ShrineLeaseCurrent(invocation.lease)
-                || plugin.capturedShrineOutcome != ShrineOutcome.None
-                || position.x < -32768 || position.x > 32767 || position.y < -32768 || position.y > 32767)
+                || !plugin.shrineDispatch.TryCapture(outcome, position))
             {
                 if (invocation != null) invocation.failed = true;
                 return false;
             }
-            plugin.capturedShrineOutcome = outcome;
-            plugin.capturedShrineCell = position;
             return false;   // 拦下本地生成：位置由主机单点决定，四端在 relay 之后各自生成
         }
 
@@ -726,8 +805,7 @@ namespace EtgMultiplayer
                 shrineIndex.Remove(id);
             }
             float now = Time.unscaledTime;
-            if (now < shrineScanAgainAt) return null;
-            shrineScanAgainAt = now + ShrineScanMissSeconds;
+            if (!shrineDispatch.TryBeginScan(now)) return null;
             return ScanShrinesForId(id);
         }
 
@@ -921,7 +999,7 @@ namespace EtgMultiplayer
         private void TickHostShrineUses()
         {
             if (shrineHostTickActive || shrineReplayActive || shrineNativeInvocation != null) return;
-            if (!shrineTickActive) shrineDeliveryBudget = ShrineDeliverySendsPerTick;
+            if (!shrineTickActive) shrineDispatch.BeginTick();
             shrineHostTickActive = true;
             try
             {
@@ -1024,7 +1102,7 @@ namespace EtgMultiplayer
                 completion.outcome = transaction.outcome;
                 completion.cellX = transaction.cell.x; completion.cellY = transaction.cell.y;
                 decision = shrineLedger.Decide(completion);
-                if (transaction.nativeSucceeded) shrineEffectsRun++;
+                if (transaction.nativeSucceeded) shrineDispatch.RecordEffect();
             }
             else if (kind == ShrineUseKind.OutcomeRequest && decision.verdict == ShrineVerdict.Granted && !decision.duplicate)
             {
@@ -1071,7 +1149,7 @@ namespace EtgMultiplayer
                 shrineLedger.beholsterDonationMask = fields.donationMask;
                 shrineLedger.beholsterDonationRevision = fields.donationRevision;
                 shrineLedger.beholsterCompletedRevision = fields.donationCompletedRevision;
-                beholsterVisualsDirty = true;
+                shrineDispatch.InvalidateVisuals();
             }
             if (fields.verdict == ShrineVerdict.Recipe) return;
             bool repeat = fields.txn == ShrineRepeatTxn;
@@ -1370,7 +1448,7 @@ namespace EtgMultiplayer
                 if (GameStatsManager.Instance.m_flags.Contains(BeholsterFlagForSlot(slot)))
                     shrineLedger.beholsterDonationMask |= (byte)(1 << (slot - 1));
             shrineLedger.beholsterDonationRevision = 1;
-            beholsterVisualsDirty = true;
+            shrineDispatch.InvalidateVisuals();
         }
 
         public static bool BeholsterRecipeReadyPrefix(ref bool __result)
@@ -1514,7 +1592,7 @@ namespace EtgMultiplayer
             shrineTickActive = true;
             try
             {
-                shrineDeliveryBudget = ShrineDeliverySendsPerTick;
+                shrineDispatch.BeginTick();
                 TrackShrineFloor();
                 if (!ShrineAuthorityOn()) return;
                 InitializeBeholsterRecipe();
@@ -1571,18 +1649,16 @@ namespace EtgMultiplayer
                 }
                 DrainShrineReplays();
                 if (!IsClient && hosting) RefreshShrineChestDeliveries();
-                if (beholsterVisualsDirty)
+                if (shrineDispatch.TakeVisualRefresh())
                 {
-                    beholsterVisualsDirty = false;
                     foreach (BeholsterShrineController shrine in UnityEngine.Object.FindObjectsOfType<BeholsterShrineController>())
                         InvokeNoArg(shrine, typeof(BeholsterShrineController), "UpdateSpriteVisibility");
                 }
                 if (!IsClient && hosting)
                 {
                     PruneStaleShrineReservations(now);
-                    if (configuredShrineAuthority && shrineLedger.beholsterDonationRevision != 0 && now >= beholsterRecipeSendAt)
+                    if (configuredShrineAuthority && shrineLedger.beholsterDonationRevision != 0 && shrineDispatch.TryBeginRecipe(now))
                     {
-                        beholsterRecipeSendAt = now + ShrineStateRepeatSeconds;
                         byte[] recipe = ShrineRules.BuildState(ProtocolRevision, 0, 0, ShrineVerdict.Recipe, 0, 0, 0,
                             LocalOriginBinding(), shrineLedger.beholsterDonationMask, shrineLedger.beholsterDonationRevision,
                             shrineLedger.beholsterCompletedRevision);
@@ -1728,7 +1804,7 @@ namespace EtgMultiplayer
             pending.outcomeCell = cell;
             pending.expectRelay = outcome != ShrineOutcome.None;
             pending.effectDone = true;
-            shrineEffectsRun++;
+            shrineDispatch.RecordEffect();
             RequestShrineOutcome(pending);
             return true;
         }
@@ -1769,8 +1845,7 @@ namespace EtgMultiplayer
             while (budget-- > 0)
             {
                 if (!ShrineLeaseCurrent(lease)) return;
-                if (shrineSpentRepeatCursor >= spent.Count) shrineSpentRepeatCursor = 0;
-                int id = spent[shrineSpentRepeatCursor++];
+                int id = spent[shrineDispatch.NextSpentIndex(spent.Count)];
                 float due;
                 if (spentShrineRepeatAt.TryGetValue(id, out due) && now < due) continue;
                 ShrineTransactionKey owner;
@@ -1851,11 +1926,11 @@ namespace EtgMultiplayer
                 .Append(":grant=").Append(shrinesState.shrineRequestsGranted).Append(":spent=").Append(shrinesState.shrineRequestsSpent)
                 .Append(":rej=").Append(shrinesState.shrineRequestsRejected).Append(":dup=").Append(shrineRequestsDuplicate)
                 .Append(":exp=").Append(shrinesState.shrineRequestsExpired).Append(":drop=").Append(shrinesState.shrineRequestsDropped)
-                .Append(":cast=").Append(shrineStateBroadcasts).Append(":relay=").Append(shrineRelaysSent)
+                .Append(":cast=").Append(shrineStateBroadcasts).Append(":relay=").Append(shrineDispatch.RelaysSent)
                 .Append(":replay=").Append(shrineReplaysDeferred).Append(":replayDrop=").Append(shrinesState.shrineReplaysDropped)
                 .Append(":fxSkip=").Append(shrinesState.shrineEffectsSkipped)
                 .Append(":relayOk=").Append(shrinesState.shrineRelaysApplied).Append(":relayDup=").Append(shrinesState.shrineRelaysDeduped)
-                .Append(":fx=").Append(shrineEffectsRun).Append(":rollback=").Append(shrinesState.shrineRollbacks)
+                .Append(":fx=").Append(shrineDispatch.EffectsRun).Append(":rollback=").Append(shrinesState.shrineRollbacks)
                 .Append(":gateFail=").Append(shrinesState.shrineGateFailures).Append(":donMirror=").Append(shrinesState.shrineDonationsMirrored)
                 .Append(":floor=").Append(shrineFloorResets).Append(":qMax=").Append(shrinesState.shrineHostQueueMax)
                 .Append(":pending=").Append(pendingShrineUses.Count)

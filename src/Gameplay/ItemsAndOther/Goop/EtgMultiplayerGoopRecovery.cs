@@ -379,17 +379,7 @@ namespace EtgMultiplayer
             // replaying cannot help, and the host's real cells are the only answer left.
             ulong lowest = MinGoopUnresolved();
             uint cut = GoopCut();
-            bool changed = lowest != goopState.goopRepairSigLowest || cut != goopState.goopRepairSigCut
-                || goopState.goopNextExpectedOpId != goopState.goopRepairSigExpected
-                || goopState.goopUnresolvedOpIds.Count != goopState.goopRepairSigCount;
-            if (changed)
-            {
-                goopState.goopRepairSigLowest = lowest;
-                goopState.goopRepairSigCut = cut;
-                goopState.goopRepairSigExpected = goopState.goopNextExpectedOpId;
-                goopState.goopRepairSigCount = goopState.goopUnresolvedOpIds.Count;
-                goopState.goopRepairNoProgress = 0;
-            }
+            if (goopState.ObserveRepairSignature(lowest, cut)) goopState.goopRepairNoProgress = 0;
             else if (!goopState.goopBaselineTailPending || goopState.goopUnresolvedOpIds.Count != 0) goopState.goopRepairNoProgress++;
             int capped = 0;
             for (int i = 0; i < goopState.goopUnresolvedOpIds.Count; i++)

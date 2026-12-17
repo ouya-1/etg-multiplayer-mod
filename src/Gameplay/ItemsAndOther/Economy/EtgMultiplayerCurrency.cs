@@ -899,13 +899,12 @@ namespace EtgMultiplayer
             currencyState.hostDeferredPersonalCurrency = 0;
             currencyState.personalSpawnedCoinIds.Clear();
             Array.Clear(currencyState.hostRecentTeamMints, 0, currencyState.hostRecentTeamMints.Length);
-            currencyState.hostRecentTeamMintCursor = 0;
+            currencyState.coinAnnounceCursor.ResetTeamMints();
             currencyState.clientClaims.Clear();
             currencyState.announcedCoins.Clear();
             currencyState.pendingAnnounceSendQueue.Clear();
             currencyState.minUnadoptedCoinToken = 0u;
-            currencyState.coinAnnounceRetryCursor = 0;
-            currencyState.coinAnnounceLastWakeAt = -10f;
+            currencyState.coinAnnounceCursor.ResetAnnounces();
             currencyState.rejectedCoinRefs.Clear();
             currencyState.announceWindows.Clear();
             currencyState.ClearIncome();
@@ -938,7 +937,7 @@ namespace EtgMultiplayer
             currencyState.localCollectedMetaCoins.Clear();
             currencyState.personalSpawnedCoinIds.Clear();
             Array.Clear(currencyState.hostRecentTeamMints, 0, currencyState.hostRecentTeamMints.Length);
-            currencyState.hostRecentTeamMintCursor = 0;
+            currencyState.coinAnnounceCursor.ResetTeamMints();
             coinAttractSnapshotFrame = -1;
             currencyState.metaCoinClaimsSent = 0L;
         }
@@ -977,8 +976,7 @@ namespace EtgMultiplayer
             // 严禁在未移除本归零前将 MsgCoinAnnounce 改为 runScoped。
             currencyState.nextCoinAnnounceToken = 1u;
             currencyState.minUnadoptedCoinToken = 0u;
-            currencyState.coinAnnounceRetryCursor = 0;
-            currencyState.coinAnnounceLastWakeAt = -10f;
+            currencyState.coinAnnounceCursor.ResetAnnounces();
             currencyState.localCollectedMetaCoins.Clear();
             if (hosting)
             {

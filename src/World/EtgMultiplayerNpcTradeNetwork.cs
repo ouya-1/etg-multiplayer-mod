@@ -31,11 +31,6 @@ namespace EtgMultiplayer
             get { return npcTradeEquipmentProjection ?? (npcTradeEquipmentProjection = MapNpcTradeEquipment); }
         }
 
-        private struct NpcTradeReceiptPair { public byte[] local, wire; }
-        private List<NpcTradeReceiptPair> npcTradeReceiptPairs;
-        private int npcTradeReceiptCursor;
-        private CompatPickupWireMap npcTradeReceiptMap;
-
         private byte[] MapNpcTradeEquipment(byte[] bytes, bool toWire)
         {
             byte[] result = TryMapNpcTradeEquipment(bytes, toWire);
@@ -47,15 +42,9 @@ namespace EtgMultiplayer
         {
             // Grow on distinct, validated receipts: the evil muncher can query many more
             // payments than the ordinary two-gun recipe. No per-peer buffer is reserved.
-            if (npcTradeReceiptPairs == null || npcTradeReceiptMap != pickupWireMap)
-            {
-                npcTradeReceiptPairs = new List<NpcTradeReceiptPair>();
-                npcTradeReceiptMap = pickupWireMap;
-                npcTradeReceiptCursor = 0;
-            }
-            foreach (NpcTradeReceiptPair pair in npcTradeReceiptPairs)
-                if (NpcTradeCodec.Same(bytes, toWire ? pair.local : pair.wire))
-                    return pair.local == pair.wire ? bytes : (toWire ? pair.wire : pair.local);
+            CompatPickupWireMap map = pickupWireMap;
+            byte[] cached = npcTradeJournal.Lookup(map, bytes, toWire);
+            if (cached != null) return cached;
 
             RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
             PickupState state = equipment.state;
@@ -76,17 +65,7 @@ namespace EtgMultiplayer
             // (which takes the local IDs after projection) is an immutable cache key.
             byte[] source = (byte[])bytes.Clone();
             byte[] projected = changed ? EncodeNpcTradeEquipment(equipment) : source;
-            NpcTradeReceiptPair receipt = new NpcTradeReceiptPair {
-                local = toWire ? source : projected, wire = toWire ? projected : source };
-            // A complete ledger contains at most one receipt per payment and one distinct
-            // reward per trade (a committed result must equal the proposal when both exist).
-            if (npcTradeReceiptPairs.Count < NpcTradeCodec.MaxPayments + NpcTradeCodec.MaxTrades)
-                npcTradeReceiptPairs.Add(receipt);
-            else
-            {
-                npcTradeReceiptPairs[npcTradeReceiptCursor] = receipt;
-                npcTradeReceiptCursor = (npcTradeReceiptCursor + 1) % npcTradeReceiptPairs.Count;
-            }
+            npcTradeJournal.Remember(map, source, projected, toWire);
             return changed ? projected : bytes;
         }
 
@@ -235,7 +214,7 @@ namespace EtgMultiplayer
                 || request.participant != participant || request.branch != CurrentBranchId()
                 || request.epoch != sessionEpoch || request.floor > hostFloorCounter) return null;
             NpcTradeCodec.Validate(new List<NpcTrade> { request });
-            NpcTrade current = NpcTradeCodec.Find(npcTrades, request.id);
+            NpcTrade current = npcTradeJournal.Find(request.id);
             if (current != null && !SameNpcRequestPayments(current, request, command == NpcTradeCommand.Reserve)) return null;
             if (command == NpcTradeCommand.Query) return current == null ? null : NpcTradeCodec.Copy(current);
             if (command == NpcTradeCommand.Result && current != null && current.result != null)
@@ -248,7 +227,8 @@ namespace EtgMultiplayer
                     ? NpcTradeCodec.Copy(current) : null;
             }
             if (npcTradeHostInventoryMismatch) return null;
-            List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
+            int expectedGeneration = npcTradeGeneration;
+            List<NpcTrade> next = npcTradeJournal.Snapshot();
             NpcTrade target = NpcTradeCodec.Find(next, request.id);
             if (command == NpcTradeCommand.Reserve)
             {
@@ -258,7 +238,7 @@ namespace EtgMultiplayer
                     || request.result != null || request.proposedResult != null || request.claim != NpcTradeClaim.None) return null;
                 if (target != null && target.Payment(payment) != null) return NpcTradeCodec.Copy(current);
                 if (target != null && !NpcTradeCodec.CanAppendPayment(target)) return null;
-                foreach (NpcTrade other in npcTrades)
+                foreach (NpcTrade other in npcTradeJournal)
                     if (other.id != request.id && other.service == request.service && other.floor == request.floor
                         && other.branch == request.branch && NpcTradeCodec.HoldsService(other)
                         && (other.participant == request.participant
@@ -348,9 +328,9 @@ namespace EtgMultiplayer
                 else return null;
             }
             NpcTradeCodec.Validate(next); // Capacity refusal is known before any host journal write.
-            if (!CommitNpcHostTransactions(next)) return null;
+            if (expectedGeneration != npcTradeGeneration || !CommitNpcHostTransactions(next)) return null;
             if (target.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(target.pickupId + 1));
-            return NpcTradeCodec.Copy(NpcTradeCodec.Find(npcTrades, target.id));
+            return NpcTradeCodec.Copy(npcTradeJournal.Find(target.id));
         }
 
         private void HandleNpcTradeRequest(byte[] packet, PeerHandle source)
@@ -414,7 +394,8 @@ namespace EtgMultiplayer
                 Guid payment; NpcTrade reply = NpcTradeWire.ReadPayload(payload, out payment, NpcTradeEquipmentProjection);
                 if (reply.host != host || reply.participant != participantId || reply.branch != NpcAuthorityBranch()
                     || reply.epoch != sessionEpoch || reply.floor > myFloor) return;
-                NpcTrade local = NpcTradeCodec.Find(npcTrades, reply.id);
+                int expectedGeneration = npcTradeGeneration;
+                NpcTrade local = npcTradeJournal.Find(reply.id);
                 if (local == null || !NpcTradeCodec.SameIdentity(local, reply)
                     || (payment != Guid.Empty && (local.Payment(payment) == null
                         || (reply.Payment(payment) == null && (command != NpcTradeCommand.Query || local.Payment(payment).authorized))))) return;
@@ -432,7 +413,7 @@ namespace EtgMultiplayer
                     {
                         // Capacity is monotone within this branch (no journal eviction). The
                         // host cannot accept a delayed reserve for this unentered nonce later.
-                        refused.stage = NpcTradePaymentStage.Cancelled; npcTradeGeneration++;
+                        refused.stage = NpcTradePaymentStage.Cancelled; npcTradeJournal.RecordChange();
                         if (npcTradeNextSend.Count > 0 && local.result == null && local.proposedResult == null)
                         {
                             bool cancelled = true;
@@ -475,9 +456,9 @@ namespace EtgMultiplayer
                 }
                 if (changed)
                 {
-                    List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
+                    List<NpcTrade> next = npcTradeJournal.Snapshot();
                     next.RemoveAll(delegate(NpcTrade value) { return value.id == merged.id; }); next.Add(merged);
-                    npcTrades = next; npcTradeGeneration++;
+                    if (!npcTradeJournal.TryPublish(expectedGeneration, next)) return;
                 }
                 foreach (NpcTradeAction pending in npcTradeActions.Values)
                     if (pending.operation == reply.id && pending.payment == payment && !pending.nativeStarted

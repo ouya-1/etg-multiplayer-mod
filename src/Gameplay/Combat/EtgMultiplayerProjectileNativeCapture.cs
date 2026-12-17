@@ -349,8 +349,7 @@ namespace EtgMultiplayer
                 return actor.sprite.Collection;
             // A death frame may use a different atlas than the default actor.
             // Throttle the fallback across pending retries, not once per projectile.
-            if (Time.unscaledTime < projectilesState.nextCorpseCollectionScan) return null;
-            projectilesState.nextCorpseCollectionScan = Time.unscaledTime + 0.25f;
+            if (!projectilesState.TryBeginCorpseScan()) return null;
             foreach (tk2dSpriteCollectionData candidate in Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>())
             {
                 // Same-GUID platform collections can differ by frame or throw from inst.
@@ -378,7 +377,7 @@ namespace EtgMultiplayer
                 actor = projectile.Shooter.aiActor;
             int owner;
             if (actor == null || actor.CompanionOwner != null || projectile.GetComponent<BeamController>() != null) return;
-            if (rescan) projectilesState.enemyRescanLookups++;
+            if (rescan) projectilesState.RecordEnemyRescanLookup();
             if (!TryFindEnemyActor(actor, out owner)) return;
             AIBulletBank bank = actor.bulletBank;
             if (bank != null)
@@ -415,20 +414,15 @@ namespace EtgMultiplayer
         // need synchronous capture. Resume after the last visit even if a lookup failed.
         private void RescanEnemyProjectiles()
         {
-            int frame = Time.frameCount;
-            if (projectilesState.enemyRescanFrame != frame)
-            {
-                projectilesState.enemyRescanFrame = frame;
-                projectilesState.enemyRescanVisits = projectilesState.enemyRescanLookups = 0;
-            }
+            projectilesState.BeginEnemyRescan(Time.frameCount);
             var all = StaticReferenceManager.AllProjectiles;
             int remaining = all.Count;
-            while (remaining-- > 0 && all.Count != 0 && projectilesState.enemyRescanVisits < EnemyRescanVisitBudget
-                && projectilesState.enemyRescanLookups < EnemyRescanLookupBudget)
+            while (remaining-- > 0)
             {
-                if (projectilesState.enemyRescanCursor >= all.Count) projectilesState.enemyRescanCursor = 0;
-                Projectile projectile = all[projectilesState.enemyRescanCursor++];
-                projectilesState.enemyRescanVisits++;
+                int index = projectilesState.TakeEnemyRescanIndex(all.Count);
+                if (index < 0) break;
+                Projectile projectile = all[index];
+                projectilesState.RecordEnemyRescanVisit();
                 if (projectile != null && projectile.gameObject.activeInHierarchy)
                     CaptureEnemyProjectile(projectile, true);
             }

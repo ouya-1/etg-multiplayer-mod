@@ -736,10 +736,7 @@ namespace EtgMultiplayer
                             BitConverter.ToUInt16(data, 12));
                         if (form == null)
                         {
-                            weaponsState.descriptorHashMismatch++;
-                            weaponsState.descriptorRefused++;
-                            weaponsState.descriptorLastRefusal = new DescriptorRefusal { label = "gun", gun = incomingGunId,
-                                hash = incomingHash, local = localHash, sprite = descriptor.baseSpriteId };
+                            weaponsState.RefuseReceivedHash(incomingGunId, incomingHash, localHash, descriptor.baseSpriteId);
                             return fresh;
                         }
                     }
@@ -748,10 +745,7 @@ namespace EtgMultiplayer
                 {
                     // Neither the id nor the atlas is available here: nothing could ever be drawn
                     // from it, so it does not become the current record either.
-                    weaponsState.descriptorCollectionUnresolved++;
-                    weaponsState.descriptorRefused++;
-                    weaponsState.descriptorLastRefusal = new DescriptorRefusal { gun = incomingGunId,
-                        hash = incomingHash, missing = " unresolved" };
+                    weaponsState.RefuseReceivedCollection(incomingGunId, incomingHash);
                     return fresh;
                 }
             }

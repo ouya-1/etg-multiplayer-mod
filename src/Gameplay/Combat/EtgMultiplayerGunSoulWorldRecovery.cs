@@ -516,8 +516,7 @@ namespace EtgMultiplayer
                 localGunSoulWaiting = false;
                 if (coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID())
                     recoverySavedPreventDamage = coopSavedPreventDamage;
-                coopProtectedPlayer = null;
-                coopProtectedPlayerId = 0;
+                coopProtection.ClearIdentity();
                 SetLocalDowned(false);
                 localCloneWaiting = false;
                 localHeroEligible = false;

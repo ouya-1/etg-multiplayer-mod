@@ -594,20 +594,16 @@ namespace EtgMultiplayer
             // receiver drops its own applied total with it instead of comparing across the two.
             activeEffectsState.damageCreditGeneration++;
             if (activeEffectsState.damageCreditGeneration == 0) activeEffectsState.damageCreditGeneration = 1;
-            activeEffectsState.damageCreditLedgerTotal = 0f;
-            activeEffectsState.damageCreditLedgerEvents = 0;
-            activeEffectsState.damageCreditSentTotal = 0f;
+            activeEffectsState.ResetDamageCreditTotals();
             activeEffectsState.damageCreditDirtySlots = 0;
-            activeEffectsState.damageCreditNextSendAt = 0f;
-            activeEffectsState.damageCreditSequence = 0;
+            activeEffectsState.ResetDamageCreditDelivery();
             activeEffectsState.activeItemDamageCreditEvents = 0;
             activeEffectsState.activeItemDamageCreditAmount = 0f;
             activeEffectsState.activeItemDamageCreditAppliedTotal = 0f;
             activeEffectsState.damageCreditAppliedGeneration = 0;
             activeEffectsState.damageCreditAppliedTotal = 0f;
             activeEffectsState.damageCreditAppliedSequence = 0;
-            activeEffectsState.damageCreditSkipLogAt = 0f;
-            activeEffectsState.damageCreditSkipLogSuppressed = 0;
+            activeEffectsState.ResetDamageCreditSkipLog();
             // The entities themselves belong to the floor the reset is tearing down; the game destroys
             // them with it.  Only the bookkeeping is dropped, so a ledger entry can never outlive the
             // world it describes (nothing here re-creates an entity, which is also the late-join rule:

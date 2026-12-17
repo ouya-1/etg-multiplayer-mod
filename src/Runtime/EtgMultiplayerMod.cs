@@ -1682,12 +1682,7 @@ namespace EtgMultiplayer
                     }
                     else if (!enabled && godModePlayers.Remove(p))
                     {
-                        bool protectedElsewhere = false;
-                        if (localDowned && p == coopProtectedPlayer)
-                        {
-                            coopSavedPreventDamage = false;
-                            protectedElsewhere = true;
-                        }
+                        bool protectedElsewhere = localDowned && coopProtection.ReleaseGodMode(p);
                         if (p == recoveryProtectedPlayer)
                         {
                             recoverySavedPreventDamage = false;

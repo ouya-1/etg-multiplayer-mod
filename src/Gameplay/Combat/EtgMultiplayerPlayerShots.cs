@@ -810,7 +810,7 @@ namespace EtgMultiplayer
             {
                 if (TakeShotDropLog()) WriteShotDropLog("production-capture", error.Message);
             }
-            finally { playerShotCaptureActive = false; }
+            finally { shotCapture.Exit(); }
         }
 
         private void CapturePlayerShotNative(Projectile projectile, PlayerShotProductionContext context)
@@ -846,9 +846,9 @@ namespace EtgMultiplayer
             // teammates.  The receiver draws the source sprite's frame through its own
             // tk2dSprite (not a tiled stretch), so the same collection is a valid source.
             if (sprite is tk2dTiledSprite) playerShotTiledCaptured++;
-            if (nextPlayerShotId == uint.MaxValue) { playerShotIdExhausted++; return; }
+            if (!shotCapture.CheckNextId(nextPlayerShotId)) return;
             var entry = productionPool.Reserve(PlayerShotKey(context.slot, nextPlayerShotId + 1u), true);
-            if (entry == null) { playerShotProductionCapacityDrops++; return; }
+            if (entry == null) { shotCapture.RecordCapacityDrop(); return; }
             var ticket = entry.Ticket;
             bool keep = false;
             try
@@ -873,7 +873,7 @@ namespace EtgMultiplayer
                     shot.frame.module = description.module; shot.frame.variant = description.variant;
                 }
                 ReadLocalPlayerShot(shot);
-                if (!PlayerShotLocalFrameValid(shot)) { playerShotProductionInvalidFrames++; return; }
+                if (!PlayerShotLocalFrameValid(shot)) { shotCapture.RecordInvalidFrame(); return; }
                 if (!PlayerShotCaptureCurrent(projectile, context, owner)
                     || !RegisterPlayerShotProduction(entry, context)) return;
                 WatchProjectile(projectile);

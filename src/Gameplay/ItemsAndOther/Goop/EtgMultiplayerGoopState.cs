@@ -297,9 +297,6 @@ namespace EtgMultiplayer
         internal long goopRepairStallEvents, goopRepairAskMax, goopRepairAskCapped, goopRepairWaits;
         internal long goopRepairEscalations, goopRepairStallToAskMaxMs, goopRepairBaselineAckWhileBusy;
         internal long goopExpiredDistinctIds;
-        internal ulong goopRepairSigLowest, goopRepairSigExpected;
-        internal uint goopRepairSigCut;
-        internal int goopRepairSigCount;
         // S8 (#253): a floor that ends with holes is reported once on the *next* floor (so the
         // :rgf residual is not counted from a teardown), and a teardown is counted separately.
         internal bool goopRepairResidualPending;

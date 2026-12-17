@@ -136,12 +136,109 @@ namespace EtgMultiplayer
         // whenever the ledger is dropped, so a receiver can tell "the authority started over" from "a
         // total that is not newer than what I applied".
         internal byte damageCreditGeneration = 1, damageCreditAppliedGeneration;
-        internal float damageCreditLedgerTotal;
-        internal long damageCreditLedgerEvents;
-        internal float damageCreditSentTotal;
+        private readonly DamageCreditLedgerCore damageCreditLedger = new DamageCreditLedgerCore();
         internal int damageCreditDirtySlots;
-        internal float damageCreditNextSendAt;
-        internal uint damageCreditSequence, damageCreditAppliedSequence;
+        internal uint damageCreditAppliedSequence;
+
+        // Mid-run admission reads the live (not last-sent) total at its cut.
+        internal float damageCreditLedgerTotal { get { return damageCreditLedger.Total; } }
+        internal long damageCreditLedgerEvents { get { return damageCreditLedger.Events; } }
+        internal float damageCreditSentTotal { get { return damageCreditLedger.SentTotal; } }
+        internal uint damageCreditSequence { get { return damageCreditLedger.Sequence; } }
+        internal int damageCreditSkipLogSuppressed { get { return damageCreditLedger.Suppressed; } }
+
+        internal void AccumulateDamageCredit(float amount) { damageCreditLedger.Accumulate(amount); }
+        internal bool TryFlushDamageCredit(float now, float interval, out float delta)
+        {
+            return damageCreditLedger.TryFlush(now, interval, out delta);
+        }
+
+        internal bool ShouldLogDamageCreditSkip(float now, bool verbose)
+        {
+            return damageCreditLedger.ShouldLogSkip(now, verbose);
+        }
+
+        internal void NoteDamageCreditSkipLogged(float now, float interval)
+        {
+            damageCreditLedger.NoteSkipLogged(now, interval);
+        }
+
+        // Separate boundaries preserve ordering with dirty slots and receiver state on teardown.
+        internal void ResetDamageCreditTotals() { damageCreditLedger.ResetTotals(); }
+        internal void ResetDamageCreditDelivery() { damageCreditLedger.ResetDelivery(); }
+        internal void ResetDamageCreditSkipLog() { damageCreditLedger.ResetSkipLog(); }
+
+        private sealed class DamageCreditLedgerCore
+        {
+            private float damageCreditLedgerTotal;
+            private long damageCreditLedgerEvents;
+            private float damageCreditSentTotal;
+            private float damageCreditNextSendAt;
+            private uint damageCreditSequence;
+            private float damageCreditSkipLogAt;
+            private int damageCreditSkipLogSuppressed;
+
+            internal float Total { get { return damageCreditLedgerTotal; } }
+            internal long Events { get { return damageCreditLedgerEvents; } }
+            internal float SentTotal { get { return damageCreditSentTotal; } }
+            internal uint Sequence { get { return damageCreditSequence; } }
+            internal int Suppressed { get { return damageCreditSkipLogSuppressed; } }
+
+            internal void Accumulate(float amount)
+            {
+                damageCreditLedgerTotal += amount;
+                damageCreditLedgerEvents++;
+            }
+
+            // An outstanding seat may need the same cumulative value again, even at zero delta.
+            internal bool TryFlush(float now, float interval, out float delta)
+            {
+                if (now < damageCreditNextSendAt)
+                {
+                    delta = 0f;
+                    return false;
+                }
+                delta = damageCreditLedgerTotal - damageCreditSentTotal;
+                damageCreditSentTotal = damageCreditLedgerTotal;
+                damageCreditNextSendAt = now + interval;
+                damageCreditSequence++;
+                return true;
+            }
+
+            internal bool ShouldLogSkip(float now, bool verbose)
+            {
+                if (verbose || now >= damageCreditSkipLogAt) return true;
+                damageCreditSkipLogSuppressed++;
+                return false;
+            }
+
+            // Only consume the suppression count after the caller's log succeeds.
+            internal void NoteSkipLogged(float now, float interval)
+            {
+                damageCreditSkipLogSuppressed = 0;
+                damageCreditSkipLogAt = now + interval;
+            }
+
+            internal void ResetTotals()
+            {
+                damageCreditLedgerTotal = 0f;
+                damageCreditLedgerEvents = 0;
+                damageCreditSentTotal = 0f;
+            }
+
+            internal void ResetDelivery()
+            {
+                damageCreditNextSendAt = 0f;
+                damageCreditSequence = 0;
+            }
+
+            internal void ResetSkipLog()
+            {
+                damageCreditSkipLogAt = 0f;
+                damageCreditSkipLogSuppressed = 0;
+            }
+        }
+
         // These cuts follow ClearActiveItemState's world, never a transient peer binding.
         internal int damageCreditJoinWorld = -1, damageCreditPendingWorld = -1;
         internal readonly float[] damageCreditJoinTotals = new float[EtgMultiplayerPlugin.MaxPeers + 1];
@@ -164,8 +261,6 @@ namespace EtgMultiplayer
         internal long activeItemDamageCreditReceived;
         internal float activeItemDamageCreditAppliedAmount;
         internal long activeItemDamageCreditIgnored;
-        internal float damageCreditSkipLogAt;
-        internal int damageCreditSkipLogSuppressed;
         // Receiver side: the ledger generation this process is applying and the total of it that it
         // has already applied.  The cumulative message is what makes duplicates harmless; the last
         // update sequence is kept as evidence, not as a dedupe key.

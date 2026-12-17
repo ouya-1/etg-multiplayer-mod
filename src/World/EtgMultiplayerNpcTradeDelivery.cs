@@ -65,7 +65,7 @@ namespace EtgMultiplayer
             delivery.retryAt = Time.unscaledTime + 0.5f; delivery.routing = true;
             try
             {
-                NpcTrade trade = NpcTradeCodec.Find(npcTrades, delivery.origin.operation);
+                NpcTrade trade = npcTradeJournal.Find(delivery.origin.operation);
                 RecoveryEquipment equipment = ValidateAuthorizedNpcResult(delivery, trade);
                 if (equipment == null) return;
                 byte[] bytes = EncodeNpcTradeEquipment(equipment);
@@ -77,7 +77,7 @@ namespace EtgMultiplayer
                     trade.proposedResult = bytes;
                     trade.rewardX = delivery.origin.pickup.transform.position.x;
                     trade.rewardY = delivery.origin.pickup.transform.position.y;
-                    npcTradeGeneration++;
+                    npcTradeJournal.RecordChange();
                 }
                 else if (!NpcTradeCodec.Same(trade.proposedResult, bytes)) return;
                 if (!PersistLocalNpcTrades() || ValidateAuthorizedNpcResult(delivery, trade) == null) return;
@@ -106,7 +106,7 @@ namespace EtgMultiplayer
 
         partial void CaptureAuthorizedNpcResult(NpcRewardOrigin origin, RecoveryEquipment equipment)
         {
-            NpcTrade trade = NpcTradeCodec.Find(npcTrades, origin.operation);
+            NpcTrade trade = npcTradeJournal.Find(origin.operation);
             RequireRecovery(trade != null && trade.participant == participantId && trade.epoch == sessionEpoch
                 && trade.branch == NpcAuthorityBranch() && NpcRewardOriginCurrent(origin) && origin.pickup != null,
                 "Native NPC result has no current reservation.");
@@ -123,7 +123,7 @@ namespace EtgMultiplayer
             // journal, even when OnGrounded will not fire until a later frame.
             trade.proposedResult = bytes;
             trade.rewardX = origin.pickup.transform.position.x; trade.rewardY = origin.pickup.transform.position.y;
-            npcTradeGeneration++;
+            npcTradeJournal.RecordChange();
         }
 
         private NpcTradeReward CreateNpcTradeReward(NpcTrade trade, RecoveryEquipment equipment)
@@ -135,7 +135,7 @@ namespace EtgMultiplayer
 
         private bool NpcTradeRewardCurrent(NpcTradeReward runtime, NpcTrade trade)
         {
-            return runtime != null && trade != null && ReferenceEquals(NpcTradeCodec.Find(npcTrades, trade.id), trade)
+            return runtime != null && trade != null && ReferenceEquals(npcTradeJournal.Find(trade.id), trade)
                 && runtime.operation == trade.id && trade.participant == participantId
                 && trade.epoch == sessionEpoch && runtime.epoch == sessionEpoch && trade.branch == NpcAuthorityBranch()
                 && runtime.floor == (IsClient ? myFloor : hostFloorCounter) && GameManager.HasInstance
@@ -149,7 +149,7 @@ namespace EtgMultiplayer
             if (pickup != null && npcTradeRewardObjects.TryGetValue(pickup, out runtime))
             {
                 handled = true;
-                NpcTrade trade = NpcTradeCodec.Find(npcTrades, runtime.operation);
+                NpcTrade trade = npcTradeJournal.Find(runtime.operation);
                 blocked = !NpcTradeRewardCurrent(runtime, trade) || trade.result == null
                     || trade.localClaim == NpcTradeLocalClaim.Applied;
                 return;
@@ -183,7 +183,7 @@ namespace EtgMultiplayer
             if (pickup != null && npcTradeRewardObjects.TryGetValue(pickup, out runtime))
             {
                 handled = true;
-                NpcTrade trade = NpcTradeCodec.Find(npcTrades, runtime.operation);
+                NpcTrade trade = npcTradeJournal.Find(runtime.operation);
                 if (trade != null && trade.localClaim == NpcTradeLocalClaim.Applied && !runtime.durable)
                     npcTradeDeferredExports[pickup] = new LocalDrop { pickup = pickup, debris = debris,
                         epoch = sessionEpoch, floor = IsClient ? myFloor : hostFloorCounter };
@@ -205,7 +205,7 @@ namespace EtgMultiplayer
             NpcTradeReward runtime;
             if (pickup == null || !npcTradeRewardObjects.TryGetValue(pickup, out runtime)) return;
             handled = true;
-            NpcTrade trade = NpcTradeCodec.Find(npcTrades, runtime.operation);
+            NpcTrade trade = npcTradeJournal.Find(runtime.operation);
             if (!NpcTradeRewardCurrent(runtime, trade) || trade.result == null || !CanUseLocalNpc(player)
                 || trade.localClaim == NpcTradeLocalClaim.Applied
                 || (runtime.native != null && runtime.native.grounded == null)) return;
@@ -301,7 +301,7 @@ namespace EtgMultiplayer
             if (npcTradeClaimInFlight != null && !ReferenceEquals(npcTradeClaimInFlight, runtime)) return false;
             if (!runtime.nativeAttempted)
             {
-                trade.localClaim = NpcTradeLocalClaim.Prepared; npcTradeGeneration++;
+                trade.localClaim = NpcTradeLocalClaim.Prepared; npcTradeJournal.RecordChange();
                 if (!PersistLocalNpcTrades() || !NpcTradeRewardCurrent(runtime, trade)) return false;
                 runtime.nativeAttempted = true;
             }
@@ -328,7 +328,7 @@ namespace EtgMultiplayer
                         if (gun.DuctTapeMergedGunIDs[i] != runtime.equipment.mergedGuns[i]) return false;
                 }
                 if (acquired.acquired != null) npcTradeRewardObjects[acquired.acquired] = runtime;
-                trade.localClaim = NpcTradeLocalClaim.Applied; npcTradeGeneration++;
+                trade.localClaim = NpcTradeLocalClaim.Applied; npcTradeJournal.RecordChange();
                 npcTradeRecoveredClaims.Remove(trade.id);
                 npcTradeClaimInFlight = null;
             }
@@ -374,7 +374,7 @@ namespace EtgMultiplayer
                 foreach (NpcTradeAction action in npcTradeActions.Values)
                     if (action.operation == trade.id && action.payment == payment.id) { actionExists = true; break; }
                 if (!actionExists && (payment.local == NpcTradeLocalPayment.Waiting || payment.local == NpcTradeLocalPayment.Prepared))
-                { payment.local = NpcTradeLocalPayment.Cancelled; npcTradeGeneration++; }
+                { payment.local = NpcTradeLocalPayment.Cancelled; npcTradeJournal.RecordChange(); }
                 if (payment.stage == NpcTradePaymentStage.Uncertain || payment.local == NpcTradeLocalPayment.Uncertain)
                 {
                     unresolved = true;
@@ -485,14 +485,14 @@ namespace EtgMultiplayer
             TickNpcTradeActions();
             if (!NpcTradeStorageReady()) return;
             if (!IsClient && !EnsureNpcHostTransactions()) return;
-            if (npcTrades.Count == 0 || Time.unscaledTime < npcTradeMaintenanceAt) return;
+            if (npcTradeJournal.Count == 0 || Time.unscaledTime < npcTradeMaintenanceAt) return;
             npcTradeMaintenanceAt = Time.unscaledTime + 0.05f;
             if (npcTradePersistedGeneration != npcTradeGeneration && npcTradeClaimInFlight == null
                 && !PersistLocalNpcTrades()) return;
-            for (int visited = 0; visited < npcTrades.Count; visited++)
+            for (int visited = 0; visited < npcTradeJournal.Count; visited++)
             {
-                if (npcTradeTickCursor >= npcTrades.Count) npcTradeTickCursor = 0;
-                NpcTrade trade = npcTrades[npcTradeTickCursor++];
+                if (npcTradeTickCursor >= npcTradeJournal.Count) npcTradeTickCursor = 0;
+                NpcTrade trade = npcTradeJournal.At(npcTradeTickCursor++);
                 if (trade.participant != participantId
                     || (trade.localClaim == NpcTradeLocalClaim.Applied && trade.claim == NpcTradeClaim.Acknowledged)) continue;
                 bool finished = trade.result == null && trade.proposedResult == null;
@@ -507,11 +507,11 @@ namespace EtgMultiplayer
 
         private void ResetNpcTradeRuntime()
         {
-            npcTradeActions.Clear(); npcTradeResume = null;
+            npcTradeActions.Clear(); npcTradeJournal.ClearResume();
             npcTradeRewards.Clear(); npcTradeRewardObjects.Clear(); npcTradeDeferredExports.Clear();
             npcTradeClaimInFlight = npcTradeMaterializing = null;
             npcTradeInbox.Clear(); npcTradeOutgoing.Clear(); npcTradeNextSend.Clear();
-            npcTradeReceiptPairs = null; npcTradeReceiptMap = null;
+            npcTradeJournal.ClearReceipts();
             npcTradeGrantActive = false; npcTradeMaintenanceAt = 0f; npcTradeTickCursor = 0;
         }
     }

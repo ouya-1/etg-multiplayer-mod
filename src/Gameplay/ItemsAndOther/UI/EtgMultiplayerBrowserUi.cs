@@ -6,11 +6,139 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private NetworkAddressTextbox browserSearch;
-        private dfButton browserJoin, browserPrevious, browserNext, browserJoinable, browserCompatible, browserDistance;
-        private dfLabel browserDetails;
-        private dfTextureSprite[] browserIcons;
-        private dfTextureSprite browserSearchIcon, browserStateIcon;
+        private readonly BrowserControlsManager browserControls = new BrowserControlsManager();
+        private dfButton browserJoin { get { return browserControls.Join; } }
+
+        private sealed class BrowserControlsManager
+        {
+            private NetworkAddressTextbox browserSearch;
+            private dfButton browserJoin, browserPrevious, browserNext, browserJoinable, browserCompatible, browserDistance;
+            private dfLabel browserDetails;
+            private dfTextureSprite[] browserIcons;
+            private dfTextureSprite browserSearchIcon, browserStateIcon;
+            private int browserPage;
+            private bool browserFilterDirty = true;
+
+            internal NetworkAddressTextbox Search { get { return browserSearch; } }
+            internal dfButton Join { get { return browserJoin; } }
+            internal dfButton Previous { get { return browserPrevious; } }
+            internal dfButton Next { get { return browserNext; } }
+            internal dfButton Joinable { get { return browserJoinable; } }
+            internal dfButton Compatible { get { return browserCompatible; } }
+            internal dfButton Distance { get { return browserDistance; } }
+            internal dfLabel Details { get { return browserDetails; } }
+            internal dfTextureSprite SearchIcon { get { return browserSearchIcon; } }
+            internal dfTextureSprite StateIcon { get { return browserStateIcon; } }
+            internal int Page { get { return browserPage; } }
+            internal bool FilterDirty { get { return browserFilterDirty; } }
+
+            internal dfTextureSprite IconAt(int row) { return browserIcons[row]; }
+
+            internal void HideIcons()
+            {
+                if (browserIcons != null)
+                    foreach (dfTextureSprite icon in browserIcons) icon.IsVisible = false;
+            }
+
+            internal void DirectoryChanged()
+            {
+                browserFilterDirty = true;
+                browserPage = 0;
+            }
+
+            private void FilterChanged(EtgMultiplayerPlugin owner)
+            {
+                browserPage = 0;
+                browserFilterDirty = true;
+                owner.RequestSteamDirectory(true);
+            }
+
+            internal void FilterRebuilt(EtgMultiplayerPlugin owner)
+            {
+                browserFilterDirty = false;
+                owner.browserFilterRevision = owner.directoryRevision;
+                browserPage = Mathf.Clamp(browserPage, 0,
+                    Math.Max(0, (owner.browserUiDisplayState.browserFiltered.Count - 1) / BrowserRowsPerPage));
+            }
+
+            internal bool EnsureBuilt(EtgMultiplayerPlugin owner)
+            {
+                if (owner.networkMenu == null || browserSearch != null) return false;
+                browserSearch = owner.networkMenu.AddControl<NetworkAddressTextbox>();
+                browserSearch.name = "EtgmBrowserSearch";
+                browserSearch.Font = owner.networkMainMenu.NewGameButton.Font;
+                browserSearch.Atlas = owner.networkAddressInput.Atlas;
+                browserSearch.BackgroundSprite = browserSearch.SelectionSprite = "input-fill";
+                browserSearch.TextScale = owner.networkMainMenu.NewGameButton.TextScale * 0.65f;
+                LobbyInputStyle(browserSearch);
+                browserSearch.Padding = new RectOffset(40, 12, 6, 4);
+                browserSearch.Pivot = dfPivotPoint.TopLeft;
+                browserSearch.MaxLength = 48;
+                browserSearch.Text = "";
+                browserSearch.SelectOnFocus = true;
+                browserSearch.CanFocus = browserSearch.IsInteractive = true;
+                browserSearch.IsVisible = false;
+                browserSearchIcon = owner.networkMenu.AddControl<dfTextureSprite>();
+                browserSearchIcon.name = "EtgmBrowserSearchIcon";
+                browserSearchIcon.Texture = owner.LobbySprite("browser_search", true);
+                browserSearchIcon.IsInteractive = false;
+                browserSearchIcon.Size = new Vector2(16f, 16f);
+                browserStateIcon = owner.networkMenu.AddControl<dfTextureSprite>();
+                browserStateIcon.name = "EtgmBrowserStateIcon";
+                browserStateIcon.IsInteractive = false;
+                browserStateIcon.Size = new Vector2(24f, 24f);
+                browserJoinable = owner.CreateNetworkMenuButton("EtgmBrowserJoinable", delegate
+                {
+                    owner.directoryOnlyJoinable = !owner.directoryOnlyJoinable;
+                    FilterChanged(owner);
+                });
+                browserCompatible = owner.CreateNetworkMenuButton("EtgmBrowserCompatible", delegate
+                {
+                    owner.directoryOnlyCompatible = !owner.directoryOnlyCompatible;
+                    FilterChanged(owner);
+                });
+                browserDistance = owner.CreateNetworkMenuButton("EtgmBrowserDistance", delegate
+                {
+                    owner.directoryNearby = !owner.directoryNearby;
+                    FilterChanged(owner);
+                });
+                browserPrevious = owner.CreateNetworkMenuButton("EtgmBrowserPrevious",
+                    delegate { if (browserPage > 0) browserPage--; });
+                browserNext = owner.CreateNetworkMenuButton("EtgmBrowserNext",
+                    delegate { if ((browserPage + 1) * BrowserRowsPerPage < owner.browserUiDisplayState.browserFiltered.Count) browserPage++; });
+                browserJoin = owner.CreateNetworkMenuButton("EtgmBrowserJoin",
+                    delegate
+                    {
+                        SteamRoomListing selected = owner.SelectedBrowserRoom();
+                        if (selected != null && selected.Joinable) owner.JoinDirectoryRoom(selected.Id);
+                    });
+                browserDetails = owner.CreateNetworkMenuLabel("EtgmBrowserDetails");
+                browserDetails.ProcessMarkup = false;
+                browserIcons = new dfTextureSprite[owner.networkSteamRoomRows.Length];
+                for (int i = 0; i < browserIcons.Length; i++)
+                {
+                    browserIcons[i] = owner.networkMenu.AddControl<dfTextureSprite>();
+                    browserIcons[i].name = "EtgmBrowserRoomIcon" + i;
+                    browserIcons[i].IsInteractive = false;
+                    browserIcons[i].CanFocus = false;
+                    browserIcons[i].Size = new Vector2(16f, 16f);
+                    browserIcons[i].IsVisible = false;
+                    owner.networkSteamRoomRows[i].Padding = new RectOffset(30, 8, 0, 0);
+                }
+                return true;
+            }
+
+            // The menu owns the widgets, not the current page or filter cache.
+            internal void ClearForRebuild()
+            {
+                browserSearch = null;
+                browserIcons = null;
+                browserSearchIcon = browserStateIcon = null;
+                browserJoin = browserPrevious = browserNext = browserJoinable = browserCompatible = browserDistance = null;
+                browserDetails = null;
+            }
+        }
+
         private sealed class BrowserUiDisplayState
         {
             internal readonly List<SteamRoomListing> browserFiltered = new List<SteamRoomListing>();
@@ -23,86 +151,17 @@ namespace EtgMultiplayer
 
         private readonly BrowserUiDisplayState browserUiDisplayState = new BrowserUiDisplayState();
         private string browserSelectedId = "";
-        private int browserPage;
         private const int BrowserRowsPerPage = 5;
         // 设计 §5.2：房名搜索是本地 300 ms 防抖搜索；过滤/排序只在输入落定或目录结果变化时重算，
         // 不在每帧重建整张表。
         private string browserSearchTerm = "";
         private string browserSearchApplied = "";
         private float browserSearchDueAt = -1f;
-        private bool browserFilterDirty = true;
         private uint browserFilterRevision = uint.MaxValue;
 
         private void EnsureBrowserControls()
         {
-            if (networkMenu == null || browserSearch != null) return;
-            browserSearch = networkMenu.AddControl<NetworkAddressTextbox>();
-            browserSearch.name = "EtgmBrowserSearch";
-            browserSearch.Font = networkMainMenu.NewGameButton.Font;
-            browserSearch.Atlas = networkAddressInput.Atlas;
-            browserSearch.BackgroundSprite = browserSearch.SelectionSprite = "input-fill";
-            browserSearch.TextScale = networkMainMenu.NewGameButton.TextScale * 0.65f;
-            LobbyInputStyle(browserSearch);
-            browserSearch.Padding = new RectOffset(40, 12, 6, 4);
-            browserSearch.Pivot = dfPivotPoint.TopLeft;
-            browserSearch.MaxLength = 48;
-            browserSearch.Text = "";
-            browserSearch.SelectOnFocus = true;
-            browserSearch.CanFocus = browserSearch.IsInteractive = true;
-            browserSearch.IsVisible = false;
-            browserSearchIcon = networkMenu.AddControl<dfTextureSprite>();
-            browserSearchIcon.name = "EtgmBrowserSearchIcon";
-            browserSearchIcon.Texture = LobbySprite("browser_search", true);
-            browserSearchIcon.IsInteractive = false;
-            browserSearchIcon.Size = new Vector2(16f, 16f);
-            browserStateIcon = networkMenu.AddControl<dfTextureSprite>();
-            browserStateIcon.name = "EtgmBrowserStateIcon";
-            browserStateIcon.IsInteractive = false;
-            browserStateIcon.Size = new Vector2(24f, 24f);
-            browserJoinable = CreateNetworkMenuButton("EtgmBrowserJoinable", delegate
-            {
-                directoryOnlyJoinable = !directoryOnlyJoinable;
-                browserPage = 0;
-                browserFilterDirty = true;
-                RequestSteamDirectory(true);
-            });
-            browserCompatible = CreateNetworkMenuButton("EtgmBrowserCompatible", delegate
-            {
-                directoryOnlyCompatible = !directoryOnlyCompatible;
-                browserPage = 0;
-                browserFilterDirty = true;
-                RequestSteamDirectory(true);
-            });
-            browserDistance = CreateNetworkMenuButton("EtgmBrowserDistance", delegate
-            {
-                directoryNearby = !directoryNearby;
-                browserPage = 0;
-                browserFilterDirty = true;
-                RequestSteamDirectory(true);
-            });
-            browserPrevious = CreateNetworkMenuButton("EtgmBrowserPrevious",
-                delegate { if (browserPage > 0) browserPage--; });
-            browserNext = CreateNetworkMenuButton("EtgmBrowserNext",
-                delegate { if ((browserPage + 1) * BrowserRowsPerPage < browserUiDisplayState.browserFiltered.Count) browserPage++; });
-            browserJoin = CreateNetworkMenuButton("EtgmBrowserJoin",
-                delegate
-                {
-                    SteamRoomListing selected = SelectedBrowserRoom();
-                    if (selected != null && selected.Joinable) JoinDirectoryRoom(selected.Id);
-                });
-            browserDetails = CreateNetworkMenuLabel("EtgmBrowserDetails");
-            browserDetails.ProcessMarkup = false;
-            browserIcons = new dfTextureSprite[networkSteamRoomRows.Length];
-            for (int i = 0; i < browserIcons.Length; i++)
-            {
-                browserIcons[i] = networkMenu.AddControl<dfTextureSprite>();
-                browserIcons[i].name = "EtgmBrowserRoomIcon" + i;
-                browserIcons[i].IsInteractive = false;
-                browserIcons[i].CanFocus = false;
-                browserIcons[i].Size = new Vector2(16f, 16f);
-                browserIcons[i].IsVisible = false;
-                networkSteamRoomRows[i].Padding = new RectOffset(30, 8, 0, 0);
-            }
+            if (!browserControls.EnsureBuilt(this)) return;
             browserUiDisplayState.browserColumnTitles = new dfLabel[5];
             for (int i = 0; i < browserUiDisplayState.browserColumnTitles.Length; i++)
                 browserUiDisplayState.browserColumnTitles[i] = CreateNetworkMenuLabel("EtgmBrowserColumn" + i);
@@ -126,9 +185,9 @@ namespace EtgMultiplayer
 
         private void SetBrowserControlsVisible(bool visible)
         {
-            foreach (dfControl control in new dfControl[] { browserSearch, browserJoinable, browserCompatible,
-                browserDistance, browserPrevious, browserNext, browserJoin, browserDetails,
-                browserSearchIcon, browserStateIcon })
+            foreach (dfControl control in new dfControl[] { browserControls.Search, browserControls.Joinable, browserControls.Compatible,
+                browserControls.Distance, browserControls.Previous, browserControls.Next, browserJoin, browserControls.Details,
+                browserControls.SearchIcon, browserControls.StateIcon })
                 if (control != null) control.IsVisible = visible;
             if (browserUiDisplayState.browserColumnTitles != null)
                 foreach (dfLabel label in browserUiDisplayState.browserColumnTitles) label.IsVisible = visible;
@@ -138,8 +197,7 @@ namespace EtgMultiplayer
                 if (c != null) c.IsVisible = visible;
             if (browserUiDisplayState.browserRowLines != null)
                 foreach (dfTextureSprite line in browserUiDisplayState.browserRowLines) line.IsVisible = visible;
-            if (!visible && browserIcons != null)
-                foreach (dfTextureSprite icon in browserIcons) icon.IsVisible = false;
+            if (!visible) browserControls.HideIcons();
         }
 
         private SteamRoomListing SelectedBrowserRoom()
@@ -159,20 +217,20 @@ namespace EtgMultiplayer
                 LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);
             LobbyActionStyle(networkSteamCreateButton, LobbyButtonKind.Secondary, "browser_create", true);
             float right = page.Width - LobbyMargin;
-            LobbyPlace(browserSearch, LobbyMargin, 158, right - LobbyMargin - 844, LobbyRow, s);
-            browserSearch.TextScale = LobbyTextScale(18f, browserSearch.Font.FontSize, LobbyPixelsPerUnit(browserSearch));
-            browserSearch.Padding = new RectOffset(Mathf.RoundToInt(44f * s), 12, 6, 4);
-            LobbySyncRing(menuSearchRing, browserSearch, s);
-            LobbyPlace(browserSearchIcon, LobbyMargin + 10, 168, 24, 24, s);
-            LobbyPlace(browserJoinable, right - 828, 158, 208, LobbyRow, s);
-            LobbyPlace(browserCompatible, right - 604, 158, 228, LobbyRow, s);
-            LobbyPlace(browserDistance, right - 360, 158, 188, LobbyRow, s);
+            LobbyPlace(browserControls.Search, LobbyMargin, 158, right - LobbyMargin - 844, LobbyRow, s);
+            browserControls.Search.TextScale = LobbyTextScale(18f, browserControls.Search.Font.FontSize, LobbyPixelsPerUnit(browserControls.Search));
+            browserControls.Search.Padding = new RectOffset(Mathf.RoundToInt(44f * s), 12, 6, 4);
+            LobbySyncRing(menuSearchRing, browserControls.Search, s);
+            LobbyPlace(browserControls.SearchIcon, LobbyMargin + 10, 168, 24, 24, s);
+            LobbyPlace(browserControls.Joinable, right - 828, 158, 208, LobbyRow, s);
+            LobbyPlace(browserControls.Compatible, right - 604, 158, 228, LobbyRow, s);
+            LobbyPlace(browserControls.Distance, right - 360, 158, 188, LobbyRow, s);
             LobbyPlace(networkSteamBrowseButton, right - 156, 158, 156, LobbyRow, s);
-            SetLobbyCheck(browserJoinable, directoryOnlyJoinable ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
+            SetLobbyCheck(browserControls.Joinable, directoryOnlyJoinable ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                 MenuText("Joinable", "仅可加入"), true);
-            SetLobbyCheck(browserCompatible, directoryOnlyCompatible ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
+            SetLobbyCheck(browserControls.Compatible, directoryOnlyCompatible ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                 MenuText("Compatible", "仅兼容"), true);
-            LobbyActionStyle(browserDistance, LobbyButtonKind.Secondary);
+            LobbyActionStyle(browserControls.Distance, LobbyButtonKind.Secondary);
             LobbyActionStyle(networkSteamBrowseButton, LobbyButtonKind.Secondary, "browser_refresh", true);
             LobbyPlace(networkSteamStatus, LobbyMargin, 208, page.Width - 2 * LobbyMargin, 26, s);
             LobbyLabelStyle(networkSteamStatus, 15);
@@ -199,7 +257,7 @@ namespace EtgMultiplayer
                         LobbyPlace(networkSteamRoomRows[row], left, y, listWidth, LobbyAction, s);
                         LobbyActionStyle(networkSteamRoomRows[row], LobbyButtonKind.Row);
                         LobbyPlace(browserUiDisplayState.browserRowLines[row], left, y + 51, listWidth, 1, s);
-                        LobbyPlace(browserIcons[row], left + 6, y + 14, 20, 20, s);
+                        LobbyPlace(browserControls.IconAt(row), left + 6, y + 14, 20, 20, s);
                         LobbyPlace(browserUiDisplayState.browserCells[row, 0], x, y, cellWidth, 24, s);
                         LobbyLabelMetrics(browserUiDisplayState.browserCells[row, 0], 18);
                         LobbyPlace(browserUiDisplayState.browserCells[row, 1], x, y + 24, cellWidth, 24, s);
@@ -213,7 +271,7 @@ namespace EtgMultiplayer
                 }
             }
             bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
-            LobbyPlace(browserStateIcon, left + listWidth / 2 - 44, top + 86, 88, 88, s);
+            LobbyPlace(browserControls.StateIcon, left + listWidth / 2 - 44, top + 86, 88, 88, s);
             LobbyPlace(browserUiDisplayState.browserEmptyLabel, left + LobbyGap, top + (repair ? 58 : 192), listWidth - 2 * LobbyGap,
                 repair ? 232 : 60, s);
             LobbyLabelStyle(browserUiDisplayState.browserEmptyLabel, repair ? 18 : 20);
@@ -224,24 +282,24 @@ namespace EtgMultiplayer
             LobbyPlace(browserUiDisplayState.browserPageLabel, left, pagerY + 10, listWidth - 148, 24, s);
             LobbyLabelStyle(browserUiDisplayState.browserPageLabel, 16);
             browserUiDisplayState.browserPageLabel.Color = LobbyMuted;
-            LobbyPlace(browserPrevious, left + listWidth - 128, pagerY, 56, LobbyRow, s);
-            LobbyPlace(browserNext, left + listWidth - 56, pagerY, 56, LobbyRow, s);
-            LobbyActionStyle(browserPrevious, LobbyButtonKind.Secondary);
-            LobbyActionStyle(browserNext, LobbyButtonKind.Secondary);
+            LobbyPlace(browserControls.Previous, left + listWidth - 128, pagerY, 56, LobbyRow, s);
+            LobbyPlace(browserControls.Next, left + listWidth - 56, pagerY, 56, LobbyRow, s);
+            LobbyActionStyle(browserControls.Previous, LobbyButtonKind.Secondary);
+            LobbyActionStyle(browserControls.Next, LobbyButtonKind.Secondary);
 
             float detailX = page.RightX + LobbyGap, detailWidth = page.RightWidth - 2 * LobbyGap;
             LobbyPlace(menuGate, detailX, top + LobbyGap, 64, 64, s);
             LobbyPlace(browserUiDisplayState.browserDetailTitle, detailX + 80, top + 32, detailWidth - 80, 32, s);
             LobbyHeading(browserUiDisplayState.browserDetailTitle, 22);
             float detailsY = top + 96;
-            LobbyPlace(browserDetails, detailX, detailsY, detailWidth, page.Bottom - LobbyGap - detailsY, s);
-            LobbyLabelStyle(browserDetails, 18);
-            browserDetails.WordWrap = true;
+            LobbyPlace(browserControls.Details, detailX, detailsY, detailWidth, page.Bottom - LobbyGap - detailsY, s);
+            LobbyLabelStyle(browserControls.Details, 18);
+            browserControls.Details.WordWrap = true;
         }
 
         private bool BrowserFilterDue()
         {
-            if (browserFilterDirty || browserFilterRevision != directoryRevision) return true;
+            if (browserControls.FilterDirty || browserFilterRevision != directoryRevision) return true;
             return browserSearchApplied != browserSearchTerm
                 && browserSearchDueAt >= 0f && Time.unscaledTime >= browserSearchDueAt;
         }
@@ -249,7 +307,7 @@ namespace EtgMultiplayer
         // 设计 §5.2：搜索是本地 300 ms 防抖搜索，过滤/排序结果只在输入落定或目录结果更新后重算。
         private void RefreshBrowserFilter()
         {
-            string term = SteamRoomText.Clean(browserSearch == null ? "" : browserSearch.Text, 48);
+            string term = SteamRoomText.Clean(browserControls.Search == null ? "" : browserControls.Search.Text, 48);
             if (term != browserSearchTerm)
             {
                 browserSearchTerm = term;
@@ -264,10 +322,7 @@ namespace EtgMultiplayer
                     browserUiDisplayState.browserFiltered.Add(room);
             browserSearchApplied = term;
             browserSearchDueAt = -1f;
-            browserFilterDirty = false;
-            browserFilterRevision = directoryRevision;
-            browserPage = Mathf.Clamp(browserPage, 0,
-                Math.Max(0, (browserUiDisplayState.browserFiltered.Count - 1) / BrowserRowsPerPage));
+            browserControls.FilterRebuilt(this);
         }
 
         private string BrowserDifficultyText(SteamRoomListing room)
@@ -293,7 +348,7 @@ namespace EtgMultiplayer
 
         private void UpdateBrowser()
         {
-            if (browserSearch == null) return;
+            if (browserControls.Search == null) return;
             RefreshBrowserFilter();
             bool english = !UiLanguageIsChinese();
             bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
@@ -303,17 +358,17 @@ namespace EtgMultiplayer
             browserUiDisplayState.browserColumnTitles[3].Text = MenuText("VERSION", "版本");
             browserUiDisplayState.browserColumnTitles[4].Text = MenuText("STATUS", "状态");
             browserUiDisplayState.browserDetailTitle.Text = MenuText("ROOM DETAILS", "房间详情");
-            browserDistance.Text = directoryNearby
+            browserControls.Distance.Text = directoryNearby
                 ? MenuText("Scope: Nearby", "范围：附近")
                 : MenuText("Scope: Global", "范围：全球");
             browserUiDisplayState.browserSelection.IsVisible = false;
             for (int i = 0; i < networkSteamRoomRows.Length; i++)
             {
-                int index = browserPage * BrowserRowsPerPage + i;
+                int index = browserControls.Page * BrowserRowsPerPage + i;
                 dfButton row = networkSteamRoomRows[i];
                 bool visible = !repair && i < BrowserRowsPerPage && index < browserUiDisplayState.browserFiltered.Count;
                 row.IsVisible = visible;
-                browserIcons[i].IsVisible = visible;
+                browserControls.IconAt(i).IsVisible = visible;
                 // 最后一行的分隔线正好落在列表框下沿，让框线自己收尾。
                 browserUiDisplayState.browserRowLines[i].IsVisible = visible && i < BrowserRowsPerPage - 1;
                 for (int col = 0; col < 6; col++) browserUiDisplayState.browserCells[i, col].IsVisible = visible;
@@ -349,8 +404,8 @@ namespace EtgMultiplayer
                 Texture2D icon = LobbySprite(room.Joinable
                     ? directoryFriends ? "browser_friends" : "browser_public"
                     : room.Compatible ? "browser_full" : "browser_version", true);
-                browserIcons[i].Texture = icon != null ? icon : Texture2D.whiteTexture;
-                browserIcons[i].Color = icon != null ? Color.white : (Color)UiTheme.Faint;
+                browserControls.IconAt(i).Texture = icon != null ? icon : Texture2D.whiteTexture;
+                browserControls.IconAt(i).Color = icon != null ? Color.white : (Color)UiTheme.Faint;
             }
             SteamRoomListing selected = SelectedBrowserRoom();
             int busyFrame = directoryBusy ? (((int)(Time.unscaledTime * 8f)) & 3) : 0;
@@ -358,16 +413,16 @@ namespace EtgMultiplayer
                 ? (selected.Joinable ? "browser_join" : "browser_full")
                 : directoryBusy ? "browser_busy_" + busyFrame
                 : !string.IsNullOrEmpty(directoryError) ? "browser_stamp_error" : "browser_stamp_empty", true);
-            browserStateIcon.Texture = state != null ? state : Texture2D.whiteTexture;
-            browserStateIcon.Color = state != null ? Color.white : (Color)UiTheme.Faint;
-            browserStateIcon.IsVisible = browserUiDisplayState.browserFiltered.Count == 0 && !repair;
+            browserControls.StateIcon.Texture = state != null ? state : Texture2D.whiteTexture;
+            browserControls.StateIcon.Color = state != null ? Color.white : (Color)UiTheme.Faint;
+            browserControls.StateIcon.IsVisible = browserUiDisplayState.browserFiltered.Count == 0 && !repair;
             browserUiDisplayState.browserEmptyLabel.IsVisible = repair || browserUiDisplayState.browserFiltered.Count == 0;
             browserUiDisplayState.browserEmptyLabel.Text = repair ? SteamAvailabilityDetail()
                 : directoryBusy ? MenuText("Searching rooms...", "正在查询房间...")
                 : !string.IsNullOrEmpty(directoryError) ? MenuText("Room search failed", "房间查询失败")
                 : MenuText("No matching rooms found", "暂无符合条件的房间");
-            browserDetails.Text = selected == null ? MenuText("No room selected", "未选择房间")
-                : FitLobbyLabel(browserDetails, selected.Name) + "\n"
+            browserControls.Details.Text = selected == null ? MenuText("No room selected", "未选择房间")
+                : FitLobbyLabel(browserControls.Details, selected.Name) + "\n"
                     + MenuText("Difficulty  ", "难度  ") + BrowserDifficultyText(selected) + "\n"
                     + MenuText("Host     ", "房主  ") + SteamRoster.FitDisplayWidth(selected.Host, 18) + "\n"
                     + MenuText("Players  ", "人数  ") + selected.Members + " / " + selected.Capacity + "\n"
@@ -377,13 +432,13 @@ namespace EtgMultiplayer
             bool validating = directoryJoinTarget.Length > 0;
             browserJoin.IsEnabled = !repair && selected != null && selected.Joinable && !directoryBusy && !validating;
             browserJoin.Text = validating ? MenuText("VERIFYING...", "验证房间...") : MenuText("JOIN SELECTED", "加入房间");
-            browserPrevious.Text = "<";
-            browserNext.Text = ">";
-            browserPrevious.IsEnabled = browserPage > 0;
-            browserNext.IsEnabled = (browserPage + 1) * BrowserRowsPerPage < browserUiDisplayState.browserFiltered.Count;
+            browserControls.Previous.Text = "<";
+            browserControls.Next.Text = ">";
+            browserControls.Previous.IsEnabled = browserControls.Page > 0;
+            browserControls.Next.IsEnabled = (browserControls.Page + 1) * BrowserRowsPerPage < browserUiDisplayState.browserFiltered.Count;
             browserUiDisplayState.browserPageLabel.Text = browserUiDisplayState.browserFiltered.Count == 0 ? "0 / 0"
-                : (browserPage * BrowserRowsPerPage + 1) + " - "
-                    + Math.Min((browserPage + 1) * BrowserRowsPerPage, browserUiDisplayState.browserFiltered.Count)
+                : (browserControls.Page * BrowserRowsPerPage + 1) + " - "
+                    + Math.Min((browserControls.Page + 1) * BrowserRowsPerPage, browserUiDisplayState.browserFiltered.Count)
                     + " / " + browserUiDisplayState.browserFiltered.Count;
             string note = BrowserRefreshNote();
             networkSteamStatus.Text = repair ? (english ? "Steam Sockets unavailable" : "Steam Sockets 不可用")
@@ -395,7 +450,7 @@ namespace EtgMultiplayer
 
         private void SelectBrowserRow(int visibleIndex)
         {
-            int index = browserPage * BrowserRowsPerPage + visibleIndex;
+            int index = browserControls.Page * BrowserRowsPerPage + visibleIndex;
             if (index >= 0 && index < browserUiDisplayState.browserFiltered.Count) browserSelectedId = browserUiDisplayState.browserFiltered[index].Id;
         }
 

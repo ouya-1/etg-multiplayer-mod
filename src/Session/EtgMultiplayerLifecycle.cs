@@ -176,11 +176,12 @@ namespace EtgMultiplayer
             ui.ShowCoreUI("etgm_coop_lifecycle");
         }
         private long coopLifeStaleSlots;
-        private PlayerController coopProtectedPlayer;
-        private bool coopSavedPreventDamage;
-        private bool coopSavedCollisions;
-        private Color coopSavedColor;
-        private int coopProtectedPlayerId;
+        private readonly CoopProtectionManager coopProtection = new CoopProtectionManager();
+        private PlayerController coopProtectedPlayer { get { return coopProtection.Player; } }
+        private int coopProtectedPlayerId { get { return coopProtection.PlayerId; } }
+        private bool coopSavedPreventDamage { get { return coopProtection.SavedPreventDamage; } }
+        private bool coopSavedCollisions { get { return coopProtection.SavedCollisions; } }
+        private Color coopSavedColor { get { return coopProtection.SavedColor; } }
 
         private bool coopInteractionHookInstalled;
         private static readonly MethodInfo NativeCoopFinalizeDeath = AccessTools.Method(typeof(HealthHaver), "FinalizeDeath");
@@ -677,13 +678,7 @@ namespace EtgMultiplayer
 
         private void ProtectCoopPlayer(PlayerController player)
         {
-            if (coopProtectedPlayer == player) return;
-            coopProtectedPlayer = player;
-            coopProtectedPlayerId = player.GetInstanceID();
-            coopSavedPreventDamage = recoveryProtectedPlayer == player
-                ? recoverySavedPreventDamage : player.healthHaver.PreventAllDamage;
-            coopSavedCollisions = player.specRigidbody.CollideWithOthers;
-            coopSavedColor = player.sprite != null ? player.sprite.color : Color.white;
+            coopProtection.Protect(player, recoveryProtectedPlayer, recoverySavedPreventDamage);
         }
 
         private void DownLocalPlayer(PlayerController player)
@@ -1037,8 +1032,7 @@ namespace EtgMultiplayer
                     coopSavedCollisions, coopSavedColor, null, fieldRescue);
             }
             if (player == null) return;   // 没有任何可恢复的对象 ⇒ 保持"仍倒地"，让上层重试而不是假装成功
-            coopProtectedPlayer = null;
-            coopProtectedPlayerId = 0;
+            coopProtection.ClearIdentity();
             SetLocalDowned(false);
             localCloneWaiting = false;
             ReleaseGhostCorpse(IsClient ? mySlot : 0);
@@ -2086,8 +2080,7 @@ namespace EtgMultiplayer
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 RestoreCoopPlayerNative(player, false, false, false, true, Color.white, null);
             }
-            coopProtectedPlayer = null;
-            coopProtectedPlayerId = 0;
+            coopProtection.ClearIdentity();
             SetLocalDowned(false);
             SetLocalAliveAndClearRecoveryStart();
             localMidRunGhostWaiting = false;

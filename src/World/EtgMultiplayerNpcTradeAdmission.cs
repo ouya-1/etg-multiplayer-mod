@@ -24,7 +24,6 @@ namespace EtgMultiplayer
             public float deadline;
         }
         private readonly Dictionary<NpcGunAction, NpcTradeAction> npcTradeActions = new Dictionary<NpcGunAction, NpcTradeAction>();
-        private NpcTradeAction npcTradeResume;
 
         private Guid NpcServiceIdentity(Component service, out byte kind, out bool reusable)
         {
@@ -110,7 +109,7 @@ namespace EtgMultiplayer
                 Guid key = NpcServiceIdentity(service, out kind, out reusable);
                 if (key == Guid.Empty) return;
                 NpcTrade request = null;
-                foreach (NpcTrade known in npcTrades)
+                foreach (NpcTrade known in npcTradeJournal)
                     if (known.participant == participantId && known.service == key && known.branch == NpcAuthorityBranch()
                         && known.epoch == sessionEpoch && known.floor == entry.floor && known.result == null
                         && NpcTradeCodec.HoldsService(known))
@@ -137,6 +136,7 @@ namespace EtgMultiplayer
         private void SubmitNpcTradeAction(NpcTradeAction pending, NpcTrade request)
         {
             pending.rejected = true;
+            int expectedGeneration = npcTradeGeneration;
             byte[] equipment = EncodeNpcTradeEquipment(CaptureRecoveryEquipment(pending.gun));
             // Reserve and cancellation both carry the whole recipe. Do not append a ticket
             // to a journal if either the new gun or an earlier payment cannot travel.
@@ -152,11 +152,11 @@ namespace EtgMultiplayer
             pending.operation = request.id; pending.payment = ticket.id; pending.rejected = false;
             if (IsClient)
             {
-                List<NpcTrade> next = NpcTradeCodec.Copy(npcTrades);
+                List<NpcTrade> next = npcTradeJournal.Snapshot();
                 next.RemoveAll(delegate(NpcTrade value) { return value.id == request.id; }); next.Add(request);
                 // Reject local capacity exhaustion before publishing a malformed RAM journal.
                 NpcTradeCodec.Validate(next);
-                npcTrades = next; npcTradeGeneration++;
+                if (!npcTradeJournal.TryPublish(expectedGeneration, next)) { pending.rejected = true; return; }
                 // A lost reply is queryable because the requester writes the ID before sending.
                 if (PersistLocalNpcTrades()) QueueNpcTradeRequest(request, NpcTradeCommand.Reserve, ticket.id);
             }
@@ -170,22 +170,21 @@ namespace EtgMultiplayer
 
         private void SetNpcTradeAdmission(NpcTradeAction pending, NpcTrade authority)
         {
-            NpcTrade local = NpcTradeCodec.Find(npcTrades, authority.id);
+            NpcTrade local = npcTradeJournal.Find(authority.id);
             NpcTradePayment ticket = local == null ? null : local.Payment(pending.payment);
             NpcTradePayment confirmed = authority.Payment(pending.payment);
             if (ticket == null || confirmed == null || !confirmed.authorized
                 || ticket.stage != NpcTradePaymentStage.Reserved) { pending.rejected = true; return; }
             ticket.authorized = true;
             if (ticket.local == NpcTradeLocalPayment.Waiting)
-            { ticket.local = NpcTradeLocalPayment.Prepared; npcTradeGeneration++; }
+            { ticket.local = NpcTradeLocalPayment.Prepared; npcTradeJournal.RecordChange(); }
         }
 
         partial void ResumeAuthorizedNpcAction(FsmStateAction action, ref bool resuming, ref bool allowed)
         {
-            NpcTradeAction pending = npcTradeResume;
-            if (pending == null || !ReferenceEquals(pending.action.action, action)) return;
             // Consume BEFORE any native property/callback. Reentrant OnEnter cannot borrow it.
-            npcTradeResume = null;
+            NpcTradeAction pending = npcTradeJournal.ConsumeResume(action);
+            if (pending == null) return;
             resuming = true;
             allowed = NpcTradeActionCurrent(pending, !pending.rejected);
         }
@@ -202,7 +201,7 @@ namespace EtgMultiplayer
             authorized = npcTradeActions.TryGetValue(entry, out pending) && !pending.rejected
                 && pending.nativeStarted && NpcTradeActionCurrent(pending, true);
             if (!authorized) return;
-            NpcTrade trade = NpcTradeCodec.Find(npcTrades, pending.operation);
+            NpcTrade trade = npcTradeJournal.Find(pending.operation);
             NpcTradePayment ticket = trade == null ? null : trade.Payment(pending.payment);
             authorized = ticket != null && ticket.authorized && ticket.stage == NpcTradePaymentStage.Reserved
                 && ticket.local == NpcTradeLocalPayment.Prepared && trade.branch == NpcAuthorityBranch()
@@ -251,13 +250,13 @@ namespace EtgMultiplayer
             authorized = npcGunActionCall != null && npcTradeActions.TryGetValue(npcGunActionCall, out pending);
             if (!authorized) return;
             pending = npcTradeActions[npcGunActionCall];
-            NpcTrade trade = NpcTradeCodec.Find(npcTrades, pending.operation);
+            NpcTrade trade = npcTradeJournal.Find(pending.operation);
             NpcTradePayment ticket = trade == null ? null : trade.Payment(pending.payment);
             authorized = ticket != null && ticket.authorized && ticket.local == NpcTradeLocalPayment.Prepared
                 && ticket.stage == NpcTradePaymentStage.Reserved && ticket.inventoryIndex == record.inventoryIndex
                 && NpcTradeCodec.Same(ticket.equipment, EncodeNpcTradeEquipment(record.equipment));
             if (!authorized) return;
-            record.id = ticket.id; ticket.local = NpcTradeLocalPayment.Executing; npcTradeGeneration++;
+            record.id = ticket.id; ticket.local = NpcTradeLocalPayment.Executing; npcTradeJournal.RecordChange();
         }
 
         partial void EnterNpcPaymentNativeScope(NpcGunPayment payment)
@@ -275,13 +274,13 @@ namespace EtgMultiplayer
             npcTradeNativePayments.Remove(payment);
             NpcTradeAction pending;
             if (npcGunActionCall == null || !npcTradeActions.TryGetValue(npcGunActionCall, out pending)) return;
-            NpcTrade trade = NpcTradeCodec.Find(npcTrades, pending.operation);
+            NpcTrade trade = npcTradeJournal.Find(pending.operation);
             NpcTradePayment ticket = trade == null ? null : trade.Payment(pending.payment);
             if (ticket == null) return;
             ticket.local = uncertain ? NpcTradeLocalPayment.Uncertain : NpcTradeLocalPayment.Paid;
             if (!IsClient) NpcTradeCodec.MarkPayment(trade, ticket.id,
                 uncertain ? NpcTradePaymentStage.Uncertain : NpcTradePaymentStage.Paid);
-            npcTradeGeneration++;
+            npcTradeJournal.RecordChange();
         }
 
         partial void BindAuthorizedNpcOperation(NpcContributionBinding binding, ref bool authorized)
@@ -289,7 +288,7 @@ namespace EtgMultiplayer
             Guid operation = Guid.Empty;
             foreach (NpcContribution record in binding.records)
             {
-                NpcTrade trade = NpcTradeCodec.FindPayment(npcTrades, record.id);
+                NpcTrade trade = npcTradeJournal.FindPayment(record.id);
                 if (trade == null || (operation != Guid.Empty && operation != trade.id)
                     || trade.participant != participantId || trade.epoch != sessionEpoch
                     || trade.branch != NpcAuthorityBranch()) { authorized = false; return; }
@@ -303,7 +302,7 @@ namespace EtgMultiplayer
         {
             pending.rejected = true;
             if (pending.nativeDebitEntered || pending.operation == Guid.Empty) return;
-            NpcTrade trade = NpcTradeCodec.Find(npcTrades, pending.operation);
+            NpcTrade trade = npcTradeJournal.Find(pending.operation);
             NpcTradePayment ticket = trade == null ? null : trade.Payment(pending.payment);
             if (ticket == null || ticket.local == NpcTradeLocalPayment.Paid || ticket.local == NpcTradeLocalPayment.Uncertain) return;
             ticket.local = NpcTradeLocalPayment.Cancelled;
@@ -311,7 +310,7 @@ namespace EtgMultiplayer
                 NpcTradeCodec.MarkPayment(trade, ticket.id, NpcTradePaymentStage.Cancelled);
             foreach (NpcContribution record in npcContributions)
                 if (record.id == ticket.id && record.debit == NpcDebitEvidence.Prepared) record.debit = NpcDebitEvidence.Uncertain;
-            npcTradeGeneration++;
+            npcTradeJournal.RecordChange();
         }
 
         partial void AbandonAuthorizedNpcAction(NpcGunAction entry)
@@ -334,7 +333,7 @@ namespace EtgMultiplayer
                 { CancelNpcTradeAction(pending); npcTradeActions.Remove(pending.action); continue; }
                 if (!pending.rejected && (!NpcTradeActionCurrent(pending, true) || Time.unscaledTime >= pending.deadline))
                     CancelNpcTradeAction(pending);
-                NpcTrade trade = NpcTradeCodec.Find(npcTrades, pending.operation);
+                NpcTrade trade = npcTradeJournal.Find(pending.operation);
                 if (pending.awaitingPriorAuthority && !pending.rejected)
                 {
                     if (trade == null) CancelNpcTradeAction(pending);
@@ -349,7 +348,7 @@ namespace EtgMultiplayer
                         try { SubmitNpcTradeAction(pending, NpcTradeCodec.Copy(trade)); }
                         catch (Exception error) { pending.rejected = true; ReportNpcInteractionError(error); }
                     }
-                    trade = NpcTradeCodec.Find(npcTrades, pending.operation);
+                    trade = npcTradeJournal.Find(pending.operation);
                 }
                 NpcTradePayment ticket = trade == null ? null : trade.Payment(pending.payment);
                 if (!pending.rejected && (ticket == null || ticket.local != NpcTradeLocalPayment.Prepared
@@ -357,12 +356,12 @@ namespace EtgMultiplayer
                 // The original OnEnter has NEVER executed for this activation. Resume it once;
                 // a refusal follows its own native no-payment branch (including native Finish).
                 pending.nativeStarted = true;
-                npcTradeResume = pending;
+                npcTradeJournal.ArmResume(pending);
                 try { pending.action.action.OnEnter(); }
                 catch (Exception error) { ReportNpcInteractionError(error); }
                 finally
                 {
-                    if (ReferenceEquals(npcTradeResume, pending)) npcTradeResume = null;
+                    npcTradeJournal.CancelResume(pending);
                     if (!pending.nativeDebitEntered) CancelNpcTradeAction(pending);
                 }
             }

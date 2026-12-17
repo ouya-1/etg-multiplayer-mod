@@ -180,18 +180,18 @@ namespace EtgMultiplayer
                 entry.chestTargets.RemoveAll(delegate(ShrineDeliveryTarget target) { return !ShrineDeliveryTargetCurrent(target); });
                 foreach (ShrineDeliveryTarget target in entry.chestTargets)
                 {
-                    if (shrineDeliveryBudget <= 0) return;
+                    if (!shrineDispatch.HasDeliveryBudget) return;
                     if (target.peer.recoveryRequired || target.peer.transportRecoveryPending) continue;
                     float now = Time.unscaledTime;
                     if (now < target.lastAttempt) target.due = now;
                     if (now < target.due) continue;
-                    shrineDeliveryBudget--;
+                    if (!shrineDispatch.TrySpendDelivery()) return;
                     target.lastAttempt = now;
                     target.due = now + ShrineRequestRetryInterval;
                     if (TrySendWorldPacketToPeer(delivery.outcome, target.handle) == SendResult.Sent)
                     {
                         target.due = now + ShrineStateRepeatSeconds;
-                        shrineRelaysSent++;
+                        shrineDispatch.RecordRelay();
                     }
                 }
             }

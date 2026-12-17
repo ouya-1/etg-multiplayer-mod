@@ -165,9 +165,7 @@ namespace EtgMultiplayer
                 && clientRecoveryInventoryPrepared == completion.prepared
                 && ReferenceEquals(recoveryProtectedPlayer, completion.recoveryOwner)
                 && recoverySavedPreventDamage == completion.recoveryDamage
-                && ReferenceEquals(coopProtectedPlayer, completion.coopOwner)
-                && coopProtectedPlayerId == completion.coopOwnerId && coopSavedPreventDamage == completion.coopDamage
-                && coopSavedCollisions == completion.coopCollisions && coopSavedColor.Equals(completion.coopColor)
+                && coopProtection.MatchesRecoverySnapshot(completion)
                 && localDowned == completion.downed && localLifePhase == completion.phase
                 && localRecoveryStart.Equals(completion.recoveryStart) && vitalsSendTimer.Equals(completion.sendTimer)
                 && DebugModeEnabled == completion.debug && DebugGodModeSelected == completion.godMode
@@ -358,15 +356,13 @@ namespace EtgMultiplayer
                 localMidRunGhostWaiting = completion.lifeBefore.downed
                     && completion.lifeBefore.reason == LifeReasonMidRunWait
                     && completion.lifeBefore.anchorFloor == completion.handshake.floor;
-                coopProtectedPlayer = completion.player; coopProtectedPlayerId = completion.playerId;
-                coopSavedPreventDamage = completion.nextCoopDamage;
-                coopSavedCollisions = completion.nextCoopCollisions; coopSavedColor = completion.nextCoopColor;
+                coopProtection.PublishDownedRecovery(completion);
                 SetLocalLifePhase(completion.lifeBefore.phase);
             }
             else
             {
                 localMidRunGhostWaiting = false;
-                coopProtectedPlayer = null; coopProtectedPlayerId = 0;
+                coopProtection.ClearIdentity();
                 if (completion.restoredAlive || completion.lifeBefore.reason == LifeReasonFloorLoad)
                 {
                     if (completion.lifeBefore.phase == LifePhaseAlive)

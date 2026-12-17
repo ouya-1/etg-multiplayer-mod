@@ -42,7 +42,58 @@ namespace EtgMultiplayer
         internal readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
         internal readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
 
-        internal int enemyRescanFrame = -1, enemyRescanCursor, enemyRescanVisits, enemyRescanLookups;
+        private readonly ProjectileRescanCore projectileRescan = new ProjectileRescanCore();
+
+        private sealed class ProjectileRescanCore
+        {
+            private const int EnemyRescanVisitBudget = 256;
+            private const int EnemyRescanLookupBudget = 32;
+            private int enemyRescanFrame = -1, enemyRescanCursor, enemyRescanVisits, enemyRescanLookups;
+            private float nextCorpseCollectionScan;
+
+            internal void BeginFrame(int frame)
+            {
+                if (enemyRescanFrame == frame) return;
+                enemyRescanFrame = frame;
+                enemyRescanVisits = enemyRescanLookups = 0;
+            }
+
+            internal int TakeIndex(int count)
+            {
+                if (count == 0 || enemyRescanVisits >= EnemyRescanVisitBudget
+                    || enemyRescanLookups >= EnemyRescanLookupBudget) return -1;
+                if (enemyRescanCursor >= count) enemyRescanCursor = 0;
+                return enemyRescanCursor++;
+            }
+
+            // Indexing advances the cursor; only a completed read counts as a visit.
+            internal void RecordVisit() { enemyRescanVisits++; }
+            internal void RecordLookup() { enemyRescanLookups++; }
+
+            internal bool TryBeginCorpseScan()
+            {
+                if (Time.unscaledTime < nextCorpseCollectionScan) return false;
+                nextCorpseCollectionScan = Time.unscaledTime + 0.25f;
+                return true;
+            }
+
+            internal void ResetCorpseScan() { nextCorpseCollectionScan = 0f; }
+
+            internal void ResetEnemyScan()
+            {
+                enemyRescanFrame = -1;
+                enemyRescanCursor = enemyRescanVisits = enemyRescanLookups = 0;
+            }
+        }
+
+        internal void BeginEnemyRescan(int frame) { projectileRescan.BeginFrame(frame); }
+        internal int TakeEnemyRescanIndex(int count) { return projectileRescan.TakeIndex(count); }
+        internal void RecordEnemyRescanVisit() { projectileRescan.RecordVisit(); }
+        internal void RecordEnemyRescanLookup() { projectileRescan.RecordLookup(); }
+        internal bool TryBeginCorpseScan() { return projectileRescan.TryBeginCorpseScan(); }
+        internal void ResetCorpseScan() { projectileRescan.ResetCorpseScan(); }
+        internal void ResetEnemyRescan() { projectileRescan.ResetEnemyScan(); }
+
         // Reused by the per-tick sync pass instead of allocating every cycle.
         internal readonly List<uint> scratchRemovedProjectiles = new List<uint>();
         internal readonly List<EtgMultiplayerPlugin.NetworkProjectile> scratchLiveProjectiles = new List<EtgMultiplayerPlugin.NetworkProjectile>();
@@ -145,7 +196,6 @@ namespace EtgMultiplayer
 
         internal readonly Dictionary<uint, List<tk2dSpriteCollectionData>> corpseCollections =
             new Dictionary<uint, List<tk2dSpriteCollectionData>>();
-        internal float nextCorpseCollectionScan;
 
         // One miss per live borrow. Release at pool boundaries, native destruction
         // (including unwatched shots) and floor teardown, not at a fixed shot count.
