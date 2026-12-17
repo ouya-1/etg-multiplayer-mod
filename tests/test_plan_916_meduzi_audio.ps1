@@ -131,7 +131,7 @@ public class Plan916Plugin {
     $(Part (Source MeduziAnimation) 'private void ClearMeduziAnimations()' ([string][char]10+'    }'))
     class Time { public static float unscaledTime,timeScale; }
     class BraveTime { public static void ClearMultiplier(object o){} }
-    class IntVector2 { public static int Zero; }
+    internal struct IntVector2 { public static IntVector2 Zero; }
     class CameraController {
         public int OverridePosition; public float CurrentZoomScale; public bool ManualControl;
         public void SetManualControl(bool m,bool reset=false){ManualControl=m;}
@@ -147,7 +147,7 @@ public class Plan916Plugin {
         public void SetInputOverride(string key){input=key;}
         public void ClearInputOverride(string key){if(input==key)input=null;}
     }
-    class Minimap {
+    internal class Minimap {
         public static Minimap Instance=new Minimap();
         public bool TemporarilyPreventMinimap;
         public void ToggleMinimap(bool on){}
@@ -158,13 +158,15 @@ public class Plan916Plugin {
         public void ToggleLowerPanels(bool a,bool b,string k){}
         public void HideCoreUI(string k){} public void ShowCoreUI(string k){}
     }
-    Minimap bossIntroMinimap;
-    bool personalPauseActive,clientOldKingIntroStarted,bossSavedPreventPausing,bossSavedPreventMinimap,zoom;
+    $(Part (Source BossRoomViewLeaseCore) 'internal sealed class BossRoomViewLeaseCore' ([string][char]10+'}'))
+    readonly BossRoomViewLeaseCore bossRoomViewLease = new BossRoomViewLeaseCore();
+    $(Part (Source AllocAttribution) 'private sealed class AuthoredAudioHookSampleCore' 'private long aaWinCalls')
+    bool personalPauseActive,clientOldKingIntroStarted,bossSavedPreventPausing,zoom;
     string clientOldKingIntroClip,OldKingGuid="oldking";
-    int ZoomLeaseBossIntro,clientBossIntroFrames,bossCameraLeaseAppliedPosition,bossCameraLeaseSavedPosition,bossSequence,hostBossPitTilesRoom;
+    int ZoomLeaseBossIntro,clientBossIntroFrames,bossCameraLeaseAppliedPosition,bossCameraLeaseSavedPosition,bossSequence;
     float bossSavedZoomTarget,bossSavedZoomCurrent,bossReceivedAt;
     bool bossCameraLeaseApplied,bossCameraLeaseSavedManual,bossHostManualCamera,bossHostLockToRoom,
-         bossHostPitTilesBlocked,bossHostSpotlight,bossHostBlankLimited,hostBossPitTilesBlocked;
+         bossHostPitTilesBlocked,bossHostSpotlight,bossHostBlankLimited;
     object gameObject,bossBarRoom,bossPitTilesAppliedRoom;
     Dictionary<int,object> bossIntroSprites=new Dictionary<int,object>();
     void EndPersonalBook(){} void HandoffPersonalPause(){} float LocalZoomBaselineTarget(){return 1;}
@@ -199,10 +201,10 @@ public class Plan916Plugin {
     static bool authoredAudioFastClient,authoredAudioGunHooksReady;
     static int authoredAudioNativePlaybackDepth;
     bool sessionStarted=true;
-    int authoredAudioTraceLines,aaHookCalls,authoredAudioPostsInFlight,hostFloorCounter=1,authoredAudioRefused;
+    int authoredAudioTraceLines,hostFloorCounter=1,authoredAudioRefused;
     const int AuthoredAudioNameLimit=256; const byte AuthoredAudioObservationEvent=1;
     uint sessionEpoch=1; Guid wireSessionId=Guid.NewGuid(); object authoredAudioCaptureLease=new object();
-    ulong authoredAudioSequence; long aaHookTicks;
+    readonly AuthoredAudioPostScopeCore authoredAudioPostScope = new AuthoredAudioPostScopeCore();
     AuthoredAudioJournal<AuthoredAudioObservation> authoredAudioJournal=new AuthoredAudioJournal<AuthoredAudioObservation>();
     AuthoredAudioOrigin CaptureAuthoredAudioOrigin(){return new AuthoredAudioOrigin{plugin=this,lease=authoredAudioCaptureLease,epoch=1,floor=1,wire=wireSessionId};}
     bool TryGetUniqueAudioEnemy(AIActor a,out EnemyState state){state=enemyStates[1];return a==state.actor;}

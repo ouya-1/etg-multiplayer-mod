@@ -83,7 +83,17 @@ $($members -join [Environment]::NewLine)
         if ($entry.Invoke($null, $null) -ne 0) { throw "$name failed" }
     } finally { $image.Dispose() }
 }
+# Project the queue state actually used by the terminal replay paths. Other queues are not part of this fixture.
+$queue = @($trees.estate.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentReplayQueueCore' })
+if ($queue.Count -ne 1) { throw 'Expected one environment replay queue' }
 $chest = @(
+    'private sealed class EnvironmentReplayQueueCore {'
+    foreach ($id in 'replayingEnvironment','replayingChestFuse','environmentColumnRegressions','BeginEnvironmentReplay','EndEnvironmentReplay','BeginChestFuseReplay','EndChestFuseReplay','RecordColumnRegression','ReplayingEnvironment','ReplayingChestFuse','ColumnRegressions') {
+        $part = @($queue[0].Members | Where-Object { $_.Identifier.ValueText -ceq $id -or $_.Declaration.Variables.Identifier.ValueText -ccontains $id })
+        if ($part.Count -ne 1) { throw "Missing/ambiguous replay queue member: $id" }
+        $part[0].ToString()
+    }
+    '} readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore();'
     Members-M6 env 'ChestEnd ChestEndFor ChestTerminalView MsgEnvironmentState EnvironmentPacketSize ChestFuseDuration EnvironmentMinor EnvironmentMajor EnvironmentObject EnvironmentTableSpawn EnvironmentTrap EnvironmentAlive EnvironmentBroken EnvironmentSpawned EnvironmentOpened EnvironmentTriggered EnvironmentFlipDirectionOffset EnvironmentColumn EnvironmentColumnCracked EnvironmentPedestal'
     Members-M6 carry 'EnvironmentChestCarried'
     Members-M6 fuse 'EnvironmentChestFuseLit EnvironmentChestFuseKilled EnvironmentChestFuseExploded EnvironmentChestMimicTransformed IsChestFuseStatus'
@@ -91,6 +101,8 @@ $chest = @(
     Members-M6 views 'BuildEnvironmentStatePacket HandleEnvironmentState TryReplayMajorHitPoints TryReplayBrokenMajor ClampMajorBreakDirection'
     Members-M6 scene 'ChestTerminalSpawnPostfix GuardChestSpawn ChestBreakAnimation ChestClip ChestView StopChestIdle TrackChestEnd RepairChestView RepairTerminalChests ReplayRetiredChestCarry TryReplayBrokenChest TryReplayChestOpen TryReplayChestFuse'
 )
+$envFixture = $trees.envTest.ToString().Replace('replayingCoopChestBreak, replayingChestFuse, replayingEnvironment, verboseLogs','replayingCoopChestBreak, verboseLogs').Replace('private int environmentColumnRegressions;', 'private long environmentColumnRegressions { get { return replayQueue.ColumnRegressions; } } private bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } } private bool replayingEnvironment { get { return replayQueue.ReplayingEnvironment; } }')
+$trees.envTest = Parse-M6 $envFixture $files.envTest
 Run-M6 'Chest' @('wire','reconnect','custom','reconnectTest','envTest') $chest 'using Dungeonator;'
 $volley = @(
     Members-M6 guns 'firedShotSources EncodeForcedRelaySource DecodeShotSourceId IsShadowEligibleSource CanShadowDirectShot RememberFiredShot ConfirmDirectShadowShot ForgetFiredShot PlayerShotSourceId ShadowDrawsPlayerShot'

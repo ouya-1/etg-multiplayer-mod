@@ -23,7 +23,7 @@ $specs=@(
 $paths = @($files | ForEach-Object { Join-Path $root $_ })
 $index = New-TestInputIndex -SourceFiles $paths
 $ct = [Threading.CancellationToken]::None
-$after = 0
+$after = $physicalAfter = 0
 $moved = 0
 for ($i = 0; $i -lt $paths.Count; $i++) {
     $name = $names[$i]
@@ -42,6 +42,7 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
         $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     })
     $direct = @($fields.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText })
+    $physicalAfter += $direct.Count
     $state = @($plugin[0].Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
         $_.Identifier.ValueText -ceq $class -and $_.Modifiers.ToString() -ceq 'private sealed'
@@ -55,6 +56,37 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
         $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     })
     $actual = @($inner.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText })
+    # P2 handed retained fields to dedicated owners; expand the actual private
+    # declarations for this historical I8 count, never the migrated I8 list.
+    $delegates = [Collections.Generic.List[object]]::new()
+    $plans = @(switch ($name) {
+        'World' {
+            ,@('enemyReplicaRecovery','EnemyReplicaRecoveryCore','enemyMissingClears enemyRecoveryTimer evictedEnemyTombstoneCount replicaTargetDungeon replicaTargetFrame worldPacketsDroppedNoSession')
+            ,@('projectileCatalogAssembly','ProjectileCatalogAssemblyCore','descriptorCatalogFingerprint catalogAssembly')
+        }
+        'KickableKickAudio' { ,@('kickableAudioDelivery','KickableAudioPendingDeliveryCore','kickableKickAudioQueue kickableKickAudioPending kickableKickAudioSendNotConnected') }
+    })
+    foreach ($plan in $plans) {
+        $ref,$core,$slots = $plan
+        if (@($fields.Where({$_.ToString() -ceq "private readonly $core $ref = new $core();"})).Count -ne 1) { throw "$name missing $ref" }
+        $p = Join-Path $root "src/World/EtgMultiplayer$core.cs"
+        $unit = (New-TestInputIndex -SourceFiles @($p)).Compilation.SyntaxTrees[0].GetRoot()
+        $def = @($unit.DescendantNodes().Where({$_.Kind().ToString() -ceq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq $core}))
+        $physical = @($def.Members.Where({$_.Kind().ToString() -ceq 'FieldDeclaration'}))
+        $namesInCore = @($physical.Declaration.Variables.Identifier.ValueText)
+        if ($def.Count -ne 1 -or @($physical.Where({$_.Modifiers.ToString() -cnotin 'private','private readonly'})).Count -ne 0 -or
+            ($namesInCore -join ' ') -cne $slots) { throw "$name storage in $core" }
+        $direct = @($direct | Where-Object {$_ -cne $ref}) + $namesInCore
+        $delegates.Add($unit)
+    }
+    if ($name -ceq 'World') {
+        $admission = [IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerSessionAdmissionTransitionsCore.cs')) -creplace '\s',''
+        if (-not ($node.ToString() -creplace '\s','').Contains('privatelongenvelopeRejects{get{returnsessionAdmission.EnvelopeRejects;}}') -or
+            !$admission.Contains('privatelongenvelopeRejects;') -or !$admission.Contains('longEnvelopeRejects{get{returnenvelopeRejects;}}')) {
+            throw 'World session envelope rejection projection'
+        }
+        $direct += 'envelopeRejects'
+    }
     # N4 extracted a second independent holder. Reconstruct the direct I8 count only.
     if ($name -ceq 'PitSweep') {
         $n4 = @($plugin[0].Members | Where-Object {
@@ -78,8 +110,8 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
     foreach ($field in $expected) {
         if ($direct -ccontains $field) { throw "$name still owns $field" }
     }
-    foreach ($token in $node.DescendantTokens()) {
-        if ($expected -cnotcontains $token.ValueText -or $state[0].Span.Contains($token.Span)) { continue }
+    foreach ($token in @(foreach ($scan in @($node) + $delegates.ToArray()) { $scan.DescendantTokens() })) {
+        if ($expected -cnotcontains $token.ValueText -or ($token.SyntaxTree -eq $tree -and $state[0].Span.Contains($token.Span))) { continue }
         if (!$token.Parent.Parent.ToString().EndsWith("$owner.$($token.ValueText)", [StringComparison]::Ordinal)) {
             throw "$name unqualified reference: $token"
         }
@@ -97,4 +129,4 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
     "$name $($before[$i]) -> $($direct.Count), moved $($actual.Count)"
 }
 if ($after -ne 109 -or $moved -ne 131) { throw 'I8 totals' }
-"TRACK_I8_STATE_PASS C#5 files=9 moved=$moved holders=9 direct=231->$after delta=-122"
+"TRACK_I8_STATE_PASS C#5 files=9 moved=$moved holders=9 historicalDirect=231->$after delta=-122 physicalAfterP2=$physicalAfter"

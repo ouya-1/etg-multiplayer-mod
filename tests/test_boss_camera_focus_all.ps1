@@ -42,6 +42,7 @@ $members = @(
     Member $boss 'TickClientBossFocus'
     Member $past 'CanFocusPastSceneBoss'
     Member $rat 'RatRoomCacheState'
+    Member $rat 'RatMechCameraLeaseCore'
     Member $rat 'CanFocusRatMech'
     Member $rat 'ReleaseClientMechCamera'
 )
@@ -168,7 +169,9 @@ public sealed class BossCameraFocusRegression {
     int mySlot=1,myFloor=4,activeZoomLeases=ZoomLeaseBossCombat;
     bool IsClient=true,sessionStarted=true,applicationQuitting,settlementPending,settlementFinalized;
     bool bossHostManualCamera,bossCameraLeaseApplied,clientBossIntro,pastSceneActive,pastSceneLocked,pastSceneViewAcquired;
-    bool clientMechCameraApplied,gateOpen=true,tombstone,duel,transition,parallel;
+    readonly RatMechCameraLeaseCore ratMechCameraLease = new RatMechCameraLeaseCore();
+    bool clientMechCameraApplied { get { return ratMechCameraLease.Applied; } }
+    bool gateOpen=true,tombstone,duel,transition,parallel;
     class ResourcefulRatBossRoomController {} class MetalGearRatRoomController {}
     class ResourcefulRatRewardRoomController {} class ResourcefulRatController {}
     class BulletPastRoomController {} struct PendingRatMouseTrap {}
@@ -202,7 +205,7 @@ public sealed class BossCameraFocusRegression {
         AIActor actor=Spawn(1,rat ? (object)mech : lich);
         CameraController first=gm.MainCameraController;
         if (rat) {
-            ratRoomCacheState.clientMechRoom=room; clientMechCameraApplied=true;
+            ratRoomCacheState.clientMechRoom=room; Check(ratMechCameraLease.TryAcquire(), "initial mech lease");
             ratRoomCacheState.clientRatBossRoomFlags=RatBossRoomWire.FlagMechCameraActive;
             activeZoomLeases=ZoomLeaseRatMech;
         } else {
@@ -240,7 +243,7 @@ public sealed class BossCameraFocusRegression {
             ratRoomCacheState.clientMechDestroyedApplied=true; Off("destroyed room"); ratRoomCacheState.clientMechDestroyedApplied=false; On(head);
             ReleaseClientMechCamera(); second.Expect("immediate mech lease release");
             activeZoomLeases=ZoomLeaseBossCombat; Off("late ordinary frame cannot revive mech");
-            clientMechCameraApplied=true; activeZoomLeases=ZoomLeaseRatMech; On(head);
+            Check(ratMechCameraLease.TryAcquire(), "reacquire mech lease"); activeZoomLeases=ZoomLeaseRatMech; On(head);
         } else {
             foreach (int field in new int[] {10,11,24}) {
                 pastSceneViewFrame.Values[field]=1; Off("pending cinematic "+field);

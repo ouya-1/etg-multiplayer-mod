@@ -3,7 +3,62 @@
 # saves, sockets or game assemblies. Unity, I/O and gameplay services are spies.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 't3/Life/Sources.ps1')
-. (Join-Path $PSScriptRoot 't3/Life/ExitCleanup.ps1')
+# The shared plan owns the source/method inventory. Resolve its legacy field
+# requests to the current owner without editing the shared test helper.
+$originalProjection = (Get-Command New-TestProjection).ScriptBlock
+$lifePlan = & {
+    function New-TestProjection($Index, $MemberIds) {
+        $moved = 'reopenNetworkMenuAfterLeave localSessionLeftNatively coordinatedRestart pendingFoyerRestart pendingStartSeen startLoadTimer followLoadTimer steamJoining teamRoomJoined teamLeaveConfirmUntil clientTeamEntryGranted'.Split(' ')
+        $resolved = foreach ($id in $MemberIds) {
+            if ($id -ceq "F:$owner.steamJoinLobbyTarget") { "F:$owner.networkMenuJoinView" }
+            elseif ($id.StartsWith("F:$owner.") -and $id.Substring(3+$owner.Length) -cin $moved) {
+                'P:' + $id.Substring(2)
+            } else { $id }
+        }
+        & $originalProjection -Index $Index -MemberIds $resolved
+    }
+    . (Join-Path $PSScriptRoot 't3/Life/ExitCleanup.ps1')
+    @{ Product=$product; Authority=$authority }
+}
+$product,$authority = $lifePlan.Product,$lifePlan.Authority
+# Project only exercised owner members; retain their real field state and method bodies.
+function CoreSlice($part, $type, $spec) {
+    $path = Get-LifePath $part
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
+    $decl = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+    if ($decl.Count -ne 1) { throw "Expected exactly one $part.$type" }
+    if (!$spec) { return $decl[0].ToString() }
+    $wanted = $spec.Split(' ')
+    $seen = @()
+    $parts = foreach ($member in $decl[0].Members) {
+        $ids = @($member.Identifier.ValueText) + @($member.Declaration.Variables.Identifier.ValueText)
+        $matched = @($wanted | Where-Object { $_ -cin $ids })
+        if ($matched.Count) { $seen += $matched; $member.ToString() }
+    }
+    foreach ($id in $wanted) { if ($id -cnotin $seen) { throw "Missing $type.$id" } }
+    "private sealed class $type {" + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + [Environment]::NewLine + '}'
+}
+$cores = @(
+    CoreSlice BossFlagProgress CoopPastRewardExitWaitCore 'coopPastExitWaitRoutine DeferIfPending FinishWait'
+    CoreSlice HostCheckpointHandoffCore HostCheckpointHandoffCore 'availableHostCheckpoint activeCheckpointNativeRestore hostContinuationPending ClientHostCheckpoint ContinuingHostCheckpoint DiscardClientCheckpoint RetireSession RetireNativeRestores'
+    CoreSlice FloorArrivalHandoffCore FloorArrivalHandoffCore 'hasPendingRoomSeal QueueRoomSeal DiscardRoomSeal TakeRoomSeal'
+    CoreSlice GunslingerRelay GunslingerRelayPendingCore
+    CoreSlice HostTransportSelectionCore HostTransportSelectionCore 'activeTransportKind Kind SelectUdp'
+    CoreSlice LobbyPanelInputSessionCore LobbyPanelInputSessionCore
+    CoreSlice LobbyRules FoyerLobbyRules 'RuleSameCharacter RuleFriendlyGoopDamage DefaultRules'
+    CoreSlice FoyerLobby LobbyRuleSnapshotCore 'lobbyRules Rules ApplySnapshot'
+    CoreSlice LobbyReadinessCore LobbyReadinessCore 'lobbyDifficultyKnown lobbyDifficulty Difficulty DifficultyKnown ApplyHostEdit ConfirmRestoredRules'
+    CoreSlice IncomeBaselinePersistenceCore IncomeBaselinePersistenceCore 'incomePersistAt PersistAt MakePersistDue'
+    CoreSlice SessionAdmissionTransitionsCore SessionAdmissionTransitionsCore
+    CoreSlice CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore
+    CoreSlice FoyerTeamEntryStateCore FoyerTeamEntryStateCore
+    CoreSlice SessionFloorFollowStateCore SessionFloorFollowStateCore 'localSessionLeftNatively startLoadTimer LeftNatively StartPending StartDelay FollowDelay SilenceNativeLeave ReleaseNativeLeave WaitForStart ScheduleHostStart TickStartDelay ScheduleFollowRetry TickLegacyFollowDelay CancelPendingLoads'
+    CoreSlice NetworkMenuJoinViewCore NetworkMenuJoinViewCore 'connectionFromBrowser steamJoining steamJoinLobbyTarget FromBrowser Joining MarkDirectoryOrigin ClearBrowserOrigin SteamJoinAccepted DirectJoinAccepted ClearSteamJoin'
+    CoreSlice WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore 'wireSessionId WireSessionId BeginHost Leave'
+    CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore 'activeGameplayRun remainingHelloSeconds RunId RequestImmediateHello BindGameplayRun LeaveRun'
+    CoreSlice ClientRecoveryProgressCore ClientRecoveryProgressCore 'clientRecoveryApplied clientRecoveryCompletedEpoch Retire'
+) -join [Environment]::NewLine
 
 $fixture = @'
 using System;
@@ -13,6 +68,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using EtgMultiplayer;
+using EtgMultiplayerPlugin = Stage513;
+using Coroutine = System.Collections.IEnumerator;
 
 public sealed class Stage513
 {
@@ -43,14 +100,39 @@ public sealed class Stage513
     const string Saved = "flush write ";
     const string LocalMenu = "steam:leave-multiplayer unpause menu:ready";
 
-    Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), participantId = Guid.NewGuid(), admissionAttemptId;
-    bool settlementPending, settlementFinalized, hasPendingRoomSeal = true, gunslingerRelayPending = true;
+    readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
+    readonly SessionFloorFollowStateCore sessionFloorFollow = new SessionFloorFollowStateCore();
+    readonly CoordinatedRestartFlagsCore restartFlags = new CoordinatedRestartFlagsCore();
+    readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();
+    readonly WireSessionAdmissionIdentityCore wireAdmission = new WireSessionAdmissionIdentityCore();
+    readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
+    readonly ClientRecoveryProgressCore clientRecoveryProgress = new ClientRecoveryProgressCore();
+    Guid wireSessionId { get { return wireAdmission.WireSessionId; } }
+    Guid runId { get { return runIdentityHello.RunId; } }
+    readonly Guid fixtureRunId = Guid.NewGuid();
+    Guid GameplayRunId() { return fixtureRunId; }
+    Guid participantId = Guid.NewGuid();
+    static class UnityEngine { public static class Mathf { public static float Max(float a, float b) { return Math.Max(a,b); } } }
+    bool connectionFromBrowser { get { return networkMenuJoinView.FromBrowser; } }
+    string steamJoinLobbyTarget { get { return (string)typeof(NetworkMenuJoinViewCore).GetField("steamJoinLobbyTarget",
+        System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(networkMenuJoinView); } }
+    readonly FloorArrivalHandoffCore floorArrival = new FloorArrivalHandoffCore();
+    readonly GunslingerRelayPendingCore relayAckWait = new GunslingerRelayPendingCore();
+    readonly HostTransportSelectionCore hostTransportSelection = new HostTransportSelectionCore();
+    readonly CoopPastRewardExitWaitCore coopPastRewardExitWait = new CoopPastRewardExitWaitCore();
+    readonly LobbyPanelInputSessionCore lobbyPanelInput = new LobbyPanelInputSessionCore();
+    bool gunslingerRelayPending {get{return relayAckWait.IsPending;}}
+    bool settlementPending, settlementFinalized;
     bool isActiveAndEnabled = true, SteamHasLobby, steamBridgeInstalled = true, listenFailed;
-    bool recoveryRuntimeEnabled = true, connectionFromBrowser, browserCreatingRoom, NormalLichParadoxReached;
-    string ipField;
-    float helloTimer;
+    bool recoveryRuntimeEnabled = true, browserCreatingRoom, NormalLichParadoxReached;
+    string ipField { get { return lobbyPanelInput.Address; } }
 
-    TransportKind activeTransportKind = TransportKind.Udp;
+    TransportKind activeTransportKind { get { return hostTransportSelection.Kind; } }
+    // Seed a fake transport kind without creating a native Steam or UDP connection.
+    void SeedTransportKind(TransportKind kind) {
+        typeof(HostTransportSelectionCore).GetField("activeTransportKind",
+            System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(hostTransportSelection,kind);
+    }
     class Peer {
         public PeerHandle handle;
         public int assignedSlot;
@@ -76,11 +158,13 @@ public sealed class Stage513
         GameManager.IsReturningToBreach = Foyer.DoMainMenu = Dungeonator.Dungeon.IsGenerating = false;
         Time.unscaledTime = 10f; Time.realtimeSinceStartup = 0;
         SeedSessionAuthority(started:true, host:host, epoch:12);
-        pendingStartSeen = true;
-        startLoadTimer = followLoadTimer = 1f;
+        wireAdmission.BeginHost(Guid.NewGuid()); runIdentityHello.BindGameplayRun(this);
+        sessionFloorFollow.WaitForStart(); sessionFloorFollow.ScheduleHostStart(false); sessionFloorFollow.TickStartDelay(1f);
+        sessionFloorFollow.ScheduleFollowRetry(); sessionFloorFollow.TickLegacyFollowDelay(.5f);
         var old = Add(7, host ? 1 : 0);
         if (!host) { SetManualPeer(old.handle); SeedSessionAuthority(slot:1); }
-        activeTransport = udpTransport;
+        hostTransportSelection.SelectUdp(this); floorArrival.QueueRoomSeal(); relayAckWait.BeginAckWait();
+        lobbyReadiness.ApplyHostEdit(new RunDifficultyRules {value=4}); lobbyRuleSnapshot.ApplySnapshot(7);
     }
     struct Vector3 { public float x,y,z; public static Vector3 zero; }
     static class Time { public static float unscaledTime, realtimeSinceStartup; public static int frameCount = 1; }
@@ -131,7 +215,7 @@ public sealed class Stage513
         public GameUIRoot notificationController;
         public void DoCustomNotification(string title,string body,object icon,int id) {}
     }
-    IEnumerator coopPastExitWaitRoutine, routine;
+    IEnumerator routine;
     int scheduled;
     IEnumerator StartCoroutine(IEnumerator r) {
         scheduled++;
@@ -149,7 +233,8 @@ public sealed class Stage513
     ClientRecoverySaveResult write = ClientRecoverySaveResult.Durable;
     bool clientRecoveryDirty, incomePersistPending;
     int incomePersistAttempts;
-    float incomePersistAt;
+    readonly IncomeBaselinePersistenceCore incomeBaselinePersistence=new IncomeBaselinePersistenceCore();
+    float incomePersistAt {get{return incomeBaselinePersistence.PersistAt;}}
     string clientRecoveryPath = "active";
     Dictionary<string,object> failedClientRecoveryWrites = new Dictionary<string,object>();
     object incomeRecoveryWrite;
@@ -169,16 +254,16 @@ public sealed class Stage513
     class Inventory { public byte character = 3; }
     class CheckpointPlayer { public Guid identity, host; public byte slot; public Inventory inventory = new Inventory(); }
     class HostCheckpoint { public Guid host; public Dictionary<int,CheckpointPlayer> players = new Dictionary<int,CheckpointPlayer>(); }
-    HostCheckpoint clientHostCheckpoint, continuingHostCheckpoint;
+    class CheckpointNativeRestore {}
+    readonly HostCheckpointHandoffCore checkpointHandoff=new HostCheckpointHandoffCore();
+    HostCheckpoint clientHostCheckpoint {get{return checkpointHandoff.ClientHostCheckpoint;}}
+    HostCheckpoint continuingHostCheckpoint {get{return checkpointHandoff.ContinuingHostCheckpoint;}}
     Stage513 currencyState { get { return this; } } class ClientRecoveryJournal : CheckpointPlayer {} class ClientRecoveryHandshake {}
-    object activeCheckpointNativeRestore, hostCheckpointNativeRestore, clientCheckpointNativeRestore, crestConversation;
-    bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter;
-    bool clientRecoveryApplied, recoverySelectingCharacter;
-    uint clientRecoveryCompletedEpoch;
+    object crestConversation;
     List<int> stateCoalescer = new List<int>(), personalGunSelectSources = new List<int>(), peerFloorMismatchSince = new List<int>();
     List<int> hostCommittedRecoveryJournals = new List<int>(), checkpointNativeRestores = new List<int>();
     List<int> clientJournalRestores = new List<int>(), clientRecoveryCompletions = new List<int>();
-    void ResetClientHostContinuation() { clientHostCheckpoint = null; Mark("recovery"); }
+    void ResetClientHostContinuation() { checkpointHandoff.DiscardClientCheckpoint(); Mark("recovery"); }
     void ClearClientInventoryPreparation() {}
     void ReleaseRecoveryProtection() { Mark("release"); }
     void ClearHostChestCarries() { Mark("chests"); }
@@ -211,15 +296,18 @@ public sealed class Stage513
     void SetRecoveryError(string error) { Mark("recovery-error"); }
 
     const int MaxPeers = 3, PeerTimeout = 8, LobbyReconnectHoldSeconds = 30;
-    struct RunDifficultyRules { public int value; }
-    RunDifficultyRules lobbyDifficulty = new RunDifficultyRules { value = 4 };
-    bool lobbyDifficultyKnown, lobbyReturning;
+    struct RunDifficultyRules { public int value; public static RunDifficultyRules CreateNormal(){return new RunDifficultyRules();} }
+    readonly LobbyReadinessCore lobbyReadiness = new LobbyReadinessCore();
+    readonly LobbyRuleSnapshotCore lobbyRuleSnapshot = new LobbyRuleSnapshotCore();
+    RunDifficultyRules lobbyDifficulty {get{return lobbyReadiness.Difficulty;}}
+    bool lobbyDifficultyKnown {get{return lobbyReadiness.DifficultyKnown;}}
+    bool lobbyReturning;
     uint lobbyEpoch = 2, lobbyRetiredEpoch, lobbyConfigRevision = 6;
-    byte lobbyRules = 7;
+    byte lobbyRules {get{return lobbyRuleSnapshot.Rules;}}
     Dictionary<int,float> lobbyHolds = new Dictionary<int,float>();
     void ResetFoyerLobby() {
         Mark(sessionStarted && sessionEpoch != 0 ? "lobby" : "late-lobby");
-        lobbyEpoch = lobbyRules = 0; lobbyConfigRevision = 0; lobbyDifficulty = new RunDifficultyRules();
+        lobbyEpoch = 0; lobbyRuleSnapshot.ApplySnapshot(0); lobbyConfigRevision = 0; lobbyReadiness.ApplyHostEdit(new RunDifficultyRules());
     }
     void SetSteamRoomJoinable(bool joinable,string why) { Mark(joinable ? "open" : why); }
     void TickGunslingerRelay() {}
@@ -291,7 +379,7 @@ public sealed class Stage513
         }
         foreach (TransportKind kind in new TransportKind[] {TransportKind.Steam, TransportKind.Hybrid, TransportKind.Udp}) {
             p = new Stage513(false);
-            p.activeTransportKind = kind; p.SteamHasLobby = kind == TransportKind.Udp;
+            p.SeedTransportKind(kind); p.SteamHasLobby = kind == TransportKind.Udp;
             p.LeaveMultiplayerToMainMenu(); p.LeaveMultiplayerToMainMenu(); p.HandleRemoteLeave();
             p.Expect("notify before deferred pump " + kind, Saved + "dump " + Sent + "pump pump");
             Check(p.leavingSession && p.localSessionLeftNatively && !p.remoteLeavePending && p.scheduled == 1, "deferred reentry");
@@ -303,7 +391,7 @@ public sealed class Stage513
             p.Expect("preserve deletion decision across delay", "pump " + Local + "delete " + LocalMenu);
         }
         p = new Stage513(false);
-        p.activeTransportKind = TransportKind.Steam; p.isActiveAndEnabled = false;
+        p.SeedTransportKind(TransportKind.Steam); p.isActiveAndEnabled = false;
         p.LeaveMultiplayerToMainMenu();
         p.Expect("inactive component cannot defer", Saved + "dump " + Sent + Local + "delete " + LocalMenu);
     }
@@ -338,7 +426,7 @@ public sealed class Stage513
         for (int i = 0; i < 6; i++) {
             c = new Stage513(false);
             c.HandleRemoteLeave(); c.remoteLeaveRetryAt = 20f;
-            if (i == 0) c.wireSessionId = Guid.NewGuid();
+            if (i == 0) c.wireAdmission.BeginHost(Guid.NewGuid());
             if (i == 1) c.SeedSessionAuthority(epoch:unchecked(c.sessionEpoch + 1));
             if (i == 2) c.SetManualPeer(new PeerHandle { id=8 });
             if (i == 3) c.peers[c.manualPeer] = new Peer { handle=c.manualPeer };
@@ -383,7 +471,7 @@ public sealed class Stage513
 
         foreach (bool host in new bool[] {false,true}) {
             p = new Stage513(host);
-            p.steamJoining = true; p.steamJoinLobbyTarget = "old";
+            p.networkMenuJoinView.SteamJoinAccepted("old");
             Check(p.BeginClientConnection("127.0.0.1:8") && !p.hosting && !p.sessionStarted &&
                 p.manualPeer.id == 8 && p.link == LinkState.Connecting && p.wireSessionId == Guid.Empty &&
                 !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNoticeCore.Text == "" &&
@@ -409,8 +497,8 @@ public sealed class Stage513
         for (int i = 0; i < 3; i++) {
             p = new Stage513(false);
             p.networkMenuView = NetworkMenuView.Connecting;
-            p.steamJoining = p.connectionFromBrowser = i == 1;
-            p.steamJoinLobbyTarget = "old";
+            p.networkMenuJoinView.SteamJoinAccepted("old");
+            if (i == 1) p.networkMenuJoinView.MarkDirectoryOrigin(); else p.networkMenuJoinView.DirectJoinAccepted();
             if (i == 2) p.steamLobby.CurrentLobbyId = "joined";
             p.BackFromNetworkMenu(); p.BackFromNetworkMenu();
             p.Expect("cancel join " + i, Sent + Reset + (i == 0 ? "" : "steam:menu-cancel ") +
@@ -438,7 +526,7 @@ public sealed class Stage513
         Check(p.broadcast.Length == 24 && p.broadcast[4] == 0x83 && p.broadcast[6] == 1 &&
             BitConverter.ToUInt32(p.broadcast,8) == 12 && p.foyerRestartRemaining == 4, "restart control packet and sequence wrap");
         Check(!p.sessionStarted && p.sessionEpoch == 0 && p.hostFloorCounter == 0 && p.myFloor == 0 &&
-            !p.pendingStartSeen && p.followLoadTimer == -1 && p.startLoadTimer == -1 && !p.hasPendingRoomSeal &&
+            !p.pendingStartSeen && p.followLoadTimer == -1 && p.startLoadTimer == -1 && !p.floorArrival.TakeRoomSeal() &&
             !p.coordinatedRestart && !p.enteringFoyerRestart && GameManager.Instance.TargetQuickRestartLevel == 8, "run retired");
         Check(p.hosting && p.wireSessionId == wire && p.peers.Count == 1 && p.participants.Count == 1 &&
             !seat.recoveryRequired && !seat.hostResumeRequired && seat.hostResumeSender == null &&
@@ -504,7 +592,7 @@ public sealed class Stage513
     }
 }
 '@
-$projected = $product.Code + [Environment]::NewLine + $authority.Members
+$projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::NewLine + $authority.Members
 $projected = (Get-LifeRecoveryGate) + [Environment]::NewLine + $projected
 $code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))

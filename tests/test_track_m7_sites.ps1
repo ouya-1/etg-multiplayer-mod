@@ -47,9 +47,23 @@ function Method($partial,$name) {
 }
 $cases = @(
     @('src/Networking/EtgMultiplayerModProtocolIngress.cs',25,22,'HandleWorldPacket TryDownProjectilesAndEconomy'),
-    @('src/Session/EtgMultiplayerSession.cs',20,20,'HandlePacketRange RouteClientSession'),
-    @('src/Gameplay/ItemsAndOther/EtgMultiplayerGoopBaseline.cs',252,252,'HandleGoopChunk DescribeGoopBaseline')
+    @('src/Session/EtgMultiplayerSession.cs',20,16,'HandlePacketRange RouteClientSession'),
+    @('src/Gameplay/ItemsAndOther/EtgMultiplayerGoopBaseline.cs',252,250,'HandleGoopChunk DescribeGoopBaseline')
 )
+# A holder name alone does not preserve the types or defaults of the fields it replaces.
+$layouts=@{
+    'EtgMultiplayer.RosterAnnouncementLedgerCore'=@('private long sessionFullRejections;','private float peerAnnounceTimer;','private uint rosterRevision = 1;','private bool hasRosterRevision;')
+    'EtgMultiplayer.SessionAdmissionTransitionsCore'=@('private bool followingHostLoad;')
+    "$plugin.HeartbeatIdentityAnnouncementCore"=@('private float identityAnnounceTimer;')
+    'EtgMultiplayer.GoopBaselineReceiptCore'=@('private uint hostGoopBaselineId;','private uint clientGoopBaselineNewestId;','private AppliedReceipt? goopBaselineAppliedReceipt;')
+}
+foreach ($t in $layouts.Keys) {
+    $container=(Get-TestMember -Index $index -Id "T:$t").Node
+    $actual=@(DirectFields $container)
+    foreach ($field in $layouts[$t]) {if ($actual -cnotcontains $field) {throw "Lost $t storage: $field"}}
+}
+$receipt=Get-TestMember -Index $index -TypeName 'EtgMultiplayer.GoopBaselineReceiptCore+AppliedReceipt' -Kind Method -Name BuildPacket
+if (($receipt.Node.Body.DescendantTokens().Text -join '') -cne '{returnGoopWire.BuildBaselineApplied(BaselineId,Floor,cells,AggregateHash,revision);}') {throw 'Receipt no longer carries the complete applied packet'}
 $methods = @{}
 $counts = foreach ($row in $cases) {
     $relative,$before,$after,$names = $row
@@ -71,6 +85,24 @@ $counts = foreach ($row in $cases) {
             'private long unwrappedGoopBeginDrops;','private long unwrappedGoopEndDrops;') } |
             ForEach-Object { $_.Replace('private long goopChunkDispatchSeen;', $owner.Source) })
     }
+    if ($relative.EndsWith('/EtgMultiplayerSession.cs')) {
+        $expect=@(foreach ($f in $a) {
+            switch -CaseSensitive ($f) {
+                'private long sessionFullRejections;' {'private readonly RosterAnnouncementLedgerCore rosterAnnouncements = new RosterAnnouncementLedgerCore();'}
+                'private bool followingHostLoad;' {'private readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();'}
+                'private float peerAnnounceTimer;' {}
+                'private float identityAnnounceTimer;' {}
+                'private uint rosterRevision = 1;' {}
+                'private bool hasRosterRevision;' {}
+                default {$f}
+            }
+        })
+    } elseif ($relative.EndsWith('/EtgMultiplayerGoopBaseline.cs')) {
+        $expect=@(foreach ($f in $a) {
+            if ($f -ceq 'private uint hostGoopBaselineId;') {'private readonly GoopBaselineReceiptCore baselineReceipts = new GoopBaselineReceiptCore();'}
+            elseif ($f -cnotin 'private uint clientGoopBaselineNewestId;','private byte[] goopBaselineAppliedReceipt;') {$f}
+        })
+    }
     if ($a.Count -ne $before -or $b.Count -ne $after -or ($b -join '|') -cne ($expect -join '|')) {
         throw "Direct fields changed: $relative $($a.Count)->$($b.Count)"
     }
@@ -86,6 +118,11 @@ $counts = foreach ($row in $cases) {
             } else {
                 $expected = $expected.Replace("$($storage[$i]) ++ ;","goopIngressCounters . $($commands[$i]) ( ) ;")
             }
+        }
+        if ($name -ceq 'HandlePacketRange') {
+            $delay=Get-TestMember -Index $index -TypeName ($plugin+'+PendingDatagramDelayCore') -Kind Method -Name BeginPacket
+            if (($delay.Node.DescendantTokens().Text -join ' ') -cne 'internal void BeginPacket ( out double currentDelay ) { currentDelay = pendingDatagramQueueDelay ; pendingDatagramQueueDelay = 0.0 ; }') { throw 'Datagram delay handoff' }
+            $expected=$expected.Replace('currentDatagramQueueDelay = pendingDatagramQueueDelay ; pendingDatagramQueueDelay = 0.0 ;','pendingDatagramDelay . BeginPacket ( out currentDatagramQueueDelay ) ;')
         }
         if (($methods[$name].DescendantTokens().Text -join ' ') -cne $expected) { throw "Routing or log drift: $name" }
     }
@@ -275,4 +312,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/optimize+'
 $checks = [EtgMultiplayer.M7Probe]::Run()
-"PASS M7 C#5 offline sources=$($index.Sources.Count) direct=$($counts -join ',') net=-3 commands=4 reads=4 externalWrites=0 controls=$($bad.Count) checks=$checks failures=0 hot=10000/0B"
+"PASS M7 C#5 offline sources=$($index.Sources.Count) direct=$($counts -join ',') M7Delta=-3 commands=4 reads=4 externalWrites=0 controls=$($bad.Count) checks=$checks failures=0 hot=10000/0B"

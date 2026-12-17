@@ -39,6 +39,20 @@ foreach ($row in @(
     # F6 originally retained 13 direct summary fields. M3 moved exactly five of those
     # to a separate core held in Registry; do not credit those five to F6.
     $later = 0
+    if ($state -ceq 'ScoreboardState') {
+        # Five display data fields now share one owner; the one-field view
+        # cache is count neutral. Exercise the actual reset callees.
+        $dc=@($plugin.Members|Where-Object {$_.Identifier.Text -ceq 'SettlementDisplayStateCore'})
+        $vc=@($plugin.Members|Where-Object {$_.Identifier.Text -ceq 'SettlementViewCacheCore'})
+        $displayFields=@($dc.Members|Where-Object {$_.Kind() -eq 'FieldDeclaration'})
+        if ($dc.Count -ne 1 -or $vc.Count -ne 1 -or
+            ($displayFields.Declaration.Variables.Identifier.Text -join ',') -cne 'pending,finalized,visible,nativePage,packet'){throw 'display state split'}
+        $later = 4
+        $parts.Add($dc[0].ToString())
+        $view=@($vc.Members|Where-Object {$_.Kind() -eq 'FieldDeclaration' -or $_.Identifier.Text -ceq 'Invalidate'})
+        if ($view.Count -ne 2) {throw 'view reset projection'}
+        $parts.Add('private sealed class SettlementViewCacheCore {' + (($view|ForEach-Object ToString) -join ' ') + '}')
+    }
     if ($state -ceq 'DeathSummaryState') {
         $removed = 'deathSummaryPage','deathSummaryLeftPage','deathSummaryRightPage','deathSummaryBound','deathSummaryScanCount'
         $later = $removed.Count

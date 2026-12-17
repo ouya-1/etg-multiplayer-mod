@@ -54,6 +54,15 @@ foreach ($generation in 409,410) {
         '} static class ContentManifest {'
         Constants $manifest 'HelloFingerprintOffset HelloAttemptOffset HelloCompatibilityOffset HelloSize'
         '} public class Gate {'
+        if ($generation -eq 410) {
+            $owner = Source 'src/Session/EtgMultiplayerWireSessionAdmissionIdentityCore.cs'
+            'private sealed class WireSessionAdmissionIdentityCore {'
+            One $owner '^            private long contentManifestRejections;'
+            One $owner '^            private long protocolMismatchRejects;'
+            foreach ($reject in 'RejectProtocolMismatch','RejectContentManifest') { One $owner ("^            internal void $reject" + '\(\) \{[^}]+\}') }
+            '}'
+            One $id '^        private readonly WireSessionAdmissionIdentityCore wireAdmission = [^;]+;'
+        }
         Constants $id 'MsgHello HelloRequesterBoundBlankAck ProtocolRevision'
         Constants $runtime 'Magic PacketSize MsgSlotAssign'
         Constants $session 'MsgReject RejectReasonProtocol RejectReasonContentManifest HelloBoundVisualPages BoundSessionLayoutMask'

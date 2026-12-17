@@ -165,27 +165,22 @@ public sealed class LocalLifecycle2419
     Guid ParticipantForSlot(int slot) { return slot == 1 ? seat : slot == 0 ? participantId : Guid.Empty; }
     struct Wait { public int Slot; }
     Wait reconnectWait;
-    bool IsClient, hosting = true, sessionStarted = true, settlementPending, settlementFinalized;
-    bool ClientEndingReplayRequired, victorySettlementRequested, personalPauseActive, settlementVisible;
-    bool nativeDeathPageOwnsSettlement, panelOpen, localHeroFinished, localHeroEligible, localGunSoulWaiting;
-    bool localCloneWaiting, localMidRunGhostWaiting, pendingStartSeen, recoveryRuntimeEnabled = true;
+    bool IsClient, hosting = true, sessionStarted = true;
+    bool ClientEndingReplayRequired, personalPauseActive;
+    bool pendingStartSeen, recoveryRuntimeEnabled = true;
     bool clientRecoveryRequired, clientHostResumeRequired, gunSoulWorldRecovering, recoverySavedPreventDamage;
-    bool coopChestMode;
-    byte mySlot, terminalSettlementPhase;
-    byte[] finalSettlementPacket, sent;
-    int hostFloorCounter = 3, myFloor = 3, lastDownSlot, statsRevision, releases, traces;
-    float sinceLastRx, followLoadTimer = -1f, statsTimer;
+    byte mySlot;
+    byte[] sent;
+    int hostFloorCounter = 3, myFloor = 3, releases, traces;
+    float sinceLastRx, followLoadTimer = -1f;
     object gunSoulReset;
-    IEnumerator heroSacrificeRoutine, cookieRevival, chestRevival, bossRevival;
-    PlayerController recoveryProtectedPlayer, heroSacrificePlayer, cookieRevivingPlayer, chestRevivingPlayer, bossRevivingPlayer;
-    RoomHandler ghostDepartureRoom;
-    Body ghostMovementBody;
+    PlayerController recoveryProtectedPlayer;
     List<int> coopSignals = new List<int>(), ghostExploredRooms = new List<int>();
     void BroadcastRunPacket(byte[] packet) { sent = packet; }
     void BeginRevivalTraversalTrace() { traces++; }
     void ReleaseGhostCorpse(int slot) { releases++; }
-    void SetCoopChestMode(bool on) { coopChestMode = on; }
-    bool IsPermanentSecretRoom(RoomHandler room) { return false; }
+    void SetCoopChestMode(bool on) { chestRevivalContext.ChangeMode(on); }
+    static bool IsPermanentSecretRoom(RoomHandler room) { return false; }
     bool RosterAllDead() { return false; }
     PlayerRunStats GetRunStats(int slot) { throw new Exception("Unexpected rescuer"); }
     IEnumerator RunHeroSacrifice(PlayerController p) { throw new Exception("Unexpected hero"); }
@@ -200,10 +195,9 @@ public sealed class LocalLifecycle2419
     void ClearCoopGunHideKey(PlayerController p, string key) {}
     void OnTeleportedPlayerReinitialized(Body body) {}
     void LogBoth(string text) {}
-    uint receivedGhostShotSequence;
-    bool clonePreparationPending;
-    int preparedCloneFloor;
-    byte teamCloneSlot, localCloneSlot;
+    // Inject the same non-default timer and lost native reference, retaining its original ID.
+    void SeedVitalsCountdown(float value) { typeof(LocalRecoveryVitalsCore).GetField("vitalsSendTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(localRecoveryVitals, value); }
+    void LoseProtectedPlayerReference() { typeof(CoopProtectionManager).GetField("coopProtectedPlayer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(coopProtection, null); }
     void ResetBossMetaRewardDedup() {} void CancelLocalClone() {} void ResetSequentialPastQueue() {}
     void ClearGhostMinimapIcons() {} void ResetSettlement() {}
     void ClearBossRevival() {} void ClearChestRevival() {} void ClearCookieRevival() {}
@@ -222,7 +216,7 @@ public sealed class LocalLifecycle2419
         Player.transform.position = new Vector2(3f, 5f);
         var c = new LocalLifecycle2419 { IsClient=true, hosting=false, mySlot=1, participantId=owner };
         c.localVitals.deaths = prior;
-        c.vitalsSendTimer = 1f;
+        c.SeedVitalsCountdown(1f);
         c.DownLocalPlayer(Player);
         return c;
     }
@@ -252,7 +246,7 @@ public sealed class LocalLifecycle2419
         Check(c.localVitals.sequence == 1 && c.localVitals.deaths == 1 && Player.DeathsThisRun == 1, "death once");
         Check(c.vitalsSendTimer == 0f && c.coopProtectedPlayer == Player && Player.healthHaver.PreventAllDamage, "protection");
         Player.transform.position = new Vector2(10f, 11f);
-        c.vitalsSendTimer = .125f;
+        c.SeedVitalsCountdown(.125f);
         c.DownLocalPlayer(Player);
         Check(c.localDownAnchor == new Vector2(3f, 5f) && Player.specRigidbody.resets == 1, "frozen anchor, no native re-entry");
         Check(c.localVitals.sequence == 1 && c.localVitals.deaths == 1 && Player.DeathsThisRun == 1
@@ -313,7 +307,7 @@ public sealed class LocalLifecycle2419
         // real RestoreCoopPlayer must decline; no test double writes localDowned.
         original.specRigidbody.onReset = delegate {
             original.specRigidbody.onReset = null;
-            c.coopProtectedPlayer = null;
+            c.LoseProtectedPlayerReference();
             GameManager.Instance.PrimaryPlayer = null;
         };
         c.HandleCoopLife(h.sent);
@@ -437,7 +431,7 @@ public sealed class LocalLifecycle2419
 
         c = Down();
         c.SetLocalRecoveryStart(2f);
-        c.coopProtectedPlayer = null;
+        c.LoseProtectedPlayerReference();
         GameManager.Instance.PrimaryPlayer = null;
         c.PrepareCoopFloorLoad(4);
         Check(c.localDowned && c.localLifePhase == LifePhaseDowned && c.localRecoveryStart == 0f,
@@ -512,7 +506,7 @@ public sealed class LocalLifecycle2419
         c.SetLocalRecoveryStart(3f);
         c.PrepareCoopFloorLoad(null);
         sample("null-floor");
-        c.coopProtectedPlayer = null;
+        c.LoseProtectedPlayerReference();
         GameManager.Instance.PrimaryPlayer = null;
         c.PrepareCoopFloorLoad(5);
         sample("missing-player");
@@ -536,7 +530,7 @@ public sealed class LocalLifecycle2419
     }
 }
 '@
-$common = $fixture.Replace('/* PRODUCT */', $product)
+$common = $fixture.Replace('/* PRODUCT */', $product.Replace('EtgMultiplayerPlugin', 'LocalLifecycle2419').Replace('SpeculativeRigidbody', 'Body'))
 $options = '/langversion:5','/nowarn:0649,0414'
 Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $prior).Replace('LocalLifecycle2419', 'PriorLifecycle2419')) -CompilerOptions $options
 Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $current) + [Environment]::NewLine + $state) -CompilerOptions $options

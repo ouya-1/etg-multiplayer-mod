@@ -24,6 +24,8 @@ $methods = foreach ($name in 'HandleAuthoredAudioDelivery','FlushAuthoredAudioAc
     if (!$method) { throw "Missing transport method: $name" }
     $method
 }
+$debt = [regex]::Match($transport, '(?ms)^        private sealed class AuthoredAudioBaselineDebtCore\b.*?^        private readonly AuthoredAudioBaselineDebtCore authoredAudioBaselineDebt = [^;]+;')
+if (!$debt.Success) { throw 'Missing authored audio baseline debt owner' }
 $fixture = @'
 namespace EtgMultiplayer {
 using W = AuthoredAudioDeliveryWire;
@@ -38,7 +40,7 @@ internal sealed class AudioEndpoint {
     readonly object authoredAudioDeliveryLease = new object();
     readonly Inbox authoredAudioInbox = new Inbox();
     readonly bool authoredAudioSackEnabled;
-    bool authoredAudioDeliveryNeedsBaseline;
+    // baseline debt owner
     bool IsClient = true;
     const int manualPeer = 1;
     enum SendResult { Sent }
@@ -163,6 +165,7 @@ public static class CumAck2101 {
 }
 }
 '@
+$fixture = $fixture.Replace('// baseline debt owner',$debt.Value)
 $fixture = $fixture.Replace('// transport methods',($methods -join [Environment]::NewLine))
 $fixture = $fixture.Replace('// constants',($constants -join [Environment]::NewLine))
 Add-Type -TypeDefinition ($delivery + [Environment]::NewLine + $fixture) -CompilerOptions '/langversion:5'

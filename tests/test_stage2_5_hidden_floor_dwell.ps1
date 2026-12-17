@@ -50,7 +50,10 @@ $gates
     }
 $edges
     const int MaxPeers=3, hostFloorCounter=1;
-    bool hiddenFloorHadLivingRemote, masteryHiddenFloorTransitionTriggered, hostFloorLoading;
+    $(Extract $mastery '(?m)^        private readonly HiddenFloorTransitionWitnessCore hiddenFloorWitness = [^;]+;')
+    bool hostFloorLoading;
+    bool HadLivingRemote { get { return (bool)typeof(HiddenFloorTransitionWitnessCore)
+        .GetField("hiddenFloorHadLivingRemote",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(hiddenFloorWitness); } }
     bool settlementPending, settlementFinalized, HostResumeRosterPending, hostContinuationPending;
     object hostCheckpointBarrier;
     bool sessionStarted=true;
@@ -159,7 +162,7 @@ $edges
             Check(f.gm.Loaded==null&&f.hiddenFloorCache.trace==12,"below threshold and ordered refresh/wake: "+i);
             f=Setup(i,false);
             f.Tick(durations[i]);
-            Check(f.gm.Loaded==destinations[i]&&f.masteryHiddenFloorTransitionTriggered,"inclusive threshold: "+i);
+            Check(f.gm.Loaded==destinations[i]&&f.hiddenFloorWitness.TransitionTriggered,"inclusive threshold: "+i);
             f=Setup(i,false,2);
             f.Tick(durations[i]/2f);
             Check(f.gm.Loaded==destinations[i],"both same-category entries add in one pass: "+i);
@@ -195,7 +198,7 @@ $edges
         Check(wrong.gm.Loaded==null&&wrong.hiddenFloorEntryDwell.AddSellPit(3,0)==1f,"non-Catacomb pass skips SellPit entirely");
 
         Stage25Dwell gap=Setup(0,false);gap.Tick(.30f);gap.Prime();gap.peers[1]=null;gap.Tick(1f);
-        Check(gap.Empty()&&!gap.hiddenFloorHadLivingRemote,"living to none clears all and drops living flag");
+        Check(gap.Empty()&&!gap.HadLivingRemote,"living to none clears all and drops living flag");
         gap.Put(1,false);gap.Tick(.30f);
         Check(gap.gm.Loaded==null,"first pass after absence has no prior progress");
         gap.peers[1]=null;gap.Tick(1f);
@@ -203,21 +206,21 @@ $edges
 
         for(int i=0;i<7;i++){
             Stage25Dwell f=Setup(0,false);f.Prime();
-            f.hostFloorLoading=i==0;f.masteryHiddenFloorTransitionTriggered=i==1;f.settlementPending=i==2;
+            f.hostFloorLoading=i==0;if(i==1) f.hiddenFloorWitness.MarkTransitionTriggered();f.settlementPending=i==2;
             f.settlementFinalized=i==3;f.HostResumeRosterPending=i==4;f.hostCheckpointBarrier=i==5?new object():null;
             f.hostContinuationPending=i==6;f.Tick(1f);
-            Check(f.Empty()&&f.gm.Loaded==null&&f.hiddenFloorHadLivingRemote
-                && f.masteryHiddenFloorTransitionTriggered==(i==1),"barrier clears timers only: "+i);
+            Check(f.Empty()&&f.gm.Loaded==null&&f.HadLivingRemote
+                && f.hiddenFloorWitness.TransitionTriggered==(i==1),"barrier clears timers only: "+i);
         }
-        Stage25Dwell reset=Setup(0,false);reset.Prime();reset.masteryHiddenFloorTransitionTriggered=true;
-        reset.hiddenFloorHadLivingRemote=true;reset.hiddenFloorCache.trace=12;reset.ClearMasteryTemplates();
-        Check(reset.Empty()&&!reset.masteryHiddenFloorTransitionTriggered&&reset.hiddenFloorHadLivingRemote
+        Stage25Dwell reset=Setup(0,false);reset.Prime();reset.hiddenFloorWitness.MarkTransitionTriggered();
+        reset.hiddenFloorWitness.ObserveLivingRemote();reset.hiddenFloorCache.trace=12;reset.ClearMasteryTemplates();
+        Check(reset.Empty()&&!reset.hiddenFloorWitness.TransitionTriggered&&reset.HadLivingRemote
             &&reset.hiddenFloorCache.trace==12,"template reset clears timers and latch only");
         reset.ownedClientBlinkIterators.Add(1);reset.localMasteryCreditedFloors.Add(2);reset.localForgeClearCreditedFloors.Add(3);
-        reset.Prime();reset.masteryHiddenFloorTransitionTriggered=true;reset.ClearMasteryAndHiddenFloorState();
+        reset.Prime();reset.hiddenFloorWitness.MarkTransitionTriggered();reset.ClearMasteryAndHiddenFloorState();
         Check(reset.ownedClientBlinkIterators.Count==0&&reset.localMasteryCreditedFloors.Count==0
             &&reset.localForgeClearCreditedFloors.Count==0,"full reset clears blink and both credit sets");
-        Check(reset.Empty()&&!reset.masteryHiddenFloorTransitionTriggered&&!reset.hiddenFloorHadLivingRemote
+        Check(reset.Empty()&&!reset.hiddenFloorWitness.TransitionTriggered&&!reset.HadLivingRemote
             &&reset.hiddenFloorCache.trace==0&&reset.sleepingGunslingCache==null&&reset.sleepingGunslingCacheDungeon==null
             &&reset.sleepingGunslingNextEmptyScanAt==0f&&reset.gunCacheClears==1,"full reset also clears discovery caches");
 
@@ -238,6 +241,7 @@ $edges
 }
 }
 $helper
+$(Read-Unit HiddenFloorTransitionWitnessCore)
 "@
 $type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru |
     Where-Object Name -eq 'Stage25Dwell'

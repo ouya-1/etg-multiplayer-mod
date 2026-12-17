@@ -16,6 +16,7 @@ function Member([string]$text, [string]$name) {
 }
 
 $ledger = Source 'DeferredRewardLedger'
+$pickupIdentity = Source 'PickupGrantAndIdentityCore'
 $authority = Source 'MinigameAuthority'
 $pit = Source 'PitSweep'
 $limits = Extract (Source 'MinigameAuthorityWire') '^        public const byte MaxParallelKeys = \d+;\s+public const int MaxParallelRewards = \d+;'
@@ -40,6 +41,7 @@ $code = @"
 using System.Collections.Generic;
 using System.Linq;
 $ledger
+$($pickupIdentity.Substring($pickupIdentity.IndexOf('namespace EtgMultiplayer')))
 
 namespace UnityEngine
 {
@@ -98,7 +100,8 @@ namespace EtgMultiplayer
         Func<DeferredRewardEntry, bool> parallelPunchoutDeliverDelegate;
         Action<string> parallelPunchoutLogDelegate;
         bool IsClient = false, hosting = true, sessionStarted = true;
-        int hostFloorCounter = 7, nextPickupNetId = 1, floorSweepSilentDepth = 0;
+        int hostFloorCounter = 7, floorSweepSilentDepth = 0;
+        readonly PickupGrantAndIdentityCore pickupGrantAndIdentity = new PickupGrantAndIdentityCore();
         Guid participantId = Guid.NewGuid();
         readonly DeferredRewardLedger parallelPunchoutRewardLedger = new DeferredRewardLedger();
         readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();

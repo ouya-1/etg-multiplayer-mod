@@ -32,6 +32,8 @@ if (!$cache.Success) { throw 'Missing ChallengeRoomCacheState' }
 $code = @'
 using System;
 using System.Collections.Generic;
+using System.Reflection;
+using EtgMultiplayer;
 
 public sealed class ChallengeCacheProbe2311
 {
@@ -74,7 +76,10 @@ public sealed class ChallengeCacheProbe2311
         private object localNpcGunslingTarget = null;
         private bool allowDummies = true;
         private sealed class RoomHandler { }
-        private float challengeSnapshotTimer;
+        private readonly ChallengeSnapshotClockCore challengeClock = new ChallengeSnapshotClockCore();
+        private readonly ChallengeRoomEventSequenceCore challengeRoomEventSequence = new ChallengeRoomEventSequenceCore();
+        // No scheduler call here: probe the actual idle clock without advancing it.
+        private float challengeSnapshotTimer { get { return (float)typeof(ChallengeSnapshotClockCore).GetField("challengeSnapshotTimer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(challengeClock); } }
 __CACHE__
         // This probe runs unlocked sessions only; reject unexpected policy calls.
         private bool hasLockedFloorDifficulty = false;
@@ -85,7 +90,10 @@ __CACHE__
         {
             public static bool ShouldAcceptChallengeSnapshot(byte persistent, byte mode) { throw new Exception("locked session"); }
         }
-        private uint challengeWorldEventSequence, challengeOwnerSequence;
+        private static uint Counter(object core, string name)
+        {
+            return (uint)core.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(core);
+        }
         private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups = new Dictionary<int, ChallengeRoomGroup>();
         private readonly List<int> challengeOwnerProfiles = new List<int>();
         private readonly List<int> challengeBossRooms = new List<int>();
@@ -157,7 +165,9 @@ __BROADCAST__
 
             p = Start();
             p.challengeRoomCache.challengeSnapshotWasActive = false;
-            p.challengeSnapshotTimer = 1.5f;
+            p.challengeClock.TickSnapshot(0.25f, false);
+            p.challengeClock.TickSnapshot(0.5f, false);
+            Check(p.challengeSnapshotTimer == 1.5f, "seed idle clock");
             Dungeon next = new Dungeon();
             GameManager.Current.Dungeon = next;
             p.TickNetworkChallengeRooms(0.1f);
@@ -191,14 +201,17 @@ __BROADCAST__
             Check(p.sent.Count == 2, "Terminal None repeated early");
             p.TickNetworkChallengeRooms(1f);
             Check(p.sent.Count == 3 && p.sent[2] == ChallengeModeType.None, "Terminal None did not repeat");
-            p.challengeWorldEventSequence = 7;
-            p.challengeOwnerSequence = 9;
+            for (int i = 0; i < 7; i++) p.challengeRoomEventSequence.NextStoneWave();
+            for (int i = 0; i < 9; i++) p.challengeClock.NextOwnerEvent();
+            Check(Counter(p.challengeRoomEventSequence, "challengeWorldEventSequence") == 7
+                && Counter(p.challengeClock, "challengeOwnerSequence") == 9, "seed clear counters");
             p.challengeRoomCache.challengeProfileTimer = 1.25f;
             p.ClearNetworkChallengeRooms();
             Check(p.challengeRoomCache.challengeSnapshotDungeon == GameManager.Current.Dungeon && p.challengeRoomCache.challengeSnapshotWasActive,
                 "Same-floor clear lost terminal state");
             Check(p.challengeSnapshotTimer == 0f && p.challengeRoomCache.challengeProfileTimer == 0f
-                && p.challengeWorldEventSequence == 0 && p.challengeOwnerSequence == 0, "Clear did not reset counters");
+                && Counter(p.challengeRoomEventSequence, "challengeWorldEventSequence") == 0
+                && Counter(p.challengeClock, "challengeOwnerSequence") == 0, "Clear did not reset counters");
             p.TickNetworkChallengeRooms(0.01f);
             p.TickNetworkChallengeRooms(2f);
             Check(p.sent.Count == 5 && p.sent[3] == ChallengeModeType.None && p.sent[4] == ChallengeModeType.None,
@@ -233,6 +246,10 @@ __BROADCAST__
 }
 '@
 $code = $code.Replace('__CACHE__', $cache.Value).Replace('__TICK__', $tick).Replace('__CLEAR__', $clear).Replace('__BROADCAST__', $broadcast[0].Value)
+foreach ($unit in 'ChallengeSnapshotClockCore','ChallengeRoomEventSequenceCore') {
+    $core = [IO.File]::ReadAllText((Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) "EtgMultiplayer$unit.cs"))
+    $code += [Environment]::NewLine + $core.Substring($core.IndexOf('namespace EtgMultiplayer'))
+}
 $name = 'ChallengeCacheProbe2311_' + [Guid]::NewGuid().ToString('N')
 $code = $code.Replace('ChallengeCacheProbe2311', $name)
 $types = Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5' -PassThru

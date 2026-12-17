@@ -28,6 +28,7 @@ function Get-Members([string]$source, [string[]]$names) {
 $boss = (Read-Source 'EtgMultiplayerBosses.cs').Replace('bossesState.','') # Project to flat fixture fields
 $child = Read-Source 'EtgMultiplayerBossChildren.cs'
 $wire = Read-Source 'EtgMultiplayerBossChildrenWire.cs'
+$lease = Read-Source 'EtgMultiplayerBossRoomViewLeaseCore.cs'
 $members = @(
     Get-Members $boss @('BossFrame', 'CanFocusDragunHead', 'UpdateDragunHeadFocus', 'ClearDragunHeadFocus',
         'TickBossCombatViewLease', 'ReleaseBossCombatViewLease', 'ClearBossCameraLeaseOnDisconnect')
@@ -213,7 +214,9 @@ public sealed class DragunFocusRegression {
     Minigame minigameAuthority = new Minigame();
     GameManager gm = GameManager.Instance;
     bool sessionStarted=true, IsClient=true, gateOpen=true, parallel, tombstone;
-    bool bossCombatViewLeaseApplied, clientBossIntro, pastSceneActive, clientMechCameraApplied;
+    readonly BossRoomViewLeaseCore bossRoomViewLease = new BossRoomViewLeaseCore();
+    bool bossCombatViewLeaseApplied { get { return bossRoomViewLease.CombatViewApplied; } }
+    bool clientBossIntro, pastSceneActive, clientMechCameraApplied;
     bool bossHostLockToRoom=true, bossHostManualCamera, bossCameraLeaseApplied, bossHostPitTilesBlocked;
     bool bossCombatViewSavedLockToRoom, bossCombatViewAppliedLockToRoom;
     bool bossCombatViewSavedFuseBomb, bossCombatViewAppliedFuseBomb, bossCameraLeaseSavedManual;
@@ -377,6 +380,7 @@ public sealed class DragunFocusRegression {
 '@
 $fields = [regex]::Matches($boss, '(?m)^        private \w+ dragunClientHead(?:Focus|Camera|Id)[^;]*;')
 if ($fields.Count -ne 3) { throw 'Missing production focus fields' }
-$source = @($wire, $fixture, ($fields.Value -join "`n"), ($members -join "`n"), '}}') -join "`n"
+$leaseDoubles = 'struct IntVector2 { public static IntVector2 Zero; } class Minimap { public bool TemporarilyPreventMinimap; public void ToggleMinimap(bool on) {} }'
+$source = @($wire, $leaseDoubles, $lease.Substring($lease.IndexOf('namespace EtgMultiplayer')), $fixture, ($fields.Value -join "`n"), ($members -join "`n"), '}}') -join "`n"
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [EtgMultiplayer.DragunFocusRegression]::Run()

@@ -15,6 +15,7 @@ $owner = 'private readonly EtgMultiplayerMirrorShatterCore mirrorShatterCore = n
 $declarations = foreach ($name in $storage) { "private readonly HashSet<MirrorController> $name = new HashSet<MirrorController>();" }
 
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+. (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Read-Class($text, $name) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse)
@@ -66,6 +67,123 @@ $restore = [ordered]@{
     'mirrorShatterCore.Reset();' = (($storage | ForEach-Object { "$_.Clear();" }) -join ([char]10 + '            '))
 }
 $restore[$owner] = $declarations -join ([char]10 + '        ')
+# These are the Phase 2 caller edits unrelated to the mirror transfer. Match both
+# sides exactly; the delegated operations themselves are checked from live source.
+$phase2=@{
+    'EtgMultiplayerEnvMechanisms.cs'=@'
+=
++        private sealed class EmergencyCrateClientSendGateCore
++        {
++            private float clientEmergencyCrateNextSentAt;
++
++            internal bool TryReserve(float x, float y, float now)
++            {
++                if (IsFinite(x) && IsFinite(y) && now >= clientEmergencyCrateNextSentAt)
++                {
++                    clientEmergencyCrateNextSentAt = now + 3f;
++                    return true;
++                }
++                return false;
++            }
++
++            internal void Reset()
++            {
++                clientEmergencyCrateNextSentAt = 0f;
++            }
++        }
++
+@@
+-        private float clientEmergencyCrateNextSentAt;
++        private readonly EmergencyCrateClientSendGateCore emergencyCrateSendGate = new EmergencyCrateClientSendGateCore();
+@@
+-                    TableFlipOrigin? prevChain = __instance.tableChainOrigin;
+-                    __instance.tableChainOrigin = origin;
++                    TableFlipOrigin? prevChain = __instance.tableEffectSources.EnterChain(origin);
+@@
+-            if (IsFinite(pos.x) && IsFinite(pos.y) && now >= plugin.clientEmergencyCrateNextSentAt)
++            if (plugin.emergencyCrateSendGate.TryReserve(pos.x, pos.y, now))
+             {
+-                plugin.clientEmergencyCrateNextSentAt = now + 3f;
+@@
+-                    finally { __instance.tableChainOrigin = prevChain; }
++                    finally { __instance.tableEffectSources.LeaveChain(prevChain); }
+@@
+-                plugin.environmentState.replayingTableFlip = prev;
++                plugin.environmentState.replayQueue.EndTableReplay(prev);
+@@
+-            plugin.environmentState.replayingTableFlip = true;
++            plugin.environmentState.replayQueue.BeginTableReplay();
+'@
+    'EtgMultiplayerEnvironment.cs'=@'
+         private readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
++        private readonly EnvironmentTableReplayCore tableReplay = new EnvironmentTableReplayCore();
+@@
+-            environmentState.environmentIdsDumped = false;
+-            environmentState.environmentKindsRebuiltMask = 0;
+-            environmentState.environmentIdsDumpScratch.Clear();
+-            // R5：新的一层重新热身（截止时间在第一次调用时按当前时刻起算）。
+-            environmentState.environmentIdsWarmPending = true;
+-            environmentState.environmentIdsWarmDeadline = 0f;
+-            environmentState.environmentProbeDumped = false;
++            environmentState.warmup.ResetForFloor(environmentState.environmentIdsDumpScratch);
+@@
+-            if (coopChestMode)
++            if (chestRevivalContext.ChangeMode(false))
+             {
+-                coopChestMode = false;
+@@
+-            environmentState.terminalAudience = 0;
++            environmentState.replayQueue.ClearTerminalAudience();
+@@
+-            environmentState.environmentReplaysThisFrame = 1;
++            environmentState.replayQueue.BeginEnvironmentTick();
+@@
+-            environmentState.replayingTableFlip = false;
+-            environmentState.playerTableFlipSource = null;
+-            environmentState.replayingEnvironment = false;
+-            environmentState.replayingChestFuse = false;
++            environmentState.replayQueue.ClearFloorReplay();
+@@
+-        private const int EnvironmentReplaysPerFrame = 0;
++        internal const int EnvironmentReplaysPerFrame = 0;
+@@
+-            environmentState.pendingHostEnvironmentCount = 0;
+-            environmentState.pendingHostEnvironmentCursor = 0;
++            environmentState.replayQueue.ClearHostQueue();
+@@
+-                    environmentState.tablePushDirty = true;
++                    tableReplay.InvalidatePushSnapshot();
+@@
+-            tableChainOrigin = null;
+-            tableRageSource = null;
++            tableEffectSources.ClearEnvironment();
+@@
+-            environmentState.pendingEnvironmentCursor = environmentState.pendingTableFlipCursor = 0;
++            tableReplay.ResetReplayCursors();
+@@
+-            environmentState.tablePushDirty = false;
++            tableReplay.FinishFloorClear();
+@@
+-            environmentState.tablePushReportTimer = environmentState.hostTablePushTimer = 0f;
++            tableReplay.ResetPushClocks();
+'@
+}
+$audit=New-TestInputIndex -SourceFiles @('EtgMultiplayerEnvironmentState.cs','EtgMultiplayerEnvironmentTableReplayCore.cs','EtgMultiplayerTableRage.cs','EtgMultiplayerChestRevival.cs' | ForEach-Object { $byLeaf.get_Item($_) })
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentReplayQueueCore' @{
+    BeginTableReplay='replayingTableFlip=true;'; EndTableReplay='replayingTableFlip=previous;'; BeginEnvironmentTick='environmentReplaysThisFrame=1;'
+    ClearHostQueue='pendingHostEnvironmentCount=0;pendingHostEnvironmentCursor=0;'; ClearTerminalAudience='terminalAudience=0;'
+    ClearFloorReplay='replayingTableFlip=false;playerTableFlipSource=null;replayingEnvironment=false;replayingChestFuse=false;'
+}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+EnvironmentTableReplayCore' @{
+    InvalidatePushSnapshot='tablePushDirty=true;'; ResetPushClocks='tablePushReportTimer=hostTablePushTimer=0f;'
+    ResetReplayCursors='pendingEnvironmentCursor=pendingTableFlipCursor=0;'; FinishFloorClear='tablePushDirty=false;'
+}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+TableEffectSourceScopeCore' @{
+    EnterChain='TableFlipOrigin? previous=tableChainOrigin;tableChainOrigin=origin;return previous;'
+    LeaveChain='tableChainOrigin=previous;'; ClearEnvironment='tableChainOrigin=null;tableRageSource=null;'
+}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentWarmupCore' @{ResetForFloor='environmentIdsDumped=false;environmentKindsRebuiltMask=0;idsDumpScratch.Clear();environmentIdsWarmPending=true;environmentIdsWarmDeadline=0f;environmentProbeDumped=false;'}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+CoopChestRevivalContextCore' @{ChangeMode='if(coopChestMode==enabled)return false;coopChestMode=enabled;return true;'}
 $before = $after = $sites = 0
 $hooks = foreach ($path in $paths) {
     $old = (git --no-optional-locks -C $root show "$($baseline):$path") -join [char]10
@@ -75,6 +193,8 @@ $hooks = foreach ($path in $paths) {
     $plugin = Read-Class $s 'EtgMultiplayerPlugin'
     $before += Count-Fields (Read-Class $old 'EtgMultiplayerPlugin')
     $after += Count-Fields $plugin
+    $leaf=[IO.Path]::GetFileName($path)
+    if ($phase2.ContainsKey($leaf)) { $s=ConvertFrom-TrackCallerMoves $s $phase2[$leaf] }
     foreach ($key in $restore.Keys) {
         if ($s.Contains($key)) { $sites++; $s = $s.Replace($key, $restore[$key]) }
     }
@@ -84,7 +204,7 @@ $hooks = foreach ($path in $paths) {
         if ($m.Identifier.Text -cin 'MirrorShatterFactoryPrefix','MirrorShatterBreakPostfix','ClientMirrorInteractPrefix','ApplyMirrorInteractTrapPrefix') { $m.ToString() }
     }
 }
-if ($before -ne 8 -or $after -ne 6 -or $sites -ne 9 -or $hooks.Count -ne 4) { throw "M2 inventory: $before -> $after sites=$sites hooks=$($hooks.Count)" }
+if ($before -ne 8 -or $after -ne 7 -or $sites -ne 9 -or $hooks.Count -ne 4) { throw "M2 inventory: $before -> $after sites=$sites hooks=$($hooks.Count)" }
 
 # Fake native callbacks are synchronous so the interaction can re-enter the real factory.
 $fixture = @'
@@ -241,4 +361,4 @@ class EtgMultiplayerPlugin {
 '@
 $types = Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5' -PassThru
 $checks = ($types | Where-Object Name -eq EtgMultiplayerPlugin).GetMethod('Run').Invoke($null,$null)
-"PASS M2 C#5: checks=$checks hooks=4 externalStorageRefs=0 directFields=$before->$after"
+"PASS M2 C#5: checks=$checks hooks=4 externalStorageRefs=0 directFields=$before->$after (M2 -2, table replay owner +1)"

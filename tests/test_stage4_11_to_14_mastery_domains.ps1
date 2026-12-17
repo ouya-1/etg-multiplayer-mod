@@ -47,7 +47,7 @@ foreach($name in 'Relodestone','FortuneFavor'){
 $reloadGuard=$guards.Relodestone
 $fortuneGuard=$guards.FortuneFavor
 $members=@(
-    foreach($name in 'PruneLocalMagazineRackIds','TryReplayMagazineRackTrapPrefix'){Member $hit $name}
+    Member $hit TryReplayMagazineRackTrapPrefix
     Member $room ClientBracketKeyDoEffectFinalizer
     Member $chest ClientLocalGunDepletionChestOpenPrefix
     Member $chest ClientLocalGunDepletionChestOpenFinalizer
@@ -89,16 +89,22 @@ $constants
  sealed class Peer {public int floor;public bool hasPos;}
  static EtgMultiplayerPlugin Instance;
  bool IsClient=true,sessionStarted=true;
- sealed class EnvironmentFixtureState { public bool replayingEnvironment; }
+ $( (MatchOne (Source EnvironmentState) '(?ms)^    internal sealed class EnvironmentReplayQueueCore\s*\{.*?^    \}').Value )
+ internal sealed class FlippableCover {}
+ $( (MatchOne $environment '(?m)^        internal const int EnvironmentReplaysPerFrame = [^;]+;').Value )
+ sealed class EnvironmentFixtureState {
+    $( (MatchOne (Source EnvironmentState) '(?m)^        internal readonly EnvironmentReplayQueueCore replayQueue = [^;]+;').Value )
+    $( (MatchOne (Source EnvironmentState) '(?m)^        internal bool replayingEnvironment \{[^\r\n]+').Value )
+ }
  readonly EnvironmentFixtureState environmentState=new EnvironmentFixtureState();
 $mimicCore
 $mimicField
- int myFloor=1,replayedMagazineRackFloor=int.MinValue,hostFloorCounter=1;
+ $( (MatchOne (Source MagazineRackReplayFloorCore) '(?ms)^    internal sealed class MagazineRackReplayFloorCore\s*\{.*?^    \}').Value )
+ $( (MatchOne $hit '(?m)^        private readonly MagazineRackReplayFloorCore magazineRackReplay = [^;]+;').Value )
+ int myFloor=1,hostFloorCounter=1;
  static int clientProjectileRoomTargetsDepth;
  static GameObject prefab=new GameObject();
  static GameObject ResolveMagazineRackPrefab(){return prefab;}
- readonly HashSet<int> replayedMagazineRackIds=new HashSet<int>();
- readonly Dictionary<int,float> localMagazineRackIds=new Dictionary<int,float>();
  readonly Dictionary<int,int> hostRelodestoneTokens=new Dictionary<int,int>(),hostFortuneFavorTokens=new Dictionary<int,int>();
  readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
 $members
@@ -110,10 +116,10 @@ $members
     var p=Instance=new EtgMultiplayerPlugin();
     var packet=new byte[EnvironmentPacketSize];packet[25]=EnvironmentTrap;
     packet[EnvironmentFlipDirectionOffset]=MagazineRackSpawnTrapAction;BitConverter.GetBytes(7).CopyTo(packet,8);
-    bool ok=false;p.localMagazineRackIds[7]=Time.unscaledTime;
+    bool ok=false;p.magazineRackReplay.RecordLocalUse(7,Time.unscaledTime);
     Check(!TryReplayMagazineRackTrapPrefix(p,packet,ref ok)&&ok&&UnityEngine.Object.Spawned==0,"local echo never instantiates");
     Time.unscaledTime+=16f;prefab=null;
-    Check(!TryReplayMagazineRackTrapPrefix(p,packet,ref ok)&&!ok&&!p.replayedMagazineRackIds.Contains(7),"missing prefab remains retryable");
+    Check(!TryReplayMagazineRackTrapPrefix(p,packet,ref ok)&&!ok&&!p.magazineRackReplay.HasReplayed(7),"missing prefab remains retryable");
     prefab=new GameObject();
     Check(!TryReplayMagazineRackTrapPrefix(p,packet,ref ok)&&ok&&UnityEngine.Object.Spawned==1,"ready replay spawns once");
     Check(!TryReplayMagazineRackTrapPrefix(p,packet,ref ok)&&ok&&UnityEngine.Object.Spawned==1,"duplicate does not spawn");
@@ -175,6 +181,11 @@ if (!$body.Contains('Extract $session sessionEpoch -field')) { throw 'Unexpected
 # Session epoch is driven explicitly as a test boundary; production now owns it in SessionAuthority.
 $body=$body.Replace('Extract $session sessionEpoch -field',"'private uint sessionEpoch;'")
 $body=$body.Replace('private|public','private|public|internal')
+$scopeText=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerCombatHitScopeCore.cs')
+$scope=[regex]::Match($scopeText,'(?ms)^        private sealed class CombatHitScopeCore\s*\{.*?^        \}').Value
+if(!$scope){ throw 'Missing CombatHitScopeCore' }
+$body=$body.Replace('currentHitAck.owner', 'combatHitScope.Ack.owner')
+$body=$body.Replace('    const byte ProtocolRevision',($scope+[char]10+'    readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();'+[char]10+'    const byte ProtocolRevision'))
 # Include the actual moved state declarations in the projection, not stale copies.
 $state=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerActiveEffectsState.cs')
 $state=[regex]::Matches($state,'(?m)^        internal [^;\r\n]+ (?:lifeOrbAckRing|lifeOrbAckCursor|lifeOrbAckEpoch|lifeOrbConfirmDelivered|lifeOrbA2aUnavailable|lifeOrbHookLogs)\b[^;\r\n]*;').Value

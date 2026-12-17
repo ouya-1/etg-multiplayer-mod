@@ -2,6 +2,7 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 . "$root/tools/test_input_index.ps1"
+. (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
 $prefix='src/Gameplay/Combat/EtgMultiplayerBoss'
 $paths=@("$( $prefix )Music.cs", "$( $prefix )SilentIntro.cs")
 $coreFile=Join-Path $root ($prefix+'LocalPlaybackCore.cs')
@@ -62,6 +63,110 @@ foreach($name in $storage){
     $now=Get-TestMember -Index $index -Id "F:$core.$name"
     if($old.Node.ToString() -cne $now.Node.ToString()){throw "Changed $name"}
 }
+# The host publication clock is now independent of the local playback guard.
+# Prove its commands and retain exact order of all old writes and hook callbacks.
+$playback='EtgMultiplayer.BossMusicPlaybackCore'
+$replica=Get-TestMember -Index $index -Id "T:$playback"
+$playFields='bossMusicTrack','bossMusicPlaying','bossMusicNextSendAt','bossMusicVictoryEnding','bossMusicStops','clientBossMusicPlaying'
+if (((Fields $replica.Node) -join ',') -cne ($playFields -join ',')) {throw 'Host playback storage'}
+foreach ($name in $playFields) {
+    $oldField=(Get-TestMember -Index $oldIndex -Id "F:$plugin.$name").Node
+    $nowField=(Get-TestMember -Index $index -Id "F:$playback.$name").Node
+    $was=$oldField.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }
+    $is=$nowField.Declaration.Variables | Where-Object { $_.Identifier.ValueText -ceq $name }
+    if ($nowField.Modifiers.ToString() -cne $oldField.Modifiers.ToString() -or $nowField.Declaration.Type.ToString() -cne $oldField.Declaration.Type.ToString() -or $is.ToString() -cne $was.ToString()) {throw "Publication field/default: $name"}
+}
+Assert-TrackCoreBodies $index $playback @{
+    StartHostTrack='bossMusicTrack=track;bossMusicPlaying=true;'; BeginNativeStop='bossMusicVictoryEnding=victory;bossMusicPlaying=false;bossMusicTrack="";'
+    PublishHostStop='bossMusicStops++;RequestImmediateSend();'; RequestImmediateSend='bossMusicNextSendAt=0f;'
+    TryScheduleSend='if(now<bossMusicNextSendAt)return false;bossMusicNextSendAt=now+(bossMusicPlaying?0.5f:2f);return true;'
+    AcceptClientFrame='clientBossMusicPlaying=state==BossMusicWire.Playing;'; StopClient='clientBossMusicPlaying=false;'
+    ClearHostTrack='bossMusicTrack="";bossMusicPlaying=false;'; ClearHostCounters='bossMusicNextSendAt=0f;bossMusicStops=0;'; ClearHostEnding='bossMusicVictoryEnding=false;'
+}
+foreach ($pair in @(@('Track','bossMusicTrack'),@('Playing','bossMusicPlaying'),@('ClientPlaying','clientBossMusicPlaying'),@('VictoryEnding','bossMusicVictoryEnding'),@('Stops','bossMusicStops'))) {
+    $query=Get-TestMember -Index $index -Id "P:$playback.$($pair[0])"
+    if (($query.Node.AccessorList.DescendantTokens().Text -join '') -cne "{get{return$($pair[1]);}}") {throw $pair[0]}
+}
+$publicationMoves=@'
+-        private string bossMusicTrack = "";
+-        private bool bossMusicPlaying;
++        private readonly BossMusicPlaybackCore bossMusicPlayback = new BossMusicPlaybackCore();
++        private string bossMusicTrack { get { return bossMusicPlayback.Track; } }
++        private bool bossMusicPlaying { get { return bossMusicPlayback.Playing; } }
++        private bool clientBossMusicPlaying { get { return bossMusicPlayback.ClientPlaying; } }
+@@
+-            plugin.bossMusicVictoryEnding = __instance != null && (bool)BossMusicVictoryStateField
+-                .GetValue(__instance);
+-            plugin.bossMusicPlaying = false;
+-            plugin.bossMusicTrack = "";
++            plugin.bossMusicPlayback.BeginNativeStop(__instance != null && (bool)BossMusicVictoryStateField
++                .GetValue(__instance));
+             plugin.bossLocalPlayback.Stop();
+-            plugin.bossMusicStops++;
+-            plugin.bossMusicNextSendAt = 0f;
+-            plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicStops);
++            plugin.bossMusicPlayback.PublishHostStop();
++            plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicPlayback.Stops);
+@@
+-        private float bossMusicNextSendAt;
+         private string clientBossMusicTrack = "";
+-        private bool clientBossMusicPlaying;
+         private readonly EtgMultiplayerBossLocalPlaybackCore bossLocalPlayback = new EtgMultiplayerBossLocalPlaybackCore();
+-        private int bossMusicStarts, bossMusicStops, bossMusicClientApplies;
+-        private bool bossMusicVictoryEnding;
++        private int bossMusicStarts, bossMusicClientApplies;
+@@
+-                plugin.bossMusicVictoryEnding = false;
+-                plugin.bossMusicPlaying = false;
+-                plugin.bossMusicTrack = "";
+-                plugin.bossMusicStops++;
+-                plugin.bossMusicNextSendAt = 0f;
+-                plugin.LogBoth("boss music host silent-ended stops=" + plugin.bossMusicStops);
++                plugin.bossMusicPlayback.BeginNativeStop(false);
++                plugin.bossMusicPlayback.PublishHostStop();
++                plugin.LogBoth("boss music host silent-ended stops=" + plugin.bossMusicPlayback.Stops);
+@@
+-            if (now < bossMusicNextSendAt) return;
+             // Current state, re-published: late joiners and dropped datagrams converge on the same
+             // track without replaying old start events.
+-            bossMusicNextSendAt = now + (bossMusicPlaying ? 0.5f : 2f);
++            if (!bossMusicPlayback.TryScheduleSend(now)) return;
+@@
+-            plugin.bossMusicTrack = DragunTwoTrack;
+-            plugin.bossMusicPlaying = true;
++            plugin.bossMusicPlayback.StartHostTrack(DragunTwoTrack);
+             plugin.bossMusicDragunTwo = true;
+             plugin.bossMusicStarts++;
+-            plugin.bossMusicNextSendAt = 0f;
++            plugin.bossMusicPlayback.RequestImmediateSend();
+@@
+-            bossMusicNextSendAt = 0f;
+-            bossMusicStarts = bossMusicStops = 0;
+-            bossMusicVictoryEnding = false;
++            bossMusicPlayback.ClearHostCounters();
++            bossMusicStarts = 0;
++            bossMusicPlayback.ClearHostEnding();
+@@
+-                bossMusicRoomX, bossMusicRoomY, bossMusicTrack, ProtocolRevision, bossMusicVictoryEnding,
++                bossMusicRoomX, bossMusicRoomY, bossMusicTrack, ProtocolRevision, bossMusicPlayback.VictoryEnding,
+@@
+-            bossMusicTrack = bossMusicString;
+-            bossMusicPlaying = true;
++            bossMusicPlayback.StartHostTrack(bossMusicString);
+@@
+-            clientBossMusicPlaying = packet[5] == BossMusicWire.Playing;
++            bossMusicPlayback.AcceptClientFrame(packet[5]);
+@@
+-            bossMusicNextSendAt = 0f;   // publish immediately on the next tick
++            bossMusicPlayback.RequestImmediateSend();
+@@
+-            bossMusicTrack = "";
+-            bossMusicPlaying = false;
++            bossMusicPlayback.ClearHostTrack();
+@@
+-            clientBossMusicPlaying = false;
++            bossMusicPlayback.StopClient();
+'@
 $slices=foreach($j in 0,1){
     $path=$allowed[$j]
     $tree=$index.Compilation.SyntaxTrees|Where-Object FilePath -eq $path
@@ -71,11 +176,14 @@ $slices=foreach($j in 0,1){
     $before=@(Fields $oldType)
     $after=@(Fields $type)
     $expected=foreach($name in $before){
-        if($name -ceq 'bossMusicApplying'){'bossLocalPlayback'}elseif($name -cnotin $storage){$name}
+        if($name -ceq 'bossMusicApplying'){'bossLocalPlayback'}
+        elseif($name -ceq 'bossMusicTrack'){'bossMusicPlayback'}
+        elseif($name -cnotin $storage -and $name -cnotin $playFields){$name}
     }
-    if($before.Count -ne @(24,5)[$j] -or $after.Count -ne @(19,5)[$j] -or ($after -join ',') -cne ($expected -join ',')){throw "Field inventory $path"}
+    if($before.Count -ne @(24,5)[$j] -or $after.Count -ne @(14,5)[$j] -or ($after -join ',') -cne ($expected -join ',')){throw "Field inventory $path"}
     # Inverse projection: retain every other member and branch byte-for-byte.
     $s=$tree.ToString().Replace([string][char]13,'').TrimEnd()
+    if(!$j){$s=ConvertFrom-TrackCallerMoves $s $publicationMoves}
     $lf=[string][char]10
     $p=@('plugin.','')[$j]
     $pad=@('                ','                        ')[$j]
@@ -92,7 +200,7 @@ $slices=foreach($j in 0,1){
     if($s -cne $oldTree.ToString().TrimEnd()){throw "Unexpected edits: $path"}
     foreach($n in $type.Members){
         if(($n -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $n.Modifiers.ToString() -notmatch '\b(static|const)\b') -or
-           $n.Identifier.Text -cin 'BossMusicState','BossSilentIntroTailState','PublishHostBossMusic','BossMusicSwitchedPostfix','BossMusicEndedPostfix','ClearBossMusicState','AdoptSilentBossRoomOnHostJoin','ReleaseAdoptedSilentBossRoom','ParallelPunchoutMusicAction','EvaluateParallelPunchoutMusicControl'){
+           $n.Identifier.Text -cin 'bossMusicTrack','bossMusicPlaying','clientBossMusicPlaying','BossMusicState','BossSilentIntroTailState','PublishHostBossMusic','BossMusicSwitchedPostfix','BossMusicEndedPostfix','ClearBossMusicState','AdoptSilentBossRoomOnHostJoin','ReleaseAdoptedSilentBossRoom','ParallelPunchoutMusicAction','EvaluateParallelPunchoutMusicControl'){
             $n.ToString()
         }
     }
@@ -101,7 +209,8 @@ $fixture=@'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-'@ + [char]10 + [IO.File]::ReadAllText($coreFile) + [char]10 + @'
+'@ + [char]10 + [IO.File]::ReadAllText($coreFile) + [char]10 + [IO.File]::ReadAllText($replica.Path) + [char]10 +
+    'namespace EtgMultiplayer { static class BossMusicWire { '+(Get-TestMember -Index $index -Id 'F:EtgMultiplayer.BossMusicWire.Playing').Source+' } }' + [char]10 + @'
 namespace EtgMultiplayer {
 class EtgMultiplayerPlugin {
     public class GameObject { public AIActor actor; public T GetComponent<T>() where T:class {return actor as T;} }
@@ -172,4 +281,4 @@ class EtgMultiplayerPlugin {
 '@
 $types=Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0' -PassThru
 $checks=($types|Where-Object Name -eq EtgMultiplayerPlugin).GetMethod('Run').Invoke($null,$null)
-"PASS M4: BossMusic 24->19 SilentIntro 5->5 (-5); external writes=0 src=$($index.Sources.Count) negatives=$($negatives.Count) C#5 checks=$checks"
+"PASS M4: BossMusic 24->14 SilentIntro 5->5 (M4 -5, playback -5); external writes=0 src=$($index.Sources.Count) negatives=$($negatives.Count) C#5 checks=$checks"

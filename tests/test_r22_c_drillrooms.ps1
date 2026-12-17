@@ -770,6 +770,27 @@ $request = if ($Baseline) {
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.DrillRequestCore').Source +
     (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.drillRequest').Source
 }
+if (!$Baseline) {
+    $code += Slice $drill 'internal sealed class DrillRoomSentSequenceCore' 'public partial class EtgMultiplayerPlugin'
+    $teleporter = Source TeleporterEye
+    $code = $code.Replace('ClientJournalRestore pendingTeleporterJournalPosition;',
+        (Slice $teleporter 'private readonly DeferredTeleporterJournalPositionCore' 'internal void DeferCompleted(') + '}' +
+        'class ClientJournalRestore { public Snapshot snapshot; public TeleporterPositionTicket teleporterTicket; public ClientJournalRestore(TeleporterPositionTicket ticket){teleporterTicket=ticket;snapshot=new Snapshot{position=ticket.snapshot.position};} }')
+    # Keep the scheduler observable without accessing the core's private coroutine.
+    $code = $code.Replace('void StartCoroutine(IEnumerator task){task.MoveNext();}',
+        'IEnumerator lastScheduled; void StartCoroutine(IEnumerator task){lastScheduled=task;task.MoveNext();}').
+        Replace('p.gunSoulWorldRecoveryRoutine','p.lastScheduled').Replace('p.gunSoulWorldHistoryApplied','p.GunSoulWorldRecoveryRevision').
+        Replace('gunSoulWorldRecovering=CheckpointLocalBlocked=true;','gunSoulWorldProgress.BeginClientRecovery(IsClient);CheckpointLocalBlocked=true;')
+    $progress = Source GunSoulWorldReplayProgressCore
+    $code += ((Slice $progress 'private sealed class GunSoulWorldReplayProgressCore' 'internal void ResumePendingLive(') +
+        (Slice $progress 'internal void ReceiveFrame(' 'internal void CompleteRecovery(') + '}').Replace('EtgMultiplayerPlugin plugin','Client plugin')
+    $reset = Source GunSoulResetOwnershipCore
+    $code = $code.Replace('uint ack,gunSoulCompletedSequence;', 'uint ack; uint gunSoulCompletedSequence {get{return gunSoulResetOwnership.gunSoulCompletedSequence;}}').
+        Replace('GunSoulResetPlan gunSoulReset;', 'GunSoulResetPlan gunSoulReset {get{return gunSoulResetOwnership.gunSoulReset;}}').
+        Replace('Client() {','Client() {gunSoulResetOwnership=new ResetOwner(this);')
+    $code += 'readonly ResetOwner gunSoulResetOwnership; class ResetOwner { internal GunSoulResetPlan gunSoulReset; internal uint gunSoulCompletedSequence; readonly Client owner; internal ResetOwner(Client owner){this.owner=owner;} void GunSoulResetRooms(object ignored){owner.GunSoulResetRooms(ignored);}'
+    $code += (Slice $reset 'internal IEnumerator ReplayGunSoulWorldHistory(' 'internal static bool GunSoulRoomShouldReset(').Replace('EtgMultiplayerPlugin plugin','Client plugin') + '}'
+}
 $code = $code.Replace('__DRILL_REQUEST__',$request)
 $code = $code.Replace('__GATE__',(Slice $reconnect 'uint? topologyCut = GunSoulWorldRecoveryTopologyCut;' 'bool worldReady = floorReady'))
 $code += Slice $drill 'private sealed class DrillTransitionContext' 'private sealed class DrillTransitionIterator'

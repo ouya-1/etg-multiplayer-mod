@@ -39,6 +39,9 @@ $inputs = 'Blanks','Protocol','ReliableStream','EffectProfiles' | ForEach-Object
 $inputs += Source PoseBufferSlot
 $inputs += Source EffectAttributionState
 $inputs += Source EnvironmentAttributionCore
+$inputs += Source WireSessionAdmissionIdentityCore
+$inputs += Source SessionAdmissionTransitionsCore
+$inputs += Source EnemyReplicaRecoveryCore
 $fixture = Part R7 'using System;' 'private void SendWorldPacket('
 $fixture = $fixture.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
     Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
@@ -46,6 +49,20 @@ $fixture = $fixture.Replace('__ORIGIN__',(Part TableRage 'public struct TableFli
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
     Replace('__PACKET_MEMBERS__',$gates.Members).
     Replace('byte revision = data[offset + 7];','byte revision = data[offset + 7], count = data[offset + 6];')
+# R7 provides the native stand-ins; project the product replay/freeze owners for both fixture layouts.
+$replay = 'internal sealed class EnvironmentReplayQueueCore { ' +
+    (Part EnvironmentState 'private bool replayingTableFlip;' 'private FlippableCover playerTableFlipSource;') +
+    (Part EnvironmentState 'internal bool ReplayingTableFlip {' 'internal FlippableCover PlayerTableFlipSource {') +
+    (Part EnvironmentState 'internal void BeginTableReplay()' 'internal void BeginTrapReplay()') + '}'
+$freeze = Part FreezeHits 'internal sealed class FreezeHitAttributionSlotCore' 'public partial class EtgMultiplayerPlugin'
+if ($fixture.Contains('__REPLAY_CORE__')) {
+    $fixture = $fixture.Replace('__REPLAY_CORE__',$replay).Replace('__FREEZE_CORE__',$freeze)
+} else {
+    $fixture = $fixture.Replace('internal bool replayingTableFlip;', 'internal readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore(); internal bool replayingTableFlip { get { return replayQueue.ReplayingTableFlip; } }')
+    $fixture += $replay + $freeze + 'private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();'
+}
+$fixture = $fixture.Replace('private Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();',
+    'private Guid participantId = Guid.NewGuid(); private readonly WireSessionAdmissionIdentityCore wireAdmission = new WireSessionAdmissionIdentityCore(); private Guid wireSessionId { get { return wireAdmission.WireSessionId; } } private EtgMultiplayerPlugin() { wireAdmission.BeginHost(Guid.NewGuid()); }')
 $fixture += Part R7 'private static int checks;' 'private byte[] Packet('
 $fixture += Part Identity 'private bool AcceptWireSession(' '// The incarnation of this process'
 $fixture += Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
@@ -62,7 +79,9 @@ $fixture += @'
         private readonly OriginBindingTable originBindings = new OriginBindingTable();
         private Guid localIncarnationId;
         private uint connectionNonce;
-        private bool clientTeamEntryGranted;
+        private readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
+        private readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();
+        private long worldPacketsDroppedNoSession { get { return enemyReplicaRecovery.NoSessionDrops; } }
         private const int PacketSize = 24;
         private Guid ReadParticipantId(byte[] p, int at) { return EnvelopeCodec.ReadGuid(p,at); }
         private void RotateLocalIncarnation(string reason) {}
@@ -94,7 +113,7 @@ $fixture += @'
         private class EnemyChildAnimatorWire : Inert {}
         private class EnemyChildAnimationWire : Inert {}
         private class EnemyChildPoseWire : Inert {}
-        private long worldPacketsDroppedNoSession, envelopeSessionRejects, envChunkEpochRejectsEver,
+        private long envelopeSessionRejects, envChunkEpochRejectsEver,
             envBeginEpochRejectsEver, envEndEpochRejectsEver, envDeathEpochRejectsEver,
             envRemoveEpochRejectsEver, envSessionGoopOpRejects, wireSessionRejects, envChunkWireRejectsEver,
             envBeginWireRejectsEver, envEndWireRejectsEver, envelopeFloorRejects, envFloorRejectsChunk,
@@ -226,7 +245,7 @@ $fixture += @'
                 "retry lost the new request");
             h.Receive(c.sent[2],p.handle);
             byte[] nowAccepted = h.Ack(1);
-            h.currentEnvelopeBinding = Old; // intervening traffic must not label a deferred execution
+            h.worldReplayOrigin.AdmitWorldEnvelope(Old); // intervening traffic must not label a deferred execution
             h.TickDeferredBlanks();
             byte[] nowExecuted = h.Ack(2);
             Shape(nowAccepted,New,1,0); Shape(nowExecuted,New,2,0);
@@ -297,7 +316,7 @@ $fixture += @'
 '@
 $fixture = $fixture.Replace('__ASSIGN__',$slot)
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$work = Join-Path $repo ('.r9b-' + [Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('.r9b-' + [Guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'Fixture.cs'
 $exe = Join-Path $work 'Fixture.exe'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP

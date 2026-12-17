@@ -63,6 +63,31 @@ function Remaining($node,$omit) {
         $m.ToString()
     }
 }
+# The legacy census compares entire members, including unrelated P2 call sites.
+# Reverse only the *pinned* migration hunks in memory after matching every new
+# line and its context exactly. Never derive a delta from the working tree.
+# This projection is for historical comparisons only; compile the live members.
+function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
+    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 380f8a1a 57ca09e67 -- $path)
+    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned P2 migration: $path" }
+    $lines = [Collections.Generic.List[string]]::new([string[]]($live.Replace("`r",'') -split "`n"))
+    for ($i = $patch.Count - 1; $i -ge 0; --$i) {
+        if ($patch[$i] -cnotmatch '^@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@') { continue }
+        $start = [int]$Matches[2] - 1
+        $count = if ($Matches[3]) { [int]$Matches[3] } else { 1 }
+        $old = [Collections.Generic.List[string]]::new()
+        $now = [Collections.Generic.List[string]]::new()
+        for ($j = $i + 1; $j -lt $patch.Count -and !$patch[$j].StartsWith('@@'); ++$j) {
+            $line = $patch[$j]
+            if ($line.StartsWith(' ') -or $line.StartsWith('-')) { $old.Add($line.Substring(1)) }
+            if ($line.StartsWith(' ') -or $line.StartsWith('+')) { $now.Add($line.Substring(1)) }
+        }
+        if ($now.Count -ne $count -or $start -lt 0 -or $start + $count -gt $lines.Count -or
+            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed P2 migration at line $($start+1)" }
+        $lines.RemoveRange($start,$count); $lines.InsertRange($start,$old)
+    }
+    $lines -join "`n"
+}
 $parts = @()
 $checks = @()
 $before = $after = $current = $moved = $owners = 0
@@ -72,7 +97,16 @@ foreach ($name in $spec.Keys) {
     if ($LASTEXITCODE) { throw "Missing baseline $file" }
     $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).ReplaceLineEndings([string][char]10)
     $old = Plugin $oldText
-    $new = Plugin $text
+    $live = Plugin $text
+    $liveFields = @(Fields $live)
+    $physical = @(3,31,46,3,3,3,5,1,1,1,21)[$owners]
+    if ($liveFields.Count -ne $physical) { throw "$name P2 physical field count" }
+    $comparison = $text
+    if ($name -cin 'KeyOptions','Menu','FoyerLobby','LayoutBarrier','GenerationAuthority') {
+        $rel = [IO.Path]::GetRelativePath($root,(Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace('\','/')
+        $comparison = Get-PreP2View $root $rel $text
+    }
+    $new = Plugin $comparison
     $actual = @(Fields $new)
     $current += $actual.Count
     if ($name -ceq 'GenerationAuthority') {
@@ -89,7 +123,7 @@ foreach ($name in $spec.Keys) {
             'hostLayoutStamp.Epoch' = 'hostDungeonLayoutEpoch'
             'hostLayoutStamp.Seed' = 'hostDungeonLayoutSeed'
         }
-        $projected = $text
+        $projected = $comparison
         foreach ($site in $sites.Keys) {
             $at = $projected.IndexOf($site, [StringComparison]::Ordinal)
             if ($at -lt 0 -or $at -ne $projected.LastIndexOf($site, [StringComparison]::Ordinal)) { throw "Expected one site: $site" }
@@ -128,15 +162,22 @@ foreach ($name in $spec.Keys) {
     $right = (Remaining $new @($owner)) -join '|'
     $qualified = $left -creplace ('\b('+($wanted -join '|')+')\b'),($owner+'.$1')
     if ($right -cne $qualified) { throw "$name non-state change" }
-    $parts += $state[0].ToString(),$ref[0].Field.ToString()
+    # These K3 holders did not move again. Project and exercise the current
+    # holders and the current production methods, not their historical views.
+    $liveState = @($live.Members.Where({$_.Identifier.ValueText -ceq $type}))
+    $liveRef = @($liveFields.Where({$_.Name -ceq $owner}))
+    if ($liveState.Count -ne 1 -or $liveRef.Count -ne 1 -or $liveState[0].ToString() -cne $state[0].ToString() -or
+        $liveRef[0].Field.ToString() -cne $ref[0].Field.ToString()) { throw "$name live K3 holder" }
+    $new = $live
+    $parts += $liveState[0].ToString(),$liveRef[0].Field.ToString()
     $checks += "Check(!Object.ReferenceEquals(a.$owner,b.$owner));"
     switch ($name) {
         Menu {
             if (@((Member $new 'BeginMenuJoining') -split '\bjoinClock\b').Count -ne 3 -or
                 @((Member $new 'TickNativeNetworkMenu') -split '\bjoinClock\b').Count -ne 10 -or
-                $b.Name -cnotcontains 'joinClock') { throw 'J3 joinClock' }
+                $liveFields.Name -cnotcontains 'joinClock') { throw 'J3 joinClock' }
         }
-        FoyerLobby { if ($b.Name -cnotcontains 'foyerLobbyPanel') { throw 'foyer panel' } }
+        FoyerLobby { if ($liveFields.Name -cnotcontains 'foyerLobbyPanel') { throw 'foyer panel' } }
         GenerationTrace {
             foreach ($id in 'NativeGenerationStep','NativeGenerationRecord','ClearNativeGenerationTrace') {
                 $parts += Member $new $id
@@ -173,7 +214,7 @@ foreach ($name in $spec.Keys) {
         }
     }
     $before += $a.Count; $after += $b.Count; $moved += $items.Count; $owners++
-    Write-Host "$name $($a.Count) -> $($b.Count) (current $($actual.Count))"
+    Write-Host "$name $($a.Count) -> $($b.Count) (P2 physical $($liveFields.Count))"
 }
 if ($before -ne 191 -or $after -ne 140 -or $moved -ne 62 -or $owners -ne 11) { throw 'K3 totals' }
 if ($current -ne 139) { throw 'K3 + C2 totals' }
@@ -277,4 +318,4 @@ public class EtgMultiplayerPlugin {
 $fixture = $fixture.Replace('// MEMBERS',($parts -join [char]10)).Replace('// OWNERS',($checks -join [char]10))
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 [EtgMultiplayerPlugin]::RunK3()
-Write-Host "K3 PASS 191 -> 140 ($current after C2); 62 moved, 11 owners; C# 5 isolation, resets, iterator and wire anchors"
+Write-Host "K3 PASS 191 -> 140 ($current after C2; 118 physical after P2); 62 moved, 11 owners; C# 5 isolation, resets, iterator and wire anchors"

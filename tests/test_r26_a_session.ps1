@@ -31,7 +31,7 @@ using Mod=EtgMultiplayer.EtgMultiplayerPlugin;
 namespace UnityEngine {
     public static class Time {public static float unscaledTime; public static int frameCount;}
     public struct Vector2 {
-        public float x,y; public Vector2(float a,float b){x=a;y=b;}
+        public float x,y; public Vector2 XY(){return this;} public Vector2(float a,float b){x=a;y=b;}
         public float sqrMagnitude{get{return x*x+y*y;}} public float magnitude{get{return (float)Math.Sqrt(sqrMagnitude);}}
         public static Vector2 operator -(Vector2 a,Vector2 b){return new Vector2(a.x-b.x,a.y-b.y);}
         public static Vector2 operator /(Vector2 a,float b){return new Vector2(a.x/b,a.y/b);}
@@ -46,6 +46,7 @@ namespace UnityEngine {
     public static class Mathf{public static int FloorToInt(float v){return (int)v;} public static float Max(float a,float b){return Math.Max(a,b);}}
 }
 namespace Dungeonator {
+    public class RoomHandler {}
     public enum CellType { FLOOR }
     public class DungeonData{
         public CellType type;
@@ -66,7 +67,7 @@ namespace EtgMultiplayer {
         public World Dungeon=new World(); public PlayerController PrimaryPlayer=new PlayerController();
     }
     class Health {
-        public bool IsDead; public bool IsAlive=true; public float Armor,healed;
+        public bool PreventAllDamage, IsDead; public bool IsAlive=true; public float Armor,healed;
         public void ApplyHealing(float n){healed+=n;}
         public float GetCurrentHealth(){return 2;} public float GetMaxHealth(){return 3;}
     }
@@ -106,12 +107,14 @@ namespace EtgMultiplayer {
         const byte RecoveryKindNpcHost=4;const ushort NpcHostJournalFormat=2;
         static Mod Instance;
         bool IsClient=true,hosting,sessionStarted=true,TransportReady=true,HasManualPeer=true,verboseLogs;
-        bool clientTeamEntryGranted,clientHostResumeRequired,clientRecoveryApplied;
+        class PendingEnemyHit {}
+        class GunSoulResetWire { public class Frame { public uint sequence; public byte members; } }
         bool recoveryRuntimeEnabled=true,clientRecoveryCompletionActive,clientHostResumeApplied,clientHostResumePrepared;
-        bool clientRecoveryInventoryPrepared,settlementFinalized,localDowned,localCloneWaiting,localMidRunGhostWaiting,clientHotJoinWarpPending;
-        uint clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch,localOriginBinding=10,sessionEpoch=5,lastRosterEpoch=5,lastRosterRevision=1;
-        bool hasRosterRevision;int myFloor=4,lastFollowedFloor=4,hostFloorCounter=4;byte mySlot=1;
-        float recoveryHandshakeTimer;
+        bool clientRecoveryInventoryPrepared,settlementFinalized,localDowned,localCloneWaiting,localMidRunGhostWaiting;
+        uint clientHostResumeCompletedEpoch,localOriginBinding=10,sessionEpoch=5,lastRosterEpoch=5,lastRosterRevision=1;
+        int myFloor=4,lastFollowedFloor=4,hostFloorCounter=4;byte mySlot=1;
+        byte[] PendingHandshake { get { return (byte[])typeof(ClientRecoveryProgressCore).GetField("pendingRecoveryHandshakePacket", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(clientRecoveryProgress); } }
+        byte[] lastActiveItemRequestPacket { get { return (byte[])typeof(ActiveUseLedgerCore).GetField("lastActiveItemRequestPacket", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(activeUseLedger); } }
         Guid participantId=Guid.NewGuid(),runId=Guid.NewGuid(),wireSessionId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid(),clientHostTransfer;
         Guid host=Guid.NewGuid();
         struct PeerHandle:IEquatable<PeerHandle>{
@@ -140,10 +143,10 @@ namespace EtgMultiplayer {
             mySlot=data[5];
         }
         void Identity(int slot,Guid id,uint binding){
-            EnsureIdentityAnnouncementNamespace();identityRosterCore.SetMask(15);hasRosterRevision=true;
+            EnsureIdentityAnnouncementNamespace();identityRosterCore.SetMask(15);rosterAnnouncements.AcceptRoster();
             var p=new byte[IdentityAnnouncementSize];ReconnectWrite(p,0,Magic);p[4]=MsgIdentity;p[5]=(byte)slot;p[7]=Revision;
             id.ToByteArray().CopyTo(p,8);ReconnectWrite(p,24,binding);wireSessionId.ToByteArray().CopyTo(p,28);
-            ReconnectWrite(p,44,sessionEpoch);ReconnectWrite(p,48,++identityAnnouncementSequence);ReconnectWrite(p,52,lastRosterRevision);
+            ReconnectWrite(p,44,sessionEpoch);ReconnectWrite(p,48,identityAnnouncementSequenceCore.AdvanceForPacket());ReconnectWrite(p,52,lastRosterRevision);
             Check(AcceptIdentityAnnouncement(p,manualPeer)!=null,"identity admission");
         }
         void Connect(int handle,uint binding,bool recovering,byte slot=1){
@@ -190,7 +193,7 @@ namespace EtgMultiplayer {
         Dictionary<int,DrillTransitionContext> drillClientRooms=new Dictionary<int,DrillTransitionContext>();
         readonly HealPlayerItem heal=new HealPlayerItem{PickupObjectId=81};
         int ActiveItemWireId(int id){return id;}PlayerItem ReadActiveItem(int id){return id==81?heal:null;}
-        void SendActiveItemRequest(PendingActiveItemRequest p){lastActiveItemRequestPacket=BuildActiveItemRequest(p);}
+        void SendActiveItemRequest(PendingActiveItemRequest p){activeUseLedger.RecordRequest(BuildActiveItemRequest(p));}
         void RetireCheeseWheelSlot(int s){}void ClearActiveItemNextAllowedForSlot(int s){}
         bool ParticipantStillHoldsSlot(int s){return false;}Guid EnsureLocalIncarnation(){return participantId;}
         bool HandleActiveItemShieldEndResult(byte[] p,int i,uint n,byte f){return false;}
@@ -223,7 +226,7 @@ namespace EtgMultiplayer {
         class HostCheckpoint {public Guid id; public uint epoch,layout;}
         class CoopLife {public Guid identity;}
         class PlayerVitals {public uint sequence;public string equipText="";public float health,maximum,armor;public int deaths;public byte flags;}
-        class WalletApplication {
+        internal class WalletApplication {
             public Guid BranchId=Guid.NewGuid(),PendingBaselineId=Guid.NewGuid();public ulong InMemoryAppliedCommit;
             public long InMemoryAppliedEarned;public uint WalletRevision;
         }
@@ -288,7 +291,7 @@ namespace EtgMultiplayer {
         static CrestRecoverySnapshot ReadCrestRecovery(BinaryReader r){return null;}
         static void ValidateRecoveryAssets(RecoveryInventory i){}
         ClientRecoveryJournal availableClientJournal;
-        ClientJournalRestore pendingTeleporterJournalPosition;
+
         WalletApplication wallet=new WalletApplication();
         WalletApplication LocalWallet(){return wallet;}
         void TickTeleporterJournalPosition(){}
@@ -302,14 +305,14 @@ namespace EtgMultiplayer {
         byte[] CaptureLocalNpcTrades(){return new byte[0];}
         List<NpcGunslingTask> CaptureNpcGunslingTasks(PlayerController p){return new List<NpcGunslingTask>();}
         List<NpcWinchesterGame> CaptureNpcWinchesterGames(PlayerController p){return new List<NpcWinchesterGame>();}
-        uint gunSoulCompletedSequence,gunSoulWorldOnlineStartSequence,nextHitSequence;
-        int nextDropId=1,npcHostJournalGeneration,npcTradeGeneration;
-        PlayerVitals localVitals=new PlayerVitals{sequence=1};
+        uint gunSoulCompletedSequence;
+        int npcHostJournalGeneration,npcTradeGeneration;
+        EtgMultiplayerPlugin(){localVitals.sequence=1;}
         HashSet<int> completedPickupGrants=new HashSet<int>();
         Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
         Dictionary<PlayerController,object> clientRecoveryCompletions=new Dictionary<PlayerController,object>();
-        Guid incomeBaselineId,incomeBranchAuthority;
-        class FloorDescriptor {public uint epoch; public int generation;}
+
+        class FloorDescriptor {public uint epoch; public int generation,lobbyMembers;public bool restart,resume;}
         FloorDescriptor currentFloorDescriptor=new FloorDescriptor{epoch=5,generation=4};
         object clientLoadingFloor,clientInventoryPreparation;
         void WaitForIncomeRecoveryWrite(){}
@@ -420,10 +423,10 @@ namespace EtgMultiplayer {
             Check(owner.activeItemHealApplied==0,"retired owner result inert");
             owner.RestoreActiveItemOrdinal(128);
             Check(owner.SubmitActiveProfile(owner.heal,6,new Vector2(),false,0)==129,"journal reservation");
-            owner.activeItemUseOrdinal=uint.MaxValue;
+            owner.activeUseLedger.RestoreOrdinal(uint.MaxValue);
             Check(owner.SubmitActiveProfile(owner.heal,6,new Vector2(),false,0)==0,"no wrap");
             var assign=new byte[64];assign[5]=2;b.wireSessionId.ToByteArray().CopyTo(assign,24);
-            b.activeItemUseOrdinal=13;ReconnectWrite(assign,40,20);b.mySlot=0;b.Assign(assign);
+            b.activeUseLedger.RestoreOrdinal(13);ReconnectWrite(assign,40,20);b.mySlot=0;b.Assign(assign);
             Check(b.activeItemUseOrdinal==13&&b.ActiveItemAckLookup(1,2)!=null,"consumer reconnect");
             // Measure active-item state, not 8192 synthetic disconnects. A real binding
             // change also formats an income-domain cancellation log (Currency.cs).
@@ -484,7 +487,7 @@ namespace EtgMultiplayer {
         }
         static byte[] Snapshot(){
             var p=Instance=new Mod();p.Connect(1,10,false);GameManager.Instance=new GameManager();
-            p.HandleDamageCredit(Credit(7,300,40));p.activeItemUseOrdinal=2;
+            p.HandleDamageCredit(Credit(7,300,40));p.activeUseLedger.RestoreOrdinal(2);
             var j=p.CaptureClientJournal();
             Check(j.damageApplied==300&&j.damageGeneration==7&&j.damageSequence==40&&j.inventory.item.damageCooldown==100,
                 "one inventory + ledger cut");
@@ -596,28 +599,28 @@ namespace EtgMultiplayer {
             Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled,"binding cancels network baseline");
             c.wallet.BranchId=Guid.NewGuid();deny("lost wallet cut");c.wallet.BranchId=journal.incomeBranch;
             var installedWallet=c.wallet;c.wallet=new WalletApplication();deny("replaced wallet");c.wallet=installedWallet;
-            var vitals=c.localVitals;c.localVitals=new PlayerVitals();deny("vitals");c.localVitals=vitals;
+            var vitals=c.localVitals;c.localVitalsCheckpoint.InstallCheckpointSnapshot(new PlayerVitals());deny("vitals");c.localVitalsCheckpoint.InstallCheckpointSnapshot(vitals);
             journal.damageApplied++;deny("payload changed");journal.damageApplied--;
             c.clientRecoveryGate.StageJournal(DecodeClientJournal(EncodeClientJournal(journal)));deny("replaced journal");c.clientRecoveryGate.StageJournal(journal);
             GameManager.Instance.PrimaryPlayer=new PlayerController();deny("player");GameManager.Instance.PrimaryPlayer=player;
-            c.pendingRecoveryHandshakePacket=old;c.TickReady();
-            Check(c.ClientJournalRestoreCommitted(journal)&&c.clientRecoveryHandshake.nonce!=nonce&&c.pendingRecoveryHandshakePacket==null,
+            c.clientRecoveryProgress.StageHandshake(old);c.TickReady();
+            Check(c.ClientJournalRestoreCommitted(journal)&&c.clientRecoveryHandshake.nonce!=nonce&&c.PendingHandshake==null,
                 "current replacement, fresh nonce");
             Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled,"reauthentication cannot install network state");
             Check(c.nativeInstalls==1&&player.warps==1&&c.clientRecoveryRestores==1&&c.damageCreditAppliedTotal==305,
                 "no second native install or credit rollback");
-            c.pendingRecoveryHandshakePacket=old;c.pendingRecoveryHandshakePeer=c.manualPeer;c.TickPendingRecoveryHandshake();
+            c.clientRecoveryProgress.StageHandshake(old);c.pendingRecoveryHandshakePeer=c.manualPeer;c.TickPendingRecoveryHandshake();
             ReadinessBlockMask mask;
             Check(c.published==0&&c.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.RestoringState,
                 "stale ACK cannot release input");
-            var second=c.AckFor(c.handshake);c.Connect(2,13,true);c.clientRecoveryApplied=false;c.TickReady();
+            var second=c.AckFor(c.handshake);c.Connect(2,13,true);c.clientRecoveryProgress.RejectJournalReceipt();c.TickReady();
             Check(c.ClientJournalRestoreCommitted(journal)&&c.nativeInstalls==1&&player.warps==1
                 &&!c.ClientRecoveryHandshakeMatches(second,c.manualPeer),"same handle, transaction retry without replay");
             Warm("installed owner/world + redundant rebind rejection",delegate{
                 if(!c.ClientJournalOwnerCurrent(receipt)||!c.ClientJournalWorldCurrent(receipt)
                     ||!c.ClientJournalInstallCurrent(receipt)||c.TryRebindClientJournal(journal))throw new Exception("owner");
             });
-            c.pendingRecoveryHandshakePacket=c.AckFor(c.handshake);c.pendingRecoveryHandshakePeer=c.manualPeer;
+            c.clientRecoveryProgress.StageHandshake(c.AckFor(c.handshake));c.pendingRecoveryHandshakePeer=c.manualPeer;
             c.TickPendingRecoveryHandshake();
             Check(c.published==1&&c.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Ready,"fresh ACK ready");
             c=Fresh(file);c.TickReady();player=GameManager.Instance.PrimaryPlayer;

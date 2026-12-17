@@ -68,7 +68,7 @@ $world = @(
     Slice (Source Protocol) 'public static class WireProtocol' 'public sealed class RemotePoseGate'
     Slice (Source Transport) 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
     'public partial class EtgMultiplayerPlugin {'
-    (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('class Peer {','class Peer { public byte claimedSlot,charIdentity; public bool hasIdentity,transportRecoveryPending,contentVerified;').Replace('applyingEffectAttributionSlot,','')
+    (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('class Peer {','class Peer { public byte claimedSlot,charIdentity; public bool hasIdentity,transportRecoveryPending,contentVerified;').Replace('applyingEffectAttributionSlot,','').Replace('sessionEpoch=4,currentEnvelopeBinding;', 'sessionEpoch=4; uint currentEnvelopeBinding { get { return worldReplayOrigin.EnvelopeBinding; } }')
     Slice (Source Combat) 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
     Slice (Source Projectiles) 'private readonly EtgMultiplayerProjectilesState projectilesState' '// ---'
     'internal sealed class EtgMultiplayerProjectilesState {'
@@ -81,6 +81,7 @@ $world = @(
     (Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot').Replace('Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();','')
     Slice $a 'static int checks;' 'void Receive(byte[] data,PeerHandle source)'
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
+    Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
     Method IdentityRosterCore 'private sealed class IdentityRosterCore'
     Slice (Source IdentityAnnouncements) 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
     Method Identity 'private static Guid ReadParticipantId('
@@ -99,7 +100,10 @@ $world = @(
     Method World 'private void DispatchWorldEnvelope('
 @'
     const byte MsgIdentity=6,MsgRoster=7,MaxLobbyCharacterIdentity=254;
-    bool hasRosterRevision; uint lastRosterEpoch,lastRosterRevision,localOriginBinding=9;
+    class FlippableCover {}
+    readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
+    bool hasRosterRevision {get{return rosterAnnouncements.HasReceivedRoster;}}
+    uint lastRosterEpoch,lastRosterRevision,localOriginBinding=9;
 '@
     Slice (Source ModNetworkHeartbeat) 'private readonly EtgMultiplayerConnectionStateCore connectionState' 'private bool IsClient'
 @'
@@ -183,6 +187,7 @@ $world = @(
 $units = foreach ($n in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority','BlackHolePresentationWire',
     'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot',
     'EtgMultiplayerConnectionStateCore','EtgMultiplayerEffectAttributionState') { $byLeaf.get_Item("$n.cs") }
+$units += $byLeaf.get_Item('EtgMultiplayerRosterAnnouncementLedgerCore.cs')
 Probe Identity $world $units
 
 # Select product members from the authority suite's literal manifest, never execute it.
@@ -201,6 +206,7 @@ foreach ($pair in $manifest[0].KeyValuePairs) {
 }
 $members.ActiveEffects += 'damageCreditDirtySlots','ClearLocalActiveItemBinding','activeItemLocalBoundSlot','IsManagedActiveProfile',
     'LocalOwnerForActiveItem','ActiveItemEscapePrefix','ActiveItemHealPrefix','HostHealHasRoom'
+$members.TeleporterPrototype += 'TeleporterPrototypeResultLatchCore','teleporterResultLatch'
 $members.FriendshipCookie += 'FindCookieTarget','ExecuteCookieRevival','FriendshipCookieCanBeUsed'
 $members.Lifecycle = 'CoopSlotConnected','TryCoopPosition','GetCoopLife','IsCoopDown','SetLifePhase','LifeIsDown','CommitCoopRevival'
 $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -209,6 +215,11 @@ $activeUnits = @()
 if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectRetirementRules.cs')) {
     $activeUnits += $byLeaf.get_Item('EtgMultiplayerActiveEffectRetirementRules.cs')
 }
+foreach ($name in 'CombatHitScopeCore','CombatReplicationProgressCore','CoopRecoveryInteractionCore','SessionAdmissionTransitionsCore') {
+    $activeUnits += $byLeaf.get_Item("EtgMultiplayer$name.cs")
+}
+$activeUnits += $byLeaf.get_Item('EtgMultiplayerActiveUseLedgerCore.cs')
+$activeUnits += $byLeaf.get_Item('EtgMultiplayerActiveItemResendTraceCore.cs')
 $stateFields = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectsState.cs')) {
     $activeUnits += $byLeaf.get_Item('EtgMultiplayerActiveEffectsState.cs')
@@ -221,9 +232,21 @@ if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectsState.cs')) {
     foreach ($field in $holder[0].Members) {
         if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
             foreach ($v in $field.Declaration.Variables) { [void]$stateFields.Add($v.Identifier.ValueText) }
+        } elseif ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) {
+            [void]$stateFields.Add($field.Identifier.ValueText)
         }
     }
-    $members.ActiveEffects = @($members.ActiveEffects | Where-Object { !$stateFields.Contains($_.TrimStart('?')) }) +
+    # These three private members no longer have plugin or holder facades.
+    # Verify their exact new owners before treating the manifest entries as covered.
+    $covered = [Collections.Generic.HashSet[string]]::new($stateFields,[StringComparer]::Ordinal)
+    $ownerIndex = New-TestInputIndex -SourceFiles @($byLeaf.get_Item('EtgMultiplayerActiveEffectsState.cs'),$byLeaf.get_Item('EtgMultiplayerActiveUseLedgerCore.cs'))
+    foreach ($id in 'ActiveUseLedgerCore.lastActiveItemRequestPacket',
+        'EtgMultiplayerActiveEffectsState.DamageCreditLedgerCore.damageCreditNextSendAt',
+        'EtgMultiplayerActiveEffectsState.DamageCreditLedgerCore.damageCreditSkipLogAt') {
+        $null=Get-TestMember -Index $ownerIndex -Id "F:EtgMultiplayer.$id"
+        [void]$covered.Add($id.Split('.')[-1])
+    }
+    $members.ActiveEffects = @($members.ActiveEffects | Where-Object { !$covered.Contains($_.TrimStart('?')) }) +
         @('activeEffectsState','DamageCreditDiagnostic','SummonedEntity')
 }
 if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
@@ -265,6 +288,9 @@ $spans = foreach ($name in $members.Keys) {
 # movement coroutine, profile table and both packet handlers are compiled above.
 $stub = ReadText "$PSScriptRoot/ActiveItemAuthorityTests.cs"
 $stub = $stub.Substring(0,$stub.IndexOf('public static class ActiveItemAuthorityTest'))
+# Inspect the same private captured bytes as before through a fixture-only observer.
+$stub = $stub.Replace('return lastActiveItemRequestPacket;', 'return (byte[])typeof(ActiveUseLedgerCore).GetField("lastActiveItemRequestPacket", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(activeEffectsState.activeUseLedger);')
+$stub = $stub -creplace 'pendingEscapeFrom = null;\s*pendingEscapeTo = null;', 'activeEffectsState.activeUseLedger.ClearEscape();'
 $stub = $stub.Replace((Slice $stub 'private bool IsManagedActiveProfile(' 'private string RopeRefusalReason('),'')
 $stub = $stub.Replace((Slice $stub 'private bool TryCoopPosition(' '// The world half of an escape'),'')
 $stub = $stub.Replace('/*REVISION*/137','255').Replace('SendActiveItemUsed(slot, itemId','SendActiveItemUsed(new Peer{assignedSlot=slot}, itemId')
@@ -305,7 +331,10 @@ namespace EtgMultiplayer {
     readonly Dictionary<int,CoopLife> coopLives=new Dictionary<int,CoopLife>();
     class PlayerRunStats {public int revives,revision;}
     readonly PlayerRunStats[] stats={new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats(),new PlayerRunStats()};
-    int statsRevision,broadcasts; float statsTimer;
+    struct HitTicket {} class PendingEnemyHit {}
+    readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
+    readonly CombatReplicationProgressCore combatProgress=new CombatReplicationProgressCore();
+    int broadcasts;
     PlayerRunStats GetRunStats(int slot){return stats[slot];}
     Guid ParticipantForSlot(int slot){return Guid.Empty;}
     bool LocalVitalsReady(){return true;}
@@ -313,7 +342,10 @@ namespace EtgMultiplayer {
     Action onBroadcast;
     void BroadcastCoopLife(){broadcasts++; if(onBroadcast!=null)onBroadcast();}
     uint localOriginBinding=9,clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch;
-    bool clientTeamEntryGranted,clientHostResumeRequired; class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
+    readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();
+    bool clientTeamEntryGranted {get{return sessionAdmission.ClientTeamEntryGranted;}}
+    bool clientHostResumeRequired {get{return coopRecoveryInteraction.HostResumeRequired;}}
+    class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
     Guid wire=Guid.NewGuid();
     Guid ReadParticipantId(byte[] p,int offset){var b=new byte[16];Buffer.BlockCopy(p,offset,b,0,16);return new Guid(b);}
     bool AcceptWireSession(Guid id){bool changed=id!=wire;wire=id;return changed;}
@@ -347,8 +379,12 @@ namespace EtgMultiplayer {
         item.numberOfUses--;item.CurrentRoomCooldown=3;item.CurrentDamageCooldown=50;
         if(destroyed)p.activeItems.Remove(item);
         ActiveItemUsePostfix(item,destroyed);
-        Check(TestLastRequestBytes[24]==ActiveProfileRevive && TestLastRequestBytes.Length==28,"profile and wire length");
-        return TestLastRequestBytes;
+        byte[] captured=TestLastRequestBytes, sent=TestSentRequestPacket(TestSentRequests-1);
+        Check(captured.Length==28 && captured[24]==ActiveProfileRevive,"profile and wire length");
+        Check(sent!=null && sent.Length==captured.Length,"request reached transport");
+        for(int i=0;i<sent.Length;i++)Check(sent[i]==captured[i],"capture disagrees with transmitted request");
+        // The ledger reuses its diagnostic buffer for the next receipt. Replay the original datagram.
+        return sent;
     }
     static void Race(){
         GameManager.Instance=new GameManager{PrimaryPlayer=new PlayerController()};
@@ -473,7 +509,7 @@ namespace EtgMultiplayer {
             if(h.ExecuteCookieRevival(Vector2.zero,2))throw new Exception("no target");
         });
         Measure("local rebind + populated movement dedupe",delegate(int i){
-            ulong key=ActiveItemHealKey(1,1);c.activeItemUseOrdinal=1;
+            ulong key=ActiveItemHealKey(1,1);c.activeEffectsState.activeUseLedger.RestoreOrdinal(1);
             c.activeItemEscapeAppliedKeys.Add(key);c.activeItemRopeAppliedKeys.Add(key);c.teleporterFlashApplied.Add(key);
             if(!c.ApplyEscapeOnThisProcess(null,Vector2.zero,1,1,TeleporterRoom)
                 || !c.ApplyEscapeRopeOnThisProcess(Vector2.zero,1,1))throw new Exception("dedupe");

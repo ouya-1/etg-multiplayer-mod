@@ -8,6 +8,7 @@ $expected = [ordered]@{
     OrbitalsCompanionsDot=8; CombatProfile=6
 }
 $paths = foreach ($name in $expected.Keys) { "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayer$name.cs" }
+$paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs"
 $index = New-TestInputIndex -SourceFiles $paths
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 function Member($kind, $name) {
@@ -55,15 +56,17 @@ public class TrackI2 {
     class Collider {}
     class Clock { public void Reset() {} }
     Clock[] playerShotSourceOffset = new Clock[0];
-    object playerShotLifetime, localPlayerShotOwner;
+    sealed class ClockBoundary { public int revokes; public void RevokeLocalLease() { revokes++; } }
+    readonly ClockBoundary playerShotSourceClock = new ClockBoundary();
+    object playerShotLifetime;
     object[] casingTriggers = new object[2];
     List<Projectile> playerShotRangeOverrides = new List<Projectile>();
     Dictionary<ulong, PlayerShot> teammateShots = new Dictionary<ulong, PlayerShot>();
     List<int> playerShotOwners = new List<int>(), localPlayerShots = new List<int>(),
         pendingPlayerShotReplays = new List<int>(), pendingPlayerShotEnds = new List<int>(),
         playerShotTemplates = new List<int>(), unresolvedPlayerShotKeys = new List<int>();
-    int shotDropLogSuppressed, shotEndArrivalLogs, teammateTrailZoneLogs, teammateShotsEnded;
-    float playerShotTimer;
+    int shotDropLogSuppressed, shotEndArrivalLogs, teammateTrailZoneLogs;
+    readonly PlayerShotLifecycleCountersCore playerShotLifecycleCounters = new PlayerShotLifecycleCountersCore();
     string calls = "";
     void ClearPlayerShotProduction() {}
     void ClearChallengeFriendlyFire() {}
@@ -141,11 +144,12 @@ public class TrackI2 {
         teammateShots.Add(2, new PlayerShot());
         playerShotsState.loggedEndedLatchIds.Add(2);
         ClearPlayerShotState();
-        Check(teammateShotPool.Count == 0 && teammateShots.Count == 0 && teammateShotsEnded == 2 &&
+        Check(teammateShotPool.Count == 0 && teammateShots.Count == 0 && playerShotLifecycleCounters.EndedCount == 2 && playerShotSourceClock.revokes == 2 &&
             playerShotsState.loggedEndedLatchIds.Count == 0 && calls == "destroy pool drain mesh ", "release pool");
     }
 '@
-$source = (@($fixture) + $parts + @('}')) -join [Environment]::NewLine
+$counter = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerShotLifecycleCountersCore'
+$source = (@($fixture) + $parts + @('}', $counter.Source)) -join [Environment]::NewLine
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [TrackI2]::new().Run()
 'PASS Track I2: 10 states; health, drop, shards, pool retained/released (C# 5, in memory)'

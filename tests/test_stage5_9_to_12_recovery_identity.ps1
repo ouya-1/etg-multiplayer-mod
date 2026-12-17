@@ -9,6 +9,36 @@ function Resolve-EtgmSrc([string]$fileName) {
     if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
     $hits[0].FullName
 }
+# Project only exercised owner members; retain their real field state and method bodies.
+function CoreSlice($part, $type, $spec) {
+    $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
+    $decl = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+    if ($decl.Count -ne 1) { throw "Expected exactly one $part.$type" }
+    if (!$spec) { return $decl[0].ToString() }
+    $wanted = $spec.Split(' ')
+    $seen = @()
+    $parts = foreach ($member in $decl[0].Members) {
+        $ids = @($member.Identifier.ValueText) + @($member.Declaration.Variables.Identifier.ValueText)
+        $matched = @($wanted | Where-Object { $_ -cin $ids })
+        if ($matched.Count) { $seen += $matched; $member.ToString() }
+    }
+    foreach ($id in $wanted) { if ($id -cnotin $seen) { throw "Missing $type.$id" } }
+    "private sealed class $type {" + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + [Environment]::NewLine + '}'
+}
+$coreSlices = @(
+    CoreSlice RecoveryCompletion ClientRecoveryCompletionGateCore
+    CoreSlice RecoveryCommit ClientJournalRestoreGuardCore
+    CoreSlice TeleporterEye TeleporterPositionTicket
+    CoreSlice TeleporterEye DeferredTeleporterJournalPositionCore 'pendingTeleporterJournalPosition Snapshot Cancel DeferCompleted'
+    CoreSlice PickupGrantAndIdentityCore PickupGrantAndIdentityCore 'nextDropId NextDropId RestoreDropId'
+    CoreSlice CombatReplicationProgressCore CombatReplicationProgressCore 'nextHitSequence HitSequence RestorePublishedHitSequence'
+    CoreSlice GunSoulWorldRecovery GunSoulOnlineWorldReceiptCore 'gunSoulWorldOnlineStartSequence RestoreJournal'
+    CoreSlice Vitals LocalVitalsCheckpointCore 'localVitals Snapshot InstallCheckpointSnapshot'
+    CoreSlice IncomeBaselinePersistenceCore IncomeBaselinePersistenceCore 'incomeBaselineId incomeBranchAuthority BaselineId BranchAuthority AdoptAuthoritativeBranch AdoptWalletBaseline'
+    CoreSlice ActiveUseLedgerCore ActiveUseLedgerCore 'damageCreditAppliedGeneration damageCreditAppliedSequence activeItemDamageCreditAppliedTotal damageCreditAppliedTotal DamageCreditAppliedGeneration DamageCreditAppliedSequence NativeAppliedTotal DamageCreditAppliedTotal RestoreCredit'
+) -join [Environment]::NewLine
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
     @{ Path = 'Signatures.cs'; Text = 'namespace EtgMultiplayer { public struct PeerHandle {} public partial class EtgMultiplayerPlugin { private class HostCheckpoint {} private class ClientRecoveryHandshake {} private class ClientRecoveryJournal {} private class PlayerVitals {} } }' }
@@ -35,8 +65,8 @@ InOrder (Product 'RestoreClientJournalTransaction').Source @('clientJournalResto
 InOrder (Product 'PublishClientJournalInstallation').Source @(
     'RequireRecoveryManagedInputs(restore)','RestoreNpcGunslingTasks(restore)','RequireRecoveryManagedInputs(restore)',
     'RestoreNpcWinchesterGames(restore)','RequireRecoveryManagedInputs(restore)','InstallNpcContributionRecords(',
-    'pendingDrops.Clear()','InstallRecoveryWallet(','currencyState.InstallIncome()','currencyState.incomeBaselineId =',
-    'currencyState.SetWalletRestored(true)','currencyState.incomeBranchAuthority =','localVitals = restore.vitals','restore.completed = true','LogBoth(')
+    'pendingDrops.Clear()','InstallRecoveryWallet(','currencyState.InstallIncome()','currencyState.incomeBaselinePersistence.AdoptWalletBaseline(restore.wallet)',
+    'currencyState.SetWalletRestored(true)','currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch)','localVitalsCheckpoint.InstallCheckpointSnapshot(restore.vitals)','restore.completed = true','LogBoth(')
 InOrder (Product 'BeginHostContinuation').Source @('ValidateHostCheckpointAssets(checkpoint)','checkpoint.DifficultyRules.Equals','PersistHostContinuationEpoch(checkpoint, epoch)','ClearPeerState()','ApplyContinuationRunDifficulty(')
 $apply = (Product 'ApplyClientRecoveryCompletion').Source
 if ($apply -match 'ClearInputOverride|CurrentInputState\s*=|PreventAllDamage\s*=') { throw 'Staged recovery released native protection early.' }
@@ -47,6 +77,7 @@ $fixture = @'
 using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
+using EtgMultiplayerPlugin = Stage5912;
 
 namespace EtgMultiplayer {
     public struct WireSessionKey {
@@ -110,7 +141,8 @@ public sealed class Stage5912 {
     class Saved { public int nativeSaveSlot; }
     class Lobby { public int installs; public void NoteBaselineInstalled(){installs++;} }
     static Stage5912 Instance;
-    bool sessionStarted=true, IsClient=true, hosting, clientRecoveryCompletionActive;
+    readonly ClientRecoveryCompletionGateCore clientRecoveryCompletionGate=new ClientRecoveryCompletionGateCore();
+    bool sessionStarted=true, IsClient=true, hosting;
     uint sessionEpoch=10, localOriginBinding=9, clientRecoveryCompletedEpoch;
     Guid wireSessionId=Guid.NewGuid(), runId=Guid.NewGuid(), participantId=Guid.NewGuid();
     byte mySlot=1;
@@ -125,6 +157,8 @@ public sealed class Stage5912 {
     bool diskFailure, nativeFailure, protectionSeen;
     Stage5912(){
         Instance=this; GameManager.Instance=new GameManager();
+        pickupGrantAndIdentity.RestoreDropId(5); combatProgress.RestorePublishedHitSequence(6);
+        localVitalsCheckpoint.InstallCheckpointSnapshot(new PlayerVitals{deaths=1});
         clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake {
             player=GameManager.Instance.PrimaryPlayer, manager=GameManager.Instance, wire=wireSessionId, run=runId,
             participant=participantId, epoch=sessionEpoch, binding=localOriginBinding, slot=mySlot, floor=myFloor, connection=manualPeer
@@ -197,19 +231,36 @@ public sealed class Stage5912 {
     }
     const int ClientJournalRestoreCapacity=8;
     Dictionary<PlayerController,ClientJournalRestore> clientJournalRestores=new Dictionary<PlayerController,ClientJournalRestore>();
-    bool clientJournalRestoreActive, clientRecoveryInventoryPrepared;
+    readonly ClientJournalRestoreGuardCore clientJournalRestoreGuard=new ClientJournalRestoreGuardCore();
+    bool clientJournalRestoreActive {get{return clientJournalRestoreGuard.Active;}}
+    bool clientRecoveryInventoryPrepared;
     Stage5912 currencyState { get { return this; } }
     Stage5912 activeEffectsState { get { return this; } }
     /* GATE */
     object clientInventoryPreparation;
-    ClientJournalRestore pendingTeleporterJournalPosition;
-    Guid host=Guid.NewGuid(),incomeBaselineId,incomeBranchAuthority;
-    int nextDropId=5, npcHostJournalGeneration, npcTradeGeneration, installLogs, nativeInstalls, callbacks;
-    uint nextHitSequence=6, ordinal, damageCreditAppliedSequence, gunSoulWorldOnlineStartSequence, personalSequence;
-    byte damageCreditAppliedGeneration;
-    float damageCreditAppliedTotal, activeItemDamageCreditAppliedTotal;
+    readonly DeferredTeleporterJournalPositionCore deferredTeleporterPosition=new DeferredTeleporterJournalPositionCore();
+    readonly IncomeBaselinePersistenceCore incomeBaselinePersistence=new IncomeBaselinePersistenceCore();
+    readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
+    readonly CombatReplicationProgressCore combatProgress=new CombatReplicationProgressCore();
+    readonly ActiveUseLedgerCore activeUseLedger=new ActiveUseLedgerCore();
+    readonly GunSoulOnlineWorldReceiptCore gunSoulOnlineReceipt=new GunSoulOnlineWorldReceiptCore();
+    readonly LocalVitalsCheckpointCore localVitalsCheckpoint=new LocalVitalsCheckpointCore();
+    TeleporterPositionTicket pendingTeleporterJournalPosition {get{return deferredTeleporterPosition.Snapshot;}}
+    Guid incomeBaselineId {get{return incomeBaselinePersistence.BaselineId;}}
+    Guid incomeBranchAuthority {get{return incomeBaselinePersistence.BranchAuthority;}}
+    int nextDropId {get{return pickupGrantAndIdentity.NextDropId;}}
+    uint nextHitSequence {get{return combatProgress.HitSequence;}}
+    byte damageCreditAppliedGeneration {get{return activeUseLedger.DamageCreditAppliedGeneration;}}
+    uint damageCreditAppliedSequence {get{return activeUseLedger.DamageCreditAppliedSequence;}}
+    float damageCreditAppliedTotal {get{return activeUseLedger.DamageCreditAppliedTotal;}}
+    float activeItemDamageCreditAppliedTotal {get{return activeUseLedger.NativeAppliedTotal;}}
+    uint gunSoulWorldOnlineStartSequence {get{return (uint)typeof(GunSoulOnlineWorldReceiptCore).GetField(
+        "gunSoulWorldOnlineStartSequence",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(gunSoulOnlineReceipt);}}
+    Guid host=Guid.NewGuid();
+    int npcHostJournalGeneration, npcTradeGeneration, installLogs, nativeInstalls, callbacks;
+    uint ordinal, personalSequence;
     WalletApplication wallet=new WalletApplication{balance=7};
-    PlayerVitals localVitals=new PlayerVitals{deaths=1};
+    PlayerVitals localVitals {get{return localVitalsCheckpoint.Snapshot;}}
     HashSet<int> completedPickupGrants=new HashSet<int>{10};
     Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
     Action onGunsling, onWinchester;
@@ -276,8 +327,10 @@ public sealed class Stage5912 {
             Check("journal publishes staged drop, wallet and receipt once",!failed&&r.completed&&!r.failed&&nativeInstalls==1&&
                 callbacks==2&&installLogs==1&&pendingDrops[42]==r.drops[42]&&!pendingDrops[42].root.destroyed&&
                 wallet.balance==90&&localVitals==j.vitals&&incomeWalletRestored&&incomeBaselineInstalled&&!liveCoinsInstalled&&
+                incomeBaselineId==wallet.PendingBaselineId&&incomeBranchAuthority==j.incomeBranch&&
+                nextDropId==j.nextDrop&&nextHitSequence==j.hitSequence&&
                 completedPickupGrants.SetEquals(j.grants)&&ordinal==39&&personalSequence==8&&gunSoulWorldOnlineStartSequence==30&&
-                damageCreditAppliedSequence==12&&pendingTeleporterJournalPosition==r);
+                damageCreditAppliedSequence==12&&pendingTeleporterJournalPosition!=null&&pendingTeleporterJournalPosition.Matches(r));
             return;
         }
         bool refused=false;
@@ -369,5 +422,5 @@ public sealed class Stage5912 {
 '@
 $fixture = $fixture.Replace('class Domain :','class FixtureDomain :').Replace('new Domain {','new FixtureDomain {')
 $fixture = $fixture.Replace('/* GATE */', (& (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly))
-Add-Type -TypeDefinition ($fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */',$slice.Code).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
+Add-Type -TypeDefinition ($fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */',($coreSlices + [Environment]::NewLine + $slice.Code)).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
 [Stage5912]::Run()

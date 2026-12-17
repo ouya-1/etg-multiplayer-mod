@@ -45,10 +45,21 @@ foreach($file in $owners.Keys){
     $prior=@(Fields $old);$now=@(Fields $new);$inside=@(Fields $state)
     if(($inside.Name -join ' ') -cne $names -or $now.Shape -cnotcontains "private readonly $type $ref = new $type()"){throw $file}
     $retained=@($now | Where-Object Name -cne $ref)
+    $seqCore=$seqView=$null
+    if($type -ceq 'MeduziVisualState') {
+        $seqCore=$new.Members | Where-Object { $_.Identifier.ValueText -ceq 'MeduziEventSequenceCore' }
+        $seqView=$new.Members | Where-Object { $_.Identifier.ValueText -ceq 'meduziSequence' }
+        if (($seqCore.DescendantTokens().Text -join '') -cne 'privatesealedclassMeduziEventSequenceCore{privateuintlastMeduziEventSequence;internaluintCurrent{get{returnlastMeduziEventSequence;}}internaluintNext(){returnunchecked(++lastMeduziEventSequence);}}' -or
+            ($seqView.DescendantTokens().Text -join '') -cne 'privateuintmeduziSequence{get{returnmeduziEventSequenceCore.Current;}}' -or
+            $retained.Shape -cnotcontains 'private readonly MeduziEventSequenceCore meduziEventSequenceCore = new MeduziEventSequenceCore()') {throw 'Meduzi sequence owner'}
+        $retained=@($retained | Where-Object Name -cne 'meduziEventSequenceCore')+@([pscustomobject]@{Shape='private uint meduziSequence'})
+    }
     if(Compare-Object $prior.Shape ($inside.Shape+@($retained | ForEach-Object Shape)) -CaseSensitive){throw "field mismatch $file"}
     $a=@($old.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]}|ForEach-Object ToString)
-    $b=@($new.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_ -ne $state}|ForEach-Object ToString)
-    if(($a -join '|') -cne ($b -join '|').Replace("$ref.",'')){throw "method mismatch $file"}
+    $b=@($new.Members|Where-Object {$_ -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_ -ne $state -and $_ -ne $seqCore -and $_ -ne $seqView}|ForEach-Object ToString)
+    $afterSurface=($b -join '|').Replace("$ref.",'')
+    if($type -ceq 'MeduziVisualState'){$afterSurface=$afterSurface.Replace('meduziEventSequenceCore.Next()','++meduziSequence')}
+    if(($a -join '|') -cne $afterSurface){throw "method mismatch $file"}
     $before+=$prior.Count;$after+=$now.Count;$moved+=$inside.Count
 }
 if($before -ne 62 -or $after -ne 17 -or $moved -ne 54){throw 'field count'}

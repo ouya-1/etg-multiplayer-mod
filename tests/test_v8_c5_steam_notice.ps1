@@ -40,7 +40,18 @@ foreach ($file in $files) {
     $plugin = $tree.Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
     $fields = @($plugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch 'const|static' })
     $expected = if ($file.Name -like '*SteamBridge.cs') { 51 } else { 5 }
-    if (@($fields.Declaration.Variables.Identifier.Text).Count -ne $expected) { throw "direct count $file" }
+    $rel = [IO.Path]::GetRelativePath((Split-Path $PSScriptRoot),$file.FullName).Replace('\','/')
+    $before = git --no-optional-locks -C (Split-Path $PSScriptRoot) show ("380f8a1a:"+$rel)
+    if($LASTEXITCODE){throw "Historical notice layout: $rel"}
+    $oldPlugin = (Parse ($before -join [char]10)).Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
+    $oldFields = @($oldPlugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch 'const|static' })
+    $oldNames=@($oldFields.Declaration.Variables.Identifier.Text); $newNames=@($fields.Declaration.Variables.Identifier.Text)
+    $bridge=$expected -eq 51
+    $lost=if ($bridge){'pendingSteamRemovedReturnToMenu,steamError,steamLastEnterDetail,steamSocketsBoundPeer,steamUnexpectedPeers'}else{'clientTeamEntryGranted,teamEntryCommitted,teamLeaveConfirmUntil,teamOwnSlot,teamRoomJoined'}
+    $added=if($bridge){'steamBoundPeerHandle,steamRoomDisposition'}else{'teamEntry'}
+    if ($oldNames.Count -ne $expected -or $newNames.Count -ne $(if($bridge){48}else{1}) -or
+        (($oldNames|Where-Object {$_ -cnotin $newNames}|Sort-Object) -join ',') -cne $lost -or
+        (($newNames|Where-Object {$_ -cnotin $oldNames}|Sort-Object) -join ',') -cne $added) {throw "direct count/field owners: $file"}
     foreach ($f in $fields) {
         if ($f.Declaration.Type.ToString() -ceq 'SteamNoticeCore') {
             if ($expected -ne 51 -or $owner) { throw 'duplicate owner' }
@@ -59,6 +70,13 @@ foreach ($bad in 'string steamNotice;', 'float steamNoticeUntil;', 'SteamNoticeC
     try { $null = Audit "class X1 { $bad }" } catch { if ($_.Exception.Message -notin 'legacy storage','owner','escape/write') { throw }; $caught = $true }
     if (!$caught) { throw "missed $bad" }
 }
+function ReadNoticeUnit($leaf) {
+    $hit=@($files|Where-Object Name -ceq $leaf)
+    if ($hit.Count -ne 1) {throw "Notice fixture dependency: $leaf"}
+    [IO.File]::ReadAllText($hit[0].FullName)
+}
+$teamCore=ReadNoticeUnit 'EtgMultiplayerFoyerTeamEntryStateCore.cs'
+$view=(Parse (ReadNoticeUnit 'EtgMultiplayerNetworkMenuJoinViewCore.cs')).Members[0].Members[0].Members[0].ToString()
 $code = @"
 using System;
 using System.Collections.Generic;
@@ -81,9 +99,17 @@ public sealed class NoticeFixture {
         internal static Rect BannerRect(float a,float b,float c,float d){return new Rect();}
         internal static void DrawBanner(Rect r,string s,int i){banner=s;}
     }
-    bool board, lost, SteamHasLobby, hosting, IsClient, HasManualPeer, steamJoining;
-    string steamError, steamJoinLobbyTarget, order="";
-    float lobbyHostLostAt, teamLeaveConfirmUntil;
+    bool board, lost, SteamHasLobby, hosting, IsClient, HasManualPeer;
+    string steamError, order="";
+    float lobbyHostLostAt;
+    $view
+    class MainMenuFoyerController {} class dfButton {}
+    readonly FoyerTeamEntryStateCore teamEntry=new FoyerTeamEntryStateCore();
+    readonly NetworkMenuJoinViewCore networkMenuJoinView=new NetworkMenuJoinViewCore();
+    float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
+    bool steamJoining { get { return networkMenuJoinView.Joining; } }
+    string steamJoinLobbyTarget { get { return (string)typeof(NetworkMenuJoinViewCore).GetField("steamJoinLobbyTarget",
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(networkMenuJoinView); } }
     const float LobbyReconnectHoldSeconds=30f;
     bool SteamBoardActive(){return board;}
     float HudScale(){return 1;}
@@ -124,15 +150,16 @@ public sealed class NoticeFixture {
         Check(UiSkin.banner==null && a.TeamRoomNoticeText()=="" && x.Text=="new");
         Time.unscaledTime=float.NaN;a.DrawSteamNotice();
         Check(UiSkin.banner=="new" && a.TeamRoomNoticeText()=="");
-        Time.unscaledTime=10;a.steamJoining=true;a.steamJoinLobbyTarget="xyz";
+        Time.unscaledTime=10;a.networkMenuJoinView.SteamJoinAccepted("xyz");Check(a.steamJoining && a.steamJoinLobbyTarget=="xyz");
         a.LeaveTeamRoom();Check(a.order=="" && x.Text=="new" && x.Until==12);
         a.LeaveTeamRoom();Check(a.order=="RT" && !a.steamJoining && a.steamJoinLobbyTarget=="");
         Check(x.Text=="" && x.Until==0);
         UiSkin.banner=null;Time.unscaledTime=-1;a.DrawSteamNotice();Check(UiSkin.banner==null);
-        Console.WriteLine("C5 checks="+n+" negatives=5 outsideWrites=0 direct=51+5 sources=$($files.Count)");
+        Console.WriteLine("C5 checks="+n+" negatives=5 outsideWrites=0 direct=51+5->48+1 sources=$($files.Count)");
     }
 }
 $core
+$teamCore
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 [NoticeFixture]::Run()

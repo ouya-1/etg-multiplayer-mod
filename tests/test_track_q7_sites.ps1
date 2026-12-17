@@ -59,13 +59,28 @@ foreach ($i in 0,1) {
     $old = @($before | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
     $new = @($after | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
     $expected = foreach ($name in $old.Name) {
-        if ($name -ceq $storage[0]) { 'receiveLatencyCore' } elseif ($name -cnotin $storage) { $name }
+        if ($name -ceq $storage[0]) { 'receiveLatencyCore' }
+        elseif ($name -ceq 'pendingDatagramQueueDelay') { 'pendingDatagramDelay' }
+        elseif ($name -ceq 'pumpLeftoverEpochPeak') { 'receivePumpBacklogPeakCore' }
+        elseif ($name -cnotin $storage) { $name }
     }
     if ($old.Count -ne @(101,32)[$i] -or $new.Count -ne @(99,32)[$i] -or
         ($new.Name -join ',') -cne ($expected -join ',')) { throw "Unexpected field inventory: $path" }
 }
 
-# Compare affected method tokens with the original except for the four exact substitutions.
+# The moved commands must still perform the assignment/clamp/peak test removed
+# from the three pump methods. The trace below also checks the resulting behavior.
+$neighbours = @{
+    'PendingDatagramDelayCore.RecordDeferred(System.Double)' = '{pendingDatagramQueueDelay=elapsedSeconds;}'
+    'PendingDatagramDelayCore.RecordImmediate(System.Double)' = '{pendingDatagramQueueDelay=Math.Max(0.0,elapsedSeconds);}'
+    'ReceivePumpBacklogPeakCore.ObserveLeftover(System.Int32)' = '{if(left>pumpLeftoverEpochPeak)pumpLeftoverEpochPeak=left;}'
+}
+foreach ($key in $neighbours.Keys) {
+    $command = Get-TestMember -Index $index -Id "M:$plugin.$key"
+    if (($command.Node.Body.DescendantTokens().Text -join '') -cne $neighbours[$key]) { throw "Changed receive-pump owner: $key" }
+}
+
+# Compare affected method tokens with the original plus the four Q7 substitutions.
 # This covers both clocks, profiling gates/order, samples, lane policy and the reset location.
 function Method-Tokens($idx, $path, $name) {
     $tree = $idx.Compilation.SyntaxTrees | Where-Object FilePath -eq $path
@@ -85,7 +100,13 @@ foreach ($site in $sites) {
     $path = $original[$site[0]].Path
     $old = Method-Tokens $baseline $path $site[1]
     $new = Method-Tokens $index $path $site[1]
-    if (!$old.Contains($site[2]) -or $old.Replace($site[2],$site[3]) -cne $new) { throw "Changed timing site: $($site[1])" }
+    # Preserve the complete method comparison, accounting only for the three Phase 2
+    # calls that replaced writes to the separate queue-delay and backlog owners.
+    $want = $old.Replace($site[2],$site[3]).
+        Replace('pendingDatagramQueueDelay=ProfileSeconds(bufferedStart-bufferedReceived);','pendingDatagramDelay.RecordDeferred(ProfileSeconds(bufferedStart-bufferedReceived));').
+        Replace('pendingDatagramQueueDelay=Math.Max(0.0,ProfileSeconds(profileClock.ElapsedTicks-receivedTicks));','pendingDatagramDelay.RecordImmediate(ProfileSeconds(profileClock.ElapsedTicks-receivedTicks));').
+        Replace('if(left>pumpLeftoverEpochPeak)pumpLeftoverEpochPeak=left;','receivePumpBacklogPeakCore.ObserveLeftover(left);')
+    if (!$old.Contains($site[2]) -or $want -cne $new) { throw "Changed timing site: $($site[1])" }
 }
 
 # ValueText handles escaped identifiers. No storage use outside the class; no alias,

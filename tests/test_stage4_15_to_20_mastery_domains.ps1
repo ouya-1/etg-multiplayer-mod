@@ -29,12 +29,23 @@ if($template -match 'ClearClientBleed|ClearMasteryStatus|ClearMasteryOrbital|loc
 # Expand only direct calls in the real entry point. Reject dead branches, omitted
 # delegates, duplicate clears and reordering across the World/Combat/Item boundary.
 . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
-$units = foreach ($name in 'MasteryHiddenFloor','MasteryWorldReset','MasteryCombatReset','MasteryItemReset','ChestMimicFloorCore') {
+$units = foreach ($name in 'MasteryHiddenFloor','MasteryWorldReset','MasteryCombatReset','MasteryItemReset','ChestMimicFloorCore','RoomItemFloorSentinelsCore','MagazineRackReplayFloorCore',
+    'HiddenFloorTransitionWitnessCore','EnvMechanisms','ActiveUseLedgerCore') {
     @{ Path="EtgMultiplayer$name.cs"; Text=(Source $name) }
 }
 $index = New-TestInputIndex -VirtualSource $units
-function ResetBody($name) {
-    (Get-TestMember -Index $index -Id "M:EtgMultiplayer.EtgMultiplayerPlugin.$name").Node.Body.Statements
+function ResetBody($name, $owner = 'EtgMultiplayer.EtgMultiplayerPlugin') {
+    (Get-TestMember -Index $index -Id "M:${owner}.$name").Node.Body.Statements
+}
+$coreResets = @{
+    'magazineRackReplay.Reset();' = 'MagazineRackReplayFloorCore','Reset'
+    'roomItemFloors.ResetYellowChamberFloor();' = 'RoomItemFloorSentinelsCore','ResetYellowChamberFloor'
+    'roomItemFloors.ResetClientAuraFloor();' = 'RoomItemFloorSentinelsCore','ResetClientAuraFloor'
+    'emergencyCrateSendGate.Reset();' = 'EtgMultiplayerPlugin.EmergencyCrateClientSendGateCore','Reset'
+}
+$period = (ResetBody EndLivingRemotePeriod EtgMultiplayer.HiddenFloorTransitionWitnessCore | ForEach-Object ToString) -join '|'
+if ($period -cne 'if (!hiddenFloorHadLivingRemote) return false;|hiddenFloorHadLivingRemote = false;|return true;') {
+    throw 'Ending a living period must clear the witness and report exactly one transition'
 }
 $delegates = 'ClearMasteryGunslingCaches','ClearMasteryBlinkIterators','ClearMasteryItemCredits',
     'ClearMasteryWorldRequestsAndMimics','ClearMasteryMagazineRacks','ClearMasteryWorldReplicas',
@@ -46,6 +57,9 @@ $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
             $line = $inner.ToString()
             if ($line -cmatch '^chestMimicFloor\.(ResetMimics|ResetLocalChests)\(\);$') {
                 ResetBody "ChestMimicFloorCore.$($Matches[1])" | ForEach-Object ToString
+            } elseif ($coreResets.ContainsKey($line)) {
+                $type,$method = $coreResets[$line]
+                ResetBody $method "EtgMultiplayer.$type" | ForEach-Object ToString
             } else { $line }
         }
     } else { $call }
@@ -60,7 +74,7 @@ ClearMasteryTemplates();
 localMasteryCreditedFloors.Clear();
 localForgeClearCreditedFloors.Clear();
 hiddenFloorCache.Clear();
-hiddenFloorHadLivingRemote = false;
+hiddenFloorWitness.EndLivingRemotePeriod();
 fireplaceExtinguishRequestAt.Clear();
 clientChestFuseTimedOut.Clear();
 gungeonEggRequestAt.Clear();
@@ -112,6 +126,10 @@ $members=@(
 $gates=@(
     foreach($n in 'ShouldFlushAuraAccumulatedDamage','IsSackKnightPoisonTrapRequest','CanCheeseWheelEatEnemy','ShouldSendClientBlackRevolverRedirectRequest'){Member $rules $n}
 ) -join [Environment]::NewLine
+$cheese = New-TestProjection -Index $index -MemberIds @(
+    'F:EtgMultiplayer.ActiveUseLedgerCore.hostCheeseLastEatAudioAt','P:EtgMultiplayer.ActiveUseLedgerCore.HostCheeseLastEatAudioAt',
+    'M:EtgMultiplayer.ActiveUseLedgerCore.RecordCheeseAudio(System.Single)')
+$statusScope = One (Source StatusDamageAttributionScopeCore) '(?ms)^        private sealed class StatusDamageAttributionScopeCore\s*\{.*?^        \}'
 $code=@"
 using System;
 using System.Collections.Generic;
@@ -160,13 +178,17 @@ $gates
  const float CheeseEatAudioMinInterval=1f;
  static EtgMultiplayerPlugin Instance;
  bool IsClient=true,sessionStarted=true,hosting=true;
- int activeItemFairyGrants=1,myFloor=1,hostFloorCounter=1,applyingHealthHitSlot=9,applyingEffectAttributionSlot=11;
+ $statusScope
+ readonly StatusDamageAttributionScopeCore statusDamageScope=new StatusDamageAttributionScopeCore();
+ int activeItemFairyGrants=1,myFloor=1,hostFloorCounter=1,applyingEffectAttributionSlot=11;
  int sends,hits,acks; byte lastAck;
  EtgMultiplayerPlugin activeEffectsState {get{return this;}}
  int BeginEffectAttributionScope(int slot){int old=applyingEffectAttributionSlot; applyingEffectAttributionSlot=slot;return old;}
  void EndEffectAttributionScope(int slot){applyingEffectAttributionSlot=slot;}
  EtgMultiplayerPlugin projectilesState {get{return this;}}
- float hostCheeseLastEatAudioAt;
+ sealed class ActiveUseLedgerCore { $($cheese.Code) }
+ readonly ActiveUseLedgerCore activeUseLedger=new ActiveUseLedgerCore();
+ float hostCheeseLastEatAudioAt {get{return activeUseLedger.HostCheeseLastEatAudioAt;}}
  string tickTrace="";
  static int clientBeamTransmogItemId,clientAuthoritativeBulletClearDepth,clientProjectileRoomTargetsDepth,clientReplicaHasActiveEnemiesDepth,clientDirectStunForwardDepth,pendingPlayerExplosionSource;
  static readonly HashSet<object> ownedClientBlinkIterators=new HashSet<object>();
@@ -197,7 +219,7 @@ $members
  static int checks;
  static void Check(bool ok,string text){if(!ok)throw new Exception(text);checks++;}
  public static void Run41520(){
-   var p=Instance=new EtgMultiplayerPlugin();
+   var p=Instance=new EtgMultiplayerPlugin(); p.statusDamageScope.EnterHealthHit(9);
    p.TickMasteryAndHiddenFloor();Check(p.tickTrace=="FB","fairy and bleed run before client/host gate");
    p.IsClient=false;p.tickTrace="";p.TickMasteryAndHiddenFloor();
    Check(p.tickTrace=="BMHYS","host dispatch order; no client fairy");
@@ -215,7 +237,7 @@ $members
    actor.throwPoison=true;bool threw=false;
    try{ApplySackKnightPoisonTrapPrefix(p,7,1,3,new PeerHandle(),Vector2.zero,SackKnightPoisonTrapAction);}
    catch(InvalidOperationException){threw=true;}
-   Check(threw&&p.applyingHealthHitSlot==9,"poison restores previous owner even if native ApplyEffect throws");
+   Check(threw&&p.statusDamageScope.HealthHitSlot==9,"poison restores previous owner even if native ApplyEffect throws");
    actor.healthHaver.CanCurrentlyBeKilled=false;
    p.TryExecuteHostCheeseEat(7,1,4,new PeerHandle(),false);
    Check(actor.erases==1&&p.lastAck==EnvironmentAckApplied&&p.applyingEffectAttributionSlot==11,"Cheese awards once and restores attribution");

@@ -55,7 +55,18 @@ $w=Product World
 $j=Product PlayerJetpack
 $b=Product PlayerBattleStandard
 $r=Product PlayerRageFace
+# The shared engine literal can contain either the old fields or the migrated facades.
+# In both layouts Baby Dragun and the envelope dispatcher use the actual product owners.
+if ($fixture.Contains('binding=77,currentEnvelopeBinding;')) {
+    $fixture=$fixture.Replace('binding=77,currentEnvelopeBinding;', 'binding=77; class FlippableCover {} readonly WorldReplayOriginContextCore worldReplayOrigin=new WorldReplayOriginContextCore(); uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}}').
+        Replace(',currentEnvelopeBinding=88};', '}; c.worldReplayOrigin.AdmitWorldEnvelope(88);')
+}
+if ($fixture.Contains('localSessionLeftNatively,spawningDummy,')) {
+    $fixture=$fixture.Replace('localSessionLeftNatively,spawningDummy,','localSessionLeftNatively,')
+    $fixture += 'readonly EnemyReplicaAdmissionRuntimeCore enemyReplicaAdmission=new EnemyReplicaAdmissionRuntimeCore(); bool spawningDummy {get{return enemyReplicaAdmission.IsSpawningDummy;}}'
+}
 $parts=@(
+    (Block (Product Blanks) 'private sealed class WorldReplayOriginContextCore')
     (Block (Product ModReplicaPlayback) 'private static bool IsReplicaLoopSectionStartValid(')
     (Block $w 'private bool AdmitWorldEnvelope(')
     (Block $w 'private void DeliverWorldInner(')
@@ -92,7 +103,7 @@ $parts=@(
     (Slice $r 'private void QueuePlayerRageFaceEvent(' 'private static PlayerRageFaceWire.Frame Capture')
     (Slice $r 'private void HandlePlayerRageFaceUplink(' "`n    }")
 )
-$units=foreach($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun') {
+$units=foreach($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWire','BabyDragunWire','Playout','SampleHistory','BabyDragun','EnemyReplicaAdmissionRuntimeCore') {
     $raw=Product $name
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
@@ -221,7 +232,7 @@ $tests=@'
         static EtgMultiplayerPlugin Receiver(bool client){
             var h=client?Client(2,99):new EtgMultiplayerPlugin();
             if(!client){h.Connect(1,88);h.Connect(2,99);}
-            h.currentEnvelopeBinding=88;
+            h.worldReplayOrigin.AdmitWorldEnvelope(88);
             var ghost=new GameObject();ghost.Add(new tk2dSprite());
             h.ghosts[1]=ghost;h.playerVitals[1]=new PlayerVitals();
             h.jetpackState.jetpackTemplate=new GameObject();
@@ -264,9 +275,9 @@ $tests=@'
             PlayerBattleStandardLateUpdatePostfix(GameManager.Instance.PrimaryPlayer);
             Time.unscaledTime=2.125f;h.TickGear();
             Check(h.Gear(true) && !h.ReceivePlayerJetpack(Jet(21)) && !h.ReceivePlayerBattleStandard(Flag(20)),"stale cannot renew");
-            h.currentEnvelopeBinding=7;
+            h.worldReplayOrigin.AdmitWorldEnvelope(7);
             Check(!h.ReceivePlayerJetpack(Jet(22)) && !h.ReceivePlayerBattleStandard(Flag(22)),"binding cannot renew");
-            h.currentEnvelopeBinding=88;
+            h.worldReplayOrigin.AdmitWorldEnvelope(88);
             Time.unscaledTime=2.25f;h.TickGear();
             Check(h.Gear(false) && root.destroyed && !sprite.renderer.enabled && sprite.gameObject.destroyed,"750 ms deadline");
             for(int i=1;i<5;i++){
@@ -279,7 +290,8 @@ $tests=@'
             h.TickGear();Check(h.Gear(true),"fresh visual");
             Check(h.ReceivePlayerJetpack(Jet(26,false)) && h.ReceivePlayerBattleStandard(Flag(26,false)) && h.Gear(false),"explicit absence immediate");
             Check(!h.ReceivePlayerJetpack(Jet(25)) && !h.ReceivePlayerBattleStandard(Flag(25)),"absence blocks replay");
-            h.remotePlayers[1].originBinding=h.currentEnvelopeBinding=91;
+            h.worldReplayOrigin.AdmitWorldEnvelope(91);
+            h.remotePlayers[1].originBinding=91;
             Check(h.ReceivePlayerJetpack(Jet(uint.MaxValue)) && h.ReceivePlayerBattleStandard(Flag(uint.MaxValue)) &&
                 h.ReceivePlayerJetpack(Jet(0)) && h.ReceivePlayerBattleStandard(Flag(0)),"rebind and wrap");
             var ghost=h.ghosts[1];h.ghosts.Clear();Time.unscaledTime+=.75f;h.TickGear();
@@ -335,8 +347,10 @@ $tests=@'
                 h.ReceivePlayerRageFace(Face(3,16,true,false)),"lease restores only on newer pose");
             Check(h.ReceivePlayerRageFace(Face(4,18,false)) && !h.ReceivePlayerRageFace(Face(4,17)) &&
                 !h.rageFaceViews.ContainsKey(Key(4)),"end before any birth");
-            h.currentEnvelopeBinding=99;Check(!h.ReceivePlayerRageFace(Face(3,19,false)),"reject foreign binding");
-            h.remotePlayers[1].originBinding=h.currentEnvelopeBinding=92;
+            h.worldReplayOrigin.AdmitWorldEnvelope(99);
+            Check(!h.ReceivePlayerRageFace(Face(3,19,false)),"reject foreign binding");
+            h.worldReplayOrigin.AdmitWorldEnvelope(92);
+            h.remotePlayers[1].originBinding=92;
             Check(h.ReceivePlayerRageFace(Face(1,uint.MaxValue)) && h.rageFaceViews.Count==1 &&
                 h.ReceivePlayerRageFace(Face(1,0,false)) && !h.ReceivePlayerRageFace(Face(1,uint.MaxValue)) &&
                 !h.ReceivePlayerRageFace(Face(1,0,false)),"binding reset, sequence wraps through zero");

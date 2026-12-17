@@ -73,12 +73,12 @@ function Assert-C1Shape([string]$Text, [int]$Expected) {
         if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax] -and $node.Left.ToString() -match '\benvironmentAttribution\b') { throw 'Direct write' }
     }
 }
-Assert-C1Shape $blanks 56
+Assert-C1Shape $blanks 55
 Assert-C1Shape $requests 0
 foreach ($mutation in @($blanks.Replace('readonly EnvironmentAttributionCore', 'EnvironmentAttributionCore'),
     $blanks.Replace('environmentAttribution.Set(0, Time.unscaledTime);','environmentAttribution.current = null;'),
     $blanks.Replace('environmentAttribution.Set(0, Time.unscaledTime);','environmentActorSlot = 0;'))) {
-    try { Assert-C1Shape $mutation 56 } catch { continue }
+    try { Assert-C1Shape $mutation 55 } catch { continue }
     throw 'Structural negative control survived'
 }
 $trap = Get-C1Members $requests 'TryApplyQueuedEnvironmentTrapRequest'
@@ -88,6 +88,12 @@ if ($trap -cnotmatch '(?s)float now = Time.unscaledTime;.*environmentAttribution
     $apply -cnotmatch '(?s)environmentAttribution.Set\(slot, Time.unscaledTime\);.*EnvironmentFlipRequest.*EnvironmentChest' -or
     $local -cnotmatch 'environmentAttribution.Set\(0, Time.unscaledTime\);') { throw 'Attribution ordering' }
 $members = Get-C1Members $blanks @('environmentAttribution','BlankEffectOutcome','ExecuteHostBlank','EnvironmentAttributionSlot')
+$freeze = [IO.File]::ReadAllText((Get-C1Source $src 'EtgMultiplayerFreezeHits.cs'))
+$members += Get-C1Members $freeze 'freezeHitAttribution'
+$freezeTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($freeze,$c1Options).GetRoot()
+$freezeCore = @($freezeTree.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'FreezeHitAttributionSlotCore' })
+if ($freezeCore.Count -ne 1) { throw 'Missing freeze attribution core' }
+$members += $freezeCore[0].ToString()
 $harness = @'
 using System;
 namespace EtgMultiplayer {
@@ -97,19 +103,20 @@ public class EtgMultiplayerPlugin {
         internal int slot, center, radius, timeAtMaxRadius, capability;
         internal bool silent, breaksWalls, breaksObjects;
     }
-    int applyingFreezeHitSlot = 7, scope = 8;
+    int scope = 8;
     BlankEffectOutcome outcome;
     static int checks;
     static void Check(bool ok, string name) { checks++; if (!ok) throw new Exception(name); }
     int BeginEffectAttributionScope(int slot) { int old = scope; scope = slot; return old; }
     void EndEffectAttributionScope(int old) { scope = old; }
     BlankEffectOutcome ExecuteBlankEffect(int c,int r,int d,bool s,bool w,bool o,bool host,int cap,int slot) {
-        Check(host && slot == 3 && applyingFreezeHitSlot == slot && scope == slot && EnvironmentAttributionSlot() == slot, "effect scope");
+        Check(host && slot == 3 && freezeHitAttribution.Current == slot && scope == slot && EnvironmentAttributionSlot() == slot, "effect scope");
         return outcome;
     }
     public static int Run() {
         var a = new EtgMultiplayerPlugin();
         var b = new EtgMultiplayerPlugin();
+        a.freezeHitAttribution.EnterSource(7);
         var state = a.environmentAttribution;
         Check(state.Capture().Slot == -1 && state.Capture().ExpiresAt == -1f, "initial");
         state.Set(0, 0f);
@@ -123,7 +130,7 @@ public class EtgMultiplayerPlugin {
             Time.unscaledTime = 4f;
             a.outcome = result;
             Check(a.ExecuteHostBlank(new PendingBlankReplay { slot=3 }) == result, "outcome");
-            Check(a.applyingFreezeHitSlot == 7 && a.scope == 8, "scope restored");
+            Check(a.freezeHitAttribution.Current == 7 && a.scope == 8, "scope restored");
             bool failed = result == BlankEffectOutcome.FailedBeforeEffect;
             Check(a.EnvironmentAttributionSlot() == (failed ? 2 : 3) && state.Capture().ExpiresAt == (failed ? 5.25f : 8f), "exact rollback or commit");
             Time.unscaledTime = 6f;
@@ -134,4 +141,4 @@ public class EtgMultiplayerPlugin {
 '@
 $assembly = New-C1Assembly @($core, ($harness + [Environment]::NewLine + ($members -join [Environment]::NewLine) + '}}'))
 $count = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('Run').Invoke($null,$null)
-Write-Output "V8-C1 checks=$count failures=0 fields=56/0 negatives=3 CSharp5 CoreCLR"
+Write-Output "V8-C1 checks=$count failures=0 fields=55/0 negatives=3 CSharp5 CoreCLR"

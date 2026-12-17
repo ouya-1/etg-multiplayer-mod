@@ -20,6 +20,9 @@ if ([regex]::Matches($pickups, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 2
     [regex]::Matches($keys, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 1) {
     throw 'Expected one chime helper and only the two ground-pickup call sites.'
 }
+$unit = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs'))
+$gate = [regex]::Matches($unit, '(?ms)^        private sealed class PickupOutcomeCapacityGateCore\s*\{.*?^        \}')
+if ($gate.Count -ne 1) { throw 'Expected exactly one production capacity gate' }
 $production = @(
     foreach ($name in 'CommitHostPickup', 'FinishClientPickupOutcome', 'HandlePickupReject', 'RememberSharedKeyChimeClaim',
         'IsCurrentSharedKeyChimeClaim', 'ClearDeferredPickupOutcomes', 'AcknowledgeDurablePickupGrants') { Method $pickups $name }
@@ -130,7 +133,10 @@ $(Method $core 'TryCreditPickup')
     readonly HashSet<int> completedPickupGrants = new HashSet<int>(), pendingRecoveryPickupAcks = new HashSet<int>();
     readonly Guid participantId = Guid.NewGuid(), remote = Guid.NewGuid();
     bool SharedKeysActive = true, sharedKeyMirrorApplying, ready = true;
-    bool pickupOutcomeCapacityBlocked = true, localDowned = false, settlementPending = false, settlementFinalized = false;
+    $($gate[0].Value)
+    readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate = new PickupOutcomeCapacityGateCore();
+    SharedGroundKeyChimeFixture() { pickupOutcomeCapacityGate.RememberFailedReclaim(); }
+    bool localDowned = false, settlementPending = false, settlementFinalized = false;
     int sharedKeyBalance = 1, hostFloorCounter = 1, myFloor = 1, mySlot = 1, pickupOutcomeWaits, retired, native;
     long sharedKeyVersion;
     bool SharedKeyHostReady() { return ready; }
@@ -195,7 +201,7 @@ $production
             var host = Fresh();
             var entry = Entry(1, type);
             AkSoundEngine.Allowed = delegate { return host.sharedKeyLedger.Version == 1 && entry.claimed
-                && host.pickupOutcomes.ContainsKey(1) && !host.pickupOutcomeCapacityBlocked && host.retired == 1; };
+                && host.pickupOutcomes.ContainsKey(1) && !host.pickupOutcomeCapacityGate.IsBlocked && host.retired == 1; };
             host.CommitHostPickup(entry, 0);
             Expect(1, "host authoritative " + type);
             AkSoundEngine.Clear();

@@ -19,7 +19,7 @@ $csc = Join-Path $framework 'csc.exe'
 $units = 'Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','BaselineTransfer','CompatCustomGoop' |
     ForEach-Object { $p = $byLeaf.get_Item("EtgMultiplayer$_.cs"); CheckPath $p; $p }
 
-if (!$BeforeR8A) { $units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs') }
+if (!$BeforeR8A) { $units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'), $byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs') }
 function Before([string]$part) {
     $lines = git --no-optional-locks -C $repo show "5c9a31a7:src/EtgMultiplayer$part.cs"
     if ($LASTEXITCODE) { throw "Missing 5c9a31a7 $part" }
@@ -56,7 +56,7 @@ GoopCellAuthorityHost GoopCellCaptureGate GoopRecord GoopRecordCell GoopPublishA
 GoopTickClock goopHostTick SanitizeGoopFadePeriod IsGoopIgniteKind IsGoopTransformKind GoopTransformLifespanSeconds
 NoteGoopUnjournaledMutation NoteGoopCutManagerMutation BuildGoopOps RemainingTicks
 '@ -split '\s+'
-if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' }
+if ($BeforeR8A) { $members = $members -cne 'GoopLiveCoverage' } else { $members += 'FriendlyGoopReplayGuardCore' }
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -510,6 +510,46 @@ public partial class EtgMultiplayerPlugin {
     }
 '@
 
+if (!$BeforeR8A) {
+    # Update only fixture setup and observations; the historical negative still gets its original fields.
+    $fixture = $fixture.Replace('using System;', 'using System; using EtgMultiplayerGoopState = EtgMultiplayer.EtgMultiplayerPlugin;').
+        Replace('q.applyingNetworkGoop=true;', 'q.Capture.EnterReplay();').
+        Replace('c.goopApplyingCreation=c.applyingNetworkGoop=true;', 'c.goopApplyingCreation=true; c.Capture.EnterReplay();').
+        Replace('p.goopRestoredBurnId=1;', 'p.Capture.RestoreBurns(1);').
+        Replace('c.goopApplyingFriendly=ops[i].friendlySource;', 'c.friendlyGoopReplayGuard.EnterOp(ops[i].friendlySource);').
+        Replace('c.goopApplyingFriendly=false;', 'c.friendlyGoopReplayGuard.EnterOp(false);').
+        Replace('c.goopRepairNextAt=0;', 'c.Repair.ScheduleReplay(-GoopReplayRequestSeconds);').
+        Replace('.appliedGoopOpPrefix', '.Capture.AppliedGoopOpPrefix').
+        Replace('.goopDefinitionTableNeed', '.Capture.DefinitionTableNeed').
+        Replace('.goopPrimitiveChanged', '.Capture.PrimitiveChanged').
+        Replace('.goopRepairPending', '.Repair.Pending')
+}
+# Compile only the real members reached by this replay fixture. The state projection
+# aliases goopState to this instance, so commands and observed properties share storage.
+function Add-R8Owner($part,$owner,$field) {
+    $nodes = @(Get-V8GoopMembers $byLeaf $part | Where-Object { $_.Identifier.ValueText -ceq $owner })
+    if ($nodes.Count -ne 1) { throw "Missing or ambiguous owner $owner" }
+    $seed = $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine)
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($m in [regex]::Matches($seed,('(?i:\b'+$field+')\.(\w+)'))) { [void]$names.Add($m.Groups[1].Value) }
+    $kept = [Collections.Generic.HashSet[int]]::new()
+    do {
+        $changed = $false
+        foreach ($node in $nodes[0].Members) {
+            $ids = if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $node.Declaration.Variables.Identifier.ValueText
+            } else { $node.Identifier.ValueText }
+            if (@($ids | Where-Object { $names.Contains($_) }).Count -and $kept.Add($node.SpanStart)) {
+                foreach ($token in $node.DescendantTokens()) { [void]$names.Add($token.ValueText) }
+                $changed = $true
+            }
+        }
+    } while ($changed)
+    if (!$kept.Count) { throw "Empty $owner projection" }
+    $nodes[0].WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
+        [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]@($nodes[0].Members | Where-Object { $kept.Contains($_.SpanStart) }))).ToString() -creplace '^internal sealed','private sealed'
+}
+
 # Select unmodified Roslyn nodes by name and include the fields they use.
 foreach ($name in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$name.dll")
@@ -540,7 +580,18 @@ foreach ($name in $members) { if (!$found[$name]) { throw "Missing product membe
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
-if (!$BeforeR8A) { Add-V8GoopProjection $byLeaf $selected $fields $refs }
+if (!$BeforeR8A) {
+    Add-V8GoopProjection $byLeaf $selected $fields $refs
+    foreach ($node in Get-V8GoopMembers $byLeaf State) {
+        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) { $selected.Add($node.ToString()) }
+    }
+    $signature = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerRepairSignatureCore.cs')),$cs5)
+    foreach ($node in $signature.GetRoot().Members[0].Members[0].Members) { $selected.Add($node.ToString()) }
+    $selected.Add((Add-R8Owner CaptureReplayCore GoopCaptureReplayCore Capture))
+    $selected.Add((Add-R8Owner RepairWatermarkCore GoopRepairWatermarkCore Repair))
+    foreach ($token in [regex]::Matches(($selected -join ' '),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
+    [void]$refs.Remove('goopState')
+}
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
         if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
@@ -550,7 +601,7 @@ if (!$BeforeR8A) {
     Invoke-H2Fixture R8A ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }') $units
     return
 }
-$dir = Join-Path $repo ('.r8a-' + [guid]::NewGuid().ToString('N'))
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('.r8a-' + [guid]::NewGuid().ToString('N'))
 $previousTemp,$previousTmp=$env:TEMP,$env:TMP
 New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
 $source = Join-Path $dir 'GoopR8A.cs'

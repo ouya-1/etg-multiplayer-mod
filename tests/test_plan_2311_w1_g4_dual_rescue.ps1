@@ -17,6 +17,9 @@ function Get-Section([string]$start, [string]$end) {
 }
 $cancel = Get-Section '        private void CancelRescueChannel(' '        private const float WipeHoldSeconds'
 $tick = Get-Section '        private void TickHostRescues(' '        private bool CommitCoopRevival('
+$replication = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path -Parent $PSScriptRoot) 'EtgMultiplayerCoopLifeReplicationCore.cs')
+$core = [regex]::Match($replication,'(?ms)^    internal sealed class CoopLifeReplicationCore\b.*?^    \}').Value.Replace('internal sealed class CoopLifeReplicationCore','private sealed class CoopLifeReplicationCore')
+if (!$core) { throw 'Missing life replication owner' }
 $code = @"
 using System;
 using System.Collections.Generic;
@@ -28,7 +31,10 @@ public sealed class DualRescue2311
     const byte LifeReasonRescuerLost = 1, LifeReasonRescuerDamaged = 2, LifeReasonRescuerMoved = 3, LifeReasonProgress = 4;
     bool settlementPending = false, settlementFinalized = false;
     int hostFloorCounter = 1, commits, cancels, winner = -1;
-    float coopLifeSendTimer = 1f;
+    $core
+    readonly CoopLifeReplicationCore coopLifeReplication = new CoopLifeReplicationCore();
+    float coopLifeSendTimer { get { return (float)typeof(CoopLifeReplicationCore).GetField("coopLifeSendTimer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(coopLifeReplication); } }
+    DualRescue2311() { coopLifeReplication.RestartBroadcastInterval(); }
     class GameManager { public static GameManager Instance = new GameManager(); public bool IsPaused = false; }
     static class Time { public static float unscaledTime = 0f; }
     static class Mathf

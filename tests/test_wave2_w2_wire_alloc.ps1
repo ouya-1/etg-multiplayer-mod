@@ -48,6 +48,20 @@ foreach($side in 'Before','After'){
     $ack=($r -split '\n' | Where-Object {$_ -match '(Array.Copy\(BitConverter.GetBytes\(.*?, 0, ack,|ReconnectWrite\(ack,) '}) -join [char]10
     if(($ack -split '\n').Count -ne 5){throw 'ACK writes'}
     $parts=[regex]::Matches($g,'byte\[\] (request|receipt) = new byte\[12\];.*?(?=SendWorldPacket\(\1, manualPeer\);)','Singleline')
+    $progressFixture = ''
+    $seed = ''
+    if ($side -eq 'After') {
+        $progress = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerGunSoulWorldReplayProgressCore.cs')
+        if ($progress.Contains('BitConverter.GetBytes(')) { throw 'GunSoulWorldReplayProgressCore.GetBytes' }
+        # Phase 1/2 moved together into TickRecovery. Phase 3 still uses the same history via its owner.
+        $moved = @([regex]::Matches($progress,'byte\[\] (request|receipt) = new byte\[12\];.*?(?=plugin\.SendWorldPacket\(\1, plugin\.manualPeer\);)','Singleline'))
+        if ($moved.Count -ne 2 -or $parts.Count -ne 1) {throw 'world writer owners'}
+        $parts = $moved + @($parts)
+        $get = Extract $progress 'internal uint HistoryApplied \{ get \{ return gunSoulWorldHistoryApplied; \} \}'
+        $set = Extract $progress 'internal void RecordAppliedHistory\(uint history\) \{ gunSoulWorldHistoryApplied = history; \}'
+        $progressFixture = "class History { uint gunSoulWorldHistoryApplied; $get $set } static readonly History gunSoulWorldProgress = new History();"
+        $seed = 'gunSoulWorldProgress.RecordAppliedHistory(next);'
+    }
     if($parts.Count -ne 3){throw 'world writes'}
     $code+=@"
 namespace $side {
@@ -71,7 +85,9 @@ class Packets {
         $ack
         return ack;
     }
+    $progressFixture
     public static byte[] World(int phase,uint next){
+        $seed
         uint gunSoulWorldHistoryApplied=next;
         if(phase==1){
             Pending pending=new Pending();

@@ -23,6 +23,24 @@ $lifecycle = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplaye
 $isolator = [regex]::Matches($lifecycle, '^        private void RunCleanupStepIsolated\([^\n]*\)\r?\n        \{.*?^        \}', 'Multiline, Singleline')
 if ($isolator.Count -ne 1) { throw 'Expected one production cleanup isolator' }
 $fields = Extract '^        private enum ClientGameplayReadiness\b.*?^        private readonly EtgMultiplayerMidRunCatchUpState midRunCatchUpState = [^\n]+;'
+# Bind moved members by declaring type; do not reimplement the dirty mask or reset rules.
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in 'MidRunJoinWarpIntentCore','ActiveUseLedgerCore','CoopLifeReplicationCore') {
+    Resolve-EtgmSrc $root "EtgMultiplayer${unit}.cs"
+})
+$warp = 'EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinWarpIntentCore'
+$warpReset = New-TestProjection -Index $index -Prefix 'private sealed class MidRunJoinWarpIntentCore {' -Suffix '}' -MemberIds @(
+    "F:$warp.clientHotJoinWarpPending", "F:$warp.clientHotJoinWarpFloor", "M:$warp.Reset"
+)
+$credit = 'EtgMultiplayer.ActiveUseLedgerCore'
+$creditQueue = New-TestProjection -Index $index -Prefix 'public sealed class ActiveUseLedgerCore {' -Suffix '}' -MemberIds @(
+    "F:$credit.damageCreditDirtySlots", "P:$credit.DamageCreditDirtySlots",
+    "M:$credit.QueueCredit(System.Int32)", "M:$credit.RetireCredit(System.Int32)"
+)
+$rep = 'EtgMultiplayer.CoopLifeReplicationCore'
+$broadcast = New-TestProjection -Index $index -Prefix 'private sealed class CoopLifeReplicationCore {' -Suffix '}' -MemberIds @(
+    "F:$rep.coopLifeSendTimer", "M:$rep.RequestBroadcast"
+)
 $methods = @(
     'EnsureMidRunCatchUpRun','PruneVacatedMidRunJoinSlots','NoteMidRunJoinAdmitted','TickMidRunJoiners',
     'EnterMidRunGhostWait','ReleaseMidRunGhostWait','ResetMidRunJoinState','ReleaseMidRunHydrateInputLock'
@@ -36,6 +54,8 @@ using EtgMultiplayer;
 $rules
 public class Probe {
 $fields
+$($warpReset.Code)
+$($broadcast.Code)
 $($isolator[0].Value)
 $($methods -join "`n")
 $grant
@@ -43,7 +63,11 @@ $grant
     }
     const int MaxPeers = 3;
     class ActiveEffectsFixture {
-        public int damageCreditJoinWorld = -1, activeItemAnswerGeneration = 3, damageCreditDirtySlots = 14;
+        $($creditQueue.Code)
+        public readonly ActiveUseLedgerCore activeUseLedger = new ActiveUseLedgerCore();
+        public int damageCreditDirtySlots { get { return activeUseLedger.DamageCreditDirtySlots; } }
+        public ActiveEffectsFixture() { activeUseLedger.QueueCredit(14); }
+        public int damageCreditJoinWorld = -1, activeItemAnswerGeneration = 3;
         public float damageCreditLedgerTotal = 42f;
         public readonly float[] damageCreditJoinTotals = new float[MaxPeers + 1];
     }
@@ -65,7 +89,7 @@ $grant
     enum CoopRevivalKind { Boss }
     const int LifePhaseDowned = 1, LifePhaseReviveCommitted = 2, LifeReasonMidRunWait = 3;
     const float GhostMovementMultiplier = 1f;
-    float coopLifeSendTimer;
+    readonly CoopLifeReplicationCore coopLifeReplication = new CoopLifeReplicationCore();
     class CoopLife {
         public Vector2 anchor = Vector2.zero;
         public bool downed, committedPublished;
@@ -199,7 +223,8 @@ $grant
         PlayerController primary = new PlayerController { fail = primaryFault };
         GameManager.Instance.PrimaryPlayer = primary;
         midRunHydrateLockedPlayer = locked;
-        midRunHydrateInputHeld = midRunHydrateSafeRoomReleased = localMidRunGhostWaiting = true;
+        midRunHydrateInputHeld = midRunHydrateSafeRoomReleased = true;
+        midRunGhostWait.BeginHostDirectedWait();
         midRunHydrateLockStartedAt = 9f;
         failLog = true;
         runId = Guid.NewGuid();

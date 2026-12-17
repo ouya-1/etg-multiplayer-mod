@@ -56,6 +56,7 @@ $inputs='Blanks','Protocol','ReliableStream','EffectProfiles','ProjectileWire','
 $inputs += Source PoseBufferSlot
 $inputs += Source EffectAttributionState
 $inputs += Source EnvironmentAttributionCore
+foreach ($name in 'WireSessionAdmissionIdentityCore','RunIdentityHelloStateCore','SessionAdmissionTransitionsCore','EnemyReplicaRecoveryCore') { $inputs += Source $name }
 $r7='test_r7_blanks_sync'
 $r9='test_r9_b_session'
 $gates = & (Join-Path $PSScriptRoot "$r7.ps1") -ProjectPacketGates
@@ -63,7 +64,16 @@ $cs='using System.Runtime.InteropServices;'+(Part $r7 'using System;' 'private c
 $cs+=(Part $r7 'private Dictionary<int, TableFlipOrigin>' 'private uint BindPeerOrigin(')
 $cs+=(Part $r7 'private bool IsCoopDown(' 'private void SendWorldPacket(')
 $cs+=(Part $r7 'private static int checks;' 'private byte[] Packet(')
-$cs=$cs.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
+$oldEnv = Part $r7 'private sealed class EnvironmentFixture' 'private readonly EnvironmentFixture environmentState'
+$envCore = 'private sealed class EnvironmentFixture { internal readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore(); internal bool replayingTableFlip {get{return replayQueue.ReplayingTableFlip;}} } ' +
+    'internal sealed class EnvironmentReplayQueueCore { ' +
+    (Part EnvironmentState 'private bool replayingTableFlip;' 'private FlippableCover playerTableFlipSource;') +
+    (Part EnvironmentState 'internal bool ReplayingTableFlip {' 'internal FlippableCover PlayerTableFlipSource {') +
+    (Part EnvironmentState 'internal void BeginTableReplay()' 'internal void BeginTrapReplay()') + '} ' +
+    (Part FreezeHits 'internal sealed class FreezeHitAttributionSlotCore' 'public partial class EtgMultiplayerPlugin')
+$cs=$cs.Replace('private int applyingFreezeHitSlot = -1;', 'private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();').
+    Replace($oldEnv,$envCore).
+    Replace('participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();', 'participantId = Guid.NewGuid(); private Guid wireSessionId {get{return wireAdmission.WireSessionId;}}').Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'public struct TableRageScopeState')).
     Replace('__FLIP__',(Part EnvironmentReplayViews 'private bool IsRemoteBlankTable(' 'private FlippableCover FindTable(')).
     Replace('__EFFECT_SCOPE__',(Part Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).
@@ -78,6 +88,8 @@ $cs=$cs.Replace('__ORIGIN__',(Part TableRage 'public struct TableFlipOrigin' 'pu
     Replace('public int assignedSlot;', 'public int assignedSlot; public Guid participantId,incarnationId; public bool checkpointDeflate,playerShotShell,stablePoof,recoveryRequired,hostResumeRequired;').
     Replace('private void LogBoth(string msg) {}','string logged; private void LogBoth(string msg){logged=msg;}')
 $cs+=Part $r9 'private readonly OriginBindingTable originBindings' 'private void EnsureWireSession('
+if (!$cs.Contains('SessionAdmissionTransitionsCore sessionAdmission')) { $cs += 'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();' }
+if (!$cs.Contains('EnemyReplicaRecoveryCore enemyReplicaRecovery')) { $cs += 'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();' }
 $cs+=Part $r9 'private bool TryCoalesceWorldSend(' 'private const uint Old ='
 $cs=$cs.Replace('__ASSIGN__',(Part Session 'bool firstSlotAssignment = mySlot == 0;' 'if (data[6] == 2 && (!sessionStarted'))
 $cs+=Member Identity 'private bool AcceptWireSession('
@@ -108,12 +120,14 @@ foreach($prefix in '','Old') {
     $side+=Part "${prefix}Identity" 'private void HandleParticipantHello(' 'if (lobbyRemovedIdentities.Contains(identity)'
     $side+='passedGate++; }'
     if($prefix) {
+        $side=$side.Replace('protocolMismatchRejects++','oldProtocolMismatchRejects++').Replace('contentManifestRejections++','oldContentManifestRejections++')
         $side+='void OldSlot(byte[] data) { byte type=data[4];'
         $side+=Part OldSession 'if (type == MsgSlotAssign && (LocalContentFingerprint()' 'if (type == MsgIdentity)'
         $side+='oldAdmitted=true;}'
         $side+=Member OldWorld 'private byte[] WrapWorldPacket('
         $side+=Member OldWorld 'private void SendWorldPacket('
         $side+=Member OldBlanks 'private void SendBlankAck('
+        $side=$side.Replace('worldPacketsDroppedNoSession++','oldWorldPacketsDroppedNoSession++')
         foreach($method in 'LocalContentFingerprint','TickParticipantHello','BuildSlotAssignment','HandleParticipantHello','WrapWorldPacket','SendWorldPacket','SendBlankAck') {
             $side=$side.Replace($method+'(', 'Old'+$method+'(')
         }
@@ -121,6 +135,12 @@ foreach($prefix in '','Old') {
     $cs+=$side
 }
 $cs+=@'
+        readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
+
+        readonly RunIdentityHelloStateCore runIdentityHello=new RunIdentityHelloStateCore();
+        Guid GameplayRunId(){throw new NotSupportedException();}
+        EtgMultiplayerPlugin(){wireAdmission.BeginHost(Guid.NewGuid());}
+        long oldProtocolMismatchRejects, oldContentManifestRejections, oldWorldPacketsDroppedNoSession;
         const byte MsgSlotAssign=3;
         enum LinkState { Connecting, Connected }
         LinkState link;
@@ -141,7 +161,7 @@ $cs+=@'
         void EnsureWireSession(){if(wireSessionId==Guid.Empty) throw new Exception("missing wire");}
         static EtgMultiplayerPlugin Client() {
             EtgMultiplayerPlugin c=Scene(1);
-            c.mySlot=0; c.localOriginBinding=0; c.wireSessionId=Guid.Empty;
+            c.mySlot=0; c.localOriginBinding=0; c.wireAdmission.Leave();
             return c;
         }
         void Gate(byte[] hello, bool old, int reason, bool online=false) {

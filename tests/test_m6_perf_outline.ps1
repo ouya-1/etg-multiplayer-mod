@@ -59,7 +59,7 @@ $code = @(
     foreach ($path in 'EtgMultiplayerBirthGroupPolicy.cs',
         'EtgMultiplayerProjectileMotion.cs','EtgMultiplayerProjectileDescriptorWire.cs',
         'tests/BirthGroupPolicyTests.cs','EtgMultiplayerOutlines.cs',
-        'EtgMultiplayerProjectileWire.cs') {
+        'EtgMultiplayerProjectileWire.cs','EtgMultiplayerProjectileCaptureLedgerCore.cs') {
         One (Unit $path) '^namespace EtgMultiplayer.*'
     }
 @'
@@ -225,8 +225,8 @@ public partial class EtgMultiplayerPlugin {
     }
     One $replica '^        internal sealed partial class NetworkProjectile.*?^        \}'
     'class State {'
-    foreach ($field in [regex]::Matches($state,'(?m)^        internal [^;\r\n]+;')) {
-        if ($field.Value -cmatch '\b(birth\w+|scratchBirth\w+|prepared\w+|pendingProjectiles|remoteProjectiles|hostProjectiles|hostProjectileIds|projectileSequence|projectileChunks|projectile(Remove|Impact|Explosion)Packet|scratchPlainRemoveIds|plainRemoveFrame|plainProjectileRemovePackets|inspectedBank|bankHammer|bankStatue|bankProjectileComponents|meduziBankCaptureLogs|enemyScriptOwners)\b') {
+    foreach ($field in [regex]::Matches($state,'(?m)^        internal [^;\r\n]+;(?=\r?$)')) {
+        if ($field.Value -cmatch '\b(birth\w+|scratchBirth\w+|prepared\w+|pendingProjectiles|remoteProjectiles|hostProjectiles|hostProjectileIds|captureLedger|projectileChunks|projectile(Remove|Impact|Explosion)Packet|scratchPlainRemoveIds|plainProjectileRemovePackets|bankProjectileComponents|meduziBankCaptureLogs|enemyScriptOwners)\b') {
             $field.Value
         }
     }
@@ -242,6 +242,8 @@ public partial class EtgMultiplayerPlugin {
     One $visibility '^    private Color SlotOutlineColor\(int slot\).*?^    \}'
     One $present '^        private const float HurtBlinkInterval = [^;]+;'
     Methods $present ApplyPresentation
+    One $present '^        private sealed class PlayerOutlineColdFrameMarkerCore\b.*?^        \}'
+    One $present '^        private readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = [^;]+;'
     'void BindHighlights(){'
     One $mod 'cfgHighlightSelf = Config.Bind\(.*?cfgHighlightTeammates = Config.Bind\(.*?;'
     '} void Panel(){'
@@ -273,7 +275,9 @@ public partial class EtgMultiplayerPlugin {
         for(int i=0;i<120;i++)BankProjectileComponent(prefab);
         Check(prefab.queries==1,"prefab miss");
         ClearBirthGroupState(); BankProjectileComponent(prefab);
-        Check(prefab.queries==2 && projectilesState.inspectedBank==null,"prefab reset");
+        Check(prefab.queries==2 && typeof(ProjectileCaptureLedgerCore).GetField("inspectedBank",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .GetValue(projectilesState.captureLedger)==null,"prefab reset");
         NetworkProjectile s=new NetworkProjectile();
         Projectile p=s.projectile;
         tk2dSpriteAnimationClip clip=p.spriteAnimator.CurrentClip;
@@ -472,7 +476,7 @@ public partial class EtgMultiplayerPlugin {
     string MenuText(string en,string zh){return en;}
     enum LinkState { Connected, Connecting }
     LinkState link=LinkState.Connected;
-    bool hosting=true, IsClient,outlineCreatedThisFrame;
+    bool hosting=true, IsClient;
     byte mySlot;
     class Peer { public int assignedSlot; public byte charIdentity; public bool remoteMetalSkin,remoteHollow; }
     class RemotePresentation { public float hurtBlinkUntil,hurtTriggeredAt; }

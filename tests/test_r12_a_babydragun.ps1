@@ -38,6 +38,7 @@ $wire = foreach ($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsW
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
 $wire += Product PoseBufferSlot
+$wire += Product EnemyReplicaAdmissionRuntimeCore
 $parts = @(
     (Slice $c 'private const byte MsgCompanionState' 'private const string CompanionVariantItem')
     (Slice $c 'private sealed class CompanionCursor' 'private sealed class OwnedHover')
@@ -52,6 +53,7 @@ $parts = @(
     (Block $w 'private SendResult SendWrappedPoseForOrigin(')
     (Slice (Product BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress')
     (Slice $w 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided')
+    (Block (Product Blanks) 'private sealed class WorldReplayOriginContextCore')
     (Block $w 'private void DispatchWorldEnvelope(')
     (Block $w 'private bool AdmitWorldEnvelope(')
     (Block $w 'private void DeliverWorldInner(')
@@ -228,9 +230,14 @@ namespace EtgMultiplayer {
         Reset gunSoulReset;
         Ready recoveryReadiness=new Ready();
         Map pickupWireMap=new Map();
-        bool IsClient,ClientRecoveryBlocked,localSessionLeftNatively,spawningDummy,companionReplicaHooksInstalled=true;
+        readonly EnemyReplicaAdmissionRuntimeCore enemyReplicaAdmission = new EnemyReplicaAdmissionRuntimeCore();
+        bool spawningDummy { get { return enemyReplicaAdmission.IsSpawningDummy; } }
+        bool IsClient,ClientRecoveryBlocked,localSessionLeftNatively,companionReplicaHooksInstalled=true;
         bool hosting=true,sessionStarted=true,TransportReady=true,anchored=true;
-        uint sessionEpoch=9,binding=77,currentEnvelopeBinding;
+        class FlippableCover {}
+        readonly WorldReplayOriginContextCore worldReplayOrigin = new WorldReplayOriginContextCore();
+        uint currentEnvelopeBinding { get { return worldReplayOrigin.EnvelopeBinding; } }
+        uint sessionEpoch=9,binding=77;
         byte mySlot;
         int myFloor=5,hostFloorCounter=5;
         Guid wireSessionId=new Guid("19844b4c-c7fd-4c1b-8043-86295a2965be");
@@ -327,7 +334,8 @@ namespace EtgMultiplayer {
             return p;
         }
         static EtgMultiplayerPlugin Client(byte slot,uint id) {
-            var c=new EtgMultiplayerPlugin{IsClient=true,hosting=false,mySlot=slot,binding=id,currentEnvelopeBinding=88};
+            var c=new EtgMultiplayerPlugin{IsClient=true,hosting=false,mySlot=slot,binding=id};
+            c.worldReplayOrigin.AdmitWorldEnvelope(88);
             c.remotePlayers[0]=new Peer{originBinding=77};
             c.remotePlayers[1]=new Peer{originBinding=88};
             return c;
@@ -503,7 +511,7 @@ namespace EtgMultiplayer {
             h.hostFloorCounter++;h.TickBabyDragun();
             Check(h.babyDragunLives.Count==0 && h.sends[1]==before+2,"no old retries on new floor");
             h=Convert(true);life=h.babyDragunHost.life;
-            h.currentEnvelopeBinding=88;
+            h.worldReplayOrigin.AdmitWorldEnvelope(88);
             CompanionBabyReceiptPostfix(h,life.packet,h.remotePlayers[1].handle);
             Check(!life.receipts[1].confirmed && h.babyDragunHost!=null,"failed first send retained, not receipted");
             h.failSend=false;Time.unscaledTime=1;h.TickBabyDragun();
@@ -513,7 +521,7 @@ namespace EtgMultiplayer {
             before=h.sends[1];Time.unscaledTime+=1.8f;h.TickBabyDragun();
             Check(h.sends[1]==before && !life.receipts[1].confirmed,"legacy no-ACK backoff");
             Time.unscaledTime+=.3f;h.TickBabyDragun();Check(h.sends[1]==before+1,"legacy slow replay");
-            var legacy=Client(1,88);var old=legacy.Equip(7);legacy.currentEnvelopeBinding=77;
+            var legacy=Client(1,88);var old=legacy.Equip(7);legacy.worldReplayOrigin.AdmitWorldEnvelope(77);
             legacy.HandleBabyDragun(life.packet);Check(old.decouples==1,"old host binding still accepted");
         }
         static EtgMultiplayerPlugin Sender(){
@@ -579,7 +587,7 @@ namespace EtgMultiplayer {
                     host.controller.Segments[19].eulerAngles=new Vector3(0,0,i%360);
                     h.TickBabyDragun();c.HandleBabyDragun(h.pose);c.TickBabyDragun();
                     c.HandleBabyDragun(fact);
-                    h.currentEnvelopeBinding=88;
+                    h.worldReplayOrigin.AdmitWorldEnvelope(88);
                     CompanionBabyReceiptPostfix(h,c.echo,h.remotePlayers[1].handle);
                     s.Emit();r.HandleCompanionState(s.page2);r.HandleCompanionState(s.page1);r.TickCompanionProxies(0);
                 }
@@ -618,7 +626,7 @@ $code = $fixture + "`n" + ($parts -join "`n") + "`n    }`n}`n" + ($wire -join "`
 # Both compilations use strict C# 5. The framework pass exercises the real csc
 # target; GC.GetAllocatedBytesForCurrentThread is measured on CoreCLR only.
 $tmp0=$env:TMP; $temp0=$env:TEMP
-$scratch=Join-Path $root ('.r12a-' + [guid]::NewGuid().ToString('N'))
+$scratch=Join-Path ([IO.Path]::GetTempPath()) ('.r12a-' + [guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $scratch -ErrorAction Stop
 try {
     $env:TMP=$env:TEMP=$scratch

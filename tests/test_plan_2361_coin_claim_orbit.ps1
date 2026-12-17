@@ -94,16 +94,17 @@ public partial class EtgMultiplayerPlugin {
     bool IsClient { get { return !hosting; } }
     bool IsCoopDown(int slot) { return down && slot!=0; }
     int myFloor=8,hostFloorCounter=8,mySlot=3,currentEnvelopeBinding;
-    uint nextCoinId=2067,coinSpawnResendAfter,nextCoinClaimId=1;
+    uint nextCoinId=2067,nextCoinClaimId=1;
     uint coinSnapshotRevisionBoundary;
-    bool coinSnapshotApplying,replacingCoinNamespace;
-    ulong coinNamespace=1,installingCoinNamespace;
+    bool coinSnapshotApplying;
+    readonly CoinNamespaceInstallCore coinNamespaceInstall=new CoinNamespaceInstallCore();
+    readonly CoinIncomeProgressCore coinIncomeProgress=new CoinIncomeProgressCore();
     long liveBaselineCoins,liveBaselineInstalls;
     float coinSpawnResendAt; PeerHandle manualPeer;
     Recovery recoveryReadiness=new Recovery();
     HashSet<uint> localCollectedMetaCoins=new HashSet<uint>();
     Dictionary<int,uint> coinIdByObject=new Dictionary<int,uint>();
-    long metaGhostTouches,metaCoinsCollectedNative;
+    long metaCoinsCollectedNative;
     List<uint> coinSpawnResendIds=new List<uint>();
     Dictionary<uint,WorldCoin> worldCoins=new Dictionary<uint,WorldCoin>();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
@@ -113,9 +114,9 @@ public partial class EtgMultiplayerPlugin {
     IncomeLedger incomeLedger=new IncomeLedger();
     class CoinFlight { public WorldCoin coin; }
     List<CoinFlight> coinFlights=new List<CoinFlight>();
-    long coinClaimStarved,coinClaimDuplicatesAnswered,coinClaimsReceived,coinClaimStalePoseAccepts,
+    long coinClaimDuplicatesAnswered,coinClaimsReceived,coinClaimStalePoseAccepts,
         coinCollectRejects,coinClaimLateAccepts,metaCoinClaimsServed,coinClaimRejects,coinClaimTerminalRejects,
-        coinTerminalCapacityHolds,coinClaimGoneRejects,coinTerminalStaleRejects,coinSpawnResends,coinClaimMismatched;
+        coinClaimGoneRejects,coinTerminalStaleRejects,coinSpawnResends,coinClaimMismatched;
     bool ShouldLogCoinClaim() { return false; }
     void LogBoth(string message) {}
     void RecordCoinClaimAccepted(uint a,uint b,Vector2 c,Vector2 d,float e,int f) {}
@@ -156,6 +157,12 @@ $members = @(
 )
 $parts = @(
     $source
+    Block (Read-Source CoinNamespace) 'private sealed class CoinNamespaceInstallCore'
+    foreach ($unit in 'CoinIncomeProgressCore','CoinAnnounceRingRules') {
+        $raw = Read-Source $unit
+        $ns = $raw.IndexOf('{', $raw.IndexOf('namespace EtgMultiplayer')) + 1
+        $raw.Substring($ns, $raw.LastIndexOf('}') - $ns)
+    }
     & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
     [regex]::Matches($currency, '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
     foreach ($header in $members) { Block $currency $header }
@@ -166,6 +173,7 @@ $parts = @(
     Block $attract 'private static void ReleaseHostCoinAttract('
     Block $attract 'internal static void CoinAttractPostfix('
     'static class PersonalCoinRules {'
+    [regex]::Match((Read-Source PersonalCoinRules), 'public const uint SequenceMask = [^;]+;').Value
     Block (Read-Source PersonalCoinRules) 'public static bool ShouldAttractToRemote('
     'public static float ResolveLifespanSeconds(float cached) { throw new Exception("personal spawn"); }'
     '} static class MetaCoinRules {'
@@ -353,7 +361,7 @@ $fixture = @'
         client.InstallOne(host.BuildCoinBaseline(),coin.revision);
         client.HandleCoinSpawn(host.sent[0]);
         Check(coin.revision>revision && client.coinTerminals.RevisionOf(coin.coinId)==coin.revision &&
-            client.coinTerminalCapacityHolds==0 && client.worldCoins.Count==0 && client.sent.Count==0,
+            client.coinIncomeProgress.CoinTerminalCapacityHolds==0 && client.worldCoins.Count==0 && client.sent.Count==0,
             "suppressed meta row stalled or reappeared");
         Check(client.metaCoinsCollectedNative==1 && client.applied==0 && host.applied==0 &&
             client.incomeLedger.TotalCommitted==0 && host.incomeLedger.TotalCommitted==0,
@@ -458,7 +466,7 @@ $fixture = @'
 $income = Read-Source Income
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'Requires the .NET Framework 4.x C# 5 compiler' }
-$scratch = Join-Path $PSScriptRoot ('.offline-2361-' + [Guid]::NewGuid().ToString('N'))
+$scratch = Join-Path ([IO.Path]::GetTempPath()) ('.offline-2361-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $scratch
 $program = Join-Path $scratch 'Coin2361.cs'
 $ledger = Join-Path $scratch 'Income.cs'

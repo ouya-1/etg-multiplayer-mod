@@ -136,4 +136,25 @@ $legacy = (Get-Content -Raw -LiteralPath (Join-Path $testDir 'test_stage2_5_hidd
 $anchor = '(?m)^\$mastery = Read-Unit MasteryHiddenFloor$'
 $null = One $legacy $anchor
 $legacy = [regex]::Replace($legacy,$anchor,{ '$mastery = $joinedMastery' }).Replace('$PSScriptRoot','$testDir')
+# Older Stage 2.5 fixtures seed and observe the two witnesses directly. Adapt
+# only their fixture declarations: all checks and product method bodies stay intact.
+$raw = 'bool hiddenFloorHadLivingRemote, masteryHiddenFloorTransitionTriggered, hostFloorLoading;'
+if ($legacy.Contains($raw)) {
+    $legacy = $legacy.Replace('$helper = Read-Unit HiddenFloorEntryDwell',
+        '$helper = (Read-Unit HiddenFloorEntryDwell) + [Environment]::NewLine + (Read-Unit HiddenFloorTransitionWitnessCore)')
+    $facade = @'
+bool hostFloorLoading;
+    readonly HiddenFloorTransitionWitnessCore hiddenFloorWitness = new HiddenFloorTransitionWitnessCore();
+    bool masteryHiddenFloorTransitionTriggered {
+        get { return hiddenFloorWitness.TransitionTriggered; }
+        set { if (value) hiddenFloorWitness.MarkTransitionTriggered(); else hiddenFloorWitness.ClearTemplateTransition(); }
+    }
+    bool hiddenFloorHadLivingRemote {
+        get { return (bool)typeof(HiddenFloorTransitionWitnessCore).GetField("hiddenFloorHadLivingRemote",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(hiddenFloorWitness); }
+        set { if (value) hiddenFloorWitness.ObserveLivingRemote(); else hiddenFloorWitness.EndLivingRemotePeriod(); }
+    }
+'@
+    $legacy = $legacy.Replace($raw,$facade)
+}
 & ([scriptblock]::Create($legacy))

@@ -58,6 +58,26 @@ foreach ($name in $keep.Keys) {
     Same $tail.Modifiers.ToString() 'private sealed' "$name container"
     $a = @(Fields $old)
     $b = @(Fields $new)
+    $physical = $b
+    $extra = @()
+    if ($name -cin 'GuideDeathReplay','ConvictDeathReplay') {
+        $role = $name.Replace('DeathReplay','')
+        $key = $role.ToLowerInvariant() + 'EndingReplay'
+        $ref = $role.ToLowerInvariant() + 'EndingLease'
+        $core = $role + 'EndingReplayLeaseCore'
+        $type = $role + 'EndingReplayLease'
+        $innerCore = @($new.Members.Where({$_.Identifier.ValueText -ceq $core}))
+        $getter = @($new.Members.Where({$_.Kind().ToString() -eq 'PropertyDeclaration' -and $_.Identifier.ValueText -ceq $key}))
+        $holder = @($b.Where({$_.Name -ceq $ref}))
+        if ($innerCore.Count -ne 1 -or $innerCore[0].Modifiers.ToString() -cne 'private sealed' -or $getter.Count -ne 1 -or
+            $getter[0].ToString() -cne "private $type $key { get { return $ref.Current; } }" -or
+            $holder.Count -ne 1 -or $holder[0].Node.ToString() -cne "private readonly $core $ref = new $core();") { throw "$name P2 replay owner" }
+        $real = @(Fields $innerCore[0])
+        Same $real.Sig "private $type $key" "$name real replay storage"
+        $extra = @($innerCore[0],$getter[0])
+        $b = @(foreach ($v in $b) { if ($v.Name -ceq $ref) { $real } else { $v } })
+        $members += $extra | ForEach-Object ToString
+    }
     $nested = @(Fields $tail)
     $saved = $keep[$name].Split()
     $transfer = @($a | Where-Object Name -CNotIn $saved)
@@ -68,8 +88,18 @@ foreach ($name in $keep.Keys) {
     Same ($nested.Sig -creplace '^internal ','private ') $transfer.Sig "$name type/init/readonly"
     Same ([array]::IndexOf(@($a.Name),$transfer[0].Name)) ([array]::IndexOf(@($b.Name),$owner)) "$name owner position"
     $original = $old.Members | Where-Object { $_ -notin $a.Node } | ForEach-Object { $_.ToString() }
-    $restored = $new.Members | Where-Object { $_ -notin $b.Node -and $_ -ne $tail } | ForEach-Object {
-        $_.ToString().Replace("$owner.",'')
+    $restored = $new.Members | Where-Object { $_ -notin $physical.Node -and $_ -ne $tail -and $_ -notin $extra } | ForEach-Object {
+        $body = $_.ToString().Replace("$owner.",'').Replace("`r",'')
+        if ($name -cin 'GuideDeathReplay','ConvictDeathReplay') {
+            $body = $body.Replace("$ref.AbortIfCurrent(lease);","if ($key == lease) $key = null;").Replace(
+                "$ref.ReleaseCurrent();", "$key = null;").Replace('terminalReplaySettlement.AbortReplay();',
+                'clientEndingReplayAborted = true;').Replace('terminalReplaySettlement.ClearReplayAbort();','clientEndingReplayAborted = false;')
+            if ($name -ceq 'GuideDeathReplay') {
+                $body = $body.Replace('guideEndingLease.StartPrepared(this, lease);',
+                    "guideEndingReplay = lease;`n            guideEndingReplays++;`n            lease.Coroutine = StartCoroutine(RunGuideEndingReplay(lease));")
+            } else { $body = $body.Replace('convictEndingLease.Register(lease);','convictEndingReplay = lease;') }
+        }
+        $body
     }
     if ((($original -replace '\r','') -join '|') -cne (($restored -replace '\r','') -join '|')) {
         throw "$name non-field member changed"
@@ -82,7 +112,7 @@ foreach ($name in $keep.Keys) {
     $before += $a.Count; $after += $b.Count; $moved += $nested.Count
     $patches += [regex]::Matches($source,'harmony\.Patch\(').Count
     $members += $tail.ToString()
-    $members += $new.Members | Where-Object { $_ -in $b.Node -or $_.Identifier.ValueText -cin $selected } | ForEach-Object { $_.ToString() }
+    $members += $new.Members | Where-Object { $_ -in $physical.Node -or $_.Identifier.ValueText -cin $selected } | ForEach-Object { $_.ToString() }
     $identity += "Check(!ReferenceEquals(a.$owner,b.$owner));"
     foreach ($v in $nested | Where-Object Sig -match 'readonly') {
         $identity += "Check(!ReferenceEquals(a.$owner.$($v.Name),b.$owner.$($v.Name)));"
@@ -116,6 +146,10 @@ foreach ($name in $keep.Keys) {
     "$name $($a.Count) -> $($b.Count), moved $($nested.Count)"
 }
 Same "$before/$after/$moved/$patches" '88/37/59/27' 'totals'
+
+$settlement = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerTerminalCoordination.cs')))
+$members += $settlement.Members.Where({$_.Identifier.ValueText -cin 'TerminalReplaySettlementCore','clientEndingReplayAborted' -or
+    ($_.Kind().ToString() -eq 'FieldDeclaration' -and $_.Declaration.Variables.Identifier.ValueText -ccontains 'terminalReplaySettlement')}) | ForEach-Object ToString
 
 # Only external collaborators are stubbed. All tested fields, initializers, cleanup,
 # finishing methods, scratch buffer and all seven hook installers come from src.
@@ -160,7 +194,12 @@ public class EtgMultiplayerPlugin {
     class GuideEndingReplayLease : Lease {}
     class ConvictEndingReplayLease : Lease {}
     class GunonReplayLease : Lease {}
-    bool clientEndingReplayAborted, victorySettlementRequested;
+    bool victorySettlementRequested;
+    object RunGuideEndingReplay(GuideEndingReplayLease lease) { return lease; }
+    object StartCoroutine(object coroutine) {
+        if (!ReferenceEquals(guideEndingReplay,coroutine)) throw new Exception("guide lease not registered before native start");
+        return coroutine;
+    }
     int restores, victories, retired;
     void StopCoroutine(object c) {}
     void TryCompleteClientVictory() { victories++; }
@@ -246,13 +285,16 @@ public class EtgMultiplayerPlugin {
         Check(a.convictDeathReplayTailState.convictReplayHooksInstalled && !b.convictDeathReplayTailState.convictReplayHooksInstalled);
         Check(a.gunonReplayHooksInstalled && !b.gunonReplayHooksInstalled);
 
-        var guide = a.guideEndingReplay = new GuideEndingReplayLease { NativeVictoryReached=true };
+        var guide = new GuideEndingReplayLease { NativeVictoryReached=true };
+        a.guideEndingLease.StartPrepared(a,guide);
+        Check(a.guideEndingReplay == guide && a.guideDeathReplayTailState.guideEndingReplays == 1 && guide.Coroutine == guide);
         a.FinishGuideEndingReplay(guide,BossNativePresentationDriver.Exit.Completed);
         a.FinishGuideEndingReplay(guide,BossNativePresentationDriver.Exit.Completed);
         a.ClearGuideReplays(); a.ClearGuideReplays();
         Check(a.victories==1 && a.restores==1 && guide.Finished && a.guideEndingReplay==null);
         Check(a.guideDeathReplayTailState.guideEndingAborted==0);
-        var convict = a.convictEndingReplay = new ConvictEndingReplayLease();
+        var convict = new ConvictEndingReplayLease();
+        a.convictEndingLease.Register(convict);
         a.ClearConvictReplays(); a.ClearConvictReplays();
         Check(convict.Driver.aborts==1 && a.convictEndingReplay==null && a.restores==2 && a.victories==2);
         Check(a.convictDeathReplayTailState.convictEndingAborted==1 && !a.clientEndingReplayAborted);

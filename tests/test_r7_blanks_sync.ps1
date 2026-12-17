@@ -260,7 +260,12 @@ namespace EtgMultiplayer
             internal readonly Dictionary<Projectile, uint> remoteProjectileIds = new Dictionary<Projectile, uint>();
         }
         private readonly ProjectileFixture projectilesState = new ProjectileFixture();
-        private sealed class EnvironmentFixture { internal bool replayingTableFlip; }
+        private sealed class EnvironmentFixture {
+            internal readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore();
+            internal bool replayingTableFlip { get { return replayQueue.ReplayingTableFlip; } }
+        }
+        __REPLAY_CORE__
+        __FREEZE_CORE__
         private readonly EnvironmentFixture environmentState = new EnvironmentFixture();
         private readonly Dictionary<SilencerInstance, int> duelBlankerSlots = new Dictionary<SilencerInstance, int>();
         private readonly List<string> slowHandlerSamples = new List<string>();
@@ -273,7 +278,7 @@ namespace EtgMultiplayer
         private const float PeerTimeout = 8f;
         private int sessionSeedCache = 1, myFloor = 1, hostFloorCounter = 1;
         __EFFECT_SCOPE__
-        private int applyingFreezeHitSlot = -1;
+        private readonly FreezeHitAttributionSlotCore freezeHitAttribution = new FreezeHitAttributionSlotCore();
         private uint sessionEpoch = 5, localOriginBinding = 101;
         private Guid participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid();
         private bool IsClient, hosting, localDowned, HasManualPeer = true, sessionStarted = true;
@@ -322,7 +327,7 @@ namespace EtgMultiplayer
             return p;
         }
         private void Request(Peer p, uint seq) {
-            currentEnvelopeBinding = p.originBinding;
+            worldReplayOrigin.AdmitWorldEnvelope(p.originBinding);
             HandleBlankUsed(Packet(seq, (byte)p.assignedSlot, false), p.handle);
         }
         private void Deliver(uint seq, byte origin) { HandleBlankRelay(Packet(seq, origin, true)); }
@@ -496,7 +501,7 @@ namespace EtgMultiplayer
                 "new send raced retry tick");
             EtgMultiplayerPlugin host = Scene(0);
             Peer peer = host.Join(1);
-            host.currentEnvelopeBinding = peer.originBinding;
+            host.worldReplayOrigin.AdmitWorldEnvelope(peer.originBinding);
             peer.originBinding += 20; peer.connectionGeneration++;
             host.HandleBlankUsed(c.sent[0],peer.handle);
             Check(host.sent.Count == 0 && host.pendingBlankReplays.Count == 0, "in-flight old request survived rebind");
@@ -510,7 +515,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin h = Scene(0);
             Peer p = h.Join(1);
             h.Join(2);
-            h.currentEnvelopeBinding = p.originBinding;
+            h.worldReplayOrigin.AdmitWorldEnvelope(p.originBinding);
             h.HandleBlankUsed(h.Packet(1,1,false,true),p.handle);
             h.TickDeferredBlanks();
             byte[] reflected = h.sent[h.sent.Count-1];
@@ -570,7 +575,7 @@ namespace EtgMultiplayer
                 && ledger.TerminalPrefix == 3 && h.LastStatus() == BlankAckRejected && h.blankReplays == 0
                 && h.blankExecutions == 0 && h.blankRelays.Count == 0 && h.BlankExecutionsOf(2) == 0,
                 "partial effect reported executed or blocked progress");
-            Check(!h.replayingBlank && h.applyingEffectAttributionSlot == -1 && h.applyingFreezeHitSlot == -1
+            Check(!h.replayingBlank && h.applyingEffectAttributionSlot == -1 && h.freezeHitAttribution.Current == -1
                 && h.duelBlankerSlots.Count == 0 && blankDamageSilencer == null, "native failure leaked context");
             h.Request(a,1); h.Request(a,2); h.TickDeferredBlanks();
             Check(h.LastStatus() == BlankAckRejected && SilencerInstance.centers.Count == 1,
@@ -617,9 +622,9 @@ namespace EtgMultiplayer
             Check(c.TryApplyTableFlip(own,new Vector2(),1) && o.MoveNext() && !o.MoveNext() && c.sent.Count == 1,
                 "authorized local flip suppressed by preceding replay");
             TableBlankPostfix(item,null);
-            Check(c.sent.Count == 2 && c.remoteBlankTable == null, "local callback leaked suppression across yield");
+            Check(c.sent.Count == 2 && c.worldReplayOrigin.ReplayTable == null, "local callback leaked suppression across yield");
             Time.unscaledTime = 4f;
-            Check(!r.MoveNext() && c.sent.Count == 2 && c.remoteBlankTable == null && !c.environmentState.replayingTableFlip,
+            Check(!r.MoveNext() && c.sent.Count == 2 && c.worldReplayOrigin.ReplayTable == null && !c.environmentState.replayingTableFlip,
                 "delayed remote blank bounced after timer would expire");
             IEnumerator completion = Delayed(item);
             TableBlankRoutinePostfix(new object[] { remote },ref completion);
@@ -672,6 +677,12 @@ namespace EtgMultiplayer
     }
 }
 '@
+$replayCore = 'internal sealed class EnvironmentReplayQueueCore { ' +
+    (Section EnvironmentState 'private bool replayingTableFlip;' 'private FlippableCover playerTableFlipSource;') +
+    (Section EnvironmentState 'internal bool ReplayingTableFlip {' 'internal FlippableCover PlayerTableFlipSource {') +
+    (Section EnvironmentState 'internal void BeginTableReplay()' 'internal void BeginTrapReplay()') + '}'
+$freezeCore = Section FreezeHits 'internal sealed class FreezeHitAttributionSlotCore' 'public partial class EtgMultiplayerPlugin'
+$fixture = $fixture.Replace('__REPLAY_CORE__',$replayCore).Replace('__FREEZE_CORE__',$freezeCore)
 $fixture = $fixture.Replace('__ORIGIN__',$originType).Replace('__FLIP__',$nativeFlip).
     Replace('__EFFECT_SCOPE__',(Section Combat 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope(')).
     Replace('__WHOLE__',$gates.Whole).Replace('__RANGE__',$gates.Range).Replace('__PACKET_MEMBERS__',$gates.Members)

@@ -25,6 +25,8 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf=Get-H2UnitIndex (Join-Path $root 'src')
 function Read($path) {Plain $path; [IO.File]::ReadAllText($path)}
 function Span($text,$start,$end) {
     $i=$text.IndexOf($start,[StringComparison]::Ordinal)
@@ -86,6 +88,9 @@ $members=foreach ($n in $nodes) {
     }
 }
 $members += @($requestOwner.Members | ForEach-Object { $_.ToString() })
+$members += @($stateTypes[0].Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] } | ForEach-Object { $_.ToString() })
+# Report also observes the applied prefix after the real receipt decision.
+$members += @(Get-H2GoopCores $byLeaf (($members -join [Environment]::NewLine) + ' Capture.AppliedGoopOpPrefix'))
 $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($members -join [Environment]::NewLine))) {
     $null=$ids.Add($tok.ValueText)
@@ -238,7 +243,7 @@ class EtgMultiplayerPlugin {
         Check(GoopWire.ValidateBaselineApplied(applied?sent:refusal,ProtocolRevision,out id,out floor,out cells,out hash,out error)
             && id==23 && hash==Hash && floor==1 && cells==(applied?count:-1)
             && (applied?refusal==null:sent==null),name+" wire receipt");
-        Check(clientGoopBaselineVerifiedIds.Contains(23)==applied && appliedGoopOpPrefix==(applied?577UL:0UL)
+        Check(clientGoopBaselineVerifiedIds.Contains(23)==applied && Capture.AppliedGoopOpPrefix==(applied?577UL:0UL)
             && goopBaselineClaimRefused!=applied && goopBaselineRequested!=applied
             && goopBaselineClaim==null && clientGoopBaselineId==0 && !goopNativeInstalling && !applyingNetworkGoop,
             name+" publish only on Applied");
@@ -447,5 +452,4 @@ class EtgMultiplayerPlugin {
 }
 '@
 ) -join [Environment]::NewLine
-. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
-Invoke-H2Fixture R36C $code @($wire,(Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs'))
+Invoke-H2Fixture R36C $code @($wire,$byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'),$byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'))

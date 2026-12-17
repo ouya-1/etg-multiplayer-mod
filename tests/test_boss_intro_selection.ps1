@@ -17,16 +17,32 @@ $assemblySource = Resolve-EtgmSrc $project 'EtgMultiplayerBossAssembly.cs'
 $bossSource = Resolve-EtgmSrc $project 'EtgMultiplayerBosses.cs'
 $roomsSource = Resolve-EtgmSrc $project 'EtgMultiplayerRooms.cs'
 $scopeSource = Resolve-EtgmSrc $project 'EtgMultiplayerRoomEntryScope.cs'
+$ledgerSource = Resolve-EtgmSrc $project 'EtgMultiplayerNetworkRoomApplyLedgerCore.cs'
 $fixtureSource = Join-Path $PSScriptRoot 'BossIntroSelectionTests.cs'
 $inputDirectory = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputDirectory
-$manifest = foreach ($path in @($assemblySource, $bossSource, $roomsSource, $scopeSource, $fixtureSource, $PSCommandPath)) {
+$manifest = foreach ($path in @($assemblySource, $bossSource, $roomsSource, $scopeSource, $ledgerSource, $fixtureSource, $PSCommandPath)) {
     $snapshot = Join-Path $inputDirectory (Split-Path -Leaf $path)
     Copy-Item -LiteralPath $path -Destination $snapshot
     [pscustomobject]@{ source = $path; snapshot = $snapshot; sha256 = (Get-FileHash -LiteralPath $snapshot).Hash }
 }
 $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; public partial class EtgMultiplayerPlugin {')
+# Drive the same depth transitions as the production room-entry wrapper. Keep the per-case
+# setup separate from the checked-in input snapshot and the mutated selection methods.
+$ledger = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText((Join-Path $inputDirectory 'EtgMultiplayerNetworkRoomApplyLedgerCore.cs'))).GetRoot().Members.Members
+$pieces.Add('private sealed class NetworkRoomApplyLedgerCore {')
+foreach ($name in 'remoteRoomEntryDepth','EnterRemoteEntry','LeaveRemoteEntry','InRemoteEntry') {
+    $node = @($ledger.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+    if ($node.Count -ne 1) { throw "Missing unique ledger member: $name" }
+    $pieces.Add($node[0].ToString())
+}
+$pieces.Add('}')
+$roomsText = [IO.File]::ReadAllText((Join-Path $inputDirectory 'EtgMultiplayerRooms.cs'))
+$ledgerOwner = [regex]::Matches($roomsText,'private readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore\(\);')
+if ($ledgerOwner.Count -ne 1) { throw 'Missing unique room ledger owner' }
+$pieces.Add($ledgerOwner[0].Value)
 $groups = @(
     @{ File = 'EtgMultiplayerBossAssembly.cs'; Methods = @('BossIntroRoom', 'FindAssembledBossIntro',
         'BossAssemblyIntroPrefix', 'BossStateIntro', 'FindRoomBossPresentationIntro') },
@@ -45,7 +61,17 @@ foreach ($group in $groups) {
 $pieces.Add('}')
 $extracted = Join-Path $run 'BossIntroMethods.cs'
 [IO.File]::WriteAllText($extracted, ($pieces -join "`r`n"))
-$fixture = Join-Path $inputDirectory 'BossIntroSelectionTests.cs'
+$fixture = Join-Path $run 'BossIntroSelectionFixture.cs'
+$fixtureText = [IO.File]::ReadAllText((Join-Path $inputDirectory 'BossIntroSelectionTests.cs'))
+foreach ($change in @(
+    @('private int remoteRoomEntryDepth;', ''),
+    @('Instance.remoteRoomEntryDepth = 1;', 'Instance.networkRoomLedger.EnterRemoteEntry();'),
+    @('Instance.remoteRoomEntryDepth = 0;', 'Instance.networkRoomLedger.LeaveRemoteEntry();')
+)) {
+    if ([regex]::Matches($fixtureText,[regex]::Escape($change[0])).Count -ne 1) { throw "Fixture depth setup changed: $($change[0])" }
+    $fixtureText = $fixtureText.Replace($change[0], $change[1])
+}
+[IO.File]::WriteAllText($fixture,$fixtureText)
 $exe = Join-Path $run 'BossIntroTests.exe'
 @($manifest) + @([pscustomobject]@{ source = 'extracted product methods'; snapshot = $extracted;
     sha256 = (Get-FileHash -LiteralPath $extracted).Hash }) |
@@ -198,8 +224,8 @@ $mutations = @(
     },
     @{
         Name = 'nested-native-walk-in-blocked'
-        Before = 'return activeNativeRoomEntry != null ? activeNativeRoomEntry.remote : remoteRoomEntryDepth > 0;'
-        After = 'return remoteRoomEntryDepth > 0;'
+        Before = 'return activeNativeRoomEntry != null ? activeNativeRoomEntry.remote : networkRoomLedger.InRemoteEntry;'
+        After = 'return networkRoomLedger.InRemoteEntry;'
         Expected = 'FAIL nested genuine native scope retains unowned walk-in'
     },
     @{

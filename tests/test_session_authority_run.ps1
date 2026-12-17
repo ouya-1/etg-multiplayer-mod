@@ -57,7 +57,7 @@ function Check-Order($name, [string[]]$steps) {
         if ($at -lt 0) { throw "$name missing or out of order: $step" }
         $at += $step.Length
     }
-    if ($name -ceq 'RetireRunForFoyer' -and $text -cmatch 'ClearPeerState|ClearManualPeer|ResetLocalSessionState|wireSessionId=|(peers|participants|remotePlayers)\.Clear') {
+    if ($name -ceq 'RetireRunForFoyer' -and $text -cmatch 'ClearPeerState|ClearManualPeer|ResetLocalSessionState|wireSessionId=|wireAdmission\.(Leave|BeginHost|TryAcceptClient)\(|(peers|participants|remotePlayers)\.Clear') {
         throw 'Foyer restart must keep wire, bindings and roster'
     }
     $outer = $body
@@ -76,19 +76,19 @@ function Check-Order($name, [string[]]$steps) {
     })
 }
 Check-Order StartSession @(
-    'hostSeed=baseSeed;','sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch,unchecked((uint)Environment.TickCount)));',
-    'EnsureWireSession();','runId=GameplayRunId();','BeginRecoveryBarrier("session-start",1);','TickRecoveryBarrier();',
+    'sessionFloorFollow.AdoptHostSeed(baseSeed);','sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch,unchecked((uint)Environment.TickCount)));',
+    'EnsureWireSession();','runIdentityHello.BindGameplayRun(this);','BeginRecoveryBarrier("session-start",1);','TickRecoveryBarrier();',
     'ResetParticipantRun();','ResetFloorDescriptors();','LockOrGetFloorDifficulty(sessionEpoch,1u);',
     'sessionAuthority.ResetHostFloorCounter();','ResetSharedKeysForNewRun();','ResetBlankBossCapForNewRun();',
-    'EnsureHostDeathHooks();','sessionAuthority.PublishSessionStart();','lobbyReadyPending=false;',
+    'EnsureHostDeathHooks();','sessionAuthority.PublishSessionStart();','lobbyReadiness.EnterSession();',
     'sessionAuthority.ResetLocalFloor();','ResetHeartStorageSession();','DerivedSeed(hostSeed,1)')
 Check-Order BeginHostContinuation @(
     'ValidateHostCheckpointAssets(checkpoint);','NextHostContinuationEpoch(checkpoint.epoch,unchecked((uint)Environment.TickCount))',
     'hostCheckpointPath=PersistHostContinuationEpoch(checkpoint,epoch);','ClearPeerState();','ClearManualPeer();',
-    'sessionAuthority.InstallEpoch(epoch);','hostSeed=checkpoint.hostSeed;','EnsureWireSession();','runId=GameplayRunId();',
+    'sessionAuthority.InstallEpoch(epoch);','sessionFloorFollow.AdoptHostSeed(checkpoint.hostSeed);','EnsureWireSession();','runIdentityHello.BindGameplayRun(this);',
     'ImportSharedKeyCheckpoint(','ApplyContinuationRunDifficulty(','EnsureHostDeathHooks();','sessionAuthority.RestoreHost();',
     'OnCultistSessionJoinedInFoyer();','sessionAuthority.RestoreHostFloors(checkpoint.floor.generation);',
-    'startLoadTimer=followLoadTimer=-1f;','pendingStartSeen=false;','ResetHeartStorageSession();')
+    'sessionFloorFollow.RestoreCheckpointClocks();','ResetHeartStorageSession();')
 Check-Order BeginHostFloor @(
     'FlushRecoveryWrites()','PrepareCoopFloorLoad(floor.generation);','currentFloorDescriptor=floor;',
     'ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);','sessionAuthority.PublishHostFloor(floor.generation);',
@@ -96,20 +96,20 @@ Check-Order BeginHostFloor @(
 Check-Order ApplyRecoveryFloor @(
     'boolnewSession=!sessionStarted||floor.epoch!=sessionEpoch;','BeginBlankFloorNamespace(myFloor,floor.generation);',
     'ReleaseClientCheckpoint();','if(newSession){','ResetClientRecoveryForEpoch(floor.epoch);','ResetSequentialPastQueue(true);',
-    'sessionAuthority.AcceptClientEpoch(floor.epoch);','runId=GameplayRunId();','ResetSharedKeysForNewRun();',
+    'sessionAuthority.AcceptClientEpoch(floor.epoch);','runIdentityHello.BindGameplayRun(this);','ResetSharedKeysForNewRun();',
     'ResetBlankBossCapForNewRun();','ResetIncomeState();','sessionAuthority.ResetLocalFloor();','ResetHeartStorageSession();',
-    'lastFollowedFloor=0;}elseif(floor.generation>myFloor)','PrepareCoopFloorLoad(floor.generation);','currentFloorDescriptor=floor;',
+    'sessionFloorFollow.ForgetFollowedFloor();}elseif(floor.generation>myFloor)','PrepareCoopFloorLoad(floor.generation);','currentFloorDescriptor=floor;',
     'BeginClientFloorTiming(floor);','HoldLobbyLoadInput();','sessionAuthority.PublishClientFloor(floor.generation);',
-    'AdvanceSharedKeysFloor(myFloor);','ResetBlankBossCapForNewFloor(myFloor);','BeginClientFloorWait(floor);','followLoadTimer=0f;')
+    'AdvanceSharedKeysFloor(myFloor);','ResetBlankBossCapForNewFloor(myFloor);','BeginClientFloorWait(floor);','sessionFloorFollow.OpenDescriptorWindow();')
 Check-Order RetireRunForFoyer @(
     'ResetFloorDescriptors();','RetireFoyerRecovery();','RetireFoyerLobby();','sessionAuthority.RetireRunFlags();',
-    'ResetHeartStorageSession();','sessionAuthority.ClearFloors();','pendingStartSeen=false;','followLoadTimer=startLoadTimer=-1f;')
-# A6 pre-translates this expectation. Translate it here for standalone A4, never the source tokens.
-$rxReset = 'sinceLastRx=999f;' -creplace '^sinceLastRx=(\d+f);$', 'connectionState.SetSinceLastRx($1);'
+    'ResetHeartStorageSession();','sessionAuthority.ClearFloors();','sessionFloorFollow.CancelPendingLoads();')
+# A4 and the A6 parent both exercise this exact production reset command.
+$rxReset = 'connectionState.SetSinceLastRx(999f);'
 Check-Order ResetLocalSessionState @(
-    'RetireSessionRecovery();','ClearPeerState();','ClearManualPeer();','wireSessionId=Guid.Empty;','ResetIdentityAnnouncements();',
-    'sessionAuthority.LeaveSessionFlags();','runId=Guid.Empty;','OnCultistSessionLeftInFoyer();','ResetHeartStorageSession();',
-    'RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','followLoadTimer=startLoadTimer=-1f;',
+    'RetireSessionRecovery();','ClearPeerState();','ClearManualPeer();','wireAdmission.Leave();','ResetIdentityAnnouncements();',
+    'sessionAuthority.LeaveSessionFlags();','runIdentityHello.LeaveRun();','OnCultistSessionLeftInFoyer();','ResetHeartStorageSession();',
+    'RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','sessionFloorFollow.CancelPendingLoads();',
     'sessionAuthority.ReleaseSlot();',$rxReset,'RotateConnectionProcessId("reset-local-session");')
 if ($references -ne 16 -or @($calls.Values | ForEach-Object { $_ }).Count -ne 16) { throw "Unexpected authority references: $references" }
 

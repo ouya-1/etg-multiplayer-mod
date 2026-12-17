@@ -38,6 +38,8 @@ $units = foreach ($name in 'Protocol','ReliableStream','ProjectileReflectionHand
 $native = (Read-Unit ProjectileReflectionNative).Members[0]
 $world = (Read-Unit Projectiles).Members[0]
 $transport = (Read-Unit ProjectileReflectionTransport).Members[0]
+$callers = (Read-Unit ProjectileReflectionCallers).Members[0]
+$stack = $callers.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReflectionCallerStackCore' }
 $members = @(
     Pick $native @('NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
         'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
@@ -51,6 +53,10 @@ $members = @(
     Pick $world @('ClientReflectionPredictionPhase','ClientReflectionPredictionState',
         'NetworkProjectile','RemoteProjectileCollision','RemoteProjectileExplosion','IsProjectileSampleNewer')
     Pick $transport @('ReleaseLeaseChannel','ReflectionTransportDue')
+    Pick $callers @('reflectionCallerStack')
+    'private sealed class ReflectionCallerStackCore {'
+    Pick $stack @('nativeReflectionCaller','Clear')
+    '}'
     Pick $native @('ReleaseLeaseLifetime','CaptureLeaseBirth','InvalidateLeaseBirth','MarkLeaseTopologyDirty',
         'RememberClientReflectionProjection','RememberedClientReflectionProjection','ForgetClientReflectionBirth',
         'NativeReflectionSpawn','ProjectileReflectionSpawnPrefix','ProjectileReflectionSpawnObserveFinalizer',
@@ -182,7 +188,7 @@ namespace EtgMultiplayer {
         uint LocalOriginBinding(){return 12;}
         Guid EnsureLocalIncarnation(){return incarnation;}
         Guid CurrentBranchId(){return branch;}
-        object projectileReflectionLifetime=new object(), nativeReflectionCaller;
+        object projectileReflectionLifetime=new object();
         Dictionary<Projectile,HostProjectileReflection> hostProjectileReflections=new Dictionary<Projectile,HostProjectileReflection>();
         List<NativeReflectionQuarantine> nativeReflectionQuarantines=new List<NativeReflectionQuarantine>();
         Dictionary<uint,NetworkProjectile> hostProjectiles=new Dictionary<uint,NetworkProjectile>(),

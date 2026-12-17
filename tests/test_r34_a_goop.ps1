@@ -98,8 +98,10 @@ $members=foreach($n in $nodes) {
     }
 }
 if (!$Before) {
-    $nodes += @(Get-V8GoopMembers $byLeaf State)
+    $state = @(Get-V8GoopMembers $byLeaf State)
+    $nodes += $state
     $members = @($members -creplace '\bgoopState\.','')
+    $members += @($state | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax] } | ForEach-Object { $_.ToString() })
     $members += @(Get-V8GoopMembers $byLeaf BaselineRequestCore | ForEach-Object { $_.ToString() })
 }
 $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -181,6 +183,8 @@ class EtgMultiplayerPlugin {
 '@
     $fields
     $members
+) -join [Environment]::NewLine
+$scenario=@(
     Span $r32 '    const int Iterations=8192;' '    static void Blast('
 @'
     const byte ProtocolRevision=WireProtocol.Revision;
@@ -494,5 +498,13 @@ class EtgMultiplayerPlugin {
 }
 '@
 ) -join [Environment]::NewLine
-. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
-Invoke-H2Fixture R34A $code @($wire,(Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs'))
+$units = @($wire,$byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs'))
+if (!$Before) {
+    # Only the fixture's journal setup and read-only observations change names.
+    $scenario = $scenario.Replace('opId=nextGoopOpId++','opId=Capture.AllocateOpId()').
+        Replace('.goopCutApplied','.Capture.CutApplied').Replace('.goopProactiveCutPending','.Capture.ProactiveCutPending').
+        Replace('.goopLiveDebtPending','.Capture.LiveDebtPending').Replace('.goopBaselineTailPending','.Repair.TailPending')
+    $code += [Environment]::NewLine + ((Get-H2GoopCores $byLeaf ($code + $scenario)) -join [Environment]::NewLine)
+    $units += $byLeaf.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs')
+}
+Invoke-H2Fixture R34A ($code + [Environment]::NewLine + $scenario) $units

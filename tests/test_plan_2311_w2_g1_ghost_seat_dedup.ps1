@@ -72,6 +72,9 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float GhostShotLifetime = GhostShotWire.MaxAge, GhostShotInterval = .2f;
+        private void SeedGhostWatermark(uint sequence) {
+            typeof(GhostShotReceiveSequenceCore).GetField("receivedGhostShotSequence", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(ghostShotReceiveSequence, sequence);
+        }
         private uint LocalOriginBinding() { return 99u; }
         private bool localDowned = true, CheckpointLocalBlocked;
         private readonly CoopLife localVitals = new CoopLife();
@@ -120,7 +123,7 @@ namespace EtgMultiplayer
             // Wraparound MaxValue -> 0: 0 is a valid received sequence and must still arm the seat barrier.
             var wrapClient = Peer(true, Guid.NewGuid(), 1);
             wrapClient.coopLives[2] = new CoopLife { identity = Guid.NewGuid() };
-            wrapClient.receivedGhostShotSequence = uint.MaxValue;
+            wrapClient.SeedGhostWatermark(uint.MaxValue);
             wrapClient.ghostShotState.receivedGhostShotSequenceKnown = true;
             wrapClient.HandleGhostShotState(State(0u, 80, 2, 1));
             wrapClient.ClearGhostShots(1);
@@ -163,7 +166,7 @@ namespace EtgMultiplayer
             client.HandleGhostShotState(State(14, 12, 1, 2));
             Check(client.ghostShotState.clientSlotClearedSeq.Count == 0 && client.ghostShotState.ghostShots[12].floor == client.myFloor,
                 "floor clear drops seat barriers");
-            client.receivedGhostShotSequence = uint.MaxValue;
+            client.SeedGhostWatermark(uint.MaxValue);
             client.ClearGhostShots(1);
             client.HandleGhostShotState(State(0, 13, 1, 2));
             Check(client.ghostShotState.ghostShots.ContainsKey(13) && !client.ghostShotState.clientSlotClearedSeq.ContainsKey(1),
@@ -190,7 +193,7 @@ namespace EtgMultiplayer
         private static void TestRemote()
         {
             var host = Peer(false, Guid.NewGuid(), 1);
-            host.receivedGhostShotSequence = 3;
+            host.SeedGhostWatermark(3);
             host.ClearGhostShots(1);
             Check(host.ghostShotState.clientSlotClearedSeq.Count == 0, "host never records a client seat barrier");
             Time.frameCount++; host.TickGhostShots(0f);

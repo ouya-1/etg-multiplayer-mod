@@ -12,6 +12,11 @@ function Read-Method([string]$signature) {
     return $m.Value
 }
 
+$capacity = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs') -Raw
+$core = [regex]::Matches($capacity, '(?ms)^        private sealed class PickupOutcomeCapacityGateCore\s*\{.*?^        \}')
+if ($core.Count -ne 1) { throw 'Expected exactly one product pickup capacity gate' }
+$identities = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPickupGrantAndIdentityCore.cs') -Raw
+$identities = $identities.Substring($identities.IndexOf('namespace EtgMultiplayer',[StringComparison]::Ordinal))
 $ground = Read-Method 'GroundedLocalDrop('
 $ack = Read-Method 'HandlePickupDropAck('
 $destroy = Read-Method 'DestroyGroundPickup(PickupObject pickup, string reason, DebrisObject debris)'
@@ -66,8 +71,10 @@ public class SellPit2411 {
     Dictionary<int,PickupOutcome> pickupOutcomes=new Dictionary<int,PickupOutcome>();
     List<int> pickupOutcomeRecovery=new List<int>(), completedPickupGrants=new List<int>(),
         pendingRecoveryPickupAcks=new List<int>(), dropReceiptWindows=new List<int>();
-    int pendingDropCursor, nextPickupNetId, nextDropId;
-    bool pickupOutcomeCapacityBlocked, pickupOutcomeRecoveryTurn;
+    int pendingDropCursor;
+    readonly EtgMultiplayer.PickupGrantAndIdentityCore pickupGrantAndIdentity = new EtgMultiplayer.PickupGrantAndIdentityCore();
+    readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate = new PickupOutcomeCapacityGateCore();
+    bool pickupOutcomeRecoveryTurn;
     HashSet<PickupObject> npcRewardOrigins=new HashSet<PickupObject>();
     HashSet<int> retiredPickupObjects=new HashSet<int>();
     int groundPickupsDestroyed,groundDestroyLogCount,dropAckKeptLocal,retracts;
@@ -88,7 +95,7 @@ public class SellPit2411 {
     void ClearPickupState(){}
     void ClearPickupAcquisitions(){}
     void ResetPersonalLootRunHistory(){}
-'@ + $ack + $destroy + $reset + @'
+'@ + $core[0].Value + $ack + $destroy + $reset + @'
     void RunCase(string scenario) {
         var pending=new PendingDrop();
         pendingDrops[1]=pending;
@@ -127,12 +134,13 @@ public class SellPit2411 {
         if (scenario=="moved") pickup.transform.parent=newParent.transform;
         reclaimed=scenario=="reclaimed";
         pendingDropCursor=7;
-        nextPickupNetId=nextDropId=8;
-        pickupOutcomeCapacityBlocked=true;
+        pickupGrantAndIdentity.RestoreDropId(8);
+        pickupGrantAndIdentity.ObserveTradePickup(7);
+        pickupOutcomeCapacityGate.RememberFailedReclaim();
         pickupOutcomeRecoveryTurn=false;
         ResetPickupSession();
-        if (pendingDrops.Count!=0 || pendingDropCursor!=0 || nextPickupNetId!=1 || nextDropId!=1
-            || pickupOutcomeCapacityBlocked || !pickupOutcomeRecoveryTurn)
+        if (pendingDrops.Count!=0 || pendingDropCursor!=0 || pickupGrantAndIdentity.NextPickupNetId!=1 || pickupGrantAndIdentity.NextDropId!=1
+            || pickupOutcomeCapacityGate.IsBlocked || !pickupOutcomeRecoveryTurn)
             throw new Exception("reset left pending state: "+scenario);
         if (shell.destroyed!=(scenario=="ancestor") || shell.active
             || pickup.gameObject.destroyed!=(scenario=="moved") || newParent.destroyed || !newParent.active)
@@ -146,6 +154,6 @@ public class SellPit2411 {
     }
 }
 '@
-Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5'
+Add-Type -TypeDefinition ($code + [Environment]::NewLine + $identities) -Language CSharp -CompilerOptions '/langversion:5'
 [SellPit2411]::Run()
 'PASS: 3 source contracts; 6 ACK cases and 3 session-reset cases (inactive ancestor, moved, reclaimed)'

@@ -72,6 +72,34 @@ for($i=0;$i -lt 3;$i++){
         $b=Parse-Plugin $reverse
         "Q7 Profiler live=$direct projected=$((Fields $b).Count)"
     }
+    # Flatten just the later owners for the declaration/text comparison. The
+    # executable probe above keeps the original live plugin in $after.
+    if($c -ceq 'ProfilerState'){
+        $map=Parse-Plugin (Read-CurrentSource 'EtgMultiplayerMapTeleport.cs')
+        $metrics=$map.Members|Where-Object {$_.Identifier.Text -ceq 'MapPadLookupMetricsCore'}
+        $resetMap=$metrics.Members|Where-Object {$_.Identifier.Text -ceq 'ResetWindow'}
+        $statements=@($resetMap.Body.Statements|ForEach-Object ToString)
+        if(($statements -join '|') -cne 'profiledPadLookups = profiledPadSceneScans = 0;|profiledPadLookupTicks = 0;'){throw 'map metrics reset'}
+        $call='mapPadLookupMetrics.ResetWindow();'
+        if(([regex]::Matches($reverse,[regex]::Escape($call))).Count -ne 1){throw 'map metrics call'}
+        $oldReset=($statements -join ([char]10+'            ')).Replace('profiledPad','mapPad')
+        $b=Parse-Plugin $reverse.Replace($call,$oldReset)
+    } elseif($c -ceq 'AllocAttributionState'){
+        $core=$b.Members|Where-Object {$_.Identifier.Text -ceq 'AuthoredAudioHookSampleCore'}
+        $owner='private readonly AuthoredAudioHookSampleCore authoredAudioHookSample = new AuthoredAudioHookSampleCore();'
+        $f=@($core.Members|Where-Object {$_.Kind() -eq 'FieldDeclaration'})
+        $resetHook=$core.Members|Where-Object {$_.Identifier.Text -ceq 'BeginFrame'}
+        $record=$core.Members|Where-Object {$_.Identifier.Text -ceq 'RecordCall'}
+        if(($f.Declaration.Variables.Identifier.Text -join ',') -cne 'aaHookTicks,aaHookCalls' -or
+           ($record.Body.Statements -join '|') -cne 'aaHookTicks += elapsedTicks;|aaHookCalls++;' -or
+           ($resetHook.Body.Statements -join '|') -cne 'aaHookTicks = 0;|aaHookCalls = 0;' -or
+           !$core.ToString().Contains('return aaHookTicks;') -or !$core.ToString().Contains('return aaHookCalls;') -or
+           !$live.Contains($owner)){throw 'audio hook owner'}
+        $legacy=(($f|ForEach-Object {$_.ToString().Replace('private ','internal ')}) -join ([char]10+'        '))
+        $reverse=$live.Replace($core.ToString(),'').Replace($owner,$legacy)
+        $reverse=$reverse.Replace('authoredAudioHookSample.BeginFrame();',($resetHook.Body.Statements -join ([char]10+'            ')))
+        $b=Parse-Plugin $reverse.Replace('authoredAudioHookSample.Ticks','aaHookTicks').Replace('authoredAudioHookSample.Calls','aaHookCalls')
+    }
     $state=@($b.Members|Where-Object {$_.Identifier.Text -ceq $c})
     if($state.Count -ne 1 -or ($state[0].Modifiers.Text -join ' ') -ne 'private sealed'){throw $c}
     $original=Fields $a

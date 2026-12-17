@@ -36,7 +36,44 @@ $fields=@(foreach ($m in ($files.State + $files.BaselineRequestCore)) {
         $m.Declaration.Variables.Identifier.ValueText
     }
 })
-if ($fields.Count -ne 255 -or @($fields -ceq 'baselineRequest').Count -ne 1) { throw "state fields $($fields.Count)" }
+function Select-R4Members($members,[string]$names) {
+    $seen=@{}
+    foreach ($id in $names.Split(' ')) {
+        $matchesForId=@($members | Where-Object { $_.Identifier.ValueText -ceq $id -or
+            ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $id -cin $_.Declaration.Variables.Identifier.ValueText) })
+        if ($matchesForId.Count -ne 1) {throw "Missing/ambiguous Goop member $id"}
+        $node=$matchesForId[0]
+        if (!$seen.ContainsKey($node.SpanStart)) { $seen[$node.SpanStart]=$true; $node.ToString() }
+    }
+}
+$storage=@{}
+foreach ($type in 'GoopCaptureReplayCore','GoopRepairWatermarkCore','RepairSignatureCore') {
+    $path=$index.get_Item("EtgMultiplayer$type.cs")
+    $unit=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path),$opt).GetRoot()
+    $nested=@($unit.Members[0].Members[0].Members | Where-Object {$_.Identifier.ValueText -ceq $type})
+    if ($unit.ContainsDiagnostics -or $nested.Count -ne 1) {throw "Invalid C#5 owner $type"}
+    $storage[$type]=$nested[0].Members
+}
+# Reassemble the historical 255 storage identities under their actual owners, excluding
+# the two new owner references. A lost, duplicate or renamed field still fails this gate.
+$logical=@($fields | Where-Object { $_ -cnotin 'Capture','Repair' }) + @(foreach ($group in $storage.Values) {
+    foreach ($m in $group) {if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        $m.Modifiers.Text -notcontains 'static' -and $m.Modifiers.Text -notcontains 'const') {$m.Declaration.Variables.Identifier.ValueText}}
+})
+$historical=@(foreach ($part in 'State','BaselineRequestCore') {
+    $p=[IO.Path]::GetRelativePath((Split-Path $PSScriptRoot),$index.get_Item("EtgMultiplayerGoop$part.cs")).Replace('\','/')
+    $s=git --no-optional-locks -C (Split-Path $PSScriptRoot) show ("380f8a1a:"+$p)
+    if ($LASTEXITCODE) {throw "Missing historical Goop layout $part"}
+    $unit=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($s -join [char]10),$opt).GetRoot()
+    foreach ($m in $unit.Members[0].Members[0].Members) {
+        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Modifiers.Text -notcontains 'static' -and
+            $m.Modifiers.Text -notcontains 'const') {$m.Declaration.Variables.Identifier.ValueText}
+    }
+})
+if ($fields.Count -ne 186 -or @($fields -ceq 'baselineRequest').Count -ne 1 -or
+    $historical.Count -ne 255 -or $logical.Count -ne 255 -or (Compare-Object $historical $logical -CaseSensitive)) {
+    throw "Goop state fields: direct=$($fields.Count), logical=$($logical.Count)"
+}
 $body=($files.Values | ForEach-Object { foreach ($member in $_) { $member.ToString() } }) -join [Environment]::NewLine
 $body=$body -creplace '(?m)//.*$',''
 if ($body -cmatch '\bgoopBaselineRequested(?:At)?\s*=(?!=)') { throw 'direct baseline request write' }
@@ -54,19 +91,23 @@ $tail=$repair.Substring($repair.IndexOf('SendResult result = TrySendWorldPacketT
 $table=$body -cmatch '(?s)if \(clientGoopBaselineId == 0 && clientGoopBaselineParts\.Count > 0\)\s*\{\s*goopState\.ArmKeepingThrottle\(\);\s*RequestGoopReplay\("baseline-begin-missing"\);\s*\}'
 if (!$table) { throw 'missing definition gate' }
 $onTable=$Matches[0]
+$captureMembers=(Select-R4Members $storage.GoopCaptureReplayCore 'goopSnapshotRequired goopDefinitionTableNeed appliedGoopOpPrefix goopNextExpectedOpId SnapshotRequired DefinitionTableNeed AppliedGoopOpPrefix NextExpectedOpId RequireSnapshot RequireDefinitions') -join [char]10
+$repairMembers=(Select-R4Members $storage.GoopRepairWatermarkCore 'goopRepairPending goopBaselineTailPending goopRepairNoProgress goopRepairSnapshotWait goopRepairReason goopRepairNextAt goopWatermarkThrough Pending TailPending Through Reason NextAt RestartAttempts GapSettled ReplaySent AwaitNextHead FinishReplay AwaitBaselineTail') -join [char]10
+$period=Select-R4Members $files[''] 'GoopBaselineRepeatSeconds'
+$stateOwners=(Select-R4Members $files.State 'Capture Repair goopNextExpectedOpId') -join [char]10
+$receiptOwner=Select-R4Members $files.Baseline 'baselineReceipts'
+if ($repair -cnotmatch 'var repair = goopState\.Repair;') {throw 'Goop repair tail alias'}
 $code=@(
 @'
 using System;
 using System.Collections.Generic;
 namespace EtgMultiplayer {
-internal sealed partial class EtgMultiplayerGoopState {
+'@
+    "class EtgMultiplayerPlugin { $period internal sealed class GoopCaptureReplayCore { $captureMembers } internal sealed class GoopRepairWatermarkCore { $repairMembers } }"
+    "internal sealed partial class EtgMultiplayerGoopState { $stateOwners"
+@'
     internal long goopRepairBaselineAckWhileBusy,goopBaselineRequestsSuppressed,goopDefinitionAsks,goopReplayRequests,goopGapDetected;
-    internal int goopRepairNoProgress,goopRepairSnapshotWait;
-    internal bool goopRepairPending,goopSnapshotRequired,goopDefinitionTableNeed,goopBaselineTailPending;
-    internal ulong appliedGoopOpPrefix,goopNextExpectedOpId,goopWatermarkThrough;
     internal List<int> goopUnresolvedOpIds=new List<int>(),goopDefinitions=new List<int>();
-    internal float goopRepairNextAt;
-    internal string goopRepairReason;
     internal Clock goopClock=new Clock();
 }
 class Clock { internal float AgeSince(uint tick){return 0;} }
@@ -82,6 +123,7 @@ static class GoopWire {
     internal static ulong ReadUInt64(byte[] p,int at){return at==16?1UL:0UL;}
     internal static uint ReadUInt32(byte[] p,int at){return 0;}
     internal static byte[] BuildRequest(ushort f,uint cut,byte want,int rev){return null;}
+    internal static byte[] BuildBaselineApplied(uint id,ushort floor,int cells,uint hash,byte rev){throw new NotSupportedException();}
 }
 class Probe {
     readonly EtgMultiplayerGoopState goopState=new EtgMultiplayerGoopState();
@@ -89,7 +131,7 @@ class Probe {
     bool IsClient=true,sessionStarted=true;
     int sessionEpoch=1,GoopInstallQueued,goopBaselineInstallStallLogged,clientGoopBaselineChunks,clientGoopBaselineFloor;
     int goopBaselineShapeRejects,goopBaselineStaleDrops,goopBaselineRepeatsIgnored,goopBaselineBackpressureRejects,goopBaselineAssemblyTimeouts;
-    uint clientGoopBaselineId,clientGoopBaselineNewestId,clientGoopBaselineBeginTick,clientGoopBaselineSnapshotTick,clientGoopBaselineDecodedCells;
+    uint clientGoopBaselineId,clientGoopBaselineBeginTick,clientGoopBaselineSnapshotTick,clientGoopBaselineDecodedCells;
     uint clientGoopBaselineReceivedCells,goopBaselineKeepForId,clientGoopBaselineHash;
     ulong clientGoopBaselineOpCut,clientGoopBaselineDefinitionHash;
     float clientGoopBaselineSampleAt,clientGoopBaselineExtraAge,clientGoopBaselineAt,goopBaselineProgressAt;
@@ -109,13 +151,14 @@ class Probe {
     foreach ($m in ($files[''] + $files.Baseline)) {
         if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Declaration.Variables.Identifier.ValueText -cmatch '^GoopBaseline(RepeatSeconds|AssemblyTtlSeconds|Phase\w+|InstallCellsPerFrame)$') { $m.ToString() }
     }
+    $receiptOwner
     Method Recovery GoopBaselineWantAllowed
     Method Recovery RequestGoopBaseline
     Method Recovery GoopRepairSettled
     Method Baseline HandleGoopBaselineBegin
     Method Baseline TickGoopBaselineWatchdog
     "void OnTable() { $onTable }"
-    "void Tail(float now,byte want) { $tail"
+    "void Tail(float now,byte want) { var repair = goopState.Repair; $tail"
 @'
     void Test(){
         var s=goopState;
@@ -135,7 +178,7 @@ class Probe {
         Check(s.goopRepairBaselineAckWhileBusy==2 && s.goopBaselineRequestsSuppressed==1 && s.goopBaselineRequestedAt==1.5f,"accounting");
         GoopRepairSettled(); Check(s.goopBaselineRequested,"in flight");
         clientGoopBaselineId=0; GoopRepairSettled(); Check(!s.goopBaselineRequested,"settled");
-        s.goopSnapshotRequired=true; GoopRepairSettled(); Check(s.goopBaselineRequested,"gap");
+        s.Capture.RequireSnapshot(); GoopRepairSettled(); Check(s.goopBaselineRequested,"gap");
         s.PublishCut(); Check(!s.goopBaselineRequested && s.goopBaselineRequestedAt==1.5f,"cut");
         HandleGoopBaselineBegin(new byte[]{1,1,1});
         Check(last=="baseline-table" && !s.goopBaselineRequested,"no table");
@@ -157,16 +200,16 @@ class Probe {
         Check(!s.goopBaselineRequested && clientGoopBaselineId==2 && goopBaselineProgressAt==3,"replacement");
         Time.unscaledTime=6; TickGoopBaselineWatchdog();Check(s.goopBaselineRequested && goopBaselineAssemblyTimeouts==2,"end");
         s.TryTakeWant(6,1.5f); s.ResetForFloor();Check(!s.goopBaselineRequested && s.goopBaselineRequestedAt==-1000f,"floor");
-        s.goopBaselineTailPending=true; s.goopDefinitionAsks=1; next=SendResult.WouldBlock; Tail(6,4);
-        Check(s.goopRepairPending && s.goopDefinitionTableNeed && s.goopDefinitionAsks==0 && s.goopBaselineTailPending,"tail blocked");
+        s.Repair.AwaitBaselineTail(); s.goopDefinitionAsks=1; next=SendResult.WouldBlock; Tail(6,4);
+        Check(s.Repair.Pending && s.Capture.DefinitionTableNeed && s.goopDefinitionAsks==0 && s.Repair.TailPending,"tail blocked");
         foreach(SendResult r in new SendResult[]{SendResult.Sent,SendResult.BufferConsumed}){
-            next=r;Tail(6,0);Check(!s.goopRepairPending && s.goopBaselineTailPending && s.goopRepairNextAt==7.5f,"tail accepted");
+            next=r;Tail(6,0);Check(!s.Repair.Pending && s.Repair.TailPending && s.Repair.NextAt==7.5f,"tail accepted");
         }
     }
     public static int Main(){
-        new Probe().Test();Console.WriteLine("V8-R4 checks={0} failures=0 stateFields=255 writes=0 C#5/CoreCLR",checks);return 0;
+        new Probe().Test();Console.WriteLine("V8-R4 checks={0} failures=0 stateFields=255 direct=186 writes=0 C#5/CoreCLR",checks);return 0;
     }
 } }
 '@
 ) -join [Environment]::NewLine
-Invoke-H2Fixture V8R4 $code @($index.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs'))
+Invoke-H2Fixture V8R4 $code @($index.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs'),$index.get_Item('EtgMultiplayerGoopBaselineReceiptCore.cs'))

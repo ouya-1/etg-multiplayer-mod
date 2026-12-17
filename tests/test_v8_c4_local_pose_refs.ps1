@@ -9,6 +9,14 @@ $prior = foreach ($file in $files) {
     if ($LASTEXITCODE) { throw "Missing C4 baseline for $file" }
     @{Path=(Join-Path $repo $file);Text=($lines -join [char]10)}
 }
+# Preserve the original post-C4 census and whole-file reset comparison at the
+# pre-Phase-2 boundary, in addition to checking the actual Phase 2 owners.
+$phaseStart = foreach ($file in $files) {
+    $lines = git --no-optional-locks -C $repo show "380f8a1a:$file"
+    if ($LASTEXITCODE) { throw "Missing Phase 2 starting layout for $file" }
+    @{ Path=(Join-Path $repo $file); Text=($lines -join [char]10) }
+}
+$startIndex = New-TestInputIndex -VirtualSource $phaseStart
 $old = New-TestInputIndex -VirtualSource $prior
 $idx = New-TestInputIndex -SourceDirectory (Join-Path $repo 'src')
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
@@ -29,7 +37,14 @@ foreach ($i in 0,1) {
     $path = $prior[$i].Path
     $a = @($before | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
     $b = @($after | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
-    if ($a.Count -ne @(48,59)[$i] -or $b.Count -ne @(45,59)[$i]) { throw "C4 fields: $path $($a.Count) -> $($b.Count)" }
+    $previous = @(Fields $startIndex | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
+    $removed = @('activeTransportKind,hybridHostTransport,lastSentIdentity,udpTransport', 'companionAdmissionSuppressed,enemyDummiesFrame,lastStateBackpressureAt,spawningDummy')
+    $added = @('heartbeatIdentity,hostTransportSelection,sessionUdp','enemyReplicaAdmission')
+    if ($a.Count -ne @(48,59)[$i] -or $previous.Count -ne @(45,59)[$i] -or $b.Count -ne @(44,56)[$i] -or
+        (($previous.Name | Where-Object { $_ -cnotin $b.Name } | Sort-Object) -join ',') -cne $removed[$i] -or
+        (($b.Name | Where-Object { $_ -cnotin $previous.Name } | Sort-Object) -join ',') -cne $added[$i]) {
+        throw "C4 fields: $path $($a.Count) -> $($previous.Count) -> $($b.Count)"
+    }
 }
 $legacy = 'localPoseSprite','localPoseAnimator','localPoseClip','localPoseClips'
 foreach ($name in $legacy) {
@@ -86,7 +101,41 @@ function Slice($text,$start,$end) {
 $heart = [IO.File]::ReadAllText($prior[0].Path)
 $life = [IO.File]::ReadAllText($prior[1].Path).Replace([string][char]13,'').TrimEnd()
 $clear = Slice $prior[1].Text 'localPoseSprite = null;' 'DrawSmoothing.ClearAll();'
-if ($life.Replace('localPoseRefs.ClearRefs();',$clear.TrimEnd()) -cne $prior[1].Text.TrimEnd()) { throw 'Lifecycle reset drift' }
+# Replay only the independently migrated, non-pose fields and call sites on the
+# pre-Phase-2 snapshot. Compare the entire working lifecycle file, not HEAD to itself.
+$expectedLife = $phaseStart[1].Text
+$changes = @(
+    ,@("        // R81：出生这一拍被创建作用域/同伴判据拒绝登记的次数。`n        private long companionAdmissionSuppressed;",
+        '        private readonly EnemyReplicaAdmissionRuntimeCore enemyReplicaAdmission = new EnemyReplicaAdmissionRuntimeCore();')
+    ,@("        private float lastStateBackpressureAt = -100f;`n        private bool spawningDummy;`n", '')
+    ,@('if (spawningDummy) return;', 'if (enemyReplicaAdmission.IsSpawningDummy) return;')
+    ,@('companionAdmissionSuppressed++;', 'enemyReplicaAdmission.RecordSuppressedCompanion();')
+    ,@('spawningDummy = true;', 'enemyReplicaAdmission.BeginDummySpawn();')
+    ,@('finally { spawningDummy = false; }', 'finally { enemyReplicaAdmission.EndDummySpawn(); }')
+    ,@('bool previousSpawningDummy = spawningDummy;', 'bool previousSpawningDummy = enemyReplicaAdmission.IsSpawningDummy;')
+    ,@('finally { spawningDummy = previousSpawningDummy; }', 'finally { enemyReplicaAdmission.EndDummySpawn(previousSpawningDummy); }')
+    ,@("        private int enemyDummiesFrame = -1;`n`n", '')
+    ,@('enemyDummiesFrame != Time.frameCount', 'enemyReplicaAdmission.NeedsDummyRoomCheck(Time.frameCount)')
+    ,@('enemyDummiesFrame = Time.frameCount;', 'enemyReplicaAdmission.CacheDummyRoomFrame(Time.frameCount);')
+    ,@('lastStateBackpressureAt = now;', 'enemyReplicaAdmission.RecordStateBackpressure(now);')
+    ,@('now, lastStateBackpressureAt, peerCongested', 'now, enemyReplicaAdmission.StateBackpressureAt, peerCongested')
+    ,@('enemyMissingClears++;', 'enemyReplicaRecovery.RecordMissingClear();')
+    ,@('enemyDummiesFrame = -1;', 'enemyReplicaAdmission.InvalidateDummyRoomFrame();')
+    ,@('hasPlayerDustSeen = false;', 'playerDustSequenceGate.Reset();')
+    ,@('hasConsumablePickupVfxSeen = false;', 'consumablePickupVfxGate.Reset();')
+    ,@('latestClientRoomSequence = clientRoomClearCycle = 0;', 'networkRoomLedger.ResetClientRoomEvidence();')
+    ,@('evictedEnemyTombstoneCount = 0;', 'enemyReplicaRecovery.ResetFloorEvictions();')
+    ,@('enemyRecoveryTimer = 0f;', 'enemyReplicaRecovery.ResetRecovery();')
+    ,@('currentRoomSealed = false;', 'currentRoomSealSnapshot.ClearOnEnemyReset();')
+    ,@('environmentState.environmentLogSuppressed = chestCarryLogSuppressed = 0;',
+      'environmentState.logSuppression.ResetAfterChestClear(chestCarryFloorPlan.ClearSuppressedLogs());')
+)
+foreach ($change in $changes) {
+    if (!$expectedLife.Contains($change[0])) {throw "Missing independent lifecycle migration: $($change[0])"}
+    $expectedLife=$expectedLife.Replace($change[0],$change[1])
+}
+if ($phaseStart[1].Text.Replace('localPoseRefs.ClearRefs();',$clear.TrimEnd()) -cne $prior[1].Text.TrimEnd() -or
+    $life -cne $expectedLife.TrimEnd()) {throw 'Lifecycle reset drift'}
 $pose = Slice $heart 'tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);' '                        if (ps != null)'
 $fields = Slice $heart 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend('
 $hollow = Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Presentation/EtgMultiplayerHollowPresentation.cs')
@@ -197,4 +246,4 @@ public class PoseTest {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
 $result = [PoseTest]::Run()
-"PASS C4 sources=$($idx.Sources.Count) fields=48->45/59->59 writes=8->0 controls=$($neg.Count) $result C#5 native=false"
+"PASS C4 sources=$($idx.Sources.Count) fields=48->45->44/59->59->56 writes=8->0 controls=$($neg.Count) $result C#5 native=false"

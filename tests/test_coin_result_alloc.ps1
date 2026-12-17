@@ -29,7 +29,7 @@ function Builder($text) {
     Slice $text 'private byte[] BuildCoinResult(' 'private byte[] BuildClaimAnswer('
 }
 $before = (Builder ($old -join "`n")).Replace('BuildCoinResult(', 'Before(')
-$stampMethod = (Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace =') +
+$stampMethod = (Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private byte[] StampCoinPacket(') +
     (Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket(')
 $code = @"
 using System;
@@ -42,6 +42,12 @@ public class CoinResultCheck {
     $(Slice $income 'public struct CoinClaimResult' 'public bool IsTerminal') }
     $(Slice $combat '// Native byte order, like BitConverter' '// Sequential Guid matches')
     $stampMethod
+    public CoinResultCheck() {
+        coinNamespaceInstall.BeginClientInstall(coinNamespace);
+        coinNamespaceInstall.ApplyPreparedClientNamespace(false);
+        coinNamespaceInstall.EndCoinStateInstall();
+        coinNamespaceInstall.EndClientInstall();
+    }
     static class Mathf {
         public static int Clamp(int value, int min, int max) {
             return Math.Min(max, Math.Max(min, value));

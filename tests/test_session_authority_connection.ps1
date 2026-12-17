@@ -5,7 +5,7 @@ $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore')) {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -65,7 +65,7 @@ function Assert-Order([string]$key, [string[]]$steps) {
 Assert-Order Menu.BeginClientConnection @(
     'if(!UseUdpTransport())', 'if(!handle.IsValid)', 'if(ReconnectCurrentClient(handle))returntrue;'
     'if(hosting||(HasManualPeer&&!manualPeer.Equals(handle)))LeaveNetworkSession("replace-session",true);elseClearPeersAndEnemiesForEntry();'
-    'PrepareClientRecovery(handle);sessionAuthority.PrepareJoin();clientTeamEntryGranted=false;SetManualPeer(handle);connectionState.SetLinkWithError(LinkState.Connecting,"");'
+    'PrepareClientRecovery(handle);sessionAuthority.PrepareJoin();sessionAdmission.RevokeTeamEntry();SetManualPeer(handle);connectionState.SetLinkWithError(LinkState.Connecting,"");'
 )
 Assert-Order Menu.StartHostSession @(
     'if(!UseUdpTransport())','ClearPeersAndEnemiesForEntry();ClearManualPeer();sessionAuthority.OpenHostLobby();connectionState.SetLinkWithError(LinkState.Listening,"");'
@@ -75,7 +75,7 @@ Assert-Order SteamBridge.BeginSteamClientSession @('if(!UseSteamTransport())','i
 Assert-Order SteamBridge.CompleteSteamClientBinding @(
     'recovering=completed.Recovering;if(recovering){if(!RebindSteamClientForReconnect(target,ev.RemoteSteamId))'
     'steamLobby.NoteReconnectEstablished();', 'return;}', $steamJoin
-    'steamSocketsBoundHost=ev.RemoteSteamId;steamSocketsBoundPeer=target;connectionState.SetLinkWithError(LinkState.Connecting,"");'
+    'steamSocketsBoundHost=ev.RemoteSteamId;steamBoundPeerHandle.Bind(target);connectionState.SetLinkWithError(LinkState.Connecting,"");'
 )
 Assert-Order SteamBridge.BeginSteamHostSession @(
     'if(hosting&&UsesSteamTransport)returntrue;', 'if(!BeginSteamHostListener(outlistenError))'
@@ -86,25 +86,25 @@ Assert-Order Reconnect.ReconnectCurrentClient @(
     'FlushRecoveryWrites();ResetCurrentClientForReconnect();returntrue;'
 )
 Assert-Order Reconnect.RebindSteamClientForReconnect @(
-    'actualHost!=host)returnfalse;', 'FlushRecoveryWrites();SetManualPeer(target);steamSocketsBoundPeer=target;DropDeferredPacketsFrom(old);'
+    'actualHost!=host)returnfalse;', 'FlushRecoveryWrites();SetManualPeer(target);steamBoundPeerHandle.Bind(target);DropDeferredPacketsFrom(old);'
     'if(sessionStarted&&recoveryRuntimeEnabled)ResetCurrentClientForReconnect();elseResetUnstartedClientForRebind();'
 )
 Assert-Order Session.ApplyAdmittedSlot @(
     'sessionChanged=AcceptWireSession(announcedSession);', 'if(bindingChanged)localOriginBinding=announcedBinding;'
     'EnsureBlankRequestNamespace();', 'BeginRecoveryBarrier('
-    'if(data[6]==2&&(!sessionStarted||clientHostResumeCompletedEpoch!=sessionEpoch)){clientHostResumeRequired=true;clientRecoveryGate.YieldToHostResume();}'
+    'if(data[6]==2&&(!sessionStarted||clientHostResumeCompletedEpoch!=sessionEpoch)){coopRecoveryInteraction.RequireHostResume();clientRecoveryGate.YieldToHostResume();}'
     'if(data[6]==1&&!clientHostResumeRequired&&(!sessionStarted||clientRecoveryCompletedEpoch!=sessionEpoch))clientRecoveryGate.RequireJournalRecovery();'
     'if(firstSlotAssignment||sessionChanged||bindingChanged||mySlot!=data[5])'
-    'ClearLocalActiveItemBinding(mySlot,data[5],sessionChanged,false);if(mySlot!=data[5]){sessionAuthority.AssignSlot(data[5]);lastSentIdentity=255;RemoveRemotePlayer(mySlot);'
-    'connectionState.SetLinkWithError(LinkState.Connected,"");', 'clientFloorWaitSlot=mySlot;'
+    'ClearLocalActiveItemBinding(mySlot,data[5],sessionChanged,false);if(mySlot!=data[5]){sessionAuthority.AssignSlot(data[5]);heartbeatIdentity.ResetForSlotChange();RemoveRemotePlayer(mySlot);'
+    'connectionState.SetLinkWithError(LinkState.Connected,"");', 'floorReadyCore.RebindWait(clientFloorWait,sessionEpoch,myFloor,manualPeer,wireSessionId,mySlot);'
 )
-Assert-Order Session.ClearPeerState @('peers.Clear();participants.Clear();','ClearRemotePlayers();sessionAuthority.ReleaseSlot();lastSentIdentity=255;')
+Assert-Order Session.ClearPeerState @('peers.Clear();participants.Clear();','ClearRemotePlayers();sessionAuthority.ReleaseSlot();heartbeatIdentity.ResetForSlotChange();')
 # Both detach paths must finish the extracted presentation cleanup before releasing the seat.
 Assert-Order Lifecycle.ClearClientLinkPresentation @(
     'ClearClientDisconnectExtras(phase);'
     'RunCleanupStepIsolated(phase,"ClearTreadnaughtPresentation",ClearTreadnaughtPresentation);}'
 )
-$detach = 'ClearClientLinkPresentation(cleanupPhase);sessionAuthority.ReleaseSlot();RunCleanupStepIsolated(cleanupPhase,"ClearPendingEnemyHits",ClearPendingEnemyHits);hasRosterRevision=false;'
+$detach = 'ClearClientLinkPresentation(cleanupPhase);sessionAuthority.ReleaseSlot();RunCleanupStepIsolated(cleanupPhase,"ClearPendingEnemyHits",ClearPendingEnemyHits);rosterAnnouncements.InvalidateReceivedRoster();'
 Assert-Order Session.DropConnection @(
     'if(IsClient){conststringcleanupPhase="disconnect";'
     'RunCleanupStepIsolated(cleanupPhase,"ResetMidRunJoinState",delegate{ResetMidRunJoinState(preserveLocalGhostWait:true);});'
@@ -116,7 +116,7 @@ Assert-Order Reconnect.ResetCurrentClientForReconnect @(
     'clientRecoveryGate.InvalidateHandshake();', $detach, 'connectionState.SetLinkWithError(LinkState.Connecting,"");', 'ProtectForRecovery();'
 )
 Assert-Order Reconnect.ResetUnstartedClientForRebind @(
-    'ClearGhosts();ResetMapTeleportPending();sessionAuthority.ReleaseSlot();hasRosterRevision=false;'
+    'ClearGhosts();ResetMapTeleportPending();sessionAuthority.ReleaseSlot();rosterAnnouncements.InvalidateReceivedRoster();'
     'connectionState.SetLinkWithError(LinkState.Connecting,"");'
 )
 Assert-Order ModPresentationUi.DrawPanel @(
@@ -124,9 +124,9 @@ Assert-Order ModPresentationUi.DrawPanel @(
 )
 Assert-Order Session.AcceptSessionControl @(
     'if(newSession){ResetClientRecoveryForEpoch(epoch);ResetRemotePoseState("session-epoch");ResetCombatSession();sessionAuthority.AcceptClientEpoch(epoch);'
-    'lobbyReadyPending=false;sessionAuthority.ResetLocalFloor();ResetHeartStorageSession();', 'RequestIncomeBaseline("session-start");'
+    'lobbyReadiness.EnterSession();sessionAuthority.ResetLocalFloor();ResetHeartStorageSession();', 'RequestIncomeBaseline("session-start");'
     'if(!newSession&&floor>myFloor){ClearEnemies();BeginBlankFloorNamespace(myFloor,floor);ResetHeartStorageFloor();}'
-    'sessionSeedCache=seed;sessionAuthority.PublishClientFloor(floor);InvalidateRemoteFloorPosition();','InitializeSeed(seed);followLoadTimer=1.5f;'
+    'sessionFloorFollow.AcceptFloorSeed(seed);sessionAuthority.PublishClientFloor(floor);InvalidateRemoteFloorPosition();','InitializeSeed(seed);sessionFloorFollow.ScheduleFollowRetry();'
 )
 Assert-Order ModProtocolIngress.HandleWorldPacket @(
     'if(type==MsgFloorDescriptor){AcceptFloorDescriptor(data);return;}if(type==MsgSessionStart||type==MsgFloorSync){return;}'
@@ -137,20 +137,25 @@ Assert-Order ModProtocolIngress.HandleWorldPacket @(
 $fixture = @'
 using System;
 using EtgMultiplayer;
+using PeerHandle = System.Int32;
 class SlotTrace {
     /* MEMBERS */
     const int PacketSize = 24;
     string trace;
-    byte clientFloorWaitSlot, lastSentIdentity;
-    bool clientTeamEntryGranted, clientHostResumeRequired, lobbyGameplayBegun,
-        lobbyGameplayBeginSeen, clientHotJoinWarpPending, pendingRuleEditMenu, changeWire;
-    int lobbyLoadMembers, clientHotJoinWarpFloor, clientReadyAdvertisedFloor, manualPeer, clientFloorWaitHost;
-    uint clientReadyAdvertisedEpoch, clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, localOriginBinding;
+    readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
+    readonly FloorArrivalHandoffCore floorArrival = new FloorArrivalHandoffCore();
+    readonly FloorReadyCore floorReadyCore = new FloorReadyCore();
+    readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
+    bool clientHostResumeRequired { get { return coopRecoveryInteraction.HostResumeRequired; } }
+    int lobbyLoadMembers { get { return floorArrival.LobbyMembers; } }
+    bool lobbyGameplayBegun, pendingRuleEditMenu, changeWire;
+    int manualPeer;
+    uint clientHostResumeCompletedEpoch, clientRecoveryCompletedEpoch, localOriginBinding;
     class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
-    Guid wireSessionId, clientFloorWaitWire;
+    Guid wireSessionId;
     class Peer { public bool checkpointDeflate, playerShotShell, stablePoof; }
-    class Floor { public int generation, lobbyMembers; public uint epoch; }
-    Floor currentFloorDescriptor, clientFloorWait = new Floor { epoch = 9, generation = 3 };
+    class FloorDescriptor { public int generation, lobbyMembers; public uint epoch; public bool restart, resume; }
+    FloorDescriptor currentFloorDescriptor, clientFloorWait = new FloorDescriptor { epoch = 9, generation = 3 };
     class Lobby { public void NoteSessionEstablished() {} public void NoteBaselineInstalled() {} }
     Lobby steamLobby;
     Guid ReadParticipantId(byte[] data, int offset) { return wireSessionId; }
@@ -173,11 +178,12 @@ class SlotTrace {
     void TryMatchCrossTransportClientJournal() {}
     void Step(byte slot, byte binding, bool changed, string expected) {
         trace = ""; changeWire = changed;
+        if (mySlot != slot) { bool identityChanged; heartbeatIdentity.TryBeginAnnouncement(MsgPlayerState, 7, out identityChanged); }
         byte[] admitted = new byte[48]; admitted[5] = slot; admitted[40] = binding;
         connectionState.SetLinkWithError(LinkState.Connecting, "stale");
         ApplyAdmittedSlot(admitted, new Peer());
         if (link != LinkState.Connected || linkError != "") throw new Exception("admission did not publish a clean link");
-        if (trace != expected || mySlot != slot || localOriginBinding != binding || clientFloorWaitSlot != slot
+        if (trace != expected || mySlot != slot || localOriginBinding != binding || !floorReadyCore.MatchesWait(wireSessionId,manualPeer,slot,false)
             || !sessionStarted || sessionEpoch != 9 || myFloor != 3 || hostFloorCounter != 6 || hosting)
             throw new Exception("slot trace " + trace + " expected " + expected);
     }
@@ -201,7 +207,15 @@ $connection = New-TestProjection -Index $index -MemberIds @(
 $connectionFile = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore').Path
 $members = $authority.Members, $connection.Code, $methods['Session.ApplyAdmittedSlot'][0].ToString() -join [Environment]::NewLine
 $members = (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly) + [Environment]::NewLine + $members
-$code = $fixture.Replace('/* MEMBERS */', $members) + [Environment]::NewLine + $authority.Core
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$slotOwners = New-TestProjection -Index $index -MemberIds @(
+    "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
+    "T:$owner.CoopRecoveryInteractionCore"; "F:$owner.coopRecoveryInteraction"
+    "T:$owner.FloorReadyCore"; "T:$owner.MidRunJoinWarpIntentCore"
+)
+$count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
+$code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { internal static class FoyerLobbyRules { $($count.Source) } }"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $cs = Join-Path $work 'SlotTrace.cs'
@@ -210,7 +224,7 @@ $null = New-Item -ItemType Directory -Path $work
 try {
     $null = Get-TestInputPlainItem $work
     [IO.File]::WriteAllText($cs, $code)
-    & $csc /nologo /noconfig /langversion:5 /codepage:65001 /utf8output /nowarn:0649,0414,0169 "/out:$exe" $cs $connectionFile
+    & $csc /nologo /noconfig /langversion:5 /codepage:65001 /utf8output /nowarn:0649,0414,0169 "/out:$exe" $cs $connectionFile $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SessionAdmissionTransitionsCore').Path) $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FloorArrivalHandoffCore').Path)
     if ($LASTEXITCODE -ne 0) { throw "SlotTrace compile failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "SlotTrace failed: $LASTEXITCODE" }

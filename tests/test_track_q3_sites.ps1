@@ -40,7 +40,9 @@ foreach ($n in 'pendingRemoteDrillItem','pendingDrillRequestChest') {
 function Fields($text) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     $count = 0
-    foreach ($node in $tree.GetRoot().Members.Members.Members) {
+    $pluginPart = @($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($pluginPart.Count -ne 1) { throw 'Missing or ambiguous Drill plugin partial' }
+    foreach ($node in $pluginPart[0].Members) {
         if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
             'static' -notin $node.Modifiers.Text -and 'const' -notin $node.Modifiers.Text) { $count += $node.Declaration.Variables.Count }
     }
@@ -71,6 +73,122 @@ foreach ($bad in 'pendingRemoteDrillItem = null;', 'Chest pendingDrillRequestChe
     try { Check-External "class C { void M() { $bad } }" } catch { $caught = $true }
     if (!$caught) { throw "escaped: $bad" }
 }
+# Check commands reached by migrated non-Q3 statements before expanding their call
+# sites for the original, whole-file comparison. Check the live implementations:
+# an altered command, call argument, order or surrounding line must fail.
+$extraPaths = @('ActiveUseLedgerCore','ActiveItemResendTraceCore','ActiveEffectsState','CombatHitScopeCore','Combat','TeleporterEye') |
+    ForEach-Object { $all.get_Item("EtgMultiplayer$_.cs") }
+$p2 = New-TestInputIndex -SourceFiles $extraPaths
+foreach ($row in @(
+    @('EtgMultiplayer.EtgMultiplayerActiveEffectsState','activeUseLedger','internal readonly ActiveUseLedgerCore activeUseLedger = new ActiveUseLedgerCore();'),
+    @('EtgMultiplayer.EtgMultiplayerActiveEffectsState','activeItemResendTrace','internal readonly ActiveItemResendTraceCore activeItemResendTrace = new ActiveItemResendTraceCore();'),
+    @($type,'combatHitScope','private readonly CombatHitScopeCore combatHitScope = new CombatHitScopeCore();'),
+    @($type,'deferredTeleporterPosition','private readonly DeferredTeleporterJournalPositionCore deferredTeleporterPosition = new DeferredTeleporterJournalPositionCore();')
+)) {
+    if ((Get-TestMember -Index $p2 -Id "F:$($row[0]).$($row[1])").Source -cne $row[2]) { throw "Phase 2 owner changed: $($row[1])" }
+}
+$contracts = @{
+    "EtgMultiplayer.ActiveUseLedgerCore" = @(
+        'internal void BeginBatch(EtgMultiplayerPlugin.PendingActiveUseBatch batch) { activeItemUseInFlightBatch = batch; }',
+        'internal uint NextOrdinal() { return ++ activeItemUseOrdinal; }',
+        'internal void ResetCheeseAudio() { hostCheeseLastEatAudioAt = 0f; }',
+        'internal void RecordInvalidUse() { activeItemUseInvalid ++; }',
+        'internal void RecordSuppressedStrike() { activeItemStrikeSuppressed ++; }',
+        'internal void RecordRoomObjectRefusal() { activeItemRoomObjectRefused ++; }',
+        'internal void RecordUse(string detail) { activeItemUseLast = detail; }',
+        'internal void BeginSummonCount() { activeItemSummonLive = 0; }',
+        'internal void CountLiveSummon() { activeItemSummonLive ++; }',
+        'internal void BeginEscape(RoomHandler from) { pendingEscapeFrom = from; }',
+        'internal void ResolveEscape(RoomHandler to) { pendingEscapeTo = to; }',
+        'internal void ClearEscape() { pendingEscapeFrom = null; pendingEscapeTo = null; }',
+        'internal void PrepareSummon(GameObject prefab, RoomHandler room) { pendingSummonPrefab = prefab; pendingSummonRoom = room; }',
+        'internal void ClearSummon() { pendingSummonPrefab = null; pendingSummonRoom = null; }',
+        'internal void ReserveRoomObject(Vector2 cell) { pendingRoomObjectCell = cell; }',
+        'internal void ClearRoomObject() { pendingRoomObjectCell = null; }',
+        'internal void ChooseRopeRule(string rule) { activeItemRopeRule = rule; }',
+        'internal void PrepareRope(RoomHandler from, RoomHandler to) { pendingRopeFrom = from; pendingRopeTo = to; }',
+        'internal void ClearRopeRoute() { pendingRopeFrom = null; pendingRopeTo = null; }',
+        'internal void ResetRope() { ClearRopeRoute(); activeItemRopeRule = "none"; }'
+    )
+    "EtgMultiplayer.ActiveItemResendTraceCore" = @(
+        'internal int ResendIndex(int count) { if(activeItemResendCursor >= count) activeItemResendCursor = 0; return activeItemResendCursor; }',
+        'internal void AdvancePastAnswer() { activeItemResendCursor ++; }',
+        'internal void RecordReplay(uint ordinal, int slot, byte result, byte reason, int itemId, byte profile) { activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + slot + " result=" + result + " reason=" + reason + " item=" + itemId + " profile=" + profile; }',
+        'internal void RecordIndeterminateReplay(uint ordinal, int slot) { activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot=" + slot; }',
+        'internal void RecordConflict(uint ordinal, int slot) { activeItemUseLastReplay = "conflict ordinal=" + ordinal + " slot=" + slot; }',
+        'internal void RecordUnprovenReplay(uint ordinal, int slot) { activeItemUseLastReplay = "unproven ordinal=" + ordinal + " slot=" + slot; }',
+        'internal void RecordDeferredFull(uint ordinal, int slot) { activeItemUseLastReplay = "deferred-full ordinal=" + ordinal + " slot=" + slot; }',
+        'internal void RecordUnknown(byte profile, int itemId, uint ordinal, int slot, string detail) { activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot=" + slot + " " + detail; }',
+        'internal void RecordReject(byte profile, int itemId, uint ordinal, byte reason, string detail) { activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " reason=" + reason + " [" + detail + "]"; }'
+    )
+    "$type.CombatHitScopeCore" = @(
+        'public struct EffectFrame { public readonly int Slot; public readonly string Cause; public EffectFrame(int slot, string cause) { Slot = slot; Cause = cause; } }',
+        'public EffectFrame CaptureEffect() { return new EffectFrame(applyingEffectSlot, applyingEffectCause); }',
+        'public void BeginEffect(int slot) { applyingEffectSlot = slot; }',
+        'public void DescribeEffect(string cause) { applyingEffectCause = cause; }',
+        'public void RestoreEffect(EffectFrame previous) { applyingEffectSlot = previous.Slot; applyingEffectCause = previous.Cause; }'
+    )
+    "$type.DeferredTeleporterJournalPositionCore" = @(
+        'internal TeleporterPositionTicket Snapshot { get { return pendingTeleporterJournalPosition == null ? null : pendingTeleporterJournalPosition.teleporterTicket; } }',
+        'internal void Cancel() { pendingTeleporterJournalPosition = null; }'
+    )
+    "$type.TeleporterPositionTicket" = @(
+        'private readonly ClientJournalRestore original;',
+        'internal TeleporterPositionTicket(ClientJournalRestore original) { this.original = original; }',
+        'internal PositionOnly snapshot { get { return new PositionOnly(original.snapshot.position); } }'
+    )
+}
+foreach ($key in $contracts.Keys) {
+    $declaration = Get-TestMember -Index $p2 -Id "T:$key"
+    $actualMembers = @($declaration.Node.Members | ForEach-Object { $_.DescendantTokens().Text -join [char]31 })
+    foreach ($member in $contracts[$key]) {
+        $node = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($member)
+        if (!$node -or $node.ContainsDiagnostics -or ($node.DescendantTokens().Text -join [char]31) -cnotin $actualMembers) {
+            throw "Phase 2 command or storage mismatch: $key / $member"
+        }
+    }
+}
+
+
+function Expand-Phase2DrillConsumer([string]$text,[string]$unit,[string]$livePath) {
+    # These fixed revisions are the specific extraction waves, not HEAD or the
+    # working tree. Their reviewed, zero-context hunks supply literal before/after
+    # spans (never a replacement file). Match EVERY live side before expansion.
+    $plan = @{
+        DrillRooms = @('441f0b68c',7,'DrillRoomSentSequenceCore|drillRoomSequence\.|TeleporterPositionTicket|deferredTeleporterPosition\.Cancel\(')
+        ActiveEffectAuthority = @('2d0b72778',21,'activeEffectsState\.(activeItemResendTrace|activeUseLedger)\.')
+        ActiveEffectWorld = @('65876ba60',23,'activeEffectsState\.activeUseLedger\.|combatHitScope\.')
+    }
+    if ($unit -ceq 'DrillParticipants') { return $text }
+    $revision,$expected,$anchor = $plan[$unit]
+    $relative = [IO.Path]::GetRelativePath($root,$livePath).Replace('\','/')
+    $lines = git --no-optional-locks --no-lazy-fetch -C $root diff --no-ext-diff --no-textconv --no-color --unified=0 --inter-hunk-context=0 380f8a1a $revision -- $relative
+    if ($LASTEXITCODE) { throw "Cannot read the Phase 2 extraction spans: $unit" }
+    $hunks = [Collections.Generic.List[object]]::new()
+    foreach ($line in $lines) {
+        if ($line -cmatch '^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@') {
+            $h = @{ OldCount=$(if ($Matches[2]) { [int]$Matches[2] } else { 1 })
+                Start=[int]$Matches[3]-1; NewCount=$(if ($Matches[4]) { [int]$Matches[4] } else { 1 })
+                Old=[Collections.Generic.List[string]]::new(); New=[Collections.Generic.List[string]]::new() }
+            $hunks.Add($h)
+        } elseif ($hunks.Count -and $line.StartsWith('+')) { $h.New.Add($line.Substring(1)) }
+        elseif ($hunks.Count -and $line.StartsWith('-')) { $h.Old.Add($line.Substring(1)) }
+    }
+    if ($hunks.Count -ne $expected) { throw "Unexpected number of $unit extraction spans: $($hunks.Count)" }
+    $live = [Collections.Generic.List[string]]::new([string[]]($text -split [char]10))
+    for ($n=$hunks.Count-1; $n -ge 0; $n--) {
+        $h = $hunks[$n]
+        if (!$h.NewCount -or $h.Old.Count -ne $h.OldCount -or $h.New.Count -ne $h.NewCount -or
+            ($h.New -join [char]10) -cnotmatch $anchor) { throw "Unexpected $unit extraction at $($h.Start+1)" }
+        for ($j=0; $j -lt $h.NewCount; $j++) {
+            if ($live[$h.Start+$j] -cne $h.New[$j]) { throw "Changed $unit call site at line $($h.Start+$j+1)" }
+        }
+        $live.RemoveRange($h.Start,$h.NewCount)
+        $live.InsertRange($h.Start,$h.Old)
+    }
+    $live -join [char]10
+}
+
 # Inverse only the allowed substitutions. This pins all rejection predicates, both
 # ownership reads, the early disconnect return and disposal ordering to Wave 1.
 for ($i=0;$i -lt 4;$i++) {
@@ -81,7 +199,8 @@ for ($i=0;$i -lt 4;$i++) {
     $after = Fields $now
     if ($before -ne @(2,14,0,0)[$i] -or $after -ne @(1,14,0,0)[$i]) { throw "counts $before $after" }
     "$($names[$i]) $before -> $after"
-    $back = $now.Replace($owner.Source, "private PaydayDrillItem pendingRemoteDrillItem;" + [char]10 + "        private Chest pendingDrillRequestChest;").
+    $consumer = Expand-Phase2DrillConsumer $now $names[$i] $paths[$i]
+    $back = $consumer.Replace($owner.Source, "private PaydayDrillItem pendingRemoteDrillItem;" + [char]10 + "        private Chest pendingDrillRequestChest;").
         Replace('drillRequest.BeginRemoteInvoke(item);','pendingRemoteDrillItem = item;').
         Replace('drillRequest.EndRemoteInvoke();','pendingRemoteDrillItem = null;').
         Replace('drillRequest.ClearRequestChest();','pendingDrillRequestChest = null;').

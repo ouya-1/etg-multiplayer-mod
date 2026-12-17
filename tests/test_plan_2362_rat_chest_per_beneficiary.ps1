@@ -26,6 +26,8 @@ if ((Member $world 'BossPedestalContentsPostfix') -notmatch 'plugin\.TryRemember
 $npc = Source 'NpcPersonalRewards'
 $dedup = Source 'PersonalLootDedup'
 $rules = Source 'PersonalLootDedupRules'
+$counters = Source 'PersonalLootTemplateCountersCore'
+$pickupIdentity = Source 'PickupGrantAndIdentityCore'
 $open = Member $environment 'ChestOpenPrefix'
 $remember = Extract $open 'int pieceId = FixedRatChestPiece\(__instance\);.*?plugin\.pendingRatChests\[__instance\] = pieceId;'
 if ($open -match '__instance\.contents\s*=' -or
@@ -56,6 +58,8 @@ using System;
 using System.Reflection;
 using System.Reflection.Emit;
 $rules
+$($counters.Substring($counters.IndexOf('namespace EtgMultiplayer')))
+$($pickupIdentity.Substring($pickupIdentity.IndexOf('namespace EtgMultiplayer')))
 namespace UnityEngine {
     static class Random { public static float value = 0.25f; }
     static class Object { public static T Instantiate<T>(T source, object position, object rotation) { return source; } }
@@ -175,7 +179,10 @@ $members
         const int MaxPeers=3;
         static EtgMultiplayerPlugin Instance;
         bool sessionStarted=true, IsClient, replayingEnvironment, failHostOnce, hostRetired;
-        int hostFloorCounter, personalLootSequence, personalLootTemplateDrops, nextPickupNetId;
+        readonly PersonalLootTemplateCountersCore personalLootCounters = new PersonalLootTemplateCountersCore();
+        readonly PickupGrantAndIdentityCore pickupGrantAndIdentity = new PickupGrantAndIdentityCore();
+        long personalLootTemplateDrops { get { return personalLootCounters.TemplateDrops; } }
+        int hostFloorCounter;
         int personalBossLootCreated, personalWorldLootCreated, personalLootBackfilled;
         Dictionary<int, PlayerVitals> playerVitals = new Dictionary<int, PlayerVitals>();
         Dictionary<int, HashSet<int>> personalSlotSeenPickups = new Dictionary<int, HashSet<int>>();

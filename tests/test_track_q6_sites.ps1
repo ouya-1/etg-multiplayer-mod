@@ -106,6 +106,9 @@ function Slice-Q6($text,$begin,$end){
     $text.Substring($i,$j-$i).Replace([string][char]13,'').Trim()
 }
 $plain=$ani.Replace('meduziReplayCore.EnterReplay();','meduziAnimationReplayDepth++;').Replace('meduziReplayCore.ExitReplay();','meduziAnimationReplayDepth--;')
+$next=Get-TestMember -Index $idx -Id "M:$plugin.MeduziEventSequenceCore.Next"
+if (($next.Node.Body.DescendantTokens().Text -join '') -cne '{returnunchecked(++lastMeduziEventSequence);}') { throw 'Shared sequence advance' }
+$plain=$plain.Replace('new MeduziAnimationBytes { U = meduziEventSequenceCore.Next() }.Write4(packet, 8);','new MeduziAnimationBytes { U = ++meduziSequence }.Write4(packet, 8);')
 foreach($pair in @(@('private bool TryApplyMeduziAnimation','private void TickMeduziAnimations'),
                    @('private sealed class MeduziAnimationSample','// A Unity sample'),
                    @('[StructLayout(LayoutKind.Explicit)]','private void HandleMeduziAnimation'))){

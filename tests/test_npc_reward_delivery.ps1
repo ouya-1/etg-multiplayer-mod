@@ -113,6 +113,18 @@ function Member([string]$Name, [string]$Signature, [switch]$Field) {
     }
     throw "MEMBER_UNBALANCED: $Name $Signature"
 }
+# The same fixture also runs against pre-manager revisions. Rewire only its setup,
+# fake external services and storage accessors; fail closed on a missing or repeated anchor.
+function Project-Fixture([string]$text, [Collections.IDictionary]$anchors) {
+    foreach ($anchor in $anchors.Keys) {
+        $first = $text.IndexOf($anchor, [StringComparison]::Ordinal)
+        if ($first -lt 0 -or $text.IndexOf($anchor, $first + 1, [StringComparison]::Ordinal) -ge 0) {
+            throw "FIXTURE_ANCHOR_NOT_UNIQUE: $anchor"
+        }
+        $text = $text.Replace($anchor, $anchors[$anchor])
+    }
+    return $text
+}
 function Write-Generated([string]$Name, [string]$Text) {
     if ($memory) { return $Text }
     $path = Join-Path $output $Name
@@ -124,7 +136,36 @@ function Write-Generated([string]$Name, [string]$Text) {
 try {
     $delivery = Write-Generated 'delivery.cs' (Read-Product 'EtgMultiplayerNpcRewardDelivery.cs')
     $ledger = Write-Generated 'ledger.cs' (Read-Product 'NpcTradeLedger.cs')
-    $fixture = Write-Generated 'fixture.cs' ([IO.File]::ReadAllText($result.fixture))
+    $fixtureText = [IO.File]::ReadAllText($result.fixture)
+    $managedJournal = $files.ContainsKey('EtgMultiplayerNpcTradeJournalManager.cs')
+    if ($managedJournal) {
+        $storage = 'EtgMultiplayerNpcTradeStorage.cs'
+        $fixtureText = Project-Fixture $fixtureText ([ordered]@{
+            'private readonly List<NpcTrade> npcTrades = new List<NpcTrade>();' = (Member $storage 'private readonly NpcTradeJournalManager npcTradeJournal' -Field)
+            'private object npcTradeResume;' = (Member $storage 'private int npcTradeGeneration {')
+            'npcTradeTickCursor, npcTradeGeneration, npcTradePersistedGeneration' = 'npcTradeTickCursor, npcTradePersistedGeneration'
+            'npcTradeGeneration++;' = 'npcTradeJournal.RecordChange();'
+            'plugin.npcTrades.Add(trade);' = 'plugin.npcTradeJournal.BeginRestore(new List<NpcTrade> { trade });'
+            'return npcTrades[0];' = 'return npcTradeJournal.At(0);'
+            'NpcTradeCodec.Encode(plugin.npcTrades)' = 'plugin.npcTradeJournal.Encode()'
+            'plugin.npcTrades.Clear();' = 'plugin.npcTradeJournal.ClearTransactions();'
+            'plugin.npcTrades.AddRange(NpcTradeCodec.Decode(journal));' = 'plugin.npcTradeJournal.BeginRestore(NpcTradeCodec.Decode(journal));'
+            'class NpcTradeAction { public Guid operation, payment; }' = 'class NpcTradeAction { public Guid operation, payment; public NpcGunAction action; } private sealed class NpcGunAction { public object action; }'
+        })
+    }
+    $managedIds = $files.ContainsKey('EtgMultiplayerPickupGrantAndIdentityCore.cs')
+    if ($managedIds) {
+        $pickups = 'EtgMultiplayerPickups.cs'
+        $fixtureText = Project-Fixture $fixtureText ([ordered]@{
+            'private int nextPickupNetId = 100, nextDropId = 1, myFloor = 1' = (
+                (Member $pickups 'private readonly PickupGrantAndIdentityCore pickupGrantAndIdentity' -Field),
+                (Member $pickups 'private int nextPickupNetId {'), (Member $pickups 'private int nextDropId {'),
+                'private int myFloor = 1' -join [char]10)
+            'trade.pickupId == 0 ? nextPickupNetId++' = 'trade.pickupId == 0 ? pickupGrantAndIdentity.TakePickupNetId()'
+            'new EtgMultiplayerPlugin { IsClient = client };' = 'new EtgMultiplayerPlugin { IsClient = client }; plugin.pickupGrantAndIdentity.ObserveTradePickup(99);'
+        })
+    }
+    $fixture = Write-Generated 'fixture.cs' $fixtureText
     $body = [Collections.Generic.List[string]]::new()
     $body.Add('using System; using System.Collections.Generic; using System.IO; using System.Text; using UnityEngine; namespace EtgMultiplayer {')
     $body.Add((Member 'NpcTradeWire.cs' 'internal enum NpcTradeCommand'))
@@ -135,7 +176,9 @@ try {
         $body.Add((Member 'EtgMultiplayerCompatCatalogHello.cs' 'internal static class CompatCatalogHello'))
         $body.Add((Member 'EtgMultiplayerCompatWireMap.cs' 'internal sealed partial class CompatPickupWireMap'))
     }
+    if ($managedIds) { $body.Add((Member 'EtgMultiplayerPickupGrantAndIdentityCore.cs' 'internal sealed class PickupGrantAndIdentityCore')) }
     $body.Add('public partial class EtgMultiplayerPlugin {')
+    if ($managedJournal) { $body.Add((Member 'EtgMultiplayerNpcTradeJournalManager.cs' 'private sealed class NpcTradeJournalManager')) }
     if ($mapReceipts) {
         $body.Add('private CompatPickupWireMap pickupWireMap = CompatPickupWireMap.Build(PickupObjectDatabase.RewardSlots(), new CompatPickupCatalog());')
         $body.Add((Member 'EtgMultiplayerWeapons.cs' 'internal const ushort NoRemoteGun' -Field))
@@ -143,10 +186,12 @@ try {
             $body.Add((Member 'EtgMultiplayerWeaponDescriptorWire.cs' $signature))
         }
         $network = 'EtgMultiplayerNpcTradeNetwork.cs'
-        $body.Add((Member $network 'private struct NpcTradeReceiptPair'))
-        foreach ($signature in 'private List<NpcTradeReceiptPair> npcTradeReceiptPairs',
-            'private int npcTradeReceiptCursor', 'private CompatPickupWireMap npcTradeReceiptMap') {
-            $body.Add((Member $network $signature -Field))
+        if (!$managedJournal) {
+            $body.Add((Member $network 'private struct NpcTradeReceiptPair'))
+            foreach ($signature in 'private List<NpcTradeReceiptPair> npcTradeReceiptPairs',
+                'private int npcTradeReceiptCursor', 'private CompatPickupWireMap npcTradeReceiptMap') {
+                $body.Add((Member $network $signature -Field))
+            }
         }
         $body.Add((Member $network 'private byte[] TryMapNpcTradeEquipment('))
     }

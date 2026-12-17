@@ -35,7 +35,7 @@ function Member($s,$prefix) {
     if ($m.Count -ne 1) {throw "Missing or ambiguous: $prefix"}
     $m[0].Value
 }
-$units=@(foreach($name in 'Corpses','ProjectileWire','Transport','UdpTransport','TransportPolicy','Protocol','ReliableStream'){Unit $name})
+$units=@(foreach($name in 'Corpses','EnemyReplicaRecoveryCore','ProjectileWire','Transport','UdpTransport','TransportPolicy','Protocol','ReliableStream'){Unit $name})
 $world=Source (Unit World)
 $vfx=Source (Unit EnemyVfx)
 $fixture=Source (Join-Path $PSScriptRoot 'test_r29_c_corpses.ps1')
@@ -91,6 +91,7 @@ $code=@(
     }
     static UdpTransport drop;
     static PeerHandle destination=new PeerHandle{id=16,endpoint=new System.Net.IPEndPoint(System.Net.IPAddress.None,0)};
+    readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();
     uint currentEnvelopeBinding;
     sealed class Link {
         public EtgMultiplayerPlugin remote;

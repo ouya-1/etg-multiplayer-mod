@@ -195,7 +195,7 @@ public static class Stage15FrameTrace
         return trace.Replace("if:" + Steam, "if:" + Steam + " -> steamSocketsTransport.FlushFrame");
     }
 
-    static void Shutdown(BlockSyntax quit, BlockSyntax destroy)
+    static void Shutdown(BlockSyntax quit, BlockSyntax destroy, BlockSyntax close)
     {
         Trace("OnApplicationQuit", quit, "FlushFileLog applicationQuitting=true ShutdownRecoveryWriter " +
             "try:AllocRecorderFlush:\"quit\" FlushFileLog", true);
@@ -207,16 +207,18 @@ public static class Stage15FrameTrace
             "try:AllocRecorderFlush:\"destroy\" Application.logMessageReceived-=CaptureNativeFloorError ReleaseNetworkPanelInputLock " +
             "CloseCrestConversation TickNpcResponses TickNpcConversationLocks ClearGoopBaselineSender try:SteamSessionTeardown(\"plugin-destroy\") " +
             "DisposeFoyerLobbyUi ClearMinimapDockTooltipCache ClearSettlementIconCache ClearNativeNetworkMenu ClearGhosts ClearEnemies " +
-            "ClearShadowPlayers stateCoalescer.Clear DrawSmoothing.ClearAll try:if:" + Udp + " udpTransport=null " +
+            "ClearShadowPlayers stateCoalescer.Clear DrawSmoothing.ClearAll sessionUdp.Close " +
             "DumpFrameSeries CloseFileLog Log.LogInfo", true);
         Trace("destroy writer", Branch(destroy, Writer), "ShutdownRecoveryWriter", true);
         var attempts = destroy.Statements.OfType<TryStatementSyntax>().ToArray();
         Trace("destroy recorder", attempts[0].Block, "AllocRecorderFlush:\"destroy\"", true);
         Catch(attempts[0], "LogBoth");
         Trace("Steam shutdown", attempts[1].Block, "SteamSessionTeardown(\"plugin-destroy\") UninstallSteamBridge", true);
-        Trace("UDP guard", attempts[2].Block, "if:" + Udp, true);
-        Trace("UDP shutdown", Branch(attempts[2].Block, Udp), "udpTransport.Dispose", true);
-        foreach (var attempt in attempts.Skip(1))
+        Trace("UDP owner", close, "try:if:" + Udp + " udpTransport=null", true);
+        var udpGuard = close.Statements.OfType<TryStatementSyntax>().Single();
+        Trace("UDP guard", udpGuard.Block, "if:" + Udp, true);
+        Trace("UDP shutdown", Branch(udpGuard.Block, Udp), "udpTransport.Dispose", true);
+        foreach (var attempt in attempts.Skip(1).Concat(new[] { udpGuard }))
             Require(attempt.Catches.Count == 1 && attempt.Catches[0].Declaration == null &&
                 attempt.Catches[0].Block.Statements.Count == 0 && attempt.Finally == null, "Teardown isolation");
         Console.WriteLine("OnApplicationQuit: flush -> quitting -> writer -> recorder -> flush; OnDestroy: guarded writer -> Steam -> replicas -> UDP -> series -> log");
@@ -378,7 +380,7 @@ public static class Stage15FrameTrace
             string.Join(" ", Gameplay.Select(name => name + ":dt")));
     }
 
-    public static string Run(string path)
+    public static string Run(string path, string udpPath)
     {
         var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp5);
         var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path), options, Path.GetFileName(path));
@@ -405,7 +407,12 @@ public static class Stage15FrameTrace
         EarlyReturns(update);
         Phases(update, methods.Single(x => x.Identifier.ValueText == "LogUpdatePhaseException").Body);
         Console.WriteLine(Late(late));
-        Shutdown(entries["OnApplicationQuit"], entries["OnDestroy"]);
+        var udp = CSharpSyntaxTree.ParseText(File.ReadAllText(udpPath), options, udpPath);
+        Require(!udp.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error), "Invalid UDP owner");
+        var close = udp.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(c => c.Identifier.ValueText == "SessionUdpTransportOwnerCore").Members.OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "Close" && m.ParameterList.Parameters.Count == 0);
+        Shutdown(entries["OnApplicationQuit"], entries["OnDestroy"], close.Body);
         Swap(update, "TickPlayerVitals", "TickCoopLifecycle", "Update", Update);
         Swap(late, "FlushBirthGroupBatch(false)", "FlushStateCoalescer", "LateUpdate", Late);
         var removes = late.Statements.Single(s => Step(s) == "FlushPlainProjectileRemoves");
@@ -422,7 +429,9 @@ public static class Stage15FrameTrace
 Add-Type -TypeDefinition $code -ReferencedAssemblies $references -CompilerOptions '/langversion:5','/nowarn:1701'
 $main = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'EtgMultiplayerMod.cs')
 if ($main.Count -ne 1) { throw "Expected one EtgMultiplayerMod.cs under src; found $($main.Count)" }
-$dispatch = [Stage15FrameTrace]::Run($main[0].FullName)
+$udp = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'EtgMultiplayerSessionUdpTransportOwnerCore.cs')
+if ($udp.Count -ne 1) { throw 'Expected one session UDP owner' }
+$dispatch = [Stage15FrameTrace]::Run($main[0].FullName,$udp[0].FullName)
 Add-Type -CompilerOptions '/langversion:5','/optimize+' -TypeDefinition @"
 using System;
 public class EtgMultiplayerPlugin

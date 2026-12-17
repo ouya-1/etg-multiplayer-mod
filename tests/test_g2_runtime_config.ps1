@@ -22,9 +22,14 @@ $fields = @($plugin.Members | Where-Object {
 # Count variables, not declarations (several declarations hold multiple fields).
 $variables = @($fields | ForEach-Object { $_.Declaration.Variables })
 $owner = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq 'EtgMultiplayerRuntimeConfigState' })
-if ($variables.Count -ne 84 -or $owner.Count -ne 1 -or
+# G2's 84 fields were further reduced by Phase 2: ten raw session/panel fields out, two owner fields in.
+$phase2Owners = @($variables.Identifier.ValueText | Where-Object { $_ -cin 'sessionFloorFollow','lobbyPanelInput' })
+$retired = 'localSessionLeftNatively','panelOpen','panelEscapeConsumedFrame','ipField','hostSeed','sessionSeedCache',
+    'lastFollowedFloor','pendingStartSeen','startLoadTimer','followLoadTimer'
+$raw = @($variables.Identifier.ValueText | Where-Object { $_ -cin $retired })
+if ($variables.Count -ne (84 - 10 + 2) -or $phase2Owners.Count -ne 2 -or $raw.Count -ne 0 -or $owner.Count -ne 1 -or
     $owner[0].ToString() -cne 'private EtgMultiplayerRuntimeConfigState runtimeConfig;') {
-    throw "Expected 91 - 8 + 1 instance fields including one in-place config state, got $($variables.Count)"
+    throw "Expected 84 - 10 + 2 instance fields including one in-place config state, got $($variables.Count)"
 }
 if ($state -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.StructDeclarationSyntax] -or
     $state.Modifiers.ToString() -cne 'internal' -or $state.Identifier.ValueText -cne 'EtgMultiplayerRuntimeConfigState' -or
@@ -238,4 +243,4 @@ namespace EtgMultiplayer
 "@
 [EtgMultiplayer.EtgMultiplayerPlugin]::new().Run($false)
 [EtgMultiplayer.EtgMultiplayerPlugin]::new().Run($true)
-'G2 PASS Roslyn C#5 in-memory: fields=91->84 entries=8 binds=28 switches=5 overrides=3 writes=2 cases=defaults/inverted'
+'G2 PASS Roslyn C#5 in-memory: fields=91->84->76 entries=8 binds=28 switches=5 overrides=3 writes=2 cases=defaults/inverted'

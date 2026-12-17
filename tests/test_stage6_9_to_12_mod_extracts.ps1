@@ -23,7 +23,7 @@ $domains = [ordered]@{
 }
 $units = @{}
 $unitsToCompile = @('Mod') + @($domains.Keys)
-foreach ($unit in ($unitsToCompile + @('ModReceivePump','World','Identity','PacketValidation','Floors','Combat','CheckpointTransfer'))) {
+foreach ($unit in ($unitsToCompile + @('ModReceivePump','World','Session','Identity','PacketValidation','Floors','Combat','CheckpointTransfer'))) {
     $types = @((Parse-Unit $unit).Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
         ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
     if (!$types.Count) { throw "Missing plugin in $unit" }
@@ -57,15 +57,28 @@ function Check-Order($name, [string[]]$steps) {
         $at = $next + $step.Length
     }
 }
+# Expand the state-writing calls in the order checks. A call to an empty or
+# conditional replacement is not equivalent to the original direct write.
+function Check-OwnerBody($unit,$name,$tokens) {
+    $nodes = @((Parse-Unit $unit).DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($nodes.Count -ne 1 -or (($nodes[0].Body.DescendantTokens() | ForEach-Object Text) -join '') -cne $tokens) {
+        throw "Unexpected writer: $unit.$name"
+    }
+}
+Check-OwnerBody SessionFloorFollowStateCore AdoptHostSeed '{hostSeed=seed;}'
+Check-OwnerBody LobbyReadinessCore EnterSession '{lobbyStage=0;lobbyAcks=0;lobbyReady=0;lobbySeconds=0;lobbyReadyPending=false;}'
+Check-OwnerBody SessionAdmissionTransitionsCore BeginHostFloorLoad '{followingHostLoad=true;}'
+Check-OwnerBody SessionAdmissionTransitionsCore EndHostFloorLoad '{followingHostLoad=false;}'
 Check-Order SubmitReadySends 'batch.TrySendBatch','if(continueSkipped&&item.Result==SendResult.NotAttempted)','activeTransport.TrySend','CompleteSendTo','finally{Array.Clear'
 Check-Order TryDownActionsAndCorpses 'if(type==MsgBlankBossCap)','if(CurrentConsumableHost(from)&&data.Length==8+BlankBossCapWire.WireByteLength)','TryHandleBlankBossCapPacketFromHost(data,8,BlankBossCapWire.WireByteLength)'
 Check-Order TryDownRunAndEquipment 'if(data.Length==SharedKeyWire.Size)','if(CurrentConsumableHost(from))TryHandleSharedKeyPacketFromHost','elseif(IsClient&&data.Length==DoorLockWire.StateSize)'
 Check-Order DispatchStateCoalescedBatch 'TryValidatePacketShape','if(validated&&!valid)continue;','validated&&CanBorrowEnvelopeInner(slice.Opcode)','Buffer.BlockCopy','if(!validated&&!IsCompletePacket(sub))continue;','if(clientReceiving)DispatchClientWorldPacket(sub,source);elseHandleClientWorldPacket(sub,source);'
-Check-Order StartSession 'hostSeed=baseSeed;','sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch,unchecked((uint)Environment.TickCount)));','EnsureWireSession','BeginRecoveryBarrier','TickRecoveryBarrier','ResetParticipantRun','ResetFloorDescriptors','LockOrGetFloorDifficulty','sessionAuthority.ResetHostFloorCounter();','ResetSharedKeysForNewRun();','ResetBlankBossCapForNewRun();','EnsureHostDeathHooks();','sessionAuthority.PublishSessionStart();','lobbyReadyPending=false;','sessionAuthority.ResetLocalFloor();','ResetHeartStorageSession();','DerivedSeed(hostSeed,1)','InitializeForRunWithSeed(seed)'
+Check-Order StartSession 'sessionFloorFollow.AdoptHostSeed(baseSeed);','sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch,unchecked((uint)Environment.TickCount)));','EnsureWireSession','BeginRecoveryBarrier','TickRecoveryBarrier','ResetParticipantRun','ResetFloorDescriptors','LockOrGetFloorDifficulty','sessionAuthority.ResetHostFloorCounter();','ResetSharedKeysForNewRun();','ResetBlankBossCapForNewRun();','EnsureHostDeathHooks();','sessionAuthority.PublishSessionStart();','lobbyReadiness.EnterSession();','sessionAuthority.ResetLocalFloor();','ResetHeartStorageSession();','DerivedSeed(hostSeed,1)','InitializeForRunWithSeed(seed)'
 Check-Order TickRecoveryBarrier 'RecoveryStage.Disposed','RecoveryNamespaceMatches','RecoveryStage.LoadingFloor','BeginStaging','BeginInstalling','TryPublish','RecoveryStage.CatchingUp','Evaluate'
-Check-Order TickSession 'TickGenAuthorityBroadcast','TickExplicitFloor(dt);','followingHostLoad=true;','gm.LoadNextLevel();','finally{followingHostLoad=false;}','InitializeSeed(sessionSeedCache)'
+Check-Order TickSession 'TickGenAuthorityBroadcast','TickExplicitFloor(dt);','sessionAdmission.BeginHostFloorLoad();','gm.LoadNextLevel();','finally{sessionAdmission.EndHostFloorLoad();}','InitializeSeed(sessionSeedCache)'
 Check-Order TickNativeSessionExitTeardown 'gm.IsLoadingLevel','Dungeonator.Dungeon.IsGenerating','ReleaseRecoveryProtection','ResetLocalSessionState','SteamSessionTeardown'
-Check-Order OnEnemyEnabled 'if(spawningDummy)return;','DeferCompanionAdmission','if(IsClient)','if(firstExile)','TryGetEnemyStateByActor','EntityIdAllocator.TryAllocate(refnextEnemyId,outwireId)','st.wireId=wireId;','BindEnemyState(id,st);','BuildEnemyDefinition(id,st)'
+Check-Order OnEnemyEnabled 'if(enemyReplicaAdmission.IsSpawningDummy)return;','DeferCompanionAdmission','if(IsClient)','if(firstExile)','TryGetEnemyStateByActor','EntityIdAllocator.TryAllocate(refnextEnemyId,outwireId)','st.wireId=wireId;','BindEnemyState(id,st);','BuildEnemyDefinition(id,st)'
 Check-Order MaterializeEnemySpawn 'enemySpawnColliders[i].enabled=false;','st.wireId=(ushort)id;','st.history.Add(spawnPosition.x,spawnPosition.y','BindEnemyState(id,st);','ApplyEnemyTerminal(st,0L);'
 Check-Order HealthHaverFinalizeDeathPostfix 'if(inst==null||!inst.hosting)return;','inst.CaptureFinalizedDeath(__instance)','inst.CaptureNpcTutorialKill(__instance)'
 Check-Order CaptureFinalizedDeath 'if(health.persistsOnDeath)return;','if(erasedEntities.ContainsKey(id))return;','if(finalizedHostDeaths.ContainsKey(id))return;','CompanionAdmission.ActorIsCompanion(actor)','AssembleHostDeath','finalizedHostDeaths[id]=record;'
@@ -98,12 +111,23 @@ function Project($unit, $spec) {
     foreach ($name in $names) { if ($name -cnotin $seen) { throw "Missing $unit.$name" } }
 }
 
+# Project the real state actually exercised by the two native-load fixtures.
+function ProjectCore($unit,$names) {
+    $members = (Parse-Unit $unit).Members.Members.Members
+    "private sealed class $unit {"
+    foreach ($name in $names) {
+        $node = @($members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($node.Count -ne 1) { throw "Missing $unit.$name" }; $node[0].ToString()
+    }
+    '}'
+}
+
 # Compile the five actual files under the offline define, not a copy of the epoch algorithm.
 # Other runtime members are selected from the normal syntax trees above.
 $code = @(
     'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
     foreach ($unit in $unitsToCompile) { Read-Unit $unit }
-    foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','EnemyGunPoseWire','EnemySnapWire','EntityIds') {
+    foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','EnemyGunPoseWire','EnemySnapWire','EntityIds','SessionAdmissionTransitionsCore','EnemyReplicaAdmissionRuntimeCore') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     $authority.Core
@@ -111,8 +135,11 @@ $code = @(
     (Parse-Unit Protocol).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' } | ForEach-Object ToString
     'public partial class EtgMultiplayerPlugin {'
     $authority.Members
+    ProjectCore SessionFloorFollowStateCore @('localSessionLeftNatively','LeftNatively','SilenceNativeLeave')
+    ProjectCore FloorArrivalHandoffCore @('nativeFloorLoadDepth','NativeLoadDepth','EnterNativeLoad')
+    Project Session 'sessionAdmission followingHostLoad'
     $validator
-    Project Mod 'PluginVersion Magic MsgHeartbeat MsgSlotAssign MsgLeaveSession MsgEnemySnap MsgFloorSync MsgSessionStart PacketSize BuildPacket WritePacketHeader MaxPeers Instance packetsOut localSessionLeftNatively nativeSessionExitTeardownPending NativeLeaveSendCount EnemySnapFlagGunHidden EnemySnapFlagHandHidden EnemySnapFlagGone EnemySnapFlagInactive EnemySnapFlagEngaged'
+    Project Mod 'PluginVersion Magic MsgHeartbeat MsgSlotAssign MsgLeaveSession MsgEnemySnap MsgFloorSync MsgSessionStart PacketSize BuildPacket WritePacketHeader MaxPeers Instance packetsOut sessionFloorFollow localSessionLeftNatively nativeSessionExitTeardownPending NativeLeaveSendCount EnemySnapFlagGunHidden EnemySnapFlagHandHidden EnemySnapFlagGone EnemySnapFlagInactive EnemySnapFlagEngaged'
     Project ModReceivePump 'InnerTypeOf'
     Project World 'MsgWorldEnvelope WorldEnvelopeSize envelopeRejects'
     Project Identity 'MsgHello ProtocolRevision'
@@ -122,7 +149,7 @@ $code = @(
     Project ModSendCoalesce 'sendErrors sendNotConnected sendInvalidPackets sendUnknownOpcodes packetsOutDroppedNoTransport sendBulkPaused stateCoalescer cachedCoalesceSingleSend cachedCoalesceBatchComplete SendTo TrySendTo RejectSendTo CompleteSendTo SubmitReadySends TryCoalesceWorldSend FlushStateCoalescer EnsureCoalesceDelegates SendCoalescedSliceTo CompleteCoalescedBatchItem CompleteCoalescedSliceSend'
     Project ModProtocolIngress 'hwpChunkEntered runStatsDispatchReached ingressState coalescedUnpackScratch CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
     Project ModSessionFloorBridge 'SeedFloorStride DerivedSeed NativeBreachReturnSignal LoadNextLevelHook LoadNextLevelPostfix InitializeSeed OnBeforeLoadNextLevel TickNativeSessionExit'
-    Project ModEnemyLifecycle 'EnemyState EnemySample EnemyIdleRefreshInterval enemySnapBatchSeq lastStateBackpressureAt enemySnapshotBuffers snapChunksSent ResolveHostClipIndex SampleAndFilterEnemySnapshots PackEnemySnapshotChunkCount BroadcastEnemySnapshotChunk NextEnemySnapSeq IsEnemySampleNewer ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal ReplicaBodyResyncEpsilon PendingDeathResend pendingEnemyRemovals recentEnemyRemovals enemyRemovalResendsSent RecentEnemyRemovalSeconds EnemyRemovalResendInterval EnemyRemovalResendCount DrainEnemyRemovalResends ReplayRecentDeathDescriptors deathDescriptorRecoveryReplays'
+    Project ModEnemyLifecycle 'EnemyState EnemySample EnemyIdleRefreshInterval enemySnapBatchSeq enemyReplicaAdmission enemySnapshotBuffers snapChunksSent ResolveHostClipIndex SampleAndFilterEnemySnapshots PackEnemySnapshotChunkCount BroadcastEnemySnapshotChunk NextEnemySnapSeq IsEnemySampleNewer ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal ReplicaBodyResyncEpsilon PendingDeathResend pendingEnemyRemovals recentEnemyRemovals enemyRemovalResendsSent RecentEnemyRemovalSeconds EnemyRemovalResendInterval EnemyRemovalResendCount DrainEnemyRemovalResends ReplayRecentDeathDescriptors deathDescriptorRecoveryReplays'
 @'
     static int checks;
     static void Check(bool ok, string name) { if (!ok) throw new Exception(name); checks++; }
@@ -260,7 +287,7 @@ $code = @(
     void Routing(byte[] snap) {
         Time.unscaledTime=4;
         transport.single=SendResult.WouldBlock;
-        Check(SendTo(snap,first)==SendResult.WouldBlock && sendWouldBlock==1 && lastStateBackpressureAt==4, "state pressure clock");
+        Check(SendTo(snap,first)==SendResult.WouldBlock && sendWouldBlock==1 && enemyReplicaAdmission.StateBackpressureAt==4, "state pressure clock");
         transport.single=SendResult.Sent;
         SeedSessionAuthority(hostFloor:5);
         Check(TryCoalesceWorldSend(snap,first) && TryCoalesceWorldSend(snap,first), "coalesce two snapshots");
@@ -315,7 +342,7 @@ $code = @(
         Check(transport.batches==1 && sendDropped==1 && stateCoalescer.SdkDrops==1 && stateCoalescer.LastFrameDroppedCount==1 &&
             peers[first].datagramsSentTo==1 && peers[second].datagramsSentTo==1 && packetsOut==2 && sendAttempts==4, "one failed completion, one consumed");
         Check(string.Join(",",trace)=="tx2,n"+(WorldEnvelopeSize+snap.Length), "only success advances traffic");
-        TryCoalesceWorldSend(snap,first); localSessionLeftNatively=true; FlushStateCoalescer();
+        TryCoalesceWorldSend(snap,first); sessionFloorFollow.SilenceNativeLeave(); FlushStateCoalescer();
         Check(stateCoalescer.PendingSubPacketsFor(first)==0 && sendAttempts==4,"leave clears without submission");
     }
 
@@ -326,8 +353,9 @@ $code = @(
         public void InitializeForRunWithSeed(int s) { seed=s; }
     }
     class FloorDescriptor { public int seed; }
-    bool coordinatedRestart, followingHostLoad, hostFloorLoading, checkpoint;
-    int nativeFloorLoadDepth;
+    bool coordinatedRestart, hostFloorLoading, checkpoint;
+    readonly FloorArrivalHandoffCore floorArrival=new FloorArrivalHandoffCore();
+    int nativeFloorLoadDepth { get { return floorArrival.NativeLoadDepth; } }
     FloorDescriptor clientLoadingFloor;
     bool FlushRecoveryWrites(bool force,bool synchronous) { trace.Add("flush"); return true; }
     void OpenGenerationDiag() {}
@@ -352,7 +380,7 @@ $code = @(
         Check(string.Join(",",trace)=="checkpoint,begin,after","host native phase order");
         SeedSessionAuthority(host:false); IsClient=true; state=false;
         Check(!LoadNextLevelHook(ref state),"client waits for host");
-        followingHostLoad=coordinatedRestart=true; clientLoadingFloor=new FloorDescriptor { seed=317 };
+        sessionAdmission.BeginHostFloorLoad(); coordinatedRestart=true; clientLoadingFloor=new FloorDescriptor { seed=317 };
         Check(LoadNextLevelHook(ref state) && GameManager.Instance.seed==317, "follow authoritative seed");
         GameManager.IsReturningToBreach=true; HasManualPeer=true;
         TickNativeSessionExit(); TickNativeSessionExit();

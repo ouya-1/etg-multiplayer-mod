@@ -11,6 +11,47 @@ function Get-H2UnitIndex([string]$SourceDirectory) {
     $files
 }
 
+# The Goop fixtures inline the plugin/state but keep the real nested owners.
+# Pull only called commands/views and their transitive, same-owner declarations;
+# unrelated native hooks have no implementation in these memory-only fixtures.
+function Get-H2GoopUnitMembers($Index, [string]$Unit) {
+    $path = $Index.get_Item("EtgMultiplayer$Unit.cs")
+    $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion('CSharp5')
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $opt).GetRoot()
+    if ($root.ContainsDiagnostics -or $root.Members[0].Members.Count -ne 1) { throw "Invalid fixture input: $path" }
+    $root.Members[0].Members[0].Members
+}
+function Get-H2GoopCores($Index, [string]$Uses) {
+    $receivers = [ordered]@{ GoopCaptureReplayCore='Capture'; GoopRepairWatermarkCore='(?:Repair|repair)' }
+    foreach ($entry in $receivers.GetEnumerator()) {
+        $name = $entry.Key
+        $owner = @(Get-H2GoopUnitMembers $Index $name | Where-Object { $_.Identifier.ValueText -ceq $name })
+        if ($owner.Count -ne 1) { throw "Missing or ambiguous $name" }
+        $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($hit in [regex]::Matches($Uses, "\b$($entry.Value)\s*\.\s*(\w+)")) {
+            [void]$names.Add($hit.Groups[1].Value)
+        }
+        $keep = [Collections.Generic.HashSet[int]]::new()
+        do {
+            $before = $keep.Count
+            foreach ($member in $owner[0].Members) {
+                $ids = if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                    $member.Declaration.Variables.Identifier.ValueText
+                } else { $member.Identifier.ValueText }
+                foreach ($id in $ids) {
+                    if ($names.Contains($id) -and $keep.Add($member.SpanStart)) {
+                        foreach ($token in $member.DescendantTokens()) { [void]$names.Add($token.ValueText) }
+                    }
+                }
+            }
+        } while ($keep.Count -ne $before)
+        if (!$keep.Count) { throw "No uses of $name" }
+        "private sealed class $name {"
+        foreach ($member in $owner[0].Members) { if ($keep.Contains($member.SpanStart)) { $member.ToString() } }
+        '}'
+    }
+}
+
 # Keep separate source units, /langversion:5, /optimize+ and Framework 4.x references.
 # Emit only to memory and execute in this suite's isolated PowerShell 7 process.
 function Invoke-H2Fixture([string]$Name, [string]$Fixture, [string[]]$Units, [switch]$Library) {

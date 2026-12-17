@@ -8,11 +8,11 @@ function Resolve-EtgmSrc([string]$fileName) {
     $hits[0].FullName
 }
 $body = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerDoorLock.cs'))
-$methods = foreach ($name in @('PendingDoorLockState', 'PendingDoorLockRequest', 'TryApplyDoorState',
+$methods = foreach ($name in @('DoorStateApplyScopeCore', 'PendingDoorLockState', 'PendingDoorLockRequest', 'TryApplyDoorState',
     'TryRelockRatDoor', 'DoorIsLocked', 'DoorIsBusted', 'UnlockDoor', 'BreakDoorLock',
     'ResetDoorLockAnimator', 'DiscardDoorLockAnimators', 'RemoveDoorRegistration', 'RelockDoor',
     'DoorLockExitRangePrefix', 'DetachDoorInteractionTargets', 'DoorLockBuild', 'InstantiateDoorLockRoot')) {
-    $parts = [regex]::Matches($body, '(?ms)^        (?:private|public) [^\r\n]*\b' + $name + '(?=\(|\r?$).*?^        \}')
+    $parts = [regex]::Matches($body, '(?ms)^        (?:private|public) [^=;\r\n]*\b' + $name + '(?=\(|\r?$).*?^        \}')
     if ($parts.Count -ne 1) { throw "Product extraction mismatch: $name" }
     $parts[0].Value
 }
@@ -170,7 +170,8 @@ class DoorRelockTests
 {
     const uint sessionEpoch = 1;
     const int myFloor = 1, LocalDoorSlot = 1;
-    bool applyingDoorState, verboseLogs = false;
+    readonly DoorStateApplyScopeCore doorStateApplyScope = new DoorStateApplyScopeCore();
+    bool verboseLogs = false;
     int stateFailures;
     long doorLockLookupMisses, doorLockRelocks;
     object current;
@@ -202,7 +203,7 @@ class DoorRelockTests
     {
         current = door;
         bool ok = TryApplyDoorState(new PendingDoorLockState { epoch = sessionEpoch, floor = myFloor, state = state });
-        Check(!applyingDoorState, "replay guard released");
+        Check(!doorStateApplyScope.IsApplying, "replay guard released");
         return ok;
     }
     void CheckLocked(DungeonDoorController d, bool busted)

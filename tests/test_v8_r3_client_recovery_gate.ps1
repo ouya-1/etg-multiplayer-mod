@@ -13,7 +13,12 @@ if ($external) {throw ($external|Out-String)}
 if ([regex]::Matches($core,'private readonly ClientRecoveryGateCore clientRecoveryGate = new ClientRecoveryGateCore\(\);').Count -ne 1 -or
     [regex]::Matches($core,"\b($names) \{ get \{ return clientRecoveryGate\.").Count -ne 3 -or $core -match '\bset\s*\{') {throw 'owner/getters'}
 $sites=Select-String -LiteralPath $paths.FullName -Pattern 'clientRecoveryGate\.\w+\(' -CaseSensitive
-if($sites.Count -ne 24 -or @($sites.Path|Sort-Object -Unique).Count -ne 7){throw "gate sites: $($sites.Count)"}
+# Two of the original release sites now pass the same gate command to Retire.
+$bound=Select-String -LiteralPath $paths.FullName -CaseSensitive -Pattern 'clientRecoveryProgress\.Retire\(clientRecoveryGate\.ClearRequirement\);'
+$progress=(Get-Content -Raw (Join-Path $root 'src/Session/EtgMultiplayerClientRecoveryProgressCore.cs')) -creplace '(?m)//.*$',''
+if ($progress -cnotmatch 'void Retire\(System.Action retireGateAndPreparation\)\s*\{\s*clientRecoveryApplied = recoverySelectingCharacter = false;\s*retireGateAndPreparation\(\);\s*clientRecoveryCompletedEpoch = 0;' -or
+    [regex]::Matches($progress,'\bretireGateAndPreparation\(\);').Count -ne 1) {throw 'Retire must invoke its gate command exactly once before clearing completion'}
+if($bound.Count -ne 2 -or $sites.Count + $bound.Count -ne 24 -or @(($sites.Path + $bound.Path)|Sort-Object -Unique).Count -ne 7){throw "gate sites: $($sites.Count) direct + $($bound.Count) bound"}
 $code="public class RecoveryGateTests { $core" + @"
     class ClientRecoveryJournal {}
     class ClientRecoveryHandshake {}

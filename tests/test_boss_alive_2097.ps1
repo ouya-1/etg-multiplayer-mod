@@ -55,21 +55,27 @@ $children = Plugin 'EtgMultiplayerBossChildren.cs'
 $childrenPublisher = (Members $children 'BroadcastBossChildren').ToString()
 $members = @(Members $boss @('MsgBossState','BossRecordSize','BossPacketFlagHostManualCamera',
     'BossPacketFlagHostLockToRoom','BossPacketFlagHostPitTilesBlocked','BossPacketFlagHostSpotlight',
-    'BossPacketFlagHostBlankLimited','bossSendTimer','bossSequence','hostBossPitTilesBlocked','hostBossPitTilesRoom',
+    'BossPacketFlagHostBlankLimited','bossSendTimer','bossSequence',
     'bossSendCandidateFrames','bossSendAcceptedTogether','bossSendNoBarLogged','bossSendSeenIds','BossFrame'))
 $members += Members $visual @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
     'BossActorVisualState','bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals',
     'DropBossActorVisual','DropBossActorVisualObjects','ClearBossActorVisuals')
-$members += Members $parts @('FloatBytesUnion','scratchBossParts','WriteSingleLittleEndian','bossPartsSendTimer','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
+$members += Members $parts @('FloatBytesUnion','scratchBossParts','WriteSingleLittleEndian','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
 $members += Members $children @('BossChildrenRetirement','bossChildrenRetirements','HasMirroredBossChildren')
 $members += $childrenPublisher
 if ($Baseline) {
+    $members += Members $boss @('hostBossPitTilesBlocked','hostBossPitTilesRoom')
+    $members += Members $parts 'bossPartsSendTimer'
     $tick = Members $boss 'TickBossSync'
     $hostBranch = @($tick.Body.Statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq '!IsClient' })
     if ($hostBranch.Count -ne 1 -or $hostBranch[0].Statement.Statements[-1].ToString() -ne 'return;') { throw 'Baseline host dispatch changed' }
     $members += 'private void TickHostBossSync(float dt) ' + $hostBranch[0].Statement.ToString()
     $members += Model-NativeFrameRead ((Members $boss 'BroadcastBossState').ToString())
 } else {
+    $lease = (Parse (Product 'EtgMultiplayerBossRoomViewLeaseCore.cs')).Members.Members
+    $members += 'private sealed class BossRoomViewLeaseCore {' + ((Members $lease @('hostBossPitTilesBlocked','hostBossPitTilesRoom','PitTilesBlocked','PitTilesRoom')) -join "`n") + '}'
+    $members += Members $boss 'bossRoomViewLease'
+    $members += Members $parts @('BossReplicaPartSendCadenceCore','bossReplicaPartCadence')
     $members += Members $boss @('hostBossCandidates','hostBossFrames','BossStateClearRepeats','hostBossStateClearRemaining','HasLiveBosses',
         'TrackHostBossCandidate','TrackHostBossState','RemoveHostBossCandidate','ClearHostBossState',
         'BroadcastBossState','SendHostBossState','TickHostBossSync','HandleBossState','BossIntroFieldsValid',

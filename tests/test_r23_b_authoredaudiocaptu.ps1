@@ -28,6 +28,11 @@ $inputs = foreach ($name in 'Capture','Journal','EmitterLease','Delivery','Trans
 }
 $world = $byLeaf.get_Item('EtgMultiplayerWorld.cs')
 $protocol = $byLeaf.get_Item('EtgMultiplayerProtocol.cs')
+$alloc = (Get-TestInputPlainItem ($byLeaf.get_Item('EtgMultiplayerAllocAttribution.cs'))).FullName
+$inputs += $byLeaf.get_Item('EtgMultiplayerEnemyReplicaRecoveryCore.cs')
+$profile = New-TestInputIndex -SourceFiles @($alloc)
+$sample = (Get-TestMember -Index $profile -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.AuthoredAudioHookSampleCore').Source
+$sample += (Get-TestMember -Index $profile -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.authoredAudioHookSample').Source
 Check-Path $world
 Check-Path $protocol
 $world = [IO.File]::ReadAllText($world)
@@ -117,7 +122,8 @@ __CONSTANTS__
         int hostFloorCounter=2,myFloor=2;
         byte mySlot;
         Guid wireSessionId=Guid.NewGuid();
-        int aaHookCalls,replicaTargetFrame; long aaHookTicks;
+        readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
+__SAMPLE__
         class EnemyState {
             public AIActor actor; public ushort wireId; public int floor=2;
             public string guid="enemy"; public object authoredAudioLease=new object();
@@ -364,5 +370,5 @@ __INDEX__
     }
 }
 '@
-$fixture = $fixture.Replace('__CONSTANTS__',($constants -join [Environment]::NewLine)).Replace('__INDEX__',$index)
+$fixture = $fixture.Replace('__CONSTANTS__',($constants -join [Environment]::NewLine)).Replace('__INDEX__',$index).Replace('__SAMPLE__',$sample)
 Invoke-H2Fixture R23B $fixture $inputs

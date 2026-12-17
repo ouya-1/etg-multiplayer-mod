@@ -166,14 +166,22 @@ function Probe($name, $baseline) {
     $d = Source 'EtgMultiplayerPressureDoorState.cs' $baseline
     "public class $name {"
     Slice $s 'private const byte MsgRoomState' 'private static readonly MethodInfo NativeRoomEntered'
-    Slice $s 'private uint roomStateSequence;' 'private float roomStateTimer;'
+    if ($baseline) { Slice $s 'private uint roomStateSequence;' 'private float roomStateTimer;' }
+    else {
+        # Probe the same wrap edge on the real sequence owner; no copy of its counter.
+        Slice $s 'private readonly NetworkRoomApplyLedgerCore networkRoomLedger' 'private readonly Dictionary<int, byte[]> roomStateSendBuffers'
+        Slice $s 'private bool publishingNetworkRoom;' 'private float roomStateTimer;'
+        'uint roomStateSequence { get { return unchecked(networkRoomLedger.PeekNextHostSequence()-1u); } set { typeof(NetworkRoomApplyLedgerCore).GetField("roomStateSequence",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(networkRoomLedger,value); } }'
+    }
     Slice $s 'private static int NetworkRoomKey(' '// 0 = no remote seal'
     Slice $s 'private byte[] BuildRoomStatePacket(' 'private bool HasLiveBossInRoom('
     Slice $s 'private void PublishNetworkRoom(' 'private void HandleRoomState('
     Slice $d 'private void PublishPressureDoorTerminal(' 'public static void PressureDoorSealedPostfix('
     $fixture
 }
-$code = @($common, $writer, '}', (Probe Before $true), (Probe After $false)) | ForEach-Object { $_ -join [Environment]::NewLine }
+$ledger = Source 'EtgMultiplayerNetworkRoomApplyLedgerCore.cs' $false
+$ledger = Slice $ledger 'internal sealed class NetworkRoomApplyLedgerCore' ([char]10+'}')
+$code = @($common, $writer, '}', 'internal static class Time { public static float unscaledTime { get { return 0f; } } }', $ledger, (Probe Before $true), (Probe After $false)) | ForEach-Object { $_ -join [Environment]::NewLine }
 Add-Type -TypeDefinition ($code -join [Environment]::NewLine) -CompilerOptions '/langversion:5'
 $expected = [Before]::new().Cases()
 if ($expected -cne [After]::new().Cases()) { throw 'Packet bytes or order changed' }

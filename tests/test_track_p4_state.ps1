@@ -31,6 +31,14 @@ foreach($row in @(
     if($nested.Modifiers.ToString() -cne 'private sealed' -or $instance.ToString() -cne "private readonly $holder $ref = new $holder();"){throw $ref}
     $pattern='^(long|float|ulong|string) ('+$names.Replace(' ','|')+')$'
     $prior=@(Fields $old); $actual=@(Fields $new)
+    # Keep ordered legacy inventory, undoing only the two later owner moves.
+    $actual=@(foreach($v in $actual){
+        if($v -cmatch '^ReflectionClientTailSkipLatchCore reflectionClientTailSkipLatch\s*=\s*new ReflectionClientTailSkipLatchCore\(\)$'){
+            'bool clientReflectionTailSkipped'
+        }elseif($v -ceq 'MapPadLookupMetricsCore mapPadLookupMetrics = new MapPadLookupMetricsCore()'){
+            'int mapPadLookups'; 'int mapPadSceneScans'; 'long mapPadLookupTicks'
+        }else{$v}
+    })
     $moves=@($prior -cmatch $pattern)
     $inner=@(Fields $nested)
     if($prior.Count -ne $before -or $actual.Count -ne $after -or $moves.Count -ne $names.Split(' ').Count -or

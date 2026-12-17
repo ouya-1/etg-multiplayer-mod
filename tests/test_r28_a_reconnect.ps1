@@ -92,71 +92,26 @@ function Run-CS($name,$body,[string[]]$units=@()) {
 
 function Session-Probe {
     $f=@(Fixture r26_a_session)
+    . (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') $src
+    . (Join-Path $PSScriptRoot 't3/Session/R26A.ps1')
     $code=@(
         $f[0]
-        Member Protocol 'public static Guid ReadGuid('
+        $r26Guid
         $f[1]
-        Constants Protocol 'Revision|CompatibilityRevision|Magic'
-        Constants Mod 'MaxPeers|PacketSize'
-        Constants Session 'MaxLobbyCharacterIdentity|PeerTimeout'
-        Constants ActiveEffects 'ActiveProfile\w+|ActiveItem\w+|MsgActiveItem\w+|MsgDamageCredit|ActiveDamageCreditInterval|DamageCreditSkipLogIntervalSeconds'
-        Constants RecoveryState 'MaxRecoveryBytes|RecoveryMagic|RecoveryFormat|HostCheckpointFormat|ClientJournalFormat'
-        Member Combat 'private static bool IsFinite(float'
-        Member Identity 'private static Guid ReadParticipantId('
-        Member Identity 'private Guid ParticipantForSlot('
-        Member Identity 'private bool RecoveryIdentityMatches('
-        Pick ModNetworkHeartbeat @('connectionState','link')
-        Pick MidRunJoin 'midRunCatchUpState'
-        Member CurrencyBaseline 'private void OnIncomeRecoveryCancelled('
-        # R26 literal fields are per plugin instance, including the two split state projections.
-        'Mod currencyState { get { return this; } }'
-        & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
-        'Mod activeEffectsState { get { return this; } }'
-        Pick IdentityRosterCore 'IdentityRosterCore'
-        Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
-        Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
-        Slice ActiveEffectsState 'internal byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
-        Slice ActiveEffectsState 'internal uint activeItemUseOrdinal' 'internal float activeItemBlockedLogAt'
-        Slice ActiveEffectsState 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch'
-        Pick ActiveEffects @('ActiveItemAnswer','DamageCreditDiagnostic','ActiveItemDamageCreditLast')
-        foreach ($sig in 'private void ClearActiveItemSlotReceipts(','private void RestoreActiveItemOrdinal(',
-            'private void ClearLocalActiveItemBinding(','private void RetireActiveItemAnswersForRebind(',
-            'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'private bool TryPeerBySlot(',
-            'private bool IsActiveItemAnswerSettled(','private static bool ActiveProfileHasSharedHalf(',
-            'internal sealed class PendingActiveItemRequest','private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,',
-            'private static ulong ActiveItemHealKey(','private void MarkActiveItemHealApplied(',
-            'private bool ApplyHealOnThisProcess(','private byte[] BuildActiveItemRequest(',
-            'private void SendActiveItemReceipt(','private void SendActiveItemConsumerReceipt(',
-            'private byte[] ActiveItemAckLookup(','private bool RememberActiveItemAck(',
-            'private void HandleActiveItemAnswerConfirmation(','private byte[] BuildActiveItemUsedPacket(',
-            'private void HandleActiveItemUsed(','private void RecordDamageCredit(',
-            'private void TickDamageCreditLedger(','private void HandleDamageCredit(') { Member ActiveEffects $sig }
-        Member MidRunJoin 'private void NoteMidRunJoinAdmitted('
-        Slice MidRunJoin 'private enum ClientGameplayReadiness' 'private const string MidRunHydrateInput'
-        Member MidRunJoin 'private ClientGameplayReadiness ComputeClientGameplayReadiness('
-        Slice Reconnect '[System.Runtime.InteropServices.StructLayout(' 'private const string RecoveryInput'
-        & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
-        Slice Reconnect 'private byte[] pendingRecoveryHandshakePacket;' 'private bool ClientRecoveryBlocked'
-        Member Reconnect 'private static byte[] BuildRecoveryHandshake('
-        Member Reconnect 'private void TickPendingRecoveryHandshake('
-        Member RecoveryState 'private static void RequireRecovery('
-        Slice RecoveryState 'private static ushort RecoveryBodyFormat(' 'private static readonly RecoveryFileWriter recoveryFileWriter'
-        Slice RecoveryCommit 'private const int ClientJournalRestoreCapacity' 'private sealed class RecoveryEscrowSnapshot'
-        Slice RecoveryCommit 'private static bool RecoveryBytesSame(' 'private void PrepareClientJournalCommit('
-        Pick RecoveryCommit @('InstallClientJournalNative','PublishClientJournalInstallation','RestoreClientJournalTransaction')
+        $r26Members
         $f[2]
-        Slice Session 'bool firstSlotAssignment = mySlot == 0;' 'if (mySlot != data[5])'
+        $r26Assignment
         ($f[3].Replace('var b=new byte[8];ReconnectWrite','encodes++;var b=new byte[8];ReconnectWrite') -replace '(?s)SendResult TrySendWorldPacketToPeer\(byte\[\] p,PeerHandle h\)\{.*?return SendResult\.Sent;\s*\}', '')
         Slice PickupState 'state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);' 'state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);'
         $f[4]
         Slice PickupState 'active.CurrentDamageCooldown = state.damageCooldown;' 'active.CurrentRoomCooldown = state.roomCooldown;'
         $f[5].Replace('object currentFloorDescriptor=new object(),clientLoadingFloor,clientInventoryPreparation;',
             'class FloorDescriptor{public int generation=4;public uint epoch=5;} FloorDescriptor currentFloorDescriptor=new FloorDescriptor(); object clientLoadingFloor,clientInventoryPreparation;')
-        Slice Reconnect 'if (!clientRecoveryApplied && worldReady)' 'GunSoulRecovery savedGunSoul = pendingClientJournal.gunSoul;'
-        Slice Reconnect 'recoveryHandshakeTimer -= dt;' 'return;'
+        $r26Restore
+        $r26Timer
         $f[6].Replace('R26A','R28A')
-        Slice ActiveEffects 'activeEffectsState.activeItemAnswerGeneration++;' 'activeEffectsState.activeItemUseLastReplay = "none";'
-        Slice ActiveEffects 'activeEffectsState.damageCreditGeneration++;' 'activeEffectsState.damageCreditSkipLogAt = 0f;'
+        $r26Answers
+        $r26Damage
         '}'
         Part $f[7] 'static Mod Fresh(' 'static void Damage('
         (Part $f[7] 'byte[] AckFor(' 'public static int Main(').Replace('c.currentFloorDescriptor=new object();',
@@ -164,7 +119,6 @@ function Session-Probe {
             'c.currentFloorDescriptor=(FloorDescriptor)receipt.descriptor;')
 @'
         static int encodes;
-        enum SendResult { Sent, WouldBlock, BufferConsumed }
         int blocked,consumed;
         int[] sent=new int[4];
         SendResult TrySendWorldPacketToPeer(byte[] p,PeerHandle h) {
@@ -202,24 +156,24 @@ function Session-Probe {
             c.localOriginBinding=10;deny("old binding");c.localOriginBinding=12;
             c.SetWalletRestored(false);deny("lost install");c.SetWalletRestored(true);
             j.damageApplied++;deny("changed payload");j.damageApplied--;
-            c.pendingRecoveryHandshakePacket=old;
-            if(retry)c.clientRecoveryApplied=false;
+            c.clientRecoveryProgress.StageHandshake(old);
+            if(retry)c.clientRecoveryProgress.RejectJournalReceipt();
             c.TickReady();
             Check(c.clientRecoveryApplied&&c.ClientJournalRestoreCommitted(j)&&receipt.binding==12
                 &&receipt.floor==floor+1&&receipt==c.clientJournalRestores[player],"joint lease");
-            Check(c.pendingRecoveryHandshakePacket==null&&c.clientRecoveryHandshake.nonce!=nonce
+            Check(c.PendingHandshake==null&&c.clientRecoveryHandshake.nonce!=nonce
                 &&!c.ClientRecoveryHandshakeMatches(old,c.manualPeer)&&!c.TryRebindClientJournal(j),"one nonce");
             Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled&&c.nativeInstalls==1&&player.warps==1,"no replay or synthetic baseline");
             int before=encodes;
             // Independent between-send frames, not the actual serialization boundary.
-            Warm("between handshake sends",delegate{c.recoveryHandshakeTimer=.3f;c.TickReady();});
+            Warm("between handshake sends",delegate{c.clientRecoveryProgress.RequestHandshake();c.clientRecoveryProgress.TakeHandshakeRetry(0f);c.TickReady();});
             Check(encodes==before,"hot tick serialized");
             var fresh=c.AckFor(c.handshake);
             j.damageApplied++;
             Check(!c.ClientRecoveryHandshakeMatches(fresh,c.manualPeer),"payload changed before ACK");
-            c.handshake=null;c.recoveryHandshakeTimer=0;c.TickReady();
+            c.handshake=null;c.clientRecoveryProgress.RequestHandshake();c.TickReady();
             Check(c.handshake==null&&encodes>before,"payload changed before send");
-            j.damageApplied--;c.recoveryHandshakeTimer=0;c.TickReady();
+            j.damageApplied--;c.clientRecoveryProgress.RequestHandshake();c.TickReady();
             Check(c.handshake!=null&&c.ClientRecoveryHandshakeMatches(c.AckFor(c.handshake),c.manualPeer),"renewed send");
         }
         static void LastCredit(){
@@ -261,7 +215,7 @@ function Session-Probe {
 }
 '@
     )
-    Run-CS Session $code @('RecoveryJournal','ConnectionStateCore','MidRunCatchUpState')
+    Run-CS Session $code @($r26Inputs | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_).Substring('EtgMultiplayer'.Length) })
 }
 
 function Hands-Probe {
@@ -270,6 +224,9 @@ function Hands-Probe {
     # Nested engine substitutes appear in the signatures of internal weapon types.
     $head=$head -replace '(?m)^    (class|struct) ', '    internal $1 '
     $head=$head.Replace('void RequestWeaponDescriptor(Peer p){}','int requests;void RequestWeaponDescriptor(Peer p){requests++;}')
+    # Only the legacy fixture's cleanup sinks used the flattened weapons state.
+    $head=$head -creplace '(remoteChargeStates|remoteGunVisuals|remoteSecondaryGunVisuals)\.Remove\(s\)', 'weaponsState.$1.Remove(s)'
+    $head=$head.Replace('static class Mathf {','static class Mathf { public static float Min(float a,float b){return Math.Min(a,b);}')
     $head=$head.Replace('public ushort template=7;', 'public ushort template=7; public Vector3 position; public float angle;')
     $head=$head.Replace('public bool shell;', 'public bool shell,derivedVisual;')
     $head=$head.Replace('public string reloadAnimation,emptyReloadAnimation;',
@@ -302,17 +259,24 @@ function Hands-Probe {
             'PruneRemoteGunVisuals','PruneRemoteGunOperations','CollectionHash','GunVisualResource',
             'StartRemoteReloadCasings','RemoteReloadRoutineCurrent','RemoteReloadCasingRoutine',
             'RemoteReloadContext','TakeRemoteReloadLog','RemoteReloadLogLimit','RemoteReloadLogSeconds',
-            'ReloadSceneRoutineCurrent','RemoteReloadOrigin','DescriptorRefusal')
+            'ReloadSceneRoutineCurrent','RemoteReloadOrigin','DescriptorRefusal','weaponsState','SendWeaponDescriptor')
+        'internal sealed class EtgMultiplayerWeaponsState {'
         Pick WeaponsState @('remoteGunOperations','remoteGunOperationSegments','remoteGunReloadWindows','descriptorAccepted',
-            'descriptorLastRefusal','descriptorCollectionUnresolved','remoteGunDescriptors','remoteWeaponDescriptorHeads',
+            'descriptorLastRefusal','descriptorCollectionUnresolved','descriptorDrawnFromHash','remoteGunDescriptors','remoteWeaponDescriptorHeads',
             'remoteGunVisuals','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchGunSlots',
             'scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','secondaryFooterMisses',
             'remoteSecondarySamplesReceived','remoteSecondaryAwaitingDescriptor','remoteSecondaryCollectionMismatches',
             'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates',
             'remoteReloadLogs','remoteReloadLogAt','remoteReloadShells','remoteReloadOrigins',
-            'localEquipmentRevision','descriptorResendAt','gunSwitchedThisSample') EtgMultiplayerWeaponsState
+            'gunSwitchedThisSample','operationReplay','publication','WeaponDescriptorPublicationCore','localEquipmentRevision',
+            'DescriptorDue','PublishDescriptor','AdvanceEquipmentRevision','RefuseDescriptor','descriptorRefusals',
+            'DescriptorRefusalCore','RefuseReceivedHash','RefuseReceivedCollection','RefusePrimaryDrawHash',
+            'RefusePrimaryDrawCollection','RefuseSecondaryDrawHash') EtgMultiplayerWeaponsState
+        '} internal sealed class WeaponOperationReplayCore {'
+        Pick WeaponOperationReplayCore @('remoteGunOperationResets','remoteGunVfxReplay','weaponFailureLogAt','CancelSkips',
+            'RecordOperationReset','RecordReloadCancelSkip','Replay','FailureLogAt','RecordFailureLog') WeaponOperationReplayCore
+        '}'
 @'
-    EtgMultiplayerPlugin weaponsState {get{return this;}}
     // Shadow rendering and muzzle VFX are sinks, not the hand identity under test.
     void ObservePrimary(Peer p,ushort floor){}
     void ObserveRemoteMuzzlePhases(Peer p,RemoteSecondarySample sample){}
@@ -321,16 +285,23 @@ function Hands-Probe {
     class WaitForSeconds { public WaitForSeconds(float t){} }
     static class ProjectileWire {
         public static void WriteUInt16(byte[] b,int i,ushort v){Put(b,i,v);}
+        public static void WriteUInt32(byte[] b,int i,uint v){Put(b,i,v,4);}
     }
+    ushort equippedSecondary;
     uint? overrideTick;
-    void SendWeaponDescriptor(uint? tick){overrideTick=tick;}
+    // The native gun and transport are doubles; the real publication core stamps the tick and deadline.
+    void BuildWeaponDescriptor(byte[] pkt){Array.Copy(Packet(weaponsState.localEquipmentRevision,0,equippedSecondary),pkt,pkt.Length);}
+    bool BroadcastDescriptor(byte[] pkt){overrideTick=BitConverter.ToUInt32(pkt,28);return true;}
+    void LogDescriptor(string message){throw new Exception(message);}
+    void LogDescriptorFailure(Exception error){throw error;}
     void Sample(ushort localEquipmentRevision,ushort secondaryGunId,ushort op,byte phase=PhaseIdle,bool active=false) {
         byte[] pkt=pose;
         bool channelReady=true,primarySampled=true,secondarySampled=true,secondaryPresent=true,
             secondarySwitchedThisSample=false;
-        weaponsState.localEquipmentRevision=localEquipmentRevision;
+        equippedSecondary=secondaryGunId;
+        if(weaponsState.localEquipmentRevision!=localEquipmentRevision) weaponsState.AdvanceEquipmentRevision();
+        if(weaponsState.localEquipmentRevision!=localEquipmentRevision) throw new Exception("unexpected equipment revision");
         weaponsState.gunSwitchedThisSample=false;
-        weaponsState.descriptorResendAt=Time.unscaledTime+2;
         byte phaseFlags=active?RemoteSecondarySample.PrimaryOverride:(byte)0;
         Put(pkt,28,(uint)op+100,4);pkt[WeaponFooterOffset]=ProtocolRevision;Put(pkt,WeaponFooterOffset+1,7);
         Put(pkt,WeaponPhaseOffset+1,op);pkt[WeaponPhaseOffset+3]=phaseFlags;
@@ -358,16 +329,17 @@ function Hands-Probe {
     }
     void Probe(){
         Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==410&&WeaponFooterSize==42&&WeaponDescriptorSize==58,"wire");
+        for(int i=1;i<ushort.MaxValue;i++) weaponsState.AdvanceEquipmentRevision();
         Check(IngestWeaponDescriptor(body,Packet(65535,1,8)),"first descriptor");Sample(65535,8,1);Drive();
-        Check(rig.secondaryGunId==8&&remoteSecondaryGunVisuals.Count==1&&drove==1,"pair A");
+        Check(rig.secondaryGunId==8&&weaponsState.remoteSecondaryGunVisuals.Count==1&&drove==1,"pair A");
         Check((pose[WeaponSecondaryOffset]&1)!=0&&body.remoteMuzzleOverrideAddress==0,"old reader presence + no override");
         Sample(1,9,2,PhaseReload);Drive();
-        Check(drove==1&&rig.secondaryGunId==NoRemoteGun&&remoteSecondaryGunVisuals.Count==0&&requests>0,"B pose before B descriptor");
+        Check(drove==1&&rig.secondaryGunId==NoRemoteGun&&weaponsState.remoteSecondaryGunVisuals.Count==0&&requests>0,"B pose before B descriptor");
         StartRemoteReloadCasings(1,body,true,8,2);
         Check(routines.Count==0&&!CaptureCasingTrigger(shot.ownerLease,8).Active,"stale A callbacks blocked");
         Check(IngestWeaponDescriptor(body,Packet(1,102,9)),"B revision wrap");
         UpdateRemoteGunVisual(body,ghosts[1]);Drive();
-        Check(rig.secondaryGunId==9&&drove==2&&remoteSecondaryGunVisuals[1].gunId==9,"B resumes");
+        Check(rig.secondaryGunId==9&&drove==2&&weaponsState.remoteSecondaryGunVisuals[1].gunId==9,"B resumes");
         StartRemoteReloadCasings(1,body,true,9,2);
         Check(routines.Count==1,"B delay");
         IngestWeaponDescriptor(body,Packet(2,103,9));Drive();Finish();
@@ -375,7 +347,7 @@ function Hands-Probe {
         Sample(2,9,3,PhaseIdle,true);Drive();
         Check(body.remoteMuzzleOverrideAddress==0x12345678u&&overrideTick==103&&drove==3,"exact tick on primary override");
         Sample(2,9,4,PhaseIdle,true);Drive();
-        Check(drove==3&&remoteSecondaryGunVisuals.Count==0,"untagged mismatched tick");
+        Check(drove==3&&weaponsState.remoteSecondaryGunVisuals.Count==0,"untagged mismatched tick");
         Pose(5,PhaseIdle);Drive();Check(drove==3,"old 402 pose cannot use a stale descriptor");
         Sample(2,9,6);
         Check(body.remoteGunId==7&&link.remoteGunId==0&&shot.ownerLease.owner==link,"separate connection and body");
@@ -414,6 +386,7 @@ function Hands-Probe {
 function Meshes-Probe {
     $t=@(Fixture r27_b_playermeshes)
     $t[1]=$t[1].Replace('class Peer {','internal class Peer {').Replace('enum PeerHandle {','internal enum PeerHandle {')
+    $t[1]=$t[1].Replace('long PerfP2MeshForgets, worldPacketsDroppedNoSession, teammateShotsEnded;','long PerfP2MeshForgets;')
     $p=Join-Path $PSScriptRoot CompatBeamRelayTests.cs
     Plain $p
     $f=[IO.File]::ReadAllText($p).Replace([string][char]13,'')
@@ -428,6 +401,8 @@ function Meshes-Probe {
         Slice PlayerMeshes 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
         Slice PlayerMeshes 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
         Slice PlayerMeshes 'private void RelayPlayerMeshPacket' ([char]10 + "    }" + [char]10 + "}")
+        Pick World 'enemyReplicaRecovery'
+        Pick PlayerShots 'playerShotLifecycleCounters'
         Pick ShadowPlayer @('ReleasePrimaryBeamMesh','primaryBeamMeshes','HiddenShadowPrimaryBeam',
             'hiddenShadowPrimaryBeams','shadowDeadBeamsScratch','RestoreShadowPrimaryBeam')
         Slice PlayerShotLease 'internal sealed class PlayerShotOwnerLease' 'private static bool IsCompletePlayerShotPacket'
@@ -453,15 +428,13 @@ function Meshes-Probe {
 }
 '@
     )
-    Run-CS Meshes $code @('PacketSlice','CompatBeamRelay')
+    Run-CS Meshes $code @('PacketSlice','CompatBeamRelay','EnemyReplicaRecoveryCore','PlayerShotLifecycleCountersCore')
 }
 
 function Reflections-Probe {
     $f=Fixture plan_2130_reflection_watermark
     $head=Part $f 'using System;' '        bool SendProjectileReflectionResult('
-    $head=$head -replace '(?m)^ +(?:class ClientReflectionPending|bool HasPendingClientReflectionFor|void AbortClientReflectionPrediction|Projectile ReflectionProjectileOf|void ApplyProjectileVisual).*$', ''
-    $head=$head.Replace('class NativeReflectionCallerScope {}','class NativeReflectionCallerScope { public bool clientDeferred=true, immediate=true; public NativeReflectionDeferredCall deferred=new NativeReflectionDeferredCall(); }')
-    $head=$head.Replace('new object(), nativeReflectionCaller;', 'new object(); NativeReflectionCallerScope nativeReflectionCaller;')
+    $head=$head -replace '(?m)^ +(?:class NativeReflectionCallerScope|class ClientReflectionPending|bool HasPendingClientReflectionFor|void AbortClientReflectionPrediction|Projectile ReflectionProjectileOf|void ApplyProjectileVisual).*$', ''
     $head=$head.Replace('class ReflectionTransportPeer {','class ReflectionTransportPeer { public Queue<ProjectileReflectionLease> grantRetries=new Queue<ProjectileReflectionLease>();')
     $head=$head.Replace('throw new Exception("unexpected destroy");','destroyed++;')
     $head=$head.Replace('public void UpdateCollisionMask(){}','public bool IsReflectedBySword; public int refresh; public void UpdateCollisionMask(){refresh++;}')
@@ -485,7 +458,9 @@ function Reflections-Probe {
         'using PeerHandle = System.Int32;'
         $motion=(Unit ProjectileMotion).Members | Where-Object {$_.Identifier.ValueText -ceq 'ProjectileMotionHistory'}
         $head.Replace('/*MOTION*/',$motion.ToString())
-        Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
+        Pick ProjectileReflectionCallers @('NativeReflectionCallerScope','NativeReflectionDeferredCall','ReflectionCallerStackCore',
+            'reflectionCallerStack','nativeReflectionCaller','NativeReflectionCallerCurrent')
+        Pick ProjectileReflectionNative @('NativeReflectionInvocation','NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
             'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
             'EnsureHostProjectileReflection','RetireHostProjectileReflection','ClearHostProjectileReflections',
             'SuspendNativeReflection','ResumeNativeReflection','NativeReflectionQuarantined',
@@ -514,7 +489,6 @@ function Reflections-Probe {
         Slice Projectiles 'private void ApplyProjectileVisual(' 'ApplyMeduziProjectileVisual(state.id, projectile);'
         '}'
 @'
-    class NativeReflectionDeferredCall {public bool waiting;}
     class PlayerController {public Health healthHaver=new Health();}
     class Health {public bool IsDead;}
     class GameManager {
@@ -580,9 +554,10 @@ function Reflections-Probe {
             reflectionLease=new ProjectileReflectionLeaseLookup(e.id,0UL,ProjectileReflectionLeaseStatus.Available,
                 e.authority.CurrentLease,e.authority.Holder)};
         remoteProjectiles[e.id]=state;remoteProjectileIds[p]=e.id;
-        nativeReflectionCaller=new NativeReflectionCallerScope();
-        Check(ForwardClientReflectionRequest(p,new GameActor(),false,1,1,1,0),"forward");
-        nativeReflectionCaller=null;
+        var scope=reflectionCallerStack.BeginCaller(this,true);
+        scope.immediate=true;scope.deferred=new NativeReflectionDeferredCall{scope=scope};
+        try { Check(ForwardClientReflectionRequest(p,new GameActor(),false,1,1,1,0),"forward"); }
+        finally { reflectionCallerStack.EndCaller(scope); }
         return state;
     }
     void Run(){

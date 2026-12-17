@@ -84,7 +84,8 @@ if ((Member World 'private static bool CanBorrowEnvelopeInner(') -match 'MsgBoss
 Require Floors 'networkRestartLockedPlayer = gm.PrimaryPlayer;'
 Require Floors 'if (newSession) RefreshBossFlagProgressRun();'
 $units = 'Protocol','ReliableStream','PacketSlice','ProjectileWire','CompatCatalogHello','TeamEntryWire',
-    'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore' |
+    'PoseBufferSlot','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
+    'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore' |
     ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((Source BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
@@ -165,10 +166,13 @@ namespace EtgMultiplayer {
         const byte RejectReasonContentManifest=2,RejectReasonProtocol=4,MsgBlankAck=0x84,MsgActiveItemUse=0x5b;
         const byte MsgGoopBaselineApplied=0x86,MsgGoopChunk=0x4e,MsgGoopBaselineBegin=0x4d,MsgGoopBaselineEnd=0x4f;
         const byte MsgPlayerState=1,MsgGoopOps=0x4a,MsgEnemyDeath=0x1a,MsgEnemyRemove=0x11,MsgPlayerViewport=0x7b;
-        bool hosting=true,IsClient,sessionStarted=true,hasRosterRevision=true;
+        bool hosting=true,IsClient,sessionStarted=true;
+        readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
+        bool hasRosterRevision {get{return rosterAnnouncements.HasReceivedRoster;}}
+        EtgMultiplayerPlugin(){rosterAnnouncements.AcceptRoster();}
         int hostFloorCounter=1,myFloor=1;
         byte mySlot;
-        uint sessionEpoch=51,lastRosterEpoch=51,localOriginBinding=4000,currentEnvelopeBinding;
+        uint sessionEpoch=51,lastRosterEpoch=51,localOriginBinding=4000;
         Guid wireSessionId=wire,participantId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid();
         PeerHandle manualPeer=new PeerHandle{id=4};
         class Peer {
@@ -197,7 +201,9 @@ namespace EtgMultiplayer {
         class Floor {public uint epoch;public bool restart;}
         Floor currentFloorDescriptor;
         PlayerController networkRestartLockedPlayer;
-        bool coordinatedRestart,nextFloorRestartsRun;
+        readonly CoordinatedRestartFlagsCore restartFlags=new CoordinatedRestartFlagsCore();
+        bool coordinatedRestart {get{return restartFlags.IsCoordinatingRestart;}}
+        bool nextFloorRestartsRun {get{return restartFlags.NextFloorRestartsRun;}}
         RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
         void StartSession(bool restart){sessionEpoch++;hostFloorCounter=0;}
         void ReleaseRecoveryProtection(){}
@@ -209,7 +215,7 @@ namespace EtgMultiplayer {
         }
         class PickupLayout {public ulong CatalogStamp=0x12345678UL,LayoutStamp=0x490253UL;}
         readonly PickupLayout pickupWireMap=new PickupLayout();
-        int admitted,protocolMismatchRejects,contentManifestDeferred,contentManifestRejections,contentManifestMatches;
+        int admitted,contentManifestDeferred,contentManifestMatches;
         bool contentGateReadyLogged,teamEntryCommitted;
         static class Foyer { public static bool DoMainMenu=true; }
         uint LocalContentFingerprint(){return 0x1234u;}
@@ -300,6 +306,14 @@ namespace EtgMultiplayer {
     Member ModSendCoalesce 'private SendResult TrySendTo('
     Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
     Member Identity 'private static Guid ReadParticipantId('
+    Part Blanks 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
+    'class FlippableCover {}'
+    'uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}'
+    'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();'
+    'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();'
+    'readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();'
+    'long protocolMismatchRejects {get{return wireAdmission.ProtocolMismatchRejects;}} long contentManifestRejections {get{return wireAdmission.ContentManifestRejections;}}'
+    'void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}'
     Member Identity 'private byte[] BuildSlotAssignment('
     Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
     Part Identity 'private void HandleParticipantHello(' 'if (lobbyRemovedIdentities.Contains(identity)'
@@ -315,6 +329,9 @@ namespace EtgMultiplayer {
     Member GunslingerRelay 'public static void QueueGunslingerRelay('
     Member GunslingerRelay 'private void TickGunslingerRelay('
     Part BossFlagProgress '[StructLayout(LayoutKind.Explicit)]' 'public static IEnumerable<CodeInstruction> BossFlagProgressTranspiler'
+    Member BossFlagProgress 'private sealed class CoopPastRewardExitWaitCore'
+    Member BossFlagProgress 'private bool HasPendingCoopPastRewardAcks('
+    'Coroutine StartCoroutine(object routine){throw new NotSupportedException();} void StopCoroutine(Coroutine routine){throw new NotSupportedException();} object WaitCoopPastRewardsThenExitCR(bool foyer){throw new NotSupportedException();}'
     Member BossFlagProgress 'private void ApplyNormalLichParadoxProgress('
     Part BossFlagProgress 'private static void PublishSharedBossProgress(' 'private void PublishCoopPastCultistRewardToParticipant('
     Part BossFlagProgress 'private static bool ApplyLocalCoopPastCultistRewardAndSave(' 'private void TickBossFlagProgress('

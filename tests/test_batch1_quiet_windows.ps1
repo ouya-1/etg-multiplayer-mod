@@ -17,6 +17,15 @@ $death = (Get-ProductMethod 'EtgMultiplayerCombat' 'NoteEnemyDeathCredit') + "`n
     (Get-ProductMethod 'EtgMultiplayerCombat' 'RecordEnemyRoomDeath') + "`n" +
     (Get-ProductMethod 'EtgMultiplayerCombat' 'RecordRoomKill')
 
+$progressRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+    [IO.File]::ReadAllText($units['EtgMultiplayerCombatReplicationProgressCore.cs'])).GetRoot()
+$progressCore = @($progressRoot.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'CombatReplicationProgressCore' })
+if ($progressCore.Count -ne 1) { throw 'Expected one combat progress core' }
+# Observe every invocation, but leave the real dirty-timer update intact.
+$dirty = 'combatProgress.MarkStatsBroadcastDirty();'
+if ([regex]::Matches($death,[regex]::Escape($dirty)).Count -ne 1) { throw 'Unexpected dirty-mark call count' }
+$death = $death.Replace($dirty, $dirty + ' dirtyStats++;')
+
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -112,7 +121,11 @@ $stats
     private const int MaxPeers = 3;
     private readonly bool hosting = true, sessionStarted = true, settlementFinalized = false;
     private readonly int hostFloorCounter = 1;
-    private int statsRevision, roomLedgerEvents, dirtyStats;
+    private sealed class PendingEnemyHit {}
+    $($progressCore[0].ToString())
+    private readonly CombatReplicationProgressCore combatProgress = new CombatReplicationProgressCore();
+    private uint statsRevision { get { return combatProgress.StatsRevision; } }
+    private int roomLedgerEvents, dirtyStats;
     private bool statsRetiredDirty;
     private readonly PlayerRunStats credited = new PlayerRunStats();
     private readonly RoomLedgerEntry roomLedger = new RoomLedgerEntry();
@@ -125,7 +138,6 @@ $stats
     private Guid ParticipantForSlot(int slot) { return identity; }
     private PlayerRunStats GetRunStats(int slot) { return credited; }
     private PlayerRunStats FindRecordedParticipant(Guid who) { return who == identity ? credited : null; }
-    private void MarkStatsBroadcastDirty() { dirtyStats++; }
     private bool TryFindEnemy(HealthHaver health, out int id, out EnemyState enemy) { id = 31; enemy = enemyState; return true; }
     private static string RoomLedgerKey(HealthHaver health) { return health.room; }
     private RoomLedgerEntry RoomLedgerFor(string room) { return roomLedger; }

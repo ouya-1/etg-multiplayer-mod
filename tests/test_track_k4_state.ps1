@@ -117,6 +117,22 @@ $parts = foreach ($name in $expected.Keys) {
         $accepted = (Plugin ($later -join [char]10)).Members | Where-Object { $_.Identifier.Text -ceq $methodName }
         $a = $a.Replace($prior.ToString(), $accepted.ToString())
     }
+    # Keep the full pinned method comparison, mapping just four P2 writes.
+    if ($name -ceq 'TrailsGoopCollisionFx') {
+        $code = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerActiveUseLedgerCore.cs')),$options).GetRoot().DescendantTokens().Text -join ''
+        if (!$code.Contains('voidRecordCheeseAudio(floatnow){hostCheeseLastEatAudioAt=now;}')) { throw 'P2 cheese audio clock' }
+        $a = $a.Replace('activeEffectsState.hostCheeseLastEatAudioAt = Time.unscaledTime;',
+            'activeEffectsState.activeUseLedger.RecordCheeseAudio(Time.unscaledTime);')
+    } elseif ($name -ceq 'ChallengePlaceables') {
+        $cursor = (Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerForgeHammer.cs')))).Members.Where({$_.Identifier.ValueText -ceq 'ForgeHammerIdCursorCore'})
+        if (!(($cursor.DescendantTokens().Text -join '').Contains('ushortNextId(){unchecked{return++nextForgeHammerId;}}'))) { throw 'P2 hammer cursor' }
+        $replay = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerEnvironmentState.cs')),$options).GetRoot().DescendantTokens().Text -join ''
+        if (!$replay.Contains('voidBeginEnvironmentReplay(){replayingEnvironment=true;}') -or
+            !$replay.Contains('voidEndEnvironmentReplay(boolprevious=false){replayingEnvironment=previous;}')) { throw 'P2 environment replay guard' }
+        $a = $a.Replace('++nextForgeHammerId','forgeHammerIdCursor.NextId()').Replace(
+            'environmentState.replayingEnvironment = true;','environmentState.replayQueue.BeginEnvironmentReplay();').Replace(
+            'environmentState.replayingEnvironment = previous;','environmentState.replayQueue.EndEnvironmentReplay(previous);')
+    }
     $b = (OtherMembers $new) -join [char]10
     $pattern = '\b(' + ($inner.Keys -join '|') + ')\b'
     if ([regex]::Replace($a,$pattern,$field+'.$1') -cne $b) { throw "Access or member drift: $name" }

@@ -2,6 +2,7 @@
 # C3: pin both sides of the lease transfer and exercise real start/stop methods.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test_track_p3_state.ps1') -BossProjectionOnly
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path "$PSHOME/$dll.dll" }
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Parse($text) {
@@ -36,7 +37,11 @@ foreach ($path in $boss,$body) {
     if ($LASTEXITCODE) { throw "Missing C3 baseline $path" }
     $expected=($old -join [char]10).TrimEnd()
     $before=CountFields (Plugin (Parse $expected))
-    $after=CountFields $nodes[$path]
+    # Compare the full C3-era consumers after checking and expanding only the
+    # two later Bosses owners. The runtime probe below still compiles live nodes.
+    $comparison=$src[$path]
+    if ($path -ceq $boss) { $comparison=Get-PrePhase2BossSource $comparison $root $opt }
+    $after=CountFields (Plugin (Parse $comparison))
     if ($path -ceq $boss) {
         if ($before -ne 52 -or $after -ne 50) { throw 'Bosses count' }
         $expected=$expected -creplace 'private bool clientMeduziIntroStarted;\n        private AIActor clientMeduziIntroActor;\n        private int clientMeduziIntroId;', $owner
@@ -54,7 +59,7 @@ foreach ($path in $boss,$body) {
         $expected=$expected.Replace('clientMeduziIntroStarted && clientMeduziIntroId == id','meduziIntroCore.Matches(id)')
     }
     $expected=$expected.Replace('clientMeduziIntroStarted','meduziIntroCore.Started')
-    if ($src[$path] -cne $expected) { throw "Unexpected change: $path" }
+    if ($comparison -cne $expected) { throw "Unexpected change: $path" }
 }
 $core=$nodes[$lease].Members[0]
 if ($nodes[$lease].Members.Count -ne 1 -or $core.Identifier.ValueText -cne 'MeduziIntroCore' -or
@@ -206,4 +211,4 @@ public class IntroFixture {
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
 $count=[IntroFixture]::new().Run()
 if ($count -ne 16) { throw "Unexpected check count $count" }
-"PASS C3: $($files.Count) sources, Bosses 52->50, Body 6->6, 0 external writes, 9 controls, $count C#5 checks"
+"PASS C3: $($files.Count) sources, Bosses 52->50 (Phase 2 live 46), Body 6->6, 0 external writes, 9 controls, $count C#5 checks"

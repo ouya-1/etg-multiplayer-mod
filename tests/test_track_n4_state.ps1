@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
 $base = '93397a5425f36c4e94cf6c8a3e28b6db15b3798a'
 $files = @(
     'src/World/EtgMultiplayerPitSweep.cs'
@@ -112,11 +113,144 @@ function OtherMembers($p, $skip) {
         $m.ToString().Replace([string][char]13,'')
     }
 }
-$prior = $after = $moved = 0
+# Keep the old whole-partial proof. Only these caller rewrites may be expanded;
+# verify their external operations on current source before normalizing any text.
+$audit=New-TestInputIndex -SourceFiles @('EtgMultiplayerPickupGrantAndIdentityCore.cs','EtgMultiplayerChallengeSnapshotClockCore.cs',
+        'EtgMultiplayerChallengeRoomEventSequenceCore.cs','EtgMultiplayerNpcGunslingChallenge.cs','EtgMultiplayerEnvironmentState.cs',
+        'EtgMultiplayerNetworkRoomApplyLedgerCore.cs' | ForEach-Object { $byLeaf.get_Item($_) })
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.PickupGrantAndIdentityCore' @{TakePickupNetId='return nextPickupNetId++;'}
+$clock=(Get-TestMember -Index $audit -Id 'T:EtgMultiplayer.ChallengeSnapshotClockCore').Node
+if (((InstanceFields $clock).Text -join ';') -cne 'private uint challengeOwnerSequence;private uint challengeSnapshotSequence;private uint receivedChallengeSnapshot;private float challengeSnapshotTimer') {throw 'Challenge clock storage or defaults'}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.ChallengeSnapshotClockCore' @{
+    RequestSnapshot='challengeSnapshotTimer=0f;'; NextOwnerEvent='return ++challengeOwnerSequence;'; ClearOwnerEvents='challengeOwnerSequence=0;'
+    TickSnapshot='if(active)challengeSnapshotTimer=Math.Min(challengeSnapshotTimer,0.25f);challengeSnapshotTimer-=dt;if(challengeSnapshotTimer<=0f){challengeSnapshotTimer=active?0.25f:2f;return true;}return false;'
+}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.ChallengeRoomEventSequenceCore' @{ResetForRoomClear='challengeWorldEventSequence=0;'}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+NpcGunslingTargetRoomCore' @{
+    RetireIfRoomCleared='if(localNpcGunslingTarget!=null&&!localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))Clear();'; Clear='localNpcGunslingTarget=null;'
+}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentReplayQueueCore' @{
+    ClearColumnRegressions='environmentColumnRegressions=0;'; BeginEnvironmentReplay='replayingEnvironment=true;'; EndEnvironmentReplay='replayingEnvironment=previous;'
+}
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.NetworkRoomApplyLedgerCore' @{
+    AdvanceHostSequence='return ++roomStateSequence;'; AdvancePressureDoorSequence='uint sequence=AdvanceHostSequence();return sequence==0?AdvanceHostSequence():sequence;'
+}
+$moves=@{
+    challengeRoomCache=@'
+-                    challengeSnapshotTimer = 0f;
++                    challengeClock.RequestSnapshot();
+                 }
+-                if (mode != (int)ChallengeModeType.None)
+-                {
+-                    challengeRoomCache.challengeSnapshotWasActive = true;
+-                    challengeSnapshotTimer = Math.Min(challengeSnapshotTimer, 0.25f);
+-                }
+-                if (!challengeRoomCache.challengeSnapshotWasActive) return;
+-                challengeSnapshotTimer -= dt;
+-                if (challengeSnapshotTimer <= 0f)
+-                {
+-                    challengeSnapshotTimer = mode == (int)ChallengeModeType.None ? 2f : 0.25f;
++                bool active = mode != (int)ChallengeModeType.None;
++                if (active) challengeRoomCache.challengeSnapshotWasActive = true;
++                if (challengeRoomCache.challengeSnapshotWasActive && challengeClock.TickSnapshot(dt, active))
+                     BroadcastRoomChallengeSnapshot();
+-                }
+@@
+-                if (localNpcGunslingTarget != null
+-                    && !localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
+-                    localNpcGunslingTarget = null;
++                npcGunslingTargetRoom.RetireIfRoomCleared();
+                 if (player.CurrentRoom != null)
+                     SendWorldPacket(ChallengeRoomWire.WriteEvent(ChallengeRoomWire.OwnerProfile,
+-                        NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, ++challengeOwnerSequence,
++                        NetworkRoomKey(player.CurrentRoom.area.basePosition), 0, challengeClock.NextOwnerEvent(),
+@@
+-            challengeWorldEventSequence = 0;
+-            challengeOwnerSequence = 0;
+-            challengeSnapshotTimer = challengeRoomCache.challengeProfileTimer = 0f;
++            challengeRoomEventSequence.ResetForRoomClear();
++            challengeClock.ClearOwnerEvents();
++            challengeRoomCache.challengeProfileTimer = 0f;
++            challengeClock.RequestSnapshot();
+@@
+-        private uint challengeSnapshotSequence;
+-        private uint receivedChallengeSnapshot;
+-        private uint challengeOwnerSequence;
+-        private float challengeSnapshotTimer;
++        private readonly ChallengeSnapshotClockCore challengeClock = new ChallengeSnapshotClockCore();
+@@
+-                Instance.challengeSnapshotTimer = 0f;
++                Instance.challengeClock.RequestSnapshot();
+@@
+-                        challengeSnapshotTimer = 0f;
++                        challengeClock.RequestSnapshot();
+@@
+-            Instance.challengeSnapshotTimer = 0f;
++            Instance.challengeClock.RequestSnapshot();
+@@
+-                challengeSnapshotTimer = 0f;
++                challengeClock.RequestSnapshot();
+@@
+-            challengeSnapshotTimer = 0f;
++            challengeClock.RequestSnapshot();
+'@
+    columnStats=@'
+-            finally { environmentState.replayingEnvironment = previousReplayFlag; }
++            finally { environmentState.replayQueue.EndEnvironmentReplay(previousReplayFlag); }
+@@
+-                environmentState.replayingEnvironment = true;
++                environmentState.replayQueue.BeginEnvironmentReplay();
+@@
+-            environmentState.environmentColumnRegressions = 0;
++            environmentState.replayQueue.ClearColumnRegressions();
+'@
+    pressureDoorReplay=@'
+-            terminal.value.Sequence = ++roomStateSequence;
+-            if (terminal.value.Sequence == 0) terminal.value.Sequence = ++roomStateSequence;
++            terminal.value.Sequence = networkRoomLedger.AdvancePressureDoorSequence();
+'@
+    keyConflictDisplay=@'
+-        private float keyConflictScanAt, keyConflictNoticeUntil;
++        private sealed class KeyConflictRescanClockCore
++        {
++            private float keyConflictScanAt;
++
++            public bool IsDue(float now) { return now >= keyConflictScanAt; }
++            public void DeferWhileLoading(float now) { keyConflictScanAt = now + 0.5f; }
++            public void ScanCompleted(float now) { keyConflictScanAt = now + 1f; }
++            public void ResetForLanguageChange() { keyConflictScanAt = 0f; }
++        }
++
++        private readonly KeyConflictRescanClockCore keyConflictRescanClock = new KeyConflictRescanClockCore();
++        private float keyConflictNoticeUntil;
+@@
+-            if (Time.unscaledTime >= keyConflictScanAt) RefreshKeyConflicts();
++            if (keyConflictRescanClock.IsDue(Time.unscaledTime)) RefreshKeyConflicts();
+@@
+-                keyConflictScanAt = Time.unscaledTime + 0.5f;
++                keyConflictRescanClock.DeferWhileLoading(Time.unscaledTime);
+@@
+-            keyConflictScanAt = Time.unscaledTime + 1f;
++            keyConflictRescanClock.ScanCompleted(Time.unscaledTime);
+'@
+}
+$prior = $after = $moved = $liveAfter = 0
 $projection = foreach ($i in 0..15) {
     $a = Plugin $old $i
-    $b = Plugin $new $i
+    $live = Plugin $new $i
+    $b=$live
     $owner = $owners[$i]
+    if ($i -eq 0 -or $moves.ContainsKey($owner)) {
+        $tree=$new.Compilation.SyntaxTrees[$i]
+        $s=$tree.ToString().Replace([string][char]13,'')
+        if ($i -eq 0) {
+            $grant='pickupGrantAndIdentity.TakePickupNetId()'
+            if ([regex]::Matches($s,[regex]::Escape($grant)).Count -ne 5) {throw 'Pit sweep pickup identity sites'}
+            $s=$s.Replace($grant,'nextPickupNetId++')
+        } else {$s=ConvertFrom-TrackCallerMoves $s $moves[$owner]}
+        $shape=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$tree.Options)
+        $b=$shape.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    }
     $class = $classes[$i]
     $names = $spec[$i].Split(' ')
     $was = @(InstanceFields $a)
@@ -141,8 +275,16 @@ $projection = foreach ($i in 0..15) {
         if ($names -cnotcontains $v.Name) { $v.Text }
     }
     if (($layout -join ';') -cne ($direct.Text -join ';')) { throw "$class retained fields or allocation order" }
-    foreach ($t in $b.DescendantTokens()) {
-        if ($names -cnotcontains $t.ValueText -or $state[0].Span.Contains($t.Span)) { continue }
+    $liveState=$live.Members | Where-Object { $_.Identifier.ValueText -ceq $class }
+    $liveDirect=@(InstanceFields $live)
+    $liveRef=$liveDirect | Where-Object Name -ceq $owner
+    $want=$caps[$i]
+    if ($owner -ceq 'challengeRoomCache') {$want-=3} # four direct clocks became one owner
+    if ($liveDirect.Count -ne $want -or $liveState.ToString() -cne $state[0].ToString() -or
+        $liveRef.Text -cne $ref[0].Text) {throw "$class live layout"}
+    $liveAfter += $liveDirect.Count
+    foreach ($t in $live.DescendantTokens()) {
+        if ($names -cnotcontains $t.ValueText -or $liveState.Span.Contains($t.Span)) { continue }
         if (!$t.Parent.Parent.ToString().EndsWith("$owner.$($t.Text)",[StringComparison]::Ordinal)) {
             throw "$owner unqualified $t"
         }
@@ -153,13 +295,13 @@ $projection = foreach ($i in 0..15) {
     $prior += $was.Count
     $after += $direct.Count
     $moved += $inner.Count
-    $state[0].ToString()
-    $ref[0].Node.ToString()
+    $liveState.ToString()
+    $liveRef.Node.ToString()
     if ($i -eq 5) {
-        ($b.Members | Where-Object { $_.Identifier.Text -ceq 'TickNpcConversationLocks' }).ToString()
+        ($live.Members | Where-Object { $_.Identifier.Text -ceq 'TickNpcConversationLocks' }).ToString()
     }
 }
-if ($prior -ne 80 -or $after -ne 35 -or $moved -ne 61) { throw 'N4 totals' }
+if ($prior -ne 80 -or $after -ne 35 -or $liveAfter -ne 32 -or $moved -ne 61) { throw 'N4 totals' }
 
 # Compile all real holders and the real NPC lock tick with reentrant and throwing callbacks.
 $code = @"
@@ -253,4 +395,4 @@ if ($tx.lastPitSweepFloor -ne 8 -or $tx.pitSweepInProgress) { throw 'floor chang
 $type.GetMethod('FailedCaptureAndAcquisition',$flags).Invoke([Activator]::CreateInstance($type,$true),$null)
 if (![object]::ReferenceEquals($callback,$tx.cachedPitSweepCarryoverCallback) -or
     ![object]::ReferenceEquals($log,$tx.cachedPitSweepLogBoth)) { throw 'callback replaced' }
-"TRACK_N4_STATE_PASS C#5 holders=16 moved=$moved direct=$prior->$after delta=-45"
+"TRACK_N4_STATE_PASS C#5 holders=16 moved=$moved direct=$prior->$liveAfter (N4 -45, challenge clock -3)"

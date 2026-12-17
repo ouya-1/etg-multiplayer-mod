@@ -121,6 +121,54 @@ if ($floors.Contains('GameplayRunId()')) {
         $members.EtgMultiplayerFloors += 'FloorsWireBits','WriteFloorsWire','CopyFloorsWire'
     }
 }
+# Current and historical fixtures must use storage from their own source revision.
+$phase2 = $files.ContainsKey('EtgMultiplayerCoinIncomeProgressCore')
+function Coin-Core([string]$file,[string]$type,[string[]]$names) {
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product ('EtgMultiplayer'+$file))).GetRoot()
+    $types = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+    if ($types.Count -ne 1) { throw "Missing unique $type in $file" }
+    if (!$names) { return $types[0].ToString() }
+    $body = foreach ($name in $names) {
+        $hits = @($types[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($hits.Count -ne 1) { throw "Missing unique $type.$name" }
+        $hits[0].ToString()
+    }
+    'private sealed class ' + $type + ' {' + ($body -join [Environment]::NewLine) + '}'
+}
+if ($phase2) {
+    $members.EtgMultiplayerCurrency = @($members.EtgMultiplayerCurrency | Where-Object {
+        $_ -cnotin 'minUnadoptedCoinToken','coinAnnounceRetryCursor','coinAnnounceLastWakeAt','coinSpawnResendAfter'
+    }) + 'coinIncomeProgress','coinAnnounceCursor','coinRegistration','incomeBaselinePersistence','HostRecentTeamMintCapacity'
+    $members.EtgMultiplayerCoinNamespace = @($members.EtgMultiplayerCoinNamespace | Where-Object {
+        $_ -cnotin 'coinNamespace','installingCoinNamespace','replacingCoinNamespace'
+    }) + 'CoinNamespaceInstallCore','coinNamespaceInstall'
+    $members.EtgMultiplayerCoinBaselineTransfer = @($members.EtgMultiplayerCoinBaselineTransfer | Where-Object {
+        $_ -cne 'coinBaselineSequence' }) + 'ApplyPendingCoinSnapshot'
+    $members.EtgMultiplayerFloors += 'FloorWindowState','floorArrival'
+    $members.EtgMultiplayerMod += 'sessionFloorFollow','hostSeed','sessionSeedCache','followLoadTimer','lastFollowedFloor','pendingStartSeen'
+    $members.EtgMultiplayerDifficultyRun += 'runFloorDifficulty'
+    $members['EtgMultiplayerMidRunJoin'] = @('midRunJoinWarpIntent')
+    $members['EtgMultiplayerCoinAttract'] = @('CoinAttractSnapshotFrameCore','coinAttractSnapshot')
+    $members['EtgMultiplayerFoyerLobby'] = @('lobbyRuleSnapshot')
+    $members['EtgMultiplayerIdentity'] = @('wireAdmission','runIdentityHello','runId')
+    $members['EtgMultiplayerBlanks'] = @('gameplayRunBranchIdentity')
+    $members['EtgMultiplayerClientRecoveryProgressCore'] = @('clientRecoveryProgress','clientRecoveryApplied','clientRecoveryCompletedEpoch')
+    foreach ($part in 'CoinIncomeProgressCore','CoinAnnounceCursorCore','CoinRegistrationCore','IncomeBaselinePersistenceCore',
+        'CoinBaselineSnapshotStateCore','SessionFloorFollowStateCore','RunIdentityHelloStateCore','CoopRecoveryInteractionCore',
+        'MidRunJoinWarpIntentCore','FloorArrivalHandoffCore','LobbyRules') {
+        $projectionUnits += Read-Product ('EtgMultiplayer' + $part)
+    }
+    $projectionUnits += 'namespace EtgMultiplayer {' + (Coin-Core FoyerLobby LobbyRuleSnapshotCore) +
+        (Coin-Core DifficultyRun RunFloorDifficultySelectionCore) + '}'
+    $coreSlices = @(
+        Coin-Core WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore @('wireSessionId','WireSessionId','BeginHost','Leave')
+        Coin-Core Blanks GameplayRunBranchIdentityCore @('runBranchId','Snapshot','Clear')
+        Coin-Core ClientRecoveryProgressCore ClientRecoveryProgressCore @('clientRecoveryApplied','clientRecoveryCompletedEpoch','Applied','CompletedEpoch','Retire')
+    )
+    $projectionUnits += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($coreSlices -join [Environment]::NewLine) + '}}'
+}
 if ($IndexOnly) { $members.Remove('EtgMultiplayerCoinBaselineTransfer') }
 $extracted = foreach ($file in $members.Keys) {
     $plugin = @(Coin-Members $file)
@@ -138,6 +186,56 @@ $extracted = foreach ($file in $members.Keys) {
     }
 }
 
+# #710 can consume the same adapted fixture text after dot-sourcing -IndexOnly.
+$coinFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrossSessionCoinResetTests.cs'))
+if ($phase2) {
+    $edits = [ordered]@{
+        'private Guid wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid(), runBranchId = Guid.Empty;' = @'
+private Guid wireSessionId { get { return wireAdmission.WireSessionId; } set { wireAdmission.BeginHost(value); } }
+        // Seed explicit historical branch identities in the fixture only. All runtime reads and clears use real core storage.
+        private Guid runBranchId {
+            get { return gameplayRunBranchIdentity.Snapshot; }
+            set { typeof(GameplayRunBranchIdentityCore).GetField("runBranchId", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(gameplayRunBranchIdentity, value); }
+        }
+        private ulong coinNamespace {
+            get { return coinNamespaceInstall.Active; }
+            set {
+                coinNamespaceInstall.BeginClientInstall(value);
+                coinNamespaceInstall.ApplyPreparedClientNamespace(true);
+                coinNamespaceInstall.EndCoinStateInstall();
+                coinNamespaceInstall.EndClientInstall();
+            }
+        }
+        public EtgMultiplayerPlugin() {
+            wireAdmission.BeginHost(Guid.NewGuid());
+            sessionFloorFollow.AdoptHostSeed(111);
+            sessionFloorFollow.AcceptFloorSeed(111);
+            sessionFloorFollow.RecordFollowedFloor(1);
+            runIdentityHello.BindGameplayRun(this);
+        }
+'@
+        'private Guid participantId = Guid.NewGuid(), incomeBranchAuthority = Guid.Empty;' = 'private Guid participantId = Guid.NewGuid(); private Guid incomeBranchAuthority { get { return incomeBaselinePersistence.BranchAuthority; } }'
+        'private Guid incomeBaselineId;' = 'private Guid incomeBaselineId { get { return incomeBaselinePersistence.BaselineId; } }'
+        'private int hostSeed = 111, sessionSeedCache = 111, lastFollowedFloor = 1;' = ''
+        'private float followLoadTimer = -1f, startLoadTimer = -1f, floorReadySendTimer;' = 'private float floorReadySendTimer;'
+        'private int lobbyLoadMembers;' = 'private int lobbyLoadMembers { get { return floorArrival.LobbyMembers; } }'
+        'private bool clientHostResumeRequired, clientRecoveryApplied, pendingStartSeen;' = 'private bool clientHostResumeRequired { get { return coopRecoveryInteraction.HostResumeRequired; } }'
+        'private uint clientRecoveryCompletedEpoch, clientHostResumeCompletedEpoch;' = 'private uint clientHostResumeCompletedEpoch;'
+        'clientHostResumeRequired = false; clientHostResumeCompletedEpoch = 0;' = 'coopRecoveryInteraction.ClearHostResumeRequirement(); clientHostResumeCompletedEpoch = 0;'
+        'incomeBaselineInstalls, coinTerminalCapacityHolds, liveBaselineCoins,' = 'incomeBaselineInstalls, liveBaselineCoins,'
+        'private int acknowledgements, needBaselineRequests;' = 'private long coinTerminalCapacityHolds { get { return coinIncomeProgress.CoinTerminalCapacityHolds; } } private int acknowledgements, needBaselineRequests;'
+        'client.lastFollowedFloor = 1;' = 'client.sessionFloorFollow.RecordFollowedFloor(1);'
+        'client.followLoadTimer = -1f;' = 'client.sessionFloorFollow.CloseFollowWindow();'
+        'client.pendingStartSeen = false;' = 'client.sessionFloorFollow.ConsumeStart();'
+        'resumed.lastFollowedFloor = 2;' = 'resumed.sessionFloorFollow.RecordFollowedFloor(2);'
+        'resumed.followLoadTimer = -1f;' = 'resumed.sessionFloorFollow.CloseFollowWindow();'
+        'resumed.pendingStartSeen = false;' = 'resumed.sessionFloorFollow.ConsumeStart();'
+    }
+    foreach ($from in $edits.Keys) {
+        if ([regex]::Matches($coinFixture,[regex]::Escape($from)).Count -ne 1) { throw "Ambiguous or missing fixture setup: $from" }
+        $coinFixture = $coinFixture.Replace($from,$edits[$from])
+    }
+}
 if ($IndexOnly) { return }
 $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplayerRecoveryReadiness',
     'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerPersonalCoinRules','EtgMultiplayerTransport') |
@@ -146,7 +244,7 @@ if ($files.ContainsKey('EtgMultiplayerDifficultyRules')) { $units += Read-Produc
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
 $units += $projectionUnits
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $extracted -join "`n") + '}}'
-$units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrossSessionCoinResetTests.cs'))
+$units += $coinFixture
 $units = $units.TrimStart([char]0xFEFF)
 $usings = [regex]::Matches(($units -join "`n"), '(?m)^using [\w.]+;') | ForEach-Object Value | Sort-Object -Unique
 $source = (($defines + $usings) -join "`n") + "`n" + (($units -replace '(?m)^using [\w.]+;', '') -join "`n")

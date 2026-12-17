@@ -54,7 +54,15 @@ function Extract($version) {
     Slice $q 'internal enum CoopSignalKind' '// The floor envelope'
     Slice $q 'internal const byte Message = 0x37;' 'internal static byte[] Build(CoopSignal'
     Method $q 'internal static byte[] Build(CoopSignal'
-    $adapter
+    if ($version -eq 'Before') { $adapter }
+    else {
+        $visuals = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerMeduziVisuals.cs')
+        $sequence = Slice $visuals 'private sealed class MeduziEventSequenceCore' '[StructLayout(LayoutKind.Explicit)]'
+        if (!$sequence.Contains('private uint lastMeduziEventSequence;')) {throw 'Missing sequence storage'}
+        # Test-only seed for arbitrary 32-bit inputs; production Next and getter run unchanged.
+        $sequence.Replace('private uint lastMeduziEventSequence;', 'private uint lastMeduziEventSequence; internal void SeedForTest(uint value){lastMeduziEventSequence=value;}')
+        $adapter.Replace('uint meduziSequence, hostGenAuthorityEpoch;', 'uint hostGenAuthorityEpoch;').Replace('sent = null; meduziSequence = seq;', 'sent = null; meduziEventSequenceCore.SeedForTest(seq);')
+    }
     '}'
 }
 $adapter = @'

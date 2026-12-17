@@ -51,7 +51,7 @@ function Wire($name, $fields = 'Message', $file = $name) {
 }
 
 function Dependencies {
-    'using System.Diagnostics; namespace EtgMultiplayer {'
+    'using System.Diagnostics; using System.Net.Sockets; namespace EtgMultiplayer {'
     Wire WireProtocol 'MsgWorldEnvelope MsgEnemyTransmogrify DatagramBudget EnvelopeSize' Protocol
     Wire ProjectileReflectionDeliveryWire PacketKind ProjectileReflectionDelivery
     Wire DeathStreamWire MsgEnemyDeath
@@ -85,7 +85,16 @@ function Dependencies {
     }
     Members ModNetworkHeartbeat ('TransportKind activeTransportKind activeTransport boundReceiveTransport ' +
         'udpTransport hybridHostTransport UsesSteamTransport UsesUdpTransport IsSteamPeerHandle TransportReady')
-    '}}'
+    if ($ownedTransport) {
+        Members ModNetworkHeartbeat 'sessionUdp hostTransportSelection'
+        Members SessionUdpTransportOwnerCore SessionUdpTransportOwnerCore
+        Members HostTransportSelectionCore HostTransportSelectionCore
+        Members SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
+        '}'
+        $disposition = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit SteamRoomDispositionCore),$options).GetRoot()
+        $disposition.Members[0].Members[0].ToString()
+        '}'
+    } else { '}}' }
 }
 
 # The only instrumentation in the compiled copies reads loop locals and counts Release calls
@@ -135,7 +144,11 @@ public partial class EtgMultiplayerPlugin {
     readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
     class Peer {}
     bool IsClient, listenFailed, profileEnabled = true, authorized = true;
+#if P2_TRANSPORT_OWNER
+    long bytes;
+#else
     long steamUnexpectedPeers, bytes;
+#endif
     int attemptsSeen, remainingSeen, processedSeen, finished, logs, drops;
     int handlerUs, pendingUs;
     Exception handlerFault, deferFault;
@@ -173,6 +186,12 @@ public partial class EtgMultiplayerPlugin {
     }
     class UdpTransport : Adapter {
         public int DeferredDrains, probes, pending;
+#if P2_TRANSPORT_OWNER
+        // Bind the deterministic in-memory adapter, never a socket.
+        public bool TryBind(int port,int count,out int bound,out SocketError error,out string log) {
+            bound=port; error=SocketError.Success; log=""; return true;
+        }
+#endif
         public int PendingBytes { get { probes++; Trace("pending", pending); return pending; } }
     }
     class SteamSocketsTransport : Adapter {
@@ -186,6 +205,10 @@ public partial class EtgMultiplayerPlugin {
     }
     class CompositeHostTransport : Adapter, ILanDrainReceive {
         public string drainInputs = "";
+#if P2_TRANSPORT_OWNER
+        public bool HasUdp, HasSteam;
+        public CompositeHostTransport(UdpTransport lan,ITransport steam) { HasUdp=lan!=null; HasSteam=steam!=null; }
+#endif
         public PeerTransportOrigin GetPeerOrigin(PeerHandle h) {
             return h.endpoint == null ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan;
         }
@@ -199,13 +222,31 @@ public partial class EtgMultiplayerPlugin {
     EtgMultiplayerPlugin(TransportKind kind = TransportKind.Udp) {
         current = this;
         Time.unscaledDeltaTime = .08f;
+#if P2_TRANSPORT_OWNER
+        if (kind != TransportKind.Steam) {
+            int bound; SocketError error; string log;
+            if (!sessionUdp.TryStartListen(1,true,out bound,out error,out log)) throw new Exception("fixture bind");
+        }
+        if (kind != TransportKind.Udp) steamSocketsTransport=new SteamSocketsTransport();
+        if (!hostTransportSelection.TrySelectHost(this,steamSocketsTransport)) throw new Exception("fixture transport");
+#else
         activeTransportKind = kind;
         if (UsesUdpTransport) udpTransport = new UdpTransport();
         if (UsesSteamTransport) steamSocketsTransport = new SteamSocketsTransport();
         if (kind == TransportKind.Hybrid) activeTransport = hybridHostTransport = new CompositeHostTransport();
         else if (kind == TransportKind.Steam) activeTransport = steamSocketsTransport;
         else activeTransport = udpTransport;
+#endif
         Trace("start", kind);
+    }
+    void ReplaceHybrid() {
+#if P2_TRANSPORT_OWNER
+        // Expire the fake Steam leg; the real selector binds exactly one replacement composite.
+        hybridHostTransport.HasSteam=false;
+        if (!hostTransportSelection.TrySelectHost(this,steamSocketsTransport)) throw new Exception("fixture rebind");
+#else
+        activeTransport = hybridHostTransport = new CompositeHostTransport();
+#endif
     }
     static byte[] Header(byte type, bool wrapped, int offset, int length = 8) {
         byte[] b = new byte[offset + length + (wrapped ? WorldEnvelopeSize : 0)];
@@ -377,13 +418,13 @@ public partial class EtgMultiplayerPlugin {
         var s = p.steamSocketsTransport;
         if (hybrid) {
             var old = p.hybridHostTransport;
-            p.Add(p.Packet(), after: delegate { p.activeTransport = p.hybridHostTransport = new CompositeHostTransport(); });
+            p.Add(p.Packet(), after: delegate { p.ReplaceHybrid(); });
             p.Add(p.Packet()); p.Frame();
             Check(p.remainingSeen == 0 && s.limit == 0 && p.processedSeen == 2 && p.receivePhys == 200 &&
                 p.udpTransport.probes == 0, "Steam exhausted but LAN still drains");
             Check(old.drainInputs.StartsWith("01") && p.hybridHostTransport.drainInputs == "01", "LAN owner reset");
             p.udpTransport.pending = 47;
-            p.Add(p.Packet(), 3001, after: delegate { p.activeTransport = p.hybridHostTransport = new CompositeHostTransport(); });
+            p.Add(p.Packet(), 3001, after: delegate { p.ReplaceHybrid(); });
             p.Frame();
             Check(p.pumpFramesWithLeftover == 1 && p.pumpLeftoverPeak == 47 && p.udpTransport.probes == 1,
                 "previous LAN owner cannot suppress leftover");
@@ -520,6 +561,8 @@ public partial class EtgMultiplayerPlugin {
 '@
 
 function Run-Projection($revision) {
+    $ownedTransport = if ($revision) { [bool]($oldPaths -clike '*/EtgMultiplayerHostTransportSelectionCore.cs') }
+        else { [bool]$newFiles.Where({ $_.Name -ceq 'EtgMultiplayerHostTransportSelectionCore.cs' }) }
     $probe = 'RecordBudget(attempts, nativeRemaining, processed);'
     $pump = Observe (Unit ModReceivePump) 'while \(processed < MaxDatagramsPerFrame && attempts < MaxDatagramsPerFrame\)\s*\{' $probe
     $pump = Observe $pump '(?=udpClientReceiveLimited = udpClient &&)' $probe
@@ -531,6 +574,13 @@ function Run-Projection($revision) {
             Replace('receiveLatencyCore.WorstMs', 'perfWorstHandlerMs').
             Replace('receiveLatencyCore.WorstType', 'perfWorstHandlerType')
     }
+    if ($ownedTransport) {
+        # A passive read for the differential trace; BeginPacket would consume the pending delay.
+        $pump = Observe $pump 'private double pendingDatagramQueueDelay;' 'internal double ObservedDelay { get { return pendingDatagramQueueDelay; } }'
+        $trace = $trace.Replace('pendingDatagramQueueDelay.ToString(', 'pendingDatagramDelay.ObservedDelay.ToString(').
+            Replace('pumpLeftoverEpochPeak,', 'receivePumpBacklogPeakCore.EpochPeak,')
+    }
+    $defines = @(if ($ownedTransport) { '/define:P2_TRANSPORT_OWNER' })
     $sources = @{
         'Pump.cs' = $pump
         'Transport.cs' = $transport
@@ -544,7 +594,7 @@ function Run-Projection($revision) {
         $file
     }
     $exe = Join-Path $scratch 'Trace.exe'
-    $diagnostics = & $csc /nologo /noconfig /r:System.dll /r:System.Core.dll /langversion:5 /warn:0 /target:exe "/out:$exe" @paths
+    $diagnostics = & $csc @defines /nologo /noconfig /utf8output /r:System.dll /r:System.Core.dll /langversion:5 /warn:0 /target:exe "/out:$exe" @paths
     if ($LASTEXITCODE) { throw ($diagnostics -join [Environment]::NewLine) }
     & $exe
     if ($LASTEXITCODE) { throw "Receive trace failed: $revision" }

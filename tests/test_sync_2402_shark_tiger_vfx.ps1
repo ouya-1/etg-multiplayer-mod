@@ -23,7 +23,9 @@ $constants = (Select-String -LiteralPath $protocol -Pattern '^\s*public const \w
 $wire = Part $source 'internal static class CompatProjectileImpactVfxKind' 'public partial class EtgMultiplayerPlugin'
 $state = Part $source 'private readonly CompatProjectileImpactVfxSenderState' 'private void InstallCompatProjectileImpactVfxHooks('
 $vfx = Part $source 'private void CaptureCompatProjectileImpactVfx(' 'private static void ReplayCompatMidairPoolVfx('
-$hitFields = ([regex]::Matches($combat, '(?m)^ *private (?:const byte MsgEnemyHitAck|readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits) = [^;]+;')).Value -join "`n"
+# Single and batch ACKs share the production ticket scope.
+$hitScope = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCombatHitScopeCore.cs')
+$hitFields = ([regex]::Matches($combat, '(?m)^ *private (?:const byte MsgEnemyHitAck|readonly CombatHitScopeCore combatHitScope|readonly Dictionary<uint, PendingEnemyHit> pendingEnemyHits) = [^;]+;')).Value -join "`n"
 $tickets = Part $combat 'private const int HitCapacity =' 'private void ClearPendingEnemyHits('
 $writers = Part $combat '[System.Runtime.InteropServices.StructLayout(' 'private int hostHitBudget'
 $batch = Part $combat 'private static bool ValidateEnemyHitBatchAckPacket(' 'private static bool HitBatchEnabled('
@@ -184,7 +186,7 @@ class Peer { public uint originBinding=9; public byte assignedSlot=1; }
 struct PeerHandle {}
 class PunchoutGunController {}
 static class Time { public const float unscaledTime=10f; }
-class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin {
 $state
 $hitFields
 $tickets
@@ -459,6 +461,7 @@ $vfx
     }
 }
 }
+$hitScope
 "@
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $base = Get-Item -LiteralPath $ScratchRoot

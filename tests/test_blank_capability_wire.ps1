@@ -59,7 +59,7 @@ try {
             'blankStaleGenerationRejects', 'blankTransactionCounter', 'blankLastExecutedTxn', 'blankLastTxnExecutions',
             'blankExecutionCounts', 'blankExecutionOrder', 'blankLastReplayedSeq', 'blankLastSeqReplays', 'blankServiceAt',
             'blankCausalOrderDeferrals', 'BlankRelayGapGrace', 'blankRelayGapSince', 'blankRelayGapSeq',
-            'blankRelayGapsAbandoned', 'blankRelayOwnEchoes', 'currentEnvelopeBinding', 'TickBlankRelayGap',
+            'blankRelayGapsAbandoned', 'blankRelayOwnEchoes', 'worldReplayOrigin', 'WorldReplayOriginContextCore', 'currentEnvelopeBinding', 'TickBlankRelayGap',
             'BlankIsCausalHead', 'AbortBlankTxn', 'BlankRelay', 'blankRelays', 'BeginBlankRequest',
             'lastBlankRequestPacket', 'TickBlankRequests', 'HandleBlankAck', 'DescribeBlank', 'FindPeerBySlot',
             'SendBlankAck', 'BroadcastBlankRelay', 'BuildBlankDatagram', 'WriteBlankCapability', 'ReadBlankCapability',
@@ -69,11 +69,12 @@ try {
             'BlankAudience', 'blankAudience', 'blankServiceOrder', 'blankHostGapsAbandoned', 'TickHostBlankGaps',
             'ResetBlankRelayGap', 'blankRequestBinding', 'blankRequestSession', 'EnsureBlankRequestNamespace')
         'EtgMultiplayerIdentity.cs' = @('localOriginBinding')
+        'EtgMultiplayerSession.cs' = @('sessionAdmission')
         'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
         'EtgMultiplayerEffectProfiles.cs' = @('BlankCapabilitySlots', 'BlankEffectSpec', 'CollectBlankCapabilityIds', 'ResolveBlankCapability')
         'EtgMultiplayerCombat.cs' = @('effectAttributionState', 'applyingEffectAttributionSlot',
             'BeginEffectAttributionScope', 'EndEffectAttributionScope')
-        'EtgMultiplayerFreezeHits.cs' = @('applyingFreezeHitSlot')
+        'EtgMultiplayerFreezeHits.cs' = @('freezeHitAttribution')
     }
     $declarations = [Collections.Generic.List[string]]::new()
     foreach ($file in $specifications.Keys) {
@@ -146,12 +147,18 @@ try {
     }
     $result.scaffoldExcluded = @($excluded | ForEach-Object { $_.Identifier.ValueText })
     $test = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BlankCapabilityWireTests.cs'))
+    foreach ($role in 'host','client') {
+        $binding = if ($role -eq 'host') { 'exchange.client.localOriginBinding' } else { 'exchange.peer.originBinding' }
+        $test = Mutate $test "exchange.$role.currentEnvelopeBinding = $binding;" "exchange.$role.worldReplayOrigin.AdmitWorldEnvelope($binding);"
+        $test = Mutate $test "exchange.$role.currentEnvelopeBinding = 0;" "exchange.$role.worldReplayOrigin.RestoreRecoveryEnvelope(0);"
+    }
     $code = 'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
         ($declarations -join [Environment]::NewLine) + '}}'
     $texts = @($code, $scaffold, $test, [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')))
-    foreach ($name in 'CompatPickups','CompatWireMap','CompatCatalogHello','Protocol','ReliableStream','EnvironmentAttributionCore','EffectAttributionState') {
+    foreach ($name in 'CompatPickups','CompatWireMap','CompatCatalogHello','Protocol','ReliableStream','EnvironmentAttributionCore','EffectAttributionState','SessionAdmissionTransitionsCore') {
         $texts += [IO.File]::ReadAllText((Get-C1Source $source "EtgMultiplayer$name.cs"))
     }
+    $texts += 'namespace EtgMultiplayer { internal sealed class FlippableCover {} ' + (Read-Type 'EtgMultiplayerFreezeHits.cs' 'FreezeHitAttributionSlotCore').ToString() + '}'
     $assembly = New-C1Assembly $texts -Main 'BlankCapabilityWireMain'
     $result.compileExit = 0
     $survey = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'docs/current/gun-sync-discovery-20261017/resource-verification.json')) | ConvertFrom-Json

@@ -107,37 +107,43 @@ $callback = [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.Metho
 $uses = foreach ($method in $begin,$callback,$tick) { @($method.DescendantTokens().Text -ceq 'joinClock').Count }
 if (($uses -join ',') -ne '2,1,9') { throw "Unexpected join clock references: $uses" }
 $start = 'joinClock.BeginAttempt(Time.unscaledTime); SetNetworkMenuView(NetworkMenuView.Connecting);'
-Require-Site $begin "steamJoinLobbyTarget = target; $start"
-Require-Site $begin "steamJoining = false; $start"
-Require-Site $callback "connectionFromBrowser = true; $start"
+Require-Site $begin "networkMenuJoinView.SteamJoinAccepted(target); $start"
+Require-Site $begin "networkMenuJoinView.DirectJoinAccepted(); $start"
+Require-Site $callback "networkMenuJoinView.SteamJoinAccepted(id); networkMenuJoinView.MarkDirectoryOrigin(); $start"
+$join = (Get-TestMember -Index $index -Id "T:$pluginName.NetworkMenuJoinViewCore").Node
+Require-Site $join 'void SteamJoinAccepted(string target) { steamJoining = true; steamJoinLobbyTarget = target; }'
+Require-Site $join 'void DirectJoinAccepted() { steamJoining = false; }'
+Require-Site $join 'void MarkDirectoryOrigin() { connectionFromBrowser = true; }'
 Require-Site $tick 'if (steamJoining && !(mySlot > 0 && link == LinkState.Connected)) { joinClock.ResetConnectedAt();'
 Require-Site $tick 'if (clientHostResumeRequired && clientHostCheckpoint == null) { joinClock.ResetConnectedAt();'
 Require-Site $tick 'if (problem != null) { joinClock.ResetConnectedAt();'
 Require-Site $tick 'return; } joinClock.ResetConnectedAt(); if (activeTransportKind == TransportKind.Steam'
 Require-Site $tick 'else if (Time.unscaledTime - joinClock.ConnectStarted > SteamJoinTimeoutSeconds)'
 Require-Site $tick ': Time.unscaledTime - joinClock.ConnectStarted > PeerTimeout'
-Require-Site $tick 'if (joinClock.ConnectedAt < 0f) joinClock.MarkConnected(Time.unscaledTime); if (Time.unscaledTime - joinClock.ConnectedAt > 0.35f) { foyerLobbyCollapsed = true; EnterFoyerFromNetworkMenu(); }'
+Require-Site $tick 'if (joinClock.ConnectedAt < 0f) joinClock.MarkConnected(Time.unscaledTime); if (Time.unscaledTime - joinClock.ConnectedAt > 0.35f) { foyerLobbySelection.Collapse(); EnterFoyerFromNetworkMenu(); }'
 
 # Exercise the actual two menu conditions, not a reimplementation of the gate.
 $gate = [Linq.Enumerable]::OfType[Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax]($tick.DescendantNodes()) |
     Where-Object { $_.Condition.ToString().Contains('joinClock.ConnectedAt') }
 $probe = @"
 $coreText
+$([IO.File]::ReadAllText((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FoyerLobbyNavigationCore').Path))
 namespace EtgMultiplayer {
     public sealed class JoinClockProbe {
         $($owner.Source)
         private static class Time { internal static float unscaledTime; }
-        bool foyerLobbyCollapsed, entered;
+        $((Get-TestMember -Index $index -Id "F:$pluginName.foyerLobbySelection").Source)
+        bool entered;
         void EnterFoyerFromNetworkMenu() { entered = true; }
         void Expect(float start, float connected) {
             if (joinClock.ConnectStarted != start || joinClock.ConnectedAt != connected)
                 throw new System.Exception("Bad join clock state");
         }
         void Tick(float now, bool ready) {
-            entered = foyerLobbyCollapsed = false;
+            entered = false; foyerLobbySelection.Expand();
             Time.unscaledTime = now;
             $($gate -join [Environment]::NewLine)
-            if (entered != ready || foyerLobbyCollapsed != ready)
+            if (entered != ready || foyerLobbySelection.IsCollapsed != ready)
                 throw new System.Exception("Wrong lobby gate at " + now);
         }
         public void Run() {

@@ -34,7 +34,8 @@ $ghost = Source GhostShots
 $mod = (Source Mod) + [Environment]::NewLine + (Source ModEnemyLifecycle) + [Environment]::NewLine + (Source ModSendCoalesce)
 $session = Source Session
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
-        'PacketSlice','ProjectileWire','GhostShotWire','PlayerProjectileTargets','EnemyReplicaLifecycle') {
+        'PacketSlice','ProjectileWire','GhostShotWire','PlayerProjectileTargets','EnemyReplicaLifecycle',
+        'EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','BossRoomViewLeaseCore') {
     $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
     $path
@@ -49,6 +50,10 @@ foreach ($method in 'TickEnemyGhosts','HandleEnemyRemove','ApplyPendingEnemyPose
     if ($mod -notmatch ('private (?:void|bool) '+$method+'\(')) { throw "Movement method missing $method" }
 }
 $members = @(
+    Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
+    'class ResetOwner { internal Reset gunSoulReset;'
+    Slice (Source GunSoulResetOwnershipCore) 'internal void BufferWorldPacket(' 'private sealed class GunSoulResetPlan'
+    '}'
     Slice $world 'private sealed class EnemyActorIdentity' 'private void BuryEnemyId('
     Block $world 'private bool TryGetClientWorldSender('
     Block $world 'private static bool TryReadWorldPayload('
@@ -185,7 +190,8 @@ namespace Dungeonator {
     }
     public class Dungeon {public DungeonData data=new DungeonData();}
 }
-public struct IntVector2 {public int x,y;public IntVector2(int a,int b){x=a;y=b;}}
+public class Minimap {public bool TemporarilyPreventMinimap;public void ToggleMinimap(bool b){}}
+public struct IntVector2 {public static IntVector2 Zero;public int x,y;public IntVector2(int a,int b){x=a;y=b;}}
 public class GameManager {
     public static GameManager Instance=new GameManager();
     public static bool HasInstance=true;
@@ -294,12 +300,18 @@ public partial class EtgMultiplayerPlugin {
     }
     readonly byte[][] envelopeBorrowBuffers=new byte[WireProtocol.MaxInnerPayload+1][];
     readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch=new StateFrameCoalesceWire.CoalescedSubPacket[64];
-    uint currentEnvelopeBinding,sessionEpoch=5;
+    class FlippableCover {}
+    uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}
+    readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
+    readonly BossRoomViewLeaseCore bossRoomViewLease=new BossRoomViewLeaseCore();
+    readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();
+    uint sessionEpoch=5;
     static readonly Guid session=Guid.NewGuid();
     Guid wireSessionId=session;
     uint LocalOriginBinding(){return IsClient?11u:99u;}
     void EnsureWireSession(){}
-    long envelopeRejects,envelopeSessionRejects,envChunkEpochRejectsEver,envBeginEpochRejectsEver,envEndEpochRejectsEver,
+    long envelopeRejects {get{return sessionAdmission.EnvelopeRejects;}}
+    long envelopeSessionRejects,envChunkEpochRejectsEver,envBeginEpochRejectsEver,envEndEpochRejectsEver,
         envDeathEpochRejectsEver,envRemoveEpochRejectsEver,envSessionGoopOpRejects,wireSessionRejects,envChunkWireRejectsEver,
         envBeginWireRejectsEver,envEndWireRejectsEver,envelopeFloorRejects,envFloorRejectsChunk,envChunkFloorRejectsEver,
         envBeginFloorRejectsEver,envEndFloorRejectsEver,envFloorGoopOpRejects,envSrcMismatch,envSrcMismatchChunk,envChunkToDispatch,
@@ -328,7 +340,8 @@ public partial class EtgMultiplayerPlugin {
         public int phase;
         public readonly List<byte[]> worldPackets=new List<byte[]>();
     }
-    Reset gunSoulReset;
+    readonly ResetOwner gunSoulResetOwnership=new ResetOwner();
+    Reset gunSoulReset {get{return gunSoulResetOwnership.gunSoulReset;}set{gunSoulResetOwnership.gunSoulReset=value;}}
     bool localSessionLeftNatively,TransportReady=true,HasManualPeer=true;
     const float PeerTimeout=30;
     readonly PeerHandle manualPeer=sender;
@@ -600,7 +613,7 @@ public partial class EtgMultiplayerPlugin {
         myFloor=4;Expect(Query(a),upstairs);myFloor=3;Expect(Query(a),y,z);
         var old=a;var saved=GameManager.Instance.Dungeon;
         GameManager.Instance.Dungeon=null;
-        Expect(Query(old));Check(replicaTargetDungeon==null,"level unload");
+        Expect(Query(old));Check(enemyReplicaRecovery.IsTargetDungeon(null),"level unload");
         GameManager.Instance.Dungeon=saved;Expect(Query(old),y,z);
         GameManager.Instance.Dungeon.data=new DungeonData();
         Expect(Query(old));Expect(Query(a),y,z);
@@ -611,7 +624,7 @@ public partial class EtgMultiplayerPlugin {
         Expect(Query(a),z);
         z.dead=true;Expect(Query(a));
         ClearEnemyStates();
-        Check(replicaTargetRooms.Count==0 && replicaTargetDungeon==null && enemyStates.Count==0,"floor release");
+        Check(replicaTargetRooms.Count==0 && enemyReplicaRecovery.IsTargetDungeon(null) && enemyStates.Count==0,"floor release");
         Expect(Query(a));
     }
     void Reentry(){

@@ -12,7 +12,29 @@ function Plain([string]$p) {
 }
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
+# Adapt the shared receipt selector and include the owner of the projected queue properties.
+# All members still go through the original strict syntax-node selector.
+$sharedMembers = ${function:Get-T3Members}
+function Get-T3Members([string]$Unit, [string]$Ids, [string]$Owner='EtgMultiplayerPlugin') {
+    if ($Unit -ceq 'GoopBaseline') { $Ids = $Ids -creplace '\bgoopBaselineAppliedReceipt\b','baselineReceipts' }
+    if ($Unit -ceq 'EnvironmentState' -and $Owner -ceq 'EtgMultiplayerEnvironmentState') { $Ids += ' replayQueue' }
+    & $sharedMembers $Unit $Ids $Owner
+}
 . (Join-Path $PSScriptRoot 't3/World/R11A.ps1')
+${function:Get-T3Members} = $sharedMembers
+$inputs += 'GoopBaselineReceiptCore','WireSessionAdmissionIdentityCore','SessionAdmissionTransitionsCore',
+    'CoopRecoveryInteractionCore','FloorReadyCore','FloorArrivalHandoffCore','MidRunJoinWarpIntentCore','LobbyRules' |
+    ForEach-Object { Get-T3Path $_ }
+$r11Admission += @(
+    Get-T3Members Identity 'wireAdmission wireSessionId'
+    Get-T3Members Session sessionAdmission
+    Get-T3Members LobbyRemoval admissionAttemptId
+    Get-T3Members ModNetworkHeartbeat 'HeartbeatIdentityAnnouncementCore heartbeatIdentity'
+    Get-T3Members Floors 'floorArrival floorReadyCore'
+    Get-T3Members MidRunJoin midRunJoinWarpIntent
+    Get-T3Members Blanks 'WorldReplayOriginContextCore worldReplayOrigin'
+    Get-T3Members Environment EnvironmentReplaysPerFrame
+) -join [Environment]::NewLine
 $cs = @'
 using System;
 using System.Net;
@@ -21,6 +43,8 @@ using System.Runtime.InteropServices;
 namespace EtgMultiplayer {
 '@
 $cs += $r11Handle
+$cs += 'class FlippableCover {}' + [Environment]::NewLine
+$cs += Get-T3Members EnvironmentState EnvironmentReplayQueueCore ''
 $cs += @'
 public partial class EtgMultiplayerPlugin {
     const int MaxPeers=3, PacketSize=24, GoopHostRequestSlots=MaxPeers+1;
@@ -44,8 +68,10 @@ public partial class EtgMultiplayerPlugin {
     readonly SessionAuthorityCore sessionAuthority = new SessionAuthorityCore();
     byte mySlot { get { return sessionAuthority.MySlot; } }
     int myFloor=1,hostFloorCounter=1;
-    uint sessionEpoch=7, localOriginBinding, currentEnvelopeBinding, connectionNonce;
-    Guid wireSessionId=Guid.NewGuid(), localIncarnationId, admissionAttemptId=Guid.NewGuid(), participantId;
+    uint sessionEpoch=7, localOriginBinding, connectionNonce;
+    uint currentEnvelopeBinding { get { return worldReplayOrigin.EnvelopeBinding; } }
+    Guid localIncarnationId, participantId;
+    EtgMultiplayerPlugin() { wireAdmission.BeginHost(Guid.NewGuid()); sessionAdmission.BeginAdmissionAttempt(); }
     OriginBindingTable originBindings=new OriginBindingTable();
     Peer Join(uint binding) {
         Peer p=new Peer {originBinding=binding}; peers.Add(p.handle,p); return p;
@@ -74,7 +100,7 @@ public partial class EtgMultiplayerPlugin {
     class Catalog { public ulong CatalogStamp=97,LayoutStamp=55; }
     Catalog pickupWireMap=new Catalog();
     uint LocalContentFingerprint(){return 1;}
-    bool teamEntryCommitted,clientTeamEntryGranted;
+    bool teamEntryCommitted;
     static class Foyer {public static bool DoMainMenu=true;}
     void EnsureWireSession(){if(wireSessionId==Guid.Empty) throw Other();}
     void ClearSlotVitalsEquipment(int slot){}
@@ -89,17 +115,16 @@ public partial class EtgMultiplayerPlugin {
     void ClearLocalActiveItemBinding(int a,int b,bool c,bool d){activeResets++;}
     void RemoveRemotePlayer(int slot){}
     void TryMatchCrossTransportClientJournal(){}
-    bool clientHostResumeRequired,pendingRuleEditMenu,lobbyGameplayBegun,lobbyGameplayBeginSeen,clientHotJoinWarpPending;
-    uint clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch,clientReadyAdvertisedEpoch;
-    int lastSentIdentity,lobbyLoadMembers,clientHotJoinWarpFloor,clientReadyAdvertisedFloor,clientFloorWaitSlot;
+    bool clientHostResumeRequired { get { return coopRecoveryInteraction.HostResumeRequired; } }
+    byte lobbyLoadMembers { get { return floorArrival.LobbyMembers; } }
+    bool pendingRuleEditMenu,lobbyGameplayBegun;
+    uint clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch;
     class ClientRecoveryJournal {}
     class ClientRecoveryHandshake {}
     class Lobby {public void NoteSessionEstablished(){} public void NoteBaselineInstalled(){}}
     Lobby steamLobby;
-    class Floor { public uint epoch; public int generation,lobbyMembers;}
-    Floor currentFloorDescriptor,clientFloorWait;
-    PeerHandle clientFloorWaitHost;
-    Guid clientFloorWaitWire;
+    class FloorDescriptor { public uint epoch; public int generation; public byte lobbyMembers; public bool restart,resume; }
+    FloorDescriptor currentFloorDescriptor,clientFloorWait;
     readonly EtgMultiplayerConnectionStateCore connectionState = new EtgMultiplayerConnectionStateCore();
     int srcMismatch,srcMismatchChunk,poseDropClientNotHost,envelopeOriginRejects;
     // Outbox creation and retry use the real Blank code; capability content and send are inert.
@@ -336,7 +361,7 @@ $cs += @'
         c.environmentState.pendingEnvironmentSends.Add(ActionPacket(5,3,1));
         c.environmentState.pendingEnvironmentSends.Add(new byte[40]);
         c.pendingGoopBaselineRefuseId=5;
-        c.sessionAuthority.ReleaseSlot();c.admissionAttemptId=Guid.NewGuid();
+        c.sessionAuthority.ReleaseSlot();c.sessionAdmission.BeginAdmissionAttempt();
         c.Slot(old,from);
         Check(c.mySlot==0 && c.blankPendingRequests.Count==1 && c.pendingBigShotgun.Count==2,"retired attempt replayed");
         seat.originBinding=B;seat.stablePoof=true;
@@ -362,12 +387,12 @@ $cs += @'
         Check(c.blankRequestRetries==1 && c.lastSend==token.packet && token.attempts==2,"new Blank cannot retry");
         seat.originBinding=C;c.Slot(h.OfferSlot(seat),from);
         Check(c.localOriginBinding==C && c.barriers==3 && c.blankPendingRequests.Count==0,"host-only forward rebind");
-        c.sessionAuthority.ReleaseSlot();c.admissionAttemptId=Guid.NewGuid();Guid previous=h.wireSessionId;
-        h.wireSessionId=Guid.NewGuid();seat.originBinding=1;c.Slot(h.OfferSlot(seat),from);
+        c.sessionAuthority.ReleaseSlot();c.sessionAdmission.BeginAdmissionAttempt();Guid previous=h.wireSessionId;
+        h.wireAdmission.BeginHost(Guid.NewGuid());seat.originBinding=1;c.Slot(h.OfferSlot(seat),from);
         Check(c.wireSessionId==h.wireSessionId && c.localOriginBinding==1 && c.cleared==2,"new attempt/new wire");
         c.BeginBlankRequest(new Vector2(),1,1,false,true,true);c.Slot(live,from);
         Check(c.wireSessionId!=previous && c.cleared==2 && c.blankPendingRequests.Count==1,"old wire rollback");
-        c.sessionAuthority.ReleaseSlot();c.admissionAttemptId=Guid.NewGuid();
+        c.sessionAuthority.ReleaseSlot();c.sessionAdmission.BeginAdmissionAttempt();
         c.Slot(live,from);
         Check(c.mySlot==0 && c.wireSessionId==h.wireSessionId && c.cleared==2 &&
             c.blankPendingRequests.Count==1,"retired wire won the next reconnect");

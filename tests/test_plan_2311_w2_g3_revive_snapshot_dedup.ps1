@@ -7,7 +7,7 @@ $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
 # Resolve the lifecycle across partials, including the real duration getter and its floor inputs.
 $fields = @(
-    'MaxPeers Magic MsgCoopLife CoopLifeRecordSize RescueRadius RescuePulseTimeout RecoverySeconds activeFloorDifficultyRules'
+    'MaxPeers Magic MsgCoopLife CoopLifeRecordSize RescueRadius RescuePulseTimeout RecoverySeconds runFloorDifficulty coopLifeReplication combatProgress'
     'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
     'LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering'
     'LifeReasonNone LifeReasonLethal LifeReasonProgress LifeReasonRescuerMoved LifeReasonRescuerDamaged'
@@ -20,6 +20,9 @@ $ids = @(
     "T:$type.RescueCancellation"
     "T:$type.LifecycleWord"
     "P:$type.RescueDuration"
+    "P:$type.activeFloorDifficultyRules"
+    "T:$type.CombatReplicationProgressCore"
+    'T:EtgMultiplayer.CoopLifeReplicationCore'
     "M:$type.GetActiveFloorPlayerCount"
     "M:$type.GetActiveFloorDifficultyRules"
     "M:$type.GetCoopLife(System.Int32)"
@@ -34,6 +37,7 @@ $ids = @(
 $members = New-TestProjection -Index $index -MemberIds $ids
 $shared = New-TestProjection -Index $index -MemberIds @(
     'T:EtgMultiplayer.CoopRevivalKind'
+    'T:EtgMultiplayer.RunFloorDifficultySelectionCore'
     'T:EtgMultiplayer.DifficultyPresetId'
     'T:EtgMultiplayer.RunDifficultyRules'
     'T:EtgMultiplayerMod.DifficultyRewardsPolicy'
@@ -54,11 +58,10 @@ public sealed class ReviveSnapshot2311
     // Offline environment: four connected, stationary players on a normal floor and no transport.
     ReviveSnapshot2311()
     {
-        activeFloorDifficultyRules = RunDifficultyRules.CreateNormal();
-        activeFloorDifficultyRules.ActiveFloorPlayerCount = MaxPeers + 1;
+        runFloorDifficulty.LockOnRunStart(MaxPeers + 1, RunDifficultyRules.CreateNormal());
     }
     static class Time { public static float unscaledTime; }
-    struct Vector2
+    internal struct Vector2
     {
         public float x, y;
         public static Vector2 zero;
@@ -81,9 +84,15 @@ public sealed class ReviveSnapshot2311
     PlayerRunStats stats = new PlayerRunStats();
     bool hosting = true, sessionStarted = true, IsClient, localDowned, localHeroFinished;
     bool settlementPending, settlementFinalized, coopChestMode;
-    int hostFloorCounter, statsRevision;
-    uint coopLifeRevision;
-    float coopLifeSendTimer, statsTimer;
+    int hostFloorCounter;
+    class PendingEnemyHit {}
+    // Inspect and align the real owner's timer, including the 60 Hz float boundary.
+    static readonly System.Reflection.FieldInfo sendTimer = typeof(CoopLifeReplicationCore).GetField("coopLifeSendTimer",
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+    float coopLifeSendTimer {
+        get { return (float)sendTimer.GetValue(coopLifeReplication); }
+        set { sendTimer.SetValue(coopLifeReplication, value); }
+    }
     Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     Dictionary<int, RescueChannel> rescueChannels = new Dictionary<int, RescueChannel>();
     List<RescueCancellation> rescueCancellations = new List<RescueCancellation>();

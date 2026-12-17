@@ -42,6 +42,16 @@ $members = foreach ($case in $cases) {
             $member.ToString()
         }
     }
+    if ($unit -ceq 'EnemyForm') {
+        # The lifetime budget now belongs to the keybullet partial.
+        $peer = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerEnemyFormKeybullet.cs')
+        if ($peer.Count -ne 1) { throw 'Missing unique keybullet partial' }
+        $p = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($peer[0].FullName),$opt).GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
+        $budget = @($p.Members | Where-Object { $_.Identifier.Text -ceq 'EnemyFormDiagnosticBudgetCore' })
+        if ($budget.Count -ne 1 -or @($budget[0].Members | Where-Object { $_.ToString() -ceq 'private int enemyFormLogLines;' }).Count -ne 1 -or
+            @($p.Members | Where-Object { $_.ToString() -ceq 'private readonly EnemyFormDiagnosticBudgetCore enemyFormDiagnosticBudget = new EnemyFormDiagnosticBudgetCore();' }).Count -ne 1) { throw 'Enemy form log budget ownership' }
+        $direct++
+    }
     if ($direct -ne $case[3]) { throw "$unit unexpected direct fields: $direct" }
 }
 $code = @(

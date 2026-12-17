@@ -28,6 +28,47 @@ function Logic($owner, $skip) {
             $m.Modifiers.Text -contains 'static') { $m.ToString() }
     }
 }
+# Replay only the reviewed owner-migration hunks backwards, in memory. Compare each
+# live postimage before replacing it: neither the working copy nor a moving HEAD
+# supplies expected code. All other live lines remain for the original differential.
+function Project-PriorOwners([string]$root,[string]$file,[string]$source) {
+    $path=[IO.Path]::GetRelativePath($root,$file).Replace('\','/')
+    $delta=@(git --no-optional-locks -C $root diff --no-ext-diff --no-textconv --no-color --unified=0 380f8a1a 57ca09e67 -- $path)
+    if ($LASTEXITCODE) {throw "Cannot inspect owner migration: $path"}
+    $changes=@(); $h=$null
+    foreach ($line in $delta) {
+        if ($line -cmatch '^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@') {
+            $n=if($Matches[2] -eq '0'){[int]$Matches[1]}else{[int]$Matches[1]-1}
+            $h=@{At=$n; Before=[Collections.Generic.List[string]]::new(); After=[Collections.Generic.List[string]]::new()}
+            $changes+=,$h
+        } elseif($h -and $line.StartsWith('+')) {$h.After.Add($line.Substring(1))}
+        elseif($h -and $line.StartsWith('-')) {$h.Before.Add($line.Substring(1))}
+    }
+    $lines=[Collections.Generic.List[string]]::new([string[]]($source.Replace([string][char]13,'').Split([char]10)))
+    for($k=$changes.Count-1;$k -ge 0;$k--) {
+        $h=$changes[$k]
+        for($j=0;$j -lt $h.After.Count;$j++) {
+            if($lines[$h.At+$j] -cne $h.After[$j]) {throw "Owner migration changed: ${path}:$($h.At+$j+1)"}
+        }
+        $lines.RemoveRange($h.At,$h.After.Count); $lines.InsertRange($h.At,$h.Before)
+    }
+    $lines -join [char]10
+}
+# Check the bodies of out-of-file owners too, not only the new call sites.
+function Confirm-Core([string]$root,$files,[string]$leaf,[string]$type) {
+    $f=@($files | Where-Object Name -ceq $leaf); if($f.Count -ne 1){throw "Missing $leaf"}
+    $path=[IO.Path]::GetRelativePath($root,$f[0].FullName).Replace('\','/')
+    $pin=@(git --no-optional-locks -C $root show "57ca09e67:$path"); if($LASTEXITCODE){throw "Missing pinned $path"}
+    $code=@(($pin -join [char]10),([IO.File]::ReadAllText($f[0].FullName).Replace([string][char]13,'')))
+    $nodes=@(foreach($s in $code) {
+        $t=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s)
+        $m=@($t.GetRoot().DescendantNodes() | Where-Object {$_.Kind() -eq 'ClassDeclaration' -and $_.Identifier.Text -ceq $type})
+        if($m.Count -ne 1){throw "Missing $type in $path"}; $m[0].ToString()
+    })
+    if($nodes[0] -cne $nodes[1]) {throw "Core implementation drift: $type"}
+}
+$planFile=Get-Item -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerChestCarryFloorPlanCore.cs')
+Confirm-Core $root @($planFile) $planFile.Name 'ChestCarryFloorPlanCore'
 $files = 'EtgMultiplayerMineCart','MineCartSeats','EtgMultiplayerDoorLock','EtgMultiplayerShrines','EtgMultiplayerChestCarry'
 $counts = 61,25,38,19,18
 $base = @()
@@ -38,9 +79,12 @@ for ($i = 0; $i -lt $files.Length; $i++) {
     $old = git -C $root show "$($Revision):$path"
     if ($LASTEXITCODE) { throw "Missing $Revision $path" }
     $a = Read-Plugin ($old -join [char]10)
-    $b = Read-Plugin ([IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13,''))
+    $file=Join-Path $root $path
+    $src=[IO.File]::ReadAllText($file).Replace([string][char]13,'')
+    $live=Read-Plugin $src
+    $b=Read-Plugin (Project-PriorOwners $root $file $src)
     $base += $a
-    $current += $b
+    $current += $live
     $type = ($files[$i] -replace '^EtgMultiplayer','') + 'State'
     $ref = [char]::ToLowerInvariant($type[0]).ToString() + $type.Substring(1)
     $nested = @($b.Members | Where-Object { $_.Kind() -eq 'ClassDeclaration' -and $_.Identifier.Text -ceq $type })
@@ -126,6 +170,16 @@ function Probe($plugins, $label) {
             if ($m.Kind() -eq 'MethodDeclaration' -and $m.Identifier.Text -cin $selected) { $m.ToString() }
             if ($m.Kind() -eq 'FieldDeclaration' -and $m.Declaration.Variables[0].Identifier.ValueText -cin $otherFields) { $m.ToString() }
         }
+    }
+    if ($label -eq 'After') {
+        foreach ($p in $plugins) {
+            foreach ($m in $p.Members) {
+                if ($m.Identifier.Text -ceq 'DoorStateApplyScopeCore' -or
+                    ($m.Kind() -eq 'FieldDeclaration' -and $m.Declaration.Variables[0].Identifier.Text -cin 'doorStateApplyScope','chestCarryFloorPlan')) { $members += $m.ToString() }
+            }
+        }
+        $plan=(Read-Plugin ([IO.File]::ReadAllText($planFile.FullName))).Members|Where-Object {$_.Identifier.Text -ceq 'ChestCarryFloorPlanCore'}
+        $members += $plan.ToString()
     }
     $source = $fixture.Replace('F2Fixture',"F2$label")
     $prefix = 'M.','T.','D.','S.','C.'

@@ -71,15 +71,31 @@ foreach ($name in $plan.Keys) {
     if ((($expected -join '') -replace '\s','') -cne (($box.Members.ToString()) -replace '\s','')) { throw "Field order or defaults: $name" }
     $beforeMembers = foreach ($m in $old.Members) {
         if ($m -eq $moved[0]) { $owner[0].ToString() }
-        if ($m -notin $moved) { $m.ToString() }
+        if ($m -notin $moved) {
+            $expectedMember=$m.ToString()
+            if ($name -ceq 'RatBossRooms') {
+                if ($expectedMember -ceq 'private bool clientMechCameraApplied;') {
+                    $leaseCore=$new.Members | Where-Object { $_.Identifier.ValueText -ceq 'RatMechCameraLeaseCore' }
+                    $leaseView=$new.Members | Where-Object { $_.Identifier.ValueText -ceq 'clientMechCameraApplied' }
+                    $leaseField=$direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'RatMechCameraLeaseCore' }
+                    if (($leaseCore.DescendantTokens().Text -join '') -cne 'privatesealedclassRatMechCameraLeaseCore{privateboolclientMechCameraApplied;internalboolApplied{get{returnclientMechCameraApplied;}}internalboolTryAcquire(){if(clientMechCameraApplied)returnfalse;clientMechCameraApplied=true;returntrue;}internalboolTryRelease(){if(!clientMechCameraApplied)returnfalse;clientMechCameraApplied=false;returntrue;}internalvoidReset(){clientMechCameraApplied=false;}}' -or
+                        $leaseField.ToString() -cne 'private readonly RatMechCameraLeaseCore ratMechCameraLease = new RatMechCameraLeaseCore();' -or
+                        ($leaseView.DescendantTokens().Text -join '') -cne 'privateboolclientMechCameraApplied{get{returnratMechCameraLease.Applied;}}') {throw 'Rat mech camera lease contract'}
+                    $leaseCore.ToString(); $leaseField.ToString(); $leaseView.ToString(); continue
+                }
+                $expectedMember=$expectedMember.Replace('if (!clientMechCameraApplied)'+[Environment]::NewLine+'                {'+[Environment]::NewLine+'                    clientMechCameraApplied = true;', 'if (ratMechCameraLease.TryAcquire())'+[Environment]::NewLine+'                {')
+                $expectedMember=$expectedMember.Replace('if (!clientMechCameraApplied) return;'+[Environment]::NewLine+'            clientMechCameraApplied = false;', 'if (!ratMechCameraLease.TryRelease()) return;')
+            }
+            $expectedMember
+        }
     }
     $afterMembers = foreach ($m in $new.Members) { if ($m -ne $box) { $m.ToString().Replace("$id.",'') } }
     if (($beforeMembers -join "\n") -cne ($afterMembers -join "\n")) { throw "Non-state diff: $name" }
     $members += $box.ToString(), $owner[0].ToString()
     if ($name -eq 'RatBossRooms') {
         foreach ($m in $new.Members) {
-            if ($m.Identifier.ValueText -cin 'RatBossRoomsState','PendingRatMouseTrap','HandleRatBossRoomPacket','ReleaseClientMechCamera','ClearRatBossRooms' -or
-                ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Declaration.Variables[0].Identifier.ValueText -cin 'ratBossRoomsState','clientMechCameraApplied','MaxSyncedMouseTraps')) { $members += $m.ToString() }
+            if ($m.Identifier.ValueText -cin 'RatMechCameraLeaseCore','clientMechCameraApplied','RatBossRoomsState','PendingRatMouseTrap','HandleRatBossRoomPacket','ReleaseClientMechCamera','ClearRatBossRooms' -or
+                ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Declaration.Variables[0].Identifier.ValueText -cin 'ratBossRoomsState','ratMechCameraLease','MaxSyncedMouseTraps')) { $members += $m.ToString() }
         }
     }
 }
@@ -123,7 +139,8 @@ $($members -join [Environment]::NewLine)
         var r=a.ratRoomCacheState;
         if(r.clientPendingRatMouseTraps.Count!=65 || r.clientRatMouseTrapSequences.Count!=64 || r.clientRatMouseTrapSequences.Contains(1) ||
             b.ratRoomCacheState.clientRatMouseTrapSequences.Count!=0) throw new Exception("trap dedup");
-        a.clientMechCameraApplied=true; a.clientBossFocus.Add(1);
+        if(!a.ratMechCameraLease.TryAcquire() || a.ratMechCameraLease.TryAcquire() || b.clientMechCameraApplied) throw new Exception("camera acquire/isolation");
+        a.clientBossFocus.Add(1);
         a.ClearRatBossRooms(); a.ClearRatBossRooms();
         if(a.releases!=1 || a.clientMechCameraApplied || a.clientBossFocus.Count!=0 || GameManager.Instance.MainCameraController.LockToRoom ||
            r.clientPendingRatMouseTraps.Count+r.clientRatMouseTrapSequences.Count+a.ratBossRoomsState.clientRatMouseTrapOrder.Count!=0)

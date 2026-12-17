@@ -64,8 +64,16 @@ $methods = foreach ($part in $parts) {
     $cleanup = $tries[-1].Finally.Block.Statements | Where-Object { $_.ToString() -ceq $exit }
     if (!$cleanup) { throw "Missing unconditional cleanup: $part" }
     $tail = $tries[0].Finally.ToString()
-    if ($nested -and ($text -cnotmatch 'spawn\.Enter\(\);\s*applyingRecovery = applyingPickupGrant = applyingPickupState = true;' -or
-        $tail -cnotmatch 'applyingRecovery = oldRecovery;\s*applyingPickupGrant = oldGrant; applyingPickupState = oldState; pickupsLocalState.spawn.Restore\(oldSpawn\);\s*MidGameSaveData')) { throw 'Recovery flag order' }
+    if ($nested -and ($text -cnotmatch 'spawn\.Enter\(\);\s*pickupStateReplay\.BeginReplay\(\);\s*pickupGrantAndIdentity\.BeginGrant\(\);\s*recoveryApplyScope\.BeginApply\(\);' -or
+        $tail -cnotmatch 'recoveryApplyScope\.RestoreApply\(oldRecovery\);\s*pickupGrantAndIdentity\.RestoreGrant\(oldGrant\);\s*pickupStateReplay\.RestoreReplay\(oldState\);\s*pickupsLocalState\.spawn\.Restore\(oldSpawn\);\s*MidGameSaveData')) { throw 'Recovery flag order' }
+    if ($nested) {
+        foreach ($binding in @(@('PickupState','Replay','applyingPickupState'), @('PickupGrantAndIdentityCore','Grant','applyingPickupGrant'), @('RecoveryState','Apply','applyingRecovery'))) {
+            $unit = Product $binding[0]
+            $op = $binding[1]; $flag = $binding[2]
+            $null = One $unit ("void Begin" + $op + "\(\)\s*\{\s*" + $flag + " = true;\s*\}")
+            $null = One $unit ("void Restore" + $op + "\(bool previous\)\s*\{\s*" + $flag + " = previous;\s*\}")
+        }
+    }
     if ($part -eq 'NpcWinchesterChestRecovery' -and $tail -cnotmatch 'npcWinchesterChestInitializing = previousInitializing;\s*npcPersonalSpawnPlayer = previousPlayer; npcPersonalSpawnOwner = previousOwner;\s*pickupsLocalState.spawn.Restore') { throw 'Chest cleanup order' }
     if ($part -eq 'NpcGunslingTaskRecovery' -and $tail -cnotmatch 'npcPersonalSpawnPlayer = previousPlayer;\s*pickupsLocalState.spawn.Restore') { throw 'Gunsling cleanup order' }
     $body = if ($nested) { 'try { work(); } finally { try { cleanup(); } finally { '+$cleanup+' } }' }

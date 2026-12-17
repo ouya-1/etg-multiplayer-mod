@@ -124,8 +124,8 @@ static class AkSoundEngine {
 
 public partial class Client {
     static Client Instance;
-    bool localGunSoulWaiting;
-    int localGunSoulCursedMaximum;
+    readonly LocalRecoveryVitalsCore localRecoveryVitals=new LocalRecoveryVitalsCore();
+    readonly GunSoulBonfireRecoveryCore bonfireRecovery=new GunSoulBonfireRecoveryCore();
     class DrillTransitionIterator {public DrillTransitionContext context; public void Dispose(){}}
     class Peer {
         public int assignedSlot, loadedFloor, handle, drillRoomReplayCursor, drillRoomAcknowledgedCursor;
@@ -395,6 +395,16 @@ public partial class Client {
     }
 '@
 $prefix = Slice (ReadSource 'EtgMultiplayerGunSoulReset.cs') 'public static bool NetworkGunSoulDeathPrefix(' 'private bool TryBeginGunSoulReset('
+$vitals = ReadSource 'EtgMultiplayerVitals.cs'
+$reset = ReadSource 'EtgMultiplayerGunSoulReset.cs'
+$teleporter = ReadSource 'EtgMultiplayerTeleporterEye.cs'
+$code += (Slice $vitals 'private sealed class LocalRecoveryVitalsCore' 'public void SampleGhostSpeed(') +
+    (Slice $vitals 'public bool TryBeginGunSoulWait(' 'public void ClearGunSoulWait()') + '}'
+$code += (Slice $reset 'private sealed class GunSoulBonfireRecoveryCore' 'public void ObserveActivation(') + '}'
+$code += Slice $rooms 'internal sealed class DrillRoomSentSequenceCore' 'public partial class EtgMultiplayerPlugin'
+$code = $code.Replace('ClientJournalRestore pendingTeleporterJournalPosition;',
+    (Slice $teleporter 'private readonly DeferredTeleporterJournalPositionCore' 'internal void DeferCompleted(') + '}' +
+    'class ClientJournalRestore { public Snapshot snapshot; public TeleporterPositionTicket teleporterTicket; public ClientJournalRestore(TeleporterPositionTicket ticket){teleporterTicket=ticket;snapshot=new Snapshot{position=ticket.snapshot.position};} }')
 $code += $prefix.Replace('EtgMultiplayerPlugin plugin', 'Client plugin').Replace('public static bool NetworkGunSoulDeathPrefix', 'private static bool NetworkGunSoulDeathPrefix')
 $code += Slice $rooms 'private sealed class DrillTransitionContext' 'private sealed class DrillTransitionIterator'
 $code += Slice $rooms 'private static readonly MethodInfo DrillExpandRoom' 'private void InstallDrillRoomHooks('

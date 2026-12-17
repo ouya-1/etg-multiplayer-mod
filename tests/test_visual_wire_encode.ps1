@@ -9,9 +9,10 @@ function Resolve-CurrentSource([string]$leaf) {
     $found[0].FullName
 }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out = New-Item -ItemType Directory -Path (Join-Path $root ('build/visual-encode-' + [guid]::NewGuid()))
+$out = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('visual-encode-' + [guid]::NewGuid()))
 $source = Join-Path $out.FullName 'Compare.cs'
 $exe = Join-Path $out.FullName 'Compare.exe'
+try {
 $code = @'
 using System;
 using System.Linq;
@@ -131,7 +132,16 @@ foreach ($version in 'Before','After') {
             $start = $body.IndexOf('private void SendMeduziProjectileVisual(')
             $end = $body.IndexOf('private void HandleMeduziProjectileVisual(')
             if ($start -lt 0 -or $end -le $start) { throw 'Sender boundaries changed' }
-            $body = $fixture.Replace('// SEND_METHOD', $body.Substring($start, $end - $start))
+            $hostFixture = $fixture
+            if ($version -eq 'After') {
+                $visuals = Get-Content -Raw -LiteralPath (Resolve-CurrentSource 'EtgMultiplayerMeduziVisuals.cs')
+                $seq = [regex]::Match($visuals,'(?s)private sealed class MeduziEventSequenceCore\b.*?private readonly MeduziEventSequenceCore meduziEventSequenceCore = new MeduziEventSequenceCore\(\);')
+                if (!$seq.Success -or !$seq.Value.Contains('private uint lastMeduziEventSequence;')) {throw 'Meduzi sequence owner'}
+                # Seed only the private storage in this projection, preserving the production Next path.
+                $seeded = $seq.Value.Replace('private uint lastMeduziEventSequence;', 'private uint lastMeduziEventSequence = 0xabcdef00;')
+                $hostFixture = $fixture.Replace('uint meduziSequence = 0xabcdef00;', $seeded)
+            }
+            $body = $hostFixture.Replace('// SEND_METHOD', $body.Substring($start, $end - $start))
         }
         $code += [Environment]::NewLine + "namespace $version {" + [Environment]::NewLine +
             $body + [Environment]::NewLine + '}'
@@ -142,3 +152,8 @@ Set-Content -LiteralPath $source -Encoding utf8BOM -Value $code
 if ($LASTEXITCODE) { throw 'Visual comparison compile failed' }
 & $exe
 if ($LASTEXITCODE) { throw 'Visual comparison failed' }
+} finally {
+    # Only artifacts owned by this invocation, never recursive cleanup.
+    foreach ($owned in $source,$exe) { if ([IO.File]::Exists($owned)) { [IO.File]::Delete($owned) } }
+    [IO.Directory]::Delete($out.FullName,$false)
+}

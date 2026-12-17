@@ -107,7 +107,13 @@ $gates
         public static List<Chest> AllChests=new List<Chest>();
         public static List<Actor> AllEnemies=new List<Actor>();
     }
-    sealed class EnvironmentState {public bool replayingEnvironment;}
+    internal sealed class FlippableCover {}
+    $(One (Source Environment) '(?m)^        internal const int EnvironmentReplaysPerFrame = \d+;')
+    $(One (Source EnvironmentState) '(?ms)^    internal sealed class EnvironmentReplayQueueCore\s*\{.*?^    \}')
+    sealed class EnvironmentState {
+        $(One (Source EnvironmentState) '(?m)^        internal readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore\(\);')
+        $(One (Source EnvironmentState) '(?m)^        internal bool replayingEnvironment \{[^\r\n]*\}')
+    }
     readonly EnvironmentState environmentState=new EnvironmentState();
     static EtgMultiplayerPlugin Instance;
     int hostFloorCounter=1,myFloor=2;

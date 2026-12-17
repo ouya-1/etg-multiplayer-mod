@@ -53,7 +53,8 @@ Require World '\|\| type == WireProtocol.MsgPlayerPoseBatch'
 Require World '\|\| innerType == WireProtocol.MsgPlayerPoseBatch'
 $units = 'Protocol','ReliableStream','CompatCatalogHello','TeamEntryWire','CompatPersistentVisual',
     'PoseBufferSlot','PlayerPoseBatchWire','PacketSlice','ProjectileWire','RoomFootprintWire','SampleHistory',
-    'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore' | ForEach-Object { Unit $_ }
+    'Playout','WorkScheduler','BaselineTransfer','GoopWire','DifficultyRules','DoorLockWire','SharedKeysCore','IdentityRosterCore',
+    'CoordinatedRestartFlagsCore','EnemyReplicaRecoveryCore','SessionAdmissionTransitionsCore','WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore' | ForEach-Object { Unit $_ }
 $flags = [regex]::Matches((ReadUnit BossFlagProgress),'\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $code = @(
@@ -152,10 +153,11 @@ namespace EtgMultiplayer {
         bool hosting=true, IsClient, sessionStarted=true, localSessionLeftNatively;
         byte mySlot;
         int hostFloorCounter=1, myFloor=1;
-        uint sessionEpoch=51, localOriginBinding=4000, currentEnvelopeBinding, lastRosterEpoch=51;
+        uint sessionEpoch=51, localOriginBinding=4000, lastRosterEpoch=51;
         Guid wireSessionId=wire,participantId=Guid.NewGuid(),admissionAttemptId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid();
         PeerHandle manualPeer=new PeerHandle{id=4};
-        bool hasRosterRevision=true;
+        readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
+        bool hasRosterRevision {get{return rosterAnnouncements.HasReceivedRoster;}}
         class Peer {
             public int assignedSlot;public PeerHandle handle;public uint originBinding;
             public bool transportRecoveryPending,recoveryRequired,hostResumeRequired,contentVerified=true,hasIdentity=true;
@@ -177,6 +179,7 @@ namespace EtgMultiplayer {
         readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
         readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
         EtgMultiplayerPlugin(byte slot=0) {
+            rosterAnnouncements.AcceptRoster();
             mySlot=slot; IsClient=slot!=0; hosting=!IsClient;
             if(IsClient){localOriginBinding=(uint)(4000+slot);peers.Add(manualPeer,new Peer{handle=manualPeer});}
         }
@@ -282,6 +285,14 @@ namespace EtgMultiplayer {
     # Run real 402 Hello through the pre-seat gate; pin SlotAssign before accepting any wire.
     Part Identity '[StructLayout(LayoutKind.Explicit)]' 'private const byte MsgHello ='
     Member Identity 'private static Guid ReadParticipantId('
+    Part Blanks 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
+    'class FlippableCover {}'
+    'uint currentEnvelopeBinding {get{return worldReplayOrigin.EnvelopeBinding;}set{worldReplayOrigin.AdmitWorldEnvelope(value);}}'
+    'readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();'
+    'readonly SessionAdmissionTransitionsCore sessionAdmission=new SessionAdmissionTransitionsCore();'
+    'readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();'
+    'long protocolMismatchRejects {get{return wireAdmission.ProtocolMismatchRejects;}} long contentManifestRejections {get{return wireAdmission.ContentManifestRejections;}}'
+    'void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}'
     Member Identity 'private byte[] BuildSlotAssignment('
     Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
     Part Identity 'private void HandleParticipantHello(' 'if (lobbyRemovedIdentities.Contains(identity)'
@@ -293,7 +304,7 @@ namespace EtgMultiplayer {
         class PickupLayout { public ulong CatalogStamp=0x1248UL,LayoutStamp=0x76261UL; }
         readonly PickupLayout pickupWireMap=new PickupLayout();
         bool contentGateReadyLogged,teamEntryCommitted;
-        long protocolMismatchRejects,contentManifestDeferred,contentManifestRejections,contentManifestMatches;
+        long contentManifestDeferred,contentManifestMatches;
         int admitted;
         static class Foyer {public static bool DoMainMenu=true;}
         uint BindPeerOrigin(Peer p){return p.originBinding;}
@@ -305,7 +316,9 @@ namespace EtgMultiplayer {
         class Floor {public bool restart;public uint epoch;}
         Floor currentFloorDescriptor;
         PlayerController networkRestartLockedPlayer;
-        bool coordinatedRestart,nextFloorRestartsRun;
+        readonly CoordinatedRestartFlagsCore restartFlags=new CoordinatedRestartFlagsCore();
+        bool coordinatedRestart {get{return restartFlags.IsCoordinatingRestart;}}
+        bool nextFloorRestartsRun {get{return restartFlags.NextFloorRestartsRun;}}
         RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
         void StartSession(bool restart){sessionEpoch++;hostFloorCounter=0;}
         void ClearEnemies(){}
@@ -325,6 +338,9 @@ namespace EtgMultiplayer {
     Member GunslingerRelay 'public static void QueueGunslingerRelay('
     Member GunslingerRelay 'private void TickGunslingerRelay('
     Part BossFlagProgress '[StructLayout(LayoutKind.Explicit)]' 'public static IEnumerable<CodeInstruction> BossFlagProgressTranspiler'
+    Member BossFlagProgress 'private sealed class CoopPastRewardExitWaitCore'
+    Member BossFlagProgress 'private bool HasPendingCoopPastRewardAcks('
+    'Coroutine StartCoroutine(object routine){throw new NotSupportedException();} void StopCoroutine(Coroutine routine){throw new NotSupportedException();} object WaitCoopPastRewardsThenExitCR(bool foyer){throw new NotSupportedException();}'
     Member BossFlagProgress 'private void ApplyNormalLichParadoxProgress('
     Part BossFlagProgress 'private static bool UsesCurrentBossProgressCharacter(' 'private void PublishCoopPastCultistRewardToParticipant('
     Part BossFlagProgress 'private static bool ApplyLocalCoopPastCultistRewardAndSave(' 'private void TickBossFlagProgress('

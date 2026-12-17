@@ -13,15 +13,15 @@ function Order($body, [string[]]$steps) {
 foreach ($body in @($drop,$reset)) {
     Order $body @('ClearTransientRevivals(cleanupPhase);','ClearClientLinkEffects(cleanupPhase);',
         'ResetMidRunJoinState(', 'ClearClientLinkPresentation(cleanupPhase);','sessionAuthority.ReleaseSlot();',
-        '"ClearPendingEnemyHits"', 'hasRosterRevision = false;', 'connectionState.SetLinkWithError(LinkState.Connecting,')
+        '"ClearPendingEnemyHits"', 'rosterAnnouncements.InvalidateReceivedRoster();', 'connectionState.SetLinkWithError(LinkState.Connecting,')
     if ($body -match 'ClearPeerState\(|PrepareClientRecovery\(|ClearBossRevival\(|ResetMapTeleportPending\(') { throw 'Broad reset or duplicate cleanup' }
 }
-Order $drop @('cleanupPhase = "disconnect"', 'admissionAttemptId = Guid.NewGuid()', 'ClearHeroSacrifice();','CancelLocalClone();',
+Order $drop @('cleanupPhase = "disconnect"', 'sessionAdmission.BeginAdmissionAttempt();', 'ClearHeroSacrifice();','CancelLocalClone();',
     'RemoveDoctorParticipant(slot);','ClearGhosts();','ClearRemotePlayers();','preserveLocalGhostWait: true',
     'connectionState.SetLinkWithError(LinkState.Connecting, "Host timed out; reconnecting.");','HandleSteamClientPeerTimeout();')
-Order $reset @('cleanupPhase = "reconnect"','ClearHeroSacrifice();','CancelLocalClone();','admissionAttemptId = Guid.NewGuid()',
+Order $reset @('cleanupPhase = "reconnect"','ClearHeroSacrifice();','CancelLocalClone();','sessionAdmission.BeginAdmissionAttempt();',
     'ClearClientInventoryPreparation();','peers.Clear();','RemoveRemotePlayer(slot);','ClearGhosts();',
-    'localDowned && localMidRunGhostWaiting','connectionState.SetSinceLastRx(PeerTimeout);','helloTimer = 0f;',
+    'localDowned && localMidRunGhostWaiting','connectionState.SetSinceLastRx(PeerTimeout);','runIdentityHello.RequestImmediateHello();',
     'connectionState.SetLinkWithError(LinkState.Connecting, "");','ProtectForRecovery();')
 Order $floor @('ClearTransientRevivals(phase);','"rescueChannels"','if (!nextFloor.HasValue) return;',
     'if (IsClient || life.phase == LifePhaseAlive) continue;', 'life.revivedDeaths = life.deaths;',
@@ -41,6 +41,32 @@ $stubs = foreach ($step in (("$rev $effects $tail".Split(' ') + $floorSteps) | S
     $arg = if ($step -eq 'SetCoopChestMode') { 'bool enabled' } else { '' }
     'void ' + $step + '(' + $arg + ') { Step("' + $step + '"); }'
 }
+# Keep each exercised transition on its actual core. Omit only unrelated native operations.
+function Read-Core([string]$part,[string]$name,[string[]]$members) {
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadUnit $part)).GetRoot()
+    $types = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($types.Count -ne 1) { throw "Missing unique core: $name" }
+    if (!$members) { return $types[0].ToString() }
+    $nodes = foreach ($member in $members) {
+        $hits = @($types[0].Members | Where-Object {
+            $_.Identifier.ValueText -ceq $member -or $_.Declaration.Variables.Identifier.ValueText -ccontains $member })
+        if ($hits.Count -ne 1) { throw "Missing unique member: $name.$member" }
+        $hits[0].ToString()
+    }
+    'private sealed class ' + $name + ' {' + ($nodes -join [Environment]::NewLine) + '}'
+}
+$cores = @(
+    Read-Core SessionAdmissionTransitionsCore SessionAdmissionTransitionsCore
+    Read-Core RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore
+    Read-Core RunIdentityHelloStateCore RunIdentityHelloStateCore @('remainingHelloSeconds','RequestImmediateHello','TryBeginHello')
+    Read-Core LobbyReadinessCore LobbyReadinessCore @('lobbyFoyerMask','FoyerMask','Ready','Acks','Stage','Seconds','AcceptHostSnapshot','AcknowledgePreparation','LeaveFoyer')
+    Read-Core CoinAttract CoinAttractSnapshotFrameCore
+    Read-Core CoopLifeReplicationCore CoopLifeReplicationCore
+    Read-Core Vitals LocalRecoveryVitalsCore @('localGhostSpeed','GhostSpeed','ClearGhostSpeed')
+    Read-Core CoopRecoveryInteractionCore CoopRecoveryInteractionCore
+    Read-Core MidRunJoin MidRunGhostWaitFlagCore @('localMidRunGhostWaiting','Waiting','BeginHostDirectedWait','EndWait')
+)
 $code = @"
 using System;
 using System.Collections.Generic;
@@ -105,11 +131,13 @@ public sealed class CleanupCloseoutProbe {
     static class WireProtocol { public static uint OriginKey(uint id) { return id; } }
     static class TransactionDomains { public const int Blank = 1; }
     const int wireSessionId = 1, PeerTimeout = 8, heroSacrificeSlot = 1;
-    public int coinAttractSnapshotFrame, rosterRevision;
-    public float helloTimer;
-    public bool hasRosterRevision;
-    public Guid admissionAttemptId;
-    byte lobbyFoyerMask = 255;
+    $($cores -join [Environment]::NewLine)
+    readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
+    readonly RosterAnnouncementLedgerCore rosterAnnouncements = new RosterAnnouncementLedgerCore();
+    readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
+    readonly LobbyReadinessCore lobbyReadiness = new LobbyReadinessCore();
+    readonly CoinAttractSnapshotFrameCore coinAttractSnapshot = new CoinAttractSnapshotFrameCore();
+    uint rosterRevision { get { return rosterAnnouncements.Revision; } }
     bool hosting = false, sessionStarted = false, personalPauseActive = false;
     object gunSoulReset = new object();
     Hooks stateCoalescer, baselineTransfers, blankStreams, sessionAuthority, connectionState, shrineLedger;
@@ -146,6 +174,7 @@ public sealed class CleanupCloseoutProbe {
         return order + (client ? "localCart" : "cart" + slot) + " origin" + slot + " pose" + slot;
     }
     void PeerCases() {
+        lobbyReadiness.AcceptHostSnapshot(0,0,0,255);
         stateCoalescer = baselineTransfers = blankStreams = sessionAuthority = connectionState = shrineLedger = new Hooks { Mark = Step };
         IsClient = true;
         const string intro = "ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery $rev ClearHeroSacrifice CancelLocalClone ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearPastScene ClearPingSnapshot $effects ClearClientInventoryPreparation ";
@@ -188,7 +217,7 @@ public sealed class CleanupCloseoutProbe {
         foreach (string fail in new string[] { null, "drill1", "cart1", "ClearHeroSacrifice", "shrine1", "remove1" }) {
             trace.Clear(); diagnostic = null; fault = fail;
             Peer p = Seed(1); goopPeerSentDefFingerprints.Add(1);
-            int revision = rosterRevision;
+            uint revision = rosterRevision;
             bool surfaced = false;
             try { DropConnection(p.handle, p, "timeout"); }
             catch (InvalidOperationException ex) { if (fail != "shrine1" || ex.Message != "sentinel") throw; surfaced = true; }
@@ -208,18 +237,26 @@ public sealed class CleanupCloseoutProbe {
     enum CoopRevivalKind { Ordinary }
     class CoopLife {
         public CoopRevivalKind revival;
-        public int phase = 0, deaths = 0, revivedDeaths, reviveFloor, anchor, anchorFloor, rescuer;
+        public int phase = 0, deaths = 0, revivedDeaths, reviveFloor, anchorFloor, rescuer;
+        public Vector2 anchor;
         public float ghostSpeed, progress, episodeTicks, recoveryStart;
         public bool committedPublished;
     }
     const int LifePhaseAlive = 1, LifeReasonFloorLoad = 2;
-    static class Vector2 { public const int zero = 0; }
+    internal struct Vector2 { public static Vector2 zero { get { return new Vector2(); } } }
     static class Color { public const int white = 1; }
     Dictionary<int,CoopLife> coopLives = new Dictionary<int,CoopLife>();
     List<int> coopSignals = new List<int>(), ghostExploredRooms = new List<int>(), rescueChannels = new List<int>();
-    bool IsClient = false, localDowned, localMidRunGhostWaiting;
-    public int localDownAnchor, localRescueTarget;
-    public float localGhostSpeed, wipeHoldSeconds, coopLifeSendTimer;
+    bool IsClient = false, localDowned;
+    readonly MidRunGhostWaitFlagCore midRunGhostWait = new MidRunGhostWaitFlagCore();
+    bool localMidRunGhostWaiting {
+        get { return midRunGhostWait.Waiting; }
+        set { if (value) midRunGhostWait.BeginHostDirectedWait(); else midRunGhostWait.EndWait(); }
+    }
+    readonly CoopLifeReplicationCore coopLifeReplication = new CoopLifeReplicationCore();
+    readonly LocalRecoveryVitalsCore localRecoveryVitals = new LocalRecoveryVitalsCore();
+    readonly CoopRecoveryInteractionCore coopRecoveryInteraction = new CoopRecoveryInteractionCore();
+    public float wipeHoldSeconds;
     void SetLifePhase(CoopLife life, int phase, int reason) {}
     void RestoreCoopPlayer(bool heal) { Step(heal ? "heal" : "carry"); localDowned = false; }
     void RestoreCoopPlayerNative(PlayerController player, bool heal, bool owns, bool prevent, bool collisions, int color, Action validate) {

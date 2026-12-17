@@ -30,6 +30,25 @@ $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
     })
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
     $projected = @($direct.Declaration.Variables).Count
+    # Undo only identified later owner migrations for the historical I1 counts.
+    $later = @{
+        Bosses = @('BossRoomViewLeaseCore','bossRoomViewLease','hostBossPitTilesBlocked,hostBossPitTilesRoom,bossCombatViewLeaseApplied,bossIntroMinimap,bossSavedPreventMinimap')
+        ModEnemyLifecycle = @('EnemyReplicaAdmissionRuntimeCore','enemyReplicaAdmission','companionAdmissionSuppressed,lastStateBackpressureAt,spawningDummy,enemyDummiesFrame')
+        BossMusic = @('BossMusicPlaybackCore','bossMusicPlayback','bossMusicTrack,bossMusicPlaying,bossMusicNextSendAt,bossMusicVictoryEnding,bossMusicStops,clientBossMusicPlaying')
+    }
+    if ($later.ContainsKey($name)) {
+        $type,$holder,$keys = $later[$name]
+        $where = Join-Path (Split-Path $tree.FilePath -Parent) ("EtgMultiplayer" + $type + '.cs')
+        $coreTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($where),$tree.Options)
+        if (@($coreTree.GetDiagnostics()).Count) { throw "$type syntax" }
+        $actual = @($coreTree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq $type })
+        $slots = @($actual[0].Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
+        $owned = @($direct | Where-Object { $_.ToString() -ceq "private readonly $type $holder = new $type();" })
+        if ($actual.Count -ne 1 -or $owned.Count -ne 1 -or ($slots.Declaration.Variables.Identifier.Text -join ',') -cne $keys -or
+            @($slots | Where-Object { $_.Modifiers.ToString() -cne 'private' }).Count) { throw "$type exact storage/ownership" }
+        $projected += $slots.Count - $owned.Count
+        if ($name -ceq 'ModEnemyLifecycle') { $actual[0].ToString(); $owned[0].ToString() }
+    }
     if ($name -eq 'Bosses') {
         # V8 C3: exactly three direct fields became one intro lease.
         $intro = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'MeduziIntroCore' })
@@ -85,7 +104,7 @@ $($members -join [Environment]::NewLine)
     struct WireSessionKey {} enum PlayableCharacters {} class BossDialogueState {} class LichCosmicState {}
     static class TextBoxManager { public static bool TIME_INVARIANT; }
     const int BossRecordSize = 104;
-    int enemyDummiesFrame;
+    // Actual enemyReplicaAdmission frame cache is compiled above.
     int restored;
     void RestoreLichCosmicState(LichCosmicState entry) { restored++; }
     const int ZoomLeaseBossDeath = 1;
@@ -125,10 +144,11 @@ $($members -join [Environment]::NewLine)
         if (packet != GetBossStatePacket(2) || packet[5] != 0 || packet == other.GetBossStatePacket(2))
             throw new Exception("packet scratch isolation");
         var e = enemyLifecycleState;
+        enemyReplicaAdmission.CacheDummyRoomFrame(33);
         e.enemyDummiesRoom = new RoomHandler();
         e.enemyDummiesRooms = new List<RoomHandler>();
         ClearEnemyDummiesRoomCache(); ClearEnemyDummiesRoomCache();
-        if (enemyDummiesFrame != -1 || e.enemyDummiesRoom != null || e.enemyDummiesRooms != null)
+        if (enemyReplicaAdmission.NeedsDummyRoomCheck(-1) || !enemyReplicaAdmission.NeedsDummyRoomCheck(33) || e.enemyDummiesRoom != null || e.enemyDummiesRooms != null)
             throw new Exception("room cache");
         var l = lichCosmicsState;
         l.lichCosmics.Add(1, new LichCosmicState());

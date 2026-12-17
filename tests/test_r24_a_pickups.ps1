@@ -13,6 +13,15 @@ Plain $PSCommandPath
 Plain (Join-Path $root 'src')
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 . (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') (Join-Path $root 'src')
+# Resolve the two moved capture fields through their single product owner; all
+# other identifiers in the shared receipt/audio manifest must still match.
+$r24GetMembers = ${function:Get-T3Members}
+function Get-T3Members([string]$Unit,[string]$Ids,[string]$Owner='EtgMultiplayerPlugin') {
+    if ($Unit -eq 'AuthoredAudioCapture') {
+        $Ids = $Ids -creplace '\bauthoredAudioPostsInFlight\s+authoredAudioSequence\b','AuthoredAudioPostScopeCore authoredAudioPostScope'
+    }
+    & $r24GetMembers $Unit $Ids $Owner
+}
 . (Join-Path $PSScriptRoot 't3/Loot/R24A.ps1')
 
 $cs = @'
@@ -100,6 +109,10 @@ namespace EtgMultiplayer {
 $cs += [Environment]::NewLine
 $cs += $r24Wire
 $cs += "    }`n    public partial class EtgMultiplayerPlugin {`n"
+$files += @('WireSessionAdmissionIdentityCore','RosterAnnouncementLedgerCore','SteamRoomDispositionCore',
+    'PickupOutcomeCapacityGateCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ })
+$cs += Get-T3Members Mod 'MsgPlayerState'
+$cs += Get-T3Members ModNetworkHeartbeat 'HeartbeatIdentityAnnouncementCore heartbeatIdentity'
 $cs += $r24Receipts
 $cs += @'
         const int MaxPeers=3,PacketSize=24,NpcJailKeyId=392;
@@ -109,15 +122,19 @@ $cs += @'
         Guid admissionAttemptId=Guid.NewGuid();
         bool hostFloorLoading,pendingStartSeen,leavingSession;
         object clientLoadingFloor;
-        float followLoadTimer=-1,peerAnnounceTimer=100f;
-        byte lastSentIdentity=255;
+        float followLoadTimer=-1;
+        readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
+        readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
+        readonly SteamRoomDispositionCore steamRoomDisposition=new SteamRoomDispositionCore();
+        readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
+        void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}
         bool TickRemoteLeave(){return false;} void TickLobbyRemovals(){} void FlushRelayedPlayerPoseBatches(){}
         bool TryHoldLobbySeat(PeerHandle h,Peer p){return false;}
         void BroadcastPacket(byte[] p){} byte[] BuildIdentityPacket(int slot,byte kind,Guid who){return null;}
         void BroadcastSessionState(){} void RetireBigShotgunRequests(){} void ClearPendingGoopBaselineRefusal(){}
         static EtgMultiplayerPlugin Instance;
         bool hosting, IsClient, sessionStarted=true;
-        int hostFloorCounter=2,myFloor=2,nextPickupNetId=100,freeSlot=1;
+        int hostFloorCounter=2,myFloor=2,freeSlot=1;
         byte mySlot;
         uint sessionEpoch=7,currentEnvelopeBinding,localOriginBinding,rosterRevision;
         Guid wireSessionId=Guid.NewGuid(),participantId=Guid.NewGuid();
@@ -176,7 +193,7 @@ $cs += @'
         class CoopLife {public uint lifeRevision;}
         CoopLife[] coopLives=new CoopLife[4];
         CoopLife GetCoopLife(int slot){return coopLives[slot]??new CoopLife();}
-        bool pickupOutcomeCapacityBlocked;
+        readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate=new PickupOutcomeCapacityGateCore();
         Dictionary<int,PickupOutcome> pickupOutcomes=new Dictionary<int,PickupOutcome>();
         void LogBoth(string s){}
         uint LocalOriginBinding(){return localOriginBinding;}
@@ -245,6 +262,8 @@ $cs += @'
         }
         EtgMultiplayerPlugin(bool client=false){
             Instance=this;IsClient=client;hosting=!client;
+            pickupGrantAndIdentity.ObserveTradePickup(99);
+            typeof(RosterAnnouncementLedgerCore).GetField("peerAnnounceTimer",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(rosterAnnouncements,100f);
             authoredAudioCaptureReady=authoredAudioGunHooksReady=authoredAudioGunEventReady=true;
             authoredAudioTraceMode=0;
             if(!client)localOriginBinding=originBindings.Bind(participantId,Guid.NewGuid());

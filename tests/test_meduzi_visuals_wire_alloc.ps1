@@ -29,10 +29,19 @@ function Codec($name, $src, $helper) {
     $visual = Slice $src 'byte[] packet = new byte[MeduziPresentationWire.StateSize]' 'TraceMeduziVisualBody('
     $event = Slice $src 'byte[] packet = new byte[MeduziPresentationWire.EventSize]' 'BroadcastWorldPacket('
     $guard = Slice $src 'if (actor == null || !TryFindEnemyActor(actor, out id)' 'byte[] packet = new byte[MeduziPresentationWire.EventSize]'
+    $counter = if ($name -eq 'Current') {
+        (Slice $src 'private sealed class MeduziEventSequenceCore' 'private uint meduziSequence {') + @'
+    public override uint meduziSequence {
+        get { return meduziEventSequenceCore.Current; }
+        set { typeof(MeduziEventSequenceCore).GetField("lastMeduziEventSequence", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(meduziEventSequenceCore,value); }
+    }
+'@
+    }
     $guard = $guard.Replace('return;', 'return null;')
     @"
 class $name : Inputs {
     $helper
+    $counter
     public override byte[] Pack(bool distortion) {
         int id;
         if (distortion) {
@@ -67,7 +76,7 @@ abstract class Inputs {
     protected const byte ProtocolRevision = 255, flags = 0xaa, state = 0x55;
     protected object actor = new object();
     public int inputId;
-    public uint meduziSequence;
+    public virtual uint meduziSequence { get; set; }
     public Crawl crawl;
     public bool crawlVisible;
     public float shadow, duration, intensity, thickness, radius;

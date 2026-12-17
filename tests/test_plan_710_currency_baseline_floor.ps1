@@ -7,7 +7,8 @@ function Product([string]$name) {
     Read-Product "EtgMultiplayer$name"
 }
 . (Join-Path $PSScriptRoot test_cross_session_coin_reset.ps1) -IndexOnly
-$fixture = Get-Content -Raw (Join-Path $PSScriptRoot CrossSessionCoinResetTests.cs)
+# The shared index has already rebound the Unity fixture's seeds and reads to this revision's owners.
+$fixture = $coinFixture
 # Replace only the queue stub; use the actual host queue, cursor and packet builder.
 $fixture = $fixture.Replace('private void QueueCoinBaseline(Peer target) { }',
     'private byte[] WrapRunPacket(byte[] packet) { return packet; }')
@@ -102,15 +103,15 @@ namespace EtgMultiplayer
             host.sessionAuthority.PublishHostFloor(2);
             client.sessionAuthority.PublishClientFloor(2);
             client.TickRecoveryBarrier();
-            client.followLoadTimer = 0f;
+            client.sessionFloorFollow.OpenDescriptorWindow();
             MakeGrantPacket(host, 241, 3, 241);
             byte[][] loading = host.SendSnapshot();
             foreach (byte[] b in loading) client.HandleCoinBaselineChunk(b);
             client.HandleCoinBaselineChunk(split[1]);
             Check(client.LocalWallet().InMemoryAppliedCommit == 1 && !client.incomeBaselineInstalled,
                 "no-credit-during-load");
-            client.followLoadTimer = -1f;
-            client.lastFollowedFloor = 2;
+            client.sessionFloorFollow.CloseFollowWindow();
+            client.sessionFloorFollow.RecordFollowedFloor(2);
             client.TickCoinBaselineRecovery(Time.unscaledTime);
             client.TickRecoveryBarrier();
             Check(client.incomeBaselineInstalled && client.LocalWallet().InMemoryAppliedCommit == 2
@@ -157,11 +158,11 @@ namespace EtgMultiplayer
             Check(client.LocalWallet().InMemoryAppliedCommit == 4 && client.coinNamespace == 2,
                 "stale-same-branch-namespace-refused");
             host.coinNamespace = 2;
-            client.followLoadTimer = 0f;
+            client.sessionFloorFollow.OpenDescriptorWindow();
             foreach (byte[] b in host.SendSnapshot()) client.HandleCoinBaselineChunk(b);
             host.sessionAuthority.PublishHostFloor(3);
             client.sessionAuthority.PublishClientFloor(3);
-            client.followLoadTimer = -1f;
+            client.sessionFloorFollow.CloseFollowWindow();
             client.TickCoinBaselineRecovery(5f);
             Check(client.LocalWallet().InMemoryAppliedCommit == 4, "deferred-old-floor-discarded");
             foreach (byte[] b in host.SendSnapshot()) client.HandleCoinBaselineChunk(b);

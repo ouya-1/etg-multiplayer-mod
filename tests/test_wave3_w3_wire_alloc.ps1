@@ -22,7 +22,14 @@ function Variant($label) {
         } else {
             $source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)
             if ($source.Contains('BitConverter.GetBytes(')) { throw $file }
-            $helpers += Extract $source "\[StructLayout\(LayoutKind\.Explicit\)\]\s+private struct ${name}Bytes.*?^        \}"
+            $writer = $name
+            if ($name -eq 'GunSoulRecovery') {
+                if (!$source.Contains('bonfireRecovery.RestoreNotification(saved);')) {throw 'bonfire restore dispatch'}
+                $source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerGunSoulReset.cs')
+                $writer = 'GunSoulReset'
+                if ($source.Contains('BitConverter.GetBytes(') -or $source -notmatch 'localBonfireSequence = saved\.bonfireSequence;\s*pendingGunSoulBonfire = null;\s*if \(saved\.bonfirePending\) QueueNotification\(saved\.pendingBonfireRoom\);') {throw 'bonfire wire input'}
+            }
+            $helpers += Extract $source "\[StructLayout\(LayoutKind\.Explicit\)\]\s+private struct ${writer}Bytes.*?^        \}"
         }
         switch ($name) {
             EnemyExplosionWire { $enemy = Extract $source 'public const byte Message.*?(?=public static bool TryRead)' }
@@ -68,6 +75,7 @@ static class $label {
             return pkt;
         }
         Saved saved=new Saved { pendingBonfireRoom=new Room { x=n,y=~n },bonfireSequence=unchecked((uint)n) };
+        $(if ($label -eq 'After') {'uint localBonfireSequence=saved.bonfireSequence; Room room=saved.pendingBonfireRoom;'})
         $bonfire
         return packet;
     }

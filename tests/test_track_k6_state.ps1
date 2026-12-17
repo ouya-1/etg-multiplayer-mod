@@ -48,6 +48,31 @@ function Rest($type, $except) {
         if ($m -ne $except -and !(Direct $m)) { $m.ToString() }
     }
 }
+# The legacy census compares entire members, including unrelated P2 call sites.
+# Reverse only the *pinned* migration hunks in memory after matching every new
+# line and its context exactly. Never derive a delta from the working tree.
+# This projection is for historical comparisons only; compile the live members.
+function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
+    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 380f8a1a 57ca09e67 -- $path)
+    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned P2 migration: $path" }
+    $lines = [Collections.Generic.List[string]]::new([string[]]($live.Replace("`r",'') -split "`n"))
+    for ($i = $patch.Count - 1; $i -ge 0; --$i) {
+        if ($patch[$i] -cnotmatch '^@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@') { continue }
+        $start = [int]$Matches[2] - 1
+        $count = if ($Matches[3]) { [int]$Matches[3] } else { 1 }
+        $old = [Collections.Generic.List[string]]::new()
+        $now = [Collections.Generic.List[string]]::new()
+        for ($j = $i + 1; $j -lt $patch.Count -and !$patch[$j].StartsWith('@@'); ++$j) {
+            $line = $patch[$j]
+            if ($line.StartsWith(' ') -or $line.StartsWith('-')) { $old.Add($line.Substring(1)) }
+            if ($line.StartsWith(' ') -or $line.StartsWith('+')) { $now.Add($line.Substring(1)) }
+        }
+        if ($now.Count -ne $count -or $start -lt 0 -or $start + $count -gt $lines.Count -or
+            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed P2 migration at line $($start+1)" }
+        $lines.RemoveRange($start,$count); $lines.InsertRange($start,$old)
+    }
+    $lines -join "`n"
+}
 $pluginTypes = @{}
 $projection = [Collections.Generic.List[string]]::new()
 $before = $after = $liveAfter = $moved = $references = 0
@@ -59,7 +84,14 @@ foreach ($unit in $plan.Keys) {
     $original = $lines -join [char]10
     $current = (Source $unit).Replace([string][char]13,'')
     $old = Plugin $original
-    $new = $pluginTypes[$unit] = Plugin $current
+    $live = $pluginTypes[$unit] = Plugin $current
+    $physical = @{Lifecycle=21; Identity=17; Reconnect=23; ModSessionFloorBridge=2; ModNetworkHeartbeat=44;
+        Session=16; DemonWallDeathTransport=3; MineFlayerTrailTransport=3; SteamDirectory=29}
+    if (@(Fields $live).Count -ne $physical[$unit]) { throw "$unit P2 physical field count" }
+    if ($unit -cnotin 'DemonWallDeathTransport','MineFlayerTrailTransport') {
+        $current = Get-PreP2View $repo $path $current
+    }
+    $new = Plugin $current
     $liveCount = @(Fields $new).Count
     if ($liveCount -ne $plan[$unit][1]) { throw "$unit live field count" }
     if ($unit -ceq 'ModNetworkHeartbeat') {
@@ -153,10 +185,17 @@ foreach ($unit in $plan.Keys) {
         foreach ($bounds in $handshakeLayout) {
             $part = Get-SessionInterval $new $bounds.Start $bounds.Before
             if ($part -cne (Get-SessionInterval $old $bounds.Start $bounds.Before)) { throw 'R26A/R28A handshake interval' }
-            $projection.Add((Get-SessionInterval $pluginTypes[$unit] $bounds.Live $bounds.Before))
+            $start = if ($bounds.Live -ceq 'pendingRecoveryHandshakePacket') { 'pendingRecoveryHandshakePeer' } else { $bounds.Live }
+            $projection.Add((Get-SessionInterval $pluginTypes[$unit] $start $bounds.Before))
         }
     }
     # For legacy text projections the holder and reference MUST travel together.
+    $liveBox = @($live.Members.Where({$_.Identifier.ValueText -ceq $kind}))
+    $liveRef = @((Fields $live) | Where-Object Name -ceq $key)
+    if ($liveBox.Count -ne 1 -or $liveRef.Count -ne 1 -or
+        ($liveBox[0].DescendantTokens().Text -join ' ') -cne ($box.DescendantTokens().Text -join ' ') -or
+        $liveRef[0].Source -cne $owner[0].Source) { throw "$unit live K6 holder" }
+    $box = $liveBox[0]; $owner = $liveRef
     $window = if ($k6Windows.ContainsKey($unit)) {
         Get-SessionInterval $pluginTypes[$unit] $k6Windows[$unit][0] $k6Windows[$unit][1]
     } else { $box.ToString() + [char]10 + $owner[0].Source }
@@ -167,6 +206,23 @@ foreach ($unit in $plan.Keys) {
 }
 if ($before -ne 247 -or $after -ne 192 -or $liveAfter -ne 186 -or $moved -ne 64) { throw 'K6 direct instance count' }
 
+# K6's shared extractor still names two former fields. Keep its unchanged
+# selectors, binding just those inputs to the production P2 owners.
+$legacyMembers = (Get-Command Members -CommandType Function).ScriptBlock
+function Members($unit,$list) {
+    foreach ($id in $list.Split(' ')) {
+        if ($unit -ceq 'Reconnect' -and $id -ceq 'clientRecoveryApplied') {
+            $core = Get-T3Member ClientRecoveryProgressCore ClientRecoveryProgressCore
+            'private sealed class ClientRecoveryProgressCore {'
+            foreach ($slot in 'clientRecoveryApplied','Applied','AcceptJournalRestore') { (Get-T3Node $core $slot).ToString() }
+            '}'
+            Get-T3Members ClientRecoveryProgressCore 'clientRecoveryProgress clientRecoveryApplied'
+        } elseif ($unit -ceq 'SteamDirectory' -and $id -ceq 'directoryVisible') {
+            Get-T3Members SteamDirectory 'directoryBusy steamDirectoryVisibility SteamMembershipRefreshSeconds'
+            Get-T3Members SteamRoomDirectoryVisibilityCore 'SteamRoomDirectoryVisibilityCore'
+        } else { & $legacyMembers $unit $id }
+    }
+}
 $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
     Source PlayerPoseBatchWire
@@ -175,6 +231,16 @@ $probe = @(
     'public class K6Probe {'
     $projection
     Get-K6Projection
+    Get-T3Members Identity 'wireAdmission'
+    'private sealed class WireSessionAdmissionIdentityCore {'
+    $admission = Get-T3Member WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore
+    foreach ($slot in 'contentManifestRejections','protocolMismatchRejects','ContentManifestRejections','ProtocolMismatchRejects') {
+        (Get-T3Node $admission $slot).ToString()
+    }
+    '}'
+    Get-T3Members PlayerItemPoof 'PlayerItemPoofDisconnectedCountCore playerItemPoofDisconnects DiscardDisconnectedPlayerItemPoofs'
+    Get-T3Members NetworkMenuJoinViewCore 'NetworkMenuJoinViewCore'
+    Get-T3Members Menu 'networkMenuJoinView steamJoining'
 @'
     static int checks;
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }
@@ -303,7 +369,7 @@ $probe = @(
     }
     class WireSessionKey { public WireSessionKey(Guid id,uint epoch) {} }
     class Gate { public Gate Watermark { get { return this; } } public void Reset(string r,uint b,WireSessionKey s) {} }
-    int poseNamespaceResets, playerItemPoofSendNotConnected;
+    int poseNamespaceResets;
     List<int> coopSignals=new List<int>(), playerItemPoofSeen=new List<int>(), kickableKickAudioSeen=new List<int>(), playerItemPoofQueue=new List<int>();
     void ClearSuperhotClock() {} void ClearCompanionPetting() {} void ClearPlayerBurnBurst() {} void ClearPlayerCosmic() {}
     void ClearCompatPersistentVisuals() {} void ClearPlayerBattleStandard() {} void ClearPlayerRageFace() {} void ClearPlayerJetpack() {}
@@ -380,7 +446,7 @@ $probe = @(
         Check(CompleteClientRecoveryWrite(true) && CompleteClientRecoveryWrite(false) && acknowledged==1 &&
             availableClientJournal==journal && !clientRecoveryReloadRequired && lastClientJournalBytes==bytes,"single durable ack");
         Instance=this; coopLives[mySlot]=new CoopLife { identity=participantId };
-        clientRecoveryGate.StageJournal(journal); clientRecoveryGate.RequireJournalRecovery(); clientRecoveryApplied=true;
+        clientRecoveryGate.StageJournal(journal); clientRecoveryGate.RequireJournalRecovery(); clientRecoveryProgress.AcceptJournalRestore();
         peers[manualPeer]=remotePlayers[0]=new Peer { handle=manualPeer, participantId=host, originBinding=42 };
         SendClientRecoveryHandshake(); var first=last;
         Check(first.Length==124 && ClientRecoveryHandshakeMatches(first,manualPeer),"bound handshake");
@@ -487,8 +553,9 @@ $probe = @(
     Clock joinClock=new Clock();
     enum NetworkMenuView { Connecting }
     void SetNetworkMenuView(NetworkMenuView v) {}
-    bool steamJoining, connectionFromBrowser;
-    string steamJoinLobbyTarget, steamError;
+    class MainMenuFoyerController {} class dfButton {}
+    enum SteamRoomVisibility { Public, Friends }
+    string steamError;
     static class Mathf { public static float Min(float x,float y) { return Math.Min(x,y); } }
     void InstallSteamBridge() {}
     string SteamAvailabilityDetail() { return ""; }
@@ -537,4 +604,4 @@ $probe = @(
 ) -join [char]10
 Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/warn:0'
 $checks = [EtgMultiplayer.K6Probe]::Run()
-"PASS K6 direct=$before->$after live=$liveAfter delta=$($after-$before) holders=$($plan.Count) moved=$moved references=$references checks=$checks failures=0 C#5 offline; native=false"
+"PASS K6 direct=$before->$after preP2=$liveAfter physicalP2=158 delta=$($after-$before) holders=$($plan.Count) moved=$moved references=$references checks=$checks failures=0 C#5 offline; native=false"

@@ -9,6 +9,32 @@ function Resolve-EtgmSrc([string]$fileName) {
     if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
     $hits[0].FullName
 }
+# Project only exercised owner members; retain their real field state and method bodies.
+function CoreSlice($part, $type, $spec) {
+    $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot()
+    $decl = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+    if ($decl.Count -ne 1) { throw "Expected exactly one $part.$type" }
+    if (!$spec) { return $decl[0].ToString() }
+    $wanted = $spec.Split(' ')
+    $seen = @()
+    $parts = foreach ($member in $decl[0].Members) {
+        $ids = @($member.Identifier.ValueText) + @($member.Declaration.Variables.Identifier.ValueText)
+        $matched = @($wanted | Where-Object { $_ -cin $ids })
+        if ($matched.Count) { $seen += $matched; $member.ToString() }
+    }
+    foreach ($id in $wanted) { if ($id -cnotin $seen) { throw "Missing $type.$id" } }
+    "private sealed class $type {" + [Environment]::NewLine + ($parts -join [Environment]::NewLine) + [Environment]::NewLine + '}'
+}
+$cores = @(
+    CoreSlice SessionAdmissionTransitionsCore SessionAdmissionTransitionsCore
+    CoreSlice RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore
+    CoreSlice SteamBridge SteamBoundPeerHandleCore
+    CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore 'remainingHelloSeconds RequestImmediateHello'
+    CoreSlice LobbyReadinessCore LobbyReadinessCore 'lobbyFoyerMask LeaveFoyer'
+    CoreSlice ClientRecoveryProgressCore ClientRecoveryProgressCore 'clientRecoveryApplied clientRecoveryCompletedEpoch Applied ArkFactoryReset ClearInventoryPreparation RecordArkFactoryReset Retire'
+) -join [Environment]::NewLine
 $authority = Get-SessionAuthorityProjection (Split-Path -Parent (Resolve-EtgmSrc 'EtgMultiplayerSessionAuthorityCore.cs'))
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
@@ -90,15 +116,20 @@ public sealed class Stage578 {
     static Stage578 Instance;
     readonly Guid hostId = Guid.NewGuid(), participantId = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), runId = Guid.NewGuid();
     uint clientGunSoulRecoverySequence;
-    byte lobbyFoyerMask;
-    int heroSacrificeSlot, rosterRevision;
+    readonly LobbyReadinessCore lobbyReadiness = new LobbyReadinessCore();
+    readonly RosterAnnouncementLedgerCore rosterAnnouncements = new RosterAnnouncementLedgerCore();
+    readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
+    int heroSacrificeSlot;
     const float PeerTimeout = 10f;
-    float sinceLastRx, helloTimer, recoveryFlagSearchAt;
+    float sinceLastRx, recoveryFlagSearchAt;
     object recoveryFlagSearchFoyer, recoveryFlagSearchJournal, gunSoulReset;
     bool localDowned = true, localMidRunGhostWaiting = true, personalPauseActive;
     bool IsClient = true, recoveryRuntimeEnabled = true;
-    bool clientRecoveryApplied, clientHostResumeRequired, clientRecoveryInventoryPrepared, clientRecoveryArkFactoryReset;
-    bool hasRosterRevision = true, HasManualPeer = true, ghostKept, recoveryProtected, bossLease = true, mechLease = true;
+    readonly ClientRecoveryProgressCore clientRecoveryProgress = new ClientRecoveryProgressCore();
+    bool clientRecoveryApplied { get { return clientRecoveryProgress.Applied; } }
+    bool clientRecoveryArkFactoryReset { get { return clientRecoveryProgress.ArkFactoryReset; } }
+    bool clientHostResumeRequired, clientRecoveryInventoryPrepared;
+    bool HasManualPeer = true, ghostKept, recoveryProtected, bossLease = true, mechLease = true;
     ClientInventoryPreparation clientInventoryPreparation, clientInventoryPreparationInFlight;
     class ClientRecoveryHandshake {}
     FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
@@ -106,7 +137,8 @@ public sealed class Stage578 {
     Sockets steamSocketsTransport = new Sockets();
     TransportKind activeTransportKind = TransportKind.Steam;
     ulong steamSocketsBoundHost = 7UL;
-    PeerHandle manualPeer = new PeerHandle { id = 1 }, steamSocketsBoundPeer;
+    readonly SteamBoundPeerHandleCore steamBoundPeerHandle = new SteamBoundPeerHandleCore();
+    PeerHandle manualPeer = new PeerHandle { id = 1 };
     Stage578 connectionState { get { return this; } }
     void SetLinkWithError(LinkState state,string errorText){link=state;linkError=errorText;}
     void SetLink(LinkState state){link=state;}
@@ -114,7 +146,7 @@ public sealed class Stage578 {
     void SetSinceLastRx(float value){sinceLastRx=value;}
     LinkState link = LinkState.Connected;
     string linkError = "", error;
-    Guid admissionAttemptId;
+    readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
     Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
     Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
     Dictionary<int,string> lobbyNames = new Dictionary<int,string>();
@@ -125,6 +157,7 @@ public sealed class Stage578 {
     int restores, crest, shop, ark;
     Action native;
     Stage578(int floor) {
+        rosterAnnouncements.AcceptRoster();
         SeedSessionAuthority(started:true, slot:1, floor:8, epoch:3);
         Instance = this;
         GameManager.Instance = new GameManager();
@@ -197,7 +230,7 @@ public sealed class Stage578 {
         Check("rebind rejects changed transport host", !p.RebindSteamClientForReconnect(target, 7) && p.manualPeer.id == 1);
         p.steamSocketsTransport.actual = 7;
         Check("authenticated rebind preserves journal and restarts recovery",
-            p.RebindSteamClientForReconnect(target, 7) && p.manualPeer.id == 2 && p.steamSocketsBoundPeer.id == 2 &&
+            p.RebindSteamClientForReconnect(target, 7) && p.manualPeer.id == 2 && p.steamBoundPeerHandle.Matches(target) &&
             p.events.IndexOf("flush") < p.events.IndexOf("bind") && p.events.Contains("old:1") &&
             p.recoveryProtected && p.ghostKept && p.clientInventoryPreparation == null &&
             Object.ReferenceEquals(journal, p.pendingClientJournal));
@@ -260,7 +293,7 @@ public sealed class Stage578 {
 '@
 $noops = 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ClearBossRevival ClearChestRevival ClearCookieRevival ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearHeroSacrifice ClearPastScene CancelLocalClone ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation ClearPendingEnemyHits ResetLobbyReadiness' -split ' '
 $noopCode = ($noops | ForEach-Object {"void $_() {}"}) -join [char]10
-$projected = $projection.Code + [Environment]::NewLine + $authority.Members
+$projected = $cores + [Environment]::NewLine + $projection.Code + [Environment]::NewLine + $authority.Members
 $code = $fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
     [Environment]::NewLine + $authority.Core
 Add-Type -TypeDefinition $code -CompilerOptions ($projection.CompilerOptions + '/nowarn:0169,0414,0649')

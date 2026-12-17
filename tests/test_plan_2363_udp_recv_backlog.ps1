@@ -53,6 +53,8 @@ $cs = @(
         GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReceiveLatencyCore' }).ToString()
     'readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();'
     (Pump-Members MaxDatagramsPerFrame currentDatagramQueueDelay)
+    (Pump-Members PendingDatagramDelayCore)
+    (Pump-Members receivePumpBacklogPeakCore ReceivePumpBacklogPeakCore)
     (Pump-Members DeferredDatagram receivePreferDeferred)
     (Pump-Members ClearDeferredDatagrams)
     (Pump-Members InnerTypeOf)
@@ -113,7 +115,7 @@ $cs = @(
     long receiveFatal,receiveRejected,receivePhys,receiveStaged,receiveStagedFrames,packetsIn;
     long goopChunkReadFromSocket,snapReadFromSocket,goopChunkBacklogDrops,goopBaselineBacklogDrops;
     long goopOpBacklogDrops,goopChunkPumpDeferred,goopChunkHandedToPacket,pumpFramesWithLeftover;
-    long pumpLeftoverPeak,pumpLeftoverEpochPeak,goopChunkPumpLeftover;
+    long pumpLeftoverPeak,goopChunkPumpLeftover;
     bool profileEnabled;
     void ProfileDatagram(byte[] b,int o,int c,long start,long ticks){}
     void PerfFrameItem(double t){} void ProfileKernelPendingBytes(int n){}

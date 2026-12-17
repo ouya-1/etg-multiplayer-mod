@@ -30,7 +30,8 @@ function Builders($name) {
     Slice $currency 'private const byte MsgCoinSpawn =' 'private const byte CoinPhaseGrounded'
     $stamp = Source CoinNamespace $before
     if ($stamp.Contains('private static void CoinNamespaceWrite64(')) {
-        Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private ulong coinNamespace ='
+        Slice $stamp '[System.Runtime.InteropServices.StructLayout' 'private byte[] StampCoinPacket('
+        'public After() { coinNamespaceInstall.BeginClientInstall(coinNamespace); coinNamespaceInstall.ApplyPreparedClientNamespace(false); coinNamespaceInstall.EndCoinStateInstall(); coinNamespaceInstall.EndClientInstall(); }'
     }
     Slice $stamp 'private byte[] StampCoinPacket(' 'private static bool UnpackCoinPacket('
     if (!$before) {

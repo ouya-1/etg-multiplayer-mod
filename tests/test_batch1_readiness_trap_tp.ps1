@@ -36,6 +36,7 @@ public class TeleporterController {}
     )
     $extracted = (New-TestProjection -Index $index -MemberIds $ids).Code
     $policySrc = Resolve-EtgmSrc $root 'EtgMultiplayerReadinessPolicy.cs'
+    $warpSrc = Resolve-EtgmSrc $root 'EtgMultiplayerMidRunJoinWarpIntentCore.cs'
     $testCs = Join-Path $root 'tests/Batch1ReadinessTrapTpTests.cs'
     $harness = Join-Path $tmp 'Batch1Extracted.cs'
     $stub = @"
@@ -95,7 +96,9 @@ namespace EtgMultiplayer
         public LinkState link;
         public int mySlot, myFloor, lastFollowedFloor;
         public object clientLoadingFloor, currentFloorDescriptor;
-        public bool clientRecoveryRequired, clientHostResumeRequired, clientHotJoinWarpPending, localMidRunGhostWaiting;
+        private sealed class FloorDescriptor { public bool restart = false, resume = false; public int generation = 0; public byte lobbyMembers = 0; }
+        private readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
+        public bool clientRecoveryRequired, clientHostResumeRequired, localMidRunGhostWaiting;
         public bool TestExplicitFloorReady, TestFloorEstablished;
         public Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private Dictionary<BasicTrapController, object> challengeFlameTraps = new Dictionary<BasicTrapController, object>();
@@ -120,7 +123,7 @@ $extracted
 "@
     [IO.File]::WriteAllText($harness, $stub, [Text.UTF8Encoding]::new($false))
     $exe = Join-Path $tmp 'Batch1Tests.exe'
-    & $csc /nologo /langversion:5 /target:exe /out:$exe $policySrc $harness $testCs
+    & $csc /nologo /langversion:5 /target:exe /out:$exe $policySrc $warpSrc $harness $testCs
     if ($LASTEXITCODE -ne 0) { throw "CSC_FAILED: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "TEST_FAILED: $LASTEXITCODE" }

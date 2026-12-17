@@ -29,6 +29,10 @@ $cs = @(
     (Read-Unit MapTeleportRequest)
     (Read-Unit MapTeleportArrivalRules)
     (Read-Unit MapTeleportAdmissionRules)
+    foreach ($unit in 'NetworkRoomApplyLedgerCore','ChallengeSnapshotClockCore') {
+        $source = Read-Unit $unit
+        $source.Substring($source.IndexOf('namespace EtgMultiplayer'))
+    }
     $wire.Substring($wire.IndexOf('namespace EtgMultiplayer'))
     @'
 namespace HarmonyLib {
@@ -186,7 +190,9 @@ namespace EtgMultiplayer {
     (Member (Read-Unit MinimapCoopRules) 'public static bool ShouldBlockClientRemoteTeleporterByNetworkState(')
     '} public partial class EtgMultiplayerPlugin {'
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
-    (Section $rooms 'private float nextTeleporterReconcileLogAt' 'private sealed class ClientRoomClearWitness')
+    (Section $rooms 'private readonly List<Dictionary<int, int>> roomPageOffsets' 'private sealed class ClientRoomClearWitness')
+    (Member (Read-Unit NpcGunslingChallenge) 'private sealed class NpcGunslingTargetRoomCore')
+    (Member (Read-Unit ClientRoomEntryDoorStateCore) 'private sealed class ClientRoomEntryDoorStateCore')
     (Member $rooms 'private sealed class NetworkRoom')
     (Member $rooms 'private static int NetworkRoomKey(')
     (Member $rooms 'private void HandleRoomState(')
@@ -221,7 +227,8 @@ namespace EtgMultiplayer {
         readonly Dictionary<int,NetworkRoom> roomStateIncoming = new Dictionary<int,NetworkRoom>();
         readonly Dictionary<int,NetworkRoom> networkRooms = new Dictionary<int,NetworkRoom>();
         readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
-        uint latestClientRoomSequence, nextSequence;
+        readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore();
+        uint nextSequence;
         class Witness { public bool seenEnemyCount; }
         Witness GetClientRoomClearWitness(int key) { return new Witness(); }
 
@@ -229,8 +236,11 @@ namespace EtgMultiplayer {
         class NpcGunslingTask { public object king = null; }
         readonly List<NpcGunslingTask> npcGunslingTasks = new List<NpcGunslingTask>();
         readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
-        public object localNpcGunslingTarget, pendingClientRoomEntry, lastClientDoorState;
-        public uint challengeSnapshotSequence, receivedChallengeSnapshot, roomStateSequence;
+        enum GunslingChallengeType { DAISUKE_CHALLENGES }
+        class CheckGunslingChallengeComplete { public GunslingChallengeType ChallengeType = GunslingChallengeType.DAISUKE_CHALLENGES; public RoomHandler ChallengeRoom = null; }
+        readonly NpcGunslingTargetRoomCore npcGunslingTargetRoom = new NpcGunslingTargetRoomCore();
+        readonly ClientRoomEntryDoorStateCore clientRoomEntryDoors = new ClientRoomEntryDoorStateCore();
+        readonly ChallengeSnapshotClockCore challengeClock = new ChallengeSnapshotClockCore();
         public float roomStateTimer, roomObservationTimer;
         readonly List<int> roomStateSendBuffers = new List<int>(), remoteEntryDoorRevisions = new List<int>(),
             publishedRoomSignatures = new List<int>(), observedPlayerRooms = new List<int>(),

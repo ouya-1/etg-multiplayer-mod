@@ -22,6 +22,9 @@ function Piece($source, $pattern) {
 }
 function Encoder($source, $name) {
     $helper = if ($name -eq 'After') {
+        Piece (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $root 'EtgMultiplayerCoopLifeReplicationCore.cs')) '(?ms)^    internal sealed class CoopLifeReplicationCore\b.*?^    \}'
+        'readonly CoopLifeReplicationCore coopLifeReplication = new CoopLifeReplicationCore();'
+        'protected override void SeedOwner(uint value) { typeof(CoopLifeReplicationCore).GetField("coopLifeRevision", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(coopLifeReplication,value); coopLifeReplication.ResumeRescueSequence(value); }'
         Piece $source '\[StructLayout\(LayoutKind.Explicit\)\].*?(?=private byte\[\] BuildCoopLifePacket)'
     }
     $packet = Piece $source 'private byte\[\] BuildCoopLifePacket\(\).*?return packet;\s*}'
@@ -46,7 +49,9 @@ public class $name : Fixture {
 $fixture = @'
 using System;
 using System.Runtime.InteropServices;
+public struct Vector2 { public static Vector2 zero; }
 public class Fixture {
+    protected virtual void SeedOwner(uint value) { }
     protected const uint Magic = 0xfedcba98;
     protected int MaxPeers = 3, hostFloorCounter;
     protected uint coopLifeRevision, localRescueSequence;
@@ -71,6 +76,7 @@ public class Fixture {
         MaxPeers=max;
         hostFloorCounter=n;
         localRescueSequence=coopLifeRevision=unchecked((uint)n);
+        SeedOwner(unchecked((uint)n));
         coopChestMode=n<0; settlementFinalized=n==0; settlementPending=n>0;
         for(int i=0;i<5;i++) {
             CoopLife l=lives[i]=new CoopLife();

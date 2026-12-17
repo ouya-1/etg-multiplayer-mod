@@ -26,7 +26,7 @@ $domains = [ordered]@{
 }
 $members = [hashtable]::new([StringComparer]::Ordinal)
 $owner = [hashtable]::new([StringComparer]::Ordinal)
-foreach ($unit in (@($domains.Keys) + @('ModEnemyLifecycle','ModSessionFloorBridge','PlayerPresentation','Identity','Session'))) {
+foreach ($unit in (@($domains.Keys) + @('ModEnemyLifecycle','ModSessionFloorBridge','PlayerPresentation','Identity','Session','CoopRecoveryInteractionCore'))) {
     $types = @((Parse-Unit $unit).Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
         ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
     $extract = $unit -in 'ModReplicaPlayback','ModPresentationUi'
@@ -70,12 +70,24 @@ function Check-Order($name, [string[]]$steps) {
         $offset = $next + $step.Length
     }
 }
+# Expand the state-writing calls in the order checks. A call to an empty or
+# conditional replacement is not equivalent to the original direct write.
+function Check-OwnerBody($unit,$name,$tokens) {
+    $nodes = @((Parse-Unit $unit).DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($nodes.Count -ne 1 -or (($nodes[0].Body.DescendantTokens() | ForEach-Object Text) -join '') -cne $tokens) {
+        throw "Unexpected writer: $unit.$name"
+    }
+}
+Check-OwnerBody WireSessionAdmissionIdentityCore Leave '{wireSessionId=Guid.Empty;}'
+Check-OwnerBody RunIdentityHelloStateCore LeaveRun '{activeGameplayRun=Guid.Empty;}'
+Check-OwnerBody SessionFloorFollowStateCore CancelPendingLoads '{pendingStartSeen=false;followLoadTimer=startLoadTimer=-1f;}'
 Check-Order MaterializeEnemySpawn 'BindEnemyState(id,st);','ApplyEnemyTerminal(st,0L);','ApplyPendingEnemyHealth','ApplyPendingEnemyChildAnim(id,st.actor);','ApplyPendingEnemyChildAnimation','ApplyPendingEnemyPoseAfterSpawn','ApplyEnemyVisibility','if(!st.clientTerminal)ConfigureEnemyHitCollider(st);','RestoreReplicaNativeVisuals','ApplyEnemyVisibility'
 Check-Order TickEnemySync 'BroadcastEnemySnap();','TickEnemyChildAnim();','TickEnemyChildAnimation();','TickPendingEnemyChildAnim(dt);','DrainPendingEnemySpawns();','TickEnemyGhosts(dt);','TickEnemyDeathPresentations();'
 Check-Order TickEnemyGhosts 'ApplyEnemyPresence(st);','st.actor.transform.position=target;','body.Reinitialize();','spr.FlipX=st.flip;','ApplyEnemyBodyFrame(kv.Key,st,spr);','ApplyEnemyVisibility(st);','MeasureReplicaPresentation(spr,st);','TickReplicaBodyParts();','RemoveEnemyState'
 Check-Order HandleEnemyRemove 'ApplyEnemyTerminal(state,terminalStarted);','st.actor.transform.position=st.net;','RememberDeadEnemyGuid','BuryEnemyId'
 Check-Order ClearEnemies 'DropAllReplicaBodyParts();','ClearEnemyStates();','finalizedHostDeaths.Clear();','ClearEnemyChildPoseState();','ResetEnemyHealthState();','ResetEnemyChildAnimState();','ResetEnemyChildAnimationState();'
-Check-Order ResetLocalSessionState 'peerFloorMismatchSince.Clear();','RetireSessionRecovery();','ResetCombatSession();','ClearEnemies();','ResetFloorDescriptors();','ClearPeerState();','ClearManualPeer();','wireSessionId=Guid.Empty;','ResetIdentityAnnouncements();','sessionAuthority.LeaveSessionFlags();','runId=Guid.Empty;','ResetHeartStorageSession();','RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','followLoadTimer=startLoadTimer=-1f;','sessionAuthority.ReleaseSlot();','connectionState.SetSinceLastRx(999f);'
+Check-Order ResetLocalSessionState 'peerFloorMismatchSince.Clear();','RetireSessionRecovery();','ResetCombatSession();','ClearEnemies();','ResetFloorDescriptors();','ClearPeerState();','ClearManualPeer();','wireAdmission.Leave();','ResetIdentityAnnouncements();','sessionAuthority.LeaveSessionFlags();','runIdentityHello.LeaveRun();','ResetHeartStorageSession();','RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','sessionFloorFollow.CancelPendingLoads();','sessionAuthority.ReleaseSlot();','connectionState.SetSinceLastRx(999f);'
 Check-Order TickGhosts 'ReleasePresentation(p.assignedSlot);','DestroyShadowPeer','DrawSmoothing.Clear','UnityEngine.Object.Destroy(go);','MakeGhost(p);','p.playoutHistory.Sample','if(!played)','InterpEntityHistory','go.transform.position=target;','DriveGhostAnimation','UpdateRemoteGunVisual','TickShadowPlayer','TickPresentation(dt);','TickMinimapMarkers(dt);','TickGhostCorpses();','ghosts.Remove(dead[i]);','ReleasePresentation(orphanSlot);','PruneRemoteGunVisuals();'
 Check-Order TickPresentation 'mismatchNow<GhostFloorMismatchGraceSeconds','SetPresentationReason(state,PresLink,!alive,poseRevision);','hiddenFor<HideGraceSeconds'
 Check-Order ClearGhosts 'DrawSmoothing.ClearAll();','ClearShadowPlayers();','ClearGhostShots();','ReleasePresentation(PeerSlotForKey(kv.Key));','UnityEngine.Object.Destroy(kv.Value);','ghosts.Clear();','ghostCostumes.Clear();','DisposeAllRemoteGunVisuals','ReleaseMinimapMarkers();','ClearGhostCorpses();','peerFloorMismatchSince.Clear();','ReleaseAllScarfMesh();','ClearPlayerCheeseGhosts();','ClearPlayerCardboardGhosts();'
@@ -114,9 +126,9 @@ function Gate($method, $names) {
 }
 
 $code = @(
-    'using System.Runtime.InteropServices; using System.Text;'
+    'using System.Runtime.InteropServices; using System.Text; using System.Net;'
     $probe
-    foreach ($unit in 'ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire','SampleHistory','EnemyChildAnimWire') {
+    foreach ($unit in 'ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire','SampleHistory','EnemyChildAnimWire','LobbyPanelInputSessionCore') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     'namespace EtgMultiplayer {'
@@ -129,7 +141,7 @@ $code = @(
     'return alive; } bool LinkVisible(Peer peer) {'
     Gate TickPresentation 'sameFloorNow','mismatchNow','alive'
     'return alive; }'
-    Project 'panelOpen panelEscapeConsumedFrame NetworkPanelInputSource panelInputLockedPlayer TryGetBraveInput SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape'
+    Project 'panelOpen coopRecoveryInteraction CoopRecoveryInteractionCore lobbyPanelInput NetworkPanelInputSource panelInputLockedPlayer TryGetBraveInput SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape'
     Project 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback FindOwnWindowHandle WindowLookup'
     Project 'ReplicaTimingState replicaTimingState IsEnemySampleNewer enemyStates PendingEnemyChildAnim TrackHostEnemyChild IsReplicaLoopSectionStartValid'
     foreach ($key in ($members.Keys | Where-Object { $_ -cmatch 'EnemyChildAnim(?!at)|^enemyChildAnim|^hostEnemyChildAnim' } | Sort-Object)) {
@@ -282,7 +294,7 @@ $code = @(
     static class Input { public static bool GetKeyDown(KeyCode key) { return true; } }
     int nativeRebindTarget;
     void Panel() {
-        trace=""; panelOpen=true;
+        trace=""; coopRecoveryInteraction.OpenNetworkPanel();
         var gm=GameManager.Instance;
         gm.PrimaryPlayer=new PlayerController();
         SyncNetworkPanelInputLock(); SyncNetworkPanelInputLock();

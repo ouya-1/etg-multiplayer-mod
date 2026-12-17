@@ -26,6 +26,10 @@ function Fixture($name) {
         switch ($part) {
             Clover {
                 $clover = Extract $source 'byte\[\] packet = new byte\[12\];.*?(?=\n            SendWorldPacket)'
+                $seqInput = if ($name -eq 'Before') { 'cloverReportSequence' } else {
+                    if ($source -notmatch 'uint sequence = cloverGenerationReport\.BeginReport\(\);\s*byte\[\] packet = new byte\[12\];') {throw 'Clover report input'}
+                    'sequence'
+                }
                 $msg = Extract $source 'private const byte MsgCloverReport = .*?;'
             }
             SellPresentation {
@@ -51,7 +55,7 @@ public class $name {
     const uint Magic=WireProtocol.Magic;
     uint hashValue;
     uint LocalLayoutHash(){ return hashValue; }
-    public byte[] Clover(uint cloverReportSequence, byte held){
+    public byte[] Clover(uint $seqInput, byte held){
         $clover
         return packet;
     }

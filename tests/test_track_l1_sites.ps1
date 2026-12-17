@@ -75,8 +75,8 @@ $d = Resolve-CurrentSource 'EtgMultiplayerDungeonLayout.cs'
 $g = Resolve-CurrentSource 'EtgMultiplayerGenerationAuthority.cs'
 $df = @($fields | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -ceq $d })
 $gf = @($fields | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -ceq $g })
-if (($df.Name -join ',') -cne 'hostDungeonLayout,hostLayoutStamp,dungeonLayoutsCaptured,dungeonLayoutsReplayed' -or
-    $gf.Count -ne 24 -or $gf.Name -cnotcontains 'generationAuthorityTailState' -or
+if (($df.Name -join ',') -cne 'hostLayoutSnapshot,hostLayoutStamp,dungeonLayoutsCaptured,dungeonLayoutsReplayed' -or
+    $gf.Name -cnotcontains 'generationAssemblyWindow' -or $gf.Count -ne 21 -or $gf.Name -cnotcontains 'generationAuthorityTailState' -or
     $gf.Name -cnotcontains 'generationWait') { throw 'Layout or authority fields changed' }
 $wait = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerGenerationWaitCore'
 $initializers = foreach ($name in $storage) {
@@ -119,9 +119,9 @@ function Method($name) {
 $record = Method RecordDungeonLayout
 $clear = Method ClearGenAuthority
 $publish = Method CaptureHostGenAuthoritySnapshot
-if (!($record -replace '\s','').Contains('hostDungeonLayout=snapshot;hostLayoutStamp.Capture(floor.generation,floor.epoch,floor.seed);dungeonLayoutsCaptured++;') -or
-    !($clear -replace '\s','').Contains('hostDungeonLayout=null;hostLayoutStamp.Reset();') -or
-    !($publish -replace '\s','').Contains('if(hostDungeonLayout==null||hostLayoutStamp.Floor!=floor||hostLayoutStamp.Epoch!=sessionEpoch||currentFloorDescriptor==null||hostLayoutStamp.Seed!=currentFloorDescriptor.seed)')) { throw 'Stamp operation order' }
+if (!($record -replace '\s','').Contains('hostLayoutSnapshot.VerifyAndCapture(snapshot,check,floor,flow);hostLayoutStamp.Capture(floor.generation,floor.epoch,floor.seed);dungeonLayoutsCaptured++;') -or
+    !($clear -replace '\s','').Contains('hostLayoutSnapshot.Clear();hostLayoutStamp.Reset();') -or
+    !($publish -replace '\s','').Contains('if(!hostLayoutSnapshot.HasSnapshot||hostLayoutStamp.Floor!=floor||hostLayoutStamp.Epoch!=sessionEpoch||currentFloorDescriptor==null||hostLayoutStamp.Seed!=currentFloorDescriptor.seed)')) { throw 'Stamp operation order' }
 $equal = Get-TestMember -Index $index -TypeName EtgMultiplayer.DungeonLayoutCodec -Kind Method -Name EqualBytes
 
 # Use the real plugin methods, including the coroutine, byte comparison, publication codec and clear.
@@ -184,6 +184,10 @@ namespace EtgMultiplayer {
     public class EtgMultiplayerPlugin {
         $(($declarations -join [Environment]::NewLine))
         $((Get-TestMember -Index $index -Id "T:$plugin.GenerationAuthorityTailState").Source)
+        $((Get-TestMember -Index $index -Id "T:$plugin.GenerationAssemblyWindowCore").Source)
+        $((Get-TestMember -Index $index -Id "T:$plugin.HostDungeonLayoutSnapshotCore").Source)
+        $((Get-TestMember -Index $index -Id "T:$plugin.GenerationSpiceStageCore").Source)
+        $((Get-TestMember -Index $index -Id "F:$plugin.generationSpice").Source)
         $((Get-TestMember -Index $index -Id "F:$plugin.DungeonLayoutKey").Source)
         $((Get-TestMember -Index $index -Id "F:$plugin.GenerationSpiceKey").Source)
         $(Method OwnsDungeonLayout)
@@ -195,7 +199,7 @@ namespace EtgMultiplayer {
         $(Method DecodeGenAuthoritySnapshot)
         bool sessionStarted = true;
         uint sessionEpoch = 8u;
-        int generationSpiceStage = 2;
+        public EtgMultiplayerPlugin() { generationSpice.CaptureHost(2); }
         FloorDescriptor currentFloorDescriptor = new FloorDescriptor();
         LoopDungeonGenerator generator = new LoopDungeonGenerator();
         string lastLog;
@@ -209,9 +213,8 @@ namespace EtgMultiplayer {
             Check(hostLayoutStamp.Floor == floor && hostLayoutStamp.Epoch == epoch && hostLayoutStamp.Seed == seed
                 && dungeonLayoutsCaptured == count && dungeonLayoutsReplayed == 0, "Unexpected stamp or counters");
         }
-        void Assemble() {
-            hostAssemblyReads = new Dictionary<string,string> { { "saved", "frozen" } };
-            hostAssemblyReadsFloor = 4;
+        void Assemble(int floor = 4) {
+            generationAssemblyWindow.FreezeHostReads(new Dictionary<string,string> { { "saved", "frozen" } }, floor);
         }
         void Reject(int floor, string stage) {
             byte[] prior = hostGenAuthorityBytes;
@@ -222,10 +225,12 @@ namespace EtgMultiplayer {
         void Publish() {
             CaptureHostGenAuthoritySnapshot(4, new Dictionary<string,string> { { "saved", "late" } }, null);
             Dictionary<string,string> decoded = new Dictionary<string,string>();
+            Dictionary<string,string> retained = new Dictionary<string,string>();
+            generationAssemblyWindow.CopyHostReadsTo(retained);
             Check(hostGenAuthorityBytes != null && hostGenAuthorityEpoch == sessionEpoch && hostGenAuthorityFloor == 4
                 && DecodeGenAuthoritySnapshot(Encoding.UTF8.GetString(hostGenAuthorityBytes), decoded) == 3
-                && decoded["DL:1"] == Convert.ToBase64String(hostDungeonLayout) && decoded["saved"] == "frozen"
-                && decoded["P:Spice"] == "2" && !hostAssemblyReads.ContainsKey("DL:1"), "Publication");
+                && decoded["DL:1"] == Convert.ToBase64String(generator.DeferredGeneratedData.bytes) && decoded["saved"] == "frozen"
+                && decoded["P:Spice"] == "2" && generationAssemblyWindow.HostReadCount == 1 && !retained.ContainsKey("DL:1") && retained["saved"] == "frozen", "Publication");
         }
         IEnumerator Start() {
             IEnumerator it = RecordDungeonLayout(generator, new int[] { 42 }).GetEnumerator();
@@ -238,7 +243,7 @@ namespace EtgMultiplayer {
             Assemble();
             IEnumerator it = Start();
             currentFloorDescriptor = new FloorDescriptor();
-            Check(!it.MoveNext() && hostDungeonLayout == null, "Stale descriptor");
+            Check(!it.MoveNext() && !hostLayoutSnapshot.HasSnapshot, "Stale descriptor");
             Reject(4, missing);
             it = Start();
             sessionStarted = false;
@@ -248,20 +253,24 @@ namespace EtgMultiplayer {
             DungeonLayoutCodec.corrupt = true;
             bool failed = false;
             try { Start().MoveNext(); } catch (InvalidDataException) { failed = true; }
-            Check(failed && hostDungeonLayout == null, "Roundtrip rejection");
+            Check(failed && !hostLayoutSnapshot.HasSnapshot, "Roundtrip rejection");
             Stamp(-1, 0, 0, 0);
             Reject(4, missing);
 
             DungeonLayoutCodec.corrupt = false;
-            Check(!Start().MoveNext() && hostDungeonLayout == generator.DeferredGeneratedData.bytes, "Capture");
+            Check(!Start().MoveNext() && hostLayoutSnapshot.HasSnapshot &&
+                hostLayoutSnapshot.EncodeForPublication() == Convert.ToBase64String(generator.DeferredGeneratedData.bytes), "Capture");
             Stamp(4, 8, -11, 1);
-            byte[] saved = hostDungeonLayout;
-            hostDungeonLayout = null;
+            byte[] saved = Convert.FromBase64String(hostLayoutSnapshot.EncodeForPublication());
+            byte original = generator.DeferredGeneratedData.bytes[0]; generator.DeferredGeneratedData.bytes[0] ^= 1;
+            Check(hostLayoutSnapshot.EncodeForPublication() == Convert.ToBase64String(saved), "Verified snapshot does not alias generator buffer");
+            generator.DeferredGeneratedData.bytes[0] = original;
+            hostLayoutSnapshot.Clear();
             Reject(4, missing);
-            hostDungeonLayout = saved;
-            hostAssemblyReadsFloor = 5;
+            hostLayoutSnapshot.VerifyAndCapture(saved, DungeonLayoutCodec.Decode(saved,8,4,-11,"Keep",false), currentFloorDescriptor, "flow");
+            Assemble(5);
             Reject(5, missing);
-            hostAssemblyReadsFloor = 4;
+            Assemble();
             sessionEpoch++;
             Reject(4, missing);
             sessionEpoch--;
@@ -271,12 +280,11 @@ namespace EtgMultiplayer {
             currentFloorDescriptor.seed++;
             Reject(4, missing);
             currentFloorDescriptor.seed--;
-            hostAssemblyReads = null;
+            generationAssemblyWindow.Reset();
+            Reject(4, "GENAUTH");
+            Assemble(3);
             Reject(4, "GENAUTH");
             Assemble();
-            hostAssemblyReadsFloor = 3;
-            Reject(4, "GENAUTH");
-            hostAssemblyReadsFloor = 4;
             Publish();
 
             sessionEpoch = currentFloorDescriptor.epoch = 9;
@@ -295,7 +303,8 @@ namespace EtgMultiplayer {
                 ClearGenAuthority();
                 Check(generationWait.Elapsed(13f) == 13f, "Wait start reset");
                 Stamp(-1, 0, 0, 2);
-                Check(hostDungeonLayout == null && hostGenAuthorityBytes == null && hostAssemblyReads == null, "Clear");
+                Check(!hostLayoutSnapshot.HasSnapshot && hostGenAuthorityBytes == null && !generationAssemblyWindow.HasHostReadsFor(4)
+                    && typeof(GenerationAssemblyWindowCore).GetField("hostAssemblyReads",BindingFlags.Instance | BindingFlags.NonPublic).GetValue(generationAssemblyWindow) == null, "Clear");
                 Reject(4, missing);
                 other.Stamp(4, 8, -11, 1);
             }
@@ -309,4 +318,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS L1: sources=$($index.Sources.Count) layout=6->4 authority=25->24 initializers=1 runtimeWrites=$($sites.Count) externalWrites=0 staleNames=0 controls=$($negative.Count) checks=$checks C#5"
+"PASS L1: sources=$($index.Sources.Count) layout=6->4 authority=25->24(L1),21(P2) initializers=1 runtimeWrites=$($sites.Count) externalWrites=0 staleNames=0 controls=$($negative.Count) checks=$checks C#5"

@@ -23,7 +23,7 @@ $index = New-TestInputIndex -SourceFiles @(foreach ($row in $cases) {
     $found[0].FullName
 })
 $parts = [Collections.Generic.List[string]]::new()
-$before = $after = $moved = 0
+$before = $after = $moved = $physicalAfter = 0
 foreach ($row in $cases) {
     $name,$old,$count,$extract = $row
     $state = $name + 'State'
@@ -42,6 +42,20 @@ foreach ($row in $cases) {
     $refs = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
     $n = @($box.Members.Declaration.Variables).Count
     $left = @($direct.Declaration.Variables).Count
+    $physicalAfter += $left
+    # Expand the verified receipt owner only for the original I6 count.
+    if ($name -ceq 'GoopBaseline') {
+        $receipt = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerGoopBaselineReceiptCore.cs')
+        if ($receipt.Count -ne 1 -or @($direct.Where({$_.ToString() -ceq 'private readonly GoopBaselineReceiptCore baselineReceipts = new GoopBaselineReceiptCore();'})).Count -ne 1) {
+            throw 'Goop receipt owner'
+        }
+        $rtree = (New-TestInputIndex -SourceFiles @($receipt[0].FullName)).Compilation.SyntaxTrees[0]
+        $rtype = $rtree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'GoopBaselineReceiptCore' }
+        $rfields = @($rtype.Members.Where({$_.Kind().ToString() -eq 'FieldDeclaration'}))
+        if ((($rfields | ForEach-Object ToString) -join '|') -cne
+            'private uint hostGoopBaselineId;|private uint clientGoopBaselineNewestId;|private AppliedReceipt? goopBaselineAppliedReceipt;') { throw 'Goop receipt storage' }
+        $left += $rfields.Count - 1
+    }
     if ($refs.Count -ne 1 -or $refs[0].ToString() -cne "private readonly $state $owner = new $state();" -or
         $n -ne $count -or $left -ne ($old - $n + 1)) { throw "$state shape or count" }
     $parts.Add($box.ToString())
@@ -85,7 +99,7 @@ foreach ($row in $cases) {
     $before += $old
     $after += $left
     $moved += $n
-    "$name direct $old -> $left (moved $n)"
+    "$name historical direct $old -> $left (moved $n)"
 }
 if ($before - $after -ne 129 -or $moved -ne 139) { throw 'I6 totals' }
 
@@ -273,4 +287,4 @@ public sealed class TrackI6Check {
 '@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
 [TrackI6Check]::Run()
-"PASS I6 C#5: direct $before -> $after, moved $moved, net $($before-$after); Goop anchors, defaults, isolation, repeated cleanup."
+"PASS I6 C#5: historical direct $before -> $after, moved $moved, net $($before-$after); physical after P2=$physicalAfter; Goop anchors, defaults, isolation, repeated cleanup."

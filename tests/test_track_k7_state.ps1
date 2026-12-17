@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $plugins = @{}
+$physicalAfter = 0
 $source = @{}
 $counterType = 'EtgMultiplayerRoomVisibilityCountersCore'
 $counterSource = [IO.File]::ReadAllText((Join-Path $root "src/Diagnostics/$counterType.cs"))
@@ -39,6 +40,16 @@ function Check-State($domain, $name, $before, $after, $moved) {
     $plugins[$name] = Plugin $source[$name]
     $old = @(Fields (Plugin ($baseline -join [char]10)))
     $direct = @(Fields $plugins[$name])
+    $script:physicalAfter += $direct.Count
+    if ($name -ceq 'AuthoredAudioCapture') {
+        $post = @($plugins[$name].Members.Where({$_.Identifier.ValueText -ceq 'AuthoredAudioPostScopeCore'}))
+        $postRef = @($direct | Where-Object Name -ceq 'authoredAudioPostScope')
+        if ($post.Count -ne 1 -or $postRef.Count -ne 1 -or $postRef[0].Mods -cne 'private readonly' -or
+            $postRef[0].Init -cne '= new AuthoredAudioPostScopeCore()') { throw 'P2 audio post owner' }
+        $postFields = @(Fields $post[0])
+        if (($postFields.Name -join ' ') -cne 'authoredAudioPostsInFlight authoredAudioSequence authoredAudioUplinkBinding') { throw 'P2 audio post storage' }
+        $direct = @(foreach ($f in $direct) { if ($f.Name -ceq $postRef[0].Name) { $postFields } else { $f } })
+    }
     if ($name -ceq 'RoomVisibilityDiagnostics') {
         # M6: expand just the final owner back to its four real declarations for
         # K7's 12 -> 6 comparison. Keep the actual owner and Tick in the executable.
@@ -111,7 +122,16 @@ function Methods($name, [string[]]$names) {
     }
 }
 
+function Audio-Owner($file, $core, $ref) {
+    $partial = Plugin ([IO.File]::ReadAllText((Join-Path $root $file)))
+    $type = @($partial.Members.Where({$_.Kind().ToString() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq $core}))
+    $field = @($partial.Members.Where({$_.Kind().ToString() -eq 'FieldDeclaration' -and $_.ToString() -ceq "private readonly $core $ref = new $core();"}))
+    if ($type.Count -ne 1 -or $field.Count -ne 1) { throw "Expected one real $core and its holder" }
+    $type[0].ToString(); $field[0].ToString()
+}
 $product = @(
+    Audio-Owner 'src/Networking/EtgMultiplayerAuthoredAudioTransport.cs' 'AuthoredAudioBaselineDebtCore' 'authoredAudioBaselineDebt'
+    Audio-Owner 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerAllocAttribution.cs' 'AuthoredAudioHookSampleCore' 'authoredAudioHookSample'
     $plugins.TickSections.Members.ToString()
     Slice RoomVisibilityDiagnostics 'private static FieldInfo nativeCurrentlyVisible;' 'private void InitRoomVisibilityDiagnostics('
     Slice RoomVisibilityDiagnostics 'internal static Action RoomVisibilityRecordFault;' 'private string DescribeLocalFootprint('
@@ -253,7 +273,7 @@ public partial class EtgMultiplayerPlugin
     void PruneAuthoredAudioLeaseIdentities() {}
     Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
     Inbox authoredAudioInbox = new Inbox();
-    bool authoredAudioDeliveryNeedsBaseline;
+
     bool EnsureAuthoredAudioDeliveryScope() { return true; }
     int ReinforcementAudioDisposition(AuthoredAudioDeliveryWire.Frame f) { return 0; }
     List<int> bossIntroPhaseSeen = new List<int>();
@@ -522,7 +542,7 @@ try {
     $env:ETGM_TICK_DETAIL_LINES = '400'
     Add-Type -TypeDefinition ($cs.Replace('__PRODUCT__',$product) + [Environment]::NewLine + $counterSource) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
     $checks = [EtgMultiplayerPlugin]::Run()
-    Write-Host "PASS K7: 7 holders; 50 moved; 108 -> 65 direct (-43); $checks runtime checks; warmed 10000 Tick+WorldTick pairs: 0 B"
+    Write-Host "PASS K7: 7 holders; 50 moved; 108 -> 65 historical direct (-43); physical after P2=$physicalAfter; $checks runtime checks; warmed 10000 Tick+WorldTick pairs: 0 B"
 } finally {
     $env:ETGM_TICK_WORLD,$env:ETGM_TICK_ALLOC,$env:ETGM_TICK_DETAIL_LINES = $oldWorld,$oldAlloc,$oldDetail
 }

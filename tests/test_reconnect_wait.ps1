@@ -204,14 +204,16 @@ $index = New-TestInputIndex -VirtualSource @(
 )
 
 $fields = @(
-    'PeerTimeout FloorLoadPeerTimeout MsgRoster rosterRevision lastRosterRevision lastRosterEpoch hasRosterRevision'
-    'leavingSession pendingStartSeen followLoadTimer slotLabels Magic MaxPeers PacketSize MsgHeartbeat'
+    'PeerTimeout FloorLoadPeerTimeout MsgRoster rosterAnnouncements lastRosterRevision lastRosterEpoch'
+    'leavingSession sessionFloorFollow slotLabels Magic MaxPeers PacketSize MsgHeartbeat noticeClickBlockClock'
     'HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval'
     'heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs reconnectWait'
     'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt RecoveryPersistSeconds'
     'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked midRunHydrateLockedPlayer MidRunHydrateInput'
-    'localGhostSpeed ghostExploredRooms coopLives coopLifeSendTimer coopLifeRevision receivedCoopLifeRevision hasCoopLifeRevision'
-    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState activeFloorDifficultyRules'
+    'localRecoveryVitals ghostExploredRooms coopLives receivedCoopLifeRevision hasCoopLifeRevision'
+    'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState runFloorDifficulty'
+    'sessionAdmission heartbeatIdentity identityAnnouncementSequenceCore midRunGhostWait midRunJoinWarpIntent terminalReplaySettlement settlementDisplay'
+    'coopRecoveryInteraction heroSacrificeFlow cookieRevivalLease chestRevivalContext bossRevivalInvocation MsgPlayerState'
     'MsgCoopLife CoopLifeRecordSize RecoverySeconds'
     'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
     'LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering'
@@ -226,11 +228,34 @@ $methods = @(
     'SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart SetLocalAliveAndClearRecoveryStart'
     'GetActiveFloorPlayerCount GetActiveFloorDifficultyRules'
 ) -split ' '
+$legacyLife = $LifecycleRevision -and [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId(
+    "F:$type.coopLifeRevision", $index.Compilation).Length
+$scalarLife = $LifecycleRevision -and [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId(
+    "F:$type.localDowned", $index.Compilation).Length
 $ids = @(
-    foreach ($field in $fields) { "F:$type.$field" }
+    foreach ($field in $fields) {
+        if ($scalarLife -and $field -ceq 'LifeReasonMidRunWait' -and
+            ![Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$type.$field",$index.Compilation).Length) { continue }
+        "F:$type.$field"
+    }
+    foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules') { "P:$type.$alias" }
+    foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','IdentityAnnouncementSequenceCore','MidRunGhostWaitFlagCore','MidRunJoinWarpIntentCore',
+        'TerminalReplaySettlementCore','SettlementDisplayStateCore','CoopRecoveryInteractionCore','HeroSacrificeFlowCore',
+        'FriendshipCookieRevivalLeaseCore','CoopChestRevivalContextCore','BossRevivalInvocationCore') { "T:$type.$ownerType" }
+    foreach ($alias in 'localSessionLeftNatively','lastSentIdentity','localMidRunGhostWaiting') { "P:$type.$alias" }
+    if (!$legacyLife) {
+        foreach ($alias in 'terminalSettlementPhase','settlementPending','settlementFinalized',
+        'settlementVisible','nativeDeathPageOwnsSettlement','finalSettlementPacket','panelOpen','heroSacrificePlayer','heroSacrificeRoutine',
+        'localHeroFinished','cookieRevivingPlayer','cookieRevival','chestRevivingPlayer','chestRevival','bossRevivingPlayer','bossRevival','coopChestMode') { "P:$type.$alias" }
+    }
+    "T:$type.LocalRecoveryVitalsCore"
+    "T:$type.FloorWindowState"
+    "T:$type.NoticeClickBlockClockCore"
+    if ($legacyLife) {
+        "F:$type.coopLifeRevision"; "F:$type.coopLifeSendTimer"
+    } else { "F:$type.coopLifeReplication"; "P:$type.localDownAnchor" }
     # A historical lifecycle overlay can still supply the original scalar fields.
-    if ($LifecycleRevision -and [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId(
-        "F:$type.localDowned", $index.Compilation).Length) {
+    if ($scalarLife) {
         "F:$type.localDowned"
         "F:$type.localLifePhase"
         "F:$type.localRecoveryStart"
@@ -245,15 +270,26 @@ $ids = @(
     "T:$type.ReconnectWait"
     "T:$type.SessionWireBits"
     "T:$type.CoopLife"
-    "T:$type.LifecycleWord"
-    "P:$type.RescueDuration"
+    if (!$scalarLife -or [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("T:$type.LifecycleWord",$index.Compilation).Length) {
+        "T:$type.LifecycleWord"
+    }
+    if ($scalarLife -and [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("F:$type.RescueDuration",$index.Compilation).Length) {
+        "F:$type.RescueDuration"
+    } else { "P:$type.RescueDuration" }
     foreach ($method in $methods) {
+        if ($scalarLife -and $method -cin 'SetLocalDowned','SetLocalLifePhase','SetLocalRecoveryStart','SetLocalAliveAndClearRecoveryStart') { continue }
         (Get-TestMember -Index $index -TypeName $type -Kind Method -Name $method).Id
     }
 )
 $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;' -MemberIds @(
     'T:EtgMultiplayer.EtgMultiplayerLocalLifeState'
     'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore'
+    'T:EtgMultiplayer.RosterAnnouncementLedgerCore'
+    'T:EtgMultiplayer.SessionFloorFollowStateCore'
+    'T:EtgMultiplayer.SessionAdmissionTransitionsCore'
+    'T:EtgMultiplayer.ScopedNativeIterator`1'
+    'T:EtgMultiplayer.CoopLifeReplicationCore'
+    'T:EtgMultiplayer.RunFloorDifficultySelectionCore'
     'T:EtgMultiplayer.LinkState'
     'T:EtgMultiplayer.ProjectileWire'
     'T:EtgMultiplayer.ReadinessPolicy'
@@ -270,8 +306,9 @@ $product = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator
 $adapters = @'
 private EtgMultiplayerPlugin()
 {
-    activeFloorDifficultyRules = RunDifficultyRules.CreateNormal();
-    activeFloorDifficultyRules.ActiveFloorPlayerCount = MaxPeers + 1;
+    var rules = RunDifficultyRules.CreateNormal();
+    rules.ActiveFloorPlayerCount = MaxPeers + 1;
+    runFloorDifficulty.ApplyAuthoritativeFloor(rules,true);
 }
 private void RestoreCoopPlayer(bool heal, bool fieldRescue)
 {
@@ -279,6 +316,7 @@ private void RestoreCoopPlayer(bool heal, bool fieldRescue)
     RestoreCoopPlayer(heal);
 }
 private partial class Peer { public Guid incarnationId; }
+private sealed class FloorDescriptor { public int generation,lobbyMembers; public bool restart,resume; }
 private void RetireCoinAnnounceWindow(Guid participant, Guid incarnation) {}
 private void FlushRelayedPlayerPoseBatches() {}
 private static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }
@@ -296,11 +334,49 @@ private partial class GameManager
     public CameraController MainCameraController { get { throw UnexpectedMidRunJoin(); } }
 }
 private class CameraController { public void ForceToPlayerPosition(PlayerController p) { throw UnexpectedMidRunJoin(); } }
-private float ComputeLocalGhostSpeed(PlayerController p) { throw UnexpectedMidRunJoin(); }
+private static float ResolveValidGhostSpeed(float speed,PlayerController p) { throw UnexpectedMidRunJoin(); }
+private static float ComputeLocalGhostSpeed(PlayerController p) { throw UnexpectedMidRunJoin(); }
 private void ShowGhostRoom(RoomHandler room, PlayerController p, bool restoring) { throw UnexpectedMidRunJoin(); }
 '@
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectWaitTests.cs'))
 $fixture = $fixture -creplace '\bclass (Peer|PlayerController|GameManager)\b', 'partial class $1'
+# Keep the original scenario and its negative native doubles. Read their state
+# through the same owners the extracted production methods now write.
+$fixture = $fixture.Replace('using System;', 'using System; using System.Collections;').
+    Replace('rosterRevision++;','rosterAnnouncements.AdvanceMembershipRevision();').
+    Replace('mySlot,lastSentIdentity=255,lobbyLoadMembers','mySlot,lobbyLoadMembers').
+    Replace('identityAnnouncementSequence,sessionEpoch','sessionEpoch').
+    Replace('clientHostResumeRequired,localSessionLeftNatively,pendingFoyerRestart','clientHostResumeRequired,pendingFoyerRestart').
+    Replace('private float noticeClickBlockUntil,peerAnnounceTimer;', '').
+    Replace('private bool reopenNetworkMenuAfterLeave;', '').
+    Replace('localSessionLeftNatively=true;', 'sessionFloorFollow.SilenceNativeLeave();').
+    Replace('private bool localMidRunGhostWaiting,clientHotJoinWarpPending;', 'private bool clientHotJoinWarpPending { get { return midRunJoinWarpIntent.Pending; } }')
+$fixture = $fixture -creplace 'private object (RunHeroSacrifice|RunCookieRevival|RunChestRevival|RunBossRevival)\(', 'private IEnumerator $1('
+if ($legacyLife) {
+    # Current host-directed input shares the old lifecycle's down anchor; both see the same object.
+    $adapters += 'private readonly CoopLifeReplicationCore coopLifeReplication = new CoopLifeReplicationCore();'
+    $fixture = $fixture.Replace('private Vector2 localDownAnchor;', 'private Vector2 localDownAnchor { get { return coopLifeReplication.DownAnchor; } set { coopLifeReplication.AnchorDownedPlayerAt(value); } }')
+} else {
+    $fixture = $fixture.Replace('gameOverRequested,settlementPending,settlementFinalized,settlementVisible,lobbyGameplayBegun','gameOverRequested,lobbyGameplayBegun').
+        Replace('coopChestMode,panelOpen,ClientEndingReplayRequired,victorySettlementRequested,nativeDeathPageOwnsSettlement,localHeroFinished','ClientEndingReplayRequired,victorySettlementRequested').
+        Replace('private byte terminalSettlementPhase; private byte[] finalSettlementPacket; private object gunSoulReset,heroSacrificeRoutine,cookieRevival,chestRevival,bossRevival;', 'private object gunSoulReset;').
+        Replace('private PlayerController heroSacrificePlayer,cookieRevivingPlayer,chestRevivingPlayer,bossRevivingPlayer,coopProtectedPlayer;', 'private PlayerController coopProtectedPlayer;').
+        Replace('coopChestMode=enabled;', 'chestRevivalContext.ChangeMode(enabled);').
+        Replace('private Vector2 localDownAnchor;', '')
+}
+if ($scalarLife) {
+    # Historical snapshots stored these values as raw fields. The modern test drives
+    # them through setters, but the historical HandleCoopLife body is not rewritten.
+    $adapters += 'private void SetLocalDowned(bool value) { localDowned=value; } private void SetLocalLifePhase(byte phase) { localLifePhase=phase; } private void SetLocalRecoveryStart(float at) { localRecoveryStart=at; }'
+    $currentLife = @((Get-EtgmSourceFile $src.FullName).Where({ $_.Name -ceq 'EtgMultiplayerLifecycle.cs' }))
+    if ($currentLife.Count -ne 1) { throw 'Expected one current lifecycle source' }
+    $currentIndex = New-TestInputIndex -SourceFiles @($currentLife[0].FullName)
+    $adapters += (Get-TestMember -Index $currentIndex -Id "M:$type.SetLocalAliveAndClearRecoveryStart").Source
+    if ("F:$type.LifeReasonMidRunWait" -notin $ids) {
+        # The current ghost-wait input still references its current reason, not a reason admitted by the old validator.
+        $adapters += (Get-TestMember -Index $currentIndex -Id "F:$type.LifeReasonMidRunWait").Source
+    }
+}
 $code = $fixture.Replace('/* PRODUCT */', $product.Code + "`n" + $adapters).Replace('/* SHARED */', $shared.Code)
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414')
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

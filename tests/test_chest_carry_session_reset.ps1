@@ -92,18 +92,20 @@ foreach ($name in @(
 $project = [ordered]@{
     SessionAuthorityAccess = 'sessionAuthority','mySlot','sessionEpoch'
     ModNetworkHeartbeat = 'connectionState','link'
-    Mod = 'NextSessionEpoch','peerFloorMismatchSince'
+    Mod = 'NextSessionEpoch','peerFloorMismatchSince','sessionFloorFollow','hostSeed'
     ModSendCoalesce = 'stateCoalescer'
     PersonalGunSelect = 'personalGunSelectSources'
     MidRunJoin = 'hostCommittedRecoveryJournals'
-    Identity = 'wireSessionId'
+    Identity = 'wireSessionId','wireAdmission','runIdentityHello','runId'
+    Blanks = 'gameplayRunBranchIdentity','runBranchId'
+    Floors = 'floorArrival','FloorWindowState'
     WorldLoot = 'pendingRatChests','convertedBossPedestals'
     Pedestal = 'replicaPedestals'
     ChestMimicPassives = 'ChestIsMimicField'
     SharedKeys = 'SharedKeyTarget'
-    FoyerLobby = 'lobbyDifficulty','lobbyReadyPending'
+    FoyerLobby = 'lobbyReadiness','lobbyDifficulty','lobbyReadyPending'
     GunslingerRelay = 'gunslingerRelayStarting','gunslingerRelayRules'
-    DifficultyRun = 'lockedRunDifficultyRules','activeFloorDifficultyRules','pendingFloorDifficultyRules',
+    DifficultyRun = 'runFloorDifficulty','lockedRunDifficultyRules','activeFloorDifficultyRules','pendingFloorDifficultyRules',
         'pendingFloorDiffEpoch','hasPendingFloorDifficulty','lockedFloorDiffEpoch','hasLockedFloorDifficulty',
         'CountAuthoritativeFloorParticipants','LockOrGetFloorDifficulty','ClearPendingFloorDifficulty'
 }
@@ -112,6 +114,15 @@ foreach ($file in $project.Keys) {
     $members[$file] = (Get-C1Members $text $project[$file]) -join [Environment]::NewLine
 }
 $difficulty = Read-Type 'EtgMultiplayerDifficultyRun.cs'
+# Only these lifecycle operations are in the carry boundary; keep their actual storage and bodies.
+foreach ($spec in @(
+    @('WireSessionAdmissionIdentityCore','WireSessionAdmissionIdentityCore',@('wireSessionId','WireSessionId','Leave')),
+    @('Blanks','GameplayRunBranchIdentityCore',@('runBranchId','Snapshot','Clear'))
+)) {
+    $type = Read-Type ('EtgMultiplayer' + $spec[0] + '.cs') $spec[1]
+    $body = foreach ($member in $spec[2]) { (Read-Member $type $member).ToString() }
+    $members[$spec[1]] = 'private sealed class ' + $spec[1] + ' {' + ($body -join "`n") + '}'
+}
 foreach ($sig in 'int','int,RunDifficultyRules') {
     $members["lock:$sig"] = (Read-Member $difficulty 'LockRunDifficultyOnSessionStart' $sig).ToString()
 }
@@ -168,6 +179,8 @@ $fixture = Replace-Once ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChestS
 $session = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChestCarrySessionResetTests.cs'))
 $session = Replace-Once $session 'private enum LinkState { Idle, Listening }' ''
 $session = Replace-Once $session 'private LinkState link;' ''
+$session = Replace-Once $session 'private int hostSeed;' ''
+$session = Replace-Once $session 'private Guid runId, runBranchId;' ''
 $types = foreach ($name in 'ChannelId','SendResult','DeliveryKind','TransportSendPolicy','SteamSocketSend','IReadySendBatch') {
     (Read-Type 'EtgMultiplayerTransport.cs' $name).ToString()
 }
@@ -176,6 +189,7 @@ foreach ($name in 'CompatCustomChest','CompatChestReconnect') {
     $types += "internal static class ${name}Wire {" + (Read-Member $wire 'Header').ToString() +
         (Read-Member $wire 'EnvironmentKind').ToString() + '}'
 }
+$types += (Read-Type 'EtgMultiplayerDifficultyRun.cs' 'RunFloorDifficultySelectionCore').ToString()
 $api = Read-Type 'EtgMultiplayerCompatCustomChest.cs' 'CompatApi'
 $types += 'public static partial class CompatApi {' + (Read-Member $api 'ICustomChestAdapter').ToString() +
     (Read-Member $api 'CustomChestAdapters').ToString() + '}'
@@ -189,6 +203,7 @@ $texts = @($fixture,$generated,$carrySource,$session)
 foreach ($name in @('ChestCarry', 'ChestCarryWire', 'TransactionLedger', 'Protocol', 'ReliableStream', 'TorchWire',
     'LobbyRules', 'ProjectileWire', 'PacketSlice', 'EnvironmentAttributionCore', 'EnvironmentState', 'EnvironmentRefactorRules',
     'EnvTransactionCursor', 'TrapAndFuseRules', 'PersonalLootDedupRules', 'SessionAuthorityCore', 'ConnectionStateCore',
+    'ChestCarryFloorPlanCore','SessionFloorFollowStateCore','RunIdentityHelloStateCore','FloorArrivalHandoffCore','LobbyReadinessCore',
     'StateCoalesce', 'TransportPolicy', 'DifficultyRules', 'SharedKeysCore', 'DoorLockWire')) {
     $texts += [IO.File]::ReadAllText((Get-C1Source $SourceDirectory ('EtgMultiplayer' + $name + '.cs')))
 }

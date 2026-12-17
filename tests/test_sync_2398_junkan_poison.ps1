@@ -13,6 +13,9 @@ function Get-Method($source, $name) {
     $method.Value
 }
 
+$scopeUnit = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerStatusDamageAttributionScopeCore.cs')
+$scope = [regex]::Matches($scopeUnit, '(?ms)^        private sealed class StatusDamageAttributionScopeCore\s*\{.*?^        \}')
+if ($scope.Count -ne 1) { throw 'Expected exactly one product status-damage scope' }
 $code = @"
 using System;
 using System.Collections.Generic;
@@ -26,8 +29,11 @@ $(Get-Method $health HealthEffectTickFinalizer)
 
     static readonly EtgMultiplayerPlugin Instance = new EtgMultiplayerPlugin();
     bool IsClient = false, hosting = true, sessionStarted = true;
-    int hostFloorCounter = 1, applyingHealthHitSlot = -1;
-    Guid? statusDamageParticipant;
+    int hostFloorCounter = 1;
+    $($scope[0].Value)
+    readonly StatusDamageAttributionScopeCore statusDamageScope = new StatusDamageAttributionScopeCore();
+    int applyingHealthHitSlot { get { return statusDamageScope.HealthHitSlot; } }
+    Guid? statusDamageParticipant { get { return statusDamageScope.DamageParticipant; } }
     readonly Dictionary<RuntimeGameActorEffectData, Guid> healthEffectOwners =
         new Dictionary<RuntimeGameActorEffectData, Guid>();
     readonly Guid[] owners = { Guid.Empty, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
@@ -109,7 +115,7 @@ $(Get-Method $health HealthEffectTickFinalizer)
         try
         {
             host.Apply(1, null);
-            host.applyingHealthHitSlot = 3;
+            host.statusDamageScope.EnterHealthHit(3);
             host.Apply(1, delegate { host.Apply(2, null); });
             ApplicationException fault = new ApplicationException("simulated ApplyEffect failure");
             try

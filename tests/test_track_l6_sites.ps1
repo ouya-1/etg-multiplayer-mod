@@ -173,7 +173,16 @@ namespace EtgMultiplayer {
         static List<CrestDoorBinding> crestDoorBindings = new List<CrestDoorBinding>();
         class Peer { public Guid participantId; public int assignedSlot = 1, connectionGeneration = 1, environmentInFlight; }
         class PendingEnvironmentRequest { public CrestOfferingFrame crestOffering; public int slot, floor, connectionGeneration; public uint epoch; public float receivedAt; }
-        class QueueState { public int pendingHostEnvironmentCount; public Queue<PendingEnvironmentRequest> requests = new Queue<PendingEnvironmentRequest>(); }
+        class EnvironmentReplayQueueCore {
+            $((Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EnvironmentReplayQueueCore.pendingHostEnvironmentCount').Source)
+            $((Get-TestMember -Index $index -Id 'P:EtgMultiplayer.EnvironmentReplayQueueCore.PendingCount').Source)
+            $((Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EnvironmentReplayQueueCore' -Kind Method -Name HostRequestQueued).Source)
+        }
+        class QueueState {
+            $((Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerEnvironmentState.replayQueue').Source)
+            $((Get-TestMember -Index $index -Id 'P:EtgMultiplayer.EtgMultiplayerEnvironmentState.pendingHostEnvironmentCount').Source)
+            public Queue<PendingEnvironmentRequest> requests = new Queue<PendingEnvironmentRequest>();
+        }
         QueueState environmentState = new QueueState();
         QueueState HostEnvironmentQueueFor(Peer peer) { return environmentState; }
         Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();

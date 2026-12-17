@@ -18,6 +18,8 @@ function Between([string]$text, [string]$first, [string]$last) {
 
 $capture = Source 'MimicBeam'
 $wire = Source 'MimicBeamWire'
+$ownership = Source 'GunSoulResetOwnershipCore'
+$enemyRecovery = Source 'EnemyReplicaRecoveryCore'
 $world = Source 'World'
 $protocol = Source 'Protocol'
 $projectile = Source 'ProjectileWire'
@@ -29,6 +31,9 @@ $members = @(
     Between $capture 'private readonly HashSet<int> hostMimicBeamCandidates' 'private readonly Dictionary<ulong, MimicBeamPending>'
     Between $capture 'private sealed class MimicBeamState' 'private readonly Dictionary<int, MimicBeamView>'
     Between $capture 'public void CaptureMimicBeam(' '// ---- client'
+    'sealed class ResetOwner { internal Reset gunSoulReset;'
+    Between $ownership 'internal void BufferWorldPacket(' 'private sealed class GunSoulResetPlan'
+    '}'
     Between $world 'private byte[] WrapWorldPacket(' '// A pose is floor state'
     Between $world 'private bool BroadcastWorldPacket(' 'private void SendWorldPacket('
 ) -join [Environment]::NewLine
@@ -189,11 +194,13 @@ public sealed class Probe {
     readonly AIActor actor=new AIActor();
 
     bool sessionStarted=true, hosting=true, IsClient;
-    int myFloor=3, hostFloorCounter=3, worldPacketsDroppedNoSession;
+    int myFloor=3, hostFloorCounter=3;
+    readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();
     uint sessionEpoch=1;
     Guid wireSessionId=Guid.NewGuid();
     class Reset { public bool worldStarted; public Reset frame; public int phase; public List<byte[]> worldPackets; }
-    Reset gunSoulReset;
+    readonly ResetOwner gunSoulResetOwnership = new ResetOwner();
+    Reset gunSoulReset { get { return gunSoulResetOwnership.gunSoulReset; } }
     static class GunSoulResetWire { public const byte Message=1, AckMessage=2; }
     bool IsWorldSessionEnvelopeReady() { return true; }
     uint LocalOriginBinding() { return 1; }
@@ -359,6 +366,6 @@ public sealed class Probe {
 }
 '@
 $fixture = $fixture.Replace('PROTOCOL_CONSTANTS',$constants).Replace('ENVELOPE_MEMBERS',$envelope).Replace('HOST_MEMBERS',$members)
-$source = "namespace WF1 { $projectile }" + [Environment]::NewLine + "namespace WF1 { $wire }" + [Environment]::NewLine + $fixture
+$source = "namespace WF1 { $projectile } namespace WF1 { $enemyRecovery }" + [Environment]::NewLine + "namespace WF1 { $wire }" + [Environment]::NewLine + $fixture
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0169,0414'
 [WF1.EtgMultiplayer.Probe]::Run()

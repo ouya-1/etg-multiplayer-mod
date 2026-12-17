@@ -26,10 +26,10 @@ function Get-ProductText([string]$path) {
 }
 # Keep complete production members, including both SDK membership overloads. Unity-specific
 # peers of these methods are supplied by the fixture; selecting a member is not a behavior check.
-function Get-PluginMembers([string]$file, [string[]]$names) {
+function Get-PluginMembers([string]$file, [string[]]$names, [string]$type = 'EtgMultiplayerPlugin') {
     $text = Get-ProductText "EtgMultiplayer$file.cs"
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
-    $class = $root.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Members }
+    $class = $root.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq $type -and $_.Members }
     foreach ($name in $names) {
         $found = @($class.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
         if (!$found.Count) { throw "Missing product member: $file.$name" }
@@ -37,8 +37,22 @@ function Get-PluginMembers([string]$file, [string[]]$names) {
     }
 }
 $hasDifficulty = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
+$hasDirectoryOwner = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('SteamRoomDirectoryVisibilityCore steamDirectoryVisibility')
+$hasRoomDisposition = (Get-ProductText 'EtgMultiplayerSteamBridge.cs').Contains('SteamRoomDispositionCore steamRoomDisposition')
+$hasTransportSlots = (Get-ProductText 'EtgMultiplayerSteamTransport.cs').Contains('SteamBackendTransportSlotsCore steamBackendTransportSlots')
+$hasReadiness = $hasDifficulty -and (Get-ProductText 'EtgMultiplayerFoyerLobby.cs').Contains('LobbyReadinessCore lobbyReadiness')
 $late = Get-PluginMembers Mod 'LateUpdate'
 $members = @(
+    if ($hasDirectoryOwner) { Get-PluginMembers SteamDirectory 'steamDirectoryVisibility' }
+    if ($hasRoomDisposition) { Get-PluginMembers SteamBridge 'steamRoomDisposition' }
+    if ($hasReadiness) { Get-PluginMembers FoyerLobby 'lobbyReadiness' }
+    if ($hasTransportSlots) {
+        Get-PluginMembers SteamTransport 'steamBackendTransportSlots'
+        # Keep the production installer and readers, without native adapter teardown.
+        'private sealed class SteamBackendTransportSlotsCore {'
+        Get-PluginMembers SteamBackendTransportSlotsCore @('steamTransport','steamSocketsTransport','Legacy','Sockets','InstallSockets') SteamBackendTransportSlotsCore
+        '}'
+    }
     if ($hasDifficulty) {
         Get-PluginMembers SteamDirectory @('PublishSteamDifficulty','steamPublishedDifficulty','steamDifficultyRetryAt')
         Get-PluginMembers FoyerLobby @('GetAuthoritativeLobbyDifficultyPresetCode','lobbyDifficulty','lobbyDifficultyKnown')
@@ -61,7 +75,8 @@ $members = @(
         'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
     if ((Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private bool RefreshSteamMembership(')) {
         Get-PluginMembers SteamDirectory @('RefreshSteamMembership','ExpectedSteamLobbyMember','SteamMembershipRefreshSeconds',
-            'steamMembershipOrder','steamMembershipNames','steamMembershipRefreshAt','steamMembershipPublishedVersion')
+            'steamMembershipOrder','steamMembershipNames','steamMembershipPublishedVersion')
+        if (!$hasDirectoryOwner) { Get-PluginMembers SteamDirectory 'steamMembershipRefreshAt' }
     } else { Get-PluginMembers SteamDirectory @('steamMembershipFrame','steamMembershipOwnId') }
     if ((Get-ProductText 'EtgMultiplayerSteamBridge.cs').Contains('private sealed class SteamLobbyCalls<T>')) {
         Get-PluginMembers SteamBridge 'SteamLobbyCalls'
@@ -83,7 +98,26 @@ foreach ($name in 'ConnectionStateCore','SteamLobby','SteamRejoinRules','SteamPa
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "EtgMultiplayer$name.cs")))
 }
 $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
-$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamSocketsRoomPolicyTests.cs'))))
+$roomFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamSocketsRoomPolicyTests.cs'))
+$ownerUnits = @(
+    if ($hasDirectoryOwner) { 'SteamRoomDirectoryVisibilityCore' }
+    if ($hasRoomDisposition) { 'SteamRoomDispositionCore' }
+    if ($hasReadiness) { 'LobbyReadinessCore' }
+)
+foreach ($name in $ownerUnits) {
+    $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "EtgMultiplayer$name.cs")))
+}
+if ($hasTransportSlots) {
+    $roomFixture = $roomFixture.Replace('steamSocketsTransport = new SteamSocketsTransport(bridge.Exports,',
+        'steamBackendTransportSlots.InstallSockets(bridge.Exports,')
+}
+if ($hasDirectoryOwner) {
+    # Migrate only fixture setup writes, not product text or assertions.
+    $roomFixture = $roomFixture.Replace('steamRoomVisibility = SteamRoomVisibility.Friends;',
+        'steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Friends);').Replace(
+        'p.steamRoomVisibility = SteamRoomVisibility.Public;', 'p.steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Public);')
+}
+$trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($roomFixture))
 $refs = [Collections.Generic.List[Microsoft.CodeAnalysis.MetadataReference]]::new()
 foreach ($path in ([AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES') -split [IO.Path]::PathSeparator)) {
     $refs.Add([Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($path))

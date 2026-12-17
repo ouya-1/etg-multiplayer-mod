@@ -22,7 +22,46 @@ function Fixture($src,$name) {
     }
     $request = Extract $src '^        private byte\[\] BuildActiveItemRequest\(.*?^        \}'
     $answer = Extract $src '^        private byte\[\] BuildActiveItemUsedPacket\(.*?^        \}'
-    $credit = (Extract $src 'damageCreditSequence\+\+;\n.*?(?=activeItemDamageCreditSent\+\+;)') -replace '^damageCreditSequence\+\+;', ''
+    $credit = if ($name -eq 'Current') {
+        Extract $src 'byte\[\] packet = damageCreditSend;\n.*?(?=activeItemDamageCreditSent\+\+;)'
+    } else {
+        (Extract $src 'damageCreditSequence\+\+;\n.*?(?=activeItemDamageCreditSent\+\+;)') -replace '^damageCreditSequence\+\+;', ''
+    }
+    # The former builder write now occurs at all three callers, after the final payload edit.
+    # Use the real writer (including its ownership behavior), not a fixture assignment.
+    if ($name -eq 'Current') {
+        foreach ($caller in 'SendActiveItemRequest','SendActiveItemReceipt','SendActiveItemConsumerReceipt') {
+            $body = Extract $src ("^        private void " + $caller + '\(.*?^        \}')
+            $wirePath = '(?s)byte\[\] packet = BuildActiveItemRequest\(\w+\);.*?activeUseLedger\.RecordRequest\(packet\);.*?SendWorldPacket\(packet, manualPeer\);'
+            if ($body -cnotmatch $wirePath) { throw "Request cache publication changed in $caller" }
+        }
+        $ledgerPath = @(Get-ChildItem (Join-Path $root 'src') -Recurse -File -Filter 'EtgMultiplayerActiveUseLedgerCore.cs')
+        if ($ledgerPath.Count -ne 1) { throw 'Missing or ambiguous ActiveUseLedgerCore' }
+        $recorder = Extract ([IO.File]::ReadAllText($ledgerPath[0].FullName)) '^        internal void RecordRequest\(byte\[\] packet\).*?^        \}'
+        $record = 'if (result != null) RecordRequest(result);'
+        $checkLatest = @'
+            if (result != null) {
+                byte[] snapshot = lastActiveItemRequestPacket;
+                if (snapshot == null || snapshot.Length != result.Length)
+                    throw new Exception("Current latest request snapshot length/null mismatch");
+                if (Object.ReferenceEquals(snapshot, result))
+                    throw new Exception("Current latest request snapshot aliases the built packet");
+                for (int i = 0; i < result.Length; i++) {
+                    byte original = result[i];
+                    if (snapshot[i] != original) throw new Exception("Current latest request snapshot mismatch at byte " + i);
+                    result[i] ^= 0xff;
+                    byte retained = snapshot[i];
+                    result[i] = original; // Preserve the wire bytes for the differential checks.
+                    if (retained != original) throw new Exception("Wire mutation changed snapshot byte " + i);
+                }
+            }
+'@
+    } else {
+        $checkLatest = @'
+            if(result!=null && lastActiveItemRequestPacket!=result)
+                throw new Exception("Baseline latest request cache does not reference the built packet");
+'@
+    }
     # The current ledger borrows its owner's output. Supply a fresh destination for each
     # ownership/bounds probe; the allocation figure includes this fixture buffer.
     $creditBuffer = if ($name -eq 'Current') { 'byte[] damageCreditSend = new byte[size];' }
@@ -52,14 +91,17 @@ public class $name {
     int ActiveItemWireId(int id) { return id; }
     $request
     $answer
+    $recorder
     public byte[] Run(int kind,int length,int id,uint bits,float x,float y,byte profile) {
         size = length == -1 ? ActiveItemUseDatagramSize : length;
         p.itemId=id; p.ordinal=bits; p.profile=profile; p.flags=255;
         p.point.x=x; p.point.y=y;
         if(kind==0) {
             byte[] result=BuildActiveItemRequest(p);
-            if(result!=null && (lastActiveItemRequestPacket!=result ||
-                (profile<16 && lastActiveItemRequestByProfile[profile]!=result))) throw new Exception("Cache");
+            $record
+            if(result!=null && profile<16 && lastActiveItemRequestByProfile[profile]!=result)
+                throw new Exception("$name per-profile cache does not reference the built packet");
+$checkLatest
             return result;
         }
         if(kind==1) return BuildActiveItemUsedPacket(255,id,bits,profile,p.point,254,253);

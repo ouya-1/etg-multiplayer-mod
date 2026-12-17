@@ -73,7 +73,7 @@ $gate = @($tick.Node.Body.Statements | Where-Object {
 })
 if ($tick.Path -cne (Resolve-Source 'EtgMultiplayerFloors.cs') -or $gate.Count -ne 1) { throw 'C2 snapshot gate' }
 $declarations = foreach ($name in 'generationWait','GenAuthorityWaitSeconds','DungeonLayoutKey','hostLayoutStamp',
-    'hostDungeonLayout','generationAssemblyOpen','generationAssemblyDungeon','hostAssemblyReads','hostAssemblyReadsFloor',
+    'hostLayoutSnapshot','generationAssemblyWindow',
     'clientGenAuthority','clientGenAuthorityFloor','clientGenAuthorityEpoch','genAuthorityMissLogged','clientGenAuthBytes',
     'clientGenAuthDigest','clientGenAuthChunks','clientGenAuthReceived','clientGenAuthFloor','clientGenAuthEpoch',
     'clientGenAuthComplete','clientGenAuthFirstChunkAt','generationAuthorityTailState','hostGenAuthorityBytes',
@@ -89,6 +89,11 @@ namespace EtgMultiplayer {
     $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerHostDungeonLayoutStampCore').Source)
     public class EtgMultiplayerPlugin {
         $($declarations -join [char]10)
+        $((Get-TestMember -Index $index -Id "T:$plugin.GenerationAssemblyWindowCore").Source)
+        private sealed class HostDungeonLayoutSnapshotCore {
+            $((Get-TestMember -Index $index -Id "F:$plugin.HostDungeonLayoutSnapshotCore.hostDungeonLayout").Source)
+            $((Get-TestMember -Index $index -Id "M:$plugin.HostDungeonLayoutSnapshotCore.Clear").Source)
+        }
         $((Get-TestMember -Index $index -Id "T:$plugin.GenerationAuthorityTailState").Source)
         $((Method ClearGenAuthority).Source)
         $((Method ClientGenAuthorityReadyForFloor).Source)
@@ -96,7 +101,9 @@ namespace EtgMultiplayer {
         class Descriptor { public int generation; }
         Descriptor currentFloorDescriptor = new Descriptor();
         uint sessionEpoch = 3;
-        bool pendingFoyerRestart;
+        $((Get-TestMember -Index $index -Id "T:EtgMultiplayer.CoordinatedRestartFlagsCore").Source)
+        $((Get-TestMember -Index $index -Id "F:$plugin.restartFlags").Source)
+        $((Get-TestMember -Index $index -Id "P:$plugin.pendingFoyerRestart").Source)
         int starts, timeouts, armed, continued;
         string trace;
         static class Time {

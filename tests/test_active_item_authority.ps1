@@ -336,10 +336,15 @@ try {
     # Optional for pre-split red controls; never fall back to today's product.
     $retirementSource = $byLeaf['EtgMultiplayerActiveEffectRetirementRules.cs']
     $stateSource = $byLeaf['EtgMultiplayerActiveEffectsState.cs']
+    $ledgerSource = $byLeaf['EtgMultiplayerActiveUseLedgerCore.cs']
+    $stateCores = @($ledgerSource, $byLeaf['EtgMultiplayerActiveItemResendTraceCore.cs'] | Where-Object { $_ })
+    $combatScopeSource = $byLeaf['EtgMultiplayerCombatHitScopeCore.cs']
     $loggingSource = @($byLeaf['EtgMultiplayerModLoggingShutdown.cs'] | Where-Object { $_ })
     $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
     if ($retirementSource) { $inputPaths += $retirementSource }
     if ($stateSource) { $inputPaths += $stateSource }
+    $inputPaths += $stateCores
+    if ($combatScopeSource) { $inputPaths += $combatScopeSource }
     if ($SyncStress) { $inputPaths += Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1' }
     $inputPaths += $loggingSource
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
@@ -753,6 +758,7 @@ try {
             'EtgMultiplayerTeleporterPrototype.cs' = @('TeleporterSynergy', 'TeleporterInCombat', 'TeleporterRoom',
                 'TeleporterNone', 'TeleporterEye', 'TeleporterNextFloor', 'TeleporterSewer', 'TeleporterCathedral',
                 'TeleporterFlash', 'TeleporterDestinationMask', 'TeleporterHalfCooldown', 'pendingTeleporterResult',
+                '?TeleporterPrototypeResultLatchCore', '?teleporterResultLatch',
                 'TeleporterUse', 'teleporterUses', 'teleporterApplyingUse', 'teleporterFlashApplied', 'PickTeleporterDestination',
                 'TeleporterMovementStarted', 'TeleporterMovementApplied', 'ConfirmTeleporterMovement')
             'EtgMultiplayerMod.cs' = @('Magic', 'MaxPeers', 'verboseLogs')
@@ -764,6 +770,8 @@ try {
         $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
             [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
         $stateFields = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $stateProperties = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $encapsulated = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $stateMemberCount = 0
         $receiver = ''
         if ($stateSource) {
@@ -774,16 +782,41 @@ try {
             })
             if ($tree.GetRoot().ContainsDiagnostics -or $holder.Count -ne 1) { throw "Invalid state holder: $stateSource" }
             foreach ($field in $holder[0].Members) {
+                if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) {
+                    [void]$stateProperties.Add($field.Identifier.ValueText)
+                }
+                if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                    $field.Identifier.ValueText -ceq 'DamageCreditLedgerCore') {
+                    foreach ($slot in $field.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] }) {
+                        foreach ($key in $slot.Declaration.Variables.Identifier.ValueText) {
+                            if ($key -cin 'damageCreditNextSendAt','damageCreditSkipLogAt') { [void]$encapsulated.Add($key) }
+                        }
+                    }
+                }
                 if ($field -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { continue }
                 foreach ($variable in $field.Declaration.Variables) {
                     $stateFields.Add($variable.Identifier.ValueText, ($field.Declaration.Type.ToString() -replace '\s+', ''))
                 }
             }
             $domain = 'EtgMultiplayerActiveEffects.cs'
-            $pluginMembers = @($selection[$domain] | Where-Object { !$stateFields.ContainsKey($_.TrimStart('?')) })
+            if ($ledgerSource) {
+                # This diagnostic moved inside the standalone core and has no public accessor.
+                if ([IO.File]::ReadAllText($ledgerSource) -cnotmatch 'private byte\[\] lastActiveItemRequestPacket;') {
+                    throw 'ActiveUseLedgerCore request snapshot not found'
+                }
+                [void]$encapsulated.Add('lastActiveItemRequestPacket')
+            }
+            $pluginMembers = @($selection[$domain] | Where-Object {
+                $key = $_.TrimStart('?')
+                !$stateFields.ContainsKey($key) -and !$stateProperties.Contains($key) -and !$encapsulated.Contains($key)
+            })
             $stateMemberCount = $selection[$domain].Count - $pluginMembers.Count
             $selection[$domain] = $pluginMembers + @('activeEffectsState', 'DamageCreditDiagnostic', 'SummonedEntity')
             $receiver = 'activeEffectsState.'
+        }
+        if ($combatScopeSource) {
+            $selection['EtgMultiplayerCombatHitScopeCore.cs'] = @('CombatHitScopeCore')
+            $selection['EtgMultiplayerCombat.cs'] += @('combatHitScope', 'HitTicket', 'PendingEnemyHit')
         }
         if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
             $selection['EtgMultiplayerDrillRequestCore.cs'] = @('DrillRequestCore')
@@ -853,6 +886,7 @@ try {
             resendQuota = if ($productText -match 'const int ActiveItemResendQuota = (\d+)') { [int]$Matches[1] } else { -1 }
             maxPeers = if ($modText -match 'const int MaxPeers = (\d+)') { [int]$Matches[1] } else { -1 }
             stateFields = $stateFields.Count
+            stateProperties = $stateProperties.Count
             stateMembers = $stateMemberCount
             profileHeal = if ($productText -match 'const byte ActiveProfileHeal = (\d+)') { [int]$Matches[1] } else { -1 }
             profileEscape = if ($productText -match 'const byte ActiveProfileEscape = (\d+)') { [int]$Matches[1] } else { -1 }
@@ -1023,6 +1057,30 @@ try {
                 Edit-Fixture 'if (peers.TryGetValue(target, out peer) && peer != null' 'triedPeers.Add(target.id); if (peers.TryGetValue(target, out peer) && peer != null'
                 $rewrittenFixtureText += "`n" + (& (Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1') -EmitFixture)
             }
+            if ($ledgerSource) {
+                # Feed delayed deliveries from the actual send, not the reusable diagnostic buffer.
+                # Cross-check its bytes at observation: an absent/stale snapshot is still a failure.
+                $readRequest = @'
+byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
+                var field = typeof(ActiveUseLedgerCore).GetField("lastActiveItemRequestPacket",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                byte[] snapshot = (byte[])field.GetValue(activeEffectsState.activeUseLedger);
+                if (!StructuralComparisons.StructuralEqualityComparer.Equals(wire, snapshot))
+                    throw new InvalidOperationException("Active request snapshot differs from actual send");
+                return wire;
+'@
+                Edit-Fixture 'return lastActiveItemRequestPacket;' $readRequest
+                Edit-Fixture 'pendingEscapeFrom = null;' 'activeEffectsState.activeUseLedger.ClearEscape();'
+                Edit-Fixture 'pendingEscapeTo = null;' 'if (activeEffectsState.pendingEscapeFrom != null || activeEffectsState.pendingEscapeTo != null) throw new InvalidOperationException("Escape reset failed");'
+            }
+            if ($combatScopeSource) {
+                # A stale effect write must not resolve against a shadow slot in the fixture.
+                Edit-Fixture 'private int applyingEffectSlot;' ''
+                Edit-Fixture 'private string applyingEffectCause = "none";' ''
+                # HitTicket and PendingEnemyHit are compiled verbatim. Their opaque native reference
+                # is not constructed or invoked by these authority scenarios.
+                $rewrittenFixtureText += "`npublic sealed class PunchoutGunController { }`n"
+            }
             if ($stateSource) {
                 # Parse the exact compiler branches, including stress and retirement. Qualify
                 # bare fields and host.field at identifier offsets, never strings or comments.
@@ -1035,7 +1093,8 @@ try {
                         $type.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { continue }
                     foreach ($id in $type.DescendantNodes()) {
                         if ($id -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or
-                            !$stateFields.ContainsKey($id.Identifier.ValueText)) { continue }
+                            (!$stateFields.ContainsKey($id.Identifier.ValueText) -and
+                             !$stateProperties.Contains($id.Identifier.ValueText))) { continue }
                         if ($id.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
                             $id.Parent.Name -eq $id -and $id.Parent.Expression.ToString() -cmatch '(^|\.)activeEffectsState$') { continue }
                         $positions.Add($id.SpanStart)
@@ -1126,6 +1185,7 @@ try {
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
             if ($splitRetirement) { $arguments += $retirementSource }
             if ($stateSource) { $arguments += $stateSource }
+            $arguments += $stateCores
             if ($memberText.Contains('private int ActiveItemWireId(')) {
                 $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
                 foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += $byLeaf.get_Item("EtgMultiplayer$dependency.cs") }

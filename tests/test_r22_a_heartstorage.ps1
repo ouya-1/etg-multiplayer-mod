@@ -17,8 +17,9 @@ function Source([string]$name) {
     $src[$name] = [IO.File]::ReadAllText($path)
     return $path
 }
-$files = foreach ($name in 'HeartStorage','HeartStorageWire','CompatCatalogHello','TeamEntryWire') { Source $name }
-foreach ($name in 'Protocol','World','HeartStorageDrops','PickupState','Pickups','Identity','ProjectileDescriptor') { $null = Source $name }
+$files = foreach ($name in 'HeartStorage','HeartStorageWire','CompatCatalogHello','TeamEntryWire',
+    'WireSessionAdmissionIdentityCore','SteamRoomDispositionCore','RosterAnnouncementLedgerCore','EnemyReplicaRecoveryCore','PickupGrantAndIdentityCore') { Source $name }
+foreach ($name in 'Protocol','World','HeartStorageDrops','PickupState','Pickups','Identity','ProjectileDescriptor','GunSoulResetOwnershipCore') { $null = Source $name }
 function Part($name,$first,$next) {
     $s = $src[$name]
     $i = $s.IndexOf($first,[StringComparison]::Ordinal)
@@ -81,9 +82,10 @@ foreach ($sig in 'private static Guid ReadParticipantId(', 'private uint BindPee
     $cs += Member Identity $sig
 }
 $cs += Part HeartStorageDrops 'private const int HeartStorageDropSource' 'private void InstallHeartStorageDropHooks('
+$cs += 'class ResetOwner { internal Reset gunSoulReset;' + (Part GunSoulResetOwnershipCore 'internal void BufferWorldPacket(' 'private sealed class GunSoulResetPlan') + '}'
 $cs += Member HeartStorageDrops 'private static bool IsHeartStorageDrop('
 $cs += Part PickupState 'private const int MaxPickupStateBytes' 'private static readonly FieldInfo'
-$cs += Member PickupState 'private sealed class PickupState'
+$cs += (Get-TestMember -Index (New-TestInputIndex -SourceFiles @(Source PickupState)) -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.PickupState').Source
 $cs += Part PickupState 'private static int PickupStateEncodedSize(' '// Rebuilds a duct-taped volley'
 $cs += Part Pickups 'private const byte MsgPickupDrop =' 'private void RememberSharedKeyChimeClaim('
 $cs += Part Pickups 'private sealed class NetPickup' 'private sealed class PickupOutcome'
@@ -109,7 +111,16 @@ $cs += @'
         const uint Magic=WireProtocol.Magic;
         static EtgMultiplayerPlugin Instance;
         bool IsClient, hosting, sessionStarted=true, TransportReady=true, HasManualPeer=true, verboseLogs;
-        int hostFloorCounter=3, myFloor=3, nextDropId=1, nextPickupNetId=100;
+        readonly WireSessionAdmissionIdentityCore wireAdmission=new WireSessionAdmissionIdentityCore();
+        readonly SteamRoomDispositionCore steamRoomDisposition=new SteamRoomDispositionCore();
+        readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
+        readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
+        readonly PickupGrantAndIdentityCore pickupGrantAndIdentity=new PickupGrantAndIdentityCore();
+        int nextDropId {get{return pickupGrantAndIdentity.NextDropId;}}
+        int nextPickupNetId {get{return pickupGrantAndIdentity.NextPickupNetId;}}
+        EtgMultiplayerPlugin(){pickupGrantAndIdentity.ObserveTradePickup(99);}
+        void ClearGoopState(){throw new NotSupportedException();} void ResetGoopWireSession(){throw new NotSupportedException();}
+        int hostFloorCounter=3, myFloor=3;
         byte mySlot;
         uint localOriginBinding, currentEnvelopeBinding, sessionEpoch=77, rosterRevision;
         Guid wireSessionId=Guid.NewGuid(), participantId=Guid.NewGuid();
@@ -236,7 +247,8 @@ $cs += @'
         bool TryCoalesceWorldSend(byte[] b,PeerHandle h){return false;} bool TryCoalesceWorldBroadcast(byte[] b){return false;}
         class GunSoulResetWire {public const byte Message=2,AckMessage=3;}
         class Reset { public bool worldStarted; public Reset frame; public int phase; public List<byte[]> worldPackets; }
-        Reset gunSoulReset;
+        readonly ResetOwner gunSoulResetOwnership=new ResetOwner();
+        Reset gunSoulReset {get{return gunSoulResetOwnership.gunSoulReset;}}
         int worldPacketsDroppedNoSession;
         enum SendResult { Sent }
         byte[] sent, statePacket, assignment;

@@ -106,6 +106,16 @@ foreach ($name in $cases.Keys) {
         $source = (git --no-optional-locks -C $root show "fe19558d:$file") -join [char]10
         Assert-K1 ($LASTEXITCODE -eq 0) 'RatMaze K1 baseline'
     }
+    # Verify the P2 room guard before normalizing its two forwarded commands.
+    if ($name -ceq 'GripMasterBanish') {
+        $ledger = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerNetworkRoomApplyLedgerCore.cs')) -creplace '\s',''
+        Assert-K1 ($ledger.Contains('privateboolapplyingNetworkRoom;') -and
+            $ledger.Contains('boolBeginApply(){boolprevious=applyingNetworkRoom;applyingNetworkRoom=true;returnprevious;}') -and
+            $ledger.Contains('voidRestoreApply(boolprevious){applyingNetworkRoom=previous;}')) 'room apply lease'
+        $source = $source.Replace('bool wasApplying = networkRoomLedger.BeginApply();',
+            "bool wasApplying = applyingNetworkRoom;`n                applyingNetworkRoom = true;").Replace(
+            'networkRoomLedger.RestoreApply(wasApplying);','applyingNetworkRoom = wasApplying;')
+    }
     $old = Get-Plugin $original
     $new = Get-Plugin $source
     $type = $name + 'TailState'

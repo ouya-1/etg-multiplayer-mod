@@ -362,23 +362,29 @@ foreach ($node in $plugin.Members) {
     }
 }
 foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing product member: $name" } }
+if (!$BeforeR28B) {
+    # Translate only test-side observations. The pinned control keeps its own fields.
+    $fixture = $fixture.Replace('.goopDefinitionResendPending','.Capture.DefinitionResendPending').
+        Replace('.goopInvalidDrops','.Capture.InvalidDrops').Replace('.goopLiveDebtPending','.Capture.LiveDebtPending').
+        Replace('.goopSnapshotRequired','.Capture.SnapshotRequired').Replace('.goopUnresolvedDropped','.Repair.Dropped')
+    foreach ($node in Get-H2GoopUnitMembers $byLeaf GoopState) {
+        if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $fields.Add($node) }
+        elseif ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax]) { $selected.Add($node.ToString()) }
+    }
+    foreach ($part in 'GoopBaselineRequestCore','RepairSignatureCore') {
+        foreach ($member in Get-H2GoopUnitMembers $byLeaf $part) { $selected.Add($member.ToString()) }
+    }
+    foreach ($node in Get-H2GoopUnitMembers $byLeaf GoopFriendly) {
+        if ($node.Identifier.ValueText -ceq 'FriendlyGoopReplayGuardCore' -or
+            $node.Declaration.Variables.Identifier.ValueText -ccontains 'friendlyGoopReplayGuard') { $selected.Add($node.ToString()) }
+    }
+    foreach ($piece in Get-H2GoopCores $byLeaf ($fixture + ($selected -join [Environment]::NewLine))) { $selected.Add($piece) }
+    $selected.Add('private EtgMultiplayerPlugin goopState { get { return this; } }')
+}
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
-if (!$BeforeR28B) {
-    # Only the used state declarations belong in the offline fixture. Bind the
-    # fixture's direct accesses and product's qualified accesses to one instance.
-    $stateSource = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerGoopState.cs'))
-    $stateType = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($stateSource,$options).GetRoot().Members[0].Members[0]
-    foreach ($field in $stateType.Members) {
-        if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $fields.Add($field) }
-    }
-    $core = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs'))
-    $owner = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($core,$options).GetRoot().Members[0].Members[0]
-    foreach ($member in $owner.Members) { $selected.Add($member.ToString()) }
-    [void]$refs.Remove('goopState')
-    $selected.Add('private EtgMultiplayerPlugin goopState { get { return this; } }')
-}
+if (!$BeforeR28B) { [void]$refs.Remove('goopState') }
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
         if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }

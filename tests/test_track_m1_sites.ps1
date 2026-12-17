@@ -32,7 +32,11 @@ $currentPaths = foreach ($key in $oldInputs.Path) { $byLeaf.get_Item([IO.Path]::
 $old = @(Fields $before $plugin)
 $all = @(Fields $index $plugin)
 $new = @($all | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -cin $currentPaths })
-Check ($old.Count -eq 15 -and $new.Count -eq 9) 'M1 count'
+$sourceClockType="$plugin.PlayerShotSourceClockCore"
+$clockState=@(Fields $index ($plugin+'+PlayerShotSourceClockCore'))
+$clockOwner=(Get-TestMember -Index $index -Id "F:$plugin.playerShotSourceClock").Source
+Check ($old.Count -eq 15 -and $new.Count -eq 5 -and $clockState.Count -eq 5 -and
+    $clockOwner -ceq 'private readonly PlayerShotSourceClockCore playerShotSourceClock = new PlayerShotSourceClockCore();') 'M1 owners and count'
 Check (@($all | Where-Object { $_.Type.ToString() -ceq $core }).Count -eq 1) 'Single owner'
 $holder = (Get-TestMember -Index $index -Id "F:$plugin.sourceClockDiagnostics").Source
 Check (($holder -replace '\s','') -ceq 'privatereadonlyEtgMultiplayerSourceClockDiagnosticsCoresourceClockDiagnostics=newEtgMultiplayerSourceClockDiagnosticsCore(SourceClockTraceCapacity);') 'Holder layout'
@@ -41,7 +45,7 @@ Check (($decl.Node.Modifiers.Text -join ' ') -ceq 'internal sealed') 'Core visib
 $state = @(Fields $index $core)
 Check ($state.Count -eq 7) 'Seven fields'
 foreach ($f in $old) {
-    $match = if ($f.Name -cin $storage) { $state } else { $new }
+    $match = if ($f.Name -cin $storage) { $state } elseif ($f.Name -cin 'localPlayerShotOwner','sourceClockNetGaps','sourceClockSourceStalls','sourceClockAnomalies','sourceClockRelocations') { $clockState } else { $new }
     $found = @($match | Where-Object Name -CEQ $f.Name)
     Check ($found.Count -eq 1 -and $found[0].DeclaredAccessibility.ToString() -eq 'Private' -and
         $found[0].Type.Name -ceq $f.Type.Name) "Changed variable $($f.Name)"
@@ -77,7 +81,7 @@ class Leak {
 $leak = Get-TestMember -Index $escapeProbe -Id 'T:Leak'
 Check (((RingUsages $leak.Node) -join ',') -ceq 'field,escape,escape') 'Alias and return controls'
 $cap = Get-TestMember -Index $index -Id "F:$plugin.SourceClockTraceCapacity"
-Check ($cap.Line -eq 236 -and $cap.Source -ceq 'private const int SourceClockTraceCapacity = 512;') 'Projection anchor'
+Check ($cap.Path -ceq $currentPaths[0] -and $cap.Source -ceq 'private const int SourceClockTraceCapacity = 512;') 'Projection anchor'
 
 # Token.ValueText normalizes Unicode escapes. Private storage names are forbidden
 # outside the core even for failed binding (including array accesses and escapes).
@@ -147,9 +151,39 @@ $expected = (LF (Member $before ClearProjectileState)).Replace(@'
             sourceClockRelocations = 0;
             sourceClockDiagnostics.Reset();
 '@.Replace([string][char]13,''))
-Check ($clear -ceq $expected) 'ClearProjectileState ordering'
-$start = $clear.IndexOf('sourceClockNetGaps =')
-$end = $clear.IndexOf('projectilesState.projectileCreateTombstoneSkips =',$start)
+# Expand only the Phase 2 reset commands for the historical ordering check. Resolve each
+# facade against live source; missing or reordered assignments in its Core still fail.
+function Expand-Reset($call,[string]$prefix) {
+    $tree=[Microsoft.CodeAnalysis.SyntaxNode].GetProperty('SyntaxTree').GetValue($call)
+    $model=$index.Compilation.GetSemanticModel($tree)
+    $sym=[Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model,$call).Symbol
+    if (!$sym -or $sym.DeclaringSyntaxReferences.Length -ne 1 -or $sym.Parameters.Length) { throw "Unresolved reset: $call" }
+    $method=$sym.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
+    foreach ($st in $method.Body.Statements) {
+        $expr=$st.Expression
+        if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) {
+            Expand-Reset $expr $prefix
+        } elseif ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.AssignmentExpressionSyntax]) {
+            $s=$st.ToString()
+            if ($prefix) {
+                $identifiers=@($st.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] })
+                for ($i=$identifiers.Count-1;$i -ge 0;$i--) {$s=$s.Insert($identifiers[$i].SpanStart-$st.SpanStart,$prefix)}
+            }
+            $s
+        } else {throw "Unexpected reset operation: $st"}
+    }
+}
+$expanded=$clear
+$clearNode=(Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name ClearProjectileState).Node
+foreach ($st in $clearNode.Body.Statements) {
+    if ($st.ToString() -cmatch '^(projectilesState\.(captureLedger\.)?(ResetCorpseScan|ResetEnemyRescan|ResetTombstoneSkips|ResetShapeRejections|ResetRemovalEvents|ResetLateCreateAttempts|ResetLateCreateEvents|ResetOwnerIndex|ResetTrapIndex|ResetTrapAuthority|EndTrapShot|ClearSuppressedLogs|ResetTemplates)|projectileCatalogAssembly\.ResetFloor|playerShotSourceClock\.ResetCounters)\(\);$') {
+        $prefix=if ($st.ToString().StartsWith('projectilesState.')) {'projectilesState.'} else {''}
+        $expanded=$expanded.Replace($st.ToString(),((Expand-Reset $st.Expression $prefix) -join ([char]10+'            ')))
+    }
+}
+Check ($expanded -ceq $expected) 'ClearProjectileState ordering'
+$start = $clear.IndexOf('playerShotSourceClock.ResetCounters();')
+$end = $clear.IndexOf('projectilesState.ResetRemovalEvents();',$start)
 $reset = $clear.Substring($start,$end-$start)
 $trace = Member $index SourceClockTraceRecord
 Check ((LF $trace.Split('{')[0]) -ceq (LF (Member $before SourceClockTraceRecord).Split('{')[0])) 'Harmony probe signature'
@@ -157,6 +191,11 @@ $count = Member $index SourceClockCountMode
 $log = Member $index SourceClockDiagLog
 $row = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SourceClockTraceRow').Source
 $modes = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.SourceSampleClock.ModeInterp').Source
+$clock=(Get-TestMember -Index $index -Id "T:$sourceClockType").Node
+$counterMembers=@($clock.Members | Where-Object {
+    ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq 'long') -or
+    $_.Identifier.ValueText -cin 'NetGaps','SourceStalls','Anomalies','Relocations','RecordGap','RecordAnomaly','RecordRelocation','ResetCounters'
+})
 $fixture = @"
 using System;
 using System.Reflection;
@@ -174,7 +213,8 @@ internal static class Time { internal static float unscaledTime; }
 public class M1Fixture {
     $($cap.Source)
     $holder
-    long sourceClockNetGaps, sourceClockAnomalies, sourceClockSourceStalls, sourceClockRelocations;
+    $clockOwner
+    sealed class PlayerShotSourceClockCore { $($counterMembers -join [Environment]::NewLine) }
     class State { internal int projectileSnapshotShapeRejected; }
     State projectilesState = new State();
     int logs;
@@ -228,12 +268,17 @@ public class M1Fixture {
         Assert(a.logs==1, "throttled");
         Time.unscaledTime = 10f; a.SourceClockDiagLog();
         Assert(a.logs==2, "second period");
-        a.sourceClockRelocations = a.sourceClockNetGaps = a.sourceClockAnomalies = a.sourceClockSourceStalls = 7;
+        for (int i=0; i<7; i++) {
+            a.playerShotSourceClock.RecordGap(1); a.playerShotSourceClock.RecordGap(2);
+            a.playerShotSourceClock.RecordAnomaly(); a.playerShotSourceClock.RecordRelocation();
+        }
+        Assert(a.playerShotSourceClock.NetGaps==7 && a.playerShotSourceClock.SourceStalls==7 &&
+            a.playerShotSourceClock.Anomalies==7 && a.playerShotSourceClock.Relocations==7, "seed live counters");
         a.ResetExcerpt(); a.ResetExcerpt();
         Assert(a.Read<int>("TraceHead")==0 && a.Read<int>("TraceCount")==0 && a.Read<float>("DiagAt")==0f &&
             a.Read<SourceClockTraceRow[]>("TraceRows")==rows && rows[0].id==513 && rows[511].id==512 &&
             c.ExtrapFrames==0 && c.HoldFrames==0 && c.RecoverFrames==0 &&
-            a.sourceClockNetGaps+a.sourceClockAnomalies+a.sourceClockSourceStalls+a.sourceClockRelocations==0, "session reset");
+            a.playerShotSourceClock.NetGaps+a.playerShotSourceClock.Anomalies+a.playerShotSourceClock.SourceStalls+a.playerShotSourceClock.Relocations==0, "session reset");
         Assert(b.Read<int>("TraceCount")==1 && b.Read<SourceClockTraceRow[]>("TraceRows")[0].id==99 &&
             b.sourceClockDiagnostics.RecoverFrames==1 && b.Read<float>("DiagAt")==5f, "instance isolation");
     }
@@ -242,5 +287,5 @@ public class M1Fixture {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
 [EtgMultiplayer.M1Fixture]::Run()
-Write-Host "PASS M1 f505da08 15->9; M1-only 3878->$((3878-$old.Count+$new.Count)); current shared tree $($all.Count); external writes=0 controls=$($bad.Count); C#5 two instances"
+Write-Host "PASS M1 f505da08 15->5 (M1 -6, source-clock owner -4); current shared tree $($all.Count); external writes=0 controls=$($bad.Count); C#5 two instances"
 

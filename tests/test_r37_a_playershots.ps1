@@ -41,6 +41,7 @@ $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $cs = @'
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
 public sealed class R37A {
 '@
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Revision).Source
@@ -78,7 +79,8 @@ $cs += @'
     static class Time { public static float unscaledTime; }
     static class Mathf { public static int RoundToInt(float value) { return (int)Math.Round(value); } }
     bool verboseLogs;
-    int shotEndArrivalLogs, teammateShotsEnded, notifications;
+    int shotEndArrivalLogs, notifications;
+    readonly PlayerShotLifecycleCountersCore playerShotLifecycleCounters = new PlayerShotLifecycleCountersCore();
     ulong lastKey;
     void LogBoth(string line) { throw new Exception(line); }
     void ReleaseTeammateShotToPool(PlayerShot shot) { throw new Exception("unexpected visual"); }
@@ -170,5 +172,6 @@ $cs += @'
     }
 }
 '@
+$cs += [Environment]::NewLine + [IO.File]::ReadAllText((SourcePath 'PlayerShotLifecycleCountersCore'))
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0169,0414'
 [R37A]::Run()

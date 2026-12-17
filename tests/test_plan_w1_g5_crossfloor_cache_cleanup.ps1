@@ -30,6 +30,7 @@ $sleepDeclarations = (New-TestProjection -Index $index -MemberIds @(
     "M:$owner.AcceptNpcGunslingTarget(System.Int32)"
 )).Code
 $n=Source NpcGunslingChallenge
+$clock=Source ChallengeSnapshotClockCore
 $template = (Get-TestMember -Index $index -Id "M:$owner.ResolveEnemyTemplate(System.Int32)").Source
 $templateCache = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerProjectilesState.enemyTemplateCache').Source
 $gunslingReset = (Get-TestMember -Index $index -Id "M:$owner.ClearMasteryGunslingCaches").Source
@@ -68,7 +69,10 @@ using System.Collections.Generic;
 using EtgMultiplayerPlugin = G5Fixture;
 public class G5Fixture {
     bool sessionStarted=true;
-    float challengeSnapshotTimer;
+    readonly EtgMultiplayer.ChallengeSnapshotClockCore challengeClock = new EtgMultiplayer.ChallengeSnapshotClockCore();
+    float challengeSnapshotTimer { get { return (float)challengeClock.GetType().GetField("challengeSnapshotTimer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(challengeClock); } }
+    enum GunslingChallengeType { DAISUKE_CHALLENGES }
+    class CheckGunslingChallengeComplete { public GunslingChallengeType ChallengeType; public RoomHandler ChallengeRoom; }
     class Dungeon {
         public Dungeon data {get{return this;}}
         public List<RoomHandler> rooms=new List<RoomHandler>{new RoomHandler()};
@@ -143,7 +147,8 @@ public class G5Fixture {
     Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     string DeadEnemyGuid(int id){return "same";}
     $sleepDeclarations
-    $(Part $n 'private RoomHandler localNpcGunslingTarget;' 'public static void NpcGunslingChallengeEntered')
+    $(Part $n 'private readonly NpcGunslingTargetRoomCore npcGunslingTargetRoom' 'public static void NpcGunslingChallengeEntered')
+    $(Method $n 'private sealed class NpcGunslingTargetRoomCore')
     $(Part $r 'private static readonly Dictionary<string, AIActor> enemyPrefabsByGuid' 'private static int advancedDragunResolveMisses;')
     private static int advancedDragunResolveMisses;
     $(Method $r 'private static void ClearEnemyResourcePrefabCache()')
@@ -173,7 +178,9 @@ public class G5Fixture {
         d.rooms[0].active=true;
         AcceptSleepingNpcGunslingTargetPostfix(this,2); AcceptNpcGunslingTarget(2);
         if(hidden!=0||live!=0)throw new Exception("invalid target must not scan");
-        localNpcGunslingTarget=new RoomHandler();
+        var seedRoom = new RoomHandler();
+        npcGunslingTargetRoom.ObserveNetworkEntry(new CheckGunslingChallengeComplete { ChallengeType=GunslingChallengeType.DAISUKE_CHALLENGES, ChallengeRoom=seedRoom });
+        if(localNpcGunslingTarget!=seedRoom)throw new Exception("seed target room");
         Lookup(d);
         var a=sleepingGunslingCache[0]; var b=gunslingNpcCache[0];
         var c=projectilesState.enemyTemplateCache["same"]; var e=advancedDragunPrefabResolved;
@@ -194,6 +201,7 @@ public class G5Fixture {
         return String.Format("PASS 6/6 (wiring, target gates, seed, warm, reset, reload); 1000 warm lookups: 0 extra calls; before/after reload totals: DB 1/{0}, live 1/{1}, hidden 1/{2}, Dragun 1/{3}",loads,live,hidden,dragun);
     }
 }
+$($clock.Substring($clock.IndexOf('namespace EtgMultiplayer')))
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 [G5Fixture]::new().Run()

@@ -370,15 +370,19 @@ public class Projectile : Component
 }
 '@
     )
-    Compile Friendly $code @('PacketSlice','PlayerShotLease','PlayerShotProduction','ProjectileMotion','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
+    Compile Friendly $code @('PacketSlice','PlayerShotLease','PlayerShotProduction','ProjectileMotion','PlayerShotLifecycleCountersCore','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
 }
 
 function Reflection {
     $r28 = Part (Read 'tests/test_r28_a_reconnect.ps1') 'function Reflections-Probe' 'Run-CS Reflections $code'
     $head = Part (Read 'tests/test_plan_2130_reflection_watermark.ps1') 'using System;' '        bool SendProjectileReflectionResult('
-    $head = $head -replace '(?m)^ +(?:class ClientReflectionPending|bool HasPendingClientReflectionFor|void AbortClientReflectionPrediction|void TriggerClientReflectionRejectGrace|Projectile ReflectionProjectileOf|void ApplyProjectileVisual).*$', ''
-    $head = $head.Replace('class NativeReflectionCallerScope {}','class NativeReflectionCallerScope { public bool clientDeferred=true,immediate=true; public NativeReflectionDeferredCall deferred=new NativeReflectionDeferredCall(); }')
-    $head = $head.Replace('new object(), nativeReflectionCaller;', 'new object(); NativeReflectionCallerScope nativeReflectionCaller;')
+    $head = $head -replace '(?m)^ +(?:class NativeReflectionCallerScope|class ClientReflectionPending|bool HasPendingClientReflectionFor|void AbortClientReflectionPrediction|void TriggerClientReflectionRejectGrace|Projectile ReflectionProjectileOf|void ApplyProjectileVisual).*$', ''
+    $callerClass = (Unit ProjectileReflectionCallers).Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'ReflectionCallerStackCore' }
+    $callerMembers = @($callerClass.Members | Where-Object {
+        $_.Identifier.ValueText -cin 'Current','Clear','RestoreAfterReplay' -or
+            $_.Declaration.Variables.Identifier.ValueText -ccontains 'nativeReflectionCaller'
+    })
+    if ($callerMembers.Count -ne 4) { throw 'Missing reflection caller replay projection' }
     $head = $head.Replace('class ReflectionTransportPeer {','class ReflectionTransportPeer { public Queue<ProjectileReflectionLease> grantRetries=new Queue<ProjectileReflectionLease>();')
     $head = $head.Replace('public void UpdateCollisionMask(){}','public bool IsReflectedBySword; public void UpdateCollisionMask(){}')
     $head = $head.Replace('public bool enabled=true;', 'public bool enabled=true; public void Reinitialize(){}')
@@ -402,7 +406,7 @@ function Reflection {
         public static Vector2 operator *(Vector2 a,float b){return new Vector2(a.x*b,a.y*b);}
 '@)
     # Only the engine's granted native body is simulated. Use real convergence and reject grace.
-    $engine = Part $r28 '    class NativeReflectionDeferredCall {' "'@"
+    $engine = Part $r28 '    class PlayerController {' "'@"
     $engine = $engine -replace '(?m)^ +void BeginClientReflectionConvergence.*$',''
     $engine = $engine.Replace('public bool IsDead;', 'public bool IsDead,IsVulnerable=true; public int calls; public void TriggerInvulnerabilityPeriod(float dt){calls++;}')
     $motion = (Unit ProjectileMotion).Members | Where-Object { $_.Identifier.ValueText -ceq 'ProjectileMotionHistory' }
@@ -413,7 +417,10 @@ function Reflection {
     $code = @(
         'using PeerHandle = System.Int32;'
         $head.Replace('/*MOTION*/',$motion.ToString())
-        Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
+        $callerClass.ToString()
+        Pick ProjectileReflectionCallers @('NativeReflectionCallerScope','NativeReflectionDeferredCall',
+            'reflectionCallerStack','nativeReflectionCaller','NativeReflectionCallerCurrent')
+        Pick ProjectileReflectionNative @('NativeReflectionInvocation','NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
             'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
             'EnsureHostProjectileReflection','RetireHostProjectileReflection','ClearHostProjectileReflections',
             'SuspendNativeReflection','ResumeNativeReflection','NativeReflectionQuarantined','FindNativeReflectionQuarantine',
@@ -496,9 +503,10 @@ function Reflection {
         ProjectileReflectionReplicaState first=null;
         for(int round=1;round<=2;round++) {
             if(round==2) {
-                c.nativeReflectionCaller=new NativeReflectionCallerScope();
-                Check(c.ForwardClientReflectionRequest(s.projectile,new GameActor(),false,1,1,1,0),"second forward");
-                c.nativeReflectionCaller=null;
+                var scope=c.reflectionCallerStack.BeginCaller(c,true);
+                scope.immediate=true;scope.deferred=new NativeReflectionDeferredCall{scope=scope};
+                try { Check(c.ForwardClientReflectionRequest(s.projectile,new GameActor(),false,1,1,1,0),"second forward"); }
+                finally { c.reflectionCallerStack.EndCaller(scope); }
             }
             var request=c.clientReflectionPending[0].request;
             Check(request.DeliverySequence==(ulong)round && request.ExpectedLease.Version==(ulong)round,

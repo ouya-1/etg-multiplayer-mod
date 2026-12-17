@@ -53,7 +53,17 @@ $wires = New-TestInputIndex -SourceFiles @(foreach ($file in 'EtgMultiplayerAuth
     'EtgMultiplayerCrestOfferingWire','CoopSignalState','EtgMultiplayerAuthoredAudioPlayerImpactWire',
     'EtgMultiplayerConsumablePickupVfxWire','EtgMultiplayerCompatAttachedVfx','EtgMultiplayerCoopPastDuelWire',
     'EtgMultiplayerCompatWorldPointVfx','EtgMultiplayerCompatExploderVfx') { FixtureSource "$file.cs" })
+$reset = New-TestInputIndex -SourceFiles @(FixtureSource 'EtgMultiplayerGunSoulResetOwnershipCore.cs')
+function ResetMembers($owner,$names) {
+    foreach ($n in $names) { (Get-TestMember -Index $reset -TypeName $owner -Kind Method -Name $n).Source }
+}
+$owner = 'EtgMultiplayer.EtgMultiplayerPlugin+GunSoulResetOwnershipCore'
 $members = @(
+    'class ResetOwner { internal Reset gunSoulReset;'
+    ResetMembers $owner @('CapturePoofResetKey','MatchesPoofResetKey','BufferWorldPacket')
+    '} partial class Reset { private object poofKey;'
+    ResetMembers ($owner+'+GunSoulResetPlan') @('CapturePoofResetKey','MatchesPoofResetKey')
+    '}'
     Member (ReadSource Blanks) 'private Peer FindPeerBySlot('
     Member (ReadSource PlayerShotLease) 'private Peer PlayerShotPeer('
     Member $world 'private byte[] WrapWithScope('
@@ -78,7 +88,7 @@ $members = @(
 $inputs = @(
     foreach ($name in 'Protocol','Transport','ReliableStream','PacketSlice','DoorLockWire','SharedKeysCore','DifficultyRules',
         'ProjectileWire','PlayerBurnBurst','PlayerBurnBurstWire',
-        'PlayerItemPoof','PlayerItemPoofWire','PlayerDownwellAfterImage','PlayerDownwellAfterImageWire') {
+        'EnemyReplicaRecoveryCore','PlayerItemPoof','PlayerItemPoofWire','PlayerDownwellAfterImage','PlayerDownwellAfterImageWire') {
         FixtureSource "EtgMultiplayer$name.cs"
     }
     FixtureSource "PlayerDownwellAfterImageVisual.cs"
@@ -232,7 +242,7 @@ public partial class EtgMultiplayerPlugin {
     class Peer { public uint originBinding;public int assignedSlot;public float lastRx;public PeerHandle handle;public bool recoveryRequired; }
     class Map { public int FromWirePickupId(int id){return id;}public int ToWirePickupId(int id){return id;} }
     class Readiness {public string StageName="";public bool ready=true;public bool AllowGameplayRequest(){return ready;} }
-    class Reset {public bool worldStarted=true; public GunSoulResetWire.Frame frame=new GunSoulResetWire.Frame();public List<byte[]> worldPackets=new List<byte[]>();}
+    partial class Reset {public bool worldStarted=true; public GunSoulResetWire.Frame frame=new GunSoulResetWire.Frame();public List<byte[]> worldPackets=new List<byte[]>();}
     static class GunSoulResetWire {
         public const byte Message=10,AckMessage=11;
         public class Frame {public byte phase=2;public uint sequence=9;}
@@ -240,8 +250,10 @@ public partial class EtgMultiplayerPlugin {
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
     Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     uint sessionEpoch=11,currentEnvelopeBinding=A,localBinding=Host; Guid wireSessionId=new Guid("bacca687-5124-4439-b643-456ad7b03761");
-    int myFloor=7,hostFloorCounter=7,worldPacketsDroppedNoSession;
-    Reset gunSoulReset; Map pickupWireMap=new Map(); Readiness recoveryReadiness=new Readiness();
+    readonly EnemyReplicaRecoveryCore enemyReplicaRecovery=new EnemyReplicaRecoveryCore();
+    readonly ResetOwner gunSoulResetOwnership=new ResetOwner();
+    int myFloor=7,hostFloorCounter=7;
+    Reset gunSoulReset {get{return gunSoulResetOwnership.gunSoulReset;} set{gunSoulResetOwnership.gunSoulReset=value;}} Map pickupWireMap=new Map(); Readiness recoveryReadiness=new Readiness();
     bool IsClient,hosting=true,sessionStarted=true,TransportReady=true,HasManualPeer=true,vitals=true;
     PeerHandle manualPeer=new PeerHandle{id=70}; byte mySlot;
     static tk2dSpriteAnimator PrefabBodyAnimator(GameObject x){return null;}

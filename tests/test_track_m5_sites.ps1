@@ -50,6 +50,16 @@ foreach ($file in 'NpcHostJournal','NpcContributions') {
     $undo = $undo.Replace('!npcJournalRetry.TryScheduleRetry(dt))return;',
         '!npcHostJournalDirty)return;npcHostJournalRetry-=dt;if(npcHostJournalRetry>0f)return;npcHostJournalRetry=0.5f;')
     $undo = $undo.Replace('npcJournalRetry.Reset();','npcHostJournalDirty=false;npcHostJournalRetry=0f;')
+    $undo = $undo.Replace('npcHostJournalClock.InvalidateSnapshot();','npcHostJournalGeneration++;')
+    if ($file -ceq 'NpcHostJournal') {
+        $genCore = Get-TestMember -Index $index -Id "T:$plugin.HostNpcJournalGenerationCore"
+        $genOwner = Get-TestMember -Index $index -Id "F:$plugin.npcHostJournalClock"
+        $genView = Get-TestMember -Index $index -Id "P:$plugin.npcHostJournalGeneration"
+        if (($genCore.Node.DescendantTokens().Text -join '') -cne 'privatesealedclassHostNpcJournalGenerationCore{privateintnpcHostJournalGeneration;publicintCurrent{get{returnnpcHostJournalGeneration;}}publicvoidInvalidateSnapshot(){npcHostJournalGeneration++;}}' -or
+            ($genOwner.Node.DescendantTokens().Text -join '') -cne 'privatereadonlyHostNpcJournalGenerationCorenpcHostJournalClock=newHostNpcJournalGenerationCore();' -or
+            ($genView.Node.DescendantTokens().Text -join '') -cne 'privateintnpcHostJournalGeneration{get{returnnpcHostJournalClock.Current;}}') { throw 'Generation facade' }
+        $undo = $undo.Replace(($genOwner.Source -replace '\s',''),'privateintnpcHostJournalGeneration;').Replace(($genView.Source -replace '\s',''),'').Replace(($genCore.Source -replace '\s',''),'')
+    }
     if ($undo -cne ($old -replace '\s','')) { throw "Unrelated change: $file" }
 }
 
@@ -123,7 +133,9 @@ namespace EtgMultiplayer {
     public class EtgMultiplayerPlugin {
         $($owner.Source)
         $((Get-TestMember -Index $index -Id "F:$plugin.npcHostJournalWriting").Source)
-        $((Get-TestMember -Index $index -Id "F:$plugin.npcHostJournalGeneration").Source)
+        $($genCore.Source)
+        $($genOwner.Source)
+        $($genView.Source)
         $((Get-TestMember -Index $index -Id "F:$plugin.RecoveryKindNpcHost").Source)
         $((Get-TestMember -Index $index -Id "T:$plugin.NpcHostJournal").Source)
         $($methods -join [Environment]::NewLine)

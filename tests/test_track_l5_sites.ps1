@@ -137,7 +137,7 @@ $fieldsToProject = 'Magic','ProtocolRevision','MsgRunStats','MaxPeers','StatsMax
     'StatsShareSize','StatsMaxShares','StatsSharesSize','StatsMaxCardItems','StatsCardItemsSize','StatsCardItemsTextBytes',
     'StatsCardResourceBytes','StatsCardSize','StatsEquipmentFlag','StatsEquipmentOffset','StatsEquipmentCapacity',
     'StatsEquipmentPagesPerSend','statsEquipmentPage','statsSendEquipment','nextStatsSendEquipment','statsEquipment',
-    'settlementEquipment','settlementStats','settlementId','settlementRevision','finalSettlementPacket'
+    'settlementEquipment','settlementStats','settlementId','settlementRevision','settlementDisplay'
 $declarations = foreach ($name in $fieldsToProject) { (Get-TestMember -Index $index -Id "F:$pluginName.$name").Source }
 $code = @"
 using System;
@@ -157,6 +157,8 @@ namespace EtgMultiplayer {
         sealed class PlayerRunStats { public Guid participantId; public int slot; public string cardItemsText; }
         readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         $($declarations -join [Environment]::NewLine)
+        $((Get-TestMember -Index $index -Id "T:$pluginName.SettlementDisplayStateCore").Source)
+        $((Get-TestMember -Index $index -Id "P:$pluginName.finalSettlementPacket").Source)
         $((Get-TestMember -Index $index -Id "T:$pluginName.StatsEquipmentNative").Source)
         $((PluginMethod StatsEquipmentWrite32).Source)
         $((PluginMethod StatsWireEquipment).Source)
@@ -243,10 +245,14 @@ namespace EtgMultiplayer {
             p.settlementRevision = 93;
             p.settlementStats.Add(a.slot, a);
             p.settlementStats.Add(b.slot, b);
-            p.finalSettlementPacket = new byte[1];
+            byte[] terminal = { 0x71, 0xA9 };
+            p.settlementDisplay.CacheFinalPacket(terminal);
+            terminal[1] = 0;
             List<byte[]> batch = new List<byte[]>();
             p.SendSettlementWithEquipment(batch.Add);
-            Check(batch.Count == 5 && batch[4] == p.finalSettlementPacket, "settlement terminal order");
+            Check(batch.Count == 5 && batch[4].Length == 2 && batch[4][0] == 0x71 && batch[4][1] == 0xA9, "settlement terminal order");
+            batch[4][0] = 0;
+            Check(p.finalSettlementPacket[0] == 0x71, "outbound terminal cannot mutate the frozen retry");
             int index = 0;
             foreach (PlayerRunStats row in p.settlementStats.Values) {
                 Packet(batch[index++], row, next, 93, 0);

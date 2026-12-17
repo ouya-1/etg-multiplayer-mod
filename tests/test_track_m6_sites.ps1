@@ -33,9 +33,19 @@ foreach ($file in $diag,$rooms) {
     $prior = @($oldFields | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $file })
     $current = @($direct | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $file })
     $names = @(foreach ($field in $current) { if ($field.Name -ceq 'roomVisCounters') { $storage } else { $field.Name } })
-    if (($names -join ',') -cne ($prior.Name -join ',') -or
+    $expectedNames=@($prior.Name)
+    if ($file -ceq $rooms) {
+        $moved='nextTeleporterReconcileLogAt','latestClientRoomSequence','clientRoomClearCycle','roomStateSequence','applyingNetworkRoom','remoteRoomEntryDepth'
+        $ledger=Get-TestMember -Index $index -Id 'T:EtgMultiplayer.NetworkRoomApplyLedgerCore'
+        $inside=@($ledger.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
+        if (($inside.Declaration.Variables.Identifier.ValueText -join ',') -cne ($moved -join ',') -or
+            (@($inside | Where-Object { $_.Modifiers.ToString() -cne 'private' }).Count) -or
+            (Get-TestMember -Index $index -Id "F:$pluginName.networkRoomLedger").Source -cne 'private readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore();') {throw 'Room ledger storage'}
+        $expectedNames=@(foreach($name in $prior.Name){ if($name -ceq 'latestClientRoomSequence'){'networkRoomLedger'} elseif($name -cnotin $moved){$name} })
+    }
+    if (($names -join ',') -cne ($expectedNames -join ',') -or
         ($file -ceq $diag -and ($prior.Count -ne 6 -or $current.Count -ne 3)) -or
-        ($file -ceq $rooms -and ($prior.Count -ne 28 -or $current.Count -ne 28))) { throw "Direct field drift: $file" }
+        ($file -ceq $rooms -and ($prior.Count -ne 28 -or $current.Count -ne 23))) { throw "Direct field drift: $file" }
 }
 if ($owner.Path -cne $diag -or $owner.Source -cne "private readonly $coreType roomVisCounters = new $coreType();" -or
     @($fields | Where-Object { $_.Type.ToString() -ceq $coreName }).Count -ne 1) { throw 'Expected one private readonly owner' }
@@ -288,4 +298,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS M6 C#5 sources=$($index.Sources.Count) direct=6->3,28->28 net=-3 sites=$($sites.Count) externalWrites=0 controls=$($bad.Count) runtimeChecks=$checks hot=10000/0B"
+"PASS M6 C#5 sources=$($index.Sources.Count) direct=6->3,28->23 (M6 -3, room ledger -5) sites=$($sites.Count) externalWrites=0 controls=$($bad.Count) runtimeChecks=$checks hot=10000/0B"
