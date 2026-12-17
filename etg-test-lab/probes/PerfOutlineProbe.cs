@@ -143,6 +143,13 @@ public sealed partial class RuntimeDiffProbe
                     Patch(AccessTools.Method(plugin, "HandleProjectileRemove"), "PoPacket", null);
                 }
             }
+            else
+            {
+                MethodInfo flash = AccessTools.Method(typeof(HealthHaver), "FlashOnHit",
+                    new Type[] { typeof(DamageCategory), typeof(PixelCollider) });
+                Patch(AccessTools.EnumeratorMoveNext(flash), null, "PoFlashStep");
+                Patch(flash, null, "PoFlashCreated");
+            }
             poInstalled = true;
             Add("po_ready", "{\"scenario\":" + Quote(labScenario) + "}");
         });
@@ -318,6 +325,33 @@ public sealed partial class RuntimeDiffProbe
         return b.Append("]}").ToString();
     }
 
+    // OverrideColorOverridden is shared with non-hit effects. Observe the local
+    // native iterator itself: creating it isn't a flash until MoveNext yields.
+    static HealthHaver poFlashOwner;
+    static IEnumerator poFlashRoutine;
+    static bool poFlashActive;
+
+    static void PoFlashCreated(HealthHaver __instance, IEnumerator __result)
+    {
+        var player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
+        if (player == null || player.healthHaver != __instance) return;
+        poFlashOwner = __instance;
+        poFlashRoutine = __result;
+        poFlashActive = false;
+    }
+
+    static void PoFlashStep(object __instance, bool __result)
+    {
+        if (!ReferenceEquals(poFlashRoutine, __instance)) return;
+        poFlashActive = __result;
+        if (!__result) poFlashRoutine = null;
+    }
+
+    internal static bool PoFlashing(HealthHaver health)
+    {
+        return poFlashActive && poFlashOwner == health;
+    }
+
     static string PoColor(Color c)
     {
         return String.Format(CultureInfo.InvariantCulture, "[{0:R},{1:R},{2:R},{3:R}]", c.r, c.g, c.b, c.a);
@@ -369,7 +403,8 @@ public sealed partial class RuntimeDiffProbe
             .Append(",\"self\":").Append(Yes((bool)PoRequired(PoRequired(mod, "cfgHighlightSelf"), "Value")))
             .Append(",\"team\":").Append(Yes((bool)PoRequired(PoRequired(mod, "cfgHighlightTeammates"), "Value")))
             .Append(",\"native\":").Append(PoColor(p.outlineColor))
-            .Append(",\"flash\":").Append(Yes(p.OverrideColorOverridden))
+            .Append(",\"flash\":").Append(Yes(PoFlashing(p.healthHaver)))
+            .Append(",\"overrideColor\":").Append(Yes(p.OverrideColorOverridden))
             .Append(",\"alternate\":").Append(Yes(p.IsUsingAlternateCostume))
             .Append(",\"stealth\":").Append(Yes(p.IsStealthed))
             .Append(",\"remoteStealth\":").Append(Yes((bool)PoRequired(peer, "remoteStealthed")))

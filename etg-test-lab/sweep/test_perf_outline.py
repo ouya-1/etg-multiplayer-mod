@@ -273,6 +273,51 @@ class HighlightTests(unittest.TestCase):
         result = self.score(reload_change=lambda r, s, m: event(s, "po_highlight").update(saved="11"), headless=True)
         self.assertEqual(result["status"], "RED")
 
+    def test_headless_flash_is_not_a_persistent_client_color_override(self):
+        def color_override(role, stream, run):
+            for row in stream:
+                if row["type"] == "po_highlight":
+                    p = row["payload"]
+                    p["overrideColor"] = role == "client" or p["stage"] == "flash_off"
+
+        result = self.score(color_override, color_override, headless=True)
+        self.assertEqual(result["status"], "GREEN", result["issues"])
+        self.assertEqual(result["issues"], [])
+        for stage in (*highlight.STAGES, "reload"):
+            def wrong_flash(role, stream, run):
+                if role == "client":
+                    event(stream, "po_highlight", stage)["flash"] = stage != "flash_off"
+            with self.subTest(stage=stage):
+                change = {"reload_change" if stage == "reload" else "change": wrong_flash}
+                result = self.score(headless=True, **change)
+                self.assertIn(dict(status="RED", detail=f"client:{stage}: flash timing"), result["issues"])
+
+    def test_headless_stuck_client_and_absent_flash_receipt(self):
+        def stuck(role, stream, run):
+            if role == "client":
+                for stage in highlight.STAGES[:8]:
+                    event(stream, "po_highlight", stage)["flash"] = True
+                stream[:] = [row for row in stream if row["type"] != "po_flash"]
+                for seq, row in enumerate(stream, 1):
+                    row["seq"] = seq
+
+        issues = self.score(stuck, headless=True)["issues"]
+        self.assertIn(dict(status="YELLOW", detail="client: po_flash x0"), issues)
+        self.assertEqual(sum(i["status"] == "RED" and "flash timing" in i["detail"] for i in issues), 8)
+
+    def test_headless_costume_restore_visibility_and_rescue_are_mandatory(self):
+        for stage, field, value, expected in (
+                ("costume", "alternate", False, "INVALID"), ("original", "alternate", True, "RED"),
+                ("restored", "self", True, "RED"), ("stealth", "stealth", False, "INVALID"),
+                ("hidden", "remoteHidden", False, "RED"), ("revealed", "remoteStealth", True, "RED"),
+                ("down", "hostDown", False, "RED"), ("revived", "revived", 0, "RED")):
+            for side in gates.ROLES:
+                def change(role, stream, run):
+                    if role == side:
+                        event(stream, "po_highlight", stage)[field] = value
+                with self.subTest(stage=stage, role=side):
+                    self.assertEqual(self.score(change, headless=True)["status"], expected)
+
     def test_toggle_flash_stealth_down_recovery(self):
         for stage, field, value in (("reverse", "team", True), ("swap", "self", True),
                                     ("flash_off", "self", True), ("stealth", "remoteStealth", False),

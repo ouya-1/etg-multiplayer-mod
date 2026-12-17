@@ -66,6 +66,29 @@ for n in GROUND:
         expect(data,n,actor,"INVALID")
 
 for actor in ROLES:
+    for n,flag in ((608,4),(196,3)):
+        data=fixture(n,actor,{})
+        for role in ROLES:
+            for phase in ("laid","after"):
+                cells=payload(data,role,"grid",phase)["cells"]
+                cells.append([GROUND[n],2,2,*cells[0][3:]])
+        if n==608:
+            payload(data,"client","grid","laid")["cells"][1][4]=False  # one cell behind
+        expect(data,n,actor,"GREEN")
+        # Both peers still have a converted cell: even a single frontier difference at after is RED.
+        for phase,field,value in (("laid",1,3),("after",1,3),("after",flag,False)):
+            x=deepcopy(data)
+            payload(x,"client","grid",phase)["cells"][1][field]=value
+            expect(x,n,actor,"RED")
+        x=deepcopy(data)
+        for i,role in enumerate(ROLES): payload(x,role,"grid","after")["cells"][i][flag]=False
+        expect(x,n,actor,"RED")  # equal totals, different converted coordinates
+        for role in ROLES: payload(data,role,"grid","laid")["cells"]=[]
+        expect(data,n,actor,"RED")
+    for field,value in ((0,"oil"),(3,True),(5,True)):
+        data=fixture(608,actor,{})
+        payload(data,"client","grid","laid")["cells"][0][field]=value
+        expect(data,608,actor,"RED")
     for phase,flag,value in (("laid",3,True),("after",3,False)):
         data=fixture(196,actor,{})
         for role in ROLES: payload(data,role,"grid",phase)["cells"][0][flag]=value
@@ -90,15 +113,16 @@ for actor in ROLES:
     for role in ROLES: payload(data,role,"grid","after")["cells"][0][0]="oil"
     expect(data,608,actor,"RED")
 
-# An actual-size water burst: a refused line, its retry, two pre-cut ids, and gaps
+# An actual-size water burst: a refused line, its retry, and gaps
 # repaired by terrain convergence. Every current id still has to match its publication.
 host=[[101,11,2,1,2,True]]+[[k,10,2,1.5,k,True] for k in range(102,3379)]
 stale=[[99,13,0,1,2,True],[100,12,0,1,2,False]]
-client=stale+[host[0],host[1][:-1]+[False],host[1]]+host[3::2]
+client=[host[0],host[1][:-1]+[False],host[1]]+host[3::2]
 data=fixture(608,"client",dict(host=host,client=client))
 assert sum(r["type"]=="goop_ops" for r in data["host"])==26
 expect(data,608,"client","GREEN")
-assert "2 stale" in grade(data,608,"client")[1]
+assert "0 stale" in grade(data,608,"client")[1]
+expect(fixture(608,"client",dict(host=host,client=stale+client)),608,"client","RED")
 for field,value in ((0,9999),(1,8),(2,3),(3,99),(4,99),(5,1)):
     x=deepcopy(data)
     payload(x,"client","ops")["items"][4][field]=value
@@ -106,7 +130,7 @@ for field,value in ((0,9999),(1,8),(2,3),(3,99),(4,99),(5,1)):
 x=deepcopy(data)
 x["client"].remove([r for r in x["client"] if r["type"]=="goop_ops"][1])
 expect(x,608,"client","YELLOW")
-for items,status in ((stale,"YELLOW"),([op[:-1]+[False] for op in host[:2]],"YELLOW"),
+for items,status in ((stale,"RED"),([op[:-1]+[False] for op in host[:2]],"YELLOW"),
                      ([host[0],host[1][:-1]+[False]],"RED"),(host[:2]+[host[1]],"RED")):
     expect(fixture(608,"host",dict(host=host[:2],client=items)),608,"host",status)
 data=fixture(608,"host",{})

@@ -293,22 +293,75 @@ public sealed partial class EtgLabDriver
         self.Value = team.Value = true;
         foreach (object t in PoStage("both_on")) yield return t;
         foreach (object t in PoStage("warm")) yield return t;
-        p.SwapToAlternateCostume();
-        foreach (object t in PoStage("costume")) yield return t;
-        p.SwapToAlternateCostume();
-        foreach (object t in PoStage("original")) yield return t;
 
-        while (!p.healthHaver.IsVulnerable || p.OverrideColorOverridden) yield return null;
-        p.healthHaver.ApplyDamage(.5f, Vector2.right, "Lab outline", CoreDamageTypes.None,
+        // Departing the foyer clears the live library. Borrow only this
+        // character's shipped asset, not an unlock flag or a costume result.
+        var original = p.spriteAnimator.Library;
+        var savedAlt = p.AlternateCostumeLibrary;
+        var alt = savedAlt;
+        if (alt == null)
+        {
+            string path = CharacterSelectController.GetCharacterPathFromIdentity((PlayableCharacters)p.characterIdentity);
+            var prefab = BraveResources.Load(path) as GameObject;
+            var source = prefab == null ? null : prefab.GetComponent<PlayerController>();
+            if (source != null) alt = source.AlternateCostumeLibrary;
+        }
+        if (p.IsUsingAlternateCostume || original == null || alt == null || alt == original)
+            throw new InvalidOperationException("Missing distinct native costume libraries for " + p.characterIdentity);
+        p.AlternateCostumeLibrary = alt;
+        try
+        {
+            p.SwapToAlternateCostume();
+            foreach (object t in PoStage("costume")) yield return t;
+            if (!p.IsUsingAlternateCostume || p.spriteAnimator.Library != alt)
+                throw new InvalidOperationException("Native costume swap failed");
+        }
+        finally
+        {
+            if (p.IsUsingAlternateCostume) p.SwapToAlternateCostume();
+            p.AlternateCostumeLibrary = savedAlt;
+        }
+        foreach (object t in PoStage("original")) yield return t;
+        if (p.IsUsingAlternateCostume || p.spriteAnimator.Library != original)
+            throw new InvalidOperationException("Native costume did not restore");
+
+        // The second peer may complete the original barrier in the sample
+        // frame. The hit must be a later sample, on the same native player.
+        yield return null;
+        var hp = p.healthHaver;
+        Func<bool> flashing = delegate { return (bool)PickupProbe("PoFlashing", hp); };
+        double wait = SynNow + 8;
+        while (!hp.IsVulnerable || hp.PreventAllDamage || flashing())
+        {
+            if (SynNow >= wait) throw new TimeoutException("Not ready for native outline hit");
+            yield return null;
+        }
+        float health = hp.GetCurrentHealth(), armor = hp.Armor;
+        hp.ApplyDamage(.5f, Vector2.right, "Lab outline", CoreDamageTypes.None,
             DamageCategory.Normal, true, null, true);
-        double wait = SynNow + 2;
-        while (!p.OverrideColorOverridden && SynNow < wait) yield return null;
-        bool flashing = p.OverrideColorOverridden;
+        if (hp.GetCurrentHealth() >= health && hp.Armor >= armor)
+            throw new InvalidOperationException("Outline hit consumed neither health nor armor");
+        wait = SynNow + 2;
+        while (!flashing())
+        {
+            if (SynNow >= wait) throw new TimeoutException("Native FlashOnHit did not start");
+            yield return null;
+        }
+        bool enabledBeforeHitToggle = self.Value;
         self.Value = false;
+        bool disabledDuringHit = enabledBeforeHitToggle && !self.Value && flashing();
         EmitEvent("po_highlight", (string)PickupProbe("PoHighlight", "flash_off", null));
-        EmitEvent("po_flash", "{\"whenDisabled\":" + SynBool(flashing) + "}");
-        while (p.OverrideColorOverridden || !p.healthHaver.IsVulnerable) yield return null;
+        EmitEvent("po_flash", "{\"whenDisabled\":" + SynBool(disabledDuringHit) + "}");
+        wait = SynNow + 8;
+        while (flashing() || !hp.IsVulnerable)
+        {
+            if (SynNow >= wait) throw new TimeoutException("Outline hit did not finish: flash=" + flashing()
+                + " vulnerable=" + hp.IsVulnerable);
+            yield return null;
+        }
+        sweepDeadline = SynNow + 12;
         foreach (object t in PoStage("restored")) yield return t;
+        sweepDeadline = timeout;
 
         self.Value = true;
         p.SetIsStealthed(true, "po-lab");
@@ -342,7 +395,12 @@ public sealed partial class EtgLabDriver
             p.healthHaver.ApplyDamage(.5f, Vector2.right, "Lab rescue", CoreDamageTypes.None,
                 DamageCategory.Unstoppable, true, null, true);
         }
-        while (!(bool)Member(lives[0], "downed") || p.OverrideColorOverridden) yield return null;
+        wait = SynNow + 8;
+        while (!(bool)Member(lives[0], "downed") || (host && !(bool)Member(mod, "localDowned")) || flashing())
+        {
+            if (SynNow >= wait) throw new TimeoutException("Host down or hit completion missing");
+            yield return null;
+        }
         foreach (object t in PoStage("down")) yield return t;
         refactorInteract = !host;
         while ((bool)Member(lives[0], "downed") || (byte)Member(lives[0], "phase") != 0

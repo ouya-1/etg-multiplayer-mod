@@ -63,13 +63,26 @@ public sealed partial class EtgLabDriver
         return dry && burns.Count == 0 && DeadlyDeadlyGoopManager.allGoopPositionMap.Count == 0;
     }
 
-    IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag)
+    // Observe the same native flags as GroundSample. Never run dry cleanup during propagation.
+    static int GoopConverted(string field)
+    {
+        int count = 0;
+        foreach (var m in StaticReferenceManager.AllGoops)
+        {
+            if (m == null) continue;
+            foreach (object cell in ((IDictionary)Member(m, "m_goopedCells")).Values)
+                if ((bool)Member(cell, field)) ++count;
+        }
+        return count;
+    }
+
+    IEnumerable GoopQuiet(EtgMultiplayerPlugin mod, PlayerController p, string tag, string field = null)
     {
         object state = Member(mod, "goopState");
         var cut = typeof(EtgMultiplayerPlugin).GetMethod("GoopCut", Instance);
         for (int round = 0; ; ++round)
         {
-            int serial = (int)PickupProbe("GroundActivity");
+            int serial = (int)PickupProbe("GroundActivity"), converted = 0;
             double since = SynNow;
             float sim = BraveTime.ScaledTimeSinceStartup;
             while (true)
@@ -82,8 +95,13 @@ public sealed partial class EtgLabDriver
                         && ((ICollection)Member(state, "goopUnresolvedOpIds")).Count == 0
                         && !(bool)Member(state, "goopSnapshotRequired");
                 int now = (int)PickupProbe("GroundActivity");
-                if (!GoopDry(mod, state, p) || !drained || now != serial)
+                int count = field == null ? 0 : GoopConverted(field);
+                bool stable = field == null ? GoopDry(mod, state, p)
+                    : count > 0 && count == converted && (int)Member(Member(state, "goopFloodPool"), "active") == 0
+                        && (byte)Member(mod, "clientGoopBaselinePhase") == 0;
+                if (!stable || !drained || now != serial)
                 {
+                    converted = count;
                     serial = now;
                     since = SynNow;
                     sim = BraveTime.ScaledTimeSinceStartup;
@@ -93,17 +111,24 @@ public sealed partial class EtgLabDriver
             }
             // A quiet receive queue alone does not prove the final datagram has arrived.
             goopCut = role == "host" ? (ulong)Member(state, "nextGoopOpId") - 1UL : (uint)cut.Invoke(mod, null);
-            string prefix = tag + ".dry." + round + ".";
+            string prefix = tag + (field == null ? ".dry." : ".settled.") + round + ".";
             OwnFile(prefix + role, goopCut.ToString(Invariant));
             string other = role == "host" ? "client" : "host";
             string peer;
             while ((peer = PickupRead(prefix + other)) == null) yield return null;
             if (peer != goopCut.ToString(Invariant)) continue;
             // Both must retry the round if either side saw a straggler while waiting.
-            bool quiet = serial == (int)PickupProbe("GroundActivity") && GoopDry(mod, state, p);
+            bool quiet = serial == (int)PickupProbe("GroundActivity")
+                && (field == null ? GoopDry(mod, state, p) : converted == GoopConverted(field));
             OwnFile(prefix + "ready." + role, SynBool(quiet));
             while ((peer = PickupRead(prefix + "ready." + other)) == null) yield return null;
-            if (quiet && peer == "true") yield break;
+            if (quiet && peer == "true")
+            {
+                if (field != null)
+                    CheckSyn(serial == (int)PickupProbe("GroundActivity") && converted == GoopConverted(field),
+                        tag + ": ground changed during settled handshake");
+                yield break;
+            }
         }
     }
 
@@ -171,8 +196,20 @@ public sealed partial class EtgLabDriver
                     + ",\"pressed\":" + SynBool(dispatch) + "}");
             }
             foreach (object tick in RegressionBarrier(tag+".press")) yield return null;
-            float until = BraveTime.ScaledTimeSinceStartup + .85f;
-            while (BraveTime.ScaledTimeSinceStartup < until) yield return null;
+            if (test == 196 || test == 608)
+            {
+                // Bound both the quiet interval and the matched operation-cut handshake.
+                double deadline = sweepDeadline;
+                sweepDeadline = Math.Min(deadline, SynNow + 5);
+                string field = test == 196 ? "IsOnFire" : "IsElectrified";
+                foreach (object tick in GoopQuiet(mod, p, tag, field)) yield return null;
+                sweepDeadline = deadline;
+            }
+            else
+            {
+                float until = BraveTime.ScaledTimeSinceStartup + .85f;
+                while (BraveTime.ScaledTimeSinceStartup < until) yield return null;
+            }
             PickupProbe("GroundSample",tag,"after");
             if (partner != null && !before.Contains(partner)) inv.DestroyGun(partner);
             if (gun != null && !before.Contains(gun)) inv.DestroyGun(gun);

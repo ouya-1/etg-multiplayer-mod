@@ -106,8 +106,15 @@ def grade(streams, test, actor):
             return "INVALID","baseline"
     if ids[0]!=ids[1] or type(ids[0][1])!=int or not (ids[0][1]==0 if actor=="host" else 1<=ids[0][1]<=3):
         return "INVALID","pair identity"
-    if grids["host"]!=grids["client"]: return "RED","ground mismatch"
+    if test==608 and stale: return "RED",f"{stale} stale operations"
+    def laid_state(role):
+        cells=grids[role]["laid"]
+        if test!=608: return cells
+        # Water is still charging. Compare every cell except its charge until the settled sample.
+        return {key:(burn,freeze) for key,(burn,_,freeze) in cells.items()}
     laid,after=grids["host"]["laid"],grids["host"]["after"]
+    if after!=grids["client"]["after"] or laid_state("host")!=laid_state("client"):
+        return "RED","ground mismatch"
     if test==384:
         return ("RED","unexpected ground") if laid or after or any(ops.values()) else ("GREEN","dry control")
     if not laid or not after: return "RED","trigger without new ground"
