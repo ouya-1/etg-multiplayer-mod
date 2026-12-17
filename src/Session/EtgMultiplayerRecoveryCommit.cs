@@ -28,6 +28,14 @@ namespace EtgMultiplayer
 
         private sealed class ClientJournalRestore
         {
+            public readonly TeleporterPositionTicket teleporterTicket;
+            public ClientJournalRestore() { teleporterTicket = new TeleporterPositionTicket(this); }
+            public ClientJournalRestore(TeleporterPositionTicket ticket)
+            {
+                teleporterTicket = ticket;
+                snapshot = new ClientRecoveryJournal { position = ticket.snapshot.position };
+            }
+
             public PlayerController player;
             public GameManager manager;
             public object inventory, consumables, health, dungeon, data, descriptor, loading;
@@ -597,7 +605,7 @@ namespace EtgMultiplayer
                     restore.snapshot.damageApplied, restore.snapshot.damageSequence);
             }
             restore.completed = true;
-            if (restore.positionPending) pendingTeleporterJournalPosition = restore;
+            deferredTeleporterPosition.DeferCompleted(restore);
             LogBoth("Client recovery inventory and operation journal restored: floor=" + restore.snapshot.floor
                 + " grants=" + restore.snapshot.grants.Count + " pendingDrops=" + restore.snapshot.drops.Count);
         }
@@ -639,7 +647,7 @@ namespace EtgMultiplayer
                         "A completed recovery attempt cannot be adopted by another player.");
                 }
                 RequireRecovery(clientJournalRestores.Count < ClientJournalRestoreCapacity, "Recovery attempt capacity exhausted.");
-                pendingTeleporterJournalPosition = null;
+                deferredTeleporterPosition.Cancel();
                 restore = CaptureClientJournalRestore(journal, player);
                 PrepareClientJournalCommit(restore);
                 if (clientRecoveryInventoryPrepared || clientInventoryPreparation != null)

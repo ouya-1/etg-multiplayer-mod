@@ -1095,7 +1095,7 @@ namespace EtgMultiplayer
                 ClearPastScene();
                 ClearBossDeathView();
                 ClearCoopPastDuel();
-                victorySettlementRequested = false;
+                victorySettlementGate.ResetForNextSettlement();
                 settlementDisplay.BeginNextPast();
 
                 BraveCameraUtility.OverrideAspect = null;

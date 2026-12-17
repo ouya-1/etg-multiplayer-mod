@@ -551,7 +551,24 @@ namespace EtgMultiplayer
         private string coopWipeVerdictSnapshot = "none";
 
         private bool gameOverRequested;
-        private bool victorySettlementRequested;
+        private sealed class VictorySettlementRequestGateCore
+        {
+            private bool victorySettlementRequested;
+
+            internal bool Requested { get { return victorySettlementRequested; } }
+
+            internal bool TryRequest(bool settlementStarted = false, bool nativeVictoryPage = false)
+            {
+                if (victorySettlementRequested || (settlementStarted && !nativeVictoryPage)) return false;
+                victorySettlementRequested = true;
+                return true;
+            }
+
+            internal void ResetForNextSettlement() { victorySettlementRequested = false; }
+        }
+
+        private readonly VictorySettlementRequestGateCore victorySettlementGate = new VictorySettlementRequestGateCore();
+        private bool victorySettlementRequested { get { return victorySettlementGate.Requested; } }
 
         partial void OnCustomVictorySettlementCleanup();
 
@@ -559,10 +576,8 @@ namespace EtgMultiplayer
         // victories and defeats now render via our custom brass-plum settlement view.
         private void RequestVictorySettlement(byte reason = 2, bool nativeVictoryPage = false)
         {
-            if (victorySettlementRequested) return;
             bool settlementStarted = settlementPending || settlementFinalized;
-            if (settlementStarted && !nativeVictoryPage) return;
-            victorySettlementRequested = true;
+            if (!victorySettlementGate.TryRequest(settlementStarted, nativeVictoryPage)) return;
             bool customPage = reason == 3 || !nativeVictoryPage;
             settlementDisplay.SelectResultPage(customPage);
             panelOpen = false;
@@ -2068,7 +2083,7 @@ namespace EtgMultiplayer
             teamCloneWaitSlot.ReleaseTeamSlot();
             coopLives.Clear();
             gameOverRequested = false;
-            victorySettlementRequested = false;
+            victorySettlementGate.ResetForNextSettlement();
             coopLifeReplication.EndSettlementKneel();
             rescueSequences.Clear();
             coopLifeReplication.ResetSessionRescueSequence();

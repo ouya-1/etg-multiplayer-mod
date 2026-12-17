@@ -9,7 +9,68 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private ClientJournalRestore pendingTeleporterJournalPosition;
+        private readonly DeferredTeleporterJournalPositionCore deferredTeleporterPosition = new DeferredTeleporterJournalPositionCore();
+        private TeleporterPositionTicket pendingTeleporterJournalPosition
+        {
+            get { return deferredTeleporterPosition.Snapshot; }
+        }
+
+        private sealed class TeleporterPositionTicket
+        {
+            private readonly ClientJournalRestore original;
+            internal TeleporterPositionTicket(ClientJournalRestore original) { this.original = original; }
+            internal bool Matches(ClientJournalRestore restore) { return ReferenceEquals(original, restore); }
+
+            internal struct PositionOnly
+            {
+                internal readonly Vector2 position;
+                internal PositionOnly(Vector2 value) { position = value; }
+            }
+            internal PositionOnly snapshot { get { return new PositionOnly(original.snapshot.position); } }
+
+            // RatTrapdoor's typed reader needs a position and a replay ticket, never the live journal.
+            public static implicit operator ClientJournalRestore(TeleporterPositionTicket ticket)
+            {
+                return ticket == null ? null : new ClientJournalRestore(ticket);
+            }
+        }
+
+        private sealed class DeferredTeleporterJournalPositionCore
+        {
+            private ClientJournalRestore pendingTeleporterJournalPosition;
+            internal TeleporterPositionTicket Snapshot
+            {
+                get { return pendingTeleporterJournalPosition == null ? null : pendingTeleporterJournalPosition.teleporterTicket; }
+            }
+
+            internal void Cancel() { pendingTeleporterJournalPosition = null; }
+
+            internal void DeferCompleted(ClientJournalRestore restore)
+            {
+                if (restore.completed && restore.positionPending) pendingTeleporterJournalPosition = restore;
+            }
+
+            internal void Revalidate(EtgMultiplayerPlugin plugin)
+            {
+                ClientJournalRestore restore = pendingTeleporterJournalPosition;
+                if (restore == null) return;
+                GameManager manager = GameManager.Instance;
+                if (!plugin.sessionStarted || plugin.sessionEpoch != restore.epoch || plugin.myFloor != restore.floor
+                    || manager == null || manager.Dungeon == null || manager.Dungeon.data != restore.data
+                    || manager.PrimaryPlayer != restore.player || restore.player == null
+                    || restore.player.transform.position.XY() != restore.positionBeforeRoomReplay)
+                    Cancel();
+            }
+
+            internal bool ReplayIfCurrent(TeleporterPositionTicket ticket)
+            {
+                ClientJournalRestore restore = pendingTeleporterJournalPosition;
+                if (restore == null || !ticket.Matches(restore)) return false;
+                Cancel();
+                restore.player.WarpToPoint(restore.snapshot.position, false, true);
+                return true;
+            }
+        }
 
         private void InstallTeleporterEyeHooks(Harmony harmony)
         {
@@ -41,24 +102,19 @@ namespace EtgMultiplayer
 
         private void TickTeleporterJournalPosition()
         {
-            ClientJournalRestore restore = pendingTeleporterJournalPosition;
-            if (restore == null) return;
-            GameManager manager = GameManager.Instance;
-            if (!sessionStarted || sessionEpoch != restore.epoch || myFloor != restore.floor
-                || manager == null || manager.Dungeon == null || manager.Dungeon.data != restore.data
-                || manager.PrimaryPlayer != restore.player || restore.player == null
-                || restore.player.transform.position.XY() != restore.positionBeforeRoomReplay)
-                pendingTeleporterJournalPosition = null;
+            deferredTeleporterPosition.Revalidate(this);
         }
 
-        private IEnumerator RestoreTeleporterJournalPosition(ClientJournalRestore restore)
+        private IEnumerator RestoreTeleporterJournalPosition(ClientJournalRestore receipt)
+        {
+            return RestoreTeleporterJournalPosition(receipt.teleporterTicket);
+        }
+
+        private IEnumerator RestoreTeleporterJournalPosition(TeleporterPositionTicket ticket)
         {
             yield return new WaitForSeconds(0.25f);
             TickTeleporterJournalPosition();
-            if (pendingTeleporterJournalPosition != restore) yield break;
-            pendingTeleporterJournalPosition = null;
-            restore.player.WarpToPoint(restore.snapshot.position, false, true);
-            PersistClientRecovery();
+            if (deferredTeleporterPosition.ReplayIfCurrent(ticket)) PersistClientRecovery();
         }
     }
 }

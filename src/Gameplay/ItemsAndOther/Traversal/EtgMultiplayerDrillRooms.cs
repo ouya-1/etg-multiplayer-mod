@@ -418,7 +418,7 @@ namespace EtgMultiplayer
             {
                 RoomHandler eye = ReplayDrillTarget(value, manager.Dungeon, null, null);
                 if (eye == null) return;
-                ClientJournalRestore restore = pendingTeleporterJournalPosition;
+                TeleporterPositionTicket restore = pendingTeleporterJournalPosition;
                 if (restore != null)
                 {
                     IntVector2 journalCell = restore.snapshot.position.ToIntVector2(VectorConversions.Floor);
@@ -663,7 +663,7 @@ namespace EtgMultiplayer
 
         private void ClearDrillRooms()
         {
-            pendingTeleporterJournalPosition = null;
+            deferredTeleporterPosition.Cancel();
             IEnumerable<DrillTransitionContext> contexts = IsClient
                 ? (IEnumerable<DrillTransitionContext>)drillClientRooms.Values : drillHostRooms.Values;
             foreach (DrillTransitionContext context in contexts)

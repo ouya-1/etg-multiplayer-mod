@@ -1121,7 +1121,7 @@ namespace EtgMultiplayer
                     if (latestWorldResult.sequence != clientGunSoulRecoverySequence)
                     {
                         PlayerController player = GameManager.Instance.PrimaryPlayer;
-                        pendingTeleporterJournalPosition = null;
+                        deferredTeleporterPosition.Cancel();
                         player.transform.position = new Vector3(latestWorldResult.cellX + 0.5f, latestWorldResult.cellY + 0.5f, -0.1f);
                         player.Reinitialize();
                         player.ForceChangeRoom(player.transform.position.GetAbsoluteRoom());

@@ -82,7 +82,25 @@ namespace EtgMultiplayer
         }
 
         private readonly PlayerItemPoofDisplayState playerItemPoofDisplayState = new PlayerItemPoofDisplayState();
-        private long playerItemPoofSendNotConnected;
+        private sealed class PlayerItemPoofDisconnectedCountCore
+        {
+            private long playerItemPoofSendNotConnected;
+
+            internal void RecordDisconnected(int recordCount)
+            {
+                playerItemPoofSendNotConnected += recordCount;
+            }
+        }
+
+        private readonly PlayerItemPoofDisconnectedCountCore playerItemPoofDisconnects =
+            new PlayerItemPoofDisconnectedCountCore();
+
+        private void DiscardDisconnectedPlayerItemPoofs()
+        {
+            playerItemPoofDisconnects.RecordDisconnected(playerItemPoofQueue.Count);
+            playerItemPoofQueue.Clear();
+        }
+
         private static bool playerItemPoofHooksReady;
         private static MethodInfo playerItemPoofEffectMethod;
 
@@ -308,14 +326,13 @@ namespace EtgMultiplayer
                 Peer origin = current ? FindPeerBySlot(held.Packet[6]) : null;
                 if (origin != null && origin.originBinding == held.Binding)
                     RelayWrappedPoseForOrigin(held.Packet, (ushort)hostFloorCounter, origin);
-                else playerItemPoofSendNotConnected += held.Packet[5];
+                else playerItemPoofDisconnects.RecordDisconnected(held.Packet[5]);
             }
             if (playerItemPoofQueue.Count == 0) return;
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty
                 || (IsClient && (mySlot <= 0 || !HasManualPeer)))
             {
-                playerItemPoofSendNotConnected += playerItemPoofQueue.Count;
-                playerItemPoofQueue.Clear();
+                DiscardDisconnectedPlayerItemPoofs();
                 return;
             }
             int count = playerItemPoofQueue.Count < PlayerItemPoofWire.MaxRecords
@@ -351,7 +368,7 @@ namespace EtgMultiplayer
             }
             else if (!BroadcastWorldPacket(packet))
             {
-                playerItemPoofSendNotConnected += count;
+                playerItemPoofDisconnects.RecordDisconnected(count);
                 return;
             }
             playerItemPoofDisplayState.playerItemPoofSent += count;
@@ -401,7 +418,7 @@ namespace EtgMultiplayer
             }
             PlayerItemPoofReplay(records, ownerSlot, binding);
             if (!IsWorldSessionEnvelopeReady() || connection.originBinding != binding)
-                playerItemPoofSendNotConnected += records.Length;
+                playerItemPoofDisconnects.RecordDisconnected(records.Length);
             else if (gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3)
             {
                 if (heldPlayerItemPoofs.Count == PlayerItemPoofQueueLimit)

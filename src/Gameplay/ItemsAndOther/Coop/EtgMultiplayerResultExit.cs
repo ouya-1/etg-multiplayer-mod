@@ -199,8 +199,7 @@ namespace EtgMultiplayer
                 return;
             settlementDisplay.ReleaseNativePage();
             deathSummaryOpening.ClientDuel();
-            if (victorySettlementRequested) return;
-            victorySettlementRequested = true;
+            if (!victorySettlementGate.TryRequest()) return;
             try
             {
                 CaptureSettlementPortraits();

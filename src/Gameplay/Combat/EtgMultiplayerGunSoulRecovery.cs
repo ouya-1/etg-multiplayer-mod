@@ -429,7 +429,7 @@ namespace EtgMultiplayer
                 {
                     PlayerController player = revival.player;
                     player.ChangeSpecialShaderFlag(0, 0f);
-                    pendingTeleporterJournalPosition = null;
+                    deferredTeleporterPosition.Cancel();
                     player.transform.position = revival.position;
                     player.Reinitialize();
                     player.ForceChangeRoom(revival.position.GetAbsoluteRoom());
