@@ -95,6 +95,10 @@ foreach ($unit in $plan.Keys) {
     }
     $pattern = '\b(' + ($names -join '|') + ')\b'
     $expectedCode = ((Other-Code $prior) -join [char]10) -creplace $pattern, ($refName + '.$1')
+    if ($unit -ceq 'NpcGunslingTaskRecovery') {
+        $expectedCode = $expectedCode.Replace('spawningSharedPickup = true;', 'pickupsLocalState.spawn.Enter();').
+            Replace('spawningSharedPickup = previousSpawning;', 'pickupsLocalState.spawn.Restore(previousSpawning);')
+    }
     if ($expectedCode -cne ((Other-Code $current) -join [char]10)) {
         throw "non-field change beyond qualification (including static/const and hook sites): $unit"
     }
@@ -112,6 +116,7 @@ foreach ($unit in $plan.Keys) {
 }
 if ($before -ne 131 -or $after -ne 72 -or $moved -ne 71 -or $units.Count -ne 12) { throw 'K5 totals' }
 
+$projection.Add((& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly))
 # Select complete production members, including all declarators of mixed fields.
 function Include-Members($unit, $names) {
     foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
@@ -612,7 +617,7 @@ $fixture += @'
             public bool HasBeenTriggered = true;
             public T GetComponent<T>() where T : class { return pickup as T; }
         }
-        bool spawningSharedPickup;
+
         int currencySpawnDepth, verdicts, adoptions, clientScans;
         string verdict;
         string EvaluateGroundLootVerdict(PickupObject p, out DebrisObject d) { verdicts++; d = null; return verdict; }

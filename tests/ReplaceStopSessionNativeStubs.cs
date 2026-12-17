@@ -44,8 +44,7 @@ namespace EtgMultiplayer
         private bool recoveryRuntimeEnabled = true, steamBridgeInstalled = true, panelOpen = true;
         private bool reopenNetworkMenuAfterLeave;
         private object networkMenu = new object();
-        private string ipField = "original address", steamNotice = "old notice";
-        private float steamNoticeUntil = 90f;
+        private string ipField = "original address";
         private int persistCalls, dumpCalls;
         private static string ConnectionText(PeerHandle handle) { return handle.ToString(); }
         private static string TransportName(TransportKind kind) { return kind.ToString(); }

@@ -41,8 +41,9 @@ namespace EtgMultiplayer
         readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         readonly Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
         long goopUnresolvedDropped, goopExpiredReplaySettled, goopReplayRequests, goopGapDetected;
-        bool goopRepairPending, goopBaselineRequested, goopSnapshotRequired, goopDeferredPrompt;
-        float goopRepairNextAt, goopBaselineRequestedAt = -1000f, goopDiagAt;
+        bool goopRepairPending, goopSnapshotRequired, goopDeferredPrompt;
+        readonly EtgMultiplayerGoopState goopState = new EtgMultiplayerGoopState();
+        float goopRepairNextAt, goopDiagAt;
         string goopRepairReason = "";
         int goopRepairNoProgress, goopRepairSnapshotWait, goopRepairStalls, goopRepairSigCount;
         long goopRepairLastCut, goopRepairStallEvents, goopRepairAskMax, goopRepairAskCapped, goopRepairWaits,
@@ -102,13 +103,13 @@ namespace EtgMultiplayer
             p.TickGoopRepair();
             Check(p.sent.Count == 3 && HasBit(p.LastSent(), GoopWire.RequestWantBaseline)
                 && !HasBit(p.LastSent(), GoopWire.RequestWantReplay), "repair-no-progress-asks-cells-only");
-            Check(p.goopRepairEscalations == 1 && p.goopBaselineRequested, "repair-escalates-instead-of-giving-up");
+            Check(p.goopRepairEscalations == 1 && p.goopState.goopBaselineRequested, "repair-escalates-instead-of-giving-up");
             Check(p.goopRepairAskMax <= GoopRepairAskPerIdCap, "repair-ask-max-bounded");
 
             // 3) in-flight snapshot: Installing/Committing suppress, AwaitingParts still may re-ask.
             p = Client();
             p.Gap(7);
-            p.goopBaselineRequested = true;
+            p.goopState.ArmKeepingThrottle();
             p.clientGoopBaselineId = 42;
             p.clientGoopBaselinePhase = GoopBaselinePhaseInstalling;
             p.TickGoopRepair();
@@ -154,10 +155,10 @@ namespace EtgMultiplayer
 
             // 6) the settled path drops the snapshot want when nothing is missing anymore.
             p = Client();
-            p.goopBaselineRequested = true;
+            p.goopState.ArmKeepingThrottle();
             p.goopSnapshotRequired = false;
             p.GoopRepairSettled();
-            Check(!p.goopBaselineRequested && p.goopRepairNoProgress == 0 && p.goopRepairSnapshotWait == 0,
+            Check(!p.goopState.goopBaselineRequested && p.goopRepairNoProgress == 0 && p.goopRepairSnapshotWait == 0,
                 "settled-clears-baseline-want");
 
             Console.WriteLine("GOOP_REPAIR_CONVERGENCE checks=" + checks + " failures=" + failures

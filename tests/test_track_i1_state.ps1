@@ -30,6 +30,15 @@ $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
     })
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
     $projected = @($direct.Declaration.Variables).Count
+    if ($name -eq 'Bosses') {
+        # V8 C3: exactly three direct fields became one intro lease.
+        $intro = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'MeduziIntroCore' })
+        if ($projected -ne 50 -or $intro.Count -ne 1 -or
+            $intro[0].ToString() -cne 'private readonly MeduziIntroCore meduziIntroCore = new MeduziIntroCore();') {
+            throw 'C3 Bosses projection'
+        }
+        $projected += 3 - $intro.Count
+    }
     if ($name -eq 'BossMusic') {
         # Reverse M4's six fields -> one owner separately from I1 and N2.
         $playback = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'EtgMultiplayerBossLocalPlaybackCore' })

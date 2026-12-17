@@ -16,6 +16,7 @@ using UnityEngine;
 // BroadcastWorldPacket) and the escape/Drill *world* halves that need a live dungeon - the target of
 // this suite is the client-side answer bookkeeping, and it says so instead of pretending the
 // stubbed halves were exercised. Drill geometry and member admission remain in their separate suite.
+namespace Dungeonator { }
 namespace UnityEngine
 {
     public struct Vector2
@@ -802,6 +803,7 @@ namespace EtgMultiplayer
             activeItemPending.Add(pending);
         }
         public int TestPendingCount { get { return activeItemPending.Count; } }
+        public object TestOnlyPendingIdentity { get { return activeItemPending.Count == 1 ? activeItemPending[0] : null; } }
         // Out-of-range reads report -1 instead of throwing: a failing case must fail on its own
         // assertion, not take the whole fixture down (the red phase is exactly that situation).
         public int TestPendingItemId(int index)
@@ -1331,9 +1333,9 @@ public static class ActiveItemAuthorityTest
     // TickActiveItemRequests retransmits it, the real answer handling retires it, and the real heal
     // path dedups it.  No hand-built packet, and the pending queue is the product's own list.
     // ---------------------------------------------------------------------------------------------
-    private static void PrototypeReceiptsWaitForMovementAndNativeDelay()
+    private static void PrototypeReceiptsFollowTheSameMovement()
     {
-        foreach (bool pauseMovement in new[] { false, true })
+        foreach (string scenario in new[] { "normal", "paused", "no-peer" })
         {
             EtgMultiplayer.EtgMultiplayerPlugin client = NewClient(2);
             AddTeleporter(); SetupEscapeFloor(100, 200);
@@ -1344,32 +1346,57 @@ public static class ActiveItemAuthorityTest
             client.TestSubmit((PlayerItem)PickupObjectDatabase.GetById(450), 7, new Vector2(12f, 10f));
             host.TestHostRequest(client.TestLastRequestBytes);
             byte[] answer = host.TestAnswerAt(0);
-            GameManager.Instance.PrimaryPlayer.PauseMovement = pauseMovement;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            player.PauseMovement = scenario == "paused";
             client.TestReceiveWithoutAdvancing(answer);
-            Check("prototype-receipt-not-on-result-" + pauseMovement,
+            Check("prototype-receipt-not-on-result-" + scenario,
                 client.TestSentReceipts == 0 && client.TestTeleports == 0 && client.TestPendingCount == 0);
-            EtgMultiplayer.EtgMultiplayerPlugin.TeleporterMovementApplied(new object());
-            client.TestAdvanceCoroutines(.64f);
-            Check("prototype-movement-before-receipt-" + pauseMovement,
-                client.TestTeleports == (pauseMovement ? 0 : 1) && client.TestSentReceipts == 0);
+            client.TestAdvanceCoroutines(.30f);
             client.TestReceiveWithoutAdvancing(answer);
-            client.TestAdvanceCoroutines(.84f);
-            Check("prototype-receipt-waits-native-delay-" + pauseMovement, client.TestSentReceipts == 0);
-            client.TestAdvanceCoroutines(.04f);
-            Check("prototype-receipt-needs-applied-movement-" + pauseMovement,
-                client.TestSentReceipts == (pauseMovement ? 0 : 1));
-            GameManager.Instance.PrimaryPlayer.PauseMovement = false;
+            client.TestAdvanceCoroutines(.20f);
+            Check("prototype-no-early-ack-on-replay-" + scenario,
+                client.TestTeleports == 0 && client.TestSentReceipts == 0);
+            EtgMultiplayer.EtgMultiplayerPlugin.TeleporterMovementApplied(new object());
+            client.TestAdvanceCoroutines(.07f);
+            Check("prototype-unrelated-movement-does-not-ack-" + scenario,
+                client.TestTeleports == 0 && client.TestSentReceipts == 0);
+
+            // The fixture applies the native position at 0.6 s. No presentation timer is required.
+            if (scenario == "no-peer") client.TestDisconnect();
+            client.TestAdvanceCoroutines(.07f);
+            Check("prototype-ack-at-movement-" + scenario,
+                client.TestTeleports == (player.PauseMovement ? 0 : 1)
+                && client.TestSentReceipts == (scenario == "normal" ? 1 : 0));
+            if (player.PauseMovement)
+            {
+                client.TestReceiveWithoutAdvancing(answer);
+                client.TestAdvanceCoroutines(1f);
+                Check("prototype-no-movement-no-ack-past-delay",
+                    client.TestTeleports == 0 && client.TestSentReceipts == 0);
+                player.PauseMovement = false;
+            }
+            if (scenario == "no-peer") client.TestConfigureClient(2);
             client.TestAdvanceCoroutines(.02f);
-            Check("prototype-receipt-after-both-gates-" + pauseMovement,
+            Check("prototype-receipt-after-movement-and-peer-" + scenario,
                 client.TestTeleports == 1 && client.TestSentReceipts == 1);
             byte[] receipt = client.TestSentReceiptPacket(0);
-            client.TestReceiveWithoutAdvancing(answer);
-            Check("prototype-repeated-result-replays-receipt-" + pauseMovement,
-                client.TestTeleports == 1 && client.TestSentReceipts == 2 && SameBytes(receipt, client.TestSentReceiptPacket(1)));
+            byte[] original = receipt == null ? null : (byte[])receipt.Clone();
             host.TestHostRequest(receipt);
-            Check("prototype-authority-consumes-delayed-receipt-" + pauseMovement, host.TestConfirmed == 1);
+            Check("prototype-authority-confirms-movement-" + scenario,
+                host.TestConfirmed == 1 && host.TestAcknowledgements == 1);
+            client.TestReceiveWithoutAdvancing(answer);
+            client.TestAdvanceCoroutines(.64f);
+            byte[] replay = client.TestSentReceiptPacket(1);
+            Check("prototype-repeated-result-replays-receipt-" + scenario,
+                client.TestTeleports == 1 && client.TestSentReceipts == 2
+                && client.TestReacks == 1 && SameBytes(original, replay));
+            host.TestHostRequest(replay);
+            Check("prototype-authority-settles-once-" + scenario,
+                host.TestConfirmed == 1 && host.TestAcknowledgements == 1
+                && host.TestExecutedCount == 1 && host.TestAckRejected == 0);
         }
     }
+
     private static void RealSendIsRetransmittedWhenTheRequestIsLost()
     {
         EtgMultiplayer.EtgMultiplayerPlugin plugin = NewClient(2);
@@ -1420,17 +1447,21 @@ public static class ActiveItemAuthorityTest
     {
         EtgMultiplayer.EtgMultiplayerPlugin plugin = NewClient(2);
         plugin.TestDeliverExecutedAnswer(3, 447, 1, 6, 1f, 1f);
-        Check("global-heal-applies-for-another-slot", plugin.TestHealApplied == 1);
-        plugin.TestDeliverExecutedAnswer(4, 447, 1, 6, 1f, 1f);
-        Check("global-heal-applies-for-a-second-slot-with-the-same-ordinal", plugin.TestHealApplied == 2);
-        plugin.TestDeliverExecutedAnswer(4, 447, 1, 6, 1f, 1f);
-        Check("repeated-answer-does-not-heal-again", plugin.TestHealApplied == 2);
-        plugin.TestDeliverExecutedAnswer(4, 447, 2, 6, 1f, 1f);
-        Check("new-ordinal-heals-again", plugin.TestHealApplied == 3);
+        Check("global-heal-applies-for-another-slot", plugin.TestHealApplied == 1 && plugin.TestSentReceipts == 1);
+        plugin.TestDeliverExecutedAnswer(1, 447, 1, 6, 1f, 1f);
+        Check("global-heal-applies-for-a-second-slot-with-the-same-ordinal",
+            plugin.TestHealApplied == 2 && plugin.TestSentReceipts == 2);
+        plugin.TestDeliverExecutedAnswer(1, 447, 1, 6, 1f, 1f);
+        Check("repeated-answer-does-not-heal-again", plugin.TestHealApplied == 2 && plugin.TestHealAppliedKeys == 2
+            && plugin.TestSentReceipts == 3 && plugin.TestReacks == 1
+            && SameBytes(plugin.TestSentReceiptPacket(1), plugin.TestSentReceiptPacket(2)));
+        plugin.TestDeliverExecutedAnswer(1, 447, 2, 6, 1f, 1f);
+        Check("new-ordinal-heals-again", plugin.TestHealApplied == 3 && plugin.TestSentReceipts == 4);
         Check("global-heal-amount-is-the-items-own", Math.Abs(plugin.TestHealAmountLast - 1000f) < 0.001f);
         Check("global-heal-reaches-this-body",
             Math.Abs(GameManager.Instance.PrimaryPlayer.healthHaver.Health - 3000f) < 0.001f);
-        for (int i = 0; i < 20; i++) plugin.TestDeliverExecutedAnswer(5, 447, (uint)(10 + i), 6, 1f, 1f);
+        for (uint ordinal = 10; ordinal <= 29; ordinal++)
+            plugin.TestDeliverExecutedAnswer(3, 447, ordinal, 6, 1f, 1f);
         Check("many-distinct-activations-are-not-wrongly-limited",
             plugin.TestHealApplied == 23 && plugin.TestHealAppliedKeys == 23);
         var restoreOrdinal = plugin.GetType().GetMethod("RestoreActiveItemOrdinal", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -1456,6 +1487,36 @@ public static class ActiveItemAuthorityTest
             Check("restored-cutoff-replays-known-receipt-without-healing", warm.TestHealApplied == 1
                 && warm.TestSentReceipts == 2 && SameBytes(receipt, warm.TestSentReceiptPacket(1)));
         }
+    }
+
+    private static void OutOfRangeHealOwnersLeaveTheSameRequestPending()
+    {
+        var client = NewClient(2);
+        HealthHaver body = GameManager.Instance.PrimaryPlayer.healthHaver;
+        uint ordinal = client.TestQueuePendingViaRealSend(447, 1, 6, 1f, 1f);
+        object pending = client.TestOnlyPendingIdentity;
+        Check("invalid-heal-control-has-a-live-request", pending != null && client.TestPendingAttempts(0) == 1);
+        foreach (int slot in new[] { 4, 5 })
+        {
+            long invalid = client.TestInvalid;
+            client.TestDeliverExecutedAnswer(slot, 447, ordinal, 6, 1f, 1f);
+            Check("invalid-heal-owner-rejected-" + slot, client.TestInvalid == invalid + 1);
+            Check("invalid-heal-owner-no-effect-or-ack-" + slot,
+                body.Health == 0f && body.healed == 0f && client.TestHealApplied == 0
+                && client.TestHealAppliedKeys == 0 && client.TestSentReceipts == 0);
+            Check("invalid-heal-owner-preserves-pending-" + slot,
+                client.TestPendingCount == 1 && ReferenceEquals(client.TestOnlyPendingIdentity, pending)
+                && client.TestPendingItemId(0) == 447 && client.TestPendingProfile(0) == 6
+                && client.TestPendingOrdinal(0) == ordinal && client.TestPendingAttempts(0) == 1);
+        }
+        client.TestDeliverExecutedAnswer(2, 447, ordinal, 6, 1f, 1f);
+        Check("valid-own-heal-still-settles-after-invalid-owners",
+            client.TestInvalid == 2 && client.TestPendingCount == 0 && client.TestSentReceipts == 1
+            && client.TestHealApplied == 1 && client.TestHealAppliedKeys == 1 && body.Health == 1000f);
+        client.TestDeliverExecutedAnswer(0, 447, ordinal, 6, 1f, 1f);
+        Check("host-slot-zero-can-share-heal",
+            client.TestInvalid == 2 && client.TestSentReceipts == 2 && client.TestHealApplied == 2
+            && client.TestHealAppliedKeys == 2 && body.Health == 2000f && client.TestSentReceiptPacket(1)[25] == 0);
     }
 
     private static void OrdinalReservationPreservesFirstSendAndRetryOrder()
@@ -2301,15 +2362,22 @@ public static class ActiveItemAuthorityTest
         Check("c11-a-failed-effect-is-an-observable-terminal-unknown",
             host.TestUnknown == 1 && unknown != null && unknown[4] == 0x5E && unknown[5] == 0
             && unknown[6] == 7 && unknown[25] == 2);
-        // A claim about a different activation never releases this one.
-        byte[] forged = (byte[])unknown.Clone();
-        forged[4] = 0x5B;
-        forged[6] = 1;
-        forged[26] = 0x80;
-        BitConverter.GetBytes(451).CopyTo(forged, 8);
-        host.TestHostRequest(forged);
+        // Produce a genuine terminal receipt for another activation with the same owner
+        // and ordinal. A result packet reused as a request would fail sender validation first.
+        var other = new EtgMultiplayer.EtgMultiplayerPlugin();
+        other.TestConfigureClient(2);
+        // Hold the profile, point and receipt kind constant; only the local fixture item differs.
+        PickupObjectDatabase.Items[453] = new TeleporterPrototypeItem { PickupObjectId = 453 };
+        other.TestQueuePendingViaRealSend(453, 1, 7, 12f, 10f);
+        other.TestDeliverRejectedAnswer(2, 453, 1, 7, 7);
+        byte[] different = other.TestSentReceiptPacket(0);
+        long invalidBeforeReceipt = host.TestInvalid; // The earlier execution failure is already counted.
+        host.TestHostRequest(different);
         Check("c11-a-receipt-that-describes-another-activation-is-rejected",
-            host.TestAckRejected == 1 && host.TestConfirmed == 0);
+            different != null && different.Length == 28 && different[5] == 2 && different[6] == 2
+            && different[24] == 7 && different[25] == 2 && unknown != null
+            && BitConverter.ToInt32(different, 8) != BitConverter.ToInt32(unknown, 8)
+            && host.TestInvalid == invalidBeforeReceipt && host.TestAckRejected == 1 && host.TestConfirmed == 0);
         // The initiator's own terminal receipt says "I received the unknown" and releases the record.
         if (unknown != null) client.TestReceive(unknown);
         byte[] receipt = client.TestSentReceiptPacket(0);
@@ -2546,9 +2614,17 @@ public static class ActiveItemAuthorityTest
             host.TestConfirmed == 0 && host.TestAcknowledgements == 1);
         // The seat is now held by a different process: its old-effect requirement retires, and a receipt
         // that arrives on that new connection cannot release a record that belongs to the old identity.
+        var consumer = new EtgMultiplayer.EtgMultiplayerPlugin();
+        consumer.TestConfigureClient(3);
+        consumer.TestReceive(answer);
+        byte[] delayed = consumer.TestSentReceiptPacket(0);
         host.TestRebindConsumer(8, "43434343-4343-4343-4343-434343434343");
         host.TestHostRequestFrom(8, ownerReceipt);
-        Check("c13-a-receipt-from-a-stale-identity-is-rejected", host.TestAckRejected >= 1);
+        Check("c13-wrong-sender-stops-before-confirmation", host.TestInvalid == 1 && host.TestAckRejected == 0);
+        host.TestHostRequestFrom(8, delayed);
+        Check("c13-a-receipt-from-a-stale-identity-is-rejected",
+            delayed != null && delayed[5] == 3 && delayed[25] == 2 && host.TestInvalid == 1
+            && host.TestAckRejected == 1 && host.TestAcknowledgements == 1 && host.TestConfirmed == 0);
         int sendsBefore = host.TestAnswerCountFor(1u);
         Time.unscaledTime = 1.2f;
         host.TestHostTick();
@@ -3407,10 +3483,11 @@ public static class ActiveItemAuthorityTest
             OwnSlotHealAppliesForItsOwnActivation();
             RejectedAnswerAlsoBelongsToItsOwner();
             EscapeProfilesKeepTheirOwnAnswerSemantics();
-            PrototypeReceiptsWaitForMovementAndNativeDelay();
+            PrototypeReceiptsFollowTheSameMovement();
             RealSendIsRetransmittedWhenTheRequestIsLost();
             ForeignAnswerThenTheRealTickStillRetransmits();
             RepeatedAndGlobalHealAnswersAreNotWronglyLimited();
+            OutOfRangeHealOwnersLeaveTheSameRequestPending();
             OrdinalReservationPreservesFirstSendAndRetryOrder();
             AuthorityAnswersCarryTheAppliedResultAndReplayVerbatim();
             UnrecordedAndFailedOutcomesAreNeverAnnouncedAsExecuted();

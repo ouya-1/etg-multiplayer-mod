@@ -189,7 +189,7 @@ namespace EtgMultiplayer
             liveBaselineInstalls, metaReplicasMade, coinSourceMisses, coinTerminalStaleRejects;
         private int acknowledgements, needBaselineRequests;
         private byte lastAckState;
-        private bool spawningSharedPickup;
+        // Spawn guard comes from the production projection in the runner.
         private static string groundLootTracePath;
         private static long groundLootTraceLines;
 

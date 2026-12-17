@@ -7,19 +7,11 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
-$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
-if (-not $output.StartsWith($tempRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under TEMP' }
-if (Test-Path -LiteralPath $output) { throw 'Fresh output required' }
-New-Item -ItemType Directory -Path $output | Out-Null
-
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-
+. (Join-Path $PSScriptRoot 'test_v8_c1_environment_attribution.ps1')
 function Get-Members([string]$FilePath, [string]$ClassName, [string[]]$Names) {
     $text = if ([IO.Path]::GetFileName($FilePath) -eq 'EtgMultiplayerEnvironment.cs') {
         & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Split-Path $FilePath) -Domain Environment
-    } else { [IO.File]::ReadAllText($FilePath) }
+    } else { [IO.File]::ReadAllText((Get-C1Source $source ([IO.Path]::GetFileName($FilePath)))) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     $cls = @($tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $ClassName
@@ -44,41 +36,31 @@ $envMembers = Get-Members (Join-Path $source 'EtgMultiplayerEnvironment.cs') 'Et
     'cachedHangingTraps', 'cachedBasicTraps', 'cachedCrushDoors', 'cachedFlamePipes', 'cachedBraziers',
     'cachedMineCartSwitches', 'cachedAlarmMushrooms', 'RebuildTrapLookupCaches', 'FindFloorTrap', 'ApplyEnvironmentTrapRequest',
     'FloorTrapStartedPostfix', 'IndexFloorTrap', 'IsFloorTrapIdIndexed',
-    'TryApplyQueuedEnvironmentTrapRequest', 'SendEnvironmentAck', 'resolvingEnvironmentTrap',
+    'TryApplyQueuedEnvironmentTrapRequest', 'SendEnvironmentAck',
     'ClearTrapLookupCaches', 'FindHanging', 'FindTrap', 'FindCrushDoor', 'FindFlamePipe', 'FindBrazier', 'FindMineCartSwitch', 'FindAlarmMushroom'
 )
 $pastMembers = Get-Members (Join-Path $source 'EtgMultiplayerPastScene.cs') 'EtgMultiplayerPlugin' @(
     'PastSceneSource'
 )
 
-$slicePath = Join-Path $output 'Floor5PastPerfSlice.cs'
-[IO.File]::WriteAllText($slicePath,
-    "using System;`nusing System.Collections.Generic;`nusing Dungeonator;`nusing UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
-    $envMembers + "`n" + $pastMembers + "`n} }`n",
-    [Text.UTF8Encoding]::new($false))
-
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$exe = Join-Path $output 'Floor5PastPerfCacheTests.exe'
-$compileSources = @(
-    $slicePath,
-    (Join-Path $source 'EtgMultiplayerFloorScenes.cs'),
-    (Join-Path $source 'EtgMultiplayerProjectileWire.cs'),
-    (Join-Path $source 'EtgMultiplayerTrapLookupCache.cs'),
-    (Join-Path $source 'EtgMultiplayerPastSceneWire.cs'),
-    (Join-Path $source 'EtgMultiplayerProtocol.cs'),
-    (Join-Path $source 'EtgMultiplayerReliableStream.cs'),
-    (Join-Path $source 'EtgMultiplayerTransactionLedger.cs'),
-    (Join-Path $PSScriptRoot 'EnvironmentTrapIndexTests.cs'),
-    (Join-Path $PSScriptRoot 'Floor5PastPerfCacheTests.cs')
-)
-
-try {
-    & $compiler -nologo -utf8output -codepage:65001 -langversion:5 -optimize+ -target:exe "-out:$exe" @compileSources
-    if ($LASTEXITCODE -ne 0) { throw 'Floor5PastPerfCacheTests compilation failed' }
-    & $exe
-    if ($LASTEXITCODE -ne 0) { throw "Floor5PastPerfCacheTests failed (exit=$LASTEXITCODE)" }
-    exit 0
+$state = [IO.File]::ReadAllText((Get-C1Source $source 'EtgMultiplayerEnvironmentState.cs'))
+$slot = [regex]::Matches($state, '(?m)^\s*internal EtgMultiplayerPlugin\.(PendingEnvironmentRequest resolvingEnvironmentTrap;)')
+if ($slot.Count -ne 1) { throw 'Expected one EnvironmentState trap request slot' }
+$slice = @"
+using System; using System.Collections.Generic; using Dungeonator; using UnityEngine;
+namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
+    private EtgMultiplayerPlugin environmentState { get { return this; } }
+    private $($slot[0].Groups[1].Value)
+    $envMembers
+    $pastMembers
+} }
+"@
+$texts = @($slice)
+foreach ($name in 'FloorScenes','ProjectileWire','TrapLookupCache','PastSceneWire','Protocol','ReliableStream','TransactionLedger','EnvironmentAttributionCore') {
+    $texts += [IO.File]::ReadAllText((Get-C1Source $source "EtgMultiplayer$name.cs"))
 }
-finally {
-    if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
+foreach ($name in 'EnvironmentTrapIndexTests.cs','Floor5PastPerfCacheTests.cs') {
+    $texts += [IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))
 }
+$fixture = (New-C1Assembly $texts).GetType('EtgMultiplayer.EtgMultiplayerPlugin')
+if ($fixture.GetMethod('Main').Invoke($null,$null)) { throw 'Floor5PastPerfCacheTests failed' }

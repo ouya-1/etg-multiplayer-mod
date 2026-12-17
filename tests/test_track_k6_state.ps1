@@ -12,7 +12,7 @@ $plan = [ordered]@{
     Identity = 28,20,'explicitParticipantId contentFingerprintReady contentFingerprintDetail contentFingerprintError contentHelloHeld contentDeferralLogTimer contentPrewarmTimer contentPrewarmRan contentPrewarmFailureLogged'
     Reconnect = 42,35,'clientRecoveryWrite writingClientJournal writingClientJournalBytes recoveryHandshakeRejectReason recoveryHandshakeRejectTimer recoveryInvalidEscrow recoveryCeaseSkipped recoveryCeaseFailures'
     ModSessionFloorBridge = 7,2,'floorFingerprintLogged floorFingerprintLastHash floorFingerprintLines floorFingerprintRoomCount floorFingerprintDungeonId nextFloorFingerprintCheck'
-    ModNetworkHeartbeat = 51,48,'readyFilePath sendBufferBytes localPosePilot localPoseClipIndex'
+    ModNetworkHeartbeat = 51,45,'readyFilePath sendBufferBytes localPosePilot localPoseClipIndex'
     Session = 23,20,'relaySlots relayPackets relaySamples relayOrigins'
     DemonWallDeathTransport = 8,3,'demonWallDeathReplay demonWallDeathWorld demonWallDeathFloor demonWallDeathEpoch demonWallDeathSession demonWallDeathClock'
     MineFlayerTrailTransport = 5,3,'mineFlayerTrailReplay mineFlayerTrailClientResource mineFlayerTrailStreamErrors'
@@ -67,7 +67,7 @@ function Members($unit, $list) {
 $pluginTypes = @{}
 $text = @{}
 $projection = [Collections.Generic.List[string]]::new()
-$before = $after = $moved = $references = 0
+$before = $after = $liveAfter = $moved = $references = 0
 foreach ($unit in $plan.Keys) {
     $area = if ($unit -in 'DemonWallDeathTransport','MineFlayerTrailTransport','SteamDirectory') { 'Networking' } else { 'Session' }
     $path = "src/$area/EtgMultiplayer$unit.cs"
@@ -77,6 +77,23 @@ foreach ($unit in $plan.Keys) {
     $current = $text[$unit] = [IO.File]::ReadAllText((Join-Path $repo $path)).Replace([string][char]13,'')
     $old = Plugin $original
     $new = $pluginTypes[$unit] = Plugin $current
+    $liveCount = @(Fields $new).Count
+    if ($liveCount -ne $plan[$unit][1]) { throw "$unit live field count" }
+    if ($unit -ceq 'ModNetworkHeartbeat') {
+        # C4: reverse just these sites for the historical K6 comparison. Compile live sites below.
+        $corePlugin = Plugin (Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Session/EtgMultiplayerLocalPoseRefsCore.cs'))
+        $core = @($corePlugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'LocalPoseRefsCore' })
+        if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed') { throw 'C4 core' }
+        $projection.Add($core[0].ToString())
+        $decl = 'private readonly LocalPoseRefsCore localPoseRefs = new LocalPoseRefsCore();'
+        $oldFetch = Slice $original 'if (ps != null && (localPoseSprite' 'tk2dSpriteAnimation sourceLibrary'
+        $reverse = $current.Replace($decl, (@(Fields $core[0]).Source -join ([char]10 + '        ')))
+        $reverse = $reverse.Replace('tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);', $oldFetch.TrimEnd())
+        $reverse = $reverse.Replace('localPoseRefs.ClipChanged(current, clips) || modNetworkHeartbeatTailState.localPosePilot != pilotPose',
+            'localPoseClip != current || modNetworkHeartbeatTailState.localPosePilot != pilotPose || localPoseClips != clips')
+        $reverse = $reverse.Replace('localPoseRefs.RememberClip(current, clips);', "localPoseClip = current;" + [char]10 + '                                localPoseClips = clips;')
+        $new = Plugin $reverse
+    }
     $kind = $unit + 'TailState'
     $key = $kind.Substring(0,1).ToLowerInvariant() + $kind.Substring(1)
     $classes = @($new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind })
@@ -88,7 +105,7 @@ foreach ($unit in $plan.Keys) {
     $owner = @($b | Where-Object Name -ceq $key)
     if ($owner.Count -ne 1 -or $owner[0].Source -cne "private readonly $kind $key = new $kind();" -or
         @(Rest $box $null).Count -or ($inner.Name -join ' ') -cne $plan[$unit][2] -or
-        $a.Count -ne $plan[$unit][0] -or $b.Count -ne $plan[$unit][1]) { throw "$unit field set" }
+        $a.Count -ne $plan[$unit][0] -or $b.Count -ne $(if ($unit -ceq 'ModNetworkHeartbeat') { 48 } else { $liveCount })) { throw "$unit field set" }
 
     $expected = foreach ($f in $a) {
         if ($f.Name -cin $inner.Name) {
@@ -110,6 +127,17 @@ foreach ($unit in $plan.Keys) {
     $prefix = $key + '.'
     $body = (Rest $new $box) -join [char]10
     if ($unit -ceq 'Session') {
+        # Reverse exactly the four IdentityRosterCore sites for the historical comparison.
+        $rosterSites = [ordered]@{
+            '!identityRosterCore.MatchesMask(packet[6])' = 'packet[6] != identityRosterMask'
+            'object lease = identityRosterCore.BeginLease();' = ('object lease = new object();' + [char]10 + '            identityRosterLease = lease;')
+            'identityRosterCore.SetMask(packet[6]);' = 'identityRosterMask = packet[6];'
+            '!identityRosterCore.IsCurrent(lease)' = '!object.ReferenceEquals(identityRosterLease, lease)'
+        }
+        foreach ($site in $rosterSites.Keys) {
+            if ([regex]::Matches($body, [regex]::Escape($site)).Count -ne 1) { throw "Session roster site: $site" }
+            $body = $body.Replace($site, $rosterSites[$site])
+        }
         # M7: reverse only the three unwrapped Goop drop commands for the K6 comparison.
         foreach ($kindName in 'Chunk','Begin','End') {
             $call = "goopIngressCounters.NoteUnwrapped$($kindName)Drop();"
@@ -139,15 +167,16 @@ foreach ($unit in $plan.Keys) {
     # For legacy text projections the holder and reference MUST travel together.
     $window = switch ($unit) {
         Identity { Slice $current 'private CompatPickupWireMap pickupWireMap;' 'private uint LocalContentFingerprint(' }
-        ModNetworkHeartbeat { Slice $current 'private tk2dBaseSprite localPoseSprite;' 'private void TickSend(' }
+        ModNetworkHeartbeat { Slice $current 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend(' }
         Session { Slice $current 'private readonly byte[] poseBatchScratch' 'private void ApplyRemotePlayerPacket' }
         default { $box.ToString() + [char]10 + $owner[0].Source }
     }
     if (!$window.Contains($box.ToString()) -or !$window.Contains($owner[0].Source)) { throw "$unit legacy slice" }
     $projection.Add($window)
+    $liveAfter += $liveCount
     $before += $a.Count; $after += $b.Count; $moved += $inner.Count; $references += $uses
 }
-if ($before -ne 247 -or $after -ne 192 -or $moved -ne 64) { throw 'K6 direct instance count' }
+if ($before -ne 247 -or $after -ne 192 -or $liveAfter -ne 189 -or $moved -ne 64) { throw 'K6 direct instance count' }
 
 $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
@@ -160,7 +189,7 @@ $probe = @(
     Members Identity 'ContentPrewarmRetrySeconds TickContentPrewarm ReadParticipantId ProtocolRevision'
     Members ModSessionFloorBridge 'LogFloorFingerprint'
     'int ClipIndex(tk2dSpriteAnimationClip[] clips, tk2dSpriteAnimationClip current, bool pilotPose) {'
-    Slice $text.ModNetworkHeartbeat 'if (localPoseClip != current ||' 'if ((uint)idx <='
+    Slice $text.ModNetworkHeartbeat 'if (localPoseRefs.ClipChanged(current, clips) ||' 'if ((uint)idx <='
     'return idx; }'
     Members Session 'PeerTimeout ResetRemotePoseState'
     Members Reconnect ('connectionProcessId recoveryRuntimeEnabled recoveryDirectory availableClientJournal lastClientJournalBytes ' +
@@ -219,7 +248,7 @@ $probe = @(
     void TickSectionEnd(int k, long t, long h) {}
     class CompatPickupWireMap {}
     uint LocalContentFingerprint() { prewarms++; return contentFingerprint; }
-    class tk2dBaseSprite {}
+    class tk2dBaseSprite { public T GetComponent<T>() { return default(T); } }
     class tk2dSpriteAnimator {}
     class tk2dSpriteAnimationClip { public string name; }
     int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips,string name) {
@@ -536,4 +565,4 @@ $probe = @(
 ) -join [char]10
 Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/warn:0'
 $checks = [EtgMultiplayer.K6Probe]::Run()
-"PASS K6 direct=$before->$after delta=$($after-$before) holders=$($plan.Count) moved=$moved references=$references checks=$checks failures=0 C#5 offline; native=false"
+"PASS K6 direct=$before->$after live=$liveAfter delta=$($after-$before) holders=$($plan.Count) moved=$moved references=$references checks=$checks failures=0 C#5 offline; native=false"

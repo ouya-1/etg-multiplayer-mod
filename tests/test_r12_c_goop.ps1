@@ -3,6 +3,8 @@
 # and codecs. Only engine, clock, datagram delivery and cell side effects are stubs.
 param([switch]$BeforeR12C) # Optional negative control on 2f293803.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $repo = Split-Path -Parent $PSScriptRoot
 function Plain([string]$path) {
     for ($p = [IO.Path]::GetFullPath($path); $p; $p = [IO.Path]::GetDirectoryName($p)) {
@@ -10,7 +12,7 @@ function Plain([string]$path) {
     }
 }
 function Source($part) {
-    $path = Join-Path $repo "src\EtgMultiplayer$part.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     Plain $path
     $path
 }
@@ -306,15 +308,21 @@ foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing pr
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
+if (!$BeforeR12C) { Add-V8GoopProjection $byLeaf $selected $fields $refs }
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
-        if ($refs.Contains($name)) { $selected.Add($field.ToString()); break }
+        if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
     }
 }
 $units = @('Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','CompatCustomGoop' |
     ForEach-Object { Source $_ })
 if (!$BeforeR12C) { $units += Source GoopReplayTimingRules }
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+if (!$BeforeR12C) {
+    $units += Source BaselineTransfer
+    Invoke-H2Fixture R12C ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }') $units
+    return
+}
 $dir = Join-Path $repo ('.r12c-' + [Guid]::NewGuid().ToString('N'))
 $inputFile = Join-Path $dir 'Fixture.cs'
 $exe = Join-Path $dir 'Fixture.exe'

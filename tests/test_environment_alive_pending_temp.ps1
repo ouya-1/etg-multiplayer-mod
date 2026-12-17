@@ -138,7 +138,9 @@ try {
                 $lines -join "`n"
             } else { [IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $root 'src') $name)) }
         }
-        $source = $sources['EtgMultiplayerEnvironment.cs']
+        $source = if ($mode -eq 'original') { $sources['EtgMultiplayerEnvironment.cs'] } else {
+            & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Domain Environment
+        }
         $parts = [Collections.Generic.List[string]]::new()
         $parts.Add('using System; using System.Collections; using System.Collections.Generic; using UnityEngine; using HarmonyLib; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
         foreach ($name in $methods) {
@@ -211,6 +213,8 @@ try {
         $compileArgs = @('-nologo', '-noconfig', '-utf8output', '-codepage:65001', '-langversion:5',
             ('-r:' + $system), ('-r:' + $core), ('-out:' + $executable)) + $inputPaths
         if ($mode -eq 'candidate') { $compileArgs += Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerProjectileWire.cs' }
+        if ($mode -eq 'original') { $compileArgs += '-define:ENV_ALIVE_ORIGINAL' }
+        else { $compileArgs += Resolve-EtgmSrc (Join-Path $root 'src') 'EtgMultiplayerEnvironmentAttributionCore.cs' }
         $compile = Invoke-OwnedChild $compiler $compileArgs (Join-Path $output ($mode + '-compile'))
         $case['compileExit'] = $compile.exitCode
         if ($compile.timedOut -or $compile.exitCode -ne 0) { $case['result'] = 'failed'; continue }

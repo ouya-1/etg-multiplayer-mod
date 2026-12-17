@@ -4,9 +4,9 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) src
 function Product([string]$name) {
-    [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs"))
+    Read-Product "EtgMultiplayer$name"
 }
-Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+. (Join-Path $PSScriptRoot test_cross_session_coin_reset.ps1) -IndexOnly
 $manifest = Get-Content -Raw (Join-Path $PSScriptRoot test_cross_session_coin_reset.ps1)
 $fixture = Get-Content -Raw (Join-Path $PSScriptRoot CrossSessionCoinResetTests.cs)
 # Replace only the queue stub; use the actual host queue, cursor and packet builder.
@@ -15,8 +15,7 @@ $fixture = $fixture.Replace('private void QueueCoinBaseline(Peer target) { }',
 $parts = foreach ($file in 'Floors','Mod','Currency','CoinNamespace','Combat') {
     $match = [regex]::Match($manifest, "(?s)EtgMultiplayer$file(?:'\])? = @\((.*?)\)")
     if (!$match.Success) { throw "Missing member list: $file" }
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Product $file))
-    $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $plugin = @(Coin-Members "EtgMultiplayer$file")
     $fields = $match.Groups[1].Value
     if ($file -eq 'CoinNamespace' -and !$fields.Contains('CoinNamespaceWrite64')) {
         $fields += ",'CoinNamespaceBytes','CoinNamespaceWrite64'"
@@ -34,7 +33,7 @@ $parts = foreach ($file in 'Floors','Mod','Currency','CoinNamespace','Combat') {
 $units = @('CoinBaselineWire','CoinBaselineTransfer','Income','RecoveryReadiness','Protocol',
     'ReliableStream','MetaCoinRules','PersonalCoinRules','Transport','PacketSlice') | ForEach-Object { Product $_ }
 $units += $fixture
-$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($parts -join [Environment]::NewLine) + '}}'
+$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + $parts -join [Environment]::NewLine) + '}}'
 $units += @'
 namespace EtgMultiplayer
 {

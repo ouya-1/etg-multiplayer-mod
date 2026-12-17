@@ -3,7 +3,9 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Run this offline test with pwsh 7 or later.' }
 $root = Split-Path -Parent $PSScriptRoot
 function Source([string]$name) {
-    Get-Content -LiteralPath (Join-Path $root "src/EtgMultiplayer$name.cs") -Raw -Encoding UTF8
+    $item = @(Get-ChildItem -LiteralPath (Join-Path $root src) -Filter "EtgMultiplayer$name.cs" -File -Recurse)
+    if ($item.Count -ne 1) { throw "Missing or ambiguous $name" }
+    [IO.File]::ReadAllText($item[0].FullName)
 }
 function Extract([string]$text, [string]$pattern) {
     $found = [regex]::Matches($text, '(?ms)' + $pattern)
@@ -16,7 +18,7 @@ function Member([string]$text, [string]$name) {
 $environment = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Environment
 $world = Source 'WorldLoot'
 $pickups = Source 'Pickups'
-$creation = Extract (Member $pickups 'CreateOwnedSharedPickup') 'DebrisObject debris;.*?finally \{ spawningSharedPickup = false; \}'
+$creation = Extract (Member $pickups 'CreateOwnedSharedPickup') 'DebrisObject debris;.*?finally \{ pickupsLocalState\.spawn\.Clear\(\); \}'
 if ((Member $world 'BossPedestalContentsPostfix') -notmatch 'plugin\.TryRememberPersonalLootTemplate\(template\);' -or
     $pickups -notmatch 'if \(!IsClient && IsPendingPersonalLoot\(pickup\)\) return false;') {
     throw 'Pedestal eviction or host pending guard wiring changed'
@@ -47,6 +49,8 @@ $members = @(
     Extract $world '        private readonly Dictionary<Chest, int> pendingRatChests = [^\r\n]+\r?\n        private readonly Dictionary<PickupObject, PersonalLootTemplate> ratChestDrops = [^\r\n]+'
 ) -join [Environment]::NewLine
 
+$members = $members.Replace('.environmentState.replayingEnvironment','.replayingEnvironment')
+$remember = $remember.Replace('.environmentState.replayingEnvironment','.replayingEnvironment')
 $code = @"
 using System;
 using System.Reflection;
@@ -181,7 +185,9 @@ $members
         int RollRewardPickupId(PickupState s, int slot, string token, Dictionary<int,int> rolls) { return 803; }
         bool IsOwnedOrNonGroundPickup(PickupObject p) { return false; }
         Guid participantId { get { return ParticipantForSlot(0); } }
-        bool spawningSharedPickup;
+        $(& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly)
+        void LogPickupStateBlockThrottled(PickupObject pickup) {}
+        bool IsOrdinarySharedKey(PickupObject item) { return item.PickupObjectId == 67 || item.PickupObjectId == 147; }
         string throwOnCreate;
         void ApplyPickupState(Gun gun, PickupState state, bool remote) {}
         DebrisObject NativeCreate(PickupObject pickup, string method) {

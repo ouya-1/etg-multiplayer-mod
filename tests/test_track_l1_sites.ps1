@@ -70,7 +70,9 @@ $g = Join-Path $root 'src/Gameplay/ItemsAndOther/EtgMultiplayerGenerationAuthori
 $df = @($fields | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -ceq $d })
 $gf = @($fields | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -ceq $g })
 if (($df.Name -join ',') -cne 'hostDungeonLayout,hostLayoutStamp,dungeonLayoutsCaptured,dungeonLayoutsReplayed' -or
-    $gf.Count -ne 25 -or $gf.Name -cnotcontains 'generationAuthorityTailState') { throw 'Layout or authority fields changed' }
+    $gf.Count -ne 24 -or $gf.Name -cnotcontains 'generationAuthorityTailState' -or
+    $gf.Name -cnotcontains 'generationWait') { throw 'Layout or authority fields changed' }
+$wait = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerGenerationWaitCore'
 $initializers = foreach ($name in $storage) {
     $field = Get-TestMember -Index $index -Id "F:$coreName.$name"
     if (($field.Node.Modifiers.Text -join '') -cne 'private') { throw "Not private instance storage: $name" }
@@ -132,6 +134,7 @@ using System.IO;
 using System.Reflection;
 using EtgMultiplayer.Dungeonator;
 $([IO.File]::ReadAllText($core.Path))
+$([IO.File]::ReadAllText($wait.Path))
 namespace EtgMultiplayer {
     namespace Dungeonator { public class Dungeon { public GameManager.LevelOverrideState LevelOverrideType; } }
     public class GameManager {
@@ -282,7 +285,9 @@ namespace EtgMultiplayer {
             Check(!other.Start().MoveNext(), "Second instance");
             Stamp(4, 9, 13, 2);
             for (int i = 0; i < 2; i++) {
+                Check(generationWait.BeginIfChanged(4, 12f), "New wait after clear");
                 ClearGenAuthority();
+                Check(generationWait.Elapsed(13f) == 13f, "Wait start reset");
                 Stamp(-1, 0, 0, 2);
                 Check(hostDungeonLayout == null && hostGenAuthorityBytes == null && hostAssemblyReads == null, "Clear");
                 Reject(4, missing);
@@ -298,4 +303,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
 $checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-"PASS L1: sources=$($index.Sources.Count) layout=6->4 authority=25->25 initializers=1 runtimeWrites=$($sites.Count) externalWrites=0 staleNames=0 controls=$($negative.Count) checks=$checks C#5"
+"PASS L1: sources=$($index.Sources.Count) layout=6->4 authority=25->24 initializers=1 runtimeWrites=$($sites.Count) externalWrites=0 staleNames=0 controls=$($negative.Count) checks=$checks C#5"

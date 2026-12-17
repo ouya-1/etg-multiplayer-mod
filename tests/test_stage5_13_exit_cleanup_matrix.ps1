@@ -4,13 +4,13 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection (Join-Path $root 'src')
+$authority = Get-SessionAuthorityProjection (Join-Path $root 'src/Session')
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -ReferencePath ([Net.IPEndPoint].Assembly.Location) -VirtualSource @(
     @{ Path = 'VectorSignature.cs'; Text = 'namespace UnityEngine { public struct Vector3 {} }' }
     foreach ($part in 'SessionLeave','TeamEntry','Menu','Restart','Reconnect','RecoveryState','CoopPastDuel',
         'Transport','SteamBridge','Floors','FoyerLobby','ProjectileWire','Protocol','Mod*') {
-        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter "EtgMultiplayer$part.cs" -File) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter "EtgMultiplayer$part.cs" -Recurse -File) {
             $path = (Get-TestInputPlainItem $file.FullName).FullName
             @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
         }
@@ -33,12 +33,13 @@ $fields = @(
     'coordinatedRestart pendingFoyerRestart enteringFoyerRestart foyerRestartSequence appliedFoyerRestartSequence'
     'foyerRestartPacket foyerRestartRemaining foyerRestartRetryAt recoveringIntoFoyer foyerRecoveryCharacter foyerRecoverySlot foyerRecoveryHost'
     'pendingStartSeen startLoadTimer followLoadTimer manualPeer HasManualPeer'
-    'steamJoining steamJoinLobbyTarget networkMenuView networkMenuBackFrame teamRoomJoined teamLeaveConfirmUntil clientTeamEntryGranted'
+    'connectionState steamNoticeCore steamJoining steamJoinLobbyTarget networkMenuView networkMenuBackFrame teamRoomJoined teamLeaveConfirmUntil clientTeamEntryGranted'
 ) -split ' '
 $product = New-TestProjection -Index $index -MemberIds @(
+    "P:$owner.link", "P:$owner.linkError", "P:$owner.sinceLastRx"
     'T:EtgMultiplayer.PeerHandle', 'T:EtgMultiplayer.ProjectileWire', 'P:EtgMultiplayer.EtgMultiplayerPlugin.IsClient'
     'F:EtgMultiplayer.WireProtocol.Revision', 'F:EtgMultiplayer.WireProtocol.CompatibilityRevision'
-    foreach ($name in 'RestartBytes','ClientRecoverySaveResult','NetworkMenuView','TransportKind','LinkState') { "T:$owner.$name" }
+    foreach ($name in 'RestartBytes','ClientRecoverySaveResult','NetworkMenuView','TransportKind') { "T:$owner.$name" }
     foreach ($field in $fields) { "F:$owner.$field" }
     foreach ($method in $methods) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $method).Id }
 )
@@ -84,9 +85,9 @@ public sealed class Stage513
     bool settlementPending, settlementFinalized, hasPendingRoomSeal = true, gunslingerRelayPending = true;
     bool isActiveAndEnabled = true, SteamHasLobby, steamBridgeInstalled = true, listenFailed;
     bool recoveryRuntimeEnabled = true, connectionFromBrowser, browserCreatingRoom, NormalLichParadoxReached;
-    string linkError = "old", steamNotice = "old", ipField;
-    float sinceLastRx, helloTimer, steamNoticeUntil = 9;
-    LinkState link = LinkState.Connected;
+    string ipField;
+    float helloTimer;
+
     TransportKind activeTransportKind = TransportKind.Udp;
     class Peer {
         public PeerHandle handle;
@@ -104,6 +105,9 @@ public sealed class Stage513
         return p;
     }
     Stage513(bool host) {
+        connectionState.SetLinkWithError(LinkState.Connected, "old");
+        connectionState.ResetSinceLastRx();
+        steamNoticeCore.Show("old", 0f, 9f);
         current = this;
         GameManager.Instance = new GameManager();
         GameManager.IsReturningToBreach = Foyer.DoMainMenu = Dungeonator.Dungeon.IsGenerating = false;
@@ -419,8 +423,8 @@ public sealed class Stage513
             p.steamJoining = true; p.steamJoinLobbyTarget = "old";
             Check(p.BeginClientConnection("127.0.0.1:8") && !p.hosting && !p.sessionStarted &&
                 p.manualPeer.id == 8 && p.link == LinkState.Connecting && p.wireSessionId == Guid.Empty &&
-                !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNotice == "" &&
-                p.steamNoticeUntil == 0 && !p.reopenNetworkMenuAfterLeave, "replace host=" + host);
+                !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNoticeCore.Text == "" &&
+                p.steamNoticeCore.Until == 0 && !p.reopenNetworkMenuAfterLeave, "replace host=" + host);
             p.Expect("notify old, reset, Steam, then prepare new", Sent + Reset + "steam:replace-session prepare8");
         }
         p = new Stage513(true);
@@ -448,7 +452,7 @@ public sealed class Stage513
             p.BackFromNetworkMenu(); p.BackFromNetworkMenu();
             p.Expect("cancel join " + i, Sent + Reset + (i == 0 ? "" : "steam:menu-cancel ") +
                 (i == 1 ? "view:SteamBrowser" : "view:Join"));
-            Check(!p.connectionFromBrowser && !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNotice == "old",
+            Check(!p.connectionFromBrowser && !p.steamJoining && p.steamJoinLobbyTarget == "" && p.steamNoticeCore.Text == "old" && p.steamNoticeCore.Until == 9f,
                 "cancel clears join only " + i);
         }
         p = new Stage513(true); p.SeedSessionAuthority(started:false, host:false);
@@ -538,6 +542,7 @@ public sealed class Stage513
 }
 '@
 $projected = $product.Code + [Environment]::NewLine + $authority.Members
-$code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core
+$code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $root 'src/Networking/EtgMultiplayerSteamNoticeCore.cs'))
+$code += [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerConnectionStateCore.cs'))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
 [Stage513]::Run()

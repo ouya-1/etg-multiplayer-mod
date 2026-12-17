@@ -378,10 +378,10 @@ namespace EtgMultiplayer
         private void UpdateCoopChestMode() { }
         private object RunChestExchange(Chest chest, bool open) { throw new NotSupportedException("Chest exchange is outside this fixture."); }
         private void HandleDemonFaceWaterState(object state) { throw new NotSupportedException("Demon face water is outside this fixture."); }
-        private int hostFloorCounter = 5, myFloor = 5, environmentActorSlot;
+        private int hostFloorCounter = 5, myFloor = 5;
         private byte mySlot;
         private uint sessionEpoch = 1;
-        private float environmentActorExpiresAt;
+        private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
         private int environmentReplaysThisFrame, environmentReplaysDeferred, environmentReplaysPendingMax;
         private int environmentReplaysStale, environmentReplaysGaveUp, environmentReplaysGiveUpLogged, environmentColumnRegressions;
         private int environmentRequestsApplied, environmentUnknownReplies, environmentTerminalReplies, environmentResolveBusyReplies, environmentNoWorkMissingCache;

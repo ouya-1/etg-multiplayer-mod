@@ -81,8 +81,7 @@ namespace EtgMultiplayer
 
         private string steamRosterText = "";
         private float steamRosterAt = -1f;
-        private string steamNotice = "";
-        private float steamNoticeUntil;
+        private readonly SteamNoticeCore steamNoticeCore = new SteamNoticeCore();
         private readonly SteamRoomPresence steamRoomPresence = new SteamRoomPresence();
 
         // 诊断读数：谁被派发了、谁迟到了、谁被拒了。前四项一起构成"回调泵真的在跑"的证据。
@@ -1929,8 +1928,7 @@ namespace EtgMultiplayer
         private void SetSteamNotice(string text, float seconds)
         {
             if (string.IsNullOrEmpty(text)) return;
-            steamNotice = text;
-            steamNoticeUntil = Time.unscaledTime + seconds;
+            steamNoticeCore.Show(text, Time.unscaledTime, seconds);
         }
 
         // 阶段真的变化时提示一次（不每帧刷屏）。文案如实说明当前 Steam 只承担房间/邀请，
@@ -1968,7 +1966,7 @@ namespace EtgMultiplayer
 
         private void DrawSteamNotice()
         {
-            if (steamNotice.Length == 0 || Time.unscaledTime >= steamNoticeUntil) return;
+            if (steamNoticeCore.Text.Length == 0 || Time.unscaledTime >= steamNoticeCore.Until) return;
             if (SteamBoardActive()) return; // 四格大厅已显示房间信息，通知叠上去只会压字
             // 像素骨框横幅（顶部居中）；断线横幅等同样式。
             // P5-27：宽/高/字号随 HudScale() 缩放；top 已是屏高比例（0.14）不需要再乘。
@@ -1976,7 +1974,7 @@ namespace EtgMultiplayer
             float width = Mathf.Min(460f * scale, Screen.width - 40f * scale);
             float top = Screen.height * 0.14f;
             Rect box = UiSkin.BannerRect(Screen.width * 0.5f, top, width, 66f * scale);
-            UiSkin.DrawBanner(box, steamNotice, Mathf.Max(15, Mathf.RoundToInt(15f * scale)));
+            UiSkin.DrawBanner(box, steamNoticeCore.Text, Mathf.Max(15, Mathf.RoundToInt(15f * scale)));
         }
 
         // 游戏内的邀请入口（暂停菜单/快捷键都调它）。房间只在主菜单里创建，所以这里

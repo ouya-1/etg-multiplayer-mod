@@ -105,9 +105,10 @@ public class Plan916Plugin {
     class BossFrame { public int id=1,flags=1; }
     class Mathf { public static int Clamp(int n,int a,int b){return Math.Min(b,Math.Max(a,n));} }
     class EnemyChildPlayback { public static void Seek(tk2dSpriteAnimator a,int frame,bool fire){if(fire)throw new Exception();} }
-    bool clientMeduziIntroStarted, clientBossIntro, hosting=true;
+    bool clientBossIntro, hosting=true;
     bool IsClient { get {return !hosting;} }
-    AIActor clientMeduziIntroActor; int clientMeduziIntroId;
+    $(Part (Source MeduziIntroCore) 'private sealed class MeduziIntroCore' ([string][char]10+'    }'))
+    $(Part $boss 'private readonly MeduziIntroCore' '// #236 C4')
     Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
     // Project the real replay storage and teardown; the count is fixture-only.
     $(Part (Source MeduziAnimation) 'private sealed class MeduziAnimationSample' 'private readonly Dictionary<int, uint> meduziAnimationSequences')
@@ -255,12 +256,12 @@ public class Plan916Plugin {
         Require(string.Join(",",calls.ToArray())==string.Join(",",names) && root.MuteAudio,"ordered client relay");
         var dive=root.CurrentClip=new tk2dSpriteAnimationClip{name="dive"};
         ApplyMeduziRootFrame(1,st,root,root.clips[0]);
-        Require(!clientMeduziIntroStarted && !root.MuteAudio && !root.ignoreTimeScale,"changed clip leaked intro");
+        Require(!meduziIntroCore.Started && !root.MuteAudio && !root.ignoreTimeScale,"changed clip leaked intro");
         bool enabled=root.enabled;
         for(int tick=0;tick<3;tick++){
             TryStartClientMeduziIntro(frame,a);
             Require(root.CurrentClip==dive && root.plays==1 && !root.MuteAudio && root.enabled==enabled
-                && !clientMeduziIntroStarted,"same snapshot overwrote replacement");
+                && !meduziIntroCore.Started,"same snapshot overwrote replacement");
         }
         root.enabled=true; a.aiAnimator.enabled=true;
         a.aiAnimator.idle=false;
@@ -277,7 +278,7 @@ public class Plan916Plugin {
         for(int tick=0;tick<3;tick++){
             TryStartClientMeduziIntro(frame,a);
             Require(!root.enabled && !root.MuteAudio && !root.ignoreTimeScale && root.plays==2
-                && !clientMeduziIntroStarted,"same snapshot re-enabled root");
+                && !meduziIntroCore.Started,"same snapshot re-enabled root");
         }
         frame.flags=0; TryStartClientMeduziIntro(frame,a);
         frame.flags=1; TryStartClientMeduziIntro(frame,a);
@@ -296,7 +297,7 @@ public class Plan916Plugin {
         int stops=root.stops; root.throwStop=true;
         ClearBossState();
         Require(root.stops==stops+1 && !root.MuteAudio && !root.ignoreTimeScale
-            && !other.spriteAnimator.MuteAudio && !clientMeduziIntroStarted,"throwing stop leaked lease");
+            && !other.spriteAnimator.MuteAudio && !meduziIntroCore.Started,"throwing stop leaked lease");
         Require(!clientBossIntro && !gm.PreventPausing && gm.input==null && !GameManager.IsBossIntro && !zoom
             && !gm.MainCameraController.ManualControl && !Minimap.Instance.TemporarilyPreventMinimap,"pause/input cleanup");
         Require(meduziBodyReplays.Count==0 && meduziBodyFacings.Count==0 && meduziPendingBody.Count==0
@@ -304,9 +305,9 @@ public class Plan916Plugin {
             && bossFrames.Count==0,"incomplete reset");
         root.throwStop=false; BeginClientBossIntro();
         root.MuteAudio=true; TryStartClientMeduziIntro(frame,a);DropMeduziRoot(1);
-        Require(root.MuteAudio && !clientMeduziIntroStarted,"preserve prior mute");
+        Require(root.MuteAudio && !meduziIntroCore.Started,"preserve prior mute");
         root.MuteAudio=false; TryStartClientMeduziIntro(frame,a); root.enabled=false;
-        Require(!ApplyMeduziRootFrame(1,st,root,root.clips[0]) && !root.MuteAudio && !clientMeduziIntroStarted,"disabled root release");
+        Require(!ApplyMeduziRootFrame(1,st,root,root.clips[0]) && !root.MuteAudio && !meduziIntroCore.Started,"disabled root release");
     }
 }
 namespace EtgMultiplayer { static class WireProtocol { $constants } }

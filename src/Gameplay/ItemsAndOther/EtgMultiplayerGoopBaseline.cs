@@ -2331,7 +2331,7 @@ namespace EtgMultiplayer
             // per-snapshot, so cells and counters of an older install can never complete it.
             clientGoopBaselinePhase = chunkCount == 0
                 ? GoopBaselinePhaseAwaitingEnd : GoopBaselinePhaseAwaitingParts;
-            goopState.goopBaselineRequested = false;
+            goopState.AcceptBegin();
             ResetGoopBaselineInstallLedger();
             LogBoth("Goop baseline " + baselineId + " announced: " + chunkCount + " chunks");
         }

@@ -225,9 +225,9 @@ namespace EtgMultiplayer
         private PickupObject CreateNpcTradeRecoveryItem(RecoveryEquipment equipment, PlayerController player)
         {
             bool previous = spawningSharedPickup;
-            spawningSharedPickup = true;
+            pickupsLocalState.spawn.Enter();
             try { return CreateRecoveryItem(equipment, player); }
-            finally { spawningSharedPickup = previous; }
+            finally { pickupsLocalState.spawn.Restore(previous); }
         }
 
         private void MaterializeNpcTradeReward(NpcTrade trade, NpcTradeReward runtime)

@@ -287,7 +287,7 @@ namespace EtgMultiplayer
             NpcWinchesterChest previousInitializing = npcWinchesterChestInitializing;
             npcPersonalSpawnPlayer = restore.player;
             npcPersonalSpawnOwner = Guid.Empty;
-            spawningSharedPickup = true;
+            pickupsLocalState.spawn.Enter();
             try
             {
                 if (saved.spawned && (saved.open || saved.broken || !saved.taken))
@@ -360,7 +360,7 @@ namespace EtgMultiplayer
             {
                 npcWinchesterChestInitializing = previousInitializing;
                 npcPersonalSpawnPlayer = previousPlayer; npcPersonalSpawnOwner = previousOwner;
-                spawningSharedPickup = previousSpawning;
+                pickupsLocalState.spawn.Restore(previousSpawning);
             }
         }
 

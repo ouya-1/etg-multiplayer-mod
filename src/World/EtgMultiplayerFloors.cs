@@ -2202,13 +2202,9 @@ namespace EtgMultiplayer
             if (!ClientGenAuthorityReadyForFloor(currentFloorDescriptor.generation))
             {
                 TraceFloorTransition("snapshot-wait");
-                if (clientGenAuthorityWaitStartFloor != currentFloorDescriptor.generation)
-                {
-                    clientGenAuthorityWaitStartFloor = currentFloorDescriptor.generation;
-                    clientGenAuthorityWaitStartAt = Time.unscaledTime;
+                if (generationWait.BeginIfChanged(currentFloorDescriptor.generation, Time.unscaledTime))
                     LogBoth("GENAUTH-WAIT floor=" + currentFloorDescriptor.generation);
-                }
-                float waited = Time.unscaledTime - clientGenAuthorityWaitStartAt;
+                float waited = generationWait.Elapsed(Time.unscaledTime);
                 if (waited < GenAuthorityWaitSeconds) return; // 本拍不触发，下拍重试
                 LogBoth("GENAUTH-WAIT-TIMEOUT floor=" + currentFloorDescriptor.generation
                     + " waited=" + waited.ToString("0.0") + "s pending=" + (ClientGenAuthorityPendingForFloor(currentFloorDescriptor.generation) ? 1 : 0)

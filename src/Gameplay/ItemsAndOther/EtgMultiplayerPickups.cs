@@ -186,6 +186,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PickupWait> pickupSpawnRetryAt = new Dictionary<int, PickupWait>();
         private sealed class PickupsLocalState
         {
+            internal readonly SharedPickupSpawnScopeCore spawn = new SharedPickupSpawnScopeCore();
             public readonly List<KeyValuePair<int, byte[]>> scratchPickupSpawns = new List<KeyValuePair<int, byte[]>>();
             public float pickupDiagAt;
             // `TickSharedPickups` retires entries of both drop maps on every frame, so
@@ -253,7 +254,7 @@ namespace EtgMultiplayer
         private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
         private int nextPickupNetId = 1;
         private int nextDropId = 1;
-        private bool spawningSharedPickup;
+        private bool spawningSharedPickup { get { return pickupsLocalState.spawn.Active; } }
         private bool applyingPickupGrant;
         private int directPrefabGrantDepth;
         private float pickupSnapshotTimer;
@@ -1408,7 +1409,7 @@ namespace EtgMultiplayer
                 return null;
             }
             DebrisObject debris;
-            spawningSharedPickup = true;
+            pickupsLocalState.spawn.Enter();
             try
             {
                 if (source is Gun)
@@ -1423,7 +1424,7 @@ namespace EtgMultiplayer
                     debris = LootEngine.SpawnItem(source.gameObject, position, Vector2.zero, 0f,
                         invalidUntilGrounded: false, doDefaultItemPoof: false, disableHeightBoost: true);
             }
-            finally { spawningSharedPickup = false; }
+            finally { pickupsLocalState.spawn.Clear(); }
             PickupObject pickup = debris != null ? debris.GetComponentInChildren<PickupObject>() : null;
             if (pickup == null)
             {

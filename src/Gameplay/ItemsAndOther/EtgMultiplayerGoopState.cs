@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
-    internal sealed class EtgMultiplayerGoopState
+    internal sealed partial class EtgMultiplayerGoopState
     {
         internal long goopFreshBaselineThrottled;
         internal long goopFreshBaselineInFlight;
@@ -267,14 +267,12 @@ namespace EtgMultiplayer
         internal ulong goopGapDetected;
         internal long goopExpiredReplayMarkers;
         internal long goopReplayRequests;
-        internal bool goopBaselineRequested;
         // P0-1: the moment the receiver last asked the host for its real cells.  A
         // baseline transfer is a bulk snapshot (tens of thousands of cells on a
         // goop-heavy floor); asking again before the previous answer has had a
         // chance to arrive and drain only makes the host cut a fresh snapshot each
         // time, which is exactly the "baseline id 658 -> 671+, one every 0.1-0.5s"
         // storm.  The first ask is immediate; repeats are rate-limited.
-        internal float goopBaselineRequestedAt = -1000f;
         internal long goopBaselineRequestsSuppressed;
         internal uint goopRepairLastCut;
         internal int goopRepairStalls;

@@ -1,31 +1,19 @@
 #requires -Version 7.0
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
-    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$OutputDirectory,
     [ValidateSet('none', 'skip-leave', 'skip-start', 'keep-registry', 'keep-order',
         'keep-resolved-tokens', 'keep-resolved-order', 'keep-packets', 'keep-packet-order', 'floor-clears-host')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $SourceDirectory = [IO.Path]::GetFullPath($SourceDirectory)
-$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot -or (Test-Path -LiteralPath $output)) {
-    throw 'Output must be a fresh direct TEMP child.'
-}
-$cursor = $output
-while ($cursor) {
-    if ((Test-Path -LiteralPath $cursor) -and
-        ((Get-Item -LiteralPath $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Reparse ancestor: $cursor"
-    }
-    $cursor = [IO.Path]::GetDirectoryName($cursor)
-}
-foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
-    Add-Type -Path (Join-Path $PSHOME $assembly)
-}
+. (Join-Path $PSScriptRoot 'test_v8_c1_environment_attribution.ps1')
 function Read-Type([string]$Path) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($Path))
+    $text = if ([IO.Path]::GetFileName($Path) -eq 'EtgMultiplayerEnvironment.cs') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $SourceDirectory -Domain Environment
+    } else { [IO.File]::ReadAllText((Get-C1Source $SourceDirectory ([IO.Path]::GetFileName($Path)))) }
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
     if ($errors.Count) { throw "Source parse failed: $Path $errors" }
     $types = @($tree.GetRoot().DescendantNodes() | Where-Object {
@@ -61,7 +49,7 @@ function Clear-Projection($Method, [string[]]$Expressions) {
 }
 
 $environmentType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerEnvironment.cs')
-$modType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerMod.cs')
+$modType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerModSessionFloorBridge.cs')
 $environmentNames = @(
     'EnvironmentState', 'ComputeEnvironmentId', 'PublishEnvironmentState', 'BuildEnvironmentStatePacket', 'HandleEnvironmentState',
     'TryReplayEnvironmentState', 'EnvironmentReplayAllowed', 'DeferEnvironmentReplay',
@@ -75,22 +63,22 @@ foreach ($name in $environmentNames) { $members[$name] = (Read-Member $environme
 foreach ($name in @('StartSession', 'ResetLocalSessionState')) {
     $members[$name] = (Read-Member $modType $name).ToString()
 }
-$members['ClearEnemies'] = Clear-Projection (Read-Member $modType 'ClearEnemies') @('ClearEnvironmentState()')
+$members['ClearEnemies'] = Clear-Projection (Read-Member (Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerModEnemyLifecycle.cs')) 'ClearEnemies') @('ClearEnvironmentState()')
 $members['ClearEnvironmentState'] = Clear-Projection (Read-Member $environmentType 'ClearEnvironmentState') @(
-    'ClearChestCarrySources()', 'environmentStates.Clear()'
+    'ClearChestCarrySources()', 'environmentState.environmentStates.Clear()'
 )
 $curseType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerCursePots.cs')
 $members['EnvironmentCursePot'] = (Read-Member $curseType 'EnvironmentCursePot').ToString()
 $birthType = Read-Type (Join-Path $SourceDirectory 'EtgMultiplayerBossRewardChest.cs')
 $members['BossRewardChestPacketSize'] = (Read-Member $birthType 'BossRewardChestPacketSize').ToString()
 $shrineRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-    [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerShrineRules.cs'))).GetRoot()
+    [IO.File]::ReadAllText((Get-C1Source $SourceDirectory 'EtgMultiplayerShrineRules.cs'))).GetRoot()
 $birthResult = @($shrineRoot.DescendantNodes() | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
     $_.Identifier.ValueText -ceq 'ShrineChestResult'
 })
 if ($birthResult.Count -ne 1) { throw 'SHRINE_CHEST_RESULT_SHAPE' }
-$carrySource = [IO.File]::ReadAllText((Join-Path $SourceDirectory 'EtgMultiplayerChestCarrySource.cs'))
+$carrySource = [IO.File]::ReadAllText((Get-C1Source $SourceDirectory 'EtgMultiplayerChestCarrySource.cs'))
 $mutations = @{
     'skip-leave' = @('ResetLocalSessionState', 'ClearHostChestCarries();', ';', 'leave clears host registry')
     'skip-start' = @('StartSession', 'ClearHostChestCarries();', ';', 'start clears host registry')
@@ -116,35 +104,22 @@ if ($NegativeControl -ne 'none') {
 }
 $fixture = Replace-Once ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChestSourceRetirementTests.cs'))) `
     'public class GameManager' 'public partial class GameManager'
-$null = New-Item -ItemType Directory -Path $output
-$generatedPath = Join-Path $output 'SessionMethods.cs'
-$fixturePath = Join-Path $output 'ChestSourceRetirementFixture.cs'
-$sourcePath = Join-Path $output 'EtgMultiplayerChestCarrySource.cs'
-[IO.File]::WriteAllText($generatedPath,
+$members['StateFixtureAdapter'] = 'private EtgMultiplayerPlugin environmentState { get { return this; } }'
+$generated = (
     "using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; using HarmonyLib;`n" +
     "namespace EtgMultiplayer {`n" + $birthResult[0].ToFullString() + "`npublic partial class EtgMultiplayerPlugin {`n" +
     ($members.Values -join "`n") + "`n} }`n")
-[IO.File]::WriteAllText($fixturePath, $fixture)
-[IO.File]::WriteAllText($sourcePath, $carrySource)
-$executable = Join-Path $output 'ChestCarrySessionResetTests.exe'
-$compilePaths = @(
-    $fixturePath, $generatedPath, $sourcePath, (Join-Path $PSScriptRoot 'ChestCarrySessionResetTests.cs')
-)
+$texts = @($fixture,$generated,$carrySource,[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ChestCarrySessionResetTests.cs')))
+$texts += [IO.File]::ReadAllText((Get-C1Source $SourceDirectory 'EtgMultiplayerEnvironmentAttributionCore.cs'))
 foreach ($name in @('ChestCarry', 'ChestCarryWire', 'TransactionLedger', 'Protocol', 'ReliableStream', 'TorchWire', 'LobbyRules', 'ProjectileWire')) {
-    $compilePaths += Join-Path $SourceDirectory ('EtgMultiplayer' + $name + '.cs')
+    $texts += [IO.File]::ReadAllText((Get-C1Source $SourceDirectory ('EtgMultiplayer' + $name + '.cs')))
 }
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$compileOutput = @(& $compiler -nologo -utf8output -langversion:5 -target:exe `
-    -main:EtgMultiplayer.ChestCarrySessionResetEntry "-out:$executable" @compilePaths 2>&1)
-$compileExit = $LASTEXITCODE
-$compileOutput | ForEach-Object { Write-Output $_ }
-$executionOutput = @()
-$executionExit = $null
-if ($compileExit -eq 0) {
-    $executionOutput = @(& $executable 2>&1)
-    $executionExit = $LASTEXITCODE
-    $executionOutput | ForEach-Object { Write-Output $_ }
-}
+$assembly = New-C1Assembly $texts -Main 'EtgMultiplayer.ChestCarrySessionResetEntry'
+$compileExit = 0
+$run = Invoke-C1Main $assembly
+$executionOutput = $run.stdout -split '\r?\n'
+$executionExit = $run.exitCode
+$executionOutput | Write-Output
 $verdict = [regex]::Match(($executionOutput -join "`n"), 'CHEST_SESSION checks=(\d+) failures=(\d+)')
 $passed = $compileExit -eq 0 -and $verdict.Success -and $executionExit -eq 0
 if ($NegativeControl -ne 'none') {
@@ -168,7 +143,7 @@ $result = [ordered]@{
     bossBirthBoundary = 'Birth replay rejects birth-bearing states; spawning query is a false endpoint for non-Boss cases. No boss reward birth acceptance.'
     boundary = 'Full StartSession and ResetLocalSessionState execute with unrelated session, recovery, combat, NPC, seed and game services as explicit endpoints. Complete ChestCarry/ChestCarrySource, wire and ledger product files execute. Existing source-retirement world fixture is reused with only GameManager made partial in the generated copy. Named AST projections retain ClearEnemies -> ClearEnvironmentState -> ClearChestCarrySources plus environmentStates.Clear; no other world cleanup executes. Real product registration and plan methods create local/remote carries and placement histories, then exercise leave, ordinary/native-restart starts, a higher new-run floor, reused remote tokens and ordinary next-floor consumption/resend. Inventory/scene lifetime, Unity, native restart/restore, transport, Steam, Wwise and complete recovery are not accepted. Negative controls modify only generated members/source; compile failures and missing named behavioral failures never count as caught controls.'
 }
-[IO.File]::WriteAllText((Join-Path $output 'result.json'), ($result | ConvertTo-Json -Depth 5) + "`n")
+$result | ConvertTo-Json -Depth 5
 if ($compileExit -ne 0 -or -not $verdict.Success) { exit 2 }
 if ($passed) { exit 0 }
 exit 1

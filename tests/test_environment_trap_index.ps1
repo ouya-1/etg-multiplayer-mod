@@ -7,8 +7,7 @@ $source = Join-Path $project 'src'
 . (Join-Path $project 'tools/test_input_index.ps1')
 $byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($item in Get-EtgmSourceFile $source) { $byLeaf.Add($item.Name, $item.FullName) }
-$run = Join-Path $project ('build/environment-trap-index-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$null = New-Item -ItemType Directory -Path $run
+. (Join-Path $PSScriptRoot 'test_v8_c1_environment_attribution.ps1')
 $names = @('ClearTrapLookupCaches', 'FindTrap', 'FindHanging', 'FindCrushDoor', 'FindMineCartSwitch',
     'FindFlamePipe', 'FindBrazier', 'FindAlarmMushroom', 'cachedHangingTraps', 'cachedBasicTraps',
     'cachedCrushDoors', 'cachedFlamePipes', 'cachedBraziers')
@@ -17,33 +16,23 @@ $candidateNames = @('FloorTrapTargets', 'TrapIndexRefreshSeconds', 'trapIndexDun
     'RebuildTrapLookupCaches', 'FindFloorTrap', 'TryApplyQueuedEnvironmentTrapRequest', 'ApplyEnvironmentTrapRequest', 'FloorTrapStartedPostfix',
     'IndexFloorTrap', 'IsFloorTrapIdIndexed', 'SendEnvironmentAck')
 $modes = if ($CompareBaseline) { 'baseline', 'candidate' } else { 'candidate' }
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$environment = & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Domain Environment
+$past = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerPastScene.cs'))
 foreach ($mode in $modes) {
-    $modeDir = Join-Path $run $mode
-    $null = New-Item -ItemType Directory -Path $modeDir
-    $envPath = Join-Path $modeDir 'EtgMultiplayerEnvironment.cs'
+    $modeNames = $names
+    $defines = @()
+    $inputSource = $environment
     if ($mode -eq 'baseline') {
-        git -C $project show 'db9d91da:src/EtgMultiplayerEnvironment.cs' | Set-Content -LiteralPath $envPath
+        $inputSource = (git -C $project show 'db9d91da:src/EtgMultiplayerEnvironment.cs') -join [Environment]::NewLine
         if ($LASTEXITCODE) { throw 'Missing baseline Environment source' }
-        $modeNames = $names
-        $defines = @('-define:ENV_TRAP_BASELINE')
-    } else {
-        $paths = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $source -Domain Environment -PathsOnly
-        Copy-Item -LiteralPath $paths -Destination $modeDir
-        $modeNames = $names + $candidateNames
-        $defines = @()
-    }
-    $slice = Join-Path $modeDir 'TrapIndexSlice.cs'
-    & (Join-Path $project 'tools/extract_product_members.ps1') -Source $modeDir -Out $slice -Usings Dungeonator -Members @{
-        'EtgMultiplayerEnvironment.cs' = $modeNames
-    }
-    $pastSlice = Join-Path $modeDir 'PastFixtureSlice.cs'
-    & (Join-Path $project 'tools/extract_product_members.ps1') -Source $source -Out $pastSlice -Usings Dungeonator -Members @{
-        'EtgMultiplayerEnvironment.cs' = @('IsRoomOrAdjacent')
-        'EtgMultiplayerPastScene.cs' = @('PastSceneSource')
-    }
-    $dll = Join-Path $modeDir "TrapIndex-$mode.dll"
-    $sources = @($slice, $pastSlice, $byLeaf.get_Item('EtgMultiplayerTrapLookupCache.cs'),
+        $defines = @('ENV_TRAP_BASELINE')
+    } else { $modeNames += $candidateNames }
+    $body = @(Get-C1Members $inputSource $modeNames)
+    $body += Get-C1Members $environment 'IsRoomOrAdjacent'
+    $body += Get-C1Members $past 'PastSceneSource'
+    $slice = 'using System; using System.Collections.Generic; using UnityEngine; using Dungeonator; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+        ($body -join [Environment]::NewLine) + '} }'
+    $sources = @($byLeaf.get_Item('EtgMultiplayerTrapLookupCache.cs'),
         $byLeaf.get_Item('EtgMultiplayerPastSceneWire.cs'), $byLeaf.get_Item('EtgMultiplayerProtocol.cs'),
         $byLeaf.get_Item('EtgMultiplayerReliableStream.cs'), $byLeaf.get_Item('EtgMultiplayerTransactionLedger.cs'),
         (Join-Path $PSScriptRoot 'Floor5PastPerfCacheTests.cs'),
@@ -56,16 +45,16 @@ foreach ($mode in $modes) {
         $state = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerEnvironmentState.cs'))
         $slot = [regex]::Matches($state, '(?m)^\s*internal EtgMultiplayerPlugin\.(PendingEnvironmentRequest resolvingEnvironmentTrap;)')
         if ($slot.Count -ne 1) { throw 'Expected one EnvironmentState trap request slot' }
-        Add-Content -LiteralPath $slice -Value @"
+        $sources += $byLeaf.get_Item('EtgMultiplayerEnvironmentAttributionCore.cs')
+        $slice += @"
 namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
     private EtgMultiplayerPlugin environmentState { get { return this; } }
     private $($slot[0].Groups[1].Value)
 } }
 "@
     }
-    & $compiler -nologo -langversion:5 -utf8output -codepage:65001 -optimize+ -target:library "-out:$dll" @defines @sources
-    if ($LASTEXITCODE) { throw "Trap index fixture compilation failed ($mode)" }
-    $fixture = [Reflection.Assembly]::LoadFile($dll).GetType('EtgMultiplayer.EtgMultiplayerPlugin')
+    $texts = @($slice) + @(foreach ($path in $sources) { [IO.File]::ReadAllText($path) })
+    $fixture = (New-C1Assembly $texts $defines).GetType('EtgMultiplayer.EtgMultiplayerPlugin')
     Write-Output "TRAP-INDEX $mode"
     if ($mode -eq 'candidate') {
         if ($fixture.GetMethod('RunTrapIndexTests').Invoke($null, $null)) { throw 'Environment index test failed' }
@@ -116,4 +105,4 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
     $result = $fixture.GetMethod('RunTrapIndexBenchmark').Invoke($null, @(($mode -eq 'baseline')))
     if ($result) { throw "Trap index benchmark failed ($mode, check $result)" }
 }
-Write-Output "TRAP-INDEX-EVIDENCE $run"
+Write-Output 'TRAP-INDEX C#5 CoreCLR in memory'

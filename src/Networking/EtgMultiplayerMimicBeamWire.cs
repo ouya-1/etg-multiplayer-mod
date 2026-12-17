@@ -297,43 +297,14 @@ namespace EtgMultiplayer
         public static bool TryRead(byte[] data, byte revision, out Frame frame)
         {
             frame = null;
-            if (!ValidFragment(data, revision)) return false;
-            if (data == null || data.Length < HeaderSize
-                || BitConverter.ToUInt32(data, 0) != WireProtocol.Magic
-                || data[4] != Message || data[6] != revision) return false;
-            byte chunks = data[7];
-            int chunk = data[80];
-            if (chunks == 0 || chunk >= chunks) return false;
-            int totalVertices = BitConverter.ToUInt16(data, 82);
-            int totalIndices = BitConverter.ToUInt16(data, 84);
-            int startVertex = BitConverter.ToUInt16(data, 86);
-            int startIndex = BitConverter.ToUInt16(data, 88);
-            int vertexCount = BitConverter.ToUInt16(data, 90);
-            int indexCount = BitConverter.ToUInt16(data, 92);
+            FragmentLayout layout;
+            if (!TryValidateFragment(data, 0, data == null ? 0 : data.Length, revision, out layout)) return false;
             Frame value = HeaderOnly(data);
-            if ((value.Flags & Visible) == 0)
-            {
-                value.Vertices = new MimicBeamVertex[0]; value.Indices = new ushort[0];
-                bool valid = ValidFrame(value) && vertexCount == 0 && indexCount == 0
-                    && totalVertices == 0 && totalIndices == 0
-                    && data.Length == HeaderSize;
-                if (valid) frame = value;
-                return valid;
-            }
-            if (totalVertices < 4 || totalVertices > MaxVertices || totalVertices % 4 != 0) return false;
-            if (totalIndices < 6 || totalIndices > MaxIndices || totalIndices % 3 != 0) return false;
-            if (startVertex != Math.Min(chunk * ChunkVertices, totalVertices)
-                || startIndex != Math.Min(chunk * ChunkIndices, totalIndices)) return false;
-            if (vertexCount > ChunkVertices || vertexCount % 4 != 0
-                || vertexCount != Math.Min(ChunkVertices, totalVertices - startVertex)) return false;
-            if (indexCount > ChunkIndices || indexCount % 3 != 0
-                || indexCount != Math.Min(ChunkIndices, totalIndices - startIndex)) return false;
-            int expectedChunks = Math.Max((totalVertices + ChunkVertices - 1) / ChunkVertices,
-                (totalIndices + ChunkIndices - 1) / ChunkIndices);
-            if (expectedChunks < 1 || chunks != expectedChunks) return false;
-            if (data.Length != HeaderSize + vertexCount * VertexSize + indexCount * IndexSize) return false;
-            value.Vertices = new MimicBeamVertex[totalVertices]; value.Indices = new ushort[totalIndices];
-            DecodeSlice(data, value, startVertex, vertexCount, startIndex, indexCount);
+            value.Vertices = new MimicBeamVertex[layout.TotalVertices];
+            value.Indices = new ushort[layout.TotalIndices];
+            if (value.IsVisible)
+                DecodeSlice(data, value, layout.StartVertex, layout.VertexCount, layout.StartIndex, layout.IndexCount);
+            else if (!ValidFrame(value)) return false;
             frame = value;
             return true;
         }
@@ -418,6 +389,34 @@ namespace EtgMultiplayer
 
         internal static bool ValidRange(byte[] data, int offset, int length, byte revision)
         {
+            FragmentLayout layout;
+            return TryValidateFragment(data, offset, length, revision, out layout);
+        }
+
+        private struct FragmentLayout
+        {
+            internal readonly int TotalVertices;
+            internal readonly int TotalIndices;
+            internal readonly int StartVertex;
+            internal readonly int VertexCount;
+            internal readonly int StartIndex;
+            internal readonly int IndexCount;
+
+            internal FragmentLayout(int totalVertices, int totalIndices, int startVertex,
+                int vertexCount, int startIndex, int indexCount)
+            {
+                TotalVertices = totalVertices;
+                TotalIndices = totalIndices;
+                StartVertex = startVertex;
+                VertexCount = vertexCount;
+                StartIndex = startIndex;
+                IndexCount = indexCount;
+            }
+        }
+
+        private static bool TryValidateFragment(byte[] data, int offset, int length, byte revision, out FragmentLayout layout)
+        {
+            layout = default(FragmentLayout);
             int chunk, chunks, totalVertices, totalIndices; ushort enemyId; uint sequence;
             if (!TryReadFragment(data, offset, length, revision, out enemyId, out sequence, out chunk, out chunks,
                 out totalVertices, out totalIndices)) return false;
@@ -434,17 +433,16 @@ namespace EtgMultiplayer
                 if (data[offset + i] == 0) endedName = true;
                 else if (endedName || data[offset + i] > 127) return false;
             }
-            if ((flags & Visible) == 0)
-                return chunks == 1 && chunk == 0 && totalVertices == 0 && totalIndices == 0
-                    && BitConverter.ToUInt16(data, offset + 86) == 0 && BitConverter.ToUInt16(data, offset + 88) == 0
-                    && BitConverter.ToUInt16(data, offset + 90) == 0 && BitConverter.ToUInt16(data, offset + 92) == 0
-                    && length == HeaderSize;
-            if (totalVertices < 4 || totalVertices > MaxVertices || totalVertices % 4 != 0) return false;
-            if (totalIndices < 6 || totalIndices > MaxIndices || totalIndices % 3 != 0) return false;
             int startVertex = BitConverter.ToUInt16(data, offset + 86);
             int startIndex = BitConverter.ToUInt16(data, offset + 88);
             int vertexCount = BitConverter.ToUInt16(data, offset + 90);
             int indexCount = BitConverter.ToUInt16(data, offset + 92);
+            if ((flags & Visible) == 0)
+                return chunks == 1 && chunk == 0 && totalVertices == 0 && totalIndices == 0
+                    && startVertex == 0 && startIndex == 0 && vertexCount == 0 && indexCount == 0
+                    && length == HeaderSize;
+            if (totalVertices < 4 || totalVertices > MaxVertices || totalVertices % 4 != 0) return false;
+            if (totalIndices < 6 || totalIndices > MaxIndices || totalIndices % 3 != 0) return false;
             if (startVertex != Math.Min(chunk * ChunkVertices, totalVertices)
                 || startIndex != Math.Min(chunk * ChunkIndices, totalIndices)) return false;
             if (vertexCount > ChunkVertices || vertexCount % 4 != 0
@@ -461,6 +459,7 @@ namespace EtgMultiplayer
             int indexBase = offset + HeaderSize + vertexCount * VertexSize;
             for (int i = 0; i < indexCount; i++)
                 if (BitConverter.ToUInt16(data, indexBase + i * IndexSize) >= totalVertices) return false;
+            layout = new FragmentLayout(totalVertices, totalIndices, startVertex, vertexCount, startIndex, indexCount);
             return true;
         }
 

@@ -2,6 +2,8 @@
 # Offline R29A: compile unmodified production members and wire units with Framework C# 5.
 # The native cell map and render callbacks are local stand-ins, not a Unity run.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $root = Split-Path $PSScriptRoot -Parent
 function Plain([string]$p) {
     $it = Get-Item -LiteralPath $p -Force
@@ -16,7 +18,7 @@ foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
 }
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Unit($name) {
-    $file = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $file = $byLeaf.get_Item("EtgMultiplayer$name.cs")
     Plain $file
     $text = if ($name -in 'Goop','Projectiles') {
         & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain $name
@@ -70,6 +72,10 @@ CloseReflectionTransportPeer ReleaseLeaseChannel PeekProjectileReflectionMessage
     } | ForEach-Object { $_.ToString() }
 )
 # Include fields actually referenced by the selected members, also across partial class files.
+$units['GoopState']=(Unit GoopState).Members[0]
+$units['ProjectilesState']=(Unit ProjectilesState).Members[0]
+$plugin = @($plugin -creplace '\b(goopState|projectilesState)\.','')
+$plugin += @(Get-V8GoopMembers $byLeaf BaselineRequestCore | ForEach-Object { $_.ToString() })
 $ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($plugin -join [Environment]::NewLine))) { $null=$ids.Add($tok.ValueText) }
 $null=$ids.Add('GoopCellComparer')
@@ -77,7 +83,7 @@ $fields = foreach ($unit in $units.Values) {
     foreach ($m in $unit.Members) {
         if ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { continue }
         foreach ($v in $m.Declaration.Variables) {
-            if ($ids.Contains($v.Identifier.ValueText)) { $m.ToString(); break }
+            if ($ids.Contains($v.Identifier.ValueText)) { ($m.ToString() -creplace '^internal ', 'private '); break }
         }
     }
 }
@@ -571,26 +577,4 @@ static class TxnState {public const byte Unknown=0,Executing=1,Executed=2,Indete
 }
 '@
 ) -join [Environment]::NewLine
-$fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir=Join-Path $root ('.r29-a-'+[guid]::NewGuid().ToString('N'))
-$cs=Join-Path $dir 'R29A.cs'
-$exe=Join-Path $dir 'R29A.exe'
-$oldTmp,$oldTemp=$env:TMP,$env:TEMP
-$null=New-Item -ItemType Directory -Path $dir -ErrorAction Stop
-try {
-    Plain $dir
-    $env:TMP=$env:TEMP=$dir
-    [IO.File]::WriteAllText($cs,$program)
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 '/nowarn:0649,0414,0169' "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs
-    if ($LASTEXITCODE) { throw "R29A compile failed: $LASTEXITCODE" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "R29A tests failed: $LASTEXITCODE" }
-} finally {
-    $env:TMP,$env:TEMP=$oldTmp,$oldTemp
-    Plain $dir
-    foreach ($path in $exe,$cs) {
-        if (Test-Path -LiteralPath $path) { Plain $path; [IO.File]::Delete($path) }
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+Invoke-H2Fixture R29A $program @()

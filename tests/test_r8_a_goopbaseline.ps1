@@ -3,6 +3,8 @@ param([switch]$BeforeR8A) # Optional negative control: expect failures on 5c9a31
 # Offline C# 5. Compile unchanged product members with the shipping wire and
 # transfer tracker. No game assemblies, live sockets, Unity or Harmony runtime.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $repo = Split-Path $PSScriptRoot -Parent
 $src = Join-Path $repo 'src'
 function CheckPath([string]$path) {
@@ -15,9 +17,9 @@ CheckPath $src
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
 $units = 'Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','BaselineTransfer','CompatCustomGoop' |
-    ForEach-Object { $p = Join-Path $src "EtgMultiplayer$_.cs"; CheckPath $p; $p }
+    ForEach-Object { $p = $byLeaf.get_Item("EtgMultiplayer$_.cs"); CheckPath $p; $p }
 
-if (!$BeforeR8A) { $units += Join-Path $src 'EtgMultiplayerGoopReplayTimingRules.cs' }
+if (!$BeforeR8A) { $units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs') }
 function Before([string]$part) {
     $lines = git --no-optional-locks -C $repo show "5c9a31a7:src/EtgMultiplayer$part.cs"
     if ($LASTEXITCODE) { throw "Missing 5c9a31a7 $part" }
@@ -161,7 +163,7 @@ public partial class EtgMultiplayerPlugin {
     bool hosting,sessionStarted=true,verboseLogs,lobbyRules,pendingStartSeen;
     object clientLoadingFloor; int myFloor=1,hostFloorCounter=1,sessionEpoch=1;
     bool IsClient { get { return !hosting; } }
-    class Peer { public int assignedSlot=1; public PeerHandle handle=new PeerHandle { id=99 };
+    internal class Peer { public int assignedSlot=1; public PeerHandle handle=new PeerHandle { id=99 };
         public Guid incarnationId; public ulong goopBandFirst; public float goopFreshBaselineAt; }
     readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     Peer FindPeerBySlot(int slot) { foreach(var pair in peers) if(pair.Value.assignedSlot==slot)return pair.Value; return null; }
@@ -517,7 +519,7 @@ $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
 foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality') {
-    $path = Join-Path $src "EtgMultiplayer$part.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     CheckPath $path
     $text = if ($BeforeR8A) { Before $part }
         elseif ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Goop }
@@ -538,10 +540,15 @@ foreach ($name in $members) { if (!$found[$name]) { throw "Missing product membe
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
+if (!$BeforeR8A) { Add-V8GoopProjection $byLeaf $selected $fields $refs }
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
-        if ($refs.Contains($name)) { $selected.Add($field.ToString()); break }
+        if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
     }
+}
+if (!$BeforeR8A) {
+    Invoke-H2Fixture R8A ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }') $units
+    return
 }
 $dir = Join-Path $repo ('.r8a-' + [guid]::NewGuid().ToString('N'))
 $previousTemp,$previousTmp=$env:TEMP,$env:TMP

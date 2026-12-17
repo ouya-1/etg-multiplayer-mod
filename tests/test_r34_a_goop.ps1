@@ -18,6 +18,8 @@ function Resolve-EtgmGitSrc([string]$Root, [string]$Revision, [string]$FileName)
     "${Revision}:$($hits[0])"
 }
 
+. (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $root = Split-Path $PSScriptRoot -Parent
 function Plain($path) {
     for ($p = [IO.Path]::GetFullPath($path); $p; $p = [IO.Path]::GetDirectoryName($p)) {
@@ -95,6 +97,11 @@ $members=foreach($n in $nodes) {
         '}'
     }
 }
+if (!$Before) {
+    $nodes += @(Get-V8GoopMembers $byLeaf State)
+    $members = @($members -creplace '\bgoopState\.','')
+    $members += @(Get-V8GoopMembers $byLeaf BaselineRequestCore | ForEach-Object { $_.ToString() })
+}
 $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($members -join [Environment]::NewLine))) {
     $null=$ids.Add($tok.ValueText)
@@ -106,7 +113,7 @@ $fields=foreach($n in $nodes) {
     if ($n -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {continue}
     foreach ($v in $n.Declaration.Variables) {
         if ($v.Identifier.ValueText -cne 'goopFloodPool' -and $ids.Contains($v.Identifier.ValueText)) {
-            $n.ToString()
+            $n.ToString() -creplace '^internal ', 'private '
             break
         }
     }
@@ -179,7 +186,7 @@ class EtgMultiplayerPlugin {
     const byte ProtocolRevision=WireProtocol.Revision;
     const int MaxPeers=3,WorldEnvelopeSize=WireProtocol.EnvelopeSize;
     const uint Hash=90123;
-    class Peer {
+    internal class Peer {
         public PeerHandle handle;
         public Guid incarnationId=Guid.NewGuid();
         public int assignedSlot;
@@ -487,27 +494,5 @@ class EtgMultiplayerPlugin {
 }
 '@
 ) -join [Environment]::NewLine
-$fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir=Join-Path $root ('.r34-a-'+[guid]::NewGuid().ToString('N'))
-$cs=Join-Path $dir 'R34A.cs'
-$exe=Join-Path $dir 'R34A.exe'
-$oldTmp,$oldTemp=$env:TMP,$env:TEMP
-$null=New-Item -ItemType Directory -Path $dir
-try {
-    Plain $dir
-    $env:TMP=$env:TEMP=$dir
-    [IO.File]::WriteAllText($cs,$code)
-    Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs')
-    if ($LASTEXITCODE) {throw "R34A compiler exit $LASTEXITCODE"}
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) {throw "R34A test exit $LASTEXITCODE"}
-} finally {
-    $env:TMP,$env:TEMP=$oldTmp,$oldTemp
-    Plain $dir
-    foreach ($file in $exe,$cs) {
-        if (Test-Path -LiteralPath $file) {Plain $file;[IO.File]::Delete($file)}
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+Invoke-H2Fixture R34A $code @($wire,(Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs'))

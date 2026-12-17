@@ -10,110 +10,373 @@ namespace EtgMultiplayer
     // 没有任何可控参数（EtG_Data/Mono/EmbedRuntime/mono.dll 里没有 GC_FREE_SPACE_DIVISOR /
     // GC_INITIAL_HEAP_SIZE / GC_PRINT_STATS / MONO_GC_PARAMS 这些名字，getenv 路径也不存在），
     // 所以只剩一条路：把模组自己的常驻集合压下去。
-    // 这里每 10 s 反射一次插件的静态集合字段，只报 Count（不枚举内容、不改任何状态），
+    // 启用后按原采样周期统计插件直接集合和指定持有者的一级集合，只读 Count，不枚举元素，
     // 用来回答“1 GB 堆里有多少是本模组自己留着的”。ETGM_CACHE_CENSUS=1 时才输出。
     public partial class EtgMultiplayerPlugin
     {
         private static readonly bool cacheCensusEnabled =
             Environment.GetEnvironmentVariable("ETGM_CACHE_CENSUS") == "1";
-        private static FieldInfo[] cacheCensusFields;
-        private static FieldInfo[] cacheCensusInstanceFields;
+        private static CacheCensusPlan cacheCensusPlan;
+
+        private sealed class CacheCensusPlan
+        {
+            internal readonly CacheCensusLeaf[] Statics;
+            internal readonly CacheCensusLeaf[] Direct;
+            internal readonly CacheCensusGroup[] Holders;
+
+            internal CacheCensusPlan(CacheCensusLeaf[] statics, CacheCensusLeaf[] direct, CacheCensusGroup[] holders)
+            {
+                Statics = statics;
+                Direct = direct;
+                Holders = holders;
+            }
+        }
+
+        private sealed class CacheCensusGroup
+        {
+            internal readonly FieldInfo Root;
+            internal readonly CacheCensusLeaf[] Leaves;
+
+            internal CacheCensusGroup(FieldInfo root, CacheCensusLeaf[] leaves)
+            {
+                Root = root;
+                Leaves = leaves;
+            }
+        }
+
+        private sealed class CacheCensusLeaf
+        {
+            internal readonly FieldInfo Field;
+            internal readonly string Label;
+            internal readonly PropertyInfo Count;
+
+            internal CacheCensusLeaf(FieldInfo field, string label, PropertyInfo count)
+            {
+                Field = field;
+                Label = label;
+                Count = count;
+            }
+        }
+
+        private sealed class CacheCensusIdentity : IEqualityComparer<object>
+        {
+            bool IEqualityComparer<object>.Equals(object x, object y)
+            {
+                return object.ReferenceEquals(x, y);
+            }
+
+            public int GetHashCode(object value)
+            {
+                return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(value);
+            }
+        }
 
         internal void LogCacheCensus()
         {
             if (!cacheCensusEnabled) return;
-            if (cacheCensusFields == null)
+            CacheCensusPlan plan = cacheCensusPlan;
+            if (plan == null)
             {
-                FieldInfo[] all = typeof(EtgMultiplayerPlugin).GetFields(
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                var keep = new List<FieldInfo>(all.Length);
-                for (int i = 0; i < all.Length; i++)
-                {
-                    Type t = all[i].FieldType;
-                    if (t == typeof(string) || t.IsPrimitive || t.IsEnum) continue;
-                    keep.Add(all[i]);
-                }
-                cacheCensusFields = keep.ToArray();
-                // 复制弹丸的跟踪表（remoteProjectiles / removedProjectileIds / watchedProjectiles …）
-                // 是实例字段，静态扫描看不到；插件是单例，直接从 Instance 上补一遍。
-                FieldInfo[] own = typeof(EtgMultiplayerPlugin).GetFields(
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                var keepInstance = new List<FieldInfo>(own.Length);
-                for (int i = 0; i < own.Length; i++)
-                {
-                    Type t = own[i].FieldType;
-                    if (t == typeof(string) || t.IsPrimitive || t.IsEnum) continue;
-                    keepInstance.Add(own[i]);
-                }
-                cacheCensusInstanceFields = keepInstance.ToArray();
+                plan = BuildCacheCensusPlan();
+                cacheCensusPlan = plan;
             }
-            List<KeyValuePair<string, int>> rows = new List<KeyValuePair<string, int>>(cacheCensusFields.Length);
-            long total = 0L;
-            for (int i = 0; i < cacheCensusFields.Length; i++)
-            {
-                object value;
-                try { value = cacheCensusFields[i].GetValue(null); }
-                catch (Exception) { continue; }
-                int count = CacheCensusCount(value);
-                if (count < 0) continue;
-                total += count;
-                rows.Add(new KeyValuePair<string, int>(
-                    cacheCensusFields[i].DeclaringType.Name + "." + cacheCensusFields[i].Name, count));
-            }
+
+            // 只缓存元数据。每轮重新取单例、根和集合；别名按静态、直接、一级的顺序归属。
             EtgMultiplayerPlugin self = Instance;
-            if (self != null && cacheCensusInstanceFields != null)
+            var seen = new HashSet<object>(new CacheCensusIdentity());
+            var rows = new List<KeyValuePair<string, int>>(plan.Statics.Length + plan.Direct.Length);
+            long total = 0L;
+            ReadCacheCensusLeaves(plan.Statics, null, seen, rows, ref total);
+            if (self != null)
             {
-                for (int i = 0; i < cacheCensusInstanceFields.Length; i++)
+                ReadCacheCensusLeaves(plan.Direct, self, seen, rows, ref total);
+                foreach (CacheCensusGroup group in plan.Holders)
                 {
-                    object value;
-                    try { value = cacheCensusInstanceFields[i].GetValue(self); }
+                    object holder;
+                    try { holder = group.Root.GetValue(self); }
                     catch (Exception) { continue; }
-                    int count = CacheCensusCount(value);
-                    if (count < 0) continue;
-                    total += count;
-                    rows.Add(new KeyValuePair<string, int>("instance." + cacheCensusInstanceFields[i].Name, count));
+                    if (holder != null)
+                        ReadCacheCensusLeaves(group.Leaves, holder, seen, rows, ref total);
                 }
             }
             rows.Sort(delegate (KeyValuePair<string, int> a, KeyValuePair<string, int> b)
             {
-                return b.Value.CompareTo(a.Value);
+                int order = b.Value.CompareTo(a.Value);
+                return order != 0 ? order : StringComparer.Ordinal.Compare(a.Key, b.Key);
             });
             System.Text.StringBuilder sb = new System.Text.StringBuilder(320);
             sb.Append("CACHE-CENSUS role=").Append(IsClient ? "client" : "host")
               .Append(" heapMB=").Append((GC.GetTotalMemory(false) / 1048576L).ToString())
               .Append(" collections=").Append(rows.Count)
               .Append(" entries=").Append(total);
-            int shown = 0;
-            for (int i = 0; i < rows.Count && shown < 12; i++)
-            {
-                if (rows[i].Value <= 0) continue;
+            for (int i = 0; i < rows.Count && i < 12 && rows[i].Value > 0; i++)
                 sb.Append(" ").Append(rows[i].Key).Append('=').Append(rows[i].Value);
-                shown++;
-            }
             LogBoth(sb.ToString());
         }
 
-        // 返回 -1 表示“这个字段不是可数集合”。HashSet<T> 只实现 ICollection<T>，
-        // 所以先用非泛型 ICollection，再退回反射取 Count 属性。
-        private static int CacheCensusCount(object value)
+        private static void ReadCacheCensusLeaves(CacheCensusLeaf[] leaves, object owner,
+            HashSet<object> seen, List<KeyValuePair<string, int>> rows, ref long total)
         {
-            if (value == null) return -1;
-            // 数组也实现 ICollection，Count 是“元素个数”，byte[] 就是字节数——混进来会把
-            // “集合条目数”抬成字节数（上一轮 hostGenAuthorityBytes=46511 就是这么来的）。
-            // 这些缓冲区的长度另有日志，这里只统计真正的集合。
-            if (value is Array) return -1;
-            ICollection plain = value as ICollection;
-            if (plain != null) return plain.Count;
-            Type t = value.GetType();
-            if (!t.IsGenericType) return -1;
-            try
+            foreach (CacheCensusLeaf leaf in leaves)
             {
-                PropertyInfo p = t.GetProperty("Count");
-                if (p == null) return -1;
-                object v = p.GetValue(value, null);
-                return v is int ? (int)v : -1;
+                int count;
+                try
+                {
+                    object value = leaf.Field.GetValue(owner);
+                    // object / 接口字段也可能挂数组或 Unity 实例，不能把缓冲区长度记成条目数。
+                    if (value == null || value is Array || value is UnityEngine.Object) continue;
+                    ICollection plain = value as ICollection;
+                    if (plain == null && leaf.Count == null) continue;
+                    if (!seen.Add(value)) continue;
+                    count = plain != null ? plain.Count : (int)leaf.Count.GetValue(value, null);
+                }
+                catch (Exception) { continue; }
+                if (count < 0) continue;
+                total += count;
+                rows.Add(new KeyValuePair<string, int>(leaf.Label, count));
             }
-            catch (Exception) { return -1; }
+        }
+
+        private static void AddCacheCensusLeaf(List<CacheCensusLeaf> leaves, FieldInfo field, string prefix)
+        {
+            Type type = field.FieldType;
+            PropertyInfo count = null;
+            if (!typeof(ICollection).IsAssignableFrom(type))
+            {
+                // HashSet<T> 和原有泛型计数器：仅缓存公开、无参、返回 int 的实例 getter。
+                if (type.IsGenericType)
+                {
+                    try
+                    {
+                        count = type.GetProperty("Count", BindingFlags.Public | BindingFlags.Instance,
+                            null, typeof(int), Type.EmptyTypes, null);
+                    }
+                    catch (AmbiguousMatchException) { return; }
+                    if (count != null && count.GetGetMethod() == null) count = null;
+                }
+                if (count == null && type != typeof(object) && !type.IsInterface) return;
+            }
+            leaves.Add(new CacheCensusLeaf(field, prefix + "." + field.Name, count));
+        }
+
+        private static int CompareCacheCensusFields(FieldInfo a, FieldInfo b)
+        {
+            return StringComparer.Ordinal.Compare(a.Name, b.Name);
+        }
+
+        private static CacheCensusPlan BuildCacheCensusPlan()
+        {
+            // ec20eb53：冻结根字段名与声明类型全名；不按后缀、运行时类型或对象图自动扩展。
+            var allowed = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "activeEffectsState", "EtgMultiplayer.EtgMultiplayerActiveEffectsState" },
+                { "adrenalineTailState", "EtgMultiplayer.EtgMultiplayerPlugin+AdrenalineTailState" },
+                { "audioCaptureTail", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioCaptureTailState" },
+                { "audioPlaybackTail", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioPlaybackTailState" },
+                { "authoredAudioTransportState", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioTransportState" },
+                { "babyDragunState", "EtgMultiplayer.EtgMultiplayerPlugin+BabyDragunState" },
+                { "bashelliskDeathCaptureState", "EtgMultiplayer.EtgMultiplayerPlugin+BashelliskDeathCaptureState" },
+                { "belloReactionTailState", "EtgMultiplayer.EtgMultiplayerPlugin+BelloReactionTailState" },
+                { "blankBossCap", "EtgMultiplayer.BlankBossEncounterState" },
+                { "blocknerState", "EtgMultiplayer.EtgMultiplayerPlugin+BlocknerState" },
+                { "bloodthirstAccumulator", "EtgMultiplayer.EtgMultiplayerBloodthirstAccumulatorCore" },
+                { "bossDialoguesState", "EtgMultiplayer.EtgMultiplayerPlugin+BossDialoguesState" },
+                { "bossFlagProgressState", "EtgMultiplayer.EtgMultiplayerPlugin+BossFlagProgressState" },
+                { "bossRushDrops", "EtgMultiplayer.EtgMultiplayerPlugin+BossRushDropsState" },
+                { "bossSilentIntroTailState", "EtgMultiplayer.EtgMultiplayerPlugin+BossSilentIntroTailState" },
+                { "bossesState", "EtgMultiplayer.EtgMultiplayerPlugin+BossesState" },
+                { "browserUiDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+BrowserUiDisplayState" },
+                { "bulletKingState", "EtgMultiplayer.EtgMultiplayerPlugin+BulletKingPresentationState" },
+                { "cannonbalrogSmokeHostState", "EtgMultiplayer.EtgMultiplayerPlugin+CannonbalrogSmokeHostState" },
+                { "cannonbalrogSmokeTransportState", "EtgMultiplayer.EtgMultiplayerPlugin+CannonbalrogSmokeTransportState" },
+                { "challengeCircleTailState", "EtgMultiplayer.EtgMultiplayerPlugin+ChallengeCircleTailState" },
+                { "challengePlaceablesTailState", "EtgMultiplayer.EtgMultiplayerPlugin+ChallengePlaceablesTailState" },
+                { "challengeRoomCache", "EtgMultiplayer.EtgMultiplayerPlugin+ChallengeRoomCacheState" },
+                { "chestCarryState", "EtgMultiplayer.EtgMultiplayerPlugin+ChestCarryState" },
+                { "chestMimicFloor", "EtgMultiplayer.EtgMultiplayerPlugin+ChestMimicFloorCore" },
+                { "childAnimState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyChildAnimatorState" },
+                { "childAnimationState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyChildAnimationState" },
+                { "childPoseState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyChildPoseState" },
+                { "coinAttractLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+CoinAttractLocalState" },
+                { "combatState", "EtgMultiplayer.EtgMultiplayerPlugin+CombatState" },
+                { "companionPetting", "EtgMultiplayer.EtgMultiplayerPlugin+CompanionPettingState" },
+                { "companionsState", "EtgMultiplayer.EtgMultiplayerPlugin+CompanionsState" },
+                { "compatChestReconnectTailState", "EtgMultiplayer.EtgMultiplayerPlugin+CompatChestReconnectTailState" },
+                { "compatExploderState", "EtgMultiplayer.EtgMultiplayerPlugin+CompatExploderVfxState" },
+                { "compatProjectileImpactReceiver", "EtgMultiplayer.CompatProjectileImpactVfxReceiverState" },
+                { "compatProjectileImpactSender", "EtgMultiplayer.CompatProjectileImpactVfxSenderState" },
+                { "conversationLockState", "EtgMultiplayer.EtgMultiplayerPlugin+ConversationLockState" },
+                { "corpsesState", "EtgMultiplayer.EtgMultiplayerPlugin+CorpsesState" },
+                { "crestBindings", "EtgMultiplayer.EtgMultiplayerCrestBindingCore" },
+                { "crestStateTailState", "EtgMultiplayer.EtgMultiplayerPlugin+CrestStateTailState" },
+                { "currencyState", "EtgMultiplayer.EtgMultiplayerCurrencyState" },
+                { "customChestState", "EtgMultiplayer.EtgMultiplayerPlugin+CustomChestState" },
+                { "daggerState", "EtgMultiplayer.EtgMultiplayerPlugin+DaggerState" },
+                { "deathStreamState", "EtgMultiplayer.EtgMultiplayerPlugin+DeathStreamState" },
+                { "deathSummaryPages", "EtgMultiplayer.EtgMultiplayerDeathSummaryPagesCore" },
+                { "deathSummaryState", "EtgMultiplayer.EtgMultiplayerPlugin+DeathSummaryState" },
+                { "demonWallDeathHostState", "EtgMultiplayer.EtgMultiplayerPlugin+DemonWallDeathHostState" },
+                { "destroyAudio", "EtgMultiplayer.EtgMultiplayerPlugin+ProjectileDestroyAudioState" },
+                { "doorLockState", "EtgMultiplayer.EtgMultiplayerPlugin+DoorLockState" },
+                { "doorLordState", "EtgMultiplayer.EtgMultiplayerPlugin+DoorLordSceneState" },
+                { "dragunIntroCaptureState", "EtgMultiplayer.EtgMultiplayerPlugin+DragunIntroCaptureState" },
+                { "dragunIntroTransportState", "EtgMultiplayer.EtgMultiplayerPlugin+DragunIntroTransportState" },
+                { "dropInfoState", "EtgMultiplayer.EtgMultiplayerPlugin+DropInfoPanelState" },
+                { "dropInfoTextLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+DropInfoTextLocalState" },
+                { "duelState", "EtgMultiplayer.EtgMultiplayerPlugin+CoopPastDuelState" },
+                { "enemyBeamHoldTailState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyBeamHoldTailState" },
+                { "enemyDeathDropState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyDeathDropState" },
+                { "enemyFormState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyFormState" },
+                { "enemyHealthState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyHealthState" },
+                { "enemyKillProgressTailState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyKillProgressTailState" },
+                { "enemyLifecycleState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyLifecycleState" },
+                { "enemyShardFxState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyShardFxState" },
+                { "enemyStatusState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyStatusState" },
+                { "environmentState", "EtgMultiplayer.EtgMultiplayerEnvironmentState" },
+                { "exitsState", "EtgMultiplayer.EtgMultiplayerPlugin+ExitsState" },
+                { "explosionState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyExplosionVisualsState" },
+                { "fireplaceTailState", "EtgMultiplayer.EtgMultiplayerPlugin+FireplaceTailState" },
+                { "foyerLobbyTailState", "EtgMultiplayer.EtgMultiplayerPlugin+FoyerLobbyTailState" },
+                { "fuselierTrapsState", "EtgMultiplayer.EtgMultiplayerPlugin+FuselierTrapsState" },
+                { "generationTraceTailState", "EtgMultiplayer.EtgMultiplayerPlugin+GenerationTraceTailState" },
+                { "ghostCorpseState", "EtgMultiplayer.EtgMultiplayerPlugin+GhostCorpseState" },
+                { "ghostShotState", "EtgMultiplayer.EtgMultiplayerPlugin+GhostShotState" },
+                { "goopState", "EtgMultiplayer.EtgMultiplayerGoopState" },
+                { "gripMasterBanishTailState", "EtgMultiplayer.EtgMultiplayerPlugin+GripMasterBanishTailState" },
+                { "gullIntroTail", "EtgMultiplayer.EtgMultiplayerPlugin+GullIntroPresentationTailState" },
+                { "gullOutroTailState", "EtgMultiplayer.EtgMultiplayerPlugin+GullOutroTailState" },
+                { "gunChildTail", "EtgMultiplayer.EtgMultiplayerPlugin+GunChildPresentationTailState" },
+                { "gunGoopIntent", "EtgMultiplayer.EtgMultiplayerPlugin+GunGoopIntentState" },
+                { "gunSoulWorldState", "EtgMultiplayer.EtgMultiplayerPlugin+GunSoulWorldRecoveryState" },
+                { "heartStorageLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+HeartStorageLocalState" },
+                { "helicopterDeathState", "EtgMultiplayer.EtgMultiplayerPlugin+HelicopterDeathState" },
+                { "huntProgressTailState", "EtgMultiplayer.EtgMultiplayerPlugin+HuntProgressTailState" },
+                { "impactCaptureTail", "EtgMultiplayer.EtgMultiplayerPlugin+AuthoredAudioPlayerImpactCaptureTailState" },
+                { "instantSingleVisualState", "EtgMultiplayer.EtgMultiplayerPlugin+InstantSingleVisualState" },
+                { "instantSlowTailState", "EtgMultiplayer.EtgMultiplayerPlugin+InstantSlowTailState" },
+                { "jammedState", "EtgMultiplayer.EtgMultiplayerPlugin+JammedState" },
+                { "keyConflictDisplay", "EtgMultiplayer.EtgMultiplayerPlugin+KeyConflictDisplayState" },
+                { "kickableState", "EtgMultiplayer.EtgMultiplayerPlugin+KickableState" },
+                { "laserState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyLaserSightsState" },
+                { "lichCosmicsState", "EtgMultiplayer.EtgMultiplayerPlugin+LichCosmicsState" },
+                { "lotjState", "EtgMultiplayer.EtgMultiplayerPlugin+LordOfTheJammedState" },
+                { "meduziReplayCore", "EtgMultiplayer.EtgMultiplayerPlugin+MeduziReplayCore" },
+                { "meduziVisualState", "EtgMultiplayer.EtgMultiplayerPlugin+MeduziVisualState" },
+                { "meduziVisualsState", "EtgMultiplayer.EtgMultiplayerPlugin+MeduziProjectileVisualsState" },
+                { "metersTailState", "EtgMultiplayer.EtgMultiplayerPlugin+MetersTailState" },
+                { "midRunCatchUpState", "EtgMultiplayer.EtgMultiplayerMidRunCatchUpState" },
+                { "mimicBeamState", "EtgMultiplayer.EtgMultiplayerPlugin+MimicBeamState" },
+                { "mineCartSeatsState", "EtgMultiplayer.EtgMultiplayerPlugin+MineCartSeatsState" },
+                { "mineCartState", "EtgMultiplayer.EtgMultiplayerPlugin+MineCartState" },
+                { "mineFlayerTrailCaptureTailState", "EtgMultiplayer.EtgMultiplayerPlugin+MineFlayerTrailCaptureTailState" },
+                { "mineFlayerTrailHostState", "EtgMultiplayer.EtgMultiplayerPlugin+MineFlayerTrailHostState" },
+                { "minigameRuntime", "EtgMultiplayer.EtgMultiplayerPlugin+MinigameRuntimeState" },
+                { "minimapDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+MinimapDisplayState" },
+                { "minimapDockTooltipDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+MinimapDockTooltipDisplayState" },
+                { "mirrorShatterCore", "EtgMultiplayer.EtgMultiplayerMirrorShatterCore" },
+                { "movingHazardsState", "EtgMultiplayer.EtgMultiplayerPlugin+MovingHazardsState" },
+                { "muncherCycles", "EtgMultiplayer.EtgMultiplayerPlugin+MuncherCyclesState" },
+                { "nativeExplosionLifetime", "EtgMultiplayer.NativeExplosionLifetimeCore" },
+                { "npcDoctorPresentationTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcDoctorPresentationTailState" },
+                { "npcGunActionsTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcGunActionsTailState" },
+                { "npcInteractionTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcInteractionTailState" },
+                { "npcOxSourcesTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcOxSourcesTailState" },
+                { "npcResponsesTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcResponsesTailState" },
+                { "npcTradeStorageTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcTradeStorageTailState" },
+                { "npcTutorialTail", "EtgMultiplayer.EtgMultiplayerPlugin+NpcTutorialTailState" },
+                { "orbitalsCompanionsDotState", "EtgMultiplayer.EtgMultiplayerPlugin+OrbitalsCompanionsDotState" },
+                { "partsState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemySubPartsState" },
+                { "pastState", "EtgMultiplayer.EtgMultiplayerPlugin+PastSceneState" },
+                { "pendingBlankBossCap", "EtgMultiplayer.BlankBossEncounterState" },
+                { "pickupsLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+PickupsLocalState" },
+                { "pitSweep", "EtgMultiplayer.EtgMultiplayerPlugin+PitSweepState" },
+                { "pitSweepTransaction", "EtgMultiplayer.EtgMultiplayerPlugin+PitSweepTransactionState" },
+                { "playerBurnBurstDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerBurnBurstDisplayState" },
+                { "playerCardboardDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerCardboardDisplayState" },
+                { "playerCigaretteTailState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerCigaretteTailState" },
+                { "playerCosmicTailState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerCosmicTailState" },
+                { "playerDownwellAfterImageDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerDownwellAfterImageDisplayState" },
+                { "playerPresentationState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerPresentationState" },
+                { "playerRageFaceDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerRageFaceDisplayState" },
+                { "playerShotsState", "EtgMultiplayer.EtgMultiplayerPlugin+PlayerShotsState" },
+                { "profilerState", "EtgMultiplayer.EtgMultiplayerPlugin+ProfilerState" },
+                { "projectileReflectionReplicasState", "EtgMultiplayer.EtgMultiplayerPlugin+ProjectileReflectionReplicasState" },
+                { "projectilesState", "EtgMultiplayer.EtgMultiplayerProjectilesState" },
+                { "ratBossRoomsState", "EtgMultiplayer.EtgMultiplayerPlugin+RatBossRoomsState" },
+                { "ratMazeInputCore", "EtgMultiplayer.EtgMultiplayerPlugin+RatMazeInputCore" },
+                { "ratMazeTailState", "EtgMultiplayer.EtgMultiplayerPlugin+RatMazeTailState" },
+                { "ratRoomCacheState", "EtgMultiplayer.EtgMultiplayerPlugin+RatRoomCacheState" },
+                { "ratTheftTailState", "EtgMultiplayer.EtgMultiplayerPlugin+RatTheftTailState" },
+                { "reinforcementState", "EtgMultiplayer.EtgMultiplayerPlugin+ReinforcementVfxState" },
+                { "rocketSyncTailState", "EtgMultiplayer.EtgMultiplayerPlugin+RocketSyncTailState" },
+                { "roomPresentationState", "EtgMultiplayer.EtgMultiplayerPlugin+RoomPresentationState" },
+                { "roomVisTail", "EtgMultiplayer.EtgMultiplayerPlugin+RoomVisibilityDiagnosticsTailState" },
+                { "roomsState", "EtgMultiplayer.EtgMultiplayerPlugin+RoomsState" },
+                { "scarfMeshDisplayState", "EtgMultiplayer.EtgMultiplayerPlugin+ScarfMeshDisplayState" },
+                { "scoreboardState", "EtgMultiplayer.EtgMultiplayerPlugin+ScoreboardState" },
+                { "seqPastState", "EtgMultiplayer.EtgMultiplayerPlugin+SequentialPastsState" },
+                { "sharedKeysLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+SharedKeysLocalState" },
+                { "shrineTransactionsTail", "EtgMultiplayer.EtgMultiplayerPlugin+ShrineTransactionsTailState" },
+                { "shrinesState", "EtgMultiplayer.EtgMultiplayerPlugin+ShrinesState" },
+                { "spectreState", "EtgMultiplayer.EtgMultiplayerPlugin+SpectreState" },
+                { "statsEquipmentPage", "EtgMultiplayer.EtgMultiplayerStatsEquipmentPageCore" },
+                { "statsLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+StatsLocalState" },
+                { "statueEyeTailState", "EtgMultiplayer.EtgMultiplayerPlugin+StatueEyeTailState" },
+                { "statueTrailTailState", "EtgMultiplayer.EtgMultiplayerPlugin+StatueTrailTailState" },
+                { "statusCrystalsTailState", "EtgMultiplayer.EtgMultiplayerPlugin+StatusCrystalsTailState" },
+                { "statusMorphKillSynergiesTailState", "EtgMultiplayer.EtgMultiplayerPlugin+StatusMorphKillSynergiesTailState" },
+                { "steamBridgeState", "EtgMultiplayer.EtgMultiplayerPlugin+SteamBridgeState" },
+                { "steamDirectoryTailState", "EtgMultiplayer.EtgMultiplayerPlugin+SteamDirectoryTailState" },
+                { "talkingGunTailState", "EtgMultiplayer.EtgMultiplayerPlugin+TalkingGunTailState" },
+                { "targetsState", "EtgMultiplayer.EtgMultiplayerPlugin+TargetsState" },
+                { "trailsGoopCollisionFxTailState", "EtgMultiplayer.EtgMultiplayerPlugin+TrailsGoopCollisionFxTailState" },
+                { "treadnaughtState", "EtgMultiplayer.EtgMultiplayerPlugin+TreadnaughtPresentationState" },
+                { "vfxState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyVfxState" },
+                { "visualState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyVisualsState" },
+                { "vitalsLocalState", "EtgMultiplayer.EtgMultiplayerPlugin+VitalsLocalState" },
+                { "weaponsState", "EtgMultiplayer.EtgMultiplayerWeaponsState" },
+                { "worldCache", "EtgMultiplayer.EtgMultiplayerPlugin+WorldCacheState" },
+                { "worldLootTail", "EtgMultiplayer.EtgMultiplayerPlugin+WorldLootTailState" }
+            };
+
+            const BindingFlags declared = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic;
+            Type plugin = typeof(EtgMultiplayerPlugin);
+            var statics = new List<CacheCensusLeaf>();
+            var direct = new List<CacheCensusLeaf>();
+            var holders = new List<CacheCensusGroup>();
+            FieldInfo[] fields = plugin.GetFields(declared | BindingFlags.Static | BindingFlags.Instance);
+            Array.Sort(fields, CompareCacheCensusFields);
+            foreach (FieldInfo field in fields)
+            {
+                Type type = field.FieldType;
+                if (type.IsArray || type == typeof(string) || type.IsPrimitive || type.IsEnum ||
+                    typeof(Delegate).IsAssignableFrom(type) || typeof(UnityEngine.Object).IsAssignableFrom(type)) continue;
+                string expected;
+                if (field.IsStatic || !allowed.TryGetValue(field.Name, out expected))
+                {
+                    if (field.IsStatic) AddCacheCensusLeaf(statics, field, field.DeclaringType.Name);
+                    else AddCacheCensusLeaf(direct, field, "instance");
+                    continue;
+                }
+                if (type.Assembly != plugin.Assembly || type.FullName != expected) continue;
+
+                var leaves = new List<CacheCensusLeaf>();
+                FieldInfo[] children = type.GetFields(declared | BindingFlags.Instance);
+                Array.Sort(children, CompareCacheCensusFields);
+                foreach (FieldInfo child in children)
+                {
+                    if (!child.FieldType.IsGenericType) continue;
+                    Type definition = child.FieldType.GetGenericTypeDefinition();
+                    if (definition != typeof(Dictionary<,>) && definition != typeof(List<>) &&
+                        definition != typeof(HashSet<>) && definition != typeof(Queue<>) && definition != typeof(Stack<>) &&
+                        !(field.Name == "explosionState" && child.Name == "pendingExplosionVisuals" &&
+                          definition.Assembly == plugin.Assembly && definition.FullName == "EtgMultiplayer.PendingCreationQueue`2"))
+                        continue;
+                    AddCacheCensusLeaf(leaves, child, field.Name);
+                }
+                holders.Add(new CacheCensusGroup(field, leaves.ToArray()));
+            }
+            return new CacheCensusPlan(statics.ToArray(), direct.ToArray(), holders.ToArray());
         }
     }
 }

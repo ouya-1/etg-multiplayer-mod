@@ -373,6 +373,9 @@ if (!$BeforeR28B) {
     foreach ($field in $stateType.Members) {
         if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $fields.Add($field) }
     }
+    $core = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs'))
+    $owner = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($core,$options).GetRoot().Members[0].Members[0]
+    foreach ($member in $owner.Members) { $selected.Add($member.ToString()) }
     [void]$refs.Remove('goopState')
     $selected.Add('private EtgMultiplayerPlugin goopState { get { return this; } }')
 }

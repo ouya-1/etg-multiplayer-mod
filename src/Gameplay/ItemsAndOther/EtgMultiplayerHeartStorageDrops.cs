@@ -92,14 +92,14 @@ namespace EtgMultiplayer
                 return LootEngine.SpawnItem(item, position, direction, force,
                     invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost);
             bool previous = plugin.spawningSharedPickup;
-            plugin.spawningSharedPickup = true;
+            plugin.pickupsLocalState.spawn.Enter();
             DebrisObject debris;
             try
             {
                 debris = LootEngine.SpawnItem(item, position, direction, force,
                     invalidUntilGrounded, doDefaultItemPoof, disableHeightBoost);
             }
-            finally { plugin.spawningSharedPickup = previous; }
+            finally { plugin.pickupsLocalState.spawn.Restore(previous); }
             PickupObject pickup = debris != null ? debris.GetComponent<PickupObject>() : null;
             plugin.pendingHeartStorageDropSpawns.Remove(plugin.heartStorageSpawning);
             if (pickup != null && plugin.heartStorageSpawning.transaction != 0)

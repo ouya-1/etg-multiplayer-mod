@@ -579,7 +579,7 @@ namespace EtgMultiplayer
             PlayerController previousPlayer = npcPersonalSpawnPlayer;
             bool previousSpawning = spawningSharedPickup;
             npcPersonalSpawnPlayer = restore.player;
-            spawningSharedPickup = true;
+            pickupsLocalState.spawn.Enter();
             DebrisObject debris = null;
             bool applied = false;
             try
@@ -598,7 +598,7 @@ namespace EtgMultiplayer
             finally
             {
                 npcPersonalSpawnPlayer = previousPlayer;
-                spawningSharedPickup = previousSpawning;
+                pickupsLocalState.spawn.Restore(previousSpawning);
                 if (restore.completed && !applied)
                 {
                     AbandonNpcGunslingGround(task, "apply-failed");

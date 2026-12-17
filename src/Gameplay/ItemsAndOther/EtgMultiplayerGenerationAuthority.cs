@@ -105,8 +105,7 @@ namespace EtgMultiplayer
             clientGenAuthEpoch = 0u;
             clientGenAuthComplete = false;
             clientGenAuthFirstChunkAt = -1f;
-            clientGenAuthorityWaitStartFloor = -1;
-            clientGenAuthorityWaitStartAt = 0f;
+            generationWait.Reset();
             generationAuthorityTailState.hostGenAuthorityEncoded = null;
             hostGenAuthorityBytes = hostGenAuthorityDigest = null;
             hostGenAuthorityFloor = -1;
@@ -149,8 +148,7 @@ namespace EtgMultiplayer
         private bool clientGenAuthComplete;
         private float clientGenAuthFirstChunkAt = -1f;
         // 客户端"等快照再生成"的等待起点（按层记，跨层重置）。
-        private int clientGenAuthorityWaitStartFloor = -1;
-        private float clientGenAuthorityWaitStartAt;
+        private readonly EtgMultiplayerGenerationWaitCore generationWait = new EtgMultiplayerGenerationWaitCore();
         // The descriptor is the pending signal; expiry must never authorize local generation.
         private const float GenAuthorityWaitSeconds = 90f;
 

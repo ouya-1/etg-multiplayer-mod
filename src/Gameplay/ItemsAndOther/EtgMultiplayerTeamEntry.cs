@@ -190,7 +190,7 @@ namespace EtgMultiplayer
                     + remaining + "s";
             }
             if (SteamHasLobby && !string.IsNullOrEmpty(steamError)) return steamError;
-            return Time.unscaledTime < steamNoticeUntil ? steamNotice : "";
+            return Time.unscaledTime < steamNoticeCore.Until ? steamNoticeCore.Text : "";
         }
 
         private bool StartTeamCharacterSelection()
@@ -246,8 +246,7 @@ namespace EtgMultiplayer
             ResetLocalSessionState();
             SteamSessionTeardown(reason);
             ClearPendingSteamJoin();
-            steamNotice = "";
-            steamNoticeUntil = 0f;
+            steamNoticeCore.Clear();
         }
 
         private void CloseTeamRoom(string message, bool notifyPeers)

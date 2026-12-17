@@ -90,7 +90,7 @@ $specifications = [ordered]@{
     EtgMultiplayerSessionLeave = @('HandleRemoteLeave', 'TickRemoteLeave', 'TryConsumeRemoteLeave',
         'ShouldClearRunMidGameSave', 'RetireSessionForMainMenu', 'NotifyManualPeerOfLeave',
         'remoteLeavePending', 'remoteLeaveWire', 'remoteLeaveEpoch', 'remoteLeaveSource', 'remoteLeavePeer', 'remoteLeaveRetryAt')
-    EtgMultiplayerSteamBridge = @('SteamSessionTeardown')
+    EtgMultiplayerSteamBridge = @('steamNoticeCore','SteamSessionTeardown')
     EtgMultiplayerTeamEntry = @('TeamRoomOpen', 'LeaveNetworkSession', 'CloseTeamRoom', 'ClearPendingSteamJoin')
     EtgMultiplayerFoyerLobby = @('LocalFoyerReady', 'ConnectedLobbyMembers', 'LobbyAdmissionsClear', 'LobbyCharactersKnown',
         'ResetFoyerLobby', 'NoteLobbyEvent', 'NoteMemberMaskChange', 'UpdateLobbyHolds', 'ReleaseLobbyHold',
@@ -381,7 +381,7 @@ try {
     $menuFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReplaceStopSessionNativeStubs.cs'))
     $menuFixture = Replace-Once $menuFixture 'private object networkMenu = new object();' 'private FixtureNetworkMenu networkMenu = new FixtureNetworkMenu();'
     [IO.File]::WriteAllText($menuFixturePath, $menuFixture, [Text.UTF8Encoding]::new($false))
-    $suiteSources = @($nativeFixturePath, $menuFixturePath)
+    $suiteSources = @($nativeFixturePath, $menuFixturePath, (Source-File 'EtgMultiplayerSteamNoticeCore.cs'))
     if ($SteamPendingSuite) {
         $lobbySource = [IO.File]::ReadAllText((Source-File 'EtgMultiplayerSteamLobby.cs'))
         $lobbySource = Replace-Once $lobbySource 'Phase = SteamLobbyPhase.ValidatingMetadata;' `

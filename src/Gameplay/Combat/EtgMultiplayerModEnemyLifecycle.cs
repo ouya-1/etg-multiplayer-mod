@@ -2711,10 +2711,7 @@ namespace EtgMultiplayer
         private void ClearEnemies()
         {
             ClearEnemyDummiesRoomCache();
-            localPoseSprite = null;
-            localPoseAnimator = null;
-            localPoseClip = null;
-            localPoseClips = null;
+            localPoseRefs.ClearRefs();
             DrawSmoothing.ClearAll();
             reconnectWait.Clear(this);
             shooterContactCue.Clear();

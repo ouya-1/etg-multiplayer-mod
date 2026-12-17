@@ -145,9 +145,14 @@ namespace EtgMultiplayer
         private bool sessionStarted = true, IsClient = true, hosting, replayingEnvironment;
         private bool TransportReady = true, HasManualPeer = true;
         private byte mySlot = 1;
-        private int myFloor = 1, hostFloorCounter = 1, environmentActorSlot;
+        private int myFloor = 1, hostFloorCounter = 1;
         private uint sessionEpoch = 1;
+#if ENV_ALIVE_ORIGINAL
+        private int environmentActorSlot;
         private float environmentActorExpiresAt;
+#else
+        private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
+#endif
         private PeerHandle manualPeer = new PeerHandle { id = 1 };
         private readonly Stopwatch profileClock = Stopwatch.StartNew();
         private readonly Dictionary<int, Component> world = new Dictionary<int, Component>();

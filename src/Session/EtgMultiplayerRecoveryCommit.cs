@@ -465,13 +465,13 @@ namespace EtgMultiplayer
                 RequireClientJournalRestore(restore);
                 bool previous = spawningSharedPickup;
                 DebrisObject debris;
-                spawningSharedPickup = true;
+                pickupsLocalState.spawn.Enter();
                 try
                 {
                     debris = LootEngine.SpawnItem(source.gameObject, restore.player.CenterPosition, Vector2.zero, 0f,
                         invalidUntilGrounded: false, doDefaultItemPoof: false, disableHeightBoost: true);
                 }
-                finally { spawningSharedPickup = previous; }
+                finally { pickupsLocalState.spawn.Restore(previous); }
                 if (debris != null && debris.gameObject != null) restore.created.Add(debris.gameObject);
                 RequireClientJournalRestore(restore);
                 PickupObject pickup = debris != null ? debris.GetComponentInChildren<PickupObject>() : null;

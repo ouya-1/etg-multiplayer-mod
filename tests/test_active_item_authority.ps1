@@ -335,9 +335,12 @@ try {
     # never have to read a file to describe what ran.
     # Optional for pre-split red controls; never fall back to today's product.
     $retirementSource = $byLeaf['EtgMultiplayerActiveEffectRetirementRules.cs']
+    $stateSource = $byLeaf['EtgMultiplayerActiveEffectsState.cs']
     $loggingSource = @($byLeaf['EtgMultiplayerModLoggingShutdown.cs'] | Where-Object { $_ })
     $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
     if ($retirementSource) { $inputPaths += $retirementSource }
+    if ($stateSource) { $inputPaths += $stateSource }
+    if ($SyncStress) { $inputPaths += Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1' }
     $inputPaths += $loggingSource
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
@@ -756,6 +759,32 @@ try {
             'EtgMultiplayerCombat.cs' = @('IsFinite')
             'EtgMultiplayerRadialSlowComposition.cs' = @('ComposeRadialSlow')
         }
+        # Keep the literal manifest above usable by legacy AST readers. A tree predating
+        # the holder must use only its own declarations, never the current tree's state.
+        $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+            [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+        $stateFields = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $stateMemberCount = 0
+        $receiver = ''
+        if ($stateSource) {
+            $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($stateSource), $cs5)
+            $holder = @($tree.GetRoot().Members.Members | Where-Object {
+                $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+                    $_.Identifier.ValueText -ceq 'EtgMultiplayerActiveEffectsState'
+            })
+            if ($tree.GetRoot().ContainsDiagnostics -or $holder.Count -ne 1) { throw "Invalid state holder: $stateSource" }
+            foreach ($field in $holder[0].Members) {
+                if ($field -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { continue }
+                foreach ($variable in $field.Declaration.Variables) {
+                    $stateFields.Add($variable.Identifier.ValueText, ($field.Declaration.Type.ToString() -replace '\s+', ''))
+                }
+            }
+            $domain = 'EtgMultiplayerActiveEffects.cs'
+            $pluginMembers = @($selection[$domain] | Where-Object { !$stateFields.ContainsKey($_.TrimStart('?')) })
+            $stateMemberCount = $selection[$domain].Count - $pluginMembers.Count
+            $selection[$domain] = $pluginMembers + @('activeEffectsState', 'DamageCreditDiagnostic', 'SummonedEntity')
+            $receiver = 'activeEffectsState.'
+        }
         if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
             $selection['EtgMultiplayerDrillRequestCore.cs'] = @('DrillRequestCore')
             $selection['EtgMultiplayerDrillParticipants.cs'] = @('drillRequest')
@@ -783,9 +812,10 @@ try {
         $admissionIndex = $memberText.IndexOf('EnsureActiveItemAnswerRoom(connection.incarnationId, answers)')
         $executionIndex = $memberText.IndexOf('ExecuteAuthoritativeActiveProfile(connection.assignedSlot')
         $admissionBeforeExecution = [bool]($admissionIndex -ge 0 -and $executionIndex -gt $admissionIndex)
-        $legacyRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\)'
-        $windowRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\s*&& \(watermark - ordinal >= 64\s*\|\| \(activeItemRetiredBits\[connection\.assignedSlot\] & \(1UL << \(int\)\(watermark - ordinal\)\)\) != 0\)\)'
-        $bitCheck = '(activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0'
+        $receiverPattern = [regex]::Escape($receiver)
+        $watermarkTest = 'if (' + $receiver + 'activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark'
+        $legacyRetirementGuard = [regex]::Escape($watermarkTest + ')')
+        $bitCheck = '(' + $receiver + 'activeItemRetiredBits[connection.assignedSlot] & (1UL << (int)(watermark - ordinal))) != 0'
         $ageCheck = 'watermark - ordinal >= 64'
         $splitRetirement = $memberText.Contains('ActiveEffectRetirementRules.')
         if ($splitRetirement) {
@@ -795,13 +825,19 @@ try {
                 throw 'Retirement window thresholds or bitmap check changed'
             }
             $ageCheck = 'ActiveEffectRetirementRules.IsOutside(watermark - ordinal)'
-            $bitCheck = 'ActiveEffectRetirementRules.IsMarked(activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)'
-            $windowRetirementGuard = 'if \(activeItemWatermarks\.TryGetValue\(connection\.assignedSlot, out watermark\) && ordinal <= watermark\s*&& \(' +
-                [regex]::Escape($ageCheck) + '\s*\|\| ' + [regex]::Escape($bitCheck) + '\)\)'
+            $bitCheck = 'ActiveEffectRetirementRules.IsMarked(' + $receiver + 'activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)'
         }
-        $hasRetiredBits = $memberText -match 'Dictionary<int, ulong> activeItemRetiredBits'
-        $legacyRetirement = -not $hasRetiredBits -and $memberText -match $legacyRetirementGuard
-        $windowRetirement = $hasRetiredBits -and $memberText -match $windowRetirementGuard -and
+        $windowRetirementGuard = [regex]::Escape($watermarkTest) + '\s*&& \(' +
+            [regex]::Escape($ageCheck) + '\s*\|\| ' + [regex]::Escape($bitCheck) + '\)\)'
+        if ($stateSource) {
+            $hasRetiredBits = $stateFields['activeItemRetiredBits'] -ceq 'Dictionary<int,ulong>'
+            $answerTable = $stateFields['activeItemAnswers'] -ceq 'Dictionary<Guid,Dictionary<uint,EtgMultiplayerPlugin.ActiveItemAnswer>>'
+        } else {
+            $hasRetiredBits = $memberText -cmatch 'Dictionary<int, ulong> activeItemRetiredBits'
+            $answerTable = $memberText -cmatch 'Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>> activeItemAnswers'
+        }
+        $legacyRetirement = -not $hasRetiredBits -and $memberText -cmatch $legacyRetirementGuard
+        $windowRetirement = $hasRetiredBits -and $memberText -cmatch $windowRetirementGuard -and
             $memberText -match 'private void MarkActiveItemRetired\(int slot, uint ordinal\)'
         $retirementTargets = @('i914-double-refusal-hole-executes', 'i914-double-refusal-pending-converges',
             'i914-single-refusal-hole-executes', 'i914-single-refusal-pending-converges',
@@ -812,6 +848,12 @@ try {
             msgActiveItemUse = if ($productText -match 'const byte MsgActiveItemUse = (0x[0-9A-Fa-f]+)') { $Matches[1] } else { 'MISSING' }
             datagramSize = if ($productText -match 'const int ActiveItemUseDatagramSize = (\d+)') { [int]$Matches[1] } else { -1 }
             profileOffset = if ($productText -match 'const int ActiveItemProfileOffset = (\d+)') { [int]$Matches[1] } else { -1 }
+            flagsOffset = if ($productText -match 'const int ActiveItemRequestFlagsOffset = (\d+)') { [int]$Matches[1] } else { -1 }
+            retryQuota = if ($productText -match 'const int ActiveItemRetryQuota = (\d+)') { [int]$Matches[1] } else { -1 }
+            resendQuota = if ($productText -match 'const int ActiveItemResendQuota = (\d+)') { [int]$Matches[1] } else { -1 }
+            maxPeers = if ($modText -match 'const int MaxPeers = (\d+)') { [int]$Matches[1] } else { -1 }
+            stateFields = $stateFields.Count
+            stateMembers = $stateMemberCount
             profileHeal = if ($productText -match 'const byte ActiveProfileHeal = (\d+)') { [int]$Matches[1] } else { -1 }
             profileEscape = if ($productText -match 'const byte ActiveProfileEscape = (\d+)') { [int]$Matches[1] } else { -1 }
             resultExecuted = if ($productText -match 'const byte ActiveItemResultExecuted = (\d+)') { [int]$Matches[1] } else { -1 }
@@ -838,14 +880,15 @@ try {
             answerCarriesTheAppliedPoint = [bool]($memberText -match 'applied, ActiveItemResultExecuted, ActiveItemReasonNone\);')
             retirementPolicy = if ($windowRetirement) { 'retired-bits-64' } elseif ($legacyRetirement) { 'legacy-highest-only' } else { 'unrecognized' }
             unrecordedOrdinalIsNeverAnswered = [bool](($legacyRetirement -or $windowRetirement) -and
-                $memberText -match 'activeItemUseUnprovenReplay\+\+')
+                $memberText.Contains($receiver + 'activeItemUseUnprovenReplay++'))
             failedExecutionIsNeverAnnounced = [bool]($memberText -match 'if \(!appliedOk\)[\s\S]{0,1200}ReportActiveItemUnknown\(' -and
                 $memberText -match 'ActiveItemResultExecuted, ActiveItemReasonNone, true\)')
             answerCapacity = if ($productText -match 'const int ActiveItemAnswerCapacityPerSlot = (\d+)') { [int]$Matches[1] } else { -1 }
             answerCapacityIsEnforcedAtAdmission = [bool]($memberText -match 'table\.Count < ActiveItemAnswerCapacityPerSlot')
-            answerRecordIsKeyedByIncarnation = [bool]($memberText -match 'Dictionary<Guid, Dictionary<uint, ActiveItemAnswer>>' -and
-                $memberText -match 'activeItemAnswerIncarnation')
-            answerRecordIsClearedWithTheWorld = [bool]($memberText -match '(?m)^\s*private void ClearActiveItemState\(\)\s*\{[^}]*\bactiveItemAnswers\.Clear\(\);')
+            answerRecordIsKeyedByIncarnation = [bool]($answerTable -and
+                $memberText.Contains($receiver + 'activeItemAnswerIncarnation.TryGetValue('))
+            answerRecordIsClearedWithTheWorld = [bool]($memberText -cmatch
+                ('(?m)^\s*private void ClearActiveItemState\(\)\s*\{[^}]*\b' + $receiverPattern + 'activeItemAnswers\.Clear\(\);'))
             fixtureDrivesTheRealAuthorityHandler = [bool]($fixtureText -match 'TestHostRequest[\s\S]{0,400}HandleActiveItemUse\(packet, new PeerHandle\(handle\)\)')
             # R11 result contract: a result slot is reserved before anything is resolved or executed, a
             # receipt only confirms, a full record defers instead of executing, an unconfirmed result is
@@ -854,11 +897,12 @@ try {
             # C12: the oldest *confirmed* record is the only thing that may be reclaimed - an unconfirmed
             # or terminal-unknown result is never dropped to make room.
             onlyConfirmedRecordsAreReclaimed = [bool]($memberText -match 'if \(!pair\.Value\.confirmed(?: \|\| pair\.Value\.escapeWorldPending)?\) continue;' -and
-                $memberText -match 'activeItemAnswerEvicted\+\+')
+                $memberText.Contains($receiver + 'activeItemAnswerEvicted++'))
             receiptOnlyConfirms = [bool]($memberText -match 'ActiveItemRequestFlagsReceipt\) != 0[\s\S]{0,700}return;')
             deferredIsNotAnOutcome = [bool]($memberText -match 'ActiveItemReasonDeferred' -and
                 $memberText -match 'packet\[6\] == ActiveItemReasonDeferred')
-            unknownIsAnsweredTerminally = [bool]($memberText -match 'activeItemUseUnknown\+\+[\s\S]{0,1800}AnswerActiveItemIndeterminate\(')
+            unknownIsAnsweredTerminally = [bool]($memberText -cmatch
+                ($receiverPattern + 'activeItemUseUnknown\+\+[\s\S]{0,1800}AnswerActiveItemIndeterminate\('))
             # C14: a profile whose own preflight refused applied nothing, and the caller must not announce
             # the request point as the point an effect used.  The entry point reports it through `out
             # applied`; the refusal sites set it false, and the caller routes that to the unknown contract.
@@ -866,10 +910,10 @@ try {
                 $memberText -match 'applied = false;' -and
                 $memberText -match 'if \(!appliedOk\)')
             indeterminateIsTerminalForTheClient = [bool]($memberText -match 'packet\[6\] == ActiveItemReasonIndeterminate' -and
-                $memberText -match 'activeItemUseIndeterminateAnswers\+\+')
-            rebindDropsTheWatermark = [bool]($memberText -match 'activeItemWatermarks\.Remove\(slot\);')
-            worldGenerationGuardsTheRecords = [bool]($productText -match 'activeItemAnswerGeneration\+\+' -and
-                $memberText -match 'recorded\.generation != activeItemAnswerGeneration')
+                $memberText.Contains($receiver + 'activeItemUseIndeterminateAnswers++'))
+            rebindDropsTheWatermark = $memberText.Contains($receiver + 'activeItemWatermarks.Remove(slot);')
+            worldGenerationGuardsTheRecords = [bool]($productText.Contains($receiver + 'activeItemAnswerGeneration++') -and
+                $memberText.Contains('recorded.generation != ' + $receiver + 'activeItemAnswerGeneration'))
             # C11 delivery/confirmation contract: a recorded outcome is delivered to every consumer that
             # has not confirmed it, a receipt names the result's owner and is verified against the record
             # before it releases anything, a result is settled only when every consumer that still exists
@@ -883,9 +927,9 @@ try {
                 $memberText -match 'peer\.incarnationId != bound' -and
                 $memberText -match 'if \(ParticipantStillHoldsSlot\(slot\)\) return false;')
             receiptIsVerifiedBeforeItReleases = [bool]($memberText -match 'entry\.itemId != itemId' -and
-                $memberText -match 'activeItemAckRejected\+\+')
-            refusedDeliveryIsRecoverable = [bool]($memberText -match 'activeItemAnswerWouldBlock\+\+')
-            lostReceiptIsRepeatedFromTheInitiatorsOwnBytes = [bool]($memberText -match 'activeItemAnswerReacks\+\+')
+                $memberText.Contains($receiver + 'activeItemAckRejected++'))
+            refusedDeliveryIsRecoverable = $memberText.Contains($receiver + 'activeItemAnswerWouldBlock++')
+            lostReceiptIsRepeatedFromTheInitiatorsOwnBytes = $memberText.Contains($receiver + 'activeItemAnswerReacks++')
             unknownIsConfirmedTerminally = [bool]($memberText -match 'SendActiveItemReceipt\(pending, 2\);')
             # C12: the same per-frame tick drives the recovery (no pressure path required), a result is
             # confirmed only after the apply section dealt with it, deferral stays slow, and only
@@ -915,7 +959,7 @@ try {
             # process that reuses the seat cannot receive or confirm a result that belongs to the old one.
             deliveryIsBoundToTheConsumerIdentity = [bool]($memberText -match 'consumerIncarnations\.TryGetValue\(peer\.assignedSlot, out boundConsumer\)' -and
                 $memberText -match 'peer\.incarnationId != boundConsumer' -and
-                $memberText -match 'activeItemAnswerStaleIdentity\+\+')
+                $memberText.Contains($receiver + 'activeItemAnswerStaleIdentity++'))
             confirmationIsBoundToTheConsumerIdentity = [bool]($memberText -match 'consumerIncarnations\.TryGetValue\(connection\.assignedSlot, out boundConsumer\)' -and
                 $memberText -match 'connection\.incarnationId != boundConsumer')
             # C13-C: a seat is only retired when the real roster proves the participant is gone - a socket
@@ -923,13 +967,16 @@ try {
             retirementNeedsAProvableDeparture = [bool]($memberText -match 'if \(ParticipantStillHoldsSlot\(slot\)\) return false;')
             # C13-D: an accepted activation whose answer never arrived is not silently dropped once the
             # fast retry budget runs out: it keeps retrying slowly instead of expiring.
-            unresolvedRequestOutlivesTheFastBudget = [bool]($memberText -match 'activeItemUseUnresolved\+\+' -and
+            unresolvedRequestOutlivesTheFastBudget = [bool]($memberText.Contains($receiver + 'activeItemUseUnresolved++') -and
                 $memberText -match 'kept pending')
             # C13-E: the local apply half reports whether it really dealt with the result, and a process
             # that could not do so refuses to confirm (so the authority's re-send tries again).
             applicationResultGatesConfirmation = [bool]($memberText -match 'if \(!ApplyHealOnThisProcess\(' -and
-                $memberText -match 'activeItemPresentationFailed\+\+')
+                $memberText.Contains($receiver + 'activeItemPresentationFailed++'))
         }
+        $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
+        if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
+        if ($memberText.Contains('private int ActiveItemWireId(')) { $defines += ';INSTALLED_PICKUP_FIXTURE' }
         # ---- #260 ProtocolRevision single source: inject the real revision into a derived fixture -------
         # 注入当前协议值；保留唯一锚点与协议语义校验，不再生成逐字节身份断言。
         $revisionFixture = $null
@@ -976,6 +1023,28 @@ try {
                 Edit-Fixture 'if (peers.TryGetValue(target, out peer) && peer != null' 'triedPeers.Add(target.id); if (peers.TryGetValue(target, out peer) && peer != null'
                 $rewrittenFixtureText += "`n" + (& (Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1') -EmitFixture)
             }
+            if ($stateSource) {
+                # Parse the exact compiler branches, including stress and retirement. Qualify
+                # bare fields and host.field at identifier offsets, never strings or comments.
+                $options = $cs5.WithPreprocessorSymbols([string[]]($defines -split ';'))
+                $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($rewrittenFixtureText, $options)
+                if ($tree.GetRoot().ContainsDiagnostics) { throw "Fixture syntax: $($tree.GetDiagnostics())" }
+                $positions = [Collections.Generic.List[int]]::new()
+                foreach ($type in $tree.GetRoot().Members.Members) {
+                    if ($type -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+                        $type.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { continue }
+                    foreach ($id in $type.DescendantNodes()) {
+                        if ($id -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or
+                            !$stateFields.ContainsKey($id.Identifier.ValueText)) { continue }
+                        if ($id.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+                            $id.Parent.Name -eq $id -and $id.Parent.Expression.ToString() -cmatch '(^|\.)activeEffectsState$') { continue }
+                        $positions.Add($id.SpanStart)
+                    }
+                }
+                $copy = [Text.StringBuilder]::new($rewrittenFixtureText)
+                for ($i = $positions.Count - 1; $i -ge 0; $i--) { [void]$copy.Insert($positions[$i], $receiver) }
+                $rewrittenFixtureText = $copy.ToString()
+            }
             $revisionFixture = Join-Path $buildRoot 'ActiveItemAuthorityTests.revision.cs'
             $utf8 = New-Object Text.UTF8Encoding($false)
             [IO.File]::WriteAllText($revisionFixture, $rewrittenFixtureText, $utf8)
@@ -993,6 +1062,10 @@ try {
         if ($pins.msgActiveItemUse -ne '0x5B') { $pinProblems += 'MsgActiveItemUse' }
         if ($pins.datagramSize -ne 28) { $pinProblems += 'ActiveItemUseDatagramSize' }
         if ($pins.profileOffset -ne 24) { $pinProblems += 'ActiveItemProfileOffset' }
+        if ($pins.flagsOffset -ne 26) { $pinProblems += 'ActiveItemRequestFlagsOffset' }
+        if ($pins.retryQuota -ne 8) { $pinProblems += 'ActiveItemRetryQuota' }
+        if ($pins.resendQuota -ne 8) { $pinProblems += 'ActiveItemResendQuota' }
+        if ($pins.maxPeers -ne 3) { $pinProblems += 'MaxPeers' }
         if ($pins.profileHeal -ne 6) { $pinProblems += 'ActiveProfileHeal' }
         if ($pins.profileEscape -ne 7) { $pinProblems += 'ActiveProfileEscape' }
         if ($pins.resultExecuted -ne 1) { $pinProblems += 'ActiveItemResultExecuted' }
@@ -1052,10 +1125,8 @@ try {
             $arguments = @('-nologo', '-noconfig', '-utf8output', '-langversion:5', '-optimize+',
                 "-out:$exe", "-r:$systemDll", "-r:$coreDll", $memberFile, $fixtureToCompile)
             if ($splitRetirement) { $arguments += $retirementSource }
-            $defines = 'ACTIVE_ITEM_AUTHORITY_BOUNDARY'
-            if ($hasRetiredBits) { $defines += ';ACTIVE_ITEM_RETIREMENT_WINDOW' }
+            if ($stateSource) { $arguments += $stateSource }
             if ($memberText.Contains('private int ActiveItemWireId(')) {
-                $defines += ';INSTALLED_PICKUP_FIXTURE'
                 $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
                 foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += $byLeaf.get_Item("EtgMultiplayer$dependency.cs") }
             }
@@ -1073,7 +1144,7 @@ try {
                 $runExit = $LASTEXITCODE
                 Write-NewTextFile (Join-Path $out ($name + '.run.log')) $log
                 $summaryLines = @($log | Where-Object { $_ -match '^SUMMARY ' })
-                $completed = $summaryLines.Count -eq 1
+                $completed = $summaryLines.Count -eq 1 -and !($log -match '^CRASH ')
                 if ($completed) {
                     $summary = $summaryLines[0]
                     if ($summary -match ' failed=(.*)$') {
@@ -1104,22 +1175,22 @@ try {
         # must compile and reach SUMMARY with the named hole failures, never just fail extraction.
         $mutationDefs = @(
             [ordered]@{
-                name = 'prototype-receipt-before-delay'
-                from = [regex]::Escape('yield return new WaitForSeconds(1.5f);')
-                to = 'yield return new WaitForSeconds(0f);'
-                targets = @('prototype-movement-before-receipt-False', 'prototype-receipt-waits-native-delay-False')
+                name = 'prototype-receipt-fixed-delay'
+                from = 'private IEnumerator ConfirmTeleporterMovement\(PendingActiveItemRequest pending, TeleporterUse use\)\s*\{'
+                to = '$0 yield return new WaitForSeconds(1.5f);'
+                targets = @('prototype-ack-at-movement-normal', 'prototype-receipt-after-movement-and-peer-normal')
             }
             [ordered]@{
                 name = 'prototype-receipt-before-movement'
                 from = [regex]::Escape('if (use.Moved && HasManualPeer)')
                 to = 'if (HasManualPeer)'
-                targets = @('prototype-receipt-needs-applied-movement-True')
+                targets = @('prototype-receipt-not-on-result-normal', 'prototype-no-early-ack-on-replay-paused')
             }
             [ordered]@{
                 name = 'prototype-unrelated-movement'
                 from = [regex]::Escape('if (ReferenceEquals(use.Movement, movement)) use.Moved = true;')
                 to = 'use.Moved = true;'
-                targets = @('prototype-receipt-needs-applied-movement-True')
+                targets = @('prototype-unrelated-movement-does-not-ack-normal', 'prototype-no-movement-no-ack-past-delay')
             }
             [ordered]@{
                 name = 'reverted-ownership-check'
@@ -1183,8 +1254,8 @@ try {
             # reverted form drops it, losing an effect the item already consumed natively.
             [ordered]@{
                 name = 'reverted-unresolved-drop'
-                from = [regex]::Escape('activeItemUseUnresolved++;')
-                to = 'activeItemPending.RemoveAt(i);'
+                from = [regex]::Escape($receiver + 'activeItemUseUnresolved++;')
+                to = $receiver + 'activeItemPending.RemoveAt(i);'
                 targets = @('c13-a-request-past-the-fast-budget-stays-pending',
                     'c13-the-unresolved-request-goes-on-retrying')
             }
@@ -1213,7 +1284,7 @@ try {
                 [ordered]@{
                     name = 'reverted-retirement-window'
                     from = $windowRetirementGuard
-                    to = 'if (activeItemWatermarks.TryGetValue(connection.assignedSlot, out watermark) && ordinal <= watermark)'
+                    to = $watermarkTest + ')'
                     targets = $retirementTargets
                 }
                 [ordered]@{
@@ -1230,13 +1301,13 @@ try {
                 }
                 [ordered]@{
                     name = 'reverted-retirement-floor-clear'
-                    from = [regex]::Escape('activeItemRetiredBits.Clear();')
+                    from = [regex]::Escape($receiver + 'activeItemRetiredBits.Clear();')
                     to = ''
                     targets = @('i914-floor-real-reset-clears-both-retirement-dictionaries')
                 }
                 [ordered]@{
                     name = 'reverted-retirement-rebind-clear'
-                    from = [regex]::Escape('activeItemRetiredBits.Remove(slot);')
+                    from = [regex]::Escape($receiver + 'activeItemRetiredBits.Remove(slot);')
                     to = ''
                     targets = @('i914-rebind-clears-both-retirement-dictionaries')
                 }
@@ -1401,6 +1472,7 @@ finally {
             extractor = $extractIdentity
             roslynUsed = $roslynUsed
             pins = $pins
+            pinProblems = $pinProblems
             root = [ordered]@{ planned = $cleanup.root_planned; created = $rootCreated }
             baselineChildren = $childBaseline
             controls = $controls

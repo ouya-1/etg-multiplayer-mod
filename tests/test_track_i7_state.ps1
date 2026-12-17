@@ -101,6 +101,26 @@ foreach ($name in $plan.Keys) {
             throw "$name unqualified use: $($hit.Value)"
         }
     }
+    if ($name -ceq 'Floors') {
+        # Only reverse the C2 wait block, retaining the entire ready/timeout branch comparison.
+        $wait = @(
+            'if (generationWait.BeginIfChanged(currentFloorDescriptor.generation, Time.unscaledTime))'
+            '                    LogBoth("GENAUTH-WAIT floor=" + currentFloorDescriptor.generation);'
+            '                float waited = generationWait.Elapsed(Time.unscaledTime);'
+        ) -join [char]10
+        $prior = @(
+            'if (clientGenAuthorityWaitStartFloor != currentFloorDescriptor.generation)'
+            '                {'
+            '                    clientGenAuthorityWaitStartFloor = currentFloorDescriptor.generation;'
+            '                    clientGenAuthorityWaitStartAt = Time.unscaledTime;'
+            '                    LogBoth("GENAUTH-WAIT floor=" + currentFloorDescriptor.generation);'
+            '                }'
+            '                float waited = Time.unscaledTime - clientGenAuthorityWaitStartAt;'
+        ) -join [char]10
+        $at = $code.IndexOf($wait, [StringComparison]::Ordinal)
+        if ($at -lt 0 -or $at -ne $code.LastIndexOf($wait, [StringComparison]::Ordinal)) { throw 'Expected one C2 wait block' }
+        $code = $code.Replace($wait, $prior)
+    }
     if ($name -ceq 'Rooms') {
         # M6: undo exactly the two counter calls for I7's non-field comparison.
         $sites = [ordered]@{

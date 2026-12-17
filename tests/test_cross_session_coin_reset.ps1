@@ -1,18 +1,49 @@
 #requires -Version 7
 # Offline regression test for cross-session and cross-branch coin terminal ledger resets.
-param([string]$SourceRevision)
+param([string]$SourceRevision, [switch]$IndexOnly)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
+$files = @{}
+if ($SourceRevision) {
+    $paths = git --no-optional-locks -C $project ls-tree -r --name-only $SourceRevision src
+    if ($LASTEXITCODE) { throw 'Cannot index baseline' }
+    foreach ($path in $paths -like '*.cs') { $files.Add([IO.Path]::GetFileNameWithoutExtension($path),$path) }
+} else {
+    . (Join-Path $project 'tools/test_input_index.ps1')
+    foreach ($item in Get-EtgmSourceFile (Join-Path $project src)) { $files.Add($item.BaseName,$item.FullName) }
+}
 function Read-Product([string]$name) {
-    if (-not $SourceRevision) { return [IO.File]::ReadAllText((Join-Path $project "src/$name.cs")) }
-    $lines = & git -C $project show "${SourceRevision}:src/$name.cs"
+    if (!$files.ContainsKey($name)) { throw "Missing $name" }
+    if (-not $SourceRevision) { return [IO.File]::ReadAllText($files[$name]) }
+    $lines = & git --no-optional-locks -C $project show "${SourceRevision}:$($files[$name])"
     if ($LASTEXITCODE -ne 0) { throw "Cannot read $name at $SourceRevision" }
     $lines -join "`n"
 }
 
+function Coin-Members($file) {
+    $inputs = @($file)
+    if ($file -eq 'EtgMultiplayerMod') { $inputs += 'EtgMultiplayerModSessionFloorBridge' }
+    if ($file -eq 'EtgMultiplayerCurrency') {
+        $inputs += @('CurrencyClaims','CurrencyWorldView','CurrencyAnnounceRuntime','CurrencyBaseline',
+            'CurrencyDurability','CurrencyPacketAdapters','CurrencyState','CoinAnnounceRingRules') | ForEach-Object { 'EtgMultiplayer'+$_ }
+    }
+    foreach ($unit in $inputs) {
+        if (!$files.ContainsKey($unit)) { continue }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product $unit))
+        $tree.GetRoot().Members.Members | Where-Object {
+            $_.Identifier.ValueText -cin 'EtgMultiplayerPlugin','EtgMultiplayerCurrencyState','CoinAnnounceRingRules'
+        }
+    }
+}
+$guard = if ($files.ContainsKey('EtgMultiplayerSharedPickupSpawnScopeCore')) {
+    & (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly -Pickups (Read-Product EtgMultiplayerPickups) -Core (Read-Product EtgMultiplayerSharedPickupSpawnScopeCore)
+} else {
+    (Read-Product EtgMultiplayerPickups) -split '\r?\n' -cmatch 'private bool spawningSharedPickup;'
+}
+if ($IndexOnly) { return }
 $members = [ordered]@{
     EtgMultiplayerFloors = @('FloorDescriptor','ApplyRecoveryFloor')
     EtgMultiplayerMod = @('ResetLocalSessionState','BeginRecoveryBarrier','TickRecoveryBarrier','RecoveryNamespaceMatches','RecoveryBaselineReady')
@@ -39,8 +70,7 @@ if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes')) {
 }
 
 $extracted = foreach ($file in $members.Keys) {
-    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product $file)).GetRoot()
-    $plugin = $root.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $plugin = @(Coin-Members $file)
     foreach ($name in $members[$file]) {
         $node = @($plugin.Members | Where-Object {
             if ($_.Declaration) { return $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
@@ -56,10 +86,10 @@ $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplay
     'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerPersonalCoinRules','EtgMultiplayerTransport') |
     ForEach-Object { Read-Product $_ }
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
-$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($extracted -join "`n") + '}}'
+$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + $extracted -join "`n") + '}}'
 $units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrossSessionCoinResetTests.cs'))
 $units = $units.TrimStart([char]0xFEFF)
 $usings = [regex]::Matches(($units -join "`n"), '(?m)^using [\w.]+;') | ForEach-Object Value | Sort-Object -Unique
 $source = ($usings -join "`n") + "`n" + (($units -replace '(?m)^using [\w.]+;', '') -join "`n")
-Add-Type -TypeDefinition $source -CompilerOptions @('/nowarn:0649,0414,0169,0108')
+Add-Type -TypeDefinition $source -CompilerOptions @('/langversion:5','/nowarn:0649,0414,0169,0108')
 exit [EtgMultiplayer.EtgMultiplayerPlugin]::Main()

@@ -72,6 +72,10 @@ $fixture = @(
     Native-Entry AddGoopRect 2282 2296
     '}'
     'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
+    $requestFile = Join-Path $source 'Gameplay/ItemsAndOther/EtgMultiplayerGoopBaselineRequestCore.cs'
+    $requestType = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($requestFile)).GetRoot().Members[0].Members[0]
+    foreach ($member in $requestType.Members) { $member.ToString() }
+    'private EtgMultiplayerPlugin goopState { get { return this; } }'
     Receiver-Members 'EtgMultiplayerGoop.cs' @(
         'GoopHostRequestWork', 'goopHostRequests', 'goopHostRequestQueued', 'goopFreshBaselineThrottled',
         'NoteGoopHostRequest', 'ConsumeGoopHostRequest', 'goopUncoverableReroutes', 'goopExpiredReplayMarkers',
@@ -85,7 +89,7 @@ $fixture = @(
         'LogGoopOpsAreaOutOfRange', 'goopOpsAreaOutOfRangeLogs', 'MaxGoopOpsAreaOutOfRangeLogs',
         'goopRestoredBurnId', 'goopRestoredBurns', 'goopBaselineUnknownLogged',
         'goopGapDetected', 'GoopUnresolvedCapacity', 'goopCellRecvAdd', 'goopOpsReceived', 'goopOpApplyFaults',
-        'PublishGoopBaselineCut', 'goopBaselineRequested', 'goopBaselineTailPending', 'goopBaselineRequestedAt',
+        'PublishGoopBaselineCut', 'goopBaselineTailPending',
         'goopTransformBaselineCut', 'goopCellBurns', 'GoopClearBurnsPrefix',
         'goopRepairNoProgress', 'goopRepairSnapshotWait', 'goopRepairPending', 'goopRepairReason',
         'RequestGoopBaseline', 'RequestGoopReplay', 'NoteGoopUnresolved', 'goopUnresolvedDropped',

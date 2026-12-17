@@ -2,6 +2,8 @@
 # Offline C#5 tests of the shipped partial-class members. Import the existing
 # R8 fixture strings as data (not script); execute its regressions as well.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'test_v8_r4_goop_baseline_request.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $PSScriptRoot '../src')
 $repo = Split-Path $PSScriptRoot -Parent
 $src = Join-Path $repo 'src'
 function CheckPath([string]$path) {
@@ -14,7 +16,7 @@ CheckPath $src
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
 $units = 'Protocol','Transport','TransportPolicy','ReliableStream','WorkScheduler','GoopWire','BaselineTransfer','CompatCustomGoop' |
-    ForEach-Object { $p = Join-Path $src "EtgMultiplayer$_.cs"; CheckPath $p; $p }
+    ForEach-Object { $p = $byLeaf.get_Item("EtgMultiplayer$_.cs"); CheckPath $p; $p }
 $prior = Join-Path $PSScriptRoot 'test_r8_a_goopbaseline.ps1'
 CheckPath $prior
 $parseErrors = $tokens = $null
@@ -429,9 +431,9 @@ $selected = [Collections.Generic.List[string]]::new()
 $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
 foreach ($part in 'Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality','Identity','Mod') {
-    $path = Join-Path $src "EtgMultiplayer$part.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     CheckPath $path
-    $code = [IO.File]::ReadAllText($path)
+    $code = if ($part -eq 'Goop') { & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Goop } else { [IO.File]::ReadAllText($path) }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$cs5)
     foreach ($err in $tree.GetDiagnostics()) { if ($err.Severity -eq 'Error') { throw "$part $err" } }
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
@@ -453,31 +455,12 @@ foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing pr
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
+Add-V8GoopProjection $byLeaf $selected $fields $refs
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
-        if ($refs.Contains($name)) { $selected.Add($field.ToString()); break }
+        if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
     }
 }
 
-$dir = Join-Path $repo ('.r9a-' + [guid]::NewGuid().ToString('N'))
-$previousTemp,$previousTmp=$env:TEMP,$env:TMP
-$source = Join-Path $dir 'GoopR9A.cs'
-$exe = Join-Path $dir 'GoopR9A.exe'
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-try {
-    CheckPath $dir
-    $env:TEMP=$env:TMP=$dir
-    [IO.File]::WriteAllText($source, ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }'))
-    & $csc /nologo /noconfig /utf8output /optimize+ /langversion:5 /target:exe /nowarn:649,169,414 "/out:$exe" "/r:$framework\System.dll" "/r:$framework\System.Core.dll" $source @units
-    if ($LASTEXITCODE) { throw "R9A csc exit $LASTEXITCODE" }
-    CheckPath $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "R9A test exit $LASTEXITCODE" }
-} finally {
-    $env:TEMP,$env:TMP=$previousTemp,$previousTmp
-    CheckPath $dir
-    foreach ($path in $source,$exe) {
-        if ([IO.File]::Exists($path)) { CheckPath $path; [IO.File]::Delete($path) }
-    }
-    [IO.Directory]::Delete($dir)
-}
+$units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs')
+Invoke-H2Fixture R9A ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }') $units

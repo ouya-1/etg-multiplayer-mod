@@ -624,10 +624,7 @@ namespace EtgMultiplayer
         private long heartbeatCountAbsent;
 
         private readonly byte[] localPoseScratch = new byte[PlayerStatePacketSize];
-        private tk2dBaseSprite localPoseSprite;
-        private tk2dSpriteAnimator localPoseAnimator;
-        private tk2dSpriteAnimationClip localPoseClip;
-        private tk2dSpriteAnimationClip[] localPoseClips;
+        private readonly LocalPoseRefsCore localPoseRefs = new LocalPoseRefsCore();
         private sealed class ModNetworkHeartbeatTailState
         {
             internal string readyFilePath;
@@ -724,12 +721,7 @@ namespace EtgMultiplayer
                         // #646：身体此刻是否处在金属皮 shader 下。
                         if (LocalMetalSkinActive(pc)) flags |= FlagMetalSkin;
                         if (pc.IsPetting) flags |= FlagPetting;
-                        if (ps != null && (localPoseSprite != ps || localPoseAnimator == null))
-                        {
-                            localPoseSprite = ps;
-                            localPoseAnimator = ps.GetComponent<tk2dSpriteAnimator>();
-                        }
-                        tk2dSpriteAnimator pa = ps != null ? localPoseAnimator : null;
+                        tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);
                         tk2dSpriteAnimation sourceLibrary = pa != null ? pa.Library : null;
                         localPoseOverrideKind = ClassifyOverrideAnimationLibrary(pc, sourceLibrary);
                         bool pilotPose = CompatShadowCharacter.IsCustomIdentity(character) && !GhostWantsShip()
@@ -744,10 +736,9 @@ namespace EtgMultiplayer
                             tk2dSpriteAnimation library = pilotPose ? PilotPoseLibrary : sourceLibrary;
                             tk2dSpriteAnimationClip[] clips = library != null ? library.clips : null;
                             tk2dSpriteAnimationClip current = PlayablePoseClip(pa.CurrentClip) ? pa.CurrentClip : null;
-                            if (localPoseClip != current || modNetworkHeartbeatTailState.localPosePilot != pilotPose || localPoseClips != clips)
+                            if (localPoseRefs.ClipChanged(current, clips) || modNetworkHeartbeatTailState.localPosePilot != pilotPose)
                             {
-                                localPoseClip = current;
-                                localPoseClips = clips;
+                                localPoseRefs.RememberClip(current, clips);
                                 modNetworkHeartbeatTailState.localPosePilot = pilotPose;
                                 modNetworkHeartbeatTailState.localPoseClipIndex = -1;
                                 if (clips != null && current != null)

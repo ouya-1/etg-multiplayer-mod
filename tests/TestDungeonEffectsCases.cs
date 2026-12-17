@@ -4080,6 +4080,12 @@ private static List<string> ParticleNamesNear(Vector2 near, float radius)
             // 下一次跑就能归因，而不是靠猜。
             List<string> samples = new List<string>();
             for (int i = 0; i < leftover.Count && i < 8; i++) samples.Add(leftover[i]);
+            object state = Field<object>("goopState");
+            if (state == null) throw new MissingFieldException("goopState");
+            PropertyInfo requested = state.GetType().GetProperty("goopBaselineRequested",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            if (requested == null || requested.GetGetMethod(true) == null)
+                throw new MissingMemberException("goopState.goopBaselineRequested");
             observations.Observe(currentCaseKey, "baseline-clear-leftover", role,
                 "leftover=" + leftover.Count
                 + " sample[" + string.Join(";", samples.ToArray()) + "]"
@@ -4089,7 +4095,7 @@ private static List<string> ParticleNamesNear(Vector2 near, float radius)
                 + " escalations=" + Field<long>("goopBaselineEscalations")
                 + " proactiveOffers=" + Field<long>("goopBaselineProactiveOffers")
                 + " nativeInstalls=" + Field<long>("goopNativeInstalls")
-                + " baselineRequested=" + Field<bool>("goopBaselineRequested"),
+                + " baselineRequested=" + (bool)requested.GetValue(state, null),
                 Time.realtimeSinceStartup);
         }
         Check(leftover.Count == 0, "receiver really cleared its own goop before the baseline");

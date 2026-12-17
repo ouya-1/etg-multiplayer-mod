@@ -161,7 +161,8 @@ public class MaskProbe {
     # Keep the real revision check, bad-footer return and presentation ingestion; omit gun rendering.
     Slice $weapons 'private void IngestWeaponFooter(Peer peer, byte[] data)' 'peer.remoteGunSprite = BitConverter'
     '}'
-    Slice $heart 'private tk2dBaseSprite localPoseSprite;' 'private void TickSend('
+    Slice (Source LocalPoseRefsCore).Replace([string][char]13,'') 'private sealed class LocalPoseRefsCore' ([string][char]10 + '    }' + [char]10)
+    Slice $heart 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend('
     Method $heart BuildPlayerStatePacket
     Slice $hollow '[StructLayout(' 'private static void ApplyRemoteHollowPresentation'
     Method $session FeedPlayout
@@ -174,7 +175,7 @@ public class MaskProbe {
     'byte clipIdx=0,frameIdx=0,flags=0;tk2dBaseSprite ps=pc.sprite;'
     Slice $heart 'localPoseOverrideKind = OverrideAnimNone;' '                    try'
     Slice $heart 'if (pc.IsUsingAlternateCostume)' '// #646'
-    Slice $heart 'if (ps != null && (localPoseSprite' '                        if (ps != null)'
+    Slice $heart 'tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);' '                        if (ps != null)'
     'byte[] b=BuildPlayerStatePacket(slot,new Vector3(),flags,clipIdx,frameIdx,128,7,1,1,buffer);'
     'b[WeaponFooterOffset]=ProtocolRevision;WriteDeathPresentation(b,pc);return b;}'
     'void Select(Peer p,float at,bool buffered){ if(buffered){PlayoutFrame shown;float x,y;bool extra;'

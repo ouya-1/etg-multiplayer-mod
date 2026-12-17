@@ -34,7 +34,7 @@ for ($i=0; $i -lt $units.Count; $i++) {
     $ref = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $type })
     if ($ref.Count -ne 1 -or $ref[0].ToString() -cne "private readonly $type $key = new $type();") { throw "$unit instance" }
     $outer = @($fields.Declaration.Variables.Identifier.Text)
-    if ($outer.Count -ne @(52,18,2)[$i]) { throw "$unit direct count $($outer.Count)" }
+    if ($outer.Count -ne @(51,18,2)[$i]) { throw "$unit direct count $($outer.Count)" }
     $inside = @(Flds $state)
     $names = @($inside.Declaration.Variables.Identifier.Text)
     if (($names -join ' ') -cne $expected[$i] -or $inside.Count -ne $state.Members.Count) { throw "$unit fields/order" }
@@ -112,5 +112,5 @@ public sealed class J1Projection {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 [J1Projection]::Check()
-Write-Output 'PASS J1: 137 -> 72, net -65; holder order, exclusive ownership, public counters and instance isolation'
+Write-Output 'PASS J1: 137 -> 72, net -65; V8-C5 72 -> 71; holder order, exclusive ownership, public counters and instance isolation'
 

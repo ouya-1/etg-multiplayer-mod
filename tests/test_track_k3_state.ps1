@@ -57,7 +57,7 @@ function Remaining($node,$omit) {
 }
 $parts = @()
 $checks = @()
-$before = $after = $moved = $owners = 0
+$before = $after = $current = $moved = $owners = 0
 foreach ($name in $spec.Keys) {
     $file = "src/Gameplay/ItemsAndOther/EtgMultiplayer$name.cs"
     $oldText = (git --no-pager -C $root show "${base}:$file") -join [char]10
@@ -65,6 +65,30 @@ foreach ($name in $spec.Keys) {
     $text = [IO.File]::ReadAllText((Join-Path $root $file)).ReplaceLineEndings([string][char]10)
     $old = Plugin $oldText
     $new = Plugin $text
+    $actual = @(Fields $new)
+    $current += $actual.Count
+    if ($name -ceq 'GenerationAuthority') {
+        # Undo only the L1 stamp and C2 wait sites for the original K3 comparison.
+        if ($actual.Count -ne 24 -or $actual.Name[-1] -cne 'generationWait') { throw 'C2 field count or order' }
+        $sites = [ordered]@{
+            'private readonly EtgMultiplayerGenerationWaitCore generationWait = new EtgMultiplayerGenerationWaitCore();' =
+                "private int clientGenAuthorityWaitStartFloor = -1;`n        private float clientGenAuthorityWaitStartAt;"
+            'generationWait.Reset();' =
+                "clientGenAuthorityWaitStartFloor = -1;`n            clientGenAuthorityWaitStartAt = 0f;"
+            'hostLayoutStamp.Reset();' =
+                "hostDungeonLayoutFloor = -1;`n            hostDungeonLayoutEpoch = 0u;`n            hostDungeonLayoutSeed = 0;"
+            'hostLayoutStamp.Floor' = 'hostDungeonLayoutFloor'
+            'hostLayoutStamp.Epoch' = 'hostDungeonLayoutEpoch'
+            'hostLayoutStamp.Seed' = 'hostDungeonLayoutSeed'
+        }
+        $projected = $text
+        foreach ($site in $sites.Keys) {
+            $at = $projected.IndexOf($site, [StringComparison]::Ordinal)
+            if ($at -lt 0 -or $at -ne $projected.LastIndexOf($site, [StringComparison]::Ordinal)) { throw "Expected one site: $site" }
+            $projected = $projected.Replace($site, $sites[$site])
+        }
+        $new = Plugin $projected
+    }
     $type = $name+'TailState'
     $owner = $type.Substring(0,1).ToLowerInvariant()+$type.Substring(1)
     $wanted = $spec[$name].Split(' ')
@@ -141,9 +165,10 @@ foreach ($name in $spec.Keys) {
         }
     }
     $before += $a.Count; $after += $b.Count; $moved += $items.Count; $owners++
-    Write-Host "$name $($a.Count) -> $($b.Count)"
+    Write-Host "$name $($a.Count) -> $($b.Count) (current $($actual.Count))"
 }
 if ($before -ne 191 -or $after -ne 140 -or $moved -ne 62 -or $owners -ne 11) { throw 'K3 totals' }
+if ($current -ne 139) { throw 'K3 + C2 totals' }
 $fixture = @'
 using System;
 using System.Collections;
@@ -244,4 +269,4 @@ public class EtgMultiplayerPlugin {
 $fixture = $fixture.Replace('// MEMBERS',($parts -join [char]10)).Replace('// OWNERS',($checks -join [char]10))
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 [EtgMultiplayerPlugin]::RunK3()
-Write-Host 'K3 PASS 191 -> 140; 62 moved, 11 owners; C# 5 isolation, resets, iterator and wire anchors'
+Write-Host "K3 PASS 191 -> 140 ($current after C2); 62 moved, 11 owners; C# 5 isolation, resets, iterator and wire anchors"

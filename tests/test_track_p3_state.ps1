@@ -32,6 +32,20 @@ foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBea
     $b = Plugin ((Get-Content -LiteralPath "$root/$path") -join "`n")
     $left = Fields $a
     $right = Fields $b
+    if ($unit -ceq 'Bosses') {
+        # Reverse V8 C3 only after checking the physical owner and all three slots.
+        $intro = @($b.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'meduziIntroCore' })
+        if ($right.Count -ne 50 -or $intro.Count -ne 1 -or
+            $intro[0].ToString() -cne 'private readonly MeduziIntroCore meduziIntroCore = new MeduziIntroCore();') { throw 'C3 owner' }
+        $c3 = Plugin (Get-Content -Raw "$root/src/Gameplay/Combat/EtgMultiplayerMeduziIntroCore.cs")
+        $slots = Fields ($c3.Members | Where-Object { $_.Identifier.ValueText -ceq 'MeduziIntroCore' })
+        if ($slots.Count -ne 3 -or $slots.started -cne 'bool started' -or $slots.actor -cne 'AIActor actor' -or
+            $slots.id -cne 'int id') { throw 'C3 slots' }
+        $right.Remove('meduziIntroCore')
+        $right.Add('clientMeduziIntroStarted','bool clientMeduziIntroStarted')
+        $right.Add('clientMeduziIntroActor','AIActor clientMeduziIntroActor')
+        $right.Add('clientMeduziIntroId','int clientMeduziIntroId')
+    }
     $box = $b.Members | Where-Object { $_.Identifier.ValueText -ceq $type }
     $owner = $b.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $field }
     $nested = Fields $box
@@ -49,7 +63,15 @@ foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBea
     $current = @($b.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] })
     if ($methods.Count -ne $current.Count -or $methods.Identifier.ValueText -cnotcontains $reset) { throw "$unit reset missing" }
     for ($i=0;$i -lt $methods.Count;$i++) {
-        if (($current[$i].ToString() -creplace $pattern,'') -cne $methods[$i].ToString()) { throw "Changed $unit method $i" }
+        $body = $current[$i].ToString()
+        if ($unit -ceq 'Bosses' -and $current[$i].Identifier.ValueText -ceq 'TryStartClientMeduziIntro') {
+            $body = $body.Replace('meduziIntroCore.Matches(frame.id)','clientMeduziIntroStarted && clientMeduziIntroId == frame.id')
+            $body = $body.Replace('meduziIntroCore.Actor != actor','clientMeduziIntroActor != actor')
+            $body = $body.Replace('!running || meduziIntroCore.Started ||','!running || clientMeduziIntroStarted ||')
+            $body = $body.Replace('meduziIntroCore.Begin(actor, frame.id);',
+                "clientMeduziIntroActor = actor;`n                clientMeduziIntroId = frame.id;`n                clientMeduziIntroStarted = true;")
+        }
+        if (($body -creplace $pattern,'') -cne $methods[$i].ToString()) { throw "Changed $unit method $i" }
     }
     $members += $box.ToString(),$owner.ToString()
     "$unit $before -> $after, reset and $($methods.Count) method bodies preserved"

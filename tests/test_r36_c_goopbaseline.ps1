@@ -76,6 +76,7 @@ $nodes=($types | Where-Object {$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugi
 $stateTypes = @($types | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerGoopState' }) +
               @($nodes | Where-Object { $_.Identifier.ValueText -ceq 'EnemyStatusState' })
 if ($stateTypes.Count -ne 2) { throw 'Missing or ambiguous P3/Goop state holders' }
+$requestOwner = Unit GoopBaselineRequestCore
 $members=foreach ($n in $nodes) {
     if ($n.Identifier.ValueText -cin $wanted) {$n.ToString() -creplace '\b(goopState|enemyStatusState)\.',''}
     if ($n.Identifier.ValueText -ceq 'GoopTransformTiming') {
@@ -84,6 +85,7 @@ $members=foreach ($n in $nodes) {
         '}'
     }
 }
+$members += @($requestOwner.Members | ForEach-Object { $_.ToString() })
 $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($members -join [Environment]::NewLine))) {
     $null=$ids.Add($tok.ValueText)
@@ -445,27 +447,5 @@ class EtgMultiplayerPlugin {
 }
 '@
 ) -join [Environment]::NewLine
-$fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir=Join-Path $root ('.r36-c-'+[guid]::NewGuid().ToString('N'))
-$cs=Join-Path $dir 'R36C.cs'
-$exe=Join-Path $dir 'R36C.exe'
-$oldTmp,$oldTemp=$env:TMP,$env:TEMP
-$null=New-Item -ItemType Directory -Path $dir
-try {
-    Plain $dir
-    $env:TMP=$env:TEMP=$dir
-    [IO.File]::WriteAllText($cs,$code)
-    Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $wire (Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs')
-    if ($LASTEXITCODE) {throw "R36C compiler exit $LASTEXITCODE"}
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) {throw "R36C test exit $LASTEXITCODE"}
-} finally {
-    $env:TMP,$env:TEMP=$oldTmp,$oldTemp
-    Plain $dir
-    foreach ($p in $exe,$cs) {
-        if (Test-Path -LiteralPath $p) {Plain $p;[IO.File]::Delete($p)}
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+Invoke-H2Fixture R36C $code @($wire,(Resolve-EtgmSrc $root 'EtgMultiplayerGoopReplayTimingRules.cs'))

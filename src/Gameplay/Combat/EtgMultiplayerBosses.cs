@@ -1870,9 +1870,7 @@ namespace EtgMultiplayer
             get { return ClientGaugeCapabilityString; }
         }
 
-        private bool clientMeduziIntroStarted;
-        private AIActor clientMeduziIntroActor;
-        private int clientMeduziIntroId;
+        private readonly MeduziIntroCore meduziIntroCore = new MeduziIntroCore();
         // #236 C4：Old King 的入场身体是王座的 `throne_idle`，在 CameraOutro 相位换 `throne_throned`。
         // 副本创建时 `EtgMultiplayerMod.cs:2790` 把所有 MonoBehaviour 关掉（含 tk2dSpriteAnimator），
         // 所以入场期客机根 animator 一帧剪辑都没有（窗口 native236c4-*：入场 828 帧 rootClips 为空）。
@@ -1912,15 +1910,15 @@ namespace EtgMultiplayer
             EnemyState state;
             if (!enemyStates.TryGetValue(frame.id, out state) || state.actor != actor) return;
             bool running = (frame.flags & 1) != 0 && !state.clientTerminal;
-            if (clientMeduziIntroStarted && clientMeduziIntroId == frame.id
-                && (!running || clientMeduziIntroActor != actor)) EndClientMeduziIntro();
+            if (meduziIntroCore.Matches(frame.id)
+                && (!running || meduziIntroCore.Actor != actor)) EndClientMeduziIntro();
             MeduziBodyReplay replay;
             if (meduziBodyReplays.TryGetValue(frame.id, out replay) && replay.actor == actor)
             {
                 if (!running) replay.introConsumed = false;
                 if (replay.introConsumed) return;
             }
-            if (!running || clientMeduziIntroStarted || state.frameIndex == 255) return;
+            if (!running || meduziIntroCore.Started || state.frameIndex == 255) return;
             if (actor.aiAnimator != null && actor.aiAnimator.enabled && !actor.aiAnimator.IsIdle()) return;
             tk2dSpriteAnimator root = actor.spriteAnimator;
             if (root == null || root.Library == null || root.Library.clips == null
@@ -1934,9 +1932,7 @@ namespace EtgMultiplayer
                 // Disable only that writer while the client-driven authored intro plays; the
                 // sprite animator is re-enabled and resumed at EndClientBossIntro.
                 if (actor.aiAnimator != null) actor.aiAnimator.enabled = false;
-                clientMeduziIntroActor = actor;
-                clientMeduziIntroId = frame.id;
-                clientMeduziIntroStarted = true;
+                meduziIntroCore.Begin(actor, frame.id);
                 replay = MeduziBodyReplayFor(frame.id, actor);
                 replay.introConsumed = true;
                 replay.MuteRoot(root);

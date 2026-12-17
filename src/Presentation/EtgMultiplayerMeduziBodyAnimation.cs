@@ -254,12 +254,9 @@ namespace EtgMultiplayer
 
         private void EndClientMeduziIntro()
         {
-            if (!clientMeduziIntroStarted) return;
-            int id = clientMeduziIntroId;
-            AIActor actor = clientMeduziIntroActor;
-            clientMeduziIntroActor = null;
-            clientMeduziIntroId = -1;
-            clientMeduziIntroStarted = false;
+            AIActor actor;
+            int id;
+            if (!meduziIntroCore.TryTake(out actor, out id)) return;
             try
             {
                 if (actor != null && actor.aiAnimator != null) actor.aiAnimator.enabled = true;
@@ -285,7 +282,7 @@ namespace EtgMultiplayer
 
         private void DropMeduziRoot(int id)
         {
-            if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
+            if (meduziIntroCore.Matches(id)) EndClientMeduziIntro();
             ReleaseMeduziRootAudio(id);
             meduziBodyReplays.Remove(id);
             meduziPendingBody.Remove(id);
@@ -301,7 +298,7 @@ namespace EtgMultiplayer
                 DropMeduziRoot(id);
                 return false;
             }
-            bool intro = clientMeduziIntroStarted && clientMeduziIntroId == id;
+            bool intro = meduziIntroCore.Matches(id);
             if (intro && (!root.enabled || root.CurrentClip == null || root.CurrentClip.name != "intro" || clip.name != "intro"))
             {
                 EndClientMeduziIntro();
@@ -362,7 +359,7 @@ namespace EtgMultiplayer
             if (hosting || actor.aiAnimator == null || actor.spriteAnimator == null) return;
             if (kind == MeduziPresentationWire.UnderwaterDisappear || kind == MeduziPresentationWire.UnderwaterReappear)
             {
-                if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
+                if (meduziIntroCore.Matches(id)) EndClientMeduziIntro();
                 MeduziAnimationSample sample = new MeduziAnimationSample {
                     kind = kind, receivedAt = Time.unscaledTime,
                     name = MeduziUnderwaterName(actor, kind) };
@@ -403,7 +400,7 @@ namespace EtgMultiplayer
                 {
                     string name = key == 0 ? null : MeduziBodyLogicalName(animator, key);
                     if (key != 0 && name == null) { MeduziBodyMissing(id, kind, key); return; }
-                    if (name != null && clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
+                    if (name != null && meduziIntroCore.Matches(id)) EndClientMeduziIntro();
                     if (kind == MeduziPresentationWire.BodyIdleOverride) animator.OverrideIdleAnimation = name;
                     else animator.OverrideMoveAnimation = name;
                     if (name != null)
@@ -427,7 +424,7 @@ namespace EtgMultiplayer
                 {
                     string name = MeduziBodyLogicalName(animator, key);
                     if (name == null) { MeduziBodyMissing(id, kind, key); return; }
-                    if (clientMeduziIntroStarted && clientMeduziIntroId == id) EndClientMeduziIntro();
+                    if (meduziIntroCore.Matches(id)) EndClientMeduziIntro();
                     if (replay.facingKnown) animator.FacingDirection = replay.facing;
                     animator.LockFacingDirection = replay.lockFacing;
                     replay.MuteRoot(actor.spriteAnimator);
@@ -502,7 +499,7 @@ namespace EtgMultiplayer
         }
         private void ClearMeduziBodyAnimations()
         {
-            if (clientMeduziIntroStarted) EndClientMeduziIntro();
+            if (meduziIntroCore.Started) EndClientMeduziIntro();
             foreach (MeduziBodyReplay replay in meduziBodyReplays.Values) replay.RestoreRootAudio();
             meduziBodyReplays.Clear(); meduziBodyFacings.Clear(); meduziPendingBody.Clear(); meduziBodyErrors.Clear();
             meduziPendingBodyKeys.Clear(); meduziPendingBodyCursor = 0;

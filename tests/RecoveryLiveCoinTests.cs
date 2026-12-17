@@ -120,7 +120,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private bool spawningSharedPickup;
+        // The runner must include the production PickupsLocalState.spawn projection.
         private readonly HashSet<uint> localCollectedMetaCoins = new HashSet<uint>();
         private static void SweepTrace(string value) { }
         private static EtgMultiplayerPlugin CoinClient()

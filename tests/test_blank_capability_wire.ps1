@@ -1,28 +1,15 @@
 #requires -Version 7.0
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
-    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$OutputDirectory,
     [ValidateSet('none', 'max4hash', 'oldfixedshape', 'duplicate', 'shortretry', 'missing-reflection')]
     [string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
-$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot -or (Test-Path -LiteralPath $output)) {
-    throw 'Output must be a fresh direct TEMP child.'
-}
-function No-Reparse([string]$Path) {
-    $cursor = [IO.DirectoryInfo]::new([IO.Path]::GetFullPath($Path))
-    while ($null -ne $cursor) {
-        if ($cursor.Exists -and ($cursor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Reparse output ancestor: $($cursor.FullName)"
-        }
-        $cursor = $cursor.Parent
-    }
-}
+. (Join-Path $PSScriptRoot 'test_v8_c1_environment_attribution.ps1')
 function Read-Type([string]$File, [string]$Class = 'EtgMultiplayerPlugin') {
-    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $source $File))).GetRoot()
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Get-C1Source $source $File))).GetRoot()
     $types = @($root.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Class
     })
@@ -44,16 +31,6 @@ function Mutate([string]$Text, [string]$Anchor, [string]$Replacement) {
     }
     return $Text.Replace($Anchor, $Replacement)
 }
-No-Reparse $output
-$null = New-Item -ItemType Directory -Path $output
-$owner = (Get-Acl -LiteralPath $output).Owner
-$scratch = [Collections.Generic.List[string]]::new()
-function Generated([string]$Name, [string]$Text) {
-    $path = Join-Path $output $Name
-    $scratch.Add($path)
-    [IO.File]::WriteAllText($path, $Text)
-    return $path
-}
 $result = [ordered]@{
     status = 'INCOMPLETE'; issue = 1432; sourceDirectory = $source; negativeControl = $NegativeControl
     compileExit = $null; testExit = $null; mutations = @()
@@ -61,7 +38,7 @@ $result = [ordered]@{
     networkExecution = $false; window = 'NOT_USED'; members = @()
     boundary = 'Real Collect/Resolve/BlankEffectSpec, Build/Write/Read, Begin/Tick requests, BlankPayloadHash, request/relay handlers, queue, host/client execution orchestration and ACK byte consumers. Complete protocol and reliable receiver compile unchanged. IsCompletePacket projects the actual initial guard and MsgBlankUsed/MsgBlankAck switch sections. Existing ACK scaffolding supplies peer/time/budget/log endpoints; its fake inventory, capability and effect members are excluded. Synthetic inventory/database retain IDs and object references. ExecuteBlankEffect only records calls and capability references. No native Gold basic/bonus damage, radial wrapper/context, modifiers, statuses, Harmony, Unity, transport dispatcher or game execution. No hash/manifest identity receipts.'
 }
-Write-Output "BLANK_WIRE_OUTPUT=$output"
+
 try {
     foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) {
         Add-Type -Path (Join-Path $PSHOME $assembly)
@@ -76,7 +53,7 @@ try {
             'BlankRelayRetransmits', 'BlankRelayRetransmitInterval', 'PendingBlankRequest', 'blankPendingRequests',
             'PendingBlankReplay', 'pendingBlankReplays', 'blankStreams', 'BlankNamespace', 'BlankReceiverFor',
             'BlankRelayReceiver', 'NormalizedBlankFloor', 'BlankPayloadHash', 'HandleBlankUsed', 'HandleBlankRelay',
-            'environmentActorSlot', 'environmentActorExpiresAt', 'blanksBroadcastReceived', 'blankRequestsBySlot', 'blankReplays', 'replayingBlank',
+            'environmentAttribution', 'BlankEffectOutcome', 'ExecuteDeferredBlank', 'blanksBroadcastReceived', 'blankRequestsBySlot', 'blankReplays', 'replayingBlank',
             'blankRequestsSent', 'blankCapabilitySent', 'blankCapabilityItems', 'blankCapabilityLast',
             'blankRequestsAccepted', 'blankQueueRejects', 'blankExecutions', 'blankReplaySkips', 'blankAckReserveRefusals',
             'blankStaleGenerationRejects', 'blankTransactionCounter', 'blankLastExecutedTxn', 'blankLastTxnExecutions',
@@ -150,32 +127,23 @@ try {
         $scaffold = $scaffold.Remove($node.SpanStart, $node.Span.Length)
     }
     $result.scaffoldExcluded = @($excluded | ForEach-Object { $_.Identifier.ValueText })
-    $compiled = @(
-        (Generated 'BlankWireMembers.cs' ("using System; using System.Collections.Generic; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + ($declarations -join "`n") + "`n}}")),
-        (Generated 'BlankWireScaffold.cs' $scaffold),
-        (Join-Path $PSScriptRoot 'BlankCapabilityWireTests.cs'),
-        (Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'),
-        (Join-Path $source 'EtgMultiplayerCompatPickups.cs'),
-        (Join-Path $source 'EtgMultiplayerCompatWireMap.cs'),
-        (Join-Path $source 'EtgMultiplayerCompatCatalogHello.cs'),
-        (Join-Path $source 'EtgMultiplayerProtocol.cs'),
-        (Join-Path $source 'EtgMultiplayerReliableStream.cs')
-    )
-    $executable = Join-Path $output 'BlankCapabilityWireTests.exe'
-    $scratch.Add($executable)
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
-        '/reference:System.dll', '/reference:System.Core.dll', '/main:BlankCapabilityWireMain', "/out:$executable") + $compiled
-    $result.compiledInputs = $compiled
-    $compileLog = @(& $compiler @arguments 2>&1 | ForEach-Object { [string]$_ })
-    $result.compileExit = $LASTEXITCODE
-    $compileLog | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
-    if ($result.compileExit -ne 0) { throw 'Compilation failed; not behavioral evidence.' }
+    $test = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BlankCapabilityWireTests.cs'))
+    $test = Mutate $test 'private static void ExecuteBlankEffect' 'private static BlankEffectOutcome ExecuteBlankEffect'
+    $test = Mutate $test 'BlankEffectSpec capability = null)' 'BlankEffectSpec capability = null, int slot = 0, bool observeReflection = false)'
+    $test = Mutate $test 'effectOwner.effectCalls++;' 'effectOwner.effectCalls++; return BlankEffectOutcome.Executed;'
+    $code = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+        ($declarations -join [Environment]::NewLine) + '}}'
+    $texts = @($code, $scaffold, $test, [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')))
+    foreach ($name in 'CompatPickups','CompatWireMap','CompatCatalogHello','Protocol','ReliableStream','EnvironmentAttributionCore') {
+        $texts += [IO.File]::ReadAllText((Get-C1Source $source "EtgMultiplayer$name.cs"))
+    }
+    $assembly = New-C1Assembly $texts -Main 'BlankCapabilityWireMain'
+    $result.compileExit = 0
     $survey = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'docs/current/gun-sync-discovery-20261017/resource-verification.json')) | ConvertFrom-Json
     $stock = ($survey.database.entries | Where-Object { $_.class -and $_.class -ne 'null' -and $_.index -gt 0 } | Sort-Object index | ForEach-Object { $_.index }) -join ','
-    $testLog = @(& $executable $stock 2>&1 | ForEach-Object { [string]$_ })
-    $result.testExit = $LASTEXITCODE
-    $testLog | Set-Content -LiteralPath (Join-Path $output 'tests.log') -Encoding utf8
+    $run = Invoke-C1Main $assembly @($stock)
+    $testLog = $run.stdout -split '\r?\n'
+    $result.testExit = $run.exitCode
     $testLog | Write-Output
     $result.cases = @($testLog | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($testLog | Where-Object { $_ -match '^FAIL ' })
@@ -209,27 +177,4 @@ try {
 } catch {
     $result.status = 'FAIL'; $result.error = $_.Exception.Message
     throw
-} finally {
-    try {
-        No-Reparse $output
-        if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
-        $consumers = @(Get-CimInstance Win32_Process | Where-Object {
-            $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-                ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-        })
-        if ($consumers.Count) { throw 'Output has active consumers.' }
-        foreach ($path in $scratch) {
-            if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ne $output) { throw 'Scratch outside output.' }
-            No-Reparse $path
-            if (Test-Path -LiteralPath $path) {
-                $item = Get-Item -LiteralPath $path
-                if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Acl -LiteralPath $path).Owner -ne $owner) {
-                    throw 'Scratch type or owner changed.'
-                }
-            }
-        }
-        foreach ($path in $scratch) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
-        $result.cleanup = 'SCRATCH_REMOVED_LOGS_RETAINED'
-    } catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message }
-    $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }

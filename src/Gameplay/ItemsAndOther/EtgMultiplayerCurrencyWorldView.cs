@@ -335,13 +335,13 @@ namespace EtgMultiplayer
             // 而这时副本还没登记，会被当成一枚新的原生币再登记一次。整段创建期间压住观察入口。
             bool previousSpawning = spawningSharedPickup;
             GameObject go;
-            spawningSharedPickup = true;
+            pickupsLocalState.spawn.Enter();
             try
             {
                 go = SpawnManager.SpawnDebris(template.gameObject,
                     new Vector3(coin.position.x, coin.position.y, 0f), Quaternion.identity);
             }
-            finally { spawningSharedPickup = previousSpawning; }
+            finally { pickupsLocalState.spawn.Restore(previousSpawning); }
             CurrencyPickup replica = go != null ? go.GetComponent<CurrencyPickup>() : null;
             if (replica == null)
             {

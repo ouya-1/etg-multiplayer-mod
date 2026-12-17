@@ -878,8 +878,7 @@ namespace EtgMultiplayer
             float deadline = request.receivedAt + EnvironmentRequestTotalTimeout;
             byte[] packet = request.packet;
             int id = BitConverter.ToInt32(packet, 8);
-            environmentActorSlot = request.slot;
-            environmentActorExpiresAt = now + 4f;
+            environmentAttribution.Set(request.slot, now);
             PendingEnvironmentRequest previous = environmentState.resolvingEnvironmentTrap;
             request.trapAck = EnvironmentAckBusy;
             environmentState.resolvingEnvironmentTrap = request;
@@ -1052,8 +1051,7 @@ namespace EtgMultiplayer
             // Chained effects (an explosive barrel's blast damaging enemies)
             // arrive as unattributed native damage shortly after the request;
             // credit them to the player whose request caused the chain.
-            environmentActorSlot = slot;
-            environmentActorExpiresAt = Time.unscaledTime + 4f;
+            environmentAttribution.Set(slot, Time.unscaledTime);
             if (packet[24] == EnvironmentFlipRequest)
                 return ApplyEnvironmentFlipRequest(packet, id, slot, txn, source);
             if (kind == EnvironmentChest)

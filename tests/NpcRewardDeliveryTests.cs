@@ -87,6 +87,7 @@ namespace EtgMultiplayer
             public int pickupId, ammo, flags;
             public readonly List<int> mergedGunIds = new List<int>();
         }
+        private sealed class RecoveryPickupRefs { }
         private sealed class RecoveryEquipment
         {
             public PickupState state;
@@ -160,7 +161,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<Guid, float> npcTradeNextSend = new Dictionary<Guid, float>();
         private NpcTradeReward npcTradeClaimInFlight, npcTradeMaterializing;
         private object npcTradeResume;
-        private bool npcTradeGrantActive, spawningSharedPickup, npcTradeHostInventoryMismatch;
+        private bool npcTradeGrantActive, npcTradeHostInventoryMismatch;
         private float npcTradeMaintenanceAt;
         private int npcTradeTickCursor, npcTradeGeneration, npcTradePersistedGeneration = -1;
         private int nextPickupNetId = 100, nextDropId = 1, myFloor = 1, hostFloorCounter = 1, mySlot = 1, npcRewardOriginGeneration;
@@ -198,7 +199,7 @@ namespace EtgMultiplayer
             }
             return equipment;
         }
-        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> values, byte kind)
+        private static void WriteRecoveryEquipment(BinaryWriter writer, List<RecoveryEquipment> values, byte kind, RecoveryPickupRefs refs = null)
         {
             Instance.equipmentWrites++;
             writer.Write(values.Count);
@@ -209,7 +210,7 @@ namespace EtgMultiplayer
                 foreach (int pickupId in value.mergedGuns) writer.Write(pickupId);
             }
         }
-        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> values, byte kind, int maximum)
+        private static void ReadRecoveryEquipment(BinaryReader reader, List<RecoveryEquipment> values, byte kind, int maximum, RecoveryPickupRefs refs = null)
         {
             int count = reader.ReadInt32();
             RequireRecovery(count >= 0 && count <= maximum, "fixture equipment count");

@@ -116,8 +116,7 @@ namespace EtgMultiplayer
         private LinkState link = LinkState.Connected;
         private string linkError = "", ipField = "";
         private bool steamJoining;
-        private string steamJoinLobbyTarget = "", steamNotice = "";
-        private float steamNoticeUntil;
+        private string steamJoinLobbyTarget = "";
         private int persisted, protectedCalls, prepares, peerClears, effectCalls, hostExecutions;
         private readonly List<string> reconnectServices = new List<string>();
         private readonly List<SentPacket> sent = new List<SentPacket>();

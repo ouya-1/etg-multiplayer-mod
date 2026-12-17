@@ -10,6 +10,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Fresh(!host);
             plugin.SeedRecoveryWork();
+            plugin.steamNoticeCore.Show("old notice", 0f, 90f);
             plugin.hosting = host; plugin.sessionStarted = started; plugin.sessionEpoch = 37;
             plugin.activeTransport = plugin.udpTransport; plugin.activeTransportKind = TransportKind.Udp;
             plugin.networkMenuView = NetworkMenuView.Steam; plugin.link = LinkState.Connected;
@@ -49,7 +50,7 @@ namespace EtgMultiplayer
         private void CheckSteamCleared()
         {
             Check(steamLeaves == 1 && !steamJoining && steamJoinLobbyTarget == ""
-                && steamNotice == "" && steamNoticeUntil == 0 && steamLobby.CurrentLobbyId == "",
+                && steamNoticeCore.Text == "" && steamNoticeCore.Until == 0 && steamLobby.CurrentLobbyId == "",
                 "shared leave clears Steam attempt and notice state");
         }
         private static void RejectedEntries()
@@ -74,6 +75,7 @@ namespace EtgMultiplayer
                         && plugin.sessionEpoch == 37 && plugin.pendingClientJournal == journal
                         && plugin.clientJournalRestores.Count == 1 && plugin.hostContinuationPending
                         && plugin.admissionAttemptId == admission && plugin.ipField == "original address"
+                        && plugin.steamNoticeCore.Text == "old notice" && plugin.steamNoticeCore.Until == 90f
                         && ReferenceEquals(plugin.activeTransport, transport), "rejected entry preserves old session before any leave");
                     Check(!accepted && !string.IsNullOrEmpty(plugin.linkError), "invalid or active Steam entry is rejected " + scenario);
                 }

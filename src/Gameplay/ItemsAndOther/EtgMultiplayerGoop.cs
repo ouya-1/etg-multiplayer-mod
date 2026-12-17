@@ -702,8 +702,7 @@ namespace EtgMultiplayer
             goopState.goopRepairWaitLogged = false;
             goopState.goopRepairReason = "";
             // P0-1: the baseline-request throttle is per floor/generation, like the rest.
-            goopState.goopBaselineRequested = false;
-            goopState.goopBaselineRequestedAt = -1000f;
+            goopState.ResetForFloor();
             // D2: the table need is per floor too; the shape-reject baseline is re-read so a
             // counter that did not move on this floor cannot arm the ask.
             goopState.goopDefinitionTableNeed = false;

@@ -28,6 +28,8 @@ $old = git --no-optional-locks -C $repo --no-pager show '68f9f7f9:src/EtgMultipl
 if ($LASTEXITCODE -ne 0) { throw 'C6 baseline 68f9f7f9 unavailable' }
 $old = ($old -join [char]10) -creplace '(?<!static bool )\b(IsValidCoinToken|IsCoinTokenBefore)\(', 'CoinAnnounceRingRules.$1('
 $old = $old -creplace 'private static bool (IsValidCoinToken|IsCoinTokenBefore)\(', 'internal static bool $1('
+$old = $old.Replace('spawningSharedPickup = true;', 'pickupsLocalState.spawn.Enter();').
+    Replace('spawningSharedPickup = previousSpawning;', 'pickupsLocalState.spawn.Restore(previousSpawning);')
 $original = (Parse-Unit $old '68f9f7f9').Members[0].Members[0]
 $rules = 'CoinAnnounceRingRules'
 $ruleNames = 'CoinTokenRingMod','CoinTokenRingHalf','IsValidCoinToken','IsCoinTokenBefore'
@@ -139,6 +141,7 @@ class GameManager {
     public PlayerController PrimaryPlayer = new PlayerController();
 }
 public partial class EtgMultiplayerPlugin {
+$(& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly)
 $($projection -join [char]10)
 $matchesNamespace
     Guid participantId = Guid.NewGuid(), runId = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), branch = Guid.NewGuid();
@@ -278,26 +281,11 @@ $matchesNamespace
 }
 "@
 
-$csc = @('Framework64','Framework') | ForEach-Object { Join-Path $env:WINDIR "Microsoft.NET\$_\v4.0.30319\csc.exe" } |
-    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (!$csc) { throw '.NET Framework 4.x csc.exe required' }
-$linked = 'Income','RecoveryReadiness','PersonalCoinRules','CoinAnnounceRingRules' |
-    ForEach-Object { $byLeaf.get_Item("EtgMultiplayer$_.cs") }
-$scratch = Join-Path (Split-Path -Parent $repo) "etgm-c6-1d4a04bd-$PID-$([guid]::NewGuid().ToString('N'))"
-$cs = Join-Path $scratch 'C6Fixture.cs'
-$exe = Join-Path $scratch 'C6Fixture.exe'
-$oldTemp, $oldTmp = $env:TEMP, $env:TMP
-$null = New-Item -ItemType Directory -Path $scratch
-try {
-    $env:TEMP = $env:TMP = $scratch
-    [IO.File]::WriteAllText($cs, $fixture, [Text.UTF8Encoding]::new($true))
-    & $csc /nologo /langversion:5 /target:exe /codepage:65001 '/nowarn:0169,0414,0649' "/out:$exe" $cs @linked
-    if ($LASTEXITCODE -ne 0) { throw "C6 compile exit $LASTEXITCODE" }
-    & $exe
-    if ($LASTEXITCODE -ne 0) { throw "C6 fixture exit $LASTEXITCODE" }
-} finally {
-    $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    [IO.File]::Delete($exe)
-    [IO.File]::Delete($cs)
-    [IO.Directory]::Delete($scratch)
-}
+$units = @('Income','RecoveryReadiness','PersonalCoinRules','CoinAnnounceRingRules') |
+    ForEach-Object { [IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$_.cs")) }
+$units += $fixture
+$pattern = '(?m)^using [^;\n]+;'
+$usings = [regex]::Matches(($units -join [char]10),$pattern) | ForEach-Object Value | Sort-Object -Unique
+$source = ($usings + ($units -replace $pattern,'')) -join [char]10
+Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
+[EtgMultiplayer.EtgMultiplayerPlugin]::Main()

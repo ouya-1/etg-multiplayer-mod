@@ -120,12 +120,11 @@ namespace EtgMultiplayer
                 goopState.goopRepairBaselineAckWhileBusy++;
                 return false;
             }
-            if (now - goopState.goopBaselineRequestedAt < GoopBaselineRepeatSeconds)
+            if (!goopState.TryTakeWant(now, GoopBaselineRepeatSeconds))
             {
                 goopState.goopBaselineRequestsSuppressed++;
                 return false;
             }
-            goopState.goopBaselineRequestedAt = now;
             return true;
         }
 
@@ -136,8 +135,7 @@ namespace EtgMultiplayer
             if (!IsClient || !sessionStarted || sessionEpoch == 0) return;
             // P0-1: a fresh escalation should ask promptly, so the throttle is armed
             // to "long ago" whenever the baseline want transitions from off to on.
-            if (!goopState.goopBaselineRequested) goopState.goopBaselineRequestedAt = -1000f;
-            goopState.goopBaselineRequested = true;
+            goopState.RequestPromptly();
             goopState.goopRepairNoProgress = 0;
             goopState.goopRepairSnapshotWait = 0;
             RequestGoopReplay(reason);
@@ -176,7 +174,7 @@ namespace EtgMultiplayer
             // Settling an unrelated op gap cannot supply the missing baseline End.
             if (clientGoopBaselineId != 0 && goopState.goopBaselineRequested) return;
             goopState.goopRepairPending = goopState.goopSnapshotRequired;
-            goopState.goopBaselineRequested = goopState.goopSnapshotRequired;
+            goopState.SettleGap(goopState.goopSnapshotRequired);
         }
 
         private void PublishGoopBaselineCut(ulong opCut)
@@ -211,7 +209,7 @@ namespace EtgMultiplayer
             goopState.goopUnresolvedOpIds.Clear();
             goopState.goopUnresolvedAsks.Clear();
             goopState.goopSnapshotRequired = false;
-            goopState.goopBaselineRequested = false;
+            goopState.PublishCut();
             goopState.goopRepairNoProgress = 0;
             goopState.goopRepairSnapshotWait = 0;
             goopState.goopWatermarkThrough = 0;
@@ -361,7 +359,7 @@ namespace EtgMultiplayer
                 {
                     goopState.goopRepairSnapshotWait = 0;
                     goopState.goopRepairNoProgress = 0;
-                    if (goopState.goopSnapshotRequired) goopState.goopBaselineRequested = true;
+                    if (goopState.goopSnapshotRequired) goopState.ArmKeepingThrottle();
                     return;
                 }
                 if (!goopState.goopBaselineRequested) return;
@@ -415,7 +413,7 @@ namespace EtgMultiplayer
             if (escalate)
             {
                 bool stallEvent = goopState.goopRepairStalls >= GoopRepairStallLimit;
-                goopState.goopBaselineRequested = true;
+                goopState.ArmKeepingThrottle();
                 goopState.goopRepairEscalations++;
                 goopState.goopRepairSnapshotWait = 0;
                 if (stallEvent)

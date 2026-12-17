@@ -138,8 +138,7 @@ namespace EtgMultiplayer
         private const int BlankRelayRetransmits = 6;
         private const float BlankRelayRetransmitInterval = 0.5f;
 
-        private int environmentActorSlot = -1;
-        private float environmentActorExpiresAt = -1f;
+        private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
         private long blanksBroadcastReceived;
         // Accepted blank requests per requesting slot (host side).
         private readonly long[] blankRequestsBySlot = new long[4];
@@ -873,8 +872,7 @@ namespace EtgMultiplayer
                 // The host's own blank already ran natively (with the host's
                 // items, which is correct for the host).  Relay the same
                 // parameters so every client sees and clears the same event.
-                environmentActorSlot = 0;
-                environmentActorExpiresAt = Time.unscaledTime + 4f;
+                environmentAttribution.Set(0, Time.unscaledTime);
                 LogBoth("Host blank consumed (" + source + "); relaying at " + center);
                 BroadcastBlankRelay(center, radius, timeAtMaxRadius, silent, breaksWalls,
                     breaksObjects, 0, LocalBlankReflects(localPrimary));
@@ -1499,10 +1497,8 @@ namespace EtgMultiplayer
         private BlankEffectOutcome ExecuteHostBlank(PendingBlankReplay pending)
         {
             int previousFreeze = applyingFreezeHitSlot;
-            int previousActor = environmentActorSlot;
-            float previousExpiry = environmentActorExpiresAt;
-            environmentActorSlot = pending.slot;
-            environmentActorExpiresAt = Time.unscaledTime + 4f;
+            EnvironmentAttributionCore.Snapshot previousActor = environmentAttribution.Capture();
+            environmentAttribution.Set(pending.slot, Time.unscaledTime);
             int previousAttribution = BeginEffectAttributionScope(pending.slot);
             try
             {
@@ -1510,10 +1506,7 @@ namespace EtgMultiplayer
                 BlankEffectOutcome outcome = ExecuteBlankEffect(pending.center, pending.radius, pending.timeAtMaxRadius,
                     pending.silent, pending.breaksWalls, pending.breaksObjects, true, pending.capability, pending.slot);
                 if (outcome == BlankEffectOutcome.FailedBeforeEffect)
-                {
-                    environmentActorSlot = previousActor;
-                    environmentActorExpiresAt = previousExpiry;
-                }
+                    environmentAttribution.Restore(previousActor);
                 return outcome;
             }
             finally
@@ -1736,8 +1729,7 @@ namespace EtgMultiplayer
         // that follows a player's environment request or blank.
         private int EnvironmentAttributionSlot()
         {
-            if (environmentActorSlot < 0 || Time.unscaledTime > environmentActorExpiresAt) return -1;
-            return environmentActorSlot;
+            return environmentAttribution.SlotAt(Time.unscaledTime);
         }
 #endif
     }

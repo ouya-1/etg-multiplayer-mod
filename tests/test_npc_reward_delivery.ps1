@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][string]$GameDirectory,
+    [string]$GameDirectory = '',
     [string]$SourceDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$SourceRevision = '',
     [string]$OutputDirectory = '',
@@ -9,6 +9,8 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
 $project = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$memory = !$GameDirectory
+if (!$memory) {
 $game = (Resolve-Path -LiteralPath $GameDirectory).Path
 $compiler = (Resolve-Path -LiteralPath $CompilerPath).Path
 $build = Join-Path $project 'build'
@@ -31,12 +33,24 @@ function Assert-OutputPath {
     if ($outputOwner -and (Get-Acl -LiteralPath $output).Owner -ne $outputOwner) { throw 'OUTPUT_OWNER_CHANGED' }
 }
 Assert-OutputPath
+}
 $resolvedRevision = ''
 if ($SourceRevision) {
     $revisionOutput = @(& git -C $source rev-parse --verify --end-of-options "$SourceRevision^{commit}" 2>&1)
     if ($LASTEXITCODE -ne 0) { throw 'SOURCE_REVISION_NOT_FOUND' }
     $resolvedRevision = ($revisionOutput -join '').Trim()
 }
+$files = @{}
+if ($resolvedRevision) {
+    $paths = git --no-optional-locks -C $source ls-tree -r --name-only $resolvedRevision src
+    if ($LASTEXITCODE) { throw 'Cannot index revision' }
+    foreach ($path in $paths -like '*.cs') { $files.Add([IO.Path]::GetFileName($path),$path) }
+} else {
+    foreach ($item in Get-ChildItem (Join-Path $source src) -Recurse -File -Filter '*.cs') {
+        $files.Add($item.Name,$item.FullName)
+    }
+}
+if (!$memory) {
 $dependencies = @('0Harmony.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll', 'Mono.Cecil.dll', 'HarmonyXInterop.dll')
 foreach ($dependency in $dependencies) {
     if (-not (Test-Path -LiteralPath (Join-Path $game "BepInEx/core/$dependency") -PathType Leaf)) {
@@ -47,6 +61,7 @@ $null = New-Item -ItemType Directory -Path $build -Force
 $null = New-Item -ItemType Directory -Path $output
 $outputOwner = (Get-Acl -LiteralPath $output).Owner
 $generated = [Collections.Generic.List[string]]::new()
+}
 $members = [Collections.Generic.List[string]]::new()
 $products = @{}
 $result = [ordered]@{
@@ -63,11 +78,11 @@ Write-Output "NPC-DELIVERY-OUTPUT $output"
 function Read-Product([string]$Name) {
     if (-not $products.ContainsKey($Name)) {
         if ($resolvedRevision) {
-            $content = @(& git -C $source show "${resolvedRevision}:src/$Name" 2>&1)
+            $content = @(& git -C $source show "${resolvedRevision}:$($files[$Name])" 2>&1)
             if ($LASTEXITCODE -ne 0) { throw "SOURCE_READ_FAILED: $Name" }
             $products[$Name] = $content -join "`n"
         } else {
-            $products[$Name] = [IO.File]::ReadAllText((Join-Path $source "src/$Name"))
+            $products[$Name] = [IO.File]::ReadAllText($files[$Name])
         }
     }
     return $products[$Name]
@@ -93,6 +108,7 @@ function Member([string]$Name, [string]$Signature) {
     throw "MEMBER_UNBALANCED: $Name $Signature"
 }
 function Write-Generated([string]$Name, [string]$Text) {
+    if ($memory) { return $Text }
     $path = Join-Path $output $Name
     $generated.Add($path)
     [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
@@ -139,8 +155,23 @@ try {
     $body.Add((Member 'EtgMultiplayerNpcContributions.cs' 'private static bool SameNpcEquipment('))
     $body.Add((Member 'EtgMultiplayerNpcRewardOrigin.cs' 'private bool NpcRewardOriginCurrent('))
     $body.Add((Member 'EtgMultiplayerPickups.cs' 'private void GroundedLocalDrop('))
+    if ($files.ContainsKey('EtgMultiplayerSharedPickupSpawnScopeCore.cs')) {
+        $body.Add((& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly -Pickups (Read-Product 'EtgMultiplayerPickups.cs') -Core (Read-Product 'EtgMultiplayerSharedPickupSpawnScopeCore.cs')))
+    } else {
+        $body.Add((Read-Product 'EtgMultiplayerPickups.cs') -split '\r?\n' -cmatch 'private bool spawningSharedPickup;' -join '')
+    }
     $body.Add('}}')
     $adapters = Write-Generated 'adapters.cs' ($body -join "`n")
+    if ($memory) {
+        # Offline equivalent for the fixture's one private field lookup. No real Harmony.
+        $lookup = 'namespace HarmonyLib { static class AccessTools { public static FieldInfo Field(Type t, string n) { return t.GetField(n, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance); } } }'
+        $all = @($delivery,$ledger,$fixture,$adapters,$lookup) -join [char]10
+        $pattern = '\busing [\w.]+;'
+        $usings = [regex]::Matches($all,$pattern) | ForEach-Object Value | Sort-Object -Unique
+        $all = ($usings -join [char]10) + [char]10 + ($all -replace $pattern,'')
+        Add-Type -TypeDefinition $all -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
+        exit [EtgMultiplayer.EtgMultiplayerPlugin]::Main()
+    }
     $result.productFiles = @($products.Keys | Sort-Object)
     foreach ($dependency in $dependencies) {
         $target = Join-Path $output $dependency
@@ -168,9 +199,11 @@ try {
     $result.regression991 = @($testLog -split '\r?\n' | Where-Object { $_ -match '^FAIL REGRESSION991 ' })
     $result.status = if ($result.testExit -eq 0 -and $result.failures -eq 0) { 'PASS' } else { 'FAIL' }
 } catch {
+    if ($memory) { throw }
     $result.status = 'FAIL'
     $result.error = $_.Exception.Message
 } finally {
+    if (!$memory) {
     try {
         Assert-OutputPath
         $consumers = @(Get-CimInstance Win32_Process | Where-Object {
@@ -191,6 +224,7 @@ try {
         $result.status = 'FAIL'; $result.cleanup = 'BLOCKED'; $result.cleanupError = $_.Exception.Message
     }
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
+    }
 }
 Write-Output "NPC-DELIVERY $($result.status) phase=$($result.phase) result=$output/result.json"
 if ($result.status -ne 'PASS') { exit 1 }

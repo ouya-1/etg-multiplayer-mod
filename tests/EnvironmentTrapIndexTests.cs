@@ -54,8 +54,8 @@ namespace EtgMultiplayer
         private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3,
             EnvironmentAckBusy = 4, BrazierActionBreak = 1;
         private bool IsClient, hosting = true, sessionStarted = true;
-        private int replies, lastAck, environmentActorSlot, environmentAcksSent;
-        private float environmentActorExpiresAt;
+        private int replies, lastAck, environmentAcksSent;
+        private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
         private static SimpleSecretRoomTrigger FindSimpleSecretSwitch(int id, Vector2 position) { return null; }
         private static InteractableDoorController FindInteractableDoor(int id, Vector2 position) { return null; }
         private static InvisibleBridgeMaker FindInvisibleBridge(int id, Vector2 position) { return null; }
@@ -121,7 +121,8 @@ namespace EtgMultiplayer
                 "warm host miss defers instead of acknowledging an unseen trap");
             Time.unscaledTime = pending.trapRetryAt;
             Check(host.ApplyAdmittedTrapRequest(pending) && host.lastAck == EnvironmentAckApplied && spawned.Triggers == 1
-                && host.environmentActorSlot == 2 && host.environmentActorExpiresAt == Time.unscaledTime + 4f && scene.Scans == 2,
+                && host.environmentAttribution.Capture().Slot == 2
+                && host.environmentAttribution.Capture().ExpiresAt == Time.unscaledTime + 4f && scene.Scans == 2,
                 "one retry after expiry discovers and applies the original host request");
             var missing = TrapRequest(303, 100f);
             Check(!host.ApplyAdmittedTrapRequest(missing), "unknown warm host target defers once");

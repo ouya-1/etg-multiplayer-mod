@@ -165,7 +165,7 @@ function Get-WiringReasons([hashtable]$text) {
         $reasons.Add('room-page-does-not-hand-over-to-the-board')
     }
     # 状态行不再拼接一次性通知（旧版换行溢出压住成员名单）。
-    if ($text['bridge'] -match 'line = line \+ "\n" \+ steamNotice') {
+    if ($text['bridge'] -match '\bline\s*(?:=\s*line\s*\+|\+=)\s*"(?:\\n|\n)"\s*\+\s*(?:this\.)?(?:steamNotice\b|steamNoticeCore\.Text\b)') {
         $reasons.Add('steam-status-line-still-folds-in-the-notice')
     }
     # 通知横幅在大厅显示时必须让位（同屏压字）。
@@ -213,6 +213,11 @@ foreach ($name in $ui.Keys) { $mutated[$name] = $ui[$name] }
 $mutated['bridge'] = $ui['bridge'] -replace 'steamError = reason;', 'steamError = null;'
 if (@(Get-WiringReasons $mutated).Count -eq 0) { $wiringControl++ }
 
+foreach ($expr in 'steamNotice','steamNoticeCore.Text') {
+    foreach ($name in $ui.Keys) { $mutated[$name] = $ui[$name] }
+    $mutated['bridge'] = $ui['bridge'] + 'line = line + "\n" + ' + $expr + ';'
+    if ('steam-status-line-still-folds-in-the-notice' -notin @(Get-WiringReasons $mutated)) { $wiringControl++ }
+}
 $controlMissed = $noticeControl + $wiringControl
 $noticeReasons | ForEach-Object { [pscustomobject]@{ reason = $_ } } |
     Export-Csv -LiteralPath (Join-Path $out 'presentation-reasons.csv') -NoTypeInformation -Encoding UTF8

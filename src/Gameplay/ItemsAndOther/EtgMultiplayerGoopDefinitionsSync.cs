@@ -459,7 +459,7 @@ namespace EtgMultiplayer
             // 不会造成 P0-1 的快照风暴），让主机重发 Begin + 分片后能真正组装。
             if (clientGoopBaselineId == 0 && clientGoopBaselineParts.Count > 0)
             {
-                goopState.goopBaselineRequested = true;
+                goopState.ArmKeepingThrottle();
                 RequestGoopReplay("baseline-begin-missing");
             }
         }

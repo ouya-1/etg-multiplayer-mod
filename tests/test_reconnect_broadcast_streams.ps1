@@ -45,6 +45,7 @@ function Read-Member($Type, [string]$Name) {
     return $found[0]
 }
 $specifications = [ordered]@{
+    'EtgMultiplayerSteamBridge.cs' = @('steamNoticeCore')
     'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'ResetUnstartedClientForRebind', 'RebindSteamClientForReconnect')
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection', 'ClearPeersAndEnemiesForEntry')
     'EtgMultiplayerModNetworkHeartbeat.cs' = @('connectionState','link','linkError','sinceLastRx','IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer')
@@ -194,7 +195,7 @@ try {
     $fixture = $fixture.Replace('otherRequest[5] = (byte)other.assignedSlot;',
         'otherRequest[5] = (byte)other.assignedSlot; plugin.currentEnvelopeBinding = other.originBinding;')
     $code = @($product,$native,$fixture)
-    foreach ($name in 'EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs') {
+    foreach ($name in 'EtgMultiplayerSteamNoticeCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs') {
         $code += [IO.File]::ReadAllText((Resolve-N3Source $source $name))
     }
     $run = Invoke-N3Fixture $code 'ReconnectBroadcastStreamMain'
