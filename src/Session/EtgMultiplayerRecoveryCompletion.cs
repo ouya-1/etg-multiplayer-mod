@@ -349,7 +349,7 @@ namespace EtgMultiplayer
             localVitals.armorLost = completion.after.armorLost; localVitals.deaths = completion.after.deaths;
             completion.player.DeathsThisRun = completion.after.deaths;
             SetLocalDowned(completion.nextDowned);
-            if (completion.journalReceipt != null) localCloneWaiting = (completion.after.flags & 4) != 0;
+            if (completion.journalReceipt != null) teamCloneWaitSlot.RestoreJournalWait(completion.after.flags);
             if (completion.journalReceipt != null) localGunSoulWaiting = (completion.after.flags & 32) != 0;
             if (completion.nextDowned)
             {

@@ -1249,11 +1249,11 @@ namespace EtgMultiplayer
                                 + " localEnemies=" + room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.RoomClear)
                                 + " localAll=" + room.GetActiveEnemiesCount(RoomHandler.ActiveEnemyType.All));
                         }
-                        currentRoomSealed = room.IsSealed;
+                        currentRoomSealSnapshot.ReadBackNativeRoom(room);
                         continue;
                     }
                 }
-                currentRoomSealed = gm.PrimaryPlayer.CurrentRoom != null && gm.PrimaryPlayer.CurrentRoom.IsSealed;
+                currentRoomSealSnapshot.ReadBackNativeRoom(gm.PrimaryPlayer.CurrentRoom);
                 foreach (RoomHandler room in awakeNetworkRooms) room.SetRoomActive(true);
             }
             finally { networkRoomLedger.RestoreApply(false); }

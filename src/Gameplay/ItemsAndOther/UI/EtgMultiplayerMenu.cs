@@ -265,7 +265,7 @@ namespace EtgMultiplayer
                 AppDomain.CurrentDomain.SetData("ETGM_UI_EN", wantEn ? bool.TrueString : null);
                 if (changed && Instance != null)
                 {
-                    Instance.keyConflictScanAt = 0f;
+                    Instance.keyConflictRescanClock.ResetForLanguageChange();
                     Instance.settlementViewCache.Invalidate();
                 }
             }

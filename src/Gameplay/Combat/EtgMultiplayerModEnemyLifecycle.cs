@@ -2853,7 +2853,7 @@ namespace EtgMultiplayer
             ClearPendingEnemyHits();
             ClearDeferredHostHits();
             nextEnemyId = 0;
-            currentRoomSealed = false;
+            currentRoomSealSnapshot.ClearOnEnemyReset();
             // Coins are floor-scoped world state: leaving a floor, restarting
             // or leaving the session clears them.  Established income already
             // lives in the ledger and survives (plan 3.6).

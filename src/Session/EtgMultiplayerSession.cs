@@ -1723,7 +1723,7 @@ namespace EtgMultiplayer
             hitHistories.Remove(seat);
             if (identity != Guid.Empty)
             {
-                pickupOutcomeCapacityBlocked = false;
+                pickupOutcomeCapacityGate.InvalidateFailedReclaim();
                 foreach (PickupOutcome outcome in pickupOutcomes.Values)
                 {
                     outcome.beneficiaries.Remove(identity);

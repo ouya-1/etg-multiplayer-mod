@@ -29,7 +29,18 @@ namespace EtgMultiplayer
         }
 
         private readonly KeyConflictDisplayState keyConflictDisplay = new KeyConflictDisplayState();
-        private float keyConflictScanAt, keyConflictNoticeUntil;
+        private sealed class KeyConflictRescanClockCore
+        {
+            private float keyConflictScanAt;
+
+            public bool IsDue(float now) { return now >= keyConflictScanAt; }
+            public void DeferWhileLoading(float now) { keyConflictScanAt = now + 0.5f; }
+            public void ScanCompleted(float now) { keyConflictScanAt = now + 1f; }
+            public void ResetForLanguageChange() { keyConflictScanAt = 0f; }
+        }
+
+        private readonly KeyConflictRescanClockCore keyConflictRescanClock = new KeyConflictRescanClockCore();
+        private float keyConflictNoticeUntil;
 
         private static GungeonActions.GungeonActionType[] BuildNativeGameplayActionTypes()
         {
@@ -90,7 +101,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm != null && gm.IsLoadingLevel)
             {
-                keyConflictScanAt = Time.unscaledTime + 0.5f;
+                keyConflictRescanClock.DeferWhileLoading(Time.unscaledTime);
                 return;
             }
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;
@@ -133,7 +144,7 @@ namespace EtgMultiplayer
                         "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", keyConflictDisplay.keyConflictScratchNames.ToArray()) + "]",
                         "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", keyConflictDisplay.keyConflictScratchNames.ToArray()) + "】");
             }
-            keyConflictScanAt = Time.unscaledTime + 1f;
+            keyConflictRescanClock.ScanCompleted(Time.unscaledTime);
         }
 
         private void ShowKeyConflict(int target)
@@ -147,7 +158,7 @@ namespace EtgMultiplayer
 
         private void TickKeyConflictNotice()
         {
-            if (Time.unscaledTime >= keyConflictScanAt) RefreshKeyConflicts();
+            if (keyConflictRescanClock.IsDue(Time.unscaledTime)) RefreshKeyConflicts();
             if (nativeRebindTarget >= 0 || (multiplayerOptionsMenu != null && multiplayerOptionsMenu.IsVisible)) return;
             GameManager gm = GameManager.Instance;
             if (gm == null || gm.IsLoadingLevel || gm.IsPaused || settlementVisible) return;

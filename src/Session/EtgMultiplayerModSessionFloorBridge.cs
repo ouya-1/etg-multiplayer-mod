@@ -12,7 +12,29 @@ namespace EtgMultiplayer
     {
         private const int SeedFloorStride = 7919; // derive(floor) = hostSeed + floor*stride
 
-        private bool currentRoomSealed;
+        private sealed class CurrentRoomSealSnapshotCore
+        {
+            private bool currentRoomSealed;
+
+            public bool TryAcceptHostSeal(bool sealedNow)
+            {
+                if (currentRoomSealed == sealedNow) return false;
+                currentRoomSealed = sealedNow;
+                return true;
+            }
+
+            public void ReadBackNativeRoom(RoomHandler room)
+            {
+                currentRoomSealed = room != null && room.IsSealed;
+            }
+
+            public void ClearOnEnemyReset()
+            {
+                currentRoomSealed = false;
+            }
+        }
+
+        private readonly CurrentRoomSealSnapshotCore currentRoomSealSnapshot = new CurrentRoomSealSnapshotCore();
 
         public static bool ClientHasNoActiveEnemies(Dungeonator.RoomHandler __instance,
             Dungeonator.RoomHandler.ActiveEnemyType __0, ref bool __result)
@@ -51,8 +73,7 @@ namespace EtgMultiplayer
                 return;
             }
             bool sealedNow = data[6] == 1;
-            if (currentRoomSealed == sealedNow) return;
-            currentRoomSealed = sealedNow;
+            if (!currentRoomSealSnapshot.TryAcceptHostSeal(sealedNow)) return;
             try
             {
                 GameManager gm = GameManager.Instance;

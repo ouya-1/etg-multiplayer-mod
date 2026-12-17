@@ -1070,7 +1070,7 @@ namespace EtgMultiplayer
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
             ApplyAuthoritativeFloorDifficulty(floor.difficultyRules);
-            teamCloneSlot = 0;
+            teamCloneWaitSlot.ReleaseTeamSlot();
             if (floor.generation == 1)
                 floor.lobbyMembers = FoyerLobbyRules.Count(lobbyLoadMembers) >= 2 ? lobbyLoadMembers : (byte)0;
             sessionAuthority.PublishHostFloor(floor.generation);

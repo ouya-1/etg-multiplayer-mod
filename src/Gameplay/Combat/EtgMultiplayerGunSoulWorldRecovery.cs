@@ -334,7 +334,7 @@ namespace EtgMultiplayer
                     clientRecoveryProgress.InheritCoopProtection(coopSavedPreventDamage);
                 coopProtection.ClearIdentity();
                 SetLocalDowned(false);
-                localCloneWaiting = false;
+                teamCloneWaitSlot.ClearLocalWait();
                 heroSacrificeFlow.RevokeEligibility();
                 ReleaseGhostCorpse(mySlot);
                 localVitals.health = player.healthHaver.GetCurrentHealth();

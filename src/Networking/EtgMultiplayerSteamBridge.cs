@@ -200,7 +200,21 @@ namespace EtgMultiplayer
         // `Bound` 记录"这一局认的是谁"——普通断开保留 BoundHost 供重连核验，真正 Leave/卸载才清零。
         private ulong steamSocketsAttemptHost;
         private ulong steamSocketsBoundHost;
-        private PeerHandle steamSocketsBoundPeer;
+        private readonly SteamBoundPeerHandleCore steamBoundPeerHandle = new SteamBoundPeerHandleCore();
+
+        // The connection handle is ephemeral; the stable host survives a disconnect.
+        private sealed class SteamBoundPeerHandleCore
+        {
+            private PeerHandle steamSocketsBoundPeer = default(PeerHandle);
+
+            internal bool Matches(PeerHandle peer)
+            {
+                return steamSocketsBoundPeer.IsValid && peer.Equals(steamSocketsBoundPeer);
+            }
+
+            internal void Bind(PeerHandle peer) { steamSocketsBoundPeer = peer; }
+            internal void Clear() { steamSocketsBoundPeer = default(PeerHandle); }
+        }
         // 计划 7.3 第 6 条：帧停顿（地图加载占住主线程）不算网络超时，但只把判定往后顺延**停顿本身**
         // 的时长，不会把真故障无限期藏起来。
         private double steamTimeoutGraceUntil;
@@ -757,7 +771,7 @@ namespace EtgMultiplayer
                 HandleSteamHostPeerDisconnected(ev.Peer);
                 return;
             }
-            if (IsClient && steamSocketsBoundPeer.IsValid && ev.Peer.Equals(steamSocketsBoundPeer))
+            if (IsClient && steamBoundPeerHandle.Matches(ev.Peer))
                 NoteSteamBoundPeerDisconnected(ev);
         }
 
@@ -912,7 +926,7 @@ namespace EtgMultiplayer
             SetManualPeer(target);
             // R05（细则 §6.1）：首次成功绑定记下"这一局认的 host/peer"，之后重连必须核验同一个 host。
             steamSocketsBoundHost = ev.RemoteSteamId;
-            steamSocketsBoundPeer = target;
+            steamBoundPeerHandle.Bind(target);
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);
             runIdentityHello.RequestImmediateHello();
@@ -931,7 +945,7 @@ namespace EtgMultiplayer
         private void NoteSteamBoundPeerDisconnected(SteamPeerEvent ev)
         {
             if (steamLobby != null) steamLobby.NoteSessionFailure("sockets-bound-peer-closed");
-            steamSocketsBoundPeer = default(PeerHandle);
+            steamBoundPeerHandle.Clear();
             if (IsClient)
             {
                 connectionState.SetSinceLastRx(PeerTimeout);
@@ -946,7 +960,7 @@ namespace EtgMultiplayer
             if (activeTransportKind != TransportKind.Steam) return;
             if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
             {
-                steamSocketsBoundPeer = default(PeerHandle);
+                steamBoundPeerHandle.Clear();
                 if (activeTransport != null) activeTransport.Close(manualPeer, DisconnectReason.Timeout);
             }
             if (steamLobby != null
@@ -1095,7 +1109,7 @@ namespace EtgMultiplayer
             if (steamSocketsFlow != null) steamSocketsFlow.Clear();
             steamSocketsAttemptHost = 0UL;
             steamSocketsBoundHost = 0UL;
-            steamSocketsBoundPeer = default(PeerHandle);
+            steamBoundPeerHandle.Clear();
         }
 
         private void SetSteamEvent(string what)
@@ -2523,7 +2537,7 @@ namespace EtgMultiplayer
             // （重连要靠 `steamSocketsBoundHost` 核验事件对端还是原来那个 host）。
             steamSocketsAttemptHost = 0UL;
             steamSocketsBoundHost = 0UL;
-            steamSocketsBoundPeer = default(PeerHandle);
+            steamBoundPeerHandle.Clear();
             if (steamSocketsTransport != null) steamSocketsTransport.CloseAll(DisconnectReason.LocalClose);
             if (steamTransport != null) steamTransport.CloseAll(DisconnectReason.LocalClose);
         }

@@ -125,7 +125,7 @@ namespace EtgMultiplayer
             try
             {
                 if (shouldSeal) room.SealRoom(); else room.UnsealRoom();
-                currentRoomSealed = room.IsSealed;
+                currentRoomSealSnapshot.ReadBackNativeRoom(room);
                 LogBoth("Client " + (shouldSeal ? "sealed" : "unsealed") + " own room " + room.GetRoomName()
                     + " (entry=" + onEntry + ", hostSealed=" + hostSealed + ", live=" + state.enemies + ")");
             }

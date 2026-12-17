@@ -1026,7 +1026,7 @@ namespace EtgMultiplayer
             if (player == null) return;   // 没有任何可恢复的对象 ⇒ 保持"仍倒地"，让上层重试而不是假装成功
             coopProtection.ClearIdentity();
             SetLocalDowned(false);
-            localCloneWaiting = false;
+            teamCloneWaitSlot.ClearLocalWait();
             ReleaseGhostCorpse(IsClient ? mySlot : 0);
             localVitals.sequence++;
             vitalsSendTimer = 0f;
@@ -2064,9 +2064,9 @@ namespace EtgMultiplayer
             SetLocalAliveAndClearRecoveryStart();
             localMidRunGhostWaiting = false;
             cloneFloorPreparation.EndPending();
-            localCloneWaiting = false;
+            teamCloneWaitSlot.ClearLocalWait();
             cloneFloorPreparation.ResetRunSelection();
-            teamCloneSlot = 0;
+            teamCloneWaitSlot.ReleaseTeamSlot();
             coopLives.Clear();
             gameOverRequested = false;
             victorySettlementRequested = false;

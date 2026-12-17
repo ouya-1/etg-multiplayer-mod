@@ -225,7 +225,7 @@ namespace EtgMultiplayer
         private int pendingDropCursor;
         private long masteryTokensCounted;   // V-3b：个人 Master Round 记入 run 记录的次数
         private readonly Dictionary<int, PickupOutcome> pickupOutcomes = new Dictionary<int, PickupOutcome>();
-        private bool pickupOutcomeCapacityBlocked;
+        private readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate = new PickupOutcomeCapacityGateCore();
         // 重发循环原先每帧遍历全表；
         // 深局里拾取数直接变成每帧固定开销。改成游标轮转：每帧只扫一段（上限
         // `PickupOutcomeSweepPerTick`），下一个 `nextSend` 到点的条目最多晚
@@ -1118,7 +1118,7 @@ namespace EtgMultiplayer
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && peer.participantId != Guid.Empty)
                     outcome.beneficiaries.Add(peer.participantId);
             pickupOutcomes[entry.netId] = outcome;
-            pickupOutcomeCapacityBlocked = false;
+            pickupOutcomeCapacityGate.InvalidateFailedReclaim();
             if (slot == 0) pickupAcquisitions.Remove(entry.state);
             if (slot != 0 && slot <= MaxPeers && entry.state.pickupId == 600) ApplySpreadAmmoTeammateShare();
             CommitNpcRewardPickup(entry.pickup);
@@ -1157,7 +1157,7 @@ namespace EtgMultiplayer
                     outcome.beneficiaries.Add(peer.participantId);
             outcome.beneficiaries.Add(winner);
             pickupOutcomes[netId] = outcome;
-            pickupOutcomeCapacityBlocked = false;
+            pickupOutcomeCapacityGate.InvalidateFailedReclaim();
             RecordHostPickupCommittedBossRush(slot, state);
             foreach (Peer peer in peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout) SendPickupOutcomePacket(outcome.packet, peer);
@@ -1172,7 +1172,7 @@ namespace EtgMultiplayer
             if (needed < 1) needed = 1;
             if (netPickupsById.Count >= PickupSpawnCapacity) return false;
             if (netPickupsById.Count + pickupOutcomes.Count + needed <= PickupOutstandingCapacity) return true;
-            if (pickupOutcomeCapacityBlocked) return false;
+            if (pickupOutcomeCapacityGate.IsBlocked) return false;
             while (netPickupsById.Count + pickupOutcomes.Count + needed > PickupOutstandingCapacity)
             {
                 int reclaim = 0;
@@ -1191,7 +1191,7 @@ namespace EtgMultiplayer
                 }
                 if (reclaim == 0 || !pickupOutcomes.Remove(reclaim))
                 {
-                    pickupOutcomeCapacityBlocked = true;
+                    pickupOutcomeCapacityGate.RememberFailedReclaim();
                     return false;
                 }
             }
@@ -1821,7 +1821,7 @@ namespace EtgMultiplayer
             PickupOutcome outcome;
             if (peers.TryGetValue(source, out peer) && peer.assignedSlot > 0
                 && pickupOutcomes.TryGetValue(BitConverter.ToInt32(packet, 8), out outcome)
-                && outcome.acknowledged.Add(peer.participantId)) pickupOutcomeCapacityBlocked = false;
+                && outcome.acknowledged.Add(peer.participantId)) pickupOutcomeCapacityGate.InvalidateFailedReclaim();
         }
 
         private void HandlePickupDrop(byte[] packet, PeerHandle source)
@@ -2289,7 +2289,7 @@ namespace EtgMultiplayer
             foreach (PickupOutcome outcome in pickupOutcomes.Values)
                 DestroyGroundPickup(outcome.localPickup, "outcome-teardown");
             pickupOutcomes.Clear();
-            pickupOutcomeCapacityBlocked = false;
+            pickupOutcomeCapacityGate.InvalidateFailedReclaim();
             pickupOutcomeRecovery.Clear();
             pickupOutcomeRecoveryTurn = true;
             completedPickupGrants.Clear();

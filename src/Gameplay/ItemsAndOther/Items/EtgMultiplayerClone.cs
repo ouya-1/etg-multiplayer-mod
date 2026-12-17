@@ -10,8 +10,33 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static readonly MethodInfo NativeCloneEffect = AccessTools.Method(typeof(PlayerController), "HandleCloneEffect");
-        private bool localCloneWaiting;
-        private byte teamCloneSlot;
+        private readonly TeamCloneWaitSlotCore teamCloneWaitSlot = new TeamCloneWaitSlotCore();
+        private bool localCloneWaiting { get { return teamCloneWaitSlot.LocalWaiting; } }
+        private byte teamCloneSlot { get { return teamCloneWaitSlot.SelectedSlot; } }
+
+        private sealed class TeamCloneWaitSlotCore
+        {
+            private bool localCloneWaiting;
+            private byte teamCloneSlot;
+
+            internal bool LocalWaiting { get { return localCloneWaiting; } }
+            internal byte SelectedSlot { get { return teamCloneSlot; } }
+
+            internal void RequestLocalClone() { localCloneWaiting = true; }
+            internal void ClearLocalWait() { localCloneWaiting = false; }
+            internal void SelectWaitingSlot(int slot) { teamCloneSlot = (byte)(slot + 1); }
+            internal void ReleaseTeamSlot() { teamCloneSlot = 0; }
+
+            internal byte ApplyLocalVitals(byte flags)
+            {
+                if ((flags & 1) == 0) ClearLocalWait();
+                else if (localCloneWaiting) flags |= 4;
+                return flags;
+            }
+
+            internal void RestoreJournalWait(byte flags) { localCloneWaiting = (flags & 4) != 0; }
+        }
+
         private readonly CloneFloorPreparationCore cloneFloorPreparation = new CloneFloorPreparationCore();
         private bool clonePreparationPending { get { return cloneFloorPreparation.Pending; } }
 
@@ -50,7 +75,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || GameManager.Instance.PrimaryPlayer != __instance) return true;
-            plugin.localCloneWaiting = true;
+            plugin.teamCloneWaitSlot.RequestLocalClone();
             return false;
         }
 
@@ -63,7 +88,7 @@ namespace EtgMultiplayer
                 bool waiting = slot == 0 ? localCloneWaiting
                     : playerVitals.TryGetValue(slot, out vitals) && (vitals.flags & 4) != 0;
                 if (!waiting) continue;
-                teamCloneSlot = (byte)(slot + 1);
+                teamCloneWaitSlot.SelectWaitingSlot(slot);
                 BeginLocalClone(hostFloorCounter + 1, teamCloneSlot);
                 return true;
             }
@@ -95,7 +120,7 @@ namespace EtgMultiplayer
             try
             {
                 cloneFloorPreparation.RecordSelection(floor, selected);
-                localCloneWaiting = false;
+                teamCloneWaitSlot.ClearLocalWait();
                 cloneFloorPreparation.BeginPending();
                 if (localDowned) RestoreCoopPlayer(false);
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
@@ -125,7 +150,7 @@ namespace EtgMultiplayer
                     if (!completed || !disposed)
                     {
                         cloneFloorPreparation.ReleaseFailedSlot();
-                        teamCloneSlot = 0;
+                        teamCloneWaitSlot.ReleaseTeamSlot();
                         cloneFloorPreparation.ForgetFailedFloor();
                         if (GameUIRoot.Instance != null) GameUIRoot.Instance.ToggleUICamera(true);
                         if (Pixelator.HasInstance && Pixelator.Instance != null)

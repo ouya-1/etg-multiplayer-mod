@@ -336,12 +336,9 @@ namespace EtgMultiplayer
                 HealthHaver health = player.healthHaver;
                 byte flags = (byte)((health.IsDead || player.IsGhost || localDowned ? 1 : 0)
                     | (player.IsFalling ? 2 : 0));
-                if ((flags & 1) == 0) localCloneWaiting = localGunSoulWaiting = false;
-                else
-                {
-                    if (localCloneWaiting) flags |= 4;
-                    if (localGunSoulWaiting) flags |= 32;
-                }
+                if ((flags & 1) == 0) localGunSoulWaiting = false;
+                flags = teamCloneWaitSlot.ApplyLocalVitals(flags);
+                if ((flags & 1) != 0 && localGunSoulWaiting) flags |= 32;
                 if ((flags & 1) != 0 && localHeroEligible) flags |= 8;
                 if ((flags & 1) != 0 && localHeroFinished) flags |= 16;
                 PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;

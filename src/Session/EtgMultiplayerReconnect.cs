@@ -1379,7 +1379,7 @@ namespace EtgMultiplayer
             // 恢复日志写盘失败时保留现有有效 journal，不清成"首次加入"。
             if (sessionStarted && recoveryRuntimeEnabled) FlushRecoveryWrites();
             SetManualPeer(target);
-            steamSocketsBoundPeer = target;
+            steamBoundPeerHandle.Bind(target);
             DropDeferredPacketsFrom(old);
 
             if (sessionStarted && recoveryRuntimeEnabled) ResetCurrentClientForReconnect();
