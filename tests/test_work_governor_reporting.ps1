@@ -63,14 +63,10 @@ $tail = [regex]::Match($update, '(?s)// R6 \(plan 9\.2\.1/9\.2\.2\):.*?ProfileFr
 $begin = [regex]::Match($update, 'ProfileBeginFrame\(dt\);')
 if (!$tail.Success -or !$begin.Success -or $begin.Index -ge $tail.Index) { throw 'Missing actual Update reporting boundary' }
 $boundary = $tail.Value + [Environment]::NewLine + $begin.Value
-$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$latency = [IO.File]::ReadAllText((Join-Path $run 'EtgMultiplayerReceiveLatencyCore.cs'))
-$core = ([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($latency, $options).
-    GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReceiveLatencyCore' }).ToString()
+$latencyPath = Join-Path $run 'EtgMultiplayerReceiveLatencyCore.cs'
 $owner = [regex]::Match($profiler, 'private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore\(\);')
 if (!$owner.Success) { throw 'Missing receive latency owner' }
-$template = $template.Replace('/* RECEIVE_LATENCY */', $core + [Environment]::NewLine + $owner.Value)
+$template = $template.Replace('/* RECEIVE_LATENCY */', $owner.Value)
 function Generate([string]$UpdateBoundary, [string]$ProfilerText) {
     $constants = foreach ($name in @('PerfBuckets', 'FrameSeriesCapacity', 'PerfFrameBucketMs',
         'PerfReceiveBucketMs', 'PerfDelayBucketMs', 'PerfFrameWorkBurstMs', 'PerfReportSeconds')) {
@@ -99,7 +95,7 @@ function Invoke-Case([string]$Name, [string]$UpdateBoundary, [string]$ProfilerTe
     $generated = Join-Path $run "$Name.cs"
     [IO.File]::WriteAllText($generated, (Generate $UpdateBoundary $ProfilerText))
     $exe = Join-Path $run "$Name.exe"
-    $compile = @(& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /langversion:5 "/out:$exe" $generated $instrumentedPath 2>&1)
+    $compile = @(& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /langversion:5 "/out:$exe" $generated $instrumentedPath $latencyPath 2>&1)
     $compile | Set-Content -LiteralPath (Join-Path $run "$Name.compile.log") -Encoding utf8
     if ($LASTEXITCODE -ne 0) { throw "Reporting compile failed: $Name`n$($compile -join "`n")" }
     $output = @(& $exe 2>&1)

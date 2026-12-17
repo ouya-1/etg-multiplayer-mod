@@ -11,12 +11,15 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required' }
 if (-not [IO.Path]::IsPathFullyQualified($Root)) { throw 'ROOT_MUST_BE_ABSOLUTE' }
 $root = (Resolve-Path -LiteralPath $Root).Path
-$build = Join-Path $root 'build'
+# Isolated workers can redirect the same guarded, unique output to their process TEMP.
+$outputParent = if ($env:ETGM_TEST_TEMP_OUTPUT -ceq '1') {
+    [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+} else { Join-Path $root 'build' }
 $out = if ($Out) {
     if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'OUT_MUST_BE_ABSOLUTE' }
     [IO.Path]::GetFullPath($Out).TrimEnd('\', '/')
-} else { Join-Path $build ('lobby-metrics-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
-if ([IO.Path]::GetDirectoryName($out) -ine $build) { throw 'OUT_MUST_BE_A_UNIQUE_BUILD_SUBDIRECTORY' }
+} else { Join-Path $outputParent ('lobby-metrics-' + [Guid]::NewGuid().ToString('N')) }
+if ([IO.Path]::GetDirectoryName($out) -ine $outputParent) { throw 'OUT_MUST_BE_A_UNIQUE_OUTPUT_SUBDIRECTORY' }
 if (Test-Path -LiteralPath $out) { throw 'OUT_ALREADY_EXISTS' }
 $owner = $null
 function Assert-OutputOwnership {
@@ -30,7 +33,7 @@ function Assert-OutputOwnership {
     if ($null -ne $owner -and (Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'Output owner changed.' }
 }
 Assert-OutputOwnership
-$null = New-Item -ItemType Directory -Path $build -Force
+$null = New-Item -ItemType Directory -Path $outputParent -Force
 $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
 $generated = [Collections.Generic.List[string]]::new()
@@ -58,7 +61,7 @@ try {
     $generated.Add($exe)
     $result.status = 'failed'
     & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -nologo -langversion:5 -codepage:65001 -utf8output `
-        -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
+        -main:EtgMultiplayer.LobbyMetricsTests "-out:$exe" `
         (Join-Path $out 'EtgMultiplayerLobbyMetrics.cs') (Join-Path $out 'LobbyMetricsTests.cs') 2>&1 |
         Tee-Object -FilePath (Join-Path $out 'compile.log')
     $result.compileExitCode = $LASTEXITCODE
@@ -75,17 +78,17 @@ try {
     $clock = Read-Source 'EtgMultiplayerClock.cs'
     $corner = Read-Source 'EtgMultiplayerHudCorner.cs'
     $wiring = @(
-        @($presentation, 'label.TextScale = LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
-        @($presentation, 'button.TextScale = LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
-        @($presentation, 'lobbyBadgeSlot = LobbyBadgeSlot(w, h, screenScale);', 'lobby publishes the badge slot'),
-        @($presentation, 'LobbyPlace(networkBackButton, w - 112, LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
-        @($browser, 'browserSearch.TextScale = LobbyTextScale(18f, ', 'browser search text lifted'),
-        @($browser, 'LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);', 'create-room button clears the clock'),
-        @($panel, 'LobbyPlace(networkSteamJoinButton, w - 366, LobbyTopActionY(', 'leave-room button clears the clock'),
+        @($presentation, 'label.TextScale = LobbyMetrics.LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
+        @($presentation, 'button.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
+        @($presentation, 'lobbyBadgeSlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);', 'lobby publishes the badge slot'),
+        @($presentation, 'LobbyPlace(networkBackButton, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
+        @($browser, 'browserControls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'browser search text lifted'),
+        @($browser, 'LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);', 'create-room button clears the clock'),
+        @($panel, 'LobbyPlace(networkSteamJoinButton, w - 366, LobbyMetrics.LobbyTopActionY(', 'leave-room button clears the clock'),
         # #389 keeps the default cell and shifts it only to clear the native corner UI.
         @(($clock -replace '\s+', ' '), 'Rect bounds = new Rect(Screen.width - HudClockLeftInset, HudClockTop + hudCornerShift, HudClockWidth, HudClockHeight);', 'system clock uses the shared cell and corner shift'),
         @($clock, 'GUI.DrawTexture(bounds, Texture2D.whiteTexture);', 'clock background uses the shared bounds'),
-        @($clock, 'GUI.Label(bounds, label, systemClockStyle);', 'clock text uses the shared bounds'),
+        @($clock, 'GUI.Label(bounds, clockTailState.systemClockText, systemClockStyle);', 'clock text uses the shared bounds'),
         @($corner, 'internal const float HudClockLeftInset = 126f;', 'clock left inset unchanged'),
         @($corner, 'internal const float HudClockWidth = 120f;', 'clock width unchanged'),
         @($corner, 'internal const float HudClockHeight = 20f;', 'clock height unchanged'),
@@ -98,7 +101,7 @@ try {
     foreach ($name in @('EtgMultiplayerLobbyPresentation.cs', 'EtgMultiplayerBrowserUi.cs', 'EtgMultiplayerLobbyPanel.cs',
         'EtgMultiplayerFoyerLobby.cs')) {
         if ([regex]::IsMatch((Read-Source $name), 'TextScale\s*=\s*\d+f?\s*/\s*Mathf\.Max\(1,')) {
-            throw ('Raw pixel/FontSize text scale left in ' + $name + ' (use LobbyTextScale)')
+            throw ('Raw pixel/FontSize text scale left in ' + $name + ' (use LobbyMetrics.LobbyTextScale)')
         }
     }
     $result.wiringChecks = $wiring.Count + 1

@@ -21,7 +21,8 @@ $owner=Source ChestMimicPassives
 $reset=Source MasteryWorldReset
 $core=Source ChestMimicFloorCore
 $rules=Source MasteryHiddenFloorRules
-$nested=One $core '(?ms)^        private sealed class ChestMimicFloorCore\s*\{.*?^        \}'
+if ($core -cmatch '\bpartial\s+class\s+EtgMultiplayerPlugin\b') { throw 'Floor core re-entered the plugin partial' }
+$coreType=One $core '(?ms)^    internal sealed class ChestMimicFloorCore\s*\{.*?^    \}'
 $field=One $owner '(?m)^        private readonly ChestMimicFloorCore chestMimicFloor = new ChestMimicFloorCore\(\);'
 $names='remoteMimicPassiveTrackedFloor','remoteMimicRingHeldOnFloor','remoteMimicToothHeldOnFloor',
        'clientMimicChestBrokenFloor','clientMimicChestBrokenIds','clientLocalGunDepletionChestFloor','clientLocalGunDepletionChestIds'
@@ -31,13 +32,14 @@ function CheckOutside($text,$path) {
 }
 foreach ($file in $files) {
     $text=[IO.File]::ReadAllText($file.FullName)
-    if ($file.Name -ceq 'EtgMultiplayerChestMimicFloorCore.cs') { $text=$text.Replace($nested,'') }
+    if ($file.Name -ceq 'EtgMultiplayerChestMimicFloorCore.cs') { $text=$text.Replace($coreType,'') }
     CheckOutside $text $file.FullName
 }
 function CheckSurface($body) {
+    $body=$body -creplace '\A    internal sealed class ChestMimicFloorCore\b',''
     foreach ($name in $names) {
         $type=if($name.EndsWith('Ids')){'readonly HashSet<int>'}elseif($name.Contains('Held')){'bool'}else{'int'}
-        $null=One $body "(?m)^            private $type $name\b"
+        $null=One $body "(?m)^        private $type $name\b"
     }
     if ($body -cmatch '\bset\s*[{;]|\breturn\s+\w+Ids\s*;|\b(public|internal|protected)\s+(?!bool |void )') {
         throw 'Mutable or non-scalar API'
@@ -46,7 +48,7 @@ function CheckSurface($body) {
 function CheckBroken($body) {
     $null=One $body '(?s)EnsureBrokenFloor\(myFloor\).*?HasBroken\(actorId\).*?MarkBroken\(actorId\);\s*primary.OnChestBroken\(primary, null\);'
 }
-CheckSurface $nested
+CheckSurface $coreType
 $broken=Member $owner HandleClientMimicDeathCleanup
 CheckBroken $broken
 $null=One (Member $owner ClientGunDepletionChestPrefix) '(?s)EnsureLocalFloor\(plugin.myFloor\);.*?SpawnTotallyRandomChest\(cell\);.*?if \(chest != null\).*?TrackLocal\(chest.GetInstanceID\(\)\);'
@@ -54,15 +56,14 @@ $bad=0
 foreach ($mutation in @(
     { CheckOutside 'plugin.remoteMimicRingHeldOnFloor = false;' 'bad scalar' }
     { CheckOutside 'clientMimicChestBrokenIds.Clear();' 'bad collection' }
-    { CheckSurface $nested.Replace('private readonly HashSet','internal readonly HashSet') }
+    { CheckSurface $coreType.Replace('private readonly HashSet','internal readonly HashSet') }
     { CheckBroken $broken.Replace('chestMimicFloor.MarkBroken(actorId);','') }
 )) {
     try { & $mutation } catch { $bad++; continue }
     throw 'Negative control accepted'
 }
-"PASS Q5 private core: 7 -> 1, external writes=0 ($($files.Count) sources), negative controls=$bad/4"
+"PASS Q5 private state: 7 -> 1, external writes=0 ($($files.Count) sources), negative controls=$bad/4"
 $members=@(
-    $nested
     $field
     $broken
     foreach($name in 'ReconcileRemoteMimicPassivesOnHost','ClientLocalGunDepletionChestOpenPrefix','ClientLocalGunDepletionChestOpenFinalizer') {
@@ -79,6 +80,8 @@ $gates=@(
 $code=@"
 using System;
 using System.Collections.Generic;
+namespace EtgMultiplayer {
+$coreType
 public sealed class EtgMultiplayerPlugin {
     static class MasteryHiddenFloorRules {
 $gates
@@ -197,6 +200,7 @@ $members
         Check(!c.HasBroken(42)&&!c.RingHeld&&!c.ToothHeld,"reset at sentinel");
         Console.WriteLine("PASS Q5: {0} C#5 checks, 3 domains, reentry, exceptional Open, both reset orders",checks);
     }
+}
 }
 "@
 $type=Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649' -PassThru |

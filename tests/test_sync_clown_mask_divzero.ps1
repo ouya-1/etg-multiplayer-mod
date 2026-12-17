@@ -32,7 +32,7 @@ $mod = Source Mod
 $code = @(
     'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using EtgMultiplayer;'
     'using Clip=tk2dSpriteAnimationClip; using Lib=tk2dSpriteAnimation; using Mode=tk2dSpriteAnimationClip.WrapMode;'
-    foreach ($unit in 'SampleHistory','Playout','ProjectileWire','RoomFootprintWire','WeaponRefactorRules') {
+    foreach ($unit in 'SampleHistory','Playout','ProjectileWire','RoomFootprintWire','WeaponRefactorRules','LocalPoseRefsCore') {
         (Source $unit) -replace '(?m)^using [^;]+;', ''
     }
     'static class EnemyChildPlayback {'
@@ -161,7 +161,6 @@ public class MaskProbe {
     # Keep the real revision check, bad-footer return and presentation ingestion; omit gun rendering.
     Slice $weapons 'private void IngestWeaponFooter(Peer peer, byte[] data)' 'peer.remoteGunSprite = BitConverter'
     '}'
-    Slice (Source LocalPoseRefsCore).Replace([string][char]13,'') 'private sealed class LocalPoseRefsCore' ([string][char]10 + '    }' + [char]10)
     Slice $heart 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend('
     Method $heart BuildPlayerStatePacket
     Slice $hollow '[StructLayout(' 'private static void ApplyRemoteHollowPresentation'

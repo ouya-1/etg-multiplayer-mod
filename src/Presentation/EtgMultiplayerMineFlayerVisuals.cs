@@ -2,9 +2,9 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class MineFlayerVisuals
     {
-        private static tk2dBaseSprite FindMineFlayerCountdown(AIActor actor)
+        internal static tk2dBaseSprite FindMineFlayerCountdown(AIActor actor)
         {
             if (actor == null || actor.EnemyGuid != "566ecca5f3b04945ac6ce1f26dedbf4f") return null;
             tk2dBaseSprite result = null;

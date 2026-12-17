@@ -866,8 +866,9 @@ public sealed partial class FourPlayerScenario : BaseUnityPlugin
             foreach (int id in ids) file.WriteLine(id);
         }
         Log("CHECKPOINT " + stage + " slot=" + Field<byte>("mySlot") + " layout=" + hash + " enemies=" + ids.Count
-            + " roomcap=" + typeof(EtgMultiplayerPlugin).GetMethod("DescribeRoomCapacity", Hidden)
-                .Invoke(mod, new object[] { gm.Dungeon.data }));
+            + " roomcap=" + typeof(EtgMultiplayerPlugin).Assembly.GetType("EtgMultiplayer.RoomCapacity", true)
+                .GetMethod("DescribeRoomCapacity", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { gm.Dungeon.data }));
         WriteCombatStats(stage);
         WriteVitals(stage);
     }

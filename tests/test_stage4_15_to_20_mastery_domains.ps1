@@ -56,7 +56,7 @@ $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
         foreach ($inner in ResetBody $Matches[1]) {
             $line = $inner.ToString()
             if ($line -cmatch '^chestMimicFloor\.(ResetMimics|ResetLocalChests)\(\);$') {
-                ResetBody "ChestMimicFloorCore.$($Matches[1])" | ForEach-Object ToString
+                ResetBody $Matches[1] 'EtgMultiplayer.ChestMimicFloorCore' | ForEach-Object ToString
             } elseif ($coreResets.ContainsKey($line)) {
                 $type,$method = $coreResets[$line]
                 ResetBody $method "EtgMultiplayer.$type" | ForEach-Object ToString

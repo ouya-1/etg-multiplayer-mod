@@ -20,10 +20,13 @@ $startIndex = New-TestInputIndex -VirtualSource $phaseStart
 $old = New-TestInputIndex -VirtualSource $prior
 $idx = New-TestInputIndex -SourceDirectory (Join-Path $repo 'src')
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$core = Get-TestMember -Index $idx -Id "T:$plugin.LocalPoseRefsCore"
+$coreType = 'EtgMultiplayer.LocalPoseRefsCore'
+$core = Get-TestMember -Index $idx -Id "T:$coreType"
 $owner = Get-TestMember -Index $idx -Id "F:$plugin.localPoseRefs"
 if ($core.Path -ne (Join-Path $repo 'src/Session/EtgMultiplayerLocalPoseRefsCore.cs') -or
-    $core.Node.Modifiers.ToString() -cne 'private sealed' -or $owner.Path -ne $prior[0].Path -or
+    $core.Node.Modifiers.ToString() -cne 'internal sealed' -or
+    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+    $idx.Compilation.GetTypeByMetadataName($plugin + '+LocalPoseRefsCore') -or $owner.Path -ne $prior[0].Path -or
     $owner.Node.ToString() -cne 'private readonly LocalPoseRefsCore localPoseRefs = new LocalPoseRefsCore();') { throw 'C4 ownership' }
 function Fields($index) {
     $type = $index.Compilation.GetTypeByMetadataName($plugin)
@@ -32,7 +35,7 @@ function Fields($index) {
 }
 $before = @(Fields $old)
 $after = @(Fields $idx)
-if (@($after | Where-Object { $_.Type.ToString() -ceq "$plugin.LocalPoseRefsCore" }).Count -ne 1) { throw 'duplicate owner' }
+if (@($after | Where-Object { $_.Type.ToString() -ceq $coreType }).Count -ne 1) { throw 'duplicate owner' }
 foreach ($i in 0,1) {
     $path = $prior[$i].Path
     $a = @($before | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -eq $path })
@@ -49,7 +52,7 @@ foreach ($i in 0,1) {
 $legacy = 'localPoseSprite','localPoseAnimator','localPoseClip','localPoseClips'
 foreach ($name in $legacy) {
     $a = Get-TestMember -Index $old -Id "F:$plugin.$name"
-    $b = Get-TestMember -Index $idx -Id "F:$plugin.LocalPoseRefsCore.$name"
+    $b = Get-TestMember -Index $idx -Id "F:$coreType.$name"
     if ($a.Node.ToString() -cne $b.Node.ToString()) { throw "Changed storage: $name" }
 }
 $commands = 'ResolveAnimator','ClipChanged','RememberClip','ClearRefs'
@@ -142,10 +145,8 @@ $hollow = Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Presentation/EtgMu
 $lookup = Slice $hollow 'private static bool PlayablePoseClip(' '// BankMaskItem changes'
 $code = @"
 using System;
-public class PoseTest {
-    $($core.Source)
-    $fields
-    $lookup
+using EtgMultiplayer;
+$([IO.File]::ReadAllText($core.Path))
     class UnityObject {
         public bool destroyed;
         public static bool operator ==(UnityObject a,UnityObject b) {
@@ -174,6 +175,9 @@ public class PoseTest {
         public int[] frames=new int[1];
         public string name;
     }
+public class PoseTest {
+    $fields
+    $lookup
     const byte OverrideAnimNone=0, FlagPilotPose=32;
     static class CompatShadowCharacter { public static bool IsCustomIdentity(int c){ return c==99; } }
     bool GhostWantsShip(){ return false; }

@@ -8,12 +8,15 @@ function Resolve-EtgmSrc([string]$fileName) {
     if ($hits.Count -ne 1) { throw "Expected one $fileName under src, found $($hits.Count)" }
     $hits[0].FullName
 }
-$build = Join-Path $root 'build'
+# Isolated workers can redirect the same guarded, unique output to their process TEMP.
+$outputParent = if ($env:ETGM_TEST_TEMP_OUTPUT -ceq '1') {
+    [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+} else { Join-Path $root 'build' }
 $out = if ($Out) {
     if (-not [IO.Path]::IsPathFullyQualified($Out)) { throw 'OUT_MUST_BE_ABSOLUTE' }
     [IO.Path]::GetFullPath($Out).TrimEnd('\', '/')
-} else { Join-Path $build ('version-badge-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')) }
-if ([IO.Path]::GetDirectoryName($out) -ine $build) { throw 'OUT_MUST_BE_A_UNIQUE_BUILD_SUBDIRECTORY' }
+} else { Join-Path $outputParent ('version-badge-' + [Guid]::NewGuid().ToString('N')) }
+if ([IO.Path]::GetDirectoryName($out) -ine $outputParent) { throw 'OUT_MUST_BE_A_UNIQUE_OUTPUT_SUBDIRECTORY' }
 if (Test-Path -LiteralPath $out) { throw 'OUT_ALREADY_EXISTS' }
 $owner = $null
 function Assert-OutputOwnership {
@@ -27,7 +30,7 @@ function Assert-OutputOwnership {
     if ($null -ne $owner -and (Get-Acl -LiteralPath $out).Owner -ne $owner) { throw 'Output owner changed.' }
 }
 Assert-OutputOwnership
-$null = New-Item -ItemType Directory -Path $build -Force
+$null = New-Item -ItemType Directory -Path $outputParent -Force
 $null = New-Item -ItemType Directory -Path $out
 $owner = (Get-Acl -LiteralPath $out).Owner
 $generated = [Collections.Generic.List[string]]::new()
@@ -105,7 +108,7 @@ if (-not $badge.Contains('private int VersionBadgePlacement()') -or
     throw 'Version badge corner-clearance placement missing'
 }
 $lobbyLayout = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLobbyPresentation.cs'))
-if (-not $lobbyLayout.Contains('lobbyBadgeSlot = LobbyBadgeSlot(w, h, screenScale);')) {
+if (-not $lobbyLayout.Contains('lobbyBadgeSlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);')) {
     throw 'Lobby layout no longer publishes the version badge slot'
 }
 # #365（2026-10-29 实机 960x540）：联机面板是 GUI.Window，总画在角标之上；高度上限必须按角标上沿算。

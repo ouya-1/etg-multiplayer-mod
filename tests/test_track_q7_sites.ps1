@@ -4,18 +4,22 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$coreName = "$plugin.ReceiveLatencyCore"
+$coreName = 'EtgMultiplayer.ReceiveLatencyCore'
 $paths = 'src/Diagnostics/EtgMultiplayerProfiler.cs','src/Networking/EtgMultiplayerModReceivePump.cs'
 $corePath = Join-Path $root 'src/Diagnostics/EtgMultiplayerReceiveLatencyCore.cs'
 $storage = 'perfSlowReceiveFrames','perfWorstHandlerMs','perfWorstHandlerType'
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$plugin.receiveLatencyCore"
-if ($core.Path -ne $corePath -or $core.Node.Modifiers.ToString() -cne 'private sealed' -or
+if ($core.Path -ne $corePath -or $core.Node.Modifiers.ToString() -cne 'internal sealed' -or
     $core.Node.Members.Count -ne 9 -or $core.Node.Parent.Members.Count -ne 1 -or
+    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+    $core.Node.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
+    $core.Node.Parent.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -or
+    $core.Node.Parent.Parent.Members.Count -ne 1 -or
     $owner.Path -ne (Join-Path $root $paths[0]) -or
     $owner.Node.ToString() -cne 'private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();') {
-    throw 'Expected one private sealed core, three fields, three queries, three commands and one readonly owner'
+    throw 'Expected one namespace-level internal sealed core, three fields, three queries, three commands and one readonly owner'
 }
 $queries = @{ SlowFrames='long'; WorstMs='double'; WorstType='byte' }
 foreach ($name in $queries.Keys) {
@@ -164,13 +168,13 @@ if (($controls -join ',') -cne 'storage:perfSlowReceiveFrames,storage:perfWorstH
 $violations = @(Find-Violations $index)
 if ($violations.Count) { throw "External access: $violations" }
 
-# Compile the real declaration and nested core in isolated probes. Each mutant must
+# Compile the real holder and namespace-level core in isolated probes. Each mutant must
 # trigger its own failure rather than merely failing compilation or an earlier case.
 $template = @'
 namespace Q7_VARIANT {
     using System;
+    /* CORE */
     public sealed class Probe {
-        /* CORE */
         /* OWNER */
         private static long Exercise(ReceiveLatencyCore c, int iterations) {
             long result = 0;

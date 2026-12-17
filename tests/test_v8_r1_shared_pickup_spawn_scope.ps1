@@ -16,15 +16,31 @@ function One($text,$pattern) {
 }
 if (!$Pickups) { $Pickups = Product Pickups }
 if (!$Core) { $Core = Product SharedPickupSpawnScopeCore }
+$opts = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
+$unit = [CSharpSyntaxTree]::ParseText($Core,$opts).GetRoot()
+$ns = $unit.Members[0]
+if ($unit.ContainsDiagnostics -or $unit.Members.Count -ne 1 -or $ns -isnot [NamespaceDeclarationSyntax] -or
+    $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1) { throw 'Invalid spawn scope compilation unit' }
+$scopeType = $ns.Members[0]
+$modifiers = 'internal sealed'
+# Pinned historical sources can still request the old class-body projection.
+if ($ProjectionOnly -and $PSBoundParameters.ContainsKey('Core') -and $scopeType.Identifier.ValueText -ceq 'EtgMultiplayerPlugin') {
+    if ($scopeType.Modifiers.ToString() -cne 'public partial' -or $scopeType.Members.Count -ne 1) { throw 'Invalid historical scope owner' }
+    $scopeType = $scopeType.Members[0]
+    $modifiers = 'private sealed'
+}
+if ($scopeType -isnot [ClassDeclarationSyntax] -or $scopeType.Identifier.ValueText -cne 'SharedPickupSpawnScopeCore' -or
+    $scopeType.Modifiers.ToString() -cne $modifiers) { throw 'Wrong spawn scope declaration' }
 $guard = @(
-    One $Core '(?s)private sealed class SharedPickupSpawnScopeCore\s*\{.*?\n        \}'
     'private sealed class PickupsLocalState {'
     One $Pickups 'internal readonly SharedPickupSpawnScopeCore spawn = new SharedPickupSpawnScopeCore\(\);'
     '}'
     One $Pickups 'private readonly PickupsLocalState pickupsLocalState = new PickupsLocalState\(\);'
     One $Pickups 'private bool spawningSharedPickup \{ get \{ return pickupsLocalState.spawn.Active; \} \}'
 ) -join [char]10
-if ($ProjectionOnly) { return $guard }
+# Older consumers insert this whole snippet inside their harness class. The main
+# test below instead compiles the full production file in its real namespace.
+if ($ProjectionOnly) { return ($scopeType.ToString(), $guard -join [char]10) }
 
 $parts = 'Pickups','CurrencyWorldView','HeartStorageDrops','RecoveryCommit','RecoveryState',
     'NpcGunslingTaskRecovery','NpcTradeDelivery','NpcWinchesterChestRecovery'
@@ -37,7 +53,6 @@ foreach ($pair in @(@('Enter',8),@('Restore',7),@('Clear',1))) {
 if ($all -cmatch '\bspawningSharedPickup\s*=(?!=)' -or [regex]::Matches($all,'\bspawningSharedPickup\b').Count -ne 19) {
     throw 'Expected read-only property and 18 reads'
 }
-$opts = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
 $methods = foreach ($part in $parts) {
     $text = Product $part
     $tree = [CSharpSyntaxTree]::ParseText($text,$opts)
@@ -82,6 +97,8 @@ $methods = foreach ($part in $parts) {
 }
 $code = @"
 using System;
+using EtgMultiplayer;
+$Core
 public class R1 {
     $guard
     $($methods -join [char]10)

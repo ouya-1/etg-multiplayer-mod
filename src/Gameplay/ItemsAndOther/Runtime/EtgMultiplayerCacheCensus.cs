@@ -193,7 +193,7 @@ namespace EtgMultiplayer
                 { "challengePlaceablesTailState", "EtgMultiplayer.EtgMultiplayerPlugin+ChallengePlaceablesTailState" },
                 { "challengeRoomCache", "EtgMultiplayer.EtgMultiplayerPlugin+ChallengeRoomCacheState" },
                 { "chestCarryState", "EtgMultiplayer.EtgMultiplayerPlugin+ChestCarryState" },
-                { "chestMimicFloor", "EtgMultiplayer.EtgMultiplayerPlugin+ChestMimicFloorCore" },
+                { "chestMimicFloor", "EtgMultiplayer.ChestMimicFloorCore" },
                 { "childAnimState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyChildAnimatorState" },
                 { "childAnimationState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyChildAnimationState" },
                 { "childPoseState", "EtgMultiplayer.EtgMultiplayerPlugin+EnemyChildPoseState" },

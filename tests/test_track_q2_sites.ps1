@@ -52,10 +52,16 @@ function Member($node,$name){
     $m[0].ToString()
 }
 function Check-Core($text){
-    $p=Plugin $text
-    $c=$p.Members[0]
-    if($p.Members.Count -ne 1 -or $c.Identifier.ValueText -cne 'PickupHighlightScanCore' -or
-        ($c.Modifiers.Text -join ' ') -cne 'private sealed' -or @(Direct $c).Count -ne 8){throw 'Q2 core shape'}
+    $idx=New-TestInputIndex -VirtualSource @(@{Path='core.cs'; Text=$text})
+    $root=$idx.Compilation.SyntaxTrees[0].GetRoot()
+    $ns=$root.Members[0]
+    if($root.Members.Count -ne 1 -or $root.ContainsDirectives -or
+       $ns -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+       $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1){throw 'Q2 core shape'}
+    $c=$ns.Members[0]
+    if($c -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+       $c.Identifier.ValueText -cne 'PickupHighlightScanCore' -or
+       ($c.Modifiers.Text -join ' ') -cne 'internal sealed' -or @(Direct $c).Count -ne 8){throw 'Q2 core shape'}
     $methods='BeginScan','SetDebrisCount','AddGroundHits','NoteChildGun','SeePedestal','HitPedestal','SeeShop','HitShop'
     foreach($m in $c.Members){
         switch($m.Kind().ToString()){
@@ -68,11 +74,21 @@ function Check-Core($text){
         }
     }
     foreach($n in $queries+$methods){if(!(Member $c $n).StartsWith('public ')){throw "Q2 API $n"}}
-    $c.ToString()
+    $c
 }
 $core=Check-Core $src.HighlightScanCore
 # Compare executable tokens after ONLY the seven source-site substitutions and scan/log migration.
 function Tokens($node){ $node.DescendantTokens().Text -join ' ' }
+# Pin every declaration and method body to the pre-extraction file, including all writers.
+$corePath='src/Gameplay/ItemsAndOther/Loot/EtgMultiplayerPickupHighlightScanCore.cs'
+$preExit=git --no-optional-locks -C $repo show "d8c6f3fe46ab721f47dd7dc696bab1e705dba400:$corePath"
+if($LASTEXITCODE){throw 'Missing pre-extraction Q2 core'}
+$preExit=$preExit -join [char]10
+$nested=(Plugin $preExit).Members[0]
+if($nested.Identifier.ValueText -cne $core.Identifier.ValueText -or
+   ($nested.Modifiers.Text -join ' ') -cne 'private sealed' -or
+   (($nested.Members | ForEach-Object {Tokens $_}) -join '|') -cne
+   (($core.Members | ForEach-Object {Tokens $_}) -join '|')){throw 'Q2 pre-extraction core drift'}
 function Check-Migration($old,$now,$key){
     $a=Tokens $old
     if($key -eq 'Highlight'){
@@ -113,6 +129,8 @@ foreach($bad in 'pickupHighlightScanCore.shopHits++;','var leak = pickupHighligh
     Reject {Check-Sites $bad 'other.cs'} 'Q2 external access'
 }
 Reject {Check-Sites 'long pickupHighlightScans {get{return 0;}}' 'other.cs'} 'Q2 legacy'
+Reject {Check-Core $preExit} 'Q2 core shape'
+Reject {Check-Core $src.HighlightScanCore.Replace('internal sealed','public sealed')} 'Q2 core shape'
 Reject {Check-Core $src.HighlightScanCore.Replace('private long scans','public long scans')} 'Q2 private long'
 Reject {Check-Core $src.HighlightScanCore.Replace('return scans; }','return scans; } set { scans = value; }')} 'Q2 read-only'
 Reject {Check-Migration $before.Sources (Plugin $src.Sources.Replace('SeeShop()','HitShop()')) 'Sources'} 'Q2 scan'
@@ -132,6 +150,7 @@ $code=@'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+namespace EtgMultiplayer {
 public class EtgMultiplayerPlugin {
     class RoomHandler {} struct Vector2 {}
     struct PickupHighlightCandidate { public int instanceId; public float distanceSquared; }
@@ -162,7 +181,7 @@ public class EtgMultiplayerPlugin {
         c.SeeShop(); c.SeeShop(); c.SeeShop(); c.HitShop(); c.HitShop();
     }
 '@
-$code+=@($core,$realOwner[0].ToString(),$readers[0],(Member $h 'PickupHighlightLocalState'),
+$code+=@($realOwner[0].ToString(),$readers[0],(Member $h 'PickupHighlightLocalState'),
     (Member $h 'ComparePickupHighlightCandidates'),(Member $s 'DedupePickupHighlightCandidates'),
     (Member $h 'CollectPickupHighlightCandidates'),(Member $h 'EmitPickupHighlightLine')) -join [char]10
 $code+=@'
@@ -190,10 +209,25 @@ $code+=@'
         p.empty=false;
         p.CollectPickupHighlightCandidates(new Vector2(), null);
         if(c.Scans!=3 || p.pickupHighlightCandidates.Count!=2) throw new Exception("dedupe lifetime");
+        for(int i=0;i<128;i++) TickCore(c);
+        long start=c.Scans, sum=0;
+        long bytes=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<8192;i++) sum+=TickCore(c);
+        bytes=GC.GetAllocatedBytesForCurrentThread()-bytes;
+        if(bytes!=0 || sum!=8192*(start+7)+8192L*8193/2) throw new Exception("core hot-loop bytes="+bytes+" sum="+sum);
+    }
+    static long TickCore(PickupHighlightScanCore c) {
+        c.BeginScan(); c.SetDebrisCount(1); c.AddGroundHits(1); c.NoteChildGun();
+        c.SeePedestal(); c.HitPedestal(); c.SeeShop(); c.HitShop();
+        return c.Scans+c.DebrisSeen+c.GroundSeen+c.PedestalSeen+c.ShopSeen+c.PedestalHits+c.ShopHits+c.ChildGunHits;
     }
 }
+}
 '@
+# Compile the actual namespace-level source alongside the plugin fixture; do not re-nest it.
+$code+=[char]10+$src.HighlightScanCore
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
-[EtgMultiplayerPlugin]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+'PASS Q2: namespace EtgMultiplayer internal sealed, pre-extraction member tokens unchanged; 8192 warmed core ticks allocatedBytes=0'
 "PASS Q2: Highlight 10->9; Sources 7->1; Core 0 direct; 8 private long; 8 writers/8 getters; $($all.Count) src files; external writes/aliases/ref/out/proxies=0"
 "PASS Q2: C#5 scan/no-scan/empty/dedupe/reset/log/isolation; 6+7 harness reads; $negative mutation controls + 2 missing-member controls"

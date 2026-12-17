@@ -1,12 +1,12 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class RoomCapacity
     {
         private const int MediumRoomMinWidth = 15;
         private const int MediumRoomMinHeight = 11;
         private const int SmallRoomMaxWidth = 11;
 
-        private string DescribeRoomCapacity(Dungeonator.DungeonData data)
+        internal static string DescribeRoomCapacity(Dungeonator.DungeonData data)
         {
             if (data == null || data.rooms == null) return "no data";
             int medium = 0, small = 0, other = 0;

@@ -24,7 +24,7 @@ $room=Source RoomDamageControlSummons
 $send=Source EnvActionSendSynergies
 $sustained=Source ItemSustainedTxns
 $chest=Source ChestMimicPassives
-$mimicCore=(MatchOne (Source ChestMimicFloorCore) '(?ms)^        private sealed class ChestMimicFloorCore\s*\{.*?^        \}').Value
+$mimicCore=(MatchOne (Source ChestMimicFloorCore) '(?ms)^    internal sealed class ChestMimicFloorCore\s*\{.*?^    \}').Value
 $mimicField=(MatchOne $chest '(?m)^        private readonly ChestMimicFloorCore chestMimicFloor = new ChestMimicFloorCore\(\);').Value
 $rules=Source MasteryHiddenFloorRules
 $environment=Source Environment
@@ -71,6 +71,8 @@ namespace UnityEngine {
   public static void Instantiate(object p,object pos,object rot,object parent){Spawned++;}
  }
 }
+namespace EtgMultiplayer {
+$mimicCore
 public sealed class EtgMultiplayerPlugin {
  static class MasteryHiddenFloorRules {
 $ruleMembers
@@ -97,7 +99,6 @@ $constants
     $( (MatchOne (Source EnvironmentState) '(?m)^        internal bool replayingEnvironment \{[^\r\n]+').Value )
  }
  readonly EnvironmentFixtureState environmentState=new EnvironmentFixtureState();
-$mimicCore
 $mimicField
  $( (MatchOne (Source MagazineRackReplayFloorCore) '(?ms)^    internal sealed class MagazineRackReplayFloorCore\s*\{.*?^    \}').Value )
  $( (MatchOne $hit '(?m)^        private readonly MagazineRackReplayFloorCore magazineRackReplay = [^;]+;').Value )
@@ -144,6 +145,7 @@ $members
     Check(!state&&!p.environmentState.replayingEnvironment,"other chest follows host request path");
     Console.WriteLine("PASS Stage 4.11–4.14: {0} C#5 product-slice checks",checks);
  }
+}
 }
 "@
 $type=Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru | Where-Object Name -eq 'EtgMultiplayerPlugin'

@@ -96,13 +96,11 @@ foreach ($unit in $plan.Keys) {
     if ($liveCount -ne $plan[$unit][1]) { throw "$unit live field count" }
     if ($unit -ceq 'ModNetworkHeartbeat') {
         # C4: reverse just these sites for the historical K6 comparison. Compile live sites below.
-        $corePlugin = Plugin (Source LocalPoseRefsCore)
-        $core = @($corePlugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'LocalPoseRefsCore' })
-        if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed') { throw 'C4 core' }
-        $projection.Add($core[0].ToString())
+        $core = Get-T3Member LocalPoseRefsCore LocalPoseRefsCore ''
+        if ($core.Modifiers.ToString() -cne 'internal sealed' -or $core.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw 'C4 core' }
         $decl = 'private readonly LocalPoseRefsCore localPoseRefs = new LocalPoseRefsCore();'
         $oldFetch = Get-K6LegacyFetch $old
-        $reverse = $current.Replace($decl, (@(Fields $core[0]).Source -join ([char]10 + '        ')))
+        $reverse = $current.Replace($decl, (@(Fields $core).Source -join ([char]10 + '        ')))
         $reverse = $reverse.Replace('tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);', $oldFetch.TrimEnd())
         $reverse = $reverse.Replace('localPoseRefs.ClipChanged(current, clips) || modNetworkHeartbeatTailState.localPosePilot != pilotPose',
             'localPoseClip != current || modNetworkHeartbeatTailState.localPosePilot != pilotPose || localPoseClips != clips')
@@ -226,7 +224,11 @@ function Members($unit,$list) {
 $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
     Source PlayerPoseBatchWire
+    Source LocalPoseRefsCore
     'namespace EtgMultiplayer {'
+    'class tk2dBaseSprite { public T GetComponent<T>() { return default(T); } }'
+    'class tk2dSpriteAnimator {}'
+    'class tk2dSpriteAnimationClip { public string name; }'
     'static class WireProtocol { public const byte Revision=255, MsgPlayerPoseBatch=10, ScopeFloor=2; public const uint Magic=0x4D475445; public const int CompatibilityRevision=410, MaxInnerPayload=1164; public static uint OriginKey(uint id) { return id; } }'
     'public class K6Probe {'
     $projection
@@ -286,9 +288,6 @@ $probe = @(
     void TickSectionEnd(int k, long t, long h) {}
     class CompatPickupWireMap {}
     uint LocalContentFingerprint() { prewarms++; return contentFingerprint; }
-    class tk2dBaseSprite { public T GetComponent<T>() { return default(T); } }
-    class tk2dSpriteAnimator {}
-    class tk2dSpriteAnimationClip { public string name; }
     int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips,string name) {
         for (int i=0; i<clips.Length; i++) if (clips[i].name == name) return i;
         return -1;

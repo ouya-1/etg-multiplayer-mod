@@ -87,6 +87,8 @@ public class tk2dSpriteAnimator : Component {
         plays++; CurrentClip=clip;
     }
 }
+$(Source MeduziIntroCore)
+
 public static class Plan916 {
     static Plan916Plugin fixture = new Plan916Plugin();
     public static void Run(){ fixture.Check(); }
@@ -107,7 +109,6 @@ public class Plan916Plugin {
     class EnemyChildPlayback { public static void Seek(tk2dSpriteAnimator a,int frame,bool fire){if(fire)throw new Exception();} }
     bool clientBossIntro, hosting=true;
     bool IsClient { get {return !hosting;} }
-    $(Part (Source MeduziIntroCore) 'private sealed class MeduziIntroCore' ([string][char]10+'    }'))
     $(Part $boss 'private readonly MeduziIntroCore' '// #236 C4')
     Dictionary<int,EnemyState> enemyStates = new Dictionary<int,EnemyState>();
     // Project the real replay storage and teardown; the count is fixture-only.

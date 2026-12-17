@@ -21,7 +21,7 @@ if ([regex]::Matches($pickups, '\bPlaySharedGroundKeyPickupChime\(').Count -ne 2
     throw 'Expected one chime helper and only the two ground-pickup call sites.'
 }
 $unit = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs'))
-$gate = [regex]::Matches($unit, '(?ms)^        private sealed class PickupOutcomeCapacityGateCore\s*\{.*?^        \}')
+$gate = [regex]::Matches($unit, '(?ms)^    internal sealed class PickupOutcomeCapacityGateCore\s*\{.*?^    \}')
 if ($gate.Count -ne 1) { throw 'Expected exactly one production capacity gate' }
 $production = @(
     foreach ($name in 'CommitHostPickup', 'FinishClientPickupOutcome', 'HandlePickupReject', 'RememberSharedKeyChimeClaim',
@@ -32,6 +32,8 @@ $production = @(
 $source = @"
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
+$unit
 public sealed class SharedGroundKeyChimeFixture
 {
     const byte MaxPeers = 3, MsgPickupRemove = 1;
@@ -133,7 +135,6 @@ $(Method $core 'TryCreditPickup')
     readonly HashSet<int> completedPickupGrants = new HashSet<int>(), pendingRecoveryPickupAcks = new HashSet<int>();
     readonly Guid participantId = Guid.NewGuid(), remote = Guid.NewGuid();
     bool SharedKeysActive = true, sharedKeyMirrorApplying, ready = true;
-    $($gate[0].Value)
     readonly PickupOutcomeCapacityGateCore pickupOutcomeCapacityGate = new PickupOutcomeCapacityGateCore();
     SharedGroundKeyChimeFixture() { pickupOutcomeCapacityGate.RememberFailedReclaim(); }
     bool localDowned = false, settlementPending = false, settlementFinalized = false;

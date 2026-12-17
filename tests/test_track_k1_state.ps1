@@ -65,6 +65,13 @@ foreach ($name in $cases.Keys) {
     # L3 already replaced three retained fields before M4's baseline.
     # Check the entire current partial verbatim before undoing just its L3 delta.
     if ($name -ceq 'StatusMorphKillSynergies') {
+        # The plugin still owns the one bleed cache. Undo only its declaration move and qualified call.
+        $cache = '        private static GameActorBleedEffect cachedStandardBleedTemplate;' + [char]10
+        $qualified = 'EtgMultiplayerClientBleedEffects.GetClientBleedRuntimeEffect(state.actor,' + [char]10 +
+            '                        EtgMultiplayerClientBleedEffects.ResolveStandardBleedTemplate(ref cachedStandardBleedTemplate))'
+        Assert-K1 ([regex]::Matches($source,[regex]::Escape($cache + '        private static GameActorCheeseEffect cachedStandardCheeseEffect;')).Count -eq 1) 'W1-11 plugin cache'
+        Assert-K1 ([regex]::Matches($source,[regex]::Escape($qualified)).Count -eq 1) 'W1-11 bleed call'
+        $source = $source.Replace($cache,'').Replace($qualified,'GetClientBleedRuntimeEffect(state.actor, ResolveStandardBleedTemplate())')
         $l3 = (git --no-optional-locks -C $root show "f505da08:$file") -join [char]10
         Assert-K1 ($LASTEXITCODE -eq 0 -and $source.TrimEnd() -ceq $l3.TrimEnd()) 'L3 partial changed'
         $decl = 'private readonly EtgMultiplayerBloodthirstAccumulatorCore bloodthirstAccumulator =' +

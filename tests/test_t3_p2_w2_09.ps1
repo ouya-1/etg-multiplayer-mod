@@ -108,7 +108,8 @@ $body = $announced.Body.Statements
 $start = @($body | Where-Object { (Tokens $_) -ceq 'AnnounceReceiptexisting;' })
 if ($start.Count -ne 1) { throw 'Missing admission boundary' }
 $tail = $body | Where-Object { $_.SpanStart -ge $start[0].SpanStart }
-$types = foreach ($unit in 'CoinRegistrationCore','CurrencyState','IncomeBaselineGateCore','CoinAnnounceCursorCore','PersonalCoinRules','Income') {
+$types = foreach ($unit in 'CoinRegistrationCore','CurrencyState','IncomeBaselineGateCore','CoinAnnounceCursorCore',
+    'CoinIncomeProgressCore','IncomeBaselinePersistenceCore','CoinAnnounceRingRules','PersonalCoinRules','Income') {
     Types $unit
 }
 $types += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WireSessionKey').Node
@@ -116,8 +117,19 @@ $members = foreach ($name in ('currencyState WorldCoin CoinFlight PendingIncomeC
     'AnnounceReceipt AnnounceWindow MetaClaimResend CoinRemoveResend HostRecentTeamMint HostRecentTeamMintCapacity CoinPhaseGrounded ' +
     'MaxActiveAnnounceWindow ResetIncomeState WorldCoinReset ClearWorldCoins').Split(' ')) { PluginMember Currency $name }
 $members += PluginMember CurrencyWorldView CreateCoinReplica
-$members += PluginMember SharedPickupSpawnScopeCore SharedPickupSpawnScopeCore
+$types += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SharedPickupSpawnScopeCore').Node
 $members += PluginMember Pickups spawningSharedPickup
+$members += PluginMember CoinNamespace CoinNamespaceInstallCore
+$members += PluginMember CoinNamespace coinNamespaceInstall
+$members += PluginMember CoinAttract CoinAttractSnapshotFrameCore
+$members += PluginMember CoinAttract coinAttractSnapshot
+$members += PluginMember CoinBaselineSnapshotStateCore coinBaselineSnapshots
+# This floor-reset fixture never decodes a snapshot. Keep its payload opaque, but
+# use the production storage declaration and the production release operation.
+$snapshot = 'EtgMultiplayer.EtgMultiplayerPlugin.CoinBaselineSnapshotStateCore'
+$pending = (Get-TestMember -Index $index -Id "F:$snapshot.pendingCoinSnapshot").Node
+$release = (Get-TestMember -Index $index -Id "M:$snapshot.ReleasePending").Node
+$members += "private sealed class CoinBaselineSnapshotStateCore { private sealed class PendingCoinSnapshot {} $pending $release }"
 
 $probe = @"
 using System;
@@ -169,9 +181,8 @@ public partial class EtgMultiplayerPlugin {
     readonly AnnounceWindow window = new AnnounceWindow();
     AnnounceReceipt reply;
     CurrencyPickup templateAsset;
-    bool hosting = true, replacingCoinNamespace, fold;
-    int hostFloorCounter, coinNamespace, installingCoinNamespace, coinAttractSnapshotFrame, groundLootTraceLines;
-    object pendingCoinSnapshot;
+    bool hosting = true, fold;
+    int hostFloorCounter, groundLootTraceLines;
     string groundLootTracePath, resetTrace;
     List<int> coinBaselineDeliveries = new List<int>();
     void WaitForIncomeRecoveryWrite() { resetTrace += "wait/"; }
@@ -279,7 +290,7 @@ public partial class EtgMultiplayerPlugin {
         Announce(2, new CurrencyPickup(), true);
         Announce(3, new CurrencyPickup { IsMetaCurrency = true });
         Expect(1, 4, 2, 2, "announce holds count attempts only");
-        Check(s.coinTerminalCapacityHolds == 4 && reply.Revision == 1 && !window.Active.ContainsKey(3)
+        Check(s.coinIncomeProgress.CoinTerminalCapacityHolds == 4 && reply.Revision == 1 && !window.Active.ContainsKey(3)
             && s.incomeLedger.NextSourceEventId == 1 && s.worldCoins.Count == 0, "no id, event or insertion on hold");
         s.coinTerminals.Clear();
         Announce(3, new CurrencyPickup { IsMetaCurrency = true });

@@ -51,7 +51,9 @@ function Wire($name, $fields = 'Message', $file = $name) {
 }
 
 function Dependencies {
-    'using System.Diagnostics; using System.Net.Sockets; namespace EtgMultiplayer {'
+    'using System.Diagnostics; using System.Net.Sockets;'
+    if (!$revision -or !$oldLayout) { Unit ReceiveLatencyCore }
+    'namespace EtgMultiplayer {'
     Wire WireProtocol 'MsgWorldEnvelope MsgEnemyTransmogrify DatagramBudget EnvelopeSize' Protocol
     Wire ProjectileReflectionDeliveryWire PacketKind ProjectileReflectionDelivery
     Wire DeathStreamWire MsgEnemyDeath
@@ -80,7 +82,6 @@ function Dependencies {
     if ($revision -and $oldLayout) {
         Members Profiler 'perfSlowReceiveFrames perfWorstHandlerMs perfWorstHandlerType'
     } else {
-        Members ReceiveLatencyCore ReceiveLatencyCore
         Members Profiler receiveLatencyCore
     }
     Members ModNetworkHeartbeat ('TransportKind activeTransportKind activeTransport boundReceiveTransport ' +

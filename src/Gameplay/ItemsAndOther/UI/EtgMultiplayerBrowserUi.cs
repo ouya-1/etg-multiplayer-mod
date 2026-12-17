@@ -214,31 +214,31 @@ namespace EtgMultiplayer
         {
             // width 是顶栏扣除固定像素角标后的安全右界；卡片与筛选行使用整页宽度。
             LobbyPlace(networkSteamCreateButton, width - 366,
-                LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);
+                LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);
             LobbyActionStyle(networkSteamCreateButton, LobbyButtonKind.Secondary, "browser_create", true);
-            float right = page.Width - LobbyMargin;
-            LobbyPlace(browserControls.Search, LobbyMargin, 158, right - LobbyMargin - 844, LobbyRow, s);
-            browserControls.Search.TextScale = LobbyTextScale(18f, browserControls.Search.Font.FontSize, LobbyPixelsPerUnit(browserControls.Search));
+            float right = page.Width - LobbyMetrics.LobbyMargin;
+            LobbyPlace(browserControls.Search, LobbyMetrics.LobbyMargin, 158, right - LobbyMetrics.LobbyMargin - 844, LobbyMetrics.LobbyRow, s);
+            browserControls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, browserControls.Search.Font.FontSize, LobbyPixelsPerUnit(browserControls.Search));
             browserControls.Search.Padding = new RectOffset(Mathf.RoundToInt(44f * s), 12, 6, 4);
             LobbySyncRing(menuSearchRing, browserControls.Search, s);
-            LobbyPlace(browserControls.SearchIcon, LobbyMargin + 10, 168, 24, 24, s);
-            LobbyPlace(browserControls.Joinable, right - 828, 158, 208, LobbyRow, s);
-            LobbyPlace(browserControls.Compatible, right - 604, 158, 228, LobbyRow, s);
-            LobbyPlace(browserControls.Distance, right - 360, 158, 188, LobbyRow, s);
-            LobbyPlace(networkSteamBrowseButton, right - 156, 158, 156, LobbyRow, s);
+            LobbyPlace(browserControls.SearchIcon, LobbyMetrics.LobbyMargin + 10, 168, 24, 24, s);
+            LobbyPlace(browserControls.Joinable, right - 828, 158, 208, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(browserControls.Compatible, right - 604, 158, 228, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(browserControls.Distance, right - 360, 158, 188, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(networkSteamBrowseButton, right - 156, 158, 156, LobbyMetrics.LobbyRow, s);
             SetLobbyCheck(browserControls.Joinable, directoryOnlyJoinable ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                 MenuText("Joinable", "仅可加入"), true);
             SetLobbyCheck(browserControls.Compatible, directoryOnlyCompatible ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                 MenuText("Compatible", "仅兼容"), true);
             LobbyActionStyle(browserControls.Distance, LobbyButtonKind.Secondary);
             LobbyActionStyle(networkSteamBrowseButton, LobbyButtonKind.Secondary, "browser_refresh", true);
-            LobbyPlace(networkSteamStatus, LobbyMargin, 208, page.Width - 2 * LobbyMargin, 26, s);
+            LobbyPlace(networkSteamStatus, LobbyMetrics.LobbyMargin, 208, page.Width - 2 * LobbyMetrics.LobbyMargin, 26, s);
             LobbyLabelStyle(networkSteamStatus, 15);
             networkSteamStatus.Color = LobbyMuted;
 
             const float top = 238f;
-            float left = LobbyMargin + LobbyGap, listWidth = page.LeftWidth - 2 * LobbyGap;
-            LobbyPlaceFrame(menuListFrame, LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
+            float left = LobbyMetrics.LobbyMargin + LobbyMetrics.LobbyGap, listWidth = page.LeftWidth - 2 * LobbyMetrics.LobbyGap;
+            LobbyPlaceFrame(menuListFrame, LobbyMetrics.LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
             LobbyPlaceFrame(menuDetailFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
             LobbyPlaceRaw(menuHeaderRule, left * s, (top + 38) * s, listWidth * s, LobbyLine(s));
             for (int col = 0; col < browserUiDisplayState.browserColumnTitles.Length; col++)
@@ -254,7 +254,7 @@ namespace EtgMultiplayer
                     float y = top + 44 + 54 * row;
                     if (col == 0)
                     {
-                        LobbyPlace(networkSteamRoomRows[row], left, y, listWidth, LobbyAction, s);
+                        LobbyPlace(networkSteamRoomRows[row], left, y, listWidth, LobbyMetrics.LobbyAction, s);
                         LobbyActionStyle(networkSteamRoomRows[row], LobbyButtonKind.Row);
                         LobbyPlace(browserUiDisplayState.browserRowLines[row], left, y + 51, listWidth, 1, s);
                         LobbyPlace(browserControls.IconAt(row), left + 6, y + 14, 20, 20, s);
@@ -272,27 +272,27 @@ namespace EtgMultiplayer
             }
             bool repair = steamAvailabilityReason == SteamGameBridge.InstallFailure;
             LobbyPlace(browserControls.StateIcon, left + listWidth / 2 - 44, top + 86, 88, 88, s);
-            LobbyPlace(browserUiDisplayState.browserEmptyLabel, left + LobbyGap, top + (repair ? 58 : 192), listWidth - 2 * LobbyGap,
+            LobbyPlace(browserUiDisplayState.browserEmptyLabel, left + LobbyMetrics.LobbyGap, top + (repair ? 58 : 192), listWidth - 2 * LobbyMetrics.LobbyGap,
                 repair ? 232 : 60, s);
             LobbyLabelStyle(browserUiDisplayState.browserEmptyLabel, repair ? 18 : 20);
             browserUiDisplayState.browserEmptyLabel.WordWrap = repair;
             browserUiDisplayState.browserEmptyLabel.Color = !string.IsNullOrEmpty(directoryError) ? LobbyCoral : LobbyMuted;
 
-            float pagerY = page.Bottom - LobbyGap - LobbyRow;
+            float pagerY = page.Bottom - LobbyMetrics.LobbyGap - LobbyMetrics.LobbyRow;
             LobbyPlace(browserUiDisplayState.browserPageLabel, left, pagerY + 10, listWidth - 148, 24, s);
             LobbyLabelStyle(browserUiDisplayState.browserPageLabel, 16);
             browserUiDisplayState.browserPageLabel.Color = LobbyMuted;
-            LobbyPlace(browserControls.Previous, left + listWidth - 128, pagerY, 56, LobbyRow, s);
-            LobbyPlace(browserControls.Next, left + listWidth - 56, pagerY, 56, LobbyRow, s);
+            LobbyPlace(browserControls.Previous, left + listWidth - 128, pagerY, 56, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(browserControls.Next, left + listWidth - 56, pagerY, 56, LobbyMetrics.LobbyRow, s);
             LobbyActionStyle(browserControls.Previous, LobbyButtonKind.Secondary);
             LobbyActionStyle(browserControls.Next, LobbyButtonKind.Secondary);
 
-            float detailX = page.RightX + LobbyGap, detailWidth = page.RightWidth - 2 * LobbyGap;
-            LobbyPlace(menuGate, detailX, top + LobbyGap, 64, 64, s);
+            float detailX = page.RightX + LobbyMetrics.LobbyGap, detailWidth = page.RightWidth - 2 * LobbyMetrics.LobbyGap;
+            LobbyPlace(menuGate, detailX, top + LobbyMetrics.LobbyGap, 64, 64, s);
             LobbyPlace(browserUiDisplayState.browserDetailTitle, detailX + 80, top + 32, detailWidth - 80, 32, s);
             LobbyHeading(browserUiDisplayState.browserDetailTitle, 22);
             float detailsY = top + 96;
-            LobbyPlace(browserControls.Details, detailX, detailsY, detailWidth, page.Bottom - LobbyGap - detailsY, s);
+            LobbyPlace(browserControls.Details, detailX, detailsY, detailWidth, page.Bottom - LobbyMetrics.LobbyGap - detailsY, s);
             LobbyLabelStyle(browserControls.Details, 18);
             browserControls.Details.WordWrap = true;
         }

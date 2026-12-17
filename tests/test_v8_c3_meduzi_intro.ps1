@@ -28,7 +28,8 @@ $src=@{}
 $nodes=@{}
 foreach ($path in $boss,$body,$lease) {
     $src[$path]=(Get-Content -Raw -LiteralPath "$root/$path").Replace([string][char]13,'').TrimEnd()
-    $nodes[$path]=Plugin (Parse $src[$path])
+    if ($path -ceq $lease) { $nodes[$path]=Get-MeduziIntroLease $src[$path] $opt }
+    else { $nodes[$path]=Plugin (Parse $src[$path]) }
 }
 # Compare full consumers against the frozen revision, allowing only the exact C3
 # edits. This also pins the Unity comparisons, AI disable, mute, Stop and finally.
@@ -61,9 +62,18 @@ foreach ($path in $boss,$body) {
     $expected=$expected.Replace('clientMeduziIntroStarted','meduziIntroCore.Started')
     if ($comparison -cne $expected) { throw "Unexpected change: $path" }
 }
-$core=$nodes[$lease].Members[0]
-if ($nodes[$lease].Members.Count -ne 1 -or $core.Identifier.ValueText -cne 'MeduziIntroCore' -or
-    $core.Modifiers.ToString() -cne 'private sealed' -or $core.Members.Count -ne 8 -or
+$core=$nodes[$lease]
+# Freeze every member, including write order and initializers, against the last nested version.
+$oldLease=git --no-lazy-fetch -C $root show "d8c6f3fe46ab721f47dd7dc696bab1e705dba400:$lease"
+if ($LASTEXITCODE) { throw 'Missing pre-exit C3 baseline' }
+$previous=(Plugin (Parse ($oldLease -join [char]10))).Members[0]
+if ($previous.Identifier.ValueText -cne 'MeduziIntroCore' -or $previous.Modifiers.ToString() -cne 'private sealed' -or
+    $previous.Members.Count -ne 8 -or $core.Members.Count -ne $previous.Members.Count) { throw 'C3 baseline shape' }
+for ($i=0;$i -lt $core.Members.Count;$i++) {
+    if (($core.Members[$i].DescendantTokens().Text -join [char]10) -cne
+        ($previous.Members[$i].DescendantTokens().Text -join [char]10)) { throw "Changed C3 lease member $i" }
+}
+if ($core.Members.Count -ne 8 -or
     ($core.Members[0..2] | ForEach-Object { $_.ToString() }) -join ' ' -cne 'private bool started; private AIActor actor; private int id;' -or
     $core.Members[3].ToString() -cne 'internal bool Started { get { return started; } }' -or
     $core.Members[4].ToString() -cne 'internal AIActor Actor { get { return actor; } }') { throw 'Core storage/API' }
@@ -110,10 +120,9 @@ $members=foreach ($path in $boss,$body) {
 $code=@"
 using System;
 using System.Collections.Generic;
-public class IntroFixture {
-    $($core.ToString())
-    $($holder[0].ToString())
-    $($members -join [char]10)
+using EtgMultiplayer;
+$($src[$lease])
+
     class AIActor {
         public AIAnimator aiAnimator=new AIAnimator();
         public tk2dSpriteAnimator spriteAnimator=new tk2dSpriteAnimator();
@@ -142,6 +151,9 @@ public class IntroFixture {
             plays++; CurrentClip=clip;
         }
     }
+public class IntroFixture {
+    $($holder[0].ToString())
+    $($members -join [char]10)
     class Mathf { public static int Clamp(int x,int a,int b){return Math.Min(b,Math.Max(a,x));} }
     class EnemyChildPlayback { public static void Seek(tk2dSpriteAnimator root,int frame,bool fire){} }
     class OtherReplay { public void Drop(int id){} }

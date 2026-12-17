@@ -2,10 +2,9 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class EtgMultiplayerClientBleedEffects
     {
         private const string ClientBleedRuntimeIdentifier = "etgmp_client_bleed";
-        private static GameActorBleedEffect cachedStandardBleedTemplate;
 
         private static bool IsValidStandardBleedTemplate(GameActorBleedEffect template)
         {
@@ -13,7 +12,7 @@ namespace EtgMultiplayer
                 && template.vfxExplosion.GetComponent<HammerOfDawnController>() == null;
         }
 
-        private static GameActorBleedEffect GetClientBleedRuntimeEffect(GameActor actor, GameActorBleedEffect template)
+        internal static GameActorBleedEffect GetClientBleedRuntimeEffect(GameActor actor, GameActorBleedEffect template)
         {
             if (template == null || template.vfxChargingReticle == null || template.vfxExplosion == null) return null;
             // Native accumulation calls the incoming effect, while ticks/removal use the stored effect.
@@ -45,7 +44,7 @@ namespace EtgMultiplayer
             };
         }
 
-        private static GameActorBleedEffect ResolveStandardBleedTemplate()
+        internal static GameActorBleedEffect ResolveStandardBleedTemplate(ref GameActorBleedEffect cachedStandardBleedTemplate)
         {
             if (cachedStandardBleedTemplate != null && cachedStandardBleedTemplate.vfxChargingReticle != null
                 && cachedStandardBleedTemplate.vfxExplosion != null) return cachedStandardBleedTemplate;

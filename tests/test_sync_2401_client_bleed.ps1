@@ -29,17 +29,24 @@ function Member([string]$src, [string]$name) {
 $mastery = @(
     Read-Source 'EtgMultiplayerMasteryHiddenFloor.cs'
     Read-Source 'EtgMultiplayerClientBleed.cs'
-    Read-Source 'EtgMultiplayerClientBleedEffects.cs'
     Read-Source 'EtgMultiplayerStatusMorphKillSynergies.cs'
 ) -join [Environment]::NewLine
 $environment = (Read-Source 'EtgMultiplayerEnvironment.cs') + [Environment]::NewLine +
     (Read-Source 'EtgMultiplayerEnvironmentRequests.cs')
 $ledger = Plain (Resolve-EtgmSrc 'EtgMultiplayerTransactionLedger.cs')
+$effects = Plain (Resolve-EtgmSrc 'EtgMultiplayerClientBleedEffects.cs')
 $protocol = Read-Source 'EtgMultiplayerProtocol.cs'
+if ($protocol -notmatch 'public const byte Revision\s*=\s*255;') { throw 'Expected wire revision 255' }
 if ($protocol -notmatch 'CompatibilityRevision\s*=\s*410;') { throw 'Expected working compatibility 410' }
 $batch = [regex]::Match($mastery, '(?m)^        private const float ClientBleedBatchSeconds[\s\S]*?^        private readonly Queue<long> clientBleedSentinels[^\r\n]*')
-$statusFields = [regex]::Matches($mastery, '(?m)^        private (?:const byte Client(?:Bleed|Cheese)StatusTrapAction|const string ClientBleedRuntimeIdentifier|static GameActor(?:Bleed|Cheese)Effect cachedStandard(?:BleedTemplate|CheeseEffect))\b[^;\r\n]*;')
-if ($statusFields.Count -ne 5) { throw 'Missing product status fields' }
+$statusFields = [regex]::Matches($mastery, '(?m)^        private (?:const byte Client(?:Bleed|Cheese)StatusTrapAction|static GameActor(?:Bleed|Cheese)Effect cachedStandard(?:BleedTemplate|CheeseEffect))\b[^;\r\n]*;')
+if ($statusFields.Count -ne 4) { throw 'Missing plugin status fields' }
+$effectsSource = [IO.File]::ReadAllText($effects)
+if ($effectsSource -cnotmatch '(?m)^    internal static class EtgMultiplayerClientBleedEffects\s*\{' -or
+    $effectsSource -cnotmatch '(?m)^        private const string ClientBleedRuntimeIdentifier = "etgmp_client_bleed";\r?$' -or
+    $effectsSource -match 'partial\s+class\s+EtgMultiplayerPlugin|static\s+GameActorBleedEffect\s+cachedStandardBleedTemplate\s*;') {
+    throw 'Expected the standalone bleed helper and plugin-owned cache'
+}
 if (!$batch.Success) { throw 'Missing production batch fields' }
 $constants = [regex]::Matches($environment, '(?m)^[\t ]*private const (?:byte|int) (?:EnvironmentPacketSize|EnvironmentFlipDirectionOffset|MsgEnvironmentState|EnvironmentTrapRequest|EnvironmentTrap) = [^;]+;')
 if ($constants.Count -ne 5) { throw 'Missing environment transport constants' }
@@ -47,6 +54,8 @@ $code = @(
 @'
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
+namespace UnityEngine { }
 public struct Vector2 {
     public float x,y;
     public Vector2(float x,float y) { this.x=x;this.y=y; }
@@ -173,13 +182,11 @@ $statusFields | ForEach-Object { $_.Value }
 (Member $mastery 'TickClientBleed')
 (Member $mastery 'FlushClientBleed')
 (Member $mastery 'TryReadClientBleed')
-(Member $mastery 'IsValidStandardBleedTemplate')
-(Member $mastery 'GetClientBleedRuntimeEffect')
-(Member $mastery 'ResolveStandardBleedTemplate')
 (Member $mastery 'ResolveStandardCheeseEffect')
 (Member $mastery 'ApplyClientBleedCheeseStatusTrapPrefix')
 (Member $environment 'BuildEnvironmentTrapRequestPacket')
 @'
+    private const string ExpectedBleedId = "etgmp_client_bleed";
     private static void Check(bool ok,string label) { if(!ok) throw new Exception(label); }
     private static bool Find(List<byte[]> rows,int id,ushort gun,float amount,float applied) {
         foreach (byte[] p in rows) {
@@ -294,8 +301,8 @@ $statusFields | ForEach-Object { $_.Value }
         native.vfxChargingReticle = new GameObject();
         ApplyClientBleedCheeseStatusTrapPrefix(h,12,1,2,peer,hit,ClientBleedStatusTrapAction);
         ApplyClientBleedCheeseStatusTrapPrefix(h,13,1,3,peer,hit,ClientBleedStatusTrapAction);
-        var av=(GameActorBleedEffect)a.GetEffect(ClientBleedRuntimeIdentifier);
-        var bv=(GameActorBleedEffect)b.GetEffect(ClientBleedRuntimeIdentifier);
+        var av=(GameActorBleedEffect)a.GetEffect(ExpectedBleedId);
+        var bv=(GameActorBleedEffect)b.GetEffect(ExpectedBleedId);
         Check(h.lastAck == EnvironmentAckApplied && cachedStandardBleedTemplate == native && av != native
             && bv != native && av != bv && av.ReticleState == 0 && bv.ReticleState == 0
             && av.vfxChargingReticle == native.vfxChargingReticle && av.vfxExplosion == native.vfxExplosion
@@ -303,7 +310,7 @@ $statusFields | ForEach-Object { $_.Value }
             "same prefab configuration, independent target runtime and reticle state");
         av.ReticleState = 7;
         ApplyClientBleedCheeseStatusTrapPrefix(h,12,1,4,peer,hit,ClientBleedStatusTrapAction);
-        Check(a.GetEffect(ClientBleedRuntimeIdentifier) == av && b.GetEffect(ClientBleedRuntimeIdentifier) == bv
+        Check(a.GetEffect(ExpectedBleedId) == av && b.GetEffect(ExpectedBleedId) == bv
             && bv.ReticleState == 0 && a.GetEffect("native") == native && native.ReticleState == 4,
             "repeat shares only the same target's remote runtime, native unchanged");
         int before=a.BleedCalls;
@@ -313,7 +320,7 @@ $statusFields | ForEach-Object { $_.Value }
         Check(!object.ReferenceEquals(av.vfxChargingReticle,null) && av.vfxChargingReticle==null,
             "mock Unity destroyed object");
         ApplyClientBleedCheeseStatusTrapPrefix(h,12,1,7,peer,hit,ClientBleedStatusTrapAction);
-        Check(h.lastAck==EnvironmentAckUnknown && a.BleedCalls==before && a.GetEffect(ClientBleedRuntimeIdentifier)==av
+        Check(h.lastAck==EnvironmentAckUnknown && a.BleedCalls==before && a.GetEffect(ExpectedBleedId)==av
             && cachedStandardBleedTemplate==native && native.vfxChargingReticle!=null,"invalid active reticle never reapplied");
         av.vfxChargingReticle=null;
         ApplyClientBleedCheeseStatusTrapPrefix(h,12,1,8,peer,hit,ClientBleedStatusTrapAction);
@@ -327,16 +334,16 @@ $statusFields | ForEach-Object { $_.Value }
         var tiered = new Gun {RawSourceVolley=raw,CurrentStrengthTier=4};
         db.Objects=new List<object> {tiered,gun};
         cachedStandardBleedTemplate=null;
-        Check(ResolveStandardBleedTemplate()==variant,"raw volley nonzero clone-source tier");
+        Check(EtgMultiplayerClientBleedEffects.ResolveStandardBleedTemplate(ref cachedStandardBleedTemplate)==variant,"raw volley nonzero clone-source tier");
         tiered.ModifiedVolley=new ProjectileVolleyData {projectiles=new List<ProjectileModule> {gun.singleModule}};
         cachedStandardBleedTemplate=null;
-        Check(ResolveStandardBleedTemplate()==native,"effective modified volley overrides raw source");
+        Check(EtgMultiplayerClientBleedEffects.ResolveStandardBleedTemplate(ref cachedStandardBleedTemplate)==native,"effective modified volley overrides raw source");
         tiered.ModifiedVolley=new ProjectileVolleyData();
         cachedStandardBleedTemplate=null;
-        Check(ResolveStandardBleedTemplate()==native,"empty effective volley is skipped before valid single module");
+        Check(EtgMultiplayerClientBleedEffects.ResolveStandardBleedTemplate(ref cachedStandardBleedTemplate)==native,"empty effective volley is skipped before valid single module");
         ApplyClientBleedCheeseStatusTrapPrefix(h,12,1,5,peer,new Vector2(0,0),ClientCheeseStatusTrapAction);
         Check(ClientCheeseStatusTrapAction == 0xB8 && h.lastAck == EnvironmentAckApplied && a.CheeseCalls == 1
-            && b.CheeseCalls == 0 && a.GetEffect(ClientBleedRuntimeIdentifier) == av && av.ReticleState == 7,
+            && b.CheeseCalls == 0 && a.GetEffect(ExpectedBleedId) == av && av.ReticleState == 7,
             "0xB8 cheese stays independent of bleed");
         Console.WriteLine("PASS #2401: sentinel retry/reset, rounding, clone isolation, destroyed reticle, safe volleys, cheese, wire, ledger");
         return 0;
@@ -354,7 +361,7 @@ try {
     $file = Join-Path $dir 'fixture.cs'; $exe = Join-Path $dir 'fixture.exe'
     [IO.File]::WriteAllLines($file, [string[]]$code, [Text.UTF8Encoding]::new($false))
     $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319'
-    & (Join-Path $fw 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /codepage:65001 "/r:$fw\System.dll" "/out:$exe" $file $ledger
+    & (Join-Path $fw 'csc.exe') /nologo /noconfig /utf8output /langversion:5 /codepage:65001 "/r:$fw\System.dll" "/out:$exe" $file $ledger $effects
     $compileExit = $LASTEXITCODE
     "Framework csc /langversion:5 exit=$compileExit"
     if ($compileExit) { throw "Compiler exit $compileExit" }

@@ -46,11 +46,10 @@ function Pump-Members($first, $last = $first) {
 $cs = @(
     'using System; using System.Collections.Generic; using System.Net.Sockets;'
     (Read-Unit TransportPolicy)
+    (Read-Unit ReceiveLatencyCore)
     'namespace EtgMultiplayer {'
     (Slice (Read-Unit Transport) 'public enum TransportState' 'public struct TransportSendPolicy')
     'public class Regression2363 {'
-    ([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit ReceiveLatencyCore), $options).
-        GetRoot().Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'ReceiveLatencyCore' }).ToString()
     'readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();'
     (Pump-Members MaxDatagramsPerFrame currentDatagramQueueDelay)
     (Pump-Members PendingDatagramDelayCore)

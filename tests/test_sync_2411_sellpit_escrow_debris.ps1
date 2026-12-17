@@ -13,7 +13,7 @@ function Read-Method([string]$signature) {
 }
 
 $capacity = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPickupOutcomeCapacityGateCore.cs') -Raw
-$core = [regex]::Matches($capacity, '(?ms)^        private sealed class PickupOutcomeCapacityGateCore\s*\{.*?^        \}')
+$core = [regex]::Matches($capacity, '(?ms)^    internal sealed class PickupOutcomeCapacityGateCore\s*\{.*?^    \}')
 if ($core.Count -ne 1) { throw 'Expected exactly one product pickup capacity gate' }
 $identities = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerPickupGrantAndIdentityCore.cs') -Raw
 $identities = $identities.Substring($identities.IndexOf('namespace EtgMultiplayer',[StringComparison]::Ordinal))
@@ -32,6 +32,7 @@ if ($destroy.Contains('GetComponentInParent')) { throw 'Do not rediscover an ina
 $code = @'
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
 public class SellPit2411 {
     class Transform {
         public Transform parent;
@@ -95,7 +96,7 @@ public class SellPit2411 {
     void ClearPickupState(){}
     void ClearPickupAcquisitions(){}
     void ResetPersonalLootRunHistory(){}
-'@ + $core[0].Value + $ack + $destroy + $reset + @'
+'@ + $ack + $destroy + $reset + @'
     void RunCase(string scenario) {
         var pending=new PendingDrop();
         pendingDrops[1]=pending;
@@ -154,6 +155,6 @@ public class SellPit2411 {
     }
 }
 '@
-Add-Type -TypeDefinition ($code + [Environment]::NewLine + $identities) -Language CSharp -CompilerOptions '/langversion:5'
+Add-Type -TypeDefinition (($code,$capacity,$identities) -join [Environment]::NewLine) -Language CSharp -CompilerOptions '/langversion:5'
 [SellPit2411]::Run()
 'PASS: 3 source contracts; 6 ACK cases and 3 session-reset cases (inactive ancestor, moved, reclaimed)'

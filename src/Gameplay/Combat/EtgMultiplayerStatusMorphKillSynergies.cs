@@ -274,6 +274,7 @@ namespace EtgMultiplayer
             }
         }
 
+        private static GameActorBleedEffect cachedStandardBleedTemplate;
         private static GameActorCheeseEffect cachedStandardCheeseEffect;
 
         private static GameActorCheeseEffect ResolveStandardCheeseEffect()
@@ -318,7 +319,8 @@ namespace EtgMultiplayer
                 GameActorBleedEffect effect;
                 // The gun ID is a hint, not host evidence of the peer's source.
                 if (!TryReadClientBleed(position, out amount)
-                    || (effect = GetClientBleedRuntimeEffect(state.actor, ResolveStandardBleedTemplate())) == null)
+                    || (effect = EtgMultiplayerClientBleedEffects.GetClientBleedRuntimeEffect(state.actor,
+                        EtgMultiplayerClientBleedEffects.ResolveStandardBleedTemplate(ref cachedStandardBleedTemplate))) == null)
                 {
                     __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                     return false;

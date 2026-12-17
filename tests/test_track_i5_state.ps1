@@ -106,7 +106,15 @@ foreach ($name in $cases.Keys) {
     if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs in src, found $($found.Count)" }
     $src=[IO.File]::ReadAllText($found[0].FullName)
     $live=ParsePlugin $src
-    $new=ParsePlugin (Project-PriorOwners $repo $found[0].FullName $src)
+    $priorOwners = $src
+    if ($name -ceq 'BrowserUi') {
+        # Only the reviewed namespace qualification is reversible. All identifiers,
+        # arguments, bodies and their order still face the frozen I5 comparison.
+        $metric = '\b(Lobby(?:TopActionY|ScreenScale|TextScale|Margin|Gap|Row|Action))\b'
+        if ([regex]::IsMatch($src, '(?<!LobbyMetrics\.)' + $metric)) { throw 'BrowserUi metric not owned by LobbyMetrics' }
+        $priorOwners = [regex]::Replace($src, '\bLobbyMetrics\.' + $metric, '$1')
+    }
+    $new=ParsePlugin (Project-PriorOwners $repo $found[0].FullName $priorOwners)
     if($name -ceq 'FoyerBossRush'){
         $core=$live.Members | Where-Object {$_.Identifier.Text -ceq 'FoyerRushPlatformCore'}
         $owner=$live.Members | Where-Object {$_.Kind() -eq 'FieldDeclaration' -and $_.Declaration.Type.ToString() -ceq 'FoyerRushPlatformCore'}

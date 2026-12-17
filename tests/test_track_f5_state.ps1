@@ -17,11 +17,14 @@ $classes=@('ProfilerState','AllocRecorderState','AllocAttributionState')
 $holders=@('profilerState','allocRecorderState','allocAttributionState')
 $expected=@(46,39,22)
 $options=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-function Parse-Plugin($text){
+function Parse-Unit($text){
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text,$options)
     $errors=@($tree.GetDiagnostics() | Where-Object Severity -eq Error)
     if($errors.Count){throw ($errors -join '; ')}
-    $tree.GetRoot().DescendantNodes() | Where-Object {
+    $tree.GetRoot()
+}
+function Parse-Plugin($text){
+    (Parse-Unit $text).DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
         $_.Identifier.Text -eq 'EtgMultiplayerPlugin'
     }
@@ -52,9 +55,12 @@ for($i=0;$i -lt 3;$i++){
     $c=$classes[$i]; $h=$holders[$i]
     if($c -ceq 'ProfilerState'){
         # Undo only Q7 for the historical F5 comparison. Probe still compiles the live members.
-        $unit=Parse-Plugin (Read-CurrentSource 'EtgMultiplayerReceiveLatencyCore.cs')
-        $core=@($unit.Members|Where-Object {$_.Identifier.Text -ceq 'ReceiveLatencyCore'})
-        if($unit.Members.Count -ne 1 -or $core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed'){throw 'Q7 core'}
+        $unit=Parse-Unit (Read-CurrentSource 'EtgMultiplayerReceiveLatencyCore.cs')
+        $ns=$unit.Members[0]
+        $core=@($ns.Members|Where-Object {$_.Identifier.Text -ceq 'ReceiveLatencyCore'})
+        if($unit.Members.Count -ne 1 -or $ns -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+           $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1 -or
+           $core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'internal sealed'){throw 'Q7 core'}
         $storage=@($core[0].Members|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]})
         $reset=@($core[0].Members|Where-Object {$_.Identifier.Text -ceq 'Reset'})
         $owner='private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();'

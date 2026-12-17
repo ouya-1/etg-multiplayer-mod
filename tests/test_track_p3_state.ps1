@@ -111,6 +111,21 @@ function Get-PrePhase2BossSource([string]$source,[string]$repo,[object]$options)
     }
     $source
 }
+# C3's lease must be a single namespace-level helper, never a nested plugin type.
+function Get-MeduziIntroLease([string]$source,[object]$options) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
+    foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
+    $members = $tree.GetRoot().Members
+    $ns = $members[0]
+    if ($members.Count -ne 1 -or $ns -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+        $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1) { throw 'C3 namespace' }
+    $core = $ns.Members[0]
+    if ($core -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+        $core.Identifier.ValueText -cne 'MeduziIntroCore' -or $core.Modifiers.ToString() -cne 'internal sealed') {
+        throw 'C3 namespace-level lease'
+    }
+    $core
+}
 if ($BossProjectionOnly) { return }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -151,8 +166,8 @@ foreach ($case in @(@('EnemyStatus',19,7,35,'ResetEnemyStatusState'),@('MimicBea
         $intro = @($b.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'meduziIntroCore' })
         if ($right.Count -ne 50 -or $intro.Count -ne 1 -or
             $intro[0].ToString() -cne 'private readonly MeduziIntroCore meduziIntroCore = new MeduziIntroCore();') { throw 'C3 owner' }
-        $c3 = Plugin (Get-Content -Raw "$root/src/Gameplay/Combat/EtgMultiplayerMeduziIntroCore.cs")
-        $slots = Fields ($c3.Members | Where-Object { $_.Identifier.ValueText -ceq 'MeduziIntroCore' })
+        $c3 = Get-MeduziIntroLease (Get-Content -Raw "$root/src/Gameplay/Combat/EtgMultiplayerMeduziIntroCore.cs") $opt
+        $slots = Fields $c3
         if ($slots.Count -ne 3 -or $slots.started -cne 'bool started' -or $slots.actor -cne 'AIActor actor' -or
             $slots.id -cne 'int id') { throw 'C3 slots' }
         $right.Remove('meduziIntroCore')

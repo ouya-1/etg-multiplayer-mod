@@ -3,31 +3,15 @@ using UnityEngine;
 namespace EtgMultiplayer
 {
     // dfGUI 用设计坐标；时钟与版本角标在 IMGUI 层按屏幕像素绘制。
-    public partial class EtgMultiplayerPlugin
+    internal static class LobbyMetrics
     {
-        private const float LobbyMargin = 32f, LobbyGap = 16f;
-        private const float LobbyRow = 44f, LobbyAction = 48f;
-        private const float LobbyHeader = 90f, LobbyFooter = 86f;
-        private const float LobbyMaxRailShare = 0.42f;
-
-        // 共用 2:1 双栏和底栏，宽屏把多余空间按比例分给两张卡片。
-        private struct LobbyLayout
-        {
-            public readonly float Width, Height, LeftWidth, RightX, RightWidth, Bottom, FooterY;
-            public LobbyLayout(float width, float height)
-            {
-                Width = width;
-                Height = height;
-                RightWidth = (width - 2 * LobbyMargin - LobbyGap) / 3f;
-                LeftWidth = RightWidth * 2;
-                RightX = LobbyMargin + LeftWidth + LobbyGap;
-                Bottom = height - LobbyFooter - LobbyGap;
-                FooterY = height - (LobbyFooter + LobbyAction) / 2;
-            }
-        }
+        internal const float LobbyMargin = 32f, LobbyGap = 16f;
+        internal const float LobbyRow = 44f, LobbyAction = 48f;
+        internal const float LobbyHeader = 90f, LobbyFooter = 86f;
+        internal const float LobbyMaxRailShare = 0.42f;
 
         // 右侧留出整个版本串和时钟；标签首帧还没测量，先留 340 屏幕像素。
-        private static float LobbyHeaderRight(float width, float screenScale, float badgeWidth)
+        internal static float LobbyHeaderRight(float width, float screenScale, float badgeWidth)
         {
             float rail = Mathf.Max(340f, badgeWidth + 12f) / Mathf.Max(0.25f, screenScale);
             return width - Mathf.Min(width * LobbyMaxRailShare, rail);
@@ -67,6 +51,22 @@ namespace EtgMultiplayer
             float right = designWidth - 336f;
             return new Rect(left * screenScale, (designHeight - 86f) * screenScale,
                 Mathf.Max(0f, right - left) * screenScale, 86f * screenScale);
+        }
+    }
+
+    // 共用 2:1 双栏和底栏，宽屏把多余空间按比例分给两张卡片。
+    internal struct LobbyLayout
+    {
+        public readonly float Width, Height, LeftWidth, RightX, RightWidth, Bottom, FooterY;
+        public LobbyLayout(float width, float height)
+        {
+            Width = width;
+            Height = height;
+            RightWidth = (width - 2 * LobbyMetrics.LobbyMargin - LobbyMetrics.LobbyGap) / 3f;
+            LeftWidth = RightWidth * 2;
+            RightX = LobbyMetrics.LobbyMargin + LeftWidth + LobbyMetrics.LobbyGap;
+            Bottom = height - LobbyMetrics.LobbyFooter - LobbyMetrics.LobbyGap;
+            FooterY = height - (LobbyMetrics.LobbyFooter + LobbyMetrics.LobbyAction) / 2;
         }
     }
 }

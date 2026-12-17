@@ -266,7 +266,7 @@ namespace EtgMultiplayer
             }
             if (actor.EnemyGuid == "566ecca5f3b04945ac6ce1f26dedbf4f")
             {
-                tk2dBaseSprite ring = FindMineFlayerCountdown(actor);
+                tk2dBaseSprite ring = MineFlayerVisuals.FindMineFlayerCountdown(actor);
                 return ring == null ? new List<tk2dBaseSprite>() : new List<tk2dBaseSprite> { ring };
             }
             HighPriestIntroDoer priest = actor.GetComponent<HighPriestIntroDoer>();
@@ -338,7 +338,7 @@ namespace EtgMultiplayer
                 if (source.transform.name == "left eye") return "$etgm-cannonbalrog/left-eye/";
                 if (source.transform.name == "right eye") return "$etgm-cannonbalrog/right-eye/";
             }
-            if (actor.EnemyGuid == "566ecca5f3b04945ac6ce1f26dedbf4f" && source == FindMineFlayerCountdown(actor))
+            if (actor.EnemyGuid == "566ecca5f3b04945ac6ce1f26dedbf4f" && source == MineFlayerVisuals.FindMineFlayerCountdown(actor))
                 return "$etgm-mine-flayer/countdown/";
             HighPriestIntroDoer priest = actor.GetComponent<HighPriestIntroDoer>();
             if (priest != null)

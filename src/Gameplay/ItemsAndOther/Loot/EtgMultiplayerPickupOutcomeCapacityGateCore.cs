@@ -1,16 +1,13 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    // A cached failed reclaim, not a capacity decision: a request that fits never consults it.
+    internal sealed class PickupOutcomeCapacityGateCore
     {
-        // A cached failed reclaim, not a capacity decision: a request that fits never consults it.
-        private sealed class PickupOutcomeCapacityGateCore
-        {
-            private bool pickupOutcomeCapacityBlocked;
+        private bool pickupOutcomeCapacityBlocked;
 
-            internal bool IsBlocked { get { return pickupOutcomeCapacityBlocked; } }
+        internal bool IsBlocked { get { return pickupOutcomeCapacityBlocked; } }
 
-            internal void RememberFailedReclaim() { pickupOutcomeCapacityBlocked = true; }
-            internal void InvalidateFailedReclaim() { pickupOutcomeCapacityBlocked = false; }
-        }
+        internal void RememberFailedReclaim() { pickupOutcomeCapacityBlocked = true; }
+        internal void InvalidateFailedReclaim() { pickupOutcomeCapacityBlocked = false; }
     }
 }

@@ -125,14 +125,24 @@ foreach ($idx in $fixed,$live) {
     $pending = Get-TestMember -Index $idx -Id "F:$plugin.EnemyExplosionVisualsState.pendingExplosionVisuals"
     Check ($pending.Node.Declaration.Type.ToString() -cmatch '^PendingCreationQueue<') 'explosion exception'
 }
+# Preserve ec20eb53 as the independent inventory. Only this declared holder
+# moved; its field name, exact leaves, kinds and count remain frozen.
+$chestName = 'chestMimicFloor'
+$chestType = 'EtgMultiplayer.ChestMimicFloorCore'
+Check ($before.Roots[$chestName] -ceq "$plugin+ChestMimicFloorCore") 'historical nested chest metadata'
+function ExpectedHolderType($name) {
+    if ($name -ceq $chestName) { return $chestType }
+    $before.Roots[$name]
+}
 [string[]]$keys = @($before.Roots.Keys)
 [Array]::Sort($keys, [StringComparer]::Ordinal)
 $pairs = [regex]::Matches($source,'\{\s*"(\w+)",\s*"([\w.+]+)"\s*\}')
 Check ($pairs.Count -eq 168) 'explicit frozen name/type pairs'
 for ($i=0; $i -lt $keys.Count; $i++) {
     $name = $keys[$i]
-    Check ($pairs[$i].Groups[1].Value -ceq $name -and $pairs[$i].Groups[2].Value -ceq $before.Roots[$name]) "ordered pair $name"
-    Check ($after.Roots[$name] -ceq $before.Roots[$name] -and $after.ByRoot[$name] -eq $before.ByRoot[$name]) "live holder $name"
+    $expectedType = ExpectedHolderType $name
+    Check ($pairs[$i].Groups[1].Value -ceq $name -and $pairs[$i].Groups[2].Value -ceq $expectedType) "ordered pair $name"
+    Check ($after.Roots[$name] -ceq $expectedType -and $after.ByRoot[$name] -eq $before.ByRoot[$name]) "live holder $name"
 }
 foreach ($key in $before.Leaves.Keys) { Check ($after.Leaves[$key] -ceq $before.Leaves[$key]) "live path $key" }
 $log = Get-TestMember -Index $live -Id "M:$plugin.LogCacheCensus"
@@ -366,7 +376,7 @@ $types = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $expected = [Collections.Generic.List[string]]::new()
 $outer = @(); $nested = @(); $roots = @()
 foreach ($name in $keys) {
-    $metadata = $before.Roots[$name]
+    $metadata = ExpectedHolderType $name
     $short = ($metadata -split '[.+]')[-1]
     $roots += "private $short @$name;"
     [string[]]$paths = @($before.Leaves.Keys | Where-Object { $_.StartsWith("$name.", [StringComparison]::Ordinal) })

@@ -190,29 +190,29 @@ namespace EtgMultiplayer
         private void LayoutRuleCard(float w, float h, float s)
         {
             LobbyLayout page = new LobbyLayout(w, h);
-            float top = LobbyHeader + LobbyGap;
-            float x = LobbyMargin + LobbyGap, width = page.LeftWidth - 2 * LobbyGap;
-            float half = (width - LobbyGap) / 2;
-            LobbyPlaceFrame(ruleCard, LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
+            float top = LobbyMetrics.LobbyHeader + LobbyMetrics.LobbyGap;
+            float x = LobbyMetrics.LobbyMargin + LobbyMetrics.LobbyGap, width = page.LeftWidth - 2 * LobbyMetrics.LobbyGap;
+            float half = (width - LobbyMetrics.LobbyGap) / 2;
+            LobbyPlaceFrame(ruleCard, LobbyMetrics.LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
             LobbyPlace(lobbyPanelState.ruleTitle, x, top + 12, half, 32, s);
             LobbyHeading(lobbyPanelState.ruleTitle, 22);
-            LobbyPlace(lobbyPanelState.rulePlayers, x + half + LobbyGap, top + 12, half, 32, s);
+            LobbyPlace(lobbyPanelState.rulePlayers, x + half + LobbyMetrics.LobbyGap, top + 12, half, 32, s);
             LobbyLabelStyle(lobbyPanelState.rulePlayers, 18);
-            LobbyPlace(lobbyPanelState.rulePrevious, x, 278, 52, LobbyRow, s);
-            LobbyPlace(lobbyPanelState.rulePreset, x + 52, 278, half - 104, LobbyRow, s);
+            LobbyPlace(lobbyPanelState.rulePrevious, x, 278, 52, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(lobbyPanelState.rulePreset, x + 52, 278, half - 104, LobbyMetrics.LobbyRow, s);
             LobbyHeading(lobbyPanelState.rulePreset, 21);
-            LobbyPlace(lobbyPanelState.ruleNext, x + half - 52, 278, 52, LobbyRow, s);
-            LobbyPlace(lobbyPanelState.ruleCustom, x + half + LobbyGap, 278, half, LobbyRow, s);
+            LobbyPlace(lobbyPanelState.ruleNext, x + half - 52, 278, 52, LobbyMetrics.LobbyRow, s);
+            LobbyPlace(lobbyPanelState.ruleCustom, x + half + LobbyMetrics.LobbyGap, 278, half, LobbyMetrics.LobbyRow, s);
             LobbyActionStyle(lobbyPanelState.rulePrevious, LobbyButtonKind.Secondary);
             LobbyActionStyle(lobbyPanelState.ruleNext, LobbyButtonKind.Secondary);
             LobbyActionStyle(lobbyPanelState.ruleCustom, LobbyButtonKind.Secondary);
             bool ready = HasReceivedAuthoritativeLobbyDifficulty();
             bool edit = CanLocalHostEditLobbyDifficulty();
             RunDifficultyRules rules = GetAuthoritativeLobbyDifficultyRules();
-            float cell = (width - 2 * LobbyGap) / 3;
+            float cell = (width - 2 * LobbyMetrics.LobbyGap) / 3;
             for (int i = 0; i < lobbyPanelState.ruleChecks.Length; i++)
             {
-                LobbyPlace(lobbyPanelState.ruleChecks[i], x + i * (cell + LobbyGap), 328, cell, LobbyRow, s);
+                LobbyPlace(lobbyPanelState.ruleChecks[i], x + i * (cell + LobbyMetrics.LobbyGap), 328, cell, LobbyMetrics.LobbyRow, s);
                 SetLobbyCheck(lobbyPanelState.ruleChecks[i], !ready ? LobbyCheckState.Pending :
                     rules.HasFlag(ruleBits[i]) ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                     i == 0 ? MenuText("Scaling", "人数平衡") : i == 1 ? MenuText("Boss boost", "强化 Boss")
@@ -222,7 +222,7 @@ namespace EtgMultiplayer
             LobbyHeading(menuFieldTitle, 18);
             menuFieldTitle.Text = MenuText("Challenge", "挑战模式");
             // 此区域同时是 LayoutLobbyChallengeChoices 后置挂钩的锚点。
-            LobbyPlace(ruleChallenge, x + 192, 378, width - 192, LobbyRow, s);
+            LobbyPlace(ruleChallenge, x + 192, 378, width - 192, LobbyMetrics.LobbyRow, s);
             LobbyLabelStyle(ruleChallenge, 18);
             LobbyPlace(lobbyPanelState.ruleSummary, x, 426, width, 26, s);
             LobbyLabelStyle(lobbyPanelState.ruleSummary, 16);
@@ -699,11 +699,11 @@ namespace EtgMultiplayer
         private void LayoutSteamBoard(LobbyLayout page, float w, Vector2 screen, float s)
         {
             // w 是扣除右上时钟与角标后的顶栏右界。
-            LobbyPlace(networkSteamJoinButton, w - 366, LobbyTopActionY(LobbyScreenScale(s, screen.y, Screen.height)),
+            LobbyPlace(networkSteamJoinButton, w - 366, LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)),
                 220, 44, s);
             LobbyActionStyle(networkSteamJoinButton, LobbyButtonKind.Danger, "icon_exit");
-            float x = LobbyMargin + LobbyGap, width = page.LeftWidth - 2 * LobbyGap;
-            float half = (width - LobbyGap) / 2;
+            float x = LobbyMetrics.LobbyMargin + LobbyMetrics.LobbyGap, width = page.LeftWidth - 2 * LobbyMetrics.LobbyGap;
+            float half = (width - LobbyMetrics.LobbyGap) / 2;
             LobbyPlace(menuVisibilityTitle, x, 166, SteamHasLobby ? 180 : width, 28, s);
             LobbyHeading(menuVisibilityTitle, 18);
             menuVisibilityTitle.Text = SteamHasLobby ? MenuText("Visibility", "房间可见性")
@@ -712,19 +712,19 @@ namespace EtgMultiplayer
             if (SteamHasLobby)
             {
                 float segment = (width - 192 - 8) / 2;
-                LobbyPlace(networkSteamPublicButton, x + 192, 158, segment, LobbyRow, s);
-                LobbyPlace(networkSteamFriendsButton, x + 200 + segment, 158, segment, LobbyRow, s);
+                LobbyPlace(networkSteamPublicButton, x + 192, 158, segment, LobbyMetrics.LobbyRow, s);
+                LobbyPlace(networkSteamFriendsButton, x + 200 + segment, 158, segment, LobbyMetrics.LobbyRow, s);
                 SetVisibilitySegments(SteamVisibilityChangeAvailable());
             }
             networkFriendlyGoopButton.IsVisible = true;
-            LobbyPlace(networkFriendlyGoopButton, x, 214, half, LobbyRow, s);
+            LobbyPlace(networkFriendlyGoopButton, x, 214, half, LobbyMetrics.LobbyRow, s);
             SetLobbyCheck(networkFriendlyGoopButton, !HasReceivedAuthoritativeLobbyDifficulty() ? LobbyCheckState.Pending
                 : FoyerLobbyRules.FriendlyGoopDamageAllowed(lobbyRules) ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                 MenuText("Friendly goop damage", "友方火毒伤害"), CanLocalHostEditLobbyDifficulty());
             networkMidRunJoinButton.IsVisible = !IsClient && (hosting || SteamIsHostSide());
             if (networkMidRunJoinButton.IsVisible)
             {
-                LobbyPlace(networkMidRunJoinButton, x + half + LobbyGap, 214, half, LobbyRow, s);
+                LobbyPlace(networkMidRunJoinButton, x + half + LobbyMetrics.LobbyGap, 214, half, LobbyMetrics.LobbyRow, s);
                 SetLobbyCheck(networkMidRunJoinButton, allowMidRunJoin ? LobbyCheckState.Checked : LobbyCheckState.Unchecked,
                     MenuText("Mid-run join", "允许中途加入"), !teamEntryCommitted);
             }
@@ -733,33 +733,33 @@ namespace EtgMultiplayer
             LobbyPlace(networkSteamStatus, x, 510, width, 44, s);
             LobbyLabelStyle(networkSteamStatus, 16);
             networkSteamStatus.WordWrap = true;
-            LobbyPlace(steamBoardCache.Notice, x, 558, width, page.Bottom - LobbyGap - 558, s);
+            LobbyPlace(steamBoardCache.Notice, x, 558, width, page.Bottom - LobbyMetrics.LobbyGap - 558, s);
             LobbyLabelStyle(steamBoardCache.Notice, 16);
             steamBoardCache.Notice.WordWrap = true;
             steamBoardCache.Notice.Color = LobbyCoral;
 
-            float rightX = page.RightX + LobbyGap, rightWidth = page.RightWidth - 2 * LobbyGap;
-            LobbyPlaceFrame(menuDetailFrame, page.RightX, LobbyHeader + LobbyGap, page.RightWidth,
-                page.Bottom - LobbyHeader - LobbyGap, s);
+            float rightX = page.RightX + LobbyMetrics.LobbyGap, rightWidth = page.RightWidth - 2 * LobbyMetrics.LobbyGap;
+            LobbyPlaceFrame(menuDetailFrame, page.RightX, LobbyMetrics.LobbyHeader + LobbyMetrics.LobbyGap, page.RightWidth,
+                page.Bottom - LobbyMetrics.LobbyHeader - LobbyMetrics.LobbyGap, s);
             LobbyPlace(menuGateCaption, rightX, 118, rightWidth, 32, s);
             menuGateCaption.Text = MenuText("SQUAD", "小队席位");
             LobbyHeading(menuGateCaption, 22);
             UpdateSteamBoardSlots(page, s);
-            float toolsY = page.Bottom - LobbyGap - LobbyRow;
-            float inviteWidth = networkLanSwitchButton.IsVisible ? (rightWidth - LobbyGap) / 2 : rightWidth;
-            LobbyPlace(networkSteamHostButton, rightX, toolsY, inviteWidth, LobbyRow, s);
+            float toolsY = page.Bottom - LobbyMetrics.LobbyGap - LobbyMetrics.LobbyRow;
+            float inviteWidth = networkLanSwitchButton.IsVisible ? (rightWidth - LobbyMetrics.LobbyGap) / 2 : rightWidth;
+            LobbyPlace(networkSteamHostButton, rightX, toolsY, inviteWidth, LobbyMetrics.LobbyRow, s);
             LobbyActionStyle(networkSteamHostButton, LobbyButtonKind.Secondary,
                 SteamHasLobby ? "icon_invite" : "icon_ip");
             if (networkLanSwitchButton.IsVisible)
             {
-                LobbyPlace(networkLanSwitchButton, rightX + inviteWidth + LobbyGap, toolsY, inviteWidth, LobbyRow, s);
+                LobbyPlace(networkLanSwitchButton, rightX + inviteWidth + LobbyMetrics.LobbyGap, toolsY, inviteWidth, LobbyMetrics.LobbyRow, s);
                 LobbyActionStyle(networkLanSwitchButton, LobbyButtonKind.Secondary, "icon_ip");
             }
-            LobbyPlace(networkSteamCopyButton, LobbyMargin, page.FooterY, 216, LobbyAction, s);
+            LobbyPlace(networkSteamCopyButton, LobbyMetrics.LobbyMargin, page.FooterY, 216, LobbyMetrics.LobbyAction, s);
             LobbyActionStyle(networkSteamCopyButton, LobbyButtonKind.Secondary, "icon_copy");
             if (networkLanCopyButton.IsVisible)
             {
-                LobbyPlace(networkLanCopyButton, LobbyMargin + 216 + LobbyGap, page.FooterY, 230, LobbyAction, s);
+                LobbyPlace(networkLanCopyButton, LobbyMetrics.LobbyMargin + 216 + LobbyMetrics.LobbyGap, page.FooterY, 230, LobbyMetrics.LobbyAction, s);
                 LobbyActionStyle(networkLanCopyButton, LobbyButtonKind.Secondary, "icon_ip");
             }
         }
@@ -771,7 +771,7 @@ namespace EtgMultiplayer
             LobbyBoardEntry[] entries = TeamRoomEntries();
             lobbyPanelState.steamBoardUsingFallback = false;
             if (networkSteamMembers != null) networkSteamMembers.IsVisible = false;
-            float cellW = (page.RightWidth - 2 * LobbyGap) * s;
+            float cellW = (page.RightWidth - 2 * LobbyMetrics.LobbyGap) * s;
             for (int slot = 0; slot < steamBoardCache.SlotCount; slot++)
             {
                 LobbyBoardEntry entry = entries != null && slot < entries.Length
@@ -779,7 +779,7 @@ namespace EtgMultiplayer
                 dfTextureSprite icon = steamBoardCache.IconAt(slot);
                 dfLabel name = steamBoardCache.NameAt(slot);
                 dfLabel role = steamBoardCache.RoleAt(slot);
-                float x = (page.RightX + LobbyGap) * s;
+                float x = (page.RightX + LobbyMetrics.LobbyGap) * s;
                 float y = (160f + slot * 98f) * s;
                 // 卡片 = SurfaceRaised 底 + 1 像素 Border 描边；本机玩家的卡描边换成黄铜，空位用更暗的 Surface。
                 LobbyFrame card = lobbyPanelState.steamBoardCards != null && slot < lobbyPanelState.steamBoardCards.Length ? lobbyPanelState.steamBoardCards[slot] : null;

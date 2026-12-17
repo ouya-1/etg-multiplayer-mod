@@ -71,10 +71,11 @@ foreach ($f in $files) {
                 Check (-not $methods.ContainsKey($n.Identifier.Text)) 'duplicate method'
                 $methods[$n.Identifier.Text]=$n
             } elseif ($path -ceq $core -and $n -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $n.Identifier.Text -ceq $type) {
-                Check (($n.Modifiers.Text -join ' ') -ceq 'private sealed' -and $n.Members.Count -eq 4) 'Core surface'
+                Check ($n.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $n.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and $n.Parent.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax]) 'Core namespace owner'
+                Check (($n.Modifiers.Text -join ' ') -ceq 'internal sealed' -and $n.Members.Count -eq 4) 'Core surface'
                 Check ((Tokens $n.Members[0]) -ceq 'private bool pickupOutcomeCapacityBlocked ;') 'default false, private instance field'
                 Check ((Tokens $n.Members[1]) -ceq 'internal bool IsBlocked { get { return pickupOutcomeCapacityBlocked ; } }') 'getter only'
-                $coreDecl=$n.ToString()
+                $coreDecl=$source
             } elseif ($path -ceq $pickup -and $n -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $n.Declaration.Variables[0].Identifier.Text -cin 'PickupSpawnCapacity','PickupOutstandingCapacity') {
                 $constants += $n.ToString()
             }
@@ -117,8 +118,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using PeerHandle = System.Int32;
-public class W14PickupGateProjection {
+using EtgMultiplayer;
 $coreDecl
+public class W14PickupGateProjection {
 $decl
 $($constants -join [Environment]::NewLine)
 private bool IsClient;
