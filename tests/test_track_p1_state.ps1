@@ -2,6 +2,8 @@
 $ErrorActionPreference='Stop'
 # Reuse the historical and current declaration/order, initializer, holder and member checks.
 . (Join-Path $PSScriptRoot 'test_track_i4_state.ps1')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf=Get-H2UnitIndex (Join-Path $repo 'src')
 $lists=@{ Stats='statsDiagRepeatAt statsDiagRevision statsDiagMeterRevision statsDiagStealthSlots statsDiagFaults statsDiagMeterFaults statsRejected statsSlotMismatch statsSnapshotRejected statsSelfDrift statsCollectFailed statsNonFinite statsResendsQueued'; Magnificence='magnificenceStateReceives magnificenceStateApplies magnificenceLogged magnificenceLocalSum magnificenceLocalSeq magnificenceLocalLedger magnificenceLocalLastPickupId magnificenceReportedFloor'; HeartStorage='heartRequestCounter heartDepositsApplied heartWithdrawsApplied heartWithdrawsRejected heartRequestExpired heartRequestsDuplicate heartColdCount'}
 $names='Stats','Magnificence','HeartStorage'
 
@@ -24,7 +26,7 @@ foreach($n in $names){
     if($LASTEXITCODE){throw "Missing $path"}
     $idx=New-TestInputIndex -VirtualSource @(
         @{Path='old.cs';Text=($old -join [char]10)}
-        @{Path='new.cs';Text=[IO.File]::ReadAllText((Get-TestInputPlainItem (Join-Path $repo $path)).FullName)}
+        @{Path='new.cs';Text=[IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$n.cs"))}
     )
     $a,$b=foreach($tree in $idx.Compilation.SyntaxTrees){
         $tree.GetRoot().DescendantNodes().Where({$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})

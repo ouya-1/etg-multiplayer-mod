@@ -1,6 +1,13 @@
 #requires -Version 7.0
 # F5: C#5 syntax, declaration and executable differential; memory only.
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
+function Read-CurrentSource([string]$leaf) {
+    $found = @($sourceFiles | Where-Object Name -ieq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    [IO.File]::ReadAllText($found[0].FullName)
+}
 $root=Split-Path $PSScriptRoot -Parent
 $base='38454ccdb330697ac6c433d12ff0c0762404e3f3'
 $files=@('src/Diagnostics/EtgMultiplayerProfiler.cs',
@@ -38,14 +45,14 @@ for($i=0;$i -lt 3;$i++){
     $old=git -C $root show "$($base):$p"
     if($LASTEXITCODE){throw "Unable to read $p at $base"}
     $a=Parse-Plugin ($old -join [string][char]10)
-    $live=[IO.File]::ReadAllText((Join-Path $root $p)).Replace([string][char]13,'')
+    $live=(Read-CurrentSource ([IO.Path]::GetFileName($p))).Replace([string][char]13,'')
     $b=Parse-Plugin $live
     $before+=$a
     $after+=$b
     $c=$classes[$i]; $h=$holders[$i]
     if($c -ceq 'ProfilerState'){
         # Undo only Q7 for the historical F5 comparison. Probe still compiles the live members.
-        $unit=Parse-Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Diagnostics/EtgMultiplayerReceiveLatencyCore.cs')))
+        $unit=Parse-Plugin (Read-CurrentSource 'EtgMultiplayerReceiveLatencyCore.cs')
         $core=@($unit.Members|Where-Object {$_.Identifier.Text -ceq 'ReceiveLatencyCore'})
         if($unit.Members.Count -ne 1 -or $core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed'){throw 'Q7 core'}
         $storage=@($core[0].Members|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]})

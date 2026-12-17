@@ -1,6 +1,9 @@
 #requires -Version 7
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourceFile in Get-EtgmSourceFile (Join-Path $root 'src')) { $byLeaf.Add($sourceFile.Name, $sourceFile.FullName) }
 $owners=[ordered]@{
     'src/Gameplay/ItemsAndOther/EtgMultiplayerPlayerJetpack.cs' = @('JetpackState', 'jetpackSequence jetpackLastInstance jetpackNextSample jetpackSent jetpackAbsentRepeats jetpackSourceRoot jetpackTemplate jetpackSourceSprites jetpackSourceAnimators jetpackViews')
     'src/Gameplay/ItemsAndOther/EtgMultiplayerPlayerBattleStandard.cs' = @('BattleStandardState', 'battleStandardSequence battleStandardNextSample battleStandardWasPresent battleStandardSent battleStandardAbsentRepeats battleStandardTemplate battleStandardViews')
@@ -35,7 +38,8 @@ foreach($file in $owners.Keys){
     $raw=git --no-optional-locks -C $root show "f505da08:$file"
     if($LASTEXITCODE){throw $file}
     $old=Parse ($raw -join [char]10)
-    $new=Parse ([IO.File]::ReadAllText((Join-Path $root $file)))
+    $currentPath=$byLeaf.get_Item([IO.Path]::GetFileName($file))
+    $new=Parse ([IO.File]::ReadAllText($currentPath))
     $state=$new.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $type }
     if($state.Modifiers.ToString() -cne 'private sealed'){throw $type}
     $prior=@(Fields $old);$now=@(Fields $new);$inside=@(Fields $state)

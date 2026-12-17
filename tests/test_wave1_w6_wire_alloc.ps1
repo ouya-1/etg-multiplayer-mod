@@ -1,6 +1,13 @@
 # Isolate each changed scalar write, one disjoint sentinel slot per site.
 # Check original expressions and offsets separately by comparing entire sources.
 $ErrorActionPreference='Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $names='NpcPersonalRewards','MinigameAuthorityWire','Identity'
 $writers='NpcPersonalRewardBits','MinigameAuthorityBits','IdentityWireBits'
 $types='suiuffiis','iiiuusfus','uuuuuuuu'
@@ -8,7 +15,7 @@ for($i=0;$i -lt 3;$i++){
     $file="src/EtgMultiplayer$($names[$i]).cs"
     $old=(git show "9511495d:$file") -join [char]10
     if($LASTEXITCODE){throw $file}
-    $new=(Get-Content $file) -join [char]10
+    $new=(Get-Content -LiteralPath (Resolve-EtgmSrc $file)) -join [char]10
     $writer=$writers[$i]
     $helper=[regex]::Match($new,"(?ms)^        \[StructLayout\(LayoutKind.Explicit\)\]\s+private struct $writer\b.*?^        \}\n\n").Value
     if(!$helper -or $new.Contains('BitConverter.GetBytes(')){throw $file}

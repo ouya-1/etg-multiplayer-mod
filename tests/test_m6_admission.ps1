@@ -4,8 +4,16 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $prior = 'f8c5ec0ae7de'
 $env:GIT_NO_LAZY_FETCH = '1'
+$src = Join-Path $repo 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+# Keep 409 git paths intact; only the working tree follows the leaf name.
 function Source($path) {
-    if ($generation -eq 410) { return [IO.File]::ReadAllText((Join-Path $repo $path)) }
+    if ($generation -eq 410) { return [IO.File]::ReadAllText((Resolve-Source ([IO.Path]::GetFileName($path)))) }
     $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "$($prior):$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $prior $path" }
     $lines -join [Environment]::NewLine

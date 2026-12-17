@@ -7,12 +7,15 @@ $base='f505da0861d0af20e9aeeed68338c4055c9d6a3a'
 $stem='src/Gameplay/Combat/EtgMultiplayerDeathSummary'
 $item='src/Gameplay/ItemsAndOther/EtgMultiplayer'
 $paths=@("$stem.cs",($stem+'Registry.cs'),($item+'Scoreboard.cs'),($item+'ResultExit.cs'))
-$corePath=Join-Path $root ($stem+'PagesCore.cs')
 $coreName='EtgMultiplayerDeathSummaryPagesCore'
 $legacy='deathSummaryPage','deathSummaryLeftPage','deathSummaryRightPage','deathSummaryBound','deathSummaryScanCount','deathSummaryKnownPages','deathSummaryDiscoverySeeded'
 $index=New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourcePath in $index.Sources.Keys) { $byLeaf.Add([IO.Path]::GetFileName($sourcePath), $sourcePath) }
+$corePath=$byLeaf.get_Item("$coreName.cs")
+$currentPaths = foreach ($key in $paths) { $byLeaf.get_Item([IO.Path]::GetFileName($key)) }
 $holder=Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.deathSummaryPages'
-if ($holder.Path -ne (Join-Path $root $paths[1]) -or
+if ($holder.Path -ne $currentPaths[1] -or
     ($holder.Source -replace '\s+',' ') -cne "private readonly $coreName deathSummaryPages = new $coreName();") { throw 'Registry owner' }
 function ReadType($s,$name) {
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$index.Compilation.SyntaxTrees[0].Options)
@@ -50,7 +53,7 @@ for ($i=0; $i -lt 4; $i++) {
     $path=$paths[$i]
     $old=(git --no-optional-locks -C $root show "$($base):$path") -join [char]10
     if ($LASTEXITCODE) { throw "Baseline unavailable: $path" }
-    $s=[IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13,'')
+    $s=[IO.File]::ReadAllText($currentPaths[$i]).Replace([string][char]13,'')
     $plugin=ReadType $s 'EtgMultiplayerPlugin'
     $original=FieldMap (ReadType $old 'EtgMultiplayerPlugin')
     $current=FieldMap $plugin

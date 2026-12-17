@@ -2,6 +2,8 @@
 # I5: check the actual declarations and every method (including cleanup) against the
 # frozen pre-move source. Compile only the boxes and selected reset paths in memory.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
 $repo = Split-Path -Parent $PSScriptRoot
 $cases = [ordered]@{
     ScarfMesh = 21,21; Outlines = 25,22; MinimapDockTooltip = 15,15
@@ -55,7 +57,9 @@ foreach ($name in $cases.Keys) {
     $original = git -C $repo show "1b027e63:$relative"
     if ($LASTEXITCODE) { throw "Missing baseline for $name" }
     $old = ParsePlugin ($original -join "`n")
-    $new = ParsePlugin ([IO.File]::ReadAllText((Join-Path $repo $relative)).Replace("`r`n","`n"))
+    $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs in src, found $($found.Count)" }
+    $new = ParsePlugin ([IO.File]::ReadAllText($found[0].FullName).Replace("`r`n","`n"))
     $boxName = $name + 'DisplayState'
     $classes = @($new.Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.Text -ceq $boxName

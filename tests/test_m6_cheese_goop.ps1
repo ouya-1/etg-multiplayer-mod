@@ -1,9 +1,14 @@
 # In-memory C#5 production rules/wire and integration invariants
 $ErrorActionPreference='Stop'
-$src=Join-Path $PSScriptRoot '../src'
-$i="$src/Gameplay/ItemsAndOther/EtgMultiplayer"
-$wire=Get-Content -Raw "$src/Networking/EtgMultiplayerGoopWire.cs"
-$rules=Get-Content -Raw "${i}MasteryHiddenFloorRules.cs"
+$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+$wire=Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerGoopWire.cs')
+$rules=Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerMasteryHiddenFloorRules.cs')
 $probe=@'
 namespace EtgMultiplayer {
 public static class M6Probe {
@@ -30,9 +35,9 @@ public static class M6Probe {
 '@
 Add-Type -TypeDefinition ($wire+"`n"+$rules+"`n"+$probe) -CompilerOptions '/langversion:5'
 [EtgMultiplayer.M6Probe]::Run()
-$t=Get-Content -Raw "${i}TrailsGoopCollisionFx.cs"
-$d=Get-Content -Raw "${i}GoopNativeAdapter.cs"
-$w=Get-Content -Raw "$src/World/EtgMultiplayerEnvironmentRequests.cs"
+$t=Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerTrailsGoopCollisionFx.cs')
+$d=Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerGoopNativeAdapter.cs')
+$w=Get-Content -Raw -LiteralPath (Resolve-Source 'EtgMultiplayerEnvironmentRequests.cs')
 if($t -match '(?s)if \(!IsActorEligibleForCheeseEat\(actor, enemy.predictedEaten\)\)(?:(?!SendCustomEnvironmentTrapRequest).)*RegisterTemporaryCollisionException' -or
  $w -notmatch 'ClearPredictedCheeseEat\(pending.packet' -or $w -notmatch 'ClearPredictedCheeseEat\(request.packet' -or
  $d -notmatch 'goopDigestStateCells \+= stateCells;' -or $d -notmatch 'goopDigestStateSum \+= stateSum;'){throw 'rollback or digest invariant'}

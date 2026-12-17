@@ -10,17 +10,17 @@ function VerifyPath([string]$path) {
             $item.FullName -ne $p -or (Resolve-Path -LiteralPath $p).ProviderPath -ne $p) { throw "Unexpected path $p" }
     }
 }
-function ReadText($relative) {
-    if ($relative.StartsWith("src/")) {
-        $found=@(Get-ChildItem -LiteralPath (Join-Path $root src) -Recurse -File -Filter (Split-Path $relative -Leaf))
-        if ($found.Count -ne 1) { throw "Expected one $relative" }
-        $relative=[IO.Path]::GetRelativePath($root,$found[0].FullName)
-    }
-    $path=[IO.Path]::GetFullPath((Join-Path $root $relative))
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force)
+function ReadText($path) {
     VerifyPath $path
     [IO.File]::ReadAllText($path).Replace("`r`n","`n")
 }
-function Product($name) { ReadText "src/EtgMultiplayer$name.cs" }
+function ReadSource($leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under src, found $($found.Count)" }
+    ReadText $found[0].FullName
+}
+function Product($name) { ReadSource "EtgMultiplayer$name.cs" }
 function Slice($s,$start,$end) {
     $i=$s.IndexOf($start,[StringComparison]::Ordinal)
     if ($i -lt 0) { throw "Missing $start" }
@@ -31,7 +31,7 @@ function Slice($s,$start,$end) {
 function Block($s,$start) { (Slice $s $start "`n        }")+"`n        }" }
 
 # Share only literal C# helpers from R12A, not its PowerShell runner or results.
-$r12=ReadText 'tests/test_r12_a_babydragun.ps1'
+$r12=ReadText (Join-Path $PSScriptRoot 'test_r12_a_babydragun.ps1')
 $fixture=(Slice $r12 'using System;' '        static void Cancellation()') +
          (Slice $r12 '        static EtgMultiplayerPlugin Convert(bool fail)' '        PlayerOrbital Equip(')
 $fixture=$fixture.Replace('public int assignedSlot;', 'public int assignedSlot, floor=5;').
@@ -97,10 +97,10 @@ $units=foreach($name in 'Protocol','PacketSlice','ProjectileWire','CompanionsWir
     if ($name -eq 'Protocol') { $raw=(Slice $raw 'namespace EtgMultiplayer' 'public sealed class RemotePoseGate')+'}' }
     $raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
 }
-$units+=ReadText 'src/PoseBufferSlot.cs'
+$units+=ReadSource 'PoseBufferSlot.cs'
 foreach($type in 'Jetpack','BattleStandard','RageFace') {
     foreach($kind in 'Wire','Visual') {
-        $raw=ReadText "src/Player$type$kind.cs"
+        $raw=ReadSource "Player$type$kind.cs"
         $units+=$raw.Substring($raw.IndexOf('namespace EtgMultiplayer'))
     }
 }

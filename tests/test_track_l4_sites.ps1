@@ -6,10 +6,16 @@ $coreName = 'EtgMultiplayer.NativeExplosionLifetimeCore'
 $pluginName = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $storage = 'explosionGeneration','nativeExplosionWarnings','nativeMechDeathEffects'
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$currentPaths = @($index.Sources.Keys)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$pluginName.nativeExplosionLifetime"
 if (($core.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or
-    $core.Path -cne (Join-Path $root 'src/Gameplay/ItemsAndOther/EtgMultiplayerNativeExplosionLifetimeCore.cs') -or
+    $core.Path -cne (Resolve-CurrentSource 'EtgMultiplayerNativeExplosionLifetimeCore.cs') -or
     $owner.Source -cne 'private readonly NativeExplosionLifetimeCore nativeExplosionLifetime = new NativeExplosionLifetimeCore();') {
     throw 'Expected standalone Core and private readonly instance owner'
 }
@@ -23,7 +29,7 @@ $plugin = $index.Compilation.GetTypeByMetadataName($pluginName)
 $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($plugin,[object[]]@())
 $fields = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' -and !$_.IsStatic -and !$_.IsImplicitlyDeclared })
 if (@($fields | Where-Object { $_.Type.ToString() -ceq $coreName }).Count -ne 1) { throw 'Duplicate owner' }
-$visual = Join-Path $root 'src/Presentation/EtgMultiplayerEnemyExplosionVisuals.cs'
+$visual = Resolve-CurrentSource 'EtgMultiplayerEnemyExplosionVisuals.cs'
 $direct = @($fields | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $owner.Path })
 $i8 = @($fields | Where-Object { $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $visual })
 if ($direct.Count -ne 7 -or $i8.Count -ne 4 -or

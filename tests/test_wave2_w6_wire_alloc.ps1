@@ -1,4 +1,11 @@
 $ErrorActionPreference='Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
 $fs='GripMasterBanish','PressureDoor','BossDialogue','FuselierTraps'|%{"src/EtgMultiplayer$($_)Wire.cs"}
@@ -41,7 +48,7 @@ foreach($v in 'OldW6','NewW6'){
         if($v -eq 'OldW6'){
             $src=(git show "dd062deb:$f") -join [char]10
             if($LASTEXITCODE){throw $f}
-        }else{$src=Get-Content -Raw $f}
+        }else{$src=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $f)}
         $count=[regex]::Matches($src,'BitConverter\.GetBytes\(').Count
         if($count -ne $(if($v -eq 'OldW6'){7}else{0})){throw "$v $f $count"}
         $code+=($src -replace '(?m)^using System[^;]*;','' -replace 'namespace EtgMultiplayer\s*\{',"namespace $v { using System.Text; using System.Runtime.InteropServices;") + [char]10

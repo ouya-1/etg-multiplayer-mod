@@ -7,20 +7,24 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5).WithPreprocessorSymbols([string[]]@('M6'))
 $trees = @{}
-$world = 'src/World/EtgMultiplayer'
-$items = 'src/Gameplay/ItemsAndOther/EtgMultiplayer'
-$net = 'src/Networking/EtgMultiplayer'
+$src = Join-Path $root 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
 $files = @{
-    env = "${world}Environment.cs"; views = "${world}EnvironmentReplayViews.cs"
-    identity = "${world}EnvironmentIdentityIndex.cs"; scene = "${world}EnvironmentSceneObjects.cs"
-    estate = "${world}EnvironmentState.cs"; fuse = "${world}TrapAndFuseRules.cs"
-    carry = "${world}ChestCarrySource.cs"; reconnect = "${items}CompatChestReconnect.cs"
-    custom = "${items}CompatCustomChest.cs"; guns = "${items}CompatShadowGuns.cs"
-    weapons = "${items}Weapons.cs"; wstate = "${items}WeaponsState.cs"
-    shadow = 'src/Presentation/EtgMultiplayerShadowPlayer.cs'
-    shots = 'src/Gameplay/Combat/EtgMultiplayerPlayerShots.cs'
-    pulse = "${net}WeaponDescriptorWire.cs"; lease = "${items}PlayerShotLease.cs"
-    wire = "${net}ProjectileWire.cs"; reconnectTest = 'tests/CompatChestReconnectTests.cs'
+    env = 'EtgMultiplayerEnvironment.cs'; views = 'EtgMultiplayerEnvironmentReplayViews.cs'
+    identity = 'EtgMultiplayerEnvironmentIdentityIndex.cs'; scene = 'EtgMultiplayerEnvironmentSceneObjects.cs'
+    estate = 'EtgMultiplayerEnvironmentState.cs'; fuse = 'EtgMultiplayerTrapAndFuseRules.cs'
+    carry = 'EtgMultiplayerChestCarrySource.cs'; reconnect = 'EtgMultiplayerCompatChestReconnect.cs'
+    custom = 'EtgMultiplayerCompatCustomChest.cs'; guns = 'EtgMultiplayerCompatShadowGuns.cs'
+    weapons = 'EtgMultiplayerWeapons.cs'; wstate = 'EtgMultiplayerWeaponsState.cs'
+    shadow = 'EtgMultiplayerShadowPlayer.cs'
+    shots = 'EtgMultiplayerPlayerShots.cs'
+    pulse = 'EtgMultiplayerWeaponDescriptorWire.cs'; lease = 'EtgMultiplayerPlayerShotLease.cs'
+    wire = 'EtgMultiplayerProjectileWire.cs'; reconnectTest = 'tests/CompatChestReconnectTests.cs'
     envTest = 'tests/EnvironmentTerminalReplayTests.cs'; volleyTest = 'tests/PlayerShotRelayTests.cs'
 }
 function Parse-M6([string] $source, [string] $name) {
@@ -31,7 +35,8 @@ function Parse-M6([string] $source, [string] $name) {
 }
 foreach ($key in $files.Keys) {
     $path = $files[$key]
-    $trees[$key] = Parse-M6 ([IO.File]::ReadAllText((Join-Path $root $path))) $path
+    $fullPath = if ($path -like 'tests/*') { Join-Path $root $path } else { Resolve-Source $path }
+    $trees[$key] = Parse-M6 ([IO.File]::ReadAllText($fullPath)) $fullPath
 }
 # Slice named declarations, not line ranges. Keep the bodies exactly as in the worktree.
 function Members-M6([string] $key, [string] $names) {

@@ -1,9 +1,15 @@
 # Compile and execute production pickup paths in memory; Unity and Wwise are test doubles.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/Gameplay/ItemsAndOther'
-$pickups = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerPickups.cs'))
-$keys = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSharedKeys.cs'))
-$core = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSharedKeysCore.cs'))
+$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+$pickups = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerPickups.cs'))
+$keys = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerSharedKeys.cs'))
+$core = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerSharedKeysCore.cs'))
 function Method([string]$source, [string]$name) {
     $pattern = '(?ms)^        (?:private|public)(?: static)? \w+ ' + [regex]::Escape($name) + '\(.*?^        \}'
     $found = [regex]::Matches($source, $pattern)

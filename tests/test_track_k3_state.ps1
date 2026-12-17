@@ -2,6 +2,14 @@
 # production state initializers, generation iterator and reset paths in memory.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+# Only the working tree follows file moves. Keep each git show path pinned.
+$currentPaths = @(Get-EtgmSourceFile (Join-Path $root 'src') | ForEach-Object FullName)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $base = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
 $spec = [ordered]@{
     KeyOptions = 'multiplayerKeyPanelRow multiplayerKeyShareRow multiplayerKeyInviteRow multiplayerKeyCycleRow multiplayerKeyDropInfoRow nativeRebindArmedAt multiplayerKeyRowsPending'
@@ -62,7 +70,7 @@ foreach ($name in $spec.Keys) {
     $file = "src/Gameplay/ItemsAndOther/EtgMultiplayer$name.cs"
     $oldText = (git --no-pager -C $root show "${base}:$file") -join [char]10
     if ($LASTEXITCODE) { throw "Missing baseline $file" }
-    $text = [IO.File]::ReadAllText((Join-Path $root $file)).ReplaceLineEndings([string][char]10)
+    $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).ReplaceLineEndings([string][char]10)
     $old = Plugin $oldText
     $new = Plugin $text
     $actual = @(Fields $new)

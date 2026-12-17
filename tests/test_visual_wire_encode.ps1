@@ -1,6 +1,13 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$sourceDir = Join-Path $root 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
+}
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $out = New-Item -ItemType Directory -Path (Join-Path $root ('build/visual-encode-' + [guid]::NewGuid()))
 $source = Join-Path $out.FullName 'Compare.cs'
@@ -115,7 +122,7 @@ foreach ($version in 'Before','After') {
             if ($LASTEXITCODE) { throw "Missing baseline $file" }
             $body = $lines -join [Environment]::NewLine
         } else {
-            $body = Get-Content -LiteralPath (Join-Path $root $file) -Raw
+            $body = Get-Content -LiteralPath (Resolve-CurrentSource "EtgMultiplayer$name.cs") -Raw
             if ($name -in 'StatueTrailWire','PlayerDustWire','MeduziProjectileVisuals' -and
                 $body -match 'BitConverter\s*\.\s*GetBytes') { throw "GetBytes remains in $file" }
         }

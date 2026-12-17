@@ -1,7 +1,14 @@
 #requires -Version 7.0
 $ErrorActionPreference='Stop'
+$sourceDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
+}
 function Slice($file,$begin,$end) {
-    $source=Get-Content -Raw (Join-Path $PSScriptRoot "../src/EtgMultiplayer$file.cs")
+    $source=Get-Content -Raw -LiteralPath (Resolve-CurrentSource "EtgMultiplayer$file.cs")
     $i=$source.IndexOf($begin,[StringComparison]::Ordinal)
     if($i -lt 0){throw $begin}
     $j=$source.IndexOf($end,$i,[StringComparison]::Ordinal)

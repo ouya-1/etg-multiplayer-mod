@@ -1,5 +1,12 @@
 # Offline C# 5 differential test. Only packet construction is extracted; Unity inputs are scalars.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Set-Location (Join-Path $PSScriptRoot '..')
 function Grab($source,$pattern) {
     $m=[regex]::Match($source,$pattern,'Singleline')
@@ -16,7 +23,7 @@ foreach($name in 'GunSoulReset','BossFlagProgress','BigShotgun','BabyDragunWire'
     $path="src/EtgMultiplayer$name.cs"
     $base=(git show "dd062deb:$path") -join [Environment]::NewLine
     if($LASTEXITCODE){throw $path}
-    $now=Get-Content -Raw $path
+    $now=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
     $count=[regex]::Matches($base,'BitConverter\.GetBytes\(').Count
     if($now.Contains('BitConverter.GetBytes(')){throw $path}
     Write-Host "$name $count -> 0"

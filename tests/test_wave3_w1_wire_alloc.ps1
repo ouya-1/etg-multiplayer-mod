@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Set-Location (Join-Path $PSScriptRoot '..')
 function Section($source,$start,$stop) {
     $i=$source.IndexOf($start)
@@ -24,7 +31,7 @@ foreach($version in 'Before','After'){
             $s=(git show "232b292c:$path") -join "`n"
             if($LASTEXITCODE){throw $path}
         }else{
-            $s=Get-Content -Raw $path
+            $s=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
             if($s.Contains('BitConverter.GetBytes(')){throw $path}
         }
         # Compile the original encoder bodies without unrelated reader or Unity dependencies.

@@ -21,11 +21,13 @@ function Native-Entry([string]$name, [int]$first, [int]$last, [switch]$Close) {
 # Exercise the actual receive budget, cut publication and native residual writes.
 # Supply these extra members in memory so the shared #254 extractor stays unchanged.
 $source = if ($SourceDirectory) { (Resolve-Path -LiteralPath $SourceDirectory).Path } else { Join-Path $project 'src' }
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex $source
 foreach ($assembly in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$assembly.dll")
 }
 function Receiver-Members([string]$file, [string[]]$names) {
-    $code = [IO.File]::ReadAllText((Join-Path $source $file))
+    $code = [IO.File]::ReadAllText($byLeaf.get_Item($file))
     $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code).GetRoot()
     $plugin = $root.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
     foreach ($name in $names) {
@@ -72,7 +74,7 @@ $fixture = @(
     Native-Entry AddGoopRect 2282 2296
     '}'
     'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'
-    $requestFile = Join-Path $source 'Gameplay/ItemsAndOther/EtgMultiplayerGoopBaselineRequestCore.cs'
+    $requestFile = $byLeaf.get_Item('EtgMultiplayerGoopBaselineRequestCore.cs')
     $requestType = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($requestFile)).GetRoot().Members[0].Members[0]
     foreach ($member in $requestType.Members) { $member.ToString() }
     'private EtgMultiplayerPlugin goopState { get { return this; } }'

@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $root = Split-Path $PSScriptRoot
 function Slice($source,$start,$end) {
     $i = $source.IndexOf($start,[StringComparison]::Ordinal)
@@ -21,7 +28,7 @@ foreach ($ns in 'Original','Changed') {
             if ($LASTEXITCODE) { throw $file }
             $lines -join "`n"
         } else {
-            $source = Get-Content -Raw (Join-Path $root $file)
+            $source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)
             if ($source.Contains('BitConverter.GetBytes(')) { throw $file }
             $source
         }

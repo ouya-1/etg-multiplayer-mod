@@ -2,20 +2,23 @@
 # Offline F6: real nested field initializers and selected production methods.
 # No history lookup, Unity, file emission, or baseline checkout is required.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
 Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 $opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $parts = [Collections.Generic.List[string]]::new()
-$root = Join-Path $PSScriptRoot '../src/Gameplay'
 $before = $after = $moved = 0
 foreach ($row in @(
-    @('ItemsAndOther/EtgMultiplayerScoreboard.cs','ScoreboardState','ResetSettlement',83,47),
-    @('ItemsAndOther/EtgMultiplayerDropInfoPanel.cs','DropInfoPanelState','ClearDropInfoIcon',54,40),
-    @('ItemsAndOther/EtgMultiplayerMinigameAuthority.cs','MinigameRuntimeState','ClearMinigameResult',51,37),
-    @('Combat/EtgMultiplayerDeathSummary.cs','DeathSummaryState','CountDeathSummaryWrite',40,28)
+    @('EtgMultiplayerScoreboard.cs','ScoreboardState','ResetSettlement',83,47),
+    @('EtgMultiplayerDropInfoPanel.cs','DropInfoPanelState','ClearDropInfoIcon',54,40),
+    @('EtgMultiplayerMinigameAuthority.cs','MinigameRuntimeState','ClearMinigameResult',51,37),
+    @('EtgMultiplayerDeathSummary.cs','DeathSummaryState','CountDeathSummaryWrite',40,28)
 )) {
     $path,$state,$method,$old,$expected = $row
-    $file = Get-Item -LiteralPath (Join-Path $root $path)
+    $found = @($sourceFiles | Where-Object Name -ieq $path)
+    if ($found.Count -ne 1) { throw "Expected one $path in src, found $($found.Count)" }
+    $file = $found[0]
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw $path }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($file.FullName),$opts)
     if (@($tree.GetDiagnostics()).Count) { throw "$path syntax: $($tree.GetDiagnostics())" }

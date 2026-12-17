@@ -49,6 +49,7 @@ function ConvertFrom-Q2Highlight([string]$source) {
     return $source
 }
 function Test-I4([switch]$Historical) {
+if (!$Historical) { $sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src')) }
 $probe=@'
 using System;
 using System.Collections.Generic;
@@ -72,13 +73,17 @@ for($i=0;$i -lt $names.Count;$i++){
     $prefix=$box.Substring(0,1).ToLowerInvariant()+$box.Substring(1)
     $old=git -C $repo show "$base$([char]58)$path"
     if($LASTEXITCODE){throw "Missing baseline: $path"}
-    $current=[IO.File]::ReadAllText((Get-TestInputPlainItem (Join-Path $repo $path)).FullName)
     if($Historical){
         $snapshot=git -C $repo show "ac2ac2143113a650751ae152c129841ad94aa7e5:$path"
         if($LASTEXITCODE){throw "Missing I4 snapshot: $path"}
         $current=$snapshot -join [char]10
     }
-    elseif($name -ceq 'PickupHighlight'){
+    else {
+        $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$name.cs")
+        if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs in src, found $($found.Count)" }
+        $current=[IO.File]::ReadAllText((Get-TestInputPlainItem $found[0].FullName).FullName)
+    }
+    if(!$Historical -and $name -ceq 'PickupHighlight'){
         'Q2: reverse-projecting PickupHighlight for historical I4+P1 totals'
         $current=ConvertFrom-Q2Highlight $current
     }

@@ -1,14 +1,7 @@
 # Run with pwsh. Project actual cleanup methods in memory; no Unity/Steam runtime.
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src/Session'
-function ReadUnit($name) {
-    Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$name.cs")
-}
-function Method($unit, $name) {
-    $m = [regex]::Match($unit, "(?ms)^        private void $name\([^\r\n]*\)\r?\n        \{.*?^        \}")
-    if (!$m.Success) { throw "Missing $name" }
-    $m.Value
-}
+. (Join-Path $PSScriptRoot 't3/Life/Sources.ps1')
+. (Join-Path $PSScriptRoot 't3/Life/Disconnect.ps1')
 function Order($body, [string[]]$steps) {
     $pos = 0
     foreach ($step in $steps) {
@@ -17,13 +10,6 @@ function Order($body, [string[]]$steps) {
         $pos = $i + $step.Length
     }
 }
-$life = ReadUnit Lifecycle
-$session = ReadUnit Session
-$reconnect = ReadUnit Reconnect
-$drop = Method $session DropConnection
-$reset = Method $reconnect ResetCurrentClientForReconnect
-$floor = Method $life PrepareCoopFloorLoad
-$shared = 'ClearTransientRevivals','ClearClientLinkEffects','ClearClientLinkPresentation'
 foreach ($body in @($drop,$reset)) {
     Order $body @('ClearTransientRevivals(cleanupPhase);','ClearClientLinkEffects(cleanupPhase);',
         'ResetMidRunJoinState(', 'ClearClientLinkPresentation(cleanupPhase);','sessionAuthority.ReleaseSlot();',
@@ -41,26 +27,10 @@ Order $floor @('ClearTransientRevivals(phase);','"rescueChannels"','if (!nextFlo
     'if (IsClient || life.phase == LifePhaseAlive) continue;', 'life.revivedDeaths = life.deaths;',
     'SetLifePhase(life, LifePhaseAlive, LifeReasonFloorLoad);','"RestoreFloorPlayer"','if (localMidRunGhostWaiting)',
     'RestoreCoopPlayer(false);','RestoreCoopPlayer(true);','RestoreCoopPlayerNative(','SetLocalRecoveryStart(0f);')
-$methods = @('RunCleanupStepIsolated') + $shared | ForEach-Object { Method $life $_ }
-$methods += Method $session ClearClientDisconnectExtras
-$discard = Method $session DiscardConnectionWork
 Order $discard @('DiscardHostHitQueue(connection);', 'DiscardHostEnvironmentQueue(connection);', 'DiscardHostBlankQueue(connection);',
     'connection.blankLedger.Clear();','connection.environmentLedger.Clear();','blankStreams.DropWhere(', 'ForgetDeathAckForSlot(',
     'ReleasePeerOrigin(connection);', 'ReleasePeerPoseNamespace(connection);')
 Order $drop @('DiscardConnectionWork(old);','hitHistories.Remove(old);')
-$methods += Method $session ClearRetiredSlotVisuals
-$methods += @($floor, $discard, $reset, $drop)
-$slots = 'ClearCompanionPetSlot ClearPlayerBurnBurstSlot ClearPlayerCosmicSlot ClearCompatPersistentVisualSlot ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot ClearGunLightSlot ClearTalkingGunSlot ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ClearCompatWorldPointVfxSlot'
-$slotStubs = foreach ($name in $slots.Split(' ')) {
-    'void ' + $name + '(int slot) { Step("' + $name + '" + slot); }'
-}
-$linkStubs = foreach ($name in 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery CancelLocalClone ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearPastScene ClearPingSnapshot ClearClientInventoryPreparation EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ClearPendingEnemyHits HandleSteamClientPeerTimeout ResetLobbyReadiness ProtectForRecovery'.Split(' ')) {
-    'void ' + $name + '() { Step("' + $name + '"); }'
-}
-$rev = 'ClearBossRevival ClearChestRevival ClearCookieRevival SetCoopChestMode'
-$effects = 'ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback'
-$tail = 'ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation'
-$floorDomains = 'coopSignals ClearHeroSacrifice ClearGunSoulReset ClearGunSoulRecoveryWorld ClearGhostShots ClearGhostCorpses ReleaseMinimapMarkers ClearGhostExploration ghostExploredRooms ClearRevivalTraversalTrace rescueChannels RestoreFloorPlayer'
 $labels = [regex]::Matches($floor,'RunCleanupStepIsolated\(phase, "(\w+)"') | ForEach-Object { $_.Groups[1].Value }
 if (($labels -join ' ') -cne $floorDomains) { throw 'Unprotected or reordered floor domain' }
 $extras = 'DisconnectInventory cheese DisconnectMinigame punchout DisconnectCamera mech'
@@ -97,7 +67,7 @@ public sealed class CleanupCloseoutProbe {
         public static bool HasInstance { get { return Instance != null; } }
         public PlayerController PrimaryPlayer = new PlayerController();
     }
-    class ClientRecoveryHandshake {} class ClientRecoveryJournal {} $(& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly) object clientInventoryPreparation = new object();
+    class ClientRecoveryHandshake {} class ClientRecoveryJournal {} $(Get-LifeRecoveryGate) object clientInventoryPreparation = new object();
     void RetireClientInventoryPreparation(object item) {
         Step(clientRecoveryHandshake == null && item == clientInventoryPreparation ? "DisconnectInventory" : "bad inventory");
     }

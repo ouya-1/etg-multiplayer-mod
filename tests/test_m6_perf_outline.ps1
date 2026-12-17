@@ -5,9 +5,17 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$src = Join-Path $root 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $src -Recurse -File -Force -Filter '*.cs')
+function Resolve-Source([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
 function Unit($path) {
-    $s = [IO.File]::ReadAllText((Join-Path $root $path))
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opt,$path)
+    $fullPath = if ($path -like 'tests/*') { Join-Path $root $path } else { Resolve-Source $path }
+    $s = [IO.File]::ReadAllText($fullPath)
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opt,$fullPath)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
     return $s
 }
@@ -21,21 +29,20 @@ function Methods($s,$names) {
         One $s ('^        (?:private|internal|public) (?:static )?[\w\[\]]+ ' + $name + '\(.*?^        \}')
     }
 }
-$mod = Unit 'src/Runtime/EtgMultiplayerMod.cs'
-$ui = Unit 'src/Presentation/EtgMultiplayerModPresentationUi.cs'
-$present = Unit 'src/Presentation/EtgMultiplayerPlayerPresentation.cs'
-$hud = Unit 'src/Presentation/EtgMultiplayerHud.cs'
+$mod = Unit 'EtgMultiplayerMod.cs'
+$ui = Unit 'EtgMultiplayerModPresentationUi.cs'
+$present = Unit 'EtgMultiplayerPlayerPresentation.cs'
+$hud = Unit 'EtgMultiplayerHud.cs'
 $visibility = Unit 'tests/TestDungeonGunVisibilityCases.cs'
-$combat = 'src/Gameplay/Combat/EtgMultiplayer'
-$all = Unit ($combat + 'Projectiles.cs')
-$state = Unit ($combat + 'ProjectilesState.cs')
-$capture = Unit ($combat + 'ProjectileNativeCapture.cs')
-$birth = Unit ($combat + 'ProjectileBirthRuntime.cs')
-$replica = Unit ($combat + 'ProjectileReplicaLifecycle.cs')
-$route = Unit ($combat + 'ProjectileSnapshotRoute.cs')
-$protocol = Unit 'src/Networking/EtgMultiplayerProtocol.cs'
-foreach ($file in 'src/Networking/EtgMultiplayerTeamEntryWire.cs',
-    'src/Session/EtgMultiplayerIdentity.cs') { $null = Unit $file }
+$all = Unit 'EtgMultiplayerProjectiles.cs'
+$state = Unit 'EtgMultiplayerProjectilesState.cs'
+$capture = Unit 'EtgMultiplayerProjectileNativeCapture.cs'
+$birth = Unit 'EtgMultiplayerProjectileBirthRuntime.cs'
+$replica = Unit 'EtgMultiplayerProjectileReplicaLifecycle.cs'
+$route = Unit 'EtgMultiplayerProjectileSnapshotRoute.cs'
+$protocol = Unit 'EtgMultiplayerProtocol.cs'
+foreach ($file in 'EtgMultiplayerTeamEntryWire.cs',
+    'EtgMultiplayerIdentity.cs') { $null = Unit $file }
 if (!(Methods $ui ClearGhosts).Contains('RestoreLocalOutline();') -or
     !(Methods $mod OnDestroy).Contains('ClearGhosts();') -or
     !(Methods $capture OnNetworkProjectileDestroyed).Contains('RemoveHostProjectile(id);') -or
@@ -49,10 +56,10 @@ $code = @(
     'using System; using System.Collections.Generic; using System.Diagnostics; using System.Globalization;
      using System.Runtime.InteropServices; using UnityEngine;'
     'using System.Text;'
-    foreach ($path in 'src/Gameplay/ItemsAndOther/EtgMultiplayerBirthGroupPolicy.cs',
-        'src/Gameplay/Combat/EtgMultiplayerProjectileMotion.cs','src/Networking/EtgMultiplayerProjectileDescriptorWire.cs',
-        'tests/BirthGroupPolicyTests.cs','src/Gameplay/ItemsAndOther/EtgMultiplayerOutlines.cs',
-        'src/Networking/EtgMultiplayerProjectileWire.cs') {
+    foreach ($path in 'EtgMultiplayerBirthGroupPolicy.cs',
+        'EtgMultiplayerProjectileMotion.cs','EtgMultiplayerProjectileDescriptorWire.cs',
+        'tests/BirthGroupPolicyTests.cs','EtgMultiplayerOutlines.cs',
+        'EtgMultiplayerProjectileWire.cs') {
         One (Unit $path) '^namespace EtgMultiplayer.*'
     }
 @'
@@ -206,8 +213,8 @@ public partial class EtgMultiplayerPlugin {
     One $protocol '^        internal const byte BirthMemberPacket = [^;]+;'
     Methods $protocol 'ValidProjectileHeader IsCompleteProjectileAt'
     '}'
-    Methods (Unit 'src/Networking/EtgMultiplayerPacketValidation.cs') IsCompleteProjectileRemoveRange
-    Methods (Unit ($combat + 'Combat.cs')) IsFinite
+    Methods (Unit 'EtgMultiplayerPacketValidation.cs') IsCompleteProjectileRemoveRange
+    Methods (Unit 'EtgMultiplayerCombat.cs') IsFinite
     foreach ($name in 'Magic','MaxPeers') { One $mod ("^        (?:private|internal) const \w+ $name = [^;]*;") }
     foreach ($name in 'ProjectileHeaderSize','ProjectileRecordSize','MaxProjectileSnapshotRecords',
         'ProjectileSourceOffset','BirthGroupTraceCapacity','MsgProjectileSnapshot','MsgProjectileRemove') {

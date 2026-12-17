@@ -5,8 +5,13 @@ param([switch]$CheckBehavior)
 $ErrorActionPreference = 'Stop'
 $src = (Resolve-Path "$PSScriptRoot/../src").Path
 $files = @(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
-$envFile = Join-Path $src 'World\EtgMultiplayerEnvironment.cs'
-$envStateFile = Join-Path $src 'World\EtgMultiplayerEnvironmentState.cs'
+function Resolve-Source([string]$leaf) {
+    $found = $files.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0].FullName
+}
+$envFile = Resolve-Source 'EtgMultiplayerEnvironment.cs'
+$envStateFile = Resolve-Source 'EtgMultiplayerEnvironmentState.cs'
 # Scan identifiers, not comments, string literals or the separate reset statistic.
 foreach ($file in $files) {
     $code = [IO.File]::ReadAllText($file.FullName)
@@ -25,15 +30,15 @@ $envCode = [IO.File]::ReadAllText($envFile)
 $envStateCode = [IO.File]::ReadAllText($envStateFile)
 if ($envStateCode -cnotmatch 'internal readonly EtgMultiplayerEnvTransactionCursor environmentRequestCursor\s*=\s*new EtgMultiplayerEnvTransactionCursor\(\);' -or
     $envCode -cnotmatch 'ResetEnvironmentRequestCursor\(\);') { throw 'Missing cursor owner or floor reset' }
-$pot = [IO.File]::ReadAllText((Join-Path $src 'Gameplay/ItemsAndOther/EtgMultiplayerCursePots.cs'))
-$log = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerRoomDamageControlSummons.cs'))
+$pot = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerCursePots.cs'))
+$log = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerRoomDamageControlSummons.cs'))
 if (!$pot.Contains('uint txn = plugin.NextEnvironmentRequestId();')) { throw 'CursePots must take one ID' }
 if (!$log.Contains('sent ? " txn=" + plugin.PeekEnvironmentRequestId()')) { throw 'Bracket Key must only peek' }
 "PASS static: $($files.Count) C# sources, no legacy counter identifier or external cursor access"
 if (!$CheckBehavior) { return }
 
 # Compile just the real field, plugin methods and cursor in memory, with checked arithmetic.
-$cursor = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerEnvTransactionCursor.cs'))
+$cursor = [IO.File]::ReadAllText((Resolve-Source 'EtgMultiplayerEnvTransactionCursor.cs'))
 $cursorField = [CSharpSyntaxTree]::ParseText($envStateCode).GetRoot().DescendantNodes() | Where-Object {
     $_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.Text -ceq 'environmentRequestCursor'
 }

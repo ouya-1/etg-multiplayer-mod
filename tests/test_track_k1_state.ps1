@@ -1,6 +1,14 @@
 # Track K1: only the ten gameplay files; no game assemblies, generated files or deployment.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+# Only the working tree follows file moves. Keep each git show path pinned.
+$currentPaths = @(Get-EtgmSourceFile (Join-Path $root 'src') | ForEach-Object FullName)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $baseline = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
 $cases = [ordered]@{
     RatTheft = 'activeHostRatThefts registeringRatReplacement'
@@ -53,7 +61,7 @@ foreach ($name in $cases.Keys) {
     $file = "src/Gameplay/$dir/EtgMultiplayer$name.cs"
     $original = (git --no-optional-locks -C $root show "$($baseline):$file") -join [char]10
     if ($LASTEXITCODE) { throw "Cannot read $baseline $file" }
-    $source = [IO.File]::ReadAllText((Join-Path $root $file)).Replace("`r", '')
+    $source = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace("`r", '')
     # L3 already replaced three retained fields before M4's baseline.
     # Check the entire current partial verbatim before undoing just its L3 delta.
     if ($name -ceq 'StatusMorphKillSynergies') {

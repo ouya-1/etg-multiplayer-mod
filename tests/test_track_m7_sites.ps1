@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourcePath in $index.Sources.Keys) { $byLeaf.Add([IO.Path]::GetFileName($sourcePath), $sourcePath) }
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $type = 'EtgMultiplayerGoopIngressCountersCore'
 $coreName = "EtgMultiplayer.$type"
@@ -12,9 +14,9 @@ $queries = 'ChunkDispatchSeen','UnwrappedChunkDrops','UnwrappedBeginDrops','Unwr
 $commands = 'NoteChunkDispatch','NoteUnwrappedChunkDrop','NoteUnwrappedBeginDrop','NoteUnwrappedEndDrop'
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$plugin.goopIngressCounters"
-if ($owner.Path -cne (Join-Path $root 'src/Networking/EtgMultiplayerModProtocolIngress.cs') -or
+if ($owner.Path -cne $byLeaf.get_Item('EtgMultiplayerModProtocolIngress.cs') -or
     $owner.Source -cne "private readonly $type goopIngressCounters = new $type();") { throw 'M7 owner' }
-if ($core.Path -cne (Join-Path $root "src/Networking/$type.cs") -or
+if ($core.Path -cne $byLeaf.get_Item("$type.cs") -or
     $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
     $core.Node.Modifiers.ToString() -cne 'internal sealed' -or $core.Node.BaseList -or
     $core.Node.Members.Count -ne 12) { throw 'M7 standalone Core: four fields, four commands, four queries only' }
@@ -51,7 +53,7 @@ $cases = @(
 $methods = @{}
 $counts = foreach ($row in $cases) {
     $relative,$before,$after,$names = $row
-    $path = Join-Path $root $relative
+    $path = $byLeaf.get_Item([IO.Path]::GetFileName($relative))
     $tree = $index.Compilation.SyntaxTrees | Where-Object FilePath -ceq $path
     $lines = git --no-optional-locks -C $root show --no-ext-diff --no-textconv "f505da08:$relative"
     if ($LASTEXITCODE) { throw "Missing M7 baseline: $relative" }

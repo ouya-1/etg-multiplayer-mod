@@ -11,52 +11,8 @@ function Plain([string]$p) {
     }
 }
 Plain $PSCommandPath
-. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
-$byLeaf = @{}
-foreach ($file in Get-EtgmSourceFile (Join-Path $repo 'src')) {
-    if ($byLeaf.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
-    $byLeaf[$file.Name] = $file.FullName
-}
-function Source([string]$name) {
-    $leaf = if ($name -eq 'PoseBufferSlot') { 'PoseBufferSlot.cs' } else { "EtgMultiplayer$name.cs" }
-    if (!$byLeaf.ContainsKey($leaf)) { throw "Missing source: $leaf" }
-    (Get-TestInputPlainItem $byLeaf[$leaf]).FullName
-}
-$cache = @{}
-function Code([string]$name) {
-    if (!$cache.ContainsKey($name)) {
-        $cache[$name] = if ($name -in 'Environment','Goop') {
-            & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $repo 'src') -Domain $name
-        } else { [IO.File]::ReadAllText((Source $name)) }
-    }
-    return $cache[$name]
-}
-function Part($name,$start,$stop) {
-    $s = Code $name
-    $i = $s.IndexOf($start,[StringComparison]::Ordinal)
-    if ($i -lt 0 -or $i -ne $s.LastIndexOf($start,[StringComparison]::Ordinal)) { throw "Missing or ambiguous: $start" }
-    $j = $s.IndexOf($stop,$i+$start.Length,[StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing: $stop" }
-    return $s.Substring($i,$j-$i)
-}
-function Member($name,$signature) {
-    $pattern = '(?ms)^        ' + [regex]::Escape($signature) + '.*?^        \}\r?$'
-    $match = [regex]::Matches((Code $name),$pattern)
-    if ($match.Count -ne 1) { throw "Missing or ambiguous: $signature" }
-    return $match[0].Value + [Environment]::NewLine
-}
-$inputs = 'Protocol','ReliableStream','TransactionLedger','GoopWire','PacketSlice','BaselineTransfer',
-    'WorkScheduler','TeamEntryWire','CompatCatalogHello','ProjectileWire' | ForEach-Object { Source $_ }
-$inputs += Source PoseBufferSlot
-$inputs += Source SessionAuthorityCore
-$inputs += Source ConnectionStateCore
-$inputs += Source ClientRecoveryGateCore
-function Field($name,$id) {
-    $pattern = '(?m)^        (?:internal|private|public) [^;{}\r\n]*\b' + [regex]::Escape($id) + '\b[^;{}]*;'
-    $found = [regex]::Matches((Code $name),$pattern)
-    if ($found.Count -ne 1) { throw "Missing/ambiguous field: $name.$id" }
-    $found[0].Value + [Environment]::NewLine
-}
+. (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
+. (Join-Path $PSScriptRoot 't3/World/R11A.ps1')
 $cs = @'
 using System;
 using System.Net;
@@ -64,7 +20,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 namespace EtgMultiplayer {
 '@
-$cs += Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
+$cs += $r11Handle
 $cs += @'
 public partial class EtgMultiplayerPlugin {
     const int MaxPeers=3, PacketSize=24, GoopHostRequestSlots=MaxPeers+1;
@@ -162,21 +118,7 @@ public partial class EtgMultiplayerPlugin {
     byte[] lastSend;
     void SendWorldPacket(byte[] packet,PeerHandle dest){sends++;lastSend=packet;}
 '@
-$cs += Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
-$cs += Member Identity 'private static Guid ReadParticipantId('
-$cs += Member Identity 'private bool AcceptWireSession('
-$cs += Member Identity 'private uint BindPeerOrigin('
-$cs += Member Identity 'private byte[] BuildSlotAssignment('
-$cs += Member Session 'private void StampSessionOffer('
-$cs += Member Session 'private void ApplyAdmittedSlot('
-$cs += Field Blanks BlankFlagBossManual
-$cs += Member Blanks 'internal static void WriteBlankBossMarker('
-$cs += Member Mod 'private static byte[] BuildPacket('
-$cs += Member Mod 'private static void WritePacketHeader('
-$cs += Part Session 'private Guid assignedAdmissionAttempt;' 'private void HandlePacket(byte[] data, PeerHandle from)'
-$cs += Part Blanks 'private sealed class PendingBlankRequest' 'private sealed class PendingBlankReplay'
-$cs += Part Blanks 'private void EnsureBlankRequestNamespace()' '// Test entry (four-player fixture): retransmits'
-$cs += Member Blanks 'private void TickBlankRequests('
+$cs += $r11Admission
 $cs += @'
     // TrySendTo stamps the online layout after the ordinary builder runs.
     byte[] OfferSlot(Peer seat) {
@@ -188,10 +130,10 @@ $cs += @'
         if (!from.IsValid || BitConverter.ToUInt32(data,0)!=Magic || !TeamEntryWire.Valid(data,ProtocolRevision)) return;
         byte type=data[4], innerType=type;
 '@
-$cs += Part Session 'if (!manualPeer.Equals(from))' 'if (type == MsgIdentity)'
+$cs += $r11Sender
 $cs += 'Peer connection;'
-$cs += Part Session 'if (!peers.TryGetValue(from, out connection))' 'if (type == MsgLeaveSession)'
-$cs += Part Session 'if (type == MsgSlotAssign)' 'if (type == MsgRoster)'
+$cs += $r11Connection
+$cs += $r11Assign
 $cs += @'
     }
 
@@ -265,45 +207,14 @@ $cs += @'
     Action onApply;
     void EraseBigShotgunEnemy(AIActor a,bool b,int slot){applied++;if(onApply!=null) onApply();}
 '@
-$cs += Part Environment 'private const byte MsgEnvironmentState' '// R87:'
-foreach ($type in 'ClientEnvironmentRequest','PendingEnvironmentRequest','HostEnvironmentQueue') {
-    $cs += Member Environment "internal sealed class $type"
-}
-foreach ($id in 'PendingHostRequestCapacity','PendingHostRequestPerConnection','HostEnvironmentRequestsPerFrame',
-    'MsgEnvironmentAck','EnvironmentAckApplied','EnvironmentAckTerminal','EnvironmentAckUnknown','EnvironmentAckBusy','EnvironmentLedgerRetryable') {
-    $cs += Field Environment $id
-}
-$cs += Field TrailsGoopCollisionFx CheeseWheelEatEnemyTrapAction
-$cs += 'class EnvironmentFixture {' + [Environment]::NewLine
-foreach ($id in 'pendingEnvironmentSends','pendingEnvironmentRequests','pendingHostEnvironmentRequests',
-    'pendingHostEnvironmentCount','pendingHostEnvironmentCursor','environmentRequestsDeferred','environmentRequestDuplicates',
-    'environmentQueueRejects','environmentTerminalAtAdmission','environmentRequestsStale','environmentRequestsApplied') {
-    $cs += Field EnvironmentState $id
-}
-$cs += '}' + [Environment]::NewLine
-$cs += Member Environment 'private void HandleEnvironmentRequest('
-$cs += Member Environment 'private HostEnvironmentQueue HostEnvironmentQueueFor('
-$cs += Member Environment 'private void TickHostEnvironmentRequests('
-$cs += Part BigShotgun 'private const byte BigShotgunEnvironmentKind' 'private static readonly MethodInfo BigShotgunCreateCopy'
-$cs += Part BigShotgun 'private sealed class PendingBigShotgun' 'private void InstallBigShotgunHooks('
-$cs += Part BigShotgun 'private static bool ValidBigShotgunRequest(' 'public static void EraseNativeBigShotgunEnemy('
-$cs += Member BigShotgun 'private void RetireBigShotgunRequests('
+$cs += $r11Environment
 $cs += @'
     BaselineTransferTracker baselineTransfers=new BaselineTransferTracker(new FrameWorkGovernor());
     long goopBaselineRetiredReports,goopBaselineShapeRejects,goopBaselineVerifiedReports,goopBaselineHalfReadyRejects;
     List<byte[]> goopBaselineLastDatagrams=new List<byte[]>();
     uint goopBaselineLastId;
 '@
-$cs += Member Goop 'internal struct GoopLiveCoverage'
-$cs += 'class GoopFixture {' + (Field GoopState goopLiveCoverage) + '}'
-$cs += Part GoopBaseline 'private long goopBaselineInstalledCells' 'private void QueueOrSendGoopBaselineRefusal('
-$cs += Part GoopBaseline 'private sealed class GoopChargeRepair' 'private void QueueGoopChargeRepair('
-$cs += Member GoopBaseline 'private void NoteGoopChargeTransfer('
-$cs += Member GoopBaseline 'private int GoopTransferFloor'
-$cs += Member GoopBaseline 'private static int BaselineStreamPeer('
-$cs += Member GoopBaseline 'private void PruneSentBaselineAggregates('
-$cs += Member GoopBaseline 'private void ReleaseSentBaselineAggregate('
-$cs += Part GoopBaseline 'private void HandleGoopBaselineApplied(' '// Queued cells are'
+$cs += $r11Goop
 $cs += @'
     // Full envelope dispatch, no actual I/O. Receive validates only the two tested shapes.
     const byte MsgVitalsReport=0, MsgVitalsSnapshot=0, MsgBossState=0, MsgRoomState=0, MsgBlankAck=0x84,
@@ -343,20 +254,7 @@ $cs += @'
         DispatchWorldEnvelope(data,from,e,null,0);
     }
 '@
-$cs += Part World 'private readonly byte[][] envelopeBorrowBuffers' '// Lifecycle bounds for the enemy caches'
-$cs += Part BossFlagProgress 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
-$cs += Part World 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
-$cs += Member World 'private void DispatchWorldEnvelope('
-$cs += Member World 'private bool AdmitWorldEnvelope('
-$cs += Member World 'private void DeliverWorldInner('
-$cs += Member World 'private bool TryGetClientWorldSender('
-$cs += 'class DoorLockWire {' + (Field DoorLockWire MsgDoorLockRequest) + '}'
-$cs += 'class SharedKeyWire {' + (Field SharedKeysCore Size) + '}'
-$cs += Part World 'private bool TryUpBeforeRecovery(' 'if (packet[4] == CrestOfferingWire.Message'
-$cs += Part World 'if (packet[4] == MsgGoopBaselineApplied)' '// Receiver storage ACKs'
-$cs += 'return false; }'
-$cs += Part World 'private void HandleClientWorldPacket(' '// A matching route consumes'
-$cs += Part World 'if (packet[4] == MsgEnvironmentState) HandleEnvironmentRequest(packet, connection);' '// D27'
+$cs += $r11World
 $cs += @'
     }
     const uint A=2u,B=0x80000005u,C=0xfffffffdu;
@@ -568,7 +466,7 @@ $cs += @'
 }}
 '@
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$work = Join-Path $repo ('.r11-a-' + [Guid]::NewGuid().ToString('N'))
+$work = Join-Path $env:TEMP ('.r11-a-' + [Guid]::NewGuid().ToString('N'))
 $src = Join-Path $work 'Fixture.cs'
 $exe = Join-Path $work 'Fixture.exe'
 $oldTemp,$oldTmp = $env:TEMP,$env:TMP

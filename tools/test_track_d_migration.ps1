@@ -1,12 +1,41 @@
 #requires -Version 7.0
 # Use the agreed pre-move commit for -Before if another track changes the freeze.
 param(
-    [Parameter(Mandatory)][ValidateSet('D0','D1','D2','D3','D4','D5','D6','D7','D8')][string]$Batch,
-    [ValidatePattern('^[0-9a-f]{8,40}$')][string]$Before = '659b62003098620c2e18b3b3817a95f464e24ab9',
-    [switch]$PathsOnly
+    [Parameter(Mandatory)][ValidateSet('D0','D1','D2','D3','D4','D5','D6','D7','D8','T3')][string]$Batch,
+    [ValidatePattern('^[0-9a-f]{8,40}$')][string]$Before = $(if ($Batch -eq 'T3') { '112eb3a7' } else { '659b62003098620c2e18b3b3817a95f464e24ab9' }),
+    [switch]$PathsOnly,
+    [switch]$PreMove
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+if ($Batch -eq 'T3') {
+    . (Join-Path $PSScriptRoot 'test_input_index.ps1')
+    # The freeze is flat under ItemsAndOther. Do not use the new selector to derive expected order.
+    [string[]]$freeze = @(git -C $project ls-tree -r --name-only $Before -- src | Where-Object { $_ -match '\.cs$' })
+    if ($LASTEXITCODE -or $freeze.Count -ne 881) { throw "Expected 881 sources at $Before, found $($freeze.Count)" }
+    [Array]::Sort($freeze, [StringComparer]::Ordinal)
+    $expected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in $freeze) {
+        if (!$expected.Add([IO.Path]::GetFileName($path))) { throw "Duplicate source leaf at $Before in $path" }
+    }
+    $current = @(Get-EtgmSourceFile (Join-Path $project 'src'))
+    foreach ($file in $current) {
+        if (!$expected.Remove($file.Name)) { throw "Unexpected source leaf: $($file.Name)" }
+    }
+    if ($expected.Count) { throw "Missing source leaves: $($expected -join ', ')" }
+    $rootCount = 0
+    for ($i = 0; $i -lt $freeze.Count; $i++) {
+        $actualPath = [IO.Path]::GetRelativePath($project, $current[$i].FullName).Replace('\','/')
+        if (![StringComparer]::Ordinal.Equals([IO.Path]::GetFileName($freeze[$i]), $current[$i].Name)) {
+            throw "T3 compile order at $i expected=$($freeze[$i]) got=$actualPath"
+        }
+        if ($actualPath -match '^src/Gameplay/ItemsAndOther/[^/]+\.cs$') { $rootCount++ }
+    }
+    if (!$PreMove -and $rootCount) { throw "T3 ItemsAndOther root still has $rootCount sources; use -PreMove before Wave 2 completes" }
+    if ($PathsOnly) { $current.FullName; return }
+    "T3 PASS before=$Before all=$($current.Count) missing=0 extra=0 duplicates=0 logicalOrderDrift=0 root=$rootCount preMove=$PreMove"
+    return
+}
 $shared = @{Mod='Runtime'; MasteryHiddenFloor='Runtime'; World='World'; Session='Session'; Protocol='Networking'}
 $trackC = 'Environment','Weapons','ActiveEffects','Goop','Projectiles','Currency'
 $folders = @{ D2='Networking'; D3='Session'; D4='World'; D5='Presentation'; D6='Gameplay/Combat'; D7='Gameplay/ItemsAndOther' }

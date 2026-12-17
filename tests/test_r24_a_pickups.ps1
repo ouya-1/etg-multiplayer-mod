@@ -12,32 +12,8 @@ Plain $PSScriptRoot
 Plain $PSCommandPath
 Plain (Join-Path $root 'src')
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
-$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
-function Source([string]$name) {
-    $file = $byLeaf.get_Item("EtgMultiplayer$name.cs")
-    Plain $file
-    $file
-}
-$files = foreach ($name in 'HeartStorageWire','TeamEntryWire','CompatCatalogHello','AuthoredAudioDelivery',
-    'AuthoredAudioJournal','AuthoredAudioTransport','AuthoredAudioPlayback') { Source $name }
-$source = @{}
-foreach ($name in 'Identity','Protocol','Transport','ProjectileDescriptor','PickupState','Pickups','HeartStorage',
-    'HeartStorageDrops','Session','AuthoredAudioCapture','World') {
-    $source[$name] = [IO.File]::ReadAllText((Source $name))
-}
-function Part($name, $start, $after) {
-    $text = $source[$name]
-    $i = $text.IndexOf($start, [StringComparison]::Ordinal)
-    if ($i -lt 0) { throw "Missing $name $start" }
-    $j = $text.IndexOf($after, $i + $start.Length, [StringComparison]::Ordinal)
-    if ($j -lt 0) { throw "Missing $name $after" }
-    $text.Substring($i, $j - $i)
-}
-function Member($name, $prefix, $indent=8) {
-    $m = [regex]::Match($source[$name], '(?ms)^ {'+$indent+'}'+[regex]::Escape($prefix)+'.*?^ {'+$indent+'}\}')
-    if (!$m.Success) { throw "Missing $name $prefix" }
-    $m.Value + [Environment]::NewLine
-}
+. (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') (Join-Path $root 'src')
+. (Join-Path $PSScriptRoot 't3/Loot/R24A.ps1')
 
 $cs = @'
 using System;
@@ -122,44 +98,9 @@ namespace EtgMultiplayer {
     class AuthoredAudioEmitterLease {}
 '@
 $cs += [Environment]::NewLine
-foreach ($type in 'public static class WireProtocol','public sealed class OriginBindingTable','public struct WireEnvelope','public static class EnvelopeCodec') {
-    $cs += Member Protocol $type 4
-}
-$cs += Member Transport 'public struct PeerHandle :' 4
-$cs += Part ProjectileDescriptor 'public static class ContentManifest' '// The pre-R5 hello'
+$cs += $r24Wire
 $cs += "    }`n    public partial class EtgMultiplayerPlugin {`n"
-$cs += Part Identity '[StructLayout(LayoutKind.Explicit)]' '// 15: enemy snapshots'
-foreach ($sig in 'private static Guid ReadParticipantId(', 'private uint BindPeerOrigin(', 'private void ReleasePeerOrigin(',
-    'private void HandleParticipantHello(', 'private byte[] BuildSlotAssignment(') { $cs += Member Identity $sig }
-$cs += Part Session 'private const float PeerTimeout =' 'private readonly Dictionary<int, Peer> remotePlayers'
-$cs += Part Session 'private void StampSessionOffer(' 'private void HandlePacket(byte[] data, PeerHandle from)'
-foreach ($sig in 'private void HandlePeerLeaveRequest(', 'private void ReleaseDepartedSeat(', 'private bool RemovePeerAndRetire(',
-    'private void TickPeerMaintenance(') {
-    $cs += Member Session $sig
-}
-$cs += Part HeartStorage 'public static bool HeartStorageAuthorityEnabled' '// ------------------------------------------------------------------ 挂点'
-foreach ($sig in 'private void HandleHeartWithdrawPacket(', 'private bool CurrentHeartOrDropReceipt(',
-    'private Dictionary<uint, int> HeartLedger(', 'private void ResetHeartStorageSlot(') { $cs += Member HeartStorage $sig }
-$cs += Part HeartStorageDrops 'private const int HeartStorageDropSource' 'private void InstallHeartStorageDropHooks('
-$cs += Member HeartStorageDrops 'private static bool IsHeartStorageDrop('
-$cs += Part PickupState 'private const int MaxPickupStateBytes' 'private static readonly FieldInfo'
-$cs += Member PickupState 'private sealed class PickupState'
-$cs += Part PickupState 'private static int PickupStateEncodedSize(' '// Rebuilds a duct-taped volley'
-# Keep SharedKeyChimeClaim and NetPickup; the two chime actions aren't on the receipt path.
-$cs += Part Pickups 'private const byte MsgPickupDrop =' 'private void RememberSharedKeyChimeClaim('
-$cs += Part Pickups 'private sealed class NetPickup' 'private struct PickupWait'
-$cs += Part Pickups 'private readonly Dictionary<int, NetPickup> netPickupsById' 'private readonly Dictionary<int, byte[]> pendingPickupSpawns'
-$cs += Part Pickups '[System.Runtime.InteropServices.StructLayout(' 'public static void DirectPrefabGrantPrefix('
-foreach ($sig in 'private void SendPendingDrop(', 'private void HandlePickupDrop(', 'private void SendPickupDropReceipt(',
-    'private void HandlePickupDropAck(') { $cs += Member Pickups $sig }
-$cs += Member World 'private byte[] WrapWithScope('
-$cs += Member World 'private byte[] WrapRunPacket('
-$cs += Part AuthoredAudioCapture 'private const int AuthoredAudioObservationCapacity' 'private static readonly MethodInfo'
-$cs += Part AuthoredAudioCapture 'private AuthoredAudioObservation[] authoredAudioObservations;' 'private static MethodInfo AuthoredAudioSite('
-$cs += Part AuthoredAudioCapture 'private static void AuthoredAudioGunPostPrefix(' '// Install/probe diagnostics'
-$cs += Part AuthoredAudioCapture 'private bool AuthoredAudioGunObservationValid(' 'public static IEnumerable<CodeInstruction>'
-$cs += Member AuthoredAudioCapture 'private AuthoredAudioOrigin CaptureAuthoredAudioOrigin('
-$cs += Member AuthoredAudioCapture 'private void ClearAuthoredAudioCapture('
+$cs += $r24Receipts
 $cs += @'
         const int MaxPeers=3,PacketSize=24,NpcJailKeyId=392;
         const uint Magic=WireProtocol.Magic;
@@ -283,10 +224,7 @@ $cs += @'
             byte[] ownedInner=null;int batchCount=0;
 '@
 # Execute the host's actual world-envelope branch, before the stub router.
-$hostPath = Part Session 'if (HandleRemovedPeerPacket(wireData, from, offset))' 'if (type == MsgFloorReady)'
-$branch = $hostPath.IndexOf('if (type == MsgWorldEnvelope)',[StringComparison]::Ordinal)
-if ($branch -lt 0) { throw 'Missing host envelope entry' }
-$cs += [Environment]::NewLine + $hostPath.Substring($branch)
+$cs += [Environment]::NewLine + $r24HostEnvelope
 $cs += @'
         }
         void DispatchWorldEnvelope(byte[] packet,PeerHandle from,WireEnvelope e,byte[] inner,int count){

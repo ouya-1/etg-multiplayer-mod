@@ -1,5 +1,12 @@
 # PowerShell 7. Compile actual methods and the two Unity-dependent call sites in isolation.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     $names = 'VitalsEquipmentWire','DeathStreamWire','RecoveryJournal','CoinBaselineTransfer','CompatPersistentVisual'
@@ -19,7 +26,7 @@ try {
                 if ($LASTEXITCODE) { throw $path }
                 $expected = @(3,3,1,1,1)[$i]
             } else {
-                $src = Get-Content -Raw $path
+                $src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
                 $expected = [int]($i -eq 1)
                 $code += Extract $src "\[System\.Runtime\.InteropServices\.StructLayout[^\n]+\n        private struct $($name)Bytes\b.*?^        }"
                 if ($i -ne 4) { $code += Extract $src "private static void $($name)Write\(.*?^        }" }

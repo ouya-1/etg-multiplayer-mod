@@ -1,5 +1,12 @@
 # PowerShell 7, offline. Compile both snapshots in memory, no Unity references.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
     function Source($name, $version) {
@@ -9,7 +16,7 @@ try {
             if ($LASTEXITCODE) { throw "git show failed: $path" }
             return $s -join [Environment]::NewLine
         }
-        $s = Get-Content -Raw $path
+        $s = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
         if ($s.Contains('BitConverter.GetBytes(')) { throw $path }
         return $s
     }

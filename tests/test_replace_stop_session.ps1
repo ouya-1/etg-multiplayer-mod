@@ -23,7 +23,7 @@ if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot -or (Test-Path -LiteralPa
 }
 foreach ($assembly in @('Microsoft.CodeAnalysis.dll', 'Microsoft.CodeAnalysis.CSharp.dll')) { Add-Type -Path (Join-Path $PSHOME $assembly) }
 function Read-Type([string]$Path, [string]$Name) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($Path))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($Path), $t3Options)
     $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
     if ($errors.Count) { throw "Source parse failed: $Path $errors" }
     $types = @($tree.GetRoot().DescendantNodes() | Where-Object {
@@ -55,68 +55,14 @@ function Assert-NoReparseAncestors([string]$Path) {
 }
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 
-$sourceFiles = @{}
-foreach ($file in Get-EtgmSourceFile $SourceDirectory) {
-    if ($sourceFiles.ContainsKey($file.Name)) { throw "Ambiguous source basename: $($file.Name)" }
-    $sourceFiles[$file.Name] = $file.FullName
-}
-function Source-File([string]$Name) {
-    if (!$sourceFiles.ContainsKey($Name)) { throw "Missing source: $Name" }
-    $sourceFiles[$Name]
-}
-$authority = Get-SessionAuthorityProjection (Split-Path -Parent (Source-File 'EtgMultiplayerSessionAuthorityCore.cs'))
-# The selector uses actual partial declarations, not a second hardcoded member-to-file map.
-# Parse this suite's runtime slice; validation still looks across every partial in the slice.
-$partialFiles = @($sourceFiles.Keys | Where-Object {
-    $_ -match '^EtgMultiplayer(?:Mod\w*|Session\w*|Menu|Restart|HostContinuation|Reconnect|RecoveryState|RecoveryCompletion|Lifecycle|HeroSacrifice|Identity|SteamBridge|SteamDirectory|TeamEntry|FoyerLobby|FoyerGate)\.cs$'
-} | ForEach-Object { $sourceFiles[$_] })
+. (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') $SourceDirectory
+. (Join-Path $PSScriptRoot 't3/Session/ReplaceStop.ps1')
+$authority = Get-ReplaceStopAuthority
 $index = New-TestInputIndex -SourceFiles $partialFiles
 $plugin = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
 if (!$plugin) { throw 'Missing EtgMultiplayerPlugin' }
 $partials = @($plugin.DeclaringSyntaxReferences | ForEach-Object { $_.GetSyntax([Threading.CancellationToken]::None) })
 $members = [ordered]@{}
-$specifications = [ordered]@{
-    EtgMultiplayerMenu = @('NetworkMenuView', 'BackFromNetworkMenu', 'BeginClientConnection', 'ClearPeersAndEnemiesForEntry', 'CancelPendingMenuJoin')
-    EtgMultiplayerMod = @('ResetLocalSessionState', 'SetManualPeer', 'ClearManualPeer', 'IsClient', 'UseUdpTransport', 'ParseConnectTarget',
-        'BuildPacket', 'WritePacketHeader', 'Magic', 'MsgSlotAssign', 'MsgLeaveSession', 'PacketSize', 'NativeLeaveSendCount')
-    EtgMultiplayerModNetworkHeartbeat = @('connectionState', 'link', 'linkError', 'sinceLastRx', 'TransportKind')
-    EtgMultiplayerLifecycle = @('RunCleanupStepIsolated', 'ClearTransientRevivals', 'ClearClientLinkEffects', 'ClearClientLinkPresentation',
-        'CoopLife', 'coopLives', 'GetCoopLife', 'LifePhaseAlive', 'LifeReasonNone', 'LifeProfileNone')
-    EtgMultiplayerRecoveryCompletion = @('RecoveryLifeSame')
-    EtgMultiplayerRecoveryState = @('ClientInventoryPreparationPhase', 'ClientInventoryPreparation')
-    EtgMultiplayerRestart = @('RetireSessionRecovery')
-    EtgMultiplayerHostContinuation = @('ResetClientHostContinuation')
-    EtgMultiplayerReconnect = @('PrepareClientRecovery', 'ClearClientInventoryPreparation', 'ReleaseRecoveryProtection',
-        'ResetCurrentClientForReconnect', 'ReconnectCurrentClient', 'ClientRecoveryHandshake', 'RetireClientInventoryPreparation')
-    EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision', 'IdentityWireBits', 'ParticipantForSlot')
-    EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat',
-        'ReleaseDrillRoomsOnDisconnect', 'RemovePeerAndRetire', 'ApplyAdmittedSlot', 'ClearClientDisconnectExtras')
-
-    EtgMultiplayerSessionLeave = @('HandleRemoteLeave', 'TickRemoteLeave', 'TryConsumeRemoteLeave',
-        'ShouldClearRunMidGameSave', 'RetireSessionForMainMenu', 'NotifyManualPeerOfLeave',
-        'remoteLeavePending', 'remoteLeaveWire', 'remoteLeaveEpoch', 'remoteLeaveSource', 'remoteLeavePeer', 'remoteLeaveRetryAt')
-    EtgMultiplayerSteamBridge = @('steamNoticeCore','SteamSessionTeardown')
-    EtgMultiplayerTeamEntry = @('TeamRoomOpen', 'LeaveNetworkSession', 'CloseTeamRoom', 'ClearPendingSteamJoin')
-    EtgMultiplayerFoyerLobby = @('LocalFoyerReady', 'ConnectedLobbyMembers', 'LobbyAdmissionsClear', 'LobbyCharactersKnown',
-        'ResetFoyerLobby', 'NoteLobbyEvent', 'NoteMemberMaskChange', 'UpdateLobbyHolds', 'ReleaseLobbyHold',
-        'ResetLobbyReadiness', 'CollectLobbyCharacterMask', 'FirstConflictSlot', 'SetOwnLobbyReady',
-        'CancelLobbyStart', 'RequestLobbyStart', 'LobbyExclusiveWorkClear', 'LobbyBindingsValid', 'LobbyMissingMembers',
-        'TickFoyerLobby', 'AcceptFoyerReady', 'AcceptLobbyAck')
-    EtgMultiplayerFoyerGate = @('IsMainFoyerDoor', 'FoyerAssemblyPoint', 'ObserveFoyerSlot', 'FoyerAssemblyMask')
-}
-if ($SteamPendingSuite) {
-    $specifications['EtgMultiplayerMod'] += 'UseSteamTransport'
-    $specifications['EtgMultiplayerModNetworkHeartbeat'] += @('boundPort', 'hybridHostTransport')
-    $specifications['EtgMultiplayerMenu'] += @('BeginUnifiedHostSession', 'StartHostSession')
-    $specifications['EtgMultiplayerSteamBridge'] += @('LeaveSteamLobby', 'CloseSteamTransportSessions',
-        'SteamIsHostSide', 'StartSteamClientConnect', 'FailSteamConnectAttempt', 'HandleSteamSocketsEvent',
-        'CompleteSteamClientBinding', 'SteamIdText', 'SetSteamNotice', 'pendingSteamRemovedReturnToMenu',
-        'OwnSteamId', 'OwnSteamIdValue', 'cachedOwnSteamId', 'cachedOwnSteamIdText')
-    $specifications['EtgMultiplayerSteamDirectory'] = @('IsExpectedSteamMember', 'ExpectedSteamLobbyMember',
-        'RefreshSteamMembership', 'SteamMembershipRefreshSeconds', 'steamMembershipSnapshot', 'steamMembershipOrder',
-        'steamMembershipNames', 'steamMembershipRefreshAt', 'steamMembershipLobby', 'steamMembershipSession',
-        'steamMembershipOperation', 'steamMembershipPublishedVersion')
-}
 foreach ($file in $specifications.Keys) {
     foreach ($name in $specifications[$file]) {
         # Session declares an optional native partial hook. Keep that declaration

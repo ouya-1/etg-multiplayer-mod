@@ -15,9 +15,12 @@ $cases = @(
     @('Targets',17,14,'ClearRemoteTargets'),
     @('MovingHazards',11,11,'ClearMovingHazards')
 )
-$dir = Join-Path $PSScriptRoot '../src/Gameplay/ItemsAndOther'
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
 $index = New-TestInputIndex -SourceFiles @(foreach ($row in $cases) {
-    Join-Path $dir "EtgMultiplayer$($row[0]).cs"
+    $leaf = "EtgMultiplayer$($row[0]).cs"
+    $found = @($sourceFiles | Where-Object Name -ieq $leaf)
+    if ($found.Count -ne 1) { throw "Expected one $leaf in src, found $($found.Count)" }
+    $found[0].FullName
 })
 $parts = [Collections.Generic.List[string]]::new()
 $before = $after = $moved = 0
@@ -25,7 +28,7 @@ foreach ($row in $cases) {
     $name,$old,$count,$extract = $row
     $state = $name + 'State'
     $owner = $state.Substring(0,1).ToLowerInvariant() + $state.Substring(1)
-    $tree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ceq "EtgMultiplayer$name.cs" }
+    $tree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ieq "EtgMultiplayer$name.cs" }
     $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
     $boxes = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $state })
     if ($boxes.Count -ne 1 -or $boxes[0].Modifiers.ToString() -cne 'private sealed') { throw "$state type" }

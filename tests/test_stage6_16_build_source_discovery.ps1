@@ -61,6 +61,7 @@ $entry = 'build_and_run.ps1'
 $index = 'tools/test_input_index.ps1'
 $lobby = 'tools/new_lobby_candidate.ps1'
 $audit = 'tools/audit_special_modes_20261205.ps1'
+$migration = 'tools/test_track_d_migration.ps1'
 $flow = @{ $entry = @('$src', '$compileArgs'); $index = @('$SourceFiles', '$inputs'); $lobby = @('$sourceFiles', '$files') }
 # Require all nine specific consumers, not just a recursive command somewhere in each file.
 # Match the input root and projection as well as the containing assignment, loop or checkpoint field.
@@ -71,6 +72,7 @@ $required = @{
     'tools/build_review_candidate.ps1' = @{ '$sourceFiles' = 'Get-EtgmSourceFile $roots.src | ForEach-Object FullName' }
     $lobby = @{ '$sourceFiles' = $projectSrc }
     $audit = @{ byLeaf = $projectSrc }
+    $migration = @{ '$current' = $projectSrc }
     'tools/protect_r1_inputs.ps1' = @{ loop = $projectSrc }
     'tools/sync_implementation.ps1' = @{
         loop = 'Get-EtgmSourceFile $sourceRoot'
@@ -106,7 +108,7 @@ foreach ($control in @(
     "NEGATIVE PASS $message $snippet"
 }
 
-$sites = [ordered]@{ TOP=@(); RECURSIVE=@(); FORWARD=@(); CONSUMERS=@() }
+$sites = [ordered]@{ TOP=@(); RECURSIVE=@(); FORWARD=@(); CONSUMERS=@(); VALIDATORS=@() }
 foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tools) {
     $name = [IO.Path]::GetRelativePath($project,$file.FullName).Replace('\','/')
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point in script: $name" }
@@ -161,7 +163,8 @@ foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tool
                 throw "Unexpected source selector: $site $target"
             }
             $required[$name].Remove($target)
-            $sites.CONSUMERS += $site
+            if ($name -eq $migration) { $sites.VALIDATORS += $site }
+            else { $sites.CONSUMERS += $site }
             continue
         }
         if ($cmd.GetCommandName() -notin 'Get-ChildItem','gci','dir','ls','Get-Item','gi') { continue }
@@ -245,15 +248,50 @@ function Get-Reference([string]$dir) {
     [string[]]$paths = @(foreach ($path in [IO.Directory]::EnumerateFiles($dir, '*.cs', $options)) {
         [IO.Path]::GetRelativePath($dir, $path).Replace('\','/')
     })
-    [Array]::Sort($paths, [StringComparer]::Ordinal)
+    Get-ReferenceOrder $paths
+}
+
+# Independent component-based keys, with the original physical paths as values.
+function Get-ReferenceOrder([string[]]$paths) {
+    [string[]]$keys = @(foreach ($path in $paths) {
+        $parts = $path.Split('/')
+        if ($parts.Count -eq 4 -and $parts[0] -ceq 'Gameplay' -and $parts[1] -ceq 'ItemsAndOther') {
+            'Gameplay/ItemsAndOther/' + $parts[3]
+        } else { $path }
+    })
+    [Array]::Sort($keys, $paths, [StringComparer]::Ordinal)
     $paths
 }
 
 . (Join-Path $project $index)
+# Memory-only T3 fixtures. The physical theme order is deliberately opposite to the leaf order.
+$items = 'Gameplay/ItemsAndOther'
+$goop = "$items/EtgMultiplayerGoop.cs"
+$themed = "$items/Goop/EtgMultiplayerGoop.cs"
+$other = "$items/EtgMultiplayerNext.cs"
+$before = @($goop, $other)
+$after = @($themed, "$items/Ammo/EtgMultiplayerNext.cs")
+foreach ($layout in @($before, $after)) {
+    $sample = @([IO.FileInfo]::new((Join-Path $source $layout[1]))
+                [IO.FileInfo]::new((Join-Path $source $layout[0])))
+    $ordered = @(Sort-EtgmSourceFile $source $sample)
+    $physical = @($ordered | ForEach-Object { [IO.Path]::GetRelativePath($source, $_.FullName).Replace('\','/') })
+    Assert-Discovery T3 $layout $physical
+    Assert-Discovery referenceT3 $layout @(Get-ReferenceOrder $physical)
+}
+$dup = [IO.FileInfo]::new((Join-Path $source "$items/Other/etgmultiplayergoop.cs"))
+$message = ''
+try { $null = Sort-EtgmSourceFile $source ($sample + $dup) } catch { $message = $_.Exception.Message }
+if ($message -cne 'Duplicate source leaf: etgmultiplayergoop.cs') { throw "T3 duplicate control failed: $message" }
+"NEGATIVE PASS T3 $message"
+$message = ''
+try { Assert-Discovery T3 $after @($after[1], $after[0]) } catch { $message = $_.Exception.Message }
+if ($message -cne "BUILD_SOURCE_ORDER T3 at 0 expected=$themed got=$($after[1])") { throw "T3 order control failed: $message" }
+"NEGATIVE PASS $message"
 # Exercise the actual selector on the existing nested tools tree even when src is still flat.
 # Read only file names here; never compile tools as product sources.
 $probe = @(Get-EtgmSourceFile $toolDir | ForEach-Object { [IO.Path]::GetRelativePath($toolDir, $_.FullName).Replace('\','/') })
-# Tool basenames are not subject to the product's name-collision policy.
+# The tool tree keeps its ordinary relative-path order.
 if (![Linq.Enumerable]::SequenceEqual([string[]]$probe, [string[]]@(Get-Reference $toolDir), [StringComparer]::Ordinal)) {
     throw 'Nested source discovery or ordinal order failed on tools'
 }
@@ -263,7 +301,7 @@ $relative = @($files | ForEach-Object { [IO.Path]::GetRelativePath($source, $_).
 Assert-Discovery build $all $relative
 $nested = @($all -match '/').Count
 "PATHS top=$($all.Count - $nested) recursive=$($all.Count) missing=0 extra=0 duplicates=0 basenameConflicts=0"
-"ORDER ordinal nested=$nested probeNested=$(@($probe -match '/').Count)"
+"ORDER ordinal nested=$nested probeNested=$(@($probe -match '/').Count) T3=logical physicalPaths=true"
 
 # Roslyn parses the build's exact list and independently indexes the source directory with the offline symbol.
 # Empty conditional trees still count as inputs. New-TestInputIndex rejects syntax errors before returning.

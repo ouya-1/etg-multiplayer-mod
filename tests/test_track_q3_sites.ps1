@@ -1,7 +1,7 @@
 #requires -Version 7
 param([switch]$ProjectionOnly)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 function New-DrillAssembly([string[]]$Sources, [string[]]$Defines = @()) {
     foreach ($d in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') { Add-Type -Path (Join-Path $PSHOME "$d.dll") }
     $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
@@ -25,8 +25,8 @@ if ($ProjectionOnly) { return }
 $root = Split-Path -Parent $PSScriptRoot
 $dir = 'src/Gameplay/ItemsAndOther'
 $names = 'DrillParticipants','DrillRooms','ActiveEffectAuthority','ActiveEffectWorld'
-$all = @(Get-EtgmSourceFile (Join-Path $root 'src'))
-$paths = @($names + 'DrillRequestCore' | ForEach-Object { Join-Path $root "$dir/EtgMultiplayer$_.cs" })
+$all = Get-H2UnitIndex (Join-Path $root 'src')
+$paths = @($names + 'DrillRequestCore' | ForEach-Object { $all.get_Item("EtgMultiplayer$_.cs") })
 $index = New-TestInputIndex -SourceFiles $paths
 $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $core = Get-TestMember -Index $index -Id "T:$type.DrillRequestCore"
@@ -60,10 +60,10 @@ function Check-External($text) {
         throw "alias or write: $call"
     }
 }
-foreach ($f in $all) {
-    $text = [IO.File]::ReadAllText($f.FullName)
-    if ($f.FullName -eq $owner.Path) { $text = $text.Replace($owner.Source,'') }
-    if ($f.FullName -eq $core.Path) { $text = $text.Replace($core.Source,'') }
+foreach ($file in $all.Values) {
+    $text = [IO.File]::ReadAllText($file)
+    if ($file -eq $owner.Path) { $text = $text.Replace($owner.Source,'') }
+    if ($file -eq $core.Path) { $text = $text.Replace($core.Source,'') }
     Check-External $text
 }
 foreach ($bad in 'pendingRemoteDrillItem = null;', 'Chest pendingDrillRequestChest;', 'var alias = drillRequest;', 'F(ref drillRequest.RequestChest);','F(out drillRequest);','drillRequest.RequestChest = null;') {

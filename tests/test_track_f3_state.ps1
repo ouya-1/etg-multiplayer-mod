@@ -1,6 +1,8 @@
 #requires -Version 7
 # F3: compare the three state extractions against the pre-refactor partials. No build output.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
 $repo = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
@@ -29,7 +31,9 @@ function Check-State($name, $refName, $expected, $moved) {
     $baseline = git --no-optional-locks -C $repo show "38454ccd:$path"
     if ($LASTEXITCODE) { throw "Missing F3 baseline: $path" }
     $old = Plugin ($baseline -join "`n")
-    $new = Plugin ([IO.File]::ReadAllText((Join-Path $repo $path)).Replace("`r`n", "`n"))
+    $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs in src, found $($found.Count)" }
+    $new = Plugin ([IO.File]::ReadAllText($found[0].FullName).Replace("`r`n", "`n"))
     $type = $name + 'State'
     $state = @($new.Members | Where-Object { $_.Identifier.ValueText -ceq $type })
     if ($state.Count -ne 1 -or $state[0].Modifiers.ToString() -cne 'private sealed') { throw $type }

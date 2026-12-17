@@ -5,7 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $S = 'src/Gameplay/Combat/EtgMultiplayerStatusMorphKillSynergies.cs'
 $T = 'src/Gameplay/ItemsAndOther/EtgMultiplayerTrailsGoopCollisionFx.cs'
-$C = 'src/Gameplay/Combat/EtgMultiplayerBloodthirstAccumulatorCore.cs'
+$C = 'EtgMultiplayerBloodthirstAccumulatorCore.cs'
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $core = 'EtgMultiplayer.EtgMultiplayerBloodthirstAccumulatorCore'
 $storage = 'clientBloodthirstFloor','clientBloodthirstPendingDamage','clientBloodthirstLastFlushAt'
@@ -17,6 +17,12 @@ $baseline = foreach ($path in $S,$T) {
 }
 $before = New-TestInputIndex -VirtualSource $baseline
 $after = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$currentPaths = @($after.Sources.Keys)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $cls = Get-TestMember -Index $after -Id "T:$core"
 $owner = Get-TestMember -Index $after -Id "F:$plugin.bloodthirstAccumulator"
 $hit = Get-TestMember -Index $after -Id "F:$plugin.clientBloodthirstHitAt"
@@ -28,21 +34,21 @@ function Members($index,$type) {
 function DirectFields($members,$path) {
     $members | Where-Object {
         $_.Kind.ToString() -eq 'Field' -and !$_.IsStatic -and !$_.IsConst -and !$_.IsImplicitlyDeclared -and
-        $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq (Join-Path $root $path)
+        $_.DeclaringSyntaxReferences[0].SyntaxTree.FilePath -ceq $path
     } | ForEach-Object Name
 }
-if ($cls.Path -cne (Join-Path $root $C) -or ($cls.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or
+if ($cls.Path -cne (Resolve-CurrentSource $C) -or ($cls.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or
     $cls.Node.Members.Count -ne 6) { throw 'Expected standalone core, three stores, one getter and two commands' }
 $members = @(Members $after $plugin)
 $oldMembers = @(Members $before $plugin)
 $owners = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' -and $_.Type.ToString() -ceq $core })
-if ($owners.Count -ne 1 -or $owner.Path -cne (Join-Path $root $S) -or
+if ($owners.Count -ne 1 -or $owner.Path -cne (Resolve-CurrentSource ([IO.Path]::GetFileName($S))) -or
     (Tokens $owner.Node) -cne 'privatereadonlyEtgMultiplayerBloodthirstAccumulatorCorebloodthirstAccumulator=newEtgMultiplayerBloodthirstAccumulatorCore();') {
     throw 'Expected exactly one private readonly accumulator per plugin'
 }
 $counts = foreach ($path in $S,$T) {
-    $old = @(DirectFields $oldMembers $path)
-    $new = @(DirectFields $members $path)
+    $old = @(DirectFields $oldMembers (Join-Path $root $path))
+    $new = @(DirectFields $members (Resolve-CurrentSource ([IO.Path]::GetFileName($path))))
     $expected = foreach ($name in $old) {
         if ($name -ceq $storage[0]) { 'bloodthirstAccumulator' } elseif ($name -cnotin $storage) { $name }
     }

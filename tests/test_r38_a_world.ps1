@@ -10,8 +10,12 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force)
 function Unit($name) {
-    $p=Join-Path $root "src\EtgMultiplayer$name.cs"
+    $leaf = "EtgMultiplayer$name.cs"
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under src, found $($found.Count)" }
+    $p = $found[0].FullName
     Plain $p
     $p
 }
@@ -179,7 +183,7 @@ $code=@(
 '@
 )
 $fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$scratch=Join-Path $PSScriptRoot ('.r38a-'+[guid]::NewGuid().ToString('N'))
+$scratch=Join-Path $env:TEMP ('.r38a-'+[guid]::NewGuid().ToString('N'))
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP
 $created=(New-Item -Path $scratch -ItemType Directory).CreationTimeUtc
 try {

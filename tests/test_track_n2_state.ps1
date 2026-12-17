@@ -24,6 +24,8 @@ function Import-N2Assembly($Compilation) {
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $root = Split-Path -Parent $PSScriptRoot
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourceFile in Get-EtgmSourceFile (Join-Path $root 'src')) { $byLeaf.Add($sourceFile.Name, $sourceFile.FullName) }
 $plan = [ordered]@{
     CannonbalrogSmokeHost = 13,13,'CannonbalrogSmokeHostState'
     CannonbalrogSmokeTransport = 7,7,'CannonbalrogSmokeTransportState'
@@ -52,7 +54,8 @@ foreach ($name in $plan.Keys) {
     $oldText = git --no-optional-locks -C $root show "f505da08:$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
     $old = Plugin ($oldText -join [Environment]::NewLine)
-    $new = Plugin ((Get-Content "$root/$path") -join [Environment]::NewLine)
+    $currentPath = $byLeaf.get_Item("EtgMultiplayer$name.cs")
+    $new = Plugin ((Get-Content -LiteralPath $currentPath) -join [Environment]::NewLine)
     $box = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
     $direct = @(Fields $new)
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })

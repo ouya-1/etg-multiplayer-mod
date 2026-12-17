@@ -1,7 +1,14 @@
 # Offline C#5 encoder harness. Dependencies are deterministic fixtures, not live game state.
 $ErrorActionPreference='Stop'
+$sourceDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
+}
 $d,$m,$t=@('Delivery','Messages','TransportWire') | ForEach-Object {
-    Get-Content -Raw (Join-Path $PSScriptRoot "../src/EtgMultiplayerProjectileReflection$_.cs")
+    Get-Content -Raw -LiteralPath (Resolve-CurrentSource "EtgMultiplayerProjectileReflection$_.cs")
 }
 function Section($src,$begin,$end) {
     $a=$src.IndexOf($begin)

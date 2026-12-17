@@ -3,6 +3,13 @@ param([ValidatePattern('^[0-9a-f]{8,40}$')][string]$Baseline = '68f9f7f9')
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'PacketDomainProjection.ps1')
 $repo=Split-Path $PSScriptRoot -Parent
+$sourceDir = Join-Path $repo 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
+}
 $base=New-PacketDomainIndex -Baseline $Baseline
 $now=New-PacketDomainIndex
 $legacy=Get-PacketLegacyCases $base
@@ -125,7 +132,7 @@ try {
     $exe=Join-Path $scratch 'WorldDifferential.exe'
     [IO.File]::WriteAllText($cs,$src,[Text.UTF8Encoding]::new($true))
     $wire=@('PacketSlice','Protocol','GoopWire','ForgeHammerWire','CrestOfferingWire','DoorLockWire','SharedKeysCore','DifficultyRules','MapTeleportWire','ChallengeRoomWire','ChallengePlaceableWire','ChallengeCircleWire','MinigameAuthorityWire','ReliableStream') |
-        ForEach-Object { Join-Path $repo "src/EtgMultiplayer$_.cs" }
+        ForEach-Object { Resolve-CurrentSource "EtgMultiplayer$_.cs" }
     $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     & $csc /nologo /langversion:5 /optimize+ /warn:0 ("/out:"+$exe) $cs @wire
     if($LASTEXITCODE){throw "C#5 compile failed: $LASTEXITCODE"}

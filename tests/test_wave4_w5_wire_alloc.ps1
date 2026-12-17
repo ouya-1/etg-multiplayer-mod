@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 function Fragment($source, $pattern) {
     $m = [regex]::Match($source, $pattern, 'Singleline')
     if (!$m.Success) { throw "Missing encoder: $pattern" }
@@ -16,7 +23,7 @@ function Fixture($version) {
             if ($LASTEXITCODE) { throw $file }
             $src[$name] = $lines -join "`n"
         } else {
-            $src[$name] = (Get-Content -Raw $file).Replace("`r",'')
+            $src[$name] = (Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)).Replace("`r",'')
             if ($src[$name].Contains('BitConverter.GetBytes(')) { throw $file }
             $helpers += Fragment $src[$name] ("\[StructLayout\(LayoutKind.Explicit\)\]\s+private struct " + $name + "Native\b.*?\n        }")
         }

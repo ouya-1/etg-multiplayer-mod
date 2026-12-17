@@ -9,8 +9,17 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'POWERSHELL_7_REQUIRED' }
 $project = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $candidateRoot = (Resolve-Path -LiteralPath $Candidate).Path
-if (Test-Path -LiteralPath (Join-Path $candidateRoot 'EtgMultiplayerSteamDirectory.cs')) {
+# Accept either a checkout or its src directory, including a nested source layout.
+if ((Split-Path -Leaf $candidateRoot) -ieq 'src' -and
+    !(Test-Path -LiteralPath (Join-Path $candidateRoot 'src') -PathType Container)) {
     $candidateRoot = Split-Path -Parent $candidateRoot
+}
+$sourceDir = Join-Path $candidateRoot 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
 }
 $build = [IO.Path]::GetTempPath().TrimEnd('\')
 # Existing callers may still request a fresh direct child of build explicitly.
@@ -56,7 +65,7 @@ try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     . (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
-    $index = New-TestInputIndex -SourceDirectory (Join-Path $candidateRoot 'src')
+    $index = New-TestInputIndex -SourceDirectory $sourceDir
     $ownerType = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
     function Get-Node($tree, [string]$kind, [string]$name, [int]$parameters = -1) {
@@ -89,7 +98,7 @@ try {
             $revision = if ($label -eq 'baseline') { $Baseline }
                 elseif ($HistoricalMembership -and $name -in 'SteamDirectory','SteamBridge','SteamLobby','SteamParticipantBindings','Transport') { 'd91fc106' }
             if (!$revision) {
-                $text = [IO.File]::ReadAllText((Join-Path $candidateRoot $file))
+                $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs"))
             } else {
                 $lines = @(& git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch -C $project show --no-textconv --no-ext-diff ($revision + ':' + $file))
                 if ($LASTEXITCODE -ne 0) { throw "BASELINE_GIT_SHOW_FAILED $revision $file" }

@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Set-Location "$PSScriptRoot/.."
 function Slice([string]$s,[string]$a,[string]$b) {
     $start=$s.IndexOf($a)
@@ -14,7 +21,7 @@ function Source($ns) {
             if($LASTEXITCODE){throw $p}
             $count=[regex]::Matches($src,"BitConverter\.GetBytes\(").Count; Write-Host "$file $count -> 0"
         }else{
-            $src=Get-Content -Raw $p
+            $src=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $p)
             if($src.Contains('BitConverter.GetBytes(')){throw $p}
         }
         $src

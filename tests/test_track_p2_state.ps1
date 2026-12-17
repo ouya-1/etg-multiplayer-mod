@@ -27,6 +27,9 @@ function Invoke-P2Fixture($source,[string[]]$files,[string]$entry,[switch]$Warni
 if($HarnessOnly){ return }
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf=Get-H2UnitIndex (Join-Path $root 'src')
+# Paths at ac2ac214 only; current files are keyed by leaf.
 $s=@('src/Gameplay/ItemsAndOther/EtgMultiplayerOutlines.cs','src/Gameplay/ItemsAndOther/EtgMultiplayerPlayerItemPoof.cs','src/Gameplay/ItemsAndOther/EtgMultiplayerPlayerBurnBurst.cs','src/Gameplay/ItemsAndOther/EtgMultiplayerPlayerCigarette.cs','src/Presentation/EtgMultiplayerModReplicaPlayback.cs','src/World/EtgMultiplayerEnvActionSendSynergies.cs')
 $n=@('outlineUnavailable outlineEeveeSkipped outlineCpuCount outlineCpuCursor outlineFrames outlineColdFrames','playerItemPoofReplayed playerItemPoofRejected playerItemPoofOwnSlot playerItemPoofReplayFailures playerItemPoofDuplicate','playerBurnBurstReplayed playerBurnBurstOwnSlot playerBurnBurstReplayFailures playerBurnBurstDuplicate','cigaretteInstance cigaretteSequence cigaretteNextSample cigaretteSampling','replicaShadowsRestored replicaShadowHeightMatched enemyBodyFrameInvalid replicaVisOn replicaVisOff replicaRendererOff replicaNoGeometry replicaAlphaZero enemyBodyDiagAt enemyChildAnimQueued enemyChildAnimPendingTimer enemyChildAnimLogLines','clientPassiveGooperLastSentAt clientWingsGoopLastSentAt clientJetpackIgniteLastSentAt clientDodgeRollSynergyGoopLastSentAt clientGooperSynergyGoopLastSentAt');$b=@('outlinesDisplayState','playerItemPoofDisplayState','playerBurnBurstDisplayState','playerCigaretteTailState','replicaTimingState','synergySendCadence');
 $before=10,12,6,8,35,5
@@ -55,7 +58,8 @@ foreach($i in 0..5){
     $base=git -C $root show "ac2ac214:$path"
     if($LASTEXITCODE){throw $path}
     $old=Plugin ($base -join [char]10)
-    $new=Plugin ([IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13,''))
+    $current=$byLeaf.get_Item([IO.Path]::GetFileName($path))
+    $new=Plugin ([IO.File]::ReadAllText($current).Replace([string][char]13,''))
     $orig=@(Fields $old);$direct=@(Fields $new)
     $holder=$new.Members|Where-Object {$_.Identifier.Text -ceq $type}
     $ref=$direct|Where-Object {$_.Identifier.Text -ceq $box}

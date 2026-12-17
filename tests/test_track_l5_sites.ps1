@@ -45,9 +45,15 @@ function Get-PageSites($index) {
 }
 
 $index = New-TestInputIndex -SourceDirectory $src
+$currentPaths = @($index.Sources.Keys)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$pluginName.statsEquipmentPage"
-if ($core.Path -cne (Join-Path $src 'Gameplay/ItemsAndOther/EtgMultiplayerStatsEquipmentPageCore.cs') -or
+if ($core.Path -cne (Resolve-CurrentSource 'EtgMultiplayerStatsEquipmentPageCore.cs') -or
     ($core.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or $core.Node.Members.Count -ne 6) { throw 'Expected standalone page core' }
 foreach ($name in $storage) {
     $field = Get-TestMember -Index $index -Id "F:$coreName.$name"
@@ -59,7 +65,7 @@ $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers
 $fields = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' -and !$_.IsImplicitlyDeclared })
 $owners = @($fields | Where-Object { $_.Type.ToString() -ceq $coreName })
 if ($owners.Count -ne 1 -or $owners[0].Name -cne 'statsEquipmentPage' -or ($owner.Node.Modifiers.Text -join ' ') -cne 'private readonly' -or
-    $owner.Path -cne (Join-Path $src 'Gameplay/ItemsAndOther/EtgMultiplayerStatsEquipment.cs')) { throw 'Expected one private readonly page owner' }
+    $owner.Path -cne (Resolve-CurrentSource 'EtgMultiplayerStatsEquipment.cs')) { throw 'Expected one private readonly page owner' }
 $local = @($fields | Where-Object { !$_.IsStatic -and $_.Locations[0].SourceTree.FilePath -ceq $owner.Path })
 if (($local.Name -join ',') -cne 'statsEquipmentPage,statsSendEquipment,nextStatsSendEquipment,statsEquipment,settlementEquipment') {
     throw "Unexpected equipment fields or order: $($local.Name)"

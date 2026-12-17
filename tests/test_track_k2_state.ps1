@@ -3,6 +3,14 @@
 # cleanup and hook slices in memory. No Unity, files generated or deployed.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+. (Join-Path $repo 'tools/test_input_index.ps1')
+# Only the working tree follows file moves. Keep each git show path pinned.
+$currentPaths = @(Get-EtgmSourceFile (Join-Path $repo 'src') | ForEach-Object FullName)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 function Plugin($source) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
@@ -42,7 +50,7 @@ foreach ($name in $keep.Keys) {
     $prior = git -C $repo show "2a55d21a:$rel"
     if ($LASTEXITCODE) { throw "Missing 2a55d21a $rel" }
     $old = Plugin ($prior -join [Environment]::NewLine)
-    $source = [IO.File]::ReadAllText((Join-Path $repo $rel))
+    $source = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs"))
     $new = Plugin $source
     $class = $name+'TailState'
     $owner = $class.Substring(0,1).ToLowerInvariant()+$class.Substring(1)

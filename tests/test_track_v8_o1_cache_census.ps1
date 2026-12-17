@@ -2,7 +2,7 @@
 # V8-O1 (#2590). Offline C# 5, no game binaries, no output files.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-. (Join-Path $root 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $src = 'src/Gameplay/ItemsAndOther/EtgMultiplayerCacheCensus.cs'
 $base = 'ec20eb532c76b54964375701193ee3deae2860b6'
 $checks = 0
@@ -95,7 +95,8 @@ function Invoke-Projection($source, $fixture, $mode) {
 $old = git --no-optional-locks -C $root cat-file blob "$($base):$src"
 if ($LASTEXITCODE) { throw "Missing baseline $base" }
 $old = $old -join [Environment]::NewLine
-$path = Join-Path $root $src
+$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
+$path = $byLeaf.get_Item([IO.Path]::GetFileName($src))
 $source = [IO.File]::ReadAllText($path)
 $fixed = Get-BaselineIndex $base
 $before = Inventory $fixed $src
@@ -114,7 +115,7 @@ foreach ($pair in (@{environmentState=63; projectilesState=53; activeEffectsStat
 }
 
 # Scope the direct-field delta to O1, independently of parallel edits in the working tree.
-$live = New-TestInputIndex -SourceDirectory (Join-Path $root 'src') -ReferencePath $refs
+$live = New-TestInputIndex -SourceFiles @($byLeaf.Values) -ReferencePath $refs
 $after = Inventory $live $path
 Check ($after.Own.Count -eq 2 -and !$after.Own.Where({!$_.IsStatic}).Count -and
     ($after.Own.Name -join ',') -ceq 'cacheCensusEnabled,cacheCensusPlan') 'O1 direct delta 0, explicit statics 3 -> 2'

@@ -10,8 +10,12 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force)
 function Source($name) {
-    $path = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $leaf = "EtgMultiplayer$name.cs"
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under src, found $($found.Count)" }
+    $path = $found[0].FullName
     Plain $path
     [IO.File]::ReadAllText($path)
 }
@@ -195,7 +199,7 @@ public class EtgMultiplayerPlugin
 ) -join [Environment]::NewLine
 
 $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$dir = Join-Path $root ('.r18c-' + [Guid]::NewGuid().ToString('N'))
+$dir = Join-Path $env:TEMP ('.r18c-' + [Guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'Identity.cs'
 $exe = Join-Path $dir 'Identity.exe'
 $temp, $tmp = $env:TEMP, $env:TMP

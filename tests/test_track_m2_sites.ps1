@@ -2,9 +2,13 @@
 #requires -Version 7.3
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $root 'src'))
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourceFile in $sourceFiles) { $byLeaf.Add($sourceFile.Name, $sourceFile.FullName) }
 $baseline = 'f505da0861d0af20e9aeeed68338c4055c9d6a3a'
 $items = 'src/Gameplay/ItemsAndOther/EtgMultiplayerMirrorShatter'
-$corePath = Join-Path $root ($items + 'Core.cs')
+$corePath = $byLeaf.get_Item('EtgMultiplayerMirrorShatterCore.cs')
 $paths = @("$items.cs", 'src/World/EtgMultiplayerEnvMechanisms.cs', 'src/World/EtgMultiplayerEnvironment.cs')
 $storage = 'mirrorShatters','remoteClientMirrorShatters','localClientMirrorCursePending'
 $owner = 'private readonly EtgMultiplayerMirrorShatterCore mirrorShatterCore = new EtgMultiplayerMirrorShatterCore();'
@@ -39,7 +43,7 @@ $sets = foreach ($m in $type.Members) {
     }
 }
 if (($sets -join '|') -cne ($declarations -join '|')) { throw 'Changed storage or comparer' }
-foreach ($f in Get-ChildItem (Join-Path $root 'src') -File -Recurse -Filter '*.cs') {
+foreach ($f in $sourceFiles) {
     if ($f.FullName -eq $corePath) { continue }
     $s = [IO.File]::ReadAllText($f.FullName)
     if ($s -cnotmatch 'mirrorShatters|remoteClientMirrorShatters|localClientMirrorCursePending|\\[uU]') { continue }
@@ -66,7 +70,8 @@ $before = $after = $sites = 0
 $hooks = foreach ($path in $paths) {
     $old = (git --no-optional-locks -C $root show "$($baseline):$path") -join [char]10
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
-    $s = [IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13, '').TrimEnd()
+    $currentPath = $byLeaf.get_Item([IO.Path]::GetFileName($path))
+    $s = [IO.File]::ReadAllText($currentPath).Replace([string][char]13, '').TrimEnd()
     $plugin = Read-Class $s 'EtgMultiplayerPlugin'
     $before += Count-Fields (Read-Class $old 'EtgMultiplayerPlugin')
     $after += Count-Fields $plugin

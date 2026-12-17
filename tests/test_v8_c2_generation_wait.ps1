@@ -5,13 +5,18 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $type = 'EtgMultiplayer.EtgMultiplayerGenerationWaitCore'
-$items = Join-Path $root 'src/Gameplay/ItemsAndOther'
-$index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$src = Join-Path $root 'src'
+$index = New-TestInputIndex -SourceDirectory $src
+function Resolve-Source([string]$leaf) {
+    $found = $index.Sources.Keys.Where({ [IO.Path]::GetFileName($_) -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $src, found $($found.Count)" }
+    $found[0]
+}
 $core = Get-TestMember -Index $index -Id "T:$type"
 $owner = Get-TestMember -Index $index -Id "F:$plugin.generationWait"
-if ($core.Path -cne (Join-Path $items 'EtgMultiplayerGenerationWaitCore.cs') -or
+if ($core.Path -cne (Resolve-Source 'EtgMultiplayerGenerationWaitCore.cs') -or
     $core.Node.Modifiers.ToString() -cne 'internal sealed' -or
-    $owner.Path -cne (Join-Path $items 'EtgMultiplayerGenerationAuthority.cs') -or
+    $owner.Path -cne (Resolve-Source 'EtgMultiplayerGenerationAuthority.cs') -or
     $owner.Source -cne 'private readonly EtgMultiplayerGenerationWaitCore generationWait = new EtgMultiplayerGenerationWaitCore();') {
     throw 'C2 owner or Core'
 }
@@ -66,7 +71,7 @@ $gate = @($tick.Node.Body.Statements | Where-Object {
     $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
     $_.Condition.ToString() -ceq '!ClientGenAuthorityReadyForFloor(currentFloorDescriptor.generation)'
 })
-if ($tick.Path -cne (Join-Path $root 'src/World/EtgMultiplayerFloors.cs') -or $gate.Count -ne 1) { throw 'C2 snapshot gate' }
+if ($tick.Path -cne (Resolve-Source 'EtgMultiplayerFloors.cs') -or $gate.Count -ne 1) { throw 'C2 snapshot gate' }
 $declarations = foreach ($name in 'generationWait','GenAuthorityWaitSeconds','DungeonLayoutKey','hostLayoutStamp',
     'hostDungeonLayout','generationAssemblyOpen','generationAssemblyDungeon','hostAssemblyReads','hostAssemblyReadsFloor',
     'clientGenAuthority','clientGenAuthorityFloor','clientGenAuthorityEpoch','genAuthorityMissLogged','clientGenAuthBytes',

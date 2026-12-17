@@ -1,8 +1,15 @@
 # Exercise the actual C# 5 methods in memory, without loading Unity or the mod.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$sourceDir = Join-Path $root 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
+}
 function Source([string]$name) {
-    [IO.File]::ReadAllText((Join-Path $root "src/EtgMultiplayer$name.cs"))
+    [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs"))
 }
 function Member([string]$source, [string]$signature) {
     $at = $source.IndexOf($signature, [StringComparison]::Ordinal)

@@ -10,8 +10,12 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force)
 function Unit($name) {
-    $p=Join-Path $root "src\EtgMultiplayer$name.cs"
+    $leaf = "EtgMultiplayer$name.cs"
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under src, found $($found.Count)" }
+    $p = $found[0].FullName
     Plain $p
     $p
 }
@@ -22,7 +26,12 @@ function Read($path) {
 function Candidate($name) {
     if(!$Baseline){return Read (Unit $name)}
     $env:GIT_NO_LAZY_FETCH='1'
-    $s=git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:src/EtgMultiplayer$name.cs"
+    $leaf = "EtgMultiplayer$name.cs"
+    $paths = git --no-pager --no-optional-locks -c core.fsmonitor=false -c core.quotePath=false -C $root ls-tree -r --name-only HEAD -- src/
+    if ($LASTEXITCODE) { throw 'Cannot list HEAD:src' }
+    $found = @($paths | Where-Object { [IO.Path]::GetFileName($_) -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under HEAD:src, found $($found.Count)" }
+    $s=git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:$($found[0])"
     if($LASTEXITCODE){throw "Cannot read HEAD: $name"}
     $s -join [char]10
 }
@@ -52,9 +61,7 @@ function Probe($name,$code,$units) {
 # Borrow fixture C# text only; do not execute earlier runners.
 $stub=Read (Join-Path $PSScriptRoot 'PlayerShotModelTests.cs')
 $prior=Read (Join-Path $PSScriptRoot 'test_r31_b_playershots.ps1')
-$coalesce=@(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force -Filter 'EtgMultiplayerModSendCoalesce.cs')
-if($coalesce.Count -ne 1){throw "Expected one EtgMultiplayerModSendCoalesce.cs, found $($coalesce.Count)"}
-$mod=Read $coalesce[0].FullName
+$mod=Read (Unit ModSendCoalesce)
 $net=Read (Unit ProjectileNativeCapture)
 $shots=Read (Unit PlayerShots)
 $wire=Read (Unit Protocol)
@@ -394,7 +401,7 @@ $body=@(
     ($corpses=Candidate Corpses).Substring($corpses.IndexOf('namespace EtgMultiplayer'))
 )
 $fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir=Join-Path $PSScriptRoot ('.r36b-'+[guid]::NewGuid().ToString('N'))
+$dir=Join-Path $env:TEMP ('.r36b-'+[guid]::NewGuid().ToString('N'))
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP
 $script:failed=0
 $created=(New-Item -Path $dir -ItemType Directory).CreationTimeUtc

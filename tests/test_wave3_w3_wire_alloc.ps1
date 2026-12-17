@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Set-Location (Join-Path $PSScriptRoot '..')
 function Extract($source, $pattern) {
     $match = [regex]::Match($source, $pattern, 'Singleline,Multiline')
@@ -13,7 +20,7 @@ function Variant($label) {
             $source = (git show "232b292c:$file") -join "`n"
             if ($LASTEXITCODE) { throw "git show $file failed" }
         } else {
-            $source = Get-Content -Raw $file
+            $source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)
             if ($source.Contains('BitConverter.GetBytes(')) { throw $file }
             $helpers += Extract $source "\[StructLayout\(LayoutKind\.Explicit\)\]\s+private struct ${name}Bytes.*?^        \}"
         }

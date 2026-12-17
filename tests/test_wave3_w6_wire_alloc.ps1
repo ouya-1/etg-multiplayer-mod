@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Push-Location (Split-Path $PSScriptRoot)
 try {
     $code = @'
@@ -14,7 +21,7 @@ using B = New.EtgMultiplayer;
                 $src = (git show "232b292c:$path") -join "`n"
                 if ($LASTEXITCODE) { throw $path }
             } else {
-                $src = Get-Content $path -Raw
+                $src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
                 if ($src.Contains('BitConverter.GetBytes(')) { throw $path }
             }
             $code += "`nnamespace $side {`n$src`n}"

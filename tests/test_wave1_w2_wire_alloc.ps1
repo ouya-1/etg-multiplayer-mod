@@ -1,5 +1,12 @@
 # Run from the repository root under PowerShell 7. Isolate codecs from game dependencies.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $code = "using System; using System.Collections.Generic; using System.Runtime.InteropServices;"
 foreach ($ns in 'Before','After') {
     # Shared sentinel header constants; protocol source is not required.
@@ -10,7 +17,7 @@ foreach ($ns in 'Before','After') {
             $source = (git show "9511495d:$path") -join [char]10
             if ($LASTEXITCODE) { throw $path }
         } else {
-            $source = Get-Content -Raw $path
+            $source = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
             if ($source.Contains('BitConverter.GetBytes(')) { throw $path }
         }
         $source = $source.Substring($source.IndexOf('namespace EtgMultiplayer'))

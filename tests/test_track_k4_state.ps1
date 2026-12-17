@@ -4,6 +4,14 @@ using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 # K4: compare each variable and all non-field members to the pinned pre-move version.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'tools/test_input_index.ps1')
+# Only the working tree follows file moves. Keep each git show path pinned.
+$currentPaths = @(Get-EtgmSourceFile (Join-Path $root 'src') | ForEach-Object FullName)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $base = '2a55d21aa55f4b049a7e81e5c6512f64089b104d'
 $options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
 $expected = [ordered]@{
@@ -56,7 +64,7 @@ $parts = foreach ($name in $expected.Keys) {
     $path = "src/Gameplay/ItemsAndOther/EtgMultiplayer$name.cs"
     $oldText = git -C $root show "${base}:$path"
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
-    $text = [IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13,'')
+    $text = [IO.File]::ReadAllText((Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace([string][char]13,'')
     $old = Plugin ($oldText -join [char]10)
     $new = Plugin $text
     $type = $name + 'TailState'

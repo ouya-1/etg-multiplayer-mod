@@ -2,9 +2,16 @@
 # Offline: exercise both real send loops, replacing Unity and transport only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+$sourceDir = Join-Path $repo 'src'
+$sourceFiles = @(Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under $sourceDir, found $($found.Count)" }
+    $found[0].FullName
+}
 function Source($file, $before) {
+    if (!$before) { return Get-Content -Raw -LiteralPath (Resolve-CurrentSource "EtgMultiplayer$file.cs") }
     $path = "src/EtgMultiplayer$file.cs"
-    if (!$before) { return Get-Content -Raw (Join-Path $repo $path) }
     $lines = git -C $repo show "b79dc641:$path"
     if ($LASTEXITCODE) { throw "Missing baseline $path" }
     $lines -join "`n"

@@ -3,11 +3,16 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $src = Join-Path $root 'src'
-$dir = Join-Path $src 'Gameplay/ItemsAndOther'
 $pluginName = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $coreName = 'EtgMultiplayer.EtgMultiplayerCrestBindingCore'
 $storage = 'crestOfferingItems','crestOfferingEpoch'
 $index = New-TestInputIndex -SourceDirectory $src
+$currentPaths = @($index.Sources.Keys)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$pluginName.crestBindings"
 $transactions = Get-TestMember -Index $index -Id "F:$pluginName.crestOfferings"
@@ -17,10 +22,10 @@ $members = $getMembers.Invoke($plugin,@())
 $fields = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' })
 $owners = @($fields | Where-Object { $_.Type.ToString() -ceq $coreName })
 if ($owners.Count -ne 1 -or $owners[0].Name -cne 'crestBindings' -or
-    $owner.Path -cne (Join-Path $dir 'EtgMultiplayerCrestOffering.cs') -or
+    $owner.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCrestOffering.cs') -or
     ($owner.Source -replace '\s','') -cne 'privatereadonlyEtgMultiplayerCrestBindingCorecrestBindings=newEtgMultiplayerCrestBindingCore();' -or
     $transactions.Path -cne $owner.Path -or $transactions.Start -ge $owner.Start) { throw 'Expected one readonly core after crestOfferings' }
-if ($core.Path -cne (Join-Path $dir 'EtgMultiplayerCrestBindingCore.cs') -or
+if ($core.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCrestBindingCore.cs') -or
     ($core.Node.Modifiers.Text -join ' ') -cne 'internal sealed') { throw 'Not a standalone binding core' }
 foreach ($name in $storage) {
     $field = Get-TestMember -Index $index -Id "F:$coreName.$name"

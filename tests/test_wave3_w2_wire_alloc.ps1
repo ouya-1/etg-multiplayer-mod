@@ -1,5 +1,12 @@
 # PowerShell 7. Compile isolated encoder bodies, not Unity or the entire plugin.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Set-Location (Join-Path $PSScriptRoot '..')
 function Slice([string]$s, [string]$start, [string]$end) {
     $i = $s.IndexOf($start)
@@ -16,7 +23,7 @@ function Source($version) {
             if ($LASTEXITCODE) { throw $p }
             $lines -join [Environment]::NewLine
         } else {
-            $s = Get-Content -Raw $p
+            $s = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $p)
             if ($s.Contains('BitConverter.GetBytes(')) { throw $p }
             $s
         }

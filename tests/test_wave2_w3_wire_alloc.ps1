@@ -1,4 +1,11 @@
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $root = Split-Path $PSScriptRoot
 function Extract($source, $pattern) {
     $m = [regex]::Match($source, "(?ms)$pattern")
@@ -21,7 +28,7 @@ static class WireProtocol {
         if ($version -eq 'Before') {
             $s = (git -C $root show "dd062deb:$path") -join [Environment]::NewLine
             if ($LASTEXITCODE) { throw $path }
-        } else { $s = Get-Content (Join-Path $root $path) -Raw }
+        } else { $s = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path) }
         $count = [regex]::Matches($s,'BitConverter\.GetBytes\(').Count
         "$version $name $count"
         if ($version -eq 'After' -and $count) { throw $path }

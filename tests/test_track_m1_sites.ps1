@@ -22,13 +22,16 @@ function LF($s) { $s.Replace([string][char]13,'') }
 $oldInputs = foreach ($path in $lease,$projectiles) {
     $lines = git -C $root show "f505da08:$path"
     if ($LASTEXITCODE) { throw "git show $path" }
-    @{ Path=(Join-Path $root $path); Text=($lines -join [char]10) }
+    @{ Path=$path; Text=($lines -join [char]10) }
 }
 $before = New-TestInputIndex -VirtualSource $oldInputs
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourcePath in $index.Sources.Keys) { $byLeaf.Add([IO.Path]::GetFileName($sourcePath), $sourcePath) }
+$currentPaths = foreach ($key in $oldInputs.Path) { $byLeaf.get_Item([IO.Path]::GetFileName($key)) }
 $old = @(Fields $before $plugin)
 $all = @(Fields $index $plugin)
-$new = @($all | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -cin $oldInputs.Path })
+$new = @($all | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -cin $currentPaths })
 Check ($old.Count -eq 15 -and $new.Count -eq 9) 'M1 count'
 Check (@($all | Where-Object { $_.Type.ToString() -ceq $core }).Count -eq 1) 'Single owner'
 $holder = (Get-TestMember -Index $index -Id "F:$plugin.sourceClockDiagnostics").Source

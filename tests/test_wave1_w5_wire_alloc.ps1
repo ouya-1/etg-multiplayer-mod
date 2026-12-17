@@ -1,12 +1,19 @@
 # Offline, isolated numeric write sites only. No Unity, packet builders or strings.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $root = Split-Path $PSScriptRoot
 $pattern = 'Array\.Copy\(BitConverter\.GetBytes\(([^)]+)\), (?:0, (\w+), ([^,]+)|(\w+)), 4\);'
 foreach ($p in 'FoyerLobby','BossAssembly','Floors') {
     $file = "src/EtgMultiplayer$p.cs"
     $old = (git -C $root show "9511495d:$file") -join "`n"
     if ($LASTEXITCODE) { throw "git show $file" }
-    $now = (Get-Content (Join-Path $root $file) -Encoding utf8) -join "`n"
+    $now = (Get-Content -LiteralPath (Resolve-EtgmSrc $file) -Encoding utf8) -join "`n"
     $helper = [regex]::Match($now, "(?s)        \[System.Runtime.InteropServices.StructLayout.*?private static void Copy${p}Wire\(.*?\n        }\n\n").Value
     if (!$helper -or $now.Contains('BitConverter.GetBytes(')) { throw $file }
     $body = $now.Replace($helper,'')

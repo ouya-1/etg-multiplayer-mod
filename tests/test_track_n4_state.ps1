@@ -81,7 +81,10 @@ $before = foreach ($file in $files) {
     [pscustomobject]@{Path=$file; Text=$lines -join [Environment]::NewLine}
 }
 $old = New-TestInputIndex -VirtualSource $before
-$new = New-TestInputIndex -SourceFiles @($files | ForEach-Object { Join-Path $root $_ })
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($sourceFile in Get-EtgmSourceFile (Join-Path $root 'src')) { $byLeaf.Add($sourceFile.Name, $sourceFile.FullName) }
+$currentPaths = foreach ($file in $files) { $byLeaf.get_Item([IO.Path]::GetFileName($file)) }
+$new = New-TestInputIndex -SourceFiles $currentPaths
 $ct = [Threading.CancellationToken]::None
 function Plugin($index, $i) {
     $node = $index.Compilation.SyntaxTrees[$i].GetCompilationUnitRoot($ct)

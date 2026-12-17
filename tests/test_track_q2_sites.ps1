@@ -2,7 +2,7 @@
 # Q2 / #2575. C# 5 projections only. No game references, emit, or temporary sources.
 $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
-. (Join-Path $repo 'tools/test_input_index.ps1')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $path='src/Gameplay/ItemsAndOther/EtgMultiplayerPickup'
 $names='Highlight','Sources','HighlightScanCore'
 $queries='Scans','DebrisSeen','GroundSeen','PedestalSeen','ShopSeen','PedestalHits','ShopHits','ChildGunHits'
@@ -17,13 +17,16 @@ function Check-Sites($text,$where){
        [regex]::Matches($text,'\bPickupHighlightScanCore\b').Count -ne $types){throw "Q2 external access: $where"}
 }
 $src=@{}
-$all=@(Get-EtgmSourceFile (Join-Path $repo 'src'))
-foreach($f in $all){
-    $key=[IO.Path]::GetRelativePath($repo,$f.FullName).Replace('\','/')
-    $t=[IO.File]::ReadAllText($f.FullName)
-    if($key.StartsWith($path) -and $f.BaseName.Substring('EtgMultiplayerPickup'.Length) -cin $names){
-        $key=$f.BaseName.Substring('EtgMultiplayerPickup'.Length)
+$all=Get-H2UnitIndex (Join-Path $repo 'src')
+$roles=@{}
+foreach($name in $names){ $roles[$all.get_Item("EtgMultiplayerPickup$name.cs")]=$name }
+foreach($file in $all.Values){
+    $t=[IO.File]::ReadAllText($file)
+    if($roles.ContainsKey($file)){
+        $key=$roles[$file]
         $src[$key]=$t
+    }else{
+        $key=[IO.Path]::GetRelativePath($repo,$file).Replace('\','/')
     }
     Check-Sites $t $key
 }

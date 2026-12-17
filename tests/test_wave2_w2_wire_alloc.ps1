@@ -1,5 +1,12 @@
 #requires -Version 7.0
 $ErrorActionPreference='Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 Set-Location (Join-Path $PSScriptRoot '..')
 $names='PlayerBurnBurstWire','Reconnect','InstantSlowWire','GunSoulWorldRecovery'
 function Extract([string]$s,[string]$pattern){
@@ -14,7 +21,7 @@ foreach($side in 'Before','After'){
         if($side -eq 'Before'){
             $s=(git show "dd062deb:$f") -join [char]10
             if($LASTEXITCODE){throw $f}
-        }else{$s=(Get-Content -Raw $f).Replace([string][char]13,'')}
+        }else{$s=(Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $f)).Replace([string][char]13,'')}
         $count=[regex]::Matches($s,'BitConverter\.GetBytes\(').Count
         Write-Host "$side $n $count"
         if($count -ne $(if($side -eq 'After'){0}elseif($n -eq 'GunSoulWorldRecovery'){6}else{8})){throw $f}

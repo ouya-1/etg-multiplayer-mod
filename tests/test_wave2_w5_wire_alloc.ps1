@@ -1,5 +1,12 @@
 #requires -Version 7
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 $names = 'NpcBlockner','Adrenaline','PlayerArmorDrop','Kickable'
 $fixture = @"
 namespace VERSION {
@@ -44,7 +51,7 @@ foreach ($version in 'Before','After') {
             $code = (git -C "$PSScriptRoot/.." show "dd062deb:$file") -join "`n"
             if ($LASTEXITCODE) { throw "Missing baseline: $file" }
         } else {
-            $code = Get-Content "$PSScriptRoot/../$file" -Raw
+            $code = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)
             if ($code.Contains('BitConverter.GetBytes(')) { throw $file }
         }
         $source += ($code -replace '(?m)^using .*;','').Replace('namespace EtgMultiplayer',"namespace $version") + "`n"

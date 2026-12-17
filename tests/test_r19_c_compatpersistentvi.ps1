@@ -10,8 +10,12 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+$sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Force)
 function Unit($suffix) {
-    $path = Join-Path $root "src/EtgMultiplayer$suffix.cs"
+    $leaf = "EtgMultiplayer$suffix.cs"
+    $found = $sourceFiles.Where({ $_.Name -ieq $leaf })
+    if ($found.Count -ne 1) { throw "Expected one $leaf under src, found $($found.Count)" }
+    $path = $found[0].FullName
     Plain $path
     $path
 }
@@ -529,7 +533,7 @@ $code = $code.Replace('__WORLD__',(Slice $world 'private readonly uint[] compatV
 $code = $code.Replace('__KEY__',(Slice $key 'public static uint Key(' 'public static bool IsNewer('))
 $code += [char]10 + (Slice $protocol 'namespace EtgMultiplayer' 'public struct WireSessionKey')
 $code += (Slice $protocol 'public struct WireEnvelope' 'public sealed class RemotePoseGate') + '}'
-$dir = Join-Path $root ('.r19c-'+[guid]::NewGuid().ToString('N'))
+$dir = Join-Path $env:TEMP ('.r19c-'+[guid]::NewGuid().ToString('N'))
 $cs = Join-Path $dir 'Fixture.cs'
 $dll = Join-Path $dir 'Fixture.dll'
 $fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'

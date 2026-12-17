@@ -1,22 +1,26 @@
 #requires -Version 7.0
 # F1: real field initializers and reset paths; only external game dependencies are stubbed.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$sourceFiles = @(Get-EtgmSourceFile (Join-Path $PSScriptRoot '../src'))
 foreach ($dll in 'Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp') {
     Add-Type -Path (Join-Path $PSHOME "$dll.dll")
 }
 $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $cases = @(
-    ,@('ItemsAndOther/Jammed','JammedState',46,15)
-    ,@('ItemsAndOther/LordOfTheJammed','LordOfTheJammedState',53,6)
-    ,@('Combat/EnemyStatus','EnemyStatusState',35,7)
-    ,@('Combat/EnemyForm','EnemyFormState',17,2)
+    ,@('Jammed','JammedState',46,15)
+    ,@('LordOfTheJammed','LordOfTheJammedState',53,6)
+    ,@('EnemyStatus','EnemyStatusState',35,7)
+    ,@('EnemyForm','EnemyFormState',17,2)
 )
 $methods = 'ResetJammedState','ClearJammedSessionEpochs','ClearJammedMirrors','NextJammedRunId',
     'ResetLordOfTheJammedState','NextLordOfTheJammedEpoch','ResetEnemyStatusState','ClearEnemyForm',
     'EnemyFormSent','EnemyFormReceived','EnemyFormApplied','EnemyFormUnknown','EnemyFormInvalid'
 $members = foreach ($case in $cases) {
-    $folder,$unit = $case[0].Split('/')
-    $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../src/Gameplay/$folder/EtgMultiplayer$unit.cs") -Raw
+    $unit = $case[0]
+    $found = @($sourceFiles | Where-Object Name -ieq "EtgMultiplayer$unit.cs")
+    if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$unit.cs in src, found $($found.Count)" }
+    $source = Get-Content -LiteralPath $found[0].FullName -Raw
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$opt)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$unit syntax: $d" } }
     $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }

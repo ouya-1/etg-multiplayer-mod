@@ -3,8 +3,9 @@
 # selected production slices with in-memory game, writer and Steam stand-ins.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
-    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+. (Join-Path $PSScriptRoot 't3/Session/HighLockSources.ps1') (Join-Path $repo 'src')
+. (Join-Path $PSScriptRoot 't3/Session/K6.ps1')
+$options = $t3Options
 
 # Before, after and exact moved declarators (source order, not line numbers).
 $plan = [ordered]@{
@@ -47,25 +48,7 @@ function Rest($type, $except) {
         if ($m -ne $except -and !(Direct $m)) { $m.ToString() }
     }
 }
-function Slice($source, $start, $stop) {
-    $a = $source.IndexOf($start, [StringComparison]::Ordinal)
-    if ($a -lt 0) { throw "Missing $start" }
-    $b = $source.IndexOf($stop, $a + $start.Length, [StringComparison]::Ordinal)
-    if ($b -lt 0) { throw "Missing $stop" }
-    $source.Substring($a, $b - $a)
-}
-function Members($unit, $list) {
-    foreach ($id in $list.Split(' ')) {
-        $found = @($pluginTypes[$unit].Members | Where-Object {
-            $_.Identifier.ValueText -ceq $id -or
-                ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -ceq $id)
-        })
-        if ($found.Count -ne 1) { throw "$unit.$id projection count: $($found.Count)" }
-        $found[0].ToString()
-    }
-}
 $pluginTypes = @{}
-$text = @{}
 $projection = [Collections.Generic.List[string]]::new()
 $before = $after = $liveAfter = $moved = $references = 0
 foreach ($unit in $plan.Keys) {
@@ -74,19 +57,19 @@ foreach ($unit in $plan.Keys) {
     $lines = git --no-optional-locks -C $repo show --no-ext-diff --no-textconv "2a55d21a:$path"
     if ($LASTEXITCODE) { throw "Missing baseline for $unit" }
     $original = $lines -join [char]10
-    $current = $text[$unit] = [IO.File]::ReadAllText((Join-Path $repo $path)).Replace([string][char]13,'')
+    $current = (Source $unit).Replace([string][char]13,'')
     $old = Plugin $original
     $new = $pluginTypes[$unit] = Plugin $current
     $liveCount = @(Fields $new).Count
     if ($liveCount -ne $plan[$unit][1]) { throw "$unit live field count" }
     if ($unit -ceq 'ModNetworkHeartbeat') {
         # C4: reverse just these sites for the historical K6 comparison. Compile live sites below.
-        $corePlugin = Plugin (Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Session/EtgMultiplayerLocalPoseRefsCore.cs'))
+        $corePlugin = Plugin (Source LocalPoseRefsCore)
         $core = @($corePlugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'LocalPoseRefsCore' })
         if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed') { throw 'C4 core' }
         $projection.Add($core[0].ToString())
         $decl = 'private readonly LocalPoseRefsCore localPoseRefs = new LocalPoseRefsCore();'
-        $oldFetch = Slice $original 'if (ps != null && (localPoseSprite' 'tk2dSpriteAnimation sourceLibrary'
+        $oldFetch = Get-K6LegacyFetch $old
         $reverse = $current.Replace($decl, (@(Fields $core[0]).Source -join ([char]10 + '        ')))
         $reverse = $reverse.Replace('tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);', $oldFetch.TrimEnd())
         $reverse = $reverse.Replace('localPoseRefs.ClipChanged(current, clips) || modNetworkHeartbeatTailState.localPosePilot != pilotPose',
@@ -167,22 +150,16 @@ foreach ($unit in $plan.Keys) {
         throw "$unit unqualified reference"
     }
     if ($unit -eq 'Reconnect') {
-        foreach ($bounds in @(
-            @('[System.Runtime.InteropServices.StructLayout(', 'private const string RecoveryInput'),
-            @('private ClientRecoveryHandshake clientRecoveryHandshake;', 'private bool ClientRecoveryBlocked')
-        )) {
-            $part = Slice $reverseGate $bounds[0] $bounds[1]
-            if ($part -cne (Slice $original $bounds[0] $bounds[1])) { throw 'R26A/R28A handshake interval' }
-            $projection.Add((Slice $current ($bounds[0].Replace('private ClientRecoveryHandshake clientRecoveryHandshake;','private byte[] pendingRecoveryHandshakePacket;')) $bounds[1]))
+        foreach ($bounds in $handshakeLayout) {
+            $part = Get-SessionInterval $new $bounds.Start $bounds.Before
+            if ($part -cne (Get-SessionInterval $old $bounds.Start $bounds.Before)) { throw 'R26A/R28A handshake interval' }
+            $projection.Add((Get-SessionInterval $pluginTypes[$unit] $bounds.Live $bounds.Before))
         }
     }
     # For legacy text projections the holder and reference MUST travel together.
-    $window = switch ($unit) {
-        Identity { Slice $current 'private CompatPickupWireMap pickupWireMap;' 'private uint LocalContentFingerprint(' }
-        ModNetworkHeartbeat { Slice $current 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend(' }
-        Session { Slice $current 'private readonly byte[] poseBatchScratch' 'private void ApplyRemotePlayerPacket' }
-        default { $box.ToString() + [char]10 + $owner[0].Source }
-    }
+    $window = if ($k6Windows.ContainsKey($unit)) {
+        Get-SessionInterval $pluginTypes[$unit] $k6Windows[$unit][0] $k6Windows[$unit][1]
+    } else { $box.ToString() + [char]10 + $owner[0].Source }
     if (!$window.Contains($box.ToString()) -or !$window.Contains($owner[0].Source)) { throw "$unit legacy slice" }
     $projection.Add($window)
     $liveAfter += $liveCount
@@ -192,30 +169,12 @@ if ($before -ne 247 -or $after -ne 192 -or $liveAfter -ne 186 -or $moved -ne 64)
 
 $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
-    Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Networking/EtgMultiplayerPlayerPoseBatchWire.cs')
+    Source PlayerPoseBatchWire
     'namespace EtgMultiplayer {'
     'static class WireProtocol { public const byte Revision=255, MsgPlayerPoseBatch=10, ScopeFloor=2; public const uint Magic=0x4D475445; public const int CompatibilityRevision=410, MaxInnerPayload=1164; public static uint OriginKey(uint id) { return id; } }'
     'public class K6Probe {'
     $projection
-    & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
-    Members Lifecycle 'coopWipeVerdictSnapshot TickCoopUiRestore'
-    Members Identity 'ContentPrewarmRetrySeconds TickContentPrewarm ReadParticipantId ProtocolRevision'
-    Members ModSessionFloorBridge 'LogFloorFingerprint'
-    'int ClipIndex(tk2dSpriteAnimationClip[] clips, tk2dSpriteAnimationClip current, bool pilotPose) {'
-    Slice $text.ModNetworkHeartbeat 'if (localPoseRefs.ClipChanged(current, clips) ||' 'if ((uint)idx <='
-    'return idx; }'
-    Members Session 'PeerTimeout ResetRemotePoseState'
-    Members Reconnect ('connectionProcessId recoveryRuntimeEnabled recoveryDirectory availableClientJournal lastClientJournalBytes ' +
-        'clientRecoveryApplied clientRecoveryDirty clientRecoveryReloadRequired failedClientRecoveryWrites clientRecoveryWrites ' +
-        'BuildRecoveryHandshake CompleteClientRecoveryWrite RetryFailedClientRecoveryWrite')
-    Members DemonWallDeathTransport ('DemonWallDeathStream demonWallDeathStreams demonWallDeathErrors EnsureDemonWallDeathScope ' +
-        'AdvanceDemonWallDeathClock DisposeDemonWallDeathView CloseDemonWallDeathStream ClearDemonWallDeathStreams')
-    Members MineFlayerTrailTransport ('MineFlayerTrailStream mineFlayerTrailStreams mineFlayerTrailStreamRemovals ' +
-        'DisposeMineFlayerTrailStream HideMineFlayerTrailStream RetireMineFlayerTrail ClearMineFlayerTrailStreams')
-    Members SteamDirectory ('DiscoveryMod directoryRooms directoryVisible directoryOnlyCompatible DirectoryRefreshSeconds ' +
-        'directoryLocations directoryRefreshAt directoryError directoryCompletedAt directoryCompletedClock directoryRevision ' +
-        'directoryStale EnsureDirectoryCallback RequestSteamDirectory CompleteDirectory FailDirectory OnDirectoryData ' +
-        'JoinDirectoryRoom TickSteamDirectory CancelSteamDirectory')
+    Get-K6Projection
 @'
     static int checks;
     static void Check(bool ok, string label) { if (!ok) throw new Exception(label); checks++; }

@@ -1,5 +1,12 @@
 # Offline PowerShell 7 fixture. Compile only the real encoder/validation and hash paths.
 $ErrorActionPreference = 'Stop'
+function Resolve-EtgmSrc([string]$Path) {
+    $leaf = [IO.Path]::GetFileName($Path)
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Force |
+        Where-Object { $_.Name -ieq $leaf })
+    if ($hits.Count -ne 1) { throw "Expected one $leaf under src, found $($hits.Count)" }
+    $hits[0].FullName
+}
 function Slice([string]$source, $start, $end) {
     $a = $source.IndexOf($start, [StringComparison]::Ordinal)
     $b = $source.IndexOf($end, $a, [StringComparison]::Ordinal)
@@ -56,7 +63,7 @@ function BuildSource($ns) {
             $hits = [regex]::Matches($raw, 'BitConverter\.GetBytes\(').Count
             Write-Host "${name}: $hits -> 0"
         } else {
-            $raw = Get-Content -Raw $file
+            $raw = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $file)
             if ($raw.Contains('BitConverter.GetBytes(')) { throw $file }
         }
         $raw

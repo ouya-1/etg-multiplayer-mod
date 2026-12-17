@@ -56,17 +56,23 @@ function Get-StampSites($idx) {
 }
 
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
+$currentPaths = @($index.Sources.Keys)
+function Resolve-CurrentSource([string]$leaf) {
+    $found = @($currentPaths.Where({ [StringComparer]::OrdinalIgnoreCase.Equals([IO.Path]::GetFileName($_), $leaf) }))
+    if ($found.Count -ne 1) { throw "Expected one src file named $leaf; found $($found.Count): $found" }
+    $found[0]
+}
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $holder = Get-TestMember -Index $index -Id "F:$plugin.hostLayoutStamp"
-if ($core.Path -cne (Join-Path $root 'src/World/EtgMultiplayerHostDungeonLayoutStampCore.cs') -or
+if ($core.Path -cne (Resolve-CurrentSource 'EtgMultiplayerHostDungeonLayoutStampCore.cs') -or
     ($core.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or
     ($holder.Source -replace '\s','') -cne 'privatereadonlyEtgMultiplayerHostDungeonLayoutStampCorehostLayoutStamp=newEtgMultiplayerHostDungeonLayoutStampCore();') { throw 'Invalid stamp or holder' }
 $type = $index.Compilation.GetTypeByMetadataName($plugin)
 $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers',[type[]]@()).Invoke($type,[object[]]@())
 $fields = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' -and !$_.IsStatic -and !$_.IsImplicitlyDeclared })
 if (@($fields | Where-Object { $_.Type.ToString() -ceq $coreName }).Count -ne 1) { throw 'Expected single owner' }
-$d = Join-Path $root 'src/World/EtgMultiplayerDungeonLayout.cs'
-$g = Join-Path $root 'src/Gameplay/ItemsAndOther/EtgMultiplayerGenerationAuthority.cs'
+$d = Resolve-CurrentSource 'EtgMultiplayerDungeonLayout.cs'
+$g = Resolve-CurrentSource 'EtgMultiplayerGenerationAuthority.cs'
 $df = @($fields | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -ceq $d })
 $gf = @($fields | Where-Object { $_.DeclaringSyntaxReferences.SyntaxTree.FilePath -ceq $g })
 if (($df.Name -join ',') -cne 'hostDungeonLayout,hostLayoutStamp,dungeonLayoutsCaptured,dungeonLayoutsReplayed' -or
