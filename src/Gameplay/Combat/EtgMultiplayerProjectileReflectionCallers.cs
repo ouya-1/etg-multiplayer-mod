@@ -116,7 +116,50 @@ namespace EtgMultiplayer
             public bool authorized;
         }
 
-        private NativeReflectionCallerScope nativeReflectionCaller;
+        private sealed class ReflectionCallerStackCore
+        {
+            private NativeReflectionCallerScope nativeReflectionCaller;
+            public NativeReflectionCallerScope Current { get { return nativeReflectionCaller; } }
+
+            public NativeReflectionCallerScope BeginCaller(EtgMultiplayerPlugin plugin, bool client)
+            {
+                NativeReflectionCallerScope scope = new NativeReflectionCallerScope {
+                    plugin = plugin, lifetime = plugin.projectileReflectionLifetime,
+                    parent = plugin.NativeReflectionCallerCurrent(nativeReflectionCaller) ? nativeReflectionCaller : null,
+                    clientDeferred = client,
+                    session = plugin.wireSessionId, epoch = plugin.sessionEpoch,
+                    floor = client ? plugin.myFloor : plugin.hostFloorCounter,
+                    binding = plugin.LocalOriginBinding(), incarnation = plugin.EnsureLocalIncarnation(),
+                    branch = plugin.CurrentBranchId()
+                };
+                nativeReflectionCaller = scope;
+                return scope;
+            }
+
+            public void BindReplay(NativeReflectionDeferredCall replay)
+            {
+                nativeReflectionCaller = replay.scope;
+            }
+
+            public void EndCaller(NativeReflectionCallerScope scope)
+            {
+                if (ReferenceEquals(nativeReflectionCaller, scope)) nativeReflectionCaller = scope.parent;
+            }
+
+            public void RestoreAfterReplay(NativeReflectionCallerScope previous)
+            {
+                nativeReflectionCaller = previous;
+            }
+
+            public void Clear()
+            {
+                nativeReflectionCaller = null;
+            }
+        }
+
+        private readonly ReflectionCallerStackCore reflectionCallerStack = new ReflectionCallerStackCore();
+        private NativeReflectionCallerScope nativeReflectionCaller { get { return reflectionCallerStack.Current; } }
+
         private void InstallProjectileReflectionCallerHooks(Harmony harmony)
         {
             Type[] collision = { typeof(SpeculativeRigidbody), typeof(PixelCollider),
@@ -797,22 +840,12 @@ namespace EtgMultiplayer
                     && SameReflectionArguments(replaying.method, replaying.arguments, __args))
                 {
                     replaying.bound = true;
-                    plugin.nativeReflectionCaller = replaying.scope;
+                    plugin.reflectionCallerStack.BindReplay(replaying);
                     __state = replaying.scope;
                     return true;
                 }
             }
-            NativeReflectionCallerScope scope = new NativeReflectionCallerScope {
-                plugin = plugin, lifetime = plugin.projectileReflectionLifetime,
-                parent = plugin.NativeReflectionCallerCurrent(plugin.nativeReflectionCaller)
-                    ? plugin.nativeReflectionCaller : null,
-                clientDeferred = client,
-                session = plugin.wireSessionId, epoch = plugin.sessionEpoch,
-                floor = client ? plugin.myFloor : plugin.hostFloorCounter,
-                binding = plugin.LocalOriginBinding(), incarnation = plugin.EnsureLocalIncarnation(),
-                branch = plugin.CurrentBranchId()
-            };
-            plugin.nativeReflectionCaller = scope;
+            NativeReflectionCallerScope scope = plugin.reflectionCallerStack.BeginCaller(plugin, client);
             __state = scope;
             // From here the two halves differ, and only in what a scope means.
             // Host: a bracket; the body runs and the native prefix hands out the
@@ -956,12 +989,12 @@ namespace EtgMultiplayer
             if (scope.clientDeferred && !scope.replayed && scope.deferred != null
                 && scope.deferred.waiting && !scope.deferred.replayed)
             {
-                if (ReferenceEquals(nativeReflectionCaller, scope)) nativeReflectionCaller = scope.parent;
+                reflectionCallerStack.EndCaller(scope);
                 if (IsClient) FlushReflectionTransportBatch(manualPeer, 4);
                 return;
             }
             bool valid = NativeReflectionCallerCurrent(scope) && ReferenceEquals(nativeReflectionCaller, scope);
-            if (ReferenceEquals(nativeReflectionCaller, scope)) nativeReflectionCaller = scope.parent;
+            reflectionCallerStack.EndCaller(scope);
             scope.completed = true;
             NativeReflectionCallerScope parent = valid && NativeReflectionCallerCurrent(scope.parent)
                 ? scope.parent : null;

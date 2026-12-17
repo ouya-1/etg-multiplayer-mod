@@ -11,7 +11,25 @@ namespace EtgMultiplayer
     {
         private const byte MsgPlayerArmorDrop = PlayerArmorDropWire.Message;
         private uint playerArmorDropSequence, playerArmorDropSeenSequence;
-        private bool hasPlayerArmorDropSequence;
+        private readonly ArmorDropSequenceGateCore armorDropSequenceGate = new ArmorDropSequenceGateCore();
+
+        private sealed class ArmorDropSequenceGateCore
+        {
+            private bool hasPlayerArmorDropSequence;
+
+            public bool TryMarkSeen(uint sequence, uint previous)
+            {
+                if (hasPlayerArmorDropSequence && unchecked((int)(sequence - previous)) <= 0)
+                    return false;
+                hasPlayerArmorDropSequence = true;
+                return true;
+            }
+
+            public void ResetSeen()
+            {
+                hasPlayerArmorDropSequence = false;
+            }
+        }
 
         public static IEnumerable<CodeInstruction> PlayerArmorDropTranspiler(
             IEnumerable<CodeInstruction> instructions, ILGenerator generator)
@@ -80,9 +98,8 @@ namespace EtgMultiplayer
         private void HandlePlayerArmorDrop(byte[] packet)
         {
             PlayerArmorDropEvent value = PlayerArmorDropWire.Read(packet);
-            if (hasPlayerArmorDropSequence && unchecked((int)(value.Sequence - playerArmorDropSeenSequence)) <= 0)
+            if (!armorDropSequenceGate.TryMarkSeen(value.Sequence, playerArmorDropSeenSequence))
                 return;
-            hasPlayerArmorDropSequence = true;
             playerArmorDropSeenSequence = value.Sequence;
             if (value.Slot != mySlot) ReplayPlayerArmorDrop(value);
         }

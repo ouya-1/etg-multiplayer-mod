@@ -190,7 +190,7 @@ namespace EtgMultiplayer
             ratTrapdoors.Clear();
             ratTrapdoorMirrors.Clear();
             ratTrapdoorReplay = null;
-            ratTrapdoorBlank = null;
+            ratTrapdoorBlankContext.ClearTarget();
         }
     }
 }

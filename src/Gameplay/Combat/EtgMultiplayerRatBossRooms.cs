@@ -61,7 +61,31 @@ namespace EtgMultiplayer
 
         private readonly RatRoomCacheState ratRoomCacheState = new RatRoomCacheState();
 
-        private bool clientMechCameraApplied;
+        private sealed class RatMechCameraLeaseCore
+        {
+            private bool clientMechCameraApplied;
+
+            internal bool Applied { get { return clientMechCameraApplied; } }
+
+            internal bool TryAcquire()
+            {
+                if (clientMechCameraApplied) return false;
+                clientMechCameraApplied = true;
+                return true;
+            }
+
+            internal bool TryRelease()
+            {
+                if (!clientMechCameraApplied) return false;
+                clientMechCameraApplied = false;
+                return true;
+            }
+
+            internal void Reset() { clientMechCameraApplied = false; }
+        }
+
+        private readonly RatMechCameraLeaseCore ratMechCameraLease = new RatMechCameraLeaseCore();
+        private bool clientMechCameraApplied { get { return ratMechCameraLease.Applied; } }
 
         private const string ResourcefulRatBossGuid = "6868795625bd46f3ae3e4377adce288b";
         private const int MaxSyncedMouseTraps = 64;
@@ -597,9 +621,8 @@ namespace EtgMultiplayer
             if (want)
             {
                 CameraController camera = GameManager.Instance.MainCameraController;
-                if (!clientMechCameraApplied)
+                if (ratMechCameraLease.TryAcquire())
                 {
-                    clientMechCameraApplied = true;
                     ApplyZoomLeaseRelative(ZoomLeaseRatMech, camera, 0.66f, 0.66f, true, true);
                     camera.LockToRoom = true;
                     Projectile.SetGlobalProjectileDepth(4f);
@@ -620,8 +643,7 @@ namespace EtgMultiplayer
 
         private void ReleaseClientMechCamera()
         {
-            if (!clientMechCameraApplied) return;
-            clientMechCameraApplied = false;
+            if (!ratMechCameraLease.TryRelease()) return;
             clientBossFocus.Clear();
             if (applicationQuitting) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;

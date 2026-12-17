@@ -1101,7 +1101,7 @@ namespace EtgMultiplayer
                 foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
                 {
                     if (pendingClientJournal.floor == myFloor && pendingClientJournal.gunSoulWorldSequence.HasValue
-                        && frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << mySlot)) != 0
+                        && gunSoulOnlineReceipt.AcceptsWorldResult(frame, mySlot)
                         && (latestWorldResult == null || frame.sequence > latestWorldResult.sequence))
                         latestWorldResult = frame;
                     if (frame.participant == participantId && frame.deaths == pendingClientJournal.vitals.deaths
@@ -1126,7 +1126,7 @@ namespace EtgMultiplayer
                         player.ForceChangeRoom(player.transform.position.GetAbsoluteRoom());
                         GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
                     }
-                    gunSoulWorldOnlineStartSequence = latestWorldResult.sequence;
+                    gunSoulOnlineReceipt.CommitWorldResult(latestWorldResult);
                 }
                 if (!ApplyRatMazeBaseline()) return;
                 if (clientRecoveryProgress.TakeHandshakeRetry(dt)) SendClientRecoveryHandshake();

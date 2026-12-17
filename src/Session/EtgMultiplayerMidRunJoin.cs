@@ -92,8 +92,7 @@ namespace EtgMultiplayer
         private int lastPublishedInRunPeerCount = -1;
         private bool lastPublishedMidRunJoinAllowed;
         private bool localMidRunGhostWaiting;
-        private bool clientHotJoinWarpPending;
-        private int clientHotJoinWarpFloor;
+        private readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
         private ClientGameplayReadiness clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
         private ReadinessBlockMask clientReadinessBlockMask = ReadinessBlockMask.None;
         private float midRunHydrateLockStartedAt;
@@ -142,8 +141,7 @@ namespace EtgMultiplayer
             lastPublishedInRunPeerCount = -1;
             lastPublishedMidRunJoinAllowed = false;
             if (!preserveLocalGhostWait) localMidRunGhostWaiting = false;
-            clientHotJoinWarpPending = false;
-            clientHotJoinWarpFloor = 0;
+            midRunJoinWarpIntent.Reset();
             clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
             clientReadinessBlockMask = ReadinessBlockMask.None;
             ReleaseMidRunHydrateInputLock();
@@ -200,7 +198,7 @@ namespace EtgMultiplayer
             // 避免给客机套上 etgm-midrun-hydrate 硬锁并阻断 CanBeginLocalEquipmentDrop。
             if (!ExplicitFloorRecoveryReady() && !ClientFloorEstablished())
                 mask |= ReadinessBlockMask.ExplicitFloorPending;
-            if (clientHotJoinWarpPending)
+            if (midRunJoinWarpIntent.Pending)
                 mask |= ReadinessBlockMask.WarpPending;
             if (mask != ReadinessBlockMask.None)
                 return ClientGameplayReadiness.RestoringState;
@@ -610,7 +608,7 @@ namespace EtgMultiplayer
                     gm.MainCameraController.ForceToPlayerPosition(player);
                 localGhostSpeed = ComputeLocalGhostSpeed(player);
                 localMidRunGhostWaiting = true;
-                clientHotJoinWarpPending = false;
+                midRunJoinWarpIntent.RetirePending();
                 ProtectCoopPlayer(player);
                 SetLocalDowned(true);
                 ApplyCoopDowningNative(player, null);
@@ -642,14 +640,14 @@ namespace EtgMultiplayer
 
         private void TickClientHotJoinAutoWarp()
         {
-            if (!IsClient || !sessionStarted || !clientHotJoinWarpPending || localDowned || localMidRunGhostWaiting)
+            if (!IsClient || !sessionStarted || !midRunJoinWarpIntent.Pending || localDowned || localMidRunGhostWaiting)
                 return;
-            if (clientLoadingFloor != null || lastFollowedFloor != myFloor || myFloor != clientHotJoinWarpFloor)
+            if (clientLoadingFloor != null || lastFollowedFloor != myFloor || myFloor != midRunJoinWarpIntent.Floor)
                 return;
             if (currentFloorDescriptor != null && currentFloorDescriptor.generation == 1
                 && mySlot > 0 && (currentFloorDescriptor.lobbyMembers & (1 << mySlot)) != 0)
             {
-                clientHotJoinWarpPending = false;
+                midRunJoinWarpIntent.RetirePending();
                 return;
             }
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -674,7 +672,7 @@ namespace EtgMultiplayer
             player.WarpToPoint(targetPos, false, true);
             if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
             if (gm.MainCameraController != null) gm.MainCameraController.ForceToPlayerPosition(player);
-            clientHotJoinWarpPending = false;
+            midRunJoinWarpIntent.RetirePending();
             enemyReplicaAdmission.InvalidateDummyRoomFrame();
             LogBoth("MIDRUN-CLIENT-WARP: slot=" + mySlot + " floor=" + myFloor + " to=" + targetPos);
         }

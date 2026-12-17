@@ -71,7 +71,16 @@ namespace EtgMultiplayer
         private long goopNativeSweepRemoves;
         // Round 2: replay ageing (cells whose residual life a replayed op corrected) and the ops/skips
         // that bounded it.
-        private long goopReplayAgedCells, goopReplayAgedOps;
+        private sealed class GoopReplayAgedCellCountCore
+        {
+            private long replayAgedCellTotal;
+            internal long Count { get { return replayAgedCellTotal; } }
+            internal void AddCells(int cells) { replayAgedCellTotal += cells; }
+        }
+
+        private readonly GoopReplayAgedCellCountCore goopReplayAgedCellCount = new GoopReplayAgedCellCountCore();
+        private long goopReplayAgedCells { get { return goopReplayAgedCellCount.Count; } }
+        private long goopReplayAgedOps;
         private long goopNativeAgeBoxSkips;
         private const int GoopNativeAgeBoxCap = 4096;
         private float goopNativeInstallMsPeak;
@@ -948,7 +957,7 @@ namespace EtgMultiplayer
                     data.remainingLifespan = remaining;
                 }
                 plugin.MarkGoopCellDirty(timing.manager, __0);
-                plugin.goopReplayAgedCells++;
+                plugin.goopReplayAgedCellCount.AddCells(1);
                 if (!timing.counted) plugin.goopState.goopFloodPool.CountAged(plugin, timing.opId);
             }
         }

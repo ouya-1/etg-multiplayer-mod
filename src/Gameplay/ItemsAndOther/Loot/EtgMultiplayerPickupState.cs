@@ -15,7 +15,16 @@ namespace EtgMultiplayer
             "m_pickedUpThisRun", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo ActivePickedThisRun = typeof(PlayerItem).GetField(
             "m_pickedUpThisRun", BindingFlags.Instance | BindingFlags.NonPublic);
-        private bool applyingPickupState;
+        private readonly PickupStateReplayScopeCore pickupStateReplay = new PickupStateReplayScopeCore();
+
+        private sealed class PickupStateReplayScopeCore
+        {
+            private bool applyingPickupState;
+
+            internal bool IsReplaying { get { return applyingPickupState; } }
+            internal void BeginReplay() { applyingPickupState = true; }
+            internal void RestoreReplay(bool previous) { applyingPickupState = previous; }
+        }
 
         private sealed class PickupState
         {
@@ -450,10 +459,10 @@ namespace EtgMultiplayer
             // Metronome also needs its new owner before restoring its gun link.
             if (!inventory || pickup is MetronomeItem)
             {
-                bool previous = applyingPickupState;
-                applyingPickupState = true;
+                bool previous = pickupStateReplay.IsReplaying;
+                pickupStateReplay.BeginReplay();
                 try { pickup.MidGameDeserialize(new List<object>(state.extra)); }
-                finally { applyingPickupState = previous; }
+                finally { pickupStateReplay.RestoreReplay(previous); }
             }
             if (inventory && acquired && pickup is ChestTeleporterItem)
                 TakeOverChestCarry((ChestTeleporterItem)pickup);
@@ -461,7 +470,7 @@ namespace EtgMultiplayer
 
         public static bool SharedPassiveDeserializePrefix()
         {
-            return Instance == null || !Instance.applyingPickupState;
+            return Instance == null || !Instance.pickupStateReplay.IsReplaying;
         }
     }
 }

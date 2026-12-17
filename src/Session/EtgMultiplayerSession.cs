@@ -424,12 +424,11 @@ namespace EtgMultiplayer
             {
                 floorArrival.ObserveGameplayBegin();
             }
-            if (clientHotJoinWarpPending && currentFloorDescriptor != null
+            if (midRunJoinWarpIntent.Pending && currentFloorDescriptor != null
                 && currentFloorDescriptor.generation == 1 && mySlot > 0
                 && (currentFloorDescriptor.lobbyMembers & (1 << mySlot)) != 0)
             {
-                clientHotJoinWarpPending = false;
-                clientHotJoinWarpFloor = 0;
+                midRunJoinWarpIntent.Reset();
             }
             if (!pendingRuleEditMenu) clientTeamEntryGranted |= data[44] == 1;
             if (firstSlotAssignment) floorReadyCore.ForgetAdvertisement();

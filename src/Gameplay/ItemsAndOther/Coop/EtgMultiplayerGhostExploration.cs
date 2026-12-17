@@ -12,8 +12,39 @@ namespace EtgMultiplayer
         private readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         private readonly HashSet<RoomHandler> ghostVisibleRooms = new HashSet<RoomHandler>();
         private static readonly FieldInfo GhostRoomNativeVisible = AccessTools.Field(typeof(RoomHandler), "m_currentlyVisible");
-        private SpeculativeRigidbody ghostMovementBody;
-        private RoomHandler ghostDepartureRoom;
+        private readonly GhostExplorationAnchorCore ghostExplorationAnchor = new GhostExplorationAnchorCore();
+
+        private sealed class GhostExplorationAnchorCore
+        {
+            private SpeculativeRigidbody ghostMovementBody;
+            private RoomHandler ghostDepartureRoom;
+
+            internal bool HasDepartureRoom { get { return ghostDepartureRoom != null; } }
+            internal bool IsDepartureRoom(RoomHandler room) { return room == ghostDepartureRoom; }
+
+            internal void ApplyDowning(EtgMultiplayerPlugin plugin, PlayerController player)
+            {
+                if (ghostMovementBody != null) ghostMovementBody.MovementRestrictor -= plugin.RestrictGhostMovement;
+                ghostMovementBody = player.specRigidbody;
+                ghostMovementBody.MovementRestrictor += plugin.RestrictGhostMovement;
+                ghostDepartureRoom = plugin.localDownAnchor.GetAbsoluteRoom();
+                if (ghostDepartureRoom != null && !IsPermanentSecretRoom(ghostDepartureRoom)) ghostDepartureRoom = null;
+            }
+
+            internal void ObserveInterior(RoomHandler interior)
+            {
+                if (interior != null && interior != ghostDepartureRoom) ghostDepartureRoom = null;
+            }
+
+            internal void DetachMovement(EtgMultiplayerPlugin plugin)
+            {
+                if (ghostMovementBody != null) ghostMovementBody.MovementRestrictor -= plugin.RestrictGhostMovement;
+                ghostMovementBody = null;
+            }
+
+            internal void FinishClear() { ghostDepartureRoom = null; }
+        }
+
         private long ghostMovementBlocked;
 
         private static bool IsPermanentSecretRoom(RoomHandler room)
@@ -23,7 +54,7 @@ namespace EtgMultiplayer
 
         private bool GhostRoomAllowed(RoomHandler room)
         {
-            return room != null && (room == ghostDepartureRoom
+            return room != null && (ghostExplorationAnchor.IsDepartureRoom(room)
                 || !IsPermanentSecretRoom(room) && ghostExploredRooms.Contains(room));
         }
 
@@ -33,10 +64,10 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (!sessionStarted || !localDowned || !gm.PrimaryPlayer.IsGhost || !validLocation
                 || gm.IsLoadingLevel || BraveUtility.isLoadingLevel) return;
-            if (ghostDepartureRoom != null)
+            if (ghostExplorationAnchor.HasDepartureRoom)
             {
                 RoomHandler interior = ResolveFootprintRoom(SampleRoomFootprint(gm.PrimaryPlayer), null);
-                if (interior != null && interior != ghostDepartureRoom) ghostDepartureRoom = null;
+                ghostExplorationAnchor.ObserveInterior(interior);
             }
             PixelCollider collider = body.PrimaryPixelCollider;
             IntVector2 lower = collider.LowerLeft;
@@ -139,8 +170,7 @@ namespace EtgMultiplayer
 
         private void ClearGhostExploration(PlayerController restoring = null)
         {
-            if (ghostMovementBody != null) ghostMovementBody.MovementRestrictor -= RestrictGhostMovement;
-            ghostMovementBody = null;
+            ghostExplorationAnchor.DetachMovement(this);
             if (restoring != null && ghostVisibleRooms.Count > 0 && restoring.CurrentRoom != null)
             {
                 ShowGhostRoom(restoring.CurrentRoom, restoring, true);
@@ -151,7 +181,7 @@ namespace EtgMultiplayer
                     if (restoring == null || room != restoring.CurrentRoom)
                         HideGhostRoom(room, GameManager.Instance.PrimaryPlayer);
             ghostVisibleRooms.Clear();
-            ghostDepartureRoom = null;
+            ghostExplorationAnchor.FinishClear();
         }
 
         public static IEnumerable<CodeInstruction> GhostRoomProcessingTranspiler(IEnumerable<CodeInstruction> original)

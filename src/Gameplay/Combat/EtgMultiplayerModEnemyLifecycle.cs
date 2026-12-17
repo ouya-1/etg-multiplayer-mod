@@ -2716,7 +2716,7 @@ namespace EtgMultiplayer
             ClearCoopPastDuel();
             playerDustCaptures.Clear();
             playerDustOwner = null;
-            hasPlayerDustSeen = false;
+            playerDustSequenceGate.Reset();
             hasConsumablePickupVfxSeen = false;
             ClearCompatAttachedVfx();
             ResetCompatWorldPointVfxState(false);

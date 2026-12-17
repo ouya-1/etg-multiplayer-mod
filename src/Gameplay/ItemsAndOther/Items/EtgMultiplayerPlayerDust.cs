@@ -18,8 +18,27 @@ namespace EtgMultiplayer
         }
         private static GameActor playerDustOwner;
         private static readonly List<PlayerDustCapture> playerDustCaptures = new List<PlayerDustCapture>();
-        private uint playerDustSequence, playerDustSeen;
-        private bool hasPlayerDustSeen;
+        private uint playerDustSequence;
+        private readonly PlayerDustSequenceGateCore playerDustSequenceGate = new PlayerDustSequenceGateCore();
+
+        private sealed class PlayerDustSequenceGateCore
+        {
+            private bool hasPlayerDustSeen;
+            private uint playerDustSeen;
+
+            internal bool TryAccept(uint sequence)
+            {
+                if (hasPlayerDustSeen && unchecked((int)(sequence - playerDustSeen)) <= 0) return false;
+                hasPlayerDustSeen = true;
+                playerDustSeen = sequence;
+                return true;
+            }
+
+            internal void Reset()
+            {
+                hasPlayerDustSeen = false;
+            }
+        }
 
         private void InstallPlayerDustHooks(Harmony harmony)
         {
@@ -199,9 +218,7 @@ namespace EtgMultiplayer
         private void HandlePlayerDust(byte[] packet)
         {
             PlayerDustEvent value = PlayerDustWire.Read(packet);
-            if (hasPlayerDustSeen && unchecked((int)(value.Sequence - playerDustSeen)) <= 0) return;
-            hasPlayerDustSeen = true;
-            playerDustSeen = value.Sequence;
+            if (!playerDustSequenceGate.TryAccept(value.Sequence)) return;
             if (value.Slot != mySlot) ReplayPlayerDust(value);
         }
 

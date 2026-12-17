@@ -151,7 +151,7 @@ namespace EtgMultiplayer
             {
                 gunSoulWorldRecovering = false;
                 gunSoulWorldRecoveryReady = false;
-                plugin.gunSoulWorldOnlineResultApplied = false;
+                plugin.gunSoulOnlineReceipt.CompleteRecovery();
                 plugin.gunSoulWorldState.gunSoulOnlineRevivalFailed = false;
                 gunSoulWorldPendingLive = null;
                 plugin.gunSoulWorldState.gunSoulWorldEnd = null;

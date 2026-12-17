@@ -89,7 +89,18 @@ namespace EtgMultiplayer
         private int sharedKeyFloor, sharedKeyBalance;
         private long sharedKeyVersion = -1;
         private bool sharedKeyMirrorApplying;
-        private long sharedKeyNextTx = DateTime.UtcNow.Ticks;
+        private readonly SharedKeyTransactionIdCore sharedKeyTransactionIds = new SharedKeyTransactionIdCore();
+
+        private sealed class SharedKeyTransactionIdCore
+        {
+            private long sharedKeyNextTx = DateTime.UtcNow.Ticks;
+
+            internal long Allocate()
+            {
+                return ++sharedKeyNextTx;
+            }
+        }
+
         private bool SharedKeysActive
         {
             get { return sessionStarted && (hosting || IsClient) && SharedKeyPolicy.IsEnabled(GetActiveFloorDifficultyRules()); }
@@ -273,7 +284,7 @@ namespace EtgMultiplayer
             // empty pool, poll each peer rather than guessing from the host wallet.
             if (sharedKeyFloor == 1 && packet.Balance == 0 && SharedKeyCastle())
             {
-                packet.TxId = sharedKeysLocalState.sharedKeyProbe = ++sharedKeyNextTx;
+                packet.TxId = sharedKeysLocalState.sharedKeyProbe = sharedKeyTransactionIds.Allocate();
                 packet.Flags = SharedKeyCheckStock;
             }
             else sharedKeysLocalState.sharedKeyProbe = 0;
@@ -352,7 +363,7 @@ namespace EtgMultiplayer
                 packet = new SharedKeyPacket {
                     MessageCode = SharedKeyWire.Request, Phase = SharedKeyPhase.Credit, Category = SharedKeyCategory.Direct,
                     Reason = SharedKeyReason.Direct, Amount = 1, RunId = p.sharedKeyRun, FloorGeneration = p.myFloor,
-                    PlayerId = p.participantId, TxId = ++p.sharedKeyNextTx,
+                    PlayerId = p.participantId, TxId = p.sharedKeyTransactionIds.Allocate(),
                     TargetId = SharedKeyBottleBook.Source(p.myFloor, entry.netId) } };
             p.sharedKeysLocalState.sharedKeyBottles[__instance] = order;
             p.QueueSharedKeyOrder(order);
@@ -369,7 +380,7 @@ namespace EtgMultiplayer
             if (!p.IsClient)
             {
                 if (!p.SharedKeyHostReady() || !p.sharedKeyLedger.TryCreditDirect(p.ParticipantForSlot(0),
-                    ++p.sharedKeyNextTx, 1, SharedKeyReason.Direct)) return false;
+                    p.sharedKeyTransactionIds.Allocate(), 1, SharedKeyReason.Direct)) return false;
                 __instance.Contents = EmptyBottleItem.EmptyBottleContents.NONE;
                 NoteSharedKeyCollected();
                 p.BroadcastSharedKeySnapshot();
@@ -431,7 +442,7 @@ namespace EtgMultiplayer
         {
             reservation = new SharedKeyTxOutcome();
             if (!SharedKeyHostReady()) return false;
-            return sharedKeyLedger.TryReserveSpend(ParticipantForSlot(slot), ++sharedKeyNextTx, target,
+            return sharedKeyLedger.TryReserveSpend(ParticipantForSlot(slot), sharedKeyTransactionIds.Allocate(), target,
                 cost, allowInfinite && HostVerifiedInfiniteKey(slot), kind, out reservation);
         }
 
@@ -544,7 +555,7 @@ namespace EtgMultiplayer
             order = new SharedKeyOrder { view = view, buyer = buyer, deadline = Time.unscaledTime + 5f,
                 packet = new SharedKeyPacket {
                     MessageCode = SharedKeyWire.Request, RunId = sharedKeyRun, FloorGeneration = sharedKeyFloor,
-                    PlayerId = participantId, TargetId = shopId, Draw = (uint)index, TxId = ++sharedKeyNextTx,
+                    PlayerId = participantId, TargetId = shopId, Draw = (uint)index, TxId = sharedKeyTransactionIds.Allocate(),
                     StockGeneration = SharedKeyStockGen(runtime.slots[index]), Reason = SharedKeyReason.ShopPurchase,
                     Category = flynt ? SharedKeyCategory.Lock : SharedKeyCategory.Shop,
                     Phase = flynt ? SharedKeyPhase.Reserve : SharedKeyPhase.Credit,

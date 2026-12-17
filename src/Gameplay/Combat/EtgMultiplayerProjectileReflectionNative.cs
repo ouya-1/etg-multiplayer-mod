@@ -1604,7 +1604,7 @@ namespace EtgMultiplayer
             bool tailed = false;
             try
             {
-                nativeReflectionCaller = deferred.scope;
+                reflectionCallerStack.BindReplay(deferred);
                 clientReflectionReplaying = deferred;
                 clientReflectionReplayInProgress = true;
                 // The guard window is opened here, not only inside the deferred-call
@@ -1668,7 +1668,7 @@ namespace EtgMultiplayer
                 // in-progress state back instead of having it stamped out.
                 clientReflectionReplayInProgress = previousInProgress;
                 clientReflectionReplaying = previousReplay;
-                nativeReflectionCaller = previous;
+                reflectionCallerStack.RestoreAfterReplay(previous);
                 // The window closes with the call: a later, unrelated query must get
                 // the shipped answer again.
                 deferred.authorized = false;
@@ -2984,7 +2984,7 @@ namespace EtgMultiplayer
             hostProjectileReflections.Clear();
             reflectionSnapshotSources.Clear();
             Array.Clear(reflectionPublications, 0, reflectionPublications.Length);
-            nativeReflectionCaller = null;
+            reflectionCallerStack.Clear();
             ReleaseLeaseLifetime(projectileReflectionLifetime);
             projectileReflectionLifetime = new object();
         }

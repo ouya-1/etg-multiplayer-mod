@@ -8,6 +8,28 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class RatTrapdoorBlankContextCore
+    {
+        private ResourcefulRatMinesHiddenTrapdoor ratTrapdoorBlank;
+
+        internal void ReplayBlank(ResourcefulRatMinesHiddenTrapdoor door)
+        {
+            ratTrapdoorBlank = door;
+            try { door.OnBlank(); }
+            finally { ClearTarget(); }
+        }
+
+        internal RoomHandler ResolveRoom(PlayerController player)
+        {
+            return ratTrapdoorBlank != null ? ratTrapdoorBlank.transform.position.GetAbsoluteRoom() : player.CurrentRoom;
+        }
+
+        internal void ClearTarget()
+        {
+            ratTrapdoorBlank = null;
+        }
+    }
+
     public partial class EtgMultiplayerPlugin
     {
         private sealed class RatTrapdoorBinding
@@ -45,7 +67,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, RatTrapdoorBinding> ratTrapdoors = new Dictionary<int, RatTrapdoorBinding>();
         private readonly Dictionary<int, RatTrapdoorMirror> ratTrapdoorMirrors = new Dictionary<int, RatTrapdoorMirror>();
         private RatTrapdoorMessage ratTrapdoorReplay;
-        private ResourcefulRatMinesHiddenTrapdoor ratTrapdoorBlank;
+        private readonly RatTrapdoorBlankContextCore ratTrapdoorBlankContext = new RatTrapdoorBlankContextCore();
 
         private void InstallRatTrapdoorHooks(Harmony harmony)
         {
@@ -174,8 +196,7 @@ namespace EtgMultiplayer
         public static RoomHandler RatTrapdoorBlankRoom(PlayerController player)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            return plugin != null && plugin.ratTrapdoorBlank != null
-                ? plugin.ratTrapdoorBlank.transform.position.GetAbsoluteRoom() : player.CurrentRoom;
+            return plugin != null ? plugin.ratTrapdoorBlankContext.ResolveRoom(player) : player.CurrentRoom;
         }
 
         public static bool RatTrapdoorExplosionPrefix(ResourcefulRatMinesHiddenTrapdoor __instance, Vector3 __0)
@@ -216,11 +237,7 @@ namespace EtgMultiplayer
                 RatBlendDirty.SetValue(door, true);
             }
             else if (value.Operation == RatTrapdoorWire.Blank)
-            {
-                ratTrapdoorBlank = door;
-                try { door.OnBlank(); }
-                finally { ratTrapdoorBlank = null; }
-            }
+                ratTrapdoorBlankContext.ReplayBlank(door);
             else if (value.Operation == RatTrapdoorWire.Explosion)
                 door.OnNearbyExplosion(new Vector3(value.ExplosionX, value.ExplosionY, 0f));
             return EnvironmentAckApplied;

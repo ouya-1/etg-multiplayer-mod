@@ -555,7 +555,7 @@ namespace EtgMultiplayer
                 }
                 RestoreGunSoulPersonalSequence(restore.snapshot.gunSoul == null
                     ? 0u : restore.snapshot.gunSoul.personalSequence);
-                gunSoulWorldOnlineStartSequence = restore.snapshot.gunSoulWorldSequence ?? 0u;
+                gunSoulOnlineReceipt.RestoreJournal(restore.snapshot.gunSoulWorldSequence);
                 QueueGunSoulRecoveryWorld(restore.snapshot.gunSoul, restore.snapshot.floor, restore.player);
             }
             InstallNpcContributionRecords(restore.contributions);

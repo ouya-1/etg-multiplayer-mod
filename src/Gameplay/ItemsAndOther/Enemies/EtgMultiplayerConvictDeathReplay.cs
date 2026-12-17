@@ -61,7 +61,30 @@ namespace EtgMultiplayer
                 new System.Collections.Generic.List<PlayerController>();
         }
 
-        private ConvictEndingReplayLease convictEndingReplay;
+        private sealed class ConvictEndingReplayLeaseCore
+        {
+            private ConvictEndingReplayLease convictEndingReplay;
+
+            internal ConvictEndingReplayLease Current { get { return convictEndingReplay; } }
+
+            internal void Register(ConvictEndingReplayLease lease)
+            {
+                convictEndingReplay = lease;
+            }
+
+            internal void AbortIfCurrent(ConvictEndingReplayLease lease)
+            {
+                if (convictEndingReplay == lease) ReleaseCurrent();
+            }
+
+            internal void ReleaseCurrent()
+            {
+                convictEndingReplay = null;
+            }
+        }
+
+        private readonly ConvictEndingReplayLeaseCore convictEndingLease = new ConvictEndingReplayLeaseCore();
+        private ConvictEndingReplayLease convictEndingReplay { get { return convictEndingLease.Current; } }
         private int convictEndingMoveNextDepth;
         private long convictEndingCompleted;
         private static readonly MethodInfo ConvictEndingRoutine = typeof(ConvictPastController).GetMethod(
@@ -265,7 +288,7 @@ namespace EtgMultiplayer
                 () => Time.unscaledTime, () => Time.timeScale,
                 instruction => lease.UnityResumed && ReferenceEquals(lease.ResumedInstruction, instruction),
                 180f, 900f, instruction => instruction is Coroutine);
-            convictEndingReplay = lease;
+            convictEndingLease.Register(lease);
             convictDeathReplayTailState.convictEndingReplays++;
             lease.Coroutine = StartCoroutine(RunConvictEndingReplay(lease));
             LogBoth("convict client native ending replay started: writes=host-only replay="
@@ -419,7 +442,7 @@ namespace EtgMultiplayer
             if (completed) TryCompleteClientVictory();
             else
             {
-                if (convictEndingReplay == lease) convictEndingReplay = null;
+                convictEndingLease.AbortIfCurrent(lease);
                 convictDeathReplayTailState.convictEndingAborted++;
                 RestoreConvictEnding(lease);
                 clientEndingReplayAborted = true;
@@ -498,13 +521,13 @@ namespace EtgMultiplayer
             if (lease.Finished)
             {
                 RestoreConvictEnding(lease);
-                convictEndingReplay = null;
+                convictEndingLease.ReleaseCurrent();
                 return;
             }
             lease.Driver.Abort();
             if (lease.Coroutine != null) StopCoroutine(lease.Coroutine);
             FinishConvictEndingReplay(lease, BossNativePresentationDriver.Exit.Aborted);
-            convictEndingReplay = null;
+            convictEndingLease.ReleaseCurrent();
             clientEndingReplayAborted = false;
         }
     }

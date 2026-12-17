@@ -1,0 +1,326 @@
+#requires -Version 7.0
+# Gitea #2739: inspect every C# source, then run actual owner/caller projections in memory.
+$ErrorActionPreference = 'Stop'
+$src = Join-Path (Split-Path $PSScriptRoot) 'src'
+$files = @(Get-ChildItem -LiteralPath $src -Recurse -Force -File -Filter '*.cs')
+$libs = @('Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp' | ForEach-Object { Join-Path $PSHOME "$_.dll" })
+foreach ($lib in $libs) { Add-Type -Path $lib }
+Add-Type -ReferencedAssemblies ($libs + @('System.Runtime','System.Linq','System.Collections','System.Collections.Immutable')) -CompilerOptions '/langversion:5','/nowarn:1701,1702' -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+public static class W1003Audit
+{
+    const string Core = "MidRunJoinWarpIntentCore", Owner = "midRunJoinWarpIntent", Plugin = "EtgMultiplayerPlugin";
+    const string CorePath = "Session/EtgMultiplayerMidRunJoinWarpIntentCore.cs";
+    const string Mid = "Session/EtgMultiplayerMidRunJoin.cs", Session = "Session/EtgMultiplayerSession.cs", Floors = "World/EtgMultiplayerFloors.cs";
+    const string Pending = "clientHotJoinWarpPending", Floor = "clientHotJoinWarpFloor";
+    static readonly CSharpParseOptions Options = new CSharpParseOptions(LanguageVersion.CSharp5);
+    static readonly Dictionary<string,MethodDeclarationSyntax> methods = new Dictionary<string,MethodDeclarationSyntax>();
+    static ClassDeclarationSyntax core;
+    static FieldDeclarationSyntax owner;
+    static readonly List<string> enums = new List<string>();
+    static string Flat(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t => t.Text)); }
+    static void Need(bool ok, string why) { if (!ok) throw new Exception(why); }
+    static bool IsCore(TypeDeclarationSyntax t, string file) {
+        var parent = t == null ? null : t.Parent as ClassDeclarationSyntax;
+        return file == CorePath && parent != null && parent.Identifier.ValueText == Plugin && t.Identifier.ValueText == Core;
+    }
+    public static void Scan(string file, string text) {
+        var tree = CSharpSyntaxTree.ParseText(text, Options, file);
+        var root = tree.GetRoot();
+        var diagnostic = tree.GetDiagnostics().FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
+        Need(diagnostic == null, "parse: " + diagnostic);
+        foreach (var trivia in root.DescendantTrivia().Where(t => t.IsKind(SyntaxKind.DisabledTextTrivia)))
+            Need(!new[]{Pending, Floor, Owner}.Any(n => trivia.ToString().Contains(n)), "unchecked conditional storage: " + file);
+        foreach (var token in root.DescendantTokens().Where(t => t.ValueText == Pending || t.ValueText == Floor || t.ValueText == Owner)) {
+            var node = token.Parent;
+            string where = file + ":" + (token.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
+            if (token.ValueText != Owner) {
+                Need(!node.AncestorsAndSelf().Any(a => a is RefExpressionSyntax || a.IsKind(SyntaxKind.AddressOfExpression)
+                    || (a is ArgumentSyntax && ((ArgumentSyntax)a).RefKindKeyword.RawKind != 0)), "ref/out escape: " + where);
+                // Reject even external reads: both original names are private storage, never facades.
+                Need(IsCore(node.AncestorsAndSelf().OfType<TypeDeclarationSyntax>().FirstOrDefault(), file), "external storage reference: " + where);
+            } else if (node is VariableDeclaratorSyntax) {
+                var f = node.Ancestors().OfType<FieldDeclarationSyntax>().FirstOrDefault();
+                var c = node.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                Need(file == Mid && c != null && c.Identifier.ValueText == Plugin && f != null && owner == null
+                    && Flat(f) == "privatereadonly" + Core + Owner + "=new" + Core + "();", "invalid owner binding: " + where);
+                owner = f;
+            } else {
+                var id = node as IdentifierNameSyntax;
+                var member = node.Parent as MemberAccessExpressionSyntax;
+                Need(id != null && member != null && member.Expression == id, "owner escapes: " + where);
+            }
+        }
+        foreach (var c in root.DescendantNodes().OfType<ClassDeclarationSyntax>()) {
+            if (c.Identifier.ValueText == Core) {
+                Need(core == null && IsCore(c, file) && c.Modifiers.ToString() == "private sealed", "duplicate or misplaced core");
+                core = c;
+            }
+            if (c.Identifier.ValueText != Plugin) continue;
+            foreach (var m in c.Members.OfType<MethodDeclarationSyntax>()) {
+                var name = m.Identifier.ValueText;
+                if ((file == Mid && new[]{"ResetMidRunJoinState","ApplyHostDirectedGhostWait","TickClientHotJoinAutoWarp","ComputeClientGameplayReadiness"}.Contains(name))
+                    || (file == Session && name == "ApplyAdmittedSlot") || (file == Floors && name == "ApplyRecoveryFloor"))
+                    methods.Add(name,m);
+            }
+            if (file == Mid)
+                enums.AddRange(c.Members.OfType<EnumDeclarationSyntax>().Where(e => e.Identifier.ValueText == "ClientGameplayReadiness"
+                    || e.Identifier.ValueText == "ReadinessBlockMask").Select(e => e.ToString()));
+        }
+    }
+    static void Order(MethodDeclarationSyntax method, string first, string second, string why) {
+        var lhs = method.Body.Statements.Select(s => s as ExpressionStatementSyntax)
+            .Select(s => s == null ? null : s.Expression as AssignmentExpressionSyntax)
+            .Select(e => e == null || !e.IsKind(SyntaxKind.SimpleAssignmentExpression) ? "" : Flat(e.Left));
+        Need(lhs.SequenceEqual(new[]{first, second}), why);
+    }
+    public static void CheckResetOrder(string method) {
+        Order((MethodDeclarationSyntax)SyntaxFactory.ParseMemberDeclaration(method, options: Options), Pending, Floor, "reset order");
+    }
+    static ExpressionStatementSyntax Call(string method, string name) {
+        return methods[method].DescendantNodes().OfType<InvocationExpressionSyntax>()
+            .Where(i => Flat(i.Expression) == Owner + "." + name).Select(i => (ExpressionStatementSyntax)i.Parent).Single();
+    }
+    public static string Project() {
+        Need(owner != null && core != null && methods.Count == 6 && enums.Count == 2, "incomplete production projection");
+        var fields = core.Members.OfType<FieldDeclarationSyntax>().Select(Flat);
+        Need(fields.OrderBy(s=>s).SequenceEqual(new[]{"privatebool"+Pending+";", "privateint"+Floor+";"}.OrderBy(s=>s)), "storage is not two private instance scalars");
+        foreach (var m in core.Members.OfType<MethodDeclarationSyntax>())
+            Need(m.ReturnType.ToString() == "void" && !m.Modifiers.Any(SyntaxKind.StaticKeyword)
+                && m.ParameterList.Parameters.All(p=>p.Modifiers.Count == 0), "mutable/byref command");
+        var props = core.Members.OfType<PropertyDeclarationSyntax>().Select(Flat).OrderBy(s=>s);
+        Need(props.SequenceEqual(new[]{"internalboolPending{get{return"+Pending+";}}","internalintFloor{get{return"+Floor+";}}"}.OrderBy(s=>s)), "mutable or incorrect view");
+        var commands = core.Members.OfType<MethodDeclarationSyntax>().ToDictionary(m=>m.Identifier.ValueText);
+        Need(commands.Count == 3 && core.Members.Count == 7, "unexpected storage surface");
+        CheckResetOrder(commands["Reset"].ToString());
+        Order(commands["ObserveDescriptor"], Pending, Floor, "descriptor publication order");
+        Need(Flat(commands["RetirePending"].Body) == "{"+Pending+"=false;}", "retirement must preserve floor");
+        var reset = Call("ResetMidRunJoinState","Reset");
+        Need(reset.Parent == methods["ResetMidRunJoinState"].Body, "conditional session reset");
+        var welcome = (IfStatementSyntax)Call("ApplyAdmittedSlot","Reset").Parent.Parent;
+        var descriptor = Call("ApplyRecoveryFloor","ObserveDescriptor");
+        var ds = ((BlockSyntax)descriptor.Parent).Statements; int di = ds.IndexOf(descriptor);
+        Need(di > 0 && di+1 < ds.Count && Flat(ds[di-1])=="ResetBlankBossCapForNewFloor(myFloor);" && Flat(ds[di+1])=="BeginClientFloorWait(floor);", "descriptor publication point");
+        var ghost = Call("ApplyHostDirectedGhostWait","RetirePending");
+        var gb = (BlockSyntax)ghost.Parent; int gi = gb.Statements.IndexOf(ghost);
+        Need(gi > 0 && gi+1 < gb.Statements.Count && Flat(gb.Statements[gi-1])=="localMidRunGhostWaiting=true;"
+            && Flat(gb.Statements[gi+1])=="ProtectCoopPlayer(player);", "ghost takeover order");
+        var guard = (IfStatementSyntax)gb.Parent;
+        return string.Join("\n", new[]{core.ToString(), owner.ToString(), string.Join("\n",enums),
+            "void OnReset(){"+reset+"}", "void OnDescriptor(FloorDescriptor floor, bool newSession){"+descriptor+"}",
+            "void OnWelcome(){"+welcome+"}",
+            "void OnGhost(CoopLife life){if("+guard.Condition+"){"+gb.Statements[gi-1]+ghost.ToString()+"}}",
+            methods["TickClientHotJoinAutoWarp"].ToString(), methods["ComputeClientGameplayReadiness"].ToString()});
+    }
+}
+'@
+foreach ($f in $files) {
+    [W1003Audit]::Scan([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/'), [IO.File]::ReadAllText($f.FullName))
+}
+$production = [W1003Audit]::Project()
+$negative = 0
+foreach ($case in @(
+    @('x.clientHotJoinWarpPending=true;', 'external storage reference:'),
+    @('++x.clientHotJoinWarpFloor;', 'external storage reference:'),
+    @('F(ref x.clientHotJoinWarpPending);', 'ref/out escape:'),
+    @('F(out x.clientHotJoinWarpFloor);', 'ref/out escape:'),
+    @('var x=midRunJoinWarpIntent;', 'owner escapes:'))) {
+    try { [W1003Audit]::Scan('negative.cs', ('class Other {void M(){' + $case[0] + '}}')) }
+    catch { if (!$_.Exception.ToString().Contains($case[1])) { throw }; $negative++ }
+}
+try { [W1003Audit]::CheckResetOrder('void Reset(){clientHotJoinWarpFloor=0;clientHotJoinWarpPending=false;}') }
+catch { if (!$_.Exception.ToString().Contains('reset order')) { throw }; $negative++ }
+if ($negative -ne 6) { throw "negative controls rejected $negative/6" }
+
+$fixture = @'
+using System;
+using System.Collections.Generic;
+public sealed class W1003Spec
+{
+'@ + $production + @'
+    // Only gameplay dependencies are stand-ins. The core, its per-plugin field, tick and
+    // readiness methods, descriptor/welcome branches and ghost/reset commands above are real.
+    sealed class FloorDescriptor { public int generation; public byte lobbyMembers; public bool restart, resume; }
+    const int LifeReasonMidRunWait = 3;
+    sealed class CoopLife { public bool downed; public int reason, anchorFloor; }
+    sealed class Area { public int basePosition = 9; }
+    sealed class RoomHandler {
+        public enum ActiveEnemyType { RoomClear }
+        public readonly Area area = new Area();
+        public bool IsSealed, enemies;
+        public bool HasActiveEnemies(ActiveEnemyType kind) { return enemies; }
+    }
+    struct Vector2 {
+        public RoomHandler Room;
+        public RoomHandler GetAbsoluteRoom() { return Room; }
+    }
+    sealed class PlayerController {
+        public RoomHandler CurrentRoom; public Action<string> Note;
+        public void WarpToPoint(Vector2 pos, bool first, bool second) {
+            Check(pos.Room != null && !first && second, "actual warp arguments");
+            Note("warp");
+        }
+        public void ForceChangeRoom(RoomHandler room) { CurrentRoom=room; Note("room"); }
+    }
+    sealed class Camera {
+        public Action<string> Note;
+        public void ForceToPlayerPosition(PlayerController p) { Note("camera"); }
+    }
+    sealed class GameManager {
+        public static GameManager Instance;
+        public static bool HasInstance { get { return Instance!=null; } }
+        public PlayerController PrimaryPlayer; public Camera MainCameraController; public bool IsFoyer, IsLoadingLevel;
+    }
+    sealed class Peer { public Vector2 netPos; public int floor; public bool hasPos; }
+    sealed class NetworkRoom { public int flags, enemies; }
+    sealed class Admission { public Action OnInvalidate; public void InvalidateDummyRoomFrame(){ OnInvalidate(); } }
+    readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
+    readonly Dictionary<int,NetworkRoom> networkRooms=new Dictionary<int,NetworkRoom>();
+    readonly Admission enemyReplicaAdmission=new Admission();
+    readonly List<string> effects=new List<string>();
+    readonly RoomHandler hostRoomFixture=new RoomHandler();
+    enum LinkState { Connected }
+    LinkState link=LinkState.Connected;
+    bool IsClient=true, sessionStarted=true, TransportReady=true, HasManualPeer=true;
+    bool vitalsReady=true, localDowned, localMidRunGhostWaiting, clientRecoveryRequired, clientHostResumeRequired;
+    byte mySlot; int myFloor,lastFollowedFloor;
+    FloorDescriptor clientLoadingFloor,currentFloorDescriptor;
+    bool LocalVitalsReady(){return vitalsReady;}
+    bool ExplicitFloorRecoveryReady(){return true;}
+    bool ClientFloorEstablished(){return false;}
+    int NetworkRoomKey(int pos){return pos;}
+    Vector2 SafeHotJoinWarpPosition(Vector2 pos){return pos;}
+    void LogBoth(string text){Check(text.StartsWith("MIDRUN-CLIENT-WARP:"),"warp log after completion"); effects.Add("log");}
+
+    static int checks, descriptorRows, welcomeRows, ghostRows, blockedTicks;
+    static void Check(bool ok,string label){if(!ok)throw new Exception(label);checks++;}
+    void State(bool pending,int floor,string label){
+        Check(midRunJoinWarpIntent.Pending==pending && midRunJoinWarpIntent.Floor==floor,
+            label+" (actual pending="+midRunJoinWarpIntent.Pending+" floor="+midRunJoinWarpIntent.Floor+")");
+    }
+    void Describe(int gen, int mask, byte slot, bool fresh, bool restart, bool resume, bool recovery, bool hostResume){
+        mySlot=slot; clientRecoveryRequired=recovery; clientHostResumeRequired=hostResume;
+        currentFloorDescriptor=new FloorDescriptor{generation=gen,lobbyMembers=(byte)mask,restart=restart,resume=resume};
+        OnDescriptor(currentFloorDescriptor,fresh);
+    }
+    void Arm(int gen){Describe(gen,0,1,true,false,false,false,false);}
+    static void IntentCases(){
+        var p=new W1003Spec(); var q=new W1003Spec();
+        p.State(false,0,"defaults"); q.State(false,0,"second instance defaults");
+        p.Arm(3); q.State(false,0,"unshared arm"); q.Arm(7);
+        p.OnReset(); p.State(false,0,"reset both"); q.State(true,7,"unshared reset");
+        int[] masks={0,1,2,4,6,255};
+        foreach(int flags in Range(32)) foreach(int gen in new[]{1,4}) foreach(byte slot in new byte[]{0,1,2,3}) foreach(int mask in masks){
+            p.Arm(7);
+            p.Describe(gen,mask,slot,(flags&1)!=0,(flags&2)!=0,(flags&4)!=0,(flags&8)!=0,(flags&16)!=0);
+            bool starting=gen==1 && slot!=0 && (mask & (1<<slot))!=0;
+            bool expected=flags==1 && !starting;
+            p.State(expected,expected?gen:0,"descriptor flags="+flags+" gen="+gen+" slot="+slot+" mask="+mask);
+            descriptorRows++;
+        }
+        foreach(int active in Range(2)) foreach(int gen in new[]{0,1,3}) foreach(byte slot in new byte[]{0,1,2}) foreach(int mask in new[]{0,2,4,6}){
+            p.Arm(7); if(active==0)p.midRunJoinWarpIntent.RetirePending();
+            p.currentFloorDescriptor=gen==0?null:new FloorDescriptor{generation=gen,lobbyMembers=(byte)mask}; p.mySlot=slot;
+            p.OnWelcome();
+            bool clear=active!=0 && gen==1 && slot!=0 && (mask&(1<<slot))!=0;
+            p.State(active!=0 && !clear,clear?0:7,"welcome active="+active+" gen="+gen+" slot="+slot+" mask="+mask);
+            welcomeRows++;
+        }
+        // Real first-floor ordering: descriptor before assignment, then welcome identifies the seat.
+        p.Describe(1,2,0,true,false,false,false,false);p.State(true,1,"unassigned slot");p.mySlot=1;
+        p.OnWelcome();p.State(false,0,"welcomed starting member resets both");
+        foreach(int flags in Range(16)){
+            p.Arm(4);p.myFloor=4;p.localMidRunGhostWaiting=false;p.localDowned=(flags&1)!=0;
+            p.OnGhost(new CoopLife{downed=(flags&2)!=0,reason=(flags&4)!=0?LifeReasonMidRunWait:0,anchorFloor=(flags&8)!=0?4:5});
+            bool take=flags==14;
+            p.State(!take,4,"ghost guard flags="+flags); Check(p.localMidRunGhostWaiting==take,"ghost takeover paired");
+            ghostRows++;
+        }
+        q.State(true,7,"other instance untouched by descriptor/welcome/ghost"); q.OnReset();q.State(false,0,"second reset");
+    }
+    static IEnumerable<int> Range(int count){for(int i=0;i<count;i++)yield return i;}
+    static W1003Spec Start(int floor){
+        var p=new W1003Spec();p.myFloor=p.lastFollowedFloor=floor;p.Arm(floor);
+        GameManager.Instance=new GameManager{PrimaryPlayer=new PlayerController{Note=p.effects.Add},MainCameraController=new Camera{Note=p.effects.Add}};
+        p.remotePlayers.Add(0,new Peer{hasPos=true,floor=floor,netPos=new Vector2{Room=p.hostRoomFixture}});
+        p.networkRooms.Add(p.hostRoomFixture.area.basePosition,new NetworkRoom());
+        p.enemyReplicaAdmission.OnInvalidate=delegate {
+            p.State(false,floor,"retire prior to dummy-room invalidation");
+            p.effects.Add("invalidate");
+        };
+        return p;
+    }
+    static void Block(string label, Action<W1003Spec> change){
+        var p=Start(3);change(p);int remembered=p.midRunJoinWarpIntent.Floor;
+        p.TickClientHotJoinAutoWarp();p.State(true,remembered,label);Check(p.effects.Count==0,label+": no warp side effects");
+        blockedTicks++;
+    }
+    void UseNativeRoom(){ networkRooms.Clear();networkRooms.Add(99,new NetworkRoom()); }
+    static void Readiness(){
+        var p=Start(3); ReadinessBlockMask mask;
+        Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.RestoringState && mask==ReadinessBlockMask.WarpPending,"pending blocks readiness");
+        p.clientRecoveryRequired=true;
+        Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.RestoringState && mask==(ReadinessBlockMask.WarpPending|ReadinessBlockMask.RecoveryPending),"pending coexists with recovery");
+        p.clientRecoveryRequired=false;p.clientLoadingFloor=new FloorDescriptor();
+        Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.LoadingFloor && mask==ReadinessBlockMask.FloorMismatch,"loading precedes warp");
+        p.TransportReady=false;
+        Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Handshaking && mask==ReadinessBlockMask.None,"handshake precedes loading");
+        p.clientLoadingFloor=null;p.TransportReady=true;p.OnGhost(new CoopLife{downed=true,anchorFloor=3,reason=LifeReasonMidRunWait});
+        Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.GhostWait && mask==ReadinessBlockMask.None,"ghost takes over pending");
+        p.localMidRunGhostWaiting=false;
+        Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Ready && mask==ReadinessBlockMask.None,"retired generation alone never blocks");
+    }
+    static void TickCases(){
+        Block("not a client",p=>p.IsClient=false);
+        Block("session stopped",p=>p.sessionStarted=false);
+        Block("downed",p=>p.localDowned=true);
+        Block("in ghost wait",p=>p.localMidRunGhostWaiting=true);
+        Block("floor loading",p=>p.clientLoadingFloor=new FloorDescriptor());
+        Block("did not follow floor",p=>p.lastFollowedFloor=2);
+        Block("intent from a different floor",p=>p.Arm(4));
+        Block("game absent",p=>GameManager.Instance=null);
+        Block("local player absent",p=>GameManager.Instance.PrimaryPlayer=null);
+        Block("foyer",p=>GameManager.Instance.IsFoyer=true);
+        Block("native load",p=>GameManager.Instance.IsLoadingLevel=true);
+        Block("local vitals not ready",p=>p.vitalsReady=false);
+        Block("host missing",p=>{p.remotePlayers[1]=p.remotePlayers[0]; p.remotePlayers.Remove(0);});
+        Block("host null",p=>p.remotePlayers[0]=null);
+        Block("host position missing",p=>p.remotePlayers[0].hasPos=false);
+        Block("host on another floor",p=>p.remotePlayers[0].floor=2);
+        Block("host room unknown",p=>p.remotePlayers[0].netPos=new Vector2());
+        Block("empty room baseline",p=>p.networkRooms.Clear());
+        Block("replicated room locked",p=>p.networkRooms[9].flags=1);
+        Block("replicated room in combat",p=>p.networkRooms[9].enemies=1);
+        Block("native room sealed",p=>{p.UseNativeRoom();p.hostRoomFixture.IsSealed=true;});
+        Block("native room in combat",p=>{p.UseNativeRoom();p.hostRoomFixture.enemies=true;});
+        var start=Start(1);
+        start.Describe(1,2,0,true,false,false,false,false); start.mySlot=1;
+        start.clientLoadingFloor=new FloorDescriptor();
+        start.TickClientHotJoinAutoWarp();start.State(true,1,"floor gates precede first-floor exclusion");
+        start.clientLoadingFloor=null;GameManager.Instance=null;
+        start.TickClientHotJoinAutoWarp();start.State(false,1,"tick exclusion retains first floor");
+        Check(start.effects.Count==0,"starting member excluded before warp/local player access");
+        var known=Start(3);
+        known.hostRoomFixture.IsSealed=true;known.hostRoomFixture.enemies=true;known.networkRooms[9].flags=2;
+        known.TickClientHotJoinAutoWarp();known.State(false,3,"successful warp retains floor");
+        Check(GameManager.Instance.PrimaryPlayer.CurrentRoom==known.hostRoomFixture && string.Join(",",known.effects)=="warp,room,camera,invalidate,log","known clear host room and side-effect order");
+        known.TickClientHotJoinAutoWarp();Check(known.effects.Count==5,"retired intent cannot re-warp");
+        var native=Start(3);native.UseNativeRoom();GameManager.Instance.PrimaryPlayer.CurrentRoom=native.hostRoomFixture;GameManager.Instance.MainCameraController=null;
+        native.TickClientHotJoinAutoWarp();native.State(false,3,"unsealed native fallback");
+        Check(string.Join(",",native.effects)=="warp,invalidate,log","same room and optional camera");
+    }
+    public static string Run(){
+        IntentCases(); Readiness(); TickCases();
+        return "runtime="+checks+" descriptor="+descriptorRows+" welcome="+welcomeRows+" ghost="+ghostRows+" blockedTickGates="+blockedTicks;
+    }
+}
+'@
+Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
+$summary = [W1003Spec]::Run()
+Write-Output "PASS #2739 T3-P2-W10-03 | C#5 in-memory | src=$($files.Count) | external field writes=0 ref/out=0 mutable returns=0 | negatives=$negative/6 | $summary"

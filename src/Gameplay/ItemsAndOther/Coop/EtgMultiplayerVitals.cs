@@ -940,7 +940,7 @@ namespace EtgMultiplayer
             localVitalsCheckpoint.ResetSessionRevision();
             vitalsLocalState.vitalsReportPage = vitalsLocalState.vitalsSnapshotPage = 0;
             hasReceivedVitals = false;
-            hasPlayerArmorDropSequence = false;
+            armorDropSequenceGate.ResetSeen();
             vitalsSendTimer = vitalsBroadcastTimer = 0f;
             pendingProjectileContacts.Clear();
             localProjectileContacts.Clear();

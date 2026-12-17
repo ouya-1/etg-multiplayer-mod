@@ -853,11 +853,7 @@ namespace EtgMultiplayer
                 ghostSavedFlatColor = material.GetColor("_FlatColor");
                 ghostSavedShaderFlag = material.GetVector("_SpecialFlags").x;
             }
-            if (ghostMovementBody != null) ghostMovementBody.MovementRestrictor -= RestrictGhostMovement;
-            ghostMovementBody = player.specRigidbody;
-            ghostMovementBody.MovementRestrictor += RestrictGhostMovement;
-            ghostDepartureRoom = localDownAnchor.GetAbsoluteRoom();
-            if (ghostDepartureRoom != null && !IsPermanentSecretRoom(ghostDepartureRoom)) ghostDepartureRoom = null;
+            ghostExplorationAnchor.ApplyDowning(this, player);
             player.ClearInputOverride(CoopDownInput);
             ValidateCoopNative(validate);
             player.ForceStopDodgeRoll();

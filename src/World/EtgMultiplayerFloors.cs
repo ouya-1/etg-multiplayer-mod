@@ -1442,11 +1442,7 @@ namespace EtgMultiplayer
             sessionAuthority.PublishClientFloor(floor.generation);
             AdvanceSharedKeysFloor(myFloor);
             ResetBlankBossCapForNewFloor(myFloor);
-            clientHotJoinWarpPending = newSession && !floor.restart && !floor.resume
-                && !clientRecoveryRequired && !clientHostResumeRequired
-                && (floor.generation > 1 || floor.lobbyMembers == 0
-                    || mySlot == 0 || (floor.lobbyMembers & (1 << mySlot)) == 0);
-            clientHotJoinWarpFloor = clientHotJoinWarpPending ? floor.generation : 0;
+            midRunJoinWarpIntent.ObserveDescriptor(newSession, floor, clientRecoveryRequired, clientHostResumeRequired, mySlot);
             BeginClientFloorWait(floor);
             sessionFloorFollow.AcceptFloorSeed(floor.seed);
             // #237：描述符这条主线**不再有固定延时**，改成"条件满足即走"。

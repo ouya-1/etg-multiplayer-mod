@@ -90,7 +90,7 @@ namespace EtgMultiplayer
                 if (convictEndingReplay != null)
                 {
                     convictEndingCompleted++;
-                    convictEndingReplay = null;
+                    convictEndingLease.ReleaseCurrent();
                 }
             }
             if (settlementDisplay.HasPacket && !settlementFinalized) ApplyReceivedSettlement();

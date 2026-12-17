@@ -367,7 +367,7 @@ namespace EtgMultiplayer
             }
             if (keys.cost > 0) SettleSharedKeys(keys.hold, true);
             else if (keys.hold.ReservedCost == 0) SettleSharedKeys(keys.hold, false);
-            if (keys.reward > 0 && sharedKeyLedger.TryCreditDirect(keys.player, ++sharedKeyNextTx, keys.reward,
+            if (keys.reward > 0 && sharedKeyLedger.TryCreditDirect(keys.player, sharedKeyTransactionIds.Allocate(), keys.reward,
                 SharedKeyReason.Shrine)) BroadcastSharedKeySnapshot();
         }
 
@@ -1771,7 +1771,7 @@ namespace EtgMultiplayer
                     MessageCode = SharedKeyWire.Request, Phase = SharedKeyPhase.Credit,
                     Category = SharedKeyCategory.Direct, Reason = SharedKeyReason.Shrine,
                     RunId = sharedKeyRun, FloorGeneration = sharedKeyFloor, PlayerId = participantId,
-                    TxId = ++sharedKeyNextTx, Draw = pending.txn, TargetId = pending.shrineId,
+                    TxId = sharedKeyTransactionIds.Allocate(), Draw = pending.txn, TargetId = pending.shrineId,
                     Cost = keys.cost, Amount = keys.reward + 1 });
             if (!PendingShrineCurrent(pending)) return false;
             if (!success)

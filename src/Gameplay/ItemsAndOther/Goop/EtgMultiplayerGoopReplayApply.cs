@@ -883,7 +883,7 @@ namespace EtgMultiplayer
             if (age <= 0f || age >= total) return;
             int aged = GoopNativeAgeCells(manager, op, age, definition.lifespan);
             if (aged <= 0) return;
-            goopReplayAgedCells += aged;
+            goopReplayAgedCellCount.AddCells(aged);
             goopReplayAgedOps++;
             if (goopReplayAgedOps <= 3 || goopReplayAgedOps % 50 == 0)
                 LogBoth("Goop replay aged " + aged + " cells by " + age.ToString("F2") + "s (opId="

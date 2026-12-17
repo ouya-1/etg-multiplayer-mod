@@ -363,7 +363,7 @@ namespace EtgMultiplayer
                 if ((packet[6] & 128) != 0)
                 {
                     if (!plugin.IsClient && packet[5] <= 3) HandleGunSoulWorldRequest(plugin, packet, slot);
-                    else if (plugin.IsClient && packet[5] == 3 && plugin.gunSoulWorldOnlineResultApplied && plugin.gunSoulWorldRecoveryReady
+                    else if (plugin.IsClient && packet[5] == 3 && plugin.gunSoulOnlineReceipt.ResultApplied && plugin.gunSoulWorldRecoveryReady
                         && !plugin.clientRecoveryRequired && !plugin.clientHostResumeRequired
                         && BitConverter.ToUInt32(packet, 8) == plugin.gunSoulWorldProgress.HistoryApplied)
                     {
@@ -436,7 +436,7 @@ namespace EtgMultiplayer
                 if (!plugin.gunSoulWorldProgress.BeginClientRecovery(plugin.IsClient)) return;
                 plugin.gunSoulWorldState.gunSoulWorldEnd = null;
                 plugin.gunSoulWorldState.gunSoulWorldRequestAt = 0f;
-                plugin.gunSoulWorldOnlineStartSequence = gunSoulCompletedSequence;
+                plugin.gunSoulOnlineReceipt.BeginRecovery(gunSoulCompletedSequence);
                 plugin.gunSoulWorldState.gunSoulOnlineRevival = null;
                 plugin.ResetMapTeleportPending();
                 plugin.ProtectForRecovery();

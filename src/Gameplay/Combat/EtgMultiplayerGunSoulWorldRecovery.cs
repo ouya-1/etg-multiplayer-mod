@@ -97,8 +97,45 @@ namespace EtgMultiplayer
         private readonly GunSoulWorldReplayProgressCore gunSoulWorldProgress = new GunSoulWorldReplayProgressCore();
         private bool gunSoulWorldRecovering { get { return gunSoulWorldProgress.Recovering; } }
         private bool gunSoulWorldRecoveryReady { get { return gunSoulWorldProgress.Ready; } }
-        private uint gunSoulWorldOnlineStartSequence;
-        private bool gunSoulWorldOnlineResultApplied;
+        private sealed class GunSoulOnlineWorldReceiptCore
+        {
+            private bool gunSoulWorldOnlineResultApplied;
+            private uint gunSoulWorldOnlineStartSequence;
+
+            internal bool ResultApplied { get { return gunSoulWorldOnlineResultApplied; } }
+
+            internal void BeginRecovery(uint completedSequence)
+            {
+                gunSoulWorldOnlineStartSequence = completedSequence;
+            }
+
+            internal void RestoreJournal(uint? worldSequence)
+            {
+                gunSoulWorldOnlineStartSequence = worldSequence ?? 0u;
+            }
+
+            internal bool AcceptsWorldResult(GunSoulResetWire.Frame frame, byte slot)
+            {
+                return frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << slot)) != 0;
+            }
+
+            internal void CommitWorldResult(GunSoulResetWire.Frame latest)
+            {
+                gunSoulWorldOnlineStartSequence = latest.sequence;
+            }
+
+            internal void MarkOnlineResultApplied()
+            {
+                gunSoulWorldOnlineResultApplied = true;
+            }
+
+            internal void CompleteRecovery()
+            {
+                gunSoulWorldOnlineResultApplied = false;
+            }
+        }
+
+        private readonly GunSoulOnlineWorldReceiptCore gunSoulOnlineReceipt = new GunSoulOnlineWorldReceiptCore();
 
         private uint CaptureGunSoulPersonalSequence() { return gunSoulWorldProgress.PersonalSequence; }
 
@@ -255,7 +292,7 @@ namespace EtgMultiplayer
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             GunSoulResetWire.Frame latest = null, ownResult = null;
             foreach (GunSoulResetWire.Frame frame in gunSoulRecoveryResults)
-                if (frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << mySlot)) != 0)
+                if (gunSoulOnlineReceipt.AcceptsWorldResult(frame, mySlot))
                 {
                     if (latest == null || frame.sequence > latest.sequence) latest = frame;
                     if (frame.participant == participantId && frame.deaths == localVitals.deaths
@@ -320,9 +357,9 @@ namespace EtgMultiplayer
                     if (localDowned) ApplyCoopDowningNative(player, null);
                     Pixelator.Instance.FadeToBlack(0.5f, true);
                 }
-                gunSoulWorldOnlineStartSequence = latest.sequence;
+                gunSoulOnlineReceipt.CommitWorldResult(latest);
             }
-            gunSoulWorldOnlineResultApplied = true;
+            gunSoulOnlineReceipt.MarkOnlineResultApplied();
             if (!sendDue) return;
             byte[] receipt = new byte[12];
             GunSoulWorldRecoveryWrite(receipt, 0, Magic);
