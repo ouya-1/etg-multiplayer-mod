@@ -135,11 +135,9 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            if (plugin.clientBloodthirstFloor != plugin.myFloor)
+            if (plugin.bloodthirstAccumulator.AuraFloor != plugin.myFloor)
             {
-                plugin.clientBloodthirstFloor = plugin.myFloor;
-                plugin.clientBloodthirstPendingDamage.Clear();
-                plugin.clientBloodthirstLastFlushAt.Clear();
+                plugin.bloodthirstAccumulator.Reset(plugin.myFloor);
                 plugin.clientBloodthirstHitAt.Clear();
             }
             List<AIActor> targets = plugin.PlayerReplicaRoomTargets(owner.CurrentRoom, plugin.clientItemReplicaTargets);
@@ -159,21 +157,11 @@ namespace EtgMultiplayer
                 EnemyState enemy;
                 if (!plugin.TryFindEnemy(actor.healthHaver, out id, out enemy) || enemy.floor != plugin.myFloor) continue;
                 float acc;
-                if (!plugin.clientBloodthirstPendingDamage.TryGetValue(id, out acc)) acc = 0f;
-                acc += frameDamage;
-                float lastFlush;
-                if (!plugin.clientBloodthirstLastFlushAt.TryGetValue(id, out lastFlush)) lastFlush = -999f;
-                if (MasteryHiddenFloorRules.ShouldFlushAuraAccumulatedDamage(acc, now - lastFlush, 1.0f, 0.2f, 0.05f))
+                if (plugin.bloodthirstAccumulator.TryAccumulate(id, frameDamage, now, out acc))
                 {
-                    plugin.clientBloodthirstPendingDamage[id] = 0f;
-                    plugin.clientBloodthirstLastFlushAt[id] = now;
                     plugin.clientBloodthirstHitAt[id] = now;
                     plugin.QueueEnemyHit(id, enemy, acc, Vector2.zero, CoreDamageTypes.None,
                         DamageCategory.Normal, false, null, false, EnemyHitNativePlayerInstantEffect);
-                }
-                else
-                {
-                    plugin.clientBloodthirstPendingDamage[id] = acc;
                 }
             }
         }

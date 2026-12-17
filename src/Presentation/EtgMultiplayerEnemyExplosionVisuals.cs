@@ -397,11 +397,12 @@ namespace EtgMultiplayer
         }
         private void ClearEnemyExplosionVisuals()
         {
-            explosionGeneration++;
+            nativeExplosionLifetime.AdvanceGeneration();
             foreach (uint id in new List<uint>(explosionViews.Keys)) DestroyExplosionView(id);
             explosionState.pendingExplosionVisuals.Clear();
             explosionState.explosionPrefabSafety.Clear();
-            explosionState.explosionReplay.Clear(); explosionState.explosionSends.Clear(); nativeExplosionWarnings.Clear(); nativeMechDeathEffects.Clear();
+            explosionState.explosionReplay.Clear(); explosionState.explosionSends.Clear();
+            nativeExplosionLifetime.ClearTracked();
             // Keep event identity monotonic even across asymmetric recovery clears.
             explosionState.explosionPulseAt = 0;
         }

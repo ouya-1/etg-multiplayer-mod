@@ -32,8 +32,7 @@ namespace EtgMultiplayer
         private const int StatsEquipmentOffset = 48;
         private const int StatsEquipmentCapacity = 12 + StatsRecordSize - StatsEquipmentOffset;
         private const int StatsEquipmentPagesPerSend = 2;
-        private readonly Dictionary<Guid, int> statsEquipmentPages = new Dictionary<Guid, int>();
-        private readonly Dictionary<int, int> settlementEquipmentPages = new Dictionary<int, int>();
+        private readonly EtgMultiplayerStatsEquipmentPageCore statsEquipmentPage = new EtgMultiplayerStatsEquipmentPageCore();
         // Current seats, the transmitted retired rows, and the frozen seats can coexist.
         // Cache by list content, not row object: each received record and history clone is short-lived.
         private readonly VitalsEquipmentWire.EncodedText[] statsSendEquipment =
@@ -49,7 +48,6 @@ namespace EtgMultiplayer
             return statsSendEquipment[next].Get(pickupWireMap, text);
         }
 
-        private Guid equipmentSettlement;
         private readonly Dictionary<Guid, StatsEquipmentTransfer> statsEquipment =
             new Dictionary<Guid, StatsEquipmentTransfer>();
         private readonly Dictionary<int, StatsEquipmentTransfer> settlementEquipment =
@@ -68,17 +66,7 @@ namespace EtgMultiplayer
 
         private void SendStatsEquipment(PlayerRunStats stats, Guid settlement, uint revision, Action<byte[]> send)
         {
-            int page;
-            if (settlement == Guid.Empty) statsEquipmentPages.TryGetValue(stats.participantId, out page);
-            else
-            {
-                if (equipmentSettlement != settlement)
-                {
-                    equipmentSettlement = settlement;
-                    settlementEquipmentPages.Clear();
-                }
-                settlementEquipmentPages.TryGetValue(stats.slot, out page);
-            }
+            int page = statsEquipmentPage.BeginPage(stats.participantId, stats.slot, settlement);
             string wireText = StatsWireEquipment(stats.cardItemsText);
             if (wireText == null) return; // Unavailable is not an authoritative empty inventory.
             int pages = VitalsEquipmentWire.PageCount(wireText, StatsEquipmentCapacity);
@@ -99,8 +87,7 @@ namespace EtgMultiplayer
                 send(packet);
                 page = (page + 1) % pages;
             }
-            if (settlement == Guid.Empty) statsEquipmentPages[stats.participantId] = page;
-            else settlementEquipmentPages[stats.slot] = page;
+            statsEquipmentPage.CommitPage(stats.participantId, stats.slot, settlement, page);
         }
 
         private void WriteRunStatsNetworkRecord(byte[] packet, int offset, int slot, PlayerRunStats stats)

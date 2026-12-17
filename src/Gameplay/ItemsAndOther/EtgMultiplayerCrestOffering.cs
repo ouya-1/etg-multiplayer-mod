@@ -19,16 +19,11 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<Guid, CrestOfferingTransaction> crestOfferings =
             new Dictionary<Guid, CrestOfferingTransaction>();
-        private Dictionary<Guid, PassiveItem> crestOfferingItems = new Dictionary<Guid, PassiveItem>();
-        private uint crestOfferingEpoch;
+        private readonly EtgMultiplayerCrestBindingCore crestBindings = new EtgMultiplayerCrestBindingCore();
 
         private Guid CrestItemToken(PassiveItem item)
         {
-            foreach (var known in crestOfferingItems)
-                if (ReferenceEquals(known.Value, item)) return known.Key;
-            Guid token = Guid.NewGuid();
-            crestOfferingItems.Add(token, item);
-            return token;
+            return crestBindings.GetOrCreateToken(item);
         }
 
         private Guid CurrentCrestToken()
@@ -53,7 +48,7 @@ namespace EtgMultiplayer
             var transaction = new CrestOfferingTransaction {
                 frame = frame, binding = binding, pendingRequest = IsClient,
                 expiresAt = Time.unscaledTime + EnvironmentRequestTotalTimeout };
-            crestOfferingEpoch = sessionEpoch;
+            crestBindings.SetEpoch(sessionEpoch);
             crestOfferings.Add(frame.operation, transaction);
             binding.requestPending = true;
             binding.requestOperation = frame.operation;
@@ -111,7 +106,7 @@ namespace EtgMultiplayer
                 }
                 else if (frame.command == CrestOfferingCommand.Reject && transaction != null && !transaction.committed)
                     RejectCrestOffering(transaction);
-                crestOfferingEpoch = sessionEpoch;
+                crestBindings.SetEpoch(sessionEpoch);
                 return;
             }
             Peer connection;
@@ -131,7 +126,7 @@ namespace EtgMultiplayer
                 transaction = new CrestOfferingTransaction { frame = frame,
                     expiresAt = Time.unscaledTime + EnvironmentRequestTotalTimeout, queued = true };
                 crestOfferings.Add(frame.operation, transaction);
-                crestOfferingEpoch = sessionEpoch;
+                crestBindings.SetEpoch(sessionEpoch);
                 if (frame.floor != hostFloorCounter || environmentState.pendingHostEnvironmentCount >= PendingHostRequestCapacity
                     || connection.environmentInFlight >= PendingHostRequestPerConnection)
                 {
@@ -280,7 +275,7 @@ namespace EtgMultiplayer
                 PassiveItem item;
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 if (transaction.frame.offerings.TryGetValue(participantId, out token) && token != Guid.Empty
-                    && crestOfferingItems.TryGetValue(token, out item) && item != null && player.passiveItems.Contains(item))
+                    && crestBindings.TryGetItem(token, out item) && item != null && player.passiveItems.Contains(item))
                 {
                     var offering = new CrestDoorOffering { player = player, item = item, pickupId = item.PickupObjectId };
                     List<CrestDoorOffering> previous = crestDoorOfferingScope;
@@ -354,17 +349,17 @@ namespace EtgMultiplayer
         private void TickCrestOfferings(float dt)
         {
             if (clientJournalRestoreActive) return;
-            if (!sessionStarted || (crestOfferingEpoch != 0 && crestOfferingEpoch != sessionEpoch))
+            if (!sessionStarted || crestBindings.HasEpochChanged(sessionEpoch))
             {
                 crestOfferings.Clear();
-                crestOfferingItems.Clear();
+                crestBindings.ClearItems();
                 foreach (CrestDoorBinding binding in crestDoorBindings)
                 {
                     binding.requestPending = false;
                     if (!binding.started && binding.requestOperation != Guid.Empty) binding.queued = false;
                     binding.requestOperation = Guid.Empty;
                 }
-                crestOfferingEpoch = sessionEpoch;
+                crestBindings.SetEpoch(sessionEpoch);
                 return;
             }
             if (!IsClient && !EnvironmentSceneReady() && !generationAssemblyOpen && !IsHostOrClientLoading()

@@ -112,8 +112,8 @@ namespace EtgMultiplayer
         private void RestoreCrestTransactions(CrestRecoverySnapshot snapshot)
         {
             if (snapshot == null) return;
-            if (crestOfferingEpoch != 0 && crestOfferingEpoch != sessionEpoch) crestOfferings.Clear();
-            crestOfferingEpoch = sessionEpoch;
+            if (crestBindings.HasEpochChanged(sessionEpoch)) crestOfferings.Clear();
+            crestBindings.SetEpoch(sessionEpoch);
             foreach (CrestOfferingFrame saved in snapshot.transactions)
             {
                 CrestOfferingTransaction transaction;
@@ -147,9 +147,9 @@ namespace EtgMultiplayer
                         throw new InvalidDataException("Crest token does not belong to the restored inventory.");
                     bindings.Add(item.Key, player.passiveItems[item.Value]);
                 }
-            if (crestOfferingEpoch != 0 && crestOfferingEpoch != sessionEpoch) crestOfferings.Clear();
-            crestOfferingEpoch = sessionEpoch;
-            crestOfferingItems = bindings;
+            if (crestBindings.HasEpochChanged(sessionEpoch)) crestOfferings.Clear();
+            crestBindings.SetEpoch(sessionEpoch);
+            crestBindings.ReplaceItems(bindings);
             RestoreCrestTransactions(snapshot);
             foreach (var transaction in crestOfferings.Values)
             {
@@ -161,8 +161,7 @@ namespace EtgMultiplayer
 
         private void RetainMountedCrestBindings(PlayerController player)
         {
-            foreach (var item in new List<KeyValuePair<Guid, PassiveItem>>(crestOfferingItems))
-                if (item.Value == null || !player.passiveItems.Contains(item.Value)) crestOfferingItems.Remove(item.Key);
+            crestBindings.RetainMounted(player);
         }
     }
 }

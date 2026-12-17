@@ -46,11 +46,8 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, float> clientCheesePartialAccum = new Dictionary<int, float>();
 
-        private int clientBloodthirstFloor = int.MinValue;
-
-        private readonly Dictionary<int, float> clientBloodthirstPendingDamage = new Dictionary<int, float>();
-
-        private readonly Dictionary<int, float> clientBloodthirstLastFlushAt = new Dictionary<int, float>();
+        private readonly EtgMultiplayerBloodthirstAccumulatorCore bloodthirstAccumulator =
+            new EtgMultiplayerBloodthirstAccumulatorCore();
 
         private readonly Dictionary<int, float> clientBloodthirstHitAt = new Dictionary<int, float>();
 
@@ -73,7 +70,7 @@ namespace EtgMultiplayer
 
         private void TryCreditClientBloodthirstKill(PlayerController local, int enemyId)
         {
-            if (local == null || enemyId <= 0 || clientBloodthirstFloor != myFloor) return;
+            if (local == null || enemyId <= 0 || bloodthirstAccumulator.AuraFloor != myFloor) return;
             Bloodthirst bloodthirst = local.GetComponent<Bloodthirst>();
             float hitAt;
             if (bloodthirst == null || !clientBloodthirstHitAt.TryGetValue(enemyId, out hitAt)) return;
@@ -848,9 +845,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryBloodthirstState()
         {
-            clientBloodthirstFloor = int.MinValue;
-            clientBloodthirstPendingDamage.Clear();
-            clientBloodthirstLastFlushAt.Clear();
+            bloodthirstAccumulator.Reset(int.MinValue);
             clientBloodthirstHitAt.Clear();
         }
 

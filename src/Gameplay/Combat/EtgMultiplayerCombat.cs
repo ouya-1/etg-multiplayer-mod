@@ -3182,8 +3182,7 @@ namespace EtgMultiplayer
             participantHistory.Clear();
             statsEquipment.Clear();
             settlementEquipment.Clear();
-            statsEquipmentPages.Clear();
-            settlementEquipmentPages.Clear();
+            statsEquipmentPage.ResetPages();
             statsSlotOwners.Clear();
             statsLastSentRevision.Clear();
             combatState.statsLastSentEquipRevision.Clear();

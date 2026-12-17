@@ -24,7 +24,6 @@ namespace EtgMultiplayer
         private RatMazeInput ratMazeDecision;
         private int ratMazeDriver = -1;
         private bool ratMazeNativeWarped;
-        private float ratMazeInputTimer;
 
         private void InstallRatMazeInputHooks(Harmony harmony)
         {
@@ -52,8 +51,8 @@ namespace EtgMultiplayer
                 input = hostRatMazeInput;
                 return true;
             }
-            return ratMazeInputs.TryGetValue(slot, out input) && ratMazeFrame.HasValue
-                && input.Frame.Sequence == ratMazeFrame.Value.Sequence
+            return ratMazeInputs.TryGetValue(slot, out input) && ratMazeBaseline.StoredFrame.HasValue
+                && input.Frame.Sequence == ratMazeBaseline.StoredFrame.Value.Sequence
                 && Time.unscaledTime - input.ReceivedAt <= 1.5f;
         }
 
@@ -82,15 +81,13 @@ namespace EtgMultiplayer
         private void SendRatMazeInput(float dt)
         {
             if (!RatMazeBaselineReady || ClientRecoveryBlocked || IsCoopDown(mySlot) || !HasManualPeer) return;
-            if (ratMazeFrame.HasValue && !ratMazeFrame.Value.Active) return;
-            ratMazeInputTimer -= dt;
-            if (ratMazeInputTimer > 0f) return;
-            ratMazeInputTimer = 0.1f;
+            if (ratMazeBaseline.StoredFrame.HasValue && !ratMazeBaseline.StoredFrame.Value.Active) return;
+            if (!ratMazeBaseline.TickInput(dt)) return;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             Vector2 point = player.transform.position.XY();
             Vector2 foot = player.specRigidbody.UnitBottomLeft - point;
             RatMazeInputFrame frame = new RatMazeInputFrame {
-                Slot = mySlot, Sequence = ratMazeAppliedSequence,
+                Slot = mySlot, Sequence = ratMazeBaseline.AppliedSequence,
                 Room = NetworkRoomKey(player.CurrentRoom.area.basePosition), X = point.x, Y = point.y,
                 FootOffsetX = foot.x, FootOffsetY = foot.y, InExit = player.InExitCell
             };

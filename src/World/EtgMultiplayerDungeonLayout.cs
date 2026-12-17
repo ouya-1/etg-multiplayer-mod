@@ -16,9 +16,8 @@ namespace EtgMultiplayer
     {
         private const string DungeonLayoutKey = "DL:1";
         private byte[] hostDungeonLayout;
-        private int hostDungeonLayoutFloor = -1;
-        private uint hostDungeonLayoutEpoch;
-        private int hostDungeonLayoutSeed;
+        private readonly EtgMultiplayerHostDungeonLayoutStampCore hostLayoutStamp =
+            new EtgMultiplayerHostDungeonLayoutStampCore();
         private long dungeonLayoutsCaptured, dungeonLayoutsReplayed;
 
         private void InstallDungeonLayoutHooks(Harmony harmony)
@@ -77,9 +76,7 @@ namespace EtgMultiplayer
             if (!DungeonLayoutCodec.EqualBytes(snapshot, roundtrip))
                 throw new InvalidDataException("Dungeon layout roundtrip differs.");
             hostDungeonLayout = snapshot;
-            hostDungeonLayoutFloor = floor.generation;
-            hostDungeonLayoutEpoch = floor.epoch;
-            hostDungeonLayoutSeed = floor.seed;
+            hostLayoutStamp.Capture(floor.generation, floor.epoch, floor.seed);
             dungeonLayoutsCaptured++;
             LogBoth("DUNGEON-LAYOUT CAPTURE floor=" + floor.generation + " seed=" + floor.seed
                 + " rooms=" + check.rooms.Count + " bytes=" + snapshot.Length

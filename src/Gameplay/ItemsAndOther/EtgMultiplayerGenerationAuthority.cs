@@ -93,9 +93,7 @@ namespace EtgMultiplayer
             hostAssemblyReads = null;
             hostAssemblyReadsFloor = -1;
             hostDungeonLayout = null;
-            hostDungeonLayoutFloor = -1;
-            hostDungeonLayoutEpoch = 0u;
-            hostDungeonLayoutSeed = 0;
+            hostLayoutStamp.Reset();
             clientGenAuthority.Clear();
             clientGenAuthorityFloor = -1;
             clientGenAuthorityEpoch = 0u;
@@ -159,9 +157,9 @@ namespace EtgMultiplayer
         // 主机在本层诊断关窗（ready）时调用：把 genDiagSeen 编码存为待下发快照，并启动对该层的轮发。
         private void CaptureHostGenAuthoritySnapshot(int floor, Dictionary<string, string> seen, string inputs)
         {
-            if (hostDungeonLayout == null || hostDungeonLayoutFloor != floor
-                || hostDungeonLayoutEpoch != sessionEpoch || currentFloorDescriptor == null
-                || hostDungeonLayoutSeed != currentFloorDescriptor.seed)
+            if (hostDungeonLayout == null || hostLayoutStamp.Floor != floor
+                || hostLayoutStamp.Epoch != sessionEpoch || currentFloorDescriptor == null
+                || hostLayoutStamp.Seed != currentFloorDescriptor.seed)
             {
                 LogBoth("DUNGEON-LAYOUT missing authority output; snapshot publication refused.");
                 return;

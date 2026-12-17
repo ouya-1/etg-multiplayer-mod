@@ -45,9 +45,11 @@ $members = @(
     }
     # The fixture has no Unity peer objects; admission consults only the handle keys.
     'private readonly Dictionary<PeerHandle, object> peers = new Dictionary<PeerHandle, object>();'
+    # The room fixture never queues projectile removals, so this LateUpdate step has no work.
+    'private void FlushPlainProjectileRemoves() { }'
     $late
     if ($late -match '\bTickLateGameplay\s*\(') { Get-PluginMembers Mod 'TickLateGameplay' }
-    Get-PluginMembers Mod @('ActiveSteamTransportCapability','SelectedSteamBackendKind','requestedSteamBackend','LinkState')
+    Get-PluginMembers ModNetworkHeartbeat @('ActiveSteamTransportCapability','SelectedSteamBackendKind','requestedSteamBackend','connectionState')
     Get-PluginMembers SteamBridge @('BeginSteamHostListener','StartSteamClientConnect','AdmitSteamIncoming','RefuseSteamIncoming','SteamIdText','SteamIsHostSide','OwnSteamId','SteamHasLobby',
         'SteamSocketsConnectTimeoutSeconds','SteamSocketsPendingInboundLimit','SteamSocketsVirtualPort','steamSocketsOperation','steamSocketsAttempt','steamSocketsAttemptHost','steamSocketsFlow',
         'steamSocketsIncomingRefused','steamSocketsAttemptsStarted','steamSocketsRoomPolicy','steamError','steamLobbyId','steamLobby','BeginSteamHostLobby','HandleSteamLobbyCreated',
@@ -77,7 +79,7 @@ $trees = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxTree]]::new()
 if ($hasDifficulty) {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'EtgMultiplayerDifficultyRules.cs')))
 }
-foreach ($name in 'SteamLobby','SteamRejoinRules','SteamParticipantBindings','SteamConnectFlow','Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream') {
+foreach ($name in 'ConnectionStateCore','SteamLobby','SteamRejoinRules','SteamParticipantBindings','SteamConnectFlow','Transport','TransportPolicy','SteamSocketsTransport','SteamSocketsNative','Protocol','ReliableStream') {
     $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText "EtgMultiplayer$name.cs")))
 }
 $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
