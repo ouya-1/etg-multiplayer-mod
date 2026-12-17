@@ -25,7 +25,11 @@ function Slice([string]$s, $from, $until) {
 }
 function Probe($name, $s) {
     "public class $name {"
-    Slice $s 'private readonly Dictionary<int, DaggerOwner>' 'private int daggerObservationErrors'
+    if ($name -eq 'Before') {
+        Slice $s 'private readonly Dictionary<int, DaggerOwner>' 'private int daggerObservationErrors'
+    } else {
+        Slice $s 'private sealed class DaggerState' 'private int daggerBegins;'
+    }
     @'
     class DaggerOwner {}
     class DaggerReticleWire {
@@ -49,7 +53,7 @@ function Probe($name, $s) {
     void DestroyDaggerView(int id) {
         trace.Add((uint)id);
         if (onView != null) onView();
-        daggerViews.Remove(id);
+        __state__daggerViews.Remove(id);
     }
     bool Draw(DaggerView view, Frame frame) {
 '@
@@ -59,7 +63,7 @@ function Probe($name, $s) {
     Slice $draw 'sprite.renderer.enabled = true;' 'private static void DestroyDaggerSprite' |
         ForEach-Object { $_.Substring($_.IndexOf('}')+1) }
     'void Sample(Frame f) {'
-    $sampleStart = if ($name -eq 'Before') { 'List<DaggerReticleWire.Line> lines =' } else { 'var samples = daggerSamples' }
+    $sampleStart = if ($name -eq 'Before') { 'List<DaggerReticleWire.Line> lines =' } else { 'var samples = daggerState.daggerSamples' }
     Slice $s $sampleStart 'bool alive ='
     @'
         foreach (var line in f.Lines) lines.Add(line);
@@ -71,15 +75,17 @@ function Probe($name, $s) {
     Slice $tail '}' 'private void HandleDaggerReticles'
     'HashSet<int> enemyStates = new HashSet<int>();'
     'void SampleDaggerOwner(int id, DaggerOwner owner, bool edge) {}'
-    'void DropDaggerReticles(int id) { daggerOwners.Remove(id); DestroyDaggerView(id); }'
+    'void DropDaggerReticles(int id) { __state__daggerOwners.Remove(id); DestroyDaggerView(id); }'
     'void Tick() {'
-    $tick = Slice $s 'daggerTimer = 0f;' 'foreach (KeyValuePair<ushort'
+    $timer = if ($name -eq 'After') { 'daggerState.daggerTimer = 0f;' } else { 'daggerTimer = 0f;' }
+    $tick = Slice $s $timer 'foreach (KeyValuePair<ushort'
     $tick.Replace('enemyStates.ContainsKey','enemyStates.Contains')
     $s.Substring($s.IndexOf('private void ClearDaggerReticles()'), $s.LastIndexOf('}') - $s.IndexOf('private void ClearDaggerReticles()')).TrimEnd().TrimEnd('}')
     'void Empty() {'
     if ($name -eq 'After') {
         @'
-        if (daggerUsed.Count + daggerKeys.Count + daggerSamples.Items.Count + daggerIds.Count != 0)
+        __state__daggerResourceErrors = __state__daggerObservationErrors = 0;
+        if (__state__daggerUsed.Count + __state__daggerKeys.Count + __state__daggerSamples.Items.Count + __state__daggerIds.Count != 0)
             throw new Exception("dirty scratch");
 '@
     }
@@ -105,10 +111,10 @@ function Probe($name, $s) {
             || inner.sprites.Count!=0 || view.sequence!=1) throw new Exception("draw");
         onSample = delegate { onSample=null; Sample(Make(1)); };
         Sample(Make(4));
-        daggerOwners.Add(31,new DaggerOwner());
-        daggerOwners.Add(14,new DaggerOwner());
-        daggerViews.Add(8,view);
-        daggerViews.Add(5,inner);
+        __state__daggerOwners.Add(31,new DaggerOwner());
+        __state__daggerOwners.Add(14,new DaggerOwner());
+        __state__daggerViews.Add(8,view);
+        __state__daggerViews.Add(5,inner);
         onView = delegate { onView=null; Tick(); };
         ClearDaggerReticles();
         Empty();
@@ -117,15 +123,15 @@ function Probe($name, $s) {
         view.Add(17);
         ExpectFault(delegate { Draw(view, Make(2)); });
         ExpectFault(delegate { Sample(Make(3)); });
-        daggerViews.Add(16,view);
+        __state__daggerViews.Add(16,view);
         ExpectFault(ClearDaggerReticles);
         Empty();
         onDestroy=onSample=onView=null;
         Draw(view,Make(2));
         Sample(Make(0));
-        daggerReplay.Add(1); daggerSequence=9; daggerTimer=1;
+        __state__daggerReplay.Add(1); __state__daggerSequence=9; __state__daggerTimer=1;
         ClearDaggerReticles();
-        if (daggerOwners.Count+daggerViews.Count+daggerReplay.Count+daggerSequence+daggerTimer!=0)
+        if (__state__daggerOwners.Count+__state__daggerViews.Count+__state__daggerReplay.Count+__state__daggerSequence+__state__daggerTimer!=0)
             throw new Exception("session");
         Empty();
         return string.Join(",",trace);
@@ -145,8 +151,8 @@ function Probe($name, $s) {
 }
 $code = @(
     'using System; using System.Collections.Generic;'
-    Probe Before ($base -join "`n")
-    Probe After $current
+    (Probe Before ($base -join "`n")) -replace '__state__',''
+    (Probe After $current) -replace '__state__','daggerState.'
 )
 Add-Type -TypeDefinition ($code -join "`n") -CompilerOptions '/langversion:5'
 $before = [Before]::new()

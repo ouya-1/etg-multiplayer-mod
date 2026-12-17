@@ -49,25 +49,25 @@ namespace EtgMultiplayer
         public void SmokePacket(byte[] bytes) { HandleCannonbalrogSmoke(bytes); }
         public void SmokeTick() { TickCannonbalrogSmokeStreams(); }
         public void SmokeClear() { ClearCannonbalrogSmokeStreams(); }
-        public int SmokeStreams { get { return cannonbalrogSmokeStreams.Count; } }
-        public CannonbalrogSmokeReplay SmokeReplay { get { return cannonbalrogSmokeReplay; } }
-        public int SmokeErrors { get { return cannonbalrogSmokeStreamErrors; } }
-        public float SmokeClock { get { return cannonbalrogSmokeClientClock; } }
+        public int SmokeStreams { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count; } }
+        public CannonbalrogSmokeReplay SmokeReplay { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay; } }
+        public int SmokeErrors { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors; } }
+        public float SmokeClock { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeClientClock; } }
         public void SmokePosition(int id, Vector3 position) { enemyStates[id].net = position; }
         public CannonbalrogSmokeVisual SmokeView(ushort id)
         {
             CannonbalrogSmokeStream stream;
-            return cannonbalrogSmokeStreams.TryGetValue(id, out stream) ? stream.View : null;
+            return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(id, out stream) ? stream.View : null;
         }
         public bool SmokeClosed(ushort id)
         {
             CannonbalrogSmokeStream stream;
-            return cannonbalrogSmokeStreams.TryGetValue(id, out stream) && stream.Closed;
+            return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(id, out stream) && stream.Closed;
         }
         public bool SmokeReleased(ushort id)
         {
             CannonbalrogSmokeStream stream;
-            return cannonbalrogSmokeStreams.TryGetValue(id, out stream) && stream.Closed
+            return cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(id, out stream) && stream.Closed
                 && ReferenceEquals(stream.Actor, null) && ReferenceEquals(stream.World, null)
                 && ReferenceEquals(stream.Room, null) && stream.View == null;
         }

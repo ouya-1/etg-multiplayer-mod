@@ -1,0 +1,155 @@
+#requires -Version 7
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../tools/test_input_index.ps1"
+
+# Shared C# 5 compiler for the two offline, file-free fixture modes.
+function New-N2Compilation([string[]]$Sources, [switch]$Exe) {
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    $trees = foreach ($s in $Sources) { [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s, $options) }
+    $refs = foreach ($dll in [IO.Directory]::GetFiles("$PSHOME/ref",'*.dll')) {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($dll)
+    }
+    $kind = if ($Exe) { 'ConsoleApplication' } else { 'DynamicallyLinkedLibrary' }
+    [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('N2', [Microsoft.CodeAnalysis.SyntaxTree[]]$trees,
+        [Microsoft.CodeAnalysis.MetadataReference[]]$refs, [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]$kind))
+}
+function Import-N2Assembly($Compilation) {
+    $stream = [IO.MemoryStream]::new()
+    try {
+        $result = $Compilation.Emit($stream)
+        if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq Error | Select-Object -First 10) -join [Environment]::NewLine) }
+        [Reflection.Assembly]::Load($stream.ToArray())
+    } finally { $stream.Dispose() }
+}
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+$root = Split-Path -Parent $PSScriptRoot
+$plan = [ordered]@{
+    CannonbalrogSmokeHost = 13,13,'CannonbalrogSmokeHostState'
+    CannonbalrogSmokeTransport = 7,7,'CannonbalrogSmokeTransportState'
+    DemonWallDeathCapture = 9,8,'DemonWallDeathCaptureState'
+    DragunIntroCapture = 3,3,'DragunIntroCaptureState'
+    BashelliskDeathCapture = 4,2,'BashelliskDeathCaptureState'
+    BashelliskDeathTransport = 4,3,'BashelliskDeathTransportState'
+    RatBossRooms = 21,19,'RatRoomCacheState'
+}
+function Plugin([string]$source) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,
+        [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5))
+    if ($tree.GetRoot().ContainsDiagnostics) { throw "Syntax: $name" }
+    $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+}
+function Fields($type) {
+    $type.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
+    }
+}
+$members = @()
+foreach ($name in $plan.Keys) {
+    $before, $count, $kind = $plan[$name]
+    $folder = if ($name.EndsWith('Transport')) { 'Networking' } elseif ($name -eq 'RatBossRooms') { 'Gameplay/Combat' } else { 'Gameplay/ItemsAndOther' }
+    $path = "src/$folder/EtgMultiplayer$name.cs"
+    $oldText = git --no-optional-locks -C $root show "f505da08:$path"
+    if ($LASTEXITCODE) { throw "Missing baseline: $path" }
+    $old = Plugin ($oldText -join [Environment]::NewLine)
+    $new = Plugin ((Get-Content "$root/$path") -join [Environment]::NewLine)
+    $box = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
+    $direct = @(Fields $new)
+    $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
+    $id = $kind.Substring(0,1).ToLowerInvariant() + $kind.Substring(1)
+    $kept = 'demonWallDeathCaptures','bashelliskCaptureGeneration','bashelliskDeathCaptures','bashelliskDeathStreams','ratBossRoomsState','clientMechCameraApplied'
+    $original = @(Fields $old)
+    $moved = @($original | Where-Object { $_.Declaration.Variables[0].Identifier.ValueText -cnotin $kept })
+    if (@($original.Declaration.Variables).Count -ne $before -or @($direct.Declaration.Variables).Count -ne ($before-$count+1) -or
+        $box.Modifiers.ToString() -cne 'private sealed' -or @($box.Members.Declaration.Variables).Count -ne $count -or
+        $owner.Count -ne 1 -or $owner[0].Modifiers.ToString() -cne 'private readonly' -or
+        $owner[0].Declaration.Variables.ToString() -cne "$id = new $kind()") { throw "Ownership: $name" }
+    $expected = $moved | ForEach-Object { $_.ToString() -creplace '^private ', 'public ' }
+    if ((($expected -join '') -replace '\s','') -cne (($box.Members.ToString()) -replace '\s','')) { throw "Field order or defaults: $name" }
+    $beforeMembers = foreach ($m in $old.Members) {
+        if ($m -eq $moved[0]) { $owner[0].ToString() }
+        if ($m -notin $moved) { $m.ToString() }
+    }
+    $afterMembers = foreach ($m in $new.Members) { if ($m -ne $box) { $m.ToString().Replace("$id.",'') } }
+    if (($beforeMembers -join "\n") -cne ($afterMembers -join "\n")) { throw "Non-state diff: $name" }
+    $members += $box.ToString(), $owner[0].ToString()
+    if ($name -eq 'RatBossRooms') {
+        foreach ($m in $new.Members) {
+            if ($m.Identifier.ValueText -cin 'RatBossRoomsState','PendingRatMouseTrap','HandleRatBossRoomPacket','ReleaseClientMechCamera','ClearRatBossRooms' -or
+                ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Declaration.Variables[0].Identifier.ValueText -cin 'ratBossRoomsState','clientMechCameraApplied','MaxSyncedMouseTraps')) { $members += $m.ToString() }
+        }
+    }
+}
+$fixture = @"
+using System;
+using System.Collections.Generic;
+namespace UnityEngine { class Object { public static void Destroy(object x) {} } }
+public class N2 {
+$($members -join [Environment]::NewLine)
+    class CannonbalrogSmokeSender {} class CannonbalrogSmokeReplay {} class CannonbalrogSmokeStream {}
+    struct PeerHandle {} enum SendResult {} class Coroutine {} class Dungeonator { public class Dungeon {} }
+    class DragunIntroCapture {} class BasicTrapController {} class ResourcefulRatController {} class RoomHandler {}
+    class ResourcefulRatBossRoomController {} class MetalGearRatRoomController {} class GameObject {}
+    class ResourcefulRatRewardRoomController {} class BulletPastRoomController {}
+    struct RatBossRoomFrame { public uint Sequence; public byte Operation, FlagsOrVariant; }
+    static class RatBossRoomWire {
+        public const int OperationState=1, OperationMouseTrap=2;
+        public static bool TryRead(byte[] data, int magic, int rev, out RatBossRoomFrame frame) {
+            frame = new RatBossRoomFrame { Operation=2, Sequence=data[0] }; return true;
+        }
+    }
+    const int Magic=0, ProtocolRevision=255, ZoomLeaseRatMech=1;
+    bool IsClient=true, sessionStarted=true, applicationQuitting, clientBossIntro;
+    bool EnvironmentSceneReady() { return false; }
+    bool TrySpawnClientRatMouseTrap(RatBossRoomFrame f) { throw new Exception("premature spawn"); }
+    class Camera { public bool LockToRoom=true; }
+    class GameManager { public static GameManager Instance=new GameManager(); public static bool HasInstance=true; public bool IsLoadingLevel; public Camera MainCameraController=new Camera(); }
+    class Authority { public bool IsActive; }
+    Authority minigameAuthority=new Authority();
+    List<int> clientBossFocus=new List<int>();
+    bool IsParallelPunchoutActive() { return false; }
+    int releases;
+    void ReleaseZoomLease(int lease,Camera camera,bool immediate,bool yielded) { if(yielded) throw new Exception("lease"); releases++; }
+    static class Projectile { public static void ResetGlobalProjectileDepth() {} }
+    static class BasicBeamController { public static void ResetGlobalBeamHeight() {} }
+    public static void Run() {
+        var a=new N2(); var b=new N2();
+        foreach(var f in typeof(N2).GetFields(System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance))
+            if(f.Name.EndsWith("State") && (f.GetValue(a)==null || f.GetValue(a)==f.GetValue(b))) throw new Exception(f.Name);
+        for(byte i=1; i<=65; ++i) { a.HandleRatBossRoomPacket(new byte[]{i}); a.HandleRatBossRoomPacket(new byte[]{i}); }
+        var r=a.ratRoomCacheState;
+        if(r.clientPendingRatMouseTraps.Count!=65 || r.clientRatMouseTrapSequences.Count!=64 || r.clientRatMouseTrapSequences.Contains(1) ||
+            b.ratRoomCacheState.clientRatMouseTrapSequences.Count!=0) throw new Exception("trap dedup");
+        a.clientMechCameraApplied=true; a.clientBossFocus.Add(1);
+        a.ClearRatBossRooms(); a.ClearRatBossRooms();
+        if(a.releases!=1 || a.clientMechCameraApplied || a.clientBossFocus.Count!=0 || GameManager.Instance.MainCameraController.LockToRoom ||
+           r.clientPendingRatMouseTraps.Count+r.clientRatMouseTrapSequences.Count+a.ratBossRoomsState.clientRatMouseTrapOrder.Count!=0)
+            throw new Exception("camera/trap cleanup");
+    }
+}
+"@
+Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0'
+[N2]::Run()
+'PASS N2 f505da08: 61 -> 13, 55 fields, 7 boxes, unchanged non-state members, isolation, trap dedup, camera release'
+
+# Compile the exact smoke fixture inputs without the disk harness or engine references.
+$smoke = Get-Content "$PSScriptRoot/test_cannonbalrog_smoke.ps1" -Raw
+$ast = [scriptblock]::Create($smoke).Ast
+function SmokeNode($pattern) {
+    $hits = @($ast.EndBlock.Statements | Where-Object { $_.Extent.Text -cmatch $pattern })
+    if ($hits.Count -ne 1) { throw "Smoke fixture statement: $pattern" }
+    . ([scriptblock]::Create($hits[0].Extent.Text))
+}
+$project = $root
+foreach ($pattern in '^function Resolve-EtgmSrc','^\$paths =','^\$caseIndices =','^\$clockMsCanon =','^\$clockMsText =','^\$clockSecCanon =','^\$mutants =') {
+    . SmokeNode $pattern
+}
+$sources = foreach ($p in $paths) { [IO.File]::ReadAllText("$root/$p") }
+$targets = @($mutants | Where-Object { $_[1] -in 19,23 })
+foreach ($mutation in $targets) {
+    if ([regex]::Matches($sources[$mutation[1]],[regex]::Escape($mutation[2])).Count -ne 1) { throw "Anchor: $($mutation[0])" }
+}
+$case = foreach ($i in $caseIndices) { $sources[$i].Replace($clockMsCanon,$clockMsText) }
+$asm = Import-N2Assembly (New-N2Compilation $case -Exe)
+if ($asm.EntryPoint.Invoke($null,$null)) { throw 'Smoke baseline failed' }
+"PASS smoke baseline, $($targets.Count) N2 anchors (mutants not executed)"

@@ -6,6 +6,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::new([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $plugins = @{}
 $source = @{}
+$counterType = 'EtgMultiplayerRoomVisibilityCountersCore'
+$counterSource = [IO.File]::ReadAllText((Join-Path $root "src/Diagnostics/$counterType.cs"))
 
 function Plugin([string]$text) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse)
@@ -37,6 +39,24 @@ function Check-State($domain, $name, $before, $after, $moved) {
     $plugins[$name] = Plugin $source[$name]
     $old = @(Fields (Plugin ($baseline -join [char]10)))
     $direct = @(Fields $plugins[$name])
+    if ($name -ceq 'RoomVisibilityDiagnostics') {
+        # M6: expand just the final owner back to its four real declarations for
+        # K7's 12 -> 6 comparison. Keep the actual owner and Tick in the executable.
+        if ($direct.Count -ne 3 -or ($direct.Name -join ' ') -cne 'RoomVisibilityDiagnosticsEnabled roomVisTail roomVisCounters' -or
+            $direct[2].Type -cne $counterType -or $direct[2].Mods -cne 'private readonly' -or
+            $direct[2].Init -cne "= new $counterType()") { throw 'M6 physical fields' }
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($counterSource, $parse)
+        $core = @($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $counterType
+        })
+        if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'internal sealed') { throw 'M6 core' }
+        $counters = @(Fields $core[0])
+        if (($counters.Name -join ' ') -cne 'roomVisSuppressedOnPlayerExit roomVisSuppressedOnInvisible roomVisSuppressedUnknownTarget roomVisOccupancyForced') {
+            throw 'M6 field projection'
+        }
+        $direct = @($direct[0], $direct[1]) + $counters
+        Write-Host 'RoomVisibilityDiagnostics M6: 3 physical, 6 logical for K7'
+    }
     $type = $name + 'TailState'
     $holder = @($plugins[$name].Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type
@@ -119,6 +139,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using UnityEngine;
+using EtgMultiplayer;
 
 namespace UnityEngine
 {
@@ -499,7 +520,7 @@ $oldWorld,$oldAlloc,$oldDetail = $env:ETGM_TICK_WORLD,$env:ETGM_TICK_ALLOC,$env:
 try {
     $env:ETGM_TICK_WORLD = $env:ETGM_TICK_ALLOC = '1'
     $env:ETGM_TICK_DETAIL_LINES = '400'
-    Add-Type -TypeDefinition $cs.Replace('__PRODUCT__',$product) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
+    Add-Type -TypeDefinition ($cs.Replace('__PRODUCT__',$product) + [Environment]::NewLine + $counterSource) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
     $checks = [EtgMultiplayerPlugin]::Run()
     Write-Host "PASS K7: 7 holders; 50 moved; 108 -> 65 direct (-43); $checks runtime checks; warmed 10000 Tick+WorldTick pairs: 0 B"
 } finally {

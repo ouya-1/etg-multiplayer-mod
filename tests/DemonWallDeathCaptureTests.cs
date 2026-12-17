@@ -69,13 +69,13 @@ namespace EtgMultiplayer
         public HarmonyLib.Harmony Hooks() { var h = new HarmonyLib.Harmony(); InstallDemonWallDeathCapture(h); return h; }
         public void Tick() { TickDemonWallDeathCaptures(); }
         public void Clear() { ClearDemonWallDeathCaptures(); }
-        public IEnumerator Routine { get { return demonWallCaptureRoutine == null ? null : demonWallCaptureRoutine.body; } }
+        public IEnumerator Routine { get { return demonWallDeathCaptureState.demonWallCaptureRoutine == null ? null : demonWallDeathCaptureState.demonWallCaptureRoutine.body; } }
         public bool Frame(float now) { Time.unscaledTime = now; var r = Routine; return r != null && r.MoveNext(); }
         public int Count { get { return demonWallDeathCaptures.Count; } }
-        public int Errors { get { return demonWallCaptureErrors; } }
-        public object Generation { get { return demonWallCaptureGeneration; } }
-        public object World { get { return demonWallCaptureWorld; } }
-        public float Clock { get { return demonWallCaptureClock; } }
+        public int Errors { get { return demonWallDeathCaptureState.demonWallCaptureErrors; } }
+        public object Generation { get { return demonWallDeathCaptureState.demonWallCaptureGeneration; } }
+        public object World { get { return demonWallDeathCaptureState.demonWallCaptureWorld; } }
+        public float Clock { get { return demonWallDeathCaptureState.demonWallCaptureClock; } }
         public DemonWallDeathSampler.Frame Snapshot(int id) {
             DemonWallDeathCapture c; return demonWallDeathCaptures.TryGetValue(id, out c) ? c.frame : null;
         }

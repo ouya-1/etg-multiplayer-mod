@@ -6,16 +6,21 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly CannonbalrogSmokeSender cannonbalrogSmokeSender = new CannonbalrogSmokeSender();
-        private readonly List<PeerHandle> cannonbalrogSmokePeers = new List<PeerHandle>();
-        private object cannonbalrogSmokeWorld;
-        private Guid cannonbalrogSmokeSession;
-        private uint cannonbalrogSmokeEpoch, cannonbalrogSmokePumpFrame;
-        private int cannonbalrogSmokeFloor, cannonbalrogSmokeHostErrors;
-        private bool cannonbalrogSmokeHostBound, cannonbalrogSmokePumped;
-        private float cannonbalrogSmokeHostClock;
-        private float cannonbalrogSmokeHostDiagAt;
-        private Func<PeerHandle, byte[], SendResult> cannonbalrogSmokeSend;
+        private sealed class CannonbalrogSmokeHostState
+        {
+            public readonly CannonbalrogSmokeSender cannonbalrogSmokeSender = new CannonbalrogSmokeSender();
+            public readonly List<PeerHandle> cannonbalrogSmokePeers = new List<PeerHandle>();
+            public object cannonbalrogSmokeWorld;
+            public Guid cannonbalrogSmokeSession;
+            public uint cannonbalrogSmokeEpoch, cannonbalrogSmokePumpFrame;
+            public int cannonbalrogSmokeFloor, cannonbalrogSmokeHostErrors;
+            public bool cannonbalrogSmokeHostBound, cannonbalrogSmokePumped;
+            public float cannonbalrogSmokeHostClock;
+            public float cannonbalrogSmokeHostDiagAt;
+            public Func<PeerHandle, byte[], SendResult> cannonbalrogSmokeSend;
+        }
+
+        private readonly CannonbalrogSmokeHostState cannonbalrogSmokeHostState = new CannonbalrogSmokeHostState();
 
         private void TickCannonbalrogSmokeSender()
         {
@@ -23,43 +28,43 @@ namespace EtgMultiplayer
             if (!CanCaptureCannonbalrogSmoke() || gm == null || gm.IsLoadingLevel || gm.Dungeon == null
                 || sessionEpoch == 0 || wireSessionId == Guid.Empty)
             {
-                if (cannonbalrogSmokeHostBound) ClearCannonbalrogSmokeCaptures();
+                if (cannonbalrogSmokeHostState.cannonbalrogSmokeHostBound) ClearCannonbalrogSmokeCaptures();
                 ClearCannonbalrogSmokeSender();
                 return;
             }
             float now = Time.unscaledTime;
-            if (!CannonbalrogSmokeWire.Finite(now) || now < cannonbalrogSmokeHostClock) return;
-            if (cannonbalrogSmokeHostBound && (!object.ReferenceEquals(cannonbalrogSmokeWorld, gm.Dungeon)
-                || cannonbalrogSmokeFloor != hostFloorCounter || cannonbalrogSmokeEpoch != sessionEpoch
-                || cannonbalrogSmokeSession != wireSessionId))
+            if (!CannonbalrogSmokeWire.Finite(now) || now < cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock) return;
+            if (cannonbalrogSmokeHostState.cannonbalrogSmokeHostBound && (!object.ReferenceEquals(cannonbalrogSmokeHostState.cannonbalrogSmokeWorld, gm.Dungeon)
+                || cannonbalrogSmokeHostState.cannonbalrogSmokeFloor != hostFloorCounter || cannonbalrogSmokeHostState.cannonbalrogSmokeEpoch != sessionEpoch
+                || cannonbalrogSmokeHostState.cannonbalrogSmokeSession != wireSessionId))
             {
                 // Never wrap a previous scope's borrowed capture in the new envelope.
                 ClearCannonbalrogSmokeCaptures();
                 ClearCannonbalrogSmokeSender();
             }
-            cannonbalrogSmokeHostBound = true;
-            cannonbalrogSmokeWorld = gm.Dungeon;
-            cannonbalrogSmokeFloor = hostFloorCounter;
-            cannonbalrogSmokeEpoch = sessionEpoch;
-            cannonbalrogSmokeSession = wireSessionId;
-            cannonbalrogSmokeHostClock = now;
-            if (cannonbalrogSmokeCaptures.Count == 0 && cannonbalrogSmokeSender.Count == 0) return;
-            if (cannonbalrogSmokePumped && cannonbalrogSmokePumpFrame == workGovernor.FrameId) return;
-            cannonbalrogSmokePumped = true;
-            cannonbalrogSmokePumpFrame = workGovernor.FrameId;
-            cannonbalrogSmokePeers.Clear();
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostBound = true;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeWorld = gm.Dungeon;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeFloor = hostFloorCounter;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeEpoch = sessionEpoch;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeSession = wireSessionId;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock = now;
+            if (cannonbalrogSmokeCaptures.Count == 0 && cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Count == 0) return;
+            if (cannonbalrogSmokeHostState.cannonbalrogSmokePumped && cannonbalrogSmokeHostState.cannonbalrogSmokePumpFrame == workGovernor.FrameId) return;
+            cannonbalrogSmokeHostState.cannonbalrogSmokePumped = true;
+            cannonbalrogSmokeHostState.cannonbalrogSmokePumpFrame = workGovernor.FrameId;
+            cannonbalrogSmokeHostState.cannonbalrogSmokePeers.Clear();
             foreach (var pair in peers)
                 if (pair.Value.assignedSlot > 0 && pair.Value.assignedSlot <= CannonbalrogSmokeSender.MaxPeers
                     && pair.Value.lastRx < PeerTimeout)
-                    cannonbalrogSmokePeers.Add(pair.Key);
-            if (!cannonbalrogSmokeSender.SetPeers(cannonbalrogSmokePeers))
+                    cannonbalrogSmokeHostState.cannonbalrogSmokePeers.Add(pair.Key);
+            if (!cannonbalrogSmokeHostState.cannonbalrogSmokeSender.SetPeers(cannonbalrogSmokeHostState.cannonbalrogSmokePeers))
             {
                 ClearCannonbalrogSmokeSender();
                 return;
             }
-            cannonbalrogSmokeSender.Expire(now);
+            cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Expire(now);
             LogCannonbalrogSmokeHost(now);
-            if (cannonbalrogSmokePeers.Count == 0) return;
+            if (cannonbalrogSmokeHostState.cannonbalrogSmokePeers.Count == 0) return;
             workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency));
             try
             {
@@ -68,7 +73,7 @@ namespace EtgMultiplayer
                 // next send opportunity on another full snapshot compression.
                 for (int pass = 0; pass < 2; pass++)
                 {
-                    if (pass == 1 && cannonbalrogSmokeSender.HasPending)
+                    if (pass == 1 && cannonbalrogSmokeHostState.cannonbalrogSmokeSender.HasPending)
                     {
                         PumpCannonbalrogSmokeSender(now);
                         pumped = true;
@@ -86,7 +91,7 @@ namespace EtgMultiplayer
                         {
                             // Queue makes an owned encoding before the next native sample
                             // can reuse these borrowed particle arrays.
-                            if (cannonbalrogSmokeSender.Queue(capture.frame, now, capture.sampledAt))
+                            if (cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Queue(capture.frame, now, capture.sampledAt))
                                 capture.queuedSequence = capture.frame.Sequence;
                         }
                         finally { SettleCannonbalrogSmokeWork(estimate, start); }
@@ -96,7 +101,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                if (++cannonbalrogSmokeHostErrors <= 8)
+                if (++cannonbalrogSmokeHostState.cannonbalrogSmokeHostErrors <= 8)
                     try { LogBoth("Cannonbalrog smoke send failed: " + error); } catch { }
             }
             finally { workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }
@@ -104,28 +109,28 @@ namespace EtgMultiplayer
 
         private void PumpCannonbalrogSmokeSender(float now)
         {
-            if (cannonbalrogSmokeSend == null) cannonbalrogSmokeSend = SendCannonbalrogSmokePacket;
-            cannonbalrogSmokeSender.Pump(now, ProtocolRevision, CannonbalrogSmokeSender.MaxDatagramsPerPump,
-                CannonbalrogSmokeSender.MaxDatagramsPerPump * WireProtocol.MaxInnerPayload, cannonbalrogSmokeSend);
+            if (cannonbalrogSmokeHostState.cannonbalrogSmokeSend == null) cannonbalrogSmokeHostState.cannonbalrogSmokeSend = SendCannonbalrogSmokePacket;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Pump(now, ProtocolRevision, CannonbalrogSmokeSender.MaxDatagramsPerPump,
+                CannonbalrogSmokeSender.MaxDatagramsPerPump * WireProtocol.MaxInnerPayload, cannonbalrogSmokeHostState.cannonbalrogSmokeSend);
         }
 
         private void LogCannonbalrogSmokeHost(float now)
         {
-            if (cannonbalrogSmokeCaptures.Count == 0 || now - cannonbalrogSmokeHostDiagAt < 10f) return;
-            cannonbalrogSmokeHostDiagAt = now;
+            if (cannonbalrogSmokeCaptures.Count == 0 || now - cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt < 10f) return;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt = now;
             try
             {
-                LogBoth("Cannonbalrog smoke host peers=" + cannonbalrogSmokePeers.Count
-                    + " queued=" + cannonbalrogSmokeSender.QueuedFrames
-                    + " encodedBytes=" + cannonbalrogSmokeSender.QueuedEncodedBytes
-                    + " peakEncodedBytes=" + cannonbalrogSmokeSender.PeakEncodedBytes
-                    + " peakChunks=" + cannonbalrogSmokeSender.PeakChunks
-                    + " adapterPackets=" + cannonbalrogSmokeSender.AcceptedDatagrams
-                    + " adapterInnerBytes=" + cannonbalrogSmokeSender.AcceptedBytes
-                    + " adapterFlights=" + cannonbalrogSmokeSender.AdapterCompletedFlights
-                    + " expired=" + cannonbalrogSmokeSender.ExpiredBlobs
-                    + " aborted=" + cannonbalrogSmokeSender.AbortedFlights
-                    + " retainedBytes=" + cannonbalrogSmokeSender.RetainedBytes);
+                LogBoth("Cannonbalrog smoke host peers=" + cannonbalrogSmokeHostState.cannonbalrogSmokePeers.Count
+                    + " queued=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.QueuedFrames
+                    + " encodedBytes=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.QueuedEncodedBytes
+                    + " peakEncodedBytes=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.PeakEncodedBytes
+                    + " peakChunks=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.PeakChunks
+                    + " adapterPackets=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.AcceptedDatagrams
+                    + " adapterInnerBytes=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.AcceptedBytes
+                    + " adapterFlights=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.AdapterCompletedFlights
+                    + " expired=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.ExpiredBlobs
+                    + " aborted=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.AbortedFlights
+                    + " retainedBytes=" + cannonbalrogSmokeHostState.cannonbalrogSmokeSender.RetainedBytes);
                 int reported = 0;
                 foreach (var capture in cannonbalrogSmokeCaptures.Values)
                 {
@@ -163,17 +168,17 @@ namespace EtgMultiplayer
 
         private void ClearCannonbalrogSmokeSender()
         {
-            cannonbalrogSmokeSender.Clear();
-            cannonbalrogSmokePeers.Clear();
-            cannonbalrogSmokeWorld = null;
-            cannonbalrogSmokeSession = Guid.Empty;
-            cannonbalrogSmokeEpoch = 0;
-            cannonbalrogSmokeHostBound = false;
-            cannonbalrogSmokePumped = false;
-            cannonbalrogSmokeHostClock = 0;
-            cannonbalrogSmokeHostDiagAt = 0;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeSender.Clear();
+            cannonbalrogSmokeHostState.cannonbalrogSmokePeers.Clear();
+            cannonbalrogSmokeHostState.cannonbalrogSmokeWorld = null;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeSession = Guid.Empty;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeEpoch = 0;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostBound = false;
+            cannonbalrogSmokeHostState.cannonbalrogSmokePumped = false;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock = 0;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostDiagAt = 0;
             foreach (var capture in cannonbalrogSmokeCaptures.Values) capture.queuedSequence = 0;
-            cannonbalrogSmokeHostErrors = 0;
+            cannonbalrogSmokeHostState.cannonbalrogSmokeHostErrors = 0;
         }
     }
 }

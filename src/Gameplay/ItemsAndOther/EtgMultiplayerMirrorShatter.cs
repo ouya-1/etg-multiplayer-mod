@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 
@@ -8,9 +7,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly HashSet<MirrorController> mirrorShatters = new HashSet<MirrorController>();
-        private readonly HashSet<MirrorController> remoteClientMirrorShatters = new HashSet<MirrorController>();
-        private readonly HashSet<MirrorController> localClientMirrorCursePending = new HashSet<MirrorController>();
+        private readonly EtgMultiplayerMirrorShatterCore mirrorShatterCore = new EtgMultiplayerMirrorShatterCore();
 
         private void InstallMirrorShatterHooks(Harmony harmony)
         {
@@ -26,8 +23,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && plugin.sessionStarted && __instance != null)
             {
-                plugin.mirrorShatters.Add(__instance);
-                if (!plugin.IsClient && plugin.remoteClientMirrorShatters.Remove(__instance))
+                plugin.mirrorShatterCore.RegisterFactory(__instance);
+                if (!plugin.IsClient && plugin.mirrorShatterCore.TryConsumeRemoteInteraction(__instance))
                 {
                     __result = HandleRemoteClientMirrorShatter(__instance, __1);
                     return false;
@@ -64,8 +61,8 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || __instance == null || !__instance.IsBroken) return;
             MirrorController mirror = __instance.GetComponentInParent<MirrorController>();
-            if (mirror == null || !plugin.mirrorShatters.Add(mirror)) return;
-            if (plugin.IsClient && plugin.localClientMirrorCursePending.Remove(mirror))
+            if (mirror == null || !plugin.mirrorShatterCore.TryRegisterBreak(mirror)) return;
+            if (plugin.IsClient && plugin.mirrorShatterCore.TryConsumeClientCurse(mirror))
             {
                 PlayerController localPlayer = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
                 if (localPlayer != null && localPlayer.stats != null)

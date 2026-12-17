@@ -11,9 +11,8 @@ function Plain([string]$path) {
 }
 Plain $PSCommandPath
 $src = Join-Path $root 'src'
-. (Join-Path $root 'tools/test_input_index.ps1')
-$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($item in Get-EtgmSourceFile $src) { $byLeaf.Add($item.Name, $item.FullName) }
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex $src
 $goop = $byLeaf.get_Item('EtgMultiplayerGoop.cs')
 Plain $goop
 $units = foreach ($part in 'Protocol','GoopWire','ReliableStream','Transport','TransportPolicy','WorkScheduler') {
@@ -327,7 +326,7 @@ class EtgMultiplayerPlugin {
         return bytes;
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
         Admission(); InFlight(); Scheduling(); Settlement(); Saturation();
         long bytes=Warm();
         Console.WriteLine("R28B checks={0} failures={1} warm=8192 allocatedBytes={2} wire={3} compat={4} nativeUnityExecution=false network=false",
@@ -382,26 +381,5 @@ foreach ($field in $fields) {
         if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
     }
 }
-$fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir = Join-Path $root ('.r28-goop-' + [Guid]::NewGuid().ToString('N'))
-$cs = Join-Path $dir 'Harness.cs'
-$exe = Join-Path $dir 'Harness.exe'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $dir -ErrorAction Stop
-try {
-    Plain $dir
-    $env:TEMP=$env:TMP=$dir
-    [IO.File]::WriteAllText($cs,($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }'))
-    & "$fw\csc.exe" /nologo /noconfig /utf8output /codepage:65001 /langversion:5 /target:exe /optimize+ /nowarn:649,169,414 "/out:$exe" "/r:$fw\System.dll" "/r:$fw\System.Core.dll" $cs @units
-    if ($LASTEXITCODE) { throw "R28B compile exit $LASTEXITCODE" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "R28B test exit $LASTEXITCODE" }
-} finally {
-    $env:TEMP,$env:TMP=$oldTemp,$oldTmp
-    Plain $dir
-    foreach ($p in $cs,$exe) {
-        if ([IO.File]::Exists($p)) { Plain $p; [IO.File]::Delete($p) }
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+$harness = $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + ' } }'
+Invoke-H2Fixture R28B $harness $units

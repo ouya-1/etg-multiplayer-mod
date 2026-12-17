@@ -11,11 +11,18 @@ namespace EtgMultiplayer
         private static readonly FieldInfo battleStandardSpriteField = AccessTools.Field(typeof(BattleStandardItem), "m_instanceOverheadSprite");
         private const byte MsgPlayerBattleStandardState = PlayerBattleStandardWire.Message;
         private const float PlayerBattleStandardLeaseSeconds = 0.75f;
-        private uint battleStandardSequence;
-        private float battleStandardNextSample;
-        private bool battleStandardWasPresent, battleStandardSent;
-        private int battleStandardAbsentRepeats;
-        private tk2dSprite battleStandardTemplate;
+
+        private sealed class BattleStandardState
+        {
+            internal uint battleStandardSequence;
+            internal float battleStandardNextSample;
+            internal bool battleStandardWasPresent, battleStandardSent;
+            internal int battleStandardAbsentRepeats;
+            internal tk2dSprite battleStandardTemplate;
+            internal readonly BattleStandardView[] battleStandardViews = new BattleStandardView[MaxPeers + 1];
+        }
+
+        private readonly BattleStandardState battleStandardState = new BattleStandardState();
 
         private sealed class BattleStandardView
         {
@@ -24,8 +31,6 @@ namespace EtgMultiplayer
             internal PlayerBattleStandardWire.Frame Frame;
             internal readonly PlayerBattleStandardVisual Visual = new PlayerBattleStandardVisual();
         }
-
-        private readonly BattleStandardView[] battleStandardViews = new BattleStandardView[MaxPeers + 1];
 
         private void InstallPlayerBattleStandardHooks(Harmony harmony)
         {
@@ -39,32 +44,32 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || __instance != GameManager.Instance.PrimaryPlayer
                 || plugin.ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel) return;
             BattleStandardItem held = plugin.LocalVitalsReady() ? FindHeldBattleStandard(__instance) : null;
-            if (held == null && !plugin.battleStandardSent) return;
+            if (held == null && !plugin.battleStandardState.battleStandardSent) return;
             float now = Time.unscaledTime;
-            if ((held != null) == plugin.battleStandardWasPresent && now < plugin.battleStandardNextSample) return;
+            if ((held != null) == plugin.battleStandardState.battleStandardWasPresent && now < plugin.battleStandardState.battleStandardNextSample) return;
             PlayerBattleStandardWire.Frame frame = held != null
                 ? CapturePlayerBattleStandard(__instance, held) : new PlayerBattleStandardWire.Frame();
             bool present = (frame.Flags & PlayerBattleStandardWire.Present) != 0;
-            if (!present && !plugin.battleStandardSent) return;
-            if (present == plugin.battleStandardWasPresent && now < plugin.battleStandardNextSample) return;
-            bool wasPresent = plugin.battleStandardWasPresent;
-            plugin.battleStandardWasPresent = present;
+            if (!present && !plugin.battleStandardState.battleStandardSent) return;
+            if (present == plugin.battleStandardState.battleStandardWasPresent && now < plugin.battleStandardState.battleStandardNextSample) return;
+            bool wasPresent = plugin.battleStandardState.battleStandardWasPresent;
+            plugin.battleStandardState.battleStandardWasPresent = present;
             if (present)
             {
-                plugin.battleStandardSent = true;
-                plugin.battleStandardAbsentRepeats = 0;
-                plugin.battleStandardNextSample = now + ProjectileSnapshotInterval;
+                plugin.battleStandardState.battleStandardSent = true;
+                plugin.battleStandardState.battleStandardAbsentRepeats = 0;
+                plugin.battleStandardState.battleStandardNextSample = now + ProjectileSnapshotInterval;
             }
             else
             {
-                if (wasPresent || plugin.battleStandardAbsentRepeats <= 0)
-                    plugin.battleStandardAbsentRepeats = 3;
-                plugin.battleStandardAbsentRepeats--;
-                plugin.battleStandardSent = plugin.battleStandardAbsentRepeats > 0;
-                plugin.battleStandardNextSample = now + GameplayHeartbeatInterval;
+                if (wasPresent || plugin.battleStandardState.battleStandardAbsentRepeats <= 0)
+                    plugin.battleStandardState.battleStandardAbsentRepeats = 3;
+                plugin.battleStandardState.battleStandardAbsentRepeats--;
+                plugin.battleStandardState.battleStandardSent = plugin.battleStandardState.battleStandardAbsentRepeats > 0;
+                plugin.battleStandardState.battleStandardNextSample = now + GameplayHeartbeatInterval;
             }
             frame.Slot = plugin.IsClient ? plugin.mySlot : (byte)0;
-            frame.Sequence = ++plugin.battleStandardSequence;
+            frame.Sequence = ++plugin.battleStandardState.battleStandardSequence;
             frame.SourceTick = unchecked((uint)Environment.TickCount);
             byte[] packet = PlayerBattleStandardWire.Encode(frame, ProtocolRevision);
             if (plugin.IsClient) plugin.SendWorldPacket(packet, plugin.manualPeer); else plugin.BroadcastWorldPacket(packet);
@@ -122,11 +127,11 @@ namespace EtgMultiplayer
             PlayerBattleStandardWire.Frame frame = PlayerBattleStandardWire.ReadValidated(packet);
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
-            BattleStandardView view = battleStandardViews[frame.Slot];
+            BattleStandardView view = battleStandardState.battleStandardViews[frame.Slot];
             if (view == null || view.Binding != currentEnvelopeBinding)
             {
                 ClearPlayerBattleStandardSlot(frame.Slot);
-                view = battleStandardViews[frame.Slot] = new BattleStandardView { Binding = currentEnvelopeBinding };
+                view = battleStandardState.battleStandardViews[frame.Slot] = new BattleStandardView { Binding = currentEnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
@@ -142,9 +147,9 @@ namespace EtgMultiplayer
                 ClearPlayerBattleStandard();
                 return;
             }
-            for (int slot = 0; slot < battleStandardViews.Length; slot++)
+            for (int slot = 0; slot < battleStandardState.battleStandardViews.Length; slot++)
             {
-                BattleStandardView view = battleStandardViews[slot];
+                BattleStandardView view = battleStandardState.battleStandardViews[slot];
                 if (view == null) continue;
                 Peer owner = PlayerShotPeer(slot);
                 GameObject ghost;
@@ -163,28 +168,28 @@ namespace EtgMultiplayer
                 if (!ghosts.TryGetValue(slot, out ghost) || ghost == null) { view.Visual.Clear(); continue; }
                 tk2dBaseSprite body = BodySpriteFor(slot, ghost);
                 if (body == null) { view.Visual.Clear(); continue; }
-                if (battleStandardTemplate == null)
+                if (battleStandardState.battleStandardTemplate == null)
                 {
                     BattleStandardItem item = PickupObjectDatabase.GetById(PlayerBattleStandardWire.ItemId) as BattleStandardItem;
-                    battleStandardTemplate = item.OverheadVFXSprite.GetComponentInChildren<tk2dSprite>();
+                    battleStandardState.battleStandardTemplate = item.OverheadVFXSprite.GetComponentInChildren<tk2dSprite>();
                 }
-                view.Visual.Apply(view.Frame, body, battleStandardTemplate);
+                view.Visual.Apply(view.Frame, body, battleStandardState.battleStandardTemplate);
             }
         }
 
         private void ClearPlayerBattleStandardSlot(int slot)
         {
-            BattleStandardView view = battleStandardViews[slot];
+            BattleStandardView view = battleStandardState.battleStandardViews[slot];
             if (view != null) view.Visual.Clear();
-            battleStandardViews[slot] = null;
+            battleStandardState.battleStandardViews[slot] = null;
         }
 
         private void ClearPlayerBattleStandard()
         {
-            for (int slot = 0; slot < battleStandardViews.Length; slot++) ClearPlayerBattleStandardSlot(slot);
-            battleStandardNextSample = 0f;
-            battleStandardWasPresent = false; battleStandardSent = false;
-            battleStandardAbsentRepeats = 0;
+            for (int slot = 0; slot < battleStandardState.battleStandardViews.Length; slot++) ClearPlayerBattleStandardSlot(slot);
+            battleStandardState.battleStandardNextSample = 0f;
+            battleStandardState.battleStandardWasPresent = false; battleStandardState.battleStandardSent = false;
+            battleStandardState.battleStandardAbsentRepeats = 0;
         }
     }
 }

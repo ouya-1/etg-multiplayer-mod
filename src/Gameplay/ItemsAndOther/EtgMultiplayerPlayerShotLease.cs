@@ -234,11 +234,10 @@ namespace EtgMultiplayer
 
         // #246 诊断：两通道共用计数（只读、有界节流打印）与有界 TRACE 环。零逐帧分配。
         private const int SourceClockTraceCapacity = 512;
-        private readonly SourceClockTraceRow[] sourceClockTraceRows = new SourceClockTraceRow[SourceClockTraceCapacity];
-        private int sourceClockTraceHead, sourceClockTraceCount;
-        private float sourceClockDiagAt;
+        private readonly EtgMultiplayerSourceClockDiagnosticsCore sourceClockDiagnostics =
+            new EtgMultiplayerSourceClockDiagnosticsCore(SourceClockTraceCapacity);
         private long sourceClockNetGaps, sourceClockSourceStalls, sourceClockAnomalies;
-        private long sourceClockRelocations, sourceClockExtrapFrames, sourceClockHoldFrames, sourceClockRecoverFrames;
+        private long sourceClockRelocations;
 
         private void SourceClockTraceRecord(byte channel, int slot, uint id, uint sourceMillis, float receivedAt,
             float displayTime, byte mode, byte flags)
@@ -247,30 +246,24 @@ namespace EtgMultiplayer
             SourceClockTraceRow row;
             row.channel = channel; row.slot = slot; row.id = id; row.sourceMillis = sourceMillis;
             row.receivedAt = receivedAt; row.displayTime = displayTime; row.mode = mode; row.flags = flags;
-            sourceClockTraceRows[sourceClockTraceHead] = row;
-            sourceClockTraceHead++;
-            if (sourceClockTraceHead >= SourceClockTraceCapacity) sourceClockTraceHead = 0;
-            if (sourceClockTraceCount < SourceClockTraceCapacity) sourceClockTraceCount++;
+            sourceClockDiagnostics.Record(row);
         }
 
         private void SourceClockCountMode(byte mode)
         {
             if (!SourceClock.Diag) return;
-            if (mode == SourceSampleClock.ModeExtrap) sourceClockExtrapFrames++;
-            else if (mode == SourceSampleClock.ModeHold) sourceClockHoldFrames++;
-            else if (mode == SourceSampleClock.ModeRecover) sourceClockRecoverFrames++;
+            sourceClockDiagnostics.CountMode(mode);
         }
 
         private void SourceClockDiagLog()
         {
             if (!SourceClock.Diag) return;
             float now = Time.unscaledTime;
-            if (now - sourceClockDiagAt < 5f) return;
-            sourceClockDiagAt = now;
+            if (!sourceClockDiagnostics.TryBeginLog(now)) return;
             LogBoth("[source-clock] netGaps=" + sourceClockNetGaps + " sourceStalls=" + sourceClockSourceStalls
                 + " anomalies=" + sourceClockAnomalies + " relocations=" + sourceClockRelocations
-                + " extrapFrames=" + sourceClockExtrapFrames + " holdFrames=" + sourceClockHoldFrames
-                + " recoverFrames=" + sourceClockRecoverFrames + " shapeRejected=" + projectilesState.projectileSnapshotShapeRejected
+                + " extrapFrames=" + sourceClockDiagnostics.ExtrapFrames + " holdFrames=" + sourceClockDiagnostics.HoldFrames
+                + " recoverFrames=" + sourceClockDiagnostics.RecoverFrames + " shapeRejected=" + projectilesState.projectileSnapshotShapeRejected
                 + " legacy=" + (SourceClock.Legacy ? 1 : 0)
                 // #267 F0c/F0f：估计器只读快照 + 逐帧目标冻结/推进计数（零行为、零 wire）。
                 + " offset=" + SourceClock.DiagOffset.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)

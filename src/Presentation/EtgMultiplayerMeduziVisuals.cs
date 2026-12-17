@@ -144,7 +144,7 @@ namespace EtgMultiplayer
             if (actor.EnemyGuid != "c367f00240a64d5d9f3c26484dc35833") return;
             CaptureMeduziBodyAnimatorState(id, actor);
             List<MeduziUnderwaterBehavior> underwaters = FindMeduziUnderwaters(actor);
-            if (meduziProbeLogged.Add(-3000000 - id) && actor.behaviorSpeculator != null && actor.behaviorSpeculator.AttackBehaviors != null)
+            if (meduziVisualState.meduziProbeLogged.Add(-3000000 - id) && actor.behaviorSpeculator != null && actor.behaviorSpeculator.AttackBehaviors != null)
                 for (int i = 0; i < actor.behaviorSpeculator.AttackBehaviors.Count; i++)
                 {
                     AttackBehaviorBase behavior = actor.behaviorSpeculator.AttackBehaviors[i];
@@ -166,7 +166,7 @@ namespace EtgMultiplayer
                 MeduziUnderwaterBehavior behavior = underwaters[i];
                 bool ownActive = behavior.crawlSprite != null && behavior.crawlSprite.activeInHierarchy;
                 if (ownActive) { underwater = behavior; active = true; }
-                if (meduziProbeLogged.Add(-1000000 - id * 16 - i) && underwaters.Count <= 8)
+                if (meduziVisualState.meduziProbeLogged.Add(-1000000 - id * 16 - i) && underwaters.Count <= 8)
                     LogBoth("meduzi visual instance id=" + id + " index=" + i + " active=" + (ownActive ? 1 : 0)
                         + " state=" + MeduziState(behavior) + " speed=" + behavior.crawlSpeed
                         + " crawl=" + (behavior.crawlSprite != null ? behavior.crawlSprite.name : "-")
@@ -187,13 +187,13 @@ namespace EtgMultiplayer
             bool crawlVisible = crawlActive && crawl.renderer != null && crawl.renderer.enabled;
             Gun currentGun = actor.aiShooter != null ? actor.aiShooter.CurrentGun : null;
             bool gun = currentGun != null && currentGun.sprite != null && currentGun.sprite.renderer != null && currentGun.sprite.renderer.enabled;
-            if (meduziProbeLogged.Add(-2000000 - id))
+            if (meduziVisualState.meduziProbeLogged.Add(-2000000 - id))
                 LogBoth("meduzi shooter host id=" + id + " aiShooter=" + (actor.aiShooter != null ? 1 : 0)
                     + " equipped=" + (actor.aiShooter == null ? -2 : actor.aiShooter.equippedGunId)
                     + " current=" + (currentGun == null ? "-" : currentGun.name)
                     + " gunRenderer=" + (gun ? 1 : 0)
                     + " hand=" + (actor.aiShooter == null || actor.aiShooter.handObject == null ? "-" : actor.aiShooter.handObject.name));
-            if (meduziProbeLogged.Add(-4000000 - id) && actor.bulletBank != null)
+            if (meduziVisualState.meduziProbeLogged.Add(-4000000 - id) && actor.bulletBank != null)
                 for (int i = 0; i < actor.bulletBank.Bullets.Count; i++)
                 {
                     AIBulletBank.Entry entry = actor.bulletBank.Bullets[i];
@@ -228,10 +228,10 @@ namespace EtgMultiplayer
             TraceMeduziVisualBody(id, actor);
             BroadcastWorldPacket(packet);
             byte old;
-            if (meduziProbeLogged.Add(id) || meduziLastCapturedFlags.TryGetValue(id, out old) && old != state)
+            if (meduziVisualState.meduziProbeLogged.Add(id) || meduziVisualState.meduziLastCapturedFlags.TryGetValue(id, out old) && old != state)
             {
                 string key = flags + ":" + state + ":" + (crawlVisible ? crawl.spriteId : -1) + ":" + shadow.ToString("F2");
-                meduziLastCapturedFlags[id] = state;
+                meduziVisualState.meduziLastCapturedFlags[id] = state;
                 LogBoth("meduzi visual host id=" + id + " underwater=" + underwaters.Count + " active=" + (active ? 1 : 0)
                     + " state=" + state + " crawlActive=" + (crawlActive ? 1 : 0) + " crawlVisible=" + (crawlVisible ? 1 : 0)
                     + " sprite=" + (crawlVisible ? crawl.spriteId : -1) + " rot=" + (crawl != null ? crawl.transform.eulerAngles.z : 0f).ToString("F1")
@@ -246,24 +246,34 @@ namespace EtgMultiplayer
             catch (Exception) { return 0; }
         }
 
-        private readonly Dictionary<int, uint> meduziVisualSequences = new Dictionary<int, uint>();
-        private readonly Dictionary<int, bool> meduziGunApplied = new Dictionary<int, bool>();
-        private readonly Dictionary<int, byte> meduziLastCapturedFlags = new Dictionary<int, byte>();
-        private readonly HashSet<int> meduziProbeLogged = new HashSet<int>();
-        private readonly Dictionary<tk2dBaseSprite, Material> meduziNormalMaterials = new Dictionary<tk2dBaseSprite, Material>();
-        private readonly HashSet<tk2dBaseSprite> meduziTransparentApplied = new HashSet<tk2dBaseSprite>();
+        private sealed class MeduziVisualState
+        {
+            internal readonly Dictionary<int, uint> meduziVisualSequences = new Dictionary<int, uint>();
+            internal readonly Dictionary<int, bool> meduziGunApplied = new Dictionary<int, bool>();
+            internal readonly Dictionary<int, byte> meduziLastCapturedFlags = new Dictionary<int, byte>();
+            internal readonly HashSet<int> meduziProbeLogged = new HashSet<int>();
+            internal readonly Dictionary<tk2dBaseSprite, Material> meduziNormalMaterials = new Dictionary<tk2dBaseSprite, Material>();
+            internal readonly HashSet<tk2dBaseSprite> meduziTransparentApplied = new HashSet<tk2dBaseSprite>();
+            internal readonly Dictionary<int, MeduziPendingVisual> meduziPendingVisuals = new Dictionary<int, MeduziPendingVisual>();
+            internal readonly List<int> meduziPendingExpired = new List<int>();
+            internal readonly Dictionary<int, byte> meduziVisualFrames = new Dictionary<int, byte>();
+            internal readonly Dictionary<int, float> meduziShadowFrames = new Dictionary<int, float>();
+            internal readonly Dictionary<int, float> meduziBodyTraceAt = new Dictionary<int, float>();
+        }
+
+        private readonly MeduziVisualState meduziVisualState = new MeduziVisualState();
 
         private void HandleMeduziVisual(byte[] packet)
         {
             if (!MeduziPresentationWire.ValidState(packet, ProtocolRevision)) return;
             int id = BitConverter.ToUInt16(packet, 12); uint sequence = BitConverter.ToUInt32(packet, 8);
             uint old;
-            if (IsEnemyTombstoned(id) || meduziVisualSequences.TryGetValue(id, out old) && !BossChildrenWire.IsNewer(sequence, old)) return;
-            meduziVisualSequences[id] = sequence;
-            if (!TryApplyMeduziVisual(id, packet)) meduziPendingVisuals[id] = new MeduziPendingVisual { packet=packet, receivedAt=Time.unscaledTime };
+            if (IsEnemyTombstoned(id) || meduziVisualState.meduziVisualSequences.TryGetValue(id, out old) && !BossChildrenWire.IsNewer(sequence, old)) return;
+            meduziVisualState.meduziVisualSequences[id] = sequence;
+            if (!TryApplyMeduziVisual(id, packet)) meduziVisualState.meduziPendingVisuals[id] = new MeduziPendingVisual { packet=packet, receivedAt=Time.unscaledTime };
             else
             {
-                meduziPendingVisuals.Remove(id);
+                meduziVisualState.meduziPendingVisuals.Remove(id);
                 TraceMeduziVisualBody(id, actorForTrace(id));
             }
         }
@@ -273,13 +283,6 @@ namespace EtgMultiplayer
             public byte[] packet;
             public float receivedAt;
         }
-        private readonly Dictionary<int, MeduziPendingVisual> meduziPendingVisuals = new Dictionary<int, MeduziPendingVisual>();
-        private readonly List<int> meduziPendingExpired = new List<int>();
-        private readonly Dictionary<int, byte> meduziVisualFrames = new Dictionary<int, byte>();
-        private readonly Dictionary<int, float> meduziShadowFrames = new Dictionary<int, float>();
-
-        private readonly Dictionary<int, float> meduziBodyTraceAt = new Dictionary<int, float>();
-
         private void EnsureMeduziShooterVisual(AIActor actor)
         {
             if (actor == null || actor.aiShooter == null) return;
@@ -291,7 +294,7 @@ namespace EtgMultiplayer
                     actor.aiShooter.Initialize();
                 actor.aiShooter.enabled = false;
             }
-            catch (Exception exception) { if (meduziProbeLogged.Add(idForLog(actor))) LogBoth("meduzi shooter visual init failed: " + exception.Message); }
+            catch (Exception exception) { if (meduziVisualState.meduziProbeLogged.Add(idForLog(actor))) LogBoth("meduzi shooter visual init failed: " + exception.Message); }
         }
 
         private static int idForLog(AIActor actor) { return actor == null ? 0 : actor.GetInstanceID(); }
@@ -301,8 +304,8 @@ namespace EtgMultiplayer
             if (!MeduziAnimationTraceEnabled) return;
             if (actor == null) return;
             float previous;
-            if (meduziBodyTraceAt.TryGetValue(id, out previous) && Time.unscaledTime - previous < 0.05f) return;
-            meduziBodyTraceAt[id] = Time.unscaledTime;
+            if (meduziVisualState.meduziBodyTraceAt.TryGetValue(id, out previous) && Time.unscaledTime - previous < 0.05f) return;
+            meduziVisualState.meduziBodyTraceAt[id] = Time.unscaledTime;
             LogMeduziBodyFrame(id, actor, new MeduziAnimationSample { kind=0, name="body" });
         }
 
@@ -331,12 +334,12 @@ namespace EtgMultiplayer
         {
             TickClientMeduziStoneWaves();
             TickMeduziAnimations();
-            foreach (KeyValuePair<int, MeduziPendingVisual> entry in meduziPendingVisuals)
+            foreach (KeyValuePair<int, MeduziPendingVisual> entry in meduziVisualState.meduziPendingVisuals)
                 if (TryApplyMeduziVisual(entry.Key, entry.Value.packet) || Time.unscaledTime - entry.Value.receivedAt > 5f)
-                    meduziPendingExpired.Add(entry.Key);
-            for (int i = 0; i < meduziPendingExpired.Count; i++) meduziPendingVisuals.Remove(meduziPendingExpired[i]);
-            meduziPendingExpired.Clear();
-            foreach (KeyValuePair<int, byte> entry in meduziVisualFrames)
+                    meduziVisualState.meduziPendingExpired.Add(entry.Key);
+            for (int i = 0; i < meduziVisualState.meduziPendingExpired.Count; i++) meduziVisualState.meduziPendingVisuals.Remove(meduziVisualState.meduziPendingExpired[i]);
+            meduziVisualState.meduziPendingExpired.Clear();
+            foreach (KeyValuePair<int, byte> entry in meduziVisualState.meduziVisualFrames)
             {
                 AIActor actor;
                 if (!TryGetBossChildrenActor(entry.Key, out actor) || actor == null) continue;
@@ -345,7 +348,7 @@ namespace EtgMultiplayer
                 TraceMeduziVisualBody(entry.Key, actor);
                 float alpha;
                 tk2dSprite shadowSprite = actor.ShadowObject != null ? actor.ShadowObject.GetComponent<tk2dSprite>() : null;
-                if ((entry.Value & MedShadow) != 0 && shadowSprite != null && meduziShadowFrames.TryGetValue(entry.Key, out alpha))
+                if ((entry.Value & MedShadow) != 0 && shadowSprite != null && meduziVisualState.meduziShadowFrames.TryGetValue(entry.Key, out alpha))
                 {
                     Color color = shadowSprite.color; color.a = alpha; shadowSprite.color = color;
                 }
@@ -355,9 +358,9 @@ namespace EtgMultiplayer
         private void ApplyMeduziVisual(int id, AIActor actor)
         {
             byte flags;
-            if (!meduziVisualFrames.TryGetValue(id, out flags)) return;
+            if (!meduziVisualState.meduziVisualFrames.TryGetValue(id, out flags)) return;
             float shadow;
-            if (!meduziShadowFrames.TryGetValue(id, out shadow)) shadow = 1f;
+            if (!meduziVisualState.meduziShadowFrames.TryGetValue(id, out shadow)) shadow = 1f;
             ApplyMeduziVisual(id, actor, flags, (flags & MedGunHand) != 0, shadow);
         }
 
@@ -365,13 +368,13 @@ namespace EtgMultiplayer
         {
             EnsureMeduziShooterVisual(actor);
             bool gun;
-            if (!meduziGunApplied.TryGetValue(id, out gun) || gun != gunHand)
+            if (!meduziVisualState.meduziGunApplied.TryGetValue(id, out gun) || gun != gunHand)
             {
                 if (actor.aiShooter != null) actor.aiShooter.ToggleGunAndHandRenderers(gunHand, "EtgmMeduziVisual");
-                meduziGunApplied[id] = gunHand;
+                meduziVisualState.meduziGunApplied[id] = gunHand;
             }
-            bool changed = !meduziVisualFrames.ContainsKey(id) || meduziVisualFrames[id] != flags;
-            meduziVisualFrames[id] = flags; meduziShadowFrames[id] = shadowAlpha;
+            bool changed = !meduziVisualState.meduziVisualFrames.ContainsKey(id) || meduziVisualState.meduziVisualFrames[id] != flags;
+            meduziVisualState.meduziVisualFrames[id] = flags; meduziVisualState.meduziShadowFrames[id] = shadowAlpha;
             if (changed)
             {
                 bool body = actor.sprite != null && actor.sprite.renderer != null && actor.sprite.renderer.enabled;
@@ -398,18 +401,18 @@ namespace EtgMultiplayer
             tk2dBaseSprite sprite = actor.sprite;
             if (enabled)
             {
-                if (meduziTransparentApplied.Add(sprite)) meduziNormalMaterials[sprite] = sprite.renderer.material;
+                if (meduziVisualState.meduziTransparentApplied.Add(sprite)) meduziVisualState.meduziNormalMaterials[sprite] = sprite.renderer.material;
                 Material material = sprite.renderer.material;
                 Shader shader = ShaderCache.Acquire("Brave/LitBlendUber");
                 if (shader != null && material.shader != shader) { sprite.usesOverrideMaterial = true; material.shader = shader; }
                 return;
             }
             Material original;
-            if (!meduziTransparentApplied.Remove(sprite) || !meduziNormalMaterials.TryGetValue(sprite, out original)) return;
+            if (!meduziVisualState.meduziTransparentApplied.Remove(sprite) || !meduziVisualState.meduziNormalMaterials.TryGetValue(sprite, out original)) return;
             Material material2 = sprite.renderer.material;
             if (original != null && original.shader != null && material2 != null) material2.shader = original.shader;
             sprite.usesOverrideMaterial = false;
-            meduziNormalMaterials.Remove(sprite);
+            meduziVisualState.meduziNormalMaterials.Remove(sprite);
         }
 
         private sealed class MeduziPendingEvent
@@ -529,10 +532,10 @@ namespace EtgMultiplayer
         {
             ClearMeduziCorpses();
             clientMeduziStoneWaves.Clear();
-            meduziVisualSequences.Clear(); meduziVisualFrames.Clear(); meduziShadowFrames.Clear();
-            meduziGunApplied.Clear(); meduziLastCapturedFlags.Clear(); meduziProbeLogged.Clear();
-            meduziNormalMaterials.Clear(); meduziTransparentApplied.Clear(); meduziPendingVisuals.Clear();
-            meduziPendingExpired.Clear(); meduziEventSeen.Clear(); meduziPendingEvents.Clear(); meduziBodyTraceAt.Clear();
+            meduziVisualState.meduziVisualSequences.Clear(); meduziVisualState.meduziVisualFrames.Clear(); meduziVisualState.meduziShadowFrames.Clear();
+            meduziVisualState.meduziGunApplied.Clear(); meduziVisualState.meduziLastCapturedFlags.Clear(); meduziVisualState.meduziProbeLogged.Clear();
+            meduziVisualState.meduziNormalMaterials.Clear(); meduziVisualState.meduziTransparentApplied.Clear(); meduziVisualState.meduziPendingVisuals.Clear();
+            meduziVisualState.meduziPendingExpired.Clear(); meduziEventSeen.Clear(); meduziPendingEvents.Clear(); meduziVisualState.meduziBodyTraceAt.Clear();
             ClearMeduziProjectileVisuals(); ClearMeduziAnimations();
         }
     }

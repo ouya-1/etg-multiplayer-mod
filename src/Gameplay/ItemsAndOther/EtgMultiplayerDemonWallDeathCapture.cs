@@ -29,13 +29,18 @@ namespace EtgMultiplayer
 
         private readonly Dictionary<int, DemonWallDeathCapture> demonWallDeathCaptures =
             new Dictionary<int, DemonWallDeathCapture>();
-        private object demonWallCaptureGeneration = new object();
-        private Coroutine demonWallCaptureRoutine;
-        private Dungeonator.Dungeon demonWallCaptureWorld;
-        private int demonWallCaptureFloor, demonWallCaptureErrors;
-        private uint demonWallCaptureEpoch;
-        private Guid demonWallCaptureSession;
-        private float demonWallCaptureClock = -1f;
+        private sealed class DemonWallDeathCaptureState
+        {
+            public object demonWallCaptureGeneration = new object();
+            public Coroutine demonWallCaptureRoutine;
+            public Dungeonator.Dungeon demonWallCaptureWorld;
+            public int demonWallCaptureFloor, demonWallCaptureErrors;
+            public uint demonWallCaptureEpoch;
+            public Guid demonWallCaptureSession;
+            public float demonWallCaptureClock = -1f;
+        }
+
+        private readonly DemonWallDeathCaptureState demonWallDeathCaptureState = new DemonWallDeathCaptureState();
 
         private void InstallDemonWallDeathCapture(Harmony harmony)
         {
@@ -53,9 +58,9 @@ namespace EtgMultiplayer
 
         private bool DemonWallCaptureScopeMatches(Dungeonator.Dungeon world)
         {
-            return object.ReferenceEquals(demonWallCaptureWorld, world)
-                && demonWallCaptureFloor == hostFloorCounter
-                && demonWallCaptureEpoch == sessionEpoch && demonWallCaptureSession == wireSessionId;
+            return object.ReferenceEquals(demonWallDeathCaptureState.demonWallCaptureWorld, world)
+                && demonWallDeathCaptureState.demonWallCaptureFloor == hostFloorCounter
+                && demonWallDeathCaptureState.demonWallCaptureEpoch == sessionEpoch && demonWallDeathCaptureState.demonWallCaptureSession == wireSessionId;
         }
 
         private bool EnsureDemonWallCaptureScope()
@@ -63,17 +68,17 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (!DemonWallCaptureReady(gm))
             {
-                if (!object.ReferenceEquals(demonWallCaptureWorld, null) || demonWallDeathCaptures.Count != 0
-                    || demonWallCaptureRoutine != null) ClearDemonWallDeathCaptures();
+                if (!object.ReferenceEquals(demonWallDeathCaptureState.demonWallCaptureWorld, null) || demonWallDeathCaptures.Count != 0
+                    || demonWallDeathCaptureState.demonWallCaptureRoutine != null) ClearDemonWallDeathCaptures();
                 return false;
             }
             if (!DemonWallCaptureScopeMatches(gm.Dungeon))
             {
                 ClearDemonWallDeathCaptures();
-                demonWallCaptureWorld = gm.Dungeon;
-                demonWallCaptureFloor = hostFloorCounter;
-                demonWallCaptureEpoch = sessionEpoch;
-                demonWallCaptureSession = wireSessionId;
+                demonWallDeathCaptureState.demonWallCaptureWorld = gm.Dungeon;
+                demonWallDeathCaptureState.demonWallCaptureFloor = hostFloorCounter;
+                demonWallDeathCaptureState.demonWallCaptureEpoch = sessionEpoch;
+                demonWallDeathCaptureState.demonWallCaptureSession = wireSessionId;
             }
             return true;
         }
@@ -139,18 +144,18 @@ namespace EtgMultiplayer
 
         private void DemonWallCaptureFailed(Exception error)
         {
-            if (++demonWallCaptureErrors <= 8)
+            if (++demonWallDeathCaptureState.demonWallCaptureErrors <= 8)
                 try { LogBoth("DemonWall death observation failed: " + error); } catch { }
         }
 
         private void TickDemonWallDeathCaptures(bool scopeReady = false)
         {
-            if ((!scopeReady && !EnsureDemonWallCaptureScope()) || demonWallCaptureRoutine != null) return;
+            if ((!scopeReady && !EnsureDemonWallCaptureScope()) || demonWallDeathCaptureState.demonWallCaptureRoutine != null) return;
             foreach (var capture in demonWallDeathCaptures.Values)
                 if (!capture.closed)
                 {
-                    demonWallCaptureRoutine = StartCoroutine(
-                        ObserveDemonWallDeathFrames(demonWallCaptureGeneration));
+                    demonWallDeathCaptureState.demonWallCaptureRoutine = StartCoroutine(
+                        ObserveDemonWallDeathFrames(demonWallDeathCaptureState.demonWallCaptureGeneration));
                     break;
                 }
         }
@@ -161,22 +166,22 @@ namespace EtgMultiplayer
             float sampleAt = 0f;
             try
             {
-                while (object.ReferenceEquals(generation, demonWallCaptureGeneration))
+                while (object.ReferenceEquals(generation, demonWallDeathCaptureState.demonWallCaptureGeneration))
                 {
                     // Observe native animation and depth updates after the frame has run.
                     yield return endOfFrame;
-                    if (!object.ReferenceEquals(generation, demonWallCaptureGeneration)) yield break;
+                    if (!object.ReferenceEquals(generation, demonWallDeathCaptureState.demonWallCaptureGeneration)) yield break;
                     GameManager gm = GameManager.Instance;
                     if (!DemonWallCaptureReady(gm) || !DemonWallCaptureScopeMatches(gm.Dungeon))
                     {
-                        demonWallCaptureRoutine = null;
+                        demonWallDeathCaptureState.demonWallCaptureRoutine = null;
                         ClearDemonWallDeathCaptures();
                         yield break;
                     }
                     float now = Time.unscaledTime;
                     if (float.IsNaN(now) || float.IsInfinity(now) || now < 0f
-                        || now < demonWallCaptureClock || now < sampleAt) continue;
-                    demonWallCaptureClock = now;
+                        || now < demonWallDeathCaptureState.demonWallCaptureClock || now < sampleAt) continue;
+                    demonWallDeathCaptureState.demonWallCaptureClock = now;
                     sampleAt = now + 0.05f;
                     bool live = false;
                     foreach (var capture in demonWallDeathCaptures.Values)
@@ -215,8 +220,8 @@ namespace EtgMultiplayer
             }
             finally
             {
-                if (object.ReferenceEquals(generation, demonWallCaptureGeneration))
-                    demonWallCaptureRoutine = null;
+                if (object.ReferenceEquals(generation, demonWallDeathCaptureState.demonWallCaptureGeneration))
+                    demonWallDeathCaptureState.demonWallCaptureRoutine = null;
             }
         }
 
@@ -246,18 +251,18 @@ namespace EtgMultiplayer
         private void ClearDemonWallDeathCaptures()
         {
             ClearDemonWallDeathSender();
-            Coroutine routine = demonWallCaptureRoutine;
-            demonWallCaptureGeneration = new object();
-            demonWallCaptureRoutine = null;
+            Coroutine routine = demonWallDeathCaptureState.demonWallCaptureRoutine;
+            demonWallDeathCaptureState.demonWallCaptureGeneration = new object();
+            demonWallDeathCaptureState.demonWallCaptureRoutine = null;
             if (routine != null) StopCoroutine(routine);
             foreach (var capture in demonWallDeathCaptures.Values) EndDemonWallDeathCapture(capture);
             demonWallDeathCaptures.Clear();
-            demonWallCaptureWorld = null;
-            demonWallCaptureSession = Guid.Empty;
-            demonWallCaptureEpoch = 0;
-            demonWallCaptureFloor = 0;
-            demonWallCaptureClock = -1f;
-            demonWallCaptureErrors = 0;
+            demonWallDeathCaptureState.demonWallCaptureWorld = null;
+            demonWallDeathCaptureState.demonWallCaptureSession = Guid.Empty;
+            demonWallDeathCaptureState.demonWallCaptureEpoch = 0;
+            demonWallDeathCaptureState.demonWallCaptureFloor = 0;
+            demonWallDeathCaptureState.demonWallCaptureClock = -1f;
+            demonWallDeathCaptureState.demonWallCaptureErrors = 0;
         }
     }
 }

@@ -8,8 +8,8 @@ namespace EtgMultiplayer
     {
         private const byte RecoveryKindNpcHost = 4;
         private const ushort NpcHostJournalFormat = 2;
-        private bool npcHostJournalWriting, npcHostJournalDirty;
-        private float npcHostJournalRetry;
+        private bool npcHostJournalWriting;
+        private readonly EtgMultiplayerNpcJournalRetryCore npcJournalRetry = new EtgMultiplayerNpcJournalRetryCore();
         private int npcHostJournalGeneration;
 
         private sealed class NpcHostJournal
@@ -26,7 +26,7 @@ namespace EtgMultiplayer
         private bool PersistNpcContributionState()
         {
             if (IsClient) return PersistClientRecovery();
-            npcHostJournalDirty = true;
+            npcJournalRetry.MarkDirty();
             npcHostJournalGeneration++;
             return PersistNpcHostJournal();
         }
@@ -78,7 +78,7 @@ namespace EtgMultiplayer
                 }
                 if (!SameNpcHostPayload(previous, payload))
                     WriteRecoveryFile(path, RecoveryKindNpcHost, payload);
-                npcHostJournalDirty = false;
+                npcJournalRetry.MarkSaved();
                 return true;
             }
             catch (Exception error) { ReportNpcInteractionError(error); return false; }
@@ -198,10 +198,7 @@ namespace EtgMultiplayer
 
         private void TickNpcHostJournal(float dt)
         {
-            if (IsClient || !sessionStarted || !npcHostJournalDirty) return;
-            npcHostJournalRetry -= dt;
-            if (npcHostJournalRetry > 0f) return;
-            npcHostJournalRetry = 0.5f;
+            if (IsClient || !sessionStarted || !npcJournalRetry.TryScheduleRetry(dt)) return;
             PersistNpcHostJournal();
         }
     }

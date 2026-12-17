@@ -12,9 +12,11 @@ function Plain($path) {
 Plain $PSCommandPath
 . (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 $index = New-PacketDomainIndex
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 function Unit($name) {
     $leaf = if ($name -eq 'PoseBufferSlot') { "$name.cs" } else { "EtgMultiplayer$name.cs" }
-    $file = Join-Path $repo "src/$leaf"
+    $file = $byLeaf.get_Item($leaf)
     Plain $file
     $file
 }
@@ -160,6 +162,7 @@ namespace EtgMultiplayer {
             public bool checkpointDeflate,playerShotShell,stablePoof;
             public Guid participantId=Guid.NewGuid();
             public byte charIdentity=(byte)PlayableCharacters.Robot,clipIndex,clipFrame,clipFlags;
+            public byte remoteOverrideAnimKind;
             public Vector3 netPos,prevNetPos,lastPos; public Vector2 velocity,remoteGunOffset;
             public RoomFootprint roomFootprint;
             public float lastRx,lastPoseRenderTime,lastPacketTime,poseUpdatedAt,sprLocalX;
@@ -573,26 +576,4 @@ namespace EtgMultiplayer {
 }
 '@
 )
-$fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$work = Join-Path ([IO.Path]::GetTempPath()) ('.r23a-'+[Guid]::NewGuid().ToString('N'))
-$cs = Join-Path $work 'R23A.cs'
-$dll = Join-Path $work 'R23A.dll'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null=New-Item -ItemType Directory -Path $work
-try {
-    Plain $work
-    $env:TEMP=$env:TMP=$work
-    [IO.File]::WriteAllLines($cs,[string[]]$code,[Text.UTF8Encoding]::new($true))
-    & "$fw\csc.exe" /nologo /noconfig /langversion:5 /target:library /utf8output /codepage:65001 /optimize+ '/nowarn:0649,0414,0169,0162' "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$dll" $cs @units
-    if ($LASTEXITCODE -ne 0) {throw "C# 5 compiler exit $LASTEXITCODE"}
-    $asm=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $asm.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)::Run()
-}
-finally {
-    $env:TEMP,$env:TMP=$oldTemp,$oldTmp
-    Plain $work
-    foreach ($file in $cs,$dll) {
-        if ([IO.File]::Exists($file)) { Plain $file; [IO.File]::Delete($file) }
-    }
-    [IO.Directory]::Delete($work)
-}
+Invoke-H2Fixture R23A ($code -join [Environment]::NewLine) $units -Library

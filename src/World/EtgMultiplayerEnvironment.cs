@@ -1103,9 +1103,7 @@ namespace EtgMultiplayer
             ClearNpcTutorial();
             ClearSellPresentation();
             ClearRatTheftState();
-            mirrorShatters.Clear();
-            remoteClientMirrorShatters.Clear();
-            localClientMirrorCursePending.Clear();
+            mirrorShatterCore.Reset();
             cursePotStates.Clear();
             cursePotReportLedgers.Clear();
             torchStates.Clear();

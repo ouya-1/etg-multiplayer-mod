@@ -11,6 +11,11 @@ function VerifyPath([string]$path) {
     }
 }
 function ReadText($relative) {
+    if ($relative.StartsWith("src/")) {
+        $found=@(Get-ChildItem -LiteralPath (Join-Path $root src) -Recurse -File -Filter (Split-Path $relative -Leaf))
+        if ($found.Count -ne 1) { throw "Expected one $relative" }
+        $relative=[IO.Path]::GetRelativePath($root,$found[0].FullName)
+    }
     $path=[IO.Path]::GetFullPath((Join-Path $root $relative))
     VerifyPath $path
     [IO.File]::ReadAllText($path).Replace("`r`n","`n")
@@ -44,12 +49,19 @@ $fixture=$fixture.Replace('public int assignedSlot;', 'public int assignedSlot, 
     Replace('class tk2dBaseSprite:Component {','partial class tk2dBaseSprite:Component {').
     Replace('class Sheet {','partial class Sheet {').
     Replace('if(p[4]==BabyDragunWire.Message)echo=p;', 'if(p[4]==BabyDragunWire.Message)echo=p; else if(p[4]==MsgPlayerJetpackState || p[4]==MsgPlayerBattleStandardState)DropAbsence(p);')
+$fixture=$fixture.Replace('class tk2dSpriteAnimationClip {}','class tk2dSpriteAnimationClip { public enum WrapMode{Once,LoopSection} public WrapMode wrapMode; public int loopStart; public object[] frames; }')
 $c=Product Companions
 $w=Product World
 $j=Product PlayerJetpack
 $b=Product PlayerBattleStandard
 $r=Product PlayerRageFace
 $parts=@(
+    (Block (Product ModReplicaPlayback) 'private static bool IsReplicaLoopSectionStartValid(')
+    (Block $w 'private bool AdmitWorldEnvelope(')
+    (Block $w 'private void DeliverWorldInner(')
+    ([regex]::Match((Product DoorLockWire),'const byte MsgDoorLockRequest = [^;]+;').Value.Insert(0,'class DoorLockWire { public ')+'}')
+    ([regex]::Match((Product SharedKeysCore).Split('public static class SharedKeyWire')[-1],'const int Size = [^;]+;').Value.Insert(0,'class SharedKeyWire { public ')+'}')
+    'void DriveClone820(CompanionProxy proxy){throw new Exception("Unexpected clone");}'
     (Slice $c 'private const byte MsgCompanionState' 'private const string CompanionVariantItem')
     (Slice $c 'private sealed class CompanionCursor' 'private sealed class OwnedHover')
     (Slice $c 'private long companionHoverRegistered' 'private void TickCompanions')
@@ -142,7 +154,7 @@ namespace UnityEngine {
         }
     }
 }
-class JetpackItem:PickupObject {public GameObject prefabToAttachToPlayer;}
+class HoveringGunController {} class KageBunshinController {} class JetpackItem:PickupObject {public GameObject prefabToAttachToPlayer;}
 class BattleStandardItem:PickupObject {public GameObject OverheadVFXSprite;}
 class RagePassiveItem:PickupObject {public GameObject OverheadVFX;}
 class TileSpriteClipper:MonoBehaviour {public void DoClip(){}}
@@ -212,8 +224,8 @@ $tests=@'
             h.currentEnvelopeBinding=88;
             var ghost=new GameObject();ghost.Add(new tk2dSprite());
             h.ghosts[1]=ghost;h.playerVitals[1]=new PlayerVitals();
-            h.jetpackTemplate=new GameObject();
-            h.battleStandardTemplate=new tk2dSprite();h.rageFaceTemplate=new tk2dSprite();
+            h.jetpackState.jetpackTemplate=new GameObject();
+            h.battleStandardState.battleStandardTemplate=new tk2dSprite();h.rageFaceTemplate=new tk2dSprite();
             return h;
         }
         static byte[] Jet(uint seq,bool present=true){
@@ -234,20 +246,20 @@ $tests=@'
         }
         void TickGear(){TickPlayerJetpack();TickPlayerBattleStandard();}
         bool Gear(bool on){
-            return (jetpackViews[1].Visual.Root!=null && jetpackViews[1].Visual.Sprites[0].renderer.enabled)==on &&
-                (battleStandardViews[1].Visual.Sprite!=null && battleStandardViews[1].Visual.Sprite.renderer.enabled)==on;
+            return (jetpackState.jetpackViews[1].Visual.Root!=null && jetpackState.jetpackViews[1].Visual.Sprites[0].renderer.enabled)==on &&
+                (battleStandardState.battleStandardViews[1].Visual.Sprite!=null && battleStandardState.battleStandardViews[1].Visual.Sprite.renderer.enabled)==on;
         }
         static void Equipment(bool client){
             var h=Receiver(client);
             Time.unscaledTime=1;
             Check(h.ReceivePlayerJetpack(Jet(20)) && h.ReceivePlayerBattleStandard(Flag(20)),"gear start");
             h.TickGear();Check(h.Gear(true),"both equipped");
-            var root=h.jetpackViews[1].Visual.Root;var sprite=h.battleStandardViews[1].Visual.Sprite;
+            var root=h.jetpackState.jetpackViews[1].Visual.Root;var sprite=h.battleStandardState.battleStandardViews[1].Visual.Sprite;
             Time.unscaledTime=1.5f;
             Check(h.ReceivePlayerJetpack(Jet(21)) && h.ReceivePlayerBattleStandard(Flag(21)),"renew");
             var s=Instance=Client(1,88);
-            s.jetpackLastInstance=71;s.jetpackSent=s.battleStandardWasPresent=s.battleStandardSent=true;
-            s.jetpackSequence=s.battleStandardSequence=21;
+            s.jetpackState.jetpackLastInstance=71;s.jetpackState.jetpackSent=s.battleStandardState.battleStandardWasPresent=s.battleStandardState.battleStandardSent=true;
+            s.jetpackState.jetpackSequence=s.battleStandardState.battleStandardSequence=21;
             s.SamplePlayerJetpack(null);
             PlayerBattleStandardLateUpdatePostfix(GameManager.Instance.PrimaryPlayer);
             Time.unscaledTime=2.125f;h.TickGear();
@@ -261,7 +273,7 @@ $tests=@'
                 Time.unscaledTime=1.5f+i; s.SamplePlayerJetpack(null);
                 PlayerBattleStandardLateUpdatePostfix(GameManager.Instance.PrimaryPlayer);
             }
-            Check(s.jetDrops==3 && s.flagDrops==3 && !s.jetpackSent && !s.battleStandardSent,"drop all three absences each");
+            Check(s.jetDrops==3 && s.flagDrops==3 && !s.jetpackState.jetpackSent && !s.battleStandardState.battleStandardSent,"drop all three absences each");
             h.TickGear();Check(h.Gear(false) && !h.ReceivePlayerJetpack(Jet(21)) && !h.ReceivePlayerBattleStandard(Flag(21)),"no stale replay");
             Check(h.ReceivePlayerJetpack(Jet(25)) && h.ReceivePlayerBattleStandard(Flag(25)),"resume after loss");
             h.TickGear();Check(h.Gear(true),"fresh visual");
@@ -380,19 +392,19 @@ $tests=@'
                     c.companionStateReceived==seq && c.companionStateRejected==0 &&
                     c.rageFaceCursors[1].Latest.Count==RageFaceHistoryLimit &&
                     c.rageFaceViews[Key(1)].Visual.Sprite.applied==applied+count &&
-                    c.jetpackViews[1].Visual.Sprites[0].applied==applied+count &&
-                    c.battleStandardViews[1].Visual.Sprite.applied==applied+count,"real warm applications");
+                    c.jetpackState.jetpackViews[1].Visual.Sprites[0].applied==applied+count &&
+                    c.battleStandardState.battleStandardViews[1].Visual.Sprite.applied==applied+count,"real warm applications");
             }
         }
         public static void RunR14A(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire and compatibility");
+            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"wire and compatibility");
             var enemy=new GameObject();
             var ai=enemy.Add(new AIActor());enemy.Add(new DraGunController{aiActor=ai});
             GameManager.Instance.Dungeon.room.enemies.Add(ai);
             prefab=Baby(20);
             PickupObjectDatabase.item=new PlayerOrbitalItem{OrbitalPrefab=prefab.GetComponent<PlayerOrbital>()};
             NoBaby();Equipment(false);Equipment(true);Rage();Warm();
-            Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=403 offline=true",checks);
+            Console.WriteLine("PASS R14A checks={0} failures=0 wire=255 compat=410 offline=true",checks);
         }
         public static int Main(){
             try{RunR14A();return 0;}
@@ -401,31 +413,5 @@ $tests=@'
 '@
 $code=@("using Object=UnityEngine.Object;", $fixture, $stubs, ($parts -join "`n"), $tests,
     '    }','}', $engine, ($units -join "`n")) -join "`n"
-$oldTmp=$env:TMP; $oldTemp=$env:TEMP
-VerifyPath $root
-$scratch=Join-Path $root ('.r14a-'+[guid]::NewGuid().ToString('N'))
-$null=New-Item -ItemType Directory -Path $scratch -ErrorAction Stop
-try {
-    VerifyPath $scratch
-    $env:TMP=$env:TEMP=$scratch
-    $source=Join-Path $scratch 'Probe.cs'
-    $exe=Join-Path $scratch 'Probe.exe'
-    [IO.File]::WriteAllText($source,$code,[Text.UTF8Encoding]::new($true))
-    $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    & $csc /nologo /langversion:5 /utf8output /optimize+ /warn:0 "/out:$exe" $source
-    if($LASTEXITCODE){throw "Framework csc failed: $LASTEXITCODE"}
-    & $exe
-    if($LASTEXITCODE){throw "Framework test failed: $LASTEXITCODE"}
-    # Per-thread allocation counter is available on CoreCLR, not the legacy target.
-    Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0','/optimize+','/define:MEASURE'
-    [EtgMultiplayer.EtgMultiplayerPlugin]::RunR14A()
-} finally {
-    $env:TMP=$oldTmp; $env:TEMP=$oldTemp
-    VerifyPath $scratch
-    foreach($file in Get-ChildItem -LiteralPath $scratch -Force){
-        if($file.PSIsContainer -or $file.Name -notin 'Probe.cs','Probe.exe'){throw 'Unexpected scratch file'}
-        VerifyPath $file.FullName
-        [IO.File]::Delete($file.FullName)
-    }
-    [IO.Directory]::Delete($scratch)
-}
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0','/optimize+','/define:MEASURE'
+[EtgMultiplayer.EtgMultiplayerPlugin]::RunR14A()

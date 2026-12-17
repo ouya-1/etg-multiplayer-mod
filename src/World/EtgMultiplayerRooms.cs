@@ -419,9 +419,7 @@ namespace EtgMultiplayer
             {
                 if (plugin == null || !plugin.RoomVisibilityDiagnosticsEnabled) return;
                 string target = original == null ? "unknown" : original.Name;
-                if (target == "PlayerExit") plugin.roomVisSuppressedOnPlayerExit++;
-                else if (target == "OnBecameInvisible") plugin.roomVisSuppressedOnInvisible++;
-                else plugin.roomVisSuppressedUnknownTarget++;
+                plugin.roomVisCounters.NoteSuppression(target);
                 EtgMultiplayerPlugin.TryRecordRoomVisibility(plugin, "suppressed",
                     "on=" + target + " room=" + SafeRoomName(room) + " peerSlot=" + peerSlot);
             }
@@ -438,7 +436,7 @@ namespace EtgMultiplayer
                 // （HandleRoomProcessing 的 59 个调用点里 0 次调用它）。
                 if (__result && plugin.RoomVisibilityDiagnosticsEnabled)
                 {
-                    plugin.roomVisOccupancyForced++;
+                    plugin.roomVisCounters.NoteForcedOccupancy();
                     EtgMultiplayerPlugin.TryRecordRoomVisibility(plugin, "occupancy-forced",
                         "room=" + SafeRoomName(room) + " src=occupiedNetworkRooms");
                 }

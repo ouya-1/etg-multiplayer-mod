@@ -1,0 +1,239 @@
+# Track M2: freeze all non-mirror behavior, then exercise the actual hooks with fake game objects.
+#requires -Version 7.3
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$baseline = 'f505da0861d0af20e9aeeed68338c4055c9d6a3a'
+$items = 'src/Gameplay/ItemsAndOther/EtgMultiplayerMirrorShatter'
+$corePath = Join-Path $root ($items + 'Core.cs')
+$paths = @("$items.cs", 'src/World/EtgMultiplayerEnvMechanisms.cs', 'src/World/EtgMultiplayerEnvironment.cs')
+$storage = 'mirrorShatters','remoteClientMirrorShatters','localClientMirrorCursePending'
+$owner = 'private readonly EtgMultiplayerMirrorShatterCore mirrorShatterCore = new EtgMultiplayerMirrorShatterCore();'
+$declarations = foreach ($name in $storage) { "private readonly HashSet<MirrorController> $name = new HashSet<MirrorController>();" }
+
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+$parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function Read-Class($text, $name) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse)
+    $errors = @($tree.GetDiagnostics() | Where-Object Severity -eq Error)
+    if ($errors.Count) { throw ($errors -join '; ') }
+    $types = @($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.Text -ceq $name })
+    if ($types.Count -ne 1) { throw "Expected one $name" }
+    $types[0]
+}
+function Count-Fields($type) {
+    $count = 0
+    foreach ($m in $type.Members) {
+        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $m.Modifiers.ToString() -notmatch '\b(static|const)\b') {
+            $count += $m.Declaration.Variables.Count
+        }
+    }
+    $count
+}
+$core = [IO.File]::ReadAllText($corePath)
+$type = Read-Class $core 'EtgMultiplayerMirrorShatterCore'
+if ($type.Modifiers.ToString() -cne 'internal sealed' -or (Count-Fields $type) -ne 3) { throw 'Wrong core layout' }
+$sets = foreach ($m in $type.Members) {
+    if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $m.ToString() }
+    elseif ($m -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or $m.ReturnType.ToString() -cnotin 'bool','void') {
+        throw "Unexpected mutable API: $m"
+    }
+}
+if (($sets -join '|') -cne ($declarations -join '|')) { throw 'Changed storage or comparer' }
+foreach ($f in Get-ChildItem (Join-Path $root 'src') -File -Recurse -Filter '*.cs') {
+    if ($f.FullName -eq $corePath) { continue }
+    $s = [IO.File]::ReadAllText($f.FullName)
+    if ($s -cnotmatch 'mirrorShatters|remoteClientMirrorShatters|localClientMirrorCursePending|\\[uU]') { continue }
+    $t = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s, $parse)
+    foreach ($token in $t.GetRoot().DescendantTokens()) {
+        if ($token.ValueText -cin $storage) { throw "External storage reference in $f : $token" }
+    }
+}
+
+# Reverse only the eight commands and owner declaration. Everything else, including
+# role short circuits, ACK, catch block, coroutines and cleanup order must be identical.
+$restore = [ordered]@{
+    'mirrorShatterCore.RegisterFactory' = 'mirrorShatters.Add'
+    'mirrorShatterCore.TryConsumeRemoteInteraction' = 'remoteClientMirrorShatters.Remove'
+    'mirrorShatterCore.TryRegisterBreak' = 'mirrorShatters.Add'
+    'mirrorShatterCore.TryConsumeClientCurse' = 'localClientMirrorCursePending.Remove'
+    'mirrorShatterCore.RegisterClientRequest' = 'localClientMirrorCursePending.Add'
+    'mirrorShatterCore.MarkRemoteInteraction' = 'remoteClientMirrorShatters.Add'
+    'mirrorShatterCore.RollbackRemoteInteraction' = 'remoteClientMirrorShatters.Remove'
+    'mirrorShatterCore.Reset();' = (($storage | ForEach-Object { "$_.Clear();" }) -join ([char]10 + '            '))
+}
+$restore[$owner] = $declarations -join ([char]10 + '        ')
+$before = $after = $sites = 0
+$hooks = foreach ($path in $paths) {
+    $old = (git --no-optional-locks -C $root show "$($baseline):$path") -join [char]10
+    if ($LASTEXITCODE) { throw "Missing baseline: $path" }
+    $s = [IO.File]::ReadAllText((Join-Path $root $path)).Replace([string][char]13, '').TrimEnd()
+    $plugin = Read-Class $s 'EtgMultiplayerPlugin'
+    $before += Count-Fields (Read-Class $old 'EtgMultiplayerPlugin')
+    $after += Count-Fields $plugin
+    foreach ($key in $restore.Keys) {
+        if ($s.Contains($key)) { $sites++; $s = $s.Replace($key, $restore[$key]) }
+    }
+    if ($path -eq $paths[0]) { $old = $old.Replace('using System.Collections.Generic;' + [char]10, '') }
+    if ($s -cne $old.TrimEnd()) { throw "Unexpected change in $path" }
+    foreach ($m in $plugin.Members) {
+        if ($m.Identifier.Text -cin 'MirrorShatterFactoryPrefix','MirrorShatterBreakPostfix','ClientMirrorInteractPrefix','ApplyMirrorInteractTrapPrefix') { $m.ToString() }
+    }
+}
+if ($before -ne 8 -or $after -ne 6 -or $sites -ne 9 -or $hooks.Count -ne 4) { throw "M2 inventory: $before -> $after sites=$sites hooks=$($hooks.Count)" }
+
+# Fake native callbacks are synchronous so the interaction can re-enter the real factory.
+$fixture = @'
+using System;
+using System.Collections;
+using System.Reflection;
+'@ + [char]10 + $core + [char]10 + @'
+namespace EtgMultiplayer {
+class Component {}
+class Vector2 {
+    public float x = 0, y = 0;
+    public float sqrMagnitude = 0;
+    public static Vector2 operator -(Vector2 a, Vector2 b) { return a; }
+}
+class Transform { public Vector2 position = new Vector2(); }
+class RoomHandler {
+    public int count;
+    public void DeregisterInteractable(MirrorController m) { count++; }
+    public bool IsRegistered(MirrorController m) { return true; }
+}
+class MirrorController : Component {
+    public Component ChestSprite = new Component();
+    public Transform transform = new Transform();
+    public RoomHandler room = new RoomHandler();
+    public float CURSE_EXPOSED = 2;
+    public Action callback;
+    public int plays;
+    public void StartCoroutine(IEnumerator e) { plays++; }
+    public RoomHandler GetAbsoluteParentRoom() { return room; }
+    public void Interact(PlayerController p) { callback(); }
+}
+class MinorBreakable {
+    public bool IsBroken = true;
+    public MirrorController mirror;
+    public T GetComponentInParent<T>() where T:class { return mirror as T; }
+}
+class PlayerStats {
+    public enum StatType { Curse }
+    public int count;
+    public void RecalculateStats(PlayerController p) { count++; }
+}
+class StatModifier {
+    public enum ModifyMethod { ADDITIVE }
+    public PlayerStats.StatType statToBoost;
+    public float amount;
+    public ModifyMethod modifyType;
+}
+class PlayerController {
+    public PlayerStats stats = new PlayerStats();
+    public List<StatModifier> ownerlessStatModifiers = new List<StatModifier>();
+}
+class GameManager {
+    public static bool HasInstance = true;
+    public static GameManager Instance = new GameManager();
+    public PlayerController PrimaryPlayer = new PlayerController();
+    public GameManager Dungeon = null;
+    public object data = null;
+}
+class PeerHandle {}
+class EtgMultiplayerPlugin {
+    static EtgMultiplayerPlugin Instance = new EtgMultiplayerPlugin();
+    bool IsClient, sessionStarted = true, hosting = true;
+    bool replayingEnvironment = false;
+    EtgMultiplayerPlugin environmentState { get { return this; } }
+    const byte EnvironmentChest=1, MirrorInteractTrapAction=0xBA, EnvironmentAckUnknown=2, EnvironmentAckApplied=3;
+    static MethodInfo MasteryMirrorStartMethod = null;
+    static MirrorController target;
+    static T[] HiddenFloorCandidates<T>() { return (T[])(object)new MirrorController[] { target }; }
+    static bool IsFinite(float f) { return true; }
+    static int EnvironmentId(byte kind, Component obj) { return 42; }
+    static object ResolveHiddenFloorRoom(MirrorController m, GameManager d) { return null; }
+    void WakeHiddenFloorRoom(object o, Transform t) {}
+    static IEnumerator HandleRemoteClientMirrorShatter(MirrorController m, bool skip) { yield break; }
+    static IEnumerator ReplayMirrorShatter(MirrorController m, MinorBreakable b) { yield break; }
+    int acks, sends, errors;
+    void LogBoth(string s) { errors++; }
+    void SendEnvironmentAck(PeerHandle p, byte status, uint txn, int id, float value) {
+        Check(status == EnvironmentAckApplied && txn == 10 && id == 42, "ACK");
+        acks++;
+    }
+    void SendCustomEnvironmentTrapRequest(int id, Vector2 v, byte action) { sends++; }
+'@ + [char]10 + $owner + [char]10 + ($hooks -join [char]10) + [char]10 + @'
+    static int checks;
+    static void Check(bool ok, string label) {
+        checks++;
+        if (!ok) throw new Exception(label);
+    }
+    static bool RemoteFactory(MirrorController m) {
+        IEnumerator e = null;
+        bool native = MirrorShatterFactoryPrefix(m, false, ref e);
+        Check(native == (e == null), "factory replacement");
+        return !native;
+    }
+    static void Break(MirrorController m) {
+        MirrorShatterBreakPostfix(new MinorBreakable { mirror=m });
+    }
+    static void Apply(MirrorController m, Action callback) {
+        target = m;
+        m.callback = callback;
+        int before = Instance.acks;
+        Check(!ApplyMirrorInteractTrapPrefix(Instance,42,1,MirrorInteractTrapAction,new Vector2(),10,null)
+            && Instance.acks == before+1, "applied once");
+    }
+    public static int Run() {
+        EtgMultiplayerPlugin p = Instance;
+        EtgMultiplayerMirrorShatterCore core = p.mirrorShatterCore;
+        MirrorController a = new MirrorController(), b = new MirrorController();
+        PlayerController player = GameManager.Instance.PrimaryPlayer;
+        bool claimed = false;
+        Apply(a, delegate { claimed = RemoteFactory(a); });
+        Check(claimed && !RemoteFactory(a) && p.errors == 0, "synchronous reentry");
+        Break(a);
+        Check(a.plays == 0 && a.room.count == 0, "factory before break");
+        Apply(b, delegate { throw new InvalidOperationException(); });
+        Check(p.errors == 1 && !core.TryConsumeRemoteInteraction(b), "rollback");
+        Break(b); Break(b);
+        Check(b.plays == 1 && b.room.count == 1, "first break only");
+        Apply(b, delegate {});
+        Check(RemoteFactory(b) && !RemoteFactory(b), "break before factory");
+
+        core.Reset();
+        p.IsClient = true;
+        Check(!ClientMirrorInteractPrefix(a,player) && !ClientMirrorInteractPrefix(a,player)
+            && p.sends == 2, "duplicate requests");
+        Break(b);
+        Check(player.stats.count == 0, "other mirror untouched");
+        Break(a); Break(a);
+        Check(player.stats.count == 1 && player.ownerlessStatModifiers.Count == 1
+            && player.ownerlessStatModifiers[0].amount == a.CURSE_EXPOSED
+            && !core.TryConsumeClientCurse(a), "single curse");
+        ClientMirrorInteractPrefix(a,player);
+        Break(a);
+        Check(core.TryConsumeClientCurse(a), "duplicate break does not consume");
+        core.Reset();
+        core.MarkRemoteInteraction(a);
+        ClientMirrorInteractPrefix(a,player);
+        Check(!RemoteFactory(a), "client ignores remote mark");
+        Break(a);
+        Check(player.stats.count == 1 && core.TryConsumeClientCurse(a), "factory suppresses client break");
+        p.IsClient = false;
+        Check(RemoteFactory(a), "client did not consume host mark");
+        core.RegisterClientRequest(b);
+        Break(b);
+        Check(core.TryConsumeClientCurse(b) && player.stats.count == 1, "host ignores local pending");
+        core.RegisterClientRequest(a);
+        core.MarkRemoteInteraction(b);
+        core.Reset(); core.Reset();
+        Check(!core.TryConsumeClientCurse(a) && !core.TryConsumeRemoteInteraction(b)
+            && core.TryRegisterBreak(a) && core.TryRegisterBreak(b), "floor reset");
+        return checks;
+    }
+}
+}
+'@
+$types = Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5' -PassThru
+$checks = ($types | Where-Object Name -eq EtgMultiplayerPlugin).GetMethod('Run').Invoke($null,$null)
+"PASS M2 C#5: checks=$checks hooks=4 externalStorageRefs=0 directFields=$before->$after"

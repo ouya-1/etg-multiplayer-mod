@@ -82,13 +82,18 @@ namespace EtgMultiplayer
             public tk2dBaseSprite[] copyShadows;
         }
 
-        private readonly Dictionary<int, SpectrePhaseBroadcast> spectrePhaseLedger =
-            new Dictionary<int, SpectrePhaseBroadcast>();
-        private readonly Dictionary<int, SpectreTeleportBehavior> spectreBehaviors =
-            new Dictionary<int, SpectreTeleportBehavior>();
+        private sealed class SpectreState
+        {
+            internal readonly Dictionary<int, SpectrePhaseBroadcast> spectrePhaseLedger =
+                new Dictionary<int, SpectrePhaseBroadcast>();
+            internal readonly Dictionary<int, SpectreTeleportBehavior> spectreBehaviors =
+                new Dictionary<int, SpectreTeleportBehavior>();
+            internal float spectrePollTimer;
+        }
+
+        private readonly SpectreState spectreState = new SpectreState();
         private readonly Dictionary<int, ClientSpectreView> clientSpectreViews =
             new Dictionary<int, ClientSpectreView>();
-        private float spectrePollTimer;
         private long spectrePhasesReceived, spectreHauntPhasesReceived;
 
         // The teleport behavior is not a component: it lives inside the
@@ -129,20 +134,20 @@ namespace EtgMultiplayer
 
         private void TickSpectreHost(float dt)
         {
-            spectrePollTimer -= dt;
-            if (spectrePollTimer > 0f) return;
-            spectrePollTimer = 0.1f;
+            spectreState.spectrePollTimer -= dt;
+            if (spectreState.spectrePollTimer > 0f) return;
+            spectreState.spectrePollTimer = 0.1f;
 
             foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
             {
                 AIActor actor = kv.Value.actor;
                 if (actor == null) continue;
                 SpectreTeleportBehavior behavior;
-                if (!spectreBehaviors.TryGetValue(kv.Key, out behavior))
+                if (!spectreState.spectreBehaviors.TryGetValue(kv.Key, out behavior))
                 {
                     try { behavior = FindSpectreBehavior(actor); }
                     catch { behavior = null; }
-                    spectreBehaviors[kv.Key] = behavior;  // cache the negative too
+                    spectreState.spectreBehaviors[kv.Key] = behavior;  // cache the negative too
                 }
                 if (behavior == null || SpectreStateField == null || SpectreAngleField == null) continue;
 
@@ -157,10 +162,10 @@ namespace EtgMultiplayer
                 if (count > 16) count = 16;
 
                 SpectrePhaseBroadcast entry;
-                spectrePhaseLedger.TryGetValue(kv.Key, out entry);
+                spectreState.spectrePhaseLedger.TryGetValue(kv.Key, out entry);
                 if (entry != null && entry.phase == (byte)state && Mathf.Abs(entry.angle - angle) < 0.01f)
                     continue;
-                spectrePhaseLedger[kv.Key] = new SpectrePhaseBroadcast
+                spectreState.spectrePhaseLedger[kv.Key] = new SpectrePhaseBroadcast
                 {
                     phase = (byte)state,
                     angle = angle,
@@ -171,7 +176,7 @@ namespace EtgMultiplayer
             }
 
             List<int> drop = null;
-            foreach (KeyValuePair<int, SpectrePhaseBroadcast> kv in spectrePhaseLedger)
+            foreach (KeyValuePair<int, SpectrePhaseBroadcast> kv in spectreState.spectrePhaseLedger)
             {
                 // Dead/removed enemies stop broadcasting; the client destroys
                 // the dummy through the regular enemy-removal path.
@@ -195,8 +200,8 @@ namespace EtgMultiplayer
             if (drop != null)
                 for (int i = 0; i < drop.Count; i++)
                 {
-                    spectrePhaseLedger.Remove(drop[i]);
-                    spectreBehaviors.Remove(drop[i]);
+                    spectreState.spectrePhaseLedger.Remove(drop[i]);
+                    spectreState.spectreBehaviors.Remove(drop[i]);
                 }
         }
 
@@ -488,15 +493,15 @@ namespace EtgMultiplayer
 
         private void ClearSpectreState()
         {
-            spectrePhaseLedger.Clear();
-            spectreBehaviors.Clear();
+            spectreState.spectrePhaseLedger.Clear();
+            spectreState.spectreBehaviors.Clear();
             clientSpectreViews.Clear();
         }
 
         private void RemoveSpectreView(int id)
         {
-            spectrePhaseLedger.Remove(id);
-            spectreBehaviors.Remove(id);
+            spectreState.spectrePhaseLedger.Remove(id);
+            spectreState.spectreBehaviors.Remove(id);
             clientSpectreViews.Remove(id);
         }
     }

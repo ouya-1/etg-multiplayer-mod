@@ -29,11 +29,21 @@ $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     })
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
+    $projected = @($direct.Declaration.Variables).Count
+    if ($name -eq 'RatBossRooms') {
+        $cache = $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'RatRoomCacheState' }
+        $ref = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'RatRoomCacheState' })
+        $fields = @($cache.Members.Declaration.Variables).Count
+        if ($fields -ne 19 -or $ref.Count -ne 1 -or $projected -ne 3 -or
+            $ref[0].Declaration.Variables[0].Identifier.ValueText -cne 'ratRoomCacheState' -or
+            $owner[0].Declaration.Variables[0].Identifier.ValueText -cne 'ratBossRoomsState') { throw 'N2 rat projection' }
+        $projected += $fields - $ref.Count
+    }
     if ($box.Modifiers.ToString() -cne 'private sealed' -or $owner.Count -ne 1 -or
         $owner[0].Modifiers.ToString() -cne 'private readonly' -or
         $owner[0].Declaration.Variables[0].Initializer.Value.ToString() -cne "new $kind()" -or
         @($box.Members.Declaration.Variables).Count -ne $moved -or
-        @($direct.Declaration.Variables).Count -ne ($before - $moved + 1)) {
+        $projected -ne ($before - $moved + 1)) {
         throw "Invalid state extraction: $name"
     }
     $box.ToString()
@@ -139,4 +149,4 @@ $($members -join [Environment]::NewLine)
 "@
 Add-Type -TypeDefinition ("using Vector3 = System.Int32; using Color = System.Int32;" + $fixture) -CompilerOptions '/langversion:5','/warn:0'
 [I1Fixture]::new().Check()
-'PASS I1: 10 boxes, 402 -> 242 direct fields (-160); scratch, cache, retirement, dialogue, camera restore/yield and repeat cleanup (C#5, in memory)'
+'PASS I1: 10 boxes, 402 -> 242 projected direct fields (-160); scratch, cache, retirement, dialogue, camera restore/yield and repeat cleanup (C#5, in memory)'

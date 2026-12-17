@@ -1,3 +1,4 @@
+#requires -Version 7.0
 # Offline C# 5: production receipt/seat handlers, audio transport, delivery and playback.
 # Unity, Wwise, world dispatch, inventory creation, unrelated session services and sockets are stand-ins.
 $ErrorActionPreference = 'Stop'
@@ -10,8 +11,10 @@ for ($dir = [IO.DirectoryInfo]$root; $dir; $dir = $dir.Parent) { Plain $dir.Full
 Plain $PSScriptRoot
 Plain $PSCommandPath
 Plain (Join-Path $root 'src')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Source([string]$name) {
-    $file = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $file = $byLeaf.get_Item("EtgMultiplayer$name.cs")
     Plain $file
     $file
 }
@@ -142,7 +145,9 @@ $cs += Member HeartStorageDrops 'private static bool IsHeartStorageDrop('
 $cs += Part PickupState 'private const int MaxPickupStateBytes' 'private static readonly FieldInfo'
 $cs += Member PickupState 'private sealed class PickupState'
 $cs += Part PickupState 'private static int PickupStateEncodedSize(' '// Rebuilds a duct-taped volley'
-$cs += Part Pickups 'private const byte MsgPickupDrop =' 'private struct PickupWait'
+# Keep SharedKeyChimeClaim and NetPickup; the two chime actions aren't on the receipt path.
+$cs += Part Pickups 'private const byte MsgPickupDrop =' 'private void RememberSharedKeyChimeClaim('
+$cs += Part Pickups 'private sealed class NetPickup' 'private struct PickupWait'
 $cs += Part Pickups 'private readonly Dictionary<int, NetPickup> netPickupsById' 'private readonly Dictionary<int, byte[]> pendingPickupSpawns'
 $cs += Part Pickups '[System.Runtime.InteropServices.StructLayout(' 'public static void DirectPrefabGrantPrefix('
 foreach ($sig in 'private void SendPendingDrop(', 'private void HandlePickupDrop(', 'private void SendPickupDropReceipt(',
@@ -611,27 +616,4 @@ $cs += @'
     }
 }
 '@
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-$out = Join-Path $root ('.r24a-' + [Guid]::NewGuid().ToString('N'))
-$code = Join-Path $out 'Probe.cs'
-$exe = Join-Path $out 'Probe.exe'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $out
-try {
-    Plain $out
-    $env:TEMP = $env:TMP = $out
-    [IO.File]::WriteAllText($code,$cs)
-    & $csc /nologo /noconfig /langversion:5 /optimize+ /codepage:65001 /utf8output /nowarn:0649,0414,0169 "/out:$exe" "/r:$(Split-Path -Parent $csc)\System.dll" "/r:$(Split-Path -Parent $csc)\System.Core.dll" $code @files
-    if ($LASTEXITCODE -ne 0) { throw "C# 5 compile failed ($LASTEXITCODE)" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE -ne 0) { throw "R24A failed ($LASTEXITCODE)" }
-} finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    Plain $out
-    foreach ($file in $exe,$code) {
-        if (Test-Path -LiteralPath $file) { Plain $file; [IO.File]::Delete($file) }
-    }
-    [IO.Directory]::Delete($out)
-}
+Invoke-H2Fixture R24A $cs $files

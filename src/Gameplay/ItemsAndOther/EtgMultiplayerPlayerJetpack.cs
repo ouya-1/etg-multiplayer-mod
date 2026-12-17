@@ -11,13 +11,20 @@ namespace EtgMultiplayer
         private static readonly FieldInfo jetpackInstanceField = AccessTools.Field(typeof(JetpackItem), "instanceJetpack");
         private const byte MsgPlayerJetpackState = PlayerJetpackWire.Message;
         private const float PlayerJetpackLeaseSeconds = 0.75f;
-        private uint jetpackSequence, jetpackLastInstance;
-        private float jetpackNextSample;
-        private bool jetpackSent;
-        private int jetpackAbsentRepeats;
-        private GameObject jetpackSourceRoot, jetpackTemplate;
-        private tk2dSprite[] jetpackSourceSprites;
-        private tk2dSpriteAnimator[] jetpackSourceAnimators;
+
+        private sealed class JetpackState
+        {
+            internal uint jetpackSequence, jetpackLastInstance;
+            internal float jetpackNextSample;
+            internal bool jetpackSent;
+            internal int jetpackAbsentRepeats;
+            internal GameObject jetpackSourceRoot, jetpackTemplate;
+            internal tk2dSprite[] jetpackSourceSprites;
+            internal tk2dSpriteAnimator[] jetpackSourceAnimators;
+            internal readonly JetpackView[] jetpackViews = new JetpackView[MaxPeers + 1];
+        }
+
+        private readonly JetpackState jetpackState = new JetpackState();
 
         private sealed class JetpackView
         {
@@ -26,8 +33,6 @@ namespace EtgMultiplayer
             internal PlayerJetpackWire.Frame Frame;
             internal readonly PlayerJetpackVisual Visual = new PlayerJetpackVisual();
         }
-
-        private readonly JetpackView[] jetpackViews = new JetpackView[MaxPeers + 1];
 
         private void InstallPlayerJetpackHooks(Harmony harmony)
         {
@@ -59,31 +64,31 @@ namespace EtgMultiplayer
         private void SamplePlayerJetpack(PlayerController owner)
         {
             JetpackItem activeJetpack = owner != null ? FindActiveJetpack(owner) : null;
-            if (activeJetpack == null && !jetpackSent) return;
+            if (activeJetpack == null && !jetpackState.jetpackSent) return;
             float now = Time.unscaledTime;
-            if ((activeJetpack != null) == (jetpackLastInstance != 0) && now < jetpackNextSample) return;
+            if ((activeJetpack != null) == (jetpackState.jetpackLastInstance != 0) && now < jetpackState.jetpackNextSample) return;
             PlayerJetpackWire.Frame frame = activeJetpack != null
                 ? CapturePlayerJetpack(owner, activeJetpack) : new PlayerJetpackWire.Frame();
-            if (frame.Instance == 0 && !jetpackSent) return;
-            if (frame.Instance == jetpackLastInstance && now < jetpackNextSample) return;
-            bool wasPresent = jetpackLastInstance != 0;
-            jetpackLastInstance = frame.Instance;
+            if (frame.Instance == 0 && !jetpackState.jetpackSent) return;
+            if (frame.Instance == jetpackState.jetpackLastInstance && now < jetpackState.jetpackNextSample) return;
+            bool wasPresent = jetpackState.jetpackLastInstance != 0;
+            jetpackState.jetpackLastInstance = frame.Instance;
             if (frame.Instance != 0)
             {
-                jetpackSent = true;
-                jetpackAbsentRepeats = 0;
-                jetpackNextSample = now + ProjectileSnapshotInterval;
+                jetpackState.jetpackSent = true;
+                jetpackState.jetpackAbsentRepeats = 0;
+                jetpackState.jetpackNextSample = now + ProjectileSnapshotInterval;
             }
             else
             {
-                if (wasPresent || jetpackAbsentRepeats <= 0)
-                    jetpackAbsentRepeats = 3;
-                jetpackAbsentRepeats--;
-                jetpackSent = jetpackAbsentRepeats > 0;
-                jetpackNextSample = now + GameplayHeartbeatInterval;
+                if (wasPresent || jetpackState.jetpackAbsentRepeats <= 0)
+                    jetpackState.jetpackAbsentRepeats = 3;
+                jetpackState.jetpackAbsentRepeats--;
+                jetpackState.jetpackSent = jetpackState.jetpackAbsentRepeats > 0;
+                jetpackState.jetpackNextSample = now + GameplayHeartbeatInterval;
             }
             frame.Slot = IsClient ? mySlot : (byte)0;
-            frame.Sequence = ++jetpackSequence;
+            frame.Sequence = ++jetpackState.jetpackSequence;
             frame.SourceTick = unchecked((uint)Environment.TickCount);
             byte[] packet = PlayerJetpackWire.Encode(frame, ProtocolRevision);
             if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
@@ -106,27 +111,27 @@ namespace EtgMultiplayer
             GameObject root = item != null ? (GameObject)jetpackInstanceField.GetValue(item) : null;
             if (root == null)
             {
-                jetpackSourceRoot = null;
-                jetpackSourceSprites = null;
-                jetpackSourceAnimators = null;
+                jetpackState.jetpackSourceRoot = null;
+                jetpackState.jetpackSourceSprites = null;
+                jetpackState.jetpackSourceAnimators = null;
                 return new PlayerJetpackWire.Frame();
             }
-            if (jetpackSourceRoot != root)
+            if (jetpackState.jetpackSourceRoot != root)
             {
-                jetpackSourceRoot = root;
-                jetpackSourceSprites = new[] { root.GetComponent<tk2dSprite>(),
+                jetpackState.jetpackSourceRoot = root;
+                jetpackState.jetpackSourceSprites = new[] { root.GetComponent<tk2dSprite>(),
                     root.transform.Find("exhaust").GetComponent<tk2dSprite>(), root.transform.Find("floor").GetComponent<tk2dSprite>() };
-                jetpackSourceAnimators = new tk2dSpriteAnimator[3];
-                for (int index = 0; index < 3; index++) jetpackSourceAnimators[index] = jetpackSourceSprites[index].GetComponent<tk2dSpriteAnimator>();
+                jetpackState.jetpackSourceAnimators = new tk2dSpriteAnimator[3];
+                for (int index = 0; index < 3; index++) jetpackState.jetpackSourceAnimators[index] = jetpackState.jetpackSourceSprites[index].GetComponent<tk2dSpriteAnimator>();
             }
             return new PlayerJetpackWire.Frame {
                 Instance = unchecked((uint)root.GetInstanceID()),
                 Flags = (byte)(PlayerJetpackWire.Present | (root.transform.parent != null ? PlayerJetpackWire.Attached : 0)),
-                Root = CaptureJetpackPart(jetpackSourceSprites[0], jetpackSourceAnimators[0], owner.sprite,
+                Root = CaptureJetpackPart(jetpackState.jetpackSourceSprites[0], jetpackState.jetpackSourceAnimators[0], owner.sprite,
                     root.transform.parent),
-                Exhaust = CaptureJetpackPart(jetpackSourceSprites[1], jetpackSourceAnimators[1], owner.sprite,
+                Exhaust = CaptureJetpackPart(jetpackState.jetpackSourceSprites[1], jetpackState.jetpackSourceAnimators[1], owner.sprite,
                     root.transform),
-                Floor = CaptureJetpackPart(jetpackSourceSprites[2], jetpackSourceAnimators[2], owner.sprite,
+                Floor = CaptureJetpackPart(jetpackState.jetpackSourceSprites[2], jetpackState.jetpackSourceAnimators[2], owner.sprite,
                     root.transform)
             };
         }
@@ -165,11 +170,11 @@ namespace EtgMultiplayer
             PlayerJetpackWire.Frame frame = PlayerJetpackWire.ReadValidated(packet);
             Peer owner = PlayerShotPeer(frame.Slot);
             if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
-            JetpackView view = jetpackViews[frame.Slot];
+            JetpackView view = jetpackState.jetpackViews[frame.Slot];
             if (view == null || view.Binding != currentEnvelopeBinding)
             {
                 ClearPlayerJetpackSlot(frame.Slot);
-                view = jetpackViews[frame.Slot] = new JetpackView { Binding = currentEnvelopeBinding };
+                view = jetpackState.jetpackViews[frame.Slot] = new JetpackView { Binding = currentEnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
@@ -185,9 +190,9 @@ namespace EtgMultiplayer
                 ClearPlayerJetpack();
                 return;
             }
-            for (int slot = 0; slot < jetpackViews.Length; slot++)
+            for (int slot = 0; slot < jetpackState.jetpackViews.Length; slot++)
             {
-                JetpackView view = jetpackViews[slot];
+                JetpackView view = jetpackState.jetpackViews[slot];
                 if (view == null) continue;
                 Peer owner = PlayerShotPeer(slot);
                 GameObject ghost;
@@ -206,25 +211,25 @@ namespace EtgMultiplayer
                 if (!ghosts.TryGetValue(slot, out ghost) || ghost == null) { view.Visual.Clear(); continue; }
                 tk2dBaseSprite body = BodySpriteFor(slot, ghost);
                 if (body == null) { view.Visual.Clear(); continue; }
-                if (jetpackTemplate == null)
-                    jetpackTemplate = ((JetpackItem)PickupObjectDatabase.GetById(PlayerJetpackWire.ItemId)).prefabToAttachToPlayer;
-                view.Visual.Apply(view.Frame, body, jetpackTemplate);
+                if (jetpackState.jetpackTemplate == null)
+                    jetpackState.jetpackTemplate = ((JetpackItem)PickupObjectDatabase.GetById(PlayerJetpackWire.ItemId)).prefabToAttachToPlayer;
+                view.Visual.Apply(view.Frame, body, jetpackState.jetpackTemplate);
             }
         }
 
         private void ClearPlayerJetpackSlot(int slot)
         {
-            JetpackView view = jetpackViews[slot];
+            JetpackView view = jetpackState.jetpackViews[slot];
             if (view != null) view.Visual.Clear();
-            jetpackViews[slot] = null;
+            jetpackState.jetpackViews[slot] = null;
         }
 
         private void ClearPlayerJetpack()
         {
-            for (int slot = 0; slot < jetpackViews.Length; slot++) ClearPlayerJetpackSlot(slot);
-            jetpackSourceRoot = null; jetpackSourceSprites = null; jetpackSourceAnimators = null;
-            jetpackNextSample = 0f; jetpackLastInstance = 0; jetpackSent = false;
-            jetpackAbsentRepeats = 0;
+            for (int slot = 0; slot < jetpackState.jetpackViews.Length; slot++) ClearPlayerJetpackSlot(slot);
+            jetpackState.jetpackSourceRoot = null; jetpackState.jetpackSourceSprites = null; jetpackState.jetpackSourceAnimators = null;
+            jetpackState.jetpackNextSample = 0f; jetpackState.jetpackLastInstance = 0; jetpackState.jetpackSent = false;
+            jetpackState.jetpackAbsentRepeats = 0;
         }
     }
 }

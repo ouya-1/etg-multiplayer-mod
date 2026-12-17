@@ -1,4 +1,5 @@
-# Offline .NET Framework 4.x / C# 5. Real capture, journal, emitter leases, transport and wire.
+#requires -Version 7.0
+# Offline C# 5. Real capture, journal, emitter leases, transport and wire.
 # Harmony installation, Unity, Wwise, network delivery and final playback are stand-ins.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -18,13 +19,15 @@ function Section([string]$text, [string]$first, [string]$after) {
     $text.Substring($i, $j - $i)
 }
 Check-Path $PSCommandPath
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex $src
 $inputs = foreach ($name in 'Capture','Journal','EmitterLease','Delivery','Transport') {
-    $path = Join-Path $src "EtgMultiplayerAuthoredAudio$name.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayerAuthoredAudio$name.cs")
     Check-Path $path
     $path
 }
-$world = Join-Path $src 'EtgMultiplayerWorld.cs'
-$protocol = Join-Path $src 'EtgMultiplayerProtocol.cs'
+$world = $byLeaf.get_Item('EtgMultiplayerWorld.cs')
+$protocol = $byLeaf.get_Item('EtgMultiplayerProtocol.cs')
 Check-Path $world
 Check-Path $protocol
 $world = [IO.File]::ReadAllText($world)
@@ -343,7 +346,7 @@ __INDEX__
         }
         static int Main(){
             try {
-                Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+                Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
                 foreach(string key in new[]{"floor","epoch","wire","slot","binding"})new EtgMultiplayerPlugin(true).Scope(key);
                 new EtgMultiplayerPlugin(true).EarlyRebind();
                 new EtgMultiplayerPlugin(true).Pressure();
@@ -362,26 +365,4 @@ __INDEX__
 }
 '@
 $fixture = $fixture.Replace('__CONSTANTS__',($constants -join [Environment]::NewLine)).Replace('__INDEX__',$index)
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$out = Join-Path $root ('.r23b-audio-' + [Guid]::NewGuid().ToString('N'))
-$cs = Join-Path $out 'Fixture.cs'
-$exe = Join-Path $out 'Fixture.exe'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $out
-try {
-    Check-Path $out
-    $env:TEMP = $env:TMP = $out
-    [IO.File]::WriteAllText($cs,$fixture)
-    & $compiler /nologo /noconfig /langversion:5 /optimize+ /codepage:65001 /utf8output /nowarn:0649,0414 "/out:$exe" "/r:$(Split-Path -Parent $compiler)\System.dll" $cs @inputs
-    if ($LASTEXITCODE -ne 0) { throw "C# 5 compilation failed ($LASTEXITCODE)" }
-    Check-Path $exe
-    & $exe
-    if ($LASTEXITCODE -ne 0) { throw "R23B regression failed ($LASTEXITCODE)" }
-} finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    Check-Path $out
-    foreach ($file in $exe,$cs) {
-        if (Test-Path -LiteralPath $file) { Check-Path $file; [IO.File]::Delete($file) }
-    }
-    [IO.Directory]::Delete($out)
-}
+Invoke-H2Fixture R23B $fixture $inputs

@@ -51,8 +51,13 @@ namespace EtgMultiplayer
         private object bashelliskCaptureGeneration = new object();
         private readonly Dictionary<int, BashelliskDeathCapture> bashelliskDeathCaptures =
             new Dictionary<int, BashelliskDeathCapture>();
-        private readonly List<int> bashelliskExpiredCaptures = new List<int>();
-        private int bashelliskCaptureErrors;
+        private sealed class BashelliskDeathCaptureState
+        {
+            public readonly List<int> bashelliskExpiredCaptures = new List<int>();
+            public int bashelliskCaptureErrors;
+        }
+
+        private readonly BashelliskDeathCaptureState bashelliskDeathCaptureState = new BashelliskDeathCaptureState();
 
         private void InstallBashelliskDeathCapture(Harmony harmony)
         {
@@ -95,7 +100,7 @@ namespace EtgMultiplayer
 
         private void BashelliskCaptureFailed(Exception error)
         {
-            if (++bashelliskCaptureErrors <= 8)
+            if (++bashelliskDeathCaptureState.bashelliskCaptureErrors <= 8)
                 try { LogBoth("Bashellisk death observation failed: " + error); } catch { }
         }
 
@@ -256,7 +261,7 @@ namespace EtgMultiplayer
         private void TickBashelliskDeathCaptures()
         {
             if (bashelliskDeathCaptures.Count == 0) return;
-            List<int> expired = bashelliskExpiredCaptures;
+            List<int> expired = bashelliskDeathCaptureState.bashelliskExpiredCaptures;
             expired.Clear();
             foreach (KeyValuePair<int, BashelliskDeathCapture> pair in bashelliskDeathCaptures)
             {

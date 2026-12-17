@@ -101,7 +101,7 @@ namespace EtgMultiplayer
             Vector2 pos = __instance.transform.position;
             if (IsFinite(pos.x) && IsFinite(pos.y))
             {
-                plugin.localClientMirrorCursePending.Add(__instance);
+                plugin.mirrorShatterCore.RegisterClientRequest(__instance);
                 int id = EnvironmentId(EnvironmentChest, __instance.ChestSprite != null ? (Component)__instance.ChestSprite : (Component)__instance);
                 plugin.SendCustomEnvironmentTrapRequest(id, pos, MirrorInteractTrapAction);
             }
@@ -147,11 +147,11 @@ namespace EtgMultiplayer
             RoomHandler mirrorRoom = best.GetAbsoluteParentRoom();
             if (opener != null && best.ChestSprite != null && (mirrorRoom == null || mirrorRoom.IsRegistered(best)))
             {
-                __instance.remoteClientMirrorShatters.Add(best);
+                __instance.mirrorShatterCore.MarkRemoteInteraction(best);
                 try { best.Interact(opener); }
                 catch (Exception e)
                 {
-                    __instance.remoteClientMirrorShatters.Remove(best);
+                    __instance.mirrorShatterCore.RollbackRemoteInteraction(best);
                     __instance.LogBoth("Mirror interact apply failed: " + e.Message);
                 }
             }

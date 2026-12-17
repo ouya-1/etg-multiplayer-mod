@@ -33,16 +33,21 @@ namespace EtgMultiplayer
                     + " ended=" + capture.frame.Ended);
         }
 
-        private int bashelliskDeathPackets, bashelliskDeathInvalid, bashelliskDeathFrames;
+        private sealed class BashelliskDeathTransportState
+        {
+            public int bashelliskDeathPackets, bashelliskDeathInvalid, bashelliskDeathFrames;
+        }
+
+        private readonly BashelliskDeathTransportState bashelliskDeathTransportState = new BashelliskDeathTransportState();
         private void HandleBashelliskDeath(byte[] packet)
         {
             // #347: dstrm/dack are the GENERIC death stream counters, not B9. Until this counter
             // existed a window with zero client views could not be attributed to transport,
             // assembly or admission at all.
-            bashelliskDeathPackets++;
+            bashelliskDeathTransportState.bashelliskDeathPackets++;
             if (!IsClient || !sessionStarted || !BashelliskDeathWire.Valid(packet, ProtocolRevision))
             {
-                if (++bashelliskDeathInvalid <= 4)
+                if (++bashelliskDeathTransportState.bashelliskDeathInvalid <= 4)
                     LogBoth("Bashellisk death packet refused [" + BashelliskDeathWire.LastRejection + "]");
                 return;
             }
@@ -65,8 +70,8 @@ namespace EtgMultiplayer
             BashelliskDeathWire.Frame frame = stream.assembler.Accept(packet, ProtocolRevision);
             if (frame == null) return;
             stream.frame = frame;
-            bashelliskDeathFrames++;
-            if (bashelliskDeathFrames <= 4)
+            bashelliskDeathTransportState.bashelliskDeathFrames++;
+            if (bashelliskDeathTransportState.bashelliskDeathFrames <= 4)
                 LogBoth("Bashellisk death frame assembled id=" + id + " seq=" + frame.Sequence
                     + " parts=" + frame.Parts.Length + " ended=" + frame.Ended);
             if (frame.Ended) { stream.closed = true; stream.assembler = null; }
@@ -191,8 +196,8 @@ namespace EtgMultiplayer
                 foreach (Renderer renderer in actor.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
                 UnityEngine.Object.Destroy(actor.gameObject);
                 if (stream.view != null)
-                    LogBoth("Bashellisk death view created id=" + id + " packets=" + bashelliskDeathPackets
-                        + " invalid=" + bashelliskDeathInvalid + " frames=" + bashelliskDeathFrames
+                    LogBoth("Bashellisk death view created id=" + id + " packets=" + bashelliskDeathTransportState.bashelliskDeathPackets
+                        + " invalid=" + bashelliskDeathTransportState.bashelliskDeathInvalid + " frames=" + bashelliskDeathTransportState.bashelliskDeathFrames
                         + " hasFrame=" + (stream.frame != null) + " closed=" + stream.closed);
                 return true;
             }

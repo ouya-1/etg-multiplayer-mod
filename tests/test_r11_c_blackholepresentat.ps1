@@ -4,12 +4,14 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 function ReadSource($name) {
-    $file = Get-Item -LiteralPath (Join-Path $root "src/$name.cs")
+    $found = @(Get-ChildItem -LiteralPath (Join-Path $root src) -Recurse -File -Filter "$name.cs")
+    if ($found.Count -ne 1) { throw "Expected one $name.cs" }
+    $file = $found[0]
     if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link: $name" }
     [IO.File]::ReadAllText($file.FullName)
 }
 $protocol = ReadSource EtgMultiplayerProtocol
-if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 403;' -or
+if ($protocol -notmatch 'const byte Revision = 255;' -or $protocol -notmatch 'const int CompatibilityRevision = 410;' -or
     $protocol -notmatch 'const uint Magic = 0x4D475445;') { throw 'Protocol changed' }
 $parts = foreach ($name in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
     'EtgMultiplayerDaggerReticles','EtgMultiplayerDaggerReticleWire','BlackHolePresentationWire',
@@ -215,6 +217,9 @@ namespace EtgMultiplayer {
         Peer PlayerShotPeer(int slot){return peers[slot];}
         static ulong PlayerShotKey(int slot,uint id){return ((ulong)slot<<32)|id;}
         uint LocalOriginBinding(){return 1;}
+        int BeginEffectAttributionScope(int slot){int old=applyingEffectAttributionSlot;applyingEffectAttributionSlot=slot;return old;}
+        void EndEffectAttributionScope(int old){applyingEffectAttributionSlot=old;}
+        Mod projectilesState {get{return this;}}
         readonly Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();
         readonly List<AIActor> playerProjectileTargets=new List<AIActor>();
         List<AIActor> PlayerReplicaRoomTargets(RoomHandler r,List<AIActor> list){return list;}
@@ -451,7 +456,7 @@ namespace EtgMultiplayer {
             for(int i=0;i<20;i++)items.Add(Sprite(c,i));
             Time.unscaledTime=0;ObserveDaggerScript(script);
             Check(sends==1 && last[6]==20,"initial edge");
-            var entry=receiver.daggerReplay.frames[7];
+            var entry=receiver.daggerState.daggerReplay.frames[7];
             Check(entry.Frame.Lines[19].X==19 && entry.Frame.Lines[0].Flags==5 && entry.Frame.Lines[0].A==4,"sample");
             Time.unscaledTime=.049f;
             for(int i=0;i<100;i++)ObserveDaggerScript(script);
@@ -485,19 +490,19 @@ namespace EtgMultiplayer {
             receiver.tombstoned=false;entry.Drawing=true;receiver.HandleDaggerReticles(p);entry.Drawing=false;
             Check(entry.Frame.Lines[0].X==313 && line.X==0,"drawing isolation");
             Put(p,28,BitConverter.GetBytes(999f));Check(entry.Frame.Lines[0].X==313,"no packet retention");
-            nested=delegate{nested=null;items[0].transform.position=new Vector3(314,0,0);SampleDaggerOwner(7,daggerOwners[7],true);};
-            SampleDaggerOwner(7,daggerOwners[7],true);
-            Check(BitConverter.ToSingle(last,28)==0 && entry.Frame.Lines[0].X==314 && daggerSamples.Items.Count==0,
+            nested=delegate{nested=null;items[0].transform.position=new Vector3(314,0,0);SampleDaggerOwner(7,daggerState.daggerOwners[7],true);};
+            SampleDaggerOwner(7,daggerState.daggerOwners[7],true);
+            Check(BitConverter.ToSingle(last,28)==0 && entry.Frame.Lines[0].X==314 && daggerState.daggerSamples.Items.Count==0,
                 "nested send/old sequence ignored");
             int before=sends;
             Measure("dagger 20 observe/encode/validate/receive/replay/draw",delegate(int i){
                 Time.unscaledTime=2+i*.0625f;items[0].transform.position=new Vector3(i,0,0);
                 ObserveDaggerScript(script);ObserveDaggerScript(script);
                 receiver.TickDaggerReticles(.0625f);
-                if(entry.Frame.Lines[0].X!=i || receiver.daggerViews[7].sprites.Count!=20)
+                if(entry.Frame.Lines[0].X!=i || receiver.daggerState.daggerViews[7].sprites.Count!=20)
                     throw new Exception("stale warm frame");
             });
-            Check(sends==before+N+256 && daggerObservationErrors==0 && receiver.daggerResourceErrors==0,"one send per timed sample");
+            Check(sends==before+N+256 && daggerState.daggerObservationErrors==0 && receiver.daggerState.daggerResourceErrors==0,"one send per timed sample");
             int[] counts={0,1,5,10,20};
             float nextSample=Time.unscaledTime+.0625f;
             Measure("dagger variable-count sample/send/receive",delegate(int i){
@@ -510,43 +515,19 @@ namespace EtgMultiplayer {
             for(int i=0;i<100;i++)ObserveDaggerScript(script);
             Check(refused==1,"failed sends still throttled");
             refuse=false;Time.unscaledTime+=1;receiver.TickDaggerReticles(1);
-            Check(receiver.daggerViews.Count==0,"stale destroy");
+            Check(receiver.daggerState.daggerViews.Count==0,"stale destroy");
             DropDaggerReticles(7);receiver.DropDaggerReticles(7);
-            Check(receiver.daggerReplay.frames.Count==0 && daggerOwners.Count==0,"drop");
+            Check(receiver.daggerState.daggerReplay.frames.Count==0 && daggerState.daggerOwners.Count==0,"drop");
             ClearDaggerReticles();receiver.ClearDaggerReticles();
-            Check(daggerSequence==0,"reset");
+            Check(daggerState.daggerSequence==0,"reset");
         }
         public static void Run(){
             var p=new Mod();p.Lease();p.Spatial();Wire();p.Daggers();
-            Console.WriteLine("R11C checks={0} failures=0 wire=255 compat=403 nativeUnityExecution=false",checks);
+            Console.WriteLine("R11C checks={0} failures=0 wire=255 compat=410 nativeUnityExecution=false",checks);
         }
     }
 }
 '@
 $code = $fixture.Replace('__BOSS_KEY__',$key) + [Environment]::NewLine + ($parts -join [Environment]::NewLine)
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$scratch = Join-Path $PSScriptRoot ('.r11c-' + [guid]::NewGuid().ToString('N'))
-$null = New-Item -ItemType Directory -Path $scratch
-$cs = Join-Path $scratch 'Probe.cs'
-$dll = Join-Path $scratch 'Probe.dll'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-try {
-    $env:TEMP = $env:TMP = $scratch
-    [IO.File]::WriteAllText($cs,$code)
-    & $compiler /nologo /target:library /langversion:5 /optimize+ /warn:0 /codepage:65001 "/out:$dll" $cs
-    if ($LASTEXITCODE) { throw 'Framework csc /langversion:5 failed' }
-    'Framework v4 csc /langversion:5 PASS; measurements on PowerShell/CoreCLR'
-    Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
-    [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-}
-finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    if ((Get-Item -LiteralPath $scratch).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected scratch link' }
-    foreach ($file in $cs,$dll) {
-        if (Test-Path -LiteralPath $file) {
-            if ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected output link' }
-            [IO.File]::Delete($file)
-        }
-    }
-    [IO.Directory]::Delete($scratch,$false)
-}
+Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

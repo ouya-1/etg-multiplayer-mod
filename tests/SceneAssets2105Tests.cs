@@ -338,10 +338,10 @@ namespace EtgMultiplayer
             roomRoot.Add(new MetalGearRatRoomController());
             roomRoot.Add(new ResourcefulRatRewardRoomController());
             plugin.ResolveClientRatBossRooms();
-            Check(plugin.clientRatRoomController == null, "client room miss cools down without repeated hierarchy queries");
+            Check(plugin.ratRoomCacheState.clientRatRoomController == null, "client room miss cools down without repeated hierarchy queries");
             Time.unscaledTime = 1f;
             plugin.ResolveClientRatBossRooms();
-            Check(plugin.clientRatRoomController == sleeping && plugin.clientMechRoom == room && plugin.clientRewardRoom == room,
+            Check(plugin.ratRoomCacheState.clientRatRoomController == sleeping && plugin.ratRoomCacheState.clientMechRoom == room && plugin.ratRoomCacheState.clientRewardRoom == room,
                 "rat room retry sees inactive controllers");
 
             UnityEngine.Object.SceneObjects<BulletPastRoomController>();
@@ -357,25 +357,25 @@ namespace EtgMultiplayer
                 "Bullet lookup preserves all candidates for original room identity checks without rescanning");
 
             UnityEngine.Object.SceneObjects<ResourcefulRatController>();
-            plugin.clientPendingRatMouseTraps.Add(new PendingRatMouseTrap { Frame = new RatBossRoomFrame { Sequence = 20 } });
-            plugin.clientRatMouseTrapSequences.Add(20);
+            plugin.ratRoomCacheState.clientPendingRatMouseTraps.Add(new PendingRatMouseTrap { Frame = new RatBossRoomFrame { Sequence = 20 } });
+            plugin.ratRoomCacheState.clientRatMouseTrapSequences.Add(20);
             Time.unscaledTime = 90f;
             int reads = EnemyDatabase.Reads, clones = UnityEngine.Object.Clones;
             plugin.RetryClientRatMouseTraps(90f);
             for (int repeat = 0; repeat < 10000; repeat++) plugin.RetryClientRatMouseTraps(90.49f);
-            Check(EnemyDatabase.Reads == reads + 1 && plugin.clientPendingRatMouseTraps[0].ExpiresAt == 110f,
+            Check(EnemyDatabase.Reads == reads + 1 && plugin.ratRoomCacheState.clientPendingRatMouseTraps[0].ExpiresAt == 110f,
                 "10k pending ticks share one lookup and TTL starts when ready");
             EnemyDatabase.Rat = new AIActor();
             EnemyDatabase.Rat.gameObject.Add(new ResourcefulRatController { MouseTraps = new[] { new GameObject() } });
             Time.unscaledTime = 90.5f;
             plugin.RetryClientRatMouseTraps(90.5f);
-            Check(plugin.clientPendingRatMouseTraps.Count == 0 && plugin.clientRatMouseTrapSequences.Contains(20)
+            Check(plugin.ratRoomCacheState.clientPendingRatMouseTraps.Count == 0 && plugin.ratRoomCacheState.clientRatMouseTrapSequences.Contains(20)
                 && UnityEngine.Object.Clones == clones + 1, "late mouse trap spawns once and retains dedup");
-            plugin.clientPendingRatMouseTraps.Add(new PendingRatMouseTrap { ExpiresAt = 110f, Frame = new RatBossRoomFrame { Sequence = 21 } });
-            plugin.clientRatMouseTrapSequences.Add(21);
+            plugin.ratRoomCacheState.clientPendingRatMouseTraps.Add(new PendingRatMouseTrap { ExpiresAt = 110f, Frame = new RatBossRoomFrame { Sequence = 21 } });
+            plugin.ratRoomCacheState.clientRatMouseTrapSequences.Add(21);
             Time.unscaledTime = 110f;
             plugin.RetryClientRatMouseTraps(110f);
-            Check(plugin.clientPendingRatMouseTraps.Count == 0 && !plugin.clientRatMouseTrapSequences.Contains(21)
+            Check(plugin.ratRoomCacheState.clientPendingRatMouseTraps.Count == 0 && !plugin.ratRoomCacheState.clientRatMouseTrapSequences.Contains(21)
                 && UnityEngine.Object.Clones == clones + 1, "expired trap is retired before spawn; a later reconnect may resend");
         }
 

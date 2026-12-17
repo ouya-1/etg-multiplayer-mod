@@ -632,9 +632,8 @@ namespace EtgMultiplayer
             projectilesState.projectileSnapshotShapeRejected = 0;
             // #246：源时钟诊断/TRACE 环随会话清理复位（计数不跨会话累计）。
             sourceClockNetGaps = sourceClockSourceStalls = sourceClockAnomalies = 0;
-            sourceClockRelocations = sourceClockExtrapFrames = sourceClockHoldFrames = sourceClockRecoverFrames = 0;
-            sourceClockTraceHead = sourceClockTraceCount = 0;
-            sourceClockDiagAt = 0f;
+            sourceClockRelocations = 0;
+            sourceClockDiagnostics.Reset();
             projectilesState.projectileCreateTombstoneSkips = 0;
             projectilesState.projectileUnknownRemovals = 0;
             projectilesState.projectileLateCreateAttempted = 0;

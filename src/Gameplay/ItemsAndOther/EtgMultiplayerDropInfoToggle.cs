@@ -5,9 +5,14 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private float dropInfoToggleNoticeUntil;
-        private string dropInfoToggleNoticeText;
-        private GUIStyle dropInfoToggleNoticeStyle;
+        private sealed class DropInfoToggleState
+        {
+            internal float dropInfoToggleNoticeUntil;
+            internal string dropInfoToggleNoticeText;
+            internal GUIStyle dropInfoToggleNoticeStyle;
+        }
+
+        private readonly DropInfoToggleState dropInfoToggleState = new DropInfoToggleState();
 
         private bool DropInfoEnabled
         {
@@ -37,29 +42,29 @@ namespace EtgMultiplayer
             try { Config.Save(); }
             catch (Exception e) { LogBoth("保存左侧图鉴开关失败: " + e.Message); }
             KeyCode key = DropInfoToggleKey;
-            dropInfoToggleNoticeText = enabled
+            dropInfoToggleState.dropInfoToggleNoticeText = enabled
                 ? MenuText("Left Info Panel: ON (" + key + ")", "左侧图鉴：已开启（按 " + key + " 隐藏）")
                 : MenuText("Left Info Panel: OFF (Press " + key + " to show)", "左侧图鉴：已关闭（按 " + key + " 重新开启）");
-            dropInfoToggleNoticeUntil = Time.unscaledTime + 1.8f;
+            dropInfoToggleState.dropInfoToggleNoticeUntil = Time.unscaledTime + 1.8f;
             LogBoth("DROP-INFO toggle enabled=" + enabled);
         }
 
         private void DrawDropInfoToggleNotice()
         {
-            if (string.IsNullOrEmpty(dropInfoToggleNoticeText) || Time.unscaledTime >= dropInfoToggleNoticeUntil) return;
-            if (dropInfoToggleNoticeStyle == null)
+            if (string.IsNullOrEmpty(dropInfoToggleState.dropInfoToggleNoticeText) || Time.unscaledTime >= dropInfoToggleState.dropInfoToggleNoticeUntil) return;
+            if (dropInfoToggleState.dropInfoToggleNoticeStyle == null)
             {
-                dropInfoToggleNoticeStyle = new GUIStyle(GUI.skin.box);
-                dropInfoToggleNoticeStyle.alignment = TextAnchor.MiddleCenter;
-                dropInfoToggleNoticeStyle.wordWrap = true;
-                dropInfoToggleNoticeStyle.normal.textColor = UiTheme.BrassBright;
+                dropInfoToggleState.dropInfoToggleNoticeStyle = new GUIStyle(GUI.skin.box);
+                dropInfoToggleState.dropInfoToggleNoticeStyle.alignment = TextAnchor.MiddleCenter;
+                dropInfoToggleState.dropInfoToggleNoticeStyle.wordWrap = true;
+                dropInfoToggleState.dropInfoToggleNoticeStyle.normal.textColor = UiTheme.BrassBright;
             }
             float scale = HudScale();
-            dropInfoToggleNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(14f * scale));
+            dropInfoToggleState.dropInfoToggleNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(14f * scale));
             float width = Mathf.Min(420f * scale, Screen.width - 24f);
-            float height = Mathf.Max(34f * scale, dropInfoToggleNoticeStyle.CalcHeight(new GUIContent(dropInfoToggleNoticeText), width) + 12f);
+            float height = Mathf.Max(34f * scale, dropInfoToggleState.dropInfoToggleNoticeStyle.CalcHeight(new GUIContent(dropInfoToggleState.dropInfoToggleNoticeText), width) + 12f);
             GUI.Box(new Rect((Screen.width - width) * 0.5f, 18f * scale, width, height),
-                dropInfoToggleNoticeText, dropInfoToggleNoticeStyle);
+                dropInfoToggleState.dropInfoToggleNoticeText, dropInfoToggleState.dropInfoToggleNoticeStyle);
         }
     }
 }

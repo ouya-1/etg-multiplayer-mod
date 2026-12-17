@@ -17,18 +17,23 @@ namespace EtgMultiplayer
             public CannonbalrogSmokeVisual View;
         }
 
-        private readonly CannonbalrogSmokeReplay cannonbalrogSmokeReplay = new CannonbalrogSmokeReplay();
-        private readonly Dictionary<ushort, CannonbalrogSmokeStream> cannonbalrogSmokeStreams =
-            new Dictionary<ushort, CannonbalrogSmokeStream>();
-        private float cannonbalrogSmokeClientClock;
-        private int cannonbalrogSmokeStreamErrors;
-        private float cannonbalrogSmokeClientDiagAt;
-        private long cannonbalrogSmokeCompleted, cannonbalrogSmokeApplied;
+        private sealed class CannonbalrogSmokeTransportState
+        {
+            public readonly CannonbalrogSmokeReplay cannonbalrogSmokeReplay = new CannonbalrogSmokeReplay();
+            public readonly Dictionary<ushort, CannonbalrogSmokeStream> cannonbalrogSmokeStreams =
+                new Dictionary<ushort, CannonbalrogSmokeStream>();
+            public float cannonbalrogSmokeClientClock;
+            public int cannonbalrogSmokeStreamErrors;
+            public float cannonbalrogSmokeClientDiagAt;
+            public long cannonbalrogSmokeCompleted, cannonbalrogSmokeApplied;
+        }
+
+        private readonly CannonbalrogSmokeTransportState cannonbalrogSmokeTransportState = new CannonbalrogSmokeTransportState();
 
         private bool AdvanceCannonbalrogSmokeClock(float now)
         {
-            if (!CannonbalrogSmokeWire.Finite(now) || now < cannonbalrogSmokeClientClock) return false;
-            cannonbalrogSmokeClientClock = now;
+            if (!CannonbalrogSmokeWire.Finite(now) || now < cannonbalrogSmokeTransportState.cannonbalrogSmokeClientClock) return false;
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeClientClock = now;
             return true;
         }
 
@@ -43,17 +48,17 @@ namespace EtgMultiplayer
             if (gm == null || gm.IsLoadingLevel || gm.Dungeon == null || gm.Dungeon.data == null
                 || !AdvanceCannonbalrogSmokeClock(Time.unscaledTime)) return;
             CannonbalrogSmokeStream stream;
-            if (!cannonbalrogSmokeStreams.TryGetValue(header.EnemyId, out stream))
+            if (!cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.TryGetValue(header.EnemyId, out stream))
             {
-                if (cannonbalrogSmokeStreams.Count >= CannonbalrogSmokeReplay.MaxTracked) return;
+                if (cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count >= CannonbalrogSmokeReplay.MaxTracked) return;
                 stream = new CannonbalrogSmokeStream { World = gm.Dungeon, Floor = myFloor };
-                cannonbalrogSmokeStreams.Add(header.EnemyId, stream);
+                cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Add(header.EnemyId, stream);
             }
             if (!CannonbalrogSmokeStreamAlive(header.EnemyId, stream, gm)) return;
             CannonbalrogSmokeCodec.Frame complete;
-            if (cannonbalrogSmokeReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out complete))
+            if (cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Receive(data, ProtocolRevision, Time.unscaledTime, out complete))
             {
-                cannonbalrogSmokeCompleted++;
+                cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted++;
                 if (complete.Ended) CloseCannonbalrogSmokeStream(header.EnemyId, stream);
             }
         }
@@ -87,16 +92,16 @@ namespace EtgMultiplayer
                 return;
             }
             if (!AdvanceCannonbalrogSmokeClock(Time.unscaledTime)) return;
-            cannonbalrogSmokeReplay.Expire(Time.unscaledTime);
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Expire(Time.unscaledTime);
             GameManager gm = GameManager.Instance;
             bool ready = CanCreateEnemyDummies();
-            foreach (var pair in cannonbalrogSmokeStreams)
+            foreach (var pair in cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams)
             {
                 CannonbalrogSmokeStream stream = pair.Value;
                 if (!CannonbalrogSmokeStreamAlive(pair.Key, stream, gm)) continue;
                 CannonbalrogSmokeCodec.Frame frame;
                 float received;
-                if (!ready || !cannonbalrogSmokeReplay.TryGet(pair.Key, out frame, out received))
+                if (!ready || !cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.TryGet(pair.Key, out frame, out received))
                 {
                     HideCannonbalrogSmokeStream(stream);
                     continue;
@@ -122,27 +127,27 @@ namespace EtgMultiplayer
                     if (!stream.View.Apply(frame))
                         throw new InvalidOperationException("Cannonbalrog smoke view rejected complete frame");
                     stream.Drawn = frame.Sequence;
-                    cannonbalrogSmokeApplied++;
+                    cannonbalrogSmokeTransportState.cannonbalrogSmokeApplied++;
                 }
                 catch (Exception error)
                 {
                     CloseCannonbalrogSmokeStream(pair.Key, stream);
-                    if (++cannonbalrogSmokeStreamErrors <= 8)
+                    if (++cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors <= 8)
                         try { LogBoth("Cannonbalrog smoke replay failed: " + error); } catch { }
                 }
             }
-            if (cannonbalrogSmokeStreams.Count != 0
-                && Time.unscaledTime - cannonbalrogSmokeClientDiagAt >= 10f)
+            if (cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Count != 0
+                && Time.unscaledTime - cannonbalrogSmokeTransportState.cannonbalrogSmokeClientDiagAt >= 10f)
             {
-                cannonbalrogSmokeClientDiagAt = Time.unscaledTime;
+                cannonbalrogSmokeTransportState.cannonbalrogSmokeClientDiagAt = Time.unscaledTime;
                 int views = 0;
-                foreach (var stream in cannonbalrogSmokeStreams.Values)
+                foreach (var stream in cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Values)
                     if (stream.View != null) views++;
                 try
                 {
-                    LogBoth("Cannonbalrog smoke client complete=" + cannonbalrogSmokeCompleted
-                        + " applied=" + cannonbalrogSmokeApplied + " views=" + views
-                        + " errors=" + cannonbalrogSmokeStreamErrors);
+                    LogBoth("Cannonbalrog smoke client complete=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted
+                        + " applied=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeApplied + " views=" + views
+                        + " errors=" + cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors);
                 }
                 catch { }
             }
@@ -161,7 +166,7 @@ namespace EtgMultiplayer
 
         private void CloseCannonbalrogSmokeStream(ushort id, CannonbalrogSmokeStream stream)
         {
-            cannonbalrogSmokeReplay.Retire(id);
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Retire(id);
             stream.Closed = true;
             HideCannonbalrogSmokeStream(stream);
             stream.Actor = null;
@@ -178,14 +183,14 @@ namespace EtgMultiplayer
 
         private void ClearCannonbalrogSmokeStreams()
         {
-            foreach (CannonbalrogSmokeStream stream in cannonbalrogSmokeStreams.Values)
+            foreach (CannonbalrogSmokeStream stream in cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Values)
                 HideCannonbalrogSmokeStream(stream);
-            cannonbalrogSmokeStreams.Clear();
-            cannonbalrogSmokeReplay.Clear();
-            cannonbalrogSmokeClientClock = 0;
-            cannonbalrogSmokeStreamErrors = 0;
-            cannonbalrogSmokeCompleted = cannonbalrogSmokeApplied = 0;
-            cannonbalrogSmokeClientDiagAt = 0;
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeStreams.Clear();
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeReplay.Clear();
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeClientClock = 0;
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeStreamErrors = 0;
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted = cannonbalrogSmokeTransportState.cannonbalrogSmokeApplied = 0;
+            cannonbalrogSmokeTransportState.cannonbalrogSmokeClientDiagAt = 0;
         }
     }
 }

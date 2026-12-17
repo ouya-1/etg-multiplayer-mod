@@ -25,9 +25,14 @@ namespace EtgMultiplayer
             internal readonly GunLightVisual Visual = new GunLightVisual();
         }
 
-        private readonly GunLightSource[] gunLightSources = { new GunLightSource(), new GunLightSource() };
-        private readonly GunLightView[,] gunLightViews = new GunLightView[MaxPeers + 1, 2];
-        private uint gunLightSequence;
+        private sealed class GunLightState
+        {
+            internal readonly GunLightSource[] gunLightSources = { new GunLightSource(), new GunLightSource() };
+            internal readonly GunLightView[,] gunLightViews = new GunLightView[MaxPeers + 1, 2];
+            internal uint gunLightSequence;
+        }
+
+        private readonly GunLightState gunLightState = new GunLightState();
 
         private void InstallGunLightHooks(Harmony harmony)
         {
@@ -50,7 +55,7 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             for (int hand = 0; hand < 2; hand++)
             {
-                GunLightSource source = gunLightSources[hand];
+                GunLightSource source = gunLightState.gunLightSources[hand];
                 Gun gun = owner == null ? null : hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun;
                 Light light = gun != null ? gun.light : null;
                 bool hasLight = light != null && gun.transform.IsChildOf(owner.transform);
@@ -64,7 +69,7 @@ namespace EtgMultiplayer
                     || source.Frame.GunId != frame.GunId || source.Frame.EquipmentRevision != frame.EquipmentRevision;
                 if (!changed && now < source.NextSample) continue;
                 frame.Slot = IsClient ? mySlot : (byte)0;
-                frame.Sequence = ++gunLightSequence;
+                frame.Sequence = ++gunLightState.gunLightSequence;
                 frame.SourceTick = unchecked((uint)Environment.TickCount);
                 byte[] packet = GunLightWire.Encode(frame, ProtocolRevision);
                 if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
@@ -128,11 +133,11 @@ namespace EtgMultiplayer
                 if (frame.GunId == NoRemoteGun) return false;
             }
             int hand = (frame.Flags & GunLightWire.Secondary) != 0 ? 1 : 0;
-            GunLightView view = gunLightViews[frame.Slot, hand];
+            GunLightView view = gunLightState.gunLightViews[frame.Slot, hand];
             if (view == null || view.Binding != currentEnvelopeBinding)
             {
                 if (view != null) view.Visual.Clear();
-                view = gunLightViews[frame.Slot, hand] = new GunLightView { Binding = currentEnvelopeBinding };
+                view = gunLightState.gunLightViews[frame.Slot, hand] = new GunLightView { Binding = currentEnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
@@ -152,7 +157,7 @@ namespace EtgMultiplayer
                 Peer owner = PlayerShotPeer(slot);
                 for (int hand = 0; hand < 2; hand++)
                 {
-                    GunLightView view = gunLightViews[slot, hand];
+                    GunLightView view = gunLightState.gunLightViews[slot, hand];
                     if (view == null) continue;
                     if (owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
                     {
@@ -176,16 +181,16 @@ namespace EtgMultiplayer
         {
             for (int hand = 0; hand < 2; hand++)
             {
-                GunLightView view = gunLightViews[slot, hand];
+                GunLightView view = gunLightState.gunLightViews[slot, hand];
                 if (view != null) view.Visual.Clear();
-                gunLightViews[slot, hand] = null;
+                gunLightState.gunLightViews[slot, hand] = null;
             }
         }
 
         private void ClearGunLight()
         {
             for (int slot = 0; slot <= MaxPeers; slot++) ClearGunLightSlot(slot);
-            foreach (GunLightSource source in gunLightSources)
+            foreach (GunLightSource source in gunLightState.gunLightSources)
             {
                 source.Sent = false; source.Light = null; source.Frame = new GunLightWire.Frame();
                 source.NextSample = 0f; source.AbsentRepeatsRemaining = 0;

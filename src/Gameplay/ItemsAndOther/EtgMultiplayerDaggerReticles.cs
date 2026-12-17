@@ -43,9 +43,22 @@ namespace EtgMultiplayer
             public readonly Dictionary<byte, DaggerTemplate> templates = new Dictionary<byte, DaggerTemplate>();
         }
         private static readonly Dictionary<Type, FieldInfo> DaggerLists = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<int, DaggerOwner> daggerOwners = new Dictionary<int, DaggerOwner>();
-        private readonly Dictionary<int, DaggerView> daggerViews = new Dictionary<int, DaggerView>();
-        private readonly DaggerReticleWire.Replay daggerReplay = new DaggerReticleWire.Replay();
+        private sealed class DaggerState
+        {
+            internal readonly Dictionary<int, DaggerOwner> daggerOwners = new Dictionary<int, DaggerOwner>();
+            internal readonly Dictionary<int, DaggerView> daggerViews = new Dictionary<int, DaggerView>();
+            internal readonly DaggerReticleWire.Replay daggerReplay = new DaggerReticleWire.Replay();
+            internal DaggerSamples daggerSamples = new DaggerSamples();
+            internal HashSet<uint> daggerUsed;
+            internal List<uint> daggerKeys;
+            internal List<int> daggerIds;
+            internal uint daggerSequence;
+            internal float daggerTimer;
+            internal int daggerObservationErrors, daggerResourceErrors;
+        }
+
+        private readonly DaggerState daggerState = new DaggerState();
+
         // Detach scratch across callbacks so nested calls get independent collections.
         private sealed class DaggerSamples
         {
@@ -69,13 +82,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private DaggerSamples daggerSamples = new DaggerSamples();
-        private HashSet<uint> daggerUsed;
-        private List<uint> daggerKeys;
-        private List<int> daggerIds;
-        private uint daggerSequence;
-        private float daggerTimer;
-        private int daggerObservationErrors, daggerResourceErrors, daggerBegins;
+        private int daggerBegins;
 
         private void InstallDaggerReticleHooks(Harmony harmony)
         {
@@ -143,10 +150,10 @@ namespace EtgMultiplayer
                 IList list = field.GetValue(script) as IList;
                 if (list == null) return;
                 DaggerOwner owner;
-                if (!daggerOwners.TryGetValue(id, out owner))
+                if (!daggerState.daggerOwners.TryGetValue(id, out owner))
                 {
-                    if (list.Count == 0 || daggerOwners.Count >= DaggerReticleWire.MaxOwners) return;
-                    daggerOwners[id] = owner = new DaggerOwner { actor = actor };
+                    if (list.Count == 0 || daggerState.daggerOwners.Count >= DaggerReticleWire.MaxOwners) return;
+                    daggerState.daggerOwners[id] = owner = new DaggerOwner { actor = actor };
                 }
                 if (owner.actor != actor) return;
                 bool edge = false;
@@ -186,7 +193,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                if (++daggerObservationErrors <= 8) LogBoth("Dagger reticle observation failed: " + e.Message);
+                if (++daggerState.daggerObservationErrors <= 8) LogBoth("Dagger reticle observation failed: " + e.Message);
             }
         }
         private void SampleDaggerOwner(int id, DaggerOwner owner, bool edge)
@@ -197,10 +204,10 @@ namespace EtgMultiplayer
                 || state.floor != hostFloorCounter) return;
             float now = Time.unscaledTime;
             if (!edge && now - owner.sentAt < DaggerReticleWire.SampleInterval) return;
-            var samples = daggerSamples ?? new DaggerSamples();
+            var samples = daggerState.daggerSamples ?? new DaggerSamples();
             var lines = samples.Items;
             lines.Clear();
-            daggerSamples = null;
+            daggerState.daggerSamples = null;
             try
             {
                 bool alive = owner.actor != null && owner.actor.healthHaver != null
@@ -235,9 +242,9 @@ namespace EtgMultiplayer
                 if (lines.Count != 0) owner.visibleAt = now;
                 if (edge || lines.Count != 0 || now - owner.visibleAt <= DaggerReticleWire.EndReplayFor)
                 {
-                    if (++daggerSequence == 0) daggerSequence++;
+                    if (++daggerState.daggerSequence == 0) daggerState.daggerSequence++;
                     DaggerReticleWire.Frame frame = owner.frame;
-                    frame.Enemy = (ushort)id; frame.Sequence = daggerSequence; frame.Lines = samples.Snapshot();
+                    frame.Enemy = (ushort)id; frame.Sequence = daggerState.daggerSequence; frame.Lines = samples.Snapshot();
                     // Broadcast copies to its envelope, coalescer or reset queue before
                     // returning. The detached scratch covers nested sends as well.
                     byte[] packet = samples.Packets[lines.Count];
@@ -251,13 +258,13 @@ namespace EtgMultiplayer
             finally
             {
                 lines.Clear();
-                daggerSamples = samples;
+                daggerState.daggerSamples = samples;
             }
         }
         private void HandleDaggerReticles(byte[] packet)
         {
             if (!IsClient || !sessionStarted) return;
-            daggerReplay.AcceptValidated(packet, Time.unscaledTime, IsEnemyTombstoned(BitConverter.ToUInt16(packet, 12)));
+            daggerState.daggerReplay.AcceptValidated(packet, Time.unscaledTime, IsEnemyTombstoned(BitConverter.ToUInt16(packet, 12)));
         }
         private static void AddDaggerCollection(DaggerTemplate template, tk2dSpriteCollectionData collection)
         {
@@ -292,10 +299,10 @@ namespace EtgMultiplayer
         private bool DrawDaggerFrame(int id, AIActor actor, DaggerReticleWire.Frame frame)
         {
             DaggerView view;
-            if (!daggerViews.TryGetValue(id, out view) || view.actor != actor)
+            if (!daggerState.daggerViews.TryGetValue(id, out view) || view.actor != actor)
             {
                 DestroyDaggerView(id);
-                daggerViews[id] = view = new DaggerView { actor = actor };
+                daggerState.daggerViews[id] = view = new DaggerView { actor = actor };
             }
             if (view.sequence == frame.Sequence)
             {
@@ -313,14 +320,14 @@ namespace EtgMultiplayer
                     || line.Sprite >= collection.spriteDefinitions.Length || collection.spriteDefinitions[line.Sprite] == null)
                 {
                     HideDaggerView(id);
-                    if (++daggerResourceErrors <= 8) LogBoth("Dagger reticle resource rejected enemy=" + id);
+                    if (++daggerState.daggerResourceErrors <= 8) LogBoth("Dagger reticle resource rejected enemy=" + id);
                     return false;
                 }
             }
-            HashSet<uint> used = daggerUsed ?? new HashSet<uint>();
-            List<uint> keys = daggerKeys ?? new List<uint>();
-            daggerUsed = null;
-            daggerKeys = null;
+            HashSet<uint> used = daggerState.daggerUsed ?? new HashSet<uint>();
+            List<uint> keys = daggerState.daggerKeys ?? new List<uint>();
+            daggerState.daggerUsed = null;
+            daggerState.daggerKeys = null;
             try
             {
                 foreach (DaggerReticleWire.Line line in frame.Lines)
@@ -372,9 +379,9 @@ namespace EtgMultiplayer
             finally
             {
                 used.Clear();
-                daggerUsed = used;
+                daggerState.daggerUsed = used;
                 keys.Clear();
-                daggerKeys = keys;
+                daggerState.daggerKeys = keys;
             }
         }
         private static void DestroyDaggerSprite(tk2dSlicedSprite sprite)
@@ -385,38 +392,38 @@ namespace EtgMultiplayer
         private void HideDaggerView(int id)
         {
             DaggerView view;
-            if (daggerViews.TryGetValue(id, out view))
+            if (daggerState.daggerViews.TryGetValue(id, out view))
                 foreach (tk2dSlicedSprite sprite in view.sprites.Values)
                     if (sprite != null) sprite.renderer.enabled = false;
         }
         private void DestroyDaggerView(int id)
         {
             DaggerView view;
-            if (daggerViews.TryGetValue(id, out view))
+            if (daggerState.daggerViews.TryGetValue(id, out view))
             {
                 foreach (tk2dSlicedSprite sprite in view.sprites.Values) DestroyDaggerSprite(sprite);
                 view.meshes.Clear();
             }
-            daggerViews.Remove(id);
+            daggerState.daggerViews.Remove(id);
         }
         private void TickDaggerReticles(float dt)
         {
             if (!sessionStarted || !CanCreateEnemyDummies())
             {
-                foreach (int id in daggerViews.Keys) HideDaggerView(id);
+                foreach (int id in daggerState.daggerViews.Keys) HideDaggerView(id);
                 return;
             }
             if (!IsClient)
             {
                 if (!hosting) return;
-                daggerTimer += dt;
-                if (daggerTimer < DaggerReticleWire.SampleInterval) return;
-                daggerTimer = 0f;
-                List<int> ids = daggerIds ?? new List<int>();
-                daggerIds = null;
+                daggerState.daggerTimer += dt;
+                if (daggerState.daggerTimer < DaggerReticleWire.SampleInterval) return;
+                daggerState.daggerTimer = 0f;
+                List<int> ids = daggerState.daggerIds ?? new List<int>();
+                daggerState.daggerIds = null;
                 try
                 {
-                    foreach (KeyValuePair<int, DaggerOwner> pair in daggerOwners)
+                    foreach (KeyValuePair<int, DaggerOwner> pair in daggerState.daggerOwners)
                     {
                         if (!enemyStates.ContainsKey(pair.Key)) ids.Add(pair.Key);
                         else SampleDaggerOwner(pair.Key, pair.Value, false);
@@ -426,11 +433,11 @@ namespace EtgMultiplayer
                 finally
                 {
                     ids.Clear();
-                    daggerIds = ids;
+                    daggerState.daggerIds = ids;
                 }
                 return;
             }
-            foreach (KeyValuePair<ushort, DaggerReticleWire.Replay.Entry> pair in daggerReplay.frames)
+            foreach (KeyValuePair<ushort, DaggerReticleWire.Replay.Entry> pair in daggerState.daggerReplay.frames)
             {
                 EnemyState state;
                 if (!IsEnemyTombstoned(pair.Key) && DaggerReticleWire.Fresh(pair.Value.At, Time.unscaledTime)
@@ -447,26 +454,26 @@ namespace EtgMultiplayer
         }
         private void DropDaggerReticles(int id)
         {
-            daggerOwners.Remove(id);
-            if (id >= 0 && id <= ushort.MaxValue) daggerReplay.Remove((ushort)id);
+            daggerState.daggerOwners.Remove(id);
+            if (id >= 0 && id <= ushort.MaxValue) daggerState.daggerReplay.Remove((ushort)id);
             DestroyDaggerView(id);
         }
         private void ClearDaggerReticles()
         {
-            List<int> ids = daggerIds ?? new List<int>();
-            daggerIds = null;
+            List<int> ids = daggerState.daggerIds ?? new List<int>();
+            daggerState.daggerIds = null;
             try
             {
-                ids.AddRange(daggerViews.Keys);
+                ids.AddRange(daggerState.daggerViews.Keys);
                 foreach (int id in ids) DestroyDaggerView(id);
             }
             finally
             {
                 ids.Clear();
-                daggerIds = ids;
+                daggerState.daggerIds = ids;
             }
-            daggerOwners.Clear(); daggerReplay.Clear();
-            daggerSequence = 0; daggerTimer = 0f;
+            daggerState.daggerOwners.Clear(); daggerState.daggerReplay.Clear();
+            daggerState.daggerSequence = 0; daggerState.daggerTimer = 0f;
         }
     }
 }

@@ -350,8 +350,7 @@ namespace EtgMultiplayer
             ResetNpcTransactions();
             npcContributions.Clear();
             npcContributionRoutines.Clear();
-            npcHostJournalDirty = false;
-            npcHostJournalRetry = 0f;
+            npcJournalRetry.Reset();
             npcHostJournalGeneration++;
         }
     }

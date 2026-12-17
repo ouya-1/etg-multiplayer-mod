@@ -60,10 +60,7 @@ namespace EtgMultiplayer
 
         // 计数器字段名即语义：只留真实接线的，没接线的一律不声明，
         // 免得 0 被当成"观测到 0 次"。
-        private long roomVisSuppressedOnPlayerExit;
-        private long roomVisSuppressedOnInvisible;
-        private long roomVisSuppressedUnknownTarget;
-        private long roomVisOccupancyForced;
+        private readonly EtgMultiplayerRoomVisibilityCountersCore roomVisCounters = new EtgMultiplayerRoomVisibilityCountersCore();
 
         // 作用域令牌：一次 HandleRoomProcessing 调用 = 一个令牌实例。
         // 深度增减由令牌上的原子计数驱动，postfix / finalizer 必须是
@@ -475,10 +472,10 @@ namespace EtgMultiplayer
                     + " " + DescribeLocalFootprint()
                     + " " + DescribeVisibility(own)
                     + " " + DescribeOcclusionMeasured(local)
-                    + " suppressed[PlayerExit=" + roomVisSuppressedOnPlayerExit
-                    + " OnBecameInvisible=" + roomVisSuppressedOnInvisible
-                    + " unknownTarget=" + roomVisSuppressedUnknownTarget + "]"
-                    + " occupancyForced=" + roomVisOccupancyForced
+                    + " suppressed[PlayerExit=" + roomVisCounters.SuppressedOnPlayerExit
+                    + " OnBecameInvisible=" + roomVisCounters.SuppressedOnInvisible
+                    + " unknownTarget=" + roomVisCounters.SuppressedUnknownTarget + "]"
+                    + " occupancyForced=" + roomVisCounters.OccupancyForced
                     + " processing=" + roomVisTail.roomVisProcessingEntries + "/" + roomVisTail.roomVisProcessingExits
                     + " transitions[inScope=" + roomVisTail.roomVisTransitionsInScope
                     + " outOfScope=" + roomVisTail.roomVisTransitionsOutOfScope + "]"
@@ -488,10 +485,7 @@ namespace EtgMultiplayer
 
                 roomVisTail.roomVisDiagRing.Clear();
                 roomVisTail.roomVisDiagDropped = 0;
-                roomVisSuppressedOnPlayerExit = 0;
-                roomVisSuppressedOnInvisible = 0;
-                roomVisSuppressedUnknownTarget = 0;
-                roomVisOccupancyForced = 0;
+                roomVisCounters.ResetWindow();
                 roomVisTail.roomVisProcessingEntries = 0;
                 roomVisTail.roomVisProcessingExits = 0;
                 roomVisTail.roomVisTransitionsInScope = 0;

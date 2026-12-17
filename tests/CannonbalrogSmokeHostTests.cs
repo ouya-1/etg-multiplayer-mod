@@ -26,12 +26,12 @@ namespace EtgMultiplayer
         public void HostRemovePeer(int id) { peers.Remove(new PeerHandle { id = id }); }
         public void HostTick() { TickCannonbalrogSmokeSender(); }
         public void HostClear() { ClearCannonbalrogSmokeSender(); }
-        public CannonbalrogSmokeSender HostSender { get { return cannonbalrogSmokeSender; } }
-        public bool HostReleased { get { return cannonbalrogSmokeWorld == null && !cannonbalrogSmokeHostBound; } }
-        public float HostClock { get { return cannonbalrogSmokeHostClock; } }
-        public int HostErrors { get { return cannonbalrogSmokeHostErrors; } }
-        public long SmokeCompleted { get { return cannonbalrogSmokeCompleted; } }
-        public long SmokeApplied { get { return cannonbalrogSmokeApplied; } }
+        public CannonbalrogSmokeSender HostSender { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeSender; } }
+        public bool HostReleased { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeWorld == null && !cannonbalrogSmokeHostState.cannonbalrogSmokeHostBound; } }
+        public float HostClock { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeHostClock; } }
+        public int HostErrors { get { return cannonbalrogSmokeHostState.cannonbalrogSmokeHostErrors; } }
+        public long SmokeCompleted { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeCompleted; } }
+        public long SmokeApplied { get { return cannonbalrogSmokeTransportState.cannonbalrogSmokeApplied; } }
         public void HostLog(float now) { LogCannonbalrogSmokeHost(now); }
         public void CaptureFloor(int id, int floor) { cannonbalrogSmokeCaptures[id].floor = floor; }
         public void CaptureSequence(int id, uint sequence) { cannonbalrogSmokeCaptures[id].frame.Sequence = sequence; }

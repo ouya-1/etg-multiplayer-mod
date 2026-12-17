@@ -1,7 +1,9 @@
 # PowerShell 7. Compile product slices in memory, no game, network or build output.
 $ErrorActionPreference = 'Stop'
 function Source($name) {
-    [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot) "src/EtgMultiplayer$name.cs"))
+    $found = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path $PSScriptRoot) src) -Recurse -File -Filter "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs" }
+    [IO.File]::ReadAllText($found[0].FullName)
 }
 function Part($s,$start,$end) {
     $i = $s.IndexOf($start,[StringComparison]::Ordinal)
@@ -24,7 +26,7 @@ if ([regex]::Matches($visual,'InstallMeduziBankAudio\(harmony\)').Count -ne 1 -o
     $visual.IndexOf('InstallMeduziBankAudio(harmony)') -gt $visual.IndexOf('InstallMeduziCorpseHooks(harmony)') -or
     $bank -match 'MeduziBossMusicPostfix|SwitchToBossMusic' -or
     $visual + $body + $boss -match 'AkSoundEngine\.PostEvent\(|PostAuthoredAudio\(') { throw 'Unexpected second audio channel' }
-if ((Source Mod) -notmatch 'BuryEnemyId\(id\);[\s\S]{0,400}DropMeduziRoot\(id\);' -or
+if ((Source ModEnemyLifecycle) -notmatch 'BuryEnemyId\(id\);[\s\S]{0,400}DropMeduziRoot\(id\);' -or
     $boss -notmatch 'ClearMeduziVisuals\(\);' -or $visual -notmatch 'ClearMeduziAnimations\(\);' -or
     (Source MeduziAnimation) -notmatch 'ClearMeduziBodyAnimations\(\);') { throw 'Missing teardown' }
 
@@ -116,6 +118,10 @@ public class Plan916Plugin {
     // Real intro and full boss teardown, with inert adapters for unrelated subsystems.
     $(Part $boss 'private void TryStartClientMeduziIntro' 'private void TickBossCameraLease')
     $(Part $boss 'private void ClearBossState()' 'internal bool IsClientOfficegeonBossDefeated')
+    class tk2dBaseSprite {}
+    class Material {}
+    $(Part $visual 'private sealed class MeduziVisualState' 'private void HandleMeduziVisual')
+    $(Part $visual 'private sealed class MeduziPendingVisual' 'private void EnsureMeduziShooterVisual')
     $(Part $visual 'private void ClearMeduziVisuals()' ([string][char]10+'    }'))
     $(Part (Source MeduziAnimation) 'private void ClearMeduziAnimations()' ([string][char]10+'    }'))
     class Time { public static float unscaledTime,timeScale; }
@@ -161,6 +167,7 @@ public class Plan916Plugin {
     void ReleaseZoomLease(int id,CameraController camera,bool a,bool b){zoom=false;}
     void ReleaseBossCombatViewLease(GameManager gm,bool a){} void DestroyBossIntroActors(int id){}
     void ApplyBossRoomPitTiles(object room,bool on){}
+    void ClearDragunHeadFocus(){} HashSet<int> clientBossFocus=new HashSet<int>();
     void ClearSilentBossIntros(){} void ClearHostBossState(){} void ResetTerminalCoordination(){}
     void ClearPastScene(){} void ClearClientPilotPastPlay(){} void ClearBossDeathView(){} void ClearBossChildren(){}
     void ClearGunonReplays(){} void ClearGuideReplays(){} void ClearConvictReplays(){} void ClearHelicopterDeaths(){}
@@ -169,7 +176,7 @@ public class Plan916Plugin {
     void ClearClientDragunSpotlight(){} void ClearClientDemonWallPlay(){} void ClearClientBossArenaPlay(){}
     void ClearClientBossBlankLimiter(){} void ClearMeduziCorpses(){} void ClearMeduziProjectileVisuals(){}
     // Independent collection stand-ins for each registry cleared by the real reset.
-    $(('bossIntroMaterialLogged bossSendNoBarLogged bossSendSeenIds bossIntroMaterialUnavailableLogged bossIntroNoMaterialLogged bossIntroFlagsSeen bossBarSignature bossBarHealth bossFrames incomingBossFrames shownBossPortraits clientBossPlayCandidates clientGunjurerSpins clientMeduziStoneWaves meduziVisualSequences meduziVisualFrames meduziShadowFrames meduziGunApplied meduziLastCapturedFlags meduziProbeLogged meduziNormalMaterials meduziTransparentApplied meduziPendingVisuals meduziPendingExpired meduziEventSeen meduziPendingEvents meduziBodyTraceAt meduziAnimationSequences meduziCommandSequences meduziAnimationLogs meduziAnimationExpired meduziUnityPoses'.Split(' ') | ForEach-Object { "HashSet<int> $_ = new HashSet<int>();" }) -join ' ')
+    $(('bossIntroMaterialLogged bossSendNoBarLogged bossSendSeenIds bossIntroMaterialUnavailableLogged bossIntroNoMaterialLogged bossIntroFlagsSeen bossBarSignature bossBarHealth bossFrames incomingBossFrames shownBossPortraits clientBossPlayCandidates clientGunjurerSpins clientMeduziStoneWaves meduziEventSeen meduziPendingEvents meduziAnimationSequences meduziCommandSequences meduziAnimationLogs meduziAnimationExpired meduziUnityPoses'.Split(' ') | ForEach-Object { "HashSet<int> $_ = new HashSet<int>();" }) -join ' ')
     $(Part $bank 'public static uint MeduziBankPostEvent' 'public static void MeduziBankAudioSwitchPostfix')
     $(Part $capture 'private struct AuthoredAudioObservation' 'private sealed class AuthoredAudioGunTenure')
     $(Part $capture 'private struct AuthoredAudioOrigin' 'private static readonly MethodInfo AuthoredAudioNativePost')
@@ -275,7 +282,7 @@ public class Plan916Plugin {
         MeduziBodyReplayFor(2,other).MuteRoot(other.spriteAnimator);
         meduziPendingBody[2]=new List<MeduziBodyCommand>();
         meduziBodyFacings[2]=new MeduziBodyFacing(); meduziBodyErrors.Add(2);
-        meduziUnderwaterSamples.Add(2); meduziVisualFrames.Add(2); bossFrames.Add(1);
+        meduziUnderwaterSamples.Add(2); meduziVisualState.meduziVisualFrames.Add(2, 1); bossFrames.Add(1);
         GameManager gm=GameManager.Instance;
         Require(other.spriteAnimator.MuteAudio && gm.PreventPausing && gm.input=="etgm-boss-intro"
             && GameManager.IsBossIntro && zoom,"reset preconditions");
@@ -286,7 +293,7 @@ public class Plan916Plugin {
         Require(!clientBossIntro && !gm.PreventPausing && gm.input==null && !GameManager.IsBossIntro && !zoom
             && !gm.MainCameraController.ManualControl && !Minimap.Instance.TemporarilyPreventMinimap,"pause/input cleanup");
         Require(meduziBodyReplays.Count==0 && meduziBodyFacings.Count==0 && meduziPendingBody.Count==0
-            && meduziBodyErrors.Count==0 && meduziUnderwaterSamples.Count==0 && meduziVisualFrames.Count==0
+            && meduziBodyErrors.Count==0 && meduziUnderwaterSamples.Count==0 && meduziVisualState.meduziVisualFrames.Count==0
             && bossFrames.Count==0,"incomplete reset");
         root.throwStop=false; BeginClientBossIntro();
         root.MuteAudio=true; TryStartClientMeduziIntro(frame,a);DropMeduziRoot(1);

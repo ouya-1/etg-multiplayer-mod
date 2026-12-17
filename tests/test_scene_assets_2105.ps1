@@ -3,6 +3,11 @@ param([string]$OutputDirectory)
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+function SourcePath($leaf) {
+    $p = @(Get-ChildItem "$project/src" -Recurse -File -Filter $leaf)
+    if ($p.Count -ne 1) { throw "Expected one $leaf" }
+    $p[0].FullName
+}
 $build = Join-Path $project 'build'
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $build ('scene-assets-2105-' + [guid]::NewGuid().ToString('N')) }
 $out = [IO.Path]::GetFullPath($OutputDirectory)
@@ -20,17 +25,13 @@ $projection = Join-Path $out 'SceneAssetMembers.cs'
     'EtgMultiplayerPastScene.cs' = @('pastSceneTextures', 'pastSceneCollections', 'FindPastSceneCollection', 'LoadPastSceneCollection', 'ResolvePastSceneTexture')
     'EtgMultiplayerChallengeFriendlyFire.cs' = @('friendlyFireGoops', 'friendlyFireUnresolved', 'friendlyFireUnresolvedOrder', 'friendlyFireGoopScanAt', 'FindFriendlyFireGoop')
     'EtgMultiplayerReconnect.cs' = @('recoveryFlagSearchFoyer', 'recoveryFlagSearchJournal', 'recoveryFlagSearchAt', 'RecoveredCharacterFlag', 'SelectRecoveredCharacter')
-    'EtgMultiplayerRatBossRooms.cs' = @('ResourcefulRatBossGuid','clientRatRoomController','clientRatRoom','clientMechRoomController', 'clientMechRoom',
-        'clientRewardRoomController', 'clientRewardRoom', 'clientRatRoomLookupAt', 'ResolveClientRatBossRooms', 'FindRatSceneController',
-        'hostBulletRoomCandidates', 'hostBulletRoomLookupAt', 'FindHostBulletRoomCandidates', 'PendingRatMouseTrap', 'clientRatControllerCache',
-        'clientRatControllerLookupAt', 'clientMouseTrapRetryAt', 'clientRatMouseTrapSequences', 'clientPendingRatMouseTraps',
-        'clientRatMouseTraps', 'TrySpawnClientRatMouseTrap', 'RetryClientRatMouseTraps')
+    'EtgMultiplayerRatBossRooms.cs' = @('ResourcefulRatBossGuid','RatRoomCacheState','ratRoomCacheState','PendingRatMouseTrap','ResolveClientRatBossRooms','FindRatSceneController','FindHostBulletRoomCandidates','TrySpawnClientRatMouseTrap', 'RetryClientRatMouseTraps')
     'EtgMultiplayerNpcJailRecovery.cs' = @('npcJailFsmDungeon', 'npcJailFsms', 'npcJailRoots', 'npcJailFsmScratch', 'CollectNpcJailFsms',
         'IsNpcJailFsm', 'TrackNpcJailFsm', 'ClearNpcJailFsmIndex', 'npcJailScenes')
     'EtgMultiplayerGunSoulRecovery.cs' = @('GunSoulRecoveryPileSeen', 'GunSoulRecoveryPileRemoved', 'HasLiveGunSoulRecoveryPile')
 }
 function Extra-Type([string]$file, [string]$class, [string[]]$names) {
-    $text = [IO.File]::ReadAllText((Join-Path $src $file))
+    $text = [IO.File]::ReadAllText((SourcePath $file))
     $node = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $class
     })
@@ -53,8 +54,8 @@ $pile = Extra-Type 'EtgMultiplayerGunSoulRecovery.cs' 'GunSoulRecoveryPile' @()
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $dll = Join-Path $out 'SceneAssets2105.dll'
 & $compiler -nologo -codepage:65001 -utf8output -langversion:5 -optimize+ -target:library "-out:$dll" $projection $extra `
-    (Join-Path $src 'EtgMultiplayerSceneAssetCache.cs') (Join-Path $src 'EtgMultiplayerFloorScenes.cs') `
-    (Join-Path $src 'EtgMultiplayerRecoveryScenes.cs') (Join-Path $PSScriptRoot 'SceneAssets2105Tests.cs')
+    (SourcePath 'EtgMultiplayerSceneAssetCache.cs') (SourcePath 'EtgMultiplayerFloorScenes.cs') `
+    (SourcePath 'EtgMultiplayerRecoveryScenes.cs') (Join-Path $PSScriptRoot 'SceneAssets2105Tests.cs')
 if ($LASTEXITCODE) { throw 'Scene asset fixture compilation failed' }
 $method = [Reflection.Assembly]::LoadFile($dll).GetType('EtgMultiplayer.EtgMultiplayerPlugin').GetMethod('RunSceneAssets2105')
 $result = $method.Invoke($null, $null)

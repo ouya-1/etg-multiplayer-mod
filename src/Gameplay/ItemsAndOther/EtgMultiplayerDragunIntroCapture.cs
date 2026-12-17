@@ -25,22 +25,27 @@ namespace EtgMultiplayer
             }
         }
 
-        private object dragunIntroCaptureGeneration = new object();
-        private readonly Dictionary<int, DragunIntroCapture> dragunIntroCaptures =
-            new Dictionary<int, DragunIntroCapture>();
-        private int dragunIntroCaptureErrors;
+        private sealed class DragunIntroCaptureState
+        {
+            public object dragunIntroCaptureGeneration = new object();
+            public readonly Dictionary<int, DragunIntroCapture> dragunIntroCaptures =
+                new Dictionary<int, DragunIntroCapture>();
+            public int dragunIntroCaptureErrors;
+        }
+
+        private readonly DragunIntroCaptureState dragunIntroCaptureState = new DragunIntroCaptureState();
 
         private bool DragunCaptureCurrent(DragunIntroCapture capture)
         {
             return capture != null && !IsClient && hosting && sessionStarted
                 && capture.floor == hostFloorCounter
-                && object.ReferenceEquals(capture.generation, dragunIntroCaptureGeneration)
+                && object.ReferenceEquals(capture.generation, dragunIntroCaptureState.dragunIntroCaptureGeneration)
                 && !capture.closed && CanCreateEnemyDummies();
         }
 
         private void DragunCaptureFailed(Exception error)
         {
-            if (++dragunIntroCaptureErrors <= 8)
+            if (++dragunIntroCaptureState.dragunIntroCaptureErrors <= 8)
                 try { LogBoth("Dragun intro observation failed: " + error); } catch { }
         }
 
@@ -52,9 +57,9 @@ namespace EtgMultiplayer
         private void TickDragunIntroCaptures()
         {
             if (IsClient || !hosting || !sessionStarted) return;
-            if (!HasLiveBosses && dragunIntroCaptures.Count == 0) return;
+            if (!HasLiveBosses && dragunIntroCaptureState.dragunIntroCaptures.Count == 0) return;
             float now = Time.unscaledTime;
-            foreach (DragunIntroCapture old in dragunIntroCaptures.Values)
+            foreach (DragunIntroCapture old in dragunIntroCaptureState.dragunIntroCaptures.Values)
             {
                 EnemyState state;
                 if (old.closed) continue;
@@ -77,16 +82,16 @@ namespace EtgMultiplayer
                 if (actor.GetComponent<DraGunIntroDoer>() == null && actor.GetComponent<DraGunController>() == null)
                     continue;
                 DragunIntroCapture capture;
-                if (!dragunIntroCaptures.TryGetValue(pair.Key, out capture))
+                if (!dragunIntroCaptureState.dragunIntroCaptures.TryGetValue(pair.Key, out capture))
                 {
-                    if (dragunIntroCaptures.Count >= 32) continue;
+                    if (dragunIntroCaptureState.dragunIntroCaptures.Count >= 32) continue;
                     DragunIntroResources resources;
                     try { resources = new DragunIntroResources(actor); }
                     catch (InvalidOperationException error) { DragunCaptureFailed(error); continue; }
                     capture = new DragunIntroCapture(resources) {
                         id = pair.Key, floor = hostFloorCounter,
-                        generation = dragunIntroCaptureGeneration, actor = actor };
-                    dragunIntroCaptures[pair.Key] = capture;
+                        generation = dragunIntroCaptureState.dragunIntroCaptureGeneration, actor = actor };
+                    dragunIntroCaptureState.dragunIntroCaptures[pair.Key] = capture;
                 }
                 if (!DragunCaptureCurrent(capture) || capture.actor != actor || now < capture.sendAt) continue;
                 capture.sendAt = now + 0.05f;
@@ -118,9 +123,9 @@ namespace EtgMultiplayer
         private void ClearDragunIntroCaptures()
         {
             ClearDragunIntroStreams();
-            dragunIntroCaptureGeneration = new object();
-            dragunIntroCaptures.Clear();
-            dragunIntroCaptureErrors = 0;
+            dragunIntroCaptureState.dragunIntroCaptureGeneration = new object();
+            dragunIntroCaptureState.dragunIntroCaptures.Clear();
+            dragunIntroCaptureState.dragunIntroCaptureErrors = 0;
         }
     }
 }

@@ -4,7 +4,9 @@ $ErrorActionPreference = 'Stop'
 function Read-Source([string]$file) {
     $root = Split-Path -Parent $PSScriptRoot
     $src = Join-Path $root 'src'
-    $path = Join-Path $src $file
+    $hits = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter $file)
+    if ($hits.Count -ne 1) { throw "Ambiguous or missing source: $file" }
+    $path = $hits[0].FullName
     foreach ($p in $root, $src, $path) {
         if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Refusing linked input: $p"
@@ -39,6 +41,7 @@ $members = @(
     Member $boss 'CanUseClientBossFocus'
     Member $boss 'TickClientBossFocus'
     Member $past 'CanFocusPastSceneBoss'
+    Member $rat 'RatRoomCacheState'
     Member $rat 'CanFocusRatMech'
     Member $rat 'ReleaseClientMechCamera'
 )
@@ -165,9 +168,11 @@ public sealed class BossCameraFocusRegression {
     int mySlot=1,myFloor=4,activeZoomLeases=ZoomLeaseBossCombat;
     bool IsClient=true,sessionStarted=true,applicationQuitting,settlementPending,settlementFinalized;
     bool bossHostManualCamera,bossCameraLeaseApplied,clientBossIntro,pastSceneActive,pastSceneLocked,pastSceneViewAcquired;
-    bool clientMechCameraApplied,clientMechDestroyedApplied,gateOpen=true,tombstone,duel,transition,parallel;
-    byte clientRatBossRoomFlags;
-    RoomHandler clientMechRoom;
+    bool clientMechCameraApplied,gateOpen=true,tombstone,duel,transition,parallel;
+    class ResourcefulRatBossRoomController {} class MetalGearRatRoomController {}
+    class ResourcefulRatRewardRoomController {} class ResourcefulRatController {}
+    class BulletPastRoomController {} struct PendingRatMouseTrap {}
+    readonly RatRoomCacheState ratRoomCacheState=new RatRoomCacheState();
     PastSceneWire.Frame pastSceneViewFrame;
     PastSceneWire.ViewFlags pastSceneViewFlags;
     object bossDeathView;
@@ -197,8 +202,8 @@ public sealed class BossCameraFocusRegression {
         AIActor actor=Spawn(1,rat ? (object)mech : lich);
         CameraController first=gm.MainCameraController;
         if (rat) {
-            clientMechRoom=room; clientMechCameraApplied=true;
-            clientRatBossRoomFlags=RatBossRoomWire.FlagMechCameraActive;
+            ratRoomCacheState.clientMechRoom=room; clientMechCameraApplied=true;
+            ratRoomCacheState.clientRatBossRoomFlags=RatBossRoomWire.FlagMechCameraActive;
             activeZoomLeases=ZoomLeaseRatMech;
         } else {
             pastSceneActive=pastSceneViewAcquired=true;
@@ -229,10 +234,10 @@ public sealed class BossCameraFocusRegression {
         minigameAuthority.IsActive=true; Off("minigame"); minigameAuthority.IsActive=false; On(head);
         activeZoomLeases|=4; Off("competing zoom"); activeZoomLeases&=~4; On(head);
         if (rat) {
-            clientRatBossRoomFlags=0; Off("mech phase closed");
-            clientRatBossRoomFlags=8; On(head);
-            clientRatBossRoomFlags|=4; Off("destroyed phase"); clientRatBossRoomFlags=8; On(head);
-            clientMechDestroyedApplied=true; Off("destroyed room"); clientMechDestroyedApplied=false; On(head);
+            ratRoomCacheState.clientRatBossRoomFlags=0; Off("mech phase closed");
+            ratRoomCacheState.clientRatBossRoomFlags=8; On(head);
+            ratRoomCacheState.clientRatBossRoomFlags|=4; Off("destroyed phase"); ratRoomCacheState.clientRatBossRoomFlags=8; On(head);
+            ratRoomCacheState.clientMechDestroyedApplied=true; Off("destroyed room"); ratRoomCacheState.clientMechDestroyedApplied=false; On(head);
             ReleaseClientMechCamera(); second.Expect("immediate mech lease release");
             activeZoomLeases=ZoomLeaseBossCombat; Off("late ordinary frame cannot revive mech");
             clientMechCameraApplied=true; activeZoomLeases=ZoomLeaseRatMech; On(head);

@@ -2,15 +2,20 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private long ghostBlankUseBlocked;
-        private long ghostItemUseBlocked;
-        private long ghostItemInputBlocked;
+        private sealed class GhostInputState
+        {
+            internal long ghostBlankUseBlocked;
+            internal long ghostItemUseBlocked;
+            internal long ghostItemInputBlocked;
+        }
+
+        private readonly GhostInputState ghostInputState = new GhostInputState();
 
         public static bool GhostBlankPrefix(PlayerController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !__instance.IsGhost) return true;
-            plugin.ghostBlankUseBlocked++;
+            plugin.ghostInputState.ghostBlankUseBlocked++;
             return false;
         }
 
@@ -19,7 +24,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !user.IsGhost) return true;
-            plugin.ghostItemUseBlocked++;
+            plugin.ghostInputState.ghostItemUseBlocked++;
             destroyTime = -1f;
             __result = false;
             return false;
@@ -29,7 +34,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !__instance.IsGhost) return true;
-            plugin.ghostItemUseBlocked++;
+            plugin.ghostInputState.ghostItemUseBlocked++;
             return false;
         }
 
@@ -39,7 +44,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || !__instance.IsGhost
                 || ___m_activeActions == null) return;
-            if (___m_activeActions.UseItemAction.WasPressed) plugin.ghostItemInputBlocked++;
+            if (___m_activeActions.UseItemAction.WasPressed) plugin.ghostInputState.ghostItemInputBlocked++;
         }
     }
 }

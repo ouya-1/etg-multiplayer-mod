@@ -101,6 +101,22 @@ foreach ($name in $plan.Keys) {
             throw "$name unqualified use: $($hit.Value)"
         }
     }
+    if ($name -ceq 'Rooms') {
+        # M6: undo exactly the two counter calls for I7's non-field comparison.
+        $sites = [ordered]@{
+            'plugin.roomVisCounters.NoteSuppression(target);' = @(
+                'if (target == "PlayerExit") plugin.roomVisSuppressedOnPlayerExit++;'
+                '                else if (target == "OnBecameInvisible") plugin.roomVisSuppressedOnInvisible++;'
+                '                else plugin.roomVisSuppressedUnknownTarget++;'
+            ) -join [char]10
+            'plugin.roomVisCounters.NoteForcedOccupancy();' = 'plugin.roomVisOccupancyForced++;'
+        }
+        foreach ($call in $sites.Keys) {
+            $at = $code.IndexOf($call, [StringComparison]::Ordinal)
+            if ($at -lt 0 -or $at -ne $code.LastIndexOf($call, [StringComparison]::Ordinal)) { throw "Expected one M6 site: $call" }
+            $code = $code.Replace($call, $sites[$call])
+        }
+    }
     if ($code.Replace($prefix, '') -cne ((OtherMembers $old $null) -join [char]10)) {
         throw "$name non-field change beyond state qualification"
     }
