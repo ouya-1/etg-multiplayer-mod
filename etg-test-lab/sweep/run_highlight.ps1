@@ -16,7 +16,7 @@ $previousRun = $env:ETG_LAB_HIGHLIGHT_PREVIOUS
 
 function Invoke-Highlight([string]$Tag) {
     $out = Join-Path $lab "runs\$($stamp)_$Tag"
-    & $runner -Scenario highlight -Mode $Mode -SkipCompare -CandidateDll $CandidateDll `
+    & pwsh -NoProfile -File $runner -Scenario highlight -Mode $Mode -SkipCompare -CandidateDll $CandidateDll `
         -Seed $Seed -TimeoutSec $TimeoutSec -OutDir $out | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "INVALID: duo exit $LASTEXITCODE ($out)" }
     $run = Get-Content -LiteralPath (Join-Path $out 'run.json') -Raw | ConvertFrom-Json
