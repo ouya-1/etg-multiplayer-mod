@@ -908,10 +908,10 @@ namespace EtgMultiplayer
             currencyState.coinAnnounceLastWakeAt = -10f;
             currencyState.rejectedCoinRefs.Clear();
             currencyState.announceWindows.Clear();
-            currencyState.incomeBaselineInstalled = false;
+            currencyState.ClearIncome();
             currencyState.incomeBaselineId = Guid.Empty;
             currencyState.incomeBranchAuthority = Guid.Empty;
-            currencyState.incomeWalletRestored = false;
+            currencyState.SetWalletRestored(false);
             currencyState.incomePersistPending = false;
             currencyState.incomePersistInFlight = false;
             currencyState.incomePersistAttempts = 0;

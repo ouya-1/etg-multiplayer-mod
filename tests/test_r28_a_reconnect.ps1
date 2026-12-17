@@ -92,7 +92,6 @@ function Run-CS($name,$body,[string[]]$units=@()) {
 
 function Session-Probe {
     $f=@(Fixture r26_a_session)
-    $f[3]=$f[3].Replace('class TeleporterUse {','internal class TeleporterUse {').Replace('class PendingActiveUseBatch {','internal class PendingActiveUseBatch {')
     $code=@(
         $f[0]
         Member Protocol 'public static Guid ReadGuid('
@@ -111,6 +110,7 @@ function Session-Probe {
         Member CurrencyBaseline 'private void OnIncomeRecoveryCancelled('
         # R26 literal fields are per plugin instance, including the two split state projections.
         'Mod currencyState { get { return this; } }'
+        & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
         'Mod activeEffectsState { get { return this; } }'
         Pick IdentityRosterCore 'IdentityRosterCore'
         Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
@@ -143,7 +143,7 @@ function Session-Probe {
         Slice RecoveryCommit 'private const int ClientJournalRestoreCapacity' 'private sealed class RecoveryEscrowSnapshot'
         Slice RecoveryCommit 'private static bool RecoveryBytesSame(' 'private void PrepareClientJournalCommit('
         Pick RecoveryCommit @('InstallClientJournalNative','PublishClientJournalInstallation','RestoreClientJournalTransaction')
-        $f[2].Replace('enum LinkState{Connected} LinkState link; string linkError; float sinceLastRx,recoveryHandshakeTimer;', 'float recoveryHandshakeTimer;')
+        $f[2]
         Slice Session 'bool firstSlotAssignment = mySlot == 0;' 'if (mySlot != data[5])'
         ($f[3].Replace('var b=new byte[8];ReconnectWrite','encodes++;var b=new byte[8];ReconnectWrite') -replace '(?s)SendResult TrySendWorldPacketToPeer\(byte\[\] p,PeerHandle h\)\{.*?return SendResult\.Sent;\s*\}', '')
         Slice PickupState 'state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);' 'state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);'
@@ -199,7 +199,7 @@ function Session-Probe {
             deny("old descriptor");c.currentFloorDescriptor=descriptor;
             var link=c.peers[c.manualPeer];link.transportRecoveryPending=true;deny("pending link");link.transportRecoveryPending=false;
             c.localOriginBinding=10;deny("old binding");c.localOriginBinding=12;
-            c.incomeWalletRestored=false;deny("lost install");c.incomeWalletRestored=true;
+            c.SetWalletRestored(false);deny("lost install");c.SetWalletRestored(true);
             j.damageApplied++;deny("changed payload");j.damageApplied--;
             c.pendingRecoveryHandshakePacket=old;
             if(retry)c.clientRecoveryApplied=false;
@@ -208,7 +208,7 @@ function Session-Probe {
                 &&receipt.floor==floor+1&&receipt==c.clientJournalRestores[player],"joint lease");
             Check(c.pendingRecoveryHandshakePacket==null&&c.clientRecoveryHandshake.nonce!=nonce
                 &&!c.ClientRecoveryHandshakeMatches(old,c.manualPeer)&&!c.TryRebindClientJournal(j),"one nonce");
-            Check(!c.incomeBaselineInstalled&&c.nativeInstalls==1&&player.warps==1,"no replay or synthetic baseline");
+            Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled&&c.nativeInstalls==1&&player.warps==1,"no replay or synthetic baseline");
             int before=encodes;
             // Independent between-send frames, not the actual serialization boundary.
             Warm("between handshake sends",delegate{c.recoveryHandshakeTimer=.3f;c.TickReady();});

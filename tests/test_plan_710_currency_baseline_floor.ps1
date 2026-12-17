@@ -31,9 +31,9 @@ $parts = foreach ($file in 'Floors','Mod','Currency','CoinNamespace','Combat') {
     }
 }
 $units = @('CoinBaselineWire','CoinBaselineTransfer','Income','RecoveryReadiness','Protocol',
-    'ReliableStream','MetaCoinRules','PersonalCoinRules','Transport','PacketSlice') | ForEach-Object { Product $_ }
+    'ReliableStream','MetaCoinRules','PersonalCoinRules','Transport','PacketSlice','DifficultyRules','DifficultyWire') | ForEach-Object { Product $_ }
 $units += $fixture
-$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + $parts -join [Environment]::NewLine) + '}}'
+$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $parts -join [Environment]::NewLine) + '}}'
 $units += @'
 namespace EtgMultiplayer
 {

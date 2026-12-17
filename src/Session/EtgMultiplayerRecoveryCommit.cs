@@ -565,8 +565,10 @@ namespace EtgMultiplayer
             pendingDrops.Clear();
             foreach (KeyValuePair<int, PendingDrop> pair in restore.drops) pendingDrops.Add(pair.Key, pair.Value);
             InstallRecoveryWallet(restore.wallet, restore.walletAfter);
-            currencyState.incomeBaselineInstalled = true; currencyState.incomeBaselineId = restore.wallet.PendingBaselineId;
-            currencyState.incomeWalletRestored = true; currencyState.incomeBranchAuthority = restore.snapshot.incomeBranch;
+            currencyState.InstallIncome();
+            currencyState.incomeBaselineId = restore.wallet.PendingBaselineId;
+            currencyState.SetWalletRestored(true);
+            currencyState.incomeBranchAuthority = restore.snapshot.incomeBranch;
             nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
             localVitals = restore.vitals; restore.player.DeathsThisRun = localVitals.deaths;
             RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);

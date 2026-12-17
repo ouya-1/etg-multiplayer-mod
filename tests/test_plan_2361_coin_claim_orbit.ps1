@@ -3,7 +3,9 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Read-Source([string]$name) {
-    $path = Join-Path $root ('src\EtgMultiplayer' + $name + '.cs')
+    $hits = @(Get-ChildItem -LiteralPath (Join-Path $root src) -Recurse -File -Filter "EtgMultiplayer$name.cs")
+    if ($hits.Count -ne 1) { throw "Expected a unique $name" }
+    $path = $hits[0].FullName
     $item = Get-Item -LiteralPath $path
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked input: $name" }
     [IO.File]::ReadAllText($item.FullName)
@@ -18,7 +20,7 @@ function Block([string]$body, [string]$header) {
     if ($end -lt 0) { throw "Unterminated production block: $header" }
     $body.Substring($at, $end + 10 - $at)
 }
-$currency = Read-Source Currency
+$currency = & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root src) -Domain Currency
 $attract = Read-Source CoinAttract
 $protocol = Read-Source Protocol
 if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*402\s*;') {
@@ -87,7 +89,8 @@ public partial class EtgMultiplayerPlugin {
     static RoomHandler CoinAttractRoomAt(Vector2 p) { return room; }
     static bool IsFinite(float f) { return !float.IsInfinity(f) && !float.IsNaN(f); }
     bool CoinAttractCoinFor(PickupMover mover,out uint id) { id=2066; return true; }
-    bool sessionStarted=true,hosting,down,incomeBaselineInstalled,liveCoinsInstalled;
+    bool sessionStarted=true,hosting,down;
+    EtgMultiplayerPlugin currencyState { get { return this; } }
     bool IsClient { get { return !hosting; } }
     bool IsCoopDown(int slot) { return down && slot!=0; }
     int myFloor=8,hostFloorCounter=8,mySlot=3,currentEnvelopeBinding;
@@ -138,7 +141,7 @@ public partial class EtgMultiplayerPlugin {
     void TryCompleteAdoptedCoinsForId(uint id) {}
 '@
 $members = @(
-    'private sealed class WorldCoin', 'private uint NextCoinClaimId(',
+    'internal sealed class WorldCoin', 'private uint NextCoinClaimId(',
     'private void OnNativeMetaPickup(',
     'private void BeginLocalCoinClaim(', 'private void HandleCoinClaim(',
     'private void HandleCoinResult(', 'private void ReleaseRejectedCoinClaim(',
@@ -153,6 +156,7 @@ $members = @(
 )
 $parts = @(
     $source
+    & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
     [regex]::Matches($currency, '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
     foreach ($header in $members) { Block $currency $header }
     '[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]'

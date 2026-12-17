@@ -178,7 +178,8 @@ namespace EtgMultiplayer
         private LinkState link;
         private enum LinkState { Idle, Listening }
 
-        private bool incomeBaselineInstalled, liveCoinsInstalled, incomeWalletRestored;
+        // The runner projects the product gate beside the flattened currency fields.
+        private EtgMultiplayerPlugin currencyState { get { return this; } }
         private bool incomePersistPending, incomePersistInFlight;
         private int incomePersistAttempts;
         private float incomePersistAt, coinBaselineRequestAt, coinSnapshotAt;
@@ -456,7 +457,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin resumed = CreateClient(20);
             resumed.LocalWallet().Reset(resumed.participantId, branchA);
             resumed.LocalWallet().AdoptBaseline(4, 40, Guid.NewGuid());
-            resumed.incomeWalletRestored = true;
+            resumed.SetWalletRestored(true);
             GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency = 40;
             resumed.coinTerminals.MarkTerminal(1u, CoinTerminalState.Collected, 10u);
             FloorDescriptor resumeFloor = new FloorDescriptor { generation = 2, epoch = 21, seed = 333, scene = "tt_cathedral", nextIndex = 2, restart = false, resume = true };

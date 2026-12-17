@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
-    internal sealed class EtgMultiplayerCurrencyState
+    internal sealed partial class EtgMultiplayerCurrencyState
     {
         internal int coinClaimLogBurst;
         internal float coinClaimLogNextAt;
@@ -91,11 +91,6 @@ namespace EtgMultiplayer
         // commit from anything else is refused.  A client learns it from the
         // baseline install; until then it has none and asks for one.
         internal Guid incomeBranchAuthority = Guid.Empty;
-        // True when this wallet was restored from a journal/checkpoint (its
-        // native currency already contains the snapshot's income), false for a
-        // fresh participant, which the baseline credits the team cumulative of.
-        internal bool incomeWalletRestored;
-        internal bool incomeBaselineInstalled;
         internal bool incomePersistPending;
         internal bool incomePersistInFlight;
         internal int incomePersistAttempts;
@@ -196,7 +191,6 @@ namespace EtgMultiplayer
         internal long metaGhostTouches;
         internal long metaCoinErrors;
 
-        internal bool liveCoinsInstalled = true;
         internal RecoveryBaseline incomeInstalledNamespace;
         internal long incomeBaselineCancels;
     }

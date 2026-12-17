@@ -35,7 +35,8 @@ InOrder (Product 'RestoreClientJournalTransaction').Source @('clientJournalResto
 InOrder (Product 'PublishClientJournalInstallation').Source @(
     'RequireRecoveryManagedInputs(restore)','RestoreNpcGunslingTasks(restore)','RequireRecoveryManagedInputs(restore)',
     'RestoreNpcWinchesterGames(restore)','RequireRecoveryManagedInputs(restore)','InstallNpcContributionRecords(',
-    'pendingDrops.Clear()','InstallRecoveryWallet(','localVitals = restore.vitals','restore.completed = true','LogBoth(')
+    'pendingDrops.Clear()','InstallRecoveryWallet(','currencyState.InstallIncome()','currencyState.incomeBaselineId =',
+    'currencyState.SetWalletRestored(true)','currencyState.incomeBranchAuthority =','localVitals = restore.vitals','restore.completed = true','LogBoth(')
 InOrder (Product 'BeginHostContinuation').Source @('ValidateHostCheckpointAssets(checkpoint)','checkpoint.DifficultyRules.Equals','PersistHostContinuationEpoch(checkpoint, epoch)','ClearPeerState()','ApplyContinuationRunDifficulty(')
 $apply = (Product 'ApplyClientRecoveryCompletion').Source
 if ($apply -match 'ClearInputOverride|CurrentInputState\s*=|PreventAllDamage\s*=') { throw 'Staged recovery released native protection early.' }
@@ -195,7 +196,10 @@ public sealed class Stage5912 {
     }
     const int ClientJournalRestoreCapacity=8;
     Dictionary<PlayerController,ClientJournalRestore> clientJournalRestores=new Dictionary<PlayerController,ClientJournalRestore>();
-    bool clientJournalRestoreActive, clientRecoveryInventoryPrepared, incomeBaselineInstalled, incomeWalletRestored;
+    bool clientJournalRestoreActive, clientRecoveryInventoryPrepared;
+    Stage5912 currencyState { get { return this; } }
+    Stage5912 activeEffectsState { get { return this; } }
+    /* GATE */
     object clientInventoryPreparation;
     ClientJournalRestore pendingTeleporterJournalPosition;
     Guid host=Guid.NewGuid(),incomeBaselineId,incomeBranchAuthority;
@@ -254,6 +258,7 @@ public sealed class Stage5912 {
     void RetainMountedCrestBindings(PlayerController p){} void CancelNpcShopRecovery(ClientJournalRestore r){}
     void CleanupNpcWinchesterRestore(ClientJournalRestore r){} void CleanupNpcGunslingRestore(ClientJournalRestore r){}
     void JournalCase(int invalidateAt){
+        InvalidatePair();
         var player=GameManager.Instance.PrimaryPlayer;
         var oldVitals=localVitals;
         var existing=new PendingDrop{root=new GameObject()}; pendingDrops.Add(3,existing);
@@ -269,7 +274,7 @@ public sealed class Stage5912 {
             RestoreClientJournalTransaction(j);
             Check("journal publishes staged drop, wallet and receipt once",!failed&&r.completed&&!r.failed&&nativeInstalls==1&&
                 callbacks==2&&installLogs==1&&pendingDrops[42]==r.drops[42]&&!pendingDrops[42].root.destroyed&&
-                wallet.balance==90&&localVitals==j.vitals&&incomeWalletRestored&&incomeBaselineInstalled&&
+                wallet.balance==90&&localVitals==j.vitals&&incomeWalletRestored&&incomeBaselineInstalled&&!liveCoinsInstalled&&
                 completedPickupGrants.SetEquals(j.grants)&&ordinal==39&&personalSequence==8&&gunSoulWorldOnlineStartSequence==30&&
                 damageCreditAppliedSequence==12&&pendingTeleporterJournalPosition==r);
             return;
@@ -281,7 +286,7 @@ public sealed class Stage5912 {
             failed&&refused&&r.failed&&!r.completed&&!clientJournalRestoreActive&&callbacks==invalidateAt&&nativeInstalls==1&&
             r.drops[42].root.destroyed&&pendingDrops.Count==1&&pendingDrops[3]==existing&&!existing.root.destroyed&&
             completedPickupGrants.SetEquals(expectedGrants)&&wallet.balance==7&&wallet.PendingBaselineId==Guid.Empty&&
-            !incomeWalletRestored&&!incomeBaselineInstalled&&incomeBaselineId==Guid.Empty&&incomeBranchAuthority==Guid.Empty&&
+            !incomeWalletRestored&&!incomeBaselineInstalled&&!liveCoinsInstalled&&incomeBaselineId==Guid.Empty&&incomeBranchAuthority==Guid.Empty&&
             nextDropId==5&&nextHitSequence==6&&localVitals==oldVitals&&player.DeathsThisRun==1&&
             npcHostJournalGeneration==0&&npcTradeGeneration==0&&ordinal==0&&personalSequence==0&&gunSoulWorldOnlineStartSequence==0&&
             damageCreditAppliedGeneration==0&&damageCreditAppliedSequence==0&&damageCreditAppliedTotal==0&&
@@ -362,5 +367,6 @@ public sealed class Stage5912 {
 }
 '@
 $fixture = $fixture.Replace('class Domain :','class FixtureDomain :').Replace('new Domain {','new FixtureDomain {')
+$fixture = $fixture.Replace('/* GATE */', (& (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly))
 Add-Type -TypeDefinition ($fixture.Replace('/* PRODUCT */',$slice.Code).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
 [Stage5912]::Run()

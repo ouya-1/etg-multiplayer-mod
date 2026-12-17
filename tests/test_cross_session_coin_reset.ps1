@@ -43,6 +43,17 @@ $guard = if ($files.ContainsKey('EtgMultiplayerSharedPickupSpawnScopeCore')) {
 } else {
     (Read-Product EtgMultiplayerPickups) -split '\r?\n' -cmatch 'private bool spawningSharedPickup;'
 }
+$gate = if ($files.ContainsKey('EtgMultiplayerIncomeBaselineGateCore')) {
+    & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly -Core (Read-Product EtgMultiplayerIncomeBaselineGateCore)
+} elseif ($SourceRevision) {
+    # Pre-gate control: use the pinned fields and its own initializers.
+    foreach ($flag in 'incomeBaselineInstalled','liveCoinsInstalled','incomeWalletRestored') {
+        $found = @((Coin-Members EtgMultiplayerCurrency).Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains $flag })
+        if ($found.Count -ne 1) { throw "Missing historical flag: $flag" }
+        $found[0].ToString()
+    }
+    'void SetWalletRestored(bool value) { incomeWalletRestored = value; }'
+} else { throw 'Missing income baseline gate' }
 if ($IndexOnly) { return }
 $members = [ordered]@{
     EtgMultiplayerFloors = @('FloorDescriptor','ApplyRecoveryFloor')
@@ -85,8 +96,9 @@ $extracted = foreach ($file in $members.Keys) {
 $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplayerRecoveryReadiness',
     'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerPersonalCoinRules','EtgMultiplayerTransport') |
     ForEach-Object { Read-Product $_ }
+if ($files.ContainsKey('EtgMultiplayerDifficultyRules')) { $units += Read-Product EtgMultiplayerDifficultyRules; $units += Read-Product EtgMultiplayerDifficultyWire }
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
-$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + $extracted -join "`n") + '}}'
+$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $extracted -join "`n") + '}}'
 $units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrossSessionCoinResetTests.cs'))
 $units = $units.TrimStart([char]0xFEFF)
 $usings = [regex]::Matches(($units -join "`n"), '(?m)^using [\w.]+;') | ForEach-Object Value | Sort-Object -Unique

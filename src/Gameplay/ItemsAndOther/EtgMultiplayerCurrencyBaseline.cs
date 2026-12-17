@@ -138,8 +138,7 @@ namespace EtgMultiplayer
             if (!TryPrepareBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
                 cutRevision, out prepared, crossBranch))
             {
-                currencyState.incomeBaselineInstalled = false;
-                currencyState.liveCoinsInstalled = false;
+                currencyState.InvalidatePair();
                 if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-baseline-ledger");
                 SendIncomeAck(wallet.InMemoryAppliedCommit, AckNeedBaseline);
                 return;
@@ -171,7 +170,7 @@ namespace EtgMultiplayer
                     wallet.Reset(participantId, branch);
                     wallet.AdoptPendingBaseline(commitSeq, cumulative, baselineIdFrom(branch, commitSeq, cumulative));
                     currencyState.incomeBaselineId = wallet.PendingBaselineId;
-                    currencyState.incomeBaselineInstalled = true;
+                    currencyState.InstallIncome();
                     currencyState.incomeBaselineRelabels++;
                     InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
                         cutRevision, prepared, templates, crossBranch);
@@ -218,7 +217,7 @@ namespace EtgMultiplayer
             }
             currencyState.incomeBaselineId = baselineIdFrom(branch, commitSeq, cumulative);
             wallet.AdoptPendingBaseline(commitSeq, cumulative, currencyState.incomeBaselineId);
-            currencyState.incomeBaselineInstalled = true;
+            currencyState.InstallIncome();
             currencyState.incomeBaselineInstalls++;
             InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates, crossBranch);
             LogBoth("Income baseline installed: branch=" + WireSessionKey.ShortId(branch)
@@ -262,8 +261,7 @@ namespace EtgMultiplayer
             int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared, CurrencyPickup[] templates,
             bool replaceCoinNamespace = false)
         {
-            currencyState.incomeBaselineInstalled = false;
-            currencyState.liveCoinsInstalled = false;
+            currencyState.InvalidatePair();
             try
             {
                 currencyState.coinTerminals.InstallPreparedBaseline(prepared);
@@ -281,8 +279,7 @@ namespace EtgMultiplayer
                     currencyState.coinFlights.Clear();
                 }
                 if (!ApplyLiveCoinBaseline(packet, coinOffset, coinCount, templates)) return;
-                currencyState.liveCoinsInstalled = true;
-                currencyState.incomeBaselineInstalled = true;
+                currencyState.PublishPair();
                 currencyState.incomeInstalledNamespace = recoveryReadiness.Current;
                 int compacted = currencyState.coinTerminals.CompactBehindCut(cutRevision);
                 if (compacted > 0)
@@ -511,11 +508,7 @@ namespace EtgMultiplayer
             wallet.AdoptBaseline(commitSeq, cumulative, baselineIdFrom(wallet.BranchId, commitSeq, cumulative));
             currencyState.incomeBaselineId = wallet.PendingBaselineId;
             currencyState.incomeBranchAuthority = wallet.BranchId;
-            currencyState.incomeWalletRestored = false;
-            currencyState.incomeBaselineInstalled = true;
-            // At a fresh start there are no live coins to install; the flag says
-            // the (empty) live set is the one this baseline describes.
-            currencyState.liveCoinsInstalled = true;
+            currencyState.InstallLocal();
         }
 
         // Host side: adopt a checkpoint continuation.  The restored state is a
@@ -589,8 +582,7 @@ namespace EtgMultiplayer
             // baseline must be installed again from the host, and nothing may be
             // credited in the meantime.
             if (hosting) return;
-            currencyState.incomeBaselineInstalled = false;
-            currencyState.liveCoinsInstalled = false;
+            currencyState.InvalidatePair();
             currencyState.incomeInstalledNamespace = new RecoveryBaseline();
             currencyState.incomeBaselineCancels++;
             LogBoth("Income domain '" + domain + "' install cancelled (" + reason + ").");

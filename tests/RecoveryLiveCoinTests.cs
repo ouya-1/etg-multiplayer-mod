@@ -120,7 +120,8 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        // The runner must include the production PickupsLocalState.spawn projection.
+        // The runner must project both PickupsLocalState.spawn and the currency gate.
+        private EtgMultiplayerPlugin currencyState { get { return this; } }
         private readonly HashSet<uint> localCollectedMetaCoins = new HashSet<uint>();
         private static void SweepTrace(string value) { }
         private static EtgMultiplayerPlugin CoinClient()
@@ -131,7 +132,7 @@ namespace EtgMultiplayer
             SpawnManager.mode = SpawnManager.calls = DebrisObject.triggers = 0;
             SpawnManager.last = null; SpawnManager.onSpawn = null; Time.unscaledTime = 0;
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin();
-            p.hosting = false; p.wallet.Reset(p.participantId, p.IncomeBranch()); return p;
+            p.hosting = false; p.currencyState.InvalidatePair(); p.wallet.Reset(p.participantId, p.IncomeBranch()); return p;
         }
         private static byte[] CoinPacket(uint id, ushort floor)
         {

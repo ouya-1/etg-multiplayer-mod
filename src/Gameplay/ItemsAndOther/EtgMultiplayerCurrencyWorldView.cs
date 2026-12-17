@@ -319,8 +319,7 @@ namespace EtgMultiplayer
             if (!currencyState.coinTerminals.InstallTerminal(coinId, terminalState, revision))
             {
                 currencyState.coinTerminalCapacityHolds++;
-                currencyState.incomeBaselineInstalled = false;
-                currencyState.liveCoinsInstalled = false;
+                currencyState.InvalidatePair();
                 if (recoveryReadiness.GameplayAllowed)
                     recoveryReadiness.CancelInstall("coin-remove-incomplete");
                 RequestIncomeBaseline("coin-remove-ledger");

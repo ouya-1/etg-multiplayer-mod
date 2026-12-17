@@ -203,8 +203,7 @@ namespace EtgMultiplayer
                 pendingCoinSnapshot.payload = payload;
             }
             else pendingCoinSnapshot = null;
-            currencyState.incomeBaselineInstalled = false;
-            currencyState.liveCoinsInstalled = false;
+            currencyState.InvalidatePair();
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-snapshot-pending");
             if (result != CoinBaselineWire.Result.Complete)
             {

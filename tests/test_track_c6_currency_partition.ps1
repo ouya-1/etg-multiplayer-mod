@@ -30,6 +30,13 @@ $old = ($old -join [char]10) -creplace '(?<!static bool )\b(IsValidCoinToken|IsC
 $old = $old -creplace 'private static bool (IsValidCoinToken|IsCoinTokenBefore)\(', 'internal static bool $1('
 $old = $old.Replace('spawningSharedPickup = true;', 'pickupsLocalState.spawn.Enter();').
     Replace('spawningSharedPickup = previousSpawning;', 'pickupsLocalState.spawn.Restore(previousSpawning);')
+# R2: map only the original write sequences; keep the historical member and order checks.
+$old = $old -creplace 'incomeBaselineInstalled = false;\s+liveCoinsInstalled = false;', 'currencyState.InvalidatePair();'
+$old = $old -creplace 'liveCoinsInstalled = true;\s+incomeBaselineInstalled = true;', 'currencyState.PublishPair();'
+$old = $old -creplace 'incomeWalletRestored = false;\s+incomeBaselineInstalled = true;\s+//[^\n]+\s+//[^\n]+\s+liveCoinsInstalled = true;', 'currencyState.InstallLocal();'
+$old = $old.Replace('incomeBaselineInstalled = true;', 'currencyState.InstallIncome();').
+    Replace('incomeBaselineInstalled = false;', 'currencyState.ClearIncome();').
+    Replace('incomeWalletRestored = false;', 'currencyState.SetWalletRestored(false);')
 $original = (Parse-Unit $old '68f9f7f9').Members[0].Members[0]
 $rules = 'CoinAnnounceRingRules'
 $ruleNames = 'CoinTokenRingMod','CoinTokenRingHalf','IsValidCoinToken','IsCoinTokenBefore'
@@ -142,6 +149,7 @@ class GameManager {
 }
 public partial class EtgMultiplayerPlugin {
 $(& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly)
+$(& (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly)
 $($projection -join [char]10)
 $matchesNamespace
     Guid participantId = Guid.NewGuid(), runId = Guid.NewGuid(), wireSessionId = Guid.NewGuid(), branch = Guid.NewGuid();
@@ -200,9 +208,9 @@ $matchesNamespace
         Check(r.BeginInstalling() && r.TryPublish(b), "start recovery");
         Check(liveCoinsInstalled && !incomeBaselineInstalled, "initial flags");
         Check(!r.Evaluate() && r.MissingDomains().Count == 2, "live alone insufficient");
-        incomeBaselineInstalled = true;
+        currencyState.InvalidatePair();
+        currencyState.InstallIncome();
         incomeInstalledNamespace = b;
-        liveCoinsInstalled = false;
         Check(!r.Evaluate() && income.IsReady(b) && !live.IsReady(b), "income alone insufficient");
         LocalWallet().BranchId = Guid.NewGuid();
         Check(!income.IsReady(b), "wrong wallet");

@@ -90,8 +90,7 @@ namespace EtgMultiplayer
                 DestroyCoinReplica(txn.CoinId);
                 if (!retained)
                 {
-                    currencyState.incomeBaselineInstalled = false;
-                    currencyState.liveCoinsInstalled = false;
+                    currencyState.InvalidatePair();
                     if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-gone-incomplete");
                     RequestIncomeBaseline("coin-gone-ledger");
                 }
@@ -753,8 +752,7 @@ namespace EtgMultiplayer
         private void HoldCoinGrant()
         {
             currencyState.coinTerminalCapacityHolds++;
-            currencyState.incomeBaselineInstalled = false;
-            currencyState.liveCoinsInstalled = false;
+            currencyState.InvalidatePair();
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-grant-incomplete");
             RequestIncomeBaseline("coin-grant-ledger");
         }

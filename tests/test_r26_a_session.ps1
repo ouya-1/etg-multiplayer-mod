@@ -27,6 +27,27 @@ function Source($name) {
     }
     $cache[$name]
 }
+$cache['ActiveEffects'] = & (Join-Path $repo 'tools/extract_product_members.ps1') -Source (Join-Path $repo src) -Domain ActiveEffects
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$trees=@{}
+function Unit($name) {
+    if (!$trees.ContainsKey($name)) {
+        $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $name))
+        if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) {throw "Parse: $name"}
+        $trees[$name]=$tree.GetRoot().Members[0]
+    }
+    $trees[$name]
+}
+function Pick($name,[string[]]$names,$class='EtgMultiplayerPlugin') {
+    $container=(Unit $name).Members | Where-Object {$_.Identifier.ValueText -ceq $class}
+    foreach($id in $names) {
+        $nodes=@($container.Members | Where-Object {
+            $_.Identifier.ValueText -ceq $id -or $_.Declaration.Variables.Identifier.ValueText -ccontains $id
+        })
+        if ($nodes.Count -ne 1) {throw "Missing or ambiguous $name.$id"}
+        foreach($n in $nodes){$n.ToString()}
+    }
+}
 function Slice($name,$start,$end) {
     $s = Source $name
     $i = $s.IndexOf($start,[StringComparison]::Ordinal)
@@ -41,13 +62,13 @@ function Member($name,$prefix) {
     $m[0].Value
 }
 function Constants($name,$regex) {
-    [regex]::Matches((Source $name),'(?m)^        (?:private|public) const \w+ (?:'+$regex+')\s*=[^;]+;') |
+    [regex]::Matches((Source $name),'(?m)^        (?:private|internal|public) const \w+ (?:'+$regex+')\s*=[^;]+;') |
         ForEach-Object { $_.Value }
 }
 if ((Source Identity) -notmatch 'if \(sessionStarted && isGenuinelyNewSeat\)\s*\{\s*NoteMidRunJoinAdmitted\(assignedSlot\);') {
     throw 'A rebind must not rebase the seat'
 }
-if ((Source Reconnect) -notmatch 'if \(applyingRecovery \|\| applyingDamageCredit') { throw 'Reentrant save gate' }
+if ((Source Reconnect) -notmatch 'if \(applyingRecovery \|\| activeEffectsState\.applyingDamageCredit') { throw 'Reentrant save gate' }
 $code = @(
 @'
 using System;
@@ -134,33 +155,37 @@ namespace EtgMultiplayer {
     Constants Protocol 'Revision|CompatibilityRevision|Magic'
     Constants Mod 'MaxPeers|PacketSize'
     Constants Session 'MaxLobbyCharacterIdentity|PeerTimeout'
-    Constants ActiveEffects 'ActiveProfile\w+|ActiveItem(?!AnswerCapacityPerSlot|AckCapacityPerSlot)\w+|MsgActiveItem\w+|MsgDamageCredit|ActiveDamageCreditInterval'
+    Constants ActiveEffects 'ActiveProfile\w+|ActiveItem\w+|MsgActiveItem\w+|MsgDamageCredit|ActiveDamageCreditInterval|DamageCreditSkipLogIntervalSeconds'
     Constants RecoveryState 'MaxRecoveryBytes|RecoveryMagic|RecoveryFormat|HostCheckpointFormat|ClientJournalFormat'
     Member Combat 'private static bool IsFinite(float'
     Member Identity 'private static Guid ReadParticipantId('
-    Member Identity 'private bool RecoveryIdentityMatches('
     Member Identity 'private Guid ParticipantForSlot('
-    Member Currency 'private void OnIncomeRecoveryCancelled('
-    Member IdentityRosterCore 'private sealed class IdentityRosterCore'
+    Member Identity 'private bool RecoveryIdentityMatches('
+    Pick ModNetworkHeartbeat @('connectionState','link')
+    Pick MidRunJoin 'midRunCatchUpState'
+    Member CurrencyBaseline 'private void OnIncomeRecoveryCancelled('
+    'Mod currencyState { get { return this; } }'
+    & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
+    'Mod activeEffectsState { get { return this; } }'
+    Pick IdentityRosterCore 'IdentityRosterCore'
     Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
     Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
-    Slice ActiveEffects 'private byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
-    Slice ActiveEffects 'private uint activeItemUseOrdinal' 'private static long ActiveItemRateKey'
-    Slice ActiveEffects 'private readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'private readonly List<int> cheeseEatSlotScratch'
+    Slice ActiveEffectsState 'internal byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
+    Slice ActiveEffectsState 'internal uint activeItemUseOrdinal' 'internal float activeItemBlockedLogAt'
+    Slice ActiveEffectsState 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch'
+    Pick ActiveEffects @('ActiveItemAnswer','DamageCreditDiagnostic','ActiveItemDamageCreditLast')
     foreach ($sig in 'private void ClearActiveItemSlotReceipts(','private void RestoreActiveItemOrdinal(',
         'private void ClearLocalActiveItemBinding(','private void RetireActiveItemAnswersForRebind(',
         'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'private bool TryPeerBySlot(',
         'private bool IsActiveItemAnswerSettled(','private static bool ActiveProfileHasSharedHalf(',
-        'private sealed class PendingActiveItemRequest','private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,',
+        'internal sealed class PendingActiveItemRequest','private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,',
         'private static ulong ActiveItemHealKey(','private void MarkActiveItemHealApplied(',
         'private bool ApplyHealOnThisProcess(','private byte[] BuildActiveItemRequest(',
         'private void SendActiveItemReceipt(','private void SendActiveItemConsumerReceipt(',
         'private byte[] ActiveItemAckLookup(','private bool RememberActiveItemAck(',
         'private void HandleActiveItemAnswerConfirmation(','private byte[] BuildActiveItemUsedPacket(',
         'private void HandleActiveItemUsed(','private void RecordDamageCredit(',
-        'private void TickDamageCreditLedger(','private void HandleDamageCredit(') {
-        Member ActiveEffects $sig
-    }
+        'private void TickDamageCreditLedger(','private void HandleDamageCredit(') { Member ActiveEffects $sig }
     Member MidRunJoin 'private void NoteMidRunJoinAdmitted('
     Slice MidRunJoin 'private enum ClientGameplayReadiness' 'private const string MidRunHydrateInput'
     Member MidRunJoin 'private ClientGameplayReadiness ComputeClientGameplayReadiness('
@@ -172,9 +197,7 @@ namespace EtgMultiplayer {
     Slice RecoveryState 'private static ushort RecoveryBodyFormat(' 'private static readonly RecoveryFileWriter recoveryFileWriter'
     Slice RecoveryCommit 'private const int ClientJournalRestoreCapacity' 'private sealed class RecoveryEscrowSnapshot'
     Slice RecoveryCommit 'private static bool RecoveryBytesSame(' 'private void PrepareClientJournalCommit('
-    Member RecoveryCommit 'private void InstallClientJournalNative('
-    Member RecoveryCommit 'private void PublishClientJournalInstallation('
-    Member RecoveryCommit 'private void RestoreClientJournalTransaction('
+    Pick RecoveryCommit @('InstallClientJournalNative','PublishClientJournalInstallation','RestoreClientJournalTransaction')
 @'
         const byte ProtocolRevision=Revision,MsgIdentity=6,MsgWorldEnvelope=0x7F,MsgPickupDrop=7;
         const int WorldEnvelopeSize=32,PickupSpawnLength=20,VitalsRecordSize=60,PickupGrantJournalCapacity=10000,PickupDropJournalCapacity=256;
@@ -186,7 +209,7 @@ namespace EtgMultiplayer {
         bool clientRecoveryInventoryPrepared,settlementFinalized,localDowned,localCloneWaiting,localMidRunGhostWaiting,clientHotJoinWarpPending;
         uint clientHostResumeCompletedEpoch,clientRecoveryCompletedEpoch,localOriginBinding=10,sessionEpoch=5,lastRosterEpoch=5,lastRosterRevision=1;
         bool hasRosterRevision;int myFloor=4,lastFollowedFloor=4,hostFloorCounter=4;byte mySlot=1;
-        enum LinkState{Connected} LinkState link; string linkError; float sinceLastRx,recoveryHandshakeTimer;
+        float recoveryHandshakeTimer;
         Guid participantId=Guid.NewGuid(),runId=Guid.NewGuid(),wireSessionId=Guid.NewGuid(),connectionProcessId=Guid.NewGuid(),clientHostTransfer;
         Guid host=Guid.NewGuid();
         struct PeerHandle:IEquatable<PeerHandle>{
@@ -204,7 +227,7 @@ namespace EtgMultiplayer {
         Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
         void LogBoth(string s){} void ResetLobbyReadiness(){} void RemoveRemotePlayer(int s){remotePlayers.Remove(s);}
         bool AcceptWireSession(Guid id){bool changed=id!=wireSessionId;wireSessionId=id;return changed;}
-        struct RecoveryBaseline{} RecoveryBaseline incomeInstalledNamespace;bool liveCoinsInstalled;int incomeBaselineCancels;
+        struct RecoveryBaseline{} RecoveryBaseline incomeInstalledNamespace;int incomeBaselineCancels;
         void RotateLocalIncarnation(string why){}void ResetRemotePoseState(string s){}
         void BeginRecoveryBarrier(string s,int n){OnIncomeRecoveryCancelled("income",s);}
         void EnsureBlankRequestNamespace(){}void ClearStatusCrystals(){}void ResetRatMazeRecoveryBaseline(){}
@@ -247,7 +270,7 @@ namespace EtgMultiplayer {
         bool BroadcastWorldPacket(byte[] p){foreach(var kv in peers)SendWorldPacket(p,kv.Key);return true;}
         void SendTo(byte[] p,PeerHandle h){handshake=p;}
         readonly List<PendingActiveItemRequest> activeItemPending=new List<PendingActiveItemRequest>(),activeItemLate=new List<PendingActiveItemRequest>();
-        class PendingActiveUseBatch {
+        internal class PendingActiveUseBatch {
             public static List<int> armed=new List<int>();
             public PlayerItem itemRef;public int remainingPending;public bool superseded;
             public static PendingActiveUseBatch Begin(PlayerItem p){throw new Exception();}
@@ -256,7 +279,7 @@ namespace EtgMultiplayer {
         }
         PendingActiveUseBatch activeItemUseInFlightBatch;
         const byte ActiveItemRequestFlagsShieldEnded=64,TeleporterFlash=2,TeleporterDestinationMask=3,TeleporterRoom=1;
-        class TeleporterUse {public PlayerItem Item;public bool ReceiptPending;}
+        internal class TeleporterUse {public PlayerItem Item;public bool ReceiptPending;}
         Dictionary<uint,TeleporterUse> teleporterUses=new Dictionary<uint,TeleporterUse>();
         List<ulong> teleporterFlashApplied=new List<ulong>(),activeItemRopeAppliedKeys=new List<ulong>(),
             activeItemEscapeAppliedKeys=new List<ulong>(),activeItemHealAppliedKeys=new List<ulong>();
@@ -383,7 +406,7 @@ namespace EtgMultiplayer {
         HashSet<int> completedPickupGrants=new HashSet<int>();
         Dictionary<int,PendingDrop> pendingDrops=new Dictionary<int,PendingDrop>();
         Dictionary<PlayerController,object> clientRecoveryCompletions=new Dictionary<PlayerController,object>();
-        Guid incomeBaselineId,incomeBranchAuthority;bool incomeBaselineInstalled,incomeWalletRestored;
+        Guid incomeBaselineId,incomeBranchAuthority;
         class FloorDescriptor {public uint epoch; public int generation;}
         FloorDescriptor currentFloorDescriptor=new FloorDescriptor{epoch=5,generation=4};
         object clientLoadingFloor,clientInventoryPreparation;
@@ -553,8 +576,8 @@ namespace EtgMultiplayer {
         }
         void FloorReset(){
 '@
-    Slice ActiveEffects 'activeItemAnswerGeneration++;' 'activeItemUseLastReplay = "none";'
-    Slice ActiveEffects 'damageCreditGeneration++;' 'damageCreditSkipLogAt = 0f;'
+    Slice ActiveEffects 'activeEffectsState.activeItemAnswerGeneration++;' 'activeEffectsState.activeItemUseLastReplay = "none";'
+    Slice ActiveEffects 'activeEffectsState.damageCreditGeneration++;' 'activeEffectsState.damageCreditSkipLogAt = 0f;'
 @'
         }
         static byte[] Snapshot(){
@@ -667,8 +690,8 @@ namespace EtgMultiplayer {
             c.clientLoadingFloor=new object();deny("loading");c.clientLoadingFloor=null;
             var root=GameManager.Instance.Dungeon;GameManager.Instance.Dungeon=new GameManager.World();deny("world");GameManager.Instance.Dungeon=root;
             var inv=player.inventory;player.inventory=new Inventory();deny("installed inventory");player.inventory=inv;
-            c.incomeWalletRestored=false;deny("wallet");c.incomeWalletRestored=true;
-            Check(!c.incomeBaselineInstalled,"binding cancels network baseline");
+            c.SetWalletRestored(false);deny("wallet");c.SetWalletRestored(true);
+            Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled,"binding cancels network baseline");
             c.wallet.BranchId=Guid.NewGuid();deny("lost wallet cut");c.wallet.BranchId=journal.incomeBranch;
             var installedWallet=c.wallet;c.wallet=new WalletApplication();deny("replaced wallet");c.wallet=installedWallet;
             var vitals=c.localVitals;c.localVitals=new PlayerVitals();deny("vitals");c.localVitals=vitals;
@@ -678,7 +701,7 @@ namespace EtgMultiplayer {
             c.pendingRecoveryHandshakePacket=old;c.TickReady();
             Check(c.ClientJournalRestoreCommitted(journal)&&c.clientRecoveryHandshake.nonce!=nonce&&c.pendingRecoveryHandshakePacket==null,
                 "current replacement, fresh nonce");
-            Check(!c.incomeBaselineInstalled,"reauthentication cannot install network state");
+            Check(!c.incomeBaselineInstalled&&!c.liveCoinsInstalled,"reauthentication cannot install network state");
             Check(c.nativeInstalls==1&&player.warps==1&&c.clientRecoveryRestores==1&&c.damageCreditAppliedTotal==305,
                 "no second native install or credit rollback");
             c.pendingRecoveryHandshakePacket=old;c.pendingRecoveryHandshakePeer=c.manualPeer;c.TickPendingRecoveryHandshake();
@@ -733,7 +756,7 @@ try {
     $env:TEMP=$env:TMP=$dir
     [IO.File]::WriteAllText($cs,$code)
     Plain $cs
-    & "$fw\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $journal
+    & "$fw\csc.exe" /nologo /noconfig /utf8output /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $cs $journal (Resolve-EtgmSrc $repo 'EtgMultiplayerConnectionStateCore.cs') (Resolve-EtgmSrc $repo 'EtgMultiplayerMidRunCatchUpState.cs')
     if ($LASTEXITCODE -ne 0) { throw "C# 5 compilation failed: $LASTEXITCODE" }
     Plain $exe
     & $exe
