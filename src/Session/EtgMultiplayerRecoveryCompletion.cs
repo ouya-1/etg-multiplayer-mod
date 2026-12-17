@@ -394,7 +394,7 @@ namespace EtgMultiplayer
             clientRecoveryGate.ClearRequirement();
             if (completion.handshake.hostResume)
             {
-                clientHostResumeRequired = false;
+                coopRecoveryInteraction.ClearHostResumeRequirement();
                 checkpointHandoff.CompleteClientResume(sessionEpoch);
             }
             clientRecoveryProgress.PublishCompletion(sessionEpoch);

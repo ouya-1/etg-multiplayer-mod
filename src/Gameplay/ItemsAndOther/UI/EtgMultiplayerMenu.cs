@@ -532,7 +532,7 @@ namespace EtgMultiplayer
             SetNativeMenuButtonsVisible(false);
             networkMenu.IsVisible = true;
             if (!dfGUIManager.ModalStackContainsControl(networkMenu)) dfGUIManager.PushModal(networkMenu);
-            panelOpen = false;
+            coopRecoveryInteraction.CloseNetworkPanel();
             // Probe before rendering Choose; a null lobby means "not checked", not unavailable.
             InstallSteamBridge();
             SetNetworkMenuView(NetworkMenuView.SteamBrowser);

@@ -15,7 +15,8 @@ namespace EtgMultiplayer
         private CheckpointNativeContext checkpointGenerationContext;
         private CheckpointReceiver clientHostReceiver;
         private Guid clientHostTransfer;
-        private bool clientHostResumeRequired, clientHostResumePrepared, clientHostResumeApplied;
+        private bool clientHostResumeRequired { get { return coopRecoveryInteraction.HostResumeRequired; } }
+        private bool clientHostResumePrepared, clientHostResumeApplied;
         private float clientHostResumeDiagTimer;
         private bool clientHostSelectingCharacter;
         private long hostCheckpointWrites, hostContinuationRestores, clientHostResumeRestores;
@@ -881,7 +882,8 @@ namespace EtgMultiplayer
         private void ResetClientHostContinuation()
         {
             clientRecoveryGate.InvalidateHandshake();
-            clientHostResumeRequired = clientHostResumePrepared = clientHostResumeApplied = clientHostSelectingCharacter = false;
+            clientHostResumePrepared = clientHostResumeApplied = clientHostSelectingCharacter = false;
+            coopRecoveryInteraction.ClearHostResumeRequirement();
             checkpointHandoff.DiscardClientCheckpoint();
             clientHostReceiver = null; clientHostTransfer = Guid.Empty;
             checkpointHandoff.ForgetClientCompletion();

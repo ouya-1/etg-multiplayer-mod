@@ -743,7 +743,7 @@ namespace EtgMultiplayer
             // the native result book already owns the screen.  Preserve that
             // ownership instead of popping the custom page over it.
             settlementDisplay.BeginDisplay();
-            panelOpen = false;
+            coopRecoveryInteraction.CloseNetworkPanel();
             settlementReason = reason;
             scoreboardState.closingStableSince = -1f;
             finalReadyVitals.Clear();
@@ -1124,7 +1124,7 @@ namespace EtgMultiplayer
             else if (settlementReason == 3) ApplyClientCoopPastDuelSettlement();
             if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
             settlementDisplay.RefreshPageVisibility();
-            panelOpen = false;
+            coopRecoveryInteraction.CloseNetworkPanel();
             RecordLocalSettlementDeath();
         }
 
@@ -1425,7 +1425,7 @@ namespace EtgMultiplayer
             if (settlementPending) settlementDisplay.TogglePendingPage();
             else
             {
-                panelOpen = !panelOpen;
+                coopRecoveryInteraction.ToggleNetworkPanel();
 
                 LogBoth("network panel " + (panelOpen ? "opened" : "closed"));
             }

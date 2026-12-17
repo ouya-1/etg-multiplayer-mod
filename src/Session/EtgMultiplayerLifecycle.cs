@@ -138,7 +138,6 @@ namespace EtgMultiplayer
         private uint receivedCoopLifeRevision;
         private bool hasCoopLifeRevision;
         private uint localRescueSequence { get { return coopLifeReplication.RescueSequence; } }
-        private int localRescueTarget = -1;
         private float rescueSendTimer;
 
         private readonly EtgMultiplayerLocalLifeState localLifeState = new EtgMultiplayerLocalLifeState(LifePhaseAlive);
@@ -580,7 +579,7 @@ namespace EtgMultiplayer
             if (!victorySettlementGate.TryRequest(settlementStarted, nativeVictoryPage)) return;
             bool customPage = reason == 3 || !nativeVictoryPage;
             settlementDisplay.SelectResultPage(customPage);
-            panelOpen = false;
+            coopRecoveryInteraction.CloseNetworkPanel();
             deathSummaryOpening.Victory(reason, nativeVictoryPage);
             try
             {
@@ -640,7 +639,7 @@ namespace EtgMultiplayer
             gameOverRequested = true;
             lifecycleTailState.gameOverRequests++;
             settlementDisplay.SelectResultPage(true);
-            panelOpen = false;
+            coopRecoveryInteraction.CloseNetworkPanel();
             if (personalPauseActive) HandoffPersonalPause();
             deathSummaryOpening.GameOver();
             if (!IsClient) BeginSettlement(1);
@@ -1454,8 +1453,7 @@ namespace EtgMultiplayer
             rescueSendTimer = 0.1f;
             PlayerController player = GameManager.Instance.PrimaryPlayer;
             int target = FindLocalRescueTarget(player);
-            if (target < 0 && localRescueTarget < 0) return;
-            localRescueTarget = target;
+            if (!coopRecoveryInteraction.TryBeginRescuePulse(target)) return;
             int death = target >= 0 ? GetCoopLife(target).deaths : 0;
             byte[] pulse = BuildPacket(MsgRescuePulse, mySlot, Vector3.zero);
             LifecycleWord.Write(pulse, 8, coopLifeReplication.NextRescuePulseSequence());
@@ -1867,7 +1865,7 @@ namespace EtgMultiplayer
             {
                 if (personalPauseActive) { EndPersonalBook(); HandoffPersonalPause(); }
                 settlementDisplay.BeginDisplay();
-                panelOpen = false;
+                coopRecoveryInteraction.CloseNetworkPanel();
             }
             ApplyHeroSacrificePause();
             ApplyHostDirectedGhostWait();
@@ -2013,7 +2011,7 @@ namespace EtgMultiplayer
             wipeHoldSeconds = 0f;
             coopLifeReplication.RequestBroadcast();
             RunCleanupStepIsolated(phase, "rescueChannels", rescueChannels.Clear);
-            localRescueTarget = -1;
+            coopRecoveryInteraction.ClearRescueTarget();
 
             if (!nextFloor.HasValue) return;
             int floor = nextFloor.Value;

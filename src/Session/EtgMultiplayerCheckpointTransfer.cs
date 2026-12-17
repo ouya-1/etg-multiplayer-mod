@@ -364,7 +364,7 @@ namespace EtgMultiplayer
                         clientCheckpointBarrier = new ClientCheckpointBarrier {
                             id = id, host = host, epoch = epoch, floor = floor, slot = mySlot, lastSeen = Time.unscaledTime
                         };
-                        localRescueTarget = -1;
+                        coopRecoveryInteraction.ClearRescueTarget();
                         if (packet[72] != 0) BeginLocalClone(floor, packet[72]);
                         ProtectForRecovery();
                     }

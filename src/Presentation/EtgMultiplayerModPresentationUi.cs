@@ -1232,7 +1232,7 @@ namespace EtgMultiplayer
                     && BraveInput.PlayerlessInstance.ActiveActions != null
                     && BraveInput.PlayerlessInstance.ActiveActions.CancelAction.WasPressed);
             if (!escPressed) return false;
-            panelOpen = false;
+            coopRecoveryInteraction.CloseNetworkPanel();
             lobbyPanelInput.ConsumeEscape(Time.frameCount);
             SyncNetworkPanelInputLock();
             LogBoth("network panel closed by escape");

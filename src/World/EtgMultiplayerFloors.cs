@@ -1402,7 +1402,7 @@ namespace EtgMultiplayer
             }
             if (floor.resume)
             {
-                clientHostResumeRequired = true;
+                coopRecoveryInteraction.RequireHostResume();
                 clientRecoveryGate.YieldToHostResume();
             }
             if (newSession && floor.restart && gm != null && gm.PrimaryPlayer != null)

@@ -343,7 +343,7 @@ namespace EtgMultiplayer
         private bool? debugModeOverride;
         private float godModeTimer;
         private Vector2 networkPanelScroll;
-        private bool panelOpen;
+        private bool panelOpen { get { return coopRecoveryInteraction.PanelOpen; } }
         private const string NetworkPanelInputSource = "etgm_network_panel";
         private PlayerController panelInputLockedPlayer;
         private readonly LobbyPanelInputSessionCore lobbyPanelInput = new LobbyPanelInputSessionCore();
@@ -1078,7 +1078,7 @@ namespace EtgMultiplayer
                     }
                     else if (string.Compare(a, "-etgm-showui", true) == 0)
                     {
-                        panelOpen = true;
+                        coopRecoveryInteraction.OpenNetworkPanel();
                     }
                     else if (string.Compare(a, "-etgm-tag", true) == 0 && i + 1 < args.Length)
                     {
