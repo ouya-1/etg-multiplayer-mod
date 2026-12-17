@@ -25,6 +25,25 @@ namespace EtgMultiplayer
     internal static class UiTheme { public static GUIStyle PanelDangerButton; }
     public partial class EtgMultiplayerPlugin
     {
+        // Opaque game/save types referenced by the projected recovery and disconnect paths.
+        private sealed class HostCheckpoint { }
+        private sealed class CheeseWheelItem { }
+        private void ForceCleanupCheeseWheel(PlayerController user, CheeseWheelItem item) { }
+        private void ClearMinigameAuthority(bool native) { }
+        private void ClearBossCameraLeaseOnDisconnect() { }
+        private void ReleaseClientMechCamera() { }
+
+#if STEAM_PENDING
+        // No content database in this fixture: exercise the unified F9 entry's actual LAN fallback.
+        private sealed class CompositeHostTransport { }
+        private StatusLabel networkSteamRoomNameInput;
+        private uint LocalContentFingerprint() { return 0u; }
+        private void InstallSteamBridge() { throw new InvalidOperationException("Unexpected Steam installation"); }
+        private bool BeginSteamHostLobby(string name, SteamRoomVisibility visibility)
+        { throw new InvalidOperationException("Unexpected Steam host creation"); }
+        private bool MidRunJoinAllowedInCurrentScene() { throw new InvalidOperationException("Unexpected hot join"); }
+        private int OccupiedRunSeats() { throw new InvalidOperationException("Unexpected host seat query"); }
+#endif
         private sealed class PortSetting { public int Value = 7777; }
         private sealed class StatusLabel { public string Text = "original status"; }
         private sealed class UdpAdapter
@@ -52,3 +71,23 @@ namespace EtgMultiplayer
         private void DumpFrameSeries() { dumpCalls++; }
     }
 }
+
+#if STEAM_PENDING
+namespace Steamworks
+{
+    public static class SteamUser
+    {
+        public static CSteamID GetSteamID()
+        { return new CSteamID(ulong.Parse(EtgMultiplayer.EtgMultiplayerPlugin.FixtureOwnSteamId())); }
+    }
+
+    public static partial class SteamMatchmaking
+    {
+        internal static List<string> Members;
+        public static int GetNumLobbyMembers(CSteamID lobby) { return Members.Count; }
+        public static CSteamID GetLobbyMemberByIndex(CSteamID lobby, int index)
+        { return new CSteamID(ulong.Parse(Members[index])); }
+        public static bool RequestLobbyData(CSteamID lobby) { return false; }
+    }
+}
+#endif

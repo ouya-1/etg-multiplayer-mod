@@ -74,13 +74,17 @@ namespace EtgMultiplayer
             sentReferences.Add(packet);
             sent.Add(new SentPacket { bytes = (byte[])packet.Clone(), target = target });
         }
-        private static void ExecuteBlankEffect(Vector2 center, float radius, float duration,
-            bool silent, bool walls, bool objects, bool authoritative, BlankEffectSpec capability = null)
+        internal static BlankEffectOutcome ExecuteBlankEffect(Vector2 center, float radius, float timeAtMaxRadius,
+            bool silent, bool breaksWalls, bool breaksObjects, bool authoritative, BlankEffectSpec capability = null,
+            int blankerSlot = -1, bool observeReflection = false)
         {
             if (effectOwner == null || !effectOwner.replayingBlank || authoritative == effectOwner.IsClient)
                 throw new InvalidOperationException("Unexpected effect endpoint role or replay mode.");
+            if (authoritative && effectOwner.applyingEffectAttributionSlot != blankerSlot)
+                throw new InvalidOperationException("Blank attribution does not match the replay owner.");
             effectOwner.executedCapability = capability;
             effectOwner.effectCalls++;
+            return BlankEffectOutcome.Executed;
         }
         private sealed class Exchange
         {
@@ -134,6 +138,8 @@ namespace EtgMultiplayer
             exchange.client.SetManualPeer(new PeerHandle(9));
             exchange.peer = new Peer();
             exchange.host.peers.Add(exchange.peer.handle, exchange.peer);
+            // The fixture supplies the connection established before request/ACK dispatch.
+            exchange.client.localOriginBinding = exchange.peer.originBinding;
             exchange.client.BeginBlankRequest(new Vector2(3, 4), 10f, 1f, false, true, true);
             Require(exchange.client.sent.Count == 1 && exchange.client.blankPendingRequests.ContainsKey(1),
                 "BeginBlankRequest did not send and retain transaction 1.");
@@ -144,7 +150,9 @@ namespace EtgMultiplayer
         private static void Receive(Exchange exchange, byte[] packet)
         {
             Require(IsCompletePacket(packet), "Actual Mod blank shape rejected the request.");
-            exchange.host.HandleBlankUsed(packet, exchange.peer.handle);
+            exchange.host.currentEnvelopeBinding = exchange.client.localOriginBinding;
+            try { exchange.host.HandleBlankUsed(packet, exchange.peer.handle); }
+            finally { exchange.host.currentEnvelopeBinding = 0; }
         }
         private static byte[] LastAck(Exchange exchange)
         {
@@ -279,7 +287,12 @@ namespace EtgMultiplayer
                 Require(LastAck(exchange)[6] == (retry == 1 ? BlankAckAccepted : BlankAckExecuted),
                     "Lost-ACK retransmission did not keep the actual receiver state.");
                 if (retry == 1) Execute(exchange);
-                else exchange.client.HandleBlankAck(LastAck(exchange));
+                else
+                {
+                    exchange.client.currentEnvelopeBinding = exchange.peer.originBinding;
+                    try { exchange.client.HandleBlankAck(LastAck(exchange)); }
+                    finally { exchange.client.currentEnvelopeBinding = 0; }
+                }
             }
             Time.unscaledTime = 20f;
             exchange.client.TickBlankRequests();

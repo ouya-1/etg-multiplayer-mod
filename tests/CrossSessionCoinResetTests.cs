@@ -160,23 +160,42 @@ namespace EtgMultiplayer
         private Guid participantId = Guid.NewGuid(), incomeBranchAuthority = Guid.Empty;
         private Guid incomeBaselineId;
         private RecoveryBaseline incomeInstalledNamespace;
-        private uint sessionEpoch = 1, localOriginBinding = 1;
-        private bool hosting, sessionStarted, listenFailed;
+        private uint localOriginBinding = 1;
+        private bool listenFailed;
+#if !COIN_AUTHORITY
+        private uint sessionEpoch = 1;
+        private bool hosting, sessionStarted;
+        private int myFloor = 1, hostFloorCounter = 1;
+        private byte mySlot = 1;
+#endif
         private bool IsClient { get { return !hosting; } }
-        private int myFloor = 1, hostFloorCounter = 1, hostSeed = 111, sessionSeedCache = 111, lastFollowedFloor = 1;
-        private byte mySlot = 1, clientArkReset;
-        private float sinceLastRx, followLoadTimer = -1f, startLoadTimer = -1f, floorReadySendTimer;
+        private int hostSeed = 111, sessionSeedCache = 111, lastFollowedFloor = 1;
+        private byte clientArkReset;
+        private float followLoadTimer = -1f, startLoadTimer = -1f, floorReadySendTimer;
         private float lobbyLoadDeadline, lobbyLoadStartedAt;
         private int lobbyLoadMembers;
         private bool lobbyGameplayBegun, lobbyGameplayBeginSeen, hasPendingRoomSeal;
-        private bool clientRecoveryRequired, clientHostResumeRequired, clientRecoveryApplied, pendingStartSeen;
+        private bool clientHostResumeRequired, clientRecoveryApplied, pendingStartSeen;
         private uint clientRecoveryCompletedEpoch, clientHostResumeCompletedEpoch;
         private FloorDescriptor currentFloorDescriptor, clientLoadingFloor;
+#if COIN_RECOVERY
+        private sealed class ClientRecoveryJournal { public bool ended; public uint epoch; }
+        private sealed class ClientRecoveryHandshake { }
+        private bool recoverySelectingCharacter;
+        private void ResetClientHostContinuation() { clientHostResumeRequired = false; clientHostResumeCompletedEpoch = 0; }
+        private void ReleaseRecoveryProtection() { }
+#else
+        private bool clientRecoveryRequired;
         private RecoveryJournalStub pendingClientJournal;
+        private void ResetClientRecoveryForEpoch(uint epoch) { clientRecoveryRequired = clientHostResumeRequired = clientRecoveryApplied = false; }
+#endif
         private PlayerController networkRestartLockedPlayer;
         private bool networkRestartInputHeld, localSessionLeftNatively, nativeSessionExitTeardownPending;
+#if !COIN_CONNECTION
+        private float sinceLastRx;
         private LinkState link;
         private enum LinkState { Idle, Listening }
+#endif
 
         // The runner projects the product gate beside the flattened currency fields.
         private EtgMultiplayerPlugin currencyState { get { return this; } }
@@ -236,7 +255,13 @@ namespace EtgMultiplayer
         private int clientHotJoinWarpFloor;
         private void ResetHeartStorageSession() { }
         private void ReleaseClientCheckpoint() { }
-        private void ResetClientRecoveryForEpoch(uint epoch) { clientRecoveryRequired = clientHostResumeRequired = clientRecoveryApplied = false; }
+        private void ResetPitSweepFloorState(bool all) { }
+        private void ClearTimedOutFloorGate() { }
+        private void ResetGoopWireSession() { }
+        private void ResetSharedKeysForNewRun() { }
+        private void ResetBlankBossCapForNewRun() { }
+        private void ResetBlankBossCapForNewFloor(int floor) { }
+        private void AdvanceSharedKeysFloor(int floor) { }
         private void ResetRemotePoseState(string reason) { }
         private void ResetCombatSession() { }
         private void ResetFloorDescriptors() { clientLoadingFloor = null; }
@@ -303,13 +328,33 @@ namespace EtgMultiplayer
         {
             GameManager.Instance = new GameManager();
             PickupObjectDatabase.source = new CurrencyPickup { PickupObjectId = 68, currencyValue = 1 };
+#if COIN_AUTHORITY
+            var client = new EtgMultiplayerPlugin();
+            client.sessionAuthority.PrepareJoin();
+            client.sessionAuthority.AssignSlot(1);
+            client.sessionAuthority.AcceptClientEpoch(epoch);
+            client.sessionAuthority.PublishClientFloor(1);
+#else
             var client = new EtgMultiplayerPlugin { hosting = false, sessionStarted = true, sessionEpoch = epoch, myFloor = 1, lastFollowedFloor = 1, mySlot = 1 };
+#endif
+#if COIN_CONNECTION
+            // The client has just received the host handshake. A fresh core starts stale (999s).
+            client.connectionState.SetLink(LinkState.Connected);
+            client.connectionState.ResetSinceLastRx();
+#endif
             return client;
         }
 
         private static EtgMultiplayerPlugin CreateHost(Guid branch, uint epoch = 1)
         {
+#if COIN_AUTHORITY
+            var host = new EtgMultiplayerPlugin { runBranchId = branch };
+            host.sessionAuthority.RestoreHost();
+            host.sessionAuthority.InstallEpoch(epoch);
+            host.sessionAuthority.PublishHostFloor(1);
+#else
             var host = new EtgMultiplayerPlugin { hosting = true, sessionStarted = true, sessionEpoch = epoch, hostFloorCounter = 1, runBranchId = branch };
+#endif
             host.incomeLedger.Reset(branch);
             host.BeginRecoveryBarrier("host-start", 1);
             host.TickRecoveryBarrier();
@@ -343,6 +388,17 @@ namespace EtgMultiplayer
             return host.StampCoinPacket(packet);
         }
 
+#if COIN_DIFFICULTY
+        // ApplyRecoveryFloor validates the serialized difficulty block before changing sessions.
+        private static void PrepareDifficulty(FloorDescriptor floor)
+        {
+            RunDifficultyRules rules = RunDifficultyRules.CreateNormal();
+            rules.ActiveFloorPlayerCount = 2;
+            floor.pendingDifficultyPacket = new byte[28 + DifficultyRulesWire.ByteLength];
+            DifficultyRulesWire.Write(floor.pendingDifficultyPacket, 28, rules);
+        }
+#endif
+
         public static int Main()
         {
             // 1. Exact 20261130-2 scenario: Run 1 leaves 222 terminal entries -> Run 2 starts via ApplyRecoveryFloor(restart=false, resume=false)
@@ -363,6 +419,9 @@ namespace EtgMultiplayer
 
             // Normal foyer start for Run 2 (newSession=true, restart=false, resume=false)
             FloorDescriptor run2Floor = new FloorDescriptor { generation = 1, epoch = 2, seed = 222, scene = "tt_castle", nextIndex = 1, restart = false, resume = false };
+#if COIN_DIFFICULTY
+            PrepareDifficulty(run2Floor);
+#endif
             client.ApplyRecoveryFloor(run2Floor);
             client.lastFollowedFloor = 1;
             client.followLoadTimer = -1f;
@@ -424,7 +483,11 @@ namespace EtgMultiplayer
 
             // Host B sends generation=1 baseline on branchB
             byte[] bEmptyBaseline = hostB.BuildCoinBaseline(); // generation == 1
+#if COIN_AUTHORITY
+            cross.sessionAuthority.AcceptClientEpoch(11);
+#else
             cross.sessionEpoch = 11;
+#endif
             cross.HandleCoinBaseline(bEmptyBaseline);
             cross.TickRecoveryBarrier();
             Check(cross.incomeBaselineInstalled && cross.coinNamespace == 1 && cross.coinTerminals.Count == 0
@@ -461,6 +524,9 @@ namespace EtgMultiplayer
             GameManager.Instance.PrimaryPlayer.carriedConsumables.Currency = 40;
             resumed.coinTerminals.MarkTerminal(1u, CoinTerminalState.Collected, 10u);
             FloorDescriptor resumeFloor = new FloorDescriptor { generation = 2, epoch = 21, seed = 333, scene = "tt_cathedral", nextIndex = 2, restart = false, resume = true };
+#if COIN_DIFFICULTY
+            PrepareDifficulty(resumeFloor);
+#endif
             resumed.ApplyRecoveryFloor(resumeFloor);
             resumed.lastFollowedFloor = 2;
             resumed.followLoadTimer = -1f;

@@ -68,12 +68,17 @@ $world = @(
     Slice (Source Protocol) 'public static class WireProtocol' 'public sealed class RemotePoseGate'
     Slice (Source Transport) 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
     'public partial class EtgMultiplayerPlugin {'
-    (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('class Peer {','class Peer { public byte claimedSlot,charIdentity; public bool hasIdentity,transportRecoveryPending,contentVerified;')
+    (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('class Peer {','class Peer { public byte claimedSlot,charIdentity; public bool hasIdentity,transportRecoveryPending,contentVerified;').Replace('applyingEffectAttributionSlot,','')
+    Slice (Source Combat) 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
+    Slice (Source Projectiles) 'private readonly EtgMultiplayerProjectilesState projectilesState' '// ---'
+    'internal sealed class EtgMultiplayerProjectilesState {'
+    Slice (Source ProjectilesState) 'internal readonly Dictionary<Projectile, uint> remoteProjectileIds' 'internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> pendingProjectiles'
+    '}'
     Slice $a 'Dictionary<PeerHandle,Peer> peers=' 'void ClearSlotVitalsEquipment('
     Slice (Source Combat) 'private const byte MsgEnemyHitAck =' 'private const byte MsgRunStats ='
     Method Combat 'private sealed class HitHistory'
     'readonly Dictionary<Peer,HitHistory> hitHistories=new Dictionary<Peer,HitHistory>();'
-    Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot'
+    (Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot').Replace('Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();','')
     Slice $a 'static int checks;' 'void Receive(byte[] data,PeerHandle source)'
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
     Method IdentityRosterCore 'private sealed class IdentityRosterCore'
@@ -89,11 +94,15 @@ $world = @(
     Method World 'private bool TryWrapWorldPacketInto('
     Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
     Slice (Source World) 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
+    Method World 'private bool AdmitWorldEnvelope('
+    Method World 'private void DeliverWorldInner('
     Method World 'private void DispatchWorldEnvelope('
 @'
     const byte MsgIdentity=6,MsgRoster=7,MaxLobbyCharacterIdentity=254;
     bool hasRosterRevision; uint lastRosterEpoch,lastRosterRevision,localOriginBinding=9;
-    float sinceLastRx; enum LinkState {Connected} LinkState link; string linkError;
+'@
+    Slice (Source ModNetworkHeartbeat) 'private readonly EtgMultiplayerConnectionStateCore connectionState' 'private bool IsClient'
+@'
     class Wait {public void Accept(Mod m,byte[] packet){}}
     Wait reconnectWait=new Wait();
     void LogBoth(string s){} void ResetLobbyReadiness(){throw new Exception();}
@@ -127,7 +136,7 @@ $world = @(
         return cursor.player;
     }
     void Run(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
         Instance=this; IsClient=true; hosting=false; peers.Add(manualPeer,new Peer{handle=manualPeer});
         InstallBlackHoleAuthorityHooks(new Harmony()); PhysicsEngine.Instance.AllRigidbodies.Add(new GameObject().AddComponent<SpeculativeRigidbody>());
         var end=Hole(42,2,true); var start=Hole(42,1);
@@ -172,7 +181,8 @@ $world = @(
 '@
 ) -join [Environment]::NewLine
 $units = foreach ($n in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority','BlackHolePresentationWire',
-    'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot') { $byLeaf.get_Item("$n.cs") }
+    'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot',
+    'EtgMultiplayerConnectionStateCore','EtgMultiplayerEffectAttributionState') { $byLeaf.get_Item("$n.cs") }
 Probe Identity $world $units
 
 # Select product members from the authority suite's literal manifest, never execute it.
@@ -194,11 +204,49 @@ $members.ActiveEffects += 'damageCreditDirtySlots','ClearLocalActiveItemBinding'
 $members.FriendshipCookie += 'FindCookieTarget','ExecuteCookieRevival','FriendshipCookieCanBeUsed'
 $members.Lifecycle = 'CoopSlotConnected','TryCoopPosition','GetCoopLife','IsCoopDown','SetLifePhase','LifeIsDown','CommitCoopRevival'
 $cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$spans = foreach ($name in $members.Keys) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $name),$cs5)
-    $type = @($tree.GetRoot().DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+# Follow the same checkout as the literal manifest, including pre-holder trees.
+$activeUnits = @()
+if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectRetirementRules.cs')) {
+    $activeUnits += $byLeaf.get_Item('EtgMultiplayerActiveEffectRetirementRules.cs')
+}
+$stateFields = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectsState.cs')) {
+    $activeUnits += $byLeaf.get_Item('EtgMultiplayerActiveEffectsState.cs')
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source ActiveEffectsState),$cs5)
+    $holder = @($tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'EtgMultiplayerActiveEffectsState'
     })
+    if ($tree.GetRoot().ContainsDiagnostics -or $holder.Count -ne 1) { throw 'Invalid ActiveEffectsState' }
+    foreach ($field in $holder[0].Members) {
+        if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            foreach ($v in $field.Declaration.Variables) { [void]$stateFields.Add($v.Identifier.ValueText) }
+        }
+    }
+    $members.ActiveEffects = @($members.ActiveEffects | Where-Object { !$stateFields.Contains($_.TrimStart('?')) }) +
+        @('activeEffectsState','DamageCreditDiagnostic','SummonedEntity')
+}
+if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
+    $members.DrillRequestCore = 'DrillRequestCore'
+    $members.DrillParticipants = 'drillRequest'
+} else {
+    $members.DrillParticipants = 'pendingDrillRequestChest'
+}
+if ($byLeaf.ContainsKey('EtgMultiplayerModLoggingShutdown.cs')) {
+    $members.Mod = 'Magic','MaxPeers'
+    $members.ModLoggingShutdown = 'verboseLogs'
+}
+$spans = foreach ($name in $members.Keys) {
+    $parts = @($name)
+    if ($name -eq 'ActiveEffects' -and $byLeaf.ContainsKey('EtgMultiplayerActiveEffectAuthority.cs')) {
+        $parts += 'ActiveEffectAuthority','ActiveEffectProtocol','ActiveEffectNativeHooks','ActiveEffectWorld','ActiveEffectFeedback'
+    }
+    $type = foreach ($part in $parts) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Source $part),$cs5)
+        $tree.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+        }
+    }
     $needed = @{}
     foreach ($key in $members[$name]) { $needed[$key.TrimStart('?')]=$key }
     foreach ($node in $type.Members) {
@@ -244,7 +292,7 @@ namespace EtgMultiplayer {
     'public partial class EtgMultiplayerPlugin {'
     Slice (Source Lifecycle) 'private const byte LifePhaseAlive' 'private sealed class RescueChannel'
     & (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly
-    $spans
+    # Keep the product members outside the fixture-only qualification pass.
     $meter
 @'
     int ActiveItemWireId(int id){return id;}
@@ -445,5 +493,27 @@ namespace EtgMultiplayer {
 }}
 '@
 ) -join [Environment]::NewLine
-Probe Active $active
-Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'
+if ($stateFields.Count) {
+    $opts = $cs5.WithPreprocessorSymbols([string[]]@('ACTIVE_ITEM_AUTHORITY_BOUNDARY','ACTIVE_ITEM_RETIREMENT_WINDOW'))
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($active,$opts)
+    if ($tree.GetRoot().ContainsDiagnostics) { throw "R18A fixture syntax: $($tree.GetDiagnostics())" }
+    $copy = [Text.StringBuilder]::new($active)
+    $positions = [Collections.Generic.List[int]]::new()
+    foreach ($type in $tree.GetRoot().Members.Members) {
+        if ($type -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+            $type.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { continue }
+        foreach ($id in $type.DescendantNodes()) {
+            if ($id -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or
+                !$stateFields.Contains($id.Identifier.ValueText)) { continue }
+            if ($id.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+                $id.Parent.Name -eq $id -and $id.Parent.Expression.ToString() -cmatch '(^|\.)activeEffectsState$') { continue }
+            $positions.Add($id.SpanStart)
+        }
+    }
+    for ($i=$positions.Count-1; $i -ge 0; $i--) { [void]$copy.Insert($positions[$i],'activeEffectsState.') }
+    $active = $copy.ToString()
+}
+$active += [Environment]::NewLine + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+    [Environment]::NewLine + ($spans -join [Environment]::NewLine) + [Environment]::NewLine + '}}'
+Probe Active $active $activeUnits
+Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false'

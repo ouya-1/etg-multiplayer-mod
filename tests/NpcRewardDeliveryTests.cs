@@ -66,8 +66,24 @@ public class DebrisObject : UnityEngine.Object
 public class EphemeralObject { public enum EphemeralPriority { Critical } }
 public class GunberMuncherController : UnityEngine.Object { public int RequiredNumberOfGuns = 2, m_gunsTossed; }
 public class WitchCauldronController : UnityEngine.Object { }
+public class CurrencyPickup : PickupObject { public bool IsMetaCurrency; }
+public class HealthPickup : PickupObject { }
+public class AmmoPickup : PickupObject { }
+public class KeyBulletPickup : PickupObject { public bool IsRatKey; }
+public class SilencerItem : PickupObject { }
+public class NPCCellKeyItem : PickupObject { }
+public class PlayerItem : PickupObject { }
+public class PassiveItem : PickupObject { }
 public static class PickupObjectDatabase
 {
+    // Supply only the fixture's stock gun. Production Build decides whether its slot is valid.
+    public static List<PickupObject> RewardSlots()
+    {
+        Gun reward = new Gun();
+        PickupObject[] slots = new PickupObject[reward.PickupObjectId + 1];
+        slots[reward.PickupObjectId] = reward;
+        return new List<PickupObject>(slots);
+    }
     public static PickupObject GetById(int pickupId) { return new Gun { PickupObjectId = pickupId }; }
 }
 public static class DuctTapeItem
@@ -84,7 +100,9 @@ namespace EtgMultiplayer
         private sealed class PickupState
         {
             public byte kind = 1;
-            public int pickupId, ammo, flags;
+            public int pickupId, ammo, flags, roomCooldown;
+            public float timeCooldown;
+            public readonly List<object> extra = new List<object>();
             public readonly List<int> mergedGunIds = new List<int>();
         }
         private sealed class RecoveryPickupRefs { }
@@ -132,8 +150,9 @@ namespace EtgMultiplayer
             public Vector2 position;
             public NetPickup() { allocations++; }
         }
-        private sealed class LocalDrop { public PickupObject pickup; public DebrisObject debris; public uint epoch; public int floor; }
-        private sealed class PendingDrop { public PickupState state; public LocalDrop escrow; public byte[] packet; }
+        private long localDropsGrounded;
+        private sealed class LocalDrop { public PickupObject pickup; public DebrisObject debris; public uint epoch, heartStorageTransaction; public int floor; }
+        private sealed class PendingDrop { public PickupState state; public LocalDrop escrow; public byte[] packet; public bool durable; }
         private sealed class NpcTradeAction { public Guid operation, payment; }
         private sealed class PickupAcquisition
         {

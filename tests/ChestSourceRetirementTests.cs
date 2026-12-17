@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using Dungeonator;
+using EtgMultiplayerMod;
 using UnityEngine;
 
 namespace UnityEngine
@@ -10,6 +11,9 @@ namespace UnityEngine
     public class Object
     {
         public string name;
+        private static int nextInstance;
+        private readonly int instance = ++nextInstance;
+        public int GetInstanceID() { return instance; }
         public static readonly List<Object> Objects = new List<Object>();
         public static T[] FindObjectsOfType<T>() where T : Object
         {
@@ -34,6 +38,8 @@ namespace UnityEngine
     {
         public readonly Transform transform = new Transform();
         public readonly List<Component> Components = new List<Component>();
+        public bool activeSelf = true;
+        public void SetActive(bool active) { activeSelf = active; }
         public int DestroyCalls;
         public float DestroyDelay;
         public T GetComponent<T>() where T : class
@@ -49,6 +55,7 @@ namespace UnityEngine
         public Vector2(float horizontal, float vertical) { x = horizontal; y = vertical; }
         public static Vector2 zero { get { return new Vector2(); } }
         public float sqrMagnitude { get { return x * x + y * y; } }
+        public static Vector2 operator *(Vector2 vector, float scale) { return new Vector2(vector.x * scale, vector.y * scale); }
         public static Vector2 operator -(Vector2 left, Vector2 right) { return new Vector2(left.x - right.x, left.y - right.y); }
     }
     public struct Vector3
@@ -67,6 +74,7 @@ namespace UnityEngine
         public static float Max(float left, float right) { return Math.Max(left, right); }
         public static float Pow(float value, float power) { return (float)Math.Pow(value, power); }
         public static int RoundToInt(float value) { return (int)Math.Round(value); }
+        public static float Clamp(float value, float low, float high) { return Max(low, Min(high, value)); }
     }
 }
 
@@ -144,6 +152,7 @@ namespace Dungeonator
     public static class RoomExtensions
     {
         public static RoomHandler GetAbsoluteRoom(this Vector3 position) { return RoomHandler.Current; }
+        public static RoomHandler GetAbsoluteRoom(this Vector2 position) { return RoomHandler.Current; }
     }
 }
 public enum CustomSynergyType { DOUBLE_TELEPORTERS }
@@ -164,21 +173,36 @@ public class GameManager
     public enum LevelOverrideState { NONE, CHARACTER_PAST }
     public LevelOverrideState CurrentLevelOverrideState;
 }
-public class Sprite { public Vector2 WorldCenter; }
-public class Animator { public void Play(string animation) {} }
+public static class BraveTime { public static float ScaledTimeSinceStartup { get { return Time.unscaledTime; } } }
+public class Renderer { public bool enabled = true; }
+public class Sprite { public Vector2 WorldCenter; public Renderer renderer; }
+public class tk2dSpriteAnimationClip { public object[] frames; public float fps; }
 public class tk2dSpriteAnimator
 {
+    public bool Playing;
+    public void Stop() { Playing = false; }
+    public bool IsPlaying(tk2dSpriteAnimationClip clip) { return false; }
+    public tk2dSpriteAnimationClip GetClipByName(string name) { return null; }
+    public void Play(tk2dSpriteAnimationClip clip) { throw new NotSupportedException("Native clip playback."); }
     public void Play() { throw new NotSupportedException("Special chest animation is outside this fixture."); }
 }
-class FlippableCover { }
+class FlippableCover : Component { }
 public class Chest : Component
 {
     // Fixture model values, not native numeric identifiers; ordinary chests default to NONE.
-    public enum SpecialChestIdentifier { NONE = 0, NORMAL = 0, RAT = 1 }
+    public enum SpecialChestIdentifier { NONE = 0, NORMAL = 0, RAT = 1, SECRET_RAINBOW = 2 }
     public SpecialChestIdentifier ChestIdentifier;
     public tk2dSpriteAnimator[] SubAnimators;
     public bool IsOpen, pickedUp, IsLocked, IsLockBroken, m_isGlitchChest;
-    public bool IsBroken, IsSealed;
+    public bool IsBroken, IsSealed, TemporarilyUnopenable, IsRainbowChest, IsMirrorChest, m_isMimic;
+    public bool IsMimic { get { return m_isMimic; } }
+    public List<int> forceContentIds;
+    public bool m_hasBeenCheckedForFuses;
+    public object extantFuse;
+    public Renderer specRigidbody;
+    public string breakAnimName, overrideBreakAnimName;
+    public void ForceKillFuse() { throw new NotSupportedException("Chest fuse."); }
+    public void RevealSecretRainbow() { throw new NotSupportedException("Secret rainbow chest."); }
     public bool IsTruthChest { get { return false; } }
     public bool IsGlitched { get { return m_isGlitchChest; } }
     public ChestLockAnimator LockAnimator;
@@ -189,7 +213,7 @@ public class Chest : Component
     public byte Flags;
     public RoomHandler Room;
     public Sprite sprite = new Sprite();
-    public Animator spriteAnimator = new Animator();
+    public tk2dSpriteAnimator spriteAnimator = new tk2dSpriteAnimator();
     public MajorBreakable majorBreakable;
     public Chest(RoomHandler room, float horizontal, float vertical)
     {
@@ -285,15 +309,33 @@ public class HangingObjectController {}
 public class BreakableColumn {}
 public class ForgeCrushDoorController : Component { public void StartCoroutine(object routine) {} }
 public class MineCartSwitch : Component { public RoomHandler GetAbsoluteParentRoom() { return RoomHandler.Current; } }
-public class ChestLockAnimator { public void PlayAndDestroyObject(string animation) {} }
+public class ChestLockAnimator : Component
+{
+    public Renderer renderer;
+    public void PlayAndDestroyObject(string animation) {}
+}
+public class DraGunRoomPlaceable {}
+public class PathingTrapController {}
+public class ForgeFlamePipeController {}
+public class BrazierController {}
+public class AlarmMushroom {}
+public class SimpleSecretRoomTrigger {}
+public class InteractableDoorController {}
+public class ComplexSecretRoomTrigger {}
+public class BabyDragunJailController {}
+public class InvisibleBridgeMaker {}
+public class GungeonEggItem {}
+public class RewardPedestal : Component {}
+public class BashelliskBodyController : Component {}
+public class PlayerConsumables { public int ResourcefulRatKeys; }
 
 namespace EtgMultiplayer
 {
     public struct PeerHandle
     {
-        public int Value;
-        public PeerHandle(int value) { Value = value; }
-        public bool IsValid { get { return Value >= 0; } }
+        public int id;
+        public PeerHandle(int value) { id = value; }
+        public bool IsValid { get { return id != 0; } }
     }
     public class Peer
     {
@@ -301,6 +343,13 @@ namespace EtgMultiplayer
         public int loadedFloor;
         public PeerHandle handle;
         public TransactionLedger environmentLedger = new TransactionLedger();
+    }
+    internal sealed class CrestOfferingFrame {}
+    internal struct DemonFaceWaterEvent {}
+    internal static class CompatChestReconnectApplier
+    {
+        internal static bool ApplyStaticFrame(Chest target, tk2dSpriteAnimationClip clip, bool useLastFrame)
+        { throw new NotSupportedException("Custom chest graphics are outside this fixture."); }
     }
     public static class PressureDoorWire { public const byte EnvironmentKind = 8; }
     public static class FireplaceWire { public const byte EnvironmentKind = 9; }
@@ -329,9 +378,9 @@ namespace EtgMultiplayer
         private static readonly MethodInfo CrushDoorHandleCrushMethod = null;
         private bool HandleRatBossRoomPacket(byte[] packet) { throw new NotSupportedException("Rat boss-room replay is outside the chest source fixture."); }
         private bool TryReplayChestFuse(int id, Vector2 position, byte status) { throw new NotSupportedException("Chest fuse replay is outside the chest source fixture."); }
-        private static ForgeCrushDoorController FindCrushDoor(int id, Vector2 position) { return null; }
+        private static ForgeCrushDoorController FindCrushDoor(int id, Vector2 position, float lookupRefreshAt = float.NaN) { return null; }
         private static bool TryStartCrushDoor(ForgeCrushDoorController door) { throw new NotSupportedException("Crush-door replay is outside the chest source fixture."); }
-        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position) { return null; }
+        private static MineCartSwitch FindMineCartSwitch(int id, Vector2 position, float lookupRefreshAt = float.NaN) { return null; }
         private static bool ApplyMineCartSwitchRoomState(MineCartSwitch sw, bool useAlternate) { throw new NotSupportedException("Mine-cart switch replay is outside the chest source fixture."); }
         private bool BossRewardChestSpawning(Chest chest) { return false; }
         private bool TryReplayBossRewardChestBirth(int id)
@@ -354,7 +403,7 @@ namespace EtgMultiplayer
         private bool RequestNpcPersonalVariant(Chest chest, object contents, bool glitch)
         { throw new NotSupportedException("Personal NPC variant is outside the source retirement fixture."); }
         private const int MaxPeers = 3, EnvironmentPacketSize = 40, EnvironmentFlipDirectionOffset = 26;
-        private const int EnvironmentIndexCapacity = 4096, EnvironmentReplaysPerFrame = 1;
+        private const int EnvironmentIndexCapacity = 4096;
         private const int EnvironmentReplayMaxAttempts = 8, EnvironmentReplayGiveUpLogCap = 8;
         private const float EnvironmentReplayRetrySeconds = 0.25f, EnvironmentReplayAttemptWindowSeconds = 2f;
         private const float EnvironmentTerminalReplayRetrySeconds = 5f;
@@ -363,12 +412,33 @@ namespace EtgMultiplayer
         private const byte EnvironmentTruthChestUnsealed = 8;
         private const byte EnvironmentColumn = 12, EnvironmentColumnCracked = 6, EnvironmentAlive = 0, EnvironmentBroken = 1;
         private const byte EnvironmentSpawned = 2, EnvironmentOpened = 3, EnvironmentDamaged = 4, EnvironmentTriggered = 5;
-        private const byte EnvironmentFlipRequest = 5, EnvironmentTrapRequest = 6, EnvironmentSourceState = 1, EnvironmentSourceHostRequest = 2;
+        private const byte EnvironmentFlipRequest = 5, EnvironmentTrapRequest = 6;
         private const byte EnvironmentAckApplied = 1, EnvironmentAckTerminal = 2, EnvironmentAckUnknown = 3, EnvironmentAckBusy = 4;
         private const uint Magic = WireProtocol.Magic;
         private const byte ProtocolRevision = WireProtocol.Revision;
         private static EtgMultiplayerPlugin Instance;
-        private bool IsClient, hosting, sessionStarted = true, HasManualPeer = true, replayingEnvironment, replayingTrap;
+        private bool IsClient, HasManualPeer = true, verboseLogs;
+        // Fixture input setters drive the same authority that StartSession and leave mutate.
+        private bool hosting
+        {
+            get { return sessionAuthority.Hosting; }
+            set { if (value) sessionAuthority.EnableAutoHost(); else sessionAuthority.PrepareJoin(); }
+        }
+        private bool sessionStarted
+        {
+            get { return sessionAuthority.SessionStarted; }
+            set { if (value) sessionAuthority.PublishSessionStart(); else sessionAuthority.RetireRunFlags(); }
+        }
+        private int hostFloorCounter
+        {
+            get { return sessionAuthority.HostFloorCounter; }
+            set { sessionAuthority.PublishHostFloor(value); }
+        }
+        private int myFloor
+        {
+            get { return sessionAuthority.MyFloor; }
+            set { sessionAuthority.PublishClientFloor(value); }
+        }
         private bool coopChestMode, replayingCoopChestBreak;
         private const byte EnvironmentSellPit = 16;
         private void HandleSellPitState(byte[] packet) { }
@@ -378,27 +448,39 @@ namespace EtgMultiplayer
         private void UpdateCoopChestMode() { }
         private object RunChestExchange(Chest chest, bool open) { throw new NotSupportedException("Chest exchange is outside this fixture."); }
         private void HandleDemonFaceWaterState(object state) { throw new NotSupportedException("Demon face water is outside this fixture."); }
-        private int hostFloorCounter = 5, myFloor = 5;
-        private byte mySlot;
-        private uint sessionEpoch = 1;
         private readonly EnvironmentAttributionCore environmentAttribution = new EnvironmentAttributionCore();
-        private int environmentReplaysThisFrame, environmentReplaysDeferred, environmentReplaysPendingMax;
-        private int environmentReplaysStale, environmentReplaysGaveUp, environmentReplaysGiveUpLogged, environmentColumnRegressions;
-        private int environmentRequestsApplied, environmentUnknownReplies, environmentTerminalReplies, environmentResolveBusyReplies, environmentNoWorkMissingCache;
         private readonly Stopwatch profileClock = Stopwatch.StartNew();
-        private readonly Dictionary<int, EnvironmentState> environmentStates = new Dictionary<int, EnvironmentState>();
-        private readonly Dictionary<int, Component> environmentIndex = new Dictionary<int, Component>();
-        private readonly Dictionary<int, float> environmentIndexMissingUntil = new Dictionary<int, float>();
-        private readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
-        private readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
-        private readonly Dictionary<int, float> pendingEnvironmentReplayAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, float> pendingEnvironmentReplayDeferredAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, float> pendingEnvironmentReplayFirstAt = new Dictionary<int, float>();
-        private readonly Dictionary<int, int> pendingEnvironmentReplayAttempts = new Dictionary<int, int>();
-        private readonly Dictionary<int, uint> pendingEnvironmentReplayEpoch = new Dictionary<int, uint>();
-        private readonly Dictionary<int, int> pendingEnvironmentReplayFloor = new Dictionary<int, int>();
+        private EnvironmentLedger environmentStates { get { return environmentState.environmentStates; } }
+        private Dictionary<int, byte[]> pendingEnvironmentReplays { get { return environmentState.pendingEnvironmentReplays; } }
+
+        // Unrelated session services: no saves, graphics, network, or native operations.
+        private byte lobbyStage, lobbyAcks, lobbyReady, lobbySeconds;
+        private bool TransportReady { get { return false; } }
+        private static class PastSceneVisual { internal static void ClearShaderCache() {} }
+        private void ClearTimedOutFloorGate() {}
+        private void ResetSharedKeysForNewRun() {}
+        private void ResetBlankBossCapForNewRun() {}
+        private void ResetHeartStorageSession() {}
+        private void ResetSequentialPastQueue(bool preservePastFlags = false) {}
+        private void ResetGoopWireSession() {}
+        private void ResetIdentityAnnouncements() {}
+        internal void OnCultistSessionLeftInFoyer() {}
+        private void RotateConnectionProcessId(string reason) {}
+
+        internal sealed class NpcPersonalVariant {}
+        internal bool HandleCustomChestVisualState(byte[] packet) { throw new NotSupportedException("Custom chest."); }
+        internal bool HandleCompatChestReconnectSnapshot(byte[] packet) { throw new NotSupportedException("Chest reconnect."); }
+        internal bool NotifyCustomChestOpenChanged(int id, bool open) { throw new NotSupportedException("Custom chest."); }
+        internal bool NotifyCompatChestReconnectOpenChanged(int id, bool open) { throw new NotSupportedException("Chest reconnect."); }
+        internal bool TryApplyCustomChestOpenVisual(int id, Chest chest, out string animation)
+        { throw new NotSupportedException("Custom chest."); }
+        private bool TryCoopPosition(int slot, out Vector2 position) { throw new NotSupportedException("Key purchase."); }
+        private bool ReserveSharedKeys(int slot, long target, int cost, SharedKeyCategory kind,
+            bool allowInfinite, out SharedKeyTxOutcome reservation) { throw new NotSupportedException("Key purchase."); }
+        private void SettleSharedKeys(SharedKeyTxOutcome reservation, bool success)
+        { throw new NotSupportedException("Key settlement."); }
         private readonly Dictionary<PeerHandle, Peer> peers = new Dictionary<PeerHandle, Peer>();
-        private readonly PeerHandle manualPeer = new PeerHandle(0);
+        private readonly PeerHandle manualPeer = new PeerHandle(9);
         private sealed class Sent { public byte[] Packet; public PeerHandle Target; }
         private readonly List<Sent> sent = new List<Sent>();
         private readonly RoomHandler room = new RoomHandler();
@@ -409,7 +491,11 @@ namespace EtgMultiplayer
 
         private EtgMultiplayerPlugin(byte slot)
         {
-            mySlot = slot; IsClient = slot != 0; hosting = !IsClient;
+            IsClient = slot != 0;
+            sessionAuthority.AssignSlot(slot);
+            if (IsClient) sessionAuthority.AcceptClientEpoch(1);
+            else { sessionAuthority.RestoreHost(); sessionAuthority.InstallEpoch(1); }
+            hostFloorCounter = myFloor = 5;
             player = new PlayerController { CurrentRoom = room };
             item.LastOwner = player;
             player.activeItems.Add(item);
@@ -420,12 +506,13 @@ namespace EtgMultiplayer
         private void UseScene()
         {
             Instance = this; GameManager.Instance = manager; RoomHandler.Current = room;
-            StaticReferenceManager.AllChests = scene; environmentReplaysThisFrame = 0;
+            StaticReferenceManager.AllChests = scene; ResetEnvironmentScanBudget();
             UnityEngine.Object.Objects.Clear(); UnityEngine.Object.Objects.Add(item);
         }
         private Chest AddChest(float horizontal, float vertical)
         {
             Chest chest = new Chest(room, horizontal, vertical);
+            FreezeEnvironmentId(EnvironmentChest, chest);
             scene.Add(chest);
             return chest;
         }
@@ -437,14 +524,20 @@ namespace EtgMultiplayer
         private void Receive(byte[] packet)
         {
             UseScene();
-            if (packet[4] == MsgEnvironmentState) HandleEnvironmentState(packet);
+            if (packet[4] == MsgEnvironmentState)
+            {
+                HandleEnvironmentState(packet);
+                // Receipt parks general replays; TickEnvironment drains these separately.
+                DrainEnvironmentReplays(EnvironmentReplayDrainPerFrame);
+            }
             else if (packet[4] == ChestCarryWire.MsgChestCarryAck) HandleChestCarryAck(packet);
             else if (packet[4] == ChestCarryWire.MsgChestCarryRemove) HandleChestCarryRemove(packet);
             else throw new InvalidOperationException("Unexpected client packet");
         }
         private void SendWorldPacket(byte[] packet, PeerHandle target) { sent.Add(new Sent { Packet = packet, Target = target }); }
         private void BroadcastWorldPacket(byte[] packet) { SendWorldPacket(packet, new PeerHandle(-1)); }
-        private static int EnvironmentId(byte kind, Component component) { return ComputeEnvironmentId(kind, component); }
+        private static int KickableEnvironmentId(Component component)
+        { throw new NotSupportedException("Kickable identity is outside the chest fixture."); }
         private bool EnvironmentSceneReady() { return true; }
         private bool ClientRecoveryEnvironmentHeld() { return false; }
         private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
@@ -477,25 +570,26 @@ namespace EtgMultiplayer
         private void TryReplayDragunBridge(EnvironmentState state) {}
         private bool ReadFoldingTableSource(EnvironmentState state, int wire) { throw new NotSupportedException(); }
         private bool TrySpawnFoldingTable(object spawn) { return false; }
-        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp) { return false; }
+        private bool TryReplayMajorHitPoints(int id, Vector2 position, float hp, Component target = null) { return false; }
         private BasicTrapController FindTrap(int id, Vector2 position) { return null; }
         private HangingObjectController FindHanging(int id, Vector2 position) { return null; }
         private bool CallHangingFall(HangingObjectController hanging)
         { throw new NotSupportedException("Hanging replay is outside the chest source fixture."); }
         private BreakableColumn FindColumn(int id, Vector2 position) { return null; }
         private bool ReplayColumnState(BreakableColumn column, byte status) { return false; }
-        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte origin) { return null; }
+        private Component FindEnvironmentObject(int id, byte kind, Vector2 position, byte source, bool indexedOnly = false) { return null; }
         private bool PrepareKickableBreak(Component component, Vector2 position)
         { throw new NotSupportedException("Kickable replay is outside the chest source fixture."); }
         private void SendEnvironmentRequest(Component component, byte kind, float damage,
             Vector2 sourceDirection = default(Vector2), bool isSourceEnemy = false, bool isExplosion = false,
             bool forceDamageOverride = false) {}
-        private void PublishBreakable(Component component, byte kind, bool destroyed, float hp)
+        private void PublishBreakable(Component component, byte kind, bool destroyed, float hp, Vector2? majorBreakDirection = null)
         { throw new InvalidOperationException("Carried chest must not publish Break"); }
         private byte ApplyEnvironmentFlipRequest(byte[] packet, int id, int slot, uint token, PeerHandle source) { return EnvironmentAckUnknown; }
         private void ApplyEnvironmentTrapRequest(int id, int slot, uint token, PeerHandle source, Vector2 position) {}
         private bool EnvironmentIndexedTerminal(Component component) { return false; }
-        private void SendEnvironmentAck(PeerHandle source, byte status, uint token, int id, float applied) {}
+        private void SendEnvironmentAck(PeerHandle source, byte status, uint token, int id, float applied,
+            byte rejectReason = 0, int resolvedId = 0) {}
 
         private static int checks, failures;
         private static void Check(bool actual, string name)
@@ -557,7 +651,7 @@ namespace EtgMultiplayer
             host.HandleChestCarry(announce, peer);
             Check(host.hostChestCarries.Count == 1 && hostSource.gameObject.DestroyCalls == 1, "duplicate source transaction neither registers nor retires twice");
             Check(!ChestOpenPrefix(hostSource) && !MajorBreakPrefix(hostSource.majorBreakable, Vector2.zero), "host cannot reopen or break carried source");
-            MajorBreakPostfix(hostSource.majorBreakable);
+            MajorBreakPostfix(hostSource.majorBreakable, Vector2.zero);
             Check(host.EnvironmentRequestAnswersWithoutWork(EnvironmentId(EnvironmentChest, hostSource), EnvironmentChest), "admission classifies carried source as terminal");
             byte[] lateOpen = (byte[])state.Clone();
             lateOpen[24] = EnvironmentDamaged;

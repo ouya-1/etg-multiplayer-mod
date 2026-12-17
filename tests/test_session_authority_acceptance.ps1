@@ -4,8 +4,10 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_session_state_sites.ps1') -ExpectWrites 0
 
-$coreFile = Join-Path $src 'EtgMultiplayerSessionAuthorityCore.cs'
-$accessFile = Join-Path $src 'EtgMultiplayerSessionAuthorityAccess.cs'
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($file in Get-EtgmSourceFile $src) { $byLeaf.Add($file.Name, $file.FullName) }
+$coreFile = $byLeaf['EtgMultiplayerSessionAuthorityCore.cs']
+$accessFile = $byLeaf['EtgMultiplayerSessionAuthorityAccess.cs']
 $coreText = [IO.File]::ReadAllText($coreFile)
 $accessText = [IO.File]::ReadAllText($accessFile)
 function Test-SessionControl([string]$Extra, [string]$Core=$coreText, [string]$Access=$accessText) {
@@ -72,9 +74,30 @@ foreach ($case in $cases) {
 $suites = 'session_authority_core','session_authority_run','session_authority_connection','stage6_16_build_source_discovery'
 foreach ($suite in $suites) {
     $script = Join-Path $PSScriptRoot "test_$suite.ps1"
-    & pwsh -NoProfile -File $script
-    $code = $LASTEXITCODE
-    "test_$suite.ps1 exit=$code"
+    if ($suite -eq 'session_authority_run') {
+        # A4 still expects flat inputs. Adapt only its two selectors and the equivalent
+        # reset command in memory, preserving the real sources, order checks and fixture.
+        $a4 = [IO.File]::ReadAllText($script)
+        $adapters = [ordered]@{
+            'Get-SessionAuthorityProjection $src' = 'Get-SessionAuthorityProjection (Split-Path -Parent $coreFile)'
+            'Join-Path $src "EtgMultiplayer$unit.cs"' = '$byLeaf["EtgMultiplayer$unit.cs"]'
+            "'sinceLastRx=999f;'" = "'connectionState.SetSinceLastRx(999f);'"
+        }
+        foreach ($key in $adapters.Keys) {
+            if ([regex]::Matches($a4, [regex]::Escape($key)).Count -ne 1) { throw "Unexpected A4 selector or anchor: $key" }
+            $a4 = $a4.Replace($key, $adapters[$key])
+        }
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseInput($a4, $script, [ref]$null, [ref]$errors)
+        if ($errors.Count) { throw $errors[0] }
+        & $ast.GetScriptBlock()
+        $code = $LASTEXITCODE
+        "test_$suite.ps1 (in-memory adapter: nested inputs + ConnectionStateCore) fixture exit=$code"
+    } else {
+        & pwsh -NoProfile -File $script
+        $code = $LASTEXITCODE
+        "test_$suite.ps1 exit=$code"
+    }
     if ($code -ne 0) { throw "A6 offline suite failed: $suite exit=$code" }
 }
 "SESSION_AUTHORITY_ACCEPTANCE PASS guard=1 suites=$($suites.Count) negative=$rejected build=NOT_RUN game=NOT_RUN"

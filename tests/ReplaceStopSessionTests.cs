@@ -13,7 +13,7 @@ namespace EtgMultiplayer
             plugin.steamNoticeCore.Show("old notice", 0f, 90f);
             plugin.hosting = host; plugin.sessionStarted = started; plugin.sessionEpoch = 37;
             plugin.activeTransport = plugin.udpTransport; plugin.activeTransportKind = TransportKind.Udp;
-            plugin.networkMenuView = NetworkMenuView.Steam; plugin.link = LinkState.Connected;
+            plugin.networkMenuView = NetworkMenuView.Steam; plugin.connectionState.SetLink(LinkState.Connected);
             plugin.steamJoining = false; plugin.steamJoinLobbyTarget = "";
             plugin.steamLobby.Phase = SteamLobbyPhase.Idle;
             plugin.steamLobby.CurrentLobbyId = "";
@@ -113,7 +113,8 @@ namespace EtgMultiplayer
                 Peer seat = new Peer { handle = new PeerHandle { value = 303 }, participantId = client.participantId,
                     assignedSlot = 1, contentVerified = true, recoveryRequired = true };
                 oldHost.peers.Add(seat.handle, seat); oldHost.participants.Add(seat.participantId, seat); oldHost.remotePlayers.Add(1, seat);
-                oldHost.playerVitals.Add(1, 17); oldHost.coopLives.Add(1, 9); oldHost.statsSlotOwners.Add(1, 1);
+                CoopLife departing = new CoopLife { identity = seat.participantId, lifeRevision = 9u, deaths = 2, downed = true };
+                oldHost.playerVitals.Add(1, 17); oldHost.coopLives.Add(1, departing); oldHost.statsSlotOwners.Add(1, 1);
                 oldHost.hitHistories.Add(seat, 1); oldHost.statsLastSentRevision.Add(seat.participantId, 2);
                 client.FixtureApplySlotAssignment(oldHost.BuildSlotAssignment(seat));
                 ClientRecoveryJournal oldPending = client.pendingClientJournal;
@@ -129,8 +130,12 @@ namespace EtgMultiplayer
                 };
                 GameManager localManager = GameManager.Instance;
                 Check(client.BeginClientConnection(" 127.0.0.1:202 "), "different target client connection is accepted");
+                // #1214 retires the old life, retaining only an unowned revision fence for this slot.
+                CoopLife fence;
                 Check(client.sent.Count == NativeLeaveSendCount && oldHost.peers.Count == 0 && oldHost.participants.Count == 0
-                    && oldHost.remotePlayers.Count == 0 && oldHost.playerVitals.Count == 0 && oldHost.coopLives.Count == 0
+                    && oldHost.remotePlayers.Count == 0 && oldHost.playerVitals.Count == 0
+                    && oldHost.coopLives.Count == 1 && oldHost.coopLives.TryGetValue(1, out fence)
+                    && !ReferenceEquals(fence, departing) && RecoveryLifeSame(fence, new CoopLife { lifeRevision = 10u })
                     && oldHost.statsSlotOwners.Count == 0 && oldHost.hitHistories.Count == 0 && oldHost.statsLastSentRevision.Count == 0
                     && oldHost.peerSeatsReleased == 1, "replacement releases old host seat through leave receiver");
                 Check(client.HasManualPeer && client.manualPeer.value == 202 && !client.hosting && !client.sessionStarted

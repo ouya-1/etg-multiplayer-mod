@@ -87,11 +87,17 @@ function Read-Product([string]$Name) {
     }
     return $products[$Name]
 }
-function Member([string]$Name, [string]$Signature) {
+function Member([string]$Name, [string]$Signature, [switch]$Field) {
     $text = Read-Product $Name
     $start = $text.IndexOf($Signature, [StringComparison]::Ordinal)
     if ($start -lt 0 -or $text.IndexOf($Signature, $start + 1, [StringComparison]::Ordinal) -ge 0) {
         throw "MEMBER_NOT_UNIQUE: $Name $Signature"
+    }
+    if ($Field) {
+        $end = $text.IndexOf(';', $start)
+        if ($end -lt 0) { throw "FIELD_UNTERMINATED: $Name $Signature" }
+        $members.Add("${Name}: $Signature")
+        return $text.Substring($start, $end - $start + 1)
     }
     $open = $text.IndexOf('{', $start)
     $depth = 0
@@ -120,9 +126,30 @@ try {
     $ledger = Write-Generated 'ledger.cs' (Read-Product 'NpcTradeLedger.cs')
     $fixture = Write-Generated 'fixture.cs' ([IO.File]::ReadAllText($result.fixture))
     $body = [Collections.Generic.List[string]]::new()
-    $body.Add('using System; using System.Collections.Generic; using System.IO; using UnityEngine; namespace EtgMultiplayer {')
+    $body.Add('using System; using System.Collections.Generic; using System.IO; using System.Text; using UnityEngine; namespace EtgMultiplayer {')
     $body.Add((Member 'NpcTradeWire.cs' 'internal enum NpcTradeCommand'))
+    # Load only dependencies used by the selected revision, including pre-wire-map baselines.
+    $mapReceipts = (Read-Product 'EtgMultiplayerNpcTradeDelivery.cs').Contains('TryMapNpcTradeEquipment(')
+    if ($mapReceipts) {
+        $body.Add((Member 'EtgMultiplayerCompatPickups.cs' 'internal sealed class CompatPickupCatalog'))
+        $body.Add((Member 'EtgMultiplayerCompatCatalogHello.cs' 'internal static class CompatCatalogHello'))
+        $body.Add((Member 'EtgMultiplayerCompatWireMap.cs' 'internal sealed partial class CompatPickupWireMap'))
+    }
     $body.Add('public partial class EtgMultiplayerPlugin {')
+    if ($mapReceipts) {
+        $body.Add('private CompatPickupWireMap pickupWireMap = CompatPickupWireMap.Build(PickupObjectDatabase.RewardSlots(), new CompatPickupCatalog());')
+        $body.Add((Member 'EtgMultiplayerWeapons.cs' 'internal const ushort NoRemoteGun' -Field))
+        foreach ($signature in 'private ushort ToWireGunId(', 'private ushort FromWireGunId(') {
+            $body.Add((Member 'EtgMultiplayerWeaponDescriptorWire.cs' $signature))
+        }
+        $network = 'EtgMultiplayerNpcTradeNetwork.cs'
+        $body.Add((Member $network 'private struct NpcTradeReceiptPair'))
+        foreach ($signature in 'private List<NpcTradeReceiptPair> npcTradeReceiptPairs',
+            'private int npcTradeReceiptCursor', 'private CompatPickupWireMap npcTradeReceiptMap') {
+            $body.Add((Member $network $signature -Field))
+        }
+        $body.Add((Member $network 'private byte[] TryMapNpcTradeEquipment('))
+    }
     foreach ($signature in @(
         'private sealed class NpcTradeReward',
         'private RecoveryEquipment ValidateAuthorizedNpcResult(',
@@ -154,7 +181,38 @@ try {
     }
     $body.Add((Member 'EtgMultiplayerNpcContributions.cs' 'private static bool SameNpcEquipment('))
     $body.Add((Member 'EtgMultiplayerNpcRewardOrigin.cs' 'private bool NpcRewardOriginCurrent('))
-    $body.Add((Member 'EtgMultiplayerPickups.cs' 'private void GroundedLocalDrop('))
+    $pickups = 'EtgMultiplayerPickups.cs'
+    $grounded = Member $pickups 'private void GroundedLocalDrop('
+    $body.Add($grounded)
+    if ($grounded.Contains('IsOrdinarySharedKey(')) {
+        $body.Add((Member 'EtgMultiplayerSharedKeys.cs' 'private static bool IsOrdinarySharedKey('))
+        $body.Add('private static class SharedKeyPolicy {')
+        foreach ($id in 'OrdinaryKeyId', 'IronKeyId', 'RatKeyId', 'NpcJailKeyId') {
+            $body.Add((Member 'EtgMultiplayerSharedKeysCore.cs' "public const int $id" -Field))
+        }
+        $body.Add((Member 'EtgMultiplayerSharedKeysCore.cs' 'public static bool IsOrdinarySharedKeyItemId('))
+        $body.Add('}')
+    }
+    $heart = 'EtgMultiplayerHeartStorageDrops.cs'
+    if ($grounded.Contains('HeartStorageDropSource')) {
+        $body.Add((Member $heart 'private const int HeartStorageDropSource' -Field))
+    }
+    if ($grounded.Contains('IsHeartStorageDrop(')) {
+        $body.Add((Member $heart 'private static bool IsHeartStorageDrop('))
+    }
+    if ($grounded.Contains('CanAdmitLocalPickupDrop(')) {
+        $admit = Member $pickups 'private bool CanAdmitLocalPickupDrop('
+        $body.Add($admit)
+        $body.Add((Member $pickups 'private const int PickupDropJournalCapacity' -Field))
+        $body.Add((Member $pickups 'private const int DropReceiptWindowSize' -Field))
+        if ($admit.Contains('pendingHeartStorageDropSpawns')) {
+            $body.Add((Member $heart 'private sealed class HeartStorageDropOrigin'))
+            $body.Add((Member $heart 'private readonly HashSet<HeartStorageDropOrigin> pendingHeartStorageDropSpawns' -Field))
+        }
+    }
+    if ($grounded.Contains('PickupWireBytes.')) {
+        $body.Add((Member $pickups '[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]'))
+    }
     if ($files.ContainsKey('EtgMultiplayerSharedPickupSpawnScopeCore.cs')) {
         $body.Add((& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly -Pickups (Read-Product 'EtgMultiplayerPickups.cs') -Core (Read-Product 'EtgMultiplayerSharedPickupSpawnScopeCore.cs')))
     } else {

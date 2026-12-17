@@ -474,7 +474,7 @@ class EtgMultiplayerPlugin {
     static int Main(){
         try{
             goopNativeAdapterReady=true;
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"revision");
+            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"revision");
             Gap();Roll();
             int gap=failures;
             for(int mode=0;mode<=6;mode++)new EtgMultiplayerPlugin().Install(mode);

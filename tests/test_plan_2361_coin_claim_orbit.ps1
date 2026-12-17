@@ -23,7 +23,7 @@ function Block([string]$body, [string]$header) {
 $currency = & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root src) -Domain Currency
 $attract = Read-Source CoinAttract
 $protocol = Read-Source Protocol
-if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*402\s*;') {
+if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*410\s*;') {
     throw 'Unexpected protocol revisions'
 }
 $source = @'
@@ -449,7 +449,7 @@ $fixture = @'
             OrderedPoses();
             Console.WriteLine("PASS retained cut survivor, delayed poses and snapshots, terminal and post-cut replay");
             Lag(false); Lag(true); Ineligible(false); Ineligible(true);
-            Console.WriteLine("PASS host close lock + room freeze released by 2.5s; floor/down checks; wire 255/402");
+            Console.WriteLine("PASS host close lock + room freeze released by 2.5s; floor/down checks; wire 255/410");
             return 0;
         } catch(Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }

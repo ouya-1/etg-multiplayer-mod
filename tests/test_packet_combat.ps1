@@ -110,6 +110,8 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
             'IsCompleteRocketPacket','IsCompletePlayerMesh'
     } else {
         $members += "T:$plugin.PacketEntry","T:$plugin.PacketInput","T:$plugin.PacketCombat"
+        $members += (Get-PacketEntryMembers $Index).Whole.Id
+        $methods += 'IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketCore','TryValidatePacketShape'
     }
     foreach ($name in $methods) { $members += (Get-TestMember @query -Name $name).Id }
     (New-TestProjection -Index $Index -MemberIds $members).Code
@@ -137,24 +139,18 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         internal static bool Slice(byte[] d, int o, int n) { return IsCompletePacket(d, o, n); }
 '@
     } else {
-        # B12 will wire the shared entry points. Here only the outer header guard
-        # precedes the real candidate validator, also for nested batch records.
-        'private static bool IsCompletePacket(byte[] data) {'
-        $routes.Members.Whole.Node.Body.Statements[0].ToString()
+        # Keep the complete production dispatch chain. Outside B03 only the B01
+        # aggregate (0x2C) is in scope; preserve each switch's real default.
+        foreach ($domain in 'B01','B02','B04','B05','B06') {
+            $method = Get-PacketDomainValidator $Index $domain
+            $table = @{}
+            foreach ($case in Get-PacketOuterCases $Index $method) { $table.Add($case.Opcode, $case) }
+            if ($domain -eq 'B01' -and !$table.ContainsKey(0x2C)) { throw 'Missing B01 aggregate' }
+            "private static class $($method.Node.Parent.Identifier.ValueText) {"
+            Select-CombatSwitch $method $table
+            '}'
+        }
         @'
-            bool valid;
-            return PacketCombat.TryValidate(data, 0, data.Length, data[4], PacketEntry.Whole, out valid) && valid;
-        }
-        private static bool TryValidatePacketShape(byte[] d, int o, int n, byte op, out bool valid)
-        {
-            // The outer aggregate belongs to B01. Its members still reach B03.
-            if (op == StateFrameCoalesceWire.Message)
-            {
-                valid = StateFrameCoalesceWire.IsValidPacket(d, o, n);
-                return true;
-            }
-            return PacketCombat.TryValidate(d, o, n, op, PacketEntry.Shape, out valid);
-        }
         internal static bool Probe(byte[] d, int o, int n, PacketEntry entry, out bool valid)
         {
             return PacketCombat.TryValidate(d, o, n, d[o + 4], entry, out valid);
@@ -539,8 +535,7 @@ $code += @'
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-$workbase = (Get-TestInputPlainItem (Split-Path -Parent $root)).FullName
-$scratch = Join-Path $workbase ("etgm-B03-$PID-" + [guid]::NewGuid().ToString('N'))
+$scratch = Join-Path (Get-TestInputPlainItem $root).FullName ("etgm-B03-$PID-" + [guid]::NewGuid().ToString('N'))
 $src = Join-Path $scratch 'CombatTest.cs'
 $exe = Join-Path $scratch 'CombatTest.exe'
 $saveTemp, $saveTmp = $env:TEMP, $env:TMP

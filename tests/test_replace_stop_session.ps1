@@ -68,7 +68,7 @@ $authority = Get-SessionAuthorityProjection (Split-Path -Parent (Source-File 'Et
 # The selector uses actual partial declarations, not a second hardcoded member-to-file map.
 # Parse this suite's runtime slice; validation still looks across every partial in the slice.
 $partialFiles = @($sourceFiles.Keys | Where-Object {
-    $_ -match '^EtgMultiplayer(?:Mod\w*|Session\w*|Menu|Restart|HostContinuation|Reconnect|Identity|SteamBridge|SteamDirectory|TeamEntry|FoyerLobby|FoyerGate)\.cs$'
+    $_ -match '^EtgMultiplayer(?:Mod\w*|Session\w*|Menu|Restart|HostContinuation|Reconnect|RecoveryState|RecoveryCompletion|Lifecycle|HeroSacrifice|Identity|SteamBridge|SteamDirectory|TeamEntry|FoyerLobby|FoyerGate)\.cs$'
 } | ForEach-Object { $sourceFiles[$_] })
 $index = New-TestInputIndex -SourceFiles $partialFiles
 $plugin = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin')
@@ -79,13 +79,18 @@ $specifications = [ordered]@{
     EtgMultiplayerMenu = @('NetworkMenuView', 'BackFromNetworkMenu', 'BeginClientConnection', 'ClearPeersAndEnemiesForEntry', 'CancelPendingMenuJoin')
     EtgMultiplayerMod = @('ResetLocalSessionState', 'SetManualPeer', 'ClearManualPeer', 'IsClient', 'UseUdpTransport', 'ParseConnectTarget',
         'BuildPacket', 'WritePacketHeader', 'Magic', 'MsgSlotAssign', 'MsgLeaveSession', 'PacketSize', 'NativeLeaveSendCount')
+    EtgMultiplayerModNetworkHeartbeat = @('connectionState', 'link', 'linkError', 'sinceLastRx', 'TransportKind')
+    EtgMultiplayerLifecycle = @('RunCleanupStepIsolated', 'ClearTransientRevivals', 'ClearClientLinkEffects', 'ClearClientLinkPresentation',
+        'CoopLife', 'coopLives', 'GetCoopLife', 'LifePhaseAlive', 'LifeReasonNone', 'LifeProfileNone')
+    EtgMultiplayerRecoveryCompletion = @('RecoveryLifeSame')
+    EtgMultiplayerRecoveryState = @('ClientInventoryPreparationPhase', 'ClientInventoryPreparation')
     EtgMultiplayerRestart = @('RetireSessionRecovery')
     EtgMultiplayerHostContinuation = @('ResetClientHostContinuation')
     EtgMultiplayerReconnect = @('PrepareClientRecovery', 'ClearClientInventoryPreparation', 'ReleaseRecoveryProtection',
-        'ResetCurrentClientForReconnect', 'ReconnectCurrentClient')
-    EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision', 'IdentityWireBits')
+        'ResetCurrentClientForReconnect', 'ReconnectCurrentClient', 'ClientRecoveryHandshake', 'RetireClientInventoryPreparation')
+    EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision', 'IdentityWireBits', 'ParticipantForSlot')
     EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat',
-        'ReleaseDrillRoomsOnDisconnect', 'RemovePeerAndRetire', 'ApplyAdmittedSlot')
+        'ReleaseDrillRoomsOnDisconnect', 'RemovePeerAndRetire', 'ApplyAdmittedSlot', 'ClearClientDisconnectExtras')
 
     EtgMultiplayerSessionLeave = @('HandleRemoteLeave', 'TickRemoteLeave', 'TryConsumeRemoteLeave',
         'ShouldClearRunMidGameSave', 'RetireSessionForMainMenu', 'NotifyManualPeerOfLeave',
@@ -101,10 +106,16 @@ $specifications = [ordered]@{
 }
 if ($SteamPendingSuite) {
     $specifications['EtgMultiplayerMod'] += 'UseSteamTransport'
+    $specifications['EtgMultiplayerModNetworkHeartbeat'] += @('boundPort', 'hybridHostTransport')
+    $specifications['EtgMultiplayerMenu'] += @('BeginUnifiedHostSession', 'StartHostSession')
     $specifications['EtgMultiplayerSteamBridge'] += @('LeaveSteamLobby', 'CloseSteamTransportSessions',
         'SteamIsHostSide', 'StartSteamClientConnect', 'FailSteamConnectAttempt', 'HandleSteamSocketsEvent',
-        'CompleteSteamClientBinding', 'SteamIdText')
-    $specifications['EtgMultiplayerSteamDirectory'] = @('IsExpectedSteamMember')
+        'CompleteSteamClientBinding', 'SteamIdText', 'SetSteamNotice', 'pendingSteamRemovedReturnToMenu',
+        'OwnSteamId', 'OwnSteamIdValue', 'cachedOwnSteamId', 'cachedOwnSteamIdText')
+    $specifications['EtgMultiplayerSteamDirectory'] = @('IsExpectedSteamMember', 'ExpectedSteamLobbyMember',
+        'RefreshSteamMembership', 'SteamMembershipRefreshSeconds', 'steamMembershipSnapshot', 'steamMembershipOrder',
+        'steamMembershipNames', 'steamMembershipRefreshAt', 'steamMembershipLobby', 'steamMembershipSession',
+        'steamMembershipOperation', 'steamMembershipPublishedVersion')
 }
 foreach ($file in $specifications.Keys) {
     foreach ($name in $specifications[$file]) {
@@ -172,7 +183,8 @@ if ($SteamPendingSuite) {
     $members['ProjectionDrawPanelOpenButton'] = 'private void ProjectionDrawPanelOpenButton() {' + $roleLocal[0].ToString() +
         'if (' + $roleBranch.Condition.ToString() + ') { if (' + $hostBranch.Condition.ToString() + ') {' + $openButton[0].ToString() + '}}}'
     if ($NegativeControl -eq 'ignore-f9-result') {
-        $members['ProjectionDrawPanelOpenButton'] = Replace-Once $members['ProjectionDrawPanelOpenButton'] 'if (UseUdpTransport())' 'if (true)'
+        # F9 now reaches the UDP gate through BeginUnifiedHostSession's LAN fallback.
+        $members['StartHostSession'] = Replace-Once $members['StartHostSession'] 'if (!UseUdpTransport())' 'if (false)'
     }
     $selector = Read-Member $partials 'UseUdpTransport'
     $pendingGate = @($selector.Body.Statements | Where-Object {
@@ -271,20 +283,14 @@ private readonly Dictionary<Guid,int> dropReceiptWindows = new Dictionary<Guid,i
 private void RetireActiveItemAnswersForRebind(int slot, Guid identity) {}
 private void ResetHeartStorageSlot(byte slot) {}
 private void ClearSlotVitalsEquipment(int slot) {}
-private struct CoopLife {
-    public uint lifeRevision;
-    public static implicit operator CoopLife(int value) { return new CoopLife { lifeRevision = (uint)value }; }
-}
-private readonly Dictionary<int,CoopLife> coopLives = new Dictionary<int,CoopLife>();
-private CoopLife GetCoopLife(int slot) { CoopLife value; coopLives.TryGetValue(slot, out value); return value; }
 private void RetireCoinAnnounceWindow(Guid identity, Guid incarnation) {}
 private void EnsureBlankRequestNamespace() {}
 private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal) {}
 private bool TryMatchCrossTransportClientJournal() { return pendingClientJournal != null; }
 private bool lobbyGameplayBegun, lobbyGameplayBeginSeen, clientHotJoinWarpPending, pendingRuleEditMenu, leavingSession;
 private int lobbyLoadMembers, clientHotJoinWarpFloor;
-private sealed class FixtureFloor { public int generation; public uint epoch; public byte lobbyMembers; }
-private FixtureFloor currentFloorDescriptor, clientFloorWait;
+private sealed class FloorDescriptor { public int generation; public uint epoch; public byte lobbyMembers; }
+private FloorDescriptor currentFloorDescriptor, clientFloorWait;
 private PeerHandle clientFloorWaitHost;
 private const float RecoveryPersistSeconds = 3f;
 private bool settlementPending, settlementFinalized;
@@ -331,9 +337,13 @@ namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
 $generated += ($members.Values -join "`n") + "`n}}`n" + $authority.Core + "`n"
 if ($SteamPendingSuite) {
     $capabilities = Read-Type (Source-File 'EtgMultiplayerTransport.cs') 'SteamTransportCapabilities'
-    $generated = "using Steamworks;`n" + $generated + 'namespace EtgMultiplayer { internal static class SteamTransportCapabilities {' +
+    $roomText = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SteamRoomText'
+    $generated = "using Steamworks; using System.Text;`n" + $generated + 'namespace EtgMultiplayer {' + $roomText.Source +
+        'internal static class SteamTransportCapabilities {' +
         (Read-Member $capabilities 'Sockets').ToString() + '}}'
 }
+$revival = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoopRevivalKind'
+$generated += 'namespace EtgMultiplayer {' + $revival.Source + '}'
 $protocol = Read-Type (Source-File 'EtgMultiplayerProtocol.cs') 'WireProtocol'
 $generated += 'namespace EtgMultiplayer { public static class WireProtocol {' +
     (Read-Member $protocol 'Revision').ToString() + (Read-Member $protocol 'CompatibilityRevision').ToString() + '}}'
@@ -357,7 +367,7 @@ $result = [ordered]@{
 }
 if ($SteamPendingSuite) {
     $result.issue = 1119
-    $result.boundary = 'Reuses replace/stop product extraction and cleanup. Full SteamLobbySession, SteamConnectFlow and SteamParticipantBindings execute; native SDK/adapters, no-ICE routing policy, member list and game services are bounded endpoints. Phases use actual state-machine methods, never setters/reflection. ValidatingMetadata is synchronous and cannot normally receive a UI click: a named observation is inserted immediately after its unique real phase assignment in a generated copy, and tests only refusal without changing lobby state. Other phases use public transitions; transport/role combinations in the phase matrix isolate selector behavior, while the concrete OpeningTransport attempt uses real StartSteamClientConnect/UseSteamTransport and IsExpectedSteamMember/ExpectedPeer. CompleteSteamClientBinding and HandleSteamSocketsEvent execute for first completion and late completion after cancellation. Full BackFromNetworkMenu, ResetLocalSessionState/retirement, LeaveSteamLobby and CloseSteamTransportSessions perform cancellation over SDK endpoints. F9 AST projection retains isClient initializer, original role/host conditions and full open-button if; layout and unrelated controls are omitted. No actual SDK, Unity, socket, scene load, disk save, full Hello admission, or recovery reconnect rebind. Old replace/stop suite and its 16 controls remain separately selectable; its UDP scenarios now use Idle instead of the former artificial CreatingLobby default. No hashes or WINDOW evidence.'
+    $result.boundary = 'Reuses replace/stop product extraction and cleanup. Full SteamLobbySession, SteamConnectFlow and SteamParticipantBindings execute; native SDK/adapters, no-ICE routing policy, member list and game services are bounded endpoints. Phases use actual state-machine methods, never setters/reflection. ValidatingMetadata is synchronous and cannot normally receive a UI click: a named observation is inserted immediately after its unique real phase assignment in a generated copy, and tests only refusal without changing lobby state. Other phases use public transitions; transport/role combinations in the phase matrix isolate selector behavior, while the concrete OpeningTransport attempt uses real StartSteamClientConnect/UseSteamTransport and IsExpectedSteamMember/ExpectedPeer. CompleteSteamClientBinding and HandleSteamSocketsEvent execute for first completion and late completion after cancellation. Full BackFromNetworkMenu, ResetLocalSessionState/retirement, LeaveSteamLobby and CloseSteamTransportSessions perform cancellation over SDK endpoints. F9 AST projection retains isClient initializer, original role/host conditions and full open-button if; unified hosting executes the LAN fallback with native content unavailable. RefreshSteamMembership reads the fixture SDK roster. Layout and unrelated controls are omitted. No actual SDK, Unity, socket, scene load, disk save, full Hello admission, or recovery reconnect rebind. Old replace/stop suite and its 16 controls remain separately selectable; its UDP scenarios now use Idle instead of the former artificial CreatingLobby default. No hashes or WINDOW evidence.'
 }
 try {
     [IO.File]::WriteAllText($generatedPath, $generated, [Text.UTF8Encoding]::new($false))
@@ -369,6 +379,16 @@ try {
     $nativeFixture = Replace-Once $nativeFixture 'private byte mySlot, lastSentIdentity' 'private byte lastSentIdentity'
     $nativeFixture = Replace-Once $nativeFixture 'private uint sessionEpoch, localOriginBinding,' 'private uint localOriginBinding,'
     $nativeFixture = Replace-Once $nativeFixture 'private int hostFloorCounter, myFloor;' ''
+    # The connection and recovery cores own these values; never shadow their read-only aliases.
+    $nativeFixture = Replace-Once $nativeFixture 'private enum LinkState { Idle, Listening, Connecting, Connected }' ''
+    $nativeFixture = Replace-Once $nativeFixture 'private LinkState link;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'private enum TransportKind { Udp, Steam }' ''
+    $nativeFixture = Replace-Once $nativeFixture 'private string linkError;' ''
+    $nativeFixture = Replace-Once $nativeFixture 'startLoadTimer, sinceLastRx, helloTimer' 'startLoadTimer, helloTimer'
+    $nativeFixture = Replace-Once $nativeFixture 'ClientRecoveryJournal pendingClientJournal, availableClientJournal;' 'ClientRecoveryJournal availableClientJournal;'
+    $nativeFixture = Replace-Once $nativeFixture 'bool clientRecoveryRequired, clientRecoveryApplied,' 'bool clientRecoveryApplied,'
+    $nativeFixture = Replace-Once $nativeFixture 'object clientRecoveryHandshake, clientHostReceiver, checkpointGenerationContext, clientInventoryPreparation;' 'object clientHostReceiver, checkpointGenerationContext; private ClientInventoryPreparation clientInventoryPreparation;'
+    $nativeFixture = Replace-Once $nativeFixture 'private void ClearClientDisconnectExtras() { }' ''
     $nativeFixture = Replace-Once $nativeFixture 'mySlot = 0;' 'sessionAuthority.ReleaseSlot();'
     $nativeFixture = Replace-Once $nativeFixture 'sessionStarted = true;' 'sessionAuthority.PublishSessionStart();'
     $nativeFixture = Replace-Once $nativeFixture 'private bool recoverySavedPreventDamage, localDowned, DebugModeEnabled, DebugGodModeSelected;' 'private bool recoverySavedPreventDamage, DebugModeEnabled, DebugGodModeSelected;'
@@ -389,14 +409,28 @@ try {
         [IO.File]::WriteAllText($observedLobbyPath, $lobbySource, [Text.UTF8Encoding]::new($false))
         $suiteSources += @($observedLobbyPath, (Source-File 'EtgMultiplayerSteamConnectFlow.cs'),
             (Source-File 'EtgMultiplayerSteamParticipantBindings.cs'),
-            (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'),
-            (Join-Path $PSScriptRoot 'SteamPendingEntryNativeStubs.cs'))
-        $fixtures = @{ SteamPendingEntryTests = @{
-            'plugin.hosting = role == "host"; plugin.sessionStarted = role == "session";' = 'plugin.SeedSessionAuthority(host:role == "host", started:role == "session");'
-        } }
+            (Join-Path $PSScriptRoot 'SteamConnectionRoomPolicyStub.cs'))
+        $fixtures = @{
+            SteamPendingEntryNativeStubs = @{
+                'public static class SteamMatchmaking' = 'public static partial class SteamMatchmaking'
+                'private static string OwnSteamId()' = 'internal static string FixtureOwnSteamId()'
+                'private readonly List<string> steamMembershipSnapshot = new List<string>();' = ''
+            }
+            SteamPendingEntryTests = @{
+                'plugin.steamMembershipSnapshot.AddRange(plugin.actualSteamMembers);' = 'SteamMatchmaking.Members = new System.Collections.Generic.List<string>(plugin.actualSteamMembers);'
+                'plugin.pendingClientJournal = plugin.availableClientJournal;' = 'plugin.clientRecoveryGate.StageJournal(plugin.availableClientJournal);'
+                'plugin.hosting = role == "host"; plugin.sessionStarted = role == "session";' = 'plugin.SeedSessionAuthority(host:role == "host", started:role == "session");'
+            }
+        }
     } else {
         $fixtures = @{
             CancelJoinRecoveryTests = @{
+                'networkMenuView = NetworkMenuView.Connecting, link = LinkState.Connecting,' = 'networkMenuView = NetworkMenuView.Connecting,'
+                'steamLobby = new SteamLobby { Phase = SteamLobbyPhase.Idle }, linkError = "old error"' = 'steamLobby = new SteamLobby { Phase = SteamLobbyPhase.Idle }'
+                'Instance = plugin;' = 'plugin.connectionState.SetLinkWithError(LinkState.Connecting, "old error"); Instance = plugin;'
+                'clientRecoveryRequired = clientRecoveryApplied = recoverySelectingCharacter = true;' = 'clientRecoveryGate.RequireJournalRecovery(); clientRecoveryApplied = recoverySelectingCharacter = true;'
+                'clientRecoveryHandshake = new object(); clientInventoryPreparation = new object();' = 'clientRecoveryGate.BindValidatedHandshake(new ClientRecoveryHandshake()); clientInventoryPreparation = new ClientInventoryPreparation { phase = ClientInventoryPreparationPhase.Prepared };'
+                'host.coopLives.Add(1, 9);' = 'host.coopLives.Add(1, new CoopLife { identity = seat.participantId, lifeRevision = 9u });'
                 'hosting = true; Foyer.DoMainMenu' = 'SeedSessionAuthority(host:true); Foyer.DoMainMenu'
                 'new EtgMultiplayerPlugin { hosting = true, sessionStarted = inRun };' = 'new EtgMultiplayerPlugin(); host.SeedSessionAuthority(host:true, started:inRun);'
                 'client.hosting = !target; client.sessionStarted = true;' = 'client.SeedSessionAuthority(host:!target, started:true);'
@@ -422,7 +456,8 @@ try {
         "/main:EtgMultiplayer.$($suiteName)Tests",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
         "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')", "/out:$executable", $generatedPath,
-        (Source-File 'EtgMultiplayerLobbyRules.cs'), (Source-File 'EtgMultiplayerTeamEntryWire.cs'),
+        (Source-File 'EtgMultiplayerConnectionStateCore.cs'), (Source-File 'EtgMultiplayerClientRecoveryGateCore.cs'),
+        (Source-File 'PoseBufferSlot.cs'), (Source-File 'EtgMultiplayerLobbyRules.cs'), (Source-File 'EtgMultiplayerTeamEntryWire.cs'),
         (Source-File 'EtgMultiplayerProjectileWire.cs'), (Source-File 'EtgMultiplayerCompatCatalogHello.cs'), (Source-File 'EtgMultiplayerDifficultyRules.cs'),
         (Join-Path $PSScriptRoot 'StockPickupWireMapStub.cs')) + $suiteSources
     if ($SteamPendingSuite) { $arguments += '/define:STEAM_PENDING' }

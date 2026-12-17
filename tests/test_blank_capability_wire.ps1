@@ -63,20 +63,38 @@ try {
             'BlankIsCausalHead', 'AbortBlankTxn', 'BlankRelay', 'blankRelays', 'BeginBlankRequest',
             'lastBlankRequestPacket', 'TickBlankRequests', 'HandleBlankAck', 'DescribeBlank', 'FindPeerBySlot',
             'SendBlankAck', 'BroadcastBlankRelay', 'BuildBlankDatagram', 'WriteBlankCapability', 'ReadBlankCapability',
-            'TickDeferredBlanks', 'ExecuteHostBlank', 'ExecuteClientBlankReplay')
+            'TickDeferredBlanks', 'ExecuteHostBlank', 'ExecuteClientBlankReplay',
+            'BlankWireBits', 'blankAckPacket', 'BlankFlagBossManual', 'WriteBlankBossMarker', 'ReadBlankBossMarker',
+            'ResolveBlankBossCapPlayer', 'RecordHostBlankBossCapUse', 'IsCurrentBlankOwner', 'BlankBaselineMarker',
+            'BlankAudience', 'blankAudience', 'blankServiceOrder', 'blankHostGapsAbandoned', 'TickHostBlankGaps',
+            'ResetBlankRelayGap', 'blankRequestBinding', 'blankRequestSession', 'EnsureBlankRequestNamespace')
+        'EtgMultiplayerIdentity.cs' = @('localOriginBinding')
         'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'SetManualPeer', 'ClearManualPeer')
         'EtgMultiplayerEffectProfiles.cs' = @('BlankCapabilitySlots', 'BlankEffectSpec', 'CollectBlankCapabilityIds', 'ResolveBlankCapability')
-        'EtgMultiplayerCombat.cs' = @('applyingEffectAttributionSlot')
+        'EtgMultiplayerCombat.cs' = @('effectAttributionState', 'applyingEffectAttributionSlot',
+            'BeginEffectAttributionScope', 'EndEffectAttributionScope')
         'EtgMultiplayerFreezeHits.cs' = @('applyingFreezeHitSlot')
     }
     $declarations = [Collections.Generic.List[string]]::new()
     foreach ($file in $specifications.Keys) {
         $type = Read-Type $file
+        if ($file -eq 'EtgMultiplayerBlanks.cs') {
+            foreach ($kind in 'uint','int','float') {
+                $writer = @($type.Members | Where-Object {
+                    $_.Identifier.ValueText -ceq 'WriteBlankBits' -and
+                    ($_.ParameterList.Parameters.Type -join ',') -ceq "byte[],int,$kind"
+                })
+                if ($writer.Count -ne 1) { throw "Missing unique WriteBlankBits(byte[],int,$kind)" }
+                $declarations.Add($writer[0].ToString())
+                $result.members += "${file}::WriteBlankBits(byte[],int,$kind)"
+            }
+        }
         $seen = [Collections.Generic.HashSet[int]]::new()
         foreach ($name in $specifications[$file]) {
             $member = Read-Member $type $name
             if (-not $seen.Add($member.SpanStart)) { continue }
-            $text = $member.ToFullString()
+            # Project the declaration without surrounding partial-file #if/#endif directives.
+            $text = $member.ToString()
             if ($NegativeControl -eq 'missing-reflection' -and $name -eq 'BuildBlankDatagram') {
                 $text = Mutate $text 'if (reflectsBullets) flags |= BlankFlagReflectsBullets;' ''
                 $result.mutations += "${file}::$name"
@@ -128,13 +146,10 @@ try {
     }
     $result.scaffoldExcluded = @($excluded | ForEach-Object { $_.Identifier.ValueText })
     $test = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BlankCapabilityWireTests.cs'))
-    $test = Mutate $test 'private static void ExecuteBlankEffect' 'private static BlankEffectOutcome ExecuteBlankEffect'
-    $test = Mutate $test 'BlankEffectSpec capability = null)' 'BlankEffectSpec capability = null, int slot = 0, bool observeReflection = false)'
-    $test = Mutate $test 'effectOwner.effectCalls++;' 'effectOwner.effectCalls++; return BlankEffectOutcome.Executed;'
-    $code = 'using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
+    $code = 'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
         ($declarations -join [Environment]::NewLine) + '}}'
     $texts = @($code, $scaffold, $test, [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs')))
-    foreach ($name in 'CompatPickups','CompatWireMap','CompatCatalogHello','Protocol','ReliableStream','EnvironmentAttributionCore') {
+    foreach ($name in 'CompatPickups','CompatWireMap','CompatCatalogHello','Protocol','ReliableStream','EnvironmentAttributionCore','EffectAttributionState') {
         $texts += [IO.File]::ReadAllText((Get-C1Source $source "EtgMultiplayer$name.cs"))
     }
     $assembly = New-C1Assembly $texts -Main 'BlankCapabilityWireMain'

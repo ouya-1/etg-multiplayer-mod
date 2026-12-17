@@ -54,7 +54,7 @@ $gate = if ($files.ContainsKey('EtgMultiplayerIncomeBaselineGateCore')) {
     }
     'void SetWalletRestored(bool value) { incomeWalletRestored = value; }'
 } else { throw 'Missing income baseline gate' }
-if ($IndexOnly) { return }
+# Share the resolved product manifest with #710 (no regex parsing of this script).
 $members = [ordered]@{
     EtgMultiplayerFloors = @('FloorDescriptor','ApplyRecoveryFloor')
     EtgMultiplayerMod = @('ResetLocalSessionState','BeginRecoveryBarrier','TickRecoveryBarrier','RecoveryNamespaceMatches','RecoveryBaselineReady')
@@ -76,10 +76,52 @@ $members = [ordered]@{
     EtgMultiplayerCoinBaselineTransfer = @('CoinBaselineDelivery','coinBaselineDeliveries','coinBaselineReceiver','coinBaselineSequence','ResetCoinBaselineTransfers','coinSnapshotApplying','coinSnapshotRevisionBoundary')
 }
 
-if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes')) {
+# The builders moved out of Currency.cs. Use the selected revision throughout.
+$projectionUnits = @()
+$defines = @()
+if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes') -or
+    ($files.ContainsKey('EtgMultiplayerCurrencyBaseline') -and (Read-Product EtgMultiplayerCurrencyBaseline).Contains('new StatsBytes'))) {
     $members['EtgMultiplayerCombat'] = @('StatsBytes')
 }
 
+if ($files.ContainsKey('EtgMultiplayerCoinAnnounceRingRules')) {
+    $projectionUnits += Read-Product EtgMultiplayerCoinAnnounceRingRules
+}
+if ((Read-Product EtgMultiplayerCoinNamespace).Contains('CoinNamespaceWrite64')) {
+    $members.EtgMultiplayerCoinNamespace += 'CoinNamespaceBytes','CoinNamespaceWrite64'
+}
+if ($files.ContainsKey('EtgMultiplayerSessionAuthorityCore')) {
+    $defines += '#define COIN_AUTHORITY'
+    $projectionUnits += Read-Product EtgMultiplayerSessionAuthorityCore
+    $projectionUnits += Read-Product EtgMultiplayerSessionAuthorityAccess
+}
+if ($files.ContainsKey('EtgMultiplayerConnectionStateCore')) {
+    $defines += '#define COIN_CONNECTION'
+    $projectionUnits += Read-Product EtgMultiplayerConnectionStateCore
+    $members['EtgMultiplayerModNetworkHeartbeat'] = @('connectionState','link','sinceLastRx')
+}
+if ($files.ContainsKey('EtgMultiplayerClientRecoveryGateCore')) {
+    $defines += '#define COIN_RECOVERY'
+    $projectionUnits += Read-Product EtgMultiplayerClientRecoveryGateCore
+    $members['EtgMultiplayerReconnect'] = @('ResetClientRecoveryForEpoch')
+}
+if ($files.ContainsKey('EtgMultiplayerCompatCustomFloor')) {
+    $projectionUnits += Read-Product EtgMultiplayerCompatCustomFloor
+}
+$floors = Read-Product EtgMultiplayerFloors
+if ($floors.Contains('pendingDifficultyPacket')) {
+    $defines += '#define COIN_DIFFICULTY'
+    $members['EtgMultiplayerDifficultyRun'] = @('lockedRunDifficultyRules','activeFloorDifficultyRules',
+        'pendingFloorDifficultyRules','pendingFloorDiffEpoch','hasPendingFloorDifficulty','lockedFloorDiffEpoch',
+        'hasLockedFloorDifficulty','ClearPendingFloorDifficulty','ApplyAuthoritativeFloorDifficulty')
+}
+if ($floors.Contains('GameplayRunId()')) {
+    $members.EtgMultiplayerFloors += 'GameplayRunId'
+    if ($floors.Contains('WriteFloorsWire')) {
+        $members.EtgMultiplayerFloors += 'FloorsWireBits','WriteFloorsWire','CopyFloorsWire'
+    }
+}
+if ($IndexOnly) { $members.Remove('EtgMultiplayerCoinBaselineTransfer') }
 $extracted = foreach ($file in $members.Keys) {
     $plugin = @(Coin-Members $file)
     foreach ($name in $members[$file]) {
@@ -87,21 +129,26 @@ $extracted = foreach ($file in $members.Keys) {
             if ($_.Declaration) { return $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
             $_.Identifier.ValueText -ceq $name
         })
-        if ($name -eq 'rejectedCoinObjects' -and $node.Count -eq 0) { continue }
+        if ($name -eq 'WriteFloorsWire') {
+            $node = @($node | Where-Object { $_.ParameterList.Parameters[2].Type.ToString() -ceq 'uint' })
+        }
+        if (!$IndexOnly -and $name -eq 'rejectedCoinObjects' -and $node.Count -eq 0) { continue }
         if ($node.Count -ne 1) { throw "Expected one $file.$name, found $($node.Count)" }
         $node[0].ToString()
     }
 }
 
+if ($IndexOnly) { return }
 $units = @('EtgMultiplayerCoinBaselineWire','EtgMultiplayerIncome','EtgMultiplayerRecoveryReadiness',
     'EtgMultiplayerProtocol','EtgMultiplayerReliableStream','EtgMultiplayerMetaCoinRules','EtgMultiplayerPersonalCoinRules','EtgMultiplayerTransport') |
     ForEach-Object { Read-Product $_ }
 if ($files.ContainsKey('EtgMultiplayerDifficultyRules')) { $units += Read-Product EtgMultiplayerDifficultyRules; $units += Read-Product EtgMultiplayerDifficultyWire }
 if ($units[0].Contains('PacketSlice')) { $units += Read-Product 'EtgMultiplayerPacketSlice' }
+$units += $projectionUnits
 $units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $extracted -join "`n") + '}}'
 $units += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CrossSessionCoinResetTests.cs'))
 $units = $units.TrimStart([char]0xFEFF)
 $usings = [regex]::Matches(($units -join "`n"), '(?m)^using [\w.]+;') | ForEach-Object Value | Sort-Object -Unique
-$source = ($usings -join "`n") + "`n" + (($units -replace '(?m)^using [\w.]+;', '') -join "`n")
+$source = (($defines + $usings) -join "`n") + "`n" + (($units -replace '(?m)^using [\w.]+;', '') -join "`n")
 Add-Type -TypeDefinition $source -CompilerOptions @('/langversion:5','/nowarn:0649,0414,0169,0108')
 exit [EtgMultiplayer.EtgMultiplayerPlugin]::Main()

@@ -60,8 +60,9 @@ if (!$direct) { throw 'No tools/*.ps1 to inspect' }
 $entry = 'build_and_run.ps1'
 $index = 'tools/test_input_index.ps1'
 $lobby = 'tools/new_lobby_candidate.ps1'
+$audit = 'tools/audit_special_modes_20261205.ps1'
 $flow = @{ $entry = @('$src', '$compileArgs'); $index = @('$SourceFiles', '$inputs'); $lobby = @('$sourceFiles', '$files') }
-# Require all eight specific consumers, not just a recursive command somewhere in each file.
+# Require all nine specific consumers, not just a recursive command somewhere in each file.
 # Match the input root and projection as well as the containing assignment, loop or checkpoint field.
 $projectSrc = 'Get-EtgmSourceFile (Join-Path $project ''src'')'
 $required = @{
@@ -69,6 +70,7 @@ $required = @{
     $index = @{ '$SourceFiles' = 'Get-EtgmSourceFile $SourceDirectory | ForEach-Object FullName' }
     'tools/build_review_candidate.ps1' = @{ '$sourceFiles' = 'Get-EtgmSourceFile $roots.src | ForEach-Object FullName' }
     $lobby = @{ '$sourceFiles' = $projectSrc }
+    $audit = @{ byLeaf = $projectSrc }
     'tools/protect_r1_inputs.ps1' = @{ loop = $projectSrc }
     'tools/sync_implementation.ps1' = @{
         loop = 'Get-EtgmSourceFile $sourceRoot'
@@ -124,7 +126,16 @@ foreach ($file in @((Get-Item -LiteralPath (Join-Path $project $entry))) + $tool
         }
         if ($cmd.GetCommandName() -eq 'Get-EtgmSourceFile') {
             $pipe = $cmd.Parent
-            if ($pipe.Parent -is [ForEachStatementAst]) {
+            if ($pipe.Parent -is [ForEachStatementAst] -and $name -eq $audit) {
+                # This audit indexes nested paths by unique basename; it does not archive files.
+                $target = 'byLeaf'
+                $map = @($ast.EndBlock.Statements | Where-Object { $_ -is [AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$byLeaf' })
+                if ($map.Count -ne 1 -or $map[0].Right.Extent.Text -cne '[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)' -or
+                    $pipe.Parent.Variable.Extent.Text -cne '$item' -or
+                    ($pipe.Parent.Body.Extent.Text -replace '\s+', ' ') -cne '{ $byLeaf.Add($item.Name, $item.FullName) }') {
+                    throw "Audit must map each unique source name to its full path: $site"
+                }
+            } elseif ($pipe.Parent -is [ForEachStatementAst]) {
                 $target = 'loop'
                 $body = $pipe.Parent.Body.Extent.Text -replace '\s+', ' '
                 $relative = if ($name -eq 'tools/protect_r1_inputs.ps1') {

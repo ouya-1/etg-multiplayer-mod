@@ -7,42 +7,20 @@ function Product([string]$name) {
     Read-Product "EtgMultiplayer$name"
 }
 . (Join-Path $PSScriptRoot test_cross_session_coin_reset.ps1) -IndexOnly
-$manifest = Get-Content -Raw (Join-Path $PSScriptRoot test_cross_session_coin_reset.ps1)
 $fixture = Get-Content -Raw (Join-Path $PSScriptRoot CrossSessionCoinResetTests.cs)
 # Replace only the queue stub; use the actual host queue, cursor and packet builder.
 $fixture = $fixture.Replace('private void QueueCoinBaseline(Peer target) { }',
     'private byte[] WrapRunPacket(byte[] packet) { return packet; }')
-$parts = foreach ($file in 'Floors','Mod','Currency','CoinNamespace','Combat') {
-    $match = [regex]::Match($manifest, "(?s)EtgMultiplayer$file(?:'\])? = @\((.*?)\)")
-    if (!$match.Success) { throw "Missing member list: $file" }
-    $plugin = @(Coin-Members "EtgMultiplayer$file")
-    $fields = $match.Groups[1].Value
-    if ($file -eq 'CoinNamespace' -and !$fields.Contains('CoinNamespaceWrite64')) {
-        $fields += ",'CoinNamespaceBytes','CoinNamespaceWrite64'"
-    }
-    foreach ($entry in [regex]::Matches($fields, "'(\w+)'")) {
-        $name = $entry.Groups[1].Value
-        $node = @($plugin.Members | Where-Object {
-            if ($_.Declaration) { return $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
-            $_.Identifier.ValueText -ceq $name
-        })
-        if ($node.Count -ne 1) { throw "Expected one $file.$name" }
-        $node[0].ToString()
-    }
-}
 $units = @('CoinBaselineWire','CoinBaselineTransfer','Income','RecoveryReadiness','Protocol',
     'ReliableStream','MetaCoinRules','PersonalCoinRules','Transport','PacketSlice','DifficultyRules','DifficultyWire') | ForEach-Object { Product $_ }
+$units += $projectionUnits
 $units += $fixture
-$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $parts -join [Environment]::NewLine) + '}}'
+$units += 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + (@($guard) + @($gate) + $extracted -join [Environment]::NewLine) + '}}'
 $units += @'
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        // Unrelated scene lifecycle calls from the reused reset fixture.
-        private void ResetPitSweepFloorState(bool all) { }
-        private void ClearTimedOutFloorGate() { }
-
         private byte[][] SendSnapshot()
         {
             sent.Clear();
@@ -121,7 +99,8 @@ namespace EtgMultiplayer
             byte[][] split = host.SendSnapshot();
             Check(split.Length >= 3, "multi-chunk");
             client.HandleCoinBaselineChunk(split[0]); // abandon an in-flight old floor
-            host.hostFloorCounter = client.myFloor = 2;
+            host.sessionAuthority.PublishHostFloor(2);
+            client.sessionAuthority.PublishClientFloor(2);
             client.TickRecoveryBarrier();
             client.followLoadTimer = 0f;
             MakeGrantPacket(host, 241, 3, 241);
@@ -180,7 +159,8 @@ namespace EtgMultiplayer
             host.coinNamespace = 2;
             client.followLoadTimer = 0f;
             foreach (byte[] b in host.SendSnapshot()) client.HandleCoinBaselineChunk(b);
-            client.myFloor = host.hostFloorCounter = 3;
+            host.sessionAuthority.PublishHostFloor(3);
+            client.sessionAuthority.PublishClientFloor(3);
             client.followLoadTimer = -1f;
             client.TickCoinBaselineRecovery(5f);
             Check(client.LocalWallet().InMemoryAppliedCommit == 4, "deferred-old-floor-discarded");
@@ -195,6 +175,6 @@ namespace EtgMultiplayer
 '@
 $units = $units.TrimStart([char]0xFEFF)
 $usings = [regex]::Matches(($units -join [Environment]::NewLine), '(?m)^using [\w.]+;') | ForEach-Object Value | Sort-Object -Unique
-$source = ($usings + ($units -replace '(?m)^using [\w.]+;', '')) -join [Environment]::NewLine
+$source = ($defines + $usings + ($units -replace '(?m)^using [\w.]+;', '')) -join [Environment]::NewLine
 Add-Type -TypeDefinition $source -CompilerOptions @('/langversion:5','/nowarn:0649,0414,0169,0108')
 [EtgMultiplayer.EtgMultiplayerPlugin]::Floor710()

@@ -38,10 +38,33 @@ for($i=0;$i -lt 3;$i++){
     $old=git -C $root show "$($base):$p"
     if($LASTEXITCODE){throw "Unable to read $p at $base"}
     $a=Parse-Plugin ($old -join [string][char]10)
-    $b=Parse-Plugin ([IO.File]::ReadAllText((Join-Path $root $p)).Replace([string][char]13,''))
+    $live=[IO.File]::ReadAllText((Join-Path $root $p)).Replace([string][char]13,'')
+    $b=Parse-Plugin $live
     $before+=$a
     $after+=$b
     $c=$classes[$i]; $h=$holders[$i]
+    if($c -ceq 'ProfilerState'){
+        # Undo only Q7 for the historical F5 comparison. Probe still compiles the live members.
+        $unit=Parse-Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Diagnostics/EtgMultiplayerReceiveLatencyCore.cs')))
+        $core=@($unit.Members|Where-Object {$_.Identifier.Text -ceq 'ReceiveLatencyCore'})
+        if($unit.Members.Count -ne 1 -or $core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed'){throw 'Q7 core'}
+        $storage=@($core[0].Members|Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]})
+        $reset=@($core[0].Members|Where-Object {$_.Identifier.Text -ceq 'Reset'})
+        $owner='private readonly ReceiveLatencyCore receiveLatencyCore = new ReceiveLatencyCore();'
+        $call='receiveLatencyCore.Reset();'
+        $perfReset=$b.Members|Where-Object {$_.Identifier.Text -ceq 'PerfReset'}
+        $direct=(Fields $b).Count
+        if($direct -ne 99 -or @($b.Members|Where-Object {$_.ToString() -ceq $owner}).Count -ne 1 -or
+           ($storage.Modifiers.Text -join ',') -cne 'private,private,private' -or
+           ($storage.Declaration.Variables.Identifier.Text -join ',') -cne 'perfSlowReceiveFrames,perfWorstHandlerMs,perfWorstHandlerType' -or
+           $reset.Count -ne 1 -or $reset[0].Modifiers.ToString() -cne 'internal' -or $reset[0].ReturnType.ToString() -cne 'void' -or
+           $reset[0].ParameterList.Parameters.Count -ne 0 -or $reset[0].Body.Statements.Count -ne 3 -or
+           @($perfReset.Body.Statements|Where-Object {$_.ToString() -ceq $call}).Count -ne 1){throw 'Q7 profiler projection'}
+        $reverse=$live.Replace($owner,(($storage|ForEach-Object ToString) -join ([char]10+'        ')))
+        $reverse=$reverse.Replace($call,(($reset[0].Body.Statements|ForEach-Object ToString) -join ([char]10+'            ')))
+        $b=Parse-Plugin $reverse
+        "Q7 Profiler live=$direct projected=$((Fields $b).Count)"
+    }
     $state=@($b.Members|Where-Object {$_.Identifier.Text -ceq $c})
     if($state.Count -ne 1 -or ($state[0].Modifiers.Text -join ' ') -ne 'private sealed'){throw $c}
     $original=Fields $a
