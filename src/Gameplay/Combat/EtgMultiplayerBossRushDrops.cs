@@ -9,13 +9,18 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private readonly bool[] bossRushGunGivenBySlot = new bool[MaxPeers + 1];
-        private readonly Dictionary<int, HashSet<int>> hostCommittedGunsBySlot = new Dictionary<int, HashSet<int>>();
-        private PersonalLootTemplate activeBossPedestalRollTemplate;
-        private bool bossRushDropHooksInstalled;
+        private sealed class BossRushDropsState
+        {
+            public readonly Dictionary<int, HashSet<int>> hostCommittedGunsBySlot = new Dictionary<int, HashSet<int>>();
+            public PersonalLootTemplate activeBossPedestalRollTemplate;
+            public bool bossRushDropHooksInstalled;
+        }
+
+        private readonly BossRushDropsState bossRushDrops = new BossRushDropsState();
 
         private void InstallBossRushDropHooks(Harmony harmony)
         {
-            if (bossRushDropHooksInstalled || harmony == null) return;
+            if (bossRushDrops.bossRushDropHooksInstalled || harmony == null) return;
             Type hooks = typeof(EtgMultiplayerPlugin);
             MethodInfo beginFloor = AccessTools.Method(hooks, "BeginHostFloor", new Type[] { typeof(FloorDescriptor) });
             if (beginFloor != null)
@@ -40,7 +45,7 @@ namespace EtgMultiplayer
             if (clearWorldLoot != null)
                 harmony.Patch(clearWorldLoot, postfix: new HarmonyMethod(hooks, "ClearWorldLootBossRushPostfix"));
 
-            bossRushDropHooksInstalled = true;
+            bossRushDrops.bossRushDropHooksInstalled = true;
             LogBoth("Boss Rush personal drop hooks installed.");
         }
 
@@ -61,7 +66,7 @@ namespace EtgMultiplayer
         {
             if (__instance == null) return;
             Array.Clear(__instance.bossRushGunGivenBySlot, 0, __instance.bossRushGunGivenBySlot.Length);
-            __instance.activeBossPedestalRollTemplate = null;
+            __instance.bossRushDrops.activeBossPedestalRollTemplate = null;
         }
 
         private static void CommitHostPickupBossRushPostfix(EtgMultiplayerPlugin __instance, NetPickup entry, byte slot)
@@ -72,19 +77,19 @@ namespace EtgMultiplayer
 
         private static void MaterializePersonalLootBossRushPrefix(EtgMultiplayerPlugin __instance, PersonalLootTemplate template)
         {
-            if (__instance != null) __instance.activeBossPedestalRollTemplate = template;
+            if (__instance != null) __instance.bossRushDrops.activeBossPedestalRollTemplate = template;
         }
 
         private static void MaterializePersonalLootBossRushFinalizer(EtgMultiplayerPlugin __instance)
         {
-            if (__instance != null) __instance.activeBossPedestalRollTemplate = null;
+            if (__instance != null) __instance.bossRushDrops.activeBossPedestalRollTemplate = null;
         }
 
         private static bool RollPersonalRewardStateBossRushPrefix(EtgMultiplayerPlugin __instance,
             PickupState original, int slot, string token, ref PickupState __result)
         {
             if (__instance == null || slot <= 0 || slot > MaxPeers) return true;
-            PersonalLootTemplate template = __instance.activeBossPedestalRollTemplate;
+            PersonalLootTemplate template = __instance.bossRushDrops.activeBossPedestalRollTemplate;
             if (!ShouldUseBossStyleIndependentRoll(template, original)) return true;
             PickupState rolled = __instance.RollBossPedestalPersonalState(original, slot, token);
             if (rolled == null) return true;
@@ -96,17 +101,17 @@ namespace EtgMultiplayer
         {
             Array.Clear(bossRushGunGivenBySlot, 0, bossRushGunGivenBySlot.Length);
             if (hostFloorCounter <= 1)
-                hostCommittedGunsBySlot.Clear();
+                bossRushDrops.hostCommittedGunsBySlot.Clear();
         }
 
         private void RecordHostPickupCommittedBossRush(byte slot, PickupState state)
         {
             if (slot > MaxPeers || state == null || state.kind != 1 || state.pickupId < 0) return;
             HashSet<int> guns;
-            if (!hostCommittedGunsBySlot.TryGetValue(slot, out guns))
+            if (!bossRushDrops.hostCommittedGunsBySlot.TryGetValue(slot, out guns))
             {
                 guns = new HashSet<int>();
-                hostCommittedGunsBySlot[slot] = guns;
+                bossRushDrops.hostCommittedGunsBySlot[slot] = guns;
             }
             if (guns.Count < 256) guns.Add(state.pickupId);
         }
@@ -134,7 +139,7 @@ namespace EtgMultiplayer
                     gunIds.Add(id);
             }
             HashSet<int> committed;
-            if (hostCommittedGunsBySlot.TryGetValue(slot, out committed) && committed != null)
+            if (bossRushDrops.hostCommittedGunsBySlot.TryGetValue(slot, out committed) && committed != null)
             {
                 foreach (int id in committed)
                     gunIds.Add(id);
@@ -250,7 +255,7 @@ namespace EtgMultiplayer
             HashSet<int> owned = new HashSet<int>();
             CollectPersonalSlotOwnedIds(slot, owned);
             HashSet<int> committed;
-            if (wantGun && hostCommittedGunsBySlot.TryGetValue(slot, out committed) && committed != null)
+            if (wantGun && bossRushDrops.hostCommittedGunsBySlot.TryGetValue(slot, out committed) && committed != null)
             {
                 foreach (int id in committed) owned.Add(id);
             }

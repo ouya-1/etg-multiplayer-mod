@@ -54,6 +54,28 @@ foreach ($name in $cases.Keys) {
     $original = (git --no-optional-locks -C $root show "$($baseline):$file") -join [char]10
     if ($LASTEXITCODE) { throw "Cannot read $baseline $file" }
     $source = [IO.File]::ReadAllText((Join-Path $root $file)).Replace("`r", '')
+    # L3 already replaced three retained fields before M4's baseline.
+    # Check the entire current partial verbatim before undoing just its L3 delta.
+    if ($name -ceq 'StatusMorphKillSynergies') {
+        $l3 = (git --no-optional-locks -C $root show "f505da08:$file") -join [char]10
+        Assert-K1 ($LASTEXITCODE -eq 0 -and $source.TrimEnd() -ceq $l3.TrimEnd()) 'L3 partial changed'
+        $decl = 'private readonly EtgMultiplayerBloodthirstAccumulatorCore bloodthirstAccumulator =' +
+            [char]10 + '            new EtgMultiplayerBloodthirstAccumulatorCore();'
+        $prior = @('private int clientBloodthirstFloor = int.MinValue;',
+            'private readonly Dictionary<int, float> clientBloodthirstPendingDamage = new Dictionary<int, float>();',
+            'private readonly Dictionary<int, float> clientBloodthirstLastFlushAt = new Dictionary<int, float>();') -join ([string][char]10 + [char]10 + '        ')
+        $clear = @('clientBloodthirstFloor = int.MinValue;', 'clientBloodthirstPendingDamage.Clear();',
+            'clientBloodthirstLastFlushAt.Clear();') -join ([char]10 + '            ')
+        $source = $source.Replace($decl,$prior).Replace('bloodthirstAccumulator.AuraFloor','clientBloodthirstFloor').Replace(
+            'bloodthirstAccumulator.Reset(int.MinValue);',$clear)
+    }
+    if ($name -ceq 'RatMaze') {
+        # Verify every byte against the post-L baseline before viewing K1's historical layout.
+        $rat = (git --no-optional-locks -C $root show "f505da08:$file") -join [char]10
+        Assert-K1 ($LASTEXITCODE -eq 0 -and $source.TrimEnd() -ceq $rat.TrimEnd()) 'RatMaze partial changed'
+        $source = (git --no-optional-locks -C $root show "fe19558d:$file") -join [char]10
+        Assert-K1 ($LASTEXITCODE -eq 0) 'RatMaze K1 baseline'
+    }
     $old = Get-Plugin $original
     $new = Get-Plugin $source
     $type = $name + 'TailState'
@@ -88,6 +110,22 @@ foreach ($name in $cases.Keys) {
         if ($m -eq $owner) { 'OWNER'; continue }
         if ($m -eq $outer[0]) { continue }
         $body = $m.ToString()
+        if ($name -ceq 'BossSilentIntro' -and $m.Identifier.Text -ceq 'AdoptSilentBossRoomOnHostJoin') {
+            # Only these four M4 sites may differ from the frozen K1 method.
+            $snapshot = @('hostLocalBossMusicActive = true;', 'hostLocalBossMusicRoomX = bossMusicRoomX;',
+                'hostLocalBossMusicRoomY = bossMusicRoomY;', 'hostLocalBossMusicOwnerId = bossMusicOwnerId;',
+                'hostLocalBossMusicTrack = bossMusicTrack;') -join ([char]10 + '                        ')
+            $sites = [ordered]@{
+                '!bossLocalPlayback.Active' = '!hostLocalBossMusicActive'
+                'bossLocalPlayback.BeginApply();' = 'bossMusicApplying = true;'
+                'bossLocalPlayback.Capture(bossMusicRoomX, bossMusicRoomY, bossMusicOwnerId, bossMusicTrack);' = $snapshot
+                'finally { bossLocalPlayback.EndApply(); }' = 'finally { bossMusicApplying = false; }'
+            }
+            foreach ($site in $sites.Keys) {
+                Assert-K1 ([regex]::Matches($body, [regex]::Escape($site)).Count -eq 1) "M4: $site"
+                $body = $body.Replace($site, $sites[$site])
+            }
+        }
         Assert-K1 ($body -cnotmatch ("(?<!\b$ref\.)\b(" + ($names -join '|') + ')\b')) "$name bare access"
         $body.Replace("$ref.", '')
     }

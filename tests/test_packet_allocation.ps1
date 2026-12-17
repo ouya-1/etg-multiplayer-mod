@@ -3,77 +3,70 @@ param(
     [switch]$ExpectAllocationFailure,
     [switch]$SupplementOnly
 )
-function Resolve-EtgmSrc([string]$root, [string]$fileName) {
-    $dir = $root
-    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
-        Where-Object { $_.Name -eq $fileName })
-    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
-    return $files[0].FullName
-}
-
+# The original .NET Framework test sources and GC probe run unmodified. Keep the
+# three compilation units separate, emit in memory only and run in this pwsh process.
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 required.' }
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
 if (Test-Path -LiteralPath (Join-Path $source 'src') -PathType Container) { $source = Join-Path $source 'src' }
-$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-$output = Join-Path $tempRoot ('etgm-packet-allocation-' + [Guid]::NewGuid().ToString('N'))
-function Assert-NoReparse([string]$Path) {
-    for ($ancestor = $Path; $ancestor; $ancestor = Split-Path -Parent $ancestor) {
-        if ((Test-Path -LiteralPath $ancestor) -and
-            ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Reparse output path: $ancestor"
-        }
-    }
+$sourceFiles = @(Get-EtgmSourceFile $source)
+function Read-Source([string]$fileName) {
+    $hits = $sourceFiles.Where({ $_.Name -ceq $fileName })
+    if ($hits.Count -ne 1) { throw "Expected one $fileName under $source, found $($hits.Count)" }
+    [IO.File]::ReadAllText((Get-TestInputPlainItem $hits[0].FullName).FullName)
 }
-Assert-NoReparse $output
-if (Test-Path -LiteralPath $output) { throw 'Output already exists.' }
-$null = New-Item -ItemType Directory -Path $output
-$owner = (Get-Acl -LiteralPath $output).Owner
-Write-Output "PACKET_ALLOCATION_OUTPUT $output"
-$generated = Join-Path $output 'ProductMembers.cs'
-$executable = Join-Path $output 'PacketAllocationTests.exe'
-$result = [ordered]@{
-    status = 'blocked'; source = $source; expectedAllocationFailure = [bool]$ExpectAllocationFailure
-    supplementOnly = [bool]$SupplementOnly
-    compileExit = $null; testExit = $null; checks = 0; semanticFailures = $null; allocationFailures = $null
-    allocation = @(); cleanup = 'pending'; error = $null; nativeExecution = $false; window = 'NOT_USED'
-    boundary = 'Unmodified product method/class slices and complete ProjectileWire; fixture Vector3 and clock. TickSend pose branch prefix through BuildPlayerStatePacket executes, compared with the same builder to isolate the unused send hash. Footer, envelope, dispatch and receive consumers are outside this prefix. Framework CLR allocation counter; no Unity, Steam, network timing or full plugin execution.'
-}
+# Project through the TickSend pose builder only. Footer, dispatch and receive are outside this prefix.
+$result = [ordered]@{ status = 'blocked'; error = $null }
 try {
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
-    function Read-Members([string]$File, [string]$Class, [string[]]$Names) {
-        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-EtgmSrc $source $File)))
-        $classes = @($tree.GetRoot().DescendantNodes() | Where-Object {
-            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $Class
+    $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+        [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+    $roots = @{}
+    function Read-Members([string]$File, [string]$Class, [string[]]$Names, [switch]$Nodes, [switch]$Optional) {
+        if (!$roots.ContainsKey($File)) {
+            $roots[$File] = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+                (Read-Source $File), $parse, $File).GetRoot()
+        }
+        $classes = @($roots[$File].Members.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and
+            $_.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and $_.Identifier.ValueText -ceq $Class
         })
-        if ($classes.Count -ne 1) { throw "Expected one type: $File/$Class" }
-        if (-not $Names) { return $classes[0].ToFullString() }
+        if (!$classes.Count -or (!$Names -and $classes.Count -ne 1)) {
+            throw "Expected one type: $File/$Class, found $($classes.Count)"
+        }
+        if (!$Names) { return $classes[0].ToFullString() }
+        # Multiple partial declarations are valid. Each requested direct member must be unique.
         foreach ($name in $Names) {
-            $members = @($classes[0].Members | Where-Object {
+            $members = @($classes.Members | Where-Object {
                 ($_.PSObject.Properties['Identifier'] -and $_.Identifier.ValueText -ceq $name) -or
                 ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
                     $_.Declaration.Variables.Identifier.ValueText -ccontains $name)
             })
-            if ($members.Count -ne 1) { throw "Expected one member: $File/$Class/$name" }
-            $members[0].ToFullString()
+            if ($Optional -and !$members.Count) { continue }
+            if ($members.Count -ne 1) { throw "Expected one member: $File/$Class/$name, found $($members.Count)" }
+            if ($Nodes) { $members[0] } else { $members[0].ToFullString() }
         }
     }
+    $mod = 'EtgMultiplayerMod.cs'
+    $heartbeat = 'EtgMultiplayerModNetworkHeartbeat.cs'
+    # Historical input had the entire send path in Mod, including the pre-reuse baseline.
+    $split = $sourceFiles.Name -ccontains $heartbeat
+    $poseFile = if ($split) { $heartbeat } else { $mod }
     $plugin = @(
-        Read-Members 'EtgMultiplayerMod.cs' 'EtgMultiplayerPlugin' @('Magic', 'MsgPlayerState', 'PacketSize',
-            'PlayerStatePacketSize', 'WritePacketHeader', 'BuildPlayerStatePacket', 'BuildPacket',
-            'playerStateSendSeq', 'playerStateSourceTick', 'poseTx')
+        Read-Members $mod 'EtgMultiplayerPlugin' @('Magic', 'MsgPlayerState', 'PacketSize',
+            'PlayerStatePacketSize', 'WritePacketHeader', 'BuildPacket', 'poseTx')
+        Read-Members $poseFile 'EtgMultiplayerPlugin' @('BuildPlayerStatePacket', 'playerStateSendSeq', 'playerStateSourceTick')
         Read-Members 'EtgMultiplayerWeapons.cs' 'EtgMultiplayerPlugin' @('WeaponSecondaryBlockSize', 'WeaponFooterSize')
         Read-Members 'EtgMultiplayerHollowPresentation.cs' 'EtgMultiplayerPlugin' @('DeathPresentationSize')
-        Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('SessionWireBits', 'PayloadHash')
+        # The original single-file sender used a BitConverter-based PayloadHash without SessionWireBits.
+        Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('SessionWireBits') -Optional:(!$split)
+        Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('PayloadHash')
     )
-    $modRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
-        [IO.File]::ReadAllText((Resolve-EtgmSrc $source 'EtgMultiplayerMod.cs'))).GetRoot()
-    $send = @($modRoot.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'TickSend'
-    })
-    if ($send.Count -ne 1) { throw 'Expected one TickSend method.' }
-    $poseBranch = @($send[0].DescendantNodes() | Where-Object {
+    $send = Read-Members $poseFile 'EtgMultiplayerPlugin' @('TickSend') -Nodes
+    if ($send -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) { throw 'Expected TickSend method.' }
+    $poseBranch = @($send.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString() -ceq 'type == MsgPlayerState'
     })
     if ($poseBranch.Count -ne 1) { throw 'Expected one pose construction branch.' }
@@ -84,13 +77,10 @@ try {
     if ($innerDeclaration.Count -ne 1) { throw 'Expected one pose builder declaration.' }
     $plugin += 'private byte[] SamplePoseSendPrefix(Vector3 pos, byte flags, byte clipIdx, byte frameIdx, byte sprX) {' +
         (($statements[0..$innerDeclaration[0]] | ForEach-Object ToFullString) -join "`n") + 'return inner; }'
-    $optionalFields = @($modRoot.DescendantNodes() | Where-Object {
-        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
-            ($_.Declaration.Variables.Identifier.ValueText -ccontains 'lastPosePayloadHash' -or
-                $_.Declaration.Variables.Identifier.ValueText -ccontains 'localPoseScratch')
-    })
+    $optionalFields = @(Read-Members $poseFile 'EtgMultiplayerPlugin' @('lastPosePayloadHash', 'localPoseScratch') -Nodes -Optional)
     $plugin += $optionalFields | ForEach-Object ToFullString
     $reusesPose = $optionalFields.Declaration.Variables.Identifier.ValueText -ccontains 'localPoseScratch'
+    if ($split -and !$reusesPose) { throw 'Expected localPoseScratch in the split pose sender.' }
     $protocol = @(
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireProtocol' @()
         Read-Members 'EtgMultiplayerProtocol.cs' 'WireEnvelope' @()
@@ -100,67 +90,71 @@ try {
     $text = "using System; using System.Text; using UnityEngine; namespace EtgMultiplayer {`n" +
         ($protocol -join "`n") + "`npublic static class RoomFootprintWire { $footprintSize }`n" +
         "public partial class EtgMultiplayerPlugin {`n" + ($plugin -join "`n") + "`n} }"
-    [IO.File]::WriteAllText($generated, $text, [Text.UTF8Encoding]::new($false))
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    $arguments = @('-nologo', '-noconfig', '-langversion:5', '-optimize+', '-codepage:65001', "-out:$executable",
-        $generated, (Resolve-EtgmSrc $source 'EtgMultiplayerProjectileWire.cs'), (Join-Path $PSScriptRoot 'PacketAllocationTests.cs'))
-    if ($reusesPose) { $arguments = @('-define:REUSED_POSE') + $arguments }
-    $compile = @(& $compiler @arguments 2>&1 | ForEach-Object { "$_" })
-    $result.compileExit = $LASTEXITCODE
-    $compile | Set-Content -LiteralPath (Join-Path $output 'compile.log') -Encoding utf8
-    if ($result.compileExit -ne 0) { $compile | Write-Output; throw 'Compilation failed.' }
-    $testArguments = @()
+    # /langversion:5 /optimize+ against the same Framework references. Do not write
+    # a generated source file, an executable, or logs to the caller's TEMP.
+    if ($reusesPose) { $parse = $parse.WithPreprocessorSymbols([string[]]@('REUSED_POSE')) }
+    $fixture = (Get-TestInputPlainItem (Join-Path $PSScriptRoot 'PacketAllocationTests.cs')).FullName
+    $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text, $parse, 'ProductMembers.cs')
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+            (Read-Source 'EtgMultiplayerProjectileWire.cs'), $parse, 'EtgMultiplayerProjectileWire.cs')
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($fixture), $parse, $fixture)
+    )
+    $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+    $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($dll in 'mscorlib.dll','System.dll','System.Core.dll') {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework $dll))
+    })
+    $options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new('ConsoleApplication').WithOptimizationLevel('Release')
+    $program = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('PacketAllocationTests', $trees, $refs, $options)
+    $image = [IO.MemoryStream]::new()
+    try {
+        $emit = $program.Emit($image)
+        if (!$emit.Success) { throw (($emit.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine) }
+        $entry = [Reflection.Assembly]::Load($image.ToArray()).EntryPoint
+    } finally { $image.Dispose() }
+    [string[]]$testArguments = @()
     if ($SupplementOnly) { $testArguments += 'supplement' }
-    $lines = @(& $executable @testArguments 2>&1 | ForEach-Object { "$_" })
-    $result.testExit = $LASTEXITCODE
-    $lines | Tee-Object -FilePath (Join-Path $output 'test.log') | Write-Output
+    $writer = [IO.StringWriter]::new()
+    $previous = [Console]::Out
+    try {
+        [Console]::SetOut($writer)
+        # Finish compiler cleanup before Main. Never collect, compensate or retry inside a measurement.
+        [GC]::Collect()
+        [GC]::WaitForPendingFinalizers()
+        [GC]::Collect()
+        $result.testExit = $entry.Invoke($null, (,$testArguments))
+        $lines = @($writer.ToString().TrimEnd() -split '\r?\n')
+    } finally {
+        [Console]::SetOut($previous)
+        $writer.Dispose()
+    }
+    $lines | Write-Output
     $summary = [regex]::Match(($lines -join "`n"), '(?m)^PACKET_ALLOCATION checks=(\d+) semanticFailures=(\d+) allocationFailures=(\d+) native=false$')
     if (-not $summary.Success) { throw 'Test summary missing.' }
     $result.checks = [int]$summary.Groups[1].Value
     $result.semanticFailures = [int]$summary.Groups[2].Value
     $result.allocationFailures = [int]$summary.Groups[3].Value
     $result.allocation = @($lines | Where-Object { $_ -like 'ALLOC *' })
-    $allocationCases = if ($SupplementOnly) { 2 } else { 5 }
-    $expectedFailures = if ($ExpectAllocationFailure) { $allocationCases } else { 0 }
+    $cases = @('origin-key', 'pose-send-prefix')
+    if (!$SupplementOnly) { $cases = @('envelope', 'header', 'pose') + $cases }
+    $expectedFailures = if ($ExpectAllocationFailure) { $cases.Count } else { 0 }
     $expectedExit = if ($ExpectAllocationFailure) { 1 } else { 0 }
-    $matched = $result.testExit -eq $expectedExit -and $result.semanticFailures -eq 0 -and
-        $result.allocationFailures -eq $expectedFailures -and $result.allocation.Count -eq $allocationCases
-    foreach ($line in $result.allocation) {
-        if ($line -notmatch '^ALLOC (envelope|header|pose|origin-key|pose-send-prefix) iterations=\d+ actual=\d+ required=\d+ excess=(\d+) legacyTemporaryBytes=(\d+)$') {
+    $matched = $result.testExit -eq $expectedExit -and $result.checks -gt 0 -and $result.semanticFailures -eq 0 -and
+        $result.allocationFailures -eq $expectedFailures -and $result.allocation.Count -eq $cases.Count
+    for ($i = 0; $i -lt $cases.Count; $i++) {
+        if ($result.allocation[$i] -cnotmatch "^ALLOC $($cases[$i]) iterations=20000 actual=(\d+) required=(\d+) excess=(\d+) legacyTemporaryBytes=(\d+)$") {
             $matched = $false
-        } elseif ($ExpectAllocationFailure -and [long]$Matches[2] -ne [long]$Matches[3]) {
+        } elseif ([long]$Matches[1] - [long]$Matches[2] -ne [long]$Matches[3] -or
+            ($ExpectAllocationFailure -and [long]$Matches[3] -ne [long]$Matches[4]) -or
+            (!$ExpectAllocationFailure -and [long]$Matches[3] -ne 0)) {
             $matched = $false
         }
     }
     $result.status = if ($matched) { 'passed' } else { 'failed' }
 } catch {
     $result.error = $_.Exception.Message
-} finally {
-    try {
-        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($output)) -ine $tempRoot) { throw 'Output escaped TEMP.' }
-        Assert-NoReparse $output
-        if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
-        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            $_.ProcessId -ne $PID -and
-            (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-             ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-        })
-        if ($consumers.Count) { throw 'Output has an active consumer.' }
-        foreach ($path in @($generated, $executable)) {
-            if (Test-Path -LiteralPath $path) {
-                Assert-NoReparse $path
-                if ((Get-Acl -LiteralPath $path).Owner -ne $owner) { throw "Generated file owner changed: $path" }
-                Remove-Item -LiteralPath $path -Force -Confirm:$false
-            }
-        }
-        $result.cleanup = 'removed owned generated source/executable; retained compile.log, test.log, result.json'
-    } catch {
-        $result.cleanup = 'blocked: ' + $_.Exception.Message
-        $result.status = 'blocked'
-    }
-    $result | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
 }
-Write-Output "PACKET_ALLOCATION_RESULT $($result.status) $output"
+Write-Output "PACKET_ALLOCATION_RESULT $($result.status) in-memory C#5/CoreCLR reusedPose=$reusesPose"
 if ($result.error) { Write-Output $result.error }
 if ($result.status -ne 'passed') { exit 1 }
 exit 0

@@ -30,6 +30,15 @@ $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
     })
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
     $projected = @($direct.Declaration.Variables).Count
+    if ($name -eq 'BossMusic') {
+        # Reverse M4's six fields -> one owner separately from I1 and N2.
+        $playback = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'EtgMultiplayerBossLocalPlaybackCore' })
+        if ($projected -ne 19 -or $playback.Count -ne 1 -or
+            $playback[0].ToString() -cne 'private readonly EtgMultiplayerBossLocalPlaybackCore bossLocalPlayback = new EtgMultiplayerBossLocalPlaybackCore();') {
+            throw 'M4 BossMusic projection'
+        }
+        $projected += 6 - $playback.Count
+    }
     if ($name -eq 'RatBossRooms') {
         $cache = $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'RatRoomCacheState' }
         $ref = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'RatRoomCacheState' })

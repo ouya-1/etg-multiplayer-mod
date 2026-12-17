@@ -23,11 +23,7 @@ namespace EtgMultiplayer
         //   2. **加切换**：左右方向键换选中的队友，改完当场重建这一页，观感仍是原版那套字体与底纹。
         // 角色头像用原版自己的 `coop_page_death_*` sprite 名（`[sprite "..."]` 是 `dfLabel` 的标记语法），
         // 所以四个人的头像都是游戏原生美术，不是我画的。
-        private AmmonomiconDeathPageController deathSummaryPage;
-        private AmmonomiconDeathPageController deathSummaryLeftPage;
-        private AmmonomiconDeathPageController deathSummaryRightPage;
 
-        private bool deathSummaryBound;
         private sealed class DeathSummaryState
         {
             internal int deathSummarySlot = -1;
@@ -123,8 +119,7 @@ namespace EtgMultiplayer
             {
                 RestoreDeathSummaryGameType();
                 UnbindDeathSummary("no-session");
-                deathSummaryKnownPages.Clear();
-                deathSummaryDiscoverySeeded = false;
+                deathSummaryPages.ResetDiscovery();
                 return;
             }
             DiscoverDeathSummaryPages();
@@ -134,7 +129,7 @@ namespace EtgMultiplayer
                 {
                     deathSummaryState.deathSummaryNotFoundLogs++;
                     LogBoth("DSPAGE no AmmonomiconDeathPageController in scene (scan "
-                        + deathSummaryScanCount + ", hosting=" + hosting + " client=" + IsClient
+                        + deathSummaryPages.ScanCount + ", hosting=" + hosting + " client=" + IsClient
                         + ", timeScale=" + Time.timeScale + ")");
                 }
                 // 页没了就把游戏类型与第二个玩家一起还原——那两项是**我们临时改的游戏状态**，
@@ -149,15 +144,14 @@ namespace EtgMultiplayer
             if (!deathSummaryState.deathSummaryFoundLogged)
             {
                 deathSummaryState.deathSummaryFoundLogged = true;
-                LogBoth("DSPAGE found " + deathSummaryKnownPages.Count + " registered page(s) after "
-                    + deathSummaryScanCount + " discovery scans");
+                LogBoth("DSPAGE found " + deathSummaryPages.Count + " registered page(s) after "
+                    + deathSummaryPages.ScanCount + " discovery scans");
             }
-            if (!deathSummaryBound)
+            if (deathSummaryPages.MarkBound())
             {
-                deathSummaryBound = true;
                 deathSummaryRebuilds++;
-                deathSummaryState.deathSummaryBoundPage = (deathSummaryLeftPage != null ? "left" : "")
-                    + (deathSummaryRightPage != null ? "+right" : "");
+                deathSummaryState.deathSummaryBoundPage = (deathSummaryPages.Left != null ? "left" : "")
+                    + (deathSummaryPages.Right != null ? "+right" : "");
             }
             ApplyDeathSummary();
         }
@@ -175,7 +169,7 @@ namespace EtgMultiplayer
         //     我们记下每一个格子属于谁，按选中的人显隐。
         private void PollDeathSummarySwitchInput()
         {
-            if (deathSummaryPage == null || !deathSummaryPage.gameObject.activeInHierarchy) return;
+            if (deathSummaryPages.Page == null || !deathSummaryPages.Page.gameObject.activeInHierarchy) return;
             if (AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
                 && (AmmonomiconController.Instance.IsOpening
                     || AmmonomiconController.Instance.IsClosing
@@ -195,10 +189,10 @@ namespace EtgMultiplayer
 
         private void ApplyDeathSummary()
         {
-            if (deathSummaryLeftPage == null && deathSummaryRightPage == null) return;
-            if (!ReferenceEquals(deathSummaryState.deathSummaryAppliedPage, deathSummaryPage))
+            if (deathSummaryPages.Left == null && deathSummaryPages.Right == null) return;
+            if (!ReferenceEquals(deathSummaryState.deathSummaryAppliedPage, deathSummaryPages.Page))
             {
-                deathSummaryState.deathSummaryAppliedPage = deathSummaryPage;
+                deathSummaryState.deathSummaryAppliedPage = deathSummaryPages.Page;
                 deathSummaryState.deathSummarySlot = -1;
             }
             List<int> slots = DeathSummarySlots();
@@ -225,10 +219,10 @@ namespace EtgMultiplayer
             try
             {
                 // 两页都写：左页的数字与右页的装备归属是同一件事的两半。
-                if (deathSummaryLeftPage != null)
-                    ApplyDeathSummaryNumbersPage(deathSummaryLeftPage, stats, who, slots, kills, deaths);
-                if (deathSummaryRightPage != null)
-                    ApplyDeathSummaryEquipmentPage(deathSummaryRightPage, stats, who, slots);
+                if (deathSummaryPages.Left != null)
+                    ApplyDeathSummaryNumbersPage(deathSummaryPages.Left, stats, who, slots, kills, deaths);
+                if (deathSummaryPages.Right != null)
+                    ApplyDeathSummaryEquipmentPage(deathSummaryPages.Right, stats, who, slots);
             }
             catch (Exception ex)
             {
@@ -514,9 +508,9 @@ namespace EtgMultiplayer
         // 切换队友：结算页开着时按左右方向键。返回真表示这一下按键被本功能吃掉了。
         private bool HandleDeathSummarySwitch(int direction)
         {
-            LogBoth("DSLOT-ENTER dir=" + direction + " page=" + (deathSummaryPage == null ? "null" : "ok")
+            LogBoth("DSLOT-ENTER dir=" + direction + " page=" + (deathSummaryPages.Page == null ? "null" : "ok")
                 + " slot=" + deathSummaryState.deathSummarySlot + " slots=" + deathSummarySlots);
-            if (deathSummaryPage == null) return false;
+            if (deathSummaryPages.Page == null) return false;
             List<int> slots = DeathSummarySlots();
             if (slots.Count <= 1) return false;
             int wasSlot = deathSummaryState.deathSummarySlot;
@@ -727,7 +721,6 @@ namespace EtgMultiplayer
         // "这一页曾经出现过"是一个独立的观测量：`DoGameOver` 那条流程会把页面开起来、做完
         // 就随游戏结束流程再关掉，夹具之后去查就已经没有了。峰值才说明它到底开没开过。
         private long deathSummaryPagesSeen, deathSummaryPagesSeenMax;
-        private long deathSummaryScanCount;
 
         // 把原版摆不出来的队友装备补进同一份列表，再用**原版自己的**排版函数重排。
         //
@@ -1006,15 +999,10 @@ namespace EtgMultiplayer
 
         private void UnbindDeathSummary(string reason)
         {
-            if (deathSummaryPage == null && deathSummaryLeftPage == null
-                && deathSummaryRightPage == null && !deathSummaryBound) return;
-            deathSummaryPage = null;
-            deathSummaryLeftPage = null;
-            deathSummaryRightPage = null;
+            if (!deathSummaryPages.Unbind()) return;
             deathSummaryState.deathSummaryArrangedSlot = -1;
             deathSummaryState.deathSummaryArrangedCount = -1;
             deathSummaryState.deathSummaryArrangedRenderer = null;
-            deathSummaryBound = false;
             deathSummaryState.deathSummaryBoundPage = "";
             deathSummaryReport = "unbound(" + reason + ")";
         }

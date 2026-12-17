@@ -21,10 +21,15 @@ namespace EtgMultiplayer
 
         private static readonly GungeonActions.GungeonActionType[] NativeGameplayActionTypes = BuildNativeGameplayActionTypes();
         private readonly string[] multiplayerKeyConflicts = new string[5];
-        private readonly List<string> keyConflictScratchNames = new List<string>(8);
+        private sealed class KeyConflictDisplayState
+        {
+            public readonly List<string> keyConflictScratchNames = new List<string>(8);
+            public string keyConflictNotice;
+            public GUIStyle keyConflictNoticeStyle;
+        }
+
+        private readonly KeyConflictDisplayState keyConflictDisplay = new KeyConflictDisplayState();
         private float keyConflictScanAt, keyConflictNoticeUntil;
-        private string keyConflictNotice;
-        private GUIStyle keyConflictNoticeStyle;
 
         private static GungeonActions.GungeonActionType[] BuildNativeGameplayActionTypes()
         {
@@ -102,10 +107,10 @@ namespace EtgMultiplayer
             for (int target = 0; target < multiplayerKeyConflicts.Length; target++)
             {
                 KeyCode key = MultiplayerKey(target);
-                keyConflictScratchNames.Clear();
+                keyConflictDisplay.keyConflictScratchNames.Clear();
                 for (int other = 0; other < multiplayerKeyConflicts.Length; other++)
                     if (other != target && key != KeyCode.None && key == MultiplayerKey(other))
-                        keyConflictScratchNames.Add(MultiplayerKeyLabel(other));
+                        keyConflictDisplay.keyConflictScratchNames.Add(MultiplayerKeyLabel(other));
                 if (actions != null)
                 {
                     for (int t = 0; t < NativeGameplayActionTypes.Length; t++)
@@ -118,15 +123,15 @@ namespace EtgMultiplayer
                         {
                             KeyBindingSource keyboard = bindings[b] as KeyBindingSource;
                             if (keyboard == null || !MultiplayerKeyConflict.Overlaps(keyboard.Control, key)) continue;
-                            keyConflictScratchNames.Add(NativeKeyActionName(type, action));
+                            keyConflictDisplay.keyConflictScratchNames.Add(NativeKeyActionName(type, action));
                             break;
                         }
                     }
                 }
-                multiplayerKeyConflicts[target] = keyConflictScratchNames.Count == 0 ? null
+                multiplayerKeyConflicts[target] = keyConflictDisplay.keyConflictScratchNames.Count == 0 ? null
                     : MenuText(
-                        "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", keyConflictScratchNames.ToArray()) + "]",
-                        "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", keyConflictScratchNames.ToArray()) + "】");
+                        "Key conflict: " + key + " is bound to [" + MultiplayerKeyLabel(target) + "] and [" + string.Join(", ", keyConflictDisplay.keyConflictScratchNames.ToArray()) + "]",
+                        "快捷键冲突：" + key + " 同时绑定【" + MultiplayerKeyLabel(target) + "】与【" + string.Join("、", keyConflictDisplay.keyConflictScratchNames.ToArray()) + "】");
             }
             keyConflictScanAt = Time.unscaledTime + 1f;
         }
@@ -134,7 +139,7 @@ namespace EtgMultiplayer
         private void ShowKeyConflict(int target)
         {
             if (target < 0 || target >= multiplayerKeyConflicts.Length || string.IsNullOrEmpty(multiplayerKeyConflicts[target])) return;
-            keyConflictNotice = multiplayerKeyConflicts[target]
+            keyConflictDisplay.keyConflictNotice = multiplayerKeyConflicts[target]
                 + MenuText("\nChange in Options -> Controls (native keys stay untouched)", "\n可在 选项 → 按键设置 中修改（不会自动改键）");
             keyConflictNoticeUntil = Time.unscaledTime + 2f;
             LogBoth(multiplayerKeyConflicts[target]);
@@ -152,22 +157,22 @@ namespace EtgMultiplayer
 
         private void DrawKeyConflictNotice()
         {
-            if (string.IsNullOrEmpty(keyConflictNotice) || Time.unscaledTime >= keyConflictNoticeUntil) return;
+            if (string.IsNullOrEmpty(keyConflictDisplay.keyConflictNotice) || Time.unscaledTime >= keyConflictNoticeUntil) return;
             // GUI-only, non-modal and non-interactive. Unscaled lifetime is exactly
             // two seconds even if a conflicting key opens a pause/options panel.
-            if (keyConflictNoticeStyle == null)
+            if (keyConflictDisplay.keyConflictNoticeStyle == null)
             {
-                keyConflictNoticeStyle = new GUIStyle(GUI.skin.box);
-                keyConflictNoticeStyle.alignment = TextAnchor.MiddleCenter;
-                keyConflictNoticeStyle.wordWrap = true;
-                keyConflictNoticeStyle.normal.textColor = new Color(1f, 0.8f, 0.3f);
+                keyConflictDisplay.keyConflictNoticeStyle = new GUIStyle(GUI.skin.box);
+                keyConflictDisplay.keyConflictNoticeStyle.alignment = TextAnchor.MiddleCenter;
+                keyConflictDisplay.keyConflictNoticeStyle.wordWrap = true;
+                keyConflictDisplay.keyConflictNoticeStyle.normal.textColor = new Color(1f, 0.8f, 0.3f);
             }
             float scale = HudScale();
-            keyConflictNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(15f * scale));
+            keyConflictDisplay.keyConflictNoticeStyle.fontSize = Mathf.Max(13, Mathf.RoundToInt(15f * scale));
             float width = Mathf.Min(800f * scale, Screen.width - 24f);
-            float height = Mathf.Max(64f * scale, keyConflictNoticeStyle.CalcHeight(new GUIContent(keyConflictNotice), width) + 16f);
+            float height = Mathf.Max(64f * scale, keyConflictDisplay.keyConflictNoticeStyle.CalcHeight(new GUIContent(keyConflictDisplay.keyConflictNotice), width) + 16f);
             GUI.Box(new Rect((Screen.width - width) * 0.5f, Screen.height - height - 18f * scale, width, height),
-                keyConflictNotice, keyConflictNoticeStyle);
+                keyConflictDisplay.keyConflictNotice, keyConflictDisplay.keyConflictNoticeStyle);
         }
     }
 }

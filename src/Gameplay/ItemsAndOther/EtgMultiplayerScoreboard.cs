@@ -2523,11 +2523,11 @@ namespace EtgMultiplayer
         // 自绘面板已退役，绘制只走 DrawTeamSettlement；数据层仍被夹具断言。
         private void DrawSettlement()
         {
-            // 不能只依赖 deathSummaryPage：原生页是异步生成的，而 settlementVisible 可能早一帧
+            // 不能只依赖 deathSummaryPages.Page：原生页是异步生成的，而 settlementVisible 可能早一帧
             // 就已被打开。owner 标志一旦置上，整个自绘结算入口立即失效，直到下一局 ResetSettlement。
-            if (deathSummaryPage != null)
+            if (deathSummaryPages.Page != null)
             {
-                if (settlementFinalized && deathSummaryBound)
+                if (settlementFinalized && deathSummaryPages.Bound)
                 {
                     SettlementEnsureView();
                     DrawDeathSummaryDifficulty(settlementView);

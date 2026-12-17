@@ -2,7 +2,9 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 function Source([string]$name) {
-    Get-Content -LiteralPath (Join-Path $src "EtgMultiplayer$name.cs") -Raw -Encoding UTF8
+    $path = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter "EtgMultiplayer$name.cs")
+    if ($path.Count -ne 1) { throw "Expected one source: $name" }
+    Get-Content -LiteralPath $path[0].FullName -Raw -Encoding UTF8
 }
 function Extract([string]$text, [string]$pattern) {
     $found = [regex]::Matches($text, '(?ms)' + $pattern)
@@ -18,6 +20,8 @@ $authority = Source 'MinigameAuthority'
 $pit = Source 'PitSweep'
 $limits = Extract (Source 'MinigameAuthorityWire') '^        public const byte MaxParallelKeys = \d+;\s+public const int MaxParallelRewards = \d+;'
 $members = @(
+    Member $pit 'PitSweepTransactionState'
+    Extract $pit '^        private readonly PitSweepTransactionState pitSweepTransaction = new PitSweepTransactionState\(\);'
     foreach ($name in 'TickPendingParallelPunchoutLoot','LogParallelPunchoutDeferred',
         'DeliverParallelPunchoutEntry','TryDeliverParallelPunchoutSlots',
         'FlushPendingParallelPunchoutLedgerForPitSweep','SpawnParallelPunchoutLootEntry') {
@@ -90,21 +94,13 @@ namespace EtgMultiplayer
 
         const int PitSweepImmediateQuota = 24, PitSweepCarryoverMaxFloors = 2, PitSweepDeferredPerFrame = 2;
         const int Key = GlobalItemIds.RatKey, MaxPeers = 4, CoinPhaseGrounded = 1;
-        uint lastPitSweepEpoch;
-        int lastPitSweepFloor = -1, pitSweepCarryoverDeliveredThisFrame;
-        bool pitSweepInProgress;
-        readonly PendingFloorSweepReport pendingFloorSweepReport = new PendingFloorSweepReport();
-        GameManager pitSweepCarryoverGm;
         RoomHandler parallelPunchoutLastWakeRoom;
-        Func<DeferredRewardEntry, bool> cachedPitSweepCarryoverCallback, parallelPunchoutDeliverDelegate;
-        Action<string> cachedPitSweepLogBoth, parallelPunchoutLogDelegate;
+        Func<DeferredRewardEntry, bool> parallelPunchoutDeliverDelegate;
+        Action<string> parallelPunchoutLogDelegate;
         bool IsClient = false, hosting = true, sessionStarted = true;
         int hostFloorCounter = 7, nextPickupNetId = 1, floorSweepSilentDepth = 0;
         Guid participantId = Guid.NewGuid();
         readonly DeferredRewardLedger parallelPunchoutRewardLedger = new DeferredRewardLedger();
-        readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
-        readonly HashSet<int> ratCollapseRelocatedRooms = new HashSet<int>();
-        readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>();
         readonly Dictionary<int, NetPickup> netPickupsById = new Dictionary<int, NetPickup>();
         readonly Vector2[] parallelPunchoutLootPositions = new Vector2[14];
         readonly RoomHandler mech = new RoomHandler { basePosition = 2 }, reward = new RoomHandler { basePosition = 3 };
@@ -127,9 +123,16 @@ namespace EtgMultiplayer
         }
         struct PeerHandle {}
         class CoinTerminals { public bool IsTerminal(uint id) { return false; } }
-        readonly CoinTerminals coinTerminals = new CoinTerminals();
-        readonly Dictionary<uint, WorldCoin> worldCoins = new Dictionary<uint, WorldCoin>();
-        readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>();
+        class CurrencyState
+        {
+            public readonly CoinTerminals coinTerminals = new CoinTerminals();
+            public readonly Dictionary<uint, WorldCoin> worldCoins = new Dictionary<uint, WorldCoin>();
+        }
+        readonly CurrencyState currencyState = new CurrencyState();
+        // Rat keys and all test reward IDs are outside the ordinary shared-key pool.
+        class KeyBulletPickup : PickupObject {}
+        static bool IsOrdinarySharedKey(PickupObject p) { return p != null && (p.id == 67 || p.id == 147); }
+        bool CreditSharedKeyPickup(int netId, KeyBulletPickup p) { throw new Exception("unexpected ordinary key"); }
         void GrantPersonalCoinReturn(WorldCoin coin, byte slot, uint id, PeerHandle peer) {}
         void GrantTeamIncome(WorldCoin coin, int slot, uint id, PeerHandle peer) {}
         readonly Dictionary<int, int> activeHostRatThefts = new Dictionary<int, int>();
@@ -265,7 +268,7 @@ namespace EtgMultiplayer
             f.Collapse();
             f.FloorSweep(7);
             Check(f.attempts.SequenceEqual(expected) && f.drops.SequenceEqual(expected) && f.acquired.Count == 0
-                && f.pitSweepCarryoverLedger.PendingCount == 0 && f.floorSweepSilentDepth == 0, label + ": replay");
+                && f.pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0 && f.floorSweepSilentDepth == 0, label + ": replay");
         }
         void Retry()
         {
@@ -311,17 +314,17 @@ namespace EtgMultiplayer
             FloorSweep(7); FloorSweep(7);
             Check(e.deliveredMask == 0x3c3 && e.state == DeferredRewardDeliveryState.Spawned
                 && acquired.SequenceEqual(new int[] {Key,22}) && drops.Count == 1, "floor only gets failed slots");
-            Check(pitSweepCarryoverLedger.PendingCount == 1
-                && pitSweepCarryoverLedger.FindPendingBySource(DeferredRewardSourceKind.PitSweepCarryover, 23) != null,
+            Check(pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 1
+                && pitSweepTransaction.pitSweepCarryoverLedger.FindPendingBySource(DeferredRewardSourceKind.PitSweepCarryover, 23) != null,
                 "floor carryover exactly once");
             hostFloorCounter = 8;
             missing = 23;
             TickPitSweepCarryover();
-            Check(pitSweepCarryoverLedger.PendingCount == 1 && acquired.Count == 2, "missing prefab with captured state");
+            Check(pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 1 && acquired.Count == 2, "missing prefab with captured state");
             refuse = missing = -1;
             Time.unscaledTime += 1f;
             TickPitSweepCarryover();
-            Check(pitSweepCarryoverLedger.PendingCount == 0 && acquired.SequenceEqual(new int[] {Key,22,23}),
+            Check(pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0 && acquired.SequenceEqual(new int[] {Key,22,23}),
                 "captured state retried");
         }
         void RejectedCarryover()
@@ -331,7 +334,7 @@ namespace EtgMultiplayer
             refuse = 23;
             FloorSweep(7);
             Check(e.deliveredMask == 1 && e.state == DeferredRewardDeliveryState.Pending
-                && pitSweepCarryoverLedger.PendingCount == 0, "rejected carryover not committed");
+                && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0, "rejected carryover not committed");
         }
         void MissingAcrossFloors(int id, int keys, int[] items, uint initial, uint complete, int copies)
         {
@@ -342,11 +345,11 @@ namespace EtgMultiplayer
             Check(attempts.SequenceEqual(expected) && e.deliveredMask == initial
                 && e.state == DeferredRewardDeliveryState.Pending, "missing during collapse");
             FloorSweep(7);
-            DeferredRewardEntry carry = pitSweepCarryoverLedger.FindPendingBySource(DeferredRewardSourceKind.PitSweepCarryover, id);
+            DeferredRewardEntry carry = pitSweepTransaction.pitSweepCarryoverLedger.FindPendingBySource(DeferredRewardSourceKind.PitSweepCarryover, id);
             Check(attempts.SequenceEqual(expected.Concat(expected)) && e.deliveredMask == complete
                 && e.state == DeferredRewardDeliveryState.Spawned && parallelPunchoutRewardLedger.PendingCount == 0
                 && carry != null && carry.allowCrossFloorCarryover && carry.targetParticipantId == participantId
-                && pitSweepCarryoverLedger.PendingCount == copies, "floor handoff by original ID");
+                && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == copies, "floor handoff by original ID");
             TickPendingParallelPunchoutLoot();
             // A fresh pending slot makes the once-only guard observable independently of the mask.
             DeferredRewardEntry late = Add(0, new int[] {26}, 0, 7, 2);
@@ -360,18 +363,18 @@ namespace EtgMultiplayer
             parallelPunchoutRewardLedger.ClearAll("floor-or-runtime-reset", null);
             TickPitSweepCarryover();
             Check(carry.state == DeferredRewardDeliveryState.Pending && carry.attempts == 1
-                && pitSweepCarryoverLedger.PendingCount == copies && acquired.Count == 0, "still missing on floor 8");
+                && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == copies && acquired.Count == 0, "still missing on floor 8");
             missing = -1;
             Time.unscaledTime += 1f;
             TickPitSweepCarryover();
-            Check(carry.state == DeferredRewardDeliveryState.Spawned && pitSweepCarryoverLedger.PendingCount == 0
+            Check(carry.state == DeferredRewardDeliveryState.Spawned && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0
                 && acquired.SequenceEqual(expected), "each original slot acquired on floor 8");
             Time.unscaledTime += 3f;
             TickPendingParallelPunchoutLoot();
             TickPitSweepCarryover();
             FloorSweep(8);
             Check(acquired.SequenceEqual(expected) && attempts.Count == copies * 4 && drops.Count == 0
-                && pitSweepCarryoverLedger.PendingCount == 0 && floorSweepSilentDepth == 0, "no floor 8 replay");
+                && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0 && floorSweepSilentDepth == 0, "no floor 8 replay");
         }
         void FailedCaptureAndAcquisition()
         {
@@ -383,17 +386,17 @@ namespace EtgMultiplayer
             hostFloorCounter = 8;
             TickPitSweepCarryover();
             Check(e.deliveredMask == 0x40 && acquired.Count == 0
-                && pitSweepCarryoverLedger.PendingCount == 1, "failed capture stays pending");
+                && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 1, "failed capture stays pending");
             captureFails = -1;
             acquireFails = 24;
             Time.unscaledTime += 1f;
             TickPitSweepCarryover();
-            Check(acquired.Count == 0 && pitSweepCarryoverLedger.PendingCount == 1, "failed acquisition stays pending");
+            Check(acquired.Count == 0 && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 1, "failed acquisition stays pending");
             acquireFails = -1;
             Time.unscaledTime += 1f;
             TickPitSweepCarryover();
             Check(acquired.SequenceEqual(new int[] {24}) && drops.Count == 0
-                && pitSweepCarryoverLedger.PendingCount == 0, "acquisition retried");
+                && pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0, "acquisition retried");
         }
         void Guards()
         {

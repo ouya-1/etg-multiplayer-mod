@@ -25,9 +25,14 @@ namespace EtgMultiplayer
             internal CompanionPetWire.Frame Frame;
         }
 
-        private readonly Dictionary<int, OwnedCompanionPet> ownedCompanionPets = new Dictionary<int, OwnedCompanionPet>();
-        private LocalCompanionPet localCompanionPet;
-        private uint companionPetSequence;
+        private sealed class CompanionPettingState
+        {
+            public readonly Dictionary<int, OwnedCompanionPet> ownedCompanionPets = new Dictionary<int, OwnedCompanionPet>();
+            public LocalCompanionPet localCompanionPet;
+            public uint companionPetSequence;
+        }
+
+        private readonly CompanionPettingState companionPetting = new CompanionPettingState();
         private static readonly FieldInfo CompanionPetDirection = AccessTools.Field(typeof(PlayerController), "m_petDirection");
         private static readonly FieldInfo CompanionPetQueuedAnimation = AccessTools.Field(typeof(PlayerController), "m_handlingQueuedAnimation");
 
@@ -70,7 +75,7 @@ namespace EtgMultiplayer
             List<AIActor> actors = StaticReferenceManager.AllEnemies;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.CompanionLocalReady() || player != GameManager.Instance.PrimaryPlayer
-                || plugin.localCompanionPet != null) return actors;
+                || plugin.companionPetting.localCompanionPet != null) return actors;
             foreach (AIActor actor in actors)
             {
                 if (actor == null || actor.IsNormalEnemy || actor.CompanionOwner == null) continue;
@@ -88,16 +93,16 @@ namespace EtgMultiplayer
                     if (target.go == null || !target.canBePet
                         || Vector2.Distance(player.CenterPosition, (Vector2)target.go.transform.position + target.petHitboxOffset) > 2.5f)
                         continue;
-                    if (++plugin.companionPetSequence == 0) ++plugin.companionPetSequence;
+                    if (++plugin.companionPetting.companionPetSequence == 0) ++plugin.companionPetting.companionPetSequence;
                     var frame = new CompanionPetWire.Frame { Kind = CompanionPetWire.Request,
                         Owner = (byte)slot.Key, Petter = plugin.IsClient ? plugin.mySlot : (byte)0,
                         OwnerBinding = owner.originBinding, PetterBinding = plugin.LocalOriginBinding(),
-                        Companion = target.key, Sequence = plugin.companionPetSequence,
+                        Companion = target.key, Sequence = plugin.companionPetting.companionPetSequence,
                         BodyOffset = player.specRigidbody.UnitCenter - (Vector2)player.transform.position,
                         HitboxOffset = player.CenterPosition - (Vector2)player.transform.position };
-                    plugin.localCompanionPet = new LocalCompanionPet { Player = player, Target = target, Frame = frame };
+                    plugin.companionPetting.localCompanionPet = new LocalCompanionPet { Player = player, Target = target, Frame = frame };
                     plugin.SendCompanionPet(frame);
-                    plugin.localCompanionPet.NextSend = Time.unscaledTime + GameplayHeartbeatInterval;
+                    plugin.companionPetting.localCompanionPet.NextSend = Time.unscaledTime + GameplayHeartbeatInterval;
                     return actors;
                 }
             }
@@ -107,8 +112,8 @@ namespace EtgMultiplayer
         public static void CompanionPetPlayerStatePostfix(PlayerController __instance, ref bool __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.localCompanionPet != null && plugin.localCompanionPet.Started
-                && plugin.localCompanionPet.Player == __instance) __result = true;
+            if (plugin != null && plugin.companionPetting.localCompanionPet != null && plugin.companionPetting.localCompanionPet.Started
+                && plugin.companionPetting.localCompanionPet.Player == __instance) __result = true;
         }
 
         public static IEnumerable<CodeInstruction> CompanionPetPlayerUpdateTranspiler(IEnumerable<CodeInstruction> original)
@@ -130,7 +135,7 @@ namespace EtgMultiplayer
         public static void CompanionPetPlayerActionPostfix(PlayerController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.localCompanionPet != null && plugin.localCompanionPet.Player == __instance)
+            if (plugin != null && plugin.companionPetting.localCompanionPet != null && plugin.companionPetting.localCompanionPet.Player == __instance)
                 plugin.StopLocalCompanionPet(true);
         }
 
@@ -170,7 +175,7 @@ namespace EtgMultiplayer
 
         private OwnedCompanionPet FindOwnedCompanionPet(CompanionController companion)
         {
-            foreach (OwnedCompanionPet state in ownedCompanionPets.Values)
+            foreach (OwnedCompanionPet state in companionPetting.ownedCompanionPets.Values)
                 if (state.Frame.Kind == CompanionPetWire.Started && state.Companion == companion) return state;
             return null;
         }
@@ -229,7 +234,7 @@ namespace EtgMultiplayer
         {
             if (frame.Kind == CompanionPetWire.Started || frame.Kind == CompanionPetWire.Ended)
             {
-                LocalCompanionPet local = localCompanionPet;
+                LocalCompanionPet local = companionPetting.localCompanionPet;
                 if (local == null || local.Frame.Sequence != frame.Sequence || local.Frame.OwnerBinding != frame.OwnerBinding
                     || local.Frame.Companion != frame.Companion || local.Frame.Owner != frame.Owner) return;
                 if (frame.Kind == CompanionPetWire.Ended) { StopLocalCompanionPet(false); return; }
@@ -249,7 +254,7 @@ namespace EtgMultiplayer
                 return;
             }
             OwnedCompanionPet previous;
-            if (ownedCompanionPets.TryGetValue(frame.Petter, out previous)
+            if (companionPetting.ownedCompanionPets.TryGetValue(frame.Petter, out previous)
                 && previous.Frame.PetterBinding == frame.PetterBinding)
             {
                 int order = unchecked((int)(frame.Sequence - previous.Frame.Sequence));
@@ -289,7 +294,7 @@ namespace EtgMultiplayer
                 companion.m_petOffset = onRight ? new Vector2(.3125f, -.625f) : new Vector2(-.8125f, -.625f);
                 companion.aiAnimator.PlayUntilCancelled("pet");
             }
-            ownedCompanionPets[frame.Petter] = state;
+            companionPetting.ownedCompanionPets[frame.Petter] = state;
             SendCompanionPet(frame);
         }
 
@@ -306,11 +311,11 @@ namespace EtgMultiplayer
 
         private void StopLocalCompanionPet(bool notifyOwner)
         {
-            LocalCompanionPet state = localCompanionPet;
+            LocalCompanionPet state = companionPetting.localCompanionPet;
             if (state == null) return;
             if (notifyOwner && state.Frame.Kind == CompanionPetWire.Stop) return;
             state.Started = false;
-            if (!notifyOwner) localCompanionPet = null;
+            if (!notifyOwner) companionPetting.localCompanionPet = null;
             if (state.Player != null && state.Player.m_pettingTarget == null)
             {
                 state.Player.ToggleGunRenderers(true, "petting");
@@ -326,7 +331,7 @@ namespace EtgMultiplayer
         private void TickCompanionPetting()
         {
             if (!CompanionLocalReady()) { ClearCompanionPetting(); return; }
-            LocalCompanionPet local = localCompanionPet;
+            LocalCompanionPet local = companionPetting.localCompanionPet;
             if (local != null)
             {
                 Peer owner;
@@ -345,7 +350,7 @@ namespace EtgMultiplayer
                     local.NextSend = Time.unscaledTime + GameplayHeartbeatInterval;
                 }
             }
-            foreach (OwnedCompanionPet state in ownedCompanionPets.Values)
+            foreach (OwnedCompanionPet state in companionPetting.ownedCompanionPets.Values)
             {
                 if (state.Frame.Kind != CompanionPetWire.Started) continue;
                 Peer current;
@@ -361,19 +366,19 @@ namespace EtgMultiplayer
         private void ClearCompanionPetting()
         {
             StopLocalCompanionPet(false);
-            foreach (OwnedCompanionPet state in ownedCompanionPets.Values)
+            foreach (OwnedCompanionPet state in companionPetting.ownedCompanionPets.Values)
                 if (state.Frame.Kind == CompanionPetWire.Started) EndOwnedCompanionPet(state);
-            ownedCompanionPets.Clear();
+            companionPetting.ownedCompanionPets.Clear();
         }
 
         private void ClearCompanionPetSlot(int slot)
         {
-            if (localCompanionPet != null && localCompanionPet.Frame.Owner == slot) StopLocalCompanionPet(false);
+            if (companionPetting.localCompanionPet != null && companionPetting.localCompanionPet.Frame.Owner == slot) StopLocalCompanionPet(false);
             OwnedCompanionPet owned;
-            if (ownedCompanionPets.TryGetValue(slot, out owned))
+            if (companionPetting.ownedCompanionPets.TryGetValue(slot, out owned))
             {
                 EndOwnedCompanionPet(owned);
-                ownedCompanionPets.Remove(slot);
+                companionPetting.ownedCompanionPets.Remove(slot);
             }
         }
     }

@@ -109,6 +109,14 @@ foreach ($unit in $plan.Keys) {
     # Count identifier tokens, NOT log text such as "(recoveryInvalidEscrow=...)".
     $prefix = $key + '.'
     $body = (Rest $new $box) -join [char]10
+    if ($unit -ceq 'Session') {
+        # M7: reverse only the three unwrapped Goop drop commands for the K6 comparison.
+        foreach ($kindName in 'Chunk','Begin','End') {
+            $call = "goopIngressCounters.NoteUnwrapped$($kindName)Drop();"
+            if ([regex]::Matches($body, [regex]::Escape($call)).Count -ne 1) { throw "Session M7 site: $call" }
+            $body = $body.Replace($call, "unwrappedGoop$($kindName)Drops++;")
+        }
+    }
     if ($body.Replace($prefix, '') -cne ((Rest $old $null) -join [char]10)) { throw "$unit changed logic" }
     $uses = 0
     foreach ($t in $old.DescendantTokens()) {

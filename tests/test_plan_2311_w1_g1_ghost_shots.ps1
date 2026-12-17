@@ -1,5 +1,6 @@
 #requires -Version 7
-param([string]$OutputDirectory = (Join-Path $env:TEMP ('ghost-2311-' + [Guid]::NewGuid().ToString('N'))))
+param([string]$OutputDirectory)
+. (Join-Path $PSScriptRoot 'test_track_n3_state.ps1')
 function Resolve-EtgmSrc([string]$root, [string]$fileName) {
     $dir = Join-Path $root 'src'
     $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
@@ -10,9 +11,6 @@ function Resolve-EtgmSrc([string]$root, [string]$fileName) {
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
-$outputRoot = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-if ([IO.Path]::GetDirectoryName($outputRoot) -ne [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')) { throw 'OUTPUT_NOT_TEMP_CHILD' }
-if (Test-Path -LiteralPath $outputRoot) { throw 'OUTPUT_NOT_FRESH' }
 function Read-Member([string]$text, [string]$signature) {
     $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
     if ($start -lt 0) { throw "Missing member $signature" }
@@ -74,9 +72,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const float GhostShotLifetime = GhostShotWire.MaxAge, GhostShotInterval = .2f;
-        private uint localGhostShotSequence;
-        private float ghostShotTime;
-        private long ghostShotIntents;
+        private uint LocalOriginBinding() { return 99u; }
         private bool localDowned = true, CheckpointLocalBlocked;
         private readonly CoopLife localVitals = new CoopLife();
         private readonly object manualPeer = new object();
@@ -100,64 +96,65 @@ namespace EtgMultiplayer
             var peer = Peer(client, Guid.NewGuid(), local);
             for (int i = 0; i < players; i++)
                 if (i != local) peer.coopLives[i] = new CoopLife { identity = Guid.NewGuid() };
-            peer.nextLocalGhostShotAt = 9f;
-            peer.ghostShotSendTimer = .03f;
+            peer.ghostShotState.nextLocalGhostShotAt = 9f;
+            peer.ghostShotState.ghostShotSendTimer = .03f;
             peer.ClearGhostShots(other);
-            Check(peer.nextLocalGhostShotAt == 9f && peer.ghostShotSendTimer == 0f, "no active shots " + label);
-            peer.ghostShots[1] = new GhostShot { frame = new GhostShotFrame { Id = 1, Slot = local } };
-            peer.ghostShotSendTimer = .03f;
+            Check(peer.ghostShotState.nextLocalGhostShotAt == 9f && peer.ghostShotState.ghostShotSendTimer == 0f, "no active shots " + label);
+            peer.ghostShotState.ghostShots[1] = new GhostShot { frame = new GhostShotFrame { Id = 1, Slot = local } };
+            peer.ghostShotState.ghostShotSendTimer = .03f;
             for (int slot = 0; slot < 4; slot++)
                 if (slot != local) peer.ClearGhostShots(slot);
-            Check(peer.nextLocalGhostShotAt == 9f && peer.ghostShotSendTimer == .03f && peer.ghostShots.Count == 1, "unrelated empty slots " + label);
-            peer.ghostShots[2] = new GhostShot { frame = new GhostShotFrame { Id = 2, Slot = other } };
+            Check(peer.ghostShotState.nextLocalGhostShotAt == 9f && peer.ghostShotState.ghostShotSendTimer == .03f && peer.ghostShotState.ghostShots.Count == 1, "unrelated empty slots " + label);
+            peer.ghostShotState.ghostShots[2] = new GhostShot { frame = new GhostShotFrame { Id = 2, Slot = other } };
             peer.ClearGhostShots(local);
-            Check(peer.nextLocalGhostShotAt == 0f && peer.ghostShotSendTimer == .03f && peer.ghostShots.ContainsKey(2), "local clear with remote shot " + label);
-            peer.nextLocalGhostShotAt = 8f;
+            Check(peer.ghostShotState.nextLocalGhostShotAt == 0f && peer.ghostShotState.ghostShotSendTimer == .03f && peer.ghostShotState.ghostShots.ContainsKey(2), "local clear with remote shot " + label);
+            peer.ghostShotState.nextLocalGhostShotAt = 8f;
             peer.ClearGhostShots(other);
-            Check(peer.nextLocalGhostShotAt == 8f && peer.ghostShotSendTimer == 0f && peer.ghostShots.Count == 0, "last remote shot " + label);
-            peer.ghostShotSendTimer = .02f;
+            Check(peer.ghostShotState.nextLocalGhostShotAt == 8f && peer.ghostShotState.ghostShotSendTimer == 0f && peer.ghostShotState.ghostShots.Count == 0, "last remote shot " + label);
+            peer.ghostShotState.ghostShotSendTimer = .02f;
             peer.ClearGhostShots();
-            Check(peer.nextLocalGhostShotAt == 0f && peer.ghostShotSendTimer == 0f && peer.clientEndedGhostShotSeq.Count == 0, "full clear " + label);
+            Check(peer.ghostShotState.nextLocalGhostShotAt == 0f && peer.ghostShotState.ghostShotSendTimer == 0f && peer.ghostShotState.clientEndedGhostShotSeq.Count == 0, "full clear " + label);
         }
         public static int RunRegression()
         {
             if (Main() != 0 || checks != 48) throw new Exception("Delivery baseline failed");
             for (int n = 2; n <= 4; n++) { TestClear(n, false); TestClear(n, true); }
             var host = Peer(false, Guid.NewGuid(), 0);
-            host.AcceptGhostShotIntent(0, new GhostShotIntent { Episode = 1, RequestSequence = 1 });
+            host.AcceptGhostShotIntent(0, new GhostShotIntent { Episode = 1, RequestSequence = 1 }, 99u);
+            host.BroadcastGhostShotState();
             host.sentPackets.Clear();
-            host.ghostShotSendTimer = .02f;
-            host.TickGhostShots(.01f);
-            Check(host.sentPackets.Count == 0 && host.ghostShotSendTimer > 0f && host.ghostShotSendTimer < .02f, "missing input advances timer without early broadcast");
-            host.TickGhostShots(.02f);
-            Check(host.sentPackets.Count == 1 && host.ghostShotIntents == 0 && host.ghostShotSampleSequence == 2, "missing input allows periodic host state");
-            Check(host.scratchGhostShots.Count == 0, "live tick releases scratch references");
+            host.ghostShotState.ghostShotSendTimer = .02f;
+            Time.frameCount++; host.TickGhostShots(.01f);
+            Check(host.sentPackets.Count == 0 && host.ghostShotState.ghostShotSendTimer > 0f && host.ghostShotState.ghostShotSendTimer < .02f, "missing input advances timer without early broadcast");
+            Time.frameCount++; host.TickGhostShots(.02f);
+            Check(host.sentPackets.Count == 1 && host.ghostShotState.ghostShotIntents == 0 && host.ghostShotState.ghostShotSampleSequence == 2, "missing input allows periodic host state");
+            Check(host.ghostShotState.scratchGhostShots.Count == 0, "live tick releases scratch references");
             var client = Peer(true, Guid.NewGuid(), 1);
             byte[] expired = State(7, 1, GhostShotWire.MaxAge);
             client.HandleGhostShotState(expired);
-            var view = client.ghostShots[1].view;
+            var view = client.ghostShotState.ghostShots[1].view;
             client.TickGhostShots(.01f);
-            Check(view.destroyed && client.ghostShots.Count == 0 && client.scratchGhostShots.Count == 0, "expiry releases view and scratch references");
+            Check(view.destroyed && client.ghostShotState.ghostShots.Count == 0 && client.ghostShotState.scratchGhostShots.Count == 0, "expiry releases view and scratch references");
             client.HandleGhostShotState(expired);
             client.HandleGhostShotState(State(6, 1, 0f));
-            Check(client.visualCreates == 1 && client.ghostShots.Count == 0, "replay cannot resurrect expired id");
+            Check(client.visualCreates == 1 && client.ghostShotState.ghostShots.Count == 0, "replay cannot resurrect expired id");
             client.HandleGhostShotState(State(7, 2, 0f));
             client.HandleGhostShotState(expired);
-            Check(client.visualCreates == 2 && client.ghostShots.ContainsKey(2) && !client.ghostShots.ContainsKey(1), "same-sequence shard accepts only different id");
+            Check(client.visualCreates == 2 && client.ghostShotState.ghostShots.ContainsKey(2) && !client.ghostShotState.ghostShots.ContainsKey(1), "same-sequence shard accepts only different id");
             client.HandleGhostShotState(State(8, 1, 0f));
-            Check(client.visualCreates == 3 && client.ghostShots.ContainsKey(1) && client.clientEndedGhostShotSeq.Count == 0, "new sequence allows id and prunes ended records");
-            client.scratchGhostShots.AddRange(client.ghostShots.Values);
+            Check(client.visualCreates == 3 && client.ghostShotState.ghostShots.ContainsKey(1) && client.ghostShotState.clientEndedGhostShotSeq.Count == 0, "new sequence allows id and prunes ended records");
+            client.ghostShotState.scratchGhostShots.AddRange(client.ghostShotState.ghostShots.Values);
             client.ClearGhostShots();
-            Check(client.scratchGhostShots.Count == 0 && client.scratchGhostShotClear.Count == 0 && client.clientEndedGhostShotSeq.Count == 0, "full clear releases references and ended records");
+            Check(client.ghostShotState.scratchGhostShots.Count == 0 && client.ghostShotState.scratchGhostShotClear.Count == 0 && client.ghostShotState.clientEndedGhostShotSeq.Count == 0, "full clear releases references and ended records");
             client.HandleGhostShotState(State(8, 1, 0f));
             Check(client.visualCreates == 4, "full clear permits fresh state");
             client.testInput = new BraveInput();
             client.localVitals.deaths = 0;
             client.TickGhostShots(.01f);
-            Check(client.sentPackets.Count == 0 && client.localGhostShotSequence == 0 && client.ghostShotIntents == 0 && client.nextLocalGhostShotAt == 0f, "zero-death spectator cannot emit or consume cooldown");
+            Check(client.sentPackets.Count == 0 && client.ghostShotState.localGhostShotSequence == 0 && client.ghostShotState.ghostShotIntents == 0 && client.ghostShotState.nextLocalGhostShotAt == 0f, "zero-death spectator cannot emit or consume cooldown");
             client.localVitals.deaths = 1;
             client.TickGhostShots(.01f);
-            Check(client.sentPackets.Count == 1 && GhostShotWire.ReadIntent(client.sentPackets[0]).Episode == 1 && client.ghostShotIntents == 1, "positive death episode sends intent");
+            Check(client.sentPackets.Count == 1 && GhostShotWire.ReadIntent(client.sentPackets[0]).Episode == 1 && client.ghostShotState.ghostShotIntents == 1, "positive death episode sends intent");
             client.ClearGhostShots(3);
             client.TickGhostShots(.01f);
             Check(client.sentPackets.Count == 1, "empty-slot clear cannot bypass cooldown");
@@ -168,7 +165,12 @@ namespace EtgMultiplayer
             return failures == 0 ? 0 : 1;
         }
 '@)
-foreach ($signature in @('private sealed class GhostShot', 'private sealed class GhostShotEmitter',
+# Include the actual classes, holder, reference and cross-partial receive sequence.
+$first = $ghost.IndexOf('private sealed class GhostShot', [StringComparison]::Ordinal)
+$last = $ghost.IndexOf('private void TickGhostShots(', [StringComparison]::Ordinal)
+if ($first -lt 0 -or $last -le $first) { throw 'Ghost state slice missing' }
+$parts.Add($ghost.Substring($first,$last-$first))
+foreach ($signature in @(
     'private void TickGhostShots(', 'private void AcceptGhostShotIntent(', 'private void BroadcastGhostShotState(', 'private void HandleGhostShotState(',
     'private void HandleGhostShotEnd(', 'private void EndGhostShot(', 'private void ClearGhostShots(')) {
     $parts.Add((Read-Member $ghost $signature))
@@ -176,15 +178,11 @@ foreach ($signature in @('private sealed class GhostShot', 'private sealed class
 $parts.Add('} public static class SourceTickCodec {')
 $parts.Add((Read-Member $protocol 'public static bool IsNewer('))
 $parts.Add('} }')
-[void](New-Item -ItemType Directory -Path $outputRoot)
-$source = Join-Path $outputRoot 'GhostMethods.cs'
-$executable = Join-Path $outputRoot 'GhostShotDelivery.exe'
-[IO.File]::WriteAllText($source, ($parts -join "`n"), [Text.UTF8Encoding]::new($false))
-$compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$sources = @($source, (Resolve-EtgmSrc $project 'EtgMultiplayerGhostShotWire.cs'),
-    (Resolve-EtgmSrc $project 'EtgMultiplayerProjectileWire.cs'),
-    (Resolve-EtgmSrc $project 'EtgMultiplayerPacketSlice.cs'), (Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
-& $compiler /nologo /utf8output /codepage:65001 /target:exe /langversion:5 /main:EtgMultiplayer.Regression "/out:$executable" @sources *> (Join-Path $outputRoot 'compile.log')
-if ($LASTEXITCODE) { Get-Content (Join-Path $outputRoot 'compile.log'); throw 'COMPILE_FAILED' }
-& $executable
-if ($LASTEXITCODE) { throw 'GHOST_SHOT_REGRESSION_FAILED' }
+$code = @(($parts -join "`n"))
+foreach ($file in 'EtgMultiplayerGhostShotWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPacketSlice.cs') {
+    $code += [IO.File]::ReadAllText((Resolve-N3Source (Join-Path $project 'src') $file))
+}
+$code += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
+$run = Invoke-N3Fixture $code 'EtgMultiplayer.Regression'
+$run.Lines
+if ($run.ExitCode -ne 0) { throw 'Ghost delivery failed' }

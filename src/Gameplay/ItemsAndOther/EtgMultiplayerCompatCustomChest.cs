@@ -355,12 +355,17 @@ namespace EtgMultiplayer
             public bool LastAppliedOpen;
         }
 
-        private readonly Dictionary<int, HostCustomChestBinding> hostCustomChestBindings =
-            new Dictionary<int, HostCustomChestBinding>();
-        private readonly Dictionary<Chest, int> hostCustomChestIdByInstance =
-            new Dictionary<Chest, int>();
-        private readonly Dictionary<int, ClientCustomChestState> clientCustomChestStates =
-            new Dictionary<int, ClientCustomChestState>();
+        private sealed class CustomChestState
+        {
+            public readonly Dictionary<int, HostCustomChestBinding> hostCustomChestBindings =
+                new Dictionary<int, HostCustomChestBinding>();
+            public readonly Dictionary<Chest, int> hostCustomChestIdByInstance =
+                new Dictionary<Chest, int>();
+            public readonly Dictionary<int, ClientCustomChestState> clientCustomChestStates =
+                new Dictionary<int, ClientCustomChestState>();
+        }
+
+        private readonly CustomChestState customChestState = new CustomChestState();
 
         internal bool BindHostCustomChestVisual(Chest chest, string key)
         {
@@ -373,10 +378,10 @@ namespace EtgMultiplayer
             Vector3 pos = chest.transform.position;
             if (!IsFinite(pos.x) || !IsFinite(pos.y)) return false;
             HostCustomChestBinding binding;
-            if (!hostCustomChestBindings.TryGetValue(id, out binding))
+            if (!customChestState.hostCustomChestBindings.TryGetValue(id, out binding))
             {
                 binding = new HostCustomChestBinding { ChestId = id };
-                hostCustomChestBindings[id] = binding;
+                customChestState.hostCustomChestBindings[id] = binding;
             }
             binding.Chest = chest;
             binding.Key = def.Key;
@@ -388,7 +393,7 @@ namespace EtgMultiplayer
             binding.CachedPacket = CompatCustomChestWire.Build(
                 binding.ChestId, binding.Revision, binding.X, binding.Y, binding.IsOpen, binding.Key, ProtocolRevision);
             if (binding.CachedPacket == null) return false;
-            hostCustomChestIdByInstance[chest] = id;
+            customChestState.hostCustomChestIdByInstance[chest] = id;
             if (sessionStarted && TransportReady)
             {
                 BroadcastWorldPacket(binding.CachedPacket);
@@ -399,18 +404,18 @@ namespace EtgMultiplayer
 
         internal bool SetHostCustomChestOpenState(Chest chest, bool isOpen)
         {
-            if (chest == null || IsClient || hostCustomChestBindings.Count == 0) return false;
+            if (chest == null || IsClient || customChestState.hostCustomChestBindings.Count == 0) return false;
             int id;
-            if (!hostCustomChestIdByInstance.TryGetValue(chest, out id))
+            if (!customChestState.hostCustomChestIdByInstance.TryGetValue(chest, out id))
                 id = EnvironmentId(EnvironmentChest, chest);
             return id > 0 && NotifyCustomChestOpenChanged(id, isOpen);
         }
 
         internal bool NotifyCustomChestOpenChanged(int chestId, bool isOpen)
         {
-            if (IsClient || hostCustomChestBindings.Count == 0 || chestId <= 0) return false;
+            if (IsClient || customChestState.hostCustomChestBindings.Count == 0 || chestId <= 0) return false;
             HostCustomChestBinding binding;
-            if (!hostCustomChestBindings.TryGetValue(chestId, out binding)) return false;
+            if (!customChestState.hostCustomChestBindings.TryGetValue(chestId, out binding)) return false;
             if (binding.IsOpen == isOpen && binding.CachedPacket != null) return true;
             binding.IsOpen = isOpen;
             binding.Revision++;
@@ -432,8 +437,8 @@ namespace EtgMultiplayer
             if (chest == null) return false;
             int id;
             HostCustomChestBinding binding;
-            if (hostCustomChestIdByInstance.TryGetValue(chest, out id)
-                && hostCustomChestBindings.TryGetValue(id, out binding))
+            if (customChestState.hostCustomChestIdByInstance.TryGetValue(chest, out id)
+                && customChestState.hostCustomChestBindings.TryGetValue(id, out binding))
             {
                 key = binding.Key;
                 return true;
@@ -443,9 +448,9 @@ namespace EtgMultiplayer
 
         private void RepublishCustomChestVisuals()
         {
-            if (hostCustomChestBindings.Count == 0 || IsClient || !sessionStarted || !TransportReady) return;
+            if (customChestState.hostCustomChestBindings.Count == 0 || IsClient || !sessionStarted || !TransportReady) return;
             float now = Time.unscaledTime;
-            foreach (KeyValuePair<int, HostCustomChestBinding> entry in hostCustomChestBindings)
+            foreach (KeyValuePair<int, HostCustomChestBinding> entry in customChestState.hostCustomChestBindings)
             {
                 HostCustomChestBinding binding = entry.Value;
                 if (binding.CachedPacket != null && now - binding.LastPublished > 0.75f)
@@ -462,7 +467,7 @@ namespace EtgMultiplayer
             CompatCustomChestMessage msg;
             if (!CompatCustomChestWire.TryDecodeHeader(packet, ProtocolRevision, out msg)) return false;
             ClientCustomChestState state;
-            if (clientCustomChestStates.TryGetValue(msg.ChestId, out state))
+            if (customChestState.clientCustomChestStates.TryGetValue(msg.ChestId, out state))
             {
                 if (unchecked((int)(msg.Revision - state.Revision)) <= 0)
                 {
@@ -474,7 +479,7 @@ namespace EtgMultiplayer
             else
             {
                 state = new ClientCustomChestState { ChestId = msg.ChestId };
-                clientCustomChestStates[msg.ChestId] = state;
+                customChestState.clientCustomChestStates[msg.ChestId] = state;
             }
             state.Revision = msg.Revision;
             state.X = msg.X;
@@ -527,9 +532,9 @@ namespace EtgMultiplayer
         internal bool TryApplyCustomChestOpenVisual(int chestId, Chest chest, out string openAnimName)
         {
             openAnimName = null;
-            if (clientCustomChestStates.Count == 0 || chest == null || chestId <= 0) return false;
+            if (customChestState.clientCustomChestStates.Count == 0 || chest == null || chestId <= 0) return false;
             ClientCustomChestState state;
-            if (!clientCustomChestStates.TryGetValue(chestId, out state)) return false;
+            if (!customChestState.clientCustomChestStates.TryGetValue(chestId, out state)) return false;
             CompatCustomChestVisualDef def;
             if (!CompatApi.CustomChestVisuals.TryResolve(state.Key, out def))
             {
@@ -552,9 +557,9 @@ namespace EtgMultiplayer
 
         internal void ClearCustomChestVisuals()
         {
-            hostCustomChestBindings.Clear();
-            hostCustomChestIdByInstance.Clear();
-            clientCustomChestStates.Clear();
+            customChestState.hostCustomChestBindings.Clear();
+            customChestState.hostCustomChestIdByInstance.Clear();
+            customChestState.clientCustomChestStates.Clear();
         }
     }
 }

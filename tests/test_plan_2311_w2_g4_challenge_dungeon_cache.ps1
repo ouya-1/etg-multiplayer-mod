@@ -26,6 +26,9 @@ $branches = [regex]::Matches($active, '(?ms)^            if \(!IsClient\)\r?\n  
 $broadcast = @($branches | Where-Object { $_.Value.Contains('BroadcastRoomChallengeSnapshot();') })
 if ($broadcast.Count -ne 1) { throw 'Expected one host snapshot branch' }
 
+$cache = [regex]::Match($source, '(?ms)^        private sealed class ChallengeRoomCacheState\r?\n.*?^        private readonly ChallengeRoomCacheState challengeRoomCache = new ChallengeRoomCacheState\(\);')
+if (!$cache.Success) { throw 'Missing ChallengeRoomCacheState' }
+
 $code = @'
 using System;
 using System.Collections.Generic;
@@ -70,14 +73,20 @@ public sealed class ChallengeCacheProbe2311
         private bool IsClient = false;
         private object localNpcGunslingTarget = null;
         private bool allowDummies = true;
-        private Dungeon challengeSnapshotDungeon;
-        private bool challengeSnapshotWasActive;
-        private float challengeSnapshotTimer, challengeProfileTimer;
+        private sealed class RoomHandler { }
+        private float challengeSnapshotTimer;
+__CACHE__
+        // This probe runs unlocked sessions only; reject unexpected policy calls.
+        private bool hasLockedFloorDifficulty = false;
+        private sealed class Rules { public byte ChallengeMode = 0; }
+        private readonly Rules activeFloorDifficultyRules = new Rules();
+        private static class ChallengeManager { public static ChallengeModeType ChallengeModeType; }
+        private static class DifficultyModesPolicy
+        {
+            public static bool ShouldAcceptChallengeSnapshot(byte persistent, byte mode) { throw new Exception("locked session"); }
+        }
         private uint challengeWorldEventSequence, challengeOwnerSequence;
         private readonly Dictionary<int, ChallengeRoomGroup> challengeRoomGroups = new Dictionary<int, ChallengeRoomGroup>();
-        private readonly Dictionary<int, List<ChallengeParticipant>> challengeOccupied = new Dictionary<int, List<ChallengeParticipant>>();
-        private readonly Stack<List<ChallengeParticipant>> challengeOccupantLists = new Stack<List<ChallengeParticipant>>();
-        private readonly List<int> challengeGroupTick = new List<int>();
         private readonly List<int> challengeOwnerProfiles = new List<int>();
         private readonly List<int> challengeBossRooms = new List<int>();
         private readonly List<int> challengeWaveSequences = new List<int>();
@@ -110,9 +119,10 @@ __BROADCAST__
         {
             GameManager.Current = new GameManager();
             ChallengeCacheProbe2311 p = new ChallengeCacheProbe2311();
+            p.challengeRoomCache.challengeGeneration = 1u;
             p.currentMode = ChallengeModeType.Challenge;
             p.TickNetworkChallengeRooms(0.01f);
-            Check(p.challengeSnapshotDungeon == GameManager.Current.Dungeon && p.challengeSnapshotWasActive,
+            Check(p.challengeRoomCache.challengeSnapshotDungeon == GameManager.Current.Dungeon && p.challengeRoomCache.challengeSnapshotWasActive,
                 "Active challenge did not cache the current dungeon");
             Check(p.sent.Count == 1 && p.sent[0] == ChallengeModeType.Challenge, "Missing initial snapshot");
             p.currentMode = ChallengeModeType.None;
@@ -121,7 +131,7 @@ __BROADCAST__
 
         private void CheckReleased(string label)
         {
-            Check(Object.ReferenceEquals(challengeSnapshotDungeon, null) && !challengeSnapshotWasActive,
+            Check(Object.ReferenceEquals(challengeRoomCache.challengeSnapshotDungeon, null) && !challengeRoomCache.challengeSnapshotWasActive,
                 label + ": retained dungeon or activity flag");
             Check(sent.Count == 1, label + ": unexpected broadcast");
         }
@@ -146,18 +156,18 @@ __BROADCAST__
             p.CheckReleased("Foyer");
 
             p = Start();
-            p.challengeSnapshotWasActive = false;
+            p.challengeRoomCache.challengeSnapshotWasActive = false;
             p.challengeSnapshotTimer = 1.5f;
             Dungeon next = new Dungeon();
             GameManager.Current.Dungeon = next;
             p.TickNetworkChallengeRooms(0.1f);
-            Check(Object.ReferenceEquals(p.challengeSnapshotDungeon, next) && !p.challengeSnapshotWasActive
+            Check(Object.ReferenceEquals(p.challengeRoomCache.challengeSnapshotDungeon, next) && !p.challengeRoomCache.challengeSnapshotWasActive
                 && p.challengeSnapshotTimer == 0f && p.sent.Count == 1, "Idle floor change kept stale cache");
             p = Start();
             p.allowDummies = false;
             GameManager.Current.Dungeon = next;
             p.TickNetworkChallengeRooms(0.1f);
-            Check(p.challengeSnapshotDungeon == next && !p.challengeSnapshotWasActive
+            Check(p.challengeRoomCache.challengeSnapshotDungeon == next && !p.challengeRoomCache.challengeSnapshotWasActive
                 && p.challengeSnapshotTimer == 0f && p.sent.Count == 1, "Dummy guard skipped floor change");
 
             p = Start();
@@ -175,7 +185,7 @@ __BROADCAST__
 
             p = Start();
             p.TickNetworkChallengeRooms(0.25f);
-            Check(p.sent.Count == 2 && p.sent[1] == ChallengeModeType.None && p.challengeSnapshotWasActive,
+            Check(p.sent.Count == 2 && p.sent[1] == ChallengeModeType.None && p.challengeRoomCache.challengeSnapshotWasActive,
                 "Same-floor terminal None missing");
             p.TickNetworkChallengeRooms(1f);
             Check(p.sent.Count == 2, "Terminal None repeated early");
@@ -183,11 +193,11 @@ __BROADCAST__
             Check(p.sent.Count == 3 && p.sent[2] == ChallengeModeType.None, "Terminal None did not repeat");
             p.challengeWorldEventSequence = 7;
             p.challengeOwnerSequence = 9;
-            p.challengeProfileTimer = 1.25f;
+            p.challengeRoomCache.challengeProfileTimer = 1.25f;
             p.ClearNetworkChallengeRooms();
-            Check(p.challengeSnapshotDungeon == GameManager.Current.Dungeon && p.challengeSnapshotWasActive,
+            Check(p.challengeRoomCache.challengeSnapshotDungeon == GameManager.Current.Dungeon && p.challengeRoomCache.challengeSnapshotWasActive,
                 "Same-floor clear lost terminal state");
-            Check(p.challengeSnapshotTimer == 0f && p.challengeProfileTimer == 0f
+            Check(p.challengeSnapshotTimer == 0f && p.challengeRoomCache.challengeProfileTimer == 0f
                 && p.challengeWorldEventSequence == 0 && p.challengeOwnerSequence == 0, "Clear did not reset counters");
             p.TickNetworkChallengeRooms(0.01f);
             p.TickNetworkChallengeRooms(2f);
@@ -196,33 +206,33 @@ __BROADCAST__
 
             // Unity destroyed (fake-null) Dungeon must release managed reference on tick and clear.
             p = Start();
-            p.challengeSnapshotWasActive = false;
-            p.challengeSnapshotDungeon.Destroyed = true;
+            p.challengeRoomCache.challengeSnapshotWasActive = false;
+            p.challengeRoomCache.challengeSnapshotDungeon.Destroyed = true;
             GameManager.Current.Dungeon = null;
             p.TickNetworkChallengeRooms(0.1f);
             p.CheckReleased("Destroyed dungeon on tick with null current");
 
             p = Start();
-            p.challengeSnapshotDungeon.Destroyed = true;
+            p.challengeRoomCache.challengeSnapshotDungeon.Destroyed = true;
             GameManager.Current.Dungeon = null;
             p.ClearNetworkChallengeRooms();
             p.CheckReleased("Destroyed dungeon on clear with null current");
 
             // Same destroyed Dungeon still referenced by GameManager.Current.Dungeon must normalize to true null.
             p = Start();
-            p.challengeSnapshotWasActive = false;
-            p.challengeSnapshotDungeon.Destroyed = true;
+            p.challengeRoomCache.challengeSnapshotWasActive = false;
+            p.challengeRoomCache.challengeSnapshotDungeon.Destroyed = true;
             p.TickNetworkChallengeRooms(0.1f);
             p.CheckReleased("Same destroyed dungeon on tick must release managed ref");
 
             p = Start();
-            p.challengeSnapshotDungeon.Destroyed = true;
+            p.challengeRoomCache.challengeSnapshotDungeon.Destroyed = true;
             p.ClearNetworkChallengeRooms();
             p.CheckReleased("Same destroyed dungeon on clear must release managed ref");
         }
 }
 '@
-$code = $code.Replace('__TICK__', $tick).Replace('__CLEAR__', $clear).Replace('__BROADCAST__', $broadcast[0].Value)
+$code = $code.Replace('__CACHE__', $cache.Value).Replace('__TICK__', $tick).Replace('__CLEAR__', $clear).Replace('__BROADCAST__', $broadcast[0].Value)
 $name = 'ChallengeCacheProbe2311_' + [Guid]::NewGuid().ToString('N')
 $code = $code.Replace('ChallengeCacheProbe2311', $name)
 $types = Add-Type -TypeDefinition $code -Language CSharp -CompilerOptions '/langversion:5' -PassThru

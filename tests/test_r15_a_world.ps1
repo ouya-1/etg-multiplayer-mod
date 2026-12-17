@@ -2,6 +2,7 @@
 # Offline C# 5: production envelope, E2 route, ghost lifecycle and targeting.
 # Simulated Unity objects, Harmony registrations and synchronous transport endpoint.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'test_track_n3_state.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 function Plain($path) {
     for ($p = Get-Item -Force -LiteralPath $path; $p; ) {
@@ -12,7 +13,7 @@ function Plain($path) {
 Plain $PSCommandPath
 Plain "$repo/src"
 function Source($name) {
-    $file = "$repo/src/EtgMultiplayer$name.cs"
+    $file = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $file
     [IO.File]::ReadAllText($file)
 }
@@ -30,15 +31,15 @@ function Slice($src, $first, $last) {
 }
 $world = Source World
 $ghost = Source GhostShots
-$mod = Source Mod
+$mod = (Source Mod) + [Environment]::NewLine + (Source ModEnemyLifecycle) + [Environment]::NewLine + (Source ModSendCoalesce)
 $session = Source Session
 $inputs = foreach ($name in 'Protocol','ReliableStream','Transport','TransportPolicy','StateCoalesce',
         'PacketSlice','ProjectileWire','GhostShotWire','PlayerProjectileTargets','EnemyReplicaLifecycle') {
-    $path = [IO.Path]::GetFullPath("$repo/src/EtgMultiplayer$name.cs")
+    $path = Resolve-N3Source "$repo/src" "EtgMultiplayer$name.cs"
     Plain $path
     $path
 }
-$slotSource = Join-Path $repo 'src/PoseBufferSlot.cs'
+$slotSource = Resolve-N3Source "$repo/src" "PoseBufferSlot.cs"
 Plain $slotSource
 $inputs += $slotSource
 if ([regex]::Matches($mod,'\bTickGhostShots\(dt\);').Count -ne 1 -or !$mod.Contains('PumpReceive();') -or
@@ -48,7 +49,7 @@ foreach ($method in 'TickEnemyGhosts','HandleEnemyRemove','ApplyPendingEnemyPose
     if ($mod -notmatch ('private (?:void|bool) '+$method+'\(')) { throw "Movement method missing $method" }
 }
 $members = @(
-    Slice $world 'private sealed class EnemyActorIdentity' 'private bool TryGetEnemyStateByActor('
+    Slice $world 'private sealed class EnemyActorIdentity' 'private void BuryEnemyId('
     Block $world 'private bool TryGetClientWorldSender('
     Block $world 'private static bool TryReadWorldPayload('
     Block $world 'private static bool TryPrepareWorldEnvelope('
@@ -56,12 +57,14 @@ $members = @(
     Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
     Slice $world 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
     Block $world 'private void DispatchWorldEnvelope('
+    Block $world 'private bool AdmitWorldEnvelope('
+    Block $world 'private void DeliverWorldInner('
     Block $world 'private byte[] BorrowEnvelopeInnerBuffer('
     Slice $world 'private static bool CanBorrowEnvelopeInner(' '|| innerType == MsgVitalsReport'
     '; }'
     # Keep the actual admission, recovery barriers and E2 branch. No other gameplay routes.
-    Slice $world 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
-    Slice $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
+    Slice $world 'private void HandleClientWorldPacket(' 'if (TryUpBeforeRecovery('
+    Slice $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// A matching route consumes'
     Slice $world 'if (packet[4] == GhostShotWire.MsgGhostShotIntent)' '// P5-12/P5-13'
     '}'
     Block $world 'private bool IsWorldSessionEnvelopeReady('
@@ -99,6 +102,7 @@ namespace HarmonyLib {
         }
     }
     public static class AccessTools {
+        public static MethodInfo EnumeratorMoveNext(MethodInfo m){return null;}
         public static MethodInfo Method(Type t,string n,Type[] args=null){
             return t.GetMethod(n,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static|BindingFlags.Instance);
         }
@@ -138,7 +142,7 @@ namespace UnityEngine {
         internal NetworkEnemyReplica marker;
         public T GetComponent<T>() where T:class {probes++;return marker as T;}
     }
-    public class GameObject:Object {
+    public class GameObject:Object { public bool activeInHierarchy=true;
         public Transform transform=new Transform();
         public bool active=true;
         public void SetActive(bool on){active=on;}
@@ -189,7 +193,14 @@ public class GameManager {
     public bool IsLoadingLevel,IsPaused,IsFoyer;
     public Dungeon Dungeon=new Dungeon();
 }
+public class TigerProjectile:Projectile {}
+public class BoomerangProjectile:Projectile {}
+public class HealthHaver { public bool IsBoss,IsDead; }
 public class AIActor:Component {
+    public HealthHaver healthHaver;
+    public bool IsGone;
+    public SpeculativeRigidbody specRigidbody;
+    public object sprite,behaviorSpeculator;
     public bool IsHarmlessEnemy;
     public RoomHandler ParentRoom;
     public Vector2 CenterPosition;
@@ -210,7 +221,7 @@ public class InstantlyDamageAllProjectile {}
 public class InstantDamageOneEnemyProjectile {public void Move(){} public void ProcessEnemy(){}}
 public class TargetPlayerBehavior {}
 public enum ColliderType {HitBox}
-public class SpeculativeRigidbody {
+public class SpeculativeRigidbody { public bool CollideWithOthers; public object HitboxPixelCollider;
     public bool enabled=true;
     public Vector2 Velocity,UnitCenter;
     public Vector2 GetUnitCenter(ColliderType t){return UnitCenter;}
@@ -233,6 +244,8 @@ public static class BraveTime {public static float DeltaTime;}
 public static class GhostShotAimMethod {public static Vector3 Invoke(PlayerController p,object obj){return new Vector3(1,2,0);}}
 
 namespace EtgMultiplayer {
+static class DoorLockWire {public const byte MsgDoorLockRequest=0xA0;}
+static class SharedKeyWire {public const int Size=104;}
 internal class ReplicaRootPlayback {
     public bool restored;
     public void Restore(){restored=true;}
@@ -251,7 +264,7 @@ public partial class EtgMultiplayerPlugin {
     void TickEnemyGhosts(float dt){}
     bool ApplyPendingEnemyPoseAfterSpawn(){return false;}
     void HandleEnemyRemove(byte[] p){}
-    class EnemyState {public ushort wireId;public AIActor actor;public int floor;}
+    class EnemyState {public bool hasSampleSeq,clientTerminal,deathObserved,inactive,gone,hittable;public ushort wireId;public AIActor actor;public int floor;}
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     class Peer { public int assignedSlot=1; public uint originBinding=11;public float lastRx;public bool recoveryRequired; }
     readonly Peer remote=new Peer();
@@ -366,7 +379,7 @@ public partial class EtgMultiplayerPlugin {
         Receive(Intent(0,20));Receive(Intent(12,20));Receive(Intent(11,20,1,2));Receive(Intent(11,20,1,3,4));
         byte[] otherSession=Intent(11,20);otherSession[12]^=1;Receive(otherSession);
         HandleWorldEnvelope(old,new PeerHandle{id=404});
-        Check(remote.lastRx==7 && physical==0 && ghostShotEmitters.Count==0,"bad origin/session/floor/peer did not refresh");
+        Check(remote.lastRx==7 && physical==0 && ghostShotState.ghostShotEmitters.Count==0,"bad origin/session/floor/peer did not refresh");
         remote.originBinding=0;Receive(Intent(0,20));Receive(old);
         Check(remote.lastRx==7 && physical==0,"unbound peer");
         remote.originBinding=11;
@@ -375,32 +388,32 @@ public partial class EtgMultiplayerPlugin {
         remote.recoveryRequired=true;Receive(old);remote.recoveryRequired=false;
         recoveryReadiness.allowed=false;Receive(old);recoveryReadiness.allowed=true;
         hasPose=false;Receive(old);hasPose=true;Receive(Intent(11,20,2));
-        Check(physical==0 && ghostShotEmitters.Count==0,"readiness, pose and episode gates");
+        Check(physical==0 && ghostShotState.ghostShotEmitters.Count==0,"readiness, pose and episode gates");
         remote.lastRx=7;Receive(old);Receive(old);Receive(Intent(11,19));
-        Check(remote.lastRx==0 && physical==1 && ghostShots.Count==1 && ghostShotEmitters[1].originBinding==11,
+        Check(remote.lastRx==0 && physical==1 && ghostShotState.ghostShots.Count==1 && ghostShotState.ghostShotEmitters[1].originBinding==11,
             "accept once and remember generation");
         Check(datagrams==0 && stateCoalescer.SubPacketsBuffered==0,"birth cannot broadcast in receive");
         ClearGhostShots(1);
-        Check(ghostShots.Count==0 && ghostShotBodies.Count==0 && sent.Count==1,"immediate retirement before first sample");
+        Check(ghostShotState.ghostShots.Count==0 && ghostShotState.ghostShotBodies.Count==0 && sent.Count==1,"immediate retirement before first sample");
         GhostShotTerminal t=GhostShotWire.ReadEnd(Inner(sent[0]));
         Check(t.Id==1 && t.Slot==1 && t.Outcome==GhostShotWire.Cleared && t.SampleSequence==1,"clear terminal fields");
         Tick(.01f);Check(datagrams==1,"no empty state after clear");
         Receive(old);
-        Check(physical==1 && ghostShots.Count==0,"seat refresh does not erase same-origin watermark");
+        Check(physical==1 && ghostShotState.ghostShots.Count==0,"seat refresh does not erase same-origin watermark");
         remote.originBinding=12;remote.lastRx=6;
         Receive(old);Receive(Intent(0,1));
-        Check(physical==1 && remote.lastRx==6 && ghostShots.Count==0,"old origin cannot respawn or refresh after reconnect");
+        Check(physical==1 && remote.lastRx==6 && ghostShotState.ghostShots.Count==0,"old origin cannot respawn or refresh after reconnect");
         Receive(Intent(12,1));Receive(Intent(12,1));Receive(old);
-        Check(physical==2 && ghostShotEmitters[1].requestSequence==1 && ghostShotEmitters[1].originBinding==12,
+        Check(physical==2 && ghostShotState.ghostShotEmitters[1].requestSequence==1 && ghostShotState.ghostShotEmitters[1].originBinding==12,
             "same identity and death, first new request");
         remote.originBinding=13;Receive(Intent(13,1));Receive(Intent(13,1));
-        Check(physical==3 && ghostShotEmitters[1].originBinding==13,"generation changes even without a slot clear");
-        ghostShotEmitters[1].requestSequence=uint.MaxValue;Receive(Intent(13,1));Receive(Intent(13,uint.MaxValue));
-        Check(physical==4 && ghostShotEmitters[1].requestSequence==1,"wrap ordering");
+        Check(physical==3 && ghostShotState.ghostShotEmitters[1].originBinding==13,"generation changes even without a slot clear");
+        ghostShotState.ghostShotEmitters[1].requestSequence=uint.MaxValue;Receive(Intent(13,1));Receive(Intent(13,uint.MaxValue));
+        Check(physical==4 && ghostShotState.ghostShotEmitters[1].requestSequence==1,"wrap ordering");
         coopLives[1].deaths=2;Receive(Intent(13,2));Receive(Intent(13,1,2));
-        Check(physical==5 && ghostShotEmitters[1].episode==2,"episode changes independently");
-        Tick(.01f);Check(ghostShots.Count==1 && ghostShotBodies.Count==1,"stale life expired");
-        ClearGhostShots();Check(ghostShots.Count==0 && ghostShotEmitters.Count==0,"session clear");
+        Check(physical==5 && ghostShotState.ghostShotEmitters[1].episode==2,"episode changes independently");
+        Tick(.01f);Check(ghostShotState.ghostShots.Count==1 && ghostShotState.ghostShotBodies.Count==1,"stale life expired");
+        ClearGhostShots();Check(ghostShotState.ghostShots.Count==0 && ghostShotState.ghostShotEmitters.Count==0,"session clear");
         Peer current;
         currentEnvelopeBinding=0;
         Check(!TryGetClientWorldSender(sender,MsgActiveItemUse,out current) &&
@@ -408,13 +421,13 @@ public partial class EtgMultiplayerPlugin {
             && TryGetClientWorldSender(sender,0x18,out current),"other gates unchanged");
     }
     void Burst(int k){
-        ghostShotSendTimer=.045f;
+        ghostShotState.ghostShotSendTimer=.045f;
         for(int i=1;i<=k;i++){Receive(Intent(11,(uint)i));Receive(Intent(11,(uint)i));}
-        Check(physical==k && ghostShotBodies.Count==k && ghostShots.Count==k,"all unique births");
-        Check(ghostShotSampleSequence==0 && sent.Count==0 && stateCoalescer.SubPacketsBuffered==0,"no intermediate samples");
+        Check(physical==k && ghostShotState.ghostShotBodies.Count==k && ghostShotState.ghostShots.Count==k,"all unique births");
+        Check(ghostShotState.ghostShotSampleSequence==0 && sent.Count==0 && stateCoalescer.SubPacketsBuffered==0,"no intermediate samples");
         Tick(.001f);
         int chunks=(k+31)/32;
-        Check(records==k && datagrams==chunks && ghostShotSampleSequence==1 && ghostShotSendTimer==.05f,"one sample, linear payload");
+        Check(records==k && datagrams==chunks && ghostShotState.ghostShotSampleSequence==1 && ghostShotState.ghostShotSendTimer==.05f,"one sample, linear payload");
         bool[] seen=new bool[k+1];int n=0;
         var client=new EtgMultiplayerPlugin{IsClient=true,hosting=false,mySlot=1};
         for(int i=chunks-1;i>=0;i--){
@@ -430,20 +443,20 @@ public partial class EtgMultiplayerPlugin {
             }
             client.Receive(sent[i]);client.Receive(sent[i]);
         }
-        Check(n==k && client.ghostShots.Count==k && client.visual==k,"reverse-order chunks + duplicates");
+        Check(n==k && client.ghostShotState.ghostShots.Count==k && client.visual==k,"reverse-order chunks + duplicates");
         Tick(.02f);Check(datagrams==chunks,"periodic throttle");
-        Tick(.031f);Check(datagrams==2*chunks && records==2*k && ghostShotSampleSequence==2,"periodic refresh");
+        Tick(.031f);Check(datagrams==2*chunks && records==2*k && ghostShotState.ghostShotSampleSequence==2,"periodic refresh");
         Check(BitConverter.ToUInt32(Inner(sent[0]),8)==1,"retained transport copy independent");
         Receive(Intent(11,(uint)k+1));
         int prior=datagrams;
-        EndGhostShot(ghostShots[1],GhostShotWire.Hit);
-        Check(datagrams==prior+1 && ghostShotSampleSequence==3,"terminal bypasses dirty state and cadence");
+        EndGhostShot(ghostShotState.ghostShots[1],GhostShotWire.Hit);
+        Check(datagrams==prior+1 && ghostShotState.ghostShotSampleSequence==3,"terminal bypasses dirty state and cadence");
         client.Receive(sent[prior]);client.Receive(sent[prior]);client.Receive(sent[0]);
-        Check(!client.ghostShots.ContainsKey(1) && client.ghostShotHits==1,"old state did not revive terminal");
+        Check(!client.ghostShotState.ghostShots.ContainsKey(1) && client.ghostShotState.ghostShotHits==1,"old state did not revive terminal");
         Tick(.001f);
-        Check(datagrams==prior+1+chunks && ghostShotSampleSequence==4 && records==3*k,"new dirty sample bypasses cadence once");
+        Check(datagrams==prior+1+chunks && ghostShotState.ghostShotSampleSequence==4 && records==3*k,"new dirty sample bypasses cadence once");
         for(int i=prior+1;i<datagrams;i++)client.Receive(sent[i]);
-        Check(!client.ghostShots.ContainsKey(1) && client.ghostShots.Count==k && client.ghostShots.ContainsKey((uint)k+1),"only survivors in sample");
+        Check(!client.ghostShotState.ghostShots.ContainsKey(1) && client.ghostShotState.ghostShots.Count==k && client.ghostShotState.ghostShots.ContainsKey((uint)k+1),"only survivors in sample");
         Console.WriteLine("burst K={0} samples=1 chunks={1} records={0} previousFormula={2}",k,chunks,k*(k+1)/2);
     }
     void DuringFlush(){
@@ -453,32 +466,32 @@ public partial class EtgMultiplayerPlugin {
             TickGhostShots(.06f);
         };
         Tick(.01f);
-        Check(physical==34 && datagrams==2 && records==33 && ghostShotSampleSequence==1,
+        Check(physical==34 && datagrams==2 && records==33 && ghostShotState.ghostShotSampleSequence==1,
             "send callback cannot overwrite in-flight snapshot or publish twice in the same frame");
         Check(GhostShotWire.ReadStateFrame(Inner(sent[1]),0).Id==33,"stable tail after nested birth");
         Tick(.001f);
-        Check(ghostShotSampleSequence==2 && records==67 && datagrams==4,"next tick flushes nested birth");
+        Check(ghostShotState.ghostShotSampleSequence==2 && records==67 && datagrams==4,"next tick flushes nested birth");
     }
     void InputAndCleanup(){
         localDowned=true;Receive(Intent(11,1));Tick(.005f);
-        Check(physical==2 && ghostShotEmitters[0].originBinding==99 && ghostShotSampleSequence==1 && datagrams==1 && records==2,
+        Check(physical==2 && ghostShotState.ghostShotEmitters[0].originBinding==99 && ghostShotState.ghostShotSampleSequence==1 && datagrams==1 && records==2,
             "local + remote share a sample");
         BraveTime.DeltaTime=.1f;Tick(.1f);Check(physical==2,"local 200 ms throttle");
         ClearGhostShots(3);Tick(.1f);Check(physical==3,"unrelated seat does not affect input");
         localDowned=false;BraveTime.DeltaTime=1.5f;
         int prior=datagrams;Tick(.005f);
-        Check(ghostShots.Count==0 && datagrams==prior+3,"expiry immediately emits ends, not state");
+        Check(ghostShotState.ghostShots.Count==0 && datagrams==prior+3,"expiry immediately emits ends, not state");
         BraveTime.DeltaTime=0;
         var client=new EtgMultiplayerPlugin{IsClient=true,hosting=false,mySlot=1,localDowned=true};
         client.Tick(.01f);client.Tick(.01f);
         Check(client.sent.Count==1 && Inner(client.sent[0])[4]==0xE2 && client.physical==0,"client sends only intent");
         gunSoulReset=new Reset();Receive(Intent(11,2));Tick(.01f);
-        uint seq=ghostShotSampleSequence;Tick(.06f);
+        uint seq=ghostShotState.ghostShotSampleSequence;Tick(.06f);
         Check(gunSoulReset.worldPackets.Count==2 && !ReferenceEquals(gunSoulReset.worldPackets[0],gunSoulReset.worldPackets[1])
             && BitConverter.ToUInt32(gunSoulReset.worldPackets[0],8)==seq,"reset queue owns retained bytes");
     }
     static void Wire(){
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && GhostShotWire.IntentSize==20
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410 && GhostShotWire.IntentSize==20
             && GhostShotWire.StateHeaderSize==12 && GhostShotWire.StateRecordSize==32 && GhostShotWire.EndSize==28,"wire constants");
         Check(!StateFrameCoalesceWire.IsAllowedSubOpcode(0xE2) && !StateFrameCoalesceWire.IsAllowedSubOpcode(0xE4),
             "intent and terminal cannot enter state batch");
@@ -516,11 +529,11 @@ public partial class EtgMultiplayerPlugin {
         var tr=new Transform();
         if(replica)tr.marker=new NetworkEnemyReplica();
         if(child)tr=new Transform{parent=tr};
-        return new AIActor{CenterPosition=new Vector2(x,0),transform=tr};
+        return new AIActor{gameObject=new GameObject(),CenterPosition=new Vector2(x,0),transform=tr};
     }
     AIActor Bind(int id,float x,int floor=3,bool marked=true,bool child=false){
         var actor=Actor(x,marked,child);
-        BindEnemyState(id,new EnemyState{actor=actor,floor=floor});
+        BindEnemyState(id,new EnemyState{actor=actor,floor=floor,hasSampleSeq=true,hittable=true});
         return actor;
     }
     List<AIActor> Query(RoomHandler room){
@@ -662,10 +675,10 @@ public partial class EtgMultiplayerPlugin {
         byte[] first=Intent(11,1),stale=Intent(10,2);
         Receive(first);
         Measure("E2 envelope + binding + duplicate",delegate{Receive(stale);Receive(first);});
-        Check(physical==1 && ghostShotEmitters[1].requestSequence==1,"no re-emission");
+        Check(physical==1 && ghostShotState.ghostShotEmitters[1].requestSequence==1,"no re-emission");
         for(uint i=2;i<=65;i++)Receive(Intent(11,i));
         Measure("E3 host tick + 65 records + 3 envelopes incl. coalescer",delegate{Tick(.05f);});
-        Check(physical==65 && datagrams==(N+Warm)*3 && records==(N+Warm)*65 && ghostShotSampleSequence==N+Warm,
+        Check(physical==65 && datagrams==(N+Warm)*3 && records==(N+Warm)*65 && ghostShotState.ghostShotSampleSequence==N+Warm,
             "one complete live sample per measured tick");
     }
     void HotRooms(){
@@ -738,26 +751,8 @@ public partial class EtgMultiplayerPlugin {
     }
 }}
 '@
-$fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$run = Join-Path $PSScriptRoot ('.r15a-' + [Guid]::NewGuid().ToString('N'))
-$cs = Join-Path $run 'R15A.cs'
-$exe = Join-Path $run 'R15A.exe'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $run
-try {
-    Plain $run
-    $env:TEMP = $env:TMP = $run
-    [IO.File]::WriteAllText($cs,$fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine)))
-    & "$fw/csc.exe" /nologo /noconfig /target:exe /platform:x64 /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @inputs
-    if ($LASTEXITCODE) { throw "C# 5 compile failed ($LASTEXITCODE)" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "R15A failed ($LASTEXITCODE)" }
-} finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    Plain $run
-    foreach ($path in $cs,$exe) {
-        if (Test-Path -LiteralPath $path) { Plain $path; [IO.File]::Delete($path) }
-    }
-    [IO.Directory]::Delete($run,$false)
-}
+$code = @($fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine)))
+foreach ($file in $inputs) { $code += [IO.File]::ReadAllText($file) }
+$run = Invoke-N3Fixture $code 'EtgMultiplayer.EtgMultiplayerPlugin'
+$run.Lines
+if ($run.ExitCode -ne 0) { throw "R15A failed ($($run.ExitCode))" }

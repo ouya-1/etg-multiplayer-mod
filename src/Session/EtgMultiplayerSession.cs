@@ -259,9 +259,9 @@ namespace EtgMultiplayer
                 // measured losing ~3/4 of its delivered datagrams somewhere
                 // before the dispatcher.
                 unwrappedWorldDrops++;
-                if (type == MsgGoopChunk) unwrappedGoopChunkDrops++;
-                else if (type == MsgGoopBaselineBegin) unwrappedGoopBeginDrops++;
-                else if (type == MsgGoopBaselineEnd) unwrappedGoopEndDrops++;
+                if (type == MsgGoopChunk) goopIngressCounters.NoteUnwrappedChunkDrop();
+                else if (type == MsgGoopBaselineBegin) goopIngressCounters.NoteUnwrappedBeginDrop();
+                else if (type == MsgGoopBaselineEnd) goopIngressCounters.NoteUnwrappedEndDrop();
                 return;
             }
             if (mySlot != 0)

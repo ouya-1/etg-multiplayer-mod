@@ -8,7 +8,7 @@ namespace EtgMultiplayer
     {
         private long runStatsDispatchReached, hwpStatsEntered;
 
-        private long goopChunkDispatchSeen;
+        private readonly EtgMultiplayerGoopIngressCountersCore goopIngressCounters = new EtgMultiplayerGoopIngressCountersCore();
         // R6-P12 source-gate counters (HandlePacket and HandleWorldEnvelope) plus the
         // envelope floor gate, all split for the baseline chunk type.
         private long srcMismatch;
@@ -33,9 +33,6 @@ namespace EtgMultiplayer
         private long envBeginFloorRejectsEver;
         private long envEndFloorRejectsEver;
         private long unwrappedWorldDrops;
-        private long unwrappedGoopChunkDrops;
-        private long unwrappedGoopBeginDrops;
-        private long unwrappedGoopEndDrops;
 
         private readonly EtgMultiplayerIngressState ingressState = new EtgMultiplayerIngressState();
         private StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch
@@ -221,7 +218,7 @@ namespace EtgMultiplayer
                 // counted here, and one that reached the handler is counted there, so
                 // "delivered but neither accepted nor rejected" can be attributed to
                 // the layer that dropped it.
-                goopChunkDispatchSeen++;
+                goopIngressCounters.NoteChunkDispatch();
                 if (IsClient) HandleGoopChunk(data);
                 return true;
             }

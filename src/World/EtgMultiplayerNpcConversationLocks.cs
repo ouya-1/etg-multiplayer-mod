@@ -41,10 +41,15 @@ namespace EtgMultiplayer
         [ThreadStatic] private static NpcConversationCall npcConversationCall;
         [ThreadStatic] private static NpcConversationLockWrite npcConversationLockWrite;
         partial void TickNpcCoopInteractionLeases(bool reset);
-        private readonly Dictionary<TalkDoerLite, NpcConversationLock> npcConversationLocks =
-            new Dictionary<TalkDoerLite, NpcConversationLock>();
-        private readonly List<NpcConversationLock> npcConversationLockSnapshot = new List<NpcConversationLock>();
-        private bool tickingNpcConversationLocks;
+        private sealed class ConversationLockState
+        {
+            public readonly Dictionary<TalkDoerLite, NpcConversationLock> npcConversationLocks =
+                new Dictionary<TalkDoerLite, NpcConversationLock>();
+            public readonly List<NpcConversationLock> npcConversationLockSnapshot = new List<NpcConversationLock>();
+            public bool tickingNpcConversationLocks;
+        }
+
+        private readonly ConversationLockState conversationLockState = new ConversationLockState();
         private static readonly FieldInfo NpcConversationLowerOverride =
             AccessTools.Field(typeof(GameUIRoot), "ForceLowerPanelsInvisibleOverride");
         private static readonly FieldInfo NpcConversationCoreOverride = AccessTools.Field(typeof(GameUIRoot), "CoreUIHidden");
@@ -97,10 +102,10 @@ namespace EtgMultiplayer
                         && __instance.conversationType == BeginConversation.ConversationType.Normal);
                 if (!locked) return true;
                 NpcConversationLock lease;
-                if (plugin.npcConversationLocks.TryGetValue(npc, out lease) && lease.closed && lease.reassociated
+                if (plugin.conversationLockState.npcConversationLocks.TryGetValue(npc, out lease) && lease.closed && lease.reassociated
                     && lease.inputClean && lease.lowerClean && lease.coreClean && !npc.HasPlayerLocked)
-                    plugin.npcConversationLocks.Remove(npc);
-                if (plugin.npcConversationLocks.TryGetValue(npc, out lease))
+                    plugin.conversationLockState.npcConversationLocks.Remove(npc);
+                if (plugin.conversationLockState.npcConversationLocks.TryGetValue(npc, out lease))
                 {
                     if (!ReferenceEquals(__instance.Fsm, lease.fsm)) return RejectNpcConversationAction(__instance);
                     if (!NpcConversationLockCurrent(lease))
@@ -112,7 +117,7 @@ namespace EtgMultiplayer
                 else
                 {
                     if (npc.HasPlayerLocked) return true;
-                    if (plugin.npcConversationLocks.Count >= 256)
+                    if (plugin.conversationLockState.npcConversationLocks.Count >= 256)
                         throw new InvalidOperationException("NPC conversation lock capacity reached");
                     lease = new NpcConversationLock { plugin = plugin, npc = npc, player = player,
                         ui = ui, fsm = __instance.Fsm, dungeon = GameManager.Instance.Dungeon,
@@ -120,7 +125,7 @@ namespace EtgMultiplayer
                         key = "etgm-npc-conversation-" + Guid.NewGuid().ToString("N") };
                     if (needsAssociation) npc.TalkingPlayer = player;
                     if (!NpcConversationLockCurrent(lease)) return RejectNpcConversationAction(__instance);
-                    plugin.npcConversationLocks.Add(npc, lease);
+                    plugin.conversationLockState.npcConversationLocks.Add(npc, lease);
                 }
                 npcConversationCall = new NpcConversationCall { lease = lease, beginAction = __instance };
                 __state = npcConversationCall;
@@ -159,7 +164,7 @@ namespace EtgMultiplayer
             NpcConversationLock lease;
             if (plugin == null || !plugin.sessionStarted) return true;
             if (npc == null) return action == null || RejectNpcConversationAction(action);
-            if (!plugin.npcConversationLocks.TryGetValue(npc, out lease)) return true;
+            if (!plugin.conversationLockState.npcConversationLocks.TryGetValue(npc, out lease)) return true;
             if (!NpcConversationLockCurrent(lease, true) || (action != null && (!ReferenceEquals(action.Fsm, lease.fsm)
                 || !action.Active || action.Finished || !ReferenceEquals(action.Fsm.ActiveState, action.State))))
             {
@@ -189,7 +194,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             NpcConversationLock lease;
-            if (plugin != null && plugin.npcConversationLocks.TryGetValue(__instance, out lease) && !lease.reassociated)
+            if (plugin != null && plugin.conversationLockState.npcConversationLocks.TryGetValue(__instance, out lease) && !lease.reassociated)
             {
                 PlayerController previous = __instance.TalkingPlayer;
                 lease.reassociated = true;
@@ -206,7 +211,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             NpcConversationLock lease;
-            if (plugin != null && plugin.npcConversationLocks.TryGetValue(__instance, out lease))
+            if (plugin != null && plugin.conversationLockState.npcConversationLocks.TryGetValue(__instance, out lease))
             {
                 NpcConversationLockWrite write = npcConversationLockWrite;
                 npcConversationLockWrite = null;
@@ -302,7 +307,7 @@ namespace EtgMultiplayer
                 if (call.ending || __exception != null || !NpcConversationLockCurrent(call.lease))
                     call.lease.plugin.CloseNpcConversationLock(call.lease);
                 if (call.ending && __exception == null && call.lease.npc != null && call.lease.npc.TalkingPlayer == null)
-                    call.lease.plugin.npcConversationLocks.Remove(call.lease.npc);
+                    call.lease.plugin.conversationLockState.npcConversationLocks.Remove(call.lease.npc);
             }
             catch (Exception e) { call.lease.plugin.ReportNpcInteractionError(e); }
             finally { if (ReferenceEquals(npcConversationCall, call)) npcConversationCall = null; }
@@ -391,7 +396,7 @@ namespace EtgMultiplayer
                 });
             }
             bool hasOtherOwnedLock = false;
-            foreach (NpcConversationLock other in npcConversationLocks.Values)
+            foreach (NpcConversationLock other in conversationLockState.npcConversationLocks.Values)
             {
                 if (!ReferenceEquals(other, lease) && other.ownsNativeLock)
                 {
@@ -442,24 +447,24 @@ namespace EtgMultiplayer
 
         private void TickNpcConversationLocks(bool reset)
         {
-            if (tickingNpcConversationLocks) return;
-            tickingNpcConversationLocks = true;
+            if (conversationLockState.tickingNpcConversationLocks) return;
+            conversationLockState.tickingNpcConversationLocks = true;
             try
             {
                 bool forceRelease = reset || (IsClient && ClientRecoveryBlocked);
                 TickNpcCoopInteractionLeases(forceRelease);
-                npcConversationLockSnapshot.Clear();
-                npcConversationLockSnapshot.AddRange(npcConversationLocks.Values);
-                foreach (NpcConversationLock lease in npcConversationLockSnapshot)
+                conversationLockState.npcConversationLockSnapshot.Clear();
+                conversationLockState.npcConversationLockSnapshot.AddRange(conversationLockState.npcConversationLocks.Values);
+                foreach (NpcConversationLock lease in conversationLockState.npcConversationLockSnapshot)
                 {
                     bool irreversible = NpcConversationLockIrreversiblyEnded(lease, forceRelease);
                     bool invalid = forceRelease || !NpcConversationLockCurrent(lease);
                     if (invalid) CloseNpcConversationLock(lease);
                     if (irreversible || invalid) ReleaseNpcConversationNativeLock(lease, true);
-                    if ((irreversible || invalid) && !object.ReferenceEquals(lease.npc, null)) npcConversationLocks.Remove(lease.npc);
+                    if ((irreversible || invalid) && !object.ReferenceEquals(lease.npc, null)) conversationLockState.npcConversationLocks.Remove(lease.npc);
                 }
             }
-            finally { npcConversationLockSnapshot.Clear(); tickingNpcConversationLocks = false; }
+            finally { conversationLockState.npcConversationLockSnapshot.Clear(); conversationLockState.tickingNpcConversationLocks = false; }
         }
     }
 }

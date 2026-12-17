@@ -1,15 +1,13 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private readonly List<AmmonomiconDeathPageController> deathSummaryKnownPages =
-            new List<AmmonomiconDeathPageController>();
+        private readonly EtgMultiplayerDeathSummaryPagesCore deathSummaryPages =
+            new EtgMultiplayerDeathSummaryPagesCore();
         private bool deathSummaryLifecycleHooked;
-        private bool deathSummaryDiscoverySeeded;
 
         private void RegisterDeathSummaryPage(AmmonomiconDeathPageController page)
         {
@@ -33,16 +31,13 @@ namespace EtgMultiplayer
 
         private void RememberDeathSummaryPage(AmmonomiconDeathPageController page)
         {
-            if (page != null && !deathSummaryKnownPages.Contains(page))
-                deathSummaryKnownPages.Add(page);
+            deathSummaryPages.Remember(page);
         }
 
         private void DiscoverDeathSummaryPages()
         {
             // Seed pages predating hooks once; failed hooks retain legacy discovery.
-            if (deathSummaryDiscoverySeeded && deathSummaryLifecycleHooked) return;
-            deathSummaryDiscoverySeeded = true;
-            deathSummaryScanCount++;
+            if (!deathSummaryPages.BeginDiscovery(deathSummaryLifecycleHooked)) return;
             AmmonomiconDeathPageController[] pages =
                 UnityEngine.Object.FindObjectsOfType<AmmonomiconDeathPageController>();
             for (int i = 0; i < pages.Length; i++) RegisterDeathSummaryPage(pages[i]);
@@ -50,30 +45,11 @@ namespace EtgMultiplayer
 
         private bool SelectDeathSummaryPages()
         {
-            AmmonomiconDeathPageController active = null;
-            for (int i = deathSummaryKnownPages.Count - 1; i >= 0; i--)
-            {
-                AmmonomiconDeathPageController page = deathSummaryKnownPages[i];
-                if (page == null) { deathSummaryKnownPages.RemoveAt(i); continue; }
-                if (active == null && page.gameObject.activeInHierarchy) active = page;
-            }
-            if (active == null) return false;
-            Transform root = active.transform.root;
-            AmmonomiconDeathPageController left = null, right = null;
-            for (int i = 0; i < deathSummaryKnownPages.Count; i++)
-            {
-                AmmonomiconDeathPageController page = deathSummaryKnownPages[i];
-                if (page.transform.root != root) continue;
-                if (page.isRightPage) right = page;
-                else left = page;
-            }
-            // Never mix an old book's numbers with a replacement's equipment.
-            if (left != deathSummaryLeftPage || right != deathSummaryRightPage)
+            AmmonomiconDeathPageController left, right;
+            if (!deathSummaryPages.TryFindPair(out left, out right)) return false;
+            if (left != deathSummaryPages.Left || right != deathSummaryPages.Right)
                 UnbindDeathSummary("page-changed");
-            deathSummaryLeftPage = left;
-            deathSummaryRightPage = right;
-            deathSummaryPage = right != null ? right : left;
-            return deathSummaryPage != null;
+            return deathSummaryPages.Select(left, right);
         }
 
         public static void DeathSummaryLeftPagePostfix()

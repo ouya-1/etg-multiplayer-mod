@@ -50,9 +50,15 @@ namespace EtgMultiplayer
         [ThreadStatic] private static NpcSpawnFrame npcSpawnFrame;
         private readonly Dictionary<PickupObject, NpcRewardOrigin> npcRewardOrigins =
             new Dictionary<PickupObject, NpcRewardOrigin>();
-        private bool npcRewardOriginReady;
-        private int npcRewardOriginGeneration, npcRewardOriginLogs;
-        private long npcRewardOriginSequence;
+        private sealed class RewardOriginTraceState
+        {
+            public bool npcRewardOriginReady;
+            public int npcRewardOriginLogs;
+            public long npcRewardOriginSequence;
+        }
+
+        private readonly RewardOriginTraceState rewardOriginTrace = new RewardOriginTraceState();
+        private int npcRewardOriginGeneration;
 
         private void InstallNpcRewardOriginHooks(Harmony harmony)
         {
@@ -67,7 +73,7 @@ namespace EtgMultiplayer
                 transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcSpawnItemTranspiler"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcSpawnItemFinalizer"));
             harmony.Patch(witch, transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcRewardSiteTranspiler"));
-            npcRewardOriginReady = true;
+            rewardOriginTrace.npcRewardOriginReady = true;
         }
 
         private static MethodInfo FindNpcRewardIterator(Type owner, string factory, bool hasPlayer)
@@ -156,7 +162,7 @@ namespace EtgMultiplayer
             NpcRewardOrigin previous = npcSpawnPending;
             EtgMultiplayerPlugin plugin = Instance;
             NpcRewardOrigin origin = null;
-            if (plugin != null && plugin.npcRewardOriginReady && plugin.sessionStarted)
+            if (plugin != null && plugin.rewardOriginTrace.npcRewardOriginReady && plugin.sessionStarted)
                 try { origin = plugin.CreateNpcRewardOrigin(item, routine); }
                 catch (Exception e) { plugin.ReportNpcInteractionError(e); }
             npcSpawnPending = origin;
@@ -232,7 +238,7 @@ namespace EtgMultiplayer
             PickupObject prefab = requested != null ? requested.GetComponent<PickupObject>() : null;
             NpcRewardOrigin origin = new NpcRewardOrigin { plugin = this, owner = owner,
                 player = site.player != null ? site.player.GetValue(routine) as PlayerController : null,
-                source = site.name, sequence = ++npcRewardOriginSequence, epoch = sessionEpoch,
+                source = site.name, sequence = ++rewardOriginTrace.npcRewardOriginSequence, epoch = sessionEpoch,
                 floor = IsClient ? myFloor : hostFloorCounter, generation = npcRewardOriginGeneration,
                 requestedId = prefab != null ? prefab.PickupObjectId : -1 };
             BindNpcRewardContribution(origin, routine);
@@ -281,8 +287,8 @@ namespace EtgMultiplayer
                 NpcRewardOrigin origin;
                 if (pickup == null || !npcRewardOrigins.TryGetValue(pickup, out origin)
                     || !ReferenceEquals(origin.pickup, pickup) || !NpcRewardOriginCurrent(origin)
-                    || npcRewardOriginLogs >= 16) return;
-                npcRewardOriginLogs++;
+                    || rewardOriginTrace.npcRewardOriginLogs >= 16) return;
+                rewardOriginTrace.npcRewardOriginLogs++;
                 LogBoth("NPC reward origin seq=" + origin.sequence + " source=" + origin.source
                     + " owner=" + (origin.owner != null ? origin.owner.GetInstanceID() : 0)
                     + " player=" + (origin.player != null ? origin.player.GetInstanceID() : 0)

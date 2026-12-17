@@ -25,7 +25,7 @@ namespace EtgMultiplayer
         internal bool IsCustomTeamSettlementCursorActive()
         {
             return SettlementFlowRules.ShouldForceCustomSettlementSystemCursor(
-                settlementVisible, settlementPending, settlementFinalized, deathSummaryPage != null);
+                settlementVisible, settlementPending, settlementFinalized, deathSummaryPages.Page != null);
         }
 
         public static bool TeamSettlementCursorPrefix(GameCursorController __instance)

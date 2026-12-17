@@ -8,7 +8,7 @@ $sourceFiles = @(Get-EtgmSourceFile $src)
 function Source([string]$unit) {
     $hits = $sourceFiles.Where({ $_.Name -ceq "EtgMultiplayer$unit.cs" })
     if ($hits.Count -ne 1) { throw "Expected one source for $unit, found $($hits.Count)" }
-    [IO.File]::ReadAllText($hits[0].FullName)
+    [IO.File]::ReadAllText((Get-TestInputPlainItem $hits[0].FullName).FullName)
 }
 function Slice([string]$text,[string]$start,[string]$end) {
     $a=$text.IndexOf($start,[StringComparison]::Ordinal)
@@ -146,7 +146,8 @@ public class MaskProbe {
     const int PacketSize=24;
     const byte ProtocolRevision=255;
     const ushort NoRemoteGun=0xffff;
-    int remoteGunFooterMisses,secondaryFooterMisses;
+    MaskProbe weaponsState { get { return this; } }
+    long remoteGunFooterMisses,secondaryFooterMisses;
     Dictionary<int,byte> remoteSecondarySamples=new Dictionary<int,byte>();
     ushort FromWireGunId(ushort id){return id;}
     void ObservePrimary(Peer peer,ushort floor){}
@@ -258,7 +259,16 @@ public class MaskProbe {
             var bad=new byte[length];Array.Copy(off,bad,length);
             if(length==PlayerStatePacketSize)bad[WeaponFooterOffset]--;
             Check(RoomFootprintWire.ValidPacket(bad),"valid pose prefix");
+            long primary=remoteGunFooterMisses, secondary=secondaryFooterMisses;
+            if(length==PlayerStatePacketSize)remoteSecondarySamples[p.assignedSlot]=1;
             Feed(p,bad,2);Select(p,0,false);DriveGhostAnimation(p,1,null);
+            if(length==PlayerStatePacketSize)
+                Check(remoteGunFooterMisses==primary+1 && secondaryFooterMisses==secondary+1
+                    && p.remoteGunId==NoRemoteGun && !remoteSecondarySamples.ContainsKey(p.assignedSlot),
+                    "invalid revision drops both guns and clears the secondary sample");
+            else
+                Check(remoteGunFooterMisses==primary && secondaryFooterMisses==secondary,
+                    "missing presentation tail leaves the earlier weapon footer intact");
             Check(p.presOverrideAnimKind>3 && dst.Library==mask && dst.CurrentClip==mask.clips[2]
                 && dst.plays==1 && dst.seeks==0,"incomplete latest pose must hold prior pair");
             Feed(p,off,3);Select(p,.15f,true);DriveGhostAnimation(p,1,null);

@@ -326,14 +326,14 @@ namespace EtgMultiplayer
             }
             bossSilentIntroTailState.hostAdoptedSilentBossRoom = room;
             // Adopt boss music locally if the host isn't already playing it for this room.
-            if (bossMusicPlaying && !string.IsNullOrEmpty(bossMusicTrack) && !hostLocalBossMusicActive
+            if (bossMusicPlaying && !string.IsNullOrEmpty(bossMusicTrack) && !bossLocalPlayback.Active
                 && room.area != null
                 && bossMusicRoomX == room.area.basePosition.x && bossMusicRoomY == room.area.basePosition.y)
             {
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 if (gm != null && gm.DungeonMusicController != null)
                 {
-                    bossMusicApplying = true;
+                    bossLocalPlayback.BeginApply();
                     try
                     {
                         GameObject emitter = gm.gameObject;
@@ -342,14 +342,10 @@ namespace EtgMultiplayer
                             && ownerState != null && ownerState.actor != null)
                             emitter = ownerState.actor.gameObject;
                         gm.DungeonMusicController.SwitchToBossMusic(bossMusicTrack, emitter);
-                        hostLocalBossMusicActive = true;
-                        hostLocalBossMusicRoomX = bossMusicRoomX;
-                        hostLocalBossMusicRoomY = bossMusicRoomY;
-                        hostLocalBossMusicOwnerId = bossMusicOwnerId;
-                        hostLocalBossMusicTrack = bossMusicTrack;
+                        bossLocalPlayback.Capture(bossMusicRoomX, bossMusicRoomY, bossMusicOwnerId, bossMusicTrack);
                     }
                     catch { }
-                    finally { bossMusicApplying = false; }
+                    finally { bossLocalPlayback.EndApply(); }
                 }
             }
         }

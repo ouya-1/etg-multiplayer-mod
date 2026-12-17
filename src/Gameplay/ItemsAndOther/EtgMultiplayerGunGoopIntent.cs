@@ -16,9 +16,14 @@ namespace EtgMultiplayer
         }
 
         private readonly GunGoopWindow[] gunGoopWindows = new GunGoopWindow[MaxPeers + 1];
-        private uint gunGoopSequence;
-        private float nextGunBeam;
-        private readonly List<Vector2> gunGoopPoints = new List<Vector2>(W.GunMaxPoints);
+        private sealed class GunGoopIntentState
+        {
+            public uint gunGoopSequence;
+            public float nextGunBeam;
+            public readonly List<Vector2> gunGoopPoints = new List<Vector2>(W.GunMaxPoints);
+        }
+
+        private readonly GunGoopIntentState gunGoopIntent = new GunGoopIntentState();
 
         // Separate patch type: the friendly-author hooks own their own Harmony state.
         private static class GunGoopScope
@@ -105,7 +110,7 @@ namespace EtgMultiplayer
             if (owner == null || gun.CurrentOwner != owner) return;
             int count = phase == W.GunBeam ? (points == null ? 0 : Math.Min(points.Count, W.GunMaxPoints))
                 : phase == W.GunCollision ? 1 : 2;
-            if (count == 0 || (phase == W.GunBeam && Time.unscaledTime < nextGunBeam)) return;
+            if (count == 0 || (phase == W.GunBeam && Time.unscaledTime < gunGoopIntent.nextGunBeam)) return;
             byte module = 0;
             ushort synergy = 0;
             if (phase != W.GunIgnite)
@@ -123,9 +128,9 @@ namespace EtgMultiplayer
                 }
                 if (module == 16) return;
             }
-            if (phase == W.GunBeam) nextGunBeam = Time.unscaledTime + 0.08f;
-            if (++gunGoopSequence == 0) gunGoopSequence++;
-            byte[] packet = W.GunRequest((ushort)myFloor, localOriginBinding, mySlot, gunGoopSequence,
+            if (phase == W.GunBeam) gunGoopIntent.nextGunBeam = Time.unscaledTime + 0.08f;
+            if (++gunGoopIntent.gunGoopSequence == 0) gunGoopIntent.gunGoopSequence++;
+            byte[] packet = W.GunRequest((ushort)myFloor, localOriginBinding, mySlot, gunGoopIntent.gunGoopSequence,
                 ToWireGunId(EffectiveGunPickupId(gun)), module, synergy, phase, count, ProtocolRevision);
             for (int i = 0; i < count; i++)
             {
@@ -167,16 +172,16 @@ namespace EtgMultiplayer
             if (now - window.since >= 1f) { window.since = now; window.used = 0; }
             if (window.used >= 48 || (ignite && now < window.reload)) return;
             Vector2 center = remote.netPos;
-            gunGoopPoints.Clear();
+            gunGoopIntent.gunGoopPoints.Clear();
             for (int i = 0; i < d[15]; i++)
             {
                 int p = W.GunHeader + i * 8;
                 Vector2 v = new Vector2(W.ReadSingle(d,p), W.ReadSingle(d,p+4));
                 if (!((v - center).sqrMagnitude <= (ignite ? 49f : 1600f))
-                    || (i > 0 && (v - gunGoopPoints[i-1]).sqrMagnitude > 36f)) return;
-                gunGoopPoints.Add(v);
+                    || (i > 0 && (v - gunGoopIntent.gunGoopPoints[i-1]).sqrMagnitude > 36f)) return;
+                gunGoopIntent.gunGoopPoints.Add(v);
             }
-            Vector2 a = gunGoopPoints[0], b = gunGoopPoints[gunGoopPoints.Count - 1];
+            Vector2 a = gunGoopIntent.gunGoopPoints[0], b = gunGoopIntent.gunGoopPoints[gunGoopIntent.gunGoopPoints.Count - 1];
             if (ignite && ((a-center).sqrMagnitude > 16f || Mathf.Abs((b-a).magnitude - 2.5f) > 0.05f)) return;
             window.sequence = seq;
             window.used++;
@@ -188,10 +193,10 @@ namespace EtgMultiplayer
                 else if (phase == W.GunCollision) mod.Manager.TimedAddGoopCircle(a, mod.CollisionSpawnRadius);
                 else
                 {
-                    mod.Manager.AddGoopPoints(gunGoopPoints, mod.InFlightSpawnRadius, center, 1.75f);
+                    mod.Manager.AddGoopPoints(gunGoopIntent.gunGoopPoints, mod.InFlightSpawnRadius, center, 1.75f);
                     if (id == 608)
-                        for (int j = 1; j < gunGoopPoints.Count; j++)
-                            DeadlyDeadlyGoopManager.ElectrifyGoopsLine(gunGoopPoints[j-1], gunGoopPoints[j], 1f);
+                        for (int j = 1; j < gunGoopIntent.gunGoopPoints.Count; j++)
+                            DeadlyDeadlyGoopManager.ElectrifyGoopsLine(gunGoopIntent.gunGoopPoints[j-1], gunGoopIntent.gunGoopPoints[j], 1f);
                 }
             });
         }

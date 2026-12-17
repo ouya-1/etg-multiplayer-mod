@@ -27,9 +27,14 @@ namespace EtgMultiplayer
             internal Action Reset;
         }
 
-        private readonly Dictionary<int, NpcBlocknerBinding> npcBlockners = new Dictionary<int, NpcBlocknerBinding>();
-        private readonly Dictionary<int, NpcBlocknerFrame> npcBlocknerFrames = new Dictionary<int, NpcBlocknerFrame>();
-        private float npcBlocknerScanAt;
+        private sealed class BlocknerState
+        {
+            public readonly Dictionary<int, NpcBlocknerBinding> npcBlockners = new Dictionary<int, NpcBlocknerBinding>();
+            public readonly Dictionary<int, NpcBlocknerFrame> npcBlocknerFrames = new Dictionary<int, NpcBlocknerFrame>();
+            public float npcBlocknerScanAt;
+        }
+
+        private readonly BlocknerState blocknerState = new BlocknerState();
 
         partial void InstallNpcBlocknerHooks(Harmony harmony)
         {
@@ -58,7 +63,7 @@ namespace EtgMultiplayer
             if (room == null) return null;
             int id = NetworkRoomKey(room.area.basePosition);
             NpcBlocknerBinding binding;
-            if (npcBlockners.TryGetValue(id, out binding) && binding.Npc == npc) return binding;
+            if (blocknerState.npcBlockners.TryGetValue(id, out binding) && binding.Npc == npc) return binding;
             if (binding != null) binding.Room.OnDarkSoulsReset -= binding.Reset;
             PlayMakerFSM machine = Array.Find(npc.GetComponents<PlayMakerFSM>(), candidate => candidate.FsmName == "ManfredRival");
             if (machine == null) return null;
@@ -73,7 +78,7 @@ namespace EtgMultiplayer
             };
             room.OnDarkSoulsReset += binding.Reset;
             machine.Fsm.RestartOnEnable = false;
-            npcBlockners[id] = binding;
+            blocknerState.npcBlockners[id] = binding;
             return binding;
         }
 
@@ -211,7 +216,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
-            foreach (NpcBlocknerBinding binding in plugin.npcBlockners.Values)
+            foreach (NpcBlocknerBinding binding in plugin.blocknerState.npcBlockners.Values)
                 if (binding.Npc != null && binding.Npc.HostileObject == __instance)
                 {
                     binding.BossDead = true;
@@ -227,14 +232,14 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient
                 || eventCondition != RoomEventTriggerCondition.ON_ENEMIES_CLEARED) return;
             NpcBlocknerBinding binding;
-            if (plugin.npcBlockners.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out binding)
+            if (plugin.blocknerState.npcBlockners.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out binding)
                 && binding.Phase == NpcBlocknerWire.Combat) binding.RoomCleared = true;
         }
 
         partial void NoteNpcBlocknerReward(GungeonFlags flag)
         {
             if (flag != GungeonFlags.TUTORIAL_KILLED_MANFREDS_RIVAL) return;
-            foreach (NpcBlocknerBinding binding in npcBlockners.Values)
+            foreach (NpcBlocknerBinding binding in blocknerState.npcBlockners.Values)
                 if (binding.Phase == NpcBlocknerWire.Combat && binding.BossDead)
                     binding.Rewarded = true;
         }
@@ -244,7 +249,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.IsClient) return;
             NpcBlocknerBinding binding;
-            if (!plugin.npcBlockners.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out binding)
+            if (!plugin.blocknerState.npcBlockners.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out binding)
                 || binding.Phase != NpcBlocknerWire.Combat || !binding.BossDead || !binding.RoomCleared
                 || binding.Machine.Fsm.ActiveState.Name != "Wait For Fight End") return;
             binding.Machine.Fsm.Event("roomCleared");
@@ -265,7 +270,7 @@ namespace EtgMultiplayer
             NpcBlocknerFrame request = NpcBlocknerWire.Read(packet);
             NpcBlocknerBinding binding;
             Vector2 position;
-            if (!npcBlockners.TryGetValue(request.Id, out binding) || binding.Npc == null) return EnvironmentAckUnknown;
+            if (!blocknerState.npcBlockners.TryGetValue(request.Id, out binding) || binding.Npc == null) return EnvironmentAckUnknown;
             if (!binding.Machine.Fsm.Started || !binding.Machine.Fsm.Active) return EnvironmentAckBusy;
             if (request.Attempt != binding.Attempt) return EnvironmentAckUnknown;
             if (binding.Phase == NpcBlocknerWire.Won || binding.Phase == NpcBlocknerWire.Combat
@@ -287,9 +292,9 @@ namespace EtgMultiplayer
         private void HandleNpcBlocknerState(byte[] packet)
         {
             NpcBlocknerFrame value = NpcBlocknerWire.Read(packet), previous;
-            if (value.Request || (npcBlocknerFrames.TryGetValue(value.Id, out previous)
+            if (value.Request || (blocknerState.npcBlocknerFrames.TryGetValue(value.Id, out previous)
                 && unchecked((int)(value.Sequence - previous.Sequence)) <= 0)) return;
-            npcBlocknerFrames[value.Id] = value;
+            blocknerState.npcBlocknerFrames[value.Id] = value;
         }
 
         private void ApplyNpcBlocknerState(NpcBlocknerBinding binding, NpcBlocknerFrame frame)
@@ -338,12 +343,12 @@ namespace EtgMultiplayer
             if (!sessionStarted || generationAssemblyOpen || currentFloorDescriptor == null
                 || IsHostOrClientLoading() || !FloorAlreadyStandsHere(currentFloorDescriptor)) return;
             if (IsClient) TickEnvironmentRequests(NpcBlocknerWire.EnvironmentKind);
-            if (Time.unscaledTime >= npcBlocknerScanAt)
+            if (Time.unscaledTime >= blocknerState.npcBlocknerScanAt)
             {
-                npcBlocknerScanAt = Time.unscaledTime + 1f;
+                blocknerState.npcBlocknerScanAt = Time.unscaledTime + 1f;
                 foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs) BindNpcBlockner(npc);
             }
-            foreach (NpcBlocknerBinding binding in npcBlockners.Values)
+            foreach (NpcBlocknerBinding binding in blocknerState.npcBlockners.Values)
             {
                 if (binding.Npc == null || !binding.Machine.Fsm.Started || !binding.Machine.Fsm.Active) continue;
                 if (!IsClient)
@@ -354,7 +359,7 @@ namespace EtgMultiplayer
                 if (IsClient)
                 {
                     NpcBlocknerFrame frame;
-                    if (npcBlocknerFrames.TryGetValue(binding.Id, out frame)) ApplyNpcBlocknerState(binding, frame);
+                    if (blocknerState.npcBlocknerFrames.TryGetValue(binding.Id, out frame)) ApplyNpcBlocknerState(binding, frame);
                     if (binding.PendingCommand != 0 && Time.unscaledTime - binding.PendingAt >= EnvironmentRequestTotalTimeout)
                     {
                         binding.PendingCommand = 0;
@@ -375,12 +380,12 @@ namespace EtgMultiplayer
 
         private void ClearNpcBlockner()
         {
-            foreach (NpcBlocknerBinding binding in npcBlockners.Values)
+            foreach (NpcBlocknerBinding binding in blocknerState.npcBlockners.Values)
             {
                 binding.Room.OnDarkSoulsReset -= binding.Reset;
                 if (binding.Machine != null) binding.Machine.Fsm.RestartOnEnable = binding.NativeRestartOnEnable;
             }
-            npcBlockners.Clear(); npcBlocknerFrames.Clear(); npcBlocknerScanAt = 0f;
+            blocknerState.npcBlockners.Clear(); blocknerState.npcBlocknerFrames.Clear(); blocknerState.npcBlocknerScanAt = 0f;
         }
 
         static partial void OnNpcBlocknerObstacleReinitialized(object obstacle);

@@ -13,7 +13,7 @@ namespace UnityEngine
 public class SpeculativeRigidbody { public UnityEngine.Vector2 Velocity; public bool enabled = true; }
 public class tk2dBaseSprite { public void UpdateZDepth() { } }
 public partial class GameManager { public static GameManager Instance = new GameManager(); public bool IsLoadingLevel, IsPaused; }
-public static class Time { public static float timeScale = 1; }
+public static class Time { public static float timeScale = 1; public static int frameCount; }
 
 namespace EtgMultiplayer
 {
@@ -23,20 +23,8 @@ namespace EtgMultiplayer
         private const byte ProtocolRevision = 255;
         private sealed class CoopLife { public bool downed = true; public Guid identity; public int deaths = 1, anchorFloor = 3; }
         private readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
-        private readonly Dictionary<uint, GhostShot> ghostShots = new Dictionary<uint, GhostShot>();
-        private readonly Dictionary<SpeculativeRigidbody, GhostShot> ghostShotBodies = new Dictionary<SpeculativeRigidbody, GhostShot>();
-        private readonly Dictionary<int, GhostShotEmitter> ghostShotEmitters = new Dictionary<int, GhostShotEmitter>();
-        private readonly Dictionary<uint, uint> clientEndedGhostShotSeq = new Dictionary<uint, uint>();
-        private readonly Dictionary<int, uint> clientSlotClearedSeq = new Dictionary<int, uint>();
-        private readonly List<GhostShot> scratchGhostShots = new List<GhostShot>();
-        private readonly List<GhostShotFrame> scratchGhostShotFrames = new List<GhostShotFrame>();
-        private readonly List<GhostShot> scratchGhostShotClear = new List<GhostShot>();
         private readonly List<byte[]> sentPackets = new List<byte[]>();
         private int mySlot;
-        private uint nextGhostShotId, ghostShotSampleSequence, receivedGhostShotSequence;
-        private bool receivedGhostShotSequenceKnown;
-        private float nextLocalGhostShotAt, ghostShotSendTimer;
-        private long ghostShotHits, ghostShotBlocked;
         private int hostFloorCounter = 3, myFloor = 3, visualCreates, physicalCreates;
         private bool hosting = true, IsClient, sessionStarted = true, settlementPending, settlementFinalized, gameOverRequested;
         private Guid ParticipantForSlot(int slot) { return coopLives[slot].identity; }
@@ -49,7 +37,7 @@ namespace EtgMultiplayer
             if (physical) { shot.body = new SpeculativeRigidbody(); physicalCreates++; }
             else visualCreates++;
         }
-        private bool BroadcastWorldPacket(byte[] packet) { sentPackets.Add(packet); return true; }
+        private bool BroadcastWorldPacket(byte[] packet) { sentPackets.Add((byte[])packet.Clone()); return true; }
         private static int checks, failures;
         private static void Check(bool condition, string label)
         {
@@ -72,49 +60,50 @@ namespace EtgMultiplayer
                 var intent = new GhostShotIntent { Episode = 1, RequestSequence = 1, Angle = 35 };
                 byte[] upstream = GhostShotWire.BuildIntent(ProtocolRevision, intent);
                 Check(GhostShotWire.ValidateShape(upstream, ProtocolRevision), "intent wire validates slot " + slot);
-                host.AcceptGhostShotIntent(slot, GhostShotWire.ReadIntent(upstream));
+                host.AcceptGhostShotIntent(slot, GhostShotWire.ReadIntent(upstream), 11u);
+                host.BroadcastGhostShotState();
                 Check(host.physicalCreates == 1 && host.sentPackets.Count == 1, "host emits one physical shot slot " + slot);
                 byte[] state = host.sentPackets[0];
                 Check(GhostShotWire.ValidateShape(state, ProtocolRevision), "host state wire validates slot " + slot);
                 client.HandleGhostShotState(state);
-                Check(client.visualCreates == 1 && client.ghostShots[1].body == null, "client enters visual creation slot " + slot);
-                Check(client.ghostShots[1].frame.X == 12 && client.ghostShots[1].frame.Y == 24
-                    && client.ghostShots[1].frame.Angle == 35, "authority spawn geometry arrives slot " + slot);
+                Check(client.visualCreates == 1 && client.ghostShotState.ghostShots[1].body == null, "client enters visual creation slot " + slot);
+                Check(client.ghostShotState.ghostShots[1].frame.X == 12 && client.ghostShotState.ghostShots[1].frame.Y == 24
+                    && client.ghostShotState.ghostShots[1].frame.Angle == 35, "authority spawn geometry arrives slot " + slot);
                 client.HandleGhostShotState(state);
-                host.AcceptGhostShotIntent(slot, intent);
+                host.AcceptGhostShotIntent(slot, intent, 11u);
                 Check(client.visualCreates == 1 && host.physicalCreates == 1, "duplicate state and intent do not create twice slot " + slot);
-                host.ghostShots[1].frame.X = 18;
-                host.ghostShots[1].frame.Age = .4f;
+                host.ghostShotState.ghostShots[1].frame.X = 18;
+                host.ghostShotState.ghostShots[1].frame.Age = .4f;
                 host.BroadcastGhostShotState();
                 client.HandleGhostShotState(host.sentPackets[1]);
-                Check(client.ghostShots[1].frame.X == 18 && client.ghostShots[1].frame.Age == .4f,
+                Check(client.ghostShotState.ghostShots[1].frame.X == 18 && client.ghostShotState.ghostShots[1].frame.Age == .4f,
                     "subsequent state updates existing view slot " + slot);
-                UnityEngine.GameObject view = client.ghostShots[1].view;
-                host.EndGhostShot(host.ghostShots[1], GhostShotWire.Hit);
+                UnityEngine.GameObject view = client.ghostShotState.ghostShots[1].view;
+                host.EndGhostShot(host.ghostShotState.ghostShots[1], GhostShotWire.Hit);
                 byte[] end = host.sentPackets[2];
                 Check(GhostShotWire.ValidateShape(end, ProtocolRevision), "terminal wire validates slot " + slot);
                 client.HandleGhostShotEnd(end);
-                Check(client.ghostShots.Count == 0 && view.destroyed && !view.active && client.ghostShotHits == 1,
+                Check(client.ghostShotState.ghostShots.Count == 0 && view.destroyed && !view.active && client.ghostShotState.ghostShotHits == 1,
                     "terminal retires view once slot " + slot);
                 client.HandleGhostShotEnd(end);
                 client.HandleGhostShotState(state);
-                Check(client.visualCreates == 1 && client.ghostShotHits == 1, "older state after terminal does not resurrect slot " + slot);
+                Check(client.visualCreates == 1 && client.ghostShotState.ghostShotHits == 1, "older state after terminal does not resurrect slot " + slot);
             }
 
             var batchHost = Peer(false, identity, 1);
             var batchClient = Peer(true, identity, 1);
             for (int shot = 0; shot < 33; shot++)
-                batchHost.AcceptGhostShotIntent(1, new GhostShotIntent { Episode = 1, RequestSequence = (uint)(shot + 1), Angle = 0 });
+                batchHost.AcceptGhostShotIntent(1, new GhostShotIntent { Episode = 1, RequestSequence = (uint)(shot + 1), Angle = 0 }, 11u);
             batchHost.sentPackets.Clear();
             batchHost.BroadcastGhostShotState();
             Check(batchHost.sentPackets.Count == 2, "state spanning maximum records produces two packets");
             batchClient.HandleGhostShotState(batchHost.sentPackets[1]);
             batchClient.HandleGhostShotState(batchHost.sentPackets[0]);
-            Check(batchClient.ghostShots.Count == 33, "same sequence reverse-order chunks create all views");
+            Check(batchClient.ghostShotState.ghostShots.Count == 33, "same sequence reverse-order chunks create all views");
             batchClient.ClearGhostShots(0);
-            Check(batchClient.ghostShots.Count == 33, "clearing another slot keeps its ghost shots");
+            Check(batchClient.ghostShotState.ghostShots.Count == 33, "clearing another slot keeps its ghost shots");
             batchClient.ClearGhostShots(1);
-            Check(batchClient.ghostShots.Count == 0, "clearing emitter slot removes its ghost shots");
+            Check(batchClient.ghostShotState.ghostShots.Count == 0, "clearing emitter slot removes its ghost shots");
 
             var lateLifeClient = Peer(true, identity, 1);
             lateLifeClient.coopLives.Clear();

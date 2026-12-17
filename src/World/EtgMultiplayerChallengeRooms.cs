@@ -55,18 +55,27 @@ namespace EtgMultiplayer
             public int GunCount { get { return Player != null ? Player.inventory.AllGuns.Count : ReportedGunCount; } }
         }
 
-        private readonly Dictionary<RoomHandler, List<ChallengeParticipant>> challengeOccupied =
-            new Dictionary<RoomHandler, List<ChallengeParticipant>>();
-        private readonly Stack<List<ChallengeParticipant>> challengeOccupantLists = new Stack<List<ChallengeParticipant>>();
-        private readonly List<ChallengeRoomGroup> challengeGroupTick = new List<ChallengeRoomGroup>();
+        private sealed class ChallengeRoomCacheState
+        {
+            public readonly Dictionary<RoomHandler, List<ChallengeParticipant>> challengeOccupied =
+                new Dictionary<RoomHandler, List<ChallengeParticipant>>();
+            public readonly Stack<List<ChallengeParticipant>> challengeOccupantLists = new Stack<List<ChallengeParticipant>>();
+            public readonly List<ChallengeRoomGroup> challengeGroupTick = new List<ChallengeRoomGroup>();
+            public uint challengeGeneration;
+            public float challengeProfileTimer;
+            public Dungeon challengeSnapshotDungeon;
+            public bool challengeSnapshotWasActive;
+        }
+
+        private readonly ChallengeRoomCacheState challengeRoomCache = new ChallengeRoomCacheState();
 
         private void AddChallengeOccupant(RoomHandler room, ChallengeParticipant occupant)
         {
             List<ChallengeParticipant> members;
-            if (!challengeOccupied.TryGetValue(room, out members))
+            if (!challengeRoomCache.challengeOccupied.TryGetValue(room, out members))
             {
-                members = challengeOccupantLists.Count == 0 ? new List<ChallengeParticipant>() : challengeOccupantLists.Pop();
-                challengeOccupied.Add(room, members);
+                members = challengeRoomCache.challengeOccupantLists.Count == 0 ? new List<ChallengeParticipant>() : challengeRoomCache.challengeOccupantLists.Pop();
+                challengeRoomCache.challengeOccupied.Add(room, members);
             }
             members.Add(occupant);
         }
@@ -100,12 +109,10 @@ namespace EtgMultiplayer
             new Dictionary<ChallengeManager, ChallengeRoomGroup>();
         private readonly Dictionary<int, ChallengeParticipant> challengeOwnerProfiles = new Dictionary<int, ChallengeParticipant>();
         private readonly Dictionary<object, RoomHandler> challengeBossRooms = new Dictionary<object, RoomHandler>();
-        private uint challengeGeneration;
         private uint challengeSnapshotSequence;
         private uint receivedChallengeSnapshot;
         private uint challengeOwnerSequence;
         private float challengeSnapshotTimer;
-        private float challengeProfileTimer;
 
         private static readonly Type[] RoomChallengeTypes =
         {
@@ -501,16 +508,16 @@ namespace EtgMultiplayer
             GameManager manager = sessionStarted && GameManager.HasInstance ? GameManager.Instance : null;
             if (!sessionStarted || manager == null || manager.IsLoadingLevel || manager.IsFoyer)
             {
-                challengeSnapshotDungeon = null;
-                challengeSnapshotWasActive = false;
+                challengeRoomCache.challengeSnapshotDungeon = null;
+                challengeRoomCache.challengeSnapshotWasActive = false;
                 return;
             }
             Dungeon currentDungeon = manager.Dungeon != null ? manager.Dungeon : null;
-            if (!object.ReferenceEquals(challengeSnapshotDungeon, null)
-                && (challengeSnapshotDungeon == null || !object.ReferenceEquals(challengeSnapshotDungeon, currentDungeon)))
+            if (!object.ReferenceEquals(challengeRoomCache.challengeSnapshotDungeon, null)
+                && (challengeRoomCache.challengeSnapshotDungeon == null || !object.ReferenceEquals(challengeRoomCache.challengeSnapshotDungeon, currentDungeon)))
             {
-                challengeSnapshotDungeon = currentDungeon;
-                challengeSnapshotWasActive = false;
+                challengeRoomCache.challengeSnapshotDungeon = currentDungeon;
+                challengeRoomCache.challengeSnapshotWasActive = false;
                 challengeSnapshotTimer = 0f;
             }
             int mode = CaptureRecoveryChallengeMode();
@@ -521,18 +528,18 @@ namespace EtgMultiplayer
                 return;
             }
             if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0
-                && (IsClient ? localNpcGunslingTarget == null : !challengeSnapshotWasActive)) return;
+                && (IsClient ? localNpcGunslingTarget == null : !challengeRoomCache.challengeSnapshotWasActive)) return;
             if (!CanCreateEnemyDummies()) return;
             try { TickActiveNetworkChallengeRooms(dt, mode); }
             finally
             {
-                challengeGroupTick.Clear();
-                foreach (List<ChallengeParticipant> members in challengeOccupied.Values)
+                challengeRoomCache.challengeGroupTick.Clear();
+                foreach (List<ChallengeParticipant> members in challengeRoomCache.challengeOccupied.Values)
                 {
                     members.Clear();
-                    challengeOccupantLists.Push(members);
+                    challengeRoomCache.challengeOccupantLists.Push(members);
                 }
-                challengeOccupied.Clear();
+                challengeRoomCache.challengeOccupied.Clear();
             }
         }
 
@@ -559,7 +566,7 @@ namespace EtgMultiplayer
             }
             else if (root != null || challengeRoomGroups.Count != 0)
             {
-                Dictionary<RoomHandler, List<ChallengeParticipant>> occupied = challengeOccupied;
+                Dictionary<RoomHandler, List<ChallengeParticipant>> occupied = challengeRoomCache.challengeOccupied;
                 foreach (PlayerController player in manager.AllPlayers)
                     if (IsLivingLocalRoomOccupant(player) && player.CurrentRoom != null)
                         AddChallengeOccupant(player.CurrentRoom,
@@ -575,8 +582,8 @@ namespace EtgMultiplayer
                         ReportedGunCount = profile.ReportedGunCount, ReportedEntryAge = profile.ReportedEntryAge,
                         ReportedAt = profile.ReportedAt });
                 }
-                foreach (ChallengeRoomGroup group in challengeRoomGroups.Values) challengeGroupTick.Add(group);
-                foreach (ChallengeRoomGroup group in challengeGroupTick)
+                foreach (ChallengeRoomGroup group in challengeRoomGroups.Values) challengeRoomCache.challengeGroupTick.Add(group);
+                foreach (ChallengeRoomGroup group in challengeRoomCache.challengeGroupTick)
                 {
                     if (root == null)
                     {
@@ -611,7 +618,7 @@ namespace EtgMultiplayer
                             || BossAssemblyHolding(room.Key)
                             || (root.ChallengeMode == ChallengeModeType.GunslingKingTemporary
                                 && root.GunslingTargetRoom != null && root.GunslingTargetRoom != room.Key)) continue;
-                        ChallengeRoomGroup group = CreateRoomChallengeGroup(room.Key, root, ++challengeGeneration);
+                        ChallengeRoomGroup group = CreateRoomChallengeGroup(room.Key, root, ++challengeRoomCache.challengeGeneration);
                         foreach (ChallengeParticipant member in room.Value) group.Participants.Add(member);
                         int count = 1;
                         GlobalDungeonData.ValidTilesets tileset = manager.Dungeon.tileIndices.tilesetId;
@@ -645,18 +652,18 @@ namespace EtgMultiplayer
             }
             if (!IsClient)
             {
-                if (challengeSnapshotDungeon != manager.Dungeon)
+                if (challengeRoomCache.challengeSnapshotDungeon != manager.Dungeon)
                 {
-                    challengeSnapshotDungeon = manager.Dungeon;
-                    challengeSnapshotWasActive = false;
+                    challengeRoomCache.challengeSnapshotDungeon = manager.Dungeon;
+                    challengeRoomCache.challengeSnapshotWasActive = false;
                     challengeSnapshotTimer = 0f;
                 }
                 if (mode != (int)ChallengeModeType.None)
                 {
-                    challengeSnapshotWasActive = true;
+                    challengeRoomCache.challengeSnapshotWasActive = true;
                     challengeSnapshotTimer = Math.Min(challengeSnapshotTimer, 0.25f);
                 }
-                if (!challengeSnapshotWasActive) return;
+                if (!challengeRoomCache.challengeSnapshotWasActive) return;
                 challengeSnapshotTimer -= dt;
                 if (challengeSnapshotTimer <= 0f)
                 {
@@ -667,13 +674,13 @@ namespace EtgMultiplayer
             }
             if (mode == (int)ChallengeModeType.None && challengeRoomGroups.Count == 0 && localNpcGunslingTarget == null)
             {
-                challengeProfileTimer = 0f;
+                challengeRoomCache.challengeProfileTimer = 0f;
                 return;
             }
-            challengeProfileTimer -= dt;
-            if (challengeProfileTimer <= 0f)
+            challengeRoomCache.challengeProfileTimer -= dt;
+            if (challengeRoomCache.challengeProfileTimer <= 0f)
             {
-                challengeProfileTimer = 0.1f;
+                challengeRoomCache.challengeProfileTimer = 0.1f;
                 PlayerController player = manager.PrimaryPlayer;
                 if (localNpcGunslingTarget != null
                     && !localNpcGunslingTarget.HasActiveEnemies(RoomHandler.ActiveEnemyType.RoomClear))
@@ -687,9 +694,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private Dungeon challengeSnapshotDungeon;
-        private bool challengeSnapshotWasActive;
-
         private void ClearNetworkChallengeRooms()
         {
             ClearNetworkAdrenaline();
@@ -702,13 +706,13 @@ namespace EtgMultiplayer
             challengeWaveSequences.Clear();
             challengeWorldEventSequence = 0;
             challengeOwnerSequence = 0;
-            challengeSnapshotTimer = challengeProfileTimer = 0f;
+            challengeSnapshotTimer = challengeRoomCache.challengeProfileTimer = 0f;
             Dungeon currentDungeon = sessionStarted && GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
-            if (currentDungeon == null || challengeSnapshotDungeon == null
-                || !object.ReferenceEquals(challengeSnapshotDungeon, currentDungeon))
+            if (currentDungeon == null || challengeRoomCache.challengeSnapshotDungeon == null
+                || !object.ReferenceEquals(challengeRoomCache.challengeSnapshotDungeon, currentDungeon))
             {
-                challengeSnapshotDungeon = null;
-                challengeSnapshotWasActive = false;
+                challengeRoomCache.challengeSnapshotDungeon = null;
+                challengeRoomCache.challengeSnapshotWasActive = false;
             }
         }
 

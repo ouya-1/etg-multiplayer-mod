@@ -44,9 +44,24 @@ namespace EtgMultiplayer
 
         private readonly PitSweepState pitSweep = new PitSweepState();
 
-        private uint lastPitSweepEpoch;
-        private int lastPitSweepFloor = -1;
-        private bool pitSweepInProgress;
+        private sealed class PitSweepTransactionState
+        {
+            public uint lastPitSweepEpoch;
+            public int lastPitSweepFloor = -1;
+            public bool pitSweepInProgress;
+            // Reusable sweep scratch buffers (0-GC hot path).
+            public readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>(64);
+            public readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>(64);
+            public readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
+            public readonly HashSet<int> ratCollapseRelocatedRooms = new HashSet<int>();
+            public readonly PendingFloorSweepReport pendingFloorSweepReport = new PendingFloorSweepReport();
+            public int pitSweepCarryoverDeliveredThisFrame;
+            public GameManager pitSweepCarryoverGm;
+            public Func<DeferredRewardEntry, bool> cachedPitSweepCarryoverCallback;
+            public Action<string> cachedPitSweepLogBoth;
+        }
+
+        private readonly PitSweepTransactionState pitSweepTransaction = new PitSweepTransactionState();
 
         private struct PitGuardState
         {
@@ -56,12 +71,6 @@ namespace EtgMultiplayer
             public float noticeUntil;
             public string cachedNoticeText;
         }
-
-        // Reusable sweep scratch buffers (0-GC hot path).
-        private readonly List<NetPickup> scratchSweepPickups = new List<NetPickup>(64);
-        private readonly List<WorldCoin> scratchSweepCoins = new List<WorldCoin>(64);
-        private readonly DeferredRewardLedger pitSweepCarryoverLedger = new DeferredRewardLedger(64);
-        private readonly HashSet<int> ratCollapseRelocatedRooms = new HashSet<int>();
 
         private sealed class PitSweepCarryoverPayload
         {
@@ -99,7 +108,6 @@ namespace EtgMultiplayer
                 highlight1 = highlight2 = cachedTitle = cachedDetail = null;
             }
         }
-        private readonly PendingFloorSweepReport pendingFloorSweepReport = new PendingFloorSweepReport();
 
         private static readonly FieldInfo KeyBulletPickedField =
             HarmonyLib.AccessTools.Field(typeof(KeyBulletPickup), "m_hasBeenPickedUp");
@@ -145,7 +153,7 @@ namespace EtgMultiplayer
 
         private bool IsPitSweepCommitted(uint epoch, int floorGen)
         {
-            return lastPitSweepEpoch == epoch && lastPitSweepFloor == floorGen;
+            return pitSweepTransaction.lastPitSweepEpoch == epoch && pitSweepTransaction.lastPitSweepFloor == floorGen;
         }
 
         private void ResetPitSweepFloorState(bool activateReport)
@@ -161,13 +169,13 @@ namespace EtgMultiplayer
             }
             pitSweep.pitFlightLastHoverAt.Clear();
             pitSweep.localClaimedPickupNetIds.Clear();
-            ratCollapseRelocatedRooms.Clear();
+            pitSweepTransaction.ratCollapseRelocatedRooms.Clear();
             pitSweep.floorLootSummaryDirty = true;
-            if (activateReport && pendingFloorSweepReport.totalItems > 0)
+            if (activateReport && pitSweepTransaction.pendingFloorSweepReport.totalItems > 0)
             {
-                pendingFloorSweepReport.armedForFloor = true;
-                pendingFloorSweepReport.readyAt = 0f;
-                pendingFloorSweepReport.expiresAt = 0f;
+                pitSweepTransaction.pendingFloorSweepReport.armedForFloor = true;
+                pitSweepTransaction.pendingFloorSweepReport.readyAt = 0f;
+                pitSweepTransaction.pendingFloorSweepReport.expiresAt = 0f;
                 BuildSweepReportStrings();
             }
             if (IsClient)
@@ -179,12 +187,12 @@ namespace EtgMultiplayer
 
         private void ClearPitSweepSessionState()
         {
-            lastPitSweepEpoch = 0u;
-            lastPitSweepFloor = -1;
-            pitSweepInProgress = false;
+            pitSweepTransaction.lastPitSweepEpoch = 0u;
+            pitSweepTransaction.lastPitSweepFloor = -1;
+            pitSweepTransaction.pitSweepInProgress = false;
             pitSweep.sweepRoundRobinCursor = 0;
-            pitSweepCarryoverLedger.ClearAll("session-reset", null);
-            pendingFloorSweepReport.Clear();
+            pitSweepTransaction.pitSweepCarryoverLedger.ClearAll("session-reset", null);
+            pitSweepTransaction.pendingFloorSweepReport.Clear();
             pitSweep.clientPitSweepWindowActive = false;
             pitSweep.clientPitSweepWindowUntil = 0f;
             ResetPitSweepFloorState(false);
@@ -427,14 +435,14 @@ namespace EtgMultiplayer
         private void TryCommitPitSweepOnce(uint epoch, int floorGen, FloorDescriptor floor, string targetScene)
         {
             if (IsClient || !hosting || !sessionStarted) return;
-            if (pitSweepInProgress) return;
+            if (pitSweepTransaction.pitSweepInProgress) return;
             if (IsPitSweepCommitted(epoch, floorGen)) return;
             if (!IsFloorTransitionApplicableForPitSweep(floor, targetScene)) return;
 
-            lastPitSweepEpoch = epoch;
-            lastPitSweepFloor = floorGen;
-            pitSweepInProgress = true;
-            pendingFloorSweepReport.Clear();
+            pitSweepTransaction.lastPitSweepEpoch = epoch;
+            pitSweepTransaction.lastPitSweepFloor = floorGen;
+            pitSweepTransaction.pitSweepInProgress = true;
+            pitSweepTransaction.pendingFloorSweepReport.Clear();
             int sweptHost = 0, sweptRemote = 0, carryover = 0, coinsSwept = 0, punchoutFlushed = 0, skipped = 0;
             floorSweepSilentDepth++;
             try
@@ -473,18 +481,18 @@ namespace EtgMultiplayer
                 });
 
                 // 2) Route grounded floor coins through authoritative currency ledgers.
-                scratchSweepCoins.Clear();
+                pitSweepTransaction.scratchSweepCoins.Clear();
                 foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
                 {
                     WorldCoin coin = pair.Value;
                     if (coin == null || coin.phase != CoinPhaseGrounded || coin.floor != floorGen) continue;
                     if (currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
                     if (coin.isMeta) { skipped++; continue; }
-                    scratchSweepCoins.Add(coin);
+                    pitSweepTransaction.scratchSweepCoins.Add(coin);
                 }
-                for (int i = 0; i < scratchSweepCoins.Count; i++)
+                for (int i = 0; i < pitSweepTransaction.scratchSweepCoins.Count; i++)
                 {
-                    WorldCoin coin = scratchSweepCoins[i];
+                    WorldCoin coin = pitSweepTransaction.scratchSweepCoins[i];
                     try
                     {
                         if (coin.phase != CoinPhaseGrounded || currencyState.coinTerminals.IsTerminal(coin.coinId)) continue;
@@ -498,21 +506,21 @@ namespace EtgMultiplayer
                 }
                 if (coinsSwept > 0)
                 {
-                    pendingFloorSweepReport.coins += coinsSwept;
-                    pendingFloorSweepReport.totalItems++;
+                    pitSweepTransaction.pendingFloorSweepReport.coins += coinsSwept;
+                    pitSweepTransaction.pendingFloorSweepReport.totalItems++;
                 }
 
                 // 3) Authoritatively sweep tracked ground pickups.
-                scratchSweepPickups.Clear();
+                pitSweepTransaction.scratchSweepPickups.Clear();
                 foreach (KeyValuePair<int, NetPickup> pair in netPickupsById)
                 {
                     NetPickup entry = pair.Value;
                     if (entry != null && !entry.claimed && entry.pickup != null)
-                        scratchSweepPickups.Add(entry);
+                        pitSweepTransaction.scratchSweepPickups.Add(entry);
                 }
-                for (int i = 0; i < scratchSweepPickups.Count; i++)
+                for (int i = 0; i < pitSweepTransaction.scratchSweepPickups.Count; i++)
                 {
-                    NetPickup entry = scratchSweepPickups[i];
+                    NetPickup entry = pitSweepTransaction.scratchSweepPickups[i];
                     if (entry == null || entry.claimed || entry.pickup == null) continue;
                     try
                     {
@@ -580,9 +588,9 @@ namespace EtgMultiplayer
             finally
             {
                 if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
-                pitSweepInProgress = false;
-                scratchSweepPickups.Clear();
-                scratchSweepCoins.Clear();
+                pitSweepTransaction.pitSweepInProgress = false;
+                pitSweepTransaction.scratchSweepPickups.Clear();
+                pitSweepTransaction.scratchSweepCoins.Clear();
             }
             LogBoth("FLOOR-PIT-SWEEP floor=" + floorGen + " target=" + targetScene
                 + " sweptHost=" + sweptHost + " sweptRemote=" + sweptRemote
@@ -654,7 +662,7 @@ namespace EtgMultiplayer
             if (gm == null || gm.Dungeon == null || gm.Dungeon.data == null) return;
 
             int srcRoomKey = NetworkRoomKey(srcRoom.area.basePosition);
-            if (!ratCollapseRelocatedRooms.Add(srcRoomKey)) return;
+            if (!pitSweepTransaction.ratCollapseRelocatedRooms.Add(srcRoomKey)) return;
 
             IntVector2 bestCell = dstRoom.GetBestRewardLocation(IntVector2.One);
             Vector2 dropPos = bestCell != IntVector2.Zero ? bestCell.ToCenterVector2() : dstRoom.area.UnitCenter;
@@ -663,7 +671,7 @@ namespace EtgMultiplayer
             int punchoutFlushed = 0;
             int skipped = 0;
 
-            scratchSweepPickups.Clear();
+            pitSweepTransaction.scratchSweepPickups.Clear();
             floorSweepSilentDepth++;
             try
             {
@@ -688,12 +696,12 @@ namespace EtgMultiplayer
                     RoomHandler pickupRoom = gm.Dungeon.data.GetAbsoluteRoomFromPosition(
                         pos.ToIntVector2(VectorConversions.Floor));
                     if (!ReferenceEquals(pickupRoom, srcRoom)) continue;
-                    scratchSweepPickups.Add(entry);
+                    pitSweepTransaction.scratchSweepPickups.Add(entry);
                 }
 
-                for (int i = 0; i < scratchSweepPickups.Count; i++)
+                for (int i = 0; i < pitSweepTransaction.scratchSweepPickups.Count; i++)
                 {
-                    NetPickup entry = scratchSweepPickups[i];
+                    NetPickup entry = pitSweepTransaction.scratchSweepPickups[i];
                     if (entry == null || entry.claimed || entry.pickup == null || entry.state == null) continue;
                     PickupState redropState = entry.state.CopyForAcquisition();
                     Guid redropOwner = entry.owner;
@@ -718,7 +726,7 @@ namespace EtgMultiplayer
             finally
             {
                 if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
-                scratchSweepPickups.Clear();
+                pitSweepTransaction.scratchSweepPickups.Clear();
             }
 
             if (relocated > 0 || punchoutFlushed > 0 || skipped > 0)
@@ -1050,7 +1058,7 @@ namespace EtgMultiplayer
                 pickupId = pickupId,
                 displayName = pickup != null && state != null ? pickup.EncounterNameOrDisplayName : ("#" + pickupId)
             };
-            DeferredRewardEntry entry = pitSweepCarryoverLedger.Enqueue(
+            DeferredRewardEntry entry = pitSweepTransaction.pitSweepCarryoverLedger.Enqueue(
                 sourceFloor, DeferredRewardSourceKind.PitSweepCarryover,
                 pickupId, (uint)nextPickupNetId++, 0, null, Time.unscaledTime, payload, null);
             if (entry != null)
@@ -1073,22 +1081,17 @@ namespace EtgMultiplayer
             if (pitSweep.clientPitSweepWindowActive && now >= pitSweep.clientPitSweepWindowUntil)
             {
                 pitSweep.clientPitSweepWindowActive = false;
-                if (pendingFloorSweepReport.totalItems > 0 && !pendingFloorSweepReport.armedForFloor)
+                if (pitSweepTransaction.pendingFloorSweepReport.totalItems > 0 && !pitSweepTransaction.pendingFloorSweepReport.armedForFloor)
                 {
-                    pendingFloorSweepReport.armedForFloor = true;
+                    pitSweepTransaction.pendingFloorSweepReport.armedForFloor = true;
                     BuildSweepReportStrings();
                 }
             }
         }
 
-        private int pitSweepCarryoverDeliveredThisFrame;
-        private GameManager pitSweepCarryoverGm;
-        private Func<DeferredRewardEntry, bool> cachedPitSweepCarryoverCallback;
-        private Action<string> cachedPitSweepLogBoth;
-
         private bool TryDeliverPitSweepCarryoverEntry(DeferredRewardEntry entry)
         {
-            if (pitSweepCarryoverDeliveredThisFrame >= PitSweepDeferredPerFrame) return false;
+            if (pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame >= PitSweepDeferredPerFrame) return false;
             PitSweepCarryoverPayload payload = entry.context as PitSweepCarryoverPayload;
             if (payload == null) return false;
             PickupObject prefab = PickupObjectDatabase.GetById(payload.pickupId);
@@ -1101,11 +1104,11 @@ namespace EtgMultiplayer
             if (IsOrdinarySharedKey(prefab))
             {
                 if (!CreditSharedKeyPickup(nextPickupNetId++, (KeyBulletPickup)prefab)) return false;
-                pitSweepCarryoverDeliveredThisFrame++;
+                pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
                 RecordHostSweepReportItem(prefab);
                 return true;
             }
-            GameManager gm = pitSweepCarryoverGm;
+            GameManager gm = pitSweepTransaction.pitSweepCarryoverGm;
             if (entry.targetParticipantId == participantId)
             {
                 PlayerController hostPlayer = gm != null ? gm.PrimaryPlayer : null;
@@ -1113,7 +1116,7 @@ namespace EtgMultiplayer
                     return false;
                 if (TryAcquireSharedPickup(payload.state, null, hostPlayer))
                 {
-                    pitSweepCarryoverDeliveredThisFrame++;
+                    pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
                     RecordHostSweepReportItem(prefab);
                     LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=0 item=" + payload.pickupId + " floor=" + hostFloorCounter);
                     return true;
@@ -1129,7 +1132,7 @@ namespace EtgMultiplayer
                     Vector2 pos = gm != null && gm.PrimaryPlayer != null ? (Vector2)gm.PrimaryPlayer.CenterPosition : Vector2.zero;
                     if (CommitDirectHostPickup(prefab, (byte)peer.assignedSlot, pos))
                     {
-                        pitSweepCarryoverDeliveredThisFrame++;
+                        pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
                         LogBoth("PIT-SWEEP-CARRYOVER-DELIVER slot=" + peer.assignedSlot + " item=" + payload.pickupId + " floor=" + hostFloorCounter);
                         return true;
                     }
@@ -1142,23 +1145,23 @@ namespace EtgMultiplayer
         private void TickPitSweepCarryover()
         {
             if (IsClient || !hosting || !sessionStarted) return;
-            if (pitSweepCarryoverLedger.PendingCount == 0) return;
+            if (pitSweepTransaction.pitSweepCarryoverLedger.PendingCount == 0) return;
             if (IsHostOrClientLoading() || !LocalVitalsReady()) return;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.IsPaused || gm.IsFoyer) return;
-            if (cachedPitSweepCarryoverCallback == null) cachedPitSweepCarryoverCallback = TryDeliverPitSweepCarryoverEntry;
-            if (cachedPitSweepLogBoth == null) cachedPitSweepLogBoth = LogBoth;
-            pitSweepCarryoverDeliveredThisFrame = 0;
-            pitSweepCarryoverGm = gm;
+            if (pitSweepTransaction.cachedPitSweepCarryoverCallback == null) pitSweepTransaction.cachedPitSweepCarryoverCallback = TryDeliverPitSweepCarryoverEntry;
+            if (pitSweepTransaction.cachedPitSweepLogBoth == null) pitSweepTransaction.cachedPitSweepLogBoth = LogBoth;
+            pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame = 0;
+            pitSweepTransaction.pitSweepCarryoverGm = gm;
             floorSweepSilentDepth++;
             try
             {
-                pitSweepCarryoverLedger.Tick(hostFloorCounter, Time.unscaledTime,
-                    cachedPitSweepCarryoverCallback, cachedPitSweepLogBoth);
+                pitSweepTransaction.pitSweepCarryoverLedger.Tick(hostFloorCounter, Time.unscaledTime,
+                    pitSweepTransaction.cachedPitSweepCarryoverCallback, pitSweepTransaction.cachedPitSweepLogBoth);
             }
             finally
             {
-                pitSweepCarryoverGm = null;
+                pitSweepTransaction.pitSweepCarryoverGm = null;
                 if (floorSweepSilentDepth > 0) floorSweepSilentDepth--;
             }
         }
@@ -1166,24 +1169,24 @@ namespace EtgMultiplayer
         private void RecordHostSweepReportItem(PickupObject pickup)
         {
             if (pickup == null) return;
-            pendingFloorSweepReport.totalItems++;
+            pitSweepTransaction.pendingFloorSweepReport.totalItems++;
             KeyBulletPickup key = pickup as KeyBulletPickup;
             if (key != null)
             {
-                if (key.IsRatKey) pendingFloorSweepReport.ratKeys++;
-                else pendingFloorSweepReport.keys++;
+                if (key.IsRatKey) pitSweepTransaction.pendingFloorSweepReport.ratKeys++;
+                else pitSweepTransaction.pendingFloorSweepReport.keys++;
                 return;
             }
-            if (pickup is SilencerItem) { pendingFloorSweepReport.blanks++; return; }
+            if (pickup is SilencerItem) { pitSweepTransaction.pendingFloorSweepReport.blanks++; return; }
             HealthPickup hp = pickup as HealthPickup;
-            if (hp != null && hp.armorAmount > 0) { pendingFloorSweepReport.armor += hp.armorAmount; return; }
-            if (pickup is AmmoPickup) { pendingFloorSweepReport.ammo++; return; }
-            pendingFloorSweepReport.equipment++;
+            if (hp != null && hp.armorAmount > 0) { pitSweepTransaction.pendingFloorSweepReport.armor += hp.armorAmount; return; }
+            if (pickup is AmmoPickup) { pitSweepTransaction.pendingFloorSweepReport.ammo++; return; }
+            pitSweepTransaction.pendingFloorSweepReport.equipment++;
             string name = pickup.EncounterNameOrDisplayName;
             if (!string.IsNullOrEmpty(name))
             {
-                if (pendingFloorSweepReport.highlight1 == null) pendingFloorSweepReport.highlight1 = name;
-                else if (pendingFloorSweepReport.highlight2 == null) pendingFloorSweepReport.highlight2 = name;
+                if (pitSweepTransaction.pendingFloorSweepReport.highlight1 == null) pitSweepTransaction.pendingFloorSweepReport.highlight1 = name;
+                else if (pitSweepTransaction.pendingFloorSweepReport.highlight2 == null) pitSweepTransaction.pendingFloorSweepReport.highlight2 = name;
             }
         }
 
@@ -1193,35 +1196,35 @@ namespace EtgMultiplayer
             if (!pitSweep.clientPitSweepWindowActive && !IsHostOrClientLoading()) return;
             PickupObject prefab = PickupObjectDatabase.GetById(pickupId);
             if (prefab != null) RecordHostSweepReportItem(prefab);
-            else pendingFloorSweepReport.totalItems++;
-            pendingFloorSweepReport.armedForFloor = true;
+            else pitSweepTransaction.pendingFloorSweepReport.totalItems++;
+            pitSweepTransaction.pendingFloorSweepReport.armedForFloor = true;
             BuildSweepReportStrings();
         }
 
         private void BuildSweepReportStrings()
         {
             pitSweep.sweepTextBuilder.Length = 0;
-            pendingFloorSweepReport.cachedTitle = MenuText(
+            pitSweepTransaction.pendingFloorSweepReport.cachedTitle = MenuText(
                 "Auto-collected items from previous floor",
                 "已自动回收上一层遗留战利品");
-            if (pendingFloorSweepReport.equipment > 0)
+            if (pitSweepTransaction.pendingFloorSweepReport.equipment > 0)
             {
-                pitSweep.sweepTextBuilder.Append(MenuText("Gear x", "装备 x")).Append(pendingFloorSweepReport.equipment);
-                if (!string.IsNullOrEmpty(pendingFloorSweepReport.highlight1))
+                pitSweep.sweepTextBuilder.Append(MenuText("Gear x", "装备 x")).Append(pitSweepTransaction.pendingFloorSweepReport.equipment);
+                if (!string.IsNullOrEmpty(pitSweepTransaction.pendingFloorSweepReport.highlight1))
                 {
-                    pitSweep.sweepTextBuilder.Append(" (").Append(pendingFloorSweepReport.highlight1);
-                    if (!string.IsNullOrEmpty(pendingFloorSweepReport.highlight2))
-                        pitSweep.sweepTextBuilder.Append(", ").Append(pendingFloorSweepReport.highlight2);
+                    pitSweep.sweepTextBuilder.Append(" (").Append(pitSweepTransaction.pendingFloorSweepReport.highlight1);
+                    if (!string.IsNullOrEmpty(pitSweepTransaction.pendingFloorSweepReport.highlight2))
+                        pitSweep.sweepTextBuilder.Append(", ").Append(pitSweepTransaction.pendingFloorSweepReport.highlight2);
                     pitSweep.sweepTextBuilder.Append(')');
                 }
             }
-            AppendSweepCount(pendingFloorSweepReport.ratKeys, "Rat Key x", "老鼠钥匙 x");
-            AppendSweepCount(pendingFloorSweepReport.keys, "Key x", "钥匙 x");
-            AppendSweepCount(pendingFloorSweepReport.blanks, "Blank x", "空响弹 x");
-            AppendSweepCount(pendingFloorSweepReport.armor, "Armor x", "护甲 x");
-            AppendSweepCount(pendingFloorSweepReport.ammo, "Ammo x", "弹药 x");
-            AppendSweepCount(pendingFloorSweepReport.coins, "Shells x", "弹壳 x");
-            pendingFloorSweepReport.cachedDetail = pitSweep.sweepTextBuilder.ToString();
+            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.ratKeys, "Rat Key x", "老鼠钥匙 x");
+            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.keys, "Key x", "钥匙 x");
+            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.blanks, "Blank x", "空响弹 x");
+            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.armor, "Armor x", "护甲 x");
+            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.ammo, "Ammo x", "弹药 x");
+            AppendSweepCount(pitSweepTransaction.pendingFloorSweepReport.coins, "Shells x", "弹壳 x");
+            pitSweepTransaction.pendingFloorSweepReport.cachedDetail = pitSweep.sweepTextBuilder.ToString();
         }
 
         private void AppendSweepCount(int count, string en, string zh)
@@ -1248,25 +1251,25 @@ namespace EtgMultiplayer
                 GUI.Label(new Rect(box.x + 12f, box.y + 8f, box.width - 24f, box.height - 16f), pitSweep.hostPitGuard.cachedNoticeText);
                 GUI.color = prev;
             }
-            if (pendingFloorSweepReport.armedForFloor && pendingFloorSweepReport.totalItems > 0)
+            if (pitSweepTransaction.pendingFloorSweepReport.armedForFloor && pitSweepTransaction.pendingFloorSweepReport.totalItems > 0)
             {
                 if (IsHostOrClientLoading()) return;
                 GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
                 PlayerController player = gm != null ? gm.PrimaryPlayer : null;
                 if (player == null || player.CurrentInputState != PlayerInputState.AllInput) return;
-                if (pendingFloorSweepReport.readyAt <= 0f)
+                if (pitSweepTransaction.pendingFloorSweepReport.readyAt <= 0f)
                 {
-                    pendingFloorSweepReport.readyAt = now + PitSweepReportDelay;
-                    pendingFloorSweepReport.expiresAt = pendingFloorSweepReport.readyAt + PitSweepReportDuration;
+                    pitSweepTransaction.pendingFloorSweepReport.readyAt = now + PitSweepReportDelay;
+                    pitSweepTransaction.pendingFloorSweepReport.expiresAt = pitSweepTransaction.pendingFloorSweepReport.readyAt + PitSweepReportDuration;
                     return;
                 }
-                if (now < pendingFloorSweepReport.readyAt) return;
-                if (now >= pendingFloorSweepReport.expiresAt)
+                if (now < pitSweepTransaction.pendingFloorSweepReport.readyAt) return;
+                if (now >= pitSweepTransaction.pendingFloorSweepReport.expiresAt)
                 {
-                    pendingFloorSweepReport.Clear();
+                    pitSweepTransaction.pendingFloorSweepReport.Clear();
                     return;
                 }
-                float alpha = Mathf.Clamp01((pendingFloorSweepReport.expiresAt - now) / 0.6f);
+                float alpha = Mathf.Clamp01((pitSweepTransaction.pendingFloorSweepReport.expiresAt - now) / 0.6f);
                 float w = Mathf.Min(Screen.width * 0.62f, 600f);
                 float h = 54f;
                 Rect box = new Rect((Screen.width - w) * 0.5f, Screen.height * 0.21f, w, h);
@@ -1274,9 +1277,9 @@ namespace EtgMultiplayer
                 GUI.color = new Color(0.07f, 0.11f, 0.16f, 0.88f * alpha);
                 GUI.Box(box, GUIContent.none);
                 GUI.color = new Color(0.55f, 0.95f, 0.65f, alpha);
-                GUI.Label(new Rect(box.x + 12f, box.y + 6f, box.width - 24f, 20f), pendingFloorSweepReport.cachedTitle ?? "");
+                GUI.Label(new Rect(box.x + 12f, box.y + 6f, box.width - 24f, 20f), pitSweepTransaction.pendingFloorSweepReport.cachedTitle ?? "");
                 GUI.color = new Color(0.95f, 0.95f, 0.95f, alpha);
-                GUI.Label(new Rect(box.x + 12f, box.y + 26f, box.width - 24f, 22f), pendingFloorSweepReport.cachedDetail ?? "");
+                GUI.Label(new Rect(box.x + 12f, box.y + 26f, box.width - 24f, 22f), pitSweepTransaction.pendingFloorSweepReport.cachedDetail ?? "");
                 GUI.color = prev;
             }
         }

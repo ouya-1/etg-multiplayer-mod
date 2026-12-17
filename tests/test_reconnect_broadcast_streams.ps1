@@ -1,16 +1,12 @@
 #requires -Version 7.0
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
-    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$OutputDirectory,
     [ValidateSet('none', 'drop-all', 'host-generation', 'adapter-host')][string]$NegativeControl = 'none'
 )
 $ErrorActionPreference = 'Stop'
 $source = (Resolve-Path -LiteralPath $SourceDirectory).Path
-$output = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
-$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-if ([IO.Path]::GetDirectoryName($output) -ne $tempRoot -or (Test-Path -LiteralPath $output)) {
-    throw 'Output must be a fresh direct TEMP child; existing evidence is never overwritten.'
-}
+. (Join-Path $PSScriptRoot 'test_track_n3_state.ps1')
 function No-Reparse([string]$Path) {
     $cursor = [IO.Path]::GetFullPath($Path)
     while ($cursor) {
@@ -21,21 +17,9 @@ function No-Reparse([string]$Path) {
         $cursor = [IO.Path]::GetDirectoryName($cursor)
     }
 }
-function Write-NewText([string]$Path, [string]$Text) {
-    $stream = [IO.FileStream]::new($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    try {
-        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($Text)
-        $stream.Write($bytes, 0, $bytes.Length)
-    } finally { $stream.Dispose() }
-}
 function Read-Plugin([string]$File) {
-    $path = Join-Path $source $File
-    if ($File -eq 'EtgMultiplayerModReceivePump.cs') {
-        $pump = @(Get-ChildItem -LiteralPath $source -Recurse -File -Force -Filter $File)
-        if ($pump.Count -ne 1) { throw "Expected one $File under $source, found $($pump.Count)" }
-        $path = $pump[0].FullName
-        No-Reparse $path
-    }
+    $path = Resolve-N3Source $source $File
+    No-Reparse $path
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path))
     $errors = @($tree.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
     if ($errors.Count) { throw "Source parse failed: $File $errors" }
@@ -63,11 +47,12 @@ function Read-Member($Type, [string]$Name) {
 $specifications = [ordered]@{
     'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'ResetUnstartedClientForRebind', 'RebindSteamClientForReconnect')
     'EtgMultiplayerMenu.cs' = @('BeginClientConnection', 'ClearPeersAndEnemiesForEntry')
-    'EtgMultiplayerModNetworkHeartbeat.cs' = @('IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer')
+    'EtgMultiplayerModNetworkHeartbeat.cs' = @('connectionState','link','linkError','sinceLastRx','IsClient', 'ParseConnectTarget', 'SetManualPeer', 'ClearManualPeer')
     'EtgMultiplayerModReceivePump.cs' = @('DropDeferredPacketsFrom', 'DeferredDatagram')
     'EtgMultiplayerModEnemyLifecycle.cs' = @('ClearDeathDescriptorResends')
     'EtgMultiplayerMod.cs' = @('MsgLeaveSession', 'NativeLeaveSendCount', 'PacketSize', 'BuildPacket', 'WritePacketHeader')
-    'EtgMultiplayerSession.cs' = @('DiscardConnectionWork', 'ReleaseDrillRoomsOnDisconnect')
+    'EtgMultiplayerSession.cs' = @('ClearRetiredSlotVisuals','DiscardConnectionWork', 'ReleaseDrillRoomsOnDisconnect')
+    'EtgMultiplayerLifecycle.cs' = @('RunCleanupStepIsolated','ClearTransientRevivals','ClearClientLinkEffects','ClearClientLinkPresentation')
     'EtgMultiplayerBlanks.cs' = @('MsgBlankUsed', 'BlankDatagramSize', 'BlankCapabilityRevisionOffset',
         'BlankCapabilityCountOffset', 'BlankCapabilityIdsOffset', 'BlankFlagSilent', 'BlankFlagBreaksWalls',
         'BlankFlagBreaksObjects', 'BlankFlagRelay', 'BlankFlagReflectsBullets', 'BlankAckRejected', 'BlankAckAccepted', 'BlankAckExecuted', 'BlankReasonNone',
@@ -84,16 +69,10 @@ $specifications = [ordered]@{
         'BroadcastBlankRelay', 'BuildBlankDatagram', 'TickBlankRelay', 'TickDeferredBlanks', 'ExecuteClientBlankReplay',
         'ClearBlankTransactions')
     'EtgMultiplayerDeathStream.cs' = @('DeathAckMinInterval', 'DeathAckKeepalive', 'DeathStreamGapGrace',
-        'DeathStreamHoldCapacity', 'deathStreamSeq', 'deathAckBySlot', 'deathRedeliverNextAt', 'nextDeathConsume',
-        'deathStreamHold', 'deathStreamGapSince', 'deathStreamBaselineSince', 'deathStreamMinObservedSeq', 'deathStreamBaselinePacket', 'deathAckDirty', 'deathAckNextSendAt', 'deathAckLastSent',
-        'deathStreamAccepted', 'deathStreamHeld', 'deathStreamAcksSent', 'DeathStreamNamespace', 'NormalizedDeathFloor',
+        'DeathStreamHoldCapacity', 'DeathStreamState', 'deathStreamState', 'DeathStreamNamespace', 'NormalizedDeathFloor',
         'DeathStreamReceiver', 'NextDeathStreamSeq', 'OfferDeathPacketToStream', 'ConsumeDeathHoldInOrder',
         'TickDeathStreamGap', 'SendDeathAckIfDue', 'HandleDeathAckPacket', 'ForgetDeathAckForSlot', 'ClearDeathStreamState')
 }
-No-Reparse $output
-$null = New-Item -ItemType Directory -Path $output
-$owner = (Get-Acl -LiteralPath $output).Owner
-$scratch = [Collections.Generic.List[string]]::new()
 $result = [ordered]@{
     status = 'INCOMPLETE'; issue = 1110; sourceDirectory = $source; negativeControl = $NegativeControl
     compileExit = $null; testExit = $null; checks = 0; failures = @(); executionErrors = @(); cleanup = 'NOT_RUN'
@@ -138,7 +117,7 @@ try {
         }
     }
     . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-    $authority = Get-SessionAuthorityProjection $source
+    $authority = Get-SessionAuthorityProjection (Split-Path -Parent (Resolve-N3Source $source 'EtgMultiplayerSessionAuthorityCore.cs'))
     $declarations.Add($authority.Members)
     # Admission now pins the receiver. Keep the real codec and queue commit path.
     $blank = Read-Plugin 'EtgMultiplayerBlanks.cs'
@@ -184,18 +163,15 @@ try {
         $selected[1].ToString() -ne 'ClearDeathDescriptorResends();') { throw 'Stream cleanup projection no longer matches the product call sites.' }
     $declarations.Add('private void ClearEnemies() { ' + (($selected | ForEach-Object { $_.ToString() }) -join "`n") + ' }')
     $result.projections = @('ClearEnemiesStreamCleanup: original direct ClearBlankTransactions then ClearDeathDescriptorResends calls; other enemy cleanup excluded.')
-    $generated = Join-Path $output 'ReconnectStreamMembers.cs'
-    $exe = Join-Path $output 'ReconnectStreamTests.exe'
-    $scratch.Add($generated); $scratch.Add($exe)
-    $product = "using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.Runtime.InteropServices; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
+    $product = "using System; using System.Collections.Generic; using System.Text; using System.Net; using System.Net.Sockets; using System.Runtime.InteropServices; using UnityEngine;`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" +
         ($declarations -join "`n") + "`n} }`n" + $authority.Core
-    Write-NewText $generated $product
-    $parsed = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($product)
-    $parseErrors = @($parsed.GetDiagnostics() | Where-Object { $_.Severity.ToString() -eq 'Error' })
-    if ($parseErrors.Count) { throw "Generated source parse failed: $parseErrors" }
-    $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     # Only the scratch copies change: seed one real authority, retain every stream assertion.
     $native = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectBroadcastStreamNativeStubs.cs'))
+    $native = $native.Replace('private enum LinkState { Idle, Listening, Connecting, Connected }','')
+    $native = $native.Replace('private float sinceLastRx, helloTimer;', 'private float helloTimer;')
+    $native = $native.Replace('private LinkState link = LinkState.Connected;', '')
+    $native = $native.Replace('private string linkError = "", ipField = "";', 'private string ipField = "";')
+    $native = $native.Replace('void ClearClientDisconnectExtras()', 'void ClearClientDisconnectExtras(string phase)')
     $native = $native.Replace('private bool hosting, sessionStarted = true, recoveryRuntimeEnabled', 'private bool recoveryRuntimeEnabled')
     $native = $native.Replace('private byte mySlot = 1;', '').Replace('private int myFloor = 2, hostFloorCounter = 2;', '')
     $native = $native.Replace('private uint sessionEpoch = 7, currentEnvelopeBinding', 'private uint currentEnvelopeBinding')
@@ -207,7 +183,7 @@ try {
         'BlankEffectOutcome ExecuteHostBlank(PendingBlankReplay pending) { hostExecutions++; throw new NotSupportedException("Host effects are not fixture inputs"); }')
     $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectBroadcastStreamTests.cs'))
     $fixture = $fixture.Replace('new EtgMultiplayerPlugin { hosting = host };',
-        'new EtgMultiplayerPlugin(); plugin.SeedSessionAuthority(host:host, started:true, slot:1, floor:2, hostFloor:2, epoch:7);')
+        'new EtgMultiplayerPlugin(); plugin.connectionState.SetLink(LinkState.Connected); plugin.connectionState.ResetSinceLastRx(); plugin.SeedSessionAuthority(host:host, started:true, slot:1, floor:2, hostFloor:2, epoch:7);')
     $fixture = $fixture.Replace('plugin.mySlot = 0;', 'plugin.SeedSessionAuthority(slot:0);')
     $fixture = $fixture.Replace('mySlot = 1;', 'SeedSessionAuthority(slot:1);').Replace('plugin.myFloor = 3;', 'plugin.SeedSessionAuthority(floor:3);')
     $result.boundary += ' Client setup seeds the accepted stream cuts (Blank 7, Death 10); each host request uses its own admitted envelope binding. Initial stream admission is not exercised.'
@@ -217,26 +193,14 @@ try {
         'plugin.DeathStreamReceiver().SetBase(10); if (!host) plugin.BlankRelayReceiver(0).SetBase(7);')
     $fixture = $fixture.Replace('otherRequest[5] = (byte)other.assignedSlot;',
         'otherRequest[5] = (byte)other.assignedSlot; plugin.currentEnvelopeBinding = other.originBinding;')
-    $stubPath = Join-Path $output 'ReconnectStreamNative.cs'
-    $fixturePath = Join-Path $output 'ReconnectStreamFixture.cs'
-    $scratch.Add($stubPath); $scratch.Add($fixturePath)
-    Write-NewText $stubPath $native
-    Write-NewText $fixturePath $fixture
-    $compiled = @($generated, $stubPath, $fixturePath) +
-        @('EtgMultiplayerProtocol.cs', 'EtgMultiplayerReliableStream.cs', 'EtgMultiplayerDeathStreamWire.cs', 'EtgMultiplayerProjectileWire.cs' |
-            ForEach-Object { Join-Path $source $_ })
-    $arguments = @('/nologo', '/noconfig', '/utf8output', '/codepage:65001', '/langversion:5',
-        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.dll')",
-        "/reference:$(Join-Path (Split-Path -Parent $compiler) 'System.Core.dll')",
-        '/main:ReconnectBroadcastStreamMain', "/out:$exe") + $compiled
-    $result.compiledInputs = $compiled
-    $compileLog = @(& $compiler @arguments 2>&1 | ForEach-Object { [string]$_ })
-    $result.compileExit = $LASTEXITCODE
-    Write-NewText (Join-Path $output 'compile.log') ($compileLog -join "`n")
-    if ($result.compileExit -ne 0) { throw 'Compilation failed; not negative-control evidence.' }
-    $testLog = @(& $exe 2>&1 | ForEach-Object { [string]$_ })
-    $result.testExit = $LASTEXITCODE
-    Write-NewText (Join-Path $output 'tests.log') ($testLog -join "`n")
+    $code = @($product,$native,$fixture)
+    foreach ($name in 'EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerReliableStream.cs','EtgMultiplayerDeathStreamWire.cs','EtgMultiplayerProjectileWire.cs') {
+        $code += [IO.File]::ReadAllText((Resolve-N3Source $source $name))
+    }
+    $run = Invoke-N3Fixture $code 'ReconnectBroadcastStreamMain'
+    $result.compileExit = 0
+    $testLog = $run.Lines
+    $result.testExit = $run.ExitCode
     $testLog | Write-Output
     $result.checks = @($testLog | Where-Object { $_ -match '^(PASS|FAIL) ' }).Count
     $result.failures = @($testLog | Where-Object { $_ -match '^FAIL ' })
@@ -253,10 +217,14 @@ try {
     } else {
         $expected = switch ($NegativeControl) {
             'drop-all' { [ordered]@{
+                # With the seeded prefix, 13 remains held. The lost receiver fails on commit of 12.
+                'blank-pending-retry-udp' = 'Pending Blank 7 was lost or admitted a second time.'
+                'blank-pending-retry-sockets' = 'Pending Blank 7 was lost or admitted a second time.'
+                'host-broadcast-retransmits-survive-client-reconnect' = 'Host retry repeated the client effect or changed broadcast numbering.'
                 'blank-executed-retry-udp' = 'Executed Blank 7 replayed after reconnect.'
                 'blank-executed-retry-sockets' = 'Executed Blank 7 replayed after reconnect.'
-                'death-gap-13-first-udp' = 'Death 13 jumped missing 11 or ACK advanced over the gap.'
-                'death-gap-13-first-sockets' = 'Death 13 jumped missing 11 or ACK advanced over the gap.'
+                'death-gap-13-first-udp' = 'Held Death 12 lost its receiver commit or terminal ACK.'
+                'death-gap-13-first-sockets' = 'Held Death 12 lost its receiver commit or terminal ACK.'
                 'death-gap-11-first-udp' = 'Held Death 12 lost its receiver commit or terminal ACK.'
                 'death-gap-11-first-sockets' = 'Held Death 12 lost its receiver commit or terminal ACK.'
             } }
@@ -279,27 +247,5 @@ try {
 } catch {
     $result.status = 'FAIL'; $result.error = $_.Exception.ToString(); $result.scriptStackTrace = $_.ScriptStackTrace
     throw
-} finally {
-    try {
-        No-Reparse $output
-        if ((Get-Acl -LiteralPath $output).Owner -ne $owner) { throw 'Output owner changed.' }
-        $consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            $_.ProcessId -ne $PID -and (($_.ExecutablePath -and $_.ExecutablePath.StartsWith($output + '\', [StringComparison]::OrdinalIgnoreCase)) -or
-                ($_.CommandLine -and $_.CommandLine.IndexOf($output, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-        })
-        if ($consumers.Count) { throw 'Output has an active consumer.' }
-        foreach ($path in $scratch) {
-            if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($path)) -ne $output) { throw 'Scratch outside output.' }
-            No-Reparse $path
-            if (Test-Path -LiteralPath $path) {
-                if ((Get-Item -LiteralPath $path).PSIsContainer -or (Get-Acl -LiteralPath $path).Owner -ne $owner) { throw 'Scratch owner/type changed.' }
-            }
-        }
-        foreach ($path in $scratch) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -Confirm:$false } }
-        $result.cleanup = 'SCRATCH_REMOVED_LOGS_RETAINED'
-    } catch { $result.cleanup = 'BLOCKED: ' + $_.Exception.Message; throw }
-    finally {
-        Write-NewText (Join-Path $output 'result.json') ($result | ConvertTo-Json -Depth 8)
-        Write-Output "RESULT $output"
-    }
 }
+$result.status

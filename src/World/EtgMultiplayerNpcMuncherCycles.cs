@@ -22,10 +22,15 @@ namespace EtgMultiplayer
         private static FieldInfo npcMuncherRoutineOwner;
         private static readonly FieldInfo NpcMuncherFirst = AccessTools.Field(typeof(GunberMuncherController), "m_first");
         private static readonly FieldInfo NpcMuncherSecond = AccessTools.Field(typeof(GunberMuncherController), "m_second");
-        private readonly Dictionary<GunberMuncherController, NpcMuncherCycle> npcMuncherCycles =
-            new Dictionary<GunberMuncherController, NpcMuncherCycle>();
-        private bool npcMuncherCyclesReady;
-        private int npcMuncherCycleGeneration;
+        private sealed class MuncherCyclesState
+        {
+            public readonly Dictionary<GunberMuncherController, NpcMuncherCycle> npcMuncherCycles =
+                new Dictionary<GunberMuncherController, NpcMuncherCycle>();
+            public bool npcMuncherCyclesReady;
+            public int npcMuncherCycleGeneration;
+        }
+
+        private readonly MuncherCyclesState muncherCycles = new MuncherCyclesState();
 
         partial void InstallNpcMuncherCycleHooks(Harmony harmony)
         {
@@ -57,15 +62,15 @@ namespace EtgMultiplayer
             harmony.Patch(body, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcMuncherCycleMovePrefix"),
                 finalizer: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcMuncherCycleMoveFinalizer"));
             harmony.Patch(dispose, prefix: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "NpcMuncherCycleDispose"));
-            npcMuncherCyclesReady = true;
+            muncherCycles.npcMuncherCyclesReady = true;
         }
 
         private bool NpcMuncherCycleCurrent(NpcMuncherCycle cycle)
         {
             NpcMuncherCycle known;
             return cycle.plugin == this && cycle.owner != null
-                && cycle.generation == npcMuncherCycleGeneration
-                && npcMuncherCycles.TryGetValue(cycle.owner, out known) && ReferenceEquals(known, cycle)
+                && cycle.generation == muncherCycles.npcMuncherCycleGeneration
+                && muncherCycles.npcMuncherCycles.TryGetValue(cycle.owner, out known) && ReferenceEquals(known, cycle)
                 && cycle.payment != null && NpcGunPaymentCurrent(cycle.payment);
         }
 
@@ -87,13 +92,13 @@ namespace EtgMultiplayer
         partial void CanBeginNpcMuncherPayment(GunberMuncherController owner, ref bool allowed)
         {
             allowed = false;
-            if (!npcMuncherCyclesReady || owner.IsProcessing) return;
-            foreach (GunberMuncherController key in new List<GunberMuncherController>(npcMuncherCycles.Keys))
-                if (key == null) npcMuncherCycles.Remove(key);
+            if (!muncherCycles.npcMuncherCyclesReady || owner.IsProcessing) return;
+            foreach (GunberMuncherController key in new List<GunberMuncherController>(muncherCycles.npcMuncherCycles.Keys))
+                if (key == null) muncherCycles.npcMuncherCycles.Remove(key);
             NpcMuncherCycle cycle;
-            if (!npcMuncherCycles.TryGetValue(owner, out cycle))
+            if (!muncherCycles.npcMuncherCycles.TryGetValue(owner, out cycle))
             {
-                allowed = npcMuncherCycles.Count < 256 && !owner.ShouldGiveReward;
+                allowed = muncherCycles.npcMuncherCycles.Count < 256 && !owner.ShouldGiveReward;
                 return;
             }
             if (!NpcMuncherCycleCurrent(cycle) || cycle.failed || cycle.pending || cycle.moving) return;
@@ -108,11 +113,11 @@ namespace EtgMultiplayer
             GunberMuncherController owner = payment.owner as GunberMuncherController;
             if (owner == null) return;
             NpcMuncherCycle cycle;
-            if (!npcMuncherCycles.TryGetValue(owner, out cycle))
+            if (!muncherCycles.npcMuncherCycles.TryGetValue(owner, out cycle))
             {
-                if (npcMuncherCycles.Count >= 256) throw new InvalidOperationException("Muncher cycle capacity reached.");
-                cycle = new NpcMuncherCycle { plugin = this, owner = owner, generation = npcMuncherCycleGeneration };
-                npcMuncherCycles.Add(owner, cycle);
+                if (muncherCycles.npcMuncherCycles.Count >= 256) throw new InvalidOperationException("Muncher cycle capacity reached.");
+                cycle = new NpcMuncherCycle { plugin = this, owner = owner, generation = muncherCycles.npcMuncherCycleGeneration };
+                muncherCycles.npcMuncherCycles.Add(owner, cycle);
             }
             if (!confirmed || !payment.removed || !NpcGunPaymentCurrent(payment) || cycle.pending || cycle.moving)
             {
@@ -129,7 +134,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted) return;
             NpcMuncherCycle cycle;
-            if (__instance == null || !plugin.npcMuncherCycles.TryGetValue(__instance, out cycle)) return;
+            if (__instance == null || !plugin.muncherCycles.npcMuncherCycles.TryGetValue(__instance, out cycle)) return;
             try
             {
                 if (!plugin.NpcMuncherCycleCurrent(cycle) || cycle.failed || cycle.pending
@@ -157,7 +162,7 @@ namespace EtgMultiplayer
             {
                 GunberMuncherController owner = npcMuncherRoutineOwner.GetValue(__instance) as GunberMuncherController;
                 NpcMuncherCycle cycle;
-                if (owner == null || !plugin.npcMuncherCycles.TryGetValue(owner, out cycle)
+                if (owner == null || !plugin.muncherCycles.npcMuncherCycles.TryGetValue(owner, out cycle)
                     || !ReferenceEquals(cycle.routine, __instance) || !cycle.pending) return;
                 if (cycle.failed || cycle.moving || !plugin.NpcMuncherCycleCurrent(cycle))
                 {
@@ -197,7 +202,7 @@ namespace EtgMultiplayer
             {
                 GunberMuncherController owner = npcMuncherRoutineOwner.GetValue(__instance) as GunberMuncherController;
                 NpcMuncherCycle cycle;
-                if (owner != null && plugin.npcMuncherCycles.TryGetValue(owner, out cycle)
+                if (owner != null && plugin.muncherCycles.npcMuncherCycles.TryGetValue(owner, out cycle)
                     && ReferenceEquals(cycle.routine, __instance) && cycle.pending)
                 {
                     cycle.failed = true;
@@ -209,8 +214,8 @@ namespace EtgMultiplayer
 
         partial void ResetNpcMuncherCycles()
         {
-            npcMuncherCycleGeneration++;
-            npcMuncherCycles.Clear();
+            muncherCycles.npcMuncherCycleGeneration++;
+            muncherCycles.npcMuncherCycles.Clear();
         }
     }
 }

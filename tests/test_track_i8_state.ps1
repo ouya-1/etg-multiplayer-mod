@@ -55,6 +55,23 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
         $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     })
     $actual = @($inner.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText })
+    # N4 extracted a second independent holder. Reconstruct the direct I8 count only.
+    if ($name -ceq 'PitSweep') {
+        $n4 = @($plugin[0].Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+            $_.Identifier.ValueText -ceq 'PitSweepTransactionState'
+        })
+        if ($n4.Count -ne 1 -or $direct.Count -ne 2 -or $direct -cnotcontains 'pitSweepTransaction') {
+            throw 'PitSweep N4 holder'
+        }
+        $n4Fields = @($n4[0].Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+            $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
+        })
+        $prior = @($n4Fields.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText })
+        if ($prior.Count -ne 12) { throw 'PitSweep N4 field count' }
+        $direct = @($direct | Where-Object { $_ -cne 'pitSweepTransaction' }) + $prior
+    }
     if (($actual -join ' ') -cne $specs[$i] -or $direct.Count -ne ($before[$i] - $expected.Count + 1)) {
         throw "$name wrong fields or order: $actual / $($direct.Count) direct"
     }

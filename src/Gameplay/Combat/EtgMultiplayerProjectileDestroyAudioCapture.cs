@@ -18,7 +18,14 @@ namespace EtgMultiplayer
             internal int floor;
         }
 
-        private long projectileDestroyAudioCaptured, projectileDestroyAudioSendFailed, projectileDestroyAudioThrottled;
+        private sealed class DestroyAudioCaptureState
+        {
+            public long projectileDestroyAudioCaptured;
+            public long projectileDestroyAudioSendFailed;
+            public long projectileDestroyAudioThrottled;
+        }
+
+        private readonly DestroyAudioCaptureState destroyAudioCapture = new DestroyAudioCaptureState();
         private readonly ProjectileDestroyAudioBurstLimiter projectileDestroyAudioSenderLimiter =
             new ProjectileDestroyAudioBurstLimiter(10);
 
@@ -83,12 +90,12 @@ namespace EtgMultiplayer
                 && !plugin.projectileDestroyAudioSenderLimiter.Allow(
                     ProjectileDestroyAudioBurstLimiter.MonotonicSeconds(), position.x, position.y))
             {
-                plugin.projectileDestroyAudioThrottled++;
+                plugin.destroyAudioCapture.projectileDestroyAudioThrottled++;
                 return playingId;
             }
-            plugin.projectileDestroyAudioCaptured++;
+            plugin.destroyAudioCapture.projectileDestroyAudioCaptured++;
             if (!plugin.BroadcastWorldPacket(ProjectileDestroyAudioWire.Build(capture.projectile.id,
-                position.x, position.y, position.z, ProtocolRevision))) plugin.projectileDestroyAudioSendFailed++;
+                position.x, position.y, position.z, ProtocolRevision))) plugin.destroyAudioCapture.projectileDestroyAudioSendFailed++;
             return playingId;
         }
     }

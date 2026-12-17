@@ -3959,13 +3959,13 @@ namespace EtgMultiplayer
                 + ":ch" + goopBaselineChunksSent + ":pt" + goopBaselinePartsSent + "/" + goopBaselinePartsReceived
                 + ":rc" + goopBaselineChunksReceived + ":ah" + goopBaselineAggregateRejects
                 + ":mc" + goopBaselineMissingChunks
-                + ":hs" + goopChunkHandlerSeen + ":ds" + goopChunkDispatchSeen
+                + ":hs" + goopChunkHandlerSeen + ":ds" + goopIngressCounters.ChunkDispatchSeen
                 + ":pcm" + goopChunkPartCountMismatch + ":pir" + goopChunkPartIndexReject
                 + ":dup" + goopChunkDuplicateParts
                 + ":pd" + goopChunkPumpDeferred + ":bd" + goopChunkBacklogDrops
                 + ":lo" + goopChunkPumpLeftover + "/" + pumpLeftoverPeak + "f" + pumpFramesWithLeftover
                 + ":rb" + receiveBufferBytes
-                + ":uw" + unwrappedGoopChunkDrops + "/" + unwrappedGoopBeginDrops + "/" + unwrappedGoopEndDrops
+                + ":uw" + goopIngressCounters.UnwrappedChunkDrops + "/" + goopIngressCounters.UnwrappedBeginDrops + "/" + goopIngressCounters.UnwrappedEndDrops
                 + "/" + unwrappedWorldDrops
                 + ":iv" + PerfInvalidCount(MsgGoopChunk) + "/" + PerfInvalidCount(MsgWorldEnvelope)
                 + ":rd" + goopChunkReadFromSocket + "->" + goopChunkHandedToPacket

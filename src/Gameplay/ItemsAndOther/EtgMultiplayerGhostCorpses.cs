@@ -23,10 +23,15 @@ namespace EtgMultiplayer
             public bool hasDeathFrame;
         }
 
-        private readonly Dictionary<int, GhostCorpseView> ghostCorpseViews =
-            new Dictionary<int, GhostCorpseView>();
-        private readonly List<int> scratchGhostCorpseLive = new List<int>();
-        private readonly List<int> scratchGhostCorpseStale = new List<int>();
+        private sealed class GhostCorpseState
+        {
+            public readonly Dictionary<int, GhostCorpseView> ghostCorpseViews =
+                new Dictionary<int, GhostCorpseView>();
+            public readonly List<int> scratchGhostCorpseLive = new List<int>();
+            public readonly List<int> scratchGhostCorpseStale = new List<int>();
+        }
+
+        private readonly GhostCorpseState ghostCorpseState = new GhostCorpseState();
         private void TickGhostCorpses()
         {
             if (!sessionStarted || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
@@ -39,7 +44,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             Minimap minimap = Minimap.Instance;
             int floor = IsClient ? myFloor : hostFloorCounter;
-            scratchGhostCorpseLive.Clear();
+            ghostCorpseState.scratchGhostCorpseLive.Clear();
 
             int localSlot = IsClient ? mySlot : 0;
             if (localDowned && gm.PrimaryPlayer != null && (!IsClient || mySlot > 0))
@@ -61,7 +66,7 @@ namespace EtgMultiplayer
                 if (localView != null)
                 {
                     DriveGhostCorpse(localView, minimap);
-                    scratchGhostCorpseLive.Add(localSlot);
+                    ghostCorpseState.scratchGhostCorpseLive.Add(localSlot);
                 }
             }
 
@@ -96,16 +101,16 @@ namespace EtgMultiplayer
                     life.anchor, vitals.hitboxOffset);
                 if (view == null) continue;
                 DriveGhostCorpse(view, minimap);
-                scratchGhostCorpseLive.Add(peer.assignedSlot);
+                ghostCorpseState.scratchGhostCorpseLive.Add(peer.assignedSlot);
             }
 
-            if (ghostCorpseViews.Count != scratchGhostCorpseLive.Count)
+            if (ghostCorpseState.ghostCorpseViews.Count != ghostCorpseState.scratchGhostCorpseLive.Count)
             {
-                scratchGhostCorpseStale.Clear();
-                foreach (KeyValuePair<int, GhostCorpseView> pair in ghostCorpseViews)
-                    if (!scratchGhostCorpseLive.Contains(pair.Key)) scratchGhostCorpseStale.Add(pair.Key);
-                for (int index = 0; index < scratchGhostCorpseStale.Count; index++)
-                    ReleaseGhostCorpse(scratchGhostCorpseStale[index]);
+                ghostCorpseState.scratchGhostCorpseStale.Clear();
+                foreach (KeyValuePair<int, GhostCorpseView> pair in ghostCorpseState.ghostCorpseViews)
+                    if (!ghostCorpseState.scratchGhostCorpseLive.Contains(pair.Key)) ghostCorpseState.scratchGhostCorpseStale.Add(pair.Key);
+                for (int index = 0; index < ghostCorpseState.scratchGhostCorpseStale.Count; index++)
+                    ReleaseGhostCorpse(ghostCorpseState.scratchGhostCorpseStale[index]);
             }
         }
 
@@ -117,7 +122,7 @@ namespace EtgMultiplayer
             tk2dSpriteAnimationFrame frame = clip != null && clip.frames != null && clip.frames.Length > 0
                 ? clip.frames[clip.frames.Length - 1] : null;
             GhostCorpseView view;
-            if (ghostCorpseViews.TryGetValue(slot, out view) && view.corpse != null
+            if (ghostCorpseState.ghostCorpseViews.TryGetValue(slot, out view) && view.corpse != null
                 && view.identity == identity && view.deaths == deaths && view.floor == floor
                 && (view.anchor - anchor).sqrMagnitude <= 0.01f)
             {
@@ -170,7 +175,7 @@ namespace EtgMultiplayer
             view.room = room;
             view.anchor = anchor;
             view.hasDeathFrame = frame != null && frame.spriteCollection != null;
-            ghostCorpseViews[slot] = view;
+            ghostCorpseState.ghostCorpseViews[slot] = view;
             return view;
         }
 
@@ -208,19 +213,19 @@ namespace EtgMultiplayer
         private void ReleaseGhostCorpse(int slot)
         {
             GhostCorpseView view;
-            if (!ghostCorpseViews.TryGetValue(slot, out view)) return;
-            ghostCorpseViews.Remove(slot);
+            if (!ghostCorpseState.ghostCorpseViews.TryGetValue(slot, out view)) return;
+            ghostCorpseState.ghostCorpseViews.Remove(slot);
             if (view.corpse != null) UnityEngine.Object.Destroy(view.corpse);
             ReleaseGhostCorpseMarker(view);
         }
 
         private void ClearGhostCorpses()
         {
-            scratchGhostCorpseStale.Clear();
-            foreach (KeyValuePair<int, GhostCorpseView> kv in ghostCorpseViews)
-                scratchGhostCorpseStale.Add(kv.Key);
-            for (int index = 0; index < scratchGhostCorpseStale.Count; index++)
-                ReleaseGhostCorpse(scratchGhostCorpseStale[index]);
+            ghostCorpseState.scratchGhostCorpseStale.Clear();
+            foreach (KeyValuePair<int, GhostCorpseView> kv in ghostCorpseState.ghostCorpseViews)
+                ghostCorpseState.scratchGhostCorpseStale.Add(kv.Key);
+            for (int index = 0; index < ghostCorpseState.scratchGhostCorpseStale.Count; index++)
+                ReleaseGhostCorpse(ghostCorpseState.scratchGhostCorpseStale[index]);
         }
     }
 }

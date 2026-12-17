@@ -1,9 +1,21 @@
+#requires -Version 7.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
 $src = Join-Path (Split-Path $PSScriptRoot) src
-$wire = Get-Content -Raw (Join-Path $src EtgMultiplayerPlayerPoseBatchWire.cs)
-$s = Get-Content -Raw (Join-Path $src EtgMultiplayerSession.cs)
-$i = $s.IndexOf('private readonly byte[] poseBatchScratch')
-$body = $s.Substring($i, $s.IndexOf('private void ApplyRemotePlayerPacket', $i) - $i)
+$sourceFiles = @(Get-EtgmSourceFile $src)
+function Source([string]$unit) {
+    $hits = $sourceFiles.Where({ $_.Name -ceq "EtgMultiplayer$unit.cs" })
+    if ($hits.Count -ne 1) { throw "Expected one source for $unit, found $($hits.Count)" }
+    [IO.File]::ReadAllText((Get-TestInputPlainItem $hits[0].FullName).FullName)
+}
+$wire = Source PlayerPoseBatchWire
+$s = Source Session
+$start = [regex]::Matches($s, 'private readonly byte\[\] poseBatchScratch\b')
+$end = [regex]::Matches($s, 'private void ApplyRemotePlayerPacket\(')
+if ($start.Count -ne 1 -or $end.Count -ne 1 -or $start[0].Index -ge $end[0].Index) {
+    throw 'Expected one Session pose relay slice.'
+}
+$body = $s.Substring($start[0].Index, $end[0].Index - $start[0].Index)
 # Compile actual queue, fan-out and client code with deterministic offline transport/identity doubles.
 $code = @'
 using System.Collections.Generic;
@@ -14,7 +26,7 @@ namespace EtgMultiplayer {
 static class WireProtocol {
  public const uint Magic=0x4D475445;
  public const int MaxInnerPayload=1164;
- public const byte Revision=255, MsgPlayerPoseBatch=10, ScopeFloor=1;
+ public const byte Revision=255, MsgPlayerPoseBatch=10, ScopeFloor=2;
 }
 public class PoseHarness {
  class Peer {
@@ -22,7 +34,8 @@ public class PoseHarness {
   public bool transportRecoveryPending=false, recoveryRequired=false, contentVerified=true;
  }
  const int MaxPeers=3, PlayerStatePacketSize=96, WorldEnvelopeSize=36, PeerTimeout=8;
- bool hosting=true, IsClient=false, localSessionLeftNatively=false;
+ bool hosting=true, IsClient=false, localSessionLeftNatively=false, sessionStarted=false;
+ int hostFloorCounter=0x1234, worldSends, worldTargets, fallbackSends;
  int manualPeer=99, mySlot=3, poseDropClientNotHost, envelopeOriginRejects, poseDropEnvelope,
      poseDropSlot, poseDropClientOwnSlot, poseDropClientIdentity, applied, sends;
  int[] poseRxBySlot=new int[4];
@@ -37,16 +50,32 @@ public class PoseHarness {
  Pool poseSendBuffer=new Pool();
  static class EnvelopeCodec {
   public static void WriteInto(byte[] b,byte[] a,byte scope,ushort floor,uint epoch,Guid id,uint binding){
+   Check(scope==2 && floor==BitConverter.ToUInt16(a,22));
    Array.Copy(a,0,b,36,a.Length);
   }
  }
  void SendTo(byte[] b,int target){
   sends++;
-  if(b.Length==132){Check(b[41]==1 && target!=1);return;}
+  if(b.Length==132){Check(b[41]==1 && target!=1);fallbackSends++;return;}
+  Check(!sessionStarted);
+  CheckBatch(b,target);
+ }
+ enum SendResult { Sent }
+ SendResult TrySendWorldPacketToPeer(byte[] b,PeerHandle target){
+  Check(sessionStarted);
+  CheckBatch(b,target);
+  worldSends++; worldTargets |= 1<<target;
+  return SendResult.Sent;
+ }
+ void CheckBatch(byte[] b,int target){
   Check(ValidatePlayerPoseBatchPacket(b) && b[6]==2);
+  int slots=0;
   for(int p=8;p<b.Length;p+=102){
    int slot=b[p+11]; Check(slot!=target && slot==b[p+14] && PlayerPoseBatchWire.Origin(b,p)==peers[slot].originBinding);
+   if(sessionStarted)Check(BitConverter.ToUInt16(b,p+PlayerPoseBatchWire.Prefix+22)==hostFloorCounter);
+   slots |= 1<<slot;
   }
+  Check((slots | (1<<target))==14);
  }
  static void Check(bool ok){if(!ok)throw new Exception("pose assertion failed");}
 '@
@@ -74,9 +103,25 @@ $code += $body + @'
    }
    Array.Clear(b,8,4);Check(!ValidatePlayerPoseBatchPacket(b));
   }
-  RelayRemotePose(a[1],1,1,ids[1]);FlushRelayedPlayerPoseBatches();Check(sends==2);sends=0;
+  RelayRemotePose(a[1],1,1,ids[1]);FlushRelayedPlayerPoseBatches();
+  Check(sends==2 && fallbackSends==2 && worldSends==0);sends=0;
+  sessionStarted=true;
+  for(int j=1;j<=3;j++){
+   a[j][22]=0x34; a[j][23]=0x12;
+   RelayRemotePose(a[j],j,j,ids[j]);
+  }
+  FlushRelayedPlayerPoseBatches(); Check(sends==0 && worldSends==3 && worldTargets==14);
+  worldSends=worldTargets=0;
+  for(int j=1;j<=3;j++){
+   a[j][23]=0x13; // Same low byte, wrong floor. Neither route may forward it.
+   RelayRemotePose(a[j],j,j,ids[j]);
+  }
+  FlushRelayedPlayerPoseBatches(); Check(sends==0 && worldSends==0);
+  sessionStarted=false;
   for(int j=1;j<=3;j++){RelayRemotePose(a[j],j,j,ids[j]);Array.Clear(a[j],0,96);}
-  FlushRelayedPlayerPoseBatches(); FlushRelayedPlayerPoseBatches(); Check(sends==3);
+  FlushRelayedPlayerPoseBatches(); FlushRelayedPlayerPoseBatches();
+  Check(sends==3 && fallbackSends==2 && worldSends==0);
+  Console.WriteLine("POSE_BATCH PASS fallback=132 worldBatches=3 wrongFloorSends=0");
   Console.WriteLine("PASS 1..4 origins, sibling isolation, overwrite, fallback. Codec 3->1; host remote relays 6->3; including separate local sends 9->6.");
  }
 }}

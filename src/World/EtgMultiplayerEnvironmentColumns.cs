@@ -32,15 +32,20 @@ namespace EtgMultiplayer
         private static readonly MethodInfo NativeColumnSpawnFlakes =
             AccessTools.Method(typeof(BreakableColumn), "SpawnFlakes");
 
-        private long environmentColumnPublishes;
-        private long environmentColumnReplays;
-        private long environmentColumnReadFailures;
+        private sealed class ColumnStatsState
+        {
+            public long environmentColumnPublishes;
+            public long environmentColumnReplays;
+            public long environmentColumnReadFailures;
+        }
+
+        private readonly ColumnStatsState columnStats = new ColumnStatsState();
 
         private void ClearColumnState()
         {
-            environmentColumnPublishes = 0;
-            environmentColumnReplays = 0;
-            environmentColumnReadFailures = 0;
+            columnStats.environmentColumnPublishes = 0;
+            columnStats.environmentColumnReplays = 0;
+            columnStats.environmentColumnReadFailures = 0;
             environmentState.environmentColumnRegressions = 0;
         }
 
@@ -102,7 +107,7 @@ namespace EtgMultiplayer
             if (column == null || NativeColumnState == null)
             {
                 EtgMultiplayerPlugin plugin = Instance;
-                if (plugin != null) plugin.environmentColumnReadFailures++;
+                if (plugin != null) plugin.columnStats.environmentColumnReadFailures++;
                 return NativeColumnUnknown;
             }
             object raw = NativeColumnState.GetValue(column);
@@ -147,7 +152,7 @@ namespace EtgMultiplayer
             entry.destroyed = state >= NativeColumnDestroyed;
             entry.revision++;
             if (entry.revision == 0) entry.revision = 1;
-            environmentColumnPublishes++;
+            columnStats.environmentColumnPublishes++;
             LogBoth("Environment publish id=" + id + " kind=" + EnvironmentColumn + " status=" + status
                 + " revision=" + entry.revision + " pos=" + entry.position);
             PublishEnvironmentState(entry, status);
@@ -182,7 +187,7 @@ namespace EtgMultiplayer
                     ReplayColumnCrackedVisual(column);
                 else
                     ReplayColumnDestroyed(column);
-                environmentColumnReplays++;
+                columnStats.environmentColumnReplays++;
                 return true;
             }
             catch (Exception error)

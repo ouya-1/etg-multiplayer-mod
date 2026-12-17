@@ -7,37 +7,42 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private int revivalTraversalSamples;
-        private float revivalTraversalNextAt;
-        private float revivalTraversalUntil;
+        private sealed class RevivalTraversalState
+        {
+            public int revivalTraversalSamples;
+            public float revivalTraversalNextAt;
+            public float revivalTraversalUntil;
+        }
+
+        private readonly RevivalTraversalState revivalTraversal = new RevivalTraversalState();
 
         private void BeginRevivalTraversalTrace()
         {
-            revivalTraversalSamples = 20;
-            revivalTraversalNextAt = Time.unscaledTime;
-            revivalTraversalUntil = Time.unscaledTime + 40f;
+            revivalTraversal.revivalTraversalSamples = 20;
+            revivalTraversal.revivalTraversalNextAt = Time.unscaledTime;
+            revivalTraversal.revivalTraversalUntil = Time.unscaledTime + 40f;
         }
 
         private void ClearRevivalTraversalTrace()
         {
-            revivalTraversalSamples = 0;
-            revivalTraversalNextAt = revivalTraversalUntil = 0f;
+            revivalTraversal.revivalTraversalSamples = 0;
+            revivalTraversal.revivalTraversalNextAt = revivalTraversal.revivalTraversalUntil = 0f;
         }
 
         private void TickRevivalTraversalTrace()
         {
-            if (revivalTraversalSamples <= 0) return;
+            if (revivalTraversal.revivalTraversalSamples <= 0) return;
             GameManager gm = GameManager.Instance;
             float now = Time.unscaledTime;
             if (!sessionStarted || localDowned || gm == null || gm.IsLoadingLevel
-                || gm.IsFoyer || now >= revivalTraversalUntil)
+                || gm.IsFoyer || now >= revivalTraversal.revivalTraversalUntil)
             {
                 ClearRevivalTraversalTrace();
                 return;
             }
-            if (now < revivalTraversalNextAt) return;
-            revivalTraversalNextAt = now + 2f;
-            revivalTraversalSamples--;
+            if (now < revivalTraversal.revivalTraversalNextAt) return;
+            revivalTraversal.revivalTraversalNextAt = now + 2f;
+            revivalTraversal.revivalTraversalSamples--;
             // Diagnostics must not interrupt recovery, including during scene teardown.
             try
             {

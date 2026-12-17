@@ -33,8 +33,18 @@ foreach ($row in @(
         $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const'
     })
     $remaining = @($fields.Declaration.Variables).Count
+    # F6 originally retained 13 direct summary fields. M3 moved exactly five of those
+    # to a separate core held in Registry; do not credit those five to F6.
+    $later = 0
+    if ($state -ceq 'DeathSummaryState') {
+        $removed = 'deathSummaryPage','deathSummaryLeftPage','deathSummaryRightPage','deathSummaryBound','deathSummaryScanCount'
+        $later = $removed.Count
+        if ($remaining -ne 8 -or @($fields.Declaration.Variables.Identifier.Text | Where-Object { $_ -cin $removed }).Count) {
+            throw 'M3 summary field split'
+        }
+    }
     $owner = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
-    if ($n -ne $expected -or $remaining -ne ($old - $expected + 1) -or $owner.Count -ne 1 -or
+    if ($n -ne $expected -or ($remaining + $later) -ne ($old - $expected + 1) -or $owner.Count -ne 1 -or
         $owner[0].Modifiers.ToString() -cne 'private readonly' -or
         $owner[0].Declaration.Variables.Count -ne 1 -or
         $owner[0].Declaration.Variables[0].Initializer.Value.ToString() -cne "new $state()") { throw "$state shape" }
@@ -50,9 +60,9 @@ foreach ($row in @(
     }
     $parts.Add($fn.ToString())
     $before += $old
-    $after += $remaining
+    $after += $remaining + $later
     $moved += $n
-    "$state direct $old -> $remaining moved=$n"
+    "$state F6 direct $old -> $($remaining + $later) moved=$n; later reduction=$later current=$remaining"
 }
 if ($before - $after -ne 148 -or $moved -ne 152) { throw 'F6 reduction' }
 

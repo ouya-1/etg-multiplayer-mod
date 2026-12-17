@@ -34,33 +34,41 @@ namespace EtgMultiplayer
         private const float DeathStreamGapGrace = 3f;       // 前缀空洞超时（6 个补发窗口；环 15s 有界）
         private const int DeathStreamHoldCapacity = 512;    // 挂起表硬上限（Receive 的 GapWindow=256 先挡一道）
 
-        // ---- 主机状态 ----
-        // 本层已分配的最后一个流序号（换层归 0；每发一包 ++；seq 0 保留不用）。
-        private uint deathStreamSeq;
-        // 每槽位已回报的 terminal 与该槽位下一次允许补发的时刻。
-        private readonly Dictionary<int, uint> deathAckBySlot = new Dictionary<int, uint>();
-        private readonly Dictionary<int, float> deathRedeliverNextAt = new Dictionary<int, float>();
+        private sealed class DeathStreamState
+        {
+            // ---- 主机状态 ----
+            // 本层已分配的最后一个流序号（换层归 0；每发一包 ++；seq 0 保留不用）。
+            public uint deathStreamSeq;
+            // 每槽位已回报的 terminal 与该槽位下一次允许补发的时刻。
+            public readonly Dictionary<int, uint> deathAckBySlot = new Dictionary<int, uint>();
+            public readonly Dictionary<int, float> deathRedeliverNextAt = new Dictionary<int, float>();
 
-        // ---- 客户端状态 ----
-        // 下一个要按序消费的 seq；新流从 1 开始，重连窗口外的基线单独计时。
-        private ulong nextDeathConsume = 1UL;
-        // 空洞之后整包挂起的载荷（Receive 已按 GapWindow 挡超前，本表天然有界）。
-        private readonly Dictionary<ulong, byte[]> deathStreamHold = new Dictionary<ulong, byte[]>();
-        // 前缀空洞的起始时刻（-1 = 无洞）。
-        private float deathStreamGapSince = -1f;
-        private float deathStreamBaselineSince = -1f;
-        private ulong deathStreamMinObservedSeq;
-        private byte[] deathStreamBaselinePacket;
-        // terminal 是否变过 / 下一次允许发 ACK 的时刻 / 上次真正发出的时刻。
-        private bool deathAckDirty;
-        private float deathAckNextSendAt;
-        private float deathAckLastSent = -9999f;
+            // ---- 客户端状态 ----
+            // 下一个要按序消费的 seq；新流从 1 开始，重连窗口外的基线单独计时。
+            public ulong nextDeathConsume = 1UL;
+            // 空洞之后整包挂起的载荷（Receive 已按 GapWindow 挡超前，本表天然有界）。
+            public readonly Dictionary<ulong, byte[]> deathStreamHold = new Dictionary<ulong, byte[]>();
+            // 前缀空洞的起始时刻（-1 = 无洞）。
+            public float deathStreamGapSince = -1f;
+            public float deathStreamBaselineSince = -1f;
+            public ulong deathStreamMinObservedSeq;
+            public byte[] deathStreamBaselinePacket;
+            // terminal 是否变过 / 下一次允许发 ACK 的时刻 / 上次真正发出的时刻。
+            public bool deathAckDirty;
+            public float deathAckNextSendAt;
+            public float deathAckLastSent = -9999f;
 
-        // ---- 计数（全部有界：计数器进 diag 行，不产生变长日志）----
-        private long deathStreamAccepted, deathStreamDuplicates, deathStreamRefused;
-        private long deathStreamHeld, deathStreamConsumed, deathStreamAbandons;
-        private long deathStreamRedeliveries, deathStreamRedeliverPasses;
-        private long deathStreamAcksSent, deathStreamAcksReceived, deathStreamAckRegressions;
+            // ---- 计数（全部有界：计数器进 diag 行，不产生变长日志）----
+            public long deathStreamAccepted, deathStreamDuplicates, deathStreamRefused;
+            public long deathStreamHeld, deathStreamConsumed, deathStreamAbandons;
+            public long deathStreamRedeliveries, deathStreamRedeliverPasses;
+            public long deathStreamAcksSent, deathStreamAcksReceived, deathStreamAckRegressions;
+
+            // 复用一个 StringBuilder（diag 每帧拼接，不新增每帧分配）。
+            public readonly StringBuilder deathStreamDiagScratch = new StringBuilder(96);
+        }
+
+        private readonly DeathStreamState deathStreamState = new DeathStreamState();
 
         // ---- 命名空间与接收器 ----
 
@@ -85,7 +93,7 @@ namespace EtgMultiplayer
         // 主机：本层下一个流序号。
         private uint NextDeathStreamSeq()
         {
-            return ++deathStreamSeq;
+            return ++deathStreamState.deathStreamSeq;
         }
 
         // ---- 客户端：接收与按序消费 ----
@@ -95,7 +103,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient) return;
             uint seq = DeathStreamWire.ReadStreamSeq(data);
-            if (seq == 0) { deathStreamRefused++; return; }
+            if (seq == 0) { deathStreamState.deathStreamRefused++; return; }
             ReliableTransactionReceiver stream = DeathStreamReceiver();
             TransactionReceiveResult result = stream.Receive(seq,
                 new TransactionKey(CurrentBranchId(), WireProtocol.OriginKey(0u),
@@ -104,52 +112,52 @@ namespace EtgMultiplayer
             if (result.Outcome == ReceiveOutcome.Duplicate)
             {
                 // 补发重投已消费的包 / 同一包重复到达：静默去重（计数可见）。
-                deathStreamDuplicates++;
+                deathStreamState.deathStreamDuplicates++;
                 return;
             }
             if (result.Outcome == ReceiveOutcome.AcceptedInOrder
                 || result.Outcome == ReceiveOutcome.AcceptedOutOfOrder)
             {
-                deathStreamAccepted++;
-                if (deathStreamHold.Count >= DeathStreamHoldCapacity)
+                deathStreamState.deathStreamAccepted++;
+                if (deathStreamState.deathStreamHold.Count >= DeathStreamHoldCapacity)
                 {
                     // 硬上限兜底（理论到不了：GapWindow=256 先拒）——拒新不拒旧。
-                    deathStreamRefused++;
+                    deathStreamState.deathStreamRefused++;
                     return;
                 }
-                deathStreamHold[seq] = data;
-                if (result.Outcome == ReceiveOutcome.AcceptedOutOfOrder) deathStreamHeld++;
+                deathStreamState.deathStreamHold[seq] = data;
+                if (result.Outcome == ReceiveOutcome.AcceptedOutOfOrder) deathStreamState.deathStreamHeld++;
                 ConsumeDeathHoldInOrder(stream);
                 return;
             }
             if (result.Outcome == ReceiveOutcome.NeedBaseline)
             {
-                if (deathStreamBaselineSince < 0f) deathStreamBaselineSince = Time.unscaledTime;
-                if (deathStreamMinObservedSeq == 0UL || seq < deathStreamMinObservedSeq)
+                if (deathStreamState.deathStreamBaselineSince < 0f) deathStreamState.deathStreamBaselineSince = Time.unscaledTime;
+                if (deathStreamState.deathStreamMinObservedSeq == 0UL || seq < deathStreamState.deathStreamMinObservedSeq)
                 {
-                    deathStreamMinObservedSeq = seq;
-                    deathStreamBaselinePacket = data;
+                    deathStreamState.deathStreamMinObservedSeq = seq;
+                    deathStreamState.deathStreamBaselinePacket = data;
                 }
             }
             // NeedBaseline（超前前缀 ≥256）/ Busy / RejectInvalid / ProtocolError / Covered：拒收计数。
             // 超前只在"前缀卡死超过窗口"时出现，gap 超时把前缀推过去之后补发会重投。
-            deathStreamRefused++;
+            deathStreamState.deathStreamRefused++;
         }
 
         // 严格按序消费：游标命中 hold 才执行；执行完 Commit 推进 Receiver 前缀（窗口跟着走）。
         private void ConsumeDeathHoldInOrder(ReliableTransactionReceiver stream)
         {
             byte[] packet;
-            while (deathStreamHold.TryGetValue(nextDeathConsume, out packet))
+            while (deathStreamState.deathStreamHold.TryGetValue(deathStreamState.nextDeathConsume, out packet))
             {
-                deathStreamHold.Remove(nextDeathConsume);
-                stream.Commit(nextDeathConsume, DeathStreamWire.PayloadHash(packet));
+                deathStreamState.deathStreamHold.Remove(deathStreamState.nextDeathConsume);
+                stream.Commit(deathStreamState.nextDeathConsume, DeathStreamWire.PayloadHash(packet));
                 ParseDeathRecords(packet);
-                nextDeathConsume++;
-                deathStreamConsumed++;
-                deathAckDirty = true;
-                deathStreamGapSince = -1f;
-                if (deathStreamBaselineSince >= 0f) deathStreamBaselineSince = Time.unscaledTime;
+                deathStreamState.nextDeathConsume++;
+                deathStreamState.deathStreamConsumed++;
+                deathStreamState.deathAckDirty = true;
+                deathStreamState.deathStreamGapSince = -1f;
+                if (deathStreamState.deathStreamBaselineSince >= 0f) deathStreamState.deathStreamBaselineSince = Time.unscaledTime;
             }
         }
 
@@ -158,56 +166,56 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !sessionStarted)
             {
-                deathStreamGapSince = -1f;
-                deathStreamBaselineSince = -1f;
-                deathStreamMinObservedSeq = 0UL;
-                deathStreamBaselinePacket = null;
+                deathStreamState.deathStreamGapSince = -1f;
+                deathStreamState.deathStreamBaselineSince = -1f;
+                deathStreamState.deathStreamMinObservedSeq = 0UL;
+                deathStreamState.deathStreamBaselinePacket = null;
                 return;
             }
             ReliableTransactionReceiver stream = DeathStreamReceiver();
-            if (stream.TrackedCount == 0 && deathStreamBaselineSince >= 0f
-                && deathStreamMinObservedSeq >= stream.TerminalPrefix + ReliableTransactionReceiver.GapWindow
-                && Time.unscaledTime - deathStreamBaselineSince > DeathStreamGapGrace)
+            if (stream.TrackedCount == 0 && deathStreamState.deathStreamBaselineSince >= 0f
+                && deathStreamState.deathStreamMinObservedSeq >= stream.TerminalPrefix + ReliableTransactionReceiver.GapWindow
+                && Time.unscaledTime - deathStreamState.deathStreamBaselineSince > DeathStreamGapGrace)
             {
-                stream.SetBase(deathStreamMinObservedSeq);
-                nextDeathConsume = stream.TerminalPrefix;
-                deathAckDirty = true;
+                stream.SetBase(deathStreamState.deathStreamMinObservedSeq);
+                deathStreamState.nextDeathConsume = stream.TerminalPrefix;
+                deathStreamState.deathAckDirty = true;
             }
-            if (deathStreamBaselinePacket != null
-                && deathStreamMinObservedSeq < stream.TerminalPrefix + ReliableTransactionReceiver.GapWindow)
+            if (deathStreamState.deathStreamBaselinePacket != null
+                && deathStreamState.deathStreamMinObservedSeq < stream.TerminalPrefix + ReliableTransactionReceiver.GapWindow)
             {
-                byte[] packet = deathStreamBaselinePacket;
-                bool covered = deathStreamMinObservedSeq < stream.TerminalPrefix;
-                deathStreamBaselinePacket = null;
-                deathStreamBaselineSince = -1f;
-                deathStreamMinObservedSeq = 0UL;
+                byte[] packet = deathStreamState.deathStreamBaselinePacket;
+                bool covered = deathStreamState.deathStreamMinObservedSeq < stream.TerminalPrefix;
+                deathStreamState.deathStreamBaselinePacket = null;
+                deathStreamState.deathStreamBaselineSince = -1f;
+                deathStreamState.deathStreamMinObservedSeq = 0UL;
                 if (!covered) OfferDeathPacketToStream(packet);
             }
             bool hole = stream.TrackedCount > 0
                 && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown;
             if (!hole)
             {
-                deathStreamGapSince = -1f;
+                deathStreamState.deathStreamGapSince = -1f;
                 return;
             }
-            if (deathStreamGapSince < 0f)
+            if (deathStreamState.deathStreamGapSince < 0f)
             {
-                deathStreamGapSince = Time.unscaledTime;
+                deathStreamState.deathStreamGapSince = Time.unscaledTime;
                 return;
             }
-            if (Time.unscaledTime - deathStreamGapSince <= DeathStreamGapGrace) return;
+            if (Time.unscaledTime - deathStreamState.deathStreamGapSince <= DeathStreamGapGrace) return;
             int remaining = ReliableTransactionReceiver.GapWindow;
             while (remaining-- > 0 && stream.TrackedCount > 0
                 && stream.StateOfSequence(stream.TerminalPrefix) == TxnState.Unknown
                 && stream.AbandonMissingHead(stream.TerminalPrefix, 1u))
             {
-                deathStreamAbandons++;
+                deathStreamState.deathStreamAbandons++;
                 // 游标与 Receiver 对齐（abandon 后 prefix = 旧 seq + 1），挂起表里越过的包继续按序消费。
-                nextDeathConsume = stream.TerminalPrefix;
-                deathAckDirty = true;
+                deathStreamState.nextDeathConsume = stream.TerminalPrefix;
+                deathStreamState.deathAckDirty = true;
             }
             ConsumeDeathHoldInOrder(stream);
-            deathStreamGapSince = -1f;
+            deathStreamState.deathStreamGapSince = -1f;
         }
 
         // 客户端：水位回报。terminal 变化即发（≥0.1s 节流）；另加 5s keepalive 兜底
@@ -216,16 +224,16 @@ namespace EtgMultiplayer
         {
             if (!IsClient || !HasManualPeer || !sessionStarted) return;
             float now = Time.unscaledTime;
-            if (now < deathAckNextSendAt) return;
-            if (!deathAckDirty && now - deathAckLastSent < DeathAckKeepalive) return;
-            uint terminal = nextDeathConsume > 1UL ? (uint)(nextDeathConsume - 1UL) : 0u;
+            if (now < deathStreamState.deathAckNextSendAt) return;
+            if (!deathStreamState.deathAckDirty && now - deathStreamState.deathAckLastSent < DeathAckKeepalive) return;
+            uint terminal = deathStreamState.nextDeathConsume > 1UL ? (uint)(deathStreamState.nextDeathConsume - 1UL) : 0u;
             // `SendWorldPacket` 是 void：会话闸门挡掉时内部计入 `worldPacketsDroppedNoSession`，
             // 这里照发不误 —— keepalive 兜底，下一拍再来；不会因为一发失败而静默卡死。
             SendWorldPacket(DeathStreamWire.BuildAck(mySlot, terminal), manualPeer);
-            deathAckDirty = false;
-            deathAckLastSent = now;
-            deathAckNextSendAt = now + DeathAckMinInterval;
-            deathStreamAcksSent++;
+            deathStreamState.deathAckDirty = false;
+            deathStreamState.deathAckLastSent = now;
+            deathStreamState.deathAckNextSendAt = now + DeathAckMinInterval;
+            deathStreamState.deathStreamAcksSent++;
         }
 
         // ---- 主机：ACK 接收与定向补发 ----
@@ -238,22 +246,22 @@ namespace EtgMultiplayer
             uint terminal;
             if (!DeathStreamWire.ReadAck(data, ProtocolRevision, out slotInPacket, out terminal))
             {
-                deathStreamRefused++;
+                deathStreamState.deathStreamRefused++;
                 return;
             }
             if (connection == null || connection.assignedSlot <= 0) return;
             int slot = connection.assignedSlot;
             uint existing;
-            if (deathAckBySlot.TryGetValue(slot, out existing))
+            if (deathStreamState.deathAckBySlot.TryGetValue(slot, out existing))
             {
                 if (terminal < existing)
                 {
-                    deathStreamAckRegressions++;
+                    deathStreamState.deathStreamAckRegressions++;
                     terminal = existing;
                 }
             }
-            deathAckBySlot[slot] = terminal;
-            deathStreamAcksReceived++;
+            deathStreamState.deathAckBySlot[slot] = terminal;
+            deathStreamState.deathStreamAcksReceived++;
         }
 
         // 定向补发（由 `DrainDeathDescriptorResends` 调用，见 Mod.cs 的改体注释）：
@@ -266,31 +274,31 @@ namespace EtgMultiplayer
             {
                 if (peer == null || peer.assignedSlot <= 0 || peer.lastRx >= PeerTimeout) continue;
                 float nextAt;
-                if (deathRedeliverNextAt.TryGetValue(peer.assignedSlot, out nextAt) && now < nextAt)
+                if (deathStreamState.deathRedeliverNextAt.TryGetValue(peer.assignedSlot, out nextAt) && now < nextAt)
                     continue;
                 uint terminal;
-                if (!deathAckBySlot.TryGetValue(peer.assignedSlot, out terminal)) terminal = 0u;
+                if (!deathStreamState.deathAckBySlot.TryGetValue(peer.assignedSlot, out terminal)) terminal = 0u;
                 int sent = 0;
                 for (int i = 0; i < recentDeathDescriptors.Count && sent < DeathRedeliverPerPass; i++)
                 {
                     PendingDeathResend entry = recentDeathDescriptors[i];
                     if (entry.packet == null || entry.seq <= terminal) continue;
                     SendWorldPacket(entry.packet, peer.handle);
-                    deathStreamRedeliveries++;
+                    deathStreamState.deathStreamRedeliveries++;
                     // 沿用 diag 的 `:res` 字段（语义改为"按水位补发次数"，字段与行名不动）。
                     deathDescriptorResendsSent++;
                     sent++;
                 }
-                if (sent > 0) deathStreamRedeliverPasses++;
-                deathRedeliverNextAt[peer.assignedSlot] = now + DeathRedeliverInterval;
+                if (sent > 0) deathStreamState.deathStreamRedeliverPasses++;
+                deathStreamState.deathRedeliverNextAt[peer.assignedSlot] = now + DeathRedeliverInterval;
             }
         }
 
         // 断连（`Session.DropConnection`）：该槽位的水位与补发节流作废，重连后从 0 重新报。
         private void ForgetDeathAckForSlot(int slot)
         {
-            deathAckBySlot.Remove(slot);
-            deathRedeliverNextAt.Remove(slot);
+            deathStreamState.deathAckBySlot.Remove(slot);
+            deathStreamState.deathRedeliverNextAt.Remove(slot);
         }
 
         // ---- 换层/重置（由 `ClearDeathDescriptorResends` 调用，`ClearEnemies` 的楼层级清理路径）----
@@ -301,16 +309,16 @@ namespace EtgMultiplayer
             // 新层从序号 1 开始等待首包。
             int dropped = blankStreams.DropWhere(wireSessionId, Guid.Empty, 0, TransactionDomains.Death);
             if (dropped > 0) LogBoth("Death stream namespaces dropped on floor reset: " + dropped);
-            deathStreamSeq = 0;
-            nextDeathConsume = 1UL;
-            deathStreamHold.Clear();
-            deathStreamGapSince = -1f;
-            deathStreamBaselineSince = -1f;
-            deathStreamMinObservedSeq = 0UL;
-            deathStreamBaselinePacket = null;
-            deathAckDirty = false;
-            deathAckBySlot.Clear();
-            deathRedeliverNextAt.Clear();
+            deathStreamState.deathStreamSeq = 0;
+            deathStreamState.nextDeathConsume = 1UL;
+            deathStreamState.deathStreamHold.Clear();
+            deathStreamState.deathStreamGapSince = -1f;
+            deathStreamState.deathStreamBaselineSince = -1f;
+            deathStreamState.deathStreamMinObservedSeq = 0UL;
+            deathStreamState.deathStreamBaselinePacket = null;
+            deathStreamState.deathAckDirty = false;
+            deathStreamState.deathAckBySlot.Clear();
+            deathStreamState.deathRedeliverNextAt.Clear();
             // 环也换层清：补发只对**本层**负责（旧层死亡不进新层，新层实体 id 从 0 重新编号）。
             recentDeathDescriptors.Clear();
         }
@@ -319,18 +327,15 @@ namespace EtgMultiplayer
 
         private string DescribeDeathStream()
         {
-            StringBuilder sb = deathStreamDiagScratch;
+            StringBuilder sb = deathStreamState.deathStreamDiagScratch;
             sb.Length = 0;
             sb.Append("dstrm=");
-            sb.Append(deathStreamConsumed).Append('/').Append(deathStreamHeld)
-              .Append('/').Append(deathStreamDuplicates).Append('/').Append(deathStreamRefused)
-              .Append('/').Append(deathStreamRedeliveries).Append('/').Append(deathStreamAbandons);
-            sb.Append(":dack=").Append(deathStreamAcksSent).Append('/').Append(deathStreamAcksReceived)
-              .Append('/').Append(deathStreamAckRegressions);
+            sb.Append(deathStreamState.deathStreamConsumed).Append('/').Append(deathStreamState.deathStreamHeld)
+              .Append('/').Append(deathStreamState.deathStreamDuplicates).Append('/').Append(deathStreamState.deathStreamRefused)
+              .Append('/').Append(deathStreamState.deathStreamRedeliveries).Append('/').Append(deathStreamState.deathStreamAbandons);
+            sb.Append(":dack=").Append(deathStreamState.deathStreamAcksSent).Append('/').Append(deathStreamState.deathStreamAcksReceived)
+              .Append('/').Append(deathStreamState.deathStreamAckRegressions);
             return sb.ToString();
         }
-
-        // 复用一个 StringBuilder（diag 每帧拼接，不新增每帧分配）。
-        private readonly StringBuilder deathStreamDiagScratch = new StringBuilder(96);
     }
 }

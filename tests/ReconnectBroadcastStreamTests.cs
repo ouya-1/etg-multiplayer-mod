@@ -33,7 +33,7 @@ namespace EtgMultiplayer
             plugin.remotePlayers.Add(peer.assignedSlot, peer);
             plugin.pendingDrillRoomEvents.Add(new object());
             plugin.DeathStreamReceiver().SetBase(10);
-            plugin.nextDeathConsume = 10;
+            plugin.deathStreamState.nextDeathConsume = 10;
             return plugin;
         }
         private byte[] Relay(uint sequence)
@@ -127,12 +127,12 @@ namespace EtgMultiplayer
                 byte[] held = DeathStreamWire.DeathPacketForTest(12, 1);
                 plugin.OfferDeathPacketToStream(held);
                 plugin.TickDeathStreamGap(0);
-                float gapStarted = plugin.deathStreamGapSince;
-                Require(plugin.nextDeathConsume == 11 && plugin.DeathStreamReceiver().TerminalPrefix == 11
-                    && plugin.deathStreamHold.Count == 1, "Initial death gap was not established.");
+                float gapStarted = plugin.deathStreamState.deathStreamGapSince;
+                Require(plugin.deathStreamState.nextDeathConsume == 11 && plugin.DeathStreamReceiver().TerminalPrefix == 11
+                    && plugin.deathStreamState.deathStreamHold.Count == 1, "Initial death gap was not established.");
                 plugin.Reconnect(route);
-                Require(plugin.deathStreamHold.Count == 1 && ReferenceEquals(plugin.deathStreamHold[12], held)
-                    && plugin.nextDeathConsume == 11 && plugin.deathStreamGapSince == gapStarted,
+                Require(plugin.deathStreamState.deathStreamHold.Count == 1 && ReferenceEquals(plugin.deathStreamState.deathStreamHold[12], held)
+                    && plugin.deathStreamState.nextDeathConsume == 11 && plugin.deathStreamState.deathStreamGapSince == gapStarted,
                     "Reconnect discarded the held descriptor, cursor or gap clock.");
                 if (thirteenFirst)
                 {
@@ -140,14 +140,14 @@ namespace EtgMultiplayer
                     int previousAcks = plugin.sent.Count;
                     Time.unscaledTime += 0.2f;
                     plugin.SendDeathAckIfDue();
-                    Require(plugin.sent.Count == previousAcks && plugin.nextDeathConsume == 11 && plugin.deathsApplied.Count == 1
-                        && plugin.deathStreamHold.Count == 2, "Death 13 jumped missing 11 or ACK advanced over the gap.");
+                    Require(plugin.sent.Count == previousAcks && plugin.deathStreamState.nextDeathConsume == 11 && plugin.deathsApplied.Count == 1
+                        && plugin.deathStreamState.deathStreamHold.Count == 2, "Death 13 jumped missing 11 or ACK advanced over the gap.");
                 }
                 plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
                 if (thirteenFirst) ExpectDeaths(plugin, 10, 11, 12, 13);
                 else ExpectDeaths(plugin, 10, 11, 12);
                 uint completed = thirteenFirst ? 13u : 12u;
-                Require(plugin.deathStreamHold.Count == 0 && plugin.nextDeathConsume == completed + 1UL
+                Require(plugin.deathStreamState.deathStreamHold.Count == 0 && plugin.deathStreamState.nextDeathConsume == completed + 1UL
                     && plugin.DeathStreamReceiver().TerminalPrefix == completed + 1UL
                     && plugin.DeathStreamReceiver().StateOfSequence(12) == TxnState.Executed
                     && plugin.SendAndReadDeathAck() == completed,
@@ -167,7 +167,7 @@ namespace EtgMultiplayer
                 plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(12, 1));
                 plugin.BeginBlankFloorNamespace(2, 3); plugin.ClearDeathDescriptorResends(); plugin.myFloor = 3;
                 Require(plugin.blankStreams.Count == 0 && plugin.pendingBlankReplays.Count == 0
-                    && plugin.deathStreamHold.Count == 0 && plugin.nextDeathConsume == 1, "Actual floor cleanup retained old stream work.");
+                    && plugin.deathStreamState.deathStreamHold.Count == 0 && plugin.deathStreamState.nextDeathConsume == 1, "Actual floor cleanup retained old stream work.");
                 plugin.HandleBlankRelay(plugin.Relay(1)); plugin.TickDeferredBlanks();
                 plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(1, 1));
                 Require(plugin.effectCalls == 1 && plugin.SendAndReadDeathAck() == 1, "Fresh floor could not start at one.");
@@ -183,8 +183,8 @@ namespace EtgMultiplayer
                 Require(plugin.prepares == 1 && plugin.peerClears == 1 && !plugin.sessionStarted
                     && plugin.protectedCalls == 0 && plugin.blankStreams.Count == 0
                     && plugin.pendingBlankReplays.Count == 0 && plugin.blankPendingRequests.Count == 0
-                    && plugin.blankRelays.Count == 0 && plugin.deathStreamHold.Count == 0
-                    && plugin.nextDeathConsume == 1 && plugin.recentDeathDescriptors.Count == 0,
+                    && plugin.blankRelays.Count == 0 && plugin.deathStreamState.deathStreamHold.Count == 0
+                    && plugin.deathStreamState.nextDeathConsume == 1 && plugin.recentDeathDescriptors.Count == 0,
                     "New-session entry did not reach the projected real stream cleanup calls.");
             });
             foreach (bool zeroBinding in new[] { false, true })
@@ -220,22 +220,22 @@ namespace EtgMultiplayer
                         && otherPending.connectionGeneration == 4 && otherPending.slot == 2,
                         "Second pending request has the wrong connection identity.");
                     ReliableTransactionReceiver broadcast = plugin.BlankRelayReceiver(0), death = plugin.DeathStreamReceiver();
-                    plugin.deathAckBySlot[1] = 10; plugin.deathRedeliverNextAt[1] = 20;
-                    plugin.deathAckBySlot[2] = 9; plugin.deathRedeliverNextAt[2] = 21;
+                    plugin.deathStreamState.deathAckBySlot[1] = 10; plugin.deathStreamState.deathRedeliverNextAt[1] = 20;
+                    plugin.deathStreamState.deathAckBySlot[2] = 9; plugin.deathStreamState.deathRedeliverNextAt[2] = 21;
                     if (unbound) peer.originBinding = 0;
                     plugin.DiscardConnectionWork(peer);
                     ReliableTransactionReceiver remaining;
                     Require(plugin.blankStreams.TryGet(requestKey, out remaining) == unbound
                         && (!unbound || (ReferenceEquals(remaining, requestReceiver) && remaining.StateOfSequence(1) == TxnState.Accepted))
                         && ReferenceEquals(broadcast, plugin.BlankRelayReceiver(0)) && ReferenceEquals(death, plugin.DeathStreamReceiver())
-                        && !plugin.pendingBlankReplays.Contains(retiredPending) && !plugin.deathAckBySlot.ContainsKey(1)
-                        && !plugin.deathRedeliverNextAt.ContainsKey(1) && plugin.hostExecutions == 0,
+                        && !plugin.pendingBlankReplays.Contains(retiredPending) && !plugin.deathStreamState.deathAckBySlot.ContainsKey(1)
+                        && !plugin.deathStreamState.deathRedeliverNextAt.ContainsKey(1) && plugin.hostExecutions == 0,
                         "Connection cleanup erased broadcasts or retained the bound request work.");
                     Require(plugin.pendingBlankReplays.Count == 1 && ReferenceEquals(otherPending, plugin.pendingBlankReplays[0])
                         && plugin.blankStreams.TryGet(otherKey, out remaining) && ReferenceEquals(otherReceiver, remaining)
                         && remaining.StateOfSequence(1) == TxnState.Accepted && remaining.TrackedCount == 1
-                        && plugin.deathAckBySlot.ContainsKey(2) && plugin.deathAckBySlot[2] == 9
-                        && plugin.deathRedeliverNextAt.ContainsKey(2) && plugin.deathRedeliverNextAt[2] == 21
+                        && plugin.deathStreamState.deathAckBySlot.ContainsKey(2) && plugin.deathStreamState.deathAckBySlot[2] == 9
+                        && plugin.deathStreamState.deathRedeliverNextAt.ContainsKey(2) && plugin.deathStreamState.deathRedeliverNextAt[2] == 21
                         && other.originBinding == 82 && other.connectionGeneration == 4
                         && other.blankLedger.clears == 0 && other.environmentLedger.clears == 0
                         && plugin.peers.ContainsKey(other.handle) && ReferenceEquals(plugin.peers[other.handle], other)
@@ -283,8 +283,8 @@ namespace EtgMultiplayer
                 byte[] packet = client.sent[0].packet; packet[5] = 3;
                 host.HandleDeathAckPacket(packet, peer);
                 host.HandleDeathAckPacket(DeathStreamWire.BuildAck(3, 9), peer);
-                Require(host.deathAckBySlot[1] == 10 && !host.deathAckBySlot.ContainsKey(3)
-                    && host.deathStreamAckRegressions == 1, "Host ACK accepted a lower cursor or forged slot.");
+                Require(host.deathStreamState.deathAckBySlot[1] == 10 && !host.deathStreamState.deathAckBySlot.ContainsKey(3)
+                    && host.deathStreamState.deathStreamAckRegressions == 1, "Host ACK accepted a lower cursor or forged slot.");
             });
             Case("sockets-reject-wrong-host-without-reset", delegate {
                 EtgMultiplayerPlugin plugin = Scene(); plugin.activeTransportKind = TransportKind.Steam;
@@ -306,14 +306,14 @@ namespace EtgMultiplayer
                 ReliableTransactionReceiver blank = plugin.BlankRelayReceiver(0), death = plugin.DeathStreamReceiver();
                 Require(plugin.pendingBlankReplays.Count == 1 && blank.StateOfSequence(7) == TxnState.Executed
                     && blank.StateOfSequence(8) == TxnState.Accepted && death.StateOfSequence(10) == TxnState.Executed
-                    && death.StateOfSequence(12) == TxnState.Accepted && plugin.nextDeathConsume == 11,
+                    && death.StateOfSequence(12) == TxnState.Accepted && plugin.deathStreamState.nextDeathConsume == 11,
                     "Adapter refusal setup did not establish real pending and executed streams.");
                 PendingBlankReplay pending = plugin.pendingBlankReplays[0];
                 Peer originalPeer = plugin.peers[plugin.manualPeer];
                 PeerHandle manual = plugin.manualPeer, bound = plugin.steamSocketsBoundPeer;
                 Guid attempt = plugin.admissionAttemptId, wire = plugin.wireSessionId, branch = plugin.runBranchId;
                 object handshake = plugin.clientRecoveryHandshake, drill = plugin.pendingDrillRoomEvents[0];
-                float gap = plugin.deathStreamGapSince, nextAck = plugin.deathAckNextSendAt, lastAck = plugin.deathAckLastSent;
+                float gap = plugin.deathStreamState.deathStreamGapSince, nextAck = plugin.deathStreamState.deathAckNextSendAt, lastAck = plugin.deathStreamState.deathAckLastSent;
                 byte[] deferred = new byte[4];
                 plugin.deferredDatagrams.Enqueue(new DeferredDatagram(new ReceivedPacket { buffer = deferred, peer = manual, count = 4 }, 12));
                 plugin.deferredQueueBytes = 4;
@@ -341,11 +341,11 @@ namespace EtgMultiplayer
                     && ReferenceEquals(pending, plugin.pendingBlankReplays[0]) && plugin.effectCalls == 1
                     && plugin.blankStreams.TryGet(plugin.DeathStreamNamespace(2), out remaining) && ReferenceEquals(death, remaining)
                     && death.TerminalPrefix == 11 && death.StateOfSequence(10) == TxnState.Executed
-                    && death.StateOfSequence(12) == TxnState.Accepted && plugin.nextDeathConsume == 11
-                    && plugin.deathStreamHold.Count == 1 && plugin.deathStreamHold.ContainsKey(12)
-                    && ReferenceEquals(plugin.deathStreamHold[12], held) && plugin.deathStreamGapSince == gap
-                    && !plugin.deathAckDirty && plugin.deathAckNextSendAt == nextAck && plugin.deathAckLastSent == lastAck
-                    && plugin.sent.Count == 1 && plugin.deathStreamAcksSent == 1
+                    && death.StateOfSequence(12) == TxnState.Accepted && plugin.deathStreamState.nextDeathConsume == 11
+                    && plugin.deathStreamState.deathStreamHold.Count == 1 && plugin.deathStreamState.deathStreamHold.ContainsKey(12)
+                    && ReferenceEquals(plugin.deathStreamState.deathStreamHold[12], held) && plugin.deathStreamState.deathStreamGapSince == gap
+                    && !plugin.deathStreamState.deathAckDirty && plugin.deathStreamState.deathAckNextSendAt == nextAck && plugin.deathStreamState.deathAckLastSent == lastAck
+                    && plugin.sent.Count == 1 && plugin.deathStreamState.deathStreamAcksSent == 1
                     && plugin.deferredDatagrams.Count == 1 && ReferenceEquals(plugin.deferredDatagrams.Peek().Packet.buffer, deferred)
                     && plugin.deferredDatagrams.Peek().Packet.peer.Equals(manual) && !plugin.deferredDatagrams.Peek().Packet.released
                     && plugin.deferredDatagrams.Peek().ReceivedTicks == 12
@@ -355,7 +355,7 @@ namespace EtgMultiplayer
                 plugin.TickDeferredBlanks(); plugin.OfferDeathPacketToStream(DeathStreamWire.DeathPacketForTest(11, 1));
                 ExpectDeaths(plugin, 10, 11, 12);
                 Require(plugin.effectCalls == 2 && plugin.pendingBlankReplays.Count == 0 && blank.TerminalPrefix == 9
-                    && plugin.deathStreamHold.Count == 0 && death.TerminalPrefix == 13 && plugin.SendAndReadDeathAck() == 12,
+                    && plugin.deathStreamState.deathStreamHold.Count == 0 && death.TerminalPrefix == 13 && plugin.SendAndReadDeathAck() == 12,
                     "Rejected adapter identity prevented the retained streams from completing.");
             });
             Case("sockets-drops-only-old-deferred-transport", delegate {

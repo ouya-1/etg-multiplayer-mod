@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         private float bossMusicNextSendAt;
         private string clientBossMusicTrack = "";
         private bool clientBossMusicPlaying;
-        private bool bossMusicApplying;
+        private readonly EtgMultiplayerBossLocalPlaybackCore bossLocalPlayback = new EtgMultiplayerBossLocalPlaybackCore();
         private int bossMusicStarts, bossMusicStops, bossMusicClientApplies;
         private bool bossMusicVictoryEnding;
         // #318/g2-direct-audio：这一帧"播放"是不是一次原生直接切曲（Dragun 二阶段），而不是普通曲目名。
@@ -67,10 +67,6 @@ namespace EtgMultiplayer
         // 客机侧上一次应用的是不是直接切曲，与曲目名一起参与幂等判据。
         private bool bossMusicAppliedDragunTwo;
         private bool clientBossMusicHasApplied;
-        private bool hostLocalBossMusicActive;
-        private int hostLocalBossMusicRoomX, hostLocalBossMusicRoomY;
-        private int hostLocalBossMusicOwnerId;
-        private string hostLocalBossMusicTrack = "";
 
         internal enum ParallelPunchoutMusicAction
         {
@@ -141,7 +137,7 @@ namespace EtgMultiplayer
 
         private void PublishHostBossMusic(string bossMusicString, GameObject source)
         {
-            if (!sessionStarted || bossMusicApplying || IsClient) return;
+            if (!sessionStarted || bossLocalPlayback.Applying || IsClient) return;
             if (IsParallelPunchoutActive()) return;
             if (string.IsNullOrEmpty(bossMusicString)) return;
             bossMusicTrack = bossMusicString;
@@ -172,7 +168,7 @@ namespace EtgMultiplayer
         public static bool BossMusicSwitchPrefix(string bossMusicString, GameObject source)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient || !plugin.hosting)
+            if (plugin == null || !plugin.sessionStarted || plugin.bossLocalPlayback.Applying || plugin.IsClient || !plugin.hosting)
                 return true;
             if (plugin.IsParallelPunchoutActive()) return true;
             if (plugin.headlessIntroDepth > 0)
@@ -192,10 +188,10 @@ namespace EtgMultiplayer
         public static bool BossMusicEndPrefix(DungeonFloorMusicController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient || !plugin.hosting)
+            if (plugin == null || !plugin.sessionStarted || plugin.bossLocalPlayback.Applying || plugin.IsClient || !plugin.hosting)
                 return true;
             if (plugin.IsParallelPunchoutActive()) return true;
-            if (!plugin.hostLocalBossMusicActive && plugin.bossMusicPlaying)
+            if (!plugin.bossLocalPlayback.Active && plugin.bossMusicPlaying)
             {
                 // Host never played this boss track locally (silent remote boss); publish stop without
                 // disrupting host's own floor music.
@@ -228,21 +224,17 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
             plugin.PublishHostBossMusic(bossMusicString, source);
-            if (plugin.hosting && !plugin.IsClient && plugin.sessionStarted && !plugin.bossMusicApplying
+            if (plugin.hosting && !plugin.IsClient && plugin.sessionStarted && !plugin.bossLocalPlayback.Applying
                 && !plugin.IsParallelPunchoutActive())
             {
-                plugin.hostLocalBossMusicActive = true;
-                plugin.hostLocalBossMusicRoomX = plugin.bossMusicRoomX;
-                plugin.hostLocalBossMusicRoomY = plugin.bossMusicRoomY;
-                plugin.hostLocalBossMusicOwnerId = plugin.bossMusicOwnerId;
-                plugin.hostLocalBossMusicTrack = plugin.bossMusicTrack;
+                plugin.bossLocalPlayback.Capture(plugin.bossMusicRoomX, plugin.bossMusicRoomY, plugin.bossMusicOwnerId, plugin.bossMusicTrack);
             }
         }
 
         public static void BossMusicLichTransitionPostfix(object __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossLocalPlayback.Applying || plugin.IsClient) return;
             try
             {
                 bool doubleLich = bossMusicDoubleLichField != null && (bool)bossMusicDoubleLichField.GetValue(null);
@@ -283,7 +275,7 @@ namespace EtgMultiplayer
         public static void BossMusicEndedPostfix(DungeonFloorMusicController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossLocalPlayback.Applying || plugin.IsClient) return;
             if (plugin.IsParallelPunchoutActive()) return;
             if (!plugin.bossMusicPlaying) return;
             // Native EndBossMusic sets m_isVictoryState; EndBossMusicNoVictory does not. Read the
@@ -292,8 +284,7 @@ namespace EtgMultiplayer
                 .GetValue(__instance);
             plugin.bossMusicPlaying = false;
             plugin.bossMusicTrack = "";
-            plugin.hostLocalBossMusicActive = false;
-            plugin.hostLocalBossMusicTrack = "";
+            plugin.bossLocalPlayback.Stop();
             plugin.bossMusicStops++;
             plugin.bossMusicNextSendAt = 0f;
             plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicStops);
@@ -305,7 +296,7 @@ namespace EtgMultiplayer
         public static void BossMusicDragunTwoPostfix(DungeonFloorMusicController __instance)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || plugin.bossMusicApplying || plugin.IsClient) return;
+            if (plugin == null || !plugin.sessionStarted || plugin.bossLocalPlayback.Applying || plugin.IsClient) return;
             if (plugin.IsParallelPunchoutActive()) return;
             plugin.bossMusicTrack = DragunTwoTrack;
             plugin.bossMusicPlaying = true;
@@ -467,7 +458,7 @@ namespace EtgMultiplayer
                 && bossMusicState.clientBossMusicSilentRetries < 6
                 && IsBossMusicEmitterSilent(silentCheckTarget);
             if (!stateChanged && !emitterSilent) return;
-            bossMusicApplying = true;
+            bossLocalPlayback.BeginApply();
             try
             {
                 GameObject previousEmitter = bossMusicState.clientBossMusicAppliedEmitter;
@@ -547,7 +538,7 @@ namespace EtgMultiplayer
             catch (Exception error) { LogBoth("boss music client apply failed: " + error.Message); }
             finally
             {
-                bossMusicApplying = false;
+                bossLocalPlayback.EndApply();
             }
         }
 
@@ -607,10 +598,10 @@ namespace EtgMultiplayer
                 && GameManager.HasInstance && GameManager.Instance != null
                 && GameManager.Instance.DungeonMusicController != null)
             {
-                bossMusicApplying = true;
+                bossLocalPlayback.BeginApply();
                 try { GameManager.Instance.DungeonMusicController.EndBossMusicNoVictory(); }
                 catch { }
-                finally { bossMusicApplying = false; }
+                finally { bossLocalPlayback.EndApply(); }
             }
             bossMusicState.clientBossMusicYieldedToPunchout = false;
             bossMusicTrack = "";
@@ -638,10 +629,7 @@ namespace EtgMultiplayer
             clientBossMusicHasApplied = false;
             bossMusicState.clientBossMusicRoomX = bossMusicState.clientBossMusicRoomY = 0;
             bossMusicState.clientBossMusicHasLastRoom = false;
-            hostLocalBossMusicActive = false;
-            hostLocalBossMusicRoomX = hostLocalBossMusicRoomY = 0;
-            hostLocalBossMusicOwnerId = 0;
-            hostLocalBossMusicTrack = "";
+            bossLocalPlayback.ResetSnapshot();
             bossMusicState.bossMusicClientPending = false;
         }
     }

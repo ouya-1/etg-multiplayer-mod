@@ -17,9 +17,14 @@ namespace EtgMultiplayer
 
         private const int PressureDoorTerminalCapacity = 256;
         private readonly List<PressureDoorTerminal> pressureDoorTerminals = new List<PressureDoorTerminal>();
-        private int pressureDoorTerminalCursor;
-        private float pressureDoorTerminalTimer;
-        private float pressureDoorReplayClock;
+        private sealed class PressureDoorReplayState
+        {
+            public int pressureDoorTerminalCursor;
+            public float pressureDoorTerminalTimer;
+            public float pressureDoorReplayClock;
+        }
+
+        private readonly PressureDoorReplayState pressureDoorReplay = new PressureDoorReplayState();
 
         private void InstallPressureDoorStateHooks(Harmony harmony)
         {
@@ -148,20 +153,20 @@ namespace EtgMultiplayer
         private void TickPressureDoorTerminals(float dt)
         {
             if (!sessionStarted || !EnvironmentSceneReady() || (!IsClient && !hosting)) return;
-            pressureDoorReplayClock += Math.Max(0f, dt);
+            pressureDoorReplay.pressureDoorReplayClock += Math.Max(0f, dt);
             if (!IsClient)
             {
-                pressureDoorTerminalTimer -= dt;
-                if (pressureDoorTerminalTimer > 0f) return;
-                pressureDoorTerminalTimer = 0.75f;
+                pressureDoorReplay.pressureDoorTerminalTimer -= dt;
+                if (pressureDoorReplay.pressureDoorTerminalTimer > 0f) return;
+                pressureDoorReplay.pressureDoorTerminalTimer = 0.75f;
             }
             // Scan at most one bounded ledger pass; completed/backoff entries
             // do not spend the budget for new native work.
             int budget = 8, remaining = pressureDoorTerminals.Count;
             while (remaining-- > 0 && budget > 0)
             {
-                if (pressureDoorTerminalCursor >= pressureDoorTerminals.Count) pressureDoorTerminalCursor = 0;
-                PressureDoorTerminal terminal = pressureDoorTerminals[pressureDoorTerminalCursor++];
+                if (pressureDoorReplay.pressureDoorTerminalCursor >= pressureDoorTerminals.Count) pressureDoorReplay.pressureDoorTerminalCursor = 0;
+                PressureDoorTerminal terminal = pressureDoorTerminals[pressureDoorReplay.pressureDoorTerminalCursor++];
                 if (!IsClient)
                 {
                     budget--;
@@ -173,9 +178,9 @@ namespace EtgMultiplayer
                 }
                 if (terminal.applied) continue;
                 if (terminal.value.Held) continue;
-                if (terminal.retryAt > pressureDoorReplayClock) continue;
+                if (terminal.retryAt > pressureDoorReplay.pressureDoorReplayClock) continue;
                 budget--;
-                terminal.retryAt = pressureDoorReplayClock + 0.75f;
+                terminal.retryAt = pressureDoorReplay.pressureDoorReplayClock + 0.75f;
                 DungeonDoorController door;
                 PressurePlate plate;
                 if (!TryFindPressureDoorBinding(terminal.value, out door, out plate)) continue;
@@ -216,9 +221,9 @@ namespace EtgMultiplayer
         {
             ClearPressureDoorContacts();
             pressureDoorTerminals.Clear();
-            pressureDoorTerminalCursor = 0;
-            pressureDoorTerminalTimer = 0f;
-            pressureDoorReplayClock = 0f;
+            pressureDoorReplay.pressureDoorTerminalCursor = 0;
+            pressureDoorReplay.pressureDoorTerminalTimer = 0f;
+            pressureDoorReplay.pressureDoorReplayClock = 0f;
         }
     }
 }
