@@ -461,7 +461,7 @@ namespace EtgMultiplayer
                         string failReason;
                         bool key = slot < MinigameAuthorityWire.MaxParallelKeys;
                         acquired = IsOrdinarySharedKey(prefab)
-                            ? CreditSharedKeyPickup(nextPickupNetId++, (KeyBulletPickup)prefab)
+                            ? CreditSharedKeyPickup(pickupGrantAndIdentity.TakePickupNetId(), (KeyBulletPickup)prefab)
                             : TryCapturePickupStateForSweep(prefab, out state, out failReason)
                             && hostPlayer != null && (key || (sweptHost + sweptRemote < PitSweepImmediateQuota
                             && CanHostAcceptSweptPickup(hostPlayer, prefab, state)))
@@ -638,7 +638,7 @@ namespace EtgMultiplayer
                 if (prefab == null) return false;
                 PickupState state = CapturePickupState(prefab);
                 if (state != null)
-                    spawned = CreateOwnedSharedPickup(nextPickupNetId++, state.CopyForAcquisition(), targetPos, Guid.Empty);
+                    spawned = CreateOwnedSharedPickup(pickupGrantAndIdentity.TakePickupNetId(), state.CopyForAcquisition(), targetPos, Guid.Empty);
                 if (spawned == null)
                     return prefab.gameObject != null
                         && LootEngine.SpawnItem(prefab.gameObject, targetPos, Vector2.zero, 0f, false, true, false) != null;
@@ -709,7 +709,7 @@ namespace EtgMultiplayer
                     try
                     {
                         CommitHostPickup(entry, 255);
-                        NetPickup spawned = CreateOwnedSharedPickup(nextPickupNetId++, redropState, targetPos, redropOwner);
+                        NetPickup spawned = CreateOwnedSharedPickup(pickupGrantAndIdentity.TakePickupNetId(), redropState, targetPos, redropOwner);
                         if (spawned != null)
                         {
                             PublishPickupDefinition(spawned);
@@ -1060,7 +1060,7 @@ namespace EtgMultiplayer
             };
             DeferredRewardEntry entry = pitSweepTransaction.pitSweepCarryoverLedger.Enqueue(
                 sourceFloor, DeferredRewardSourceKind.PitSweepCarryover,
-                pickupId, (uint)nextPickupNetId++, 0, null, Time.unscaledTime, payload, null);
+                pickupId, (uint)pickupGrantAndIdentity.TakePickupNetId(), 0, null, Time.unscaledTime, payload, null);
             if (entry != null)
             {
                 entry.allowCrossFloorCarryover = true;
@@ -1103,7 +1103,7 @@ namespace EtgMultiplayer
             }
             if (IsOrdinarySharedKey(prefab))
             {
-                if (!CreditSharedKeyPickup(nextPickupNetId++, (KeyBulletPickup)prefab)) return false;
+                if (!CreditSharedKeyPickup(pickupGrantAndIdentity.TakePickupNetId(), (KeyBulletPickup)prefab)) return false;
                 pitSweepTransaction.pitSweepCarryoverDeliveredThisFrame++;
                 RecordHostSweepReportItem(prefab);
                 return true;

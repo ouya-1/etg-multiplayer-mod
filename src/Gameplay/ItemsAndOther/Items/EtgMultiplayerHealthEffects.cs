@@ -8,10 +8,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private int applyingHealthHitSlot = -1;
-        // null = no status scope. Empty = observed status with no known owner:
-        // do not fall through to a current slot, nested hit or environment cause.
-        private Guid? statusDamageParticipant;
+        private readonly StatusDamageAttributionScopeCore statusDamageScope = new StatusDamageAttributionScopeCore();
         private readonly Dictionary<RuntimeGameActorEffectData, Guid> healthEffectOwners =
             new Dictionary<RuntimeGameActorEffectData, Guid>();
 
@@ -19,7 +16,7 @@ namespace EtgMultiplayer
         {
             if (slot < 0)
             {
-                if (statusDamageParticipant.HasValue) return statusDamageParticipant.Value;
+                if (statusDamageScope.DamageParticipant.HasValue) return statusDamageScope.DamageParticipant.Value;
                 slot = applyingHitSlot >= 0 ? applyingHitSlot
                     : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
                     : applyingEffectSlot >= 0 ? applyingEffectSlot
@@ -64,7 +61,7 @@ namespace EtgMultiplayer
             if (plugin != null && plugin.hosting && plugin.sessionStarted && actor is AIActor
                 && (effect.GetType() == typeof(GameActorHealthEffect) || effect.GetType() == typeof(GameActorFireEffect)))
             {
-                Guid owner = plugin.CaptureStatusParticipant(plugin.applyingHealthHitSlot);
+                Guid owner = plugin.CaptureStatusParticipant(plugin.statusDamageScope.HealthHitSlot);
                 if (owner != Guid.Empty) plugin.healthEffectOwners.Add(effectData, owner);
             }
             effect.OnEffectApplied(actor, effectData, partialAmount);
@@ -95,16 +92,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            __state = plugin.statusDamageParticipant;
+            __state = plugin.statusDamageScope.DamageParticipant;
             if (!plugin.hosting || !plugin.sessionStarted || !(actor is AIActor)) return;
             Guid owner;
             plugin.healthEffectOwners.TryGetValue(effectData, out owner);
-            plugin.statusDamageParticipant = owner;
+            plugin.statusDamageScope.EnterStatusDamage(owner);
         }
 
         private static void HealthEffectTickFinalizer(Guid? __state)
         {
-            if (Instance != null) Instance.statusDamageParticipant = __state;
+            if (Instance != null) Instance.statusDamageScope.RestoreStatusDamage(__state);
         }
 
         private static void HealthEffectActorDestroyedPrefix(AIActor __instance)

@@ -1065,7 +1065,7 @@ namespace EtgMultiplayer
             floorArrival.ClearArkReset();
             PrepareCoopFloorLoad(floor.generation);
             ResetLayoutForHostFloor();
-            nextFloorRestartsRun = false;
+            restartFlags.BeginHostFloor();
             ClearEnemies();
             ResetMapTeleportPending();
             currentFloorDescriptor = floor;
@@ -2193,7 +2193,7 @@ namespace EtgMultiplayer
                     + " waited=" + waited.ToString("0.0") + "s pending=" + (ClientGenAuthorityPendingForFloor(currentFloorDescriptor.generation) ? 1 : 0)
                     + " (generation cancelled; returning to foyer)");
                 ArmTimedOutFloorGate(currentFloorDescriptor, "genauth-timeout");
-                pendingFoyerRestart = true;
+                restartFlags.RequestFoyerRestart();
                 TraceFloorTransition("snapshot-timeout", true);
                 return;
             }

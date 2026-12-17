@@ -1264,8 +1264,8 @@ namespace EtgMultiplayer
             if (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate)
             {
                 if (chestRevivingPlayer != null) return;
-                chestRevivingPlayer = GameManager.Instance.PrimaryPlayer;
-                chestRevival = RunChestRevival(chestRevivingPlayer, life.anchor, life.revival == CoopRevivalKind.Chest);
+                chestRevivalContext.BindAndCreateRoutine(this, GameManager.Instance.PrimaryPlayer, life.anchor,
+                    life.revival == CoopRevivalKind.Chest);
                 StartCoroutine(chestRevival);
                 return;
             }

@@ -43,8 +43,7 @@ namespace EtgMultiplayer
                 new Type[] { typeof(PlayerController), typeof(bool) });
 
         private readonly HiddenFloorSceneCache hiddenFloorCache = HiddenFloorSceneCache.Shared;
-        private bool hiddenFloorHadLivingRemote;
-        private bool masteryHiddenFloorTransitionTriggered;
+        private readonly HiddenFloorTransitionWitnessCore hiddenFloorWitness = new HiddenFloorTransitionWitnessCore();
         private readonly HiddenFloorEntryDwell hiddenFloorEntryDwell = new HiddenFloorEntryDwell(MaxPeers + 1);
 
         private void InstallMasteryAndHiddenFloorHooks(Harmony harmony)
@@ -112,7 +111,7 @@ namespace EtgMultiplayer
             ClearMasteryBlinkIterators();
             ClearMasteryItemCredits();
             hiddenFloorCache.Clear();
-            hiddenFloorHadLivingRemote = false;
+            hiddenFloorWitness.EndLivingRemotePeriod();
             ClearMasteryWorldRequestsAndMimics();
             ClearMasteryMagazineRacks();
             ClearMasteryWorldReplicas();

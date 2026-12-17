@@ -30,7 +30,7 @@ namespace EtgMultiplayer
             Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
             identityAnnouncementSequence = 0;
             identityRosterCore.Reset();
-            hasRosterRevision = false;
+            rosterAnnouncements.InvalidateReceivedRoster();
         }
 
         private bool EnsureIdentityAnnouncementNamespace()
@@ -42,7 +42,7 @@ namespace EtgMultiplayer
             Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
             identityAnnouncementSequence = 0;
             identityRosterCore.Reset();
-            hasRosterRevision = false;
+            rosterAnnouncements.InvalidateReceivedRoster();
             return true;
         }
 
@@ -70,7 +70,7 @@ namespace EtgMultiplayer
                 return false;
             if (IsClient)
                 return mySlot > 0 && localOriginBinding != 0u && source.handle.Equals(manualPeer)
-                    && hasRosterRevision && lastRosterEpoch == cursor.epoch
+                    && rosterAnnouncements.HasReceivedRoster && lastRosterEpoch == cursor.epoch
                     && identityRosterCore.Contains(cursor.slot);
             return hosting && source.contentVerified && !source.recoveryRequired
                 && source.assignedSlot == cursor.slot && source.originBinding == cursor.binding

@@ -252,7 +252,7 @@ namespace EtgMultiplayer
                     npcTradeJournal.BeginRestore(restored);
                     foreach (NpcTrade trade in npcTradeJournal)
                     {
-                        if (trade.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(trade.pickupId + 1));
+                        pickupGrantAndIdentity.ObserveTradePickup(trade.pickupId);
                         if (trade.participant != participantId) continue;
                         foreach (NpcTradePayment payment in trade.payments)
                             if (payment.local == NpcTradeLocalPayment.Executing) payment.local = NpcTradeLocalPayment.Uncertain;
@@ -347,7 +347,7 @@ namespace EtgMultiplayer
             checkpoint.npcTransactions = NpcTradeCodec.Encode(restored);
             checkpoint.incomeBranch = branch;
             foreach (NpcTrade trade in restored)
-                if (trade.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(trade.pickupId + 1));
+                pickupGrantAndIdentity.ObserveTradePickup(trade.pickupId);
             npcTradeHostInventoryMismatch = false; npcTradeJournal.RecordChange();
             foreach (CheckpointPlayer player in checkpoint.players.Values)
             {

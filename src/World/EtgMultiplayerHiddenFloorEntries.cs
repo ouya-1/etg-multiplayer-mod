@@ -75,15 +75,14 @@ namespace EtgMultiplayer
                 Peer remote;
                 if (!TryLivingRemotePos(slot, out remote)) continue;
                 hiddenFloorCache.RefreshIfNeeded(gm.Dungeon, hostFloorCounter, Time.unscaledTime, false);
-                hiddenFloorHadLivingRemote = true;
+                hiddenFloorWitness.ObserveLivingRemote();
                 WakeOccupiedHiddenFloorRooms(gm.Dungeon);
                 TickRemoteHiddenFloorEntries(gm, gm.Dungeon);
                 return;
             }
             // No consumer until a living peer returns; don't carry partial stair dwell across the gap.
-            if (hiddenFloorHadLivingRemote)
+            if (hiddenFloorWitness.EndLivingRemotePeriod())
             {
-                hiddenFloorHadLivingRemote = false;
                 hiddenFloorEntryDwell.ClearAll();
             }
         }
@@ -223,7 +222,7 @@ namespace EtgMultiplayer
 
         private void TickRemoteHiddenFloorEntries(GameManager gm, Dungeon dungeon)
         {
-            if (hostFloorLoading || masteryHiddenFloorTransitionTriggered
+            if (hostFloorLoading || hiddenFloorWitness.TransitionTriggered
                 || settlementPending || settlementFinalized
                 || HostResumeRosterPending || hostCheckpointBarrier != null || hostContinuationPending)
             {
@@ -240,7 +239,7 @@ namespace EtgMultiplayer
                 FsmBool cryo = MasteryCrestCryoField != null ? MasteryCrestCryoField.GetValue(door) as FsmBool : null;
                 bool cryoLocked = cryo != null && cryo.Value;
                 bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
-                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, hiddenFloorWitness.TransitionTriggered);
                 if (!canTrigger || !isOpen) continue;
 
                 Vector2 stairsPos = door.specRigidbody != null ? door.specRigidbody.UnitCenter : (Vector2)door.transform.position;
@@ -254,7 +253,7 @@ namespace EtgMultiplayer
                         abbeySeenMask |= (1u << slot);
                         if (hiddenFloorEntryDwell.AddAbbey(slot, Time.unscaledDeltaTime) >= 0.45f)
                         {
-                            masteryHiddenFloorTransitionTriggered = true;
+                            hiddenFloorWitness.MarkTransitionTriggered();
                             Pixelator.Instance.FadeToBlack(0.5f);
                             GameManager.DoMidgameSave(GlobalDungeonData.ValidTilesets.CATHEDRALGEON);
                             gm.DelayedLoadCustomLevel(0.5f, "tt_cathedral");
@@ -278,7 +277,7 @@ namespace EtgMultiplayer
                 FsmBool cryo = MasterySecretCryoField != null ? MasterySecretCryoField.GetValue(secret) as FsmBool : null;
                 bool cryoLocked = cryo != null && cryo.Value;
                 bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
-                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, hiddenFloorWitness.TransitionTriggered);
                 if (!canTrigger) continue;
 
                 Vector2 entryPos = secret.specRigidbody != null ? secret.specRigidbody.UnitCenter : (Vector2)secret.transform.position;
@@ -297,7 +296,7 @@ namespace EtgMultiplayer
                         float requiredDwell = falling ? 0f : (secret.IsResourcefulRatPit ? 0.25f : 0.45f);
                         if (dwell >= requiredDwell)
                         {
-                            masteryHiddenFloorTransitionTriggered = true;
+                            hiddenFloorWitness.MarkTransitionTriggered();
                             if (MasterySecretLoadingField != null) MasterySecretLoadingField.SetValue(secret, true);
                             Pixelator.Instance.FadeToBlack(0.35f);
                             gm.DelayedLoadCustomLevel(0.35f, secret.targetLevelName);
@@ -321,7 +320,7 @@ namespace EtgMultiplayer
                         || (sell.CellTopSprite.CurrentSprite != null
                             && sell.CellTopSprite.CurrentSprite.name == sell.ExplodedSellSpriteName);
                     bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
-                        true, sessionStarted, false, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                        true, sessionStarted, false, gm.IsLoadingLevel || hostFloorLoading, hiddenFloorWitness.TransitionTriggered);
                     if (!canTrigger || !exploded || !grateBroken) continue;
 
                     int w = MasterySellWidthMethod != null ? (int)MasterySellWidthMethod.Invoke(sell, null) : 3;
@@ -348,7 +347,7 @@ namespace EtgMultiplayer
                                 if (hiddenFloorEntryDwell.AddSellPit(slot, Time.unscaledDeltaTime) < 2.0f) continue;
                             }
                             hiddenFloorEntryDwell.ClearSellPit(slot);
-                            masteryHiddenFloorTransitionTriggered = true;
+                            hiddenFloorWitness.MarkTransitionTriggered();
                             Pixelator.Instance.FadeToBlack(0.5f, false, 0.5f);
                             gm.DelayedLoadCustomLevel(0.5f, "tt_nakatomi");
                             LogBoth("REMOTE-HIDDEN-ENTRY RnGDept triggered by slot=" + slot + " falling=" + falling);
@@ -376,7 +375,7 @@ namespace EtgMultiplayer
                 FsmBool cryo = MasteryHellCryoField != null ? MasteryHellCryoField.GetValue(hell) as FsmBool : null;
                 bool cryoLocked = cryo != null && cryo.Value;
                 bool canTrigger = MasteryHiddenFloorRules.CanHostTriggerHiddenFloorTransition(
-                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, masteryHiddenFloorTransitionTriggered);
+                    true, sessionStarted, cryoLocked, gm.IsLoadingLevel || hostFloorLoading, hiddenFloorWitness.TransitionTriggered);
                 if (!canTrigger) continue;
 
                 Vector2 holePos = (holeActive && hell.HoleObject != null)
@@ -390,7 +389,7 @@ namespace EtgMultiplayer
                     if (MasteryHiddenFloorRules.ShouldTriggerRemoteHellEntry(
                         canTrigger, holeActive, !firstTimeEligible, sqrDist, 6.25f))
                     {
-                        masteryHiddenFloorTransitionTriggered = true;
+                        hiddenFloorWitness.MarkTransitionTriggered();
                         if (MasteryHellHoleActiveField != null) MasteryHellHoleActiveField.SetValue(hell, false);
                         Pixelator.Instance.FadeToBlack(0.5f);
                         GameManager.DoMidgameSave(GlobalDungeonData.ValidTilesets.HELLGEON);

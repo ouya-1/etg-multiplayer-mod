@@ -103,32 +103,7 @@ namespace EtgMultiplayer
 
         public static bool GunSoulRoomShouldReset(RoomHandler room)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.gunSoulReset != null && plugin.gunSoulReset.running && plugin.IsClient)
-            {
-                GunSoulResetWire.Step step = plugin.gunSoulReset.steps[plugin.gunSoulReset.stepCursor++];
-                GunSoulRoomReward.SetValue(room, step.rewarded);
-                return step.reset;
-            }
-            bool rewarded = (bool)GunSoulRoomReward.GetValue(room);
-            bool reset = GameManager.Instance.PrimaryPlayer.CurrentRoom != room
-                && (room.visibility != RoomHandler.VisibilityStatus.OBSCURED
-                    || (plugin != null && plugin.gunSoulReset != null && plugin.gunSoulReset.running
-                        && plugin.gunSoulVisitedRooms.Contains(room)))
-                && !(room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS && rewarded);
-            if (plugin != null && plugin.gunSoulReset != null && plugin.gunSoulReset.running)
-            {
-                plugin.gunSoulReset.steps.Add(new GunSoulResetWire.Step { x = (short)room.area.basePosition.x,
-                    y = (short)room.area.basePosition.y, reset = reset, rewarded = rewarded });
-                if (reset)
-                {
-                    List<AIActor> actors = (List<AIActor>)GunSoulActiveEnemies.GetValue(room);
-                    if (actors != null)
-                        foreach (KeyValuePair<int, EnemyState> enemy in plugin.enemyStates)
-                            if (actors.Contains(enemy.Value.actor)) plugin.silentRetiredEnemyIds.Add(enemy.Key);
-                }
-            }
-            return reset;
+            return GunSoulResetOwnershipCore.GunSoulRoomShouldReset(room);
         }
 
         public static List<AIActor> GunSoulRoomEnemies(RoomHandler room)
@@ -140,156 +115,40 @@ namespace EtgMultiplayer
 
         public static void GunSoulResetRooms(RoomHandler room)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.gunSoulReset == null || !plugin.IsClient || !plugin.gunSoulReset.running)
-            { room.ResetPredefinedRoomLikeDarkSouls(); return; }
-            GunSoulResetPlan plan = plugin.gunSoulReset;
-            if (plan.roomsApplied) return;
-            plan.roomsApplied = true;
-            bool previous = plugin.networkRoomLedger.BeginApply();
-            try
-            {
-                while (plan.stepCursor < plan.steps.Count)
-                {
-                    GunSoulResetWire.Step step = plan.steps[plan.stepCursor];
-                    if (step.kind != 1) throw new InvalidOperationException("GunSoul room plan order");
-                    GameManager.Instance.Dungeon.data.GetAbsoluteRoomFromPosition(new IntVector2(step.x, step.y))
-                        .ResetPredefinedRoomLikeDarkSouls();
-                }
-            }
-            finally { plugin.networkRoomLedger.RestoreApply(previous); }
+            GunSoulResetOwnershipCore.GunSoulResetRooms(room);
         }
 
         public static GameObject GunSoulResetPlaceable(DungeonPlaceable placeable, RoomHandler room,
             IntVector2 location, bool onlyActors, bool deferConfiguration)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running) return null;
-            int variant;
-            GameObject result = placeable.InstantiateObject(room, location, out variant, -1, onlyActors, deferConfiguration);
-            if (plugin != null && plugin.gunSoulReset != null && plugin.gunSoulReset.running
-                && result != null && result.GetComponent<AIActor>() == null)
-                plugin.gunSoulReset.capturedObjects[result] = new GunSoulResetWire.Step { kind = 3, spawnKind = 1,
-                    x = (short)room.area.basePosition.x, y = (short)room.area.basePosition.y,
-                    variant = (short)variant, locationX = (short)location.x, locationY = (short)location.y };
-            return result;
+            return GunSoulResetOwnershipCore.GunSoulResetPlaceable(placeable, room, location, onlyActors, deferConfiguration);
         }
 
         public static GameObject GunSoulResetActors(DungeonPlaceableBehaviour prefab, RoomHandler room,
             IntVector2 location, bool deferConfiguration)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running
-                && prefab.GetComponent<AIActor>() != null) return null;
-            GameObject result = prefab.InstantiateObjectOnlyActors(room, location, deferConfiguration);
-            if (plugin != null && !plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running
-                && result != null && result.GetComponent<AIActor>() == null)
-                plugin.gunSoulReset.capturedObjects[result] = new GunSoulResetWire.Step { kind = 3, spawnKind = 2,
-                    x = (short)room.area.basePosition.x, y = (short)room.area.basePosition.y,
-                    locationX = (short)location.x, locationY = (short)location.y };
-            return result;
+            return GunSoulResetOwnershipCore.GunSoulResetActors(prefab, room, location, deferConfiguration);
         }
 
         public static GameObject GunSoulResetObjects(DungeonPlaceableBehaviour prefab, RoomHandler room,
             IntVector2 location, bool deferConfiguration)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running
-                && prefab.GetComponent<AIActor>() != null) return null;
-            GameObject result = prefab.InstantiateObject(room, location, deferConfiguration);
-            if (plugin != null && !plugin.IsClient && plugin.gunSoulReset != null && plugin.gunSoulReset.running
-                && result != null && result.GetComponent<AIActor>() == null)
-                plugin.gunSoulReset.capturedObjects[result] = new GunSoulResetWire.Step { kind = 3, spawnKind = 3,
-                    x = (short)room.area.basePosition.x, y = (short)room.area.basePosition.y,
-                    locationX = (short)location.x, locationY = (short)location.y };
-            return result;
+            return GunSoulResetOwnershipCore.GunSoulResetObjects(prefab, room, location, deferConfiguration);
         }
 
         public static void GunSoulResetFields(RoomHandler room, PrototypePlacedObjectData placed, GameObject result)
         {
-            room.HandleFields(placed, result);
-            EtgMultiplayerPlugin plugin = Instance;
-            GunSoulResetWire.Step step;
-            if (plugin == null || plugin.gunSoulReset == null || !plugin.gunSoulReset.running
-                || !plugin.gunSoulReset.capturedObjects.TryGetValue(result, out step)) return;
-            RuntimePrototypeRoomData prototype = room.area.runtimePrototypeData;
-            for (int layer = -1; layer < prototype.additionalObjectLayers.Count; layer++)
-            {
-                List<PrototypePlacedObjectData> objects = layer < 0 ? prototype.placedObjects : prototype.additionalObjectLayers[layer].placedObjects;
-                int index = objects.IndexOf(placed);
-                if (index < 0) continue;
-                step.layer = (short)layer;
-                step.objectIndex = (ushort)index;
-                step.positionX = result.transform.position.x;
-                step.positionY = result.transform.position.y;
-                step.positionZ = result.transform.position.z;
-                plugin.TrackGunSoulWorldObject(step, result, room);
-                plugin.gunSoulReset.steps.Add(step);
-                plugin.gunSoulReset.capturedObjects.Remove(result);
-                break;
-            }
+            GunSoulResetOwnershipCore.GunSoulResetFields(room, placed, result);
         }
 
         public static bool GunSoulReplayPlacement(RoomHandler room)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.gunSoulReset == null || !plugin.gunSoulReset.running) return false;
-            GunSoulResetPlan plan = plugin.gunSoulReset;
-            RuntimePrototypeRoomData prototype = room.area.runtimePrototypeData;
-            if (!plugin.IsClient)
-            {
-                plan.steps.Add(new GunSoulResetWire.Step { kind = 2, x = (short)room.area.basePosition.x, y = (short)room.area.basePosition.y });
-                return false;
-            }
-            GunSoulResetWire.Step marker = plan.steps[plan.stepCursor++];
-            if (marker.kind != 2) throw new InvalidOperationException("GunSoul placement plan order");
-            while (plan.stepCursor < plan.steps.Count && plan.steps[plan.stepCursor].kind == 3)
-            {
-                GunSoulResetWire.Step step = plan.steps[plan.stepCursor++];
-                PrototypePlacedObjectData placed = step.layer < 0 ? prototype.placedObjects[step.objectIndex]
-                    : prototype.additionalObjectLayers[step.layer].placedObjects[step.objectIndex];
-                IntVector2 location = new IntVector2(step.locationX, step.locationY);
-                GameObject result = step.spawnKind == 1
-                    ? DungeonPlaceableUtility.InstantiateDungeonPlaceableOnlyActors(
-                        placed.placeableContents.variantTiers[step.variant].GetOrLoadPlaceableObject, room, location, false)
-                    : step.spawnKind == 2 ? placed.nonenemyBehaviour.InstantiateObjectOnlyActors(room, location)
-                    : placed.nonenemyBehaviour.InstantiateObject(room, location);
-                result.transform.position = new Vector3(step.positionX, step.positionY, step.positionZ);
-                SpeculativeRigidbody body = result.GetComponent<SpeculativeRigidbody>();
-                if (body != null)
-                {
-                    body.Reinitialize();
-                    OnGunSoulWorldObstacleReinitialized(body);
-                }
-                IPlayerInteractable[] interactables = result.GetInterfacesInChildren<IPlayerInteractable>();
-                foreach (IPlayerInteractable interactable in interactables) room.RegisterInteractable(interactable);
-                room.HandleFields(placed, result);
-                result.transform.parent = room.hierarchyParent;
-                plugin.TrackGunSoulWorldObject(step, result, room);
-                Dictionary<int, RoomEventTriggerArea> triggers = (Dictionary<int, RoomEventTriggerArea>)GunSoulTriggerMap.GetValue(room);
-                if (placed.linkedTriggerAreaIDs != null && triggers != null)
-                    foreach (int trigger in placed.linkedTriggerAreaIDs)
-                        if (triggers.ContainsKey(trigger)) triggers[trigger].AddGameObject(result);
-                PathMover path = result.GetComponent<PathMover>();
-                if (placed.assignedPathIDx != -1 && path != null)
-                {
-                    path.Path = prototype.paths[placed.assignedPathIDx];
-                    path.PathStartNode = placed.assignedPathStartNode;
-                    path.RoomHandler = room;
-                }
-            }
-            List<PrototypeRoomObjectLayer> reinforcements = (List<PrototypeRoomObjectLayer>)GunSoulReinforcements.GetValue(room);
-            if (reinforcements != null) reinforcements.Clear();
-            return true;
+            return GunSoulResetOwnershipCore.GunSoulReplayPlacement(room);
         }
 
         public static RoomHandler GunSoulResetTarget(DungeonData data)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.gunSoulReset == null || !plugin.gunSoulReset.running) return data.Entrance;
-            if (!plugin.IsClient)
-                plugin.gunSoulReset.target = plugin.networkGunSoulBonfire ?? data.Entrance;
-            return plugin.gunSoulReset.target;
+            return GunSoulResetOwnershipCore.GunSoulResetTarget(data);
         }
 
         public static GameObject GunSoulOriginalBonfire()
@@ -301,19 +160,7 @@ namespace EtgMultiplayer
 
         public static IntVector2 GunSoulResetCell(RoomHandler room, int width, int height)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.gunSoulReset == null || !plugin.gunSoulReset.running)
-                return room.GetCenteredVisibleClearSpot(width, height);
-            GunSoulResetWire.Frame frame = plugin.gunSoulReset.frame;
-            if (!plugin.IsClient)
-            {
-                IntVector2 cell = room.GetCenteredVisibleClearSpot(width, height);
-                frame.targetX = (short)room.area.basePosition.x;
-                frame.targetY = (short)room.area.basePosition.y;
-                frame.cellX = (short)cell.x;
-                frame.cellY = (short)cell.y;
-            }
-            return new IntVector2(frame.cellX, frame.cellY);
+            return GunSoulResetOwnershipCore.GunSoulResetCell(room, width, height);
         }
 
         public static void GunSoulResetArmor(HealthHaver health, float armor)
@@ -352,13 +199,7 @@ namespace EtgMultiplayer
 
         public static void GunSoulResetFade(Pixelator pixelator, float duration, bool reverse, float hold)
         {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && plugin.gunSoulReset != null && plugin.gunSoulReset.running && reverse)
-            {
-                plugin.gunSoulReset.fadeDuration = duration;
-                plugin.gunSoulReset.fadeHold = hold;
-            }
-            else pixelator.FadeToBlack(duration, reverse, hold);
+            GunSoulResetOwnershipCore.GunSoulResetFade(pixelator, duration, reverse, hold);
         }
 
         static partial void OnGunSoulWorldObstacleReinitialized(object obstacle);

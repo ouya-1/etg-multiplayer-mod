@@ -872,7 +872,7 @@ namespace EtgMultiplayer
             if (!IsClient && gunSoulReset != null && gunSoulReset.worldStarted && gunSoulReset.frame.phase < 3
                 && packet[4] != GunSoulResetWire.Message && packet[4] != GunSoulResetWire.AckMessage)
             {
-                gunSoulReset.worldPackets.Add((byte[])packet.Clone());
+                gunSoulResetOwnership.BufferWorldPacket(packet);
                 return true;
             }
             // 会话没开时 `WrapWorldPacket` 返回 null（裸发一定会被对端的会话闸门拒掉），

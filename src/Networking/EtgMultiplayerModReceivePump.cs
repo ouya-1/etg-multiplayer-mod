@@ -155,7 +155,24 @@ namespace EtgMultiplayer
         private int pumpLeftoverPeak;
         // Same measurement as `pumpLeftoverPeak`, scoped to the current goop epoch: a global max cannot
         // be split per epoch, and `:epl` (see `DescribeGoopCounters`) has to be comparable with `:epg`.
-        private int pumpLeftoverEpochPeak;
+        private readonly ReceivePumpBacklogPeakCore receivePumpBacklogPeakCore = new ReceivePumpBacklogPeakCore();
+
+        private sealed class ReceivePumpBacklogPeakCore
+        {
+            private int pumpLeftoverEpochPeak;
+
+            internal int EpochPeak { get { return pumpLeftoverEpochPeak; } }
+
+            internal void ObserveLeftover(int left)
+            {
+                if (left > pumpLeftoverEpochPeak) pumpLeftoverEpochPeak = left;
+            }
+
+            internal void ResetEpoch()
+            {
+                pumpLeftoverEpochPeak = 0;
+            }
+        }
         private long goopBaselineBacklogDrops;
         // Round 3: goop op-family datagrams dropped by the receive backlog overflow (see
         // IsBudgetExemptDatagram - the family is exempt now, so this must stay 0 and any non-zero value
@@ -692,7 +709,7 @@ namespace EtgMultiplayer
                     if (hybrid != null) ProfileKernelPendingBytes(left);
                     pumpFramesWithLeftover++;
                     if (left > pumpLeftoverPeak) pumpLeftoverPeak = left;
-                    if (left > pumpLeftoverEpochPeak) pumpLeftoverEpochPeak = left;
+                    receivePumpBacklogPeakCore.ObserveLeftover(left);
                     goopChunkPumpLeftover += left;
                 }
             }

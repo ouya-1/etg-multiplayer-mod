@@ -245,7 +245,8 @@ namespace EtgMultiplayer
 
         // R12（计划 15.1）：传输边界。IP 实现是 `UdpTransport`；Steam 入口用 `SteamP2PTransport`/`SteamSocketsTransport`。
         // 主机支持 Hybrid 复合传输（Steam + 局域网 UDP 同时开放，按 PeerHandle 路由）。
-        private UdpTransport udpTransport;
+        private readonly SessionUdpTransportOwnerCore sessionUdp = new SessionUdpTransportOwnerCore();
+        private UdpTransport udpTransport { get { return sessionUdp.Current; } }
         private readonly HostTransportSelectionCore hostTransportSelection = new HostTransportSelectionCore();
         private CompositeHostTransport hybridHostTransport { get { return hostTransportSelection.Hybrid; } }
         private ITransport boundReceiveTransport;
@@ -468,17 +469,10 @@ namespace EtgMultiplayer
         private void StartListen()
         {
             int basePort = requestedListenPort > 0 ? requestedListenPort : cfgListenPort.Value;
-            // An explicit command-line port is a connection contract. Do not
-            // silently move it while clients are still targeting the requested
-            // endpoint; config-only launches retain the bounded fallback range.
-            int attempts = requestedListenPort > 0 ? 1 : 8;
-            SocketError lastError = SocketError.SocketError;
-            // R12（计划 15.2 第 2 条）：bind 循环搬进 `UdpTransport`，这里只消费它的结果。
-            // 端口、auto-avoid 范围、就绪标记、失败语义**一律保持原样**。
-            udpTransport = new UdpTransport();
-            int boundPortLocal = 0;
-            string bindLog = "";
-            if (udpTransport.TryBind(basePort, attempts, out boundPortLocal, out lastError, out bindLog))
+            SocketError lastError;
+            int boundPortLocal;
+            string bindLog;
+            if (sessionUdp.TryStartListen(basePort, requestedListenPort > 0, out boundPortLocal, out lastError, out bindLog))
             {
                 receiveBufferBytes = udpTransport.ReceiveBufferBytes;
                 modNetworkHeartbeatTailState.sendBufferBytes = udpTransport.SendBufferBytes;

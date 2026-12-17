@@ -20,10 +20,38 @@ namespace EtgMultiplayer
             public MonoBehaviour owner;
         }
         private readonly Dictionary<Chest, CoopChestTransform> coopChestTransforms = new Dictionary<Chest, CoopChestTransform>();
-        private bool coopChestMode;
+        private sealed class CoopChestRevivalContextCore
+        {
+            private PlayerController chestRevivingPlayer;
+            private IEnumerator chestRevival;
+            private bool coopChestMode;
+
+            internal PlayerController Player { get { return chestRevivingPlayer; } }
+            internal IEnumerator Routine { get { return chestRevival; } }
+            internal bool CoopMode { get { return coopChestMode; } }
+
+            internal void BindAndCreateRoutine(EtgMultiplayerPlugin owner, PlayerController player, Vector2 position, bool delay)
+            {
+                chestRevivingPlayer = player;
+                chestRevival = owner.RunChestRevival(chestRevivingPlayer, position, delay);
+            }
+
+            internal void DetachRoutine() { chestRevival = null; }
+            internal void UnbindPlayer() { chestRevivingPlayer = null; }
+
+            internal bool ChangeMode(bool enabled)
+            {
+                if (coopChestMode == enabled) return false;
+                coopChestMode = enabled;
+                return true;
+            }
+        }
+
+        private readonly CoopChestRevivalContextCore chestRevivalContext = new CoopChestRevivalContextCore();
+        private PlayerController chestRevivingPlayer { get { return chestRevivalContext.Player; } }
+        private IEnumerator chestRevival { get { return chestRevivalContext.Routine; } }
+        private bool coopChestMode { get { return chestRevivalContext.CoopMode; } }
         private bool replayingCoopChestBreak;
-        private PlayerController chestRevivingPlayer;
-        private IEnumerator chestRevival;
         private IEnumerator chestNativeRevival;
 
         private int FindChestRevivalTarget(Vector2 origin)
@@ -43,8 +71,7 @@ namespace EtgMultiplayer
 
         private void SetCoopChestMode(bool enabled)
         {
-            if (enabled == coopChestMode) return;
-            coopChestMode = enabled;
+            if (!chestRevivalContext.ChangeMode(enabled)) return;
             Chest.ToggleCoopChests(enabled);
         }
 
@@ -336,7 +363,7 @@ namespace EtgMultiplayer
                 player.sprite.renderer.enabled = true;
                 NativeChestResurrection.Invoke(player, new object[] { position });
                 while (chestNativeRevival.MoveNext()) yield return chestNativeRevival.Current;
-                chestRevival = null;
+                chestRevivalContext.DetachRoutine();
                 RestoreCoopPlayer(false);
                 BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
@@ -347,8 +374,8 @@ namespace EtgMultiplayer
                 IDisposable native = chestNativeRevival as IDisposable;
                 if (native != null) native.Dispose();
                 chestNativeRevival = null;
-                chestRevivingPlayer = null;
-                chestRevival = null;
+                chestRevivalContext.UnbindPlayer();
+                chestRevivalContext.DetachRoutine();
                 if (player != null)
                 {
                     player.ClearInputOverride("revivepause");
@@ -374,9 +401,9 @@ namespace EtgMultiplayer
             }
             finally
             {
-                chestRevival = null;
+                chestRevivalContext.DetachRoutine();
                 chestNativeRevival = null;
-                chestRevivingPlayer = null;
+                chestRevivalContext.UnbindPlayer();
             }
         }
     }

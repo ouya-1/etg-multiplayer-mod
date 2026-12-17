@@ -544,7 +544,9 @@ namespace EtgMultiplayer
             // including after a reconnect or floor change; destroyed actors are pruned.
             recoveryInventoryQuarantine.Add(player);
             pickupsLocalState.spawn.Enter();
-            applyingRecovery = applyingPickupGrant = applyingPickupState = true;
+            applyingPickupState = true;
+            pickupGrantAndIdentity.BeginGrant();
+            applyingRecovery = true;
             MidGameSaveData.IsInitializingPlayerData = EncounterTrackable.SuppressNextNotification = true;
             suppressEncounterRecordDepth++;
             suppressEncounterNotifyDepth++;
@@ -658,7 +660,8 @@ namespace EtgMultiplayer
                     if (suppressEncounterNotifyDepth > 0) suppressEncounterNotifyDepth--;
                     if (suppressEncounterRecordDepth > 0) suppressEncounterRecordDepth--;
                     applyingRecovery = oldRecovery;
-                    applyingPickupGrant = oldGrant; applyingPickupState = oldState; pickupsLocalState.spawn.Restore(oldSpawn);
+                    pickupGrantAndIdentity.RestoreGrant(oldGrant);
+                    applyingPickupState = oldState; pickupsLocalState.spawn.Restore(oldSpawn);
                     MidGameSaveData.IsInitializingPlayerData = oldNative;
                     EncounterTrackable.SuppressNextNotification = oldNotify;
                 }

@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         {
             internal byte[] Packet;
             internal uint Binding;
-            internal GunSoulResetWire.Frame Reset;
+            internal object ResetKey;
         }
         private readonly Queue<HeldPlayerItemPoof> heldPlayerItemPoofs = new Queue<HeldPlayerItemPoof>();
         // 实例期内共用序号；被校验拒绝的记录也消耗序号，只有入队后才累计捕获数。
@@ -302,7 +302,7 @@ namespace EtgMultiplayer
             {
                 HeldPlayerItemPoof held = heldPlayerItemPoofs.Peek();
                 bool current = hosting && !IsClient && IsWorldSessionEnvelopeReady()
-                    && gunSoulReset != null && ReferenceEquals(gunSoulReset.frame, held.Reset);
+                    && gunSoulResetOwnership.MatchesPoofResetKey(held.ResetKey);
                 if (current && gunSoulReset.frame.phase < 3) break;
                 heldPlayerItemPoofs.Dequeue();
                 Peer origin = current ? FindPeerBySlot(held.Packet[6]) : null;
@@ -407,7 +407,7 @@ namespace EtgMultiplayer
                 if (heldPlayerItemPoofs.Count == PlayerItemPoofQueueLimit)
                     playerItemPoofDisplayState.playerItemPoofQueueFull += heldPlayerItemPoofs.Dequeue().Packet[5];
                 heldPlayerItemPoofs.Enqueue(new HeldPlayerItemPoof { Packet = (byte[])data.Clone(),
-                    Binding = binding, Reset = gunSoulReset.frame });
+                    Binding = binding, ResetKey = gunSoulResetOwnership.CapturePoofResetKey() });
             }
             else RelayWrappedPoseForOrigin(data, (ushort)hostFloorCounter, connection);
         }

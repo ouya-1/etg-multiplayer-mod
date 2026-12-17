@@ -329,7 +329,7 @@ namespace EtgMultiplayer
             }
             NpcTradeCodec.Validate(next); // Capacity refusal is known before any host journal write.
             if (expectedGeneration != npcTradeGeneration || !CommitNpcHostTransactions(next)) return null;
-            if (target.pickupId > 0) nextPickupNetId = Math.Max(nextPickupNetId, checked(target.pickupId + 1));
+            pickupGrantAndIdentity.ObserveTradePickup(target.pickupId);
             return NpcTradeCodec.Copy(npcTradeJournal.Find(target.id));
         }
 

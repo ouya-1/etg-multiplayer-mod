@@ -63,16 +63,16 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            __state = plugin.statusDamageParticipant;
+            __state = plugin.statusDamageScope.DamageParticipant;
             if (!plugin.hosting || !plugin.sessionStarted || !(effectData.actor is AIActor)) return;
             Guid owner;
             if (plugin.freezeHitOwners.TryGetValue(effectData, out owner)) plugin.freezeHitOwners.Remove(effectData);
-            plugin.statusDamageParticipant = owner;
+            plugin.statusDamageScope.EnterStatusDamage(owner);
         }
 
         public static void FreezeHitRemovedFinalizer(Guid? __state)
         {
-            if (Instance != null) Instance.statusDamageParticipant = __state;
+            if (Instance != null) Instance.statusDamageScope.RestoreStatusDamage(__state);
         }
 
         public static void FreezeHitDamagePrefix(Projectile __instance, ref object __state)
@@ -282,14 +282,14 @@ namespace EtgMultiplayer
                     if (effect != null)
                     {
                         int previousFreeze = applyingFreezeHitSlot;
-                        int previousHealth = applyingHealthHitSlot;
+                        int previousHealth = statusDamageScope.HealthHitSlot;
                         if (action.kind <= 2) applyingFreezeHitSlot = slot;
-                        else applyingHealthHitSlot = slot;
+                        else statusDamageScope.EnterHealthHit(slot);
                         try { actor.ApplyEffect(effect, action.partial); }
                         finally
                         {
                             applyingFreezeHitSlot = previousFreeze;
-                            applyingHealthHitSlot = previousHealth;
+                            statusDamageScope.RestoreHealthHit(previousHealth);
                         }
                     }
                     else LogBoth("Status hit resource unresolved: " + action.source.pickup + "/" + action.source.kind);

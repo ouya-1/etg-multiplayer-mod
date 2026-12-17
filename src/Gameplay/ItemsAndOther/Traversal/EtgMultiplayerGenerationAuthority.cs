@@ -470,7 +470,7 @@ namespace EtgMultiplayer
                     ArmTimedOutFloorGate(currentFloorDescriptor, "invalid-layout-payload");
                 else
                     ArmTimedOutFloorGate(epoch, floor, "invalid-layout-payload");
-                pendingFoyerRestart = true;
+                restartFlags.RequestFoyerRestart();
                 LogBoth("DUNGEON-LAYOUT invalid authority payload; local generation refused: " + failure);
                 return;
             }

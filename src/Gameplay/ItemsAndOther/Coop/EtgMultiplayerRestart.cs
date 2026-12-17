@@ -34,9 +34,10 @@ namespace EtgMultiplayer
         // connected, and the party re-enters the gungeon together through
         // the front-door gate like a fresh session.
         private const byte MsgRestartFoyer = 0x83;
-        private bool coordinatedRestart;
-        private bool nextFloorRestartsRun;
-        private bool pendingFoyerRestart;
+        private readonly CoordinatedRestartFlagsCore restartFlags = new CoordinatedRestartFlagsCore();
+        private bool coordinatedRestart { get { return restartFlags.IsCoordinatingRestart; } }
+        private bool nextFloorRestartsRun { get { return restartFlags.NextFloorRestartsRun; } }
+        private bool pendingFoyerRestart { get { return restartFlags.FoyerRestartPending; } }
         private bool enteringFoyerRestart;
         private byte foyerRestartSequence;
         private byte appliedFoyerRestartSequence;
@@ -50,7 +51,8 @@ namespace EtgMultiplayer
         private void ResetFoyerRestartSession()
         {
             gunslingerRelayPending = false;
-            pendingFoyerRestart = enteringFoyerRestart = recoveringIntoFoyer = false;
+            enteringFoyerRestart = recoveringIntoFoyer = false;
+            restartFlags.ClearFoyerRequest();
             foyerRestartSequence = appliedFoyerRestartSequence = 0;
             foyerRestartPacket = null;
             foyerRestartRemaining = 0;
@@ -123,7 +125,7 @@ namespace EtgMultiplayer
             }
             if (sessionStarted && BitConverter.ToUInt32(packet, 8) == sessionEpoch)
                 ApplyNormalLichParadoxProgress();
-            pendingFoyerRestart = true;
+            restartFlags.RequestFoyerRestart();
         }
 
         private void TickFoyerRestart()
@@ -134,7 +136,7 @@ namespace EtgMultiplayer
             if (!pendingFoyerRestart || !GameManager.HasInstance) return;
             GameManager gm = GameManager.Instance;
             if (gm.IsLoadingLevel) return;
-            pendingFoyerRestart = false;
+            restartFlags.ClearFoyerRequest();
             EnterFoyerRestart();
         }
 
@@ -269,7 +271,7 @@ namespace EtgMultiplayer
                 return;
             }
             int oldTarget = gm.TargetQuickRestartLevel;
-            coordinatedRestart = true;
+            restartFlags.BeginNativeRestart();
             try
             {
                 gm.TargetQuickRestartLevel = 0;
@@ -277,7 +279,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                coordinatedRestart = false;
+                restartFlags.EndNativeRestart();
                 gm.TargetQuickRestartLevel = oldTarget;
             }
             LogBoth("Returned to the foyer after the run; the session stays connected.");
@@ -307,12 +309,12 @@ namespace EtgMultiplayer
                 gm.LastShortcutFloorLoaded = destination.shortcutFloor;
                 gm.IsLoadingFirstShortcutFloor = destination.firstShortcutFloor;
             }
-            coordinatedRestart = true;
+            restartFlags.BeginNativeRestart();
             try { gm.QuickRestart(new QuickRestartOptions {
                 BossRush = destination != null && destination.bossRushMode == BossRushRoutes.Normal }); }
             finally
             {
-                coordinatedRestart = false;
+                restartFlags.EndNativeRestart();
                 gm.TargetQuickRestartLevel = oldTarget;
             }
         }

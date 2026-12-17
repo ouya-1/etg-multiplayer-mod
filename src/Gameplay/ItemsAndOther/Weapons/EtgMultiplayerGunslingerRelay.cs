@@ -86,16 +86,16 @@ namespace EtgMultiplayer
                 RefreshBossFlagProgressRun();
             }
             finally { gunslingerRelayStarting = false; }
-            nextFloorRestartsRun = true;
+            restartFlags.MarkRelayNextFloor();
             if (manager.CurrentGameMode == GameManager.GameMode.SUPERBOSSRUSH)
                 manager.CurrentGameMode = GameManager.GameMode.NORMAL;
             int previousTarget = manager.TargetQuickRestartLevel;
             manager.TargetQuickRestartLevel = -1;
-            coordinatedRestart = true;
+            restartFlags.BeginNativeRestart();
             try { manager.QuickRestart(options); }
             finally
             {
-                coordinatedRestart = false;
+                restartFlags.EndNativeRestart();
                 manager.TargetQuickRestartLevel = previousTarget;
             }
             LogBoth("Gunslinger relay started a new team run through the native restart destination.");

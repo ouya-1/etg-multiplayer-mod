@@ -1561,7 +1561,7 @@ namespace EtgMultiplayer
                 }
                 PickupState personal = slot == 0 ? state : RollPersonalRewardState(state, slot, template.token);
                 personal = personal.CopyForAcquisition();
-                NetPickup copy = CreatePedestalPickup(nextPickupNetId++, personal, position, owner,
+                NetPickup copy = CreatePedestalPickup(pickupGrantAndIdentity.TakePickupNetId(), personal, position, owner,
                     template.pedestalVariant, slot == 0 ? template.pedestal : null);
                 if (copy == null) { template.materializedOwners.Remove(owner); return; }
                 PublishPickupDefinition(copy);
@@ -1579,7 +1579,7 @@ namespace EtgMultiplayer
                 PickupState personal = ratReward ?? (template.rainbowGroup != null
                     ? state : RollPersonalRewardState(state, slot, template.token));
                 personal = personal.CopyForAcquisition();
-                int id = nextPickupNetId++;
+                int id = pickupGrantAndIdentity.TakePickupNetId();
                 // Native creation can re-enter pickup hooks or throw. Keep the original
                 // blocked and the cached roll pending until a tracked copy exists.
                 NetPickup copy;
@@ -1864,7 +1864,7 @@ namespace EtgMultiplayer
                 return false;
             }
             bool previous = applyingPickupGrant;
-            applyingPickupGrant = true;
+            pickupGrantAndIdentity.BeginGrant();
             try
             {
                 pickup.gameObject.SetActive(true);
@@ -1887,7 +1887,7 @@ namespace EtgMultiplayer
                 AmmoPickup ammo = pickup as AmmoPickup;
                 return ammo == null || ammo.pickedUp;
             }
-            finally { applyingPickupGrant = previous; }
+            finally { pickupGrantAndIdentity.RestoreGrant(previous); }
         }
 
         private void ClearWorldLootState()

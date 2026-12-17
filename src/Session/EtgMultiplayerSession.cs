@@ -19,10 +19,8 @@ namespace EtgMultiplayer
         private const byte MaxLobbyCharacterIdentity = 254;
         public long characterIdentityRejects;
         private long contentManifestRejectsReceived;
-        // R12（计划 14.3.2）：会话满而拒掉一个**新**参与者的次数。座位是留给原来那个人的
-        // （离局保留），所以"另一个人想坐这张椅子"得到的答案是拒绝，而不是接手他的统计；
-        // 这条计数就是这个答案的可读证据。
-        private long sessionFullRejections;
+        private readonly RosterAnnouncementLedgerCore rosterAnnouncements = new RosterAnnouncementLedgerCore();
+        private uint rosterRevision { get { return rosterAnnouncements.Revision; } }
         private const float PeerTimeout = 8f;
         private const float FloorLoadPeerTimeout = 30f;
 
@@ -42,12 +40,9 @@ namespace EtgMultiplayer
         }
         private readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
         private int requestedListenPort;
-        private float peerAnnounceTimer;
         private float identityAnnounceTimer;
-        private uint rosterRevision = 1;
         private uint lastRosterRevision;
         private uint lastRosterEpoch;
-        private bool hasRosterRevision;
         private bool followingHostLoad;
 
         private static bool IsPlayerPacket(byte type)
@@ -541,11 +536,11 @@ namespace EtgMultiplayer
                 if (peer.assignedSlot == 0)
                 {
                     RemovePeerAndRetire(from);
-                    sessionFullRejections++;
+                    rosterAnnouncements.RecordFullRejection();
                     SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), from);
                     return;
                 }
-                rosterRevision++;
+                rosterAnnouncements.AdvanceMembershipRevision();
                 created = true;
                 LogBoth("Session OPEN - assigned slot " + peer.assignedSlot + " to " + from);
             }
@@ -1182,7 +1177,7 @@ namespace EtgMultiplayer
                 || !EnsureIdentityAnnouncementNamespace()) return;
             uint epoch = BitConverter.ToUInt32(packet, 12);
             uint revision = BitConverter.ToUInt32(packet, 8);
-            if (hasRosterRevision && lastRosterEpoch == epoch
+            if (rosterAnnouncements.HasReceivedRoster && lastRosterEpoch == epoch
                 && (unchecked((int)(revision - lastRosterRevision)) < 0
                     || (revision == lastRosterRevision && !identityRosterCore.MatchesMask(packet[6])))) return;
             Peer rosterSource;
@@ -1192,7 +1187,7 @@ namespace EtgMultiplayer
             byte localSlot = mySlot;
             uint localBinding = localOriginBinding;
             object lease = identityRosterCore.BeginLease();
-            hasRosterRevision = true;
+            rosterAnnouncements.AcceptRoster();
             lastRosterEpoch = epoch;
             lastRosterRevision = revision;
             int mask = packet[6];
@@ -1408,10 +1403,10 @@ namespace EtgMultiplayer
             ClearRemotePlayers();
             sessionAuthority.ReleaseSlot();
             lastSentIdentity = 255;
-            hasRosterRevision = false;
-            rosterRevision++;
+            rosterAnnouncements.InvalidateReceivedRoster();
+            rosterAnnouncements.AdvanceMembershipRevision();
             ClearPingSnapshot();
-            peerAnnounceTimer = 0f;
+            rosterAnnouncements.AnnounceOnNextTick();
         }
 
         partial void ReleaseDrillRoomsOnDisconnect();
@@ -1484,7 +1479,7 @@ namespace EtgMultiplayer
                 ClearClientLinkPresentation(cleanupPhase);
                 sessionAuthority.ReleaseSlot();
                 RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
-                hasRosterRevision = false;
+                rosterAnnouncements.InvalidateReceivedRoster();
                 connectionState.SetLinkWithError(LinkState.Connecting, "Host timed out; reconnecting.");
                 if (reason == "expired") HandleSteamClientPeerTimeout();
             }
@@ -1520,7 +1515,7 @@ namespace EtgMultiplayer
                             participants.Remove(old.participantId);
                             ReleaseSteamParticipant(old.participantId);
                         }
-                        rosterRevision++;
+                        rosterAnnouncements.AdvanceMembershipRevision();
                     }
                 }
             }
@@ -1603,9 +1598,7 @@ namespace EtgMultiplayer
                 if (TryHoldLobbySeat(expired[i], old)) continue;
                 DropConnection(expired[i], old, "expired");
             }
-            peerAnnounceTimer -= dt;
-            if (!hosting || IsClient || peerAnnounceTimer > 0f) return;
-            peerAnnounceTimer = 0.5f;
+            if (!rosterAnnouncements.TryBeginAnnouncement(dt, hosting && !IsClient)) return;
             foreach (KeyValuePair<PeerHandle, Peer> connection in peers)
             {
                 // Admission owns seat allocation. Maintenance only repeats its result.

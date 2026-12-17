@@ -861,15 +861,15 @@ namespace EtgMultiplayer
             GameActorHealthEffect poison = ResolveSackKnightPoisonEffect();
             if (poison != null)
             {
-                int prevSlot = __instance.applyingHealthHitSlot;
-                __instance.applyingHealthHitSlot = slot;
+                int prevSlot = __instance.statusDamageScope.HealthHitSlot;
+                __instance.statusDamageScope.EnterHealthHit(slot);
                 try
                 {
                     state.actor.ApplyEffect(poison);
                 }
                 finally
                 {
-                    __instance.applyingHealthHitSlot = prevSlot;
+                    __instance.statusDamageScope.RestoreHealthHit(prevSlot);
                 }
             }
             __instance.SendEnvironmentAck(source, EnvironmentAckApplied, txn, id, 0f);

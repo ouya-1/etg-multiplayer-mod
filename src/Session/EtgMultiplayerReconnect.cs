@@ -1351,7 +1351,7 @@ namespace EtgMultiplayer
             ClearClientLinkPresentation(cleanupPhase);
             sessionAuthority.ReleaseSlot();
             RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
-            hasRosterRevision = false;
+            rosterAnnouncements.InvalidateReceivedRoster();
             connectionState.SetSinceLastRx(PeerTimeout);
             helloTimer = 0f;
             connectionState.SetLinkWithError(LinkState.Connecting, "");
@@ -1398,7 +1398,7 @@ namespace EtgMultiplayer
             ClearGhosts();
             ResetMapTeleportPending();
             sessionAuthority.ReleaseSlot();
-            hasRosterRevision = false;
+            rosterAnnouncements.InvalidateReceivedRoster();
             connectionState.SetSinceLastRx(PeerTimeout);
             helloTimer = 0f;
             connectionState.SetLinkWithError(LinkState.Connecting, "");

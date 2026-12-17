@@ -1902,8 +1902,7 @@ namespace EtgMultiplayer
             stateCoalescer.Clear();
             DrawSmoothing.ClearAll();
             // R12：关闭走 adapter（它负责释放 socket 与句柄映射）。
-            try { if (udpTransport != null) udpTransport.Dispose(); } catch { }
-            udpTransport = null;
+            sessionUdp.Close();
             // V-1 遗留①：卸载前把全帧序列落盘（开关关闭时是空操作）。
             DumpFrameSeries();
             CloseFileLog("transport closed. rx=" + packetsIn + ", tx=" + packetsOut);

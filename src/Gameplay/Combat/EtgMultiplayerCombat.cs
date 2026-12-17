@@ -1285,7 +1285,7 @@ namespace EtgMultiplayer
                 return false;
             }
             if (settlementFinalized || (settlementPending && applyingHitSlot < 0)) return false;
-            int slot = statusDamageParticipant.HasValue ? -1 : nativeOwner.HasValue ? nativeOwner.Value
+            int slot = statusDamageScope.DamageParticipant.HasValue ? -1 : nativeOwner.HasValue ? nativeOwner.Value
                 : applyingHitSlot >= 0 ? applyingHitSlot
                 : applyingEffectAttributionSlot >= 0 ? applyingEffectAttributionSlot
                 : localPlayerDamage ? 0 : -1;
@@ -1294,7 +1294,7 @@ namespace EtgMultiplayer
             // 这类伤害归到那个参与者——而不是下面那条"最近 4 秒谁按过 Blank / 谁提过环境请求"
             // 的窗口启发式（计划 14.2.4：归属不到就进 world/unknown，不能塞给最近按 Blank 的人）。
             bool explicitCause = nativeOwner.HasValue && slot >= 0;
-            if (slot < 0 && !nativeOwner.HasValue && !statusDamageParticipant.HasValue && applyingEffectSlot >= 0)
+            if (slot < 0 && !nativeOwner.HasValue && !statusDamageScope.DamageParticipant.HasValue && applyingEffectSlot >= 0)
             {
                 slot = applyingEffectSlot;
                 explicitCause = true;
@@ -1302,7 +1302,7 @@ namespace EtgMultiplayer
             // Unattributed native damage inside a fresh environment window
             // (explosions chained from a player's break or blank request)
             // belongs to that player.
-            if (slot < 0 && !nativeOwner.HasValue && !statusDamageParticipant.HasValue) slot = EnvironmentAttributionSlot();
+            if (slot < 0 && !nativeOwner.HasValue && !statusDamageScope.DamageParticipant.HasValue) slot = EnvironmentAttributionSlot();
             // 状态伤害只认原参与者，不认座位。无法归属的伤害进 world/unknown 桶。
             // 这正是计划 14.2 那条恒等式的第二项，少了它 sum(participants) 会被当成全部伤害。
             if (hosting && sessionStarted && enemy.floor == hostFloorCounter)
@@ -1310,7 +1310,7 @@ namespace EtgMultiplayer
                 DamageObservation state = spareDamageObservation ?? new DamageObservation();
                 spareDamageObservation = null;
                 state.slot = slot;
-                state.participantId = statusDamageParticipant
+                state.participantId = statusDamageScope.DamageParticipant
                     ?? (slot >= 0 && slot <= MaxPeers ? ParticipantForSlot(slot) : Guid.Empty);
                 state.enemy = enemy;
                 state.healthBefore = health.GetCurrentHealth();
@@ -3146,7 +3146,7 @@ namespace EtgMultiplayer
             DelayedCombatOwnerPatch.ClearRecordedBuffOwners();
             healthEffectOwners.Clear();
             freezeHitOwners.Clear();
-            statusDamageParticipant = null;
+            statusDamageScope.ResetCombatParticipant();
             ClearPitSweepSessionState();
             ResetLocalWeaponSendState();
             ResetCoopSession();

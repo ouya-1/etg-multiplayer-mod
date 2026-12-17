@@ -97,7 +97,7 @@ namespace EtgMultiplayer
             GameObject staged = null;
             attempt.busy = true;
             pickupAcquisition = attempt;
-            applyingPickupGrant = true;
+            pickupGrantAndIdentity.BeginGrant();
             try
             {
                 if (!attempt.attempted)
@@ -171,7 +171,7 @@ namespace EtgMultiplayer
             catch (Exception e) { ReportNpcInteractionError(e); return false; }
             finally
             {
-                applyingPickupGrant = previous;
+                pickupGrantAndIdentity.RestoreGrant(previous);
                 pickupAcquisition = null;
                 attempt.busy = false;
                 if (!attempt.attempted && !attempt.rejected && !PickupAcquisitionCurrent(attempt))

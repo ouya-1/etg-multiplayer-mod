@@ -338,7 +338,8 @@ namespace EtgMultiplayer
         private void PublishClientRecoveryCompletion(ClientRecoveryCompletion completion)
         {
             RequireClientRecoveryCompletion(completion);
-            nextHitSequence = completion.nextHit; nextDropId = completion.nextDrop;
+            nextHitSequence = completion.nextHit;
+            pickupGrantAndIdentity.RestoreDropId(completion.nextDrop);
             coopLifeReplication.ResumeRescueSequence(completion.nextRescue);
             playerShotLifecycleCounters.ResumeRecoveredId(completion.nextShot);
             nextPlayerMeshId = completion.nextMesh;

@@ -52,7 +52,7 @@ namespace EtgMultiplayer
                     LockedPlayer.SetInputOverride(InputKey);
                     BraveTime.SetTimeScaleMultiplier(0f, clock);
                 }
-                if (!p.IsClient) p.rosterRevision++;
+                if (!p.IsClient) p.rosterAnnouncements.AdvanceMembershipRevision();
             }
 
             public void Clear(EtgMultiplayerPlugin p) { Set(p, 0, 0); }

@@ -349,7 +349,7 @@ namespace EtgMultiplayer
                 startingMembers = LobbySeatReservationMask();
                 LockRunDifficultyOnSessionStart(FoyerLobbyRules.Count(startingMembers));
             }
-            else lockedRunDifficultyRules = activeFloorDifficultyRules = startingRules;
+            else runFloorDifficulty.RestoreRun(startingRules);
             LockOrGetFloorDifficulty(sessionEpoch, 1u);
             ClearTimedOutFloorGate();
             floorArrival.OpenHostLobby(startingMembers, Time.unscaledTime);

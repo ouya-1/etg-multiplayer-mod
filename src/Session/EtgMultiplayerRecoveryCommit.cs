@@ -569,7 +569,8 @@ namespace EtgMultiplayer
             currencyState.incomeBaselinePersistence.AdoptWalletBaseline(restore.wallet);
             currencyState.SetWalletRestored(true);
             currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(restore.snapshot.incomeBranch);
-            nextDropId = restore.snapshot.nextDrop; nextHitSequence = restore.snapshot.hitSequence;
+            pickupGrantAndIdentity.RestoreDropId(restore.snapshot.nextDrop);
+            nextHitSequence = restore.snapshot.hitSequence;
             localVitals = restore.vitals; restore.player.DeathsThisRun = localVitals.deaths;
             RestoreActiveItemOrdinal(restore.snapshot.activeItemUseOrdinal);
             // Install with the item cooldowns, never on receipt renewal. A later

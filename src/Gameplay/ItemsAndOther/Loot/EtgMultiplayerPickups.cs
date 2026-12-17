@@ -252,10 +252,11 @@ namespace EtgMultiplayer
         private long pickupOutcomeWaits;
         private readonly HashSet<int> completedPickupGrants = new HashSet<int>();
         private readonly HashSet<int> retiredPickupObjects = new HashSet<int>();
-        private int nextPickupNetId = 1;
-        private int nextDropId = 1;
+        private readonly PickupGrantAndIdentityCore pickupGrantAndIdentity = new PickupGrantAndIdentityCore();
+        private int nextPickupNetId { get { return pickupGrantAndIdentity.NextPickupNetId; } }
+        private int nextDropId { get { return pickupGrantAndIdentity.NextDropId; } }
         private bool spawningSharedPickup { get { return pickupsLocalState.spawn.Active; } }
-        private bool applyingPickupGrant;
+        private bool applyingPickupGrant { get { return pickupGrantAndIdentity.IsApplyingGrant; } }
         private int directPrefabGrantDepth;
         private float pickupSnapshotTimer;
         private static long pickupDetachIndexed, pickupDetachFallbacks, pickupDetachRoomsScanned;
@@ -676,7 +677,7 @@ namespace EtgMultiplayer
                 byte[] request = BuildPickupMessage(MsgPickupDrop, id, state,
                     drop.pickup.transform.position, participantId, mySlot);
                 if (request == null) return;
-                nextDropId++;
+                pickupGrantAndIdentity.CommitPreparedDrop();
                 PickupWireBytes.Write(request, 5, (ushort)drop.floor);
                 pending.packet = WrapRunPacket(request);
                 pendingDrops[id] = pending;
@@ -712,7 +713,7 @@ namespace EtgMultiplayer
             PickupState state = CapturePickupState(pickup);
             if (state == null) return;
             NetPickup entry = new NetPickup();
-            entry.netId = nextPickupNetId++;
+            entry.netId = pickupGrantAndIdentity.TakePickupNetId();
             if (entry.netId <= 0) throw new InvalidOperationException("Pickup identity exhausted.");
             entry.pickupObjectId = pickupObjectId;
             entry.pickup = pickup;
@@ -1138,7 +1139,7 @@ namespace EtgMultiplayer
             PickupState captured = CapturePickupState(prefab);
             if (captured == null) return false;
             PickupState state = captured.CopyForAcquisition();
-            int netId = nextPickupNetId++;
+            int netId = pickupGrantAndIdentity.TakePickupNetId();
             byte[] packet = BuildPickupMessage(MsgPickupRemove, netId, state, position, winner, slot);
             if (packet == null) return false;
             if (IsOrdinarySharedKey(prefab) && !CreditSharedKeyPickup(netId, (KeyBulletPickup)prefab)) return false;
@@ -1894,7 +1895,7 @@ namespace EtgMultiplayer
                     if (ledger[transaction] != HeartDropPaid) return;
                     ledger[transaction] = HeartDropCreating;
                 }
-                int id = nextPickupNetId++;
+                int id = pickupGrantAndIdentity.TakePickupNetId();
                 try { created = CreateOwnedSharedPickup(id, state, position, connection.participantId); }
                 finally
                 {
@@ -2295,7 +2296,7 @@ namespace EtgMultiplayer
             pendingRecoveryPickupAcks.Clear();
             retiredPickupObjects.Clear();
             dropReceiptWindows.Clear();
-            nextPickupNetId = nextDropId = 1;
+            pickupGrantAndIdentity.ResetSessionIds();
         }
     }
 }

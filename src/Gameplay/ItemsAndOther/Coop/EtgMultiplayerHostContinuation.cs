@@ -958,7 +958,7 @@ namespace EtgMultiplayer
             if (seat == null) return false;
             ReleaseDepartedSeat(seat, "host-release-missing");
             if (reconnectWait.Slot == slot) reconnectWait.Clear(this);
-            else rosterRevision++;
+            else rosterAnnouncements.AdvanceMembershipRevision();
             BroadcastRoster();
             return true;
         }

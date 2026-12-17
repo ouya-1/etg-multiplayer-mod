@@ -45,10 +45,43 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    internal sealed class RunFloorDifficultySelectionCore
     {
         private RunDifficultyRules lockedRunDifficultyRules;
         private RunDifficultyRules activeFloorDifficultyRules;
+
+        internal RunDifficultyRules LockedRun { get { return lockedRunDifficultyRules; } }
+        internal RunDifficultyRules ActiveFloor { get { return activeFloorDifficultyRules; } }
+
+        internal void LockOnRunStart(int startingMemberCount, RunDifficultyRules rules)
+        {
+            lockedRunDifficultyRules = rules;
+            lockedRunDifficultyRules.ActiveFloorPlayerCount = (byte)System.Math.Max(1, System.Math.Min(4, startingMemberCount));
+            activeFloorDifficultyRules = lockedRunDifficultyRules;
+        }
+
+        internal void ApplyAuthoritativeFloor(RunDifficultyRules rules, bool firstFloor)
+        {
+            if (firstFloor) lockedRunDifficultyRules = rules;
+            activeFloorDifficultyRules = rules;
+        }
+
+        internal void RestoreRun(RunDifficultyRules rules)
+        {
+            lockedRunDifficultyRules = activeFloorDifficultyRules = rules;
+        }
+
+        internal void Reset()
+        {
+            RestoreRun(default(RunDifficultyRules));
+        }
+    }
+
+    public partial class EtgMultiplayerPlugin
+    {
+        private readonly RunFloorDifficultySelectionCore runFloorDifficulty = new RunFloorDifficultySelectionCore();
+        private RunDifficultyRules lockedRunDifficultyRules { get { return runFloorDifficulty.LockedRun; } }
+        private RunDifficultyRules activeFloorDifficultyRules { get { return runFloorDifficulty.ActiveFloor; } }
         private RunDifficultyRules pendingFloorDifficultyRules;
         private uint pendingFloorDiffEpoch, pendingFloorDiffGen;
         private bool hasPendingFloorDifficulty;
@@ -74,9 +107,7 @@ namespace EtgMultiplayer
         private void LockRunDifficultyOnSessionStart(int startingMemberCount, RunDifficultyRules rules)
         {
             ClearPendingFloorDifficulty();
-            lockedRunDifficultyRules = rules;
-            lockedRunDifficultyRules.ActiveFloorPlayerCount = (byte)System.Math.Max(1, System.Math.Min(4, startingMemberCount));
-            activeFloorDifficultyRules = lockedRunDifficultyRules;
+            runFloorDifficulty.LockOnRunStart(startingMemberCount, rules);
             hasLockedFloorDifficulty = false;
             legacyContinuationDifficultyMigrated = false;
         }
@@ -108,8 +139,7 @@ namespace EtgMultiplayer
 
         private void ApplyAuthoritativeFloorDifficulty(RunDifficultyRules rules)
         {
-            if (!hasLockedFloorDifficulty) lockedRunDifficultyRules = rules;
-            activeFloorDifficultyRules = rules;
+            runFloorDifficulty.ApplyAuthoritativeFloor(rules, !hasLockedFloorDifficulty);
             lockedFloorDiffEpoch = currentFloorDescriptor.epoch;
             lockedFloorDiffGen = (uint)currentFloorDescriptor.generation;
             hasLockedFloorDifficulty = true;
@@ -119,7 +149,7 @@ namespace EtgMultiplayer
         internal void ApplyContinuationRunDifficulty(RunDifficultyRules rules, bool migratedFromLegacy)
         {
             ClearPendingFloorDifficulty();
-            lockedRunDifficultyRules = activeFloorDifficultyRules = rules;
+            runFloorDifficulty.RestoreRun(rules);
             legacyContinuationDifficultyMigrated = migratedFromLegacy;
             hasLockedFloorDifficulty = false;
             lobbyReadiness.ResumeRun(rules);
@@ -128,7 +158,7 @@ namespace EtgMultiplayer
         internal void ResetRunDifficultyState()
         {
             ClearPendingFloorDifficulty();
-            lockedRunDifficultyRules = activeFloorDifficultyRules = default(RunDifficultyRules);
+            runFloorDifficulty.Reset();
             lockedFloorDiffEpoch = lockedFloorDiffGen = 0;
             hasLockedFloorDifficulty = legacyContinuationDifficultyMigrated = false;
         }

@@ -196,7 +196,7 @@ namespace EtgMultiplayer
             bossFlawlessEligibilityByRoom.Clear();
             masteryTemplateEligibility.Clear();
             masteryTemplateTokens.Clear();
-            masteryHiddenFloorTransitionTriggered = false;
+            hiddenFloorWitness.ClearTemplateTransition();
             hiddenFloorEntryDwell.ClearAll();
         }
 

@@ -641,7 +641,7 @@ namespace EtgMultiplayer
             goopState.goopEpochStartCellNatIgnite = goopNativeCellIgnites;
             goopState.goopEpochStartCellNatForceClear = goopNativeCellForceClears;
             goopState.goopEpochStartPumpFrames = pumpFramesWithLeftover;
-            pumpLeftoverEpochPeak = 0;
+            receivePumpBacklogPeakCore.ResetEpoch();
             goopState.goopBatch.Clear();
             goopState.pendingGoopOps.Clear();
             goopState.receivedGoopOps.Clear();
@@ -813,7 +813,7 @@ namespace EtgMultiplayer
                 + ":epd" + (goopState.goopReplayDuplicates - goopState.goopEpochStartReplayDuplicates)
                 + ":epw" + (goopState.goopOpsDeferredWhileLoading - goopState.goopEpochStartOpsDeferred)
                 + ":epg" + (goopState.goopGapDetected - goopState.goopEpochStartGap)
-                + ":epl" + pumpLeftoverEpochPeak + "f"
+                + ":epl" + receivePumpBacklogPeakCore.EpochPeak + "f"
                 + (pumpFramesWithLeftover - goopState.goopEpochStartPumpFrames)
                 + ":eplast" + goopState.goopLastEpochStamps + "/" + goopState.goopLastEpochApplied + "/" + goopState.goopLastEpochGap
                 // #254: per-cell classes.  Published (host) and native entry counts per kind, the

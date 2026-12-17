@@ -31,7 +31,8 @@ namespace EtgMultiplayer
     {
         private const string DiscoveryMod = "etg-multiplayer";
         private string steamRoomName = "";
-        private SteamRoomVisibility steamRoomVisibility;
+        private readonly SteamRoomDirectoryVisibilityCore steamDirectoryVisibility = new SteamRoomDirectoryVisibilityCore();
+        private SteamRoomVisibility steamRoomVisibility { get { return steamDirectoryVisibility.RoomVisibility; } }
         private readonly List<SteamRoomListing> directoryRooms = new List<SteamRoomListing>();
         private sealed class SteamDirectoryTailState
         {
@@ -46,7 +47,7 @@ namespace EtgMultiplayer
             internal int directoryFailureCount;
         }
         private readonly SteamDirectoryTailState steamDirectoryTailState = new SteamDirectoryTailState();
-        private bool directoryVisible, directoryBusy, directoryFriends, directoryOnlyJoinable;
+        private bool directoryBusy, directoryFriends, directoryOnlyJoinable;
         private bool directoryOnlyCompatible, directoryNearby;
         private const float DirectoryRefreshSeconds = 15f;
         private readonly SteamDirectoryLocations directoryLocations = new SteamDirectoryLocations();
@@ -65,7 +66,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<ulong, string> steamMembershipSnapshot = new Dictionary<ulong, string>(SteamLobbySession.Capacity);
         private readonly List<ulong> steamMembershipOrder = new List<ulong>(SteamLobbySession.Capacity);
         private readonly List<string> steamMembershipNames = new List<string>(SteamLobbySession.Capacity);
-        private float steamMembershipRefreshAt = -1f;
         private ulong steamMembershipLobby;
         private SteamLobbySession steamMembershipSession;
         private int steamMembershipOperation;
@@ -78,9 +78,8 @@ namespace EtgMultiplayer
                 || steamMembershipOperation != steamLobby.OperationGeneration;
             bool publish = false;
             float now = Time.unscaledTime;
-            if (scopeChanged || now >= steamMembershipRefreshAt)
+            if (steamDirectoryVisibility.TryBeginMembershipRefresh(scopeChanged, now))
             {
-                steamMembershipRefreshAt = now + SteamMembershipRefreshSeconds;
                 steamMembershipLobby = steamLobbyId.m_SteamID;
                 steamMembershipSession = steamLobby;
                 steamMembershipOperation = steamLobby.OperationGeneration;
@@ -364,7 +363,7 @@ namespace EtgMultiplayer
                 ELobbyType type = next == SteamRoomVisibility.Public ? ELobbyType.k_ELobbyTypePublic : ELobbyType.k_ELobbyTypeFriendsOnly;
                 if (!SteamMatchmaking.SetLobbyType(steamLobbyId, type))
                 { SetSteamRoomJoinable(true, "lobby"); return false; }
-                steamRoomVisibility = next;
+                steamDirectoryVisibility.SelectRoomVisibility(next);
                 directoryLocations.Publish(steamLobbyId, next == SteamRoomVisibility.Public, SteamSocketsBridgeRoot());
                 if (SetSteamRoomJoinable(true, "lobby"))
                 {
@@ -622,14 +621,15 @@ namespace EtgMultiplayer
             if (directoryBusy && Time.unscaledTime >= steamDirectoryTailState.directoryDeadline) FailDirectory(MenuText("Steam query timed out; keeping last results.", "Steam 查询超时，保留上次结果。"));
             if (directoryJoinTarget.Length > 0 && Time.unscaledTime >= steamDirectoryTailState.directoryJoinDeadline)
             { directoryJoinTarget = ""; directoryError = MenuText("Room verification timed out. Please retry.", "验证房间超时，请重试。"); }
-            if (directoryVisible && !directoryBusy && directoryJoinTarget.Length == 0
+            if (steamDirectoryVisibility.DirectoryVisible && !directoryBusy && directoryJoinTarget.Length == 0
                 && Time.unscaledTime >= directoryRefreshAt)
                 RequestSteamDirectory(false);
         }
 
         private void CancelSteamDirectory()
         {
-            directoryVisible = directoryBusy = false;
+            directoryBusy = false;
+            steamDirectoryVisibility.HideDirectory();
             steamDirectoryTailState.directoryGeneration++; steamDirectoryTailState.directoryPending.Clear(); directoryJoinTarget = "";
             if (steamDirectoryTailState.directoryQuery != null) steamDirectoryTailState.directoryQuery.Cancel();
             steamDirectoryTailState.directoryQuery = null;

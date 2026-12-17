@@ -632,7 +632,7 @@ namespace EtgMultiplayer
                     }
                     return;
                 }
-                steamRoomVisibility = SteamRoomVisibility.Unselected;
+                steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Unselected);
                 browserCreatingRoom = false;
                 SetNetworkMenuView(NetworkMenuView.SteamCreate);
             });
@@ -695,7 +695,7 @@ namespace EtgMultiplayer
                     }
                     else
                     {
-                        steamRoomVisibility = SteamRoomVisibility.Public;
+                        steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Public);
                         SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     }
                 });
@@ -719,7 +719,7 @@ namespace EtgMultiplayer
                     }
                     else
                     {
-                        steamRoomVisibility = SteamRoomVisibility.Friends;
+                        steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Friends);
                         SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     }
                 });
@@ -727,7 +727,7 @@ namespace EtgMultiplayer
             {
                 if (networkMenuView == NetworkMenuView.SteamBrowser || networkMenuView == NetworkMenuView.Choose)
                 {
-                    steamRoomVisibility = SteamRoomVisibility.Unselected;
+                    steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Unselected);
                     browserCreatingRoom = networkMenuView == NetworkMenuView.SteamBrowser;
                     SetNetworkMenuView(NetworkMenuView.SteamCreate);
                     return;
@@ -1047,10 +1047,10 @@ namespace EtgMultiplayer
             }
             if (steamBrowser)
             {
-                directoryVisible = true;
+                steamDirectoryVisibility.ShowDirectory();
                 RequestSteamDirectory(false);
             }
-            else directoryVisible = false;
+            else steamDirectoryVisibility.HideDirectory();
         }
 
         // 主菜单 UI 相机只渲染自己那一层（实测 cullingMask 只含该层），而 AddControl 出来的

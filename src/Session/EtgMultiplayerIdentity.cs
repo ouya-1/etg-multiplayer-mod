@@ -593,7 +593,7 @@ namespace EtgMultiplayer
                 if (assignedSlot == 0)
                 {
                     // R12（计划 14.3.2）：座位被原来那个人占着（离局保留），新身份不接手。
-                    sessionFullRejections++;
+                    rosterAnnouncements.RecordFullRejection();
                     LogBoth("Hello refused: every seat is held for its participant (new identity "
                         + identity.ToString("N") + " on a full run).");
                     SendTo(BuildPacket(MsgReject, 0, Vector3.zero, 1), endpoint);
@@ -682,7 +682,7 @@ namespace EtgMultiplayer
                 peer.loadedFloor = 0;
                 peer.floorReplayedFloor = 0;
                 RemoveRemotePlayer(peer.assignedSlot);
-                rosterRevision++;
+                rosterAnnouncements.AdvanceMembershipRevision();
                 LogBoth("Participant attached: " + identity.ToString("N") + " slot="
                     + peer.assignedSlot + " endpoint=" + endpoint);
                 ClearLobbyHoldAndResend(peer.assignedSlot);

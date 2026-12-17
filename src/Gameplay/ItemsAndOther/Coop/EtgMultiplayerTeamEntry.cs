@@ -205,7 +205,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 if (pair.Value.assignedSlot > 0 && pair.Value.contentVerified)
                     SendTo(BuildSlotAssignment(pair.Value), pair.Key);
-            peerAnnounceTimer = 0;
+            rosterAnnouncements.AnnounceOnNextTick();
             EnterFoyerFromNetworkMenu();
             return true;
         }

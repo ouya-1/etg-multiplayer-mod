@@ -1124,19 +1124,7 @@ namespace EtgMultiplayer
                 if (!current.ContainsKey(roomsState.scratchRoomSlots[i])) activatedPlayerRooms.Remove(roomsState.scratchRoomSlots[i]);
         }
 
-        // Drill replay is cumulative. Require the prefix through the last room/shape
-        // change, not any chest, player or camera traffic that happens to follow it.
-        private void CaptureGunSoulTopology(GunSoulResetPlan plan)
-        {
-            while (plan.drillCursor < drillRoomHistory.Count)
-            {
-                DrillRoomEvent entry = drillRoomHistory[plan.drillCursor++];
-                if (entry.Operation == DrillRoomOperation.Duplicate || entry.Operation == DrillRoomOperation.Fallback
-                    || entry.Operation == DrillRoomOperation.CreepyEye || entry.Operation == DrillRoomOperation.Expand
-                    || entry.Operation == DrillRoomOperation.Shrink)
-                    plan.frame.topologyCut = entry.Sequence;
-            }
-        }
+
 
         private void TickNetworkRooms(float dt)
         {

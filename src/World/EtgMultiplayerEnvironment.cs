@@ -1178,9 +1178,8 @@ namespace EtgMultiplayer
             if (bossRevival != null) RestoreCoopPlayer(bossRevivingPlayer.healthHaver.IsDead);
             if (chestRevival != null) RestoreCoopPlayer(chestRevivingPlayer.healthHaver.IsDead);
             if (cookieRevival != null) RestoreCoopPlayer(cookieRevivingPlayer != null && cookieRevivingPlayer.healthHaver.IsDead);
-            if (coopChestMode)
+            if (chestRevivalContext.ChangeMode(false))
             {
-                coopChestMode = false;
                 NativeCoopChestMode.SetValue(null, false);
             }
             foreach (KeyValuePair<Chest, CoopChestTransform> entry in coopChestTransforms)

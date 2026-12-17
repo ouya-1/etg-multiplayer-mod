@@ -573,7 +573,7 @@ namespace EtgMultiplayer
                 steamRoomDisposition.RecordError(message);
                 // D1-P0-3: invalidate cached lobby membership and request fresh lobby data so asymmetric
                 // host-side member-left is detected on the next reconnect tick instead of looping socket-only.
-                steamMembershipRefreshAt = -1f;
+                steamDirectoryVisibility.InvalidateMembership();
                 if (steamLobbyId.m_SteamID != 0UL)
                 {
                     try { SteamMatchmaking.RequestLobbyData(steamLobbyId); }
@@ -1148,7 +1148,7 @@ namespace EtgMultiplayer
             if (content == 0) { steamRoomDisposition.RecordError(MenuText("Game content is still loading.", "游戏内容仍在加载，请稍后重试。")); return false; }
             steamContentHash = content.ToString("X8", CultureInfo.InvariantCulture);
             steamRoomName = SteamRoomText.Clean(name, 64);
-            steamRoomVisibility = visibility;
+            steamDirectoryVisibility.SelectRoomVisibility(visibility);
             string own = OwnSteamId();
             if (string.IsNullOrEmpty(own)) { SetSteamEvent("no-steam-id"); return false; }
             steamOperation = steamLobby.BeginCreateLobby(own);
@@ -1433,8 +1433,8 @@ namespace EtgMultiplayer
             if (ok)
             {
                 steamRoomName = SteamRoomText.Clean(SteamMatchmaking.GetLobbyData(lobby, "etgm_name"), 64);
-                steamRoomVisibility = SteamMatchmaking.GetLobbyData(lobby, "etgm_visibility") == "public"
-                    ? SteamRoomVisibility.Public : SteamRoomVisibility.Friends;
+                steamDirectoryVisibility.SelectRoomVisibility(SteamMatchmaking.GetLobbyData(lobby, "etgm_visibility") == "public"
+                    ? SteamRoomVisibility.Public : SteamRoomVisibility.Friends);
                 RefreshSteamRoster();
             }
             SetSteamEvent(decision.Reason);
@@ -1601,7 +1601,7 @@ namespace EtgMultiplayer
         private void OnSteamLobbyChatUpdate(LobbyChatUpdate_t update)
         {
             if (steamLobbyId.m_SteamID == 0UL || update.m_ulSteamIDLobby != steamLobbyId.m_SteamID) return;
-            steamMembershipRefreshAt = -1f;
+            steamDirectoryVisibility.InvalidateMembership();
             NoteSteamCallback("chat-update", false);
             // EChatMemberStateChange：Entered=0x1 / Left=0x2 / Disconnected=0x4 / Kicked=0x8 / Banned=0x10。
             const uint LeftMask = 0x2u | 0x4u | 0x8u | 0x10u;
@@ -1799,7 +1799,7 @@ namespace EtgMultiplayer
                 if (activeTransportKind == TransportKind.Steam && IsClient && SteamBoardActive()
                     && steamRoomVisibility == SteamRoomVisibility.Public
                     && SteamMatchmaking.GetLobbyData(steamLobbyId, "etgm_visibility") == "friends")
-                    steamRoomVisibility = SteamRoomVisibility.Friends;
+                    steamDirectoryVisibility.SelectRoomVisibility(SteamRoomVisibility.Friends);
                 if (!RefreshSteamMembership())
                 {
                     if (steamRoomPresence.Published) steamRoomPresence.Clear();
