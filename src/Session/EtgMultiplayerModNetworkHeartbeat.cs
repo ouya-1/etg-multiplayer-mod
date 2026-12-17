@@ -246,7 +246,8 @@ namespace EtgMultiplayer
         // R12（计划 15.1）：传输边界。IP 实现是 `UdpTransport`；Steam 入口用 `SteamP2PTransport`/`SteamSocketsTransport`。
         // 主机支持 Hybrid 复合传输（Steam + 局域网 UDP 同时开放，按 PeerHandle 路由）。
         private UdpTransport udpTransport;
-        private CompositeHostTransport hybridHostTransport;
+        private readonly HostTransportSelectionCore hostTransportSelection = new HostTransportSelectionCore();
+        private CompositeHostTransport hybridHostTransport { get { return hostTransportSelection.Hybrid; } }
         private ITransport boundReceiveTransport;
         private ITransport activeTransport
         {
@@ -258,7 +259,7 @@ namespace EtgMultiplayer
                 boundReceiveTransport = value;
             }
         }
-        private TransportKind activeTransportKind = TransportKind.None;
+        private TransportKind activeTransportKind { get { return hostTransportSelection.Kind; } }
 
         internal enum TransportKind { None = 0, Udp = 1, Steam = 2, Hybrid = 3 }
 
@@ -334,8 +335,7 @@ namespace EtgMultiplayer
                     + TransportName(activeTransportKind) + ".");
                 return false;
             }
-            activeTransport = udpTransport;
-            activeTransportKind = TransportKind.Udp;
+            hostTransportSelection.SelectUdp(this);
             return true;
         }
 
@@ -352,8 +352,7 @@ namespace EtgMultiplayer
             InstallSteamTransport();
             ITransport chosen = SelectedSteamTransportInstance();
             if (chosen == null) return false;
-            activeTransport = chosen;
-            activeTransportKind = TransportKind.Steam;
+            hostTransportSelection.SelectSteam(this, chosen);
             return true;
         }
 
@@ -362,33 +361,7 @@ namespace EtgMultiplayer
         {
             if (HasManualPeer) return false;
             InstallSteamTransport();
-            ITransport steamBackend = SelectedSteamTransportInstance();
-            bool udpReady = udpTransport != null && !listenFailed
-                && udpTransport.State != TransportState.Closed
-                && udpTransport.State != TransportState.Failed;
-            if (steamBackend != null && udpReady)
-            {
-                if (activeTransportKind == TransportKind.Hybrid && hybridHostTransport != null
-                    && hybridHostTransport.HasSteam && hybridHostTransport.HasUdp)
-                    return true;
-                hybridHostTransport = new CompositeHostTransport(udpTransport, steamBackend);
-                activeTransport = hybridHostTransport;
-                activeTransportKind = TransportKind.Hybrid;
-                return true;
-            }
-            if (steamBackend != null)
-            {
-                activeTransport = steamBackend;
-                activeTransportKind = TransportKind.Steam;
-                return true;
-            }
-            if (udpReady)
-            {
-                activeTransport = udpTransport;
-                activeTransportKind = TransportKind.Udp;
-                return true;
-            }
-            return false;
+            return hostTransportSelection.TrySelectHost(this, SelectedSteamTransportInstance());
         }
 
         // 传输是否可用。**所有调用点都问这一个**：字段非空与"链路真的能发"是两件事。
@@ -514,10 +487,7 @@ namespace EtgMultiplayer
                 // R13.3：默认传输是 UDP。Steam 房间开局时由 bridge 显式换成 Steam transport
                 // （`UseSteamTransport`），**只有**在会话还没开始时才允许换。
                 if (!UsesSteamTransport)
-                {
-                    activeTransport = udpTransport;
-                    activeTransportKind = TransportKind.Udp;
-                }
+                    hostTransportSelection.SelectUdp(this);
                 ApplyPendingConnectTarget();
                 ApplyPortScopedIdentity();
                 if (link != LinkState.Connecting) connectionState.SetLink(LinkState.Listening);

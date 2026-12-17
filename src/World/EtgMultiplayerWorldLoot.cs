@@ -52,10 +52,10 @@ namespace EtgMultiplayer
         }
 
         private readonly List<PersonalLootTemplate> personalLootTemplates = new List<PersonalLootTemplate>();
-        private int personalLootSequence;
+        private readonly PersonalLootTemplateCountersCore personalLootCounters = new PersonalLootTemplateCountersCore();
         private const int PersonalLootTemplateCapacity = 256;
         private long personalLootBackfilled;
-        private long personalLootTemplateDrops;
+        private long personalLootTemplateDrops { get { return personalLootCounters.TemplateDrops; } }
 
         // Per-player independent reward rolls.  Deterministic per (session,
         // reward token, slot) so a re-publish or recovery replay never re-rolls;
@@ -1449,7 +1449,7 @@ namespace EtgMultiplayer
             NPCCellKeyItem jailKey = original as NPCCellKeyItem;
             if (jailKey != null && jailKey.IsBeingDestroyed) return;
             Vector2 position = original.transform.position;
-            string token = (bossReward ? "boss:" : "world:") + hostFloorCounter + ":" + (++personalLootSequence);
+            string token = (bossReward ? "boss:" : "world:") + hostFloorCounter + ":" + personalLootCounters.NextSequence();
             if (state.kind == 4)
                 LogBoth("Personal world loot id=" + state.pickupId + " value=" + state.ammo + " at " + position
                     + " authored for slots: " + ParticipantSlots());
@@ -1504,11 +1504,11 @@ namespace EtgMultiplayer
                 if (oldest == personalLootTemplates.Count)
                 {
                     // Ordinary loot still materializes for current owners without late-join history.
-                    if (template.ratRewards == null) personalLootTemplateDrops++;
+                    if (template.ratRewards == null) personalLootCounters.RecordTemplateDrop();
                     return false;
                 }
                 personalLootTemplates.RemoveAt(oldest);
-                personalLootTemplateDrops++;
+                personalLootCounters.RecordTemplateDrop();
             }
             personalLootTemplates.Add(template);
             return true;
@@ -1658,7 +1658,7 @@ namespace EtgMultiplayer
             // The pedestal's native item selection already ran for the host.
             // Every remote identity receives its own independently rolled
             // reward with a deterministic per-(session, reward, slot) draw.
-            string token = "pedestal:" + plugin.hostFloorCounter + ":" + (++plugin.personalLootSequence);
+            string token = "pedestal:" + plugin.hostFloorCounter + ":" + plugin.personalLootCounters.NextSequence();
             PersonalLootTemplate template = new PersonalLootTemplate { state = state, token = token,
                 position = position, bossReward = true,
                 pedestal = __instance, pedestalVariant = variant };
@@ -1902,7 +1902,7 @@ namespace EtgMultiplayer
             personalRewardRolls.Clear();
             pendingRatChests.Clear();
             ratChestDrops.Clear();
-            personalLootSequence = 0;
+            personalLootCounters.ResetWorldSequence();
             // P2-5: the templates describe loot authored on the floor that just ended; a new
             // floor authors its own.
             personalLootTemplates.Clear();

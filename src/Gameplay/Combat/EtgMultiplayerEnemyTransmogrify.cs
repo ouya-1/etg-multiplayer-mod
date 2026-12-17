@@ -178,7 +178,7 @@ namespace EtgMultiplayer
 
         private GameObject InstantiateTransmogrifyReplicaObject(int id, AIActor prefab, Vector3 position)
         {
-            spawningDummy = true;
+            enemyReplicaAdmission.BeginDummySpawn();
             GameObject go = null;
             try
             {
@@ -189,7 +189,7 @@ namespace EtgMultiplayer
                     if (!go.activeSelf) go.SetActive(true);
                 }
             }
-            finally { spawningDummy = false; }
+            finally { enemyReplicaAdmission.EndDummySpawn(); }
             if (go == null) return null;
 
             go.name = "EtgmEnemy_" + id;

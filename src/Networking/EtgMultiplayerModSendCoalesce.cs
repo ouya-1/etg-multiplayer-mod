@@ -179,13 +179,13 @@ namespace EtgMultiplayer
                 else if (result == SendResult.WouldBlock)
                 {
                     sendWouldBlock++;
-                    if (policy.Channel == ChannelId.State) lastStateBackpressureAt = Time.unscaledTime;
+                    if (policy.Channel == ChannelId.State) enemyReplicaAdmission.RecordStateBackpressure(Time.unscaledTime);
                 }
                 else if (result == SendResult.InvalidPacket) sendInvalidPackets++;
                 else
                 {
                     sendDropped++;
-                    if (policy.Channel == ChannelId.State) lastStateBackpressureAt = Time.unscaledTime;
+                    if (policy.Channel == ChannelId.State) enemyReplicaAdmission.RecordStateBackpressure(Time.unscaledTime);
                 }
                 if (result == SendResult.InvalidPacket
                     && (sendInvalidPackets == 1 || sendInvalidPackets % 500 == 0))

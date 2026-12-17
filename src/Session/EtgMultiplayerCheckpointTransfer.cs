@@ -97,9 +97,26 @@ namespace EtgMultiplayer
             public CheckpointSender sender;
         }
 
-        private HostCheckpointBarrier hostCheckpointBarrier;
+        private sealed class CheckpointBarrierReleaseCore
+        {
+            private HostCheckpointBarrier hostCheckpointBarrier;
+            private Guid lastClientCheckpoint;
+
+            public HostCheckpointBarrier HostBarrier { get { return hostCheckpointBarrier; } }
+
+            public void BeginHostBarrier(HostCheckpointBarrier barrier) { hostCheckpointBarrier = barrier; }
+            public void ReleaseHostBarrier() { hostCheckpointBarrier = null; }
+            public bool IsReleasedClientCheckpoint(Guid id) { return id == lastClientCheckpoint; }
+            public void RememberClientRelease(ClientCheckpointBarrier barrier)
+            {
+                if (barrier != null) lastClientCheckpoint = barrier.id;
+            }
+            public void ForgetPreviousSlot() { lastClientCheckpoint = Guid.Empty; }
+        }
+
+        private readonly CheckpointBarrierReleaseCore checkpointRelease = new CheckpointBarrierReleaseCore();
+        private HostCheckpointBarrier hostCheckpointBarrier { get { return checkpointRelease.HostBarrier; } }
         private ClientCheckpointBarrier clientCheckpointBarrier;
-        private Guid lastClientCheckpoint;
         private bool checkpointLoadBypass;
 
         private bool CheckpointLocalBlocked
@@ -312,7 +329,7 @@ namespace EtgMultiplayer
                     SetHostCheckpointError("Checkpoint skipped: participant identity is not ready.");
                     return false;
                 }
-            hostCheckpointBarrier = barrier;
+            checkpointRelease.BeginHostBarrier(barrier);
             rescueChannels.Clear();
             ProtectForRecovery();
             LogBoth("Checkpoint barrier started: destination=" + floor.scene + " players=" + (barrier.roster.Count + 1));
@@ -340,7 +357,7 @@ namespace EtgMultiplayer
                 }
                 if (kind == CheckpointPrepare)
                 {
-                    if (id == lastClientCheckpoint || clientHostResumeRequired || clientRecoveryRequired
+                    if (checkpointRelease.IsReleasedClientCheckpoint(id) || clientHostResumeRequired || clientRecoveryRequired
                         || (sessionStarted ? epoch != sessionEpoch || floor != myFloor + 1 : floor != 1)) return;
                     if (clientCheckpointBarrier == null)
                     {
@@ -392,7 +409,7 @@ namespace EtgMultiplayer
 
         private void ReleaseClientCheckpoint()
         {
-            if (clientCheckpointBarrier != null) lastClientCheckpoint = clientCheckpointBarrier.id;
+            checkpointRelease.RememberClientRelease(clientCheckpointBarrier);
             clientCheckpointBarrier = null;
             if (!ClientRecoveryBlocked && !CheckpointLocalBlocked) ReleaseRecoveryProtection();
         }
@@ -493,7 +510,7 @@ namespace EtgMultiplayer
                 foreach (Peer peer in barrier.roster.Values)
                     SendTo(BuildCheckpointPacket(CheckpointCancel, (byte)peer.assignedSlot, barrier.floor.epoch,
                         barrier.floor.generation, barrier.id, participantId, peer.processIdentity, null, 0), peer.handle);
-            hostCheckpointBarrier = null;
+            checkpointRelease.ReleaseHostBarrier();
             checkpointHandoff.DiscardPending();
             ReleaseClientCheckpoint();
         }
@@ -516,7 +533,7 @@ namespace EtgMultiplayer
                 SendTo(BuildCheckpointPacket(captured ? CheckpointRelease : CheckpointCancel,
                     (byte)peer.assignedSlot, sessionEpoch, barrier.floor.generation, barrier.id,
                     participantId, peer.processIdentity, null, 0), peer.handle);
-            hostCheckpointBarrier = null;
+            checkpointRelease.ReleaseHostBarrier();
             if (!CheckpointLocalBlocked) ReleaseRecoveryProtection();
             checkpointLoadBypass = true;
             try

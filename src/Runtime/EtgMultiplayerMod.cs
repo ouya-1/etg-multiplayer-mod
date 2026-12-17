@@ -334,7 +334,8 @@ namespace EtgMultiplayer
         // 强制 Turbo 生效的次数（调试开关用，证明该路径确实执行）。
         private long turboForceApplied;
         // 规格 B：本端已按"原生保存退出"离开会话（停发表决 + 待办的本地清理）。
-        private bool localSessionLeftNatively;
+        private readonly SessionFloorFollowStateCore sessionFloorFollow = new SessionFloorFollowStateCore();
+        private bool localSessionLeftNatively { get { return sessionFloorFollow.LeftNatively; } }
         private bool nativeSessionExitTeardownPending;
         // 第 24 轮（M4）：`MsgLeaveSession` 单发丢一包就退化成 8s 超时兜底；3 连发抵一次丢包。
         // 只在检测那一帧连发（不引入重发状态机）——突发丢包仍由对端的 `PeerTimeout` 兜底。
@@ -389,12 +390,12 @@ namespace EtgMultiplayer
 
         // co-op session: shared seeds make both machines generate identical floors
         public static EtgMultiplayerPlugin Instance;
-        private int hostSeed;               // session root seed (host-decided)
-        private int sessionSeedCache;       // client: latest seed received from host
-        private int lastFollowedFloor;      // client: highest floor we already followed
-        private bool pendingStartSeen;      // client: start arrived before we were in the foyer
-        private float startLoadTimer = -1f; // delayed LoadNextLevel (session start, host)
-        private float followLoadTimer = -1f;// delayed LoadNextLevel (client follow)
+        private int hostSeed { get { return sessionFloorFollow.HostSeed; } }
+        private int sessionSeedCache { get { return sessionFloorFollow.ReceivedSeed; } }
+        private int lastFollowedFloor { get { return sessionFloorFollow.FollowedFloor; } }
+        private bool pendingStartSeen { get { return sessionFloorFollow.StartPending; } }
+        private float startLoadTimer { get { return sessionFloorFollow.StartDelay; } }
+        private float followLoadTimer { get { return sessionFloorFollow.FollowDelay; } }
 
         private static readonly IntPtr HWND_BOTTOM = (IntPtr)1;
 

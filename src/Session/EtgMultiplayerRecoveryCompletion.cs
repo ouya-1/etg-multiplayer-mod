@@ -104,11 +104,11 @@ namespace EtgMultiplayer
                 journalReceipt = receipt, vitals = localVitals, before = CopyRecoveryVitals(localVitals),
                 after = CopyRecoveryVitals(localVitals), life = life, lifeBefore = CopyRecoveryLife(life),
                 hit = nextHitSequence, drop = nextDropId, rescue = localRescueSequence,
-                shot = nextPlayerShotId, mesh = nextPlayerMeshId, deaths = player.DeathsThisRun,
+                shot = playerShotLifecycleCounters.CurrentId, mesh = nextPlayerMeshId, deaths = player.DeathsThisRun,
                 nextHit = Math.Max(nextHitSequence, BitConverter.ToUInt32(packet, 32)),
                 nextDrop = Math.Max(nextDropId, nextDrop),
                 nextRescue = Math.Max(localRescueSequence, BitConverter.ToUInt32(packet, 96)),
-                nextShot = Math.Max(nextPlayerShotId, BitConverter.ToUInt32(packet, 100)),
+                nextShot = Math.Max(playerShotLifecycleCounters.CurrentId, BitConverter.ToUInt32(packet, 100)),
                 nextMesh = Math.Max(nextPlayerMeshId, BitConverter.ToUInt32(packet, 104)),
                 completedEpoch = clientRecoveryCompletedEpoch, hostCompletedEpoch = clientHostResumeCompletedEpoch,
                 downed = localDowned, phase = localLifePhase, recoveryStart = localRecoveryStart,
@@ -158,7 +158,7 @@ namespace EtgMultiplayer
                 && RecoveryLifeSame(life, completion.lifeBefore)
                 && ReferenceEquals(localVitals, completion.vitals) && RecoveryVitalsSame(localVitals, completion.before)
                 && nextHitSequence == completion.hit && nextDropId == completion.drop
-                && localRescueSequence == completion.rescue && nextPlayerShotId == completion.shot
+                && localRescueSequence == completion.rescue && playerShotLifecycleCounters.CurrentId == completion.shot
                 && nextPlayerMeshId == completion.mesh && clientRecoveryCompletedEpoch == completion.completedEpoch
                 && clientHostResumeCompletedEpoch == completion.hostCompletedEpoch
                 && ReferenceEquals(clientInventoryPreparation, completion.preparation)
@@ -340,7 +340,7 @@ namespace EtgMultiplayer
             RequireClientRecoveryCompletion(completion);
             nextHitSequence = completion.nextHit; nextDropId = completion.nextDrop;
             coopLifeReplication.ResumeRescueSequence(completion.nextRescue);
-            nextPlayerShotId = completion.nextShot;
+            playerShotLifecycleCounters.ResumeRecoveredId(completion.nextShot);
             nextPlayerMeshId = completion.nextMesh;
             localVitals.sequence = completion.after.sequence; localVitals.flags = completion.after.flags;
             localVitals.health = completion.after.health; localVitals.maximum = completion.after.maximum;

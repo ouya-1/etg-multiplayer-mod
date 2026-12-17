@@ -2071,9 +2071,10 @@ namespace EtgMultiplayer
             SetLocalDowned(false);
             SetLocalAliveAndClearRecoveryStart();
             localMidRunGhostWaiting = false;
-            localCloneWaiting = clonePreparationPending = false;
-            preparedCloneFloor = -1;
-            teamCloneSlot = localCloneSlot = 0;
+            cloneFloorPreparation.EndPending();
+            localCloneWaiting = false;
+            cloneFloorPreparation.ResetRunSelection();
+            teamCloneSlot = 0;
             coopLives.Clear();
             gameOverRequested = false;
             victorySettlementRequested = false;

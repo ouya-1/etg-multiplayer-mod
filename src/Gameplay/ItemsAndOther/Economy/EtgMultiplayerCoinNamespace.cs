@@ -154,7 +154,7 @@ namespace EtgMultiplayer
         {
             if (!hosting || !sessionStarted || hostFloorCounter < 1 || hostFloorCounter > ushort.MaxValue
                 || !currencyState.coinTerminals.RevisionExhausted || coinNamespaceInstall.Active == ulong.MaxValue
-                || coinBaselineSequence == ulong.MaxValue || currencyState.worldCoins.Count > 1024) return false;
+                || coinBaselineSnapshots.AtSequenceLimit || currencyState.worldCoins.Count > 1024) return false;
             CoinTerminalLedger replacement = CoinTerminalLedger.CreateNamespace();
             // Revision one represents retired IDs from the previous namespace.
             // Live IDs are never recycled and start strictly above this cut.
@@ -188,11 +188,11 @@ namespace EtgMultiplayer
             byte[] payload = BuildCoinBaseline(replacement, coinNamespaceInstall.Active + 1);
             if (!CoinBaselineWire.ValidPayload(payload)) return false;
             CoinBaselineWire.Snapshot snapshot = new CoinBaselineWire.Snapshot(payload,
-                coinBaselineSequence + 1, hostFloorCounter, revision - 1);
+                coinBaselineSnapshots.PreparedSequence, hostFloorCounter, revision - 1);
             // The immutable replacement exists before any live authority is changed.
             currencyState.coinTerminals.InstallPreparedBaseline(replacement);
             coinNamespaceInstall.CommitPreparedHostRollover();
-            coinBaselineSequence++;
+            coinBaselineSnapshots.CommitNextSequence();
             foreach (WorldCoin coin in new List<WorldCoin>(currencyState.worldCoins.Values))
             {
                 if (currencyState.pendingCoinExpirations.Contains(coin.coinId))

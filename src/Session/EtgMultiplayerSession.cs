@@ -1657,9 +1657,7 @@ namespace EtgMultiplayer
                 lobbyReadiness.EnterSession();
                 sessionAuthority.ResetLocalFloor();
                 ResetHeartStorageSession();
-                lastFollowedFloor = 0;
-                followLoadTimer = -1f;
-                pendingStartSeen = false;
+                sessionFloorFollow.BeginClientEpoch();
                 ClearEnemies();
                 // R3: a client never invents its own income branch.  It drops any
                 // local income state and asks the host for the baseline, which
@@ -1674,21 +1672,21 @@ namespace EtgMultiplayer
                 BeginBlankFloorNamespace(myFloor, floor);
                 ResetHeartStorageFloor();
             }
-            sessionSeedCache = seed;
+            sessionFloorFollow.AcceptFloorSeed(seed);
             sessionAuthority.PublishClientFloor(floor);
             InvalidateRemoteFloorPosition();
             GameManager gm = GameManager.Instance;
             if (gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
             {
-                lastFollowedFloor = floor;
+                sessionFloorFollow.RecordFollowedFloor(floor);
                 InitializeSeed(seed);
-                followLoadTimer = 1.5f;
-                pendingStartSeen = false;
+                sessionFloorFollow.ScheduleFollowRetry();
+                sessionFloorFollow.ConsumeStart();
                 LogBoth("Session " + epoch + " following floor " + floor + " (seed " + seed + ")");
             }
             else
             {
-                pendingStartSeen = true;
+                sessionFloorFollow.WaitForStart();
                 LogBoth("Session " + epoch + " waiting for player before floor " + floor);
             }
         }

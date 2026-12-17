@@ -675,7 +675,7 @@ namespace EtgMultiplayer
             if (player.CurrentRoom != hostRoom) player.ForceChangeRoom(hostRoom);
             if (gm.MainCameraController != null) gm.MainCameraController.ForceToPlayerPosition(player);
             clientHotJoinWarpPending = false;
-            enemyDummiesFrame = -1;
+            enemyReplicaAdmission.InvalidateDummyRoomFrame();
             LogBoth("MIDRUN-CLIENT-WARP: slot=" + mySlot + " floor=" + myFloor + " to=" + targetPos);
         }
 

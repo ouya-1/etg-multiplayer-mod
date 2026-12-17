@@ -414,25 +414,7 @@ namespace EtgMultiplayer
         private void UninstallSteamSocketsBackend()
         {
             // 被拆掉的实例不能留在 `activeTransport` 里悬空（上层会用 TransportReady 看状态）。
-            if (activeTransportKind == TransportKind.Steam && activeTransport == steamSocketsTransport)
-            {
-                activeTransport = null;
-                activeTransportKind = TransportKind.None;
-            }
-            else if (activeTransportKind == TransportKind.Hybrid)
-            {
-                hybridHostTransport = null;
-                if (udpTransport != null && !listenFailed)
-                {
-                    activeTransport = udpTransport;
-                    activeTransportKind = TransportKind.Udp;
-                }
-                else
-                {
-                    activeTransport = null;
-                    activeTransportKind = TransportKind.None;
-                }
-            }
+            hostTransportSelection.DetachSockets(this, steamSocketsTransport);
             stateCoalescer.Clear();
             if (steamSocketsTransport != null)
             {
@@ -667,9 +649,7 @@ namespace EtgMultiplayer
                         if (udpTransport != null && !listenFailed)
                         {
                             stateCoalescer.Clear();
-                            activeTransport = udpTransport;
-                            activeTransportKind = TransportKind.Udp;
-                            hybridHostTransport = null;
+                            hostTransportSelection.ReturnToUdpAfterSteam(this);
                         }
                         connectionState.SetLinkError(MenuText("Steam network connection failed; returned to main menu.",
                             "Steam 网络连接失败，已返回主菜单。"));
@@ -1120,10 +1100,7 @@ namespace EtgMultiplayer
             if (steamTransport != null)
             {
                 if (ReferenceEquals(activeTransport, steamTransport))
-                {
-                    activeTransport = null;
-                    activeTransportKind = TransportKind.None;
-                }
+                    hostTransportSelection.UnbindSteam(this);
                 try { steamTransport.Dispose(); }
                 catch (Exception error) { steamRoomDisposition.RecordError(error.Message); }
                 steamTransport = null;
@@ -2062,16 +2039,12 @@ namespace EtgMultiplayer
             if (hosting && activeTransportKind == TransportKind.Hybrid && udpTransport != null)
             {
                 stateCoalescer.Clear();
-                activeTransport = udpTransport;
-                activeTransportKind = TransportKind.Udp;
-                hybridHostTransport = null;
+                hostTransportSelection.ReturnToUdpAfterSteam(this);
             }
             if (!sessionStarted && !hosting && !HasManualPeer && udpTransport != null && !listenFailed)
             {
                 stateCoalescer.Clear();
-                activeTransport = udpTransport;
-                activeTransportKind = TransportKind.Udp;
-                hybridHostTransport = null;
+                hostTransportSelection.ReturnToUdpAfterSteam(this);
             }
             if (fatalTerminate)
             {

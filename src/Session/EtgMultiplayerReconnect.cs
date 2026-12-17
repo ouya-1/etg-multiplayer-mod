@@ -266,12 +266,12 @@ namespace EtgMultiplayer
             WaitForIncomeRecoveryWrite();
             ReleaseRecoveryProtection();
             checkpointHandoff.ResetSlotCheckpoints();
-            hostCheckpointBarrier = null;
+            checkpointRelease.ReleaseHostBarrier();
             checkpointHandoff.RetireNativeRestores();
             checkpointNativeRestores.Clear();
             ResetClientHostContinuation();
             ReleaseClientCheckpoint();
-            lastClientCheckpoint = Guid.Empty;
+            checkpointRelease.ForgetPreviousSlot();
             clientRecoveryGate.DiscardJournal();
             availableClientJournal = null;
             clientRecoveryReloadRequired = false;

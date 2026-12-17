@@ -642,8 +642,7 @@ namespace EtgMultiplayer
             // ids from a table that belongs to the previous floor.
             descriptorCatalog.Clear();
             ClearCatalogSendCursors();
-            descriptorCatalogFingerprint = 0u;
-            catalogAssembly = null;
+            projectileCatalogAssembly.ResetFloor();
             projectilesState.ownerResourceKeys.Clear();
             projectilesState.ResetOwnerIndex();
             projectilesState.trapBulletTemplates.Clear();

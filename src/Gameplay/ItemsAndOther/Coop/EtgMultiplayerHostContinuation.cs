@@ -379,7 +379,7 @@ namespace EtgMultiplayer
                         steamTransport.Authorize = IsSteamControlPeer;
                 }
                 sessionAuthority.InstallEpoch(epoch);
-                hostSeed = checkpoint.hostSeed;
+                sessionFloorFollow.AdoptHostSeed(checkpoint.hostSeed);
                 EnsureWireSession();
                 runId = GameplayRunId();
                 ResetBlankBossCapForNewRun();
@@ -401,7 +401,7 @@ namespace EtgMultiplayer
                 sessionAuthority.RestoreHost();
                 OnCultistSessionJoinedInFoyer();
                 sessionAuthority.RestoreHostFloors(checkpoint.floor.generation);
-                startLoadTimer = followLoadTimer = -1f; pendingStartSeen = false;
+                sessionFloorFollow.RestoreCheckpointClocks();
                 ResetHeartStorageSession();
                 // C3/C-T7: the continuation rewinds the world to the checkpoint
                 // vintage, so the income generation advances: grants older than

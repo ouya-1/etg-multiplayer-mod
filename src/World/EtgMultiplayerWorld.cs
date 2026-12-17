@@ -1924,7 +1924,9 @@ namespace EtgMultiplayer
         // the same ids without any per-entry negotiation.
         private readonly List<ProjectileDescriptorWire2> descriptorCatalog =
             new List<ProjectileDescriptorWire2>();
-        private uint descriptorCatalogFingerprint;
+        private readonly ProjectileCatalogAssemblyCore projectileCatalogAssembly = new ProjectileCatalogAssemblyCore();
+        // The four-player scenario also reads this scalar by name.
+        private uint descriptorCatalogFingerprint { get { return projectileCatalogAssembly.Fingerprint; } }
         // R6: per-peer resume position for a catalog transfer that the frame
         // budget had to interrupt.
         private readonly Dictionary<PeerHandle, int> catalogSendCursor =
@@ -1977,7 +1979,7 @@ namespace EtgMultiplayer
         // tick (plan 9.3 "Bulk baseline": credit flow control, bounded per frame).
         private void PublishDescriptorCatalog()
         {
-            descriptorCatalogFingerprint = ProjectileDescriptorCatalog.Fingerprint(descriptorCatalog);
+            projectileCatalogAssembly.PublishCatalog(descriptorCatalog);
             if (!hosting || descriptorCatalog.Count == 0) return;
             ClearCatalogSendCursors();
             worldCache.catalogBroadcastPending = true;
@@ -2112,19 +2114,6 @@ namespace EtgMultiplayer
             }
             else catalogSendCursor[connection.handle] = start;
         }
-        // Client-side assembly: chunks of one (floor, fingerprint) are collected by
-        // part index; only a complete, count-matching, fingerprint-verifying table is
-        // installed, so a lost datagram can never half-negotiate the catalog.
-        internal sealed class CatalogAssembly
-        {
-            public uint fingerprint;
-            public ushort floor;
-            public int parts;
-            public int totalEntries;
-            public readonly Dictionary<int, List<ProjectileDescriptorWire2>> chunks =
-                new Dictionary<int, List<ProjectileDescriptorWire2>>();
-        }
-        private CatalogAssembly catalogAssembly;
         private void RequestTemplateCatalog(string reason)
         {
             if (worldCache.catalogRequestTimer > 0f) return;
@@ -2141,55 +2130,7 @@ namespace EtgMultiplayer
         }
         private void HandleTemplateCatalogChunk(byte[] packet)
         {
-            ushort floor;
-            int part, parts, totalEntries;
-            uint fingerprint;
-            List<ProjectileDescriptorWire2> entries;
-            ProjectileDescriptorCatalog.CatalogError error;
-            if (!ProjectileDescriptorCatalog.ValidateCatalogChunk(packet, ProtocolRevision, out floor, out part,
-                out parts, out totalEntries, out fingerprint, out entries, out error))
-            {
-                catalogRejects++;
-                return;
-            }
-            if (floor != (ushort)myFloor || totalEntries > ProjectileDescriptorCatalog.MaxCatalogEntries)
-            {
-                catalogRejects++;
-                return;
-            }
-            catalogChunksReceived++;
-            if (catalogAssembly == null || catalogAssembly.floor != floor || catalogAssembly.fingerprint != fingerprint
-                || catalogAssembly.parts != parts || catalogAssembly.totalEntries != totalEntries)
-            {
-                catalogAssembly = new CatalogAssembly();
-                catalogAssembly.floor = floor;
-                catalogAssembly.fingerprint = fingerprint;
-                catalogAssembly.parts = parts;
-                catalogAssembly.totalEntries = totalEntries;
-            }
-            catalogAssembly.chunks[part] = entries;
-            if (catalogAssembly.chunks.Count != parts) return;
-            List<ProjectileDescriptorWire2> assembled = new List<ProjectileDescriptorWire2>();
-            for (int i = 0; i < parts; i++)
-            {
-                List<ProjectileDescriptorWire2> chunk;
-                if (!catalogAssembly.chunks.TryGetValue(i, out chunk)) { catalogRejects++; return; }
-                assembled.AddRange(chunk);
-            }
-            if (assembled.Count != totalEntries
-                || ProjectileDescriptorCatalog.Fingerprint(assembled) != fingerprint)
-            {
-                catalogRejects++;
-                catalogAssembly = null;
-                RequestTemplateCatalog("fingerprint-mismatch");
-                return;
-            }
-            descriptorCatalog.Clear();
-            descriptorCatalog.AddRange(assembled);
-            ProjectileDescriptorCatalog.Sort(descriptorCatalog);
-            descriptorCatalogFingerprint = fingerprint;
-            worldCache.catalogInstalls++;
-            catalogAssembly = null;
+            projectileCatalogAssembly.ReceiveChunk(this, packet);
         }
     }
 }

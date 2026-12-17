@@ -97,7 +97,7 @@ namespace EtgMultiplayer
                             AIActor actor = scope.enabled[i];
                             if (actor == null) continue;
                             if (result != null && ReferenceEquals(actor.gameObject, result))
-                                p.companionAdmissionSuppressed++;
+                                p.enemyReplicaAdmission.RecordSuppressedCompanion();
                             else p.OnEnemyEnabled(actor);
                         }
                         catch (Exception error)

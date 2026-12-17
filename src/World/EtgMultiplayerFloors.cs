@@ -285,8 +285,8 @@ namespace EtgMultiplayer
                     continue;
                 }
                 floorsState.deferredFloorRearm++;
-                followLoadTimer = 0f;
-                pendingStartSeen = true;
+                sessionFloorFollow.OpenDescriptorWindow();
+                sessionFloorFollow.WaitForStart();
                 if (floorsState.deferredFloorLogs >= DeferredFloorLogLimit) continue;
                 floorsState.deferredFloorLogs++;
                 LogBoth("FLOOR-DEFERRED-REPLAY-ARMED pending=" + DeferredFloorPending() + " kind="
@@ -1393,7 +1393,7 @@ namespace EtgMultiplayer
                 ResetHeartStorageSession();
                 // Entry checkpoints do not contain the current mutable world. Even the same
                 // destination and seed must pass through native generation and input readiness.
-                lastFollowedFloor = 0;
+                sessionFloorFollow.ForgetFollowedFloor();
             }
             else if (floor.generation > myFloor)
             {
@@ -1448,7 +1448,7 @@ namespace EtgMultiplayer
                     || mySlot == 0 || (floor.lobbyMembers & (1 << mySlot)) == 0);
             clientHotJoinWarpFloor = clientHotJoinWarpPending ? floor.generation : 0;
             BeginClientFloorWait(floor);
-            sessionSeedCache = floor.seed;
+            sessionFloorFollow.AcceptFloorSeed(floor.seed);
             // #237：描述符这条主线**不再有固定延时**，改成"条件满足即走"。
             // 置 `0f` = 窗口已到期：下面 `TickExplicitFloor` 的 gate（:1378 `followLoadTimer > 0f`）
             // 当场放行，本层唯一还要等的前置就是真实事件 —— `ClientGenAuthorityReadyForFloor`
@@ -1470,8 +1470,9 @@ namespace EtgMultiplayer
             // 真正的定时器只保留在"必须靠时间退避"或"根本没有描述符可等"的路径上：本文件 :1466
             // （原生入口抛异常后的有界重试）、Mod.cs:3031（客机回 Foyer 后的旧跟随）、
             // Session.cs:1100（旧 MsgSessionStart/MsgFloorSync 跟随，已整体退役——策略表与 ControlScopedTypes 已移除，仅保留旧端接收解析与首层判据）。
-            followLoadTimer = 0f;
-            pendingStartSeen = gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel;
+            sessionFloorFollow.OpenDescriptorWindow();
+            if (gm == null || gm.PrimaryPlayer == null || gm.IsLoadingLevel) sessionFloorFollow.WaitForStart();
+            else sessionFloorFollow.ConsumeStart();
             floorReadySendTimer = 0f;
             floorArrival.DiscardRoomSeal();
             ResetPitSweepFloorState(false);
@@ -1580,8 +1581,8 @@ namespace EtgMultiplayer
         {
             // Latch before calling teardown: even a failed native menu load cannot publish Ready.
             floorsState.clientFloorWaitFailed = true;
-            pendingStartSeen = true;
-            followLoadTimer = -1f;
+            sessionFloorFollow.WaitForStart();
+            sessionFloorFollow.CloseFollowWindow();
             connectionState.SetLinkError("Timed out waiting for the host's native floor.");
             TraceFloorTransition(floorsState.clientFloorNativeWaitStarted ? "native-timeout" : "admission-timeout", true);
             LogBoth("FLOOR-LOAD-TIMEOUT floor=" + clientFloorWait.generation
@@ -2088,12 +2089,11 @@ namespace EtgMultiplayer
                     floorsState.floorTimingClientLoadEndAt = Time.unscaledTime;
                     LogClientFloorTimingLoadEnd();
                 }
-                lastFollowedFloor = clientLoadingFloor.generation;
+                sessionFloorFollow.RecordFollowedFloor(clientLoadingFloor.generation);
                 clientLoadingFloor = null;
                 // #327 D2：窗口解除只认「这次原生装载完成」，不再依赖 lastFollowedFloor ==
                 // currentFloorDescriptor.generation（描述符前进一代时等式不成立，会把窗口闩在 0）。
-                followLoadTimer = FloorWindowState.Complete(followLoadTimer,
-                    lastFollowedFloor == currentFloorDescriptor.generation);
+                sessionFloorFollow.CompleteNativeFollow(lastFollowedFloor == currentFloorDescriptor.generation);
                 // 布局屏障：就在"原生就绪"成立的这一刻固定本层指纹，之后的 MsgFloorReady 都带它。
                 LocalLayoutHash();
                 // #237：这次 follow 装载**执行完毕**了 —— 把被挡下的引擎请求按"是否已被这次装载覆盖"
@@ -2102,7 +2102,7 @@ namespace EtgMultiplayer
             }
             if (lastFollowedFloor == currentFloorDescriptor.generation)
             {
-                followLoadTimer = -1f;
+                sessionFloorFollow.CloseFollowWindow();
                 // R12-U05：不重载地板不等于不换状态。`PrepareHostContinuationForFloorLoad` 正是
                 // "保留原生玩家、只换检查点状态"那一步（夹具等的 `clientHostResumeRestores` 也只由它
                 // 递增），而它原本挂在**重载路径**上——跳过重载就没人调用它，恢复会永远停在
@@ -2120,13 +2120,13 @@ namespace EtgMultiplayer
                     // and never re-arm pendingStartSeen once this floor is already established
                     // (e.g. during NPC conversations like GunberMuncher/Witches that lock input,
                     // which would otherwise block PersistClientRecovery -> PersistLocalNpcTrades).
-                    if (!ClientFloorEstablished()) pendingStartSeen = true;
+                    if (!ClientFloorEstablished()) sessionFloorFollow.WaitForStart();
                     TraceFloorTransition("readiness-wait");
                     return;
                 }
                 if (!corpseShadersPrewarmed) PrewarmCorpseShaders();
                 clientFloorWait = null;
-                pendingStartSeen = false;
+                sessionFloorFollow.ConsumeStart();
                 if (floorArrival.TakeRoomSeal())
                 {
                     HandleRoomSeal(BuildPacket(MsgRoomSeal, 0, Vector3.zero, pendingRoomSealed ? (byte)1 : (byte)0));
@@ -2159,7 +2159,7 @@ namespace EtgMultiplayer
             if (playerInitReady) CheckClientPlayerReadyForFloorLoad(gm.PrimaryPlayer, ref playerInitReady);
             if (gm == null || gm.PrimaryPlayer == null || !playerInitReady || gm.IsLoadingLevel)
             {
-                pendingStartSeen = true;
+                sessionFloorFollow.WaitForStart();
                 TraceFloorTransition(gm == null ? "game-missing"
                     : gm.PrimaryPlayer == null ? "player-missing"
                     : !playerInitReady ? "player-init-pending" : "already-loading");
@@ -2167,7 +2167,7 @@ namespace EtgMultiplayer
             }
             // #327 D1：只在 >0f 时递减；空闲哨兵 -1（或已到 0）不得被 Mathf.Max(0f, ...)
             // 复活成"窗口进行中"。
-            followLoadTimer = FloorWindowState.Decay(followLoadTimer, dt);
+            sessionFloorFollow.TickDescriptorDelay(dt);
             if (followLoadTimer > 0f) { TraceFloorTransition("initial-delay"); return; }
             // FLOOR-TIMING：描述符已到 -> follow 延迟到期，这个分界点用于拆开启动耗时。
             if (floorsState.floorTimingClientFloor == currentFloorDescriptor.generation && floorsState.floorTimingClientTimerAt < 0f)
@@ -2247,7 +2247,7 @@ namespace EtgMultiplayer
             if (floorsState.floorTimingClientFloor == currentFloorDescriptor.generation)
                 floorsState.floorTimingClientLoadStartAt = floorsState.clientNativeLoadStartedAt;
             followingHostLoad = true;
-            pendingStartSeen = false;
+            sessionFloorFollow.ConsumeStart();
             try
             {
                 nativeDescriptorLoads++;
@@ -2274,7 +2274,7 @@ namespace EtgMultiplayer
             catch (Exception error)
             {
                 clientLoadingFloor = null;
-                followLoadTimer = 1.5f;
+                sessionFloorFollow.ScheduleFollowRetry();
                 TraceFloorTransition("native-invoke-failed");
                 LogCritical("Explicit floor load failed: " + error);
             }

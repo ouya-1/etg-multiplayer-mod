@@ -20,10 +20,10 @@ namespace EtgMultiplayer
 
         private void ClearMasteryWorldReplicas()
         {
-            remoteYellowChamberFloor = int.MinValue;
+            roomItemFloors.ResetYellowChamberFloor();
             remoteYellowChamberCharmed.Clear();
             remoteYellowChamberSlotsScratch.Clear();
-            clientAuraFloor = int.MinValue;
+            roomItemFloors.ResetClientAuraFloor();
             clientAuraPendingDamage.Clear();
             clientAuraLastFlushAt.Clear();
             clientItemReplicaTargets.Clear();

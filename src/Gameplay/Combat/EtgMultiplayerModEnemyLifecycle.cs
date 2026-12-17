@@ -87,8 +87,7 @@ namespace EtgMultiplayer
         private readonly List<int> scratchDeadIds = new List<int>();
         // R81：主机把"已经变成同伴的存量登记"静默退役的次数（无死亡描述符/掉落/统计）。
         private long companionReplicaRetired;
-        // R81：出生这一拍被创建作用域/同伴判据拒绝登记的次数。
-        private long companionAdmissionSuppressed;
+        private readonly EnemyReplicaAdmissionRuntimeCore enemyReplicaAdmission = new EnemyReplicaAdmissionRuntimeCore();
         // R12（计划 14.4）：这一局里权威端**原生**判定为首领的身体死掉的次数（结算面板的首领数）。
         private long bossesKilled;
 
@@ -98,8 +97,6 @@ namespace EtgMultiplayer
         // exhausted.  A refusal is an explicit error path (logged), never a wrap.
         private long enemyIdSpaceExhausted;
         private uint enemySnapBatchSeq;
-        private float lastStateBackpressureAt = -100f;
-        private bool spawningDummy;
 
         private long snapRxCount;
         // Enemy-snapshot delivery, counted at both ends: how many chunks the host built and
@@ -735,7 +732,7 @@ namespace EtgMultiplayer
 
         internal void OnEnemyEnabled(AIActor actor)
         {
-            if (spawningDummy) return;           // our own dummies activating
+            if (enemyReplicaAdmission.IsSpawningDummy) return;           // our own dummies activating
             try
             {
                 // P5-5：Lord of the Jammed 是本 mod 里唯一"每端本地权威"的实体（原生
@@ -752,7 +749,7 @@ namespace EtgMultiplayer
                 if (DeferCompanionAdmission(actor)) return;
                 if (CompanionAdmission.ActorIsCompanion(actor))
                 {
-                    companionAdmissionSuppressed++;
+                    enemyReplicaAdmission.RecordSuppressedCompanion();
                     return;
                 }
                 if (IsClient)
@@ -1049,7 +1046,7 @@ namespace EtgMultiplayer
                 }
             }
 
-            spawningDummy = true;
+            enemyReplicaAdmission.BeginDummySpawn();
             GameObject go = null;
             try
             {
@@ -1070,7 +1067,7 @@ namespace EtgMultiplayer
                         LogBoth("replica activated id=" + id + " name=" + go.name + " guid=" + guid);
                 }
             }
-            finally { spawningDummy = false; }
+            finally { enemyReplicaAdmission.EndDummySpawn(); }
             ProfileSpawn();
             PerfEnemyReplicaSpawn();
             if (go == null)
@@ -1241,10 +1238,10 @@ namespace EtgMultiplayer
             {
                 // Keep the id/sequence while dormant; reactivation is still a replica,
                 // not a new local spawn. Native AI components remain disabled.
-                bool previousSpawningDummy = spawningDummy;
-                spawningDummy = true;
+                bool previousSpawningDummy = enemyReplicaAdmission.IsSpawningDummy;
+                enemyReplicaAdmission.BeginDummySpawn();
                 try { body.SetActive(!state.inactive); }
-                finally { spawningDummy = previousSpawningDummy; }
+                finally { enemyReplicaAdmission.EndDummySpawn(previousSpawningDummy); }
                 state.collisionPrimed = false;
                 state.visibilityPrimed = false;
             }
@@ -1428,8 +1425,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private int enemyDummiesFrame = -1;
-
         private bool CanCreateEnemyDummies()
         {
             GameManager gm = GameManager.Instance;
@@ -1444,9 +1439,9 @@ namespace EtgMultiplayer
                 return true;
             if (player.IsFalling || room == null) return false;
             List<RoomHandler> rooms = gm.Dungeon.data.rooms;
-            if (enemyDummiesFrame != Time.frameCount || room != enemyLifecycleState.enemyDummiesRoom || rooms != enemyLifecycleState.enemyDummiesRooms)
+            if (enemyReplicaAdmission.NeedsDummyRoomCheck(Time.frameCount) || room != enemyLifecycleState.enemyDummiesRoom || rooms != enemyLifecycleState.enemyDummiesRooms)
             {
-                enemyDummiesFrame = Time.frameCount;
+                enemyReplicaAdmission.CacheDummyRoomFrame(Time.frameCount);
                 enemyLifecycleState.enemyDummiesRoom = room;
                 enemyLifecycleState.enemyDummiesRooms = rooms;
                 enemyLifecycleState.canCreateEnemyDummiesThisFrame = rooms.Contains(room);
@@ -1728,13 +1723,13 @@ namespace EtgMultiplayer
             if (totalLoss > enemyLifecycleState.lastObservedDatagramLoss)
             {
                 enemyLifecycleState.lastObservedDatagramLoss = totalLoss;
-                lastStateBackpressureAt = now;
+                enemyReplicaAdmission.RecordStateBackpressure(now);
             }
             else if (totalLoss < enemyLifecycleState.lastObservedDatagramLoss)
             {
                 enemyLifecycleState.lastObservedDatagramLoss = totalLoss;
             }
-            return EnemySnapRatePolicy.SelectInterval(enemyLifecycleState.lastActiveEnemySnapCount, now, lastStateBackpressureAt, peerCongested);
+            return EnemySnapRatePolicy.SelectInterval(enemyLifecycleState.lastActiveEnemySnapCount, now, enemyReplicaAdmission.StateBackpressureAt, peerCongested);
         }
 
         private static byte ResolveHostClipIndex(EnemyState state, tk2dSpriteAnimation library, tk2dSpriteAnimationClip currentClip)
@@ -2703,7 +2698,7 @@ namespace EtgMultiplayer
 
         private void ClearEnemyDummiesRoomCache()
         {
-            enemyDummiesFrame = -1;
+            enemyReplicaAdmission.InvalidateDummyRoomFrame();
             enemyLifecycleState.enemyDummiesRoom = null;
             enemyLifecycleState.enemyDummiesRooms = null;
         }

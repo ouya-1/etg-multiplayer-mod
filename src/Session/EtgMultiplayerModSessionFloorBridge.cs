@@ -327,7 +327,7 @@ namespace EtgMultiplayer
             if (baseSeed == 0) baseSeed = Environment.TickCount & 0x7FFFFFFF;
             if (baseSeed <= 0) baseSeed &= 0x7FFFFFFF;
 
-            hostSeed = baseSeed;
+            sessionFloorFollow.AdoptHostSeed(baseSeed);
             sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch, unchecked((uint)Environment.TickCount)));
             // R2: a new run is a new branch.  The wire session is ensured (a
             // host that opened its lobby before the run keeps the session it is
@@ -385,7 +385,7 @@ namespace EtgMultiplayer
                 if (gm != null) gm.InitializeForRunWithSeed(seed);
             }
             catch (Exception e) { LogBoth("Seed init failed: " + e.Message); }
-            startLoadTimer = nativeRestart || foyerRushFrozen ? -1f : 2f;
+            sessionFloorFollow.ScheduleHostStart(nativeRestart || foyerRushFrozen);
         }
 
         // 2026-09-19（用户实机报"同种子但两侧地图不同"）：每次真正进入一层时，四个端各打一行
@@ -473,22 +473,22 @@ namespace EtgMultiplayer
             TickExplicitFloor(dt);            if (IsClient && currentFloorDescriptor != null) return;
             if (startLoadTimer >= 0f)
             {
-                startLoadTimer = Mathf.Max(0f, startLoadTimer - dt);
+                sessionFloorFollow.TickStartDelay(dt);
                 GameManager gm = GameManager.Instance;
                 if (startLoadTimer <= 0f && gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
                 {
-                    startLoadTimer = -1f;
+                    sessionFloorFollow.FinishStartLoad();
                     try { gm.LoadNextLevel(); }
                     catch (Exception e) { LogCritical("Start load failed: " + e); }
                 }
             }
             if (followLoadTimer >= 0f)
             {
-                followLoadTimer = Mathf.Max(0f, followLoadTimer - dt);
+                sessionFloorFollow.TickLegacyFollowDelay(dt);
                 GameManager gm = GameManager.Instance;
                 if (followLoadTimer <= 0f && gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
                 {
-                    followLoadTimer = -1f;
+                    sessionFloorFollow.CloseFollowWindow();
                     followingHostLoad = true;
                     try { gm.LoadNextLevel(); }
                     catch (Exception e) { LogCritical("Follow load failed: " + e); }
@@ -502,11 +502,10 @@ namespace EtgMultiplayer
                 GameManager gm = GameManager.Instance;
                 if (gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
                 {
-                    pendingStartSeen = false;
-                    lastFollowedFloor = myFloor;
+                    sessionFloorFollow.ClaimPendingFloor(myFloor);
                     LogBoth("Entering foyer detected - joining floor " + myFloor + " (seed " + sessionSeedCache + ")");
                     InitializeSeed(sessionSeedCache);
-                    followLoadTimer = 1.5f;
+                    sessionFloorFollow.ScheduleFollowRetry();
                 }
             }
         }
@@ -563,13 +562,12 @@ namespace EtgMultiplayer
             RefreshEnemyKillProgressRun();
             RefreshBossFlagProgressRun();
             sessionAuthority.ClearFloors();
-            pendingStartSeen = false;
-            followLoadTimer = startLoadTimer = -1f;
+            sessionFloorFollow.CancelPendingLoads();
             sessionAuthority.ReleaseSlot();
             connectionState.SetSinceLastRx(999f);
             connectionState.SetLink(listenFailed ? LinkState.Idle : LinkState.Listening);
             // 规格 B：离开后本端不再属于任何会话 ⇒ 解除"原生保存退出"的停发表决（新会话可以正常收发）。
-            localSessionLeftNatively = false;
+            sessionFloorFollow.ReleaseNativeLeave();
             nativeSessionExitTeardownPending = false;
             RotateConnectionProcessId("reset-local-session");
         }
@@ -613,7 +611,7 @@ namespace EtgMultiplayer
                         SendTo(leave, manualPeer);
                         sent++;
                     }
-                localSessionLeftNatively = true;
+                sessionFloorFollow.SilenceNativeLeave();
                 LogBoth("Native save-and-exit (IsReturningToBreach): told the host we left (sends="
                     + sent + "); sends stop here.");
                 return;
@@ -631,7 +629,7 @@ namespace EtgMultiplayer
             // 唯一收口（下方 `SendTo` 的首个闸门），先置位会把这条 leave 自己挡掉。这是本次唯一的
             // 行为顺序变化；`TickSend` 的早退闸门（原 `:4741`）保持原样。客户端分支在上面的 `return`
             // 之前已经置位，这里只补主机分支。
-            localSessionLeftNatively = true;
+            sessionFloorFollow.SilenceNativeLeave();
         }
 
         // 规格 B 的**延迟**清理：上面的检测跑在原生装载过程中间，那一刻拆 mod 自己的状态

@@ -411,7 +411,7 @@ namespace EtgMultiplayer
                     || activeTransportKind == TransportKind.Hybrid;
                 if (useSteamFlushDelay && isActiveAndEnabled)
                 {
-                    localSessionLeftNatively = true;
+                    sessionFloorFollow.SilenceNativeLeave();
                     if (steamSocketsTransport != null)
                         try { steamSocketsTransport.FlushFrame(); } catch { }
                     deferredTeardown = true;
@@ -446,7 +446,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                localSessionLeftNatively = false;
+                sessionFloorFollow.ReleaseNativeLeave();
                 leavingSession = false;
             }
         }

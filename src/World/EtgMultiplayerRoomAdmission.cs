@@ -88,26 +88,21 @@ namespace EtgMultiplayer
 
         // A real local OnEntered arms the entry. A blocked footprint or missing snapshot can
         // delay its first application; reading the same accepted snapshot is not a new event.
-        private RoomHandler pendingClientRoomEntry;
-        private NetworkRoom lastClientDoorState;
+        private readonly ClientRoomEntryDoorStateCore clientRoomEntryDoors = new ClientRoomEntryDoorStateCore();
 
         private void SealClientEnteredRoom(RoomHandler room, NetworkRoom state)
         {
-            bool onEntry = pendingClientRoomEntry == room;
-            if (!onEntry && state == lastClientDoorState) return;
-            // Revival can set CurrentRoom directly without an OnEntered; don't interpret
-            // the previous room's seal bit or enemy count as an edge in this one.
-            NetworkRoom previous = lastClientDoorState;
-            if (previous != null && (previous.origin.x != state.origin.x || previous.origin.y != state.origin.y))
-                previous = null;
+            ClientRoomEntryDoorStateCore.Baseline previous;
+            if (!clientRoomEntryDoors.TryGetBaseline(room, state, out previous)) return;
+            bool onEntry = previous.OnEntry;
             bool hostSealed = (state.flags & 1) != 0;
             // Bits 1..7 count releases: even if we missed 2 and only saw 1 -> 3, the
             // prior occupant's door was released. Another player's entry (2 -> 3) isn't ours.
             // A release known before this entry is its baseline, not a new action.
-            bool mirrorOpened = (state.remoteDoorRevision >> 1) != (previous == null ? 0 : previous.remoteDoorRevision >> 1);
-            bool hostOpened = !hostSealed && (mirrorOpened || (previous != null && (previous.flags & 1) != 0));
+            bool mirrorOpened = (state.remoteDoorRevision >> 1) != previous.Releases;
+            bool hostOpened = !hostSealed && (mirrorOpened || previous.WasSealed);
             bool live = state.enemies > 0;
-            bool lateEnemies = live && (previous == null || previous.enemies == 0);
+            bool lateEnemies = live && previous.Enemies == 0;
             // The host deliberately doesn't seal its own doors on a synthetic remote entry.
             // Repair a late first wave, but don't replay ON_ENTER on periodic broadcasts.
             bool shouldSeal = hostSealed || (!hostOpened && (onEntry || lateEnemies)
@@ -120,10 +115,9 @@ namespace EtgMultiplayer
                     || BossAssemblyHolding(room)
                     || ResolveFootprintRoom(SampleRoomFootprint(local), null) != room) return;
             }
-            pendingClientRoomEntry = null;
-            lastClientDoorState = state;
+            clientRoomEntryDoors.AcceptDoorState(state);
             // Clear/unseal remains available even while the occupant is standing in a doorway.
-            bool combatCleared = state.remoteDoorRevision == 0 && !live && previous != null && previous.enemies > 0;
+            bool combatCleared = state.remoteDoorRevision == 0 && !live && previous.Enemies > 0;
             bool hostClearAndOpen = !hostSealed && !live && (state.remoteDoorRevision & 1) == 0;
             if (room.IsSealed == shouldSeal || (!shouldSeal && !hostOpened && !combatCleared && !hostClearAndOpen)) return;
 

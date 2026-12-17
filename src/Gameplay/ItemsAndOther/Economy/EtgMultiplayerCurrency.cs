@@ -957,7 +957,7 @@ namespace EtgMultiplayer
             else
             {
                 WorldCoinReset();
-                pendingCoinSnapshot = null;
+                coinBaselineSnapshots.ReleasePending();
                 currencyState.coinIncomeProgress.ResetBaselineRequest();
             }
             currencyState.coinRemoveResends.Clear();

@@ -493,12 +493,11 @@ namespace EtgMultiplayer
                 }
                 finally { plugin.networkRoomLedger.RestoreApply(wasApplying); }
             }
-            plugin.pendingClientRoomEntry = __instance;
-            plugin.lastClientDoorState = null;
+            plugin.clientRoomEntryDoors.BeginEntry(__instance);
             NetworkRoom state;
             if (plugin.networkRooms.TryGetValue(NetworkRoomKey(__instance.area.basePosition), out state))
             {
-                plugin.lastClientDoorState = state; // Don't replay a release from before this entry.
+                plugin.clientRoomEntryDoors.RememberEntryBaseline(state); // Don't replay a release from before this entry.
                 plugin.SealClientEnteredRoom(__instance, state);
             }
         }
@@ -1298,8 +1297,7 @@ namespace EtgMultiplayer
             ClearRoomLightingObservation();
             ClearBossWalls();
             ClearClientRoomMusic();
-            pendingClientRoomEntry = null;
-            lastClientDoorState = null;
+            clientRoomEntryDoors.Reset();
             networkRooms.Clear();
             // A synchronous reset invalidates even outer map passes. Their finally blocks own depth.
             foreach (Dictionary<int, int> offsets in roomPageOffsets) offsets.Clear();

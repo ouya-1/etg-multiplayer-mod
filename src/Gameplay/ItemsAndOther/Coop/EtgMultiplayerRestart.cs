@@ -247,8 +247,7 @@ namespace EtgMultiplayer
             sessionAuthority.RetireRunFlags();
             ResetHeartStorageSession();
             sessionAuthority.ClearFloors();
-            pendingStartSeen = false;
-            followLoadTimer = startLoadTimer = -1f;
+            sessionFloorFollow.CancelPendingLoads();
             floorArrival.DiscardRoomSeal();
         }
 

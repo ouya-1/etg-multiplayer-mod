@@ -375,15 +375,15 @@ namespace EtgMultiplayer
                     GameObject previous = proxy.go;
                     // 与 BuildCompanionProxy 同语义：本 mod 自己实例化出来、代表远端玩家物品的对象，
                     // 不能借 AIActor.OnEnable 被主机登记成场上敌人（它若带 AIActor 会变成第四份敌兵）。
-                    bool previousSpawningDummy = spawningDummy;
-                    spawningDummy = true;
+                    bool previousSpawningDummy = enemyReplicaAdmission.IsSpawningDummy;
+                    enemyReplicaAdmission.BeginDummySpawn();
                     GameObject native;
                     try
                     {
                         native = (GameObject)UnityEngine.Object.Instantiate(prefab,
                             previous.transform.position, previous.transform.rotation);
                     }
-                    finally { spawningDummy = previousSpawningDummy; }
+                    finally { enemyReplicaAdmission.EndDummySpawn(previousSpawningDummy); }
                     native.name = previous.name;
                     native.transform.localScale = previous.transform.localScale;
                     proxy.babyAnimations = new List<MonoBehaviour>();

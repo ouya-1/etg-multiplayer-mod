@@ -536,12 +536,12 @@ namespace EtgMultiplayer
             PlayerShotProductionContext context = CapturePlayerShotProductionContext();
             if (!PlayerShotProductionContextCurrent(context)) return false;
             if (playerShotIdNamespace.valid && !SamePlayerShotIdNamespace(playerShotIdNamespace, context))
-                nextPlayerShotId = 0;
+                playerShotLifecycleCounters.BeginNewIdNamespace();
             playerShotIdNamespace = new PlayerShotIdNamespace {
                 valid = true, session = context.session, epoch = context.epoch, binding = context.binding,
                 floor = context.floor, slot = context.slot
             };
-            if (nextPlayerShotId != uint.MaxValue) productionPool.Warm();
+            if (playerShotLifecycleCounters.CurrentId != uint.MaxValue) productionPool.Warm();
             playerShotProductionContext = context;
             return PrepareLocalPlayerShotOwner();
         }
@@ -642,7 +642,7 @@ namespace EtgMultiplayer
             if (projectile.Owner != playerShotProductionContext.player)
             { LogBeginCaptureReject("owner-mismatch", projectile); return false; }
             context = playerShotProductionContext;
-            if (!shotCapture.CheckNextId(nextPlayerShotId)) return false;
+            if (!shotCapture.CheckNextId(playerShotLifecycleCounters.CurrentId)) return false;
             if (playerShotLocalReserved >= PlayerShotLocalCapacity
                 || playerShotProduction.Count >= PlayerShotProductionCapacity)
             { shotCapture.RecordCapacityDrop(); return false; }
@@ -1850,7 +1850,7 @@ namespace EtgMultiplayer
                     && now - playerShotProductionNextAt < ProjectileSnapshotInterval
                     ? playerShotProductionNextAt : now) + ProjectileSnapshotInterval;
                 playerShotProductionTickAt = now;
-                playerShotTimer = ProjectileSnapshotInterval;
+                playerShotLifecycleCounters.ArmSnapshots(ProjectileSnapshotInterval);
                 long scanStart = PlayerShotModel.Diag ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
                 ProcessPlayerShotCaptureCandidates();
                 if (!ReferenceEquals(context, playerShotProductionContext) || !PlayerShotProductionContextCurrent(context)) return;

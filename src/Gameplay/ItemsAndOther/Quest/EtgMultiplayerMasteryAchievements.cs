@@ -323,7 +323,7 @@ namespace EtgMultiplayer
             byte variant = ResolveBossPedestalVariant(dungeon);
             dungeon.HasGivenMasteryToken = true;
 
-            string token = "mastery:" + hostFloorCounter + ":" + (++personalLootSequence);
+            string token = "mastery:" + hostFloorCounter + ":" + personalLootCounters.NextSequence();
             PersonalLootTemplate template = new PersonalLootTemplate
             {
                 state = masteryState,
@@ -339,7 +339,7 @@ namespace EtgMultiplayer
             while (personalLootTemplates.Count > PersonalLootTemplateCapacity)
             {
                 personalLootTemplates.RemoveAt(0);
-                personalLootTemplateDrops++;
+                personalLootCounters.RecordTemplateDrop();
             }
             for (int slot = 1; slot <= MaxPeers; slot++)
             {

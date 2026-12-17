@@ -88,13 +88,11 @@ namespace EtgMultiplayer
 
         private const byte RadialSlowInterfaceTrapAction = 0xDB;
 
-        private int remoteYellowChamberFloor = int.MinValue;
+        private readonly RoomItemFloorSentinelsCore roomItemFloors = new RoomItemFloorSentinelsCore();
 
         private readonly Dictionary<int, AIActor> remoteYellowChamberCharmed = new Dictionary<int, AIActor>();
 
         private readonly List<int> remoteYellowChamberSlotsScratch = new List<int>(MaxPeers);
-
-        private int clientAuraFloor = int.MinValue;
 
         private readonly Dictionary<int, float> clientAuraPendingDamage = new Dictionary<int, float>();
 
@@ -414,9 +412,8 @@ namespace EtgMultiplayer
                 __instance.SendEnvironmentAck(source, EnvironmentAckUnknown, txn, id, 0f);
                 return false;
             }
-            if (__instance.remoteYellowChamberFloor != __instance.hostFloorCounter)
+            if (__instance.roomItemFloors.EnterYellowChamberFloor(__instance.hostFloorCounter))
             {
-                __instance.remoteYellowChamberFloor = __instance.hostFloorCounter;
                 __instance.remoteYellowChamberCharmed.Clear();
             }
             AIActor existing;
@@ -461,9 +458,8 @@ namespace EtgMultiplayer
         private void TickRemoteYellowChamberCharmed()
         {
             if (remoteYellowChamberCharmed.Count == 0) return;
-            if (remoteYellowChamberFloor != hostFloorCounter)
+            if (roomItemFloors.EnterYellowChamberFloor(hostFloorCounter))
             {
-                remoteYellowChamberFloor = hostFloorCounter;
                 remoteYellowChamberCharmed.Clear();
                 return;
             }
@@ -529,9 +525,8 @@ namespace EtgMultiplayer
             PlayerController owner = __instance.Owner;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (owner == null || owner != primary || owner.CurrentRoom == null) return false;
-            if (plugin.clientAuraFloor != plugin.myFloor)
+            if (plugin.roomItemFloors.EnterClientAuraFloor(plugin.myFloor))
             {
-                plugin.clientAuraFloor = plugin.myFloor;
                 plugin.clientAuraPendingDamage.Clear();
                 plugin.clientAuraLastFlushAt.Clear();
             }

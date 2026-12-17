@@ -2304,8 +2304,8 @@ namespace EtgMultiplayer
                 return;
             }
             GameObject go = null;
-            bool previousSpawningDummy = spawningDummy;
-            spawningDummy = true;
+            bool previousSpawningDummy = enemyReplicaAdmission.IsSpawningDummy;
+            enemyReplicaAdmission.BeginDummySpawn();
             try
             {
                 go = new GameObject("EtgmHoverGun_" + proxy.slot + "_" + proxy.key);
@@ -2332,7 +2332,7 @@ namespace EtgMultiplayer
                     + proxy.hoverSpriteId + ": " + error.Message);
                 return;
             }
-            finally { spawningDummy = previousSpawningDummy; }
+            finally { enemyReplicaAdmission.EndDummySpawn(previousSpawningDummy); }
             proxy.lastStateAt = Time.unscaledTime;
             companionHoverProxyCreated++;
             companionLastEvent = "hover rebuild slot=" + proxy.slot + " key=" + proxy.key
@@ -2514,9 +2514,9 @@ namespace EtgMultiplayer
             // `spawningDummy`：本 mod 自己实例化出来的实体，不能在 `AIActor.OnEnable` 的钩子里被当成
             // 场上敌人（主机侧会把它注册进 enemyStates 并复制出去；客户端侧会把它的渲染器全部关掉、
             // 再挪到 500 单位之外）。这一位就是那个用途（`src/EtgMultiplayerMod.cs:1710,1836-1839`）。
-            bool previousSpawningDummy = spawningDummy;
+            bool previousSpawningDummy = enemyReplicaAdmission.IsSpawningDummy;
             bool prefabWasActive = prefab != null && prefab.activeSelf;
-            spawningDummy = true;
+            enemyReplicaAdmission.BeginDummySpawn();
             try
             {
                 // #2007: instantiate inactive so AIActor.Awake -> AIShooter.Initialize cannot fire
@@ -2527,7 +2527,7 @@ namespace EtgMultiplayer
             finally
             {
                 if (prefabWasActive) prefab.SetActive(true);
-                spawningDummy = previousSpawningDummy;
+                enemyReplicaAdmission.EndDummySpawn(previousSpawningDummy);
             }
             if (go == null) return;
             go.name = "EtgmCompanion_" + proxy.slot + "_" + proxy.key;
@@ -2612,9 +2612,9 @@ namespace EtgMultiplayer
             go.transform.position = new Vector3(proxy.pos.x, proxy.pos.y, 0f);
             if (prefabWasActive)
             {
-                spawningDummy = true;
+                enemyReplicaAdmission.BeginDummySpawn();
                 try { go.SetActive(true); }
-                finally { spawningDummy = previousSpawningDummy; }
+                finally { enemyReplicaAdmission.EndDummySpawn(previousSpawningDummy); }
             }
             proxy.renderers = go.GetComponentsInChildren<Renderer>(true);
             SetCompanionProxyVisible(proxy, proxy.visible);

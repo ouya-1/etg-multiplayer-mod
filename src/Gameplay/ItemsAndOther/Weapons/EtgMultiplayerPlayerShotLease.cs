@@ -163,7 +163,7 @@ namespace EtgMultiplayer
                 if (ReferenceEquals(pair.Value.ownerLease, expected))
                 {
                     teammateShots.Remove(pair.Key);
-                    teammateShotsEnded++;
+                    playerShotLifecycleCounters.RecordRetiredShot();
                 }
             RetirePlayerMeshes(slot);
             foreach (KeyValuePair<ulong, PlayerShot> pair in retiring)
@@ -215,7 +215,7 @@ namespace EtgMultiplayer
             pendingPlayerShotEnds.Clear();
             playerShotSourceClock.BindLocalLease(wireSessionId, sessionEpoch, floor, slot, binding,
                 playerShotLifetime, IsClient, manualPeer);
-            playerShotTimer = 0f;
+            playerShotLifecycleCounters.WakeSnapshots();
             return true;
         }
 

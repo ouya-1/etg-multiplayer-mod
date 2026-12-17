@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Net;
@@ -251,16 +251,16 @@ namespace EtgMultiplayer
         }
 
         private readonly PlayerShotsState playerShotsState = new PlayerShotsState();
-        private uint nextPlayerShotId;
+        private readonly PlayerShotLifecycleCountersCore playerShotLifecycleCounters = new PlayerShotLifecycleCountersCore();
         private uint playerShotSequence;
-        private float playerShotTimer;
         private long teammateShotsCreated;
         private long playerShotSnapshotsReceived;
         // R7.1 (plan 10.3) witness chain, per mechanism: what the shooter actually put on the
         // wire (frames and ends), what the receiver made of it (a real local object), and what
         // finally ended it.  Counted where the work happens, so the chain table is a join of
         // measurements rather than a restatement of the fixture's intent.
-        private long playerShotFramesSent, playerShotEndsSent, teammateShotsEnded;
+        private long playerShotFramesSent, playerShotEndsSent;
+        private long teammateShotsEnded { get { return playerShotLifecycleCounters.EndedCount; } }
         // 用户要求"弹幕超距"之后的有界读数：有多少发玩家弹幕被解除了射程上限。
         private static long playerShotRangeUncapped;
         // Membership means the native value was false. Never claim an already
@@ -846,8 +846,8 @@ namespace EtgMultiplayer
             // teammates.  The receiver draws the source sprite's frame through its own
             // tk2dSprite (not a tiled stretch), so the same collection is a valid source.
             if (sprite is tk2dTiledSprite) playerShotTiledCaptured++;
-            if (!shotCapture.CheckNextId(nextPlayerShotId)) return;
-            var entry = productionPool.Reserve(PlayerShotKey(context.slot, nextPlayerShotId + 1u), true);
+            if (!shotCapture.CheckNextId(playerShotLifecycleCounters.CurrentId)) return;
+            var entry = productionPool.Reserve(PlayerShotKey(context.slot, playerShotLifecycleCounters.CurrentId + 1u), true);
             if (entry == null) { shotCapture.RecordCapacityDrop(); return; }
             var ticket = entry.Ticket;
             bool keep = false;
@@ -855,7 +855,7 @@ namespace EtgMultiplayer
             {
                 PlayerShot shot = entry.local;
                 shot.ownerLease = owner;
-                shot.frame.id = ++nextPlayerShotId;
+                shot.frame.id = playerShotLifecycleCounters.AllocateShotId();
                 shot.frame.projectile = projectile;
                 int source;
                 shot.derivedVisual = firedShotSources.TryGetValue(projectile, out source) && source == CloneShotSource820;
@@ -886,7 +886,7 @@ namespace EtgMultiplayer
                 ShotMakeLog(true, shot.frame);
                 if (!ticket.Matches(this) || !PlayerShotProductionEntryCurrent(entry)) return;
                 keep = true;
-                playerShotTimer = 0f;
+                playerShotLifecycleCounters.WakeSnapshots();
             }
             finally
             {
@@ -1709,7 +1709,7 @@ namespace EtgMultiplayer
                 if (!ticket.Matches(this) || !entry.ended) return;
                 RemoveLocalPlayerShotMapping(ticket);
                 ChallengeFriendlyFireVisualEnded(ticket.key);
-                if (ticket.Matches(this)) playerShotTimer = 0f;
+                if (ticket.Matches(this)) playerShotLifecycleCounters.WakeSnapshots();
             }
             finally { productionPool.Unpin(ticket); }
         }
@@ -1777,7 +1777,7 @@ namespace EtgMultiplayer
             // A real 0x78 must also retire the observer while the visual is hidden.
             if (!temporary) ChallengeFriendlyFireVisualEnded(key);
             if (shot == null) return;
-            teammateShotsEnded++;
+            playerShotLifecycleCounters.RecordRetiredShot();
             ReleaseTeammateShotToPool(shot);
         }
 
@@ -2520,8 +2520,8 @@ namespace EtgMultiplayer
             shotDropLogSuppressed = 0;
             shotEndArrivalLogs = 0;   // 第 26 轮：`[shots-end]` 读数预算随会话清理复位。
             teammateTrailZoneLogs = 0;   // #280：日志预算随会话复位；累计计数与 truncated 保留。
-            playerShotTimer = 0f;
-            teammateShotsEnded += retired.Count;
+            playerShotLifecycleCounters.WakeSnapshots();
+            playerShotLifecycleCounters.RecordRetiredBatch(retired.Count);
             if (!preservePools)
             {
                 foreach (PlayerShot shot in retired) DestroyPlayerShotVisual(shot);
