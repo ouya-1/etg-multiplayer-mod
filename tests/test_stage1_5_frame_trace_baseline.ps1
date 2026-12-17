@@ -126,7 +126,8 @@ public static class Stage15FrameTrace
             "TickBossSync"
         };
         var attempts = body.Statements.OfType<TryStatementSyntax>().ToArray();
-        Require(attempts.Length == labels.Length, "Update exception boundary count");
+        Require(attempts.Length == labels.Length && body.DescendantNodes().OfType<TryStatementSyntax>().Count() == labels.Length,
+            "Update exception boundary count");
         for (int i = 0; i < attempts.Length; i++)
         {
             Trace(labels[i], attempts[i].Block, groups[i], true);
@@ -157,7 +158,7 @@ public static class Stage15FrameTrace
             "TickClientRecovery TickHostCheckpoints if:" + Udp + " TickSend(dt) TickSession TickGhosts TickEnemySync TickCombat " +
             "try:TickProjectileSync try:TickPlayerShots try:TickPlayerMeshes try:TickRocketSync try:TickBossSync " +
             "TickReplicaRenderReassert TickPlayerVitals TickPlayerViewport TickCoopLifecycle TickClientGameplayReadiness " +
-            "TickClientHotJoinAutoWarp TickMidRunJoiners TickNetworkRooms TickEnvironment TickSettlement " +
+            "TickClientHotJoinAutoWarp TickMidRunJoiners TickNetworkRooms TickEnvironment TickSettlement TickFlipMonitor " +
             "ProcessTransportRecovery TickSectionEnd:TickSlotProcessTransportRecovery workGovernor.EndFrame TickLog AllocFrameEnd ProfileFrame");
     }
 
@@ -170,7 +171,19 @@ public static class Stage15FrameTrace
             "TickPeerMaintenance(dt) TickSend(dt) if:" + Udp + " workGovernor.EndFrame AllocFrameEnd ProfileMark:\"reset\" ProfileFrame ReturnStatement", true);
         Trace("topology dependency", Branch(reset, Topology), "TickDrillRooms", true);
         Trace("reset emulation", Branch(reset, Udp), "udpTransport.TickNetworkEmulation", true);
-        Console.WriteLine("Early exits: no GameManager -> ProfileFrame; Gun Soul -> conditional TickDrillRooms -> exit/teardown -> peer -> send -> UDP? -> frame end -> return");
+        // Both guards end in return. Count direct pumps on each reachable prefix;
+        // also reject any extra pump hidden in a condition, lambda or nested block.
+        int pumps = 0;
+        foreach (var statement in body.Statements)
+        {
+            string step = Step(statement);
+            if (step == "if:" + NoGame) Require(pumps == 0, "No GameManager recovery count");
+            if (step == "if:" + Reset) Require(pumps == 2, "Gun Soul recovery count");
+            if (step == "ProcessTransportRecovery") pumps++;
+        }
+        Require(pumps == 3 && body.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
+            InvocationName(c) == "ProcessTransportRecovery") == pumps, "Gameplay recovery count or nested pump");
+        Console.WriteLine("Recovery pumps: normal=3, Gun Soul reset=2, no GameManager=0");
     }
 
     static string Late(BlockSyntax body)
@@ -178,7 +191,7 @@ public static class Stage15FrameTrace
         Trace("Steam guard", Branch(body, Steam), "steamSocketsTransport.FlushFrame", true);
         var trace = Trace("LateUpdate", body, "local:lateProfileStart TickBlackHoleAuthority TickNpcGunslingTasks(true) " +
             "TickNpcWinchesterGames TickDoctorPresentation PrepareRemoteBabyDragun TickPastScene TickClientPilotPastPlay " +
-            "AllocLateProbe DrawSmoothing.Tick FlushBirthGroupBatch(false) FlushStateCoalescer if:" + Steam + " ProfileLateUpdate", true);
+            "AllocLateProbe DrawSmoothing.Tick FlushPlainProjectileRemoves FlushBirthGroupBatch(false) FlushStateCoalescer if:" + Steam + " ProfileLateUpdate", true);
         return trace.Replace("if:" + Steam, "if:" + Steam + " -> steamSocketsTransport.FlushFrame");
     }
 
@@ -214,20 +227,27 @@ public static class Stage15FrameTrace
         var left = body.Statements.Single(s => Step(s) == first);
         var right = body.Statements.Single(s => Step(s) == second);
         var changed = body.ReplaceNodes(new[] { left, right }, (s, rewritten) => s == left ? right : left);
+        Reject(changed, label, first + " <-> " + second, check);
+    }
+
+    static void Reject(BlockSyntax changed, string label, string mutation, Func<BlockSyntax,string> check)
+    {
         try { check(changed); }
         catch (InvalidOperationException error)
         {
             if (!error.Message.StartsWith(label + ": expected ", StringComparison.Ordinal)) throw;
-            Console.WriteLine("NEGATIVE {0}: rejected {1} <-> {2}", label, first, second);
+            Console.WriteLine("NEGATIVE {0}: rejected {1}", label, mutation);
             return;
         }
-        throw new InvalidOperationException("Accepted reordered " + label + ": " + first + " / " + second);
+        throw new InvalidOperationException("Accepted mutation " + label + ": " + mutation);
     }
 
     // Entries only reach the listed helpers, at direct statement call sites. Do not flatten
     // nested try/catch/if or startup lambdas: those scopes remain visible to the trace.
     static string InvocationName(InvocationExpressionSyntax call)
     {
+        var member = call.Expression as MemberAccessExpressionSyntax;
+        if (member != null) return member.Name.Identifier.ValueText;
         var name = call.Expression as IdentifierNameSyntax;
         return name == null ? "" : name.Identifier.ValueText;
     }
@@ -251,7 +271,7 @@ public static class Stage15FrameTrace
                 output.Add(statement);
                 continue;
             }
-            Require(next < names.Length && name == names[next][0], "Frame helper order: " + spec);
+            Require(next < names.Length && name == names[next][0] && Tokens(call.Expression) == name, "Frame helper order: " + spec);
             string arg = names[next].Length == 1 ? "" : names[next][1];
             Require(Tokens(call.ArgumentList) == "(" + arg + ")", "Frame helper argument: " + name);
             string parameters = arg == "h" ? "(Harmonyh)" : arg == "dt" ? "(floatdt)" : "()";
@@ -301,7 +321,7 @@ public static class Stage15FrameTrace
             direct.IndexOf("chestCarryAuthorityEnabled=cfgChestCarryAuthority.Value") + 1 ==
                 direct.IndexOf("InitRoomVisibilityDiagnostics"), "Startup config placement");
         Require(flat.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c =>
-            Tokens(c.Expression) == "Config.Bind") == 26, "Startup Config.Bind count");
+            Tokens(c.Expression) == "Config.Bind") == 28, "Startup Config.Bind count");
         return flat;
     }
 
@@ -323,7 +343,42 @@ public static class Stage15FrameTrace
         Console.WriteLine("Frame budgets: 11 Enter/Exit pairs; 43 TickSectionEnd; 20 WorldTickSectionEnd");
     }
 
-    public static void Run(string path)
+    static readonly string[] Gameplay = {
+        "TickFrameControl", "TickFrameActors", "TickFrameShotsAndMeshes", "TickFramePresentation",
+        "TickFrameStateAndRooms", "TickFrameWorld", "TickFrameTail"
+    };
+
+    static string PlanTrace(BlockSyntax body)
+    {
+        return Trace("FramePlan", body, string.Join(" ", Gameplay.Select(name => "plugin." + name)), true);
+    }
+
+    static BlockSyntax ExpandUpdate(BlockSyntax body, MethodDeclarationSyntax[] methods, ClassDeclarationSyntax plan)
+    {
+        var run = plan.Members.Single() as MethodDeclarationSyntax;
+        Require(plan.Modifiers.Select(t => t.Text).SequenceEqual(new[] { "private", "static" }) &&
+            run != null && run.Body != null && run.Identifier.ValueText == "RunGameplay" &&
+            run.Modifiers.Select(t => t.Text).SequenceEqual(new[] { "internal", "static" }) &&
+            Tokens(run.ReturnType) == "void" && Tokens(run.ParameterList) == "(EtgMultiplayerPluginplugin,floatdt)",
+            "Expected a private static FramePlan with only RunGameplay(plugin, dt)");
+        var dispatch = body.Statements.Single(s => Step(s) == "FramePlan.RunGameplay");
+        Require(Tokens(dispatch) == "FramePlan.RunGameplay(this,dt);" &&
+            body.DescendantNodes().OfType<InvocationExpressionSyntax>().Count(c => InvocationName(c) == "RunGameplay") == 1,
+            "Expected one direct FramePlan.RunGameplay(this, dt)");
+        Console.WriteLine(PlanTrace(run.Body));
+        Swap(run.Body, "plugin.TickFrameControl", "plugin.TickFrameActors", "FramePlan", PlanTrace);
+
+        // Strip only the checked plugin receiver. Expand still validates the actual
+        // dt argument, method declarations and absence of duplicate/nested stages.
+        var calls = run.Body.Statements.Cast<ExpressionStatementSyntax>().Select(s => {
+            var call = (InvocationExpressionSyntax)s.Expression;
+            return s.WithExpression(call.WithExpression(((MemberAccessExpressionSyntax)call.Expression).Name));
+        });
+        return Expand(body.ReplaceNode(dispatch, calls), methods, "TickFramePrelude TickFrameInput:dt TickFrameReceive " +
+            string.Join(" ", Gameplay.Select(name => name + ":dt")));
+    }
+
+    public static string Run(string path)
     {
         var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp5);
         var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path), options, Path.GetFileName(path));
@@ -341,9 +396,9 @@ public static class Stage15FrameTrace
             entries.Add(name, m.Body);
         }
         Awake(ExpandAwake(entries["Awake"], methods), methods.Single(x => x.Identifier.ValueText == "TryInstallStartupHook").Body);
-        var update = Expand(entries["Update"], methods, "TickFramePrelude TickFrameInput:dt TickFrameReceive " +
-            "TickFrameControl:dt TickFrameActors:dt TickFrameShotsAndMeshes:dt TickFramePresentation:dt " +
-            "TickFrameStateAndRooms:dt TickFrameWorld:dt TickFrameTail:dt");
+        var owner = (ClassDeclarationSyntax)entries["Update"].Parent.Parent;
+        var plan = owner.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "FramePlan");
+        var update = ExpandUpdate(entries["Update"], methods, plan);
         var late = Expand(entries["LateUpdate"], methods, "TickLateGameplay");
         FrameBudgets(update);
         Console.WriteLine(Update(update));
@@ -353,9 +408,40 @@ public static class Stage15FrameTrace
         Shutdown(entries["OnApplicationQuit"], entries["OnDestroy"]);
         Swap(update, "TickPlayerVitals", "TickCoopLifecycle", "Update", Update);
         Swap(late, "FlushBirthGroupBatch(false)", "FlushStateCoalescer", "LateUpdate", Late);
-        Console.WriteLine("STAGE1.5 PASS Roslyn C#5 static entries=5 recovery=3 phase-catches=5 early-returns=2 negative=2/2");
+        var removes = late.Statements.Single(s => Step(s) == "FlushPlainProjectileRemoves");
+        Reject(late.WithStatements(late.Statements.Remove(removes)), "LateUpdate", "missing projectile flush", Late);
+        var steam = late.Statements.OfType<IfStatementSyntax>().Single(s => Tokens(s.Condition) == Steam);
+        Reject(late.ReplaceNode(steam, steam.WithStatement(SyntaxFactory.Block())), "Steam guard", "missing final flush", Late);
+
+        // Compile the actual checked plan with counter-only stand-ins, not Unity.
+        return plan.ToString() + string.Concat(Gameplay.Select(name =>
+            "\nprivate void " + name + "(float dt) { total += dt; }"));
     }
 }
 '@
 Add-Type -TypeDefinition $code -ReferencedAssemblies $references -CompilerOptions '/langversion:5','/nowarn:1701'
-[Stage15FrameTrace]::Run((Join-Path $src 'EtgMultiplayerMod.cs'))
+$main = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter 'EtgMultiplayerMod.cs')
+if ($main.Count -ne 1) { throw "Expected one EtgMultiplayerMod.cs under src; found $($main.Count)" }
+$dispatch = [Stage15FrameTrace]::Run($main[0].FullName)
+Add-Type -CompilerOptions '/langversion:5','/optimize+' -TypeDefinition @"
+using System;
+public class EtgMultiplayerPlugin
+{
+    private float total;
+    $dispatch
+    public static void MeasureDispatch()
+    {
+        var plugin = new EtgMultiplayerPlugin();
+        for (int i = 0; i < 20000; i++) FramePlan.RunGameplay(plugin, 1f);
+        plugin.total = 0f;
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100000; i++) FramePlan.RunGameplay(plugin, 1f);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        if (plugin.total != 700000f || bytes != 0)
+            throw new InvalidOperationException("Dispatch: calls=" + plugin.total + ", allocated=" + bytes);
+        Console.WriteLine("CoreCLR dispatch only: 100000 frames, 700000 stub calls, 0 B");
+    }
+}
+"@
+[EtgMultiplayerPlugin]::MeasureDispatch()
+'STAGE1.5 PASS Roslyn C#5 static entries=5 recovery=3/2/0 phase-catches=5 early-returns=2 negative=5/5'

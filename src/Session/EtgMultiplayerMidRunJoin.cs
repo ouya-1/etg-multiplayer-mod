@@ -101,11 +101,7 @@ namespace EtgMultiplayer
         private bool midRunHydrateInputHeld;
         private bool midRunHydrateSafeRoomReleased;
         private readonly HashSet<Guid> hostCommittedRecoveryJournals = new HashSet<Guid>();
-        private readonly HashSet<int> midRunGhostWaitSlots = new HashSet<int>();
-        private readonly HashSet<int> midRunCatchUpPendingSlots = new HashSet<int>();
-        private readonly Dictionary<Guid, int> midRunCatchUpGrantedFloorByParticipant = new Dictionary<Guid, int>();
-        private readonly Dictionary<int, Guid> midRunCatchUpOwnerBySlot = new Dictionary<int, Guid>();
-        private Guid midRunCatchUpRunId;
+        private readonly EtgMultiplayerMidRunCatchUpState midRunCatchUpState = new EtgMultiplayerMidRunCatchUpState();
 
         internal bool AllowMidRunJoin
         {
@@ -151,11 +147,7 @@ namespace EtgMultiplayer
             clientGameplayReadiness = ClientGameplayReadiness.Handshaking;
             clientReadinessBlockMask = ReadinessBlockMask.None;
             ReleaseMidRunHydrateInputLock();
-            midRunGhostWaitSlots.Clear();
-            midRunCatchUpPendingSlots.Clear();
-            midRunCatchUpOwnerBySlot.Clear();
-            midRunCatchUpGrantedFloorByParticipant.Clear();
-            midRunCatchUpRunId = runId;
+            midRunCatchUpState.Reset(runId);
         }
 
         internal bool HostAllowsNoJournalFallback(Guid participant)
@@ -170,14 +162,18 @@ namespace EtgMultiplayer
 
         private void ReleaseMidRunHydrateInputLock()
         {
-            if (midRunHydrateLockedPlayer != null)
+            RunCleanupStepIsolated("midrun", "locked-player", delegate
             {
-                midRunHydrateLockedPlayer.ClearInputOverride(MidRunHydrateInput);
-                midRunHydrateLockedPlayer = null;
-            }
-            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
-            if (gm != null && gm.PrimaryPlayer != null)
-                gm.PrimaryPlayer.ClearInputOverride(MidRunHydrateInput);
+                if (midRunHydrateLockedPlayer != null)
+                    midRunHydrateLockedPlayer.ClearInputOverride(MidRunHydrateInput);
+            });
+            midRunHydrateLockedPlayer = null;
+            RunCleanupStepIsolated("midrun", "primary-player", delegate
+            {
+                GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+                if (gm != null && gm.PrimaryPlayer != null)
+                    gm.PrimaryPlayer.ClearInputOverride(MidRunHydrateInput);
+            });
             midRunHydrateInputHeld = false;
             midRunHydrateLockStartedAt = 0f;
             midRunHydrateSafeRoomReleased = false;
@@ -272,31 +268,15 @@ namespace EtgMultiplayer
 
         private void EnsureMidRunCatchUpRun()
         {
-            if (midRunCatchUpRunId == runId) return;
-            midRunCatchUpGrantedFloorByParticipant.Clear();
-            if (midRunCatchUpRunId != Guid.Empty)
-                for (int slot = 1; slot <= MaxPeers; slot++) ClearMidRunJoinSlot(slot);
-            midRunCatchUpRunId = runId;
-        }
-
-        private void ClearMidRunJoinSlot(int slot)
-        {
-            midRunGhostWaitSlots.Remove(slot);
-            midRunCatchUpPendingSlots.Remove(slot);
-            midRunCatchUpOwnerBySlot.Remove(slot);
+            midRunCatchUpState.EnsureRun(runId);
         }
 
         private void PruneVacatedMidRunJoinSlots()
         {
             for (int slot = 1; slot <= MaxPeers; slot++)
             {
-                if (!midRunCatchUpPendingSlots.Contains(slot) && !midRunGhostWaitSlots.Contains(slot)) continue;
-                Guid participant = ParticipantForSlot(slot);
-                Guid owner;
-                if (participant == Guid.Empty || (midRunCatchUpOwnerBySlot.TryGetValue(slot, out owner) && owner != participant))
-                    ClearMidRunJoinSlot(slot);
-                else if (owner == Guid.Empty)
-                    midRunCatchUpOwnerBySlot[slot] = participant;
+                if (!midRunCatchUpState.IsPending(slot) && !midRunCatchUpState.IsWaiting(slot)) continue;
+                midRunCatchUpState.BindOrPrune(slot, ParticipantForSlot(slot));
             }
         }
 
@@ -305,8 +285,7 @@ namespace EtgMultiplayer
             if (slot <= 0 || slot > MaxPeers) return;
             EnsureMidRunCatchUpRun();
             // Admission precedes participant registration. Bind the new owner on the next host tick.
-            ClearMidRunJoinSlot(slot);
-            midRunCatchUpPendingSlots.Add(slot);
+            midRunCatchUpState.Admit(slot);
             // Only genuine admissions pass here. A reconnect keeps its original cut.
             if (activeEffectsState.damageCreditJoinWorld != activeEffectsState.activeItemAnswerGeneration)
             {
@@ -369,9 +348,9 @@ namespace EtgMultiplayer
                 lastPublishedMidRunJoinAllowed = currentMidRunAllowed;
                 SetSteamRoomJoinable(false, "in_run");
             }
-            if (midRunCatchUpPendingSlots.Count == 0 && midRunGhostWaitSlots.Count == 0) return;
+            if (!midRunCatchUpState.HasWork) return;
             PruneVacatedMidRunJoinSlots();
-            if (midRunCatchUpPendingSlots.Count == 0 && midRunGhostWaitSlots.Count == 0) return;
+            if (!midRunCatchUpState.HasWork) return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             PlayerController host = gm != null ? gm.PrimaryPlayer : null;
@@ -383,11 +362,13 @@ namespace EtgMultiplayer
             bool teamCombatActive = AnyTeamCombatOrBossRoomActive(host, out activeCombatRoom);
 
             // 1. Newly arrived mid-run joiners: ghost-wait if any active team room is in combat/boss, else catch-up immediately.
-            if (midRunCatchUpPendingSlots.Count > 0)
+            if (midRunCatchUpState.HasPending)
             {
                 List<int> arrived = null;
-                foreach (int slot in midRunCatchUpPendingSlots)
+                HashSet<int>.Enumerator pending = midRunCatchUpState.PendingSlots();
+                while (pending.MoveNext())
                 {
+                    int slot = pending.Current;
                     if (!CoopSlotConnected(slot)) continue;
                     Peer remote;
                     if (!remotePlayers.TryGetValue(slot, out remote) || remote == null) continue;
@@ -400,7 +381,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < arrived.Count; i++)
                     {
                         int slot = arrived[i];
-                        midRunCatchUpPendingSlots.Remove(slot);
+                        midRunCatchUpState.Arrive(slot);
                         if (teamCombatActive)
                         {
                             EnterMidRunGhostWait(slot, activeCombatRoom ?? hostRoom, host);
@@ -414,11 +395,13 @@ namespace EtgMultiplayer
             }
 
             // 2. Ghost-waiting mid-run joiners: auto-revive as soon as all active team combat/boss rooms are clear.
-            if (midRunGhostWaitSlots.Count > 0)
+            if (midRunCatchUpState.HasWaiting)
             {
                 List<int> readyToRevive = null;
-                foreach (int slot in midRunGhostWaitSlots)
+                HashSet<int>.Enumerator waiting = midRunCatchUpState.WaitingSlots();
+                while (waiting.MoveNext())
                 {
+                    int slot = waiting.Current;
                     CoopLife life = GetCoopLife(slot);
                     RoomHandler watchRoom = life.anchorFloor == hostFloorCounter
                         ? (life.anchor.GetAbsoluteRoom() ?? hostRoom) : hostRoom;
@@ -435,17 +418,16 @@ namespace EtgMultiplayer
                     for (int i = 0; i < readyToRevive.Count; i++)
                     {
                         int slot = readyToRevive[i];
-                        midRunGhostWaitSlots.Remove(slot);
+                        midRunCatchUpState.EndWait(slot);
                         ReleaseMidRunGhostWait(slot, hostFloorCounter);
                         if (!CoopSlotConnected(slot))
                         {
                             Guid participant = ParticipantForSlot(slot);
                             if (hostFloorCounter >= 2 && participant != Guid.Empty)
                             {
-                                midRunCatchUpOwnerBySlot[slot] = participant;
-                                midRunCatchUpPendingSlots.Add(slot);
+                                midRunCatchUpState.Defer(slot, participant);
                             }
-                            else ClearMidRunJoinSlot(slot);
+                            else midRunCatchUpState.ClearSlot(slot);
                             continue;
                         }
                         CoopLife life = GetCoopLife(slot);
@@ -573,7 +555,7 @@ namespace EtgMultiplayer
                 SetLifePhase(life, LifePhaseDowned, LifeReasonMidRunWait);
                 coopLifeSendTimer = 0f;
             }
-            midRunGhostWaitSlots.Add(slot);
+            midRunCatchUpState.BeginWait(slot);
             LogBoth("MIDRUN-GHOST-WAIT: slot=" + slot + " floor=" + hostFloorCounter + " anchor=" + life.anchor);
         }
 
@@ -750,15 +732,14 @@ namespace EtgMultiplayer
         private void GrantMidRunFloorCatchUp(int slot, RoomHandler room, Vector2 anchorPos)
         {
             EnsureMidRunCatchUpRun();
-            midRunCatchUpOwnerBySlot.Remove(slot);
+            midRunCatchUpState.ReleaseOwner(slot);
             int floorNumber = hostFloorCounter > 0 ? hostFloorCounter : 1;
             MidRunCatchUpPackage pkg = MidRunJoinRules.GetFloorCatchUp(floorNumber);
             if (!pkg.HasRewards) return;
 
             Guid winner = ParticipantForSlot(slot);
             if (winner == Guid.Empty) return;
-            int prevFloor;
-            if (midRunCatchUpGrantedFloorByParticipant.TryGetValue(winner, out prevFloor) && prevFloor >= floorNumber)
+            if (midRunCatchUpState.HasGranted(winner, floorNumber))
                 return;
 
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
@@ -769,11 +750,10 @@ namespace EtgMultiplayer
             int totalDirect = pkg.Guns + pkg.Passives;
             if (totalDirect > 0 && !HasHostPickupCapacity(totalDirect))
             {
-                midRunCatchUpOwnerBySlot[slot] = winner;
-                midRunCatchUpPendingSlots.Add(slot);
+                midRunCatchUpState.Defer(slot, winner);
                 return;
             }
-            midRunCatchUpGrantedFloorByParticipant[winner] = floorNumber;
+            midRunCatchUpState.RecordGrant(winner, floorNumber);
 
             try
             {

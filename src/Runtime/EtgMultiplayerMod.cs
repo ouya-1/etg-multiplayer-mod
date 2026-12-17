@@ -1190,13 +1190,7 @@ namespace EtgMultiplayer
                 ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
                 return;
             }
-            TickFrameControl(dt);
-            TickFrameActors(dt);
-            TickFrameShotsAndMeshes(dt);
-            TickFramePresentation(dt);
-            TickFrameStateAndRooms(dt);
-            TickFrameWorld(dt);
-            TickFrameTail(dt);
+            FramePlan.RunGameplay(this, dt);
             // R6 (plan 9.2.1/9.2.2): the frame closes with union, exclusive and
             // unknown times published next to the frame distribution.
             workGovernor.EndFrame((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency), dt * 1000.0);
@@ -1215,6 +1209,20 @@ namespace EtgMultiplayer
             AllocFrameEnd();
             ProfileMark("epilogue");
             ProfileFrame(Time.realtimeSinceStartup - profileFrameStart);
+        }
+
+        private static class FramePlan
+        {
+            internal static void RunGameplay(EtgMultiplayerPlugin plugin, float dt)
+            {
+                plugin.TickFrameControl(dt);
+                plugin.TickFrameActors(dt);
+                plugin.TickFrameShotsAndMeshes(dt);
+                plugin.TickFramePresentation(dt);
+                plugin.TickFrameStateAndRooms(dt);
+                plugin.TickFrameWorld(dt);
+                plugin.TickFrameTail(dt);
+            }
         }
 
         private void TickFramePrelude()

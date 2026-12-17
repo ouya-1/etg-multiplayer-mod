@@ -37,9 +37,11 @@ namespace EtgMultiplayer
         private long unwrappedGoopBeginDrops;
         private long unwrappedGoopEndDrops;
 
-        private readonly StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch =
-            new StateFrameCoalesceWire.CoalescedSubPacket[StateFrameCoalesceWire.MaxSubPackets];
-        private readonly byte[][] coalescedRealtimeBuffers = new byte[StateFrameCoalesceWire.MaxSubPacketBytes + 1][];
+        private readonly EtgMultiplayerIngressState ingressState = new EtgMultiplayerIngressState();
+        private StateFrameCoalesceWire.CoalescedSubPacket[] coalescedUnpackScratch
+        {
+            get { return ingressState.UnpackScratch; }
+        }
 
         private bool CurrentConsumableHost(PeerHandle from)
         {
@@ -510,11 +512,11 @@ namespace EtgMultiplayer
                 bool validated = TryValidatePacketShape(data, slice.Offset, slice.Length, slice.Opcode, out valid);
                 if (validated && !valid) continue;
                 bool borrow = validated && CanBorrowEnvelopeInner(slice.Opcode);
-                byte[] sub = borrow ? coalescedRealtimeBuffers[slice.Length] : null;
+                byte[] sub = borrow ? ingressState.RealtimeBuffers[slice.Length] : null;
                 if (sub == null)
                 {
                     sub = new byte[slice.Length];
-                    if (borrow) coalescedRealtimeBuffers[slice.Length] = sub;
+                    if (borrow) ingressState.RealtimeBuffers[slice.Length] = sub;
                 }
                 Buffer.BlockCopy(data, slice.Offset, sub, 0, slice.Length);
                 if (!validated && !IsCompletePacket(sub)) continue;

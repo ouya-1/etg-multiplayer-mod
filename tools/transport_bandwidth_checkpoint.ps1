@@ -61,7 +61,7 @@ $reviewCode = $LASTEXITCODE
 $commands += [ordered]@{ command = @('py') + $reviewCommand; exit = $reviewCode }
 $reviewOutput | Set-Content -LiteralPath (Join-Path $out 'review-command.log') -Encoding utf8
 if ($reviewCode -ne 0) { throw 'Source review failed.' }
-$policyPath = Join-Path $project 'src/EtgMultiplayerTransportPolicy.cs'
+$policyPath = Join-Path $project 'src/Networking/EtgMultiplayerTransportPolicy.cs'
 $policy = [IO.File]::ReadAllText($policyPath)
 $pattern = 'Row\((0x[0-9A-F]+), ChannelId\.(\w+), DeliveryKind\.(\w+), TransportPolicySource\.(\w+), "(Msg\w+)"\)'
 $matches = [regex]::Matches($policy, $pattern)
@@ -89,9 +89,9 @@ $inputs = @($PSCommandPath, $proposal, (Join-Path $project $BuildResult),
     (Join-Path $project 'native/steamnet_bridge/src/etgm_steamnet_bridge.cpp'),
     (Join-Path $project 'native/steamnet_bridge/include/steam/steamnetworkingtypes.h'),
     (Join-Path $project 'native/steamnet_bridge/include/steam/isteamnetworkingsockets.h'),
-    (Join-Path $project 'src/EtgMultiplayerSteamSocketsTransport.cs'), $policyPath,
-    (Join-Path $project 'src/EtgMultiplayerSteamBridge.cs'),
-    (Join-Path $project 'src/EtgMultiplayerProtocol.cs'),
+    (Join-Path $project 'src/Networking/EtgMultiplayerSteamSocketsTransport.cs'), $policyPath,
+    (Join-Path $project 'src/Networking/EtgMultiplayerSteamBridge.cs'),
+    (Join-Path $project 'src/Networking/EtgMultiplayerProtocol.cs'),
     (Join-Path $project 'tests/steam-sockets/AdapterTests.cs'))
 WriteJson (Join-Path $out 'result.json') ([ordered]@{
     schema = 1; created = (Get-Date -Format o); protocol = 122; commands = $commands

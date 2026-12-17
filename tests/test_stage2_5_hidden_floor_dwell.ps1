@@ -25,9 +25,12 @@ function Member($source, $name) {
 $edges = @(
     Extract $mastery '(?m)^        private readonly HiddenFloorEntryDwell hiddenFloorEntryDwell = [^;]+;'
     Member $achievements ClearMasteryTemplates
+    Member (Read-Unit MasteryWorldReset) ClearMasteryGunslingCaches
+    Member (Read-Unit MasteryCombatReset) ClearMasteryBlinkIterators
+    Member (Read-Unit MasteryItemReset) ClearMasteryItemCredits
     Member $entries TickHiddenFloorForLivingRemotes
     (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
-    (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            fireplaceExtinguishRequestAt.Clear\(\);)') + '        }'
+    (Extract $mastery '(?ms)^        private void ClearMasteryAndHiddenFloorState\(.*?(?=^            ClearMasteryWorldRequestsAndMimics\(\);)') + '        }'
 ) -join [Environment]::NewLine
 $gates = @(
     Member $rules CanHostTriggerHiddenFloorTransition
@@ -210,7 +213,10 @@ $edges
         reset.hiddenFloorHadLivingRemote=true;reset.hiddenFloorCache.trace=12;reset.ClearMasteryTemplates();
         Check(reset.Empty()&&!reset.masteryHiddenFloorTransitionTriggered&&reset.hiddenFloorHadLivingRemote
             &&reset.hiddenFloorCache.trace==12,"template reset clears timers and latch only");
+        reset.ownedClientBlinkIterators.Add(1);reset.localMasteryCreditedFloors.Add(2);reset.localForgeClearCreditedFloors.Add(3);
         reset.Prime();reset.masteryHiddenFloorTransitionTriggered=true;reset.ClearMasteryAndHiddenFloorState();
+        Check(reset.ownedClientBlinkIterators.Count==0&&reset.localMasteryCreditedFloors.Count==0
+            &&reset.localForgeClearCreditedFloors.Count==0,"full reset clears blink and both credit sets");
         Check(reset.Empty()&&!reset.masteryHiddenFloorTransitionTriggered&&!reset.hiddenFloorHadLivingRemote
             &&reset.hiddenFloorCache.trace==0&&reset.sleepingGunslingCache==null&&reset.sleepingGunslingCacheDungeon==null
             &&reset.sleepingGunslingNextEmptyScanAt==0f&&reset.gunCacheClears==1,"full reset also clears discovery caches");

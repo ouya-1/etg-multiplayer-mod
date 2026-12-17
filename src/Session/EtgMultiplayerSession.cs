@@ -1232,77 +1232,94 @@ namespace EtgMultiplayer
         private void DiscardConnectionWork(Peer connection)
         {
             if (connection == null) return;
-            if (connection.handle.IsValid) stateCoalescer.RemovePeer(connection.handle);
-            DropDeferredPacketsFrom(connection.handle);
-            if (IsClient) coopSignals.Clear(); // Losing the host route also retires signals relayed from other seats.
-            connection.lastSentStamp = 0u;
-            connection.lastPeerStamp = 0u;
-            connection.rttMs = -1f;
-            connection.lastRttSampleAt = 0f;
-            connection.nextPingAt = 0f;
-            connection.rttEchoMisses = 0;
-            // A retained participant is not a receipt from its next connection.
-            connection.loadedFloor = 0;
-            connection.floorReplayedFloor = 0;
-            connection.drillRoomReplayCursor = 0;
-            connection.drillRoomAcknowledgedCursor = 0;
-            connection.drillRoomRetryAt = 0f;
-            connection.drillRoomReplayCut = 0;
-            connection.drillRoomReplayStarted = false;
-            if (!IsClient) CaptureDrillParticipantPosition(connection);
-            connection.layoutFloor = 0;
-            connection.layoutHash = 0;
-            connection.layoutJudgedFloor = 0;
-            connection.genAuthoritySend = null;
-            connection.transportRecoveryPending = false;
-            pendingTransportRecovery.Remove(connection.handle);
-            if (baselineTransfers != null) baselineTransfers.AbandonPeer(connection.handle);
-            if (IsClient || hosting) DiscardHostHitQueue(connection);
-            DiscardHostEnvironmentQueue(connection);
-            DiscardHostBlankQueue(connection);
-            connection.blankLedger.Clear();
-            connection.environmentLedger.Clear();
-            connection.environmentInFlight = 0;
-            // R2: the connection's transaction namespaces die with it, so a late
-            // datagram from the replaced connection cannot resolve its origin
-            // binding and is refused instead of being applied to the new peer.
-            if (connection.originBinding != 0u)
+            const string phase = "connection-retire";
+            try
             {
-                blankStreams.DropWhere(wireSessionId, WireProtocol.OriginKey(connection.originBinding),
-                    0, TransactionDomains.Blank);
+                if (connection.handle.IsValid) stateCoalescer.RemovePeer(connection.handle);
+                DropDeferredPacketsFrom(connection.handle);
+                if (IsClient) coopSignals.Clear(); // Losing the host route also retires signals relayed from other seats.
+                connection.lastSentStamp = 0u;
+                connection.lastPeerStamp = 0u;
+                connection.rttMs = -1f;
+                connection.lastRttSampleAt = 0f;
+                connection.nextPingAt = 0f;
+                connection.rttEchoMisses = 0;
+                // A retained participant is not a receipt from its next connection.
+                connection.loadedFloor = 0;
+                connection.floorReplayedFloor = 0;
+                connection.drillRoomReplayCursor = 0;
+                connection.drillRoomAcknowledgedCursor = 0;
+                connection.drillRoomRetryAt = 0f;
+                connection.drillRoomReplayCut = 0;
+                connection.drillRoomReplayStarted = false;
+                if (!IsClient) RunCleanupStepIsolated(phase, "CaptureDrillParticipantPosition", delegate { CaptureDrillParticipantPosition(connection); });
+                connection.layoutFloor = 0;
+                connection.layoutHash = 0;
+                connection.layoutJudgedFloor = 0;
+                connection.genAuthoritySend = null;
+                connection.transportRecoveryPending = false;
+                pendingTransportRecovery.Remove(connection.handle);
+                if (baselineTransfers != null) baselineTransfers.AbandonPeer(connection.handle);
+                if (IsClient || hosting) DiscardHostHitQueue(connection);
+                DiscardHostEnvironmentQueue(connection);
+                DiscardHostBlankQueue(connection);
+                connection.blankLedger.Clear();
+                connection.environmentLedger.Clear();
+                connection.environmentInFlight = 0;
+                // R2: the connection's transaction namespaces die with it, so a late
+                // datagram from the replaced connection cannot resolve its origin
+                // binding and is refused instead of being applied to the new peer.
+                if (connection.originBinding != 0u)
+                {
+                    blankStreams.DropWhere(wireSessionId, WireProtocol.OriginKey(connection.originBinding),
+                        0, TransactionDomains.Blank);
+                }
+                // W-1：该槽位的死亡流水位与补发节流随连接一起作废 —— 重连后从 0 重新报，
+                // 主机因此会把环内缺口重新推给它（Death 域是广播域，不按连接 DropWhere）。
+                ForgetDeathAckForSlot(connection.assignedSlot);
+                RunCleanupStepIsolated(phase, "ClearCompanionPetSlot", delegate { ClearCompanionPetSlot(connection.assignedSlot); });
+                ClearRetiredSlotVisuals(phase, connection.assignedSlot);
+                coinAttractSnapshotFrame = -1;
+                if (!IsClient && connection.assignedSlot > 0)
+                {
+                    RunCleanupStepIsolated(phase, "CleanupSlotFromAllMineCarts", delegate { CleanupSlotFromAllMineCarts(connection.assignedSlot); });
+                    goopPeerSentDefFingerprints.Remove(connection.assignedSlot);
+                }
+                else if (IsClient)
+                {
+                    RunCleanupStepIsolated(phase, "ReleaseLocalCartRole", delegate
+                    {
+                        GameManager gmCart = GameManager.HasInstance ? GameManager.Instance : null;
+                        ReleaseLocalCartRole(gmCart != null ? gmCart.PrimaryPlayer : null);
+                    });
+                    cartRiders.Clear();
+                    cartDrivers.Clear();
+                }
             }
-            // W-1：该槽位的死亡流水位与补发节流随连接一起作废 —— 重连后从 0 重新报，
-            // 主机因此会把环内缺口重新推给它（Death 域是广播域，不按连接 DropWhere）。
-            ForgetDeathAckForSlot(connection.assignedSlot);
-            ClearCompanionPetSlot(connection.assignedSlot);
-            ClearPlayerBurnBurstSlot(connection.assignedSlot);
-            ClearPlayerCosmicSlot(connection.assignedSlot);
-            ClearCompatPersistentVisualSlot(connection.assignedSlot);
-            ClearPlayerBattleStandardSlot(connection.assignedSlot);
-            ClearPlayerRageFaceSlot(connection.assignedSlot);
-            ClearPlayerJetpackSlot(connection.assignedSlot);
-            ClearGunLightSlot(connection.assignedSlot);
-            ClearTalkingGunSlot(connection.assignedSlot);
-            ClearBlackHolePresentationSlot(connection.assignedSlot);
-            ClearInstantSingleVisualSlot(connection.assignedSlot);
-            ClearCompatProjectileImpactVfxSlot(connection.assignedSlot);
-            ClearCompatAttachedVfxSlot(connection.assignedSlot);
-            ClearCompatWorldPointVfxSlot(connection.assignedSlot);
-            coinAttractSnapshotFrame = -1;
-            if (!IsClient && connection.assignedSlot > 0)
+            finally
             {
-                CleanupSlotFromAllMineCarts(connection.assignedSlot);
-                goopPeerSentDefFingerprints.Remove(connection.assignedSlot);
+                // 队列、账本和绑定的错误必须上抛，但两个命名空间都必须尝试释放。
+                try { ReleasePeerOrigin(connection); }
+                finally { ReleasePeerPoseNamespace(connection); }
             }
-            else if (IsClient)
-            {
-                GameManager gmCart = GameManager.HasInstance ? GameManager.Instance : null;
-                ReleaseLocalCartRole(gmCart != null ? gmCart.PrimaryPlayer : null);
-                cartRiders.Clear();
-                cartDrivers.Clear();
-            }
-            ReleasePeerOrigin(connection);
-            ReleasePeerPoseNamespace(connection);
+        }
+
+        // 主机断线还会经 RemoveRemotePlayer 再清同一槽位，不能让同一表现故障再次截断退役。
+        private void ClearRetiredSlotVisuals(string phase, int slot)
+        {
+            RunCleanupStepIsolated(phase, "ClearPlayerBurnBurstSlot", delegate { ClearPlayerBurnBurstSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearPlayerCosmicSlot", delegate { ClearPlayerCosmicSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearCompatPersistentVisualSlot", delegate { ClearCompatPersistentVisualSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearPlayerBattleStandardSlot", delegate { ClearPlayerBattleStandardSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearPlayerRageFaceSlot", delegate { ClearPlayerRageFaceSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearPlayerJetpackSlot", delegate { ClearPlayerJetpackSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearGunLightSlot", delegate { ClearGunLightSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearTalkingGunSlot", delegate { ClearTalkingGunSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearBlackHolePresentationSlot", delegate { ClearBlackHolePresentationSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearInstantSingleVisualSlot", delegate { ClearInstantSingleVisualSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearCompatProjectileImpactVfxSlot", delegate { ClearCompatProjectileImpactVfxSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearCompatAttachedVfxSlot", delegate { ClearCompatAttachedVfxSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearCompatWorldPointVfxSlot", delegate { ClearCompatWorldPointVfxSlot(slot); });
         }
 
         private bool RemovePeerAndRetire(PeerHandle handle)
@@ -1319,28 +1336,17 @@ namespace EtgMultiplayer
         {
             if (slot >= 0 && slot <= MaxPeers) primaryInbox[slot] = null;
             coopSignals.Remove(slot);
-            ClearPlayerCigaretteSlot(slot);
-            ClearPlayerDownwellAfterImageSlot(slot);
-            ClearPlayerBurnBurstSlot(slot);
-            ClearPlayerCosmicSlot(slot);
-            ClearCompatPersistentVisualSlot(slot);
-            ClearPlayerBattleStandardSlot(slot);
-            ClearPlayerRageFaceSlot(slot);
-            ClearPlayerJetpackSlot(slot);
-            ClearGunLightSlot(slot);
-            ClearTalkingGunSlot(slot);
-            ClearBlackHolePresentationSlot(slot);
-            ClearInstantSingleVisualSlot(slot);
-            ClearCompatProjectileImpactVfxSlot(slot);
-            ClearCompatAttachedVfxSlot(slot);
-            ClearCompatWorldPointVfxSlot(slot);
+            const string phase = "remote-player";
+            RunCleanupStepIsolated(phase, "ClearPlayerCigaretteSlot", delegate { ClearPlayerCigaretteSlot(slot); });
+            RunCleanupStepIsolated(phase, "ClearPlayerDownwellAfterImageSlot", delegate { ClearPlayerDownwellAfterImageSlot(slot); });
+            ClearRetiredSlotVisuals(phase, slot);
             coinAttractSnapshotFrame = -1;
             if (!IsClient && slot > 0)
             {
-                CleanupSlotFromAllMineCarts(slot);
+                RunCleanupStepIsolated(phase, "CleanupSlotFromAllMineCarts", delegate { CleanupSlotFromAllMineCarts(slot); });
                 goopPeerSentDefFingerprints.Remove(slot);
             }
-            ClearCompanionPetSlot(slot);
+            RunCleanupStepIsolated(phase, "ClearCompanionPetSlot", delegate { ClearCompanionPetSlot(slot); });
             if (IsClient)
             {
                 playerVitals.Remove(slot);
@@ -1502,47 +1508,53 @@ namespace EtgMultiplayer
                 if (reason != "removed") CloseHostPeer(handle, reason);
                 if (hosting)
                 {
-                    if (slot > 0)
+                    try
                     {
-                        if (slot == heroSacrificeSlot) ClearHeroSacrifice();
-                        shrineLedger.ReleaseReservationsForSlot(slot, old.originBinding);
-                        RemoveRemotePlayer(slot);
+                        if (slot > 0)
+                        {
+                            if (slot == heroSacrificeSlot)
+                                RunCleanupStepIsolated("disconnect", "ClearHeroSacrifice", ClearHeroSacrifice);
+                            shrineLedger.ReleaseReservationsForSlot(slot, old.originBinding);
+                        }
                     }
-                    lobbyNames.Remove(slot);
-                    // 仅兜底清掉未进入大厅保座窗口的临时身份。明确离队/移除不能在这里提前释放一次。
-                    if (unheldLobbyDisconnect && old.participantId != Guid.Empty)
+                    finally
                     {
-                        participants.Remove(old.participantId);
-                        ReleaseSteamParticipant(old.participantId);
+                        if (slot > 0)
+                            RunCleanupStepIsolated("disconnect", "RemoveRemotePlayer", delegate { RemoveRemotePlayer(slot); });
+                        lobbyNames.Remove(slot);
+                        // 仅兜底清掉未进入大厅保座窗口的临时身份。明确离队/移除不能在这里提前释放一次。
+                        if (unheldLobbyDisconnect && old.participantId != Guid.Empty)
+                        {
+                            participants.Remove(old.participantId);
+                            ReleaseSteamParticipant(old.participantId);
+                        }
+                        rosterRevision++;
                     }
-                    rosterRevision++;
                 }
             }
             // 超时保留该连接的最后一份收发诊断。
-            if (reason == "expired") DumpLinkLedger(old, reason);
-            LogBoth("Connection " + reason + ": " + handle + " slot=" + old.assignedSlot);
+            if (reason == "expired")
+                RunCleanupStepIsolated("disconnect", "DumpLinkLedger", delegate { DumpLinkLedger(old, reason); });
+            RunCleanupStepIsolated("disconnect", "ConnectionLog", delegate
+            {
+                LogBoth("Connection " + reason + ": " + handle + " slot=" + old.assignedSlot);
+            });
         }
 
         // The transport owns these leases, not the saved participant or recovery journal.
         private void ClearClientDisconnectExtras(string phase)
         {
             clientRecoveryHandshake = null;
-            RunCleanupStepIsolated(phase, "DisconnectInventory", delegate
+            RunCleanupStepIsolated(phase, "DisconnectInventory", delegate { RetireClientInventoryPreparation(clientInventoryPreparation); });
+            RunCleanupStepIsolated(phase, "DisconnectCheeseWheel", delegate { ForceCleanupCheeseWheel(null, null); });
+            RunCleanupStepIsolated(phase, "DisconnectMinigame", delegate { ClearMinigameAuthority(true); });
+            RunCleanupStepIsolated(phase, "DisconnectPunchout", delegate
             {
-                RetireClientInventoryPreparation(clientInventoryPreparation);
-                ForceCleanupCheeseWheel(null, null);
-            });
-            RunCleanupStepIsolated(phase, "DisconnectMinigame", delegate
-            {
-                ClearMinigameAuthority(true);
                 if (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.PrimaryPlayer != null)
                     GameManager.Instance.PrimaryPlayer.ClearInputOverride("punchout");
             });
-            RunCleanupStepIsolated(phase, "DisconnectCamera", delegate
-            {
-                ClearBossCameraLeaseOnDisconnect();
-                ReleaseClientMechCamera();
-            });
+            RunCleanupStepIsolated(phase, "DisconnectCamera", ClearBossCameraLeaseOnDisconnect);
+            RunCleanupStepIsolated(phase, "DisconnectMechCamera", ReleaseClientMechCamera);
         }
 
         private void CloseHostPeer(PeerHandle handle, string reason)

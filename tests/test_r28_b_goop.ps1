@@ -11,10 +11,13 @@ function Plain([string]$path) {
 }
 Plain $PSCommandPath
 $src = Join-Path $root 'src'
-$goop = Join-Path $src 'EtgMultiplayerGoop.cs'
+. (Join-Path $root 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile $src) { $byLeaf.Add($item.Name, $item.FullName) }
+$goop = $byLeaf.get_Item('EtgMultiplayerGoop.cs')
 Plain $goop
 $units = foreach ($part in 'Protocol','GoopWire','ReliableStream','Transport','TransportPolicy','WorkScheduler') {
-    $p = Join-Path $src "EtgMultiplayer$part.cs"
+    $p = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     Plain $p
     $p
 }
@@ -61,7 +64,7 @@ class EtgMultiplayerPlugin {
     const byte ProtocolRevision = WireProtocol.Revision;
     const int MaxPeers = 3, GoopBaselinePhaseIdle = 0, GoopBaselinePhaseInstalling = 3, GoopBaselinePhaseCommitting = 4;
     static EtgMultiplayerPlugin Instance;
-    class Peer { public int assignedSlot; public Guid incarnationId = Guid.NewGuid();
+    internal class Peer { public int assignedSlot; public Guid incarnationId = Guid.NewGuid();
         public ulong goopBandFirst; public float goopFreshBaselineAt; }
     readonly Peer[] connected = new Peer[MaxPeers+1];
     Peer FindPeerBySlot(int slot) { return connected[slot]; }
@@ -343,7 +346,7 @@ $code = if ($BeforeR28B) {
     if ($LASTEXITCODE) { throw 'Missing R28B baseline 169d3f88' }
     $lines -join [Environment]::NewLine
 } else {
-    $units += Join-Path $src 'EtgMultiplayerGoopReplayTimingRules.cs'
+    $units += $byLeaf.get_Item('EtgMultiplayerGoopReplayTimingRules.cs')
     & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Goop
 }
 $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$options)
@@ -363,9 +366,20 @@ foreach ($name in $members) { if ($name -and !$found[$name]) { throw "Missing pr
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
 [void]$refs.Add('GoopHostRequestSlots')
+if (!$BeforeR28B) {
+    # Only the used state declarations belong in the offline fixture. Bind the
+    # fixture's direct accesses and product's qualified accesses to one instance.
+    $stateSource = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerGoopState.cs'))
+    $stateType = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($stateSource,$options).GetRoot().Members[0].Members[0]
+    foreach ($field in $stateType.Members) {
+        if ($field -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) { $fields.Add($field) }
+    }
+    [void]$refs.Remove('goopState')
+    $selected.Add('private EtgMultiplayerPlugin goopState { get { return this; } }')
+}
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
-        if ($refs.Contains($name)) { $selected.Add($field.ToString()); break }
+        if ($refs.Contains($name)) { $selected.Add(($field.ToString() -creplace '^internal ', 'private ')); break }
     }
 }
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'

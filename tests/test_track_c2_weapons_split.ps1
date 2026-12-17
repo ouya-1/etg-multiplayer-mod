@@ -2,6 +2,9 @@ $ErrorActionPreference = 'Stop'
 $env:GIT_OPTIONAL_LOCKS = '0'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'src'
+. (Join-Path $root 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile $source) { $byLeaf.Add($item.Name, $item.FullName) }
 $basePath = 'src/EtgMultiplayerWeapons.cs'
 $names = @('Weapons','WeaponDescriptorWire','WeaponRemoteOperation','WeaponRemoteVisual',
     'WeaponNativeVfx','WeaponReloadScene','WeaponLifeOrb','WeaponRefactorRules')
@@ -61,8 +64,8 @@ $memberCount = 0
 $paths = @()
 for ($i = 0; $i -lt $names.Count; $i++) {
     $leaf = 'EtgMultiplayer' + $names[$i] + '.cs'
-    $path = Join-Path $source $leaf
-    $paths += 'src/' + $leaf
+    $path = $byLeaf.get_Item($leaf)
+    $paths += [IO.Path]::GetRelativePath($root, $path).Replace('\', '/')
     $lineCount = [IO.File]::ReadAllLines($path).Length
     if ($lineCount -gt 2000) { throw "$leaf exceeds 2000 lines: $lineCount" }
     $typeName = if ($i -eq 7) { 'WeaponRefactorRules' } else { 'EtgMultiplayerPlugin' }
@@ -147,7 +150,7 @@ internal static class Fixture
 }
 '@ | Set-Content -LiteralPath $fixture -Encoding utf8
     $exe = Join-Path $scratch 'Fixture.exe'
-    & $csc /nologo /langversion:5 /target:exe "/out:$exe" (Join-Path $source 'EtgMultiplayerWeaponRefactorRules.cs') $fixture
+    & $csc /nologo /langversion:5 /target:exe "/out:$exe" $byLeaf.get_Item('EtgMultiplayerWeaponRefactorRules.cs') $fixture
     if ($LASTEXITCODE -ne 0) { throw "Framework csc failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "Fixture failed: $LASTEXITCODE" }

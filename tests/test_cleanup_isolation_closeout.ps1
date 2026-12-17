@@ -43,7 +43,20 @@ Order $floor @('ClearTransientRevivals(phase);','"rescueChannels"','if (!nextFlo
     'RestoreCoopPlayer(false);','RestoreCoopPlayer(true);','RestoreCoopPlayerNative(','SetLocalRecoveryStart(0f);')
 $methods = @('RunCleanupStepIsolated') + $shared | ForEach-Object { Method $life $_ }
 $methods += Method $session ClearClientDisconnectExtras
-$methods += $floor
+$discard = Method $session DiscardConnectionWork
+Order $discard @('DiscardHostHitQueue(connection);', 'DiscardHostEnvironmentQueue(connection);', 'DiscardHostBlankQueue(connection);',
+    'connection.blankLedger.Clear();','connection.environmentLedger.Clear();','blankStreams.DropWhere(', 'ForgetDeathAckForSlot(',
+    'ReleasePeerOrigin(connection);', 'ReleasePeerPoseNamespace(connection);')
+Order $drop @('DiscardConnectionWork(old);','hitHistories.Remove(old);')
+$methods += Method $session ClearRetiredSlotVisuals
+$methods += @($floor, $discard, $reset, $drop)
+$slots = 'ClearCompanionPetSlot ClearPlayerBurnBurstSlot ClearPlayerCosmicSlot ClearCompatPersistentVisualSlot ClearPlayerBattleStandardSlot ClearPlayerRageFaceSlot ClearPlayerJetpackSlot ClearGunLightSlot ClearTalkingGunSlot ClearBlackHolePresentationSlot ClearInstantSingleVisualSlot ClearCompatProjectileImpactVfxSlot ClearCompatAttachedVfxSlot ClearCompatWorldPointVfxSlot'
+$slotStubs = foreach ($name in $slots.Split(' ')) {
+    'void ' + $name + '(int slot) { Step("' + $name + '" + slot); }'
+}
+$linkStubs = foreach ($name in 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery CancelLocalClone ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearPastScene ClearPingSnapshot ClearClientInventoryPreparation EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ClearPendingEnemyHits HandleSteamClientPeerTimeout ResetLobbyReadiness ProtectForRecovery'.Split(' ')) {
+    'void ' + $name + '() { Step("' + $name + '"); }'
+}
 $rev = 'ClearBossRevival ClearChestRevival ClearCookieRevival SetCoopChestMode'
 $effects = 'ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback'
 $tail = 'ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation'
@@ -69,6 +82,10 @@ public sealed class CleanupCloseoutProbe {
         if (domain == fault) throw new InvalidOperationException("sentinel");
     }
     void LogBoth(string message) {
+        if (message.StartsWith("Connection ")) {
+            if (fault == "ConnectionLog") throw new InvalidOperationException("sentinel");
+            return;
+        }
         diagnostic = message;
         throw new Exception("logger also failed");
     }
@@ -88,6 +105,134 @@ public sealed class CleanupCloseoutProbe {
     void ClearMinigameAuthority(bool native) { Step(native ? "DisconnectMinigame" : "bad minigame"); }
     void ClearBossCameraLeaseOnDisconnect() { Step("DisconnectCamera"); }
     void ReleaseClientMechCamera() { Step("mech"); }
+
+    // Project complete discard/drop/reconnect control flow, not native or transport internals.
+    $($slotStubs -join [Environment]::NewLine)
+    $($linkStubs -join [Environment]::NewLine)
+    class PeerHandle { public bool IsValid = true; }
+    class Peer {
+        public PeerHandle handle = new PeerHandle();
+        public Guid participantId = Guid.NewGuid();
+        public int assignedSlot, rttEchoMisses, loadedFloor, floorReplayedFloor, drillRoomReplayCursor,
+            drillRoomAcknowledgedCursor, drillRoomReplayCut, layoutFloor, layoutHash, layoutJudgedFloor, environmentInFlight;
+        public uint lastSentStamp, lastPeerStamp, originBinding;
+        public float rttMs, lastRttSampleAt, nextPingAt, drillRoomRetryAt;
+        public bool drillRoomReplayStarted, transportRecoveryPending;
+        public object genAuthoritySend;
+        public List<int> blankLedger = new List<int>{1}, environmentLedger = new List<int>{1};
+    }
+    enum LinkState { Connecting }
+    class Hooks {
+        public Action<string> Mark;
+        public void RemovePeer(PeerHandle h) {}
+        public void AbandonPeer(PeerHandle h) {}
+        public void DropWhere(int w, uint origin, int floor, int domain) { Mark("stream" + origin); }
+        public void ReleaseSlot() { Mark("seat"); }
+        public void SetSinceLastRx(float n) {}
+        public void SetLinkWithError(LinkState s, string error) { Mark("connecting"); }
+        public void ReleaseReservationsForSlot(int slot, uint binding) { Mark("shrine" + slot); }
+    }
+    static class WireProtocol { public static uint OriginKey(uint id) { return id; } }
+    static class TransactionDomains { public const int Blank = 1; }
+    const int wireSessionId = 1, PeerTimeout = 8, heroSacrificeSlot = 1;
+    public int coinAttractSnapshotFrame, rosterRevision;
+    public float helloTimer;
+    public bool hasRosterRevision;
+    public Guid admissionAttemptId;
+    byte lobbyFoyerMask = 255;
+    bool hosting = false, sessionStarted = false, personalPauseActive = false;
+    object gunSoulReset = new object();
+    Hooks stateCoalescer, baselineTransfers, blankStreams, sessionAuthority, connectionState, shrineLedger;
+    List<PeerHandle> pendingTransportRecovery = new List<PeerHandle>();
+    List<int> pendingDrillRoomEvents = new List<int>(), lobbyNames = new List<int>(),
+        cartDrivers = new List<int>(), cartRiders = new List<int>(), goopPeerSentDefFingerprints = new List<int>();
+    List<Guid> participants = new List<Guid>();
+    List<Peer> hitHistories = new List<Peer>();
+    Dictionary<int,Peer> peers = new Dictionary<int,Peer>(), remotePlayers = new Dictionary<int,Peer>();
+    void DropDeferredPacketsFrom(PeerHandle h) {}
+    void CaptureDrillParticipantPosition(Peer p) { Step("drill" + p.assignedSlot); }
+    void DiscardHostHitQueue(Peer p) { Step(hitHistories.Contains(p) ? "hits" + p.assignedSlot : "missing history"); }
+    void DiscardHostEnvironmentQueue(Peer p) { Step("env" + p.assignedSlot); }
+    void DiscardHostBlankQueue(Peer p) { Step("blank" + p.assignedSlot); }
+    void ForgetDeathAckForSlot(int slot) { Step("death" + slot); }
+    void CleanupSlotFromAllMineCarts(int slot) { Step("cart" + slot); }
+    void ReleaseLocalCartRole(PlayerController player) { Step("localCart"); }
+    void ReleasePeerOrigin(Peer p) { Step("origin" + p.assignedSlot); p.originBinding = 0; }
+    void ReleasePeerPoseNamespace(Peer p) { Step("pose" + p.assignedSlot); }
+    void RemoveRemotePlayer(int slot) { Step("remove" + slot); }
+    void RemoveDoctorParticipant(int slot) {}
+    void ResetMidRunJoinState(bool preserveLocalGhostWait) { Step(preserveLocalGhostWait ? "keep" : "resetWait"); }
+    void CloseHostPeer(PeerHandle handle, string reason) { Step("close"); }
+    void ReleaseSteamParticipant(Guid id) { Step("steam"); }
+    void DumpLinkLedger(Peer p, string reason) {}
+    Peer Seed(int slot) {
+        Peer p = new Peer { assignedSlot = slot, originBinding = (uint)slot };
+        hitHistories.Add(p);
+        return p;
+    }
+    string Retire(int slot, bool client) {
+        string order = client ? "" : "drill" + slot + " ";
+        foreach (string step in ("hits env blank stream death $slots").Split(' ')) order += step + slot + " ";
+        return order + (client ? "localCart" : "cart" + slot) + " origin" + slot + " pose" + slot;
+    }
+    void PeerCases() {
+        stateCoalescer = baselineTransfers = blankStreams = sessionAuthority = connectionState = shrineLedger = new Hooks { Mark = Step };
+        IsClient = true;
+        const string intro = "ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery $rev ClearHeroSacrifice CancelLocalClone ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearPastScene ClearPingSnapshot $effects ClearClientInventoryPreparation ";
+        string tail = "$tail".Replace("ClearBossDeathView", "$extras ClearBossDeathView");
+        string[] slots = "$slots".Split(' ');
+        for (int i = 0; i <= slots.Length; i++) {
+            trace.Clear(); diagnostic = null;
+            fault = i == slots.Length ? "localCart" : slots[i] + "1";
+            peers[1] = Seed(1); peers[2] = Seed(2);
+            cartRiders.Add(1); cartDrivers.Add(1);
+            localDowned = (i & 1) != 0; localMidRunGhostWaiting = (i & 2) != 0;
+            ResetCurrentClientForReconnect();
+            Verify("connection-retire", i == slots.Length ? "ReleaseLocalCartRole" : slots[i],
+                intro + Retire(1, true) + " " + Retire(2, true) + " ClearGhosts " +
+                ((i & 3) == 3 ? "keep " : "resetWait ") + tail + " seat ClearPendingEnemyHits connecting ProtectForRecovery");
+            if (peers.Count + cartRiders.Count + cartDrivers.Count != 0) throw new Exception("stale peers/carts");
+        }
+        foreach (string critical in new string[] { "hits1", "origin1" }) {
+            trace.Clear(); diagnostic = null; fault = critical;
+            peers[1] = Seed(1); peers[2] = Seed(2);
+            bool surfaced = false;
+            try { ResetCurrentClientForReconnect(); }
+            catch (InvalidOperationException ex) { surfaced = ex.InnerException != null && ex.InnerException.Message == "sentinel"; }
+            if (!surfaced || peers.Count != 0 || !String.Join(" ", trace.ToArray()).EndsWith("origin1 pose1 " + Retire(2, true)))
+                throw new Exception("lost critical error or skipped next peer: " + critical);
+        }
+        // A real timeout preserves the waiter in all four down/wait combinations.
+        for (int i = 0; i < 4; i++) {
+            trace.Clear(); diagnostic = null; fault = i == 3 ? "ConnectionLog" : null;
+            localDowned = (i & 1) != 0; localMidRunGhostWaiting = (i & 2) != 0;
+            Peer old = Seed(1);
+            DropConnection(old.handle, old, "expired");
+            Verify("disconnect", "ConnectionLog", Retire(1, true) +
+                " ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery $rev ReleaseDrillRoomsOnDisconnect ClearBossAssemblies" +
+                " ClearHeroSacrifice ClearPastScene CancelLocalClone ClearPingSnapshot $effects ClearGhosts ClearRemotePlayers keep " +
+                tail + " seat ClearPendingEnemyHits connecting HandleSteamClientPeerTimeout");
+            if (hitHistories.Contains(old)) throw new Exception("timeout left history after queue retirement");
+        }
+        IsClient = false; hosting = true;
+        foreach (string fail in new string[] { null, "drill1", "cart1", "ClearHeroSacrifice", "shrine1", "remove1" }) {
+            trace.Clear(); diagnostic = null; fault = fail;
+            Peer p = Seed(1); goopPeerSentDefFingerprints.Add(1);
+            int revision = rosterRevision;
+            bool surfaced = false;
+            try { DropConnection(p.handle, p, "timeout"); }
+            catch (InvalidOperationException ex) { if (fail != "shrine1" || ex.Message != "sentinel") throw; surfaced = true; }
+            if (surfaced != (fail == "shrine1") || hitHistories.Contains(p) || rosterRevision != revision + 1 ||
+                goopPeerSentDefFingerprints.Count != 0 || p.originBinding != 0 || p.blankLedger.Count + p.environmentLedger.Count != 0)
+                throw new Exception("host cleanup failed: " + fail);
+            if (surfaced) fault = null;
+            Verify(fail == "drill1" || fail == "cart1" ? "connection-retire" : "disconnect",
+                fail == "drill1" ? "CaptureDrillParticipantPosition" : fail == "cart1" ? "CleanupSlotFromAllMineCarts" :
+                fail == "remove1" ? "RemoveRemotePlayer" : fail,
+                Retire(1, false) + " ResetLobbyReadiness close ClearHeroSacrifice shrine1 remove1 steam");
+        }
+        hosting = false;
+    }
 
     // Exercise the complete floor method, with empty remote lives and a local player.
     enum CoopRevivalKind { Ordinary }
@@ -129,8 +274,8 @@ public sealed class CleanupCloseoutProbe {
     public int Run() {
         const string expected = "$expected";
         string[] steps = expected.Split(' ');
-        string[] extras = "$extras".Split(' ');
         GameManager.Instance.PrimaryPlayer.ClearInputOverride = Step;
+        PeerCases();
         foreach (string phase in new string[] { "disconnect", "reconnect" })
         foreach (string fail in steps) {
             trace.Clear(); fault = fail; diagnostic = null;
@@ -138,13 +283,9 @@ public sealed class CleanupCloseoutProbe {
             ClearTransientRevivals(phase);
             ClearClientLinkEffects(phase);
             ClearClientLinkPresentation(phase);
-            // Only the remainder of the throwing domain can be skipped.
-            string order = expected, domain = fail;
-            for (int i = 0; i < extras.Length; i += 2) {
-                if (fail == extras[i]) order = order.Replace(" " + extras[i+1], "");
-                if (fail == extras[i+1]) domain = extras[i];
-            }
-            Verify(phase, domain, order);
+            string domain = fail == "cheese" ? "DisconnectCheeseWheel" :
+                fail == "punchout" ? "DisconnectPunchout" : fail == "mech" ? "DisconnectMechCamera" : fail;
+            Verify(phase, domain, expected);
         }
         Floor(true, true, false, null, "carry alive reset");
         Floor(false, true, false, null, "heal alive reset");
@@ -163,4 +304,4 @@ public sealed class CleanupCloseoutProbe {
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
 $count = [CleanupCloseoutProbe]::new().Run()
-"PASS: $count disconnect/reconnect fault injections + 3 floor faults (logger also throws); $($labels.Count) floor-local isolation sites; 3 normal carries and session reset."
+"PASS: 15 dual-peer presentation/cart faults, 2 critical peer faults, 6 host + 4 client drops; $count disconnect/reconnect fault injections + 3 floor faults (logger also throws); $($labels.Count) floor-local isolation sites; 3 normal carries and session reset."

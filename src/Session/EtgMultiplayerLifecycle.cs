@@ -128,13 +128,13 @@ namespace EtgMultiplayer
         private int localRescueTarget = -1;
         private float rescueSendTimer;
         private float coopLifeSendTimer;
-        private bool localDowned;
+        private readonly EtgMultiplayerLocalLifeState localLifeState = new EtgMultiplayerLocalLifeState(LifePhaseAlive);
+        private bool localDowned { get { return localLifeState.Downed; } }
+        private byte localLifePhase { get { return localLifeState.Phase; } }
+        private float localRecoveryStart { get { return localLifeState.RecoveryStart; } }
         private Vector2 localDownAnchor;
-        // R10.1: this end's own leg of the machine (Downed -> Recovering -> Alive) and the counters
-        // the fixture reads.  The camera feedback counter is deliberately local: it counts what
+        // R10.1: the camera feedback counter is deliberately local: it counts what
         // *this* process applied to its own camera, never what the record asked for.
-        private byte localLifePhase = LifePhaseAlive;
-        private float localRecoveryStart;
         private long coopReviveCameraFeedback;
         // 实机反馈（用户 2026-09-20）：ESC 菜单里被救起时的重试计数（有界打点用）。
         private long coopReviveRetries;
@@ -1320,17 +1320,17 @@ namespace EtgMultiplayer
 
         private void SetLocalDowned(bool downed)
         {
-            localDowned = downed;
+            localLifeState.SetDowned(downed);
         }
 
         private void SetLocalLifePhase(byte phase)
         {
-            localLifePhase = phase;
+            localLifeState.SetPhase(phase);
         }
 
         private void SetLocalRecoveryStart(float startTime)
         {
-            localRecoveryStart = startTime;
+            localLifeState.SetRecoveryStart(startTime);
         }
 
         private void BeginLocalRecovery()

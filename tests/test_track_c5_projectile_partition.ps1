@@ -5,6 +5,9 @@ using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path $PSScriptRoot -Parent
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile (Join-Path $repo 'src')) { $byLeaf.Add($item.Name, $item.FullName) }
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
@@ -45,7 +48,7 @@ $roles = [ordered]@{
 $types = @{}
 $members = [Collections.Generic.List[Microsoft.CodeAnalysis.SyntaxNode]]::new()
 foreach ($role in $roles.Keys) {
-    $path = Join-Path $repo "src/EtgMultiplayer$role.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayer$role.cs")
     $lines = [IO.File]::ReadAllLines($path)
     $limit = if ($role -ceq 'Projectiles') { 899 } else { 1500 }
     if ($lines.Count -gt $limit) { throw "$role exceeds $limit lines" }

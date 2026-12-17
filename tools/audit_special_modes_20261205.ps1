@@ -87,13 +87,16 @@ public static class SpecialModeAuditProbe {
 }
 }
 '@
+. (Join-Path $project 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile (Join-Path $project 'src')) { $byLeaf.Add($item.Name, $item.FullName) }
 $sources = @('EtgMultiplayerMeterWire.cs', 'EtgMultiplayerLobbyRules.cs', 'EtgMultiplayerPacketSlice.cs', 'EtgMultiplayerChallengeRoomWire.cs', 'EtgMultiplayerEntityIds.cs') | ForEach-Object {
-    [IO.File]::ReadAllText((Join-Path $project ('src/' + $_)))
+    [IO.File]::ReadAllText($byLeaf.get_Item($_))
 }
 $combined = (($sources + $probe) -join "`n") -replace '(?m)^using [^;]+;\r?\n', ''
 Add-Type -TypeDefinition ("using System;`nusing System.Collections.Generic;`nusing System.Text;`n" + $combined)
 [EtgMultiplayer.SpecialModeAuditProbe]::Run()
-$consumer = [IO.File]::ReadAllText((Join-Path $project 'src/EtgMultiplayerChallengeConsumers.cs'))
+$consumer = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerChallengeConsumers.cs'))
 $zoneMethod = [regex]::Match($consumer, '(?ms)^        public static bool RoomChallengeZoneUpdatePrefix\(.*?^        \}').Value
 $zoneFixture = [IO.File]::ReadAllText((Join-Path $project 'tests/ChallengeZoneProgressTests.cs'))
 $zoneProbe = @'
@@ -126,7 +129,7 @@ public partial class EtgMultiplayerPlugin {
 $zoneCombined = ($zoneFixture + "`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $zoneMethod + "`n} }`n" + $zoneProbe) -replace '(?m)^using [^;]+;\r?\n', ''
 Add-Type -TypeDefinition ("using System;`nusing System.Collections;`nusing System.Collections.Generic;`nusing UnityEngine;`n" + $zoneCombined)
 [EtgMultiplayer.EtgMultiplayerPlugin]::AuditZoneLayouts()
-Add-Type -Path (Join-Path $project 'src/EtgMultiplayerMasteryHiddenFloorRules.cs')
+Add-Type -Path $byLeaf.get_Item('EtgMultiplayerMasteryHiddenFloorRules.cs')
 $threshold = [single]4
 $firstSwap = [EtgMultiplayer.MasteryHiddenFloorRules]::CountClientBlessedRunGunSwaps($true, $false, 0, $threshold, 1.5, [ref]$threshold)
 $secondSwap = [EtgMultiplayer.MasteryHiddenFloorRules]::CountClientBlessedRunGunSwaps($true, $false, 0, $threshold, 1.5, [ref]$threshold)

@@ -1,6 +1,10 @@
 # Offline PS7: compile actual cache lookup/reset fragments with deterministic game stubs.
 $ErrorActionPreference = 'Stop'
-function Source($name) { Get-Content -Raw (Join-Path $PSScriptRoot "../src/EtgMultiplayer$name.cs") }
+function Source($name) {
+    $found=@($sources | Where-Object { [IO.Path]::GetFileName($_.Path) -ceq "EtgMultiplayer$name.cs" })
+    if ($found.Count -ne 1) { throw "Expected one source: $name" }
+    $found[0].Text
+}
 function Part($src,$start,$end) {
     $a=$src.IndexOf($start,[StringComparison]::Ordinal)
     if ($a -lt 0) { throw "Missing $start" }
@@ -26,7 +30,9 @@ $sleepDeclarations = (New-TestProjection -Index $index -MemberIds @(
     "M:$owner.AcceptNpcGunslingTarget(System.Int32)"
 )).Code
 $n=Source NpcGunslingChallenge
-$p=Source Projectiles
+$template = (Get-TestMember -Index $index -Id "M:$owner.ResolveEnemyTemplate(System.Int32)").Source
+$templateCache = (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerProjectilesState.enemyTemplateCache').Source
+$gunslingReset = (Get-TestMember -Index $index -Id "M:$owner.ClearMasteryGunslingCaches").Source
 $r=Source EnemyResources
 # Only accept direct statements in the actual reset path, not strings, comments or nested dead branches.
 function Body($name) {
@@ -51,8 +57,9 @@ foreach ($guard in 'newSession','!newSession && floor > myFloor') {
 }
 $hidden = @(Body ClearMasteryAndHiddenFloorState)
 $shots = @(Body ClearProjectileState)
-$hiddenReset = ($hidden[0..3] | ForEach-Object ToString) -join [Environment]::NewLine
-$shotReset = (Direct $shots 'enemyTemplateCache.Clear();') + (Direct $shots 'ClearEnemyResourcePrefabCache();')
+$hiddenReset = Direct $hidden 'ClearMasteryGunslingCaches();'
+if ($hidden[0].ToString() -cne $hiddenReset) { throw 'Gunsling reset must run first' }
+$shotReset = (Direct $shots 'projectilesState.enemyTemplateCache.Clear();') + (Direct $shots 'ClearEnemyResourcePrefabCache();')
 $rescan = (Get-TestMember -Index $index -TypeName EtgMultiplayer.TrapAndNpcLookupRules -Kind Method -Name NeedsGunslingNpcRescan).Source
 $retry = (Get-TestMember -Index $index -TypeName EtgMultiplayer.MasteryHiddenFloorRules -Kind Method -Name ShouldRetrySleepingGunslingTarget).Source
 $code=@"
@@ -142,7 +149,10 @@ public class G5Fixture {
     $(Method $r 'private static void ClearEnemyResourcePrefabCache()')
     $(Method $r 'private static AIActor ResolveEnemyResourcePrefab(string identity)')
     $(Method $r 'private static AIActor ResolveAdvancedDragunPrefab()')
-    $(Method $p 'private readonly Dictionary<string, AIActor> enemyTemplateCache')
+    $gunslingReset
+    sealed class ProjectilesState { $templateCache }
+    readonly ProjectilesState projectilesState=new ProjectilesState();
+    $template
     void Lookup(Dungeon dungeon){
         GameManager.Instance.Dungeon=dungeon;
         AcceptSleepingNpcGunslingTargetPostfix(this,1);
@@ -166,18 +176,18 @@ public class G5Fixture {
         localNpcGunslingTarget=new RoomHandler();
         Lookup(d);
         var a=sleepingGunslingCache[0]; var b=gunslingNpcCache[0];
-        var c=enemyTemplateCache["same"]; var e=advancedDragunPrefabResolved;
+        var c=projectilesState.enemyTemplateCache["same"]; var e=advancedDragunPrefabResolved;
         if(a==null||b==null||c==null||e==null||enemyPrefabsByGuid["same"]!=c)throw new Exception("seed");
         for(int i=0;i<1000;i++)Lookup(d);
         if(loads!=1||live!=1||hidden!=1||dragun!=1)throw new Exception("warm");
         Reset(); Reset();
         if(sleepingGunslingCacheDungeon!=null||sleepingGunslingCache!=null||sleepingGunslingNextEmptyScanAt!=0||
            gunslingNpcCacheDungeon!=null||gunslingNpcCache!=null||gunslingNpcNextEmptyScanAt!=0||
-           localNpcGunslingTarget!=null||enemyTemplateCache.Count!=0||enemyPrefabsByGuid.Count!=0||
+           localNpcGunslingTarget!=null||projectilesState.enemyTemplateCache.Count!=0||enemyPrefabsByGuid.Count!=0||
            advancedDragunPrefabResolved!=null)throw new Exception("reset");
         d=new Dungeon(); Lookup(d);
         if(sleepingGunslingCacheDungeon!=d||gunslingNpcCacheDungeon!=d||sleepingGunslingCache[0]==a||
-           gunslingNpcCache[0]==b||enemyTemplateCache["same"]==c||enemyPrefabsByGuid["same"]!=enemyTemplateCache["same"]||
+           gunslingNpcCache[0]==b||projectilesState.enemyTemplateCache["same"]==c||enemyPrefabsByGuid["same"]!=projectilesState.enemyTemplateCache["same"]||
            advancedDragunPrefabResolved==null||advancedDragunPrefabResolved==e||
            loads!=2||live!=2||hidden!=2||dragun!=2)throw new Exception("reload");
         if(challengeSnapshotTimer!=0f)throw new Exception("unexpected challenge change");

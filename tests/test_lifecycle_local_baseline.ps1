@@ -6,7 +6,9 @@ Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
 # Keep the original member text, including attributes and optional parameters.
 # Index members across partial declarations; a property is not necessarily a const.
 function Take($file, $names, $owner = 'EtgMultiplayerPlugin') {
-    $path = Join-Path $PSScriptRoot "../src/EtgMultiplayer$file.cs"
+    $paths = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -Recurse -File -Filter "EtgMultiplayer$file.cs")
+    if ($paths.Count -ne 1) { throw "Expected unique EtgMultiplayer$file.cs, got $($paths.Count)" }
+    $path = $paths[0].FullName
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path))
     $types = @($tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq $owner })
     if (!$names) {
@@ -29,6 +31,28 @@ function Take($file, $names, $owner = 'EtgMultiplayerPlugin') {
     }
 }
 
+# b3584e4d (Lifecycle blob 6657978a): only the storage and its accessors
+# differ between the two projections. Both run the same real lifecycle paths.
+$prior = @'
+    private bool localDowned;
+    private byte localLifePhase = LifePhaseAlive;
+    private float localRecoveryStart;
+    private void SetLocalDowned(bool downed) { localDowned = downed; }
+    private void SetLocalLifePhase(byte phase) { localLifePhase = phase; }
+    private void SetLocalRecoveryStart(float startTime) { localRecoveryStart = startTime; }
+'@
+$current = (Take Lifecycle 'localLifeState localDowned localLifePhase localRecoveryStart
+    SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart') -join [Environment]::NewLine
+$state = Take LocalLifeState $null EtgMultiplayerLocalLifeState
+
+# Reconnection publishes the captured time, even if publication is delayed.
+$capture = Take RecoveryCompletion 'ApplyClientRecoveryCompletion'
+$publish = Take RecoveryCompletion 'PublishClientRecoveryCompletion'
+if ($capture -cnotmatch 'completion\.completedAt\s*=\s*Time\.unscaledTime\s*;' -or
+    $publish -cnotmatch 'BeginLocalRecoveryAt\s*\(\s*completion\.completedAt\s*\)') {
+    throw 'Reconnect recovery no longer uses the completion timestamp'
+}
+
 $product = @(
     Take Lifecycle '
         MsgCoopLife CoopLifeRecordSize RescueDuration RecoverySeconds CoopDownInput CoopResultsInput
@@ -36,12 +60,12 @@ $product = @(
         LifeReasonNone LifeReasonLethal LifeReasonCommitted LifeReasonRecovered LifeReasonFloorLoad LifeReasonMidRunWait
         LifeProfileNone LifeProfileDowned LifeProfileReviving LifeProfileRecovering
         CoopLife RescueChannel coopLives rescueChannels coopLifeRevision receivedCoopLifeRevision hasCoopLifeRevision
-        localRescueTarget coopLifeSendTimer localDowned localDownAnchor localLifePhase localRecoveryStart
+        localRescueTarget coopLifeSendTimer localDownAnchor
         coopReviveCameraFeedback coopReviveRetries coopLifeStaleSlots coopProtectedPlayer coopProtectedPlayerId
         coopSavedPreventDamage coopSavedCollisions coopSavedColor wipeHoldSeconds
-        SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart BeginLocalRecovery BeginLocalRecoveryAt
+        BeginLocalRecovery BeginLocalRecoveryAt
         SetLocalAliveAndClearRecoveryStart ResetCoopSession rescueSequences localRescueSequence rescueSendTimer
-        gameOverRequested suppressWipeDeathAnimation
+        gameOverRequested suppressWipeDeathAnimation RunCleanupStepIsolated ClearTransientRevivals
         GetCoopLife SetLifePhase LifeIsDown ProtectCoopPlayer DownLocalPlayer ApplyLocalDowning
         ValidateCoopNative ApplyCoopDowningNative ObserveCoopVitals RestoreCoopPlayer RestoreCoopPlayerNative
         RestoreCoopStatusLayer ApplyLocalCoopRevival UpdateLocalRecovery CommitCoopRevival LifecycleWord
@@ -73,6 +97,7 @@ using Mathf = System.Math;
 public sealed class LocalLifecycle2419
 {
     /* PRODUCT */
+    /* STORAGE */
 
     // Observable native seams. The clock, HealthHaver and animator are independent inputs.
     static class Time { public static float unscaledTime; }
@@ -405,6 +430,35 @@ public sealed class LocalLifecycle2419
             "floor change clears a running recovery");
     }
 
+    static void FloorAuthority() {
+        GameManager.Instance = new GameManager();
+        var h = new LocalLifecycle2419();
+        h.DownLocalPlayer(Player);
+        h.SetLocalRecoveryStart(2f);
+        var l = h.GetCoopLife(0);
+        uint revision = l.lifeRevision;
+        h.PrepareCoopFloorLoad(null);
+        Check(l.lifeRevision == revision && l.downed && l.revivedDeaths == 0 && l.reviveFloor == 0,
+            "null floor does not manufacture a host receipt");
+        Check(h.localDowned && h.localLifePhase == LifePhaseDowned && h.localRecoveryStart == 2f
+            && Player.IsGhost && h.releases == 0, "null floor does not carry the local body");
+        h.ResetCoopSession();
+        Check(l.lifeRevision == revision && l.downed && h.coopLives.Count == 0
+            && !h.localDowned && h.localLifePhase == LifePhaseAlive && h.localRecoveryStart == 0f,
+            "session reset drops the ledger without carrying it");
+
+        var c = Down();
+        l = c.GetCoopLife(1);
+        l.deaths = 1;
+        SetLifePhase(l, LifePhaseDowned, LifeReasonLethal);
+        revision = l.lifeRevision;
+        c.PrepareCoopFloorLoad(4);
+        Check(l.lifeRevision == revision && l.downed && l.revivedDeaths == 0 && l.reviveFloor == 0,
+            "client does not author a floor receipt");
+        Check(!c.localDowned && c.localLifePhase == LifePhaseAlive && c.localRecoveryStart == 0f,
+            "client restores its own body independently");
+    }
+
     static void Threshold() {
         var c = Down();
         c.HandleCoopLife(Host().sent);
@@ -482,11 +536,60 @@ public sealed class LocalLifecycle2419
         Check(withoutAnimator.localLifePhase == LifePhaseAlive, "no animator");
     }
 
+    // Compare every intermediate local triple, including the exact float bits.
+    public static string[] Trace() {
+        var rows = new List<string>();
+        var c = Down();
+        Action<string> sample = delegate(string label) {
+            rows.Add(label + ":" + c.localDowned + ":" + c.localLifePhase + ":"
+                + BitConverter.SingleToInt32Bits(c.localRecoveryStart));
+        };
+        sample("down");
+        c.DownLocalPlayer(Player);
+        sample("duplicate");
+        c.HandleCoopLife(Host().sent);
+        sample("ordinary");
+        Time.unscaledTime = 8.75f;
+        Player.spriteAnimator.invulnerable = true;
+        c.UpdateLocalRecovery();
+        sample("native+animation");
+        Player.healthHaver.IsVulnerable = true;
+        c.UpdateLocalRecovery();
+        sample("animation");
+        Player.spriteAnimator.invulnerable = false;
+        c.UpdateLocalRecovery();
+        sample("recovered");
+        Time.unscaledTime = 25f;
+        c.BeginLocalRecovery();
+        sample("special");
+        c.BeginLocalRecoveryAt(24.5f);
+        sample("reconnect");
+        c.UpdateLocalRecovery();
+        sample("captured-before");
+        Time.unscaledTime = 25.25f;
+        c.UpdateLocalRecovery();
+        sample("captured-exact");
+        c.PrepareCoopFloorLoad(4);
+        sample("floor");
+        c = Down();
+        c.SetLocalRecoveryStart(3f);
+        c.PrepareCoopFloorLoad(null);
+        sample("null-floor");
+        c.coopProtectedPlayer = null;
+        GameManager.Instance.PrimaryPlayer = null;
+        c.PrepareCoopFloorLoad(5);
+        sample("missing-player");
+        c.ResetCoopSession();
+        sample("reset");
+        return rows.ToArray();
+    }
+
     public static void Run() {
         Group("duplicateDown", DuplicateDown);
         Group("staleReceipt", StaleReceipts);
         Group("retry", Retry);
         Group("floor", FloorLoad);
+        Group("floorAuthority", FloorAuthority);
         Group("threshold", Threshold);
         Group("transitions", LocalTransitions);
         Group("invulnerability", Invulnerability);
@@ -496,5 +599,22 @@ public sealed class LocalLifecycle2419
     }
 }
 '@
-Add-Type -TypeDefinition ($fixture.Replace('/* PRODUCT */', $product)) -CompilerOptions '/langversion:5','/nowarn:0649,0414'
+$common = $fixture.Replace('/* PRODUCT */', $product)
+$options = '/langversion:5','/nowarn:0649,0414'
+Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $prior).Replace('LocalLifecycle2419', 'PriorLifecycle2419')) -CompilerOptions $options
+Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $current) + [Environment]::NewLine + $state) -CompilerOptions $options
+
+$flags = [Reflection.BindingFlags]'NonPublic,Instance'
+if (![LocalLifecycle2419].GetField('localLifeState', $flags).IsInitOnly) { throw 'State reference must be readonly' }
+foreach ($name in 'localDowned','localLifePhase','localRecoveryStart') {
+    $property = [LocalLifecycle2419].GetProperty($name, $flags)
+    if (!$property -or $property.CanWrite) { throw "Expected read-only property $name" }
+}
 [LocalLifecycle2419]::Run()
+$before = [PriorLifecycle2419]::Trace()
+$after = [LocalLifecycle2419]::Trace()
+if (!$before.Length -or $before.Length -ne $after.Length) { throw 'Trace length mismatch' }
+for ($i = 0; $i -lt $before.Length; $i++) {
+    if ($before[$i] -cne $after[$i]) { throw "Trace mismatch: $($before[$i]) vs $($after[$i])" }
+}
+Write-Output "LOCAL_LIFE_DIFF baseline=b3584e4d samples=$($before.Length) differences=0"

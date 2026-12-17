@@ -26,8 +26,71 @@ $null=One $kill '(?s)clientBloodthirstHitAt\.Remove\(enemyId\);.*?BloodthirstKil
 $null=One (Member $bullet ClientSharkExplosiveCapturePrefix) '(?s)__instance.Owner == primary.*?EXPLOSIVE_SHARKS.*?state\.previous = pendingPlayerExplosionSource;'
 $template=Member $ach ClearMasteryTemplates
 if($template -match 'ClearClientBleed|ClearMasteryStatus|ClearMasteryOrbital|localMasteryCreditedFloors'){throw 'Template cleanup absorbed session state'}
-$reset=Member $main ClearMasteryAndHiddenFloorState
-$null=One $reset '(?s)ClearMasteryTemplates\(\);.*?ClearMasteryOrbitalDotState\(\);.*?ClearMasteryBloodthirstState\(\);.*?ClearMasteryDirectStunState\(\);.*?ClearMasteryTrailGoopState\(\);.*?ClearMasteryStatusState\(\);.*?clientEmergencyCrateNextSentAt = 0f;.*?ClearMasteryStatusEnemyState\(\);'
+# Expand only direct calls in the real entry point. Reject dead branches, omitted
+# delegates, duplicate clears and reordering across the World/Combat/Item boundary.
+. (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+$units = foreach ($name in 'MasteryHiddenFloor','MasteryWorldReset','MasteryCombatReset','MasteryItemReset') {
+    @{ Path="EtgMultiplayer$name.cs"; Text=(Source $name) }
+}
+$index = New-TestInputIndex -VirtualSource $units
+function ResetBody($name) {
+    (Get-TestMember -Index $index -Id "M:EtgMultiplayer.EtgMultiplayerPlugin.$name").Node.Body.Statements
+}
+$delegates = 'ClearMasteryGunslingCaches','ClearMasteryBlinkIterators','ClearMasteryItemCredits',
+    'ClearMasteryWorldRequestsAndMimics','ClearMasteryMagazineRacks','ClearMasteryWorldReplicas',
+    'ClearMasteryGunDepletionChests','ClearMasteryEmergencyCrate'
+$expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
+    $call = $stmt.ToString()
+    if ($call -cmatch '^(\w+)\(\);$' -and $Matches[1] -cin $delegates) {
+        ResetBody $Matches[1] | ForEach-Object ToString
+    } else { $call }
+})
+$expected = @"
+sleepingGunslingCacheDungeon = null;
+sleepingGunslingCache = null;
+sleepingGunslingNextEmptyScanAt = 0f;
+ClearGunslingNpcCache();
+ownedClientBlinkIterators.Clear();
+ClearMasteryTemplates();
+localMasteryCreditedFloors.Clear();
+localForgeClearCreditedFloors.Clear();
+hiddenFloorCache.Clear();
+hiddenFloorHadLivingRemote = false;
+fireplaceExtinguishRequestAt.Clear();
+clientChestFuseTimedOut.Clear();
+gungeonEggRequestAt.Clear();
+remoteMimicPassiveTrackedFloor = int.MinValue;
+remoteMimicRingHeldOnFloor = false;
+remoteMimicToothHeldOnFloor = false;
+clientMimicChestBrokenFloor = int.MinValue;
+clientMimicChestBrokenIds.Clear();
+localMagazineRackIds.Clear();
+replayedMagazineRackFloor = int.MinValue;
+replayedMagazineRackIds.Clear();
+remoteYellowChamberFloor = int.MinValue;
+remoteYellowChamberCharmed.Clear();
+remoteYellowChamberSlotsScratch.Clear();
+clientAuraFloor = int.MinValue;
+clientAuraPendingDamage.Clear();
+clientAuraLastFlushAt.Clear();
+clientItemReplicaTargets.Clear();
+hostRelodestoneTokens.Clear();
+hostFortuneFavorTokens.Clear();
+clientLocalGunDepletionChestFloor = int.MinValue;
+clientLocalGunDepletionChestIds.Clear();
+ClearMasteryOrbitalDotState();
+ClearMasteryBloodthirstState();
+ClearMasteryDirectStunState();
+ClearMasteryTrailGoopState();
+ClearMasteryStatusState();
+clientEmergencyCrateNextSentAt = 0f;
+ClearMasteryStatusEnemyState();
+"@ -split '\r?\n'
+if ($expanded.Count -ne $expected.Count) { throw "Expected 39 reset statements; found $($expanded.Count)" }
+for ($i=0; $i -lt $expected.Count; $i++) {
+    if ($expanded[$i] -cne $expected[$i]) { throw "Reset #$($i+1): expected $($expected[$i]), got $($expanded[$i])" }
+}
+'PASS Mastery reset: 39 ordered statements'
 $null=One (Member $status ClearMasteryStatusState) '(?s)clientSpeedStatusLastSentAt\.Clear\(\);.*?ClearClientBleed\(\);.*?clientCheesePartialAccum\.Clear\(\);'
 $members=@(
     Member $orbit AccumulateAndFlushReplicaAuraDamage

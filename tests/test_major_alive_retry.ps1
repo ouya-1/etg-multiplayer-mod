@@ -10,7 +10,8 @@ $root = (Resolve-Path -LiteralPath $Repository).Path
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 if ($Variant -eq 'Baseline') {
-    $lines = @(& git -C $root show ($Baseline + ':src/EtgMultiplayerEnvironment.cs'))
+    # Only the frozen pre-split control uses this top-level object path.
+    $lines = @(& git --no-optional-locks -C $root show ($Baseline + ':src/EtgMultiplayerEnvironment.cs'))
     if ($LASTEXITCODE -ne 0) { throw 'BASELINE_SOURCE_UNREADABLE' }
     $source = $lines -join "`n"
 } else { $source = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Domain Environment }
@@ -43,7 +44,14 @@ Check 'original-terminal-backoff-retained' ($retry.Statement.ToString().Contains
 Check 'successful-dispatch-clears-episode' ($retry.Else.Statement.ToString() -eq 'EnvironmentReplayEpisodeClear(id);') $drain
 Check 'world-and-drain-budget-retained' ($drain.Body.ToString().Contains('pendingEpoch != sessionEpoch || pendingFloor != myFloor') -and $drain.Body.ToString().Contains('budget--;')) $drain
 $defer = Method 'DeferEnvironmentReplay'
-Check 'original-retry-inputs-retained' ($defer.Body.ToString().Contains('pendingEnvironmentReplays[id] = (byte[])packet.Clone();') -and $defer.Body.ToString().Contains('Time.unscaledTime + EnvironmentReplayRetrySeconds') -and $defer.Body.ToString().Contains('pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;') -and $defer.Body.ToString().Contains('pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;')) $defer
+# The two-argument retry still uses the normal delay: readyForUpdate defaults to false.
+$normalDelay = if ($Variant -eq 'Baseline') {
+    $defer.Body.ToString().Contains('Time.unscaledTime + EnvironmentReplayRetrySeconds')
+} else {
+    $defer.ParameterList.ToString().Contains('bool readyForUpdate = false') -and
+        $defer.Body.ToString().Contains('pendingEnvironmentReplayAt[id] = Time.unscaledTime + (readyForUpdate ? 0f : EnvironmentReplayRetrySeconds);')
+}
+Check 'original-retry-inputs-retained' ($defer.Body.ToString().Contains('pendingEnvironmentReplays[id] = (byte[])packet.Clone();') -and $normalDelay -and $defer.Body.ToString().Contains('pendingEnvironmentReplayAttempts[id] = replayAttempts + 1;') -and $defer.Body.ToString().Contains('pendingEnvironmentReplayFirstAt[id] = Time.unscaledTime;')) $defer
 $hp = Method 'TryReplayMajorHitPoints'
 Check 'hp-remains-original-native-path' ($hp.Body.ToString().Contains('if (target == null) return false;') -and $hp.Body.ToString().Contains('float delta = major.HitPoints - hitPoints;') -and $hp.Body.ToString().Contains('major.ApplyDamage(delta, Vector2.zero, false, false, true);')) $hp
 $handler = Method 'HandleEnvironmentState'

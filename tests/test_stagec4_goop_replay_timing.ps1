@@ -3,6 +3,9 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'src'
+. (Join-Path $root 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile $src) { $byLeaf.Add($item.Name, $item.FullName) }
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
@@ -49,7 +52,7 @@ $prior = @{}
 $current = @{}
 foreach ($name in $parts + 'ReplayTimingRules') {
     $suffix = if ($name -eq 'Root') { '' } else { $name }
-    $path = Join-Path $src ("EtgMultiplayerGoop" + $suffix + '.cs')
+    $path = $byLeaf.get_Item("EtgMultiplayerGoop$suffix.cs")
     $lines = [IO.File]::ReadAllLines($path)
     $limit = if ($name -eq 'Root') { 1200 } else { 1800 }
     if ($lines.Length -gt $limit) { throw "$name exceeds $limit lines" }
@@ -209,7 +212,7 @@ $legacy = $probe.Replace('PROBE', 'BeforeSplit').Replace('CLOCK', $prior.GoopTic
 $updated = $probe.Replace('PROBE', 'AfterSplit').Replace('CLOCK', $current.GoopTickClock).Replace('REMAINDER', $current.RemainingTicks)
 $fixture = $fixture.Replace('BEFORE', $legacy).Replace('AFTER', $updated)
 
-$wire = Join-Path $src 'EtgMultiplayerGoopWire.cs'
+$wire = $byLeaf.get_Item('EtgMultiplayerGoopWire.cs')
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 $dir = Join-Path (Split-Path -Parent $root) ("etgm-stagec4-goop-$PID-" + [Guid]::NewGuid().ToString('N'))

@@ -14,7 +14,7 @@
 )
 # Issue #6 active-item authority regression (client-side answer ownership).
 #
-# The product members under test are extracted verbatim from src/EtgMultiplayerActiveEffects.cs by
+# The product members under test are extracted verbatim from the ActiveEffects domain by
 # tools/extract_product_members.ps1 and compiled against tests/ActiveItemAuthorityTests.cs, so the
 # suite runs the real answer datagram, the real send member, the real pending list, the real
 # retransmission loop and the real heal path instead of a copy.  Native/Unity boundaries are fixture
@@ -52,11 +52,14 @@ if ($Label -and $Label -notmatch '^[a-z0-9][a-z0-9-]{0,31}$') {
 }
 $project = Split-Path $PSScriptRoot -Parent
 $sourceRoot = if ($SourceDirectory) { $SourceDirectory } else { Join-Path $project 'src' }
-$product = Join-Path $sourceRoot 'EtgMultiplayerActiveEffects.cs'
-$modSource = Join-Path $sourceRoot 'EtgMultiplayerMod.cs'
-$combatSource = Join-Path $sourceRoot 'EtgMultiplayerCombat.cs'
-$identitySource = Join-Path $sourceRoot 'EtgMultiplayerIdentity.cs'
-$protocolSource = Join-Path $sourceRoot 'EtgMultiplayerProtocol.cs'
+. (Join-Path $project 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile $sourceRoot) { $byLeaf.Add($item.Name, $item.FullName) }
+$product = $byLeaf.get_Item('EtgMultiplayerActiveEffects.cs')
+$modSource = $byLeaf.get_Item('EtgMultiplayerMod.cs')
+$combatSource = $byLeaf.get_Item('EtgMultiplayerCombat.cs')
+$identitySource = $byLeaf.get_Item('EtgMultiplayerIdentity.cs')
+$protocolSource = $byLeaf.get_Item('EtgMultiplayerProtocol.cs')
 $fixture = Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs'
 $extractor = if ($ExtractorPath) { $ExtractorPath } else { Join-Path $project 'tools/extract_product_members.ps1' }
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -311,8 +314,8 @@ $cleanup.root = $scratch
 $cleanup.root_planned = Join-Path $tempBase $rootName
 
 $inputPaths = @($product, $modSource, $combatSource, $identitySource, $protocolSource, $fixture,
-    (Join-Path $sourceRoot 'EtgMultiplayerFriendshipCookie.cs'),
-    (Join-Path $sourceRoot 'EtgMultiplayerTeleporterPrototype.cs'),
+    $byLeaf.get_Item('EtgMultiplayerFriendshipCookie.cs'),
+    $byLeaf.get_Item('EtgMultiplayerTeleporterPrototype.cs'),
     $PSCommandPath, $extractor, $pwshHost, $compiler, $systemDll, $coreDll) + $roslynDlls
 
 try {
@@ -330,11 +333,11 @@ try {
 
     # Every input identity is captured once, here, and reused by the report - the finally block must
     # never have to read a file to describe what ran.
-    $retirementSource = Join-Path $sourceRoot 'EtgMultiplayerActiveEffectRetirementRules.cs'
-    $loggingSource = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force -Filter 'EtgMultiplayerModLoggingShutdown.cs' | ForEach-Object FullName)
-    if ($loggingSource.Count -gt 1) { throw "Ambiguous EtgMultiplayerModLoggingShutdown.cs under $sourceRoot" }
+    # Optional for pre-split red controls; never fall back to today's product.
+    $retirementSource = $byLeaf['EtgMultiplayerActiveEffectRetirementRules.cs']
+    $loggingSource = @($byLeaf['EtgMultiplayerModLoggingShutdown.cs'] | Where-Object { $_ })
     $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
-    $inputPaths += @($retirementSource | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($retirementSource) { $inputPaths += $retirementSource }
     $inputPaths += $loggingSource
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
     $unreadableInputs = @($identityBefore | Where-Object { -not $_.readable } | ForEach-Object { $_.path })
@@ -1048,7 +1051,7 @@ try {
             if ($memberText.Contains('private int ActiveItemWireId(')) {
                 $defines += ';INSTALLED_PICKUP_FIXTURE'
                 $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
-                foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += Join-Path $sourceRoot "EtgMultiplayer$dependency.cs" }
+                foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += $byLeaf.get_Item("EtgMultiplayer$dependency.cs") }
             }
             $arguments += "-define:$defines"
             if ($SyncStress) { $arguments += '-main:EtgMultiplayer.EtgMultiplayerPlugin' }

@@ -6,6 +6,9 @@ using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $repo 'src'
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$byLeaf = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($item in Get-EtgmSourceFile $src) { $byLeaf.Add($item.Name, $item.FullName) }
 $opts = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
 function Parse-Unit([string]$code, [string]$label) {
     $tree = [CSharpSyntaxTree]::ParseText($code, $opts)
@@ -42,7 +45,7 @@ $files = [ordered]@{
 $nodes = [Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal)
 $owners = [hashtable]::new([StringComparer]::Ordinal)
 foreach ($part in $files.Keys) {
-    $path = Join-Path $src "EtgMultiplayer$part.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayer$part.cs")
     $lines = [IO.File]::ReadAllLines($path)
     $limit = if ($part -eq 'Currency') { 1399 } else { 999 } # stricter C6 plan
     if ($lines.Length -gt $limit) { throw "$part exceeds $limit lines" }
@@ -80,7 +83,7 @@ $rootFields = foreach ($name in $nodes.Keys) {
     if ($owners[$name] -eq 'Currency' -and $nodes[$name] -is [FieldDeclarationSyntax]) { $name }
 }
 if (($fields -join ',') -cne ($rootFields -join ',')) { throw 'C6 field order or location drift' }
-$loot = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerWorldLoot.cs'))
+$loot = [IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerWorldLoot.cs'))
 if ($loot -cnotmatch 'InstallPatch\(harmony,\s*"CurrencyPickup\.Pickup\(prefix\+postfix\)",\s*currencyPickup,\s*"CurrencyPickupPrefix",\s*"CurrencyPickupPostfix"\)') {
     throw 'WorldLoot currency pickup hook binding missing'
 }
@@ -89,7 +92,7 @@ Write-Host "Roslyn: $($nodes.Count)/$($original.Members.Count) members, $($field
 # Project the actual declarations, provider, install, cleanup and terminal methods.
 # Only game views, I/O and the surrounding session are simulated.
 function Related-Node([string]$file, [string]$name) {
-    $unit = Parse-Unit ([IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$file.cs"))) $file
+    $unit = Parse-Unit ([IO.File]::ReadAllText($byLeaf.get_Item("EtgMultiplayer$file.cs"))) $file
     $found = @($unit.DescendantNodes() | Where-Object {
         ($_ -is [StructDeclarationSyntax] -or $_ -is [MethodDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
     })
@@ -279,7 +282,7 @@ $csc = @('Framework64','Framework') | ForEach-Object { Join-Path $env:WINDIR "Mi
     Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if (!$csc) { throw '.NET Framework 4.x csc.exe required' }
 $linked = 'Income','RecoveryReadiness','PersonalCoinRules','CoinAnnounceRingRules' |
-    ForEach-Object { Join-Path $src "EtgMultiplayer$_.cs" }
+    ForEach-Object { $byLeaf.get_Item("EtgMultiplayer$_.cs") }
 $scratch = Join-Path (Split-Path -Parent $repo) "etgm-c6-1d4a04bd-$PID-$([guid]::NewGuid().ToString('N'))"
 $cs = Join-Path $scratch 'C6Fixture.cs'
 $exe = Join-Path $scratch 'C6Fixture.exe'

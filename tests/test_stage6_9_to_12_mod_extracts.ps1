@@ -3,11 +3,12 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
-$authority = Get-SessionAuthorityProjection $src
+. (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
+$authority = Get-SessionAuthorityProjection (Join-Path $src 'Session')
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $offline = $options.WithPreprocessorSymbols([string[]]@('ETGM_DIFFICULTY_OFFLINE_TEST'))
-function Read-Unit($name) { [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$name.cs")) }
+function Read-Unit($name) { [IO.File]::ReadAllText((Resolve-B08Source "EtgMultiplayer$name.cs")) }
 function Parse-Unit($name, $opt = $options) {
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit $name), $opt, $name)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
@@ -59,7 +60,7 @@ function Check-Order($name, [string[]]$steps) {
 Check-Order SubmitReadySends 'batch.TrySendBatch','if(continueSkipped&&item.Result==SendResult.NotAttempted)','activeTransport.TrySend','CompleteSendTo','finally{Array.Clear'
 Check-Order TryDownActionsAndCorpses 'if(type==MsgBlankBossCap)','if(CurrentConsumableHost(from)&&data.Length==8+BlankBossCapWire.WireByteLength)','TryHandleBlankBossCapPacketFromHost(data,8,BlankBossCapWire.WireByteLength)'
 Check-Order TryDownRunAndEquipment 'if(data.Length==SharedKeyWire.Size)','if(CurrentConsumableHost(from))TryHandleSharedKeyPacketFromHost','elseif(IsClient&&data.Length==DoorLockWire.StateSize)'
-Check-Order DispatchStateCoalescedBatch 'TryValidatePacketShape','if(validated&&!valid)continue;','Buffer.BlockCopy','if(!validated&&!IsCompletePacket(sub))continue;','if(clientReceiving)DispatchClientWorldPacket(sub,source);elseHandleClientWorldPacket(sub,source);'
+Check-Order DispatchStateCoalescedBatch 'TryValidatePacketShape','if(validated&&!valid)continue;','validated&&CanBorrowEnvelopeInner(slice.Opcode)','Buffer.BlockCopy','if(!validated&&!IsCompletePacket(sub))continue;','if(clientReceiving)DispatchClientWorldPacket(sub,source);elseHandleClientWorldPacket(sub,source);'
 Check-Order StartSession 'hostSeed=baseSeed;','sessionAuthority.InstallEpoch(NextSessionEpoch(sessionEpoch,unchecked((uint)Environment.TickCount)));','EnsureWireSession','BeginRecoveryBarrier','TickRecoveryBarrier','ResetParticipantRun','ResetFloorDescriptors','LockOrGetFloorDifficulty','sessionAuthority.ResetHostFloorCounter();','ResetSharedKeysForNewRun();','ResetBlankBossCapForNewRun();','EnsureHostDeathHooks();','sessionAuthority.PublishSessionStart();','lobbyReadyPending=false;','sessionAuthority.ResetLocalFloor();','ResetHeartStorageSession();','DerivedSeed(hostSeed,1)','InitializeForRunWithSeed(seed)'
 Check-Order TickRecoveryBarrier 'RecoveryStage.Disposed','RecoveryNamespaceMatches','RecoveryStage.LoadingFloor','BeginStaging','BeginInstalling','TryPublish','RecoveryStage.CatchingUp','Evaluate'
 Check-Order TickSession 'TickGenAuthorityBroadcast','TickExplicitFloor(dt);','followingHostLoad=true;','gm.LoadNextLevel();','finally{followingHostLoad=false;}','InitializeSeed(sessionSeedCache)'
@@ -77,7 +78,6 @@ Check-Order ClearEnemies 'ClearEnemyStates','finalizedHostDeaths.Clear()','nextE
 
 # Verify the reflection contract independently of file placement. Use the real byte[] guard,
 # coalesce/snapshot arms and unknown-type default in the memory projection.
-. (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
 $index = New-PacketDomainIndex
 $entries = Get-PacketEntryMembers $index
 $whole = $entries.Whole.Node
@@ -103,7 +103,7 @@ function Project($unit, $spec) {
 $code = @(
     'using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using System.Text;'
     foreach ($unit in $unitsToCompile) { Read-Unit $unit }
-    foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','SampleHistory','EnemyGunPoseWire','EnemySnapWire','EntityIds') {
+    foreach ($unit in 'ProjectileWire','Transport','TransportPolicy','StateCoalesce','IngressState','SampleHistory','EnemyGunPoseWire','EnemySnapWire','EntityIds') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     $authority.Core
@@ -120,7 +120,7 @@ $code = @(
     Project Combat 'MsgRunStats'
     Project Floors 'MsgFloorDescriptor'
     Project ModSendCoalesce 'sendErrors sendNotConnected sendInvalidPackets sendUnknownOpcodes packetsOutDroppedNoTransport sendBulkPaused stateCoalescer cachedCoalesceSingleSend cachedCoalesceBatchComplete SendTo TrySendTo RejectSendTo CompleteSendTo SubmitReadySends TryCoalesceWorldSend FlushStateCoalescer EnsureCoalesceDelegates SendCoalescedSliceTo CompleteCoalescedBatchItem CompleteCoalescedSliceSend'
-    Project ModProtocolIngress 'hwpChunkEntered runStatsDispatchReached coalescedUnpackScratch coalescedRealtimeBuffers CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
+    Project ModProtocolIngress 'hwpChunkEntered runStatsDispatchReached ingressState coalescedUnpackScratch CurrentConsumableHost HandleWorldPacket HandleStateCoalescedBatch DispatchStateCoalescedBatch'
     Project ModSessionFloorBridge 'SeedFloorStride DerivedSeed NativeBreachReturnSignal LoadNextLevelHook LoadNextLevelPostfix InitializeSeed OnBeforeLoadNextLevel TickNativeSessionExit'
     Project ModEnemyLifecycle 'EnemyState EnemySample EnemyIdleRefreshInterval enemySnapBatchSeq lastStateBackpressureAt enemySnapshotBuffers snapChunksSent ResolveHostClipIndex SampleAndFilterEnemySnapshots PackEnemySnapshotChunkCount BroadcastEnemySnapshotChunk NextEnemySnapSeq IsEnemySampleNewer ApplyEnemySpawnDefinitionPosition ApplyEnemySnapSample ApplyEnemyTerminal ReplicaBodyResyncEpsilon PendingDeathResend pendingEnemyRemovals recentEnemyRemovals enemyRemovalResendsSent RecentEnemyRemovalSeconds EnemyRemovalResendInterval EnemyRemovalResendCount DrainEnemyRemovalResends ReplayRecentDeathDescriptors deathDescriptorRecoveryReplays'
 @'
@@ -212,8 +212,50 @@ $code = @(
     bool TryDownActionsAndCorpses(byte t,byte[] b,PeerHandle h) { trace.Add("6"); return false; }
     bool TryDownEnemyAndChallenge(byte t,byte[] b) { trace.Add("7"); return false; }
     bool TryDownRunAndEquipment(byte t,byte[] b,PeerHandle h) { trace.Add("8"); return false; }
-    bool CanBorrowEnvelopeInner(byte t) { return t==MsgEnemySnap; }
-    void DispatchClientWorldPacket(byte[] b,PeerHandle h) { trace.Add("down"+h.id+":"+BitConverter.ToUInt32(b,8)); }
+    // Vary only the leaf policy so identical validated slices exercise both ownership paths.
+    bool allowBorrow=true, captureSlices;
+    byte[] previousSlice, lastSlice;
+    int delivered;
+    static long borrowBytes;
+    bool CanBorrowEnvelopeInner(byte t) { return allowBorrow && (t==MsgEnemySnap || t==0x30); }
+    void DispatchClientWorldPacket(byte[] b,PeerHandle h) {
+        if (!captureSlices) { trace.Add("down"+h.id+":"+BitConverter.ToUInt32(b,8)); return; }
+        previousSlice=lastSlice; lastSlice=b; delivered++;
+    }
+    void CheckIngress(byte[] inner, int size) {
+        var slices=coalescedUnpackScratch;
+        Check(ReferenceEquals(slices,ingressState.UnpackScratch) && slices.Length==64 &&
+            ingressState.RealtimeBuffers.Length==1155, "shared unpack workspace and length slots");
+        captureSlices=true;
+        HandleStateCoalescedBatch(inner,first,true);
+        byte[] cached=ingressState.RealtimeBuffers[size];
+        Check(delivered==2 && cached!=null && previousSlice==cached && lastSlice==cached, "borrow same length");
+
+        byte[] changed=(byte[])inner.Clone();
+        int a=slices[0].Offset, b=slices[1].Offset;
+        changed[a+8]=2; changed[b+8]=3;
+        allowBorrow=false;
+        HandleStateCoalescedBatch(changed,first,true);
+        Check(delivered==4 && previousSlice!=lastSlice && previousSlice!=cached && lastSlice!=cached &&
+            previousSlice[8]==2 && lastSlice[8]==3 && cached[8]==1 &&
+            ingressState.RealtimeBuffers[size]==cached, "owned slices are isolated from each other and cache");
+
+        allowBorrow=true;
+        changed[a+7]=0;     // Malformed known shape.
+        changed[b+4]=0x30;  // Allowed in a batch, but unhandled by this two-opcode projection.
+        HandleStateCoalescedBatch(changed,first,true);
+        Check(delivered==4 && cached[8]==1 && slices[1].Opcode==0x30, "reject invalid and unknown before delivery");
+
+        // Measure only hot unpack + dispatch with a no-allocation leaf, not tracing or owned copies.
+        for (int i=0;i<20000;i++) HandleStateCoalescedBatch(inner,first,true);
+        delivered=0;
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        for (int i=0;i<100000;i++) HandleStateCoalescedBatch(inner,first,true);
+        borrowBytes=GC.GetAllocatedBytesForCurrentThread()-start;
+        Check(delivered==200000 && lastSlice==cached && previousSlice==cached, "all hot slices delivered");
+        Check(borrowBytes==0, "hot borrow allocated "+borrowBytes+" bytes");
+        captureSlices=false;
+    }
     void HandleClientWorldPacket(byte[] b,PeerHandle h) { trace.Add("up"+h.id+":"+BitConverter.ToUInt32(b,8)); }
     void Routing(byte[] snap) {
         Time.unscaledTime=4;
@@ -253,6 +295,7 @@ $code = @(
             "well-formed header, unknown opcode");
         trace.Clear(); HandleWorldPacket(inner,first); HandleStateCoalescedBatch(inner,second,false);
         Check(string.Join(",",trace)=="down1:1,down1:1,up2:1,up2:1", "split to correct side and source");
+        CheckIngress(inner,snap.Length);
         trace.Clear(); HandleWorldPacket(snap,first);
         Check(string.Join("",trace)=="1", "first route consumes");
         trace.Clear(); HandleWorldPacket(BuildPacket(MsgSessionStart,0,Vector3.zero),first);
@@ -419,7 +462,7 @@ $code = @(
         new EtgMultiplayerPlugin().Routing(snap);
         new EtgMultiplayerPlugin().Session();
         new EtgMultiplayerPlugin().Resends();
-        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/410/0.410.0 C#5 offline; native=false";
+        return "STAGE6_9_TO_12 PASS checks="+checks+" failures=0 wire=255/410/0.410.0 C#5 offline; native=false; hotBatches=100000 borrowBytes="+borrowBytes;
     }
 } }
 '@

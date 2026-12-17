@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$file = 'src/EtgMultiplayerActiveEffects.cs'
-$before = (git -C $root show "a8f2adfe:$file") -join "`n"
+# Historical object only; the current input is the split ActiveEffects domain.
+$before = (git -C $root show 'a8f2adfe:src/EtgMultiplayerActiveEffects.cs') -join "`n"
 if ($LASTEXITCODE) { throw 'Cannot read baseline' }
 $after = (& (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects).Replace("`r",'')
 if ([regex]::Matches($before,'BitConverter\.GetBytes\(').Count -ne 14 -or
@@ -15,6 +15,8 @@ function Extract($src,$pattern) {
 
 # Compile actual builders and the ledger serialization block, without Unity or transport.
 function Fixture($src,$name) {
+    # Map the current state fields to the fixture's existing cache and ledger slots.
+    if ($name -eq 'Current') { $src = $src.Replace('activeEffectsState.', '') }
     $layout = if ($name -eq 'Current') {
         Extract $src '^        \[StructLayout\(LayoutKind.Explicit\)\]\n        private struct ActiveEffectWord.*?^        \}'
     }
@@ -25,7 +27,7 @@ function Fixture($src,$name) {
     # ownership/bounds probe; the allocation figure includes this fixture buffer.
     $creditBuffer = if ($name -eq 'Current') { 'byte[] damageCreditSend = new byte[size];' }
     $constants = foreach ($id in 'ActiveItemUseDatagramSize','ActiveItemProfileOffset','ActiveItemRequestFlagsOffset') {
-        Extract $src "private const int $id = \d+;"
+        Extract $src "(?:private|internal) const int $id = \d+;"
     }
     # Vary the fixed array size only for synthetic boundary probes.
     $request,$answer,$credit = @($request,$answer,$credit) -replace 'new byte\[ActiveItemUseDatagramSize\]', 'new byte[size]'

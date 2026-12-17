@@ -16,11 +16,12 @@ function Resolve-EtgmSrc([string]$fileName) {
     $files[0].FullName
 }
 
-$hooks = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerMasteryHiddenFloor.cs')))
+$hooks = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerRoomDamageControlSummons.cs')))
+$authority = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerClientItemAuthority.cs')))
 $rules = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerMasteryHiddenFloorRules.cs')))
 $wire = [IO.File]::ReadAllText((Plain (Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs')))
 if ($wire -cnotmatch '\bconst byte Revision\s*=\s*255;' -or
-    $wire -cnotmatch '\bconst int CompatibilityRevision\s*=\s*402;') { throw 'Wire revision changed' }
+    $wire -cnotmatch '\bconst int CompatibilityRevision\s*=\s*410;') { throw 'Wire revision changed' }
 function Extract($source, $pattern) {
     $hits = [regex]::Matches($source, $pattern, 'Multiline,Singleline')
     if ($hits.Count -ne 1) { throw "Expected one match: $pattern" }
@@ -28,7 +29,8 @@ function Extract($source, $pattern) {
 }
 $action = Extract $hooks 'private const byte BracketKeyTrapAction = 0xEF;'
 $pickup = Extract $rules 'public const int BracketKeyPickupId = 439;'
-$production = foreach ($name in 'ClientItemAuthorityPrefix','BracketKeyDamagePrefix','ClientBracketKeyDoEffectPrefix','ClientBracketKeyDoEffectFinalizer','ApplyBracketKeyTrapPrefix') {
+$authorityPrefix = Extract $authority '^        private static bool ClientItemAuthorityPrefix\(\).*?^        \}'
+$production = foreach ($name in 'BracketKeyDamagePrefix','ClientBracketKeyDoEffectPrefix','ClientBracketKeyDoEffectFinalizer','ApplyBracketKeyTrapPrefix') {
     Extract $hooks ("^        private static (?:bool|void) $name\(" + '.*?^        \}')
 }
 $logic = foreach ($name in 'IsBracketKeyTrapRequest','ShouldClearReinforcementsForBracketKey') {
@@ -44,6 +46,7 @@ class MasteryHiddenFloorRules {
 }
 public class EtgMultiplayerPlugin {
     $action
+    $authorityPrefix
     $($production -join [Environment]::NewLine)
 "@ + @'
 
@@ -128,7 +131,10 @@ public class EtgMultiplayerPlugin {
     static bool IsFinite(float x) { return !float.IsNaN(x) && !float.IsInfinity(x); }
     const byte EnvironmentAckUnknown=1, EnvironmentAckApplied=2;
     const int EnvironmentTrap=1;
-    int applyingEffectAttributionSlot=7, hostFloorCounter=1, mySlot=2, environmentRequestCounter=0;
+    int applyingEffectAttributionSlot=7, hostFloorCounter=1, mySlot=2;
+    uint PeekEnvironmentRequestId() { return 42u; }
+    int BeginEffectAttributionScope(int slot) { int old=applyingEffectAttributionSlot; applyingEffectAttributionSlot=slot; return old; }
+    void EndEffectAttributionScope(int slot) { applyingEffectAttributionSlot=slot; }
     bool IsClient, hosting=true, sessionStarted=true, down, queued=true;
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
     bool IsCoopDown(int slot) { return down; }
@@ -243,31 +249,10 @@ public class EtgMultiplayerPlugin {
             "no dungeon","too far","bad request","bad sync","down","no peer","no sync","wrong floor"}) Host(s,EnvironmentAckUnknown);
         foreach(string s in new[]{"inactive","client","not hosting","other action"}) Host(s,0);
         foreach(string s in new[]{"host","offline","other item","no room","secondary","local","queue full"}) Client(s);
-        return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=403";
+        return "PASS #2364: "+cases+" cases; action=0xEF, Revision=255, CompatibilityRevision=410";
     }
 }
 '@
-$framework = "$env:windir\Microsoft.NET\Framework\v4.0.30319"
-$work = Join-Path $PSScriptRoot ('bracket-' + [Guid]::NewGuid().ToString('N'))
-$oldTemp = $env:TEMP
-$oldTmp = $env:TMP
-$new = New-Item -ItemType Directory -Path $work -ErrorAction Stop
-if ((Plain $work) -ne $work) { throw 'Invalid scratch path' }
-try {
-    $env:TEMP = $env:TMP = $work
-    [IO.File]::WriteAllText("$work\test.cs",$code)
-    & "$framework\csc.exe" /noconfig /nologo /langversion:5 /nostdlib+ "/r:$framework\mscorlib.dll" /target:library "/out:$work\test.dll" "$work\test.cs"
-    if ($LASTEXITCODE -ne 0) { throw "C# 5 compilation failed ($LASTEXITCODE)" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Plain "$work\test.dll")))
-    $assembly.GetType('EtgMultiplayerPlugin').GetMethod('Run').Invoke($null,$null)
-}
-finally {
-    $env:TEMP = $oldTemp
-    $env:TMP = $oldTmp
-    if ((Plain $work) -eq $work) {
-        foreach ($file in 'test.cs','test.dll') {
-            if (Test-Path -LiteralPath "$work\$file") { [IO.File]::Delete((Plain "$work\$file")) }
-        }
-        [IO.Directory]::Delete($work,$false)
-    }
-}
+$type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649' -PassThru |
+    Where-Object Name -eq 'EtgMultiplayerPlugin'
+$type::Run()

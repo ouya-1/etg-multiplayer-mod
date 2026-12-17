@@ -1670,111 +1670,24 @@ namespace EtgMultiplayer
 
         private void ClearMasteryAndHiddenFloorState()
         {
-            sleepingGunslingCacheDungeon = null;
-            sleepingGunslingCache = null;
-            sleepingGunslingNextEmptyScanAt = 0f;
-            ClearGunslingNpcCache();
-            ownedClientBlinkIterators.Clear();
-            ClearMasteryTemplates();
-            localMasteryCreditedFloors.Clear();
-            localForgeClearCreditedFloors.Clear();
+            ClearMasteryGunslingCaches();
+            ClearMasteryBlinkIterators();
+            ClearMasteryItemCredits();
             hiddenFloorCache.Clear();
             hiddenFloorHadLivingRemote = false;
-            fireplaceExtinguishRequestAt.Clear();
-            clientChestFuseTimedOut.Clear();
-            gungeonEggRequestAt.Clear();
-            remoteMimicPassiveTrackedFloor = int.MinValue;
-            remoteMimicRingHeldOnFloor = false;
-            remoteMimicToothHeldOnFloor = false;
-            clientMimicChestBrokenFloor = int.MinValue;
-            clientMimicChestBrokenIds.Clear();
-            localMagazineRackIds.Clear();
-            replayedMagazineRackFloor = int.MinValue;
-            replayedMagazineRackIds.Clear();
-            remoteYellowChamberFloor = int.MinValue;
-            remoteYellowChamberCharmed.Clear();
-            remoteYellowChamberSlotsScratch.Clear();
-            clientAuraFloor = int.MinValue;
-            clientAuraPendingDamage.Clear();
-            clientAuraLastFlushAt.Clear();
-            clientItemReplicaTargets.Clear();
+            ClearMasteryWorldRequestsAndMimics();
+            ClearMasteryMagazineRacks();
+            ClearMasteryWorldReplicas();
             hostRelodestoneTokens.Clear();
             hostFortuneFavorTokens.Clear();
-            clientLocalGunDepletionChestFloor = int.MinValue;
-            clientLocalGunDepletionChestIds.Clear();
+            ClearMasteryGunDepletionChests();
             ClearMasteryOrbitalDotState();
             ClearMasteryBloodthirstState();
             ClearMasteryDirectStunState();
             ClearMasteryTrailGoopState();
             ClearMasteryStatusState();
-            clientEmergencyCrateNextSentAt = 0f;
+            ClearMasteryEmergencyCrate();
             ClearMasteryStatusEnemyState();
-        }
-
-        private static bool TorchBeamCollisionPrefix(TorchController __instance, Projectile __0)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null && __instance != null
-                && MasteryHiddenFloorRules.ShouldRedirectTorchBeamCollision(plugin.sessionStarted, __0 != null))
-            {
-                SubmitTorchCollision(__instance, __0);
-                return false;
-            }
-            return true;
-        }
-
-        private static void DoorKeyBulletCollisionPrefix(DungeonDoorController __instance, out bool __state)
-        {
-            __state = __instance != null && __instance.isLocked && !__instance.lockIsBusted && !__instance.IsSealed;
-        }
-
-        private static void DoorKeyBulletCollisionPostfix(DungeonDoorController __instance,
-            CollisionData __0, bool __state)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            bool hasKeyBullet = __0 != null && __0.OtherRigidbody != null
-                && __0.OtherRigidbody.GetComponent<KeyBullet>() != null;
-            bool hasKeyProjModifier = __0 != null && __0.OtherRigidbody != null
-                && __0.OtherRigidbody.GetComponent<KeyProjModifier>() != null;
-            if (plugin != null && MasteryHiddenFloorRules.ShouldSyncKeyBulletDoorUnlock(
-                plugin.sessionStarted, plugin.applyingDoorState, __state,
-                __instance != null && !__instance.isLocked, hasKeyBullet, hasKeyProjModifier))
-            {
-                DoorLockUnlockedPostfix(__instance);
-            }
-        }
-
-        private static void SunglassesClearOnlineTimeSlowPostfix(SunglassesItem __instance)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (__instance == null || plugin == null
-                || !MasteryHiddenFloorRules.ShouldSuppressUnsyncedItemTimeSlow(plugin.sessionStarted))
-            {
-                return;
-            }
-            BraveTime.ClearMultiplier(__instance.gameObject);
-        }
-
-        private static System.Collections.IEnumerator EmptyItemRoutine()
-        {
-            yield break;
-        }
-
-        private static bool TableFlipSuppressOnlineTimeSlowPrefix(ref System.Collections.IEnumerator __result)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !MasteryHiddenFloorRules.ShouldSuppressUnsyncedItemTimeSlow(plugin.sessionStarted))
-            {
-                return true;
-            }
-            __result = EmptyItemRoutine();
-            return false;
-        }
-
-        private static bool ClientItemAuthorityPrefix()
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            return plugin == null || !plugin.IsClient || !plugin.sessionStarted;
         }
     }
 }

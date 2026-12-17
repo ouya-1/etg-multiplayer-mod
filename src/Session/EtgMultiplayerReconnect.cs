@@ -1335,9 +1335,21 @@ namespace EtgMultiplayer
                 RunCleanupStepIsolated(cleanupPhase, "HandoffPersonalPause", delegate { HandoffPersonalPause(); });
             }
             clientRecoveryHandshake = null;
+            // 原生表现已在连接内逐项隔离。其余错误不能当成成功换绑；先退完其余连接再报告。
+            InvalidOperationException retirementFailure = null;
             foreach (Peer existing in new System.Collections.Generic.List<Peer>(peers.Values))
-                DiscardConnectionWork(existing);
+            {
+                try { DiscardConnectionWork(existing); }
+                catch (Exception error)
+                {
+                    if (retirementFailure == null)
+                        retirementFailure = new InvalidOperationException("Failed to retire reconnect peer.", error);
+                    else
+                        retirementFailure.Data[retirementFailure.Data.Count] = error;
+                }
+            }
             peers.Clear();
+            if (retirementFailure != null) throw retirementFailure;
             foreach (int slot in new System.Collections.Generic.List<int>(remotePlayers.Keys))
                 RunCleanupStepIsolated(cleanupPhase, "RemoveRemotePlayer", delegate { RemoveRemotePlayer(slot); });
             RunCleanupStepIsolated(cleanupPhase, "ClearGhosts", delegate { ClearGhosts(); });
