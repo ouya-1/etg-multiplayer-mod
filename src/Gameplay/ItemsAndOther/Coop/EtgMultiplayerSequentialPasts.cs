@@ -723,14 +723,7 @@ namespace EtgMultiplayer
                     && GameManager.Instance.CurrentLevelOverrideState == GameManager.LevelOverrideState.END_TIMES);
             if (inEndTimes) return;
             if (!IsSequentialPastTransitionLocked() && !HasEligibleQueuedSequentialPast()) return;
-            if (bossMusicPlaying)
-            {
-                bossMusicPlaying = false;
-                bossMusicTrack = "";
-                bossMusicVictoryEnding = true;
-                bossMusicStops++;
-                bossMusicNextSendAt = 0f;
-            }
+            bossMusicPlayback.StopHostForCredits();
             uint startEpoch = sessionEpoch;
             int startFloor = hostFloorCounter;
             if (!TryAdvanceToNextQueuedPast()) return;

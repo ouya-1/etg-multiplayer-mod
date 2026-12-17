@@ -168,7 +168,7 @@ namespace EtgMultiplayer
                         projectilesState.pendingProjectiles.Remove(state.id);
                         // #70 momus-70b: count the recovery HERE, after the create really materialized,
                         // not at snapshot decode time.
-                        if (projectilesState.lateCreateProjectileIds.Remove(state.id)) projectilesState.projectileLateCreateRecovered++;
+                        if (projectilesState.lateCreateProjectileIds.Remove(state.id)) projectilesState.RecordLateCreateRecovery();
                     }
                 }
                 List<uint> expired = projectilesState.scratchExpiredProjectileIds;
@@ -378,7 +378,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < count; i++) projectilesState.ownerResourceKeys.Remove(projectilesState.scratchResourceOwners[i]);
             }
             projectilesState.ownerResourceKeys[state.owner] = candidate;
-            projectilesState.ownerResourceIndexSize = projectilesState.ownerResourceKeys.Count;
+            projectilesState.SampleOwnerIndex();
             key = candidate;
             return true;
         }
@@ -501,7 +501,7 @@ namespace EtgMultiplayer
             if (auditNoReplicaCreation) return true;
             if (projectilesState.removedProjectileIds.Contains(state.id))
             {
-                projectilesState.projectileCreateTombstoneSkips++;
+                projectilesState.RecordCreateTombstoneSkip();
                 return true;
             }
             // Alive-set convergence (plan V-6 / user ruling #7) does not change this path,
@@ -674,7 +674,7 @@ namespace EtgMultiplayer
                     if (TrapBulletKindOf(TrapBulletHash(state)) == TrapBulletKindModule)
                         projectilesState.clientTrapModuleReplicas++;
                     else
-                        projectilesState.trapAuthoritySeenAt = Time.unscaledTime;
+                        projectilesState.ObserveTrapAuthority();
                 }
                 if (!staged)
                 {
@@ -1220,7 +1220,7 @@ namespace EtgMultiplayer
                 // #920：可靠 remove 是生命周期终点，未知 id 也入墓碑；已结束短命弹不再危险补首显。
                 // 保留已有纯终点效果/投影退休路径，不恢复权威活体；集合沿用楼层/会话清理。
                 projectilesState.removedProjectileIds.Add(id);
-                if (!known) projectilesState.projectileUnknownRemovals++;
+                if (!known) projectilesState.RecordUnknownRemoval();
                 if (pending != null && pending.birthGroupKey != 0u)
                     projectilesState.birthGroupLedger.NoteReleased(pending.birthGroupKey, id, Time.unscaledTime);
                 else if (prepared != null)
@@ -1278,7 +1278,7 @@ namespace EtgMultiplayer
         // pruned lazily so it can never suppress an unrelated later create.
         private void RememberLateCreateProjectile(uint id)
         {
-            projectilesState.projectileUnknownRemovals++;
+            projectilesState.RecordUnknownRemoval();
             PruneLateCreateProjectiles();
             float existing;
             if (projectilesState.lateCreateProjectileIds.TryGetValue(id, out existing))
@@ -1294,7 +1294,7 @@ namespace EtgMultiplayer
                 && projectilesState.lateCreateProjectileOrder.Count > 0)
             {
                 uint oldest = projectilesState.lateCreateProjectileOrder.Dequeue();
-                if (projectilesState.lateCreateProjectileIds.Remove(oldest)) projectilesState.projectileLateCreateExpired++;
+                if (projectilesState.lateCreateProjectileIds.Remove(oldest)) projectilesState.RecordLateCreateExpiry();
             }
             projectilesState.lateCreateProjectileIds[id] = Time.unscaledTime + LateCreateProjectileSeconds;
             projectilesState.lateCreateProjectileOrder.Enqueue(id);
@@ -1316,7 +1316,7 @@ namespace EtgMultiplayer
                 if (deadline > now) break;
                 projectilesState.lateCreateProjectileOrder.Dequeue();
                 projectilesState.lateCreateProjectileIds.Remove(head);
-                projectilesState.projectileLateCreateExpired++;
+                projectilesState.RecordLateCreateExpiry();
             }
         }
 
@@ -1399,10 +1399,8 @@ namespace EtgMultiplayer
         {
             int liveRefs, pendingRefs;
             ReferencedResourceKeys(out liveRefs, out pendingRefs);
-            projectilesState.enemyBulletTemplateResources = projectilesState.enemyBulletTemplates.Count;
-            projectilesState.enemyBulletTemplateLiveRefs = liveRefs;
-            projectilesState.enemyBulletTemplatePendingRefs = pendingRefs;
-            projectilesState.ownerResourceIndexSize = projectilesState.ownerResourceKeys.Count;
+            projectilesState.SampleTemplates(liveRefs, pendingRefs);
+            projectilesState.SampleOwnerIndex();
         }
 
         // R5 (8.2.5): pinning comes from the maps that own the objects, keyed by

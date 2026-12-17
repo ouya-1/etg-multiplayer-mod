@@ -3153,9 +3153,7 @@ namespace EtgMultiplayer
             ResetCoopSession();
             ResetPickupSession();
             ResetVitalsSession();
-            spiceStage = 0;
-            spiceReportSequence = spiceStateSequence = 0;
-            spiceSendTimer = 0f;
+            spiceStageSync.ResetSession();
             foreach (Peer peer in peers.Values) { peer.spiceStage = 0; peer.spiceSequence = 0; }
             cloverReportSequence = 0;
             cloverReportTimer = 0f;

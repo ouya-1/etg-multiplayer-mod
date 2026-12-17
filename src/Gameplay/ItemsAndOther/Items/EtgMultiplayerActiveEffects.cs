@@ -547,7 +547,8 @@ namespace EtgMultiplayer
             activeEffectsState.activeItemUseInFlightBatch = null;
             PendingActiveUseBatch.armed.Clear();
             activeEffectsState.activeItemReservedHeal = null;
-            activeEffectsState.activeItemRetryCursor = activeEffectsState.activeItemResendCursor = 0;
+            activeEffectsState.activeItemResendTrace.ResetCursor();
+            activeEffectsState.activeItemRetryCursor = 0;
             activeEffectsState.activeItemFairyGrants = 0;
             activeEffectsState.activeItemResendScratch.Clear();
             activeEffectsState.activeItemPending.Clear();
@@ -567,11 +568,10 @@ namespace EtgMultiplayer
             // The generation moves with the world: a record that described the previous floor or session
             // can never be mistaken for one of this generation (the watermark above moves with it too).
             activeEffectsState.activeItemAnswerGeneration++;
-            activeEffectsState.activeItemUseLastReplay = "none";
-            activeEffectsState.activeItemUseLastUnknown = "none";
+            activeEffectsState.activeItemResendTrace.ClearReplayAndUnknown();
             activeEffectsState.activeItemNextAllowed.Clear();
             activeEffectsState.activeItemUseLast = "none";
-            activeEffectsState.activeItemUseLastReject = "none";
+            activeEffectsState.activeItemResendTrace.ClearReject();
             activeEffectsState.activeItemUseLastAccepted = "none";
             activeEffectsState.activeItemShieldUntil.Clear();
             activeItemLocalShields.Clear();

@@ -25,14 +25,12 @@ namespace EtgMultiplayer
         internal readonly EtgMultiplayerPlugin.EnvironmentDue flipDue = new EtgMultiplayerPlugin.EnvironmentDue();
         internal uint scannedAudience;
         internal int scannedPeerCount;
-        internal bool tablePushDirty;
         internal int environmentSweepResetGen;
         internal readonly Dictionary<int, byte[]> pendingEnvironmentStates = new Dictionary<int, byte[]>();
         internal readonly Dictionary<int, byte[]> pendingTableFlips = new Dictionary<int, byte[]>();
         internal readonly Dictionary<int, float> pendingTableFlipRetryAt = new Dictionary<int, float>();
         internal readonly List<KeyValuePair<int, byte[]>> pendingEnvironmentScratch = new List<KeyValuePair<int, byte[]>>();
         internal readonly List<KeyValuePair<int, byte[]>> pendingTableFlipScratch = new List<KeyValuePair<int, byte[]>>();
-        internal int pendingEnvironmentCursor, pendingTableFlipCursor;
 
         internal readonly List<KeyValuePair<int, Vector2>> environmentFlipBroadcastScratch = new List<KeyValuePair<int, Vector2>>();
         internal readonly Dictionary<int, float> environmentFlipConvergenceUntil = new Dictionary<int, float>();
@@ -233,8 +231,6 @@ namespace EtgMultiplayer
 
         internal readonly List<uint> environmentAnsweredScratch = new List<uint>();
 
-        internal float tablePushReportTimer;
-        internal float hostTablePushTimer;
         internal readonly List<KeyValuePair<int, Vector2>> tablePushScratch =
             new List<KeyValuePair<int, Vector2>>();
     }

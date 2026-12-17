@@ -158,7 +158,7 @@ namespace EtgMultiplayer
             // Step 7: normal admission.
             if (currencyState.worldCoins.Count >= 1024)
             {
-                currencyState.coinSourceMisses++;
+                currencyState.coinRegistration.RecordSourceMiss();
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
@@ -171,7 +171,7 @@ namespace EtgMultiplayer
                 window.Active[token] = rejected;
                 window.InsertOrder.Enqueue(token);
                 CheckAnnounceWindowPressure(window, connection.assignedSlot);
-                currencyState.coinSourceMisses++;
+                currencyState.coinRegistration.RecordSourceMiss();
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 0u), connection.handle);
                 return;
             }
@@ -223,7 +223,7 @@ namespace EtgMultiplayer
             world.floor = hostFloorCounter;
             world.phase = CoinPhaseGrounded;
             world.isMeta = template.IsMetaCurrency;
-            if (world.isMeta) currencyState.metaCoinsRegistered++;
+            if (world.isMeta) currencyState.coinRegistration.RecordMetaRegistration();
             world.announced = true;
             world.announcedBy = connection.participantId;
             world.announceToken = token;
@@ -235,19 +235,18 @@ namespace EtgMultiplayer
                 world.personalLifespan = PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan);
                 world.personalElapsed = 0f;
                 world.personalExpiresAt = world.spawnedAt + world.personalLifespan;
-                currencyState.personalCoinsRegistered++;
+                currencyState.coinRegistration.RecordPersonalRegistration();
             }
             else
             {
                 world.ordinal = token;
             }
-            if (!currencyState.coinTerminals.MarkGrounded(world.coinId, 0u))
+            if (!currencyState.coinRegistration.TryRegisterGrounded(currencyState.coinTerminals, world.coinId))
             {
                 currencyState.coinTerminalCapacityHolds++;
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
-            currencyState.nextCoinId++;
             world.sourceEventId = currencyState.incomeLedger.NextSourceEvent();
             world.revision = currencyState.coinTerminals.RevisionOf(world.coinId);
             world.phase = CoinPhaseGrounded;

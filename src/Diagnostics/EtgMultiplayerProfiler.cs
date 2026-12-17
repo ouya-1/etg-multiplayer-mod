@@ -1527,8 +1527,7 @@ namespace EtgMultiplayer
             profileQueueDepthMax = 0;
             profilerState.profileQueueDepthTotal = 0;
             profilerState.profileQueueSamples = 0;
-            mapPadLookups = mapPadSceneScans = 0;
-            mapPadLookupTicks = 0;
+            mapPadLookupMetrics.ResetWindow();
             profilerState.profileRetries = 0;
             profilerState.profileDeferred = 0;
             profilerState.profileMerged = 0;

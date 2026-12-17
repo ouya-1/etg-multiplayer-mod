@@ -50,17 +50,16 @@ namespace EtgMultiplayer
         }
 
         private readonly BossMusicState bossMusicState = new BossMusicState();
-        private string bossMusicTrack = "";
-        private bool bossMusicPlaying;
+        private readonly BossMusicPlaybackCore bossMusicPlayback = new BossMusicPlaybackCore();
+        private string bossMusicTrack { get { return bossMusicPlayback.Track; } }
+        private bool bossMusicPlaying { get { return bossMusicPlayback.Playing; } }
+        private bool clientBossMusicPlaying { get { return bossMusicPlayback.ClientPlaying; } }
         private int bossMusicOwnerId;
         private int bossMusicRoomX, bossMusicRoomY;
         private uint bossMusicSequence;
-        private float bossMusicNextSendAt;
         private string clientBossMusicTrack = "";
-        private bool clientBossMusicPlaying;
         private readonly EtgMultiplayerBossLocalPlaybackCore bossLocalPlayback = new EtgMultiplayerBossLocalPlaybackCore();
-        private int bossMusicStarts, bossMusicStops, bossMusicClientApplies;
-        private bool bossMusicVictoryEnding;
+        private int bossMusicStarts, bossMusicClientApplies;
         // #318/g2-direct-audio：这一帧"播放"是不是一次原生直接切曲（Dragun 二阶段），而不是普通曲目名。
         private bool bossMusicDragunTwo;
         private bool clientBossMusicDragunTwo;
@@ -140,8 +139,7 @@ namespace EtgMultiplayer
             if (!sessionStarted || bossLocalPlayback.Applying || IsClient) return;
             if (IsParallelPunchoutActive()) return;
             if (string.IsNullOrEmpty(bossMusicString)) return;
-            bossMusicTrack = bossMusicString;
-            bossMusicPlaying = true;
+            bossMusicPlayback.StartHostTrack(bossMusicString);
             // A normal intro switch supersedes any earlier direct switch.
             bossMusicDragunTwo = false;
             bossMusicOwnerId = 0;
@@ -158,7 +156,7 @@ namespace EtgMultiplayer
                 }
             }
             bossMusicStarts++;
-            bossMusicNextSendAt = 0f;   // publish immediately on the next tick
+            bossMusicPlayback.RequestImmediateSend();
             LogBoth("boss music host selected track=" + bossMusicString
                 + " owner=" + bossMusicOwnerId + " starts=" + bossMusicStarts);
         }
@@ -195,12 +193,9 @@ namespace EtgMultiplayer
             {
                 // Host never played this boss track locally (silent remote boss); publish stop without
                 // disrupting host's own floor music.
-                plugin.bossMusicVictoryEnding = false;
-                plugin.bossMusicPlaying = false;
-                plugin.bossMusicTrack = "";
-                plugin.bossMusicStops++;
-                plugin.bossMusicNextSendAt = 0f;
-                plugin.LogBoth("boss music host silent-ended stops=" + plugin.bossMusicStops);
+                plugin.bossMusicPlayback.BeginNativeStop(false);
+                plugin.bossMusicPlayback.PublishHostStop();
+                plugin.LogBoth("boss music host silent-ended stops=" + plugin.bossMusicPlayback.Stops);
                 return false;
             }
             return true;
@@ -280,14 +275,11 @@ namespace EtgMultiplayer
             if (!plugin.bossMusicPlaying) return;
             // Native EndBossMusic sets m_isVictoryState; EndBossMusicNoVictory does not. Read the
             // native flag rather than adding a second hook, so both stop variants stay distinct.
-            plugin.bossMusicVictoryEnding = __instance != null && (bool)BossMusicVictoryStateField
-                .GetValue(__instance);
-            plugin.bossMusicPlaying = false;
-            plugin.bossMusicTrack = "";
+            plugin.bossMusicPlayback.BeginNativeStop(__instance != null && (bool)BossMusicVictoryStateField
+                .GetValue(__instance));
             plugin.bossLocalPlayback.Stop();
-            plugin.bossMusicStops++;
-            plugin.bossMusicNextSendAt = 0f;
-            plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicStops);
+            plugin.bossMusicPlayback.PublishHostStop();
+            plugin.LogBoth("boss music host ended stops=" + plugin.bossMusicPlayback.Stops);
         }
 
         // The native method posts a fixed track on GameManager's own object; the plugin only publishes
@@ -298,11 +290,10 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || plugin.bossLocalPlayback.Applying || plugin.IsClient) return;
             if (plugin.IsParallelPunchoutActive()) return;
-            plugin.bossMusicTrack = DragunTwoTrack;
-            plugin.bossMusicPlaying = true;
+            plugin.bossMusicPlayback.StartHostTrack(DragunTwoTrack);
             plugin.bossMusicDragunTwo = true;
             plugin.bossMusicStarts++;
-            plugin.bossMusicNextSendAt = 0f;
+            plugin.bossMusicPlayback.RequestImmediateSend();
             plugin.LogBoth("boss music host direct switch=DragunTwo track=" + DragunTwoTrack
                 + " starts=" + plugin.bossMusicStarts);
         }
@@ -312,14 +303,13 @@ namespace EtgMultiplayer
             if (IsClient) { TickClientBossMusic(); return; }
             if (!bossMusicPlaying && bossMusicSequence == 0 && bossMusicStarts == 0) return;
             float now = Time.unscaledTime;
-            if (now < bossMusicNextSendAt) return;
             // Current state, re-published: late joiners and dropped datagrams converge on the same
             // track without replaying old start events.
-            bossMusicNextSendAt = now + (bossMusicPlaying ? 0.5f : 2f);
+            if (!bossMusicPlayback.TryScheduleSend(now)) return;
             if (++bossMusicSequence == 0) bossMusicSequence++;
             byte[] packet = BossMusicWire.Build(bossMusicPlaying ? BossMusicWire.Playing : BossMusicWire.Stopped,
                 bossMusicSequence, (ushort)Math.Max(0, Math.Min(65535, bossMusicOwnerId)),
-                bossMusicRoomX, bossMusicRoomY, bossMusicTrack, ProtocolRevision, bossMusicVictoryEnding,
+                bossMusicRoomX, bossMusicRoomY, bossMusicTrack, ProtocolRevision, bossMusicPlayback.VictoryEnding,
                 bossMusicPlaying && bossMusicDragunTwo);
             if (packet != null && BossMusicWire.Valid(packet, ProtocolRevision))
             {
@@ -348,7 +338,7 @@ namespace EtgMultiplayer
                 && (int)(sequence - bossMusicState.bossMusicAppliedSequence) <= 0) return;
             bossMusicState.bossMusicAppliedSequence = sequence;
             clientBossMusicTrack = BossMusicWire.ReadName(packet);
-            clientBossMusicPlaying = packet[5] == BossMusicWire.Playing;
+            bossMusicPlayback.AcceptClientFrame(packet[5]);
             bossMusicState.clientBossMusicOwnerId = BitConverter.ToUInt16(packet, 12);
             bossMusicState.clientBossMusicRoomX = BitConverter.ToInt32(packet, 16);
             bossMusicState.clientBossMusicRoomY = BitConverter.ToInt32(packet, 20);
@@ -604,21 +594,20 @@ namespace EtgMultiplayer
                 finally { bossLocalPlayback.EndApply(); }
             }
             bossMusicState.clientBossMusicYieldedToPunchout = false;
-            bossMusicTrack = "";
-            bossMusicPlaying = false;
+            bossMusicPlayback.ClearHostTrack();
             bossMusicOwnerId = 0;
             bossMusicRoomX = bossMusicRoomY = 0;
             bossMusicSequence = 0;
-            bossMusicNextSendAt = 0f;
-            bossMusicStarts = bossMusicStops = 0;
-            bossMusicVictoryEnding = false;
+            bossMusicPlayback.ClearHostCounters();
+            bossMusicStarts = 0;
+            bossMusicPlayback.ClearHostEnding();
             bossMusicDragunTwo = false;
             bossMusicState.clientBossMusicVictoryEnding = false;
             clientBossMusicDragunTwo = false;
             bossMusicAppliedDragunTwo = false;
             bossMusicState.bossMusicAppliedSequence = 0;
             clientBossMusicTrack = "";
-            clientBossMusicPlaying = false;
+            bossMusicPlayback.StopClient();
             bossMusicState.clientBossMusicOwnerId = 0;
             bossMusicState.clientBossMusicAppliedPlaying = false;
             bossMusicState.clientBossMusicAppliedTrack = "";

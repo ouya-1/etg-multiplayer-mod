@@ -117,7 +117,7 @@ namespace EtgMultiplayer
                 if (mySlot > 0) teamOwnSlot = mySlot;
                 if (TeamHostDisconnected())
                 {
-                    if (lobbyHostLostAt < 0f) lobbyHostLostAt = Time.unscaledTime;
+                    if (lobbyHostLostAt < 0f) lobbyMembership.BeginHostLoss(Time.unscaledTime);
                     if (Time.unscaledTime - lobbyHostLostAt >= LobbyReconnectHoldSeconds)
                     {
                         CloseTeamRoom(MenuText("Host connection lost; left the team.",
@@ -125,17 +125,14 @@ namespace EtgMultiplayer
                         return;
                     }
                 }
-                else lobbyHostLostAt = -1f;
+                else lobbyMembership.ClearHostLoss();
             }
             if (hosting && !IsClient)
             {
                 UpdateLobbyHolds();
                 if (lobbyEpoch == 0)
                 {
-                    lobbyEpoch = unchecked((uint)Environment.TickCount);
-                    if (lobbyEpoch == 0 || lobbyEpoch == lobbyRetiredEpoch) lobbyEpoch++;
-                    if (lobbyEpoch == 0) lobbyEpoch = 1;
-                    lobbyRevision = 1;
+                    lobbyMembership.BeginHostEpoch(unchecked((uint)Environment.TickCount), lobbyRetiredEpoch);
                 }
                 byte members = ConnectedLobbyMembers();
                 bool holdChanged = lastPublishedLobbyHoldMask != lobbyHoldMask;
@@ -143,10 +140,10 @@ namespace EtgMultiplayer
                 {
                     if (lobbyMembers != members)
                     {
-                        lobbyMembers = members;
+                        lobbyMembership.ReconcileMembers(members);
                         ResetLobbyReadiness();
                     }
-                    lastPublishedLobbyHoldMask = lobbyHoldMask;
+                    lobbyMembership.PublishHeldSeats(lobbyHoldMask);
                     if (SteamHasLobby && SteamIsHostSide()) SetSteamRoomJoinable(true, "lobby");
                 }
                 if (Time.unscaledTime >= lobbyBroadcastAt) SendLobbyState();
@@ -154,7 +151,7 @@ namespace EtgMultiplayer
             else if (Time.unscaledTime >= lobbyNameAt)
             {
                 SendOwnLobbyName();
-                lobbyNameAt = Time.unscaledTime + 1f;
+                lobbyMembership.TeamNameSent(Time.unscaledTime);
             }
         }
 

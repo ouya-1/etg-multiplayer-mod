@@ -316,16 +316,9 @@ namespace EtgMultiplayer
         private const int GunVisualCacheCapacity = 128;
         private const float GunAtlasRetrySeconds = 1f;
         private const float GunAtlasPositiveRecheckSeconds = 30f;
-        private const float DescriptorRetryMinSeconds = 0.25f;
-        private const float DescriptorRetryMaxSeconds = 4.0f;
-
         private void InvalidateLocalWeaponDescriptorPublication()
         {
-            weaponsState.lastBuiltWeaponDescriptor = null;
-            weaponsState.descriptorResendAt = 0f;
-            weaponsState.weaponDescriptorFailStreak = 0;
-            weaponsState.weaponDescriptorFailSuppressed = 0;
-            weaponsState.weaponDescriptorHadFailure = false;
+            weaponsState.InvalidatePublication();
             weaponsState.lastLocalGunId = NoRemoteGun;
             weaponsState.lastLocalGunCollection = null;
             weaponsState.lastLocalSecondaryPresent = false;
@@ -532,14 +525,8 @@ namespace EtgMultiplayer
                     && secondaryCollectionHash == weaponsState.lastLocalSecondaryCollectionHash
                     && secondaryContentHash == weaponsState.lastLocalSecondaryContentHash
                     && secondaryClipCount == weaponsState.lastLocalSecondaryClipCount
-                    && weaponsState.lastBuiltWeaponDescriptor != null
-                    && weaponsState.lastBuiltWeaponDescriptor.Length == WeaponDescriptorSize
-                    && weaponsState.lastBuiltWeaponDescriptor[7] == WeaponDescriptorKindGun
-                    && weaponsState.lastBuiltWeaponDescriptor[57] == 1
-                    && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 40) == secondaryGunId
-                    && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 44) == secondaryCollectionHash
-                    && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 46) == secondaryContentHash
-                    && weaponsState.lastBuiltWeaponDescriptor[56] == secondaryClipCount))
+                    && weaponsState.PublishedSecondaryMatches(secondaryGunId, secondaryCollectionHash,
+                        secondaryContentHash, secondaryClipCount)))
             {
                 secondaryPresent = false;
                 secondaryInHand = null;
@@ -559,8 +546,7 @@ namespace EtgMultiplayer
                 weaponsState.lastLocalGunId = gunId;
                 weaponsState.lastLocalGunCollection = collection;
                 weaponsState.localGunSwitches++;
-                weaponsState.localEquipmentRevision++;
-                if (weaponsState.localEquipmentRevision == 0) weaponsState.localEquipmentRevision = 1;
+                weaponsState.AdvanceEquipmentRevision();
                 weaponsState.gunSwitchedThisSample = true;
             }
             // lane #217: the native VFXPool calls captured since the previous sample ride the
@@ -591,8 +577,7 @@ namespace EtgMultiplayer
                 weaponsState.localSecondarySwitches++;
                 if (!weaponsState.gunSwitchedThisSample)
                 {
-                    weaponsState.localEquipmentRevision++;
-                    if (weaponsState.localEquipmentRevision == 0) weaponsState.localEquipmentRevision = 1;
+                    weaponsState.AdvanceEquipmentRevision();
                 }
                 secondarySwitchedThisSample = true;
             }
@@ -636,7 +621,7 @@ namespace EtgMultiplayer
             // cannot draw before it arrives, so it must not be left to a slow periodic tick alone.
             bool overrideActive = (phaseFlags & RemoteSecondarySample.PrimaryOverride) == RemoteSecondarySample.PrimaryOverride;
             if (channelReady && primarySampled && secondarySampled
-                && (Time.unscaledTime >= weaponsState.descriptorResendAt || weaponsState.gunSwitchedThisSample || secondarySwitchedThisSample
+                && (weaponsState.DescriptorDue(Time.unscaledTime) || weaponsState.gunSwitchedThisSample || secondarySwitchedThisSample
                     || (secondaryPresent && overrideActive)))
                 SendWeaponDescriptor(BitConverter.ToUInt32(pkt, 28));
 
@@ -727,7 +712,7 @@ namespace EtgMultiplayer
         // and is supporting evidence only.
         private const float SlashLatchSeconds = 0.25f;   // >= HandleSlash's 0.2s window; >= 4 samples at 20Hz
 
-        private const float DescriptorResendSeconds = 2f;
+
 
         private static bool WeaponFooterValid(byte[] data)
         {

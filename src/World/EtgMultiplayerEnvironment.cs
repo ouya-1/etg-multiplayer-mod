@@ -13,6 +13,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
+        private readonly EnvironmentTableReplayCore tableReplay = new EnvironmentTableReplayCore();
 
         private const byte MsgTableFlip = 0x7C;
         private const byte MsgEnvironmentState = 0x7D;
@@ -967,7 +968,7 @@ namespace EtgMultiplayer
                 if (((Vector2)now - flip.Value).sqrMagnitude > 0.03f)
                 {
                     environmentState.tableFlipPositions[flip.Key] = now;
-                    environmentState.tablePushDirty = true;
+                    tableReplay.InvalidatePushSnapshot();
                     environmentState.flipDue.Wake();
                     uint bumped = environmentState.tableRevisions[flip.Key] + 1u;
                     if (bumped == 0) bumped = 1;
@@ -1114,7 +1115,7 @@ namespace EtgMultiplayer
             ClearKickables();
             ClearCrestDoorStates();
             environmentState.tablePushScratch.Clear();
-            environmentState.tablePushReportTimer = environmentState.hostTablePushTimer = 0f;
+            tableReplay.ResetPushClocks();
             environmentState.tableRevisions.Clear();
             environmentState.tableDirections.Clear();
             environmentState.tableFlipPositions.Clear();
@@ -1162,11 +1163,11 @@ namespace EtgMultiplayer
             environmentState.pendingTableFlipRetryAt.Clear();
             environmentState.pendingEnvironmentScratch.Clear();
             environmentState.pendingTableFlipScratch.Clear();
-            environmentState.pendingEnvironmentCursor = environmentState.pendingTableFlipCursor = 0;
+            tableReplay.ResetReplayCursors();
             environmentState.flipDue.Wake();
             environmentState.scannedAudience = 0;
             environmentState.scannedPeerCount = 0;
-            environmentState.tablePushDirty = false;
+            tableReplay.FinishFloorClear();
             environmentState.environmentSweepResetGen++;
             environmentState.environmentFlipBroadcastScratch.Clear();
             environmentState.environmentFlipConvergenceUntil.Clear();

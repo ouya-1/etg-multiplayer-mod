@@ -32,10 +32,49 @@ namespace EtgMultiplayer
 
         private const byte MsgSpiceState = 0xEB;
         private const string GenerationSpiceKey = "P:Spice";
-        private byte spiceStage;
+        private readonly SpiceStageSyncCore spiceStageSync = new SpiceStageSyncCore();
         private byte generationSpiceStage;
-        private uint spiceReportSequence, spiceStateSequence;
-        private float spiceSendTimer;
+
+        private sealed class SpiceStageSyncCore
+        {
+            private byte spiceStage;
+            private uint spiceReportSequence, spiceStateSequence;
+            private float spiceSendTimer;
+
+            public byte Stage { get { return spiceStage; } }
+
+            public uint NextSequence(bool isClient)
+            {
+                return isClient ? ++spiceReportSequence : ++spiceStateSequence;
+            }
+
+            public void RecordHostBroadcast(byte stage)
+            {
+                spiceStage = stage;
+            }
+
+            public void ReceiveHostState(byte slot, uint sequence, byte stage)
+            {
+                if (slot != 0 || unchecked((int)(sequence - spiceStateSequence)) <= 0) return;
+                spiceStateSequence = sequence;
+                spiceStage = stage;
+            }
+
+            public bool IsPublishDue(float dt)
+            {
+                spiceSendTimer -= dt;
+                if (spiceSendTimer > 0f) return false;
+                spiceSendTimer = 0.5f;
+                return true;
+            }
+
+            public void ResetSession()
+            {
+                spiceStage = 0;
+                spiceReportSequence = spiceStateSequence = 0;
+                spiceSendTimer = 0f;
+            }
+        }
 
         private void InstallSpiceHooks(Harmony harmony)
         {
@@ -57,7 +96,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted) return player.spiceCount;
             if (secondary) return 0;
             if (plugin.generationAssemblyOpen) return plugin.generationSpiceStage;
-            if (plugin.IsClient) return plugin.spiceStage;
+            if (plugin.IsClient) return plugin.spiceStageSync.Stage;
             int count = Math.Min(4, GameManager.Instance.PrimaryPlayer.spiceCount);
             foreach (Peer peer in plugin.peers.Values)
                 if (peer.assignedSlot > 0 && peer.lastRx < PeerTimeout && !peer.recoveryRequired)
@@ -93,7 +132,7 @@ namespace EtgMultiplayer
             if (!LocalVitalsReady() || applyingRecovery || clientInventoryPreparation != null || ClientRecoveryBlocked) return;
             byte stage = (byte)(IsClient ? Math.Min(4, GameManager.Instance.PrimaryPlayer.spiceCount)
                 : SpiceLootCount(GameManager.Instance.PrimaryPlayer, false));
-            uint sequence = IsClient ? ++spiceReportSequence : ++spiceStateSequence;
+            uint sequence = spiceStageSync.NextSequence(IsClient);
             byte[] packet = new byte[12];
             new SpiceNative { Value = Magic }.Write32(packet, 0);
             packet[4] = MsgSpiceState;
@@ -102,7 +141,7 @@ namespace EtgMultiplayer
             packet[7] = ProtocolRevision;
             new SpiceNative { Value = sequence }.Write32(packet, 8);
             if (IsClient) SendWorldPacket(packet, manualPeer);
-            else { spiceStage = stage; BroadcastWorldPacket(packet); }
+            else { spiceStageSync.RecordHostBroadcast(stage); BroadcastWorldPacket(packet); }
         }
 
         private void HandleSpiceState(byte[] packet, Peer sender = null)
@@ -110,9 +149,7 @@ namespace EtgMultiplayer
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (IsClient)
             {
-                if (packet[5] != 0 || unchecked((int)(sequence - spiceStateSequence)) <= 0) return;
-                spiceStateSequence = sequence;
-                spiceStage = packet[6];
+                spiceStageSync.ReceiveHostState(packet[5], sequence, packet[6]);
             }
             else
             {
@@ -127,10 +164,7 @@ namespace EtgMultiplayer
         private void TickSpice(float dt)
         {
             if (!sessionStarted) return;
-            spiceSendTimer -= dt;
-            if (spiceSendTimer > 0f) return;
-            spiceSendTimer = 0.5f;
-            PublishSpiceState();
+            if (spiceStageSync.IsPublishDue(dt)) PublishSpiceState();
         }
     }
 }

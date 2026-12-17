@@ -51,8 +51,16 @@ namespace EtgMultiplayer
         private readonly HashSet<Guid> lobbyRemovedIdentities = new HashSet<Guid>();
         private readonly HashSet<string> lobbyRemovedSteamIds = new HashSet<string>();
         private readonly List<string> foyerLobbyEvents = new List<string>();
-        private uint lobbyEpoch, lobbyRevision, lobbyStartId, lobbySeenRevision, lobbyRequestId, lobbyRetiredEpoch;
-        private byte lobbyMembers, lobbyReady, lobbyAcks, lobbyStage, lobbySeconds, lobbyFoyerMask;
+        private readonly FoyerLobbyMembershipCore lobbyMembership = new FoyerLobbyMembershipCore();
+        private uint lobbyEpoch { get { return lobbyMembership.Epoch; } }
+        private uint lobbyRevision { get { return lobbyMembership.Revision; } }
+        private byte lobbyMembers { get { return lobbyMembership.Members; } }
+        private byte lastPublishedLobbyHoldMask { get { return lobbyMembership.PublishedHolds; } }
+        private float lobbyHostLostAt { get { return lobbyMembership.HostLostAt; } }
+        private float lobbyNameAt { get { return lobbyMembership.NextNameAt; } }
+
+        private uint lobbyStartId, lobbySeenRevision, lobbyRequestId, lobbyRetiredEpoch;
+        private byte lobbyReady, lobbyAcks, lobbyStage, lobbySeconds, lobbyFoyerMask;
         // 设计 §5.2：房主可编辑房间规则（首版一条：同角色策略），随快照作为权威状态下发；
         // 默认允许重复角色，与首版原有行为一致。
         private byte lobbyRules = FoyerLobbyRules.DefaultRules;
@@ -73,12 +81,10 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, float> lobbyHolds = new Dictionary<int, float>();
         private byte lobbyHoldMask;
         private byte lobbySteamOriginMask;
-        private byte lastPublishedLobbyHoldMask;
         private readonly byte[] lobbyHoldSeconds = new byte[MaxPeers + 1];
-        private float lobbyHostLostAt = -1f;
         private bool lobbyReadyPending, lobbyReadyDesired, lobbyReturning;
         private bool pendingRuleEditMenu;
-        private float lobbyRequestAt, lobbyBroadcastAt, lobbyPrepareAt, lobbyCountdownAt, lobbyNameAt, lobbyFoyerAt;
+        private float lobbyRequestAt, lobbyBroadcastAt, lobbyPrepareAt, lobbyCountdownAt, lobbyFoyerAt;
         private float lobbyStartDiagnosticAt, lobbyReadyEpochDiagnosticAt, foyerReadyEpochDiagnosticAt,
             lobbyStateEpochDiagnosticAt;
         private readonly Dictionary<int, string> lobbyNames = new Dictionary<int, string>();
@@ -164,11 +170,13 @@ namespace EtgMultiplayer
         private void ResetFoyerLobby()
         {
             ResetFoyerRushEntry();
-            lobbyEpoch = lobbyRevision = lobbyStartId = lobbySeenRevision = 0;
+            lobbyStartId = lobbySeenRevision = 0;
+            lobbyMembership.ClearVersion();
             challengeCommitEpoch = challengeCommitStartId = 0;
             lobbyStartSuppressed = false;
             lobbyStartRefusal = null;
-            lobbyMembers = lobbyReady = lobbyAcks = lobbyStage = lobbyFoyerMask = 0;
+            lobbyReady = lobbyAcks = lobbyStage = lobbyFoyerMask = 0;
+            lobbyMembership.ClearMembers();
             lobbyRules = FoyerLobbyRules.DefaultRules;
             lobbyDifficulty = RunDifficultyRules.CreateNormal();
             lobbyDifficultyKnown = false;
@@ -184,9 +192,9 @@ namespace EtgMultiplayer
             lobbyHolds.Clear();
             lobbyHoldMask = 0;
             lobbySteamOriginMask = 0;
-            lastPublishedLobbyHoldMask = 0;
+            lobbyMembership.ClearPublishedHolds();
             Array.Clear(lobbyHoldSeconds, 0, lobbyHoldSeconds.Length);
-            lobbyHostLostAt = -1f;
+            lobbyMembership.ClearHostLoss();
             foyerLobbyCollapsed = true;
             pendingRuleEditMenu = false;
             teamEntryCommitted = clientTeamEntryGranted = false;
@@ -264,7 +272,7 @@ namespace EtgMultiplayer
             NoteLobbyEvent("P" + (peer.assignedSlot + 1)
                 + MenuText(" lost connection; seat held 30s", " 掉线，保留席位 30 秒"));
             ResetLobbyReadiness();
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             SendLobbyState();
             return true;
         }
@@ -281,7 +289,7 @@ namespace EtgMultiplayer
             lobbyHoldSeconds[slot] = 0;
             NoteLobbyEvent("P" + (slot + 1) + MenuText(" reconnected", " 已重连"));
             ResetLobbyReadiness();
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
         }
 
         // 重连回到原席位：清掉保留标记并立刻下发一份新快照（客户端不必等 0.5s 周期）。
@@ -309,12 +317,12 @@ namespace EtgMultiplayer
             }
             RemoveRemotePlayer(slot);
             lobbyNames.Remove(slot);
-            lobbyMembers &= (byte)~(1 << slot);
+            lobbyMembership.ReleaseExpiredSeat(slot);
             lobbyFoyerMask &= (byte)~(1 << slot);
             NoteLobbyEvent("P" + (slot + 1)
                 + MenuText(" reconnect window expired", " 重连保留超时，已离开"));
             ResetLobbyReadiness();
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             SendLobbyState();
         }
 
@@ -358,7 +366,7 @@ namespace EtgMultiplayer
             RemovePeerAndRetire(handle);
             DropConnection(handle, member, "removed");
             ReleaseDepartedSeat(member, "lobby-removed");
-            lobbyMembers = ConnectedLobbyMembers();
+            lobbyMembership.ReconcileMembers(ConnectedLobbyMembers());
             lobbyFoyerMask &= lobbyMembers;
             SendLobbyState();
         }
@@ -374,7 +382,7 @@ namespace EtgMultiplayer
             ResetFoyerRushEntry();
             lobbyReady = lobbyAcks = lobbyStage = 0;
             lobbyReadyPending = false;
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             lobbyBroadcastAt = 0f;
             Array.Clear(lobbyAcknowledgedRequests, 0, lobbyAcknowledgedRequests.Length);
         }
@@ -575,7 +583,7 @@ namespace EtgMultiplayer
                 if (lobbyStage != 0) CancelLobbyStart();
                 if (desired) lobbyReady |= 1;
                 else lobbyReady &= 0xFE;
-                lobbyRevision++;
+                lobbyMembership.AdvanceRevision();
                 SendLobbyState();
             }
         }
@@ -625,7 +633,7 @@ namespace EtgMultiplayer
             if (packet[6] == 1) lobbyReady |= bit;
             else lobbyReady &= (byte)~bit;
             lobbyAcknowledgedRequests[peer.assignedSlot] = request;
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             SendLobbyState();
         }
 
@@ -642,7 +650,7 @@ namespace EtgMultiplayer
             if (name.Length > 0 && (!lobbyNames.TryGetValue(peer.assignedSlot, out old) || old != name))
             {
                 lobbyNames[peer.assignedSlot] = name;
-                lobbyRevision++;
+                lobbyMembership.AdvanceRevision();
                 SendLobbyState();
             }
         }
@@ -690,7 +698,7 @@ namespace EtgMultiplayer
             byte bit = (byte)(1 << peer.assignedSlot);
             if ((lobbyMembers & bit) == 0 || (lobbyFoyerMask & bit) != 0) return;
             lobbyFoyerMask |= bit;
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             SendLobbyState();
             SendFoyerShortcutStateToPeer(peer);
         }
@@ -724,9 +732,9 @@ namespace EtgMultiplayer
             lobbyDifficulty = difficulty;
             lobbyDifficultyKnown = true;
             lobbyConfigRevision = nextConfigRevision;
-            lobbyEpoch = epoch;
+            lobbyMembership.AcceptHostEpoch(epoch);
             lobbySeenRevision = revision;
-            lobbyMembers = packet[6];
+            lobbyMembership.ReconcileMembers(packet[6]);
             lobbyReady = packet[16];
             lobbyStage = packet[17];
             lobbySeconds = packet[18];
@@ -809,7 +817,7 @@ namespace EtgMultiplayer
             if (lobbyStage == 0) return;
             ResetFoyerRushEntry();
             lobbyStage = lobbyAcks = 0;
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             if (SteamHasLobby) SetSteamRoomJoinable(true, "lobby");
             NoteLobbyEvent(MenuText("Depart cancelled", "出发已取消"));
             SendLobbyState();
@@ -1008,7 +1016,7 @@ namespace EtgMultiplayer
             lobbyStartId++;
             if (lobbyStartId == 0) lobbyStartId++;
             lobbyPrepareAt = Time.unscaledTime;
-            lobbyRevision++;
+            lobbyMembership.AdvanceRevision();
             NoteLobbyEvent(MenuText("Depart requested", "已发起出发"));
             SendLobbyState();
         }
@@ -1093,10 +1101,7 @@ namespace EtgMultiplayer
                 UpdateLobbyHolds();
                 if (lobbyEpoch == 0)
                 {
-                    lobbyEpoch = unchecked((uint)Environment.TickCount);
-                    if (lobbyEpoch == 0 || lobbyEpoch == lobbyRetiredEpoch) lobbyEpoch++;
-                    if (lobbyEpoch == 0) lobbyEpoch = 1;
-                    lobbyRevision = 1;
+                    lobbyMembership.BeginHostEpoch(unchecked((uint)Environment.TickCount), lobbyRetiredEpoch);
                     lobbyFoyerMask = 1;
                 }
                 // The epoch may already exist from the main-menu team room.
@@ -1105,7 +1110,7 @@ namespace EtgMultiplayer
                 if (members != lobbyMembers)
                 {
                     NoteMemberMaskChange(lobbyMembers, members);
-                    lobbyMembers = members;
+                    lobbyMembership.ReconcileMembers(members);
                     lobbyFoyerMask &= members;
                     ResetLobbyReadiness();
                 }
@@ -1126,7 +1131,7 @@ namespace EtgMultiplayer
                     if ((conflicts & lobbyReady) != 0)
                     {
                         lobbyReady &= (byte)~conflicts;
-                        lobbyRevision++;
+                        lobbyMembership.AdvanceRevision();
                         lobbyBroadcastAt = 0f;
                     }
                 }
@@ -1151,14 +1156,14 @@ namespace EtgMultiplayer
                 if (lobbyReady != assembled)
                 {
                     lobbyReady = assembled;
-                    lobbyRevision++;
+                    lobbyMembership.AdvanceRevision();
                     lobbyBroadcastAt = 0f;
                 }
                 if (lobbyReturning && (lobbyFoyerMask & members) == members
                     && (!SteamHasLobby || SetSteamRoomJoinable(true, "lobby")))
                 {
                     lobbyReturning = false;
-                    lobbyRevision++;
+                    lobbyMembership.AdvanceRevision();
                 }
                 if (lobbyStage != 0 && ((lobbyReady & members) != members || !LocalFoyerReady()
                     || !LobbyAdmissionsClear() || !LobbyCharactersKnown()
@@ -1177,7 +1182,7 @@ namespace EtgMultiplayer
                     {
                         lobbyStage = 2;
                         lobbyCountdownAt = Time.unscaledTime + 3f;
-                        lobbyRevision++;
+                        lobbyMembership.AdvanceRevision();
                         SendLobbyState();
                     }
                 }
@@ -1206,22 +1211,22 @@ namespace EtgMultiplayer
             {
                 if (link == LinkState.Connecting)
                 {
-                    if (lobbyHostLostAt < 0f) lobbyHostLostAt = Time.unscaledTime;
+                    if (lobbyHostLostAt < 0f) lobbyMembership.BeginHostLoss(Time.unscaledTime);
                     else if (Time.unscaledTime - lobbyHostLostAt > LobbyReconnectHoldSeconds)
                     {
-                        lobbyHostLostAt = -1f;
+                        lobbyMembership.ClearHostLoss();
                         connectionState.SetLinkError(MenuText("Host connection lost; leaving the room.",
                             "房主连接中断，已离开房间。"));
                         LeaveMultiplayerToMainMenu();
                         return;
                     }
                 }
-                else lobbyHostLostAt = -1f;
+                else lobbyMembership.ClearHostLoss();
             }
             if (IsClient && Time.unscaledTime >= lobbyNameAt)
             {
                 SendOwnLobbyName();
-                lobbyNameAt = Time.unscaledTime + 2f;
+                lobbyMembership.FoyerNameSent(Time.unscaledTime);
             }
             if (IsClient && Time.unscaledTime >= lobbyFoyerAt)
             {

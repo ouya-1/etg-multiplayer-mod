@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -12,31 +11,6 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        [StructLayout(LayoutKind.Explicit)]
-        private struct GunSoulRecoveryBytes
-        {
-            [FieldOffset(0)] public uint U;
-            [FieldOffset(0)] public short S;
-            [FieldOffset(0)] private byte b0;
-            [FieldOffset(1)] private byte b1;
-            [FieldOffset(2)] private byte b2;
-            [FieldOffset(3)] private byte b3;
-
-            public void Write4(byte[] buffer, int offset)
-            {
-                buffer[offset] = b0;
-                buffer[offset + 1] = b1;
-                buffer[offset + 2] = b2;
-                buffer[offset + 3] = b3;
-            }
-
-            public void Write2(byte[] buffer, int offset)
-            {
-                buffer[offset] = b0;
-                buffer[offset + 1] = b1;
-            }
-        }
-
         private static readonly FieldInfo GunSoulPilePickedUp = AccessTools.Field(typeof(PileOfDarkSoulsPickup), "m_pickedUp");
         private static readonly FieldInfo GunSoulBonfiredRooms = AccessTools.Field(typeof(ExtraLifeItem), "s_bonfiredRooms");
         private int nextGunSoulPileRecoveryId;
@@ -240,14 +214,14 @@ namespace EtgMultiplayer
                 waiting = (localDowned || player.healthHaver.IsDead) && localGunSoulWaiting,
                 pendingCursedMaximum = localGunSoulCursedMaximum,
                 hollow = player.IsDarkSoulsHollow, cursedMaximum = player.healthHaver.CursedMaximum,
-                bonfireSequence = localBonfireSequence, bonfirePending = pendingGunSoulBonfire != null,
+                bonfireSequence = bonfireRecovery.Sequence, bonfirePending = bonfireRecovery.HasPending,
                 personalSequence = personalSequence
             };
             PendingGunSoulRecoveryWorld pending = CurrentGunSoulRecoveryWorld();
             FloorScenes scenes = CurrentRecoveryScenes();
             HashSet<int> livePiles = new HashSet<int>();
             bool mayHavePiles = player.IsDarkSoulsHollow || localGunSoulWaiting || pending != null
-                || localBonfireSequence > 0 || gunSoulCompletedSequence > 0
+                || bonfireRecovery.Sequence > 0 || gunSoulCompletedSequence > 0
                 || PlayerHasDarkSoulsExtraLife(player);
             if (mayHavePiles)
             {
@@ -297,11 +271,9 @@ namespace EtgMultiplayer
                 IntVector2 lastRoom = ExtraLifeItem.LastActivatedBonfire.transform.position.GetAbsoluteRoom().area.basePosition;
                 saved.lastBonfire = saved.bonfires.FindIndex(fire => fire.room == lastRoom);
             }
-            if (pending != null && pending.lastBonfire != null && pending.bonfireSequence == localBonfireSequence)
+            if (pending != null && pending.lastBonfire != null && pending.bonfireSequence == bonfireRecovery.Sequence)
                 saved.lastBonfire = saved.bonfires.FindIndex(fire => fire.room == pending.lastBonfire.room);
-            if (pendingGunSoulBonfire != null)
-                saved.pendingBonfireRoom = new IntVector2(BitConverter.ToInt16(pendingGunSoulBonfire, 12),
-                    BitConverter.ToInt16(pendingGunSoulBonfire, 14));
+            bonfireRecovery.CapturePendingRoom(saved);
             return saved;
         }
 
@@ -396,7 +368,7 @@ namespace EtgMultiplayer
         private void RestoreGunSoulRecoveryPlayer(PlayerController player, GunSoulRecovery saved)
         {
             if (saved == null) return;
-            localGunSoulCursedMaximum = saved.pendingCursedMaximum;
+            bonfireRecovery.RememberCursedMaximum(saved.pendingCursedMaximum);
             player.healthHaver.CursedMaximum = saved.cursedMaximum;
         }
 
@@ -549,22 +521,7 @@ namespace EtgMultiplayer
                 GunSoulRecoveryPile binding = pile.GetComponent<GunSoulRecoveryPile>();
                 if (binding != null) pending.piles.RemoveAll(contents => contents.id == binding.id);
             }
-            if (unchecked((int)(saved.bonfireSequence - localBonfireSequence)) >= 0)
-            {
-                localBonfireSequence = saved.bonfireSequence;
-                pendingGunSoulBonfire = null;
-                if (saved.bonfirePending)
-                {
-                    byte[] packet = new byte[16];
-                    new GunSoulRecoveryBytes { U = Magic }.Write4(packet, 0);
-                    packet[4] = GunSoulResetWire.BonfireMessage; packet[7] = ProtocolRevision;
-                    new GunSoulRecoveryBytes { U = saved.bonfireSequence }.Write4(packet, 8);
-                    new GunSoulRecoveryBytes { S = (short)saved.pendingBonfireRoom.x }.Write2(packet, 12);
-                    new GunSoulRecoveryBytes { S = (short)saved.pendingBonfireRoom.y }.Write2(packet, 14);
-                    pendingGunSoulBonfire = packet;
-                    gunSoulBonfireSendAt = 0f;
-                }
-            }
+            bonfireRecovery.RestoreNotification(saved);
             pendingGunSoulRecoveryWorld = pending;
         }
 
@@ -655,10 +612,10 @@ namespace EtgMultiplayer
                 if (pending.lastBonfire != null)
                 {
                     GameObject last;
-                    if (localBonfireSequence != pending.bonfireSequence) pending.lastBonfire = null;
+                    if (bonfireRecovery.Sequence != pending.bonfireSequence) pending.lastBonfire = null;
                     else if (fires.TryGetValue(pending.lastBonfire.room, out last))
                     {
-                        ExtraLifeItem.LastActivatedBonfire = observedGunSoulBonfire = last;
+                        bonfireRecovery.RestoreObservation(last);
                         pending.lastBonfire = null;
                     }
                 }

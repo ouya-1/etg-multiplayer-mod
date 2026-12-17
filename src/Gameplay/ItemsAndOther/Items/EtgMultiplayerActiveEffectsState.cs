@@ -15,7 +15,9 @@ namespace EtgMultiplayer
             new Dictionary<CheeseWheelItem, uint>();
         internal readonly List<int> cheeseEatSlotScratch = new List<int>();
         internal float hostCheeseLastEatAudioAt;
-        internal int activeItemRetryCursor, activeItemResendCursor;
+        internal int activeItemRetryCursor;
+        internal readonly ActiveItemResendTraceCore activeItemResendTrace = new ActiveItemResendTraceCore();
+        internal int activeItemResendCursor { get { return activeItemResendTrace.Cursor; } }
         internal readonly EtgMultiplayerPlugin.ActiveItemAnswer.ResendBudget activeItemResendsLeft = new EtgMultiplayerPlugin.ActiveItemAnswer.ResendBudget();
         internal readonly List<KeyValuePair<uint, EtgMultiplayerPlugin.ActiveItemAnswer>> activeItemResendScratch =
             new List<KeyValuePair<uint, EtgMultiplayerPlugin.ActiveItemAnswer>>(EtgMultiplayerPlugin.ActiveItemAnswerCapacityPerSlot * 4);
@@ -42,8 +44,8 @@ namespace EtgMultiplayer
         // A consumer slot whose bound connection is a *different* process now must not receive an old
         // result, and a process that is not the bound consumer must not confirm one.
         internal long activeItemAnswerStaleIdentity, activeItemPresentationFailed;
-        internal string activeItemUseLastReplay = "none";
-        internal string activeItemUseLastUnknown = "none";
+        internal string activeItemUseLastReplay { get { return activeItemResendTrace.LastReplay; } }
+        internal string activeItemUseLastUnknown { get { return activeItemResendTrace.LastUnknown; } }
         internal long activeItemStrikeSuppressed, activeItemPresentationPlayed, activeItemUseAbandoned;
         internal long activeItemGoopCircleAccepted, activeItemGoopLineAccepted, activeItemStrikeAccepted;
         internal long activeItemRadialControlAccepted, activeItemRadialControlTargets;
@@ -277,7 +279,8 @@ namespace EtgMultiplayer
         internal readonly Dictionary<int, EtgMultiplayerPlugin.ActiveItemShieldWindow> activeItemShieldUntil =
             new Dictionary<int, EtgMultiplayerPlugin.ActiveItemShieldWindow>();
         internal readonly List<uint> activeItemShieldRemovals = new List<uint>();
-        internal string activeItemUseLast = "none", activeItemUseLastReject = "none";
+        internal string activeItemUseLast = "none";
+        internal string activeItemUseLastReject { get { return activeItemResendTrace.LastReject; } }
         // The host's accepted point, kept on every peer so the fixtures can read where the effect was
         // announced without re-deriving it.
         internal string activeItemUseLastAccepted = "none";

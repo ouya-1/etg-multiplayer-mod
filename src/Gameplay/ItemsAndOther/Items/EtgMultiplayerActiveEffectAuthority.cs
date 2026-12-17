@@ -253,8 +253,8 @@ namespace EtgMultiplayer
                     activeEffectsState.activeItemResendScratch.Add(pair);
             for (int left = activeEffectsState.activeItemResendScratch.Count; left > 0 && activeEffectsState.activeItemResendsLeft.HasRoom; left--)
             {
-                if (activeEffectsState.activeItemResendCursor >= activeEffectsState.activeItemResendScratch.Count) activeEffectsState.activeItemResendCursor = 0;
-                KeyValuePair<uint, ActiveItemAnswer> pair = activeEffectsState.activeItemResendScratch[activeEffectsState.activeItemResendCursor];
+                int index = activeEffectsState.activeItemResendTrace.ResendIndex(activeEffectsState.activeItemResendScratch.Count);
+                KeyValuePair<uint, ActiveItemAnswer> pair = activeEffectsState.activeItemResendScratch[index];
                 ActiveItemAnswer entry = pair.Value;
                 if (!entry.confirmed && entry.packet != null && now >= entry.nextResendAt)
                 {
@@ -267,7 +267,7 @@ namespace EtgMultiplayer
                     if (!delivery.complete) break;
                     entry.nextResendAt = now + ActiveItemAnswerResendInterval;
                 }
-                activeEffectsState.activeItemResendCursor++;
+                activeEffectsState.activeItemResendTrace.AdvancePastAnswer();
             }
             activeEffectsState.activeItemResendScratch.Clear();
         }
@@ -343,7 +343,7 @@ namespace EtgMultiplayer
                 {
                     activeEffectsState.activeItemUseUnprovenReplay++;
                     activeEffectsState.activeItemUseIndeterminate++;
-                    activeEffectsState.activeItemUseLastReplay = "indeterminate ordinal=" + ordinal + " slot=" + entry.ownerSlot;
+                    activeEffectsState.activeItemResendTrace.RecordIndeterminateReplay(ordinal, entry.ownerSlot);
                     LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
                         + entry.ownerSlot + " is answered as indeterminate");
                 }
@@ -351,9 +351,8 @@ namespace EtgMultiplayer
                 {
                     activeEffectsState.activeItemUseDuplicates++;
                     activeEffectsState.activeItemUseReplays++;
-                    activeEffectsState.activeItemUseLastReplay = "ordinal=" + ordinal + " slot=" + entry.ownerSlot
-                        + " result=" + entry.result + " reason=" + entry.reason
-                        + " item=" + entry.itemId + " profile=" + entry.profile;
+                    activeEffectsState.activeItemResendTrace.RecordReplay(ordinal, entry.ownerSlot, entry.result,
+                        entry.reason, entry.itemId, entry.profile);
                     LogBoth("Active-item retransmission replayed from the recorded answer: "
                         + activeEffectsState.activeItemUseLastReplay);
                 }
@@ -592,8 +591,7 @@ namespace EtgMultiplayer
                     // result of something it never asked for.  It is deferred instead, so the initiator's
                     // legal pending keeps retrying its own unchanged request and converges on the record.
                     activeEffectsState.activeItemUseConflicts++;
-                    activeEffectsState.activeItemUseLastReplay = "conflict ordinal=" + ordinal + " slot="
-                        + connection.assignedSlot;
+                    activeEffectsState.activeItemResendTrace.RecordConflict(ordinal, connection.assignedSlot);
                     LogBoth("Active-item ordinal " + ordinal + " on slot " + connection.assignedSlot
                         + " contradicts the recorded activation; deferred instead of answered");
                     AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
@@ -608,7 +606,7 @@ namespace EtgMultiplayer
                     || ActiveEffectRetirementRules.IsMarked(activeEffectsState.activeItemRetiredBits[connection.assignedSlot], watermark - ordinal)))
             {
                 activeEffectsState.activeItemUseUnprovenReplay++;
-                activeEffectsState.activeItemUseLastReplay = "unproven ordinal=" + ordinal + " slot=" + connection.assignedSlot;
+                activeEffectsState.activeItemResendTrace.RecordUnprovenReplay(ordinal, connection.assignedSlot);
                 LogBoth("Active-item retransmission of ordinal " + ordinal + " on slot "
                     + connection.assignedSlot + " is retired or outside the retirement window with no recorded outcome;"
                     + " it is neither executed nor answered as executed");
@@ -621,8 +619,7 @@ namespace EtgMultiplayer
             if (!EnsureActiveItemAnswerRoom(connection.incarnationId, answers))
             {
                 activeEffectsState.activeItemUseDeferred++;
-                activeEffectsState.activeItemUseLastReplay = "deferred-full ordinal=" + ordinal + " slot="
-                    + connection.assignedSlot;
+                activeEffectsState.activeItemResendTrace.RecordDeferredFull(ordinal, connection.assignedSlot);
                 LogBoth("Active-item activation deferred: the answer record of slot "
                     + connection.assignedSlot + " is full of unconfirmed results");
                 AnswerActiveItemDeferred(connection, itemId, ordinal, profile, point);
@@ -921,8 +918,7 @@ namespace EtgMultiplayer
         {
             activeEffectsState.activeItemUseUnknown++;
             activeEffectsState.activeItemUseIndeterminate++;
-            activeEffectsState.activeItemUseLastUnknown = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
-                + " slot=" + connection.assignedSlot + " " + detail;
+            activeEffectsState.activeItemResendTrace.RecordUnknown(profile, itemId, ordinal, connection.assignedSlot, detail);
             if (profile == ActiveProfileGoopLine)
                 RememberActiveItemAnswer(connection.assignedSlot, connection.incarnationId, itemId, ordinal,
                     profile, requestFlags, point, point, ActiveItemResultExecuted, ActiveItemReasonNone, true, profileDetail);
@@ -970,8 +966,7 @@ namespace EtgMultiplayer
         private void RejectActiveItemUse(Peer connection, int itemId, uint ordinal, byte profile, byte flags,
             Vector2 requestPoint, byte reason, string detail, byte profileDetail = 0)
         {
-            activeEffectsState.activeItemUseLastReject = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
-                + " reason=" + reason + " [" + detail + "]";
+            activeEffectsState.activeItemResendTrace.RecordReject(profile, itemId, ordinal, reason, detail);
             LogBoth("Active-item use rejected: " + activeEffectsState.activeItemUseLastReject);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
                 flags, requestPoint, profileDetail, requestPoint, ActiveItemResultRejected, reason);

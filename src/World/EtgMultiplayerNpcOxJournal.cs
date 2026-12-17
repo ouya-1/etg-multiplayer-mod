@@ -10,8 +10,8 @@ namespace EtgMultiplayer
         private NpcOxProgress CaptureNpcOxProgress()
         {
             RefreshNpcOxProgress();
-            ObserveNpcOxSourceLoss();
-            return npcOxLocal.Copy();
+            npcOxRecovery.ObserveSourceLoss(npcOxSourcesTail);
+            return npcOxRecovery.Capture();
         }
 
         private static void WriteNpcOxProgress(BinaryWriter writer, NpcOxProgress progress)
@@ -36,53 +36,34 @@ namespace EtgMultiplayer
         private void PrepareNpcOxRecovery(ClientRecoveryJournal journal)
         {
             if (journal.ox == null) return;
-            ApplyNpcOxPersonalProgress(journal.ox);
+            ApplyNpcOxPersonalProgress(journal.ox.Stage, journal.ox.Flags);
             if (journal.floor != myFloor) return;
-            byte requested = npcOxLocal == null ? (byte)0 : npcOxLocal.Requested;
-            npcOxLocal = journal.ox.Copy();
-            if ((requested | npcOxLocal.Requested) != npcOxLocal.Requested)
-            {
-                npcOxLocal.Requested |= requested;
-                npcOxLocal.Revision++;
-            }
-            npcOxAwaitingSnapshot = true;
-            if (GameStatsManager.Instance.CurrentRobotArmFloor < npcOxLocal.Stage)
-            {
-                npcOxLocal.Flags |= NpcOxSourceWire.Completed;
-                npcOxLocal.Taken = 3;
-            }
+            npcOxRecovery.PrepareSameFloor(journal.ox);
             RefreshNpcOxProgress();
         }
 
-        private static void ApplyNpcOxPersonalProgress(NpcOxProgress progress)
+        private static void ApplyNpcOxPersonalProgress(byte stage, byte flags)
         {
             GameStatsManager stats = GameStatsManager.Instance;
-            stats.CurrentRobotArmFloor = Mathf.Min(Mathf.Clamp(stats.CurrentRobotArmFloor, 0, 5), progress.Stage);
-            if ((progress.Flags & NpcOxSourceWire.Seen) != 0) stats.m_flags.Add(GungeonFlags.META_SHOP_EVER_SEEN_ROBOT_ARM);
-            if ((progress.Flags & NpcOxSourceWire.Delivered) != 0) stats.m_flags.Add(GungeonFlags.META_SHOP_DELIVERED_ROBOT_ARM);
-            if ((progress.Flags & NpcOxSourceWire.Rewarded) != 0) stats.m_flags.Add(GungeonFlags.META_SHOP_RECEIVED_ROBOT_ARM_REWARD);
+            stats.CurrentRobotArmFloor = Mathf.Min(Mathf.Clamp(stats.CurrentRobotArmFloor, 0, 5), stage);
+            if ((flags & NpcOxSourceWire.Seen) != 0) stats.m_flags.Add(GungeonFlags.META_SHOP_EVER_SEEN_ROBOT_ARM);
+            if ((flags & NpcOxSourceWire.Delivered) != 0) stats.m_flags.Add(GungeonFlags.META_SHOP_DELIVERED_ROBOT_ARM);
+            if ((flags & NpcOxSourceWire.Rewarded) != 0) stats.m_flags.Add(GungeonFlags.META_SHOP_RECEIVED_ROBOT_ARM_REWARD);
         }
 
         private void RestoreNpcOxSources(ClientJournalRestore restore)
         {
             if (restore.snapshot.ox != null) PrepareNpcOxRecovery(restore.snapshot);
             else RefreshNpcOxProgress();
-            byte held = CaptureNpcOxItems(restore.player);
-            byte taken = (byte)(npcOxLocal.Taken | ((held & NpcOxArmHeld) != 0 ? 1 : 0)
-                | ((held & NpcOxBalloonsHeld) != 0 ? 2 : 0));
-            if (taken != npcOxLocal.Taken)
-            {
-                npcOxLocal.Taken = taken;
-                npcOxLocal.Revision++;
-            }
+            npcOxRecovery.RestoreHeldItems(CaptureNpcOxItems(restore.player));
             RetireNpcOxTakenSources();
-            npcOxSendTimer = 0f;
+            npcOxRecovery.ScheduleReport();
         }
 
         private void RetireNpcOxTakenSources()
         {
             FloorScenes scenes = CurrentRecoveryScenes();
-            if ((npcOxLocal.Flags & (NpcOxSourceWire.Completed | NpcOxSourceWire.Delivered | NpcOxSourceWire.Rewarded)) != 0)
+            if ((npcOxRecovery.Flags & (NpcOxSourceWire.Completed | NpcOxSourceWire.Delivered | NpcOxSourceWire.Rewarded)) != 0)
             {
                 PlayerController player = GameManager.Instance.PrimaryPlayer;
                 if (player != null)
@@ -99,7 +80,7 @@ namespace EtgMultiplayer
             foreach (PickupObject item in Resources.FindObjectsOfTypeAll<PickupObject>())
             {
                 byte bit = item is RobotArmItem ? (byte)1 : item is RobotArmBalloonsItem ? (byte)2 : (byte)0;
-                if ((npcOxLocal.Taken & bit) == 0 || held.Contains(item)
+                if ((npcOxRecovery.Taken & bit) == 0 || held.Contains(item)
                     || !item.gameObject.scene.IsValid() || !scenes.Contains(item.gameObject)) continue;
                 if (item is RobotArmItem) ((RobotArmItem)item).GetRidOfMinimapIcon();
                 else ((RobotArmBalloonsItem)item).GetRidOfMinimapIcon();
@@ -108,7 +89,7 @@ namespace EtgMultiplayer
             }
             foreach (BasicInteractItemGiver giver in Resources.FindObjectsOfTypeAll<BasicInteractItemGiver>())
             {
-                if ((npcOxLocal.Taken & 1) == 0 || giver.pickupIdToGive != GlobalItemIds.RobotArm
+                if ((npcOxRecovery.Taken & 1) == 0 || giver.pickupIdToGive != GlobalItemIds.RobotArm
                     || !giver.gameObject.scene.IsValid() || !scenes.Contains(giver.gameObject)) continue;
                 NpcGiverPicked.SetValue(giver, true);
                 RoomHandler room = NpcGiverRoom.GetValue(giver) as RoomHandler;

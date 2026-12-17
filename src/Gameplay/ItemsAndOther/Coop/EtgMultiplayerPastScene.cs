@@ -930,14 +930,7 @@ namespace EtgMultiplayer
                 // #12/#13: Stop boss music loop (e.g. Play_MUS_Lich_Transition_01) when
                 // TimeTube credits begin so the ending anthem plays cleanly without being
                 // overwritten, and arm a settlement watchdog for Double Lich / Lich endings.
-                if (plugin.bossMusicPlaying)
-                {
-                    plugin.bossMusicPlaying = false;
-                    plugin.bossMusicTrack = "";
-                    plugin.bossMusicVictoryEnding = true;
-                    plugin.bossMusicStops++;
-                    plugin.bossMusicNextSendAt = 0f;
-                }
+                plugin.bossMusicPlayback.StopHostForCredits();
                 if (!plugin.hostEndingWatchdogActive)
                 {
                     plugin.hostEndingWatchdogActive = true;
@@ -2518,7 +2511,7 @@ namespace EtgMultiplayer
             if (nowTimeTubing && !clientEndingAnthemPlayed)
             {
                 clientEndingAnthemPlayed = true;
-                clientBossMusicPlaying = false;
+                bossMusicPlayback.StopClient();
                 try
                 {
                     if (GameManager.HasInstance)

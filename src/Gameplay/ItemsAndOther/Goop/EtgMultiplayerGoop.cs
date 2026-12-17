@@ -557,7 +557,7 @@ namespace EtgMultiplayer
             goopState.goopSequence = goopState.appliedGoopSequence = hostGoopBaselineId = 0;
             goopBaselineAppliedReceipt = null;
             goopState.hasAppliedGoopSequence = false;
-            goopState.goopRepairResidualPending = false;
+            goopState.Repair.DiscardResidual();
         }
 
         private void ClearGoopState()
@@ -566,7 +566,7 @@ namespace EtgMultiplayer
             goopState.goopOpsAreaOutOfRangeLogs = 0;
             ClearPendingGoopBaselineRefusal();
             ResetGoopFloods();
-            goopState.goopTransformBaselineCut = null;
+            goopState.Repair.ClearTransformCut();
             goopState.goopCellBurns.Clear();
             goopState.goopRestoredBurns.Clear();
             goopState.goopRestoredBurnId = 0u;
@@ -586,7 +586,7 @@ namespace EtgMultiplayer
             {
                 if (sessionStarted && myFloor > 0)
                 {
-                    goopState.goopRepairResidualPending = true;
+                    goopState.Repair.PreserveResidual();
                     goopState.goopRepairResidualUnresolved = (int)residualUnresolved;
                     goopState.goopRepairResidualCut = GoopCut();
                     goopState.goopRepairResidualExpected = goopState.goopNextExpectedOpId;
@@ -662,9 +662,7 @@ namespace EtgMultiplayer
             goopState.goopDeferredPrompt = false;
             goopState.ResetRepairSignature();
             goopState.goopBaselineProactiveAt = -1000f;
-            goopState.goopWatermarkThrough = 0;
-            goopState.goopWatermarkAt = 0f;
-            goopState.goopWatermarkPacket = null;
+            goopState.Repair.ResetWatermark();
             goopState.goopDeferredLiveFrom = 0;
             goopState.goopClock.Reset();
             goopState.goopSelfTestFrame = 0;
@@ -687,25 +685,15 @@ namespace EtgMultiplayer
             // with it.
             goopState.goopUnresolvedOpIds.Clear();
             goopState.goopUnresolvedAsks.Clear();
-            goopState.goopUnresolvedDropped = 0;
-            goopState.goopRepairPending = false;
-            goopState.goopBaselineTailPending = false;
-            goopState.goopRepairNextAt = 0f;
-            goopState.goopRepairNoProgress = 0;
-            goopState.goopRepairSnapshotWait = 0;
+            goopState.Repair.ResetFloorRepair();
             goopState.goopRepairStalls = 0;
-            goopState.goopRepairLastCut = 0u;
-            goopState.goopRepairStallAt = -1f;
-            goopState.goopRepairStallLogged = false;
-            goopState.goopRepairWaitLogged = false;
-            goopState.goopRepairReason = "";
+            goopState.Repair.ResetStallHistory();
             // P0-1: the baseline-request throttle is per floor/generation, like the rest.
             goopState.ResetForFloor();
             // D2: the table need is per floor too; the shape-reject baseline is re-read so a
             // counter that did not move on this floor cannot arm the ask.
             goopState.goopDefinitionTableNeed = false;
-            goopState.goopDefinitionNeedAt = -1000f;
-            goopState.goopDefinitionShapeSeen = goopBaselineShapeRejects;
+            goopState.Repair.ResetDefinitions(goopBaselineShapeRejects);
             goopState.goopDefinitions.Clear();
             goopState.goopReceivedDefinitionKeys.Clear();
             goopState.goopRegisteredDefinitionKeys.Clear();
@@ -720,7 +708,7 @@ namespace EtgMultiplayer
             goopState.goopPendingLogLines.Clear();
             goopState.goopProactiveCutPending = false;
             goopState.goopCutCollecting = false;
-            goopState.goopRequestedFloor = -1;
+            goopState.Repair.ResetFloorRequest();
             // P2-3 (M11): the baseline assembly/install queue is floor state too.
             ClearGoopBaselineFloorState();
             ClearFriendlyGoopFloorState();
@@ -767,7 +755,7 @@ namespace EtgMultiplayer
                 + ":fbt" + goopState.goopFreshBaselineThrottled
                 + ":brs" + goopState.goopBaselineRequestsSuppressed
                 + ":gap" + goopState.goopGapDetected + ":rr" + goopState.goopReplayRequests + ":ru" + goopState.goopUnresolvedOpIds.Count
-                + ":rd" + goopState.goopUnresolvedDropped
+                + ":rd" + goopState.Repair.Dropped
                 // #253 D1/D2/D3: repair progress, per-id ask cap, in-flight suppression, residual
                 // and the definition-table need counters (:exp keeps its old meaning = marker
                 // receipts; :expi is the distinct-id count).

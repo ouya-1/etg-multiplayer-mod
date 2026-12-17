@@ -631,11 +631,9 @@ namespace EtgMultiplayer
             sourceClockNetGaps = sourceClockSourceStalls = sourceClockAnomalies = 0;
             sourceClockRelocations = 0;
             sourceClockDiagnostics.Reset();
-            projectilesState.projectileCreateTombstoneSkips = 0;
-            projectilesState.projectileUnknownRemovals = 0;
+            projectilesState.ResetRemovalEvents();
             projectilesState.projectileLateCreateAttempted = 0;
-            projectilesState.projectileLateCreateRecovered = 0;
-            projectilesState.projectileLateCreateExpired = 0;
+            projectilesState.ResetLateCreateEvents();
             projectilesState.enemyBulletTemplates.Clear();
             projectilesState.enemyBulletTemplateUse.Clear();
             projectilesState.scratchReferencedResources.Clear();
@@ -648,12 +646,12 @@ namespace EtgMultiplayer
             descriptorCatalogFingerprint = 0u;
             catalogAssembly = null;
             projectilesState.ownerResourceKeys.Clear();
-            projectilesState.ownerResourceIndexSize = 0;
+            projectilesState.ResetOwnerIndex();
             projectilesState.trapBulletTemplates.Clear();
             projectilesState.trapBulletKinds.Clear();
             projectilesState.trapBulletIndexEntries = 0;
             projectilesState.trapBulletIndexNextScanAt = 0f;
-            projectilesState.trapAuthoritySeenAt = 0f;
+            projectilesState.ResetTrapAuthority();
             projectilesState.trapModuleShotDepth = 0;
             projectilesState.trapModuleShotFrame = -1;
             projectilesState.trapModuleShotSpawns.Clear();
@@ -662,9 +660,7 @@ namespace EtgMultiplayer
             projectilesState.trapAuthorityLogLast.Clear();
             projectilesState.trapAuthorityLogSuppressed = 0;
             projectilesState.cartTurretAimLogAt.Clear();
-            projectilesState.enemyBulletTemplateResources = 0;
-            projectilesState.enemyBulletTemplateLiveRefs = 0;
-            projectilesState.enemyBulletTemplatePendingRefs = 0;
+            projectilesState.ResetTemplates();
             projectilesState.projectileSendTimer = 0f;
             // 2026-10-27（长局卡顿）：客机弹丸反射身份记忆只摘已销毁的实例（见 PruneClientReflectionSeenProjects）。
             PruneClientReflectionSeenProjects();

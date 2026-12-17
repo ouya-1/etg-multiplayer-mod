@@ -438,8 +438,33 @@ namespace EtgMultiplayer
             plugin.ReconcileMapTeleporter(MasteryTeleporterRoomField.GetValue(__instance) as RoomHandler);
         }
 
-        private int mapPadLookups, mapPadSceneScans;
-        private long mapPadLookupTicks;
+        private sealed class MapPadLookupMetricsCore
+        {
+            private int profiledPadLookups, profiledPadSceneScans;
+            private long profiledPadLookupTicks;
+
+            internal int Lookups { get { return profiledPadLookups; } }
+            internal int SceneScans { get { return profiledPadSceneScans; } }
+            internal long LookupTicks { get { return profiledPadLookupTicks; } }
+
+            internal void BeginLookup() { profiledPadLookups++; }
+            internal void BeginSceneScan() { profiledPadSceneScans++; }
+            internal void FinishLookup(long started, long finished)
+            {
+                profiledPadLookupTicks += finished - started;
+            }
+
+            internal void ResetWindow()
+            {
+                profiledPadLookups = profiledPadSceneScans = 0;
+                profiledPadLookupTicks = 0;
+            }
+        }
+
+        private readonly MapPadLookupMetricsCore mapPadLookupMetrics = new MapPadLookupMetricsCore();
+        private int mapPadLookups { get { return mapPadLookupMetrics.Lookups; } }
+        private int mapPadSceneScans { get { return mapPadLookupMetrics.SceneScans; } }
+        private long mapPadLookupTicks { get { return mapPadLookupMetrics.LookupTicks; } }
 
         private const float MapPadMissRetrySeconds = 0.5f;
 
@@ -479,16 +504,16 @@ namespace EtgMultiplayer
         {
             bool profile = profileEnabled;
             long started = profile ? profileClock.ElapsedTicks : 0L;
-            if (profile) mapPadLookups++;
+            if (profile) mapPadLookupMetrics.BeginLookup();
             TeleporterController pad = room.hierarchyParent == null ? null
                 : room.hierarchyParent.GetComponentInChildren<TeleporterController>(true);
             if (pad == null)
             {
-                if (profile) mapPadSceneScans++;
+                if (profile) mapPadLookupMetrics.BeginSceneScan();
                 List<TeleporterController> pads = room.GetComponentsInRoom<TeleporterController>();
                 if (pads != null && pads.Count > 0) pad = pads[0];
             }
-            if (profile) mapPadLookupTicks += profileClock.ElapsedTicks - started;
+            if (profile) mapPadLookupMetrics.FinishLookup(started, profileClock.ElapsedTicks);
             if (pad == null || MasteryTeleporterRoomField == null
                 || MasteryTeleporterRoomField.GetValue(pad) != room) pad = null;
 

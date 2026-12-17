@@ -35,9 +35,89 @@ namespace EtgMultiplayer
         // unknownRemovals=remove 落在从未创建过的 id 上；lateCreateAttempted=带标记的快照记录数
         // （只是尝试，随后可能被 kind/队列/模板拒绝）；lateCreateRecovered=**实际创建成功**的恢复数
         // （只在 pending pass 创建成功处计数，momus-70b）；lateCreateExpired=带标记但超时未恢复数。
-        internal long projectileTombstoneSkips, projectileCreateTombstoneSkips;
-        internal long projectileUnknownRemovals, projectileLateCreateAttempted;
-        internal long projectileLateCreateRecovered, projectileLateCreateExpired;
+        internal long projectileTombstoneSkips, projectileLateCreateAttempted;
+
+        private readonly ProjectileReplicaMetricsCore replicaMetrics = new ProjectileReplicaMetricsCore();
+
+        private sealed class ProjectileReplicaMetricsCore
+        {
+            private long projectileCreateTombstoneSkips, projectileUnknownRemovals;
+            private long projectileLateCreateRecovered, projectileLateCreateExpired;
+            private long ownerResourceIndexSize;
+            private float trapAuthoritySeenAt;
+            private long enemyBulletTemplateResources, enemyBulletTemplateLiveRefs, enemyBulletTemplatePendingRefs;
+
+            internal long CreateTombstoneSkips { get { return projectileCreateTombstoneSkips; } }
+            internal long UnknownRemovals { get { return projectileUnknownRemovals; } }
+            internal long LateCreateRecovered { get { return projectileLateCreateRecovered; } }
+            internal long LateCreateExpired { get { return projectileLateCreateExpired; } }
+            internal long OwnerIndexSize { get { return ownerResourceIndexSize; } }
+            internal float TrapAuthoritySeenAt { get { return trapAuthoritySeenAt; } }
+            internal long TemplateResources { get { return enemyBulletTemplateResources; } }
+            internal long TemplateLiveRefs { get { return enemyBulletTemplateLiveRefs; } }
+            internal long TemplatePendingRefs { get { return enemyBulletTemplatePendingRefs; } }
+
+            internal void RecordCreateTombstoneSkip() { projectileCreateTombstoneSkips++; }
+            internal void RecordUnknownRemoval() { projectileUnknownRemovals++; }
+            internal void RecordLateCreateRecovery() { projectileLateCreateRecovered++; }
+            internal void RecordLateCreateExpiry() { projectileLateCreateExpired++; }
+            internal void ObserveTrapAuthority() { trapAuthoritySeenAt = Time.unscaledTime; }
+            internal void SampleOwnerIndex(int owners) { ownerResourceIndexSize = owners; }
+
+            // Samples replace the previous view; shared templates can have many references.
+            internal void SampleTemplates(int resources, int liveRefs, int pendingRefs)
+            {
+                enemyBulletTemplateResources = resources;
+                enemyBulletTemplateLiveRefs = liveRefs;
+                enemyBulletTemplatePendingRefs = pendingRefs;
+            }
+
+            // Floor teardown interleaves these resets with clearing the underlying maps.
+            internal void ResetRemovalEvents()
+            {
+                projectileCreateTombstoneSkips = 0;
+                projectileUnknownRemovals = 0;
+            }
+
+            internal void ResetLateCreateEvents()
+            {
+                projectileLateCreateRecovered = 0;
+                projectileLateCreateExpired = 0;
+            }
+
+            internal void ResetOwnerIndex() { ownerResourceIndexSize = 0; }
+            internal void ResetTrapAuthority() { trapAuthoritySeenAt = 0f; }
+
+            internal void ResetTemplates()
+            {
+                enemyBulletTemplateResources = 0;
+                enemyBulletTemplateLiveRefs = 0;
+                enemyBulletTemplatePendingRefs = 0;
+            }
+        }
+
+        internal long projectileCreateTombstoneSkips { get { return replicaMetrics.CreateTombstoneSkips; } }
+        internal long projectileUnknownRemovals { get { return replicaMetrics.UnknownRemovals; } }
+        internal long projectileLateCreateRecovered { get { return replicaMetrics.LateCreateRecovered; } }
+        internal long projectileLateCreateExpired { get { return replicaMetrics.LateCreateExpired; } }
+
+        internal void RecordCreateTombstoneSkip() { replicaMetrics.RecordCreateTombstoneSkip(); }
+        internal void RecordUnknownRemoval() { replicaMetrics.RecordUnknownRemoval(); }
+        internal void RecordLateCreateRecovery() { replicaMetrics.RecordLateCreateRecovery(); }
+        internal void RecordLateCreateExpiry() { replicaMetrics.RecordLateCreateExpiry(); }
+        internal void ObserveTrapAuthority() { replicaMetrics.ObserveTrapAuthority(); }
+        internal void SampleOwnerIndex() { replicaMetrics.SampleOwnerIndex(ownerResourceKeys.Count); }
+        internal void SampleTemplates(int liveRefs, int pendingRefs)
+        {
+            replicaMetrics.SampleTemplates(enemyBulletTemplates.Count, liveRefs, pendingRefs);
+        }
+
+        internal void ResetRemovalEvents() { replicaMetrics.ResetRemovalEvents(); }
+        internal void ResetLateCreateEvents() { replicaMetrics.ResetLateCreateEvents(); }
+        internal void ResetOwnerIndex() { replicaMetrics.ResetOwnerIndex(); }
+        internal void ResetTrapAuthority() { replicaMetrics.ResetTrapAuthority(); }
+        internal void ResetTemplates() { replicaMetrics.ResetTemplates(); }
+
         internal readonly HashSet<Projectile> watchedProjectiles = new HashSet<Projectile>();
         internal readonly Dictionary<AIShooter, Action<Projectile>> projectileShooterHooks = new Dictionary<AIShooter, Action<Projectile>>();
         internal readonly HashSet<string> unknownProjectileTemplates = new HashSet<string>();
@@ -123,7 +203,7 @@ namespace EtgMultiplayer
         // 陷阱/建筑类炮塔弹丸：本端内容指纹索引 + 权威/抑制/重放读数。
         internal readonly Dictionary<uint, Projectile> trapBulletTemplates = new Dictionary<uint, Projectile>();
         internal float trapBulletIndexNextScanAt;
-        internal float trapAuthoritySeenAt;
+        internal float trapAuthoritySeenAt { get { return replicaMetrics.TrapAuthoritySeenAt; } }
         internal long trapBulletIndexScans, trapBulletIndexEntries, trapBulletIndexMisses;
         internal long hostTrapShots, clientTrapSuppressed, clientTrapReplicas;
         // 逐发 fail-open：窗口开着但本端解析不出这一发 ⇒ 不抑制（宁可多一发，不要炮塔空转）。
@@ -226,8 +306,10 @@ namespace EtgMultiplayer
         internal long enemyBulletTemplateEvictions, enemyBulletTemplatePinned;
         // Resource-keyed telemetry, derived from the authoritative live/pending
         // maps (never a separately maintained count that can drift or go negative).
-        internal long enemyBulletTemplateResources, enemyBulletTemplateLiveRefs, enemyBulletTemplatePendingRefs;
-        internal long ownerResourceIndexSize;
+        internal long enemyBulletTemplateResources { get { return replicaMetrics.TemplateResources; } }
+        internal long enemyBulletTemplateLiveRefs { get { return replicaMetrics.TemplateLiveRefs; } }
+        internal long enemyBulletTemplatePendingRefs { get { return replicaMetrics.TemplatePendingRefs; } }
+        internal long ownerResourceIndexSize { get { return replicaMetrics.OwnerIndexSize; } }
         internal readonly Dictionary<int, ProjectileResourceKey> ownerResourceKeys =
             new Dictionary<int, ProjectileResourceKey>();
 

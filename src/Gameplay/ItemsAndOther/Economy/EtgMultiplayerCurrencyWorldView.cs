@@ -115,7 +115,7 @@ namespace EtgMultiplayer
             {
                 // Keep the native entity for a later admission attempt; the
                 // pickup prefix must not turn refusal into local-only income.
-                currencyState.coinSourceMisses++;
+                currencyState.coinRegistration.RecordSourceMiss();
                 return;
             }
             int wireId = CoinWirePickupId(coin);
@@ -131,7 +131,7 @@ namespace EtgMultiplayer
             world.pickup = coin;
             world.isMeta = coin.IsMetaCurrency;
             world.personalOwnerSlot = personalOwnerSlot;
-            if (world.isMeta) currencyState.metaCoinsRegistered++;
+            if (world.isMeta) currencyState.coinRegistration.RecordMetaRegistration();
             // 归因：主机原生登记的每一枚（诊断只写文件，热路径不打日志）。
             if (!string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600)
                 SweepTrace("host-register coin=" + world.coinId + " pick=" + world.pickupObjectId
@@ -156,21 +156,20 @@ namespace EtgMultiplayer
                 world.personalExpiresAt = world.spawnedAt + world.personalLifespan;
                 if (world.cachedMover != null) world.cachedMover.enabled = false;
                 world.personalMoverDisabled = true;
-                currencyState.personalCoinsRegistered++;
+                currencyState.coinRegistration.RecordPersonalRegistration();
             }
             else
             {
                 world.ordinal = 0u;
             }
-            if (!currencyState.coinTerminals.MarkGrounded(world.coinId, 0u))
+            if (!currencyState.coinRegistration.TryRegisterGrounded(currencyState.coinTerminals, world.coinId))
             {
                 // Without a terminal record, a late datagram could revive the
                 // coin. Keep its native entity uncredited and retry on touch.
                 currencyState.coinTerminalCapacityHolds++;
-                currencyState.coinSourceMisses++;
+                currencyState.coinRegistration.RecordSourceMiss();
                 return;
             }
-            currencyState.nextCoinId++;
             world.sourceEventId = currencyState.incomeLedger.NextSourceEvent();
             world.revision = currencyState.coinTerminals.RevisionOf(world.coinId);
             world.phase = CoinPhaseGrounded;
@@ -345,7 +344,7 @@ namespace EtgMultiplayer
             if (replica == null)
             {
                 if (go != null) UnityEngine.Object.Destroy(go);
-                currencyState.coinSourceMisses++;
+                currencyState.coinRegistration.RecordSourceMiss();
                 return;
             }
             replica.currencyValue = coin.amount;

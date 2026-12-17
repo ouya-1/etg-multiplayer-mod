@@ -73,12 +73,12 @@ namespace EtgMultiplayer
             new Dictionary<uint, EtgMultiplayerPlugin.PendingPersonalCoinCredit>();
         internal readonly PersonalCoinCreditDedup personalCoinCreditDedup = new PersonalCoinCreditDedup();
         internal uint nextPersonalCoinSeq;
-        internal long personalCoinsRegistered;
         internal long personalCoinsReturned;
         internal long personalCoinsCreditsApplied;
         internal long coinAnnounceTeamFolds;
 
-        internal uint nextCoinId = 1;
+        internal readonly CoinRegistrationCore coinRegistration = new CoinRegistrationCore();
+        internal uint nextCoinId { get { return coinRegistration.NextCoinId; } }
         internal uint nextCoinAnnounceToken = 1;
         internal uint nextCoinClaimId = 1;
 
@@ -112,9 +112,6 @@ namespace EtgMultiplayer
         internal long coinSpawnsObserved;
 
         internal long coinObserveEntryLog;
-        // Counts replica creation failures, coin-id exhaustion, and worldCoins/terminal capacity holds;
-        // this includes recoverable announce backoff, not only missing coin sources.
-        internal long coinSourceMisses;
         internal long coinCollectRejects;
         internal long coinAnnounceDuplicates;
         internal long coinAnnounceConflicts;
@@ -181,7 +178,6 @@ namespace EtgMultiplayer
         internal long liveBaselineInstalls;
         internal long liveBaselineCoins;
 
-        internal long metaCoinsRegistered;
         internal long metaReplicasMade;
         internal long metaCoinClaimsServed;
         internal long metaCoinClaimsSent;

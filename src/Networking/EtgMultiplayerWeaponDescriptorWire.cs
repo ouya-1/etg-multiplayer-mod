@@ -398,9 +398,8 @@ namespace EtgMultiplayer
 
         // The anchors the plan asks for: where the game holds this gun and where it shoots from,
         // measured live at this sample because both are per gun *and* per character.
-        private byte[] BuildWeaponDescriptor()
+        internal void BuildWeaponDescriptor(byte[] pkt)
         {
-            byte[] pkt = weaponsState.weaponDescriptorUseB ? weaponsState.weaponDescriptorScratchB : weaponsState.weaponDescriptorScratchA;
             Array.Clear(pkt, 0, pkt.Length);
             ProjectileWire.WriteUInt32(pkt, 0, Magic);
             pkt[4] = MsgWeaponDescriptor;
@@ -506,70 +505,17 @@ namespace EtgMultiplayer
             WriteQuantised(pkt, 54, secondaryMuzzle.y);
             pkt[56] = (byte)secondaryClipCount;
             pkt[57] = secondaryPresent ? (byte)1 : (byte)0;
-            // Native content/character changes can occur without a gun or atlas switch.
-            if (weaponsState.lastBuiltWeaponDescriptor != null && !SameWeaponIdentity(weaponsState.lastBuiltWeaponDescriptor, pkt)
-                && BitConverter.ToUInt16(weaponsState.lastBuiltWeaponDescriptor, 8) == weaponsState.localEquipmentRevision)
-            {
-                if (++weaponsState.localEquipmentRevision == 0) weaponsState.localEquipmentRevision++;
-                ProjectileWire.WriteUInt16(pkt, 8, weaponsState.localEquipmentRevision);
-            }
-            weaponsState.lastBuiltWeaponDescriptor = pkt;
-            weaponsState.weaponDescriptorUseB = !weaponsState.weaponDescriptorUseB;
-            return pkt;
         }
 
         private void SendWeaponDescriptor(uint? poseTick = null)
         {
             if (!IsWorldSessionEnvelopeReady()) return;
-            ushort previousRevision = weaponsState.localEquipmentRevision;
-            byte[] previousDescriptor = weaponsState.lastBuiltWeaponDescriptor;
-            bool previousUseB = weaponsState.weaponDescriptorUseB;
-            float now = Time.unscaledTime;
-            float backoff = Mathf.Min(DescriptorRetryMaxSeconds,
-                DescriptorRetryMinSeconds * (1 << Math.Min(weaponsState.weaponDescriptorFailStreak, 4)));
-            weaponsState.descriptorResendAt = now + backoff;
-            try
-            {
-                byte[] descriptor = BuildWeaponDescriptor();
-                if (poseTick.HasValue) ProjectileWire.WriteUInt32(descriptor, 28, poseTick.Value);
-                if (BroadcastWorldPacket(descriptor))
-                {
-                    if (weaponsState.weaponDescriptorHadFailure)
-                    {
-                        LogBoth("WEAPON: descriptor send recovered after " + weaponsState.weaponDescriptorFailStreak
-                            + " failures (suppressed=" + weaponsState.weaponDescriptorFailSuppressed + ")");
-                        weaponsState.weaponDescriptorHadFailure = false;
-                        weaponsState.weaponDescriptorFailSuppressed = 0;
-                    }
-                    weaponsState.weaponDescriptorFailStreak = 0;
-                    weaponsState.descriptorResendAt = now + DescriptorResendSeconds;
-                    return;
-                }
-                weaponsState.weaponDescriptorFailStreak++;
-                weaponsState.weaponDescriptorHadFailure = true;
-                if (now >= weaponsState.weaponFailureLogAt)
-                {
-                    int suppressed = weaponsState.weaponDescriptorFailSuppressed;
-                    weaponsState.weaponDescriptorFailSuppressed = 0;
-                    weaponsState.weaponFailureLogAt = now + 2f;
-                    LogBoth("WEAPON: descriptor failed: send rejected (streak=" + weaponsState.weaponDescriptorFailStreak
-                        + (suppressed > 0 ? " suppressed=" + suppressed : "") + ")");
-                }
-                else
-                {
-                    weaponsState.weaponDescriptorFailSuppressed++;
-                }
-            }
-            catch (Exception error)
-            {
-                weaponsState.weaponDescriptorFailStreak++;
-                weaponsState.weaponDescriptorHadFailure = true;
-                LogWeaponFailure("descriptor", error);
-            }
-            weaponsState.localEquipmentRevision = previousRevision;
-            weaponsState.lastBuiltWeaponDescriptor = previousDescriptor;
-            weaponsState.weaponDescriptorUseB = previousUseB;
+            weaponsState.PublishDescriptor(this, poseTick);
         }
+
+        internal bool BroadcastDescriptor(byte[] packet) { return BroadcastWorldPacket(packet); }
+        internal void LogDescriptor(string message) { LogBoth(message); }
+        internal void LogDescriptorFailure(Exception error) { LogWeaponFailure("descriptor", error); }
 
         // The record a weapon descriptor belongs to is the SLOT record (remotePlayers[slot]) on
         // every end, never the *connection* record (peers[handle]).  The two are different objects
@@ -602,7 +548,7 @@ namespace EtgMultiplayer
                 && descriptor.floor == (IsClient ? myFloor : hostFloorCounter);
         }
 
-        private static bool SameWeaponIdentity(byte[] a, byte[] b)
+        internal static bool SameWeaponIdentity(byte[] a, byte[] b)
         {
             return a[7] == b[7] && a[10] == b[10] && a[11] == b[11]
                 && a[14] == b[14] && a[15] == b[15] && a[16] == b[16] && a[17] == b[17]
@@ -628,7 +574,7 @@ namespace EtgMultiplayer
                 || (data[7] == WeaponDescriptorKindEmpty) != (BitConverter.ToUInt16(data, 10) == NoRemoteGun)
                 || data[57] > 1)
             {
-                weaponsState.descriptorRefused++;
+                weaponsState.RefuseDescriptor();
                 return false;
             }
             // #225 (protocol 134): the secondary block is validated as one unit.  When its present
@@ -641,21 +587,21 @@ namespace EtgMultiplayer
             {
                 if (data[7] != WeaponDescriptorKindGun || incomingSecondaryGunId == NoRemoteGun)
                 {
-                    weaponsState.descriptorRefused++;
+                    weaponsState.RefuseDescriptor();
                     return false;
                 }
             }
             else
             {
-                if (incomingSecondaryGunId != NoRemoteGun) { weaponsState.descriptorRefused++; return false; }
+                if (incomingSecondaryGunId != NoRemoteGun) { weaponsState.RefuseDescriptor(); return false; }
                 for (int i = 42; i < WeaponDescriptorSize; i++)
-                    if (data[i] != 0) { weaponsState.descriptorRefused++; return false; }
+                    if (data[i] != 0) { weaponsState.RefuseDescriptor(); return false; }
             }
             ushort incomingGunId = FromWireGunId(BitConverter.ToUInt16(data, 10));
             ushort localSecondaryGunId = secondaryPresent ? FromWireGunId(incomingSecondaryGunId) : NoRemoteGun;
             if ((data[7] == WeaponDescriptorKindGun && incomingGunId == NoRemoteGun)
                 || (secondaryPresent && localSecondaryGunId == NoRemoteGun))
-            { weaponsState.descriptorRefused++; return false; }
+            { weaponsState.RefuseDescriptor(); return false; }
             ushort revision = BitConverter.ToUInt16(data, 8);
             int slot = peer.assignedSlot;
             int floor = BitConverter.ToInt32(data, 32);
@@ -668,7 +614,7 @@ namespace EtgMultiplayer
                 && WeaponDescriptorOriginCurrent(peer, current))
             {
                 if (binding != current.originBinding || floor != current.floor)
-                { weaponsState.descriptorRefused++; return false; }
+                { weaponsState.RefuseDescriptor(); return false; }
                 if (revision != current.equipmentRevision)
                 {
                     if (unchecked((short)(revision - current.equipmentRevision)) <= 0)
@@ -676,10 +622,10 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    if (!SameWeaponIdentity(current.sample, data)) { weaponsState.descriptorRefused++; return false; }
+                    if (!SameWeaponIdentity(current.sample, data)) { weaponsState.RefuseDescriptor(); return false; }
                     if (tick == current.sourceTick)
                     {
-                        if (!SameWeaponSample(current.sample, data)) { weaponsState.descriptorRefused++; return false; }
+                        if (!SameWeaponSample(current.sample, data)) { weaponsState.RefuseDescriptor(); return false; }
                         RemoteWeaponDescriptor installed;
                         if (weaponsState.remoteGunDescriptors.TryGetValue(slot, out installed) && ReferenceEquals(installed, current))
                         { weaponsState.descriptorStale++; return false; }
@@ -711,7 +657,7 @@ namespace EtgMultiplayer
             } : current;
             if (fresh)
             {
-                if (!WeaponDescriptorOriginCurrent(peer, descriptor)) { weaponsState.descriptorRefused++; return false; }
+                if (!WeaponDescriptorOriginCurrent(peer, descriptor)) { weaponsState.RefuseDescriptor(); return false; }
                 descriptor.sample = (byte[])data.Clone();
                 weaponsState.remoteWeaponDescriptorHeads[slot] = descriptor;
             }
@@ -777,7 +723,7 @@ namespace EtgMultiplayer
         // slot is in the packet, so the record is attributed to the player it describes.
         internal void AcceptWeaponDescriptorPacket(byte[] data)
         {
-            if (data == null || data.Length != WeaponDescriptorSize) { weaponsState.descriptorRefused++; return; }
+            if (data == null || data.Length != WeaponDescriptorSize) { weaponsState.RefuseDescriptor(); return; }
             int slot = data[5];
             // The descriptor describes a player, so it is installed on that player's slot record -
             // the record the gun gate and the ghost drive read (see WeaponOwnerForSlot).  Slot 0 is
@@ -785,13 +731,13 @@ namespace EtgMultiplayer
             // client never learns, which is why a null/foreign answer here is a refusal and not a
             // silent fallback.
             Peer peer = WeaponOwnerForSlot(slot);
-            if (peer == null) { weaponsState.descriptorRefused++; return; }
+            if (peer == null) { weaponsState.RefuseDescriptor(); return; }
             IngestWeaponDescriptor(peer, data);
         }
 
         internal void HandleWeaponDescriptorRequestFromHost(byte[] data)
         {
-            if (data == null || data.Length < 12) { weaponsState.descriptorRefused++; return; }
+            if (data == null || data.Length < 12) { weaponsState.RefuseDescriptor(); return; }
             if (!IsWorldSessionEnvelopeReady()) return;
             // A request about this process's own gun is answered directly; anything else is the
             // host's business and is ignored here.
@@ -818,13 +764,13 @@ namespace EtgMultiplayer
             if (data == null || data.Length != WeaponDescriptorSize || data[6] != ProtocolRevision
                 || !WeaponDescriptorSenderCurrent(connection))
             {
-                weaponsState.descriptorRefused++;
+                weaponsState.RefuseDescriptor();
                 return;
             }
             if (data[5] != connection.assignedSlot)
             {
                 // Someone else's slot in the authoring field: refused, not relayed.
-                weaponsState.descriptorRefused++;
+                weaponsState.RefuseDescriptor();
                 return;
             }
             // The connection is authenticated here (peers[handle] must BE this connection and the
@@ -838,7 +784,7 @@ namespace EtgMultiplayer
             // build/native237-floors-clean6).
             Peer peer = WeaponOwnerForSlot(data[5]);
             if (peer == null || peer.originBinding != connection.originBinding
-                || !peer.handle.Equals(connection.handle)) { weaponsState.descriptorRefused++; return; }
+                || !peer.handle.Equals(connection.handle)) { weaponsState.RefuseDescriptor(); return; }
             // Resource availability is local to each renderer. Relay only a fresh,
             // authenticated sample even when this host cannot draw its atlas.
             if (!IngestWeaponDescriptor(peer, data)) return;
@@ -852,7 +798,7 @@ namespace EtgMultiplayer
         private void HandleClientWeaponDescriptorRequest(byte[] data, Peer connection)
         {
             if (data == null || data.Length < 12 || data[6] != ProtocolRevision
-                || !WeaponDescriptorSenderCurrent(connection)) { weaponsState.descriptorRefused++; return; }
+                || !WeaponDescriptorSenderCurrent(connection)) { weaponsState.RefuseDescriptor(); return; }
             if (!IsWorldSessionEnvelopeReady()) return;
             if (data[5] == mySlot)
             {
@@ -861,7 +807,7 @@ namespace EtgMultiplayer
                 return;
             }
             Peer wanted = PeerForSlot(data[5]);
-            if (wanted == null || wanted.handle.IsValid == false) { weaponsState.descriptorRefused++; return; }
+            if (wanted == null || wanted.handle.IsValid == false) { weaponsState.RefuseDescriptor(); return; }
             byte[] relay = (byte[])data.Clone();
             SendWorldPacket(relay, wanted.handle);
         }

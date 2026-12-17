@@ -39,12 +39,87 @@ namespace EtgMultiplayer
 
         private static readonly FieldInfo GunSoulRoomReward = AccessTools.Field(typeof(RoomHandler), "m_hasGivenReward");
         private bool localGunSoulWaiting;
-        private int localGunSoulCursedMaximum;
-        private uint gunSoulSequence, gunSoulCompletedSequence, localBonfireSequence;
-        private GameObject observedGunSoulBonfire;
+        private sealed class GunSoulBonfireRecoveryCore
+        {
+            private int localGunSoulCursedMaximum;
+            private uint localBonfireSequence;
+            private byte[] pendingGunSoulBonfire;
+            private float gunSoulBonfireSendAt;
+            private GameObject observedGunSoulBonfire;
+
+            public int CursedMaximum { get { return localGunSoulCursedMaximum; } }
+            public uint Sequence { get { return localBonfireSequence; } }
+            public bool HasPending { get { return pendingGunSoulBonfire != null; } }
+
+            public void RememberCursedMaximum(int maximum) { localGunSoulCursedMaximum = maximum; }
+
+            public void ObserveActivation(EtgMultiplayerPlugin plugin, GameObject fire)
+            {
+                if (observedGunSoulBonfire == fire) return;
+                observedGunSoulBonfire = fire;
+                RoomHandler room = fire.transform.position.GetAbsoluteRoom();
+                if (!plugin.IsClient) { plugin.networkGunSoulBonfire = room; return; }
+                ++localBonfireSequence;
+                QueueNotification(room.area.basePosition);
+            }
+
+            public void RestoreObservation(GameObject fire)
+            {
+                ExtraLifeItem.LastActivatedBonfire = observedGunSoulBonfire = fire;
+            }
+
+            private void QueueNotification(IntVector2 room)
+            {
+                byte[] packet = new byte[16];
+                new GunSoulResetBytes { Word = Magic }.Put32(packet, 0);
+                packet[4] = GunSoulResetWire.BonfireMessage;
+                packet[7] = ProtocolRevision;
+                new GunSoulResetBytes { Word = localBonfireSequence }.Put32(packet, 8);
+                new GunSoulResetBytes { Half = (short)room.x }.Put16(packet, 12);
+                new GunSoulResetBytes { Half = (short)room.y }.Put16(packet, 14);
+                pendingGunSoulBonfire = packet;
+                gunSoulBonfireSendAt = 0f;
+            }
+
+            public void CapturePendingRoom(GunSoulRecovery saved)
+            {
+                if (pendingGunSoulBonfire != null)
+                    saved.pendingBonfireRoom = new IntVector2(BitConverter.ToInt16(pendingGunSoulBonfire, 12),
+                        BitConverter.ToInt16(pendingGunSoulBonfire, 14));
+            }
+
+            public void RestoreNotification(GunSoulRecovery saved)
+            {
+                if (unchecked((int)(saved.bonfireSequence - localBonfireSequence)) < 0) return;
+                localBonfireSequence = saved.bonfireSequence;
+                pendingGunSoulBonfire = null;
+                if (saved.bonfirePending) QueueNotification(saved.pendingBonfireRoom);
+            }
+
+            public void ResendIfDue(EtgMultiplayerPlugin plugin)
+            {
+                if (pendingGunSoulBonfire != null && Time.unscaledTime >= gunSoulBonfireSendAt)
+                {
+                    plugin.SendWorldPacket(pendingGunSoulBonfire, plugin.manualPeer);
+                    gunSoulBonfireSendAt = Time.unscaledTime + 0.15f;
+                }
+            }
+
+            public void Acknowledge(uint sequence)
+            {
+                if (sequence == localBonfireSequence) pendingGunSoulBonfire = null;
+            }
+
+            public void ForgetObservation() { observedGunSoulBonfire = null; }
+            public void DiscardNotification() { pendingGunSoulBonfire = null; }
+            public void ResetSequence() { localBonfireSequence = 0; }
+        }
+
+        private readonly GunSoulBonfireRecoveryCore bonfireRecovery = new GunSoulBonfireRecoveryCore();
+        private int localGunSoulCursedMaximum { get { return bonfireRecovery.CursedMaximum; } }
+        private uint gunSoulSequence, gunSoulCompletedSequence;
         private RoomHandler networkGunSoulBonfire;
-        private byte[] pendingGunSoulBonfire;
-        private float gunSoulSendAt, gunSoulBonfireSendAt;
+        private float gunSoulSendAt;
         private readonly HashSet<RoomHandler> gunSoulVisitedRooms = new HashSet<RoomHandler>();
         private readonly Dictionary<int, uint> gunSoulBonfireReceipts = new Dictionary<int, uint>();
         private GunSoulResetPlan gunSoulReset;
@@ -87,7 +162,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.sessionStarted || GameManager.Instance.PrimaryPlayer != __instance) return true;
             if (plugin.localGunSoulWaiting) return false;
             plugin.localGunSoulWaiting = true;
-            plugin.localGunSoulCursedMaximum = cursedHealthMaximum;
+            plugin.bonfireRecovery.RememberCursedMaximum(cursedHealthMaximum);
             __instance.IsOnFire = false;
             __instance.CurrentFireMeterValue = __instance.CurrentPoisonMeterValue = 0f;
             __instance.CurrentCurseMeterValue = __instance.CurrentDrainMeterValue = 0f;
@@ -125,7 +200,7 @@ namespace EtgMultiplayer
                 participant = ParticipantForSlot(selected), deaths = GetCoopLife(selected).deaths } };
             GameManager.Instance.PauseRaw(true);
             PrepareGunSoulPlayer();
-            if (pendingGunSoulBonfire == null) gunSoulReset.localReady = true;
+            if (!bonfireRecovery.HasPending) gunSoulReset.localReady = true;
             gunSoulSendAt = 0f;
             return true;
         }
@@ -159,7 +234,7 @@ namespace EtgMultiplayer
                 }
                 player.CurrentInputState = PlayerInputState.NoInput;
             }
-            plan.localReady = pendingGunSoulBonfire == null;
+            plan.localReady = !bonfireRecovery.HasPending;
             plan.receipts[IsClient ? mySlot : 0] = 1;
             gunSoulRoutine = null;
         }
@@ -204,14 +279,10 @@ namespace EtgMultiplayer
                 else BeginGunSoulWorldRecovery();
             }
             TickGunSoulOnlineRecovery();
-            if (pendingGunSoulBonfire != null && Time.unscaledTime >= gunSoulBonfireSendAt)
-            {
-                SendWorldPacket(pendingGunSoulBonfire, manualPeer);
-                gunSoulBonfireSendAt = Time.unscaledTime + 0.15f;
-            }
+            bonfireRecovery.ResendIfDue(this);
             GunSoulResetPlan plan = gunSoulReset;
             if (plan == null) return;
-            if (IsClient && pendingGunSoulBonfire == null) plan.localReady = true;
+            if (IsClient && !bonfireRecovery.HasPending) plan.localReady = true;
             if (!IsClient)
             {
                 if (plan.frame.phase == 3 && !plan.released)
@@ -272,7 +343,7 @@ namespace EtgMultiplayer
             if (IsClient)
             {
                 byte reached = plan.released ? (byte)3 : plan.localDone ? (byte)2 : plan.localReady ? (byte)1 : (byte)0;
-                if (reached != 0 && pendingGunSoulBonfire == null) SendGunSoulAck(plan.frame.sequence, reached);
+                if (reached != 0 && !bonfireRecovery.HasPending) SendGunSoulAck(plan.frame.sequence, reached);
                 return;
             }
             plan.announced = true;
@@ -408,7 +479,7 @@ namespace EtgMultiplayer
             uint sequence = BitConverter.ToUInt32(packet, 8);
             if (packet[5] == 4)
             {
-                if (sequence == localBonfireSequence) pendingGunSoulBonfire = null;
+                bonfireRecovery.Acknowledge(sequence);
                 return;
             }
             if (IsClient || gunSoulReset == null || sequence != gunSoulReset.frame.sequence
@@ -436,20 +507,8 @@ namespace EtgMultiplayer
         public static void GunSoulBonfirePostfix()
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || !plugin.sessionStarted || ExtraLifeItem.LastActivatedBonfire == null
-                || plugin.observedGunSoulBonfire == ExtraLifeItem.LastActivatedBonfire) return;
-            plugin.observedGunSoulBonfire = ExtraLifeItem.LastActivatedBonfire;
-            RoomHandler room = plugin.observedGunSoulBonfire.transform.position.GetAbsoluteRoom();
-            if (!plugin.IsClient) { plugin.networkGunSoulBonfire = room; return; }
-            byte[] packet = new byte[16];
-            new GunSoulResetBytes { Word = unchecked((uint)(Magic)) }.Put32(packet, 0);
-            packet[4] = GunSoulResetWire.BonfireMessage;
-            packet[7] = ProtocolRevision;
-            new GunSoulResetBytes { Word = ++plugin.localBonfireSequence }.Put32(packet, 8);
-            new GunSoulResetBytes { Half = (short)room.area.basePosition.x }.Put16(packet, 12);
-            new GunSoulResetBytes { Half = (short)room.area.basePosition.y }.Put16(packet, 14);
-            plugin.pendingGunSoulBonfire = packet;
-            plugin.gunSoulBonfireSendAt = 0f;
+            if (plugin == null || !plugin.sessionStarted || ExtraLifeItem.LastActivatedBonfire == null) return;
+            plugin.bonfireRecovery.ObserveActivation(plugin, ExtraLifeItem.LastActivatedBonfire);
         }
 
         private void HandleGunSoulBonfire(byte[] packet, int slot, PeerHandle peer)
@@ -493,12 +552,13 @@ namespace EtgMultiplayer
             }
             gunSoulReset = null;
             localGunSoulWaiting = false;
-            observedGunSoulBonfire = null;
+            bonfireRecovery.ForgetObservation();
             networkGunSoulBonfire = null;
-            pendingGunSoulBonfire = null;
+            bonfireRecovery.DiscardNotification();
             gunSoulBonfireReceipts.Clear();
             gunSoulVisitedRooms.Clear();
-            gunSoulCompletedSequence = gunSoulSequence = localBonfireSequence = 0;
+            bonfireRecovery.ResetSequence();
+            gunSoulCompletedSequence = gunSoulSequence = 0;
         }
 
         public static bool GunSoulDungeonResetPrefix()

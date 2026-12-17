@@ -190,7 +190,7 @@ namespace EtgMultiplayer
         // Even a full-duration op needs a scope: its flood can resume many frames later.
         internal bool goopTransformTimerHooksReady;
         internal int goopTransformGeneration;
-        internal ulong? goopTransformBaselineCut; // null until publication; zero is a valid cut
+        internal ulong? goopTransformBaselineCut { get { return Repair.TransformCut; } }
         // One clock per oil cell, not per shape. Keep it across local fade/expiry
         // for lost refreshes, without retaining the native cell or its neighbors.
         internal readonly Dictionary<IntVector2, EtgMultiplayerPlugin.GoopTransformTiming.Burn> goopCellBurns =
@@ -238,17 +238,8 @@ namespace EtgMultiplayer
         internal long goopReplayJobs, goopReplayBuilt;
         internal long goopUncoverableReroutes;
 
-        // A client asks for the floor's journal (and, when its cut is older than
-        // the journal, the cell baseline) once per floor, after the native load
-        // finished and the descriptor is live.
-        internal int goopRequestedFloor = -1;
-
-        // 0x49 is already a floor-scoped reliable control row. In the reverse
-        // direction the host asks peers to compare their cut with its head.
-        // Repeat even when the map is empty or no more ops follow a UDP loss.
-        internal float goopWatermarkAt;
-        internal uint goopWatermarkThrough;
-        internal byte[] goopWatermarkPacket;
+        internal readonly EtgMultiplayerPlugin.GoopRepairWatermarkCore Repair =
+            new EtgMultiplayerPlugin.GoopRepairWatermarkCore();
 
         // The next op id this client expects and the ids it knows are still
         // missing or unappliable.  A gap in a received datagram and a refusal the
@@ -257,11 +248,6 @@ namespace EtgMultiplayer
         internal ulong goopNextExpectedOpId = 1UL;
         internal ulong goopCutApplied;
         internal readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
-        internal long goopUnresolvedDropped;
-        internal bool goopRepairPending;
-        internal bool goopBaselineTailPending;
-        internal float goopRepairNextAt;
-        internal string goopRepairReason = "";
         // #1447：goopRepairGaveUp（:rg）已退役——#253 C4 已移除放弃路径，改由无进展/达上限后升级基线快照（goopRepairEscalations）。
         internal long goopExpiredReplaySettled;
         internal ulong goopGapDetected;
@@ -274,7 +260,6 @@ namespace EtgMultiplayer
         // time, which is exactly the "baseline id 658 -> 671+, one every 0.1-0.5s"
         // storm.  The first ask is immediate; repeats are rate-limited.
         internal long goopBaselineRequestsSuppressed;
-        internal uint goopRepairLastCut;
         internal int goopRepairStalls;
         internal long goopBaselineEscalations;
 
@@ -282,24 +267,17 @@ namespace EtgMultiplayer
         // is missing; the bit is cleared on send and only re-armed by a new need episode (2s
         // debounce), so the host answers at most once per request and :dr <= :drs <= :dmn.
         internal bool goopDefinitionTableNeed;
-        internal float goopDefinitionNeedAt = -1000f;
         internal long goopDefinitionNeedEpisodes, goopDefinitionAsks;
-        internal long goopDefinitionShapeSeen;
         // D1 (#253): per-id replay ask counts, bounded by GoopUnresolvedCapacity by construction
         // (entries are added with the unresolved id and removed when it is applied or settled).
         internal readonly Dictionary<ulong, byte> goopUnresolvedAsks = new Dictionary<ulong, byte>();
-        internal int goopRepairNoProgress;
-        internal int goopRepairSnapshotWait;
-        internal float goopRepairStallAt = -1f;
         // C11 (momus): the stall diagnostics used to print every repair tick (10250 lines in R1).
         // Only the *edges* are logged now; :stl/:rescal/:s2w keep their counter semantics.
-        internal bool goopRepairStallLogged, goopRepairWaitLogged;
         internal long goopRepairStallEvents, goopRepairAskMax, goopRepairAskCapped, goopRepairWaits;
         internal long goopRepairEscalations, goopRepairStallToAskMaxMs, goopRepairBaselineAckWhileBusy;
         internal long goopExpiredDistinctIds;
         // S8 (#253): a floor that ends with holes is reported once on the *next* floor (so the
         // :rgf residual is not counted from a teardown), and a teardown is counted separately.
-        internal bool goopRepairResidualPending;
         internal int goopRepairResidualFloor, goopRepairResidualEpoch, goopRepairResidualUnresolved;
         internal uint goopRepairResidualCut;
         internal ulong goopRepairResidualExpected;

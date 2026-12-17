@@ -72,7 +72,7 @@ namespace EtgMultiplayer
             environmentState.tableDirections[id] = direction;
             Vector2 position = TableWorldPosition(cover);
             environmentState.tableFlipPositions[id] = position;
-            environmentState.tablePushDirty = true;
+            tableReplay.InvalidatePushSnapshot();
             environmentState.flipDue.Wake();
             environmentState.tablePushAuthors[id] = pushingSlot;
             environmentState.tableFlipSentAt[id] = Time.unscaledTime;
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
             environmentState.tableRevisions[id] = revision;
             environmentState.tableDirections[id] = direction;
             environmentState.tableFlipPositions[id] = position;
-            environmentState.tablePushDirty = true;
+            tableReplay.InvalidatePushSnapshot();
             environmentState.flipDue.Wake();
             if (needsReplay)
             {
@@ -431,8 +431,7 @@ namespace EtgMultiplayer
             int scans = 0;
             while (scans++ < count && budget > 0)
             {
-                if (environmentState.pendingEnvironmentCursor >= count) environmentState.pendingEnvironmentCursor = 0;
-                KeyValuePair<int, byte[]> pending = environmentState.pendingEnvironmentScratch[environmentState.pendingEnvironmentCursor++];
+                KeyValuePair<int, byte[]> pending = environmentState.pendingEnvironmentScratch[tableReplay.TakeEnvironmentIndex(count)];
                 budget--;
                 byte[] packet = pending.Value;
                 bool done = packet[24] == EnvironmentSpawned && packet[25] == EnvironmentTableSpawn
@@ -446,15 +445,15 @@ namespace EtgMultiplayer
 
         private void DrainPendingTableFlips(int budget)
         {
-            if (environmentState.pendingTableFlipCursor >= environmentState.pendingTableFlipScratch.Count)
+            if (tableReplay.FlipSnapshotExhausted(environmentState.pendingTableFlipScratch.Count))
             {
                 environmentState.pendingTableFlipScratch.Clear();
                 foreach (KeyValuePair<int, byte[]> pending in environmentState.pendingTableFlips) environmentState.pendingTableFlipScratch.Add(pending);
-                environmentState.pendingTableFlipCursor = 0;
+                tableReplay.BeginFlipSnapshot();
             }
-            while (environmentState.pendingTableFlipCursor < environmentState.pendingTableFlipScratch.Count && budget > 0)
+            while (!tableReplay.FlipSnapshotExhausted(environmentState.pendingTableFlipScratch.Count) && budget > 0)
             {
-                int id = environmentState.pendingTableFlipScratch[environmentState.pendingTableFlipCursor++].Key;
+                int id = environmentState.pendingTableFlipScratch[tableReplay.TakeFlipIndex()].Key;
                 byte[] packet;
                 if (!environmentState.pendingTableFlips.TryGetValue(id, out packet)) continue;
                 float retryAt;
@@ -483,17 +482,15 @@ namespace EtgMultiplayer
 
         private void RefreshPushScratch()
         {
-            if (!environmentState.tablePushDirty) return;
+            if (!tableReplay.NeedsPushSnapshot()) return;
             environmentState.tablePushScratch.Clear();
             environmentState.tablePushScratch.AddRange(environmentState.tableFlipPositions);
-            environmentState.tablePushDirty = false;
+            tableReplay.CommitPushSnapshot();
         }
 
         private void TickHostTablePush(float dt)
         {
-            environmentState.hostTablePushTimer -= dt;
-            if (environmentState.hostTablePushTimer > 0f) return;
-            environmentState.hostTablePushTimer = TablePushReportInterval;
+            if (!tableReplay.TakeHostPushTick(dt)) return;
             RefreshPushScratch();
             foreach (KeyValuePair<int, Vector2> flip in environmentState.tablePushScratch)
             {
@@ -506,9 +503,7 @@ namespace EtgMultiplayer
 
         private void TickClientTablePush(float dt)
         {
-            environmentState.tablePushReportTimer -= dt;
-            if (environmentState.tablePushReportTimer > 0f) return;
-            environmentState.tablePushReportTimer = TablePushReportInterval;
+            if (!tableReplay.TakeClientPushTick(dt)) return;
             if (environmentState.tableFlipPositions.Count == 0 || !HasManualPeer) return;
             GameManager gm = GameManager.Instance;
             PlayerController player = gm != null ? gm.PrimaryPlayer : null;

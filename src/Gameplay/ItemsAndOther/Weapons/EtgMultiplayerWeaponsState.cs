@@ -107,7 +107,7 @@ namespace EtgMultiplayer
             internal void ReceivedHashMismatch(EtgMultiplayerWeaponsState owner, ushort gun, ushort hash, ushort local, ushort sprite)
             {
                 descriptorHashMismatch++;
-                owner.descriptorRefused++;
+                owner.RefuseDescriptor();
                 descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { label = "gun",
                     gun = gun, hash = hash, local = local, sprite = sprite };
             }
@@ -115,7 +115,7 @@ namespace EtgMultiplayer
             internal void ReceivedUnresolved(EtgMultiplayerWeaponsState owner, ushort gun, ushort hash)
             {
                 descriptorCollectionUnresolved++;
-                owner.descriptorRefused++;
+                owner.RefuseDescriptor();
                 descriptorLastRefusal = new EtgMultiplayerPlugin.DescriptorRefusal { gun = gun,
                     hash = hash, missing = " unresolved" };
             }
@@ -143,7 +143,7 @@ namespace EtgMultiplayer
         }
 
         internal long descriptorAccepted, descriptorStale, descriptorGated,
-            descriptorRequestsSent, descriptorRequestsAnswered, descriptorRefused;
+            descriptorRequestsSent, descriptorRequestsAnswered;
         // A record whose atlas this process cannot resolve is not drawable; a record whose *id* is
         // unknown here but whose atlas exists is (the mod-asset case).  Both are counted, and the
         // atlas lookup behind the second one is cached, so the search runs at most once per atlas.
@@ -159,21 +159,133 @@ namespace EtgMultiplayer
         internal bool collectionIndexReady;
 
         internal float gunAtlasRetryAt, gunAtlasPositiveRecheckAt;
-        internal ushort localEquipmentRevision = 1;
-        internal float descriptorResendAt;
+        private readonly WeaponDescriptorPublicationCore publication = new WeaponDescriptorPublicationCore();
         internal float weaponFailureLogAt;
-        internal readonly byte[] weaponDescriptorScratchA = new byte[EtgMultiplayerPlugin.WeaponDescriptorSize];
-        internal readonly byte[] weaponDescriptorScratchB = new byte[EtgMultiplayerPlugin.WeaponDescriptorSize];
-        internal bool weaponDescriptorUseB;
-        internal int weaponDescriptorFailStreak;
-        internal int weaponDescriptorFailSuppressed;
-        internal bool weaponDescriptorHadFailure;
+        internal ushort localEquipmentRevision { get { return publication.Revision; } }
+        internal long descriptorRefused { get { return publication.Refused; } }
+        internal bool DescriptorDue(float now) { return publication.Due(now); }
+        internal void RefuseDescriptor() { publication.Refuse(); }
+        internal void AdvanceEquipmentRevision() { publication.Advance(); }
+        internal void InvalidatePublication() { publication.Invalidate(); }
+        internal void PublishDescriptor(EtgMultiplayerPlugin plugin, uint? tick) { publication.Publish(this, plugin, tick); }
+
+        internal bool PublishedSecondaryMatches(ushort id, ushort atlas, ushort content, byte count)
+        {
+            return publication.SecondaryMatches(id, atlas, content, count);
+        }
+
+        private sealed class WeaponDescriptorPublicationCore
+        {
+            private ushort localEquipmentRevision = 1;
+            private float descriptorResendAt;
+            private readonly byte[] weaponDescriptorScratchA = new byte[EtgMultiplayerPlugin.WeaponDescriptorSize];
+            private readonly byte[] weaponDescriptorScratchB = new byte[EtgMultiplayerPlugin.WeaponDescriptorSize];
+            private bool weaponDescriptorUseB;
+            private int weaponDescriptorFailStreak;
+            private int weaponDescriptorFailSuppressed;
+            private bool weaponDescriptorHadFailure;
+            private byte[] lastBuiltWeaponDescriptor;
+            private long descriptorRefused;
+            private const float DescriptorRetryMinSeconds = 0.25f;
+            private const float DescriptorRetryMaxSeconds = 4.0f;
+            private const float DescriptorResendSeconds = 2f;
+
+            internal ushort Revision { get { return localEquipmentRevision; } }
+            internal long Refused { get { return descriptorRefused; } }
+            internal bool Due(float now) { return now >= descriptorResendAt; }
+            internal void Refuse() { descriptorRefused++; }
+
+            internal void Advance()
+            {
+                unchecked { localEquipmentRevision++; }
+                if (localEquipmentRevision == 0) localEquipmentRevision = 1;
+            }
+
+            internal void Invalidate()
+            {
+                lastBuiltWeaponDescriptor = null;
+                descriptorResendAt = 0f;
+                weaponDescriptorFailStreak = 0;
+                weaponDescriptorFailSuppressed = 0;
+                weaponDescriptorHadFailure = false;
+            }
+
+            internal bool SecondaryMatches(ushort id, ushort atlas, ushort content, byte count)
+            {
+                byte[] pkt = lastBuiltWeaponDescriptor;
+                return pkt != null && pkt.Length == EtgMultiplayerPlugin.WeaponDescriptorSize
+                    && pkt[7] == EtgMultiplayerPlugin.WeaponDescriptorKindGun && pkt[57] == 1
+                    && BitConverter.ToUInt16(pkt, 40) == id && BitConverter.ToUInt16(pkt, 44) == atlas
+                    && BitConverter.ToUInt16(pkt, 46) == content && pkt[56] == count;
+            }
+
+            internal void Publish(EtgMultiplayerWeaponsState owner, EtgMultiplayerPlugin plugin, uint? poseTick)
+            {
+                ushort previousRevision = localEquipmentRevision;
+                byte[] previousDescriptor = lastBuiltWeaponDescriptor;
+                bool previousUseB = weaponDescriptorUseB;
+                float now = Time.unscaledTime;
+                float backoff = Mathf.Min(DescriptorRetryMaxSeconds,
+                    DescriptorRetryMinSeconds * (1 << Math.Min(weaponDescriptorFailStreak, 4)));
+                descriptorResendAt = now + backoff;
+                try
+                {
+                    byte[] pkt = weaponDescriptorUseB ? weaponDescriptorScratchB : weaponDescriptorScratchA;
+                    plugin.BuildWeaponDescriptor(pkt);
+                    // Native content/character changes can occur without a gun or atlas switch.
+                    if (lastBuiltWeaponDescriptor != null && !EtgMultiplayerPlugin.SameWeaponIdentity(lastBuiltWeaponDescriptor, pkt)
+                        && BitConverter.ToUInt16(lastBuiltWeaponDescriptor, 8) == localEquipmentRevision)
+                    {
+                        Advance();
+                        ProjectileWire.WriteUInt16(pkt, 8, localEquipmentRevision);
+                    }
+                    lastBuiltWeaponDescriptor = pkt;
+                    weaponDescriptorUseB = !weaponDescriptorUseB;
+                    if (poseTick.HasValue) ProjectileWire.WriteUInt32(pkt, 28, poseTick.Value);
+                    if (plugin.BroadcastDescriptor(pkt))
+                    {
+                        if (weaponDescriptorHadFailure)
+                        {
+                            plugin.LogDescriptor("WEAPON: descriptor send recovered after " + weaponDescriptorFailStreak
+                                + " failures (suppressed=" + weaponDescriptorFailSuppressed + ")");
+                            weaponDescriptorHadFailure = false;
+                            weaponDescriptorFailSuppressed = 0;
+                        }
+                        weaponDescriptorFailStreak = 0;
+                        descriptorResendAt = now + DescriptorResendSeconds;
+                        return;
+                    }
+                    weaponDescriptorFailStreak++;
+                    weaponDescriptorHadFailure = true;
+                    if (now >= owner.weaponFailureLogAt)
+                    {
+                        int suppressed = weaponDescriptorFailSuppressed;
+                        weaponDescriptorFailSuppressed = 0;
+                        owner.weaponFailureLogAt = now + 2f;
+                        plugin.LogDescriptor("WEAPON: descriptor failed: send rejected (streak=" + weaponDescriptorFailStreak
+                            + (suppressed > 0 ? " suppressed=" + suppressed : "") + ")");
+                    }
+                    else
+                    {
+                        weaponDescriptorFailSuppressed++;
+                    }
+                }
+                catch (Exception error)
+                {
+                    weaponDescriptorFailStreak++;
+                    weaponDescriptorHadFailure = true;
+                    plugin.LogDescriptorFailure(error);
+                }
+                localEquipmentRevision = previousRevision;
+                lastBuiltWeaponDescriptor = previousDescriptor;
+                weaponDescriptorUseB = previousUseB;
+            }
+        }
 
         internal readonly Dictionary<int, EtgMultiplayerPlugin.RemoteWeaponDescriptor> remoteGunDescriptors =
             new Dictionary<int, EtgMultiplayerPlugin.RemoteWeaponDescriptor>();
         internal readonly Dictionary<int, EtgMultiplayerPlugin.RemoteWeaponDescriptor> remoteWeaponDescriptorHeads =
             new Dictionary<int, EtgMultiplayerPlugin.RemoteWeaponDescriptor>();
-        internal byte[] lastBuiltWeaponDescriptor;
         internal readonly List<int> scratchGunSlots = new List<int>();
 
         internal readonly Dictionary<EtgMultiplayerPlugin.ChargePoolKey, VFXPool> remoteChargePools =
