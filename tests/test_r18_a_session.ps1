@@ -1,5 +1,6 @@
 #requires -Version 7
 # Offline .NET Framework, C# 5. No installed game, live transport or plugin build.
+param([switch]$OwnerMatrix)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 function Plain($path) {
@@ -59,6 +60,41 @@ function Probe($name,$code,$units=@()) {
     }
 }
 
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
+Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+$cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+
+# A whole product unit, exactly once. Checking the declaration explicitly matters:
+# C# would happily prefer a nested type if both layouts were present.
+function Get-R18Core($name,[string]$source) {
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$cs5).GetRoot()
+    if ($root.ContainsDiagnostics) { throw "R18 $name syntax" }
+    $found = @($root.DescendantNodes() | Where-Object {
+        ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.BaseTypeDeclarationSyntax] -or
+         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.DelegateDeclarationSyntax]) -and $_.Identifier.ValueText -ceq $name
+    })
+    if ($found.Count -ne 1) { throw "R18 $name count=$($found.Count)" }
+    $node = $found[0]
+    $owner = $node.Parent
+    $access = 'internal'
+    if ($owner -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]) {
+        if ($owner.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $owner.Arity -ne 0) { throw "R18 $name owner" }
+        $access = 'private'
+        $owner = $owner.Parent
+    }
+    if ($node -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or $node.Arity -ne 0 -or
+        $owner -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+        $owner.Name.ToString() -cne 'EtgMultiplayer' -or $owner.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -or
+        $node.Modifiers.Count -ne 2 -or $node.Modifiers.ValueText -cnotcontains 'sealed' -or
+        $node.Modifiers.ValueText -cnotcontains $access) { throw "R18 $name owner" }
+    $node
+}
+function Get-R18CoreUnit($name) {
+    $path = $byLeaf.get_Item("EtgMultiplayer$name.cs")
+    $null = Get-R18Core $name (ReadText $path)
+    $path
+}
+
 # The old scripts are data only. Reuse the R13 engine doubles and measurement
 # helper, but run the actual roster + identity admission instead of setting the binding.
 $a = ReadText "$PSScriptRoot/test_r13_a_blackholepresentat.ps1"
@@ -82,7 +118,6 @@ $world = @(
     Slice $a 'static int checks;' 'void Receive(byte[] data,PeerHandle source)'
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
     Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
-    Method IdentityRosterCore 'private sealed class IdentityRosterCore'
     Slice (Source IdentityAnnouncements) 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
     Method Identity 'private static Guid ReadParticipantId('
     Method Session 'private void ApplyRoster('
@@ -188,11 +223,10 @@ $units = foreach ($n in 'EtgMultiplayerBlackHolePresentation','EtgMultiplayerBla
     'BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot',
     'EtgMultiplayerConnectionStateCore','EtgMultiplayerEffectAttributionState') { $byLeaf.get_Item("$n.cs") }
 $units += $byLeaf.get_Item('EtgMultiplayerRosterAnnouncementLedgerCore.cs')
-Probe Identity $world $units
+$units += Get-R18CoreUnit IdentityRosterCore
+if (!$OwnerMatrix) { Probe Identity $world $units }
 
 # Select product members from the authority suite's literal manifest, never execute it.
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
-Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $tokens = $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput((ReadText "$PSScriptRoot/test_active_item_authority.ps1"),[ref]$tokens,[ref]$errors)
 $manifest = @($ast.FindAll({param($x) $x -is [Management.Automation.Language.HashtableAst] -and
@@ -209,7 +243,6 @@ $members.ActiveEffects += 'damageCreditDirtySlots','ClearLocalActiveItemBinding'
 $members.TeleporterPrototype += 'TeleporterPrototypeResultLatchCore','teleporterResultLatch'
 $members.FriendshipCookie += 'FindCookieTarget','ExecuteCookieRevival','FriendshipCookieCanBeUsed'
 $members.Lifecycle = 'CoopSlotConnected','TryCoopPosition','GetCoopLife','IsCoopDown','SetLifePhase','LifeIsDown','CommitCoopRevival'
-$cs5 = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 # Follow the same checkout as the literal manifest, including pre-holder trees.
 $activeUnits = @()
 if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectRetirementRules.cs')) {
@@ -249,12 +282,10 @@ if ($byLeaf.ContainsKey('EtgMultiplayerActiveEffectsState.cs')) {
     $members.ActiveEffects = @($members.ActiveEffects | Where-Object { !$covered.Contains($_.TrimStart('?')) }) +
         @('activeEffectsState','DamageCreditDiagnostic','SummonedEntity')
 }
-if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
-    $members.DrillRequestCore = 'DrillRequestCore'
-    $members.DrillParticipants = 'drillRequest'
-} else {
-    $members.DrillParticipants = 'pendingDrillRequestChest'
-}
+# The file is a required, standalone compile input, not a selected plugin member.
+$members.Remove('DrillRequestCore')
+$activeUnits += Get-R18CoreUnit DrillRequestCore
+$members.DrillParticipants = 'drillRequest'
 if ($byLeaf.ContainsKey('EtgMultiplayerModLoggingShutdown.cs')) {
     $members.Mod = 'Magic','MaxPeers'
     $members.ModLoggingShutdown = 'verboseLogs'
@@ -551,5 +582,71 @@ if ($stateFields.Count) {
 }
 $active += [Environment]::NewLine + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' +
     [Environment]::NewLine + ($spans -join [Environment]::NewLine) + [Environment]::NewLine + '}}'
-Probe Active $active $activeUnits
+if (!$OwnerMatrix) {
+    Probe Active $active $activeUnits
+} else {
+    # Reuse the full fixtures, with their normal defines and Framework references.
+    # Only the enclosing declaration and accessibility change in the alternate tree.
+    $opts = $cs5.WithPreprocessorSymbols([string[]]@('ACTIVE_ITEM_AUTHORITY_BOUNDARY','ACTIVE_ITEM_RETIREMENT_WINDOW'))
+    $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($dll in 'mscorlib.dll','System.dll','System.Core.dll') {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile("$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\$dll")
+    })
+    $release = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new('ConsoleApplication').WithOptimizationLevel('Release')
+    function Get-R18Images($name,$fixture,$files) {
+        $corePath = $byLeaf.get_Item("EtgMultiplayer$name.cs")
+        if (@($files | Where-Object { $_ -eq $corePath }).Count -ne 1) { throw "R18 $name input multiplicity" }
+        $src = ReadText $corePath
+        $node = Get-R18Core $name $src
+        $nested = $node.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax]
+        $outer = if ($nested) { $node.Parent } else { $node }
+        $token = @($node.Modifiers | Where-Object { $_.ValueText -in 'private','internal' })[0]
+        $to = if ($nested) { 'internal' } else { 'private' }
+        $decl = $node.ToString().Remove($token.SpanStart-$node.SpanStart,$token.Span.Length).Insert($token.SpanStart-$node.SpanStart,$to)
+        if (!$nested) { $decl = "public partial class EtgMultiplayerPlugin { $decl }" }
+        $alt = $src.Remove($outer.SpanStart,$outer.Span.Length).Insert($outer.SpanStart,$decl)
+        $layouts = if ($nested) { $src,$alt } else { $alt,$src }
+
+        # Each control must fail at precisely the intended gate, before compilation.
+        foreach ($case in @(
+            @{text='namespace EtgMultiplayer {}'; reason='count=0'}
+            @{text=$layouts[0]+$layouts[1]; reason='count=2'}
+            @{text="namespace EtgMultiplayer { class Other { private sealed class $name {} } }"; reason='owner'}
+            @{text="namespace Wrong { namespace EtgMultiplayer { internal sealed class $name {} } }"; reason='owner'}
+            @{text="namespace EtgMultiplayer { public sealed class $name {} }"; reason='owner'}
+        )) {
+            try { $null = Get-R18Core $name $case.text } catch {
+                if ($_.Exception.Message -cne "R18 $name $($case.reason)") { throw }; continue
+            }
+            throw "R18 $name accepted invalid layout: $($case.reason)"
+        }
+
+        $common = @([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($fixture,$opts)
+            foreach ($file in $files) { if ($file -ne $corePath) {
+                [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadText $file),$opts,$file)
+            } })
+        $images = @{}
+        for ($i=0;$i -lt 2;$i++) {
+            $null = Get-R18Core $name $layouts[$i]
+            $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]($common + [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($layouts[$i],$opts,$corePath))
+            $assembly = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create("$name$i",$trees,$refs,$release)
+            $stream = [IO.MemoryStream]::new()
+            try {
+                $result = $assembly.Emit($stream)
+                if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine) }
+                $images[$i] = $stream.ToArray()
+            } finally { $stream.Dispose() }
+        }
+        $images
+    }
+    $identity = Get-R18Images IdentityRosterCore $world $units
+    $drill = Get-R18Images DrillRequestCore $active $activeUnits
+    $label = 'nested','namespace'
+    foreach ($i in 0,1) { foreach ($d in 0,1) {
+        # Fresh assemblies isolate static fixture state for every pair.
+        if ([Reflection.Assembly]::Load($identity[$i]).EntryPoint.Invoke($null,$null) -ne 0 -or
+            [Reflection.Assembly]::Load($drill[$d]).EntryPoint.Invoke($null,$null) -ne 0) { throw "R18 pair $i/$d failed" }
+        "R18A owner pair PASS identity=$($label[$i]) drill=$($label[$d])"
+    } }
+    'R18A owner matrix PASS pairs=4 negativeControls=10 memoryOnly=true'
+}
 Write-Output 'R18A PASS failures=0 iterations=8192 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false'
