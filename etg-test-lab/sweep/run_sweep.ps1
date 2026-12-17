@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='All')][switch]$AllGuns,
     [ValidateRange(1,500)][int]$ShardSize = 10,
     [ValidateRange(1,3600)][int]$TimeoutPerShardSec = 360,
-    [ValidateSet('Both','Host','Client')][string]$Directions = 'Host',
+    [ValidateSet('Both','Host','Client')][string]$Directions = 'Both',
     [string]$CandidateDll = '',
     [int]$Seed = 892748981,
     [string]$OutDir = ''

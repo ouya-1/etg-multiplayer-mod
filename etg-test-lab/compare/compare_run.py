@@ -149,7 +149,7 @@ def records(path, role):
                     raise Invalid("not a record")
                 seq = j.get("seq")
                 t = j.get("tMonoMs")
-                if (j.get("role") != role or not integer(seq, last + 1)
+                if (j.get("role") != role or not integer(seq) or seq != last + 1
                         or type(t) not in (int, float) or not math.isfinite(t) or t < 0
                         or not integer(j.get("frame"), -1)
                         or "floor" not in j or type(j["floor"]) not in (type(None), int, str)
@@ -256,6 +256,20 @@ def compare(root, requested, protected, noise=None):
             raise Invalid(message)
         evidence.extend(event_ref(e) for e in group[:8])
 
+    def milestone(names, role):
+        events_for_stage = stage((names,) if isinstance(names, str) else names, role)
+        if len(events_for_stage) != 1:
+            raise Invalid(f"{role}: expected one {names} milestone")
+        evidence.append(event_ref(events_for_stage[0]))
+        return events_for_stage[0]
+
+    def identity(event, field):
+        detail = event["payload"].get("detail")
+        matches = re.findall(r"(?:^|\s)" + field + r"=(-?\d+)(?=\s|$)", detail) if text_value(detail) else []
+        if len(matches) != 1:
+            raise Invalid(f"{event['role']}: missing or ambiguous {field} in {event['payload']['stage']}")
+        return int(matches[0])
+
     for e in events:
         p = e["payload"]
         tag = e["type"]
@@ -289,101 +303,130 @@ def compare(root, requested, protected, noise=None):
             require(stage(("lobby_synced",), role), "missing lobby_synced for " + role)
             evidence.extend(event_ref(e) for e in stage(("scenario_done",), role)[:1])
     elif scenario == "kickable":
+        paired = None
         for role in roles:
-            require(stage(("floor1_loaded",), role), "missing floor1_loaded for " + role)
-        spawned = stage(("kickable_spawned", "barrel_spawned", "spawned"), "host")
-        require(spawned, "host spawn was not observed")
-        kicked = stage(("kickable_kicked", "barrel_kicked", "kicked"), "host")
-        require([e for e in kicked if e["seq"] > spawned[0]["seq"]], "host kick was not observed after spawn")
-        # Only old runs without any ID-bearing snapshots may use counts alone.
-        with_ids = any("rollingObjectIds" in e["payload"] for e in select("kickable_snapshot"))
-        for role in roles.keys() - {"host"}:
-            floor = stage(("floor1_loaded",), role)[0]
-            registered = select("deregister_call", lambda p: p.get("isKickable") is True
-                                and p.get("wasRegistered") is True and integer(p.get("objectId")), role)
-            registered = [e for e in registered if e["seq"] > floor["seq"]]
-            require(registered, "no legitimate replica deregistration for " + role)
-            snapshots = select("kickable_snapshot", role=role)
-            matches = []
-            for snap in snapshots:
-                payload = snap["payload"]
-                if not integer(payload.get("rollingCount"), 1):
+            loaded = milestone("floor1_loaded", role)
+            spawn = milestone("kickable_spawned", role)
+            kick = milestone("kickable_kicked", role)
+            end = milestone(("kickable_broken", "kickable_settled"), role)
+            complete = milestone("kickable_observation_complete", role)
+            if not loaded["seq"] < spawn["seq"] < kick["seq"] < end["seq"] < complete["seq"]:
+                raise Invalid("unordered kickable observation for " + role)
+            oid, wire = identity(end, "objectId"), identity(end, "id")
+            terminal = end["payload"]["stage"].split("_")[-1]
+            if (any(identity(e, "id") != wire for e in (spawn, kick, complete))
+                    or identity(complete, "objectId") != oid
+                    or (paired and paired != (wire, terminal))):
+                return "FAIL", scenario, "kickable identity or endpoint divergence", [event_ref(end)]
+            paired = wire, terminal
+
+            def here(event):
+                return (event["floor"] == kick["floor"] == 1
+                        and event["room"] == kick["room"] and text_value(event["room"]))
+
+            if not here(end) or not here(complete):
+                raise Invalid("kickable terminal changed room or floor for " + role)
+            calls = select("deregister_call", lambda p: p.get("isKickable") is True
+                           and p.get("wasRegistered") is True and integer(p.get("objectId"))
+                           and p["objectId"] == oid, role)
+            calls = [e for e in calls if spawn["seq"] < e["seq"] < end["seq"] and here(e)]
+            require(calls, "missing bound kickable deregistration for " + role)
+            rolling, stopped = [], False
+            for snap in select("kickable_snapshot", role=role):
+                if snap["seq"] <= kick["seq"] or not here(snap):
                     continue
-                ids = {s["payload"]["objectId"] for s in registered if s["seq"] < snap["seq"]
-                       and s["floor"] is not None and s["floor"] == snap["floor"]
-                       and s["room"] is not None and s["room"] == snap["room"]}
-                if not ids:
-                    continue
-                if with_ids:
-                    rolling_ids = payload.get("rollingObjectIds")
-                    if not isinstance(rolling_ids, list) or not all(integer(x) for x in rolling_ids):
-                        raise Invalid("missing or malformed rollingObjectIds for " + role)
-                    if ids.isdisjoint(rolling_ids):
-                        return "FAIL", scenario, "rolling object differs from deregistered kickable", [event_ref(snap)]
-                matches.append(snap)
-            require(matches, "no subsequent rolling observation for " + role)
+                data = snap["payload"]
+                ids = data.get("rollingObjectIds")
+                if not isinstance(ids, list) or any(not integer(x) for x in ids) or not integer(data.get("rollingCount"), 0):
+                    raise Invalid("missing rolling identities for " + role)
+                if len(set(ids)) != len(ids) or len(ids) != data["rollingCount"]:
+                    return "FAIL", scenario, "inconsistent rolling identities", [event_ref(snap)]
+                if oid in ids:
+                    if stopped or snap["seq"] >= end["seq"]:
+                        return "FAIL", scenario, "kickable restarted after termination", [event_ref(snap)]
+                    rolling.append(snap)
+                elif rolling and snap["seq"] < end["seq"]:
+                    stopped = True
+                elif ids and not rolling:
+                    return "FAIL", scenario, "unrelated rolling object", [event_ref(snap)]
+            require(rolling if len(rolling) >= 5 else [], "need five consecutive bound rolling samples for " + role)
+            if calls[0]["seq"] >= rolling[0]["seq"] or len({e["frame"] for e in rolling}) < 5:
+                raise Invalid("rolling did not follow deregistration for five frames on " + role)
+            if terminal == "settled" and not stopped:
+                raise Invalid("no non-rolling sample before settled for " + role)
     elif scenario == "quarantine":
-        trigger = stage(("quarantine_triggered",), "host") or select("quarantine_event", role="host")
-        require(trigger or stage(("floor1_loaded",), "host"), "missing host quarantine trigger or floor1")
-        for role in roles.keys() - {"host"}:
-            checked = select("quarantine_event", lambda p: p.get("quarantined") is True
-                             and p.get("blocked") is True and p.get("executed") is False
-                             and p.get("teleported", False) is False, role)
-            require(checked, "no positively observed native callback rejection for " + role)
+        paired = None
+        for role in roles:
+            target = milestone("quarantine_target", role)
+            trigger = milestone("quarantine_triggered" if role == "host" else "quarantine_attempted", role)
+            end = milestone("quarantine_observation_complete", role)
+            if not target["seq"] < trigger["seq"] < end["seq"]:
+                raise Invalid("unordered quarantine observation for " + role)
+            wire, oid = identity(target, "wireId"), identity(target, "objectId")
+            if (any(identity(e, "wireId") != wire or identity(e, "objectId") != oid for e in (trigger, end))
+                    or (paired is not None and paired != wire)):
+                return "FAIL", scenario, "different quarantine targets", [event_ref(trigger)]
+            paired = wire
+            if role == "host":
+                continue
+            # The postfix runs inside the native call, before the attempted milestone.
+            rejected = []
+            for event in select("quarantine_event", role=role):
+                p = event["payload"]
+                if not (p.get("quarantined") is True and p.get("blocked") is True
+                        and p.get("executed") is False and p.get("teleported") is False
+                        and integer(p.get("objectId"))):
+                    raise Invalid("incomplete quarantine callback for " + role)
+                if target["seq"] < event["seq"] < trigger["seq"] and p["objectId"] == oid:
+                    rejected.append(event)
+            require(rejected, "missing bound callback rejection for " + role)
     elif scenario == "drill":
-        def op(p):
-            return p.get("op", p.get("action"))
-        def playing(p):
-            return p.get("playingId", p.get("id"))
-        drill_posts = select("audio_event", lambda p: op(p) == "post" and integer(playing(p), 1)
-                             and isinstance(p.get("eventName"), str)
-                             and "drill" in p["eventName"].lower() and "loop" in p["eventName"].lower()
-                             and not p["eventName"].lower().startswith("stop"))
-        require(drill_posts, "no named drill loop was observed")
         def loop_key(name):
             return re.sub(r"^(play|stop)[_ -]*", "", name.strip().casefold())
 
-        # Keep the other role's closures visible even when one loop failed to stop.
         unmatched, closed, incomplete = [], [], []
+        chest = None
         for role in roles:
-            posted = [e for e in drill_posts if e["role"] == role]
-            if not posted:
-                continue
-            complete = stage(("drill_observation_complete",), role)
-            if not complete:
-                incomplete.append("no completed drill recovery observation for " + role)
-                continue
-            evidence.append(event_ref(complete[0]))
-            end = complete[0]["seq"]
-            pending = {}
-            starts = {e["seq"] for e in posted}
+            entered = milestone("drill_participant_entered", role)
+            cancelled = milestone("drill_cancelled", role)
+            complete = milestone("drill_observation_complete", role)
+            end = complete["seq"]
+            if not entered["seq"] < cancelled["seq"] < end:
+                raise Invalid("unordered drill observation for " + role)
+            key = identity(entered, "chestId")
+            if ((chest is not None and key != chest)
+                    or any(identity(e, "chestId") != key for e in (cancelled, complete))):
+                return "FAIL", scenario, "different drill chests", [event_ref(entered)]
+            chest = key
+            start = None
+            matched = False
             for event in select("audio_event", role=role):
-                if event["seq"] >= end:
-                    break
-                payload = event["payload"]
-                audio_id = playing(payload)
-                if event["seq"] in starts:
-                    if audio_id in pending:
-                        incomplete.append("duplicate outstanding drill playing ID for " + role)
-                        pending.clear()
-                        break
-                    pending[audio_id] = event
+                p = event["payload"]
+                name = p.get("eventName")
+                op = p.get("op", p.get("action"))
+                pid = p.get("playingId", p.get("id"))
+                if op == "post" and text_value(name) and name.casefold() == "play_obj_paydaydrill_loop_01":
+                    if start is not None or event["seq"] >= cancelled["seq"]:
+                        return "FAIL", scenario, "duplicate or restarted drill loop", [event_ref(event)]
+                    if not integer(pid, 1) or not integer(p.get("emitterId")) or not p["emitterId"]:
+                        raise Invalid("missing drill playing ID or emitter for " + role)
+                    start, playing, emitter = event, pid, p["emitterId"]
                     continue
-                if op(payload) == "stop_id" and integer(audio_id, 1) and audio_id in pending:
-                    matched = [audio_id]
-                elif op(payload) == "stop_name" and text_value(payload.get("eventName")):
-                    target = loop_key(payload["eventName"])
-                    matched = [key for key, start in pending.items()
-                               if loop_key(start["payload"]["eventName"]) == target]
-                else:
+                if start is None or matched or event["seq"] >= end:
                     continue
-                for key in matched:
-                    start = pending.pop(key)
-                    closed.append(dict(event_ref(event), op=op(payload), closedPlayingId=key, postSeq=start["seq"]))
-            unmatched.extend(dict(event_ref(start), playingId=key, observationEndSeq=end)
-                             for key, start in pending.items())
-            if posted[-1]["seq"] >= end:
-                incomplete.append("drill start outside completed observation for " + role)
+                if op == "stop_id" and integer(pid, 1) and pid == playing:
+                    matched = True
+                elif (op == "stop_name" and text_value(name)
+                      and loop_key(name) == loop_key(start["payload"]["eventName"])):
+                    if not integer(p.get("emitterId")) or not p["emitterId"]:
+                        raise Invalid("missing named drill stop emitter for " + role)
+                    matched = p["emitterId"] == emitter
+                if matched:
+                    closed.append(dict(event_ref(event), op=op, closedPlayingId=playing, postSeq=start["seq"]))
+            if start is None:
+                incomplete.append("no drill loop PostEvent for " + role)
+            elif not matched:
+                unmatched.append(dict(event_ref(start), playingId=playing, observationEndSeq=end))
         if unmatched:
             return "FAIL", scenario, "unmatched drill loop at completed recovery observation", (unmatched + closed)[:100]
         if incomplete:

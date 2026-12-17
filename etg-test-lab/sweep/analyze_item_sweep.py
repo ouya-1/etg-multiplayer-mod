@@ -108,6 +108,34 @@ def grade_clone820(logs, actor_role):
     return "GREEN", f"clone820_kind5(sent={len(sent)},recv={len(received)},paired_lifecycle={len(created)})"
 
 
+def cheese(h, c):
+    for p in (h,c):
+        if not all(type(p.get(k)) is int for k in ("wire","floor","slot","txn")):
+            return "YELLOW","missing cheese identity"
+        if not 0 <= p["wire"] <= 65535 or p["floor"] <= 0 or p["txn"] <= 0:
+            return "RED","invalid cheese identity"
+    if any(h[k]!=c[k] for k in ("wire","floor","slot","txn")):
+        return "RED","cheese identity mismatch"
+    if h.get("variant") not in ("normal","cheese","frozen","stun") or h.get("eligible") is not True or (h if h["slot"]==0 else c).get("contact") is not True:
+        return "YELLOW","missing eligible contact"
+    state={"normal":"normal","cheese":"IsCheezen","frozen":"IsFrozen","stun":"IsStunned"}[h["variant"]]
+    if h.get(state) is not True:
+        return "YELLOW","missing actual "+state
+    for p,k,v in ((h,"erases",1),(h,"rewards",1),(c,"retired",True),(c,"colliding",False),(c,"beforeCleanup",True)):
+        if k not in p: return "YELLOW","missing "+k
+        if type(p[k])!=type(v) or p[k]!=v: return "RED","cheese mismatch "+k
+    return "GREEN","contact authority reward retirement"
+
+
+def quantity(pid,a,obs):
+    ns=[a.get("hostProj"),obs.get("shot77"),obs.get("shadowProj")]
+    if any(type(n)!=int or n<0 for n in ns) or not ns[0]:
+        return "YELLOW","missing projectile counts"
+    n,x,y=ns
+    if n < {287:2,241:3}[pid] or x+y!=n: return "RED","volley quantity mismatch"
+    return "GREEN","volley quantity preserved"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
@@ -238,8 +266,12 @@ def main():
                     verdict, reason = "YELLOW", "missing healthy #820 activation evidence"
                 else:
                     verdict, reason = grade_clone820({"host": host_events, "client": client_events}, args.actor_role)
+            elif kind == "active" and pid == 662:
+                verdict, reason = cheese(hs,cs) if used and can_use else ("YELLOW","not activated")
+            elif kind == "passive" and pid in (287,241):
+                verdict, reason = quantity(pid,a,obs_sync)
             elif itype in COMPANION_TYPES:
-                if comp_spawn > 0 and comp_destroy > 0:
+                if comp_spawn == comp_destroy and comp_spawn > 0:
                     verdict = "GREEN"
                     reason = f"companion_synced(spawn={comp_spawn},destroy={comp_destroy})"
                 elif comp_spawn > 0:
@@ -298,6 +330,16 @@ def main():
                     verdict = "YELLOW"
                     reason = "passive_no_client_proj_or_companion_obs"
 
+        if verdict == "GREEN":
+            for rows in (host_events,client_events):
+                tags=[e["type"] for e in rows if e["payload"].get("caseId")==case_id
+                      and e["type"] in ("case_begin","case_end","item_sync_end")]
+                if tags!=["case_begin","item_sync_end","case_end"]:
+                    verdict,reason="YELLOW","missing or duplicate item evidence window"
+            if comp_spawn != comp_destroy:
+                verdict,reason="RED","companion quantity mismatch"
+            if kind=="active" and not used:
+                verdict,reason="YELLOW","activation missing"
         if gate_errors:
             verdict, reason = "RED", f"duo veto: {gate_errors[0]}; case: {reason}"
         elif not run_healthy and verdict == "GREEN":

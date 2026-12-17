@@ -138,7 +138,7 @@ def grade_dormant_target(pair, tag, actor, issues):
                 and all(pickup.integer(s.get(k), 0, 0) for k in ("hiddenQueued", "unexpected"))):
             note(issues, "YELLOW", tag + ": actual selector/normal target/retirement unproven")
     if h:
-        if h.get("wire") != normal["host"].get("wire"):
+        if not pickup.integer(h.get("wire"), 0, 65535) or h.get("wire") != normal["host"].get("wire"):
             note(issues, "RED", "Authority observed wrong target")
         if h.get("hiddenDormant") is not True:
             note(issues, "YELLOW", "Missing dormant end state")

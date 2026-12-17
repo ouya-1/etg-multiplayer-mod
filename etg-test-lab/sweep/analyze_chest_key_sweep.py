@@ -25,7 +25,10 @@ product_error inside the case is reserved for proven product exceptions.
 --mimic-wood replaces the C case with chest_mimic_wood_case. The locked D fixture
 has ordinary=false, mimic=true, mimicGuid and a role-local sourceObjectId.
 chest_mimic_terminal.status=12 is observed independently on Host and Client;
-the current probe logs 0x7D requests and Opened, not status-12 packets.
+both status-12 packet directions and post-retirement source observations are required.
+Ordinary C requires actual closed and terminal frames plus >=3 seconds of continuous
+post-open observations. A native reconnect is checked whenever seen; use
+--require-reconnect to make its absence block the run. No silent packet replay.
 chest_mimic_retired must follow conversion on the same local actor and paired wire.
 Other catalog Mimics do not have a Driver contract here. A normal locked-chest
 key debit or direct enemy spawn is not evidence of their native conversion.
@@ -38,7 +41,8 @@ WOOD_CASE = "chest_mimic_wood_case"
 WOOD_GUID = "2ebf8ef6728648089babb507dec4edb7"
 MIMIC_VARIANTS = ("wood", "black", "green", "rat", "silver", "red", "pedestal")
 ACTIONS = ("chest_interact", "chest_packet", "chest_effect")
-EVENTS = ("chest_fixture", *ACTIONS, "chest_terminal", "chest_mimic_terminal", "chest_mimic_retired")
+EVENTS = ("chest_fixture", *ACTIONS, "chest_terminal", "chest_mimic_terminal", "chest_mimic_retired",
+          "chest_visual", "chest_source_retired")
 HOOKS = ("chest", "shared_key")
 
 
@@ -74,10 +78,134 @@ def grade_wood(c, role, fixture, terminal_seq, final):
     c.values(role + " Mimic retirement", retired, objectDestroyed=True, unregistered=True, wireRetired=True)
 
 
-def grade_case(c, name):
+def local_id(value):
+    return bounded(value, -0x80000000, 0x7fffffff) and value != 0
+
+
+def visual_interval(c, role, samples):
+    """Dwell is local elapsed time, not a cross-endpoint timestamp heuristic."""
+    c.need(len(samples) >= 12, role + ": inadequate coverage of 3 s breathing cycle")
+    if not samples:
+        return
+    for key in ("gameMs", "wallMs", "frame"):
+        values = [p.get(key) for _, p in samples]
+        if not all(bounded(v, 0, 0x7fffffffffffffff) for v in values):
+            c.need(False, f"{role}: missing {key} timeline")
+            continue
+        steps = [b - a for a, b in zip(values, values[1:])]
+        c.need(all(d > 0 for d in steps), f"{role}: duplicate or regressing {key}")
+        if key != "frame":
+            c.need(values[-1] - values[0] >= 3000 and all(d <= 350 for d in steps),
+                   f"{role}: {key} missing continuous >=3 s visual observation")
+
+
+def grade_visual(c, role, fixture_seq, fixture, terminal_seq, terminal, require_reconnect):
+    frames = c.rows(role, "chest_visual")
+    start, closed = c.one(role, "chest_visual", phase="fixture")
+    end, final = c.one(role, "chest_visual", phase="final")
+    samples = c.rows(role, "chest_visual", phase="sample")
+    visual_interval(c, role, samples)
+    c.need(fixture_seq < start < terminal_seq < end, role + ": misordered chest visual boundaries")
+    c.need(all(start < n < terminal_seq for n, _ in samples), role + ": visual samples outside transaction")
+    oid, major, epoch = (closed.get(k) for k in ("objectId", "majorId", "epoch"))
+    c.need(local_id(oid) and bounded(major) and bounded(epoch), role + ": missing local chest/major/epoch identity")
+    c.values(role + " closed fixture", closed, red=False, isOpen=False, pickedUp=False, isBroken=False,
+             majorDestroyed=False, registered=True, locked=True, lockVisible=True, reconnects=0)
+    c.need(type(closed.get("fuse")) is bool, role + ": no initial fuse observation")
+    c.need(bounded(closed.get("spriteId"), 0) and local_id(closed.get("collectionId")),
+           role + ": missing closed frame")
+    restores, broken, last_time = 0, False, -1
+    for n, p in frames:
+        phase = p.get("phase")
+        title = f"{role} chest {phase}"
+        c.need(phase in ("fixture", "sample", "final", "reconnect") and start <= n <= end,
+               role + ": invalid visual event")
+        for k, value in (("envId", fixture.get("envId")), ("runId", fixture.get("runId")),
+                         ("objectId", oid), ("majorId", major), ("epoch", epoch)):
+            if value is not None:
+                c.bind(title, p, **{k: value})
+        c.values(title, p, missing=False, hasMajor=True, visible=True, sameRoom=True)
+        c.need("majorRevision" in p and (p["majorRevision"] is None or bounded(p["majorRevision"], 0)),
+               title + ": missing major ledger observation")
+        for k in ("collection", "expectedClip", "expectedCollection"):
+            c.need(isinstance(p.get(k), str) and bool(p[k].strip()), title + ": missing " + k)
+        for k in ("spriteId", "expectedSpriteId", "expectedFrame"):
+            c.need(bounded(p.get(k), 0), title + ": invalid " + k)
+        for k in ("collectionId", "expectedCollectionId"):
+            c.need(local_id(p.get(k)), title + ": invalid " + k)
+        if phase == "fixture":
+            continue
+        if phase == "reconnect":
+            restores += 1
+            c.need(role == "client", title + ": recovery on authority", True)
+            c.values(title, p, applied=True, restoreOpen=True)
+        c.values(title, p, reconnects=restores, pickedUp=True, locked=False, lockVisible=False,
+                 registered=False, fuse=False, mimic=False)
+        for k in ("isOpen", "isBroken", "majorDestroyed", "playing"):
+            c.need(type(p.get(k)) is bool, title + ": missing " + k)
+        if p.get("majorDestroyed") is True or p.get("isBroken") is True:
+            broken = True  # a later Opened must never resurrect the sprite
+        c.values(title, p, isBroken=broken, collision=not broken)
+        if broken:
+            c.need(p.get("expectedClip") != closed.get("expectedClip"), title + ": break reused open clip", True)
+            if p.get("majorDestroyed") is True:
+                c.need(bounded(p.get("majorRevision")), title + ": unversioned destruction")
+        else:
+            c.values(title, p, isOpen=True, majorDestroyed=False, status=3)
+            if bounded(terminal.get("revision")):
+                c.bind(title, p, revision=terminal["revision"])
+            for k in ("expectedClip", "expectedCollection", "expectedCollectionId", "expectedSpriteId", "expectedFrame"):
+                if closed.get(k) is not None:
+                    c.bind(title, p, **{k: closed[k]})
+        if p.get("isOpen") is True and bounded(closed.get("spriteId"), 0):
+            # Never accept logic flags, an animator cursor or a self-consistent but
+            # stale "expected" clip in place of a changed actual sprite.
+            c.need(not (p.get("spriteId") == closed["spriteId"] and
+                        (p.get("collectionId") == closed.get("collectionId")
+                         or p.get("collection") == closed.get("collection"))),
+                   title + ": logically open but still displaying the closed frame", True)
+        for actual, wanted in (("spriteId", "expectedSpriteId"), ("collection", "expectedCollection"),
+                               ("collectionId", "expectedCollectionId"), ("displayedFrame", "expectedFrame")):
+            expected = p.get(wanted)
+            if ((isinstance(expected, str) and expected) or bounded(expected, 0)
+                    or (wanted == "expectedCollectionId" and local_id(expected))):
+                c.values(title, p, **{actual: expected})
+        # A stopped static replay can legitimately have no current animation.
+        # Its displayedFrame was derived from the real atlas and authored target.
+        c.need("clip" in p and (p["clip"] is None or isinstance(p["clip"], str))
+               and bounded(p.get("animatorFrame"), -1), title + ": animator not observed")
+        if p.get("playing") is True and isinstance(p.get("expectedClip"), str):
+            c.values(title, p, clip=p["expectedClip"])
+            if bounded(p.get("expectedFrame"), 0):
+                c.values(title, p, animatorFrame=p["expectedFrame"])
+        if bounded(p.get("gameMs"), 0):
+            c.need(p["gameMs"] >= last_time, title + ": stale final sample")
+            last_time = p["gameMs"]
+    if role == "client" and require_reconnect:
+        c.need(restores > 0, "client: no native reconnect callback for this chest")
+    for n, _ in c.rows(role, "chest_visual", phase="reconnect"):
+        visual_interval(c, role + " after reconnect", [(i, p) for i, p in samples if i > n])
+    return final
+
+
+def grade_retired_source(c, role, fixture, terminal):
+    rows = c.rows(role, "chest_source_retired")
+    visual_interval(c, role, rows)
+    retired, _ = c.one(role, "chest_mimic_retired")
+    for seq, p in rows:
+        c.need(seq > retired, role + ": source not observed after Mimic retirement")
+        c.values(role + " Mimic source", p, sourceDestroyed=True, registered=False,
+                 lootRolls=1 if role == "host" else 0)
+        for k, value in (("envId", fixture.get("envId")), ("objectId", fixture.get("sourceObjectId")),
+                         ("epoch", terminal.get("epoch")), ("runId", fixture.get("runId"))):
+            if value is not None:
+                c.bind(role + " Mimic source", p, **{k: value})
+
+
+def grade_case(c, name, require_reconnect=False):
     wood = name == WOOD_CASE
     fixtures = {}
-    ends = {}
+    ends, views = {}, {}
     for r in ROLES:
         ns, p = c.one(r, "chest_fixture")
         ne, q = c.one(r, "chest_mimic_terminal" if wood else "chest_terminal")
@@ -89,13 +217,21 @@ def grade_case(c, name):
         if wood:
             c.need(not c.rows(r, "chest_terminal"), r + ": ordinary open in Mimic case", True)
             grade_wood(c, r, p, ne, q)
+            grade_retired_source(c, r, p, q)
+            c.need(not c.rows(r, "chest_visual"), r + ": a transformed source must not be treated as debris")
         else:
             c.need(not c.rows(r, "chest_mimic_terminal") and not c.rows(r, "chest_mimic_retired"),
                    r + ": Mimic events in ordinary case")
             c.values(r + " chest terminal", q, isOpen=True, pickedUp=True)
+            c.need(not c.rows(r, "chest_source_retired"), r + ": unexpected source disappearance", True)
+            views[r] = grade_visual(c, r, ns, p, ne, q, require_reconnect)
         for n, t, payload in c.windows[r]:
             if t in ACTIONS:
                 c.need(ns < n < ne, f"{r}: {t} not inside fixture/terminal window")
+    if not wood:
+        for k in ("epoch", "majorId", "isBroken", "majorDestroyed", "expectedClip", "collection", "spriteId"):
+            if views["host"].get(k) is not None:
+                c.bind("paired final frame", views["client"], **{k: views["host"][k]})
     h = fixtures["host"][1]
     env, slot, bind, run = (h.get(k) for k in ("envId", "clientSlot", "binding", "runId"))
     v = h.get("keyVersion")
@@ -147,17 +283,17 @@ def grade_case(c, name):
         ack = c.rows(r, "chest_packet", code=0x85, direction=terminal_dir, status=1, txn=txn, resolvedId=env)
         snap = c.rows(r, "chest_packet", code=0xa1, direction=terminal_dir, phase=8,
                       runId=run, keyVersion=v + 1, balance=0)
-        # Only the ordinary case requires an Opened packet. Validate any captured
-        # Mimic state packet too, without inventing one from the terminal event.
-        replies = (ack, snap) if wood and not state else (state, ack, snap)
+        if not wood and state:
+            c.need(all(n > state[0][0] for n, _ in c.rows(r, "chest_visual", phase="sample")),
+                   r + ": terminal art observations must follow the Opened packet")
+        replies = (state, ack, snap)
         frontiers[r] = (request[0][0], min(rows[0][0] for rows in replies)) if request and all(replies) else (0, 0)
         c.need(0 < frontiers[r][0] < frontiers[r][1], f"{r}: missing request → {state_name}/Applied/Snapshot")
         if r == "client":
             c.need(bool(frontiers[r][1]) and 0 < first[0] < second[0] < frontiers[r][1],
                    "Client did not retry while first request was pending")
         revisions = {p["revision"] for _, p in state if bounded(p.get("revision"))}
-        if not wood or state:
-            c.need(len(revisions) == 1, f"{r}: missing or conflicting {state_name} revisions", len(revisions) > 1)
+        c.need(len(revisions) == 1, f"{r}: missing or conflicting {state_name} revisions", len(revisions) > 1)
         _, final = ends[r]
         c.bind(r + " terminal", final, envId=env, txn=txn, runId=run, keyVersion=v + 1)
         if len(revisions) == 1:
@@ -169,7 +305,7 @@ def grade_case(c, name):
         if r == "client":
             c.values("Client only replays", final, lootRolls=0)
         else:
-            c.need(bounded(rolls), "Host positive control absent: expected at least one DetermineContents call")
+            c.values("Host must roll DetermineContents exactly once", final, lootRolls=1)
     host_final, client_final = ends["host"][1], ends["client"][1]
     for field in (("revision", "epoch", "wireId") if wood else ("revision",)):
         if type(host_final.get(field)) is int:
@@ -270,7 +406,7 @@ class Case:
         self.values(label, p, **identity)
 
 
-def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False):
+def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False, require_reconnect=False):
     cases = (WOOD_CASE,) if mimic_wood else CASES
     overall = issues()
     for message in input_errors:
@@ -298,7 +434,7 @@ def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False)
         check(overall, type(code) is int and code == 0, f"{role}: exit code {code!r}",
               type(code) is int and code not in (-1, 0))
         active, opened, seq = None, [], 0
-        ready = done = False
+        ready = visual_ready = done = False
         stream = logs.get(role)
         if not isinstance(stream, (list, tuple)):
             check(overall, False, f"{role}: missing event log")
@@ -313,6 +449,10 @@ def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False)
                 continue
             check(overall, n == seq + 1, f"{role}: sequence gap")
             seq = n
+            if t == "chest_visual_ready":
+                check(overall, not visual_ready and not opened and equal(p, ok=True, reconnectHook=True),
+                      f"{role}: invalid visual capability")
+                visual_ready = equal(p, ok=True, reconnectHook=True)
             if t == SCENARIO + "_probe_ready":
                 check(overall, not ready and not opened and equal(p, ok=True), f"{role}: invalid probe readiness")
                 ready = equal(p, ok=True)
@@ -321,7 +461,7 @@ def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False)
                 if active is not None or not isinstance(case, str) or case not in windows or case in opened:
                     check(overall, False, f"{role}: overlapping or unexpected case at sequence {n}")
                     continue
-                check(overall, not done and ready and len(opened) < len(cases) and case == cases[len(opened)],
+                check(overall, not done and ready and visual_ready and len(opened) < len(cases) and case == cases[len(opened)],
                       f"{role}: wrong case order or unarmed probe")
                 active = case
                 opened.append(case)
@@ -368,22 +508,25 @@ def analyze(run, logs, launcher_exit=None, input_errors=(), *, mimic_wood=False)
         if bounded(h.get("floor")) and bounded(g.get("floor")):
             c.bind("paired arena", g, floor=h["floor"])
         try:
-            grade_case(c, name)
+            grade_case(c, name, require_reconnect)
         except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
             # Keep violations found before incomplete or malformed case evidence.
             c.need(False, f"{name}: malformed case evidence ({type(exc).__name__})")
-        results.append(dict(caseId=name, status=verdict(c.issues), issues=c.issues))
+        coverage = {"nativeReconnect": bool(c.rows("client", "chest_visual", phase="reconnect")),
+                    "brokenObserved": any(p.get("isBroken") is True for r in ROLES for _, p in c.rows(r, "chest_visual")),
+                    "litFuseObserved": any(p.get("fuse") is True for r in ROLES for _, p in c.rows(r, "chest_visual"))}
+        results.append(dict(caseId=name, status=verdict(c.issues), issues=c.issues, observed=coverage))
     status = max([verdict(overall)] + [r["status"] for r in results], key=LEVELS.index)
     return dict(scenario=SCENARIO, status=status, issues=overall, cases=results)
 
 
-def read_archive(root, launcher_exit=None, *, mimic_wood=False):
+def read_archive(root, launcher_exit=None, *, mimic_wood=False, require_reconnect=False):
     input_errors, logs, run = [], {}, {}
     try:
         for p in reversed([root, *root.parents]):
             safe(p)
     except (OSError, ValueError) as exc:
-        return analyze(run, logs, launcher_exit, [str(exc)], mimic_wood=mimic_wood)
+        return analyze(run, logs, launcher_exit, [str(exc)], mimic_wood=mimic_wood, require_reconnect=require_reconnect)
     try:
         run = decode(safe(root / "run.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
@@ -400,13 +543,14 @@ def read_archive(root, launcher_exit=None, *, mimic_wood=False):
                         input_errors.append(f"{role}: invalid NDJSON at line {n}")
         except (OSError, ValueError) as exc:
             input_errors.append(f"{role}: event log not readable: {exc}")
-    return analyze(run, logs, launcher_exit, input_errors, mimic_wood=mimic_wood)
+    return analyze(run, logs, launcher_exit, input_errors, mimic_wood=mimic_wood, require_reconnect=require_reconnect)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", required=True, type=Path)
     ap.add_argument("--launcher-exit", type=int)
+    ap.add_argument("--require-reconnect", action="store_true", help="Require a native same-instance client restore.")
     mimic = ap.add_mutually_exclusive_group()
     mimic.add_argument("--mimic-wood", action="store_true", help="Require the D-chest Wood Mimic case instead of C.")
     mimic.add_argument("--mimic-variant", choices=MIMIC_VARIANTS,
@@ -419,11 +563,16 @@ def main():
     root = args.run_dir.absolute()
     if ".." in root.parts:
         ap.error("--run-dir cannot contain parent traversal")
-    result = read_archive(root, args.launcher_exit, mimic_wood=wood)
+    if wood and args.require_reconnect:
+        ap.error("Wood Mimic must retire, not restore, its source")
+    result = read_archive(root, args.launcher_exit, mimic_wood=wood, require_reconnect=args.require_reconnect)
     heading = f"# {SCENARIO}: {result['status']}"
     lines = [heading, "", "GREEN=0 full proof; RED=1 observed violation; YELLOW=2 incomplete evidence."]
     if wood:
-        lines += ["", "Status 12 requires both chest_mimic_terminal observations, not a 0x7D packet capture."]
+        lines += ["", "Status 12: require both packets and continuous source retirement, not debris."]
+    else:
+        lines += ["", "Renderer observations, not pixels. Unobserved branches are not accepted.",
+                  json.dumps(result["cases"][0]["observed"], sort_keys=True)]
     for section in [result, *result["cases"]]:
         if "caseId" in section:
             lines += ["", f"## {section['caseId']}: {section['status']}"]

@@ -427,6 +427,9 @@ def check(r, h, o, types, streams=None):
     hc, cc = h["hostHoverCount"], o["clientHoverCount"]
     require(all(map(integer, (mesh, hc, cc, h["hostBeamCount"],
                               h["baseProjCount"], h["synProjCount"]))), "bad counters")
+    if r["index"] == 64:
+        yellow.append("PASSIVE_PAIR_REQUIRES_VOLLEY_FIXTURE:287+352")
+        return
     if r["index"] in TRANSFORMS:
         expected_base, expected_syn = TRANSFORMS[r["index"]]
         if (a, b) != (expected_base, expected_syn):
@@ -459,16 +462,16 @@ def check(r, h, o, types, streams=None):
         yellow.append("NO_HOST_FIRE")
     if b not in proj | beam | relay:
         yellow.append("UNATTRIBUTED_MESH" if mesh else "NO_MATCHING_FIRE")
-    shot77_total = sum(o["shot77Guns"].values())
+    matching_mesh = hits("mesh79Guns") if "mesh79Guns" in o else set()
     if a == b and any(t in types for t in
                       ("ModifyProjectile", "VolleyReplacement", "FireOnReload")):
-        if b in relay or shot77_total > 0:
+        if b in relay:
             pass
-        elif b in proj and not (beam or relay or mesh):
+        elif b in proj and b not in beam | matching_mesh:
             yellow.append("SAME_ID_SHADOW_ONLY")
         else:
             yellow.append("SYNERGY_DELTA_UNPROVEN")
-    if ("FireSubBeam" in types or "ModifyBeam" in types) and not (mesh or beam):
+    if ("FireSubBeam" in types or "ModifyBeam" in types) and b not in beam | matching_mesh:
         yellow.append("NO_BEAM_EVIDENCE")
 
 

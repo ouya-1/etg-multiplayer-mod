@@ -119,8 +119,9 @@ def mask_events(role, actor, slot):
 
 def other_suite(kind, role):
     if kind == "item":
+        yield "case_begin", dict(caseId="passive_607")
         yield from mask_events(role, "host", 0)
-        yield "item_sync_end", dict(caseId="passive_607", companionSpawned=1)
+        yield "item_sync_end", dict(caseId="passive_607", companionSpawned=1, companionDestroyed=1)
         yield "case_end", dict(caseId="passive_607", acquired=True, cleaned=True, actorSlot=0)
     if kind == "enemy":
         base = dict(guid=reg.NORMAL, wireId=7, residualIds=[], childrenLeft=0, sealedBefore=False, sealedAfter=False,

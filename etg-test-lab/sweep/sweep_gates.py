@@ -232,6 +232,88 @@ def validate_duo(run, rows, launcher_exit, scenario, *, require_launcher=True):
     return issues
 
 
+# Wave-2 desktop scenarios share the same runner/sequence contract. INVALID is
+# reserved for a failed setup (not a verdict on product behaviour).
+def po_status(issues):
+    rank = {**RANK, "INVALID": 3}
+    return max((issue["status"] for issue in issues), key=rank.get, default="GREEN")
+
+
+def po_one(rows, name, issues, role):
+    found = [row for row in rows if row["type"] == name]
+    if len(found) != 1:
+        note(issues, "YELLOW" if not found else "INVALID", f"{role}: {name} x{len(found)}")
+        return {}
+    return found[0]["payload"]
+
+
+def po_load(directory, scenario):
+    issues, rows, starts = [], {}, {}
+    try:
+        root = safe(Path(directory))
+        run = strict_json(safe(root / "run.json").read_text(encoding="utf-8-sig"))
+        if not isinstance(run, dict):
+            raise ValueError("not an object")
+    except (ValueError, OSError, RecursionError) as exc:
+        note(issues, "YELLOW" if isinstance(exc, FileNotFoundError) else "INVALID", f"run.json: {exc}")
+        return {}, {r: [] for r in ROLES}, {r: {} for r in ROLES}, issues
+    if (run.get("scenario") != scenario or run.get("mode") != "desktop"
+            or not integral(run.get("seed"), 1) or run.get("runnerError") not in ("", None)
+            or not integral(run.get("residualEtgCount")) or run["residualEtgCount"]):
+        note(issues, "INVALID", "runner, seed, desktop or process cleanup")
+    if not all(k in run for k in ("runnerError", "startedAtUtc", "finishedAtUtc", "candidateDll")):
+        note(issues, "YELLOW", "incomplete runner receipt")
+    for role in ROLES:
+        roles = run.get("roles")
+        record = roles.get(role) if isinstance(roles, dict) else None
+        code = record.get("exitCode") if isinstance(record, dict) else None
+        if type(code) is not int or code != 0:
+            note(issues, "INVALID", f"{role}: exit={code}")
+        stream, errors = read_role(root, role)
+        rows[role] = stream
+        for err in errors[:10]:
+            uncertain = any(s in err for s in ("No such file", "empty evidence", "unexpected seq", "cannot find"))
+            note(issues, "YELLOW" if uncertain else "INVALID", err)
+        if any(r["type"] == "po_invalid" or r["payload"].get("stage") == "scenario_failed" for r in stream):
+            note(issues, "INVALID", f"{role}: failed preconditions")
+        if any(r["type"] == "probe_hook_warn" for r in stream):
+            note(issues, "YELLOW", f"{role}: probe warnings")
+        ready = po_one(stream, "po_ready", issues, role)
+        start = starts[role] = po_one(stream, "po_start", issues, role)
+        done = [r["seq"] for r in stream if r["type"] == "driver_milestone"
+                and r["payload"].get("stage") == "scenario_done" and r["payload"].get("detail") == scenario]
+        sequence = [r["type"] for r in stream if r["type"].startswith("po_")]
+        if len(done) != 1:
+            note(issues, "YELLOW", f"{role}: missing unique scenario_done")
+        elif (ready and start and sequence[:2] != ["po_ready", "po_start"]) or any(
+                r["seq"] >= done[0] for r in stream if r["type"].startswith("po_")):
+            note(issues, "INVALID", f"{role}: probe/driver order")
+        if ready and ready.get("scenario") != scenario:
+            note(issues, "INVALID", f"{role}: wrong probe")
+        if not start:
+            continue
+        if not all(k in start for k in ("run", "receipt", "seed", "graphics", "width", "height", "fps",
+                                        "vSync", "players", "preset", "character", "difficulty", "mode", "gun",
+                                        "cpu", "gpu", "wire")):
+            note(issues, "YELLOW", f"{role}: incomplete setup")
+            continue
+        bits = str(start["receipt"]).split("|")
+        scene = ["tt_cathedral", "4"] if scenario == "old_king_perf" else ["tt_castle", "1"]
+        if (not re.fullmatch("[0-9a-f]{32}", str(start["run"])) or len(bits) != 6 or bits[:2] != scene
+                or not all(re.fullmatch(r"[1-9]\d*", bits[k]) for k in (2, 4, 5))
+                or not re.fullmatch(r"-?\d+", bits[3]) or start["graphics"] is not True
+                or start["seed"] != run["seed"] or start["players"] != 2 or start["preset"] != 0
+                or not all(start[k] for k in ("cpu", "gpu", "difficulty"))
+                or start["character"] != ("Pilot" if role == "host" else "Soldier")
+                or not integral(start["gun"]) or (start["width"], start["height"], start["fps"], start["vSync"])
+                != (1280, 720, 60, 0)):
+            note(issues, "INVALID", f"{role}: identity/display/difficulty fixture")
+    for k in ("run", "mode", "previousRun", "receipt", "seed", "wire", "cpu", "gpu", "difficulty"):
+        if k in starts["host"] and k in starts["client"] and starts["host"][k] != starts["client"][k]:
+            note(issues, "INVALID", f"peer mismatch: {k}")
+    return run, rows, starts, issues
+
+
 def grade_projectile_tail(rows, gun, actor, *, regression=False):
     tag = f"gun_{gun}_{actor}"
     peer = "client" if actor == "host" else "host"
@@ -254,8 +336,10 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         return [r for r in by_role[role] if r["type"] == "shot_census"
                 and r["payload"].get("phase") == phase and r["payload"].get("epoch") == epoch]
 
+    counters = ("alive", "drawable", "muzzle", "hidden", "shadow", "shot77", "mesh79")
+
     def clear(r, observer):
-        fields = ("alive", "drawable", "muzzle", "hidden") if observer else ("alive", "drawable")
+        fields = counters if observer else ("alive", "drawable")
         return all(type(r["payload"].get(k)) is int and r["payload"][k] == 0 for k in fields)
 
     def span(first, last):
@@ -294,6 +378,9 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
         ending[role] = right["payload"] if right else {}
         if right and (ending[role].get("cleaned") is not True or ending[role].get("status") != "ok"):
             warn("GUN_CLEANUP", role, right, ending[role].get("cleaned") is False or ending[role].get("status") == "error")
+        for row in events:
+            if row["type"] == "shot_census" and any(not integral(row["payload"].get(k)) for k in counters):
+                warn("INCOMPLETE_SHOT_CENSUS", role, row)
         base = samples(role, "base", 0)
         if (not armed[role] or armed[role]["payload"].get("baseline") is not True or len(base) < 3
                 or span(base[0], base[-1]) < 198
@@ -421,6 +508,51 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
             warn("REMOTE_HAND_BINDING_LOST", peer)
         if tail_end and tail_end["payload"].get("presented") is False:
             warn("UNPROVEN_REMOTE_GATE", peer)
+    # Compare the FINAL native birth count (including callbacks after Stop)
+    # to actual, distinct non-muzzle presentations. A peak is a lower bound,
+    # never an alternative to the per-entity evidence. Unity ids are role-local.
+    births = quiet["payload"].get("births") if quiet else None
+    at_stop = stop["payload"].get("births") if stop else None
+    seen = set()
+    visuals = set()
+    first_tail = next((r for r in by_role[peer] if r["type"] == "tail_begin"), None)
+    for hit in hits:
+        q = hit["payload"]
+        if first_tail and hit["seq"] >= first_tail["seq"]:
+            warn("LATE_REMOTE_WITNESS", peer, hit, True)
+        if q.get("route") in muzzle_routes:
+            continue
+        if not isinstance(q.get("route"), str) or not all(type(q.get(k)) is int for k in ("entityId", "visualId")):
+            continue  # WRONG_REMOTE_WITNESS above
+        key = q["route"], q["entityId"]
+        if key in seen:
+            warn("DUPLICATE_REMOTE_WITNESS", peer, hit, True)
+        seen.add(key)
+        visuals.add(q["visualId"])
+    # The two continuous guns can have a non-drawing native projectile.
+    # Keep their independent muzzle checks and require its bound identity.
+    if gun in (177, 345) and not seen and "sourceShot" in proof:
+        seen.add(("shadow_projectile", proof["sourceShot"]["entityId"]))
+    proof["conservation"] = {"ownerBirths": births, "stopBirths": at_stop,
+                             "remoteEntities": len(seen), "remoteVisuals": len(visuals)}
+    if quiet and quiet["payload"].get("valid") is not True:
+        warn("OWNER_BIRTHS_UNVERIFIED", actor, quiet)
+    if tail_end and tail_end["payload"].get("presented") is False:
+        warn("PRESENTATION_REJECTED", peer)
+    if not integral(births, 1) or not integral(at_stop) or not fire:
+        warn("SHOT_COUNT_UNPROVEN", actor)
+    elif at_stop > births:
+        warn("OWNER_BIRTH_COUNT_RESET", actor, quiet, True)
+    elif len(seen) != births:
+        warn("SHOT_COUNT_MISMATCH", peer, red=bool(seen))
+    elif visuals and len(visuals) < births:
+        warn("REUSED_OR_DUPLICATE_REMOTE_VISUAL", peer)
+    if integral(births, 1):
+        for row in fire + samples(peer, "drain", epoch):
+            counts = [row["payload"].get(k) for k in ("shadow", "shot77", "mesh79")]
+            if all(integral(n) for n in counts) and sum(counts) > births:
+                warn("REMOTE_PEAK_EXCEEDS_BIRTHS", peer, row, True)
+                break
     valid_tail = (tail_start and tail_end and len(final) == 1 and armed[peer]
                   and armed[peer]["seq"] < tail_start["seq"] < final[0]["seq"] < tail_end["seq"]
                   and span(tail_start, tail_end) >= 1999 and tail_end["payload"].get("valid") is True
@@ -434,11 +566,15 @@ def grade_projectile_tail(rows, gun, actor, *, regression=False):
                      simMs=tail_end["payload"]["simMs"])
         if owner_ok:
             proof["quietSeq"] = quiet["seq"]
-            for later in samples(peer, "late", epoch):
+            late = samples(peer, "late", epoch)
+            if not late:
+                warn("MISSING_LATE_CENSUS", peer)
+            for later in late:
                 q = later["payload"]
-                if later["seq"] <= tail_end["seq"]:
+                if (later["seq"] <= tail_end["seq"] or
+                        decision[peer] and later["seq"] >= decision[peer]["seq"]):
                     warn("TAIL_ORDER", peer, later, True)
-                if integral(q.get("alive"), 1) or integral(q.get("drawable"), 1):
+                if any(integral(q.get(k), 1) for k in ("alive", "drawable", "shadow", "shot77", "mesh79")):
                     warn("RESIDUAL_PROJECTILE", peer, later, True)
                 if integral(q.get("muzzle"), 1):
                     warn("RESIDUAL_MUZZLE_VFX", peer, later, True)
@@ -560,6 +696,7 @@ def grade_ghost_library(streams, actor, slot):
             return "RED", "GHOST_BLANK_OR_WRONG_LIBRARY: " + stage
         if (not all(p.get(k) is True for k in ("texture", "inLibrary", "sameCollection", "valid", "visible"))
                 or not all(type(p.get(k)) is int and p[k] != 0 for k in ("library", "body", "animator", "ghost"))
+                or not integral(p.get("spriteId")) or not integral(p.get("expectedId"))
                 or not integral(p.get("frames"), 1) or not integral(p.get("currentFrame")) or p["currentFrame"] >= p["frames"]):
             return "YELLOW", "UNPROVEN_GHOST_POSE: " + stage
         library = libraries.setdefault(worn, p["library"])

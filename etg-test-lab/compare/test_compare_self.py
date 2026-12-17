@@ -9,8 +9,94 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+def stage(name, detail=""):
+    return ("driver_milestone", {"stage": name, "detail": detail})
+
+
+def kickable(oid=-42, end="settled", n=5, wire=17):
+    info = f"id={wire} objectId={oid}"
+    deregister = ("deregister_call", {"isKickable": True, "wasRegistered": True, "objectId": oid})
+    moving = [("kickable_snapshot", {"rollingCount": 1, "rollingObjectIds": [oid]}) for _ in range(n)]
+    rest = [("kickable_snapshot", {"rollingCount": 0, "rollingObjectIds": []})] if end == "settled" else []
+    return [stage("floor1_loaded"), stage("kickable_spawned", info), deregister, stage("kickable_kicked", info),
+            *moving, *rest, stage("kickable_" + end, info), stage("kickable_observation_complete", info)]
+
+
+def quarantine(client, **changes):
+    oid = -12 if client else 17
+    identity = f"wireId=0 objectId={oid} guid=fixture"
+    payload = dict(quarantined=True, executed=False, blocked=True, teleported=False, objectId=oid)
+    payload.update(changes)
+    return [stage("quarantine_target", identity),
+            *([("quarantine_event", payload)] if client else []),
+            stage("quarantine_attempted" if client else "quarantine_triggered", identity),
+            stage("quarantine_observation_complete", identity)]
+
+
+def drill(pid=13, emitter=-54, named=False):
+    detail = "chestId=67"
+    post = ("audio_event", dict(op="post", eventName="Play_OBJ_paydaydrill_loop_01", playingId=pid, emitterId=emitter))
+    stop = ("audio_event", dict(op="stop_name", eventName="Stop_OBJ_paydaydrill_loop_01", emitterId=emitter)
+            if named else dict(op="stop_id", playingId=pid))
+    return [post, stage("drill_participant_entered", detail), stop,
+            stage("drill_cancelled", detail), stage("drill_observation_complete", detail)]
+
+
+def memory_case(scenario, rows, mode="candidate", logs=None, **run_fields):
+    """Exercise the real reader and CLI with in-memory files for read-only worktrees."""
+    import contextlib
+    import io
+    import stat
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import compare_run
+
+    files, roles = {}, {}
+    for role in ("host", "client"):
+        records = []
+        for seq, (tag, data, *extra) in enumerate([("probe_awake", {})] + rows.get(role, []), 1):
+            row = dict(role=role, seq=seq, tMonoMs=seq, frame=seq, floor=1, room="fixture-room", type=tag, payload=data)
+            if extra:
+                row.update(extra[0])
+            records.append(json.dumps(row))
+        files[role + ".jsonl"] = "\n".join(records)
+        files[role + ".log"] = (logs or {}).get(role, "")
+        roles[role] = dict(exitCode=0, eventsFile=role + ".jsonl", logFile=role + ".log")
+    files["run.json"] = json.dumps(dict(scenario=scenario, mode=mode, candidateDll="fixture.dll",
+                                       seed=123, roles=roles, residualEtgCount=0, **run_fields))
+    output = io.StringIO()
+    args = ["compare_run.py", "--run-dir", str(HERE), "--out", "-"]
+    original = Path.lstat
+
+    def metadata(path):
+        if path.name not in files:
+            return original(path)
+        return SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1)
+
+    with patch.object(Path, "open", lambda path, *a, **k: io.StringIO(files[path.name])), \
+            patch.object(Path, "lstat", metadata), patch.object(sys, "argv", args), contextlib.redirect_stdout(output):
+        code = compare_run.main()
+    return code, json.loads(output.getvalue())
+
+
+MEMORY = __name__ == "__main__" and "--memory" in sys.argv
+if MEMORY:
+    sys.argv.remove("--memory")
+
+
 class CompareSelf(unittest.TestCase):
     def case(self, result, scenario="foyer", custom=None, mode="candidate", logs=None, **run_fields):
+        if MEMORY:
+            if custom is None:
+                lobby = stage("lobby_synced")
+                custom = {"host": [lobby], "client": [lobby] if result != 2 else []}
+                if result == 1:
+                    custom["host"].append(("unity_error", {"message": "synthetic assertion"}))
+            code, report = memory_case(scenario, custom, mode, logs, **run_fields)
+            self.assertEqual(code, result, report)
+            self.assertEqual(report["verdict"], ("PASS", "FAIL", "INVALID")[result])
+            self.assertLessEqual(len(report["filteredNoiseSamples"]), 10)
+            return report
         with tempfile.TemporaryDirectory(dir=HERE, prefix=".compare-self-") as scratch:
             run = Path(scratch)
             roles = {}
@@ -56,37 +142,34 @@ class CompareSelf(unittest.TestCase):
 
 
     def test_kickable(self):
-        def stage(name):
-            return ("driver_milestone", {"stage": name})
-        def call(registered):
-            return ("deregister_call", {"isKickable": True, "wasRegistered": registered, "objectId": 42})
-        rolling = ("kickable_snapshot", {"rollingCount": 1})
-        floor = stage("floor1_loaded")
-        host = [floor, stage("kickable_spawned"), stage("kickable_kicked")]
-        for expected, body in ((0, [call(True), rolling]), (1, [call(True), rolling, call(False)]),
-                               (2, [rolling]), (2, [rolling, call(True)])):
-            with self.subTest(expected=expected):
-                self.case(expected, "kickable", {"host": host, "client": [floor] + body})
+        for end in ("settled", "broken"):
+            host, peer = kickable(101, end), kickable(-42, end)
+            self.case(0, "kickable", {"host": host, "client": peer})
+            self.case(2, "kickable", {"host": host, "client": peer[:-2]})
+            self.case(2, "kickable", {"host": host, "client": kickable(-42, end, 1)})
+            self.case(1, "kickable", {"host": host, "client": kickable(-42, end, wire=20)})
+        self.case(1, "kickable", {"host": kickable(), "client": kickable(end="broken")})
+        self.case(2, "kickable", {"host": kickable(), "client": kickable()[:-3] + kickable()[-2:]})
+        self.case(1, "kickable", {"host": kickable(), "client": kickable() + [kickable()[4]]})
 
     def test_quarantine(self):
-        blocked = ("quarantine_event", {"quarantined": True, "executed": False, "blocked": True})
-        moved = ("quarantine_event", {"quarantined": True, "executed": True, "teleported": True})
-        asserted = ("driver_milestone", {"stage": "quarantine_checked",
-                    "detail": {"attempted": True, "blocked": True}})
-        for expected, body in ((0, [blocked]), (1, [moved]), (2, [asserted])):
-            with self.subTest(expected=expected):
-                self.case(expected, "quarantine", {"host": [("driver_milestone", {"stage": "quarantine_triggered"})],
-                                                   "client": body})
+        host = quarantine(False)
+        self.case(0, "quarantine", {"host": host, "client": quarantine(True)})
+        for key in ("quarantined", "blocked", "executed", "teleported", "objectId"):
+            peer = quarantine(True)
+            del peer[1][1][key]
+            self.case(2, "quarantine", {"host": host, "client": peer})
+        self.case(2, "quarantine", {"host": host, "client": quarantine(True, objectId=4)})
 
     def test_drill(self):
-        post = ("audio_event", {"op": "post", "eventName": "Play_OBJ_paydaydrill_loop_01", "playingId": 13})
-        stop = ("audio_event", {"op": "stop_id", "playingId": 13})
-        unrelated = ("audio_event", {"op": "stop_id", "playingId": 14})
-        done = ("driver_milestone", {"stage": "drill_observation_complete"})
-        for expected, body in ((0, [post, stop, done]), (1, [post, unrelated, done]),
-                               (1, [post, done, stop]), (2, [post, stop])):
-            with self.subTest(expected=expected):
-                self.case(expected, "drill", {"client": body})
+        host, peer = drill(), drill(29)
+        self.case(0, "drill", {"host": host, "client": peer})
+        self.case(2, "drill", {"host": host[1:], "client": peer})
+        self.case(2, "drill", {"host": host, "client": peer[1:]})
+        self.case(2, "drill", {"host": host, "client": peer[:-1]})
+        self.case(1, "drill", {"host": host, "client": peer[:2] + peer[3:] + [peer[2]]})
+        self.case(1, "drill", {"host": host, "client": peer + [peer[0]]})
+        self.case(1, "drill", {"host": host, "client": peer[:2] + [host[2]] + peer[3:]})
 
     def test_bullat(self):
         def sample(expected, actual):
@@ -159,54 +242,43 @@ class CompareSelf(unittest.TestCase):
         self.case(1, custom={"host": [lobby], "client": [lobby, ("driver_milestone", {"stage": "scenario_failed"})]})
 
     def test_kickable_identity(self):
-        host = [("driver_milestone", {"stage": s}) for s in ("floor1_loaded", "kickable_spawned", "kickable_kicked")]
-        call = ("deregister_call", {"isKickable": True, "wasRegistered": True, "objectId": -42})
-        for expected, ids, extra in ((0, [-42], {}), (1, [42], {}), (2, [-42], {"room": "elsewhere"}),
-                                     (2, [-42], {"floor": 2})):
-            snap = ("kickable_snapshot", {"rollingCount": 1, "rollingObjectIds": ids}, extra)
-            self.case(expected, "kickable", {"host": host, "client": [host[0], call, snap]})
+        for status, extra in ((2, {"room": "elsewhere"}), (2, {"floor": 2}), (0, {})):
+            peer = kickable()
+            peer[2] += (extra,)
+            self.case(status, "kickable", {"host": kickable(99), "client": peer})
+        peer = kickable()
+        peer[2][1]["wasRegistered"] = False
+        self.case(1, "kickable", {"host": kickable(99), "client": peer})
 
     def test_kickable_requires_ids_in_new_runs(self):
-        host = [("driver_milestone", {"stage": s}) for s in ("floor1_loaded", "kickable_spawned", "kickable_kicked")]
-        host.append(("kickable_snapshot", {"rollingCount": 1, "rollingObjectIds": [-92628]}))
-        call = ("deregister_call", {"isKickable": True, "wasRegistered": True, "objectId": -92270})
-        for status, payload in ((0, {"rollingCount": 1, "rollingObjectIds": [-92270]}),
-                                (1, {"rollingCount": 1, "rollingObjectIds": []}),
-                                (2, {"rollingCount": 1}), (2, {"rollingCount": 0, "rollingObjectIds": []})):
-            snap = ("kickable_snapshot", payload)
-            self.case(status, "kickable", {"host": host, "client": [host[0], call, snap]})
+        for status, ids in ((0, [-42]), (1, [42]), (1, []), (2, None)):
+            peer = kickable()
+            peer[4][1]["rollingObjectIds"] = ids
+            self.case(status, "kickable", {"host": kickable(10), "client": peer})
 
     def test_named_drill_stop(self):
-        post = ("audio_event", {"op": "post", "eventName": "Play_OBJ_paydaydrill_loop_01", "playingId": 13})
-        stop = ("audio_event", {"op": "stop_name", "eventName": "Stop_OBJ_paydaydrill_loop_01"})
-        other = ("audio_event", {"op": "stop_name", "eventName": "Stop_OBJ_otherdrill_loop_01"})
-        done = ("driver_milestone", {"stage": "drill_observation_complete"})
-        for status, rows in ((0, [post, stop, done]), (1, [post, done]), (1, [post, other, done]),
-                             (1, [post, done, stop]), (2, [stop, done])):
-            self.case(status, "drill", {"host": [stop], "client": rows})
+        for status, emitter in ((0, -77), (1, -88), (2, None)):
+            peer = drill(78, -77, named=True)
+            peer[2][1]["emitterId"] = emitter
+            self.case(status, "drill", {"host": drill(), "client": peer})
+        peer = drill(named=True)
+        peer[2][1]["eventName"] = "Stop_OBJ_otherdrill_loop_01"
+        self.case(1, "drill", {"host": drill(), "client": peer})
 
     def test_drill_reports_closed_peer_and_unmatched_host(self):
-        def post(seq, playing_id):
-            return ("audio_event", {"op": "post", "eventName": "Play_OBJ_paydaydrill_loop_01",
-                                    "playingId": playing_id}, {"seq": seq})
-        def done(seq):
-            return ("driver_milestone", {"stage": "drill_observation_complete"}, {"seq": seq})
-        stop = ("audio_event", {"op": "stop_name", "eventName": "Stop_OBJ_paydaydrill_loop_01",
-                                "playingId": 80}, {"seq": 118, "room": "Dungeonator.RoomHandler"})
-        client = [post(106, 78), stop, done(124)]
-        report = self.case(1, "drill", {"host": [post(230, 69), done(248)], "client": client})
+        host, peer = drill(69), drill(78, named=True)
+        report = self.case(1, "drill", {"host": host[:2] + host[3:], "client": peer})
         self.assertEqual(report["evidence"], [
-            dict(role="host", type="audio_event", seq=230, playingId=69, observationEndSeq=248),
-            dict(role="client", type="audio_event", seq=118, op="stop_name", closedPlayingId=78, postSeq=106)])
-        self.case(0, "drill", {"client": client})
+            dict(role="host", type="audio_event", seq=2, playingId=69, observationEndSeq=5),
+            dict(role="client", type="audio_event", seq=4, op="stop_name", closedPlayingId=78, postSeq=2)])
+        self.case(2, "drill", {"client": peer})
 
     def test_quarantine_requires_trigger_and_no_leaks(self):
-        floor = ("driver_milestone", {"stage": "floor1_loaded"})
-        blocked = ("quarantine_event", {"quarantined": True, "executed": False, "blocked": True, "teleported": False})
-        self.case(2, "quarantine", {"client": [blocked]})
-        self.case(0, "quarantine", {"host": [floor], "client": [blocked]})
+        host, peer = quarantine(False), quarantine(True)
+        self.case(2, "quarantine", {"client": peer})
+        self.case(2, "quarantine", {"host": [stage("floor1_loaded")], "client": peer})
         for leak in ({"executed": True}, {"teleported": True}, {"action": "callback_executed"}):
-            self.case(1, "quarantine", {"host": [floor], "client": [blocked, ("quarantine_event", leak)]})
+            self.case(1, "quarantine", {"host": host, "client": peer + [("quarantine_event", leak)]})
 
     def test_bullat_per_group(self):
         def sample(frame, **changes):

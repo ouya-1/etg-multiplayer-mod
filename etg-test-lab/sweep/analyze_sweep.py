@@ -279,6 +279,37 @@ def audio_step(pending, p, case, seq):
         del pending[k]
 
 
+def witness_count(streams, tag, actor):
+    peer = "host" if actor=="client" else "client"
+    def pick(r,t):
+        return [e["payload"] for e in streams[r] if e["type"]==t and e["payload"].get("caseId")==tag]
+    births=pick(actor,"owner_quiet")
+    hits=[p for p in pick(peer,"client_sync_witness") if p.get("route") not in ("muzzle_lease","muzzle_beam")]
+    if not births or not integer(births[-1].get("births")) or not births[-1]["births"] or not hits:
+        return "YELLOW"
+    unique={p.get("entityId") for p in hits}
+    if len(unique)!=len(hits) or len(unique)!=births[-1]["births"]: return "RED"
+    return "GREEN"
+
+
+def loop_closed(rows,tag):
+    active=False
+    pending={}
+    closed=False
+    for e in rows:
+        p=e["payload"]
+        if e["type"]=="case_begin": active=p.get("caseId")==tag
+        elif e["type"]=="case_end" and active: break
+        elif active and e["type"] in ("audio_event","audio_stop"):
+            if p.get("op") not in ("post","stop_id","stop_name"): continue
+            if p.get("op")=="post" and (not p.get("emitterId") or "loop" not in str(p.get("eventName")).lower()):
+                continue
+            before=len(pending)
+            if audio_step(pending,p,tag,e["seq"]): return False
+            closed |= len(pending)<before
+    return closed and not pending
+
+
 def analyze(root, state):
     cfg, ids = state["config"], state["config"]["ids"]
     if not ids or not all(map(integer, ids)) or len(set(ids)) != len(ids):
@@ -403,6 +434,18 @@ def analyze(root, state):
                 for problem in leg["issues"]:
                     code = problem["detail"].split()[0]
                     issue(i, problem["status"], code, shard, actor, detail=problem["detail"])
+                amount=witness_count(streams,leg["caseId"],actor)
+                if amount!="GREEN":
+                    issue(i,amount,"REMOTE_QUANTITY",shard,actor)
+                if item["isAudioLoop"] is True:
+                    for listener in ROLES:
+                        if not loop_closed(streams[listener],leg["caseId"]):
+                            issue(i,"YELLOW","AUDIO_LOOP_PAIR_UNPROVEN",shard,listener)
+                if i in (196,333,384,608):
+                    from analyze_gun_goop import grade
+                    level,detail=grade(streams,i,actor)
+                    if level!="GREEN":
+                        issue(i,"RED" if level=="RED" else "YELLOW","GOOP_UNPROVEN",shard,actor,detail=detail)
                 hit = leg["witness"].get("hit")
                 if actor == "host":
                     item["clientSynced"] = hit is not None
@@ -422,6 +465,8 @@ def analyze(root, state):
                 row["issues"].append(entry)
         if not windows[i] and not any(x["color"] == "RED" for x in row["issues"]):
             issue(i, "YELLOW", "NO_CONFIRMED_COMPLETION", "")
+        if cfg.get("directions")!="both":
+            issue(i,"YELLOW","BOTH_DIRECTIONS_REQUIRED","")
         colors = {x["color"] for x in row["issues"]}
         row["color"] = "RED" if "RED" in colors else "YELLOW" if colors else "GREEN"
     totals = collections.Counter(x["color"] for x in records.values())
@@ -468,7 +513,7 @@ def main():
     p.add_argument("--seed", type=int, default=892748981)
     p.add_argument("--size", type=int, default=10)
     p.add_argument("--timeout", type=int, default=360)
-    p.add_argument("--directions", type=str.lower, choices=("host", "client", "both"), default="host")
+    p.add_argument("--directions", type=str.lower, choices=("host", "client", "both"), default="both")
     args = p.parse_args()
     root = plain(Path(os.path.abspath(args.sweep_dir)))
     if root.parent != RUNS or not re.fullmatch(r"[A-Za-z0-9_-]+_gun_sweep", root.name):

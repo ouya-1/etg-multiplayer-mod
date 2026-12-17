@@ -132,7 +132,7 @@ def target(pair, key, guid, issues):
         if not p:
             continue
         visible = key == "target"
-        if (p.get("guid") != guid or not pickup.integer(p.get("wire"), 1, 65535)
+        if (p.get("guid") != guid or not pickup.integer(p.get("wire"), 0, 65535)
                 or not object_id(p.get("object")) or p.get("active") is not visible
                 or p.get("gone") is not (not visible)):
             pickup.finding(issues, "RED", f"{role}: invalid {key} binding/activation")

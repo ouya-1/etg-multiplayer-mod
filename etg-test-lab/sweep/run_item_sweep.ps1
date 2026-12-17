@@ -88,6 +88,7 @@ $prevActor = $env:ETG_LAB_ITEM_ACTOR
 $prevTarget = $env:ETG_LAB_ITEM_TARGET
 $env:ETG_LAB_ITEM_SPEC = $Specs
 $env:ETG_LAB_ITEM_ACTOR = $ActorRole.ToLowerInvariant()
+if (!$TargetMode -and $Specs -eq 'active:662') { $TargetMode = 'enemy' }
 $env:ETG_LAB_ITEM_TARGET = $TargetMode.ToLowerInvariant()
 try {
     & $launcher -Scenario item_sweep -Mode headless -TimeoutSec $TimeoutSec -OutDir $OutDir -SkipCompare -CandidateDll $CandidateDll -Seed $Seed

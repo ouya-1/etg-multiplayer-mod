@@ -62,11 +62,11 @@ def gun_leg(role, gun, actor):
             for i in range(35):
                 yield snapshot("settle", alive=2, reloading=1 <= i <= 13)
         else:
-            yield "gun_stop", dict(p, fired=True, births=20)
+            yield "gun_stop", dict(p, fired=True, births=1)
             yield snapshot("settle", 1, 1)
         for _ in range(3):
             yield snapshot("settle")
-        yield "owner_quiet", dict(p, epoch=1, zeros=3, births=1 if bsg else 20,
+        yield "owner_quiet", dict(p, epoch=1, zeros=3, births=1,
                                   valid=True, reloadSeen=bsg, reloading=False)
         yield snapshot("owner_wait")
     else:
@@ -136,7 +136,7 @@ def events(role):
     for i, tag in enumerate(reg.TRIALS, 1):
         kind, name = tag.split("-", 1)
         yield "reg4_case_begin", dict(tag=tag)
-        wire, obj = i * 2, i * 100 + int(role == "host")
+        wire, obj = (i-1) * 2, i * 100 + int(role == "host")
         if kind == "mask":
             yield from legacy.mask_events(role, name, 0 if name == "host" else SLOT)
         else:
@@ -214,7 +214,7 @@ def gun_cli(root, data):
         state = dict(config=dict(ids=ids, directions=direction, seed=123, sha256="abc"),
                      attempts=[dict(dir=shard, ids=ids, completedIds=ids, exitCode=0, settled=True, residual=0)])
         code, result = guns.analyze(dest, state)
-        check(code == 0 and result["GREEN"] == 3, (result, (dest/"sweep_report.md").read_text(encoding="utf8")))
+        check(code == 2 and result["YELLOW"] >= 2 and not result["RED"], (result, (dest/"sweep_report.md").read_text(encoding="utf8")))
         (d/"client.unity.log").write_text("System.DivideByZeroException", encoding="utf8")
         check(guns.analyze(dest, state)[0] == 1, "gun global log veto " + direction)
 
@@ -275,7 +275,7 @@ def main():
         rows.remove(hit)
         rows.insert(rows.index(tail) + 1, hit)
         late_hit[peer] = numbered(peer, ((x["type"], x["payload"]) for x in rows))
-        expect(late_hit, "YELLOW", "POST_RELEASE_PRESENTATION_UNPROVEN")
+        expect(late_hit, "RED", "LATE_REMOTE_WITNESS")
 
     # Three owner zeros and a real post-release shot are not a released tail.
     fifth = {}
@@ -313,7 +313,7 @@ def main():
             if event == "client_sync_witness":
                 continue
             if event == "shot_census" and role == "client":
-                p.update(muzzleSeen=False, muzzle=0, shadow=3 if p["phase"] == "fire" else 0)
+                p.update(muzzleSeen=False, muzzle=0, shadow=1 if p["phase"] == "fire" else 0)
                 p.pop("sourceShot")
                 p.pop("viewBound")
             if event == "gun_decision":
@@ -325,7 +325,7 @@ def main():
         truncated[role] = numbered(role, prefix)
     stopped = expect(truncated, "YELLOW", "NO_REMOTE_PRESENTATION")
     check(stopped["notRun"] == reg.PLAN[1:] and "TAIL_NOT_RELEASED" in json.dumps(stopped["cases"][0])
-          and stopped["cases"][0]["witness"]["remoteFire"]["shadow"] == 3, stopped)
+          and stopped["cases"][0]["witness"]["remoteFire"]["shadow"] == 1, stopped)
     check(all(k not in json.dumps(stopped["issues"]) for k in
               ("gun identity differs", "Inconsistent pickup actor slot")), stopped["issues"])
     check("incomplete or unordered" in json.dumps(stopped["issues"]), stopped["issues"])
@@ -511,8 +511,8 @@ def main():
         gun_cli(root, data)
         catalog = root/"catalog.json"
         catalog.write_text("{}", encoding="utf-8")
-        for route, launch, code in (("host", 0, 0), ("client", 0, 2), ("host", 9, 1)):
-            # Client action: only an observation on the host is evidence.
+        for route, launch, code in (("host", 0, 2), ("client", 0, 2), ("host", 9, 1)):
+            # A bare shadow count without a window is never sufficient on either end.
             streams = {r: numbered(r, [
                 ("item_sync_end", dict(caseId="passive_284", shadowProj=int(r == route))),
                 ("case_end", dict(caseId="passive_284", acquired=True, cleaned=True)),
@@ -539,7 +539,7 @@ def main():
                       and report.count("shot77=1") == 2, report)
             if raw is truncated:
                 report = (root/"regression_5bugs_report.md").read_text(encoding="utf8")
-                check("No case events (21)" in report and "shadow=3" in report
+                check("No case events (21)" in report and "shadow=1" in report
                       and "identity differs" not in report and "Inconsistent pickup actor" not in report, report)
     print(f"PASS {CHECKS} offline checks; 22 paired cases; no game or deployment")
 

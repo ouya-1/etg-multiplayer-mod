@@ -8,6 +8,7 @@ param(
     [string]$OutDir = '',
     [switch]$ValidateOnly,
     [switch]$MimicWood,
+    [switch]$RequireReconnect,
     # Only Wood can run. Other names identify fixture gaps during preflight.
     [ValidateSet('wood','black','green','rat','silver','red','pedestal')][string]$MimicVariant = ''
 )
@@ -15,6 +16,7 @@ $ErrorActionPreference = 'Stop'
 $scenario = 'chest_key_sweep'
 if ($MimicWood -and $MimicVariant) { throw 'Use either -MimicWood or -MimicVariant, not both.' }
 $isWood = $MimicWood -or $MimicVariant -eq 'wood'
+if ($isWood -and $RequireReconnect) { throw 'Wood retires the source; reconnect applies only to the ordinary C case.' }
 if ($MimicVariant -and -not $isWood) {
     $variant = $MimicVariant.ToLowerInvariant()
     $reason = switch ($variant) {
@@ -51,14 +53,17 @@ $CandidateDll = [IO.Path]::GetFullPath($CandidateDll,$PWD.ProviderPath)
 if (-not $CandidateDll.StartsWith($repo + '\', [StringComparison]::OrdinalIgnoreCase) -or
     [IO.Path]::GetExtension($CandidateDll) -ine '.dll') { throw 'CandidateDll must be a DLL within the repository.' }
 Assert-LocalLabPath $CandidateDll
-if (-not (Test-Path -LiteralPath $CandidateDll -PathType Leaf)) { throw 'CandidateDll does not exist.' }
+$candidateAvailable = Test-Path -LiteralPath $CandidateDll -PathType Leaf
+if (-not $candidateAvailable -and -not $ValidateOnly) { throw 'CandidateDll does not exist.' }
 
 $launcher = Join-Path $lab 'run_e2e_duo.ps1'
 $analyzer = Join-Path $PSScriptRoot ('analyze_' + $scenario + '.py')
 $driver = Join-Path $lab 'runner\DriverPlugin.cs'
 $probe = Join-Path $lab 'probes\RuntimeDiffProbe.cs'
-foreach ($p in $launcher,$analyzer,$driver,$probe) { Assert-LocalLabPath $p }
+$visual = Join-Path $lab 'probes\ChestVolleyProbe.cs'
+foreach ($p in $launcher,$analyzer,$driver,$probe,$visual) { Assert-LocalLabPath $p }
 $missing = [Collections.Generic.List[string]]::new()
+if (-not $candidateAvailable) { $missing.Add('worktree candidate DLL') }
 $launcherText = [IO.File]::ReadAllText($launcher)
 $q = [regex]::Escape("'" + $scenario + "'")
 if ($launcherText -notmatch ('(?m)ValidateSet\([^\r\n]*' + $q)) { $missing.Add('launcher ValidateSet') }
@@ -72,10 +77,15 @@ if ($isWood -and (-not $driverText.Contains('Env("CHEST_MIMIC_WOOD")') -or
     $missing.Add('Driver Wood Mimic conversion and retirement')
 }
 if (-not [IO.File]::ReadAllText($probe).Contains('"' + $scenario + '_probe_ready"')) { $missing.Add('Probe readiness event') }
+if (-not (Test-Path -LiteralPath $visual -PathType Leaf) -or
+    -not [IO.File]::ReadAllText($probe).Contains('InstallChestVolleyProbe(labScenario)') -or
+    -not [IO.File]::ReadAllText($visual).Contains('"chest_visual_ready"') -or
+    -not $launcherText.Contains('Compile-ModPlugin $probeSources')) { $missing.Add('multi-source chest visual probe') }
 if (-not (Test-Path -LiteralPath $analyzer -PathType Leaf)) { $missing.Add('analyzer') }
 elseif ($isWood -and -not [IO.File]::ReadAllText($analyzer).Contains('--mimic-wood')) { $missing.Add('analyzer Wood Mimic mode') }
 if ($ValidateOnly) {
     $plan = [ordered]@{scenario=$scenario; mode=$Mode; seed=$Seed; timeoutSec=$TimeoutSec; outDir=$OutDir
+        requireReconnect=[bool]$RequireReconnect; minScaledAndWallMs=3000
         candidateDll=$CandidateDll; integrated=($missing.Count -eq 0); missing=$missing}
     if ($isWood) { $plan['caseId'] = 'chest_mimic_wood_case' }
     $plan | ConvertTo-Json -Compress
@@ -108,5 +118,6 @@ if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
 }
 $analyzerArgs = @('--run-dir', $OutDir, '--launcher-exit', $launchExit)
 if ($isWood) { $analyzerArgs += '--mimic-wood' }
+if ($RequireReconnect) { $analyzerArgs += '--require-reconnect' }
 & $python.Source -I -S -B $analyzer @analyzerArgs
 exit $LASTEXITCODE

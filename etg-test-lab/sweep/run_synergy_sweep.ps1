@@ -84,6 +84,11 @@ $specsArray = @(foreach ($s in $Specs.Split(',')) {
         throw "Invalid spec: $s"
     }
     $a = [int[]]$s.Split(':')
+    # The gun driver casts the first ID to Gun. This pair has NO primary gun.
+    if ($a[0] -eq 64) {
+        Write-Output '{"status":"YELLOW","reason":"UNCOVERED: #64 requires passive pair #287+#352; no gun driver"}'
+        exit 2
+    }
     if ($canonicalRecipes.ContainsKey($a[0]) -and $s -cne $canonicalRecipes[$a[0]]) {
         throw "Use canonical recipe $($canonicalRecipes[$a[0]]) instead of $s"
     }
