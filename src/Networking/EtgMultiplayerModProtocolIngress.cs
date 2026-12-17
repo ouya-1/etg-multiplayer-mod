@@ -492,7 +492,7 @@ namespace EtgMultiplayer
             int count;
             if (!StateFrameCoalesceWire.TryUnpackSlices(data, 0, data.Length, coalescedUnpackScratch, out count))
             {
-                envelopeRejects++;
+                sessionAdmission.RecordEnvelopeReject();
                 ProfileInvalidPacket(StateFrameCoalesceWire.Message);
                 return;
             }

@@ -2238,7 +2238,7 @@ namespace EtgMultiplayer
             // FLOOR-TIMING：客机真正开始原生生成的时刻（与主机同一锚点口径，可直接相减）。
             if (floorsState.floorTimingClientFloor == currentFloorDescriptor.generation)
                 floorsState.floorTimingClientLoadStartAt = floorsState.clientNativeLoadStartedAt;
-            followingHostLoad = true;
+            sessionAdmission.BeginHostFloorLoad();
             sessionFloorFollow.ConsumeStart();
             try
             {
@@ -2275,7 +2275,7 @@ namespace EtgMultiplayer
                 // #237：先关掉 follow 窗口，再给待办槽结账 —— 记账万一抛异常，也绝不能把挡板留在
                 // "开着"的状态。已被本次装载覆盖的引擎请求 ⇒ 消费；更晚的请求 ⇒ 留在槽里，
                 // 由下一次宿主授权的 follow 执行。
-                followingHostLoad = false;
+                sessionAdmission.EndHostFloorLoad();
                 ConsumeDeferredFloorRequests(followedGeneration, "follow-invoke");
             }
         }

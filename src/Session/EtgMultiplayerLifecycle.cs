@@ -706,7 +706,7 @@ namespace EtgMultiplayer
             SetLocalDowned(true);
             if (recordDeath) localVitals.deaths++;
             localVitals.sequence++;
-            vitalsSendTimer = 0f;
+            localRecoveryVitals.RequestImmediateReport();
             if (recordDeath) player.DeathsThisRun++;
             ApplyCoopDowningNative(player, null);
             if (!IsClient)
@@ -1022,7 +1022,7 @@ namespace EtgMultiplayer
                 StopCoroutine(revival);
                 ((IDisposable)revival).Dispose();
             }
-            localGunSoulWaiting = false;
+            localRecoveryVitals.ClearGunSoulWait();
             ClearCookieRevival();
             PlayerController player = coopProtectedPlayer;
             // 实机反馈（用户 2026-09-20）：倒地时按 ESC 开菜单，再被队友救起 ⇒ 进度条走完却**不复活**、
@@ -1043,7 +1043,7 @@ namespace EtgMultiplayer
             teamCloneWaitSlot.ClearLocalWait();
             ReleaseGhostCorpse(IsClient ? mySlot : 0);
             localVitals.sequence++;
-            vitalsSendTimer = 0f;
+            localRecoveryVitals.RequestImmediateReport();
         }
 
         private void RestoreCoopPlayerNative(PlayerController player, bool heal, bool ownsSnapshot,
@@ -1086,7 +1086,7 @@ namespace EtgMultiplayer
             if (player.healthHaver != null) player.healthHaver.IsVulnerable = true;
             ghostFormPlayer = null;
             coopLifeReplication.ClearDownAnchor();
-            localGhostSpeed = 0f;
+            localRecoveryVitals.ClearGhostSpeed();
             if (heal)
             {
                 HealthHaver health = player.healthHaver;
@@ -2009,7 +2009,7 @@ namespace EtgMultiplayer
             RunCleanupStepIsolated(phase, "ghostExploredRooms", ghostExploredRooms.Clear);
             RunCleanupStepIsolated(phase, "ClearRevivalTraversalTrace", ClearRevivalTraversalTrace);
             coopLifeReplication.ClearDownAnchor();
-            localGhostSpeed = 0f;
+            localRecoveryVitals.ClearGhostSpeed();
             wipeHoldSeconds = 0f;
             coopLifeReplication.RequestBroadcast();
             RunCleanupStepIsolated(phase, "rescueChannels", rescueChannels.Clear);

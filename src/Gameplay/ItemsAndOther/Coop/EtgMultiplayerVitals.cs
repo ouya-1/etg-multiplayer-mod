@@ -59,12 +59,68 @@ namespace EtgMultiplayer
         private readonly LocalVitalsCheckpointCore localVitalsCheckpoint = new LocalVitalsCheckpointCore();
         private PlayerVitals localVitals { get { return localVitalsCheckpoint.Snapshot; } }
         private uint vitalsRevision { get { return localVitalsCheckpoint.Revision; } }
-        private float vitalsSendTimer;
+        private readonly LocalRecoveryVitalsCore localRecoveryVitals = new LocalRecoveryVitalsCore();
+        private float vitalsSendTimer { get { return localRecoveryVitals.ReportCountdown; } }
         private float vitalsBroadcastTimer;
         private uint receivedVitalsRevision;
         private bool hasReceivedVitals;
         private long projectileContactsAccepted;
         private const int VitalsPagesPerTick = 2;
+
+        private sealed class LocalRecoveryVitalsCore
+        {
+            private float vitalsSendTimer;
+            private float localGhostSpeed;
+            private bool localGunSoulWaiting;
+
+            public float ReportCountdown { get { return vitalsSendTimer; } }
+            public float GhostSpeed { get { return localGhostSpeed; } }
+            public bool GunSoulWaiting { get { return localGunSoulWaiting; } }
+
+            public void SampleGhostSpeed(PlayerController player) { localGhostSpeed = ComputeLocalGhostSpeed(player); }
+
+            public void RestoreGhostSpeed(float reportedSpeed, PlayerController player)
+            {
+                localGhostSpeed = ResolveValidGhostSpeed(reportedSpeed, player);
+            }
+
+            public float MovementSpeed(PlayerController player)
+            {
+                if (!IsFinite(localGhostSpeed) || localGhostSpeed <= 0.01f)
+                    RestoreGhostSpeed(localGhostSpeed, player);
+                return localGhostSpeed;
+            }
+
+            public void ClearGhostSpeed() { localGhostSpeed = 0f; }
+
+            public bool TryBeginGunSoulWait()
+            {
+                if (localGunSoulWaiting) return false;
+                localGunSoulWaiting = true;
+                return true;
+            }
+
+            public void ClearGunSoulWait() { localGunSoulWaiting = false; }
+            public void RestoreJournalWait(byte flags) { localGunSoulWaiting = (flags & 32) != 0; }
+
+            public byte ApplyGunSoulWaitFlag(byte flags)
+            {
+                return (flags & 1) != 0 && localGunSoulWaiting ? (byte)(flags | 32) : flags;
+            }
+
+            public void RequestImmediateReport() { vitalsSendTimer = 0f; }
+
+            public bool TakeReportTick(float dt)
+            {
+                vitalsSendTimer -= dt;
+                if (vitalsSendTimer <= 0f)
+                {
+                    vitalsSendTimer = 0.2f;
+                    return true;
+                }
+                return false;
+            }
+        }
 
         private sealed class LocalVitalsCheckpointCore
         {
@@ -180,7 +236,7 @@ namespace EtgMultiplayer
             // `TickPlayerStats` 里，要过会话闸门与 0.25s 的有界频率）。
             NoteLocalStatDirty();
             if (!sessionStarted) return;
-            if (localVitals.sequence != 0) { vitalsSendTimer = 0f; statRecalcPushes++; }
+            if (localVitals.sequence != 0) { localRecoveryVitals.RequestImmediateReport(); statRecalcPushes++; }
         }
 
         private static class VitalsCollisionHooks
@@ -244,7 +300,7 @@ namespace EtgMultiplayer
             localVitals.damageTaken += lostHealth + lostArmor * 0.5d;
             localVitals.armorLost += lostArmor;
             localVitals.sequence++;
-            vitalsSendTimer = 0f;
+            localRecoveryVitals.RequestImmediateReport();
         }
 
         private void QueueProjectileContact(uint id, bool killedEarly = false)
@@ -336,9 +392,9 @@ namespace EtgMultiplayer
                 HealthHaver health = player.healthHaver;
                 byte flags = (byte)((health.IsDead || player.IsGhost || localDowned ? 1 : 0)
                     | (player.IsFalling ? 2 : 0));
-                if ((flags & 1) == 0) localGunSoulWaiting = false;
+                if ((flags & 1) == 0) localRecoveryVitals.ClearGunSoulWait();
                 flags = teamCloneWaitSlot.ApplyLocalVitals(flags);
-                if ((flags & 1) != 0 && localGunSoulWaiting) flags |= 32;
+                flags = localRecoveryVitals.ApplyGunSoulWaitFlag(flags);
                 if ((flags & 1) != 0 && localHeroEligible) flags |= 8;
                 if ((flags & 1) != 0 && localHeroFinished) flags |= 16;
                 PixelCollider hitbox = player.specRigidbody.HitboxPixelCollider;
@@ -370,15 +426,13 @@ namespace EtgMultiplayer
                     localVitals.hitboxSize = size;
                     localVitals.curse = curse;
                     // P5-25②：5 个 meter 位与生命/Curse 一起进同一份变更检测 ⇒ 状态一变就把
-                    // 上报提前（`vitalsSendTimer = 0f`），不需要为表现层再开一条周期通道。
+                    // 上报提前，不需要为表现层再开一条周期通道。
                     localVitals.statusBits = statusBits;
                     localVitals.sequence++;
-                    vitalsSendTimer = 0f;
+                    localRecoveryVitals.RequestImmediateReport();
                 }
-                vitalsSendTimer -= dt;
-                if (vitalsSendTimer <= 0f)
+                if (localRecoveryVitals.TakeReportTick(dt))
                 {
-                    vitalsSendTimer = 0.2f;
                     byte[] packet = BuildVitalsReportPacket(mySlot);
                     int pages = VitalsEquipmentWire.PageCount(vitalsLocalState.vitalsSendEquipment[mySlot].Get(pickupWireMap, localVitals.equipText));
                     for (int sent = 0; sent < Math.Min(VitalsPagesPerTick, pages); sent++)
@@ -938,7 +992,8 @@ namespace EtgMultiplayer
             vitalsLocalState.vitalsReportPage = vitalsLocalState.vitalsSnapshotPage = 0;
             hasReceivedVitals = false;
             armorDropSequenceGate.ResetSeen();
-            vitalsSendTimer = vitalsBroadcastTimer = 0f;
+            vitalsBroadcastTimer = 0f;
+            localRecoveryVitals.RequestImmediateReport();
             pendingProjectileContacts.Clear();
             localProjectileContacts.Clear();
             // P5-6 / P5-25②：换层/新会话把属性镜像与 meter 表一起清掉（权威表在前一层的东西

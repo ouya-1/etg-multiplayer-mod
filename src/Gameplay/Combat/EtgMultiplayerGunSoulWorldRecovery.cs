@@ -329,7 +329,7 @@ namespace EtgMultiplayer
                 if (!PrepareGunSoulRecoveryRevival(saved, localVitals.deaths, myFloor,
                     sequence, position, out applied)) return;
                 gunSoulWorldState.gunSoulOnlineRevival = null;
-                localGunSoulWaiting = false;
+                localRecoveryVitals.ClearGunSoulWait();
                 if (coopProtectedPlayer == player && coopProtectedPlayerId == player.GetInstanceID())
                     clientRecoveryProgress.InheritCoopProtection(coopSavedPreventDamage);
                 coopProtection.ClearIdentity();
@@ -342,7 +342,7 @@ namespace EtgMultiplayer
                 localVitals.armor = player.healthHaver.Armor;
                 localVitals.flags = (byte)(player.IsFalling ? 2 : 0);
                 localVitals.sequence++;
-                vitalsSendTimer = 0f;
+                localRecoveryVitals.RequestImmediateReport();
                 BeginLocalRecovery();
                 ProtectForRecovery();
             }

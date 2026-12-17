@@ -510,10 +510,10 @@ namespace EtgMultiplayer
                 if (followLoadTimer <= 0f && gm != null && gm.PrimaryPlayer != null && !gm.IsLoadingLevel)
                 {
                     sessionFloorFollow.CloseFollowWindow();
-                    followingHostLoad = true;
+                    sessionAdmission.BeginHostFloorLoad();
                     try { gm.LoadNextLevel(); }
                     catch (Exception e) { LogCritical("Follow load failed: " + e); }
-                    finally { followingHostLoad = false; }
+                    finally { sessionAdmission.EndHostFloorLoad(); }
                 }
             }
 

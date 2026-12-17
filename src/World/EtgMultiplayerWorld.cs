@@ -23,7 +23,7 @@ namespace EtgMultiplayer
         // R2/protocol 18: the envelope is the 36-byte identity header from
         // WireProtocol; the previous 12-byte form is refused by the decoder.
         private const int WorldEnvelopeSize = WireProtocol.EnvelopeSize;
-        private long envelopeRejects;
+        private long envelopeRejects { get { return sessionAdmission.EnvelopeRejects; } }
         // E7：会话/纪元门里按内层类型分开累计的永久计数（清会话也不清零）。
         private long envDeathEpochRejectsEver, envRemoveEpochRejectsEver;
         private long envelopeSessionRejects;
@@ -945,7 +945,7 @@ namespace EtgMultiplayer
             if (!TryPrepareWorldEnvelope(packet, 0, packet.Length, coalescedUnpackScratch,
                 out envelope, out ownedInner, out batchCount))
             {
-                envelopeRejects++;
+                sessionAdmission.RecordEnvelopeReject();
                 ProfileInvalidPacket(MsgWorldEnvelope);
                 return;
             }

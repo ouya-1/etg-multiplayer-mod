@@ -236,7 +236,7 @@ namespace EtgMultiplayer
                 completed = true;
                 heroSacrificeFlow.MarkFinished();
                 localVitals.sequence++;
-                vitalsSendTimer = 0f;
+                localRecoveryVitals.RequestImmediateReport();
                 if (!IsClient)
                 {
                     Exploder.DoRadialKnockback(player.CenterPosition, 50f, 5f);

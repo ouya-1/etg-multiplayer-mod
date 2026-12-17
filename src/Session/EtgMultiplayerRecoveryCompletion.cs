@@ -262,7 +262,7 @@ namespace EtgMultiplayer
             if (completion.nextDowned)
             {
                 coopLifeReplication.AnchorDownedPlayerAt(life.anchor);
-                localGhostSpeed = ResolveValidGhostSpeed(life.ghostSpeed, player);
+                localRecoveryVitals.RestoreGhostSpeed(life.ghostSpeed, player);
                 RecoverCoopPitFall(player);
                 if (!completion.downed || !ownsSnapshot || !player.IsGhost) ApplyCoopDowningNative(player, validate);
             }
@@ -366,11 +366,11 @@ namespace EtgMultiplayer
             completion.player.DeathsThisRun = completion.after.deaths;
             SetLocalDowned(completion.nextDowned);
             if (completion.journalReceipt != null) teamCloneWaitSlot.RestoreJournalWait(completion.after.flags);
-            if (completion.journalReceipt != null) localGunSoulWaiting = (completion.after.flags & 32) != 0;
+            if (completion.journalReceipt != null) localRecoveryVitals.RestoreJournalWait(completion.after.flags);
             if (completion.nextDowned)
             {
                 coopLifeReplication.AnchorDownedPlayerAt(completion.lifeBefore.anchor);
-                localGhostSpeed = ResolveValidGhostSpeed(completion.lifeBefore.ghostSpeed, completion.player);
+                localRecoveryVitals.RestoreGhostSpeed(completion.lifeBefore.ghostSpeed, completion.player);
                 midRunGhostWait.PublishDownedRecovery(completion.lifeBefore, completion.handshake.floor);
                 coopProtection.PublishDownedRecovery(completion);
                 SetLocalLifePhase(completion.lifeBefore.phase);
@@ -400,7 +400,7 @@ namespace EtgMultiplayer
             clientRecoveryProgress.PublishCompletion(sessionEpoch);
             RequireRecovery(clientRecoveryGate.TryConsumePublishedHandshake(completion.handshake), "client recovery publication owner");
             CompleteGunSoulWorldRecovery();
-            vitalsSendTimer = 0f;
+            localRecoveryVitals.RequestImmediateReport();
             completion.completed = true;
             clientRecoveryCompletions.Remove(completion.player);
         }

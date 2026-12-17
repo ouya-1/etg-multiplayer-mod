@@ -627,7 +627,7 @@ namespace EtgMultiplayer
                 }
                 if (gm.MainCameraController != null)
                     gm.MainCameraController.ForceToPlayerPosition(player);
-                localGhostSpeed = ComputeLocalGhostSpeed(player);
+                localRecoveryVitals.SampleGhostSpeed(player);
                 midRunGhostWait.BeginHostDirectedWait();
                 midRunJoinWarpIntent.RetirePending();
                 ProtectCoopPlayer(player);

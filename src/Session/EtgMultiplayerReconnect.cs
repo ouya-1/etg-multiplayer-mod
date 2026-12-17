@@ -1313,7 +1313,7 @@ namespace EtgMultiplayer
             ClearTransientRevivals(cleanupPhase);
             RunCleanupStepIsolated(cleanupPhase, "ClearHeroSacrifice", delegate { ClearHeroSacrifice(); });
             RunCleanupStepIsolated(cleanupPhase, "CancelLocalClone", delegate { CancelLocalClone(); });
-            admissionAttemptId = Guid.NewGuid();
+            sessionAdmission.BeginAdmissionAttempt();
             pendingDrillRoomEvents.Clear();
             RunCleanupStepIsolated(cleanupPhase, "ReleaseDrillRoomsOnDisconnect", delegate { ReleaseDrillRoomsOnDisconnect(); });
             RunCleanupStepIsolated(cleanupPhase, "ClearBossAssemblies", delegate { ClearBossAssemblies(); });

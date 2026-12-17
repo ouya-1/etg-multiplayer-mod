@@ -42,7 +42,8 @@ namespace EtgMultiplayer
         private int requestedListenPort;
         private uint lastRosterRevision;
         private uint lastRosterEpoch;
-        private bool followingHostLoad;
+        private readonly SessionAdmissionTransitionsCore sessionAdmission = new SessionAdmissionTransitionsCore();
+        private bool followingHostLoad { get { return sessionAdmission.FollowingHostLoad; } }
 
         private static bool IsPlayerPacket(byte type)
         {
@@ -358,7 +359,7 @@ namespace EtgMultiplayer
             {
                 if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                 GameManager.Instance.LoadMainMenu();
-                reopenNetworkMenuAfterLeave = true;
+                sessionAdmission.RequestMenuReopenAfterLeave();
             }
         }
 
@@ -377,7 +378,7 @@ namespace EtgMultiplayer
                 Guid announcedSession = ReadParticipantId(data, 24);
                 uint announcedBinding = BitConverter.ToUInt32(data, 40);
                 sessionChanged = AcceptWireSession(announcedSession);
-                if (sessionChanged) clientTeamEntryGranted = false;
+                if (sessionChanged) sessionAdmission.RevokeTeamEntry();
                 bindingChanged = announcedBinding != 0u && announcedBinding != localOriginBinding;
                 if (firstSlotAssignment || sessionChanged || bindingChanged)
                     ResetRatMazeRecoveryBaseline();
@@ -428,7 +429,7 @@ namespace EtgMultiplayer
             {
                 midRunJoinWarpIntent.Reset();
             }
-            if (!pendingRuleEditMenu) clientTeamEntryGranted |= data[44] == 1;
+            if (!pendingRuleEditMenu) sessionAdmission.ObserveTeamEntryGrant(data[44]);
             if (firstSlotAssignment) floorReadyCore.ForgetAdvertisement();
             // UDP can deliver the first descriptor before our seat, and reconnect can
             // rebind manualPeer while clientFloorWait is active. Keep waiter host/wire/slot aligned.
@@ -703,7 +704,7 @@ namespace EtgMultiplayer
                 if (inner[4] != MsgPlayerState)
                 {
                     poseDropEnvelope++;
-                    envelopeRejects++;
+                    sessionAdmission.RecordEnvelopeReject();
                     return;
                 }
                 envelopedPosePacketsIn++;
@@ -1448,7 +1449,7 @@ namespace EtgMultiplayer
                 RunCleanupStepIsolated(cleanupPhase, "ResetRatMazeRecoveryBaseline", ResetRatMazeRecoveryBaseline);
                 if (gunSoulReset != null) RunCleanupStepIsolated(cleanupPhase, "BeginGunSoulWorldRecovery", BeginGunSoulWorldRecovery);
                 ClearTransientRevivals(cleanupPhase);
-                admissionAttemptId = Guid.NewGuid();
+                sessionAdmission.BeginAdmissionAttempt();
                 pendingDrillRoomEvents.Clear();
                 RunCleanupStepIsolated(cleanupPhase, "ReleaseDrillRoomsOnDisconnect", delegate { ReleaseDrillRoomsOnDisconnect(); });
                 RunCleanupStepIsolated(cleanupPhase, "ClearBossAssemblies", delegate { ClearBossAssemblies(); });

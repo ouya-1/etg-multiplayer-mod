@@ -38,7 +38,7 @@ namespace EtgMultiplayer
         }
 
         private static readonly FieldInfo GunSoulRoomReward = AccessTools.Field(typeof(RoomHandler), "m_hasGivenReward");
-        private bool localGunSoulWaiting;
+        private bool localGunSoulWaiting { get { return localRecoveryVitals.GunSoulWaiting; } }
         private sealed class GunSoulBonfireRecoveryCore
         {
             private int localGunSoulCursedMaximum;
@@ -152,8 +152,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.sessionStarted || GameManager.Instance.PrimaryPlayer != __instance) return true;
-            if (plugin.localGunSoulWaiting) return false;
-            plugin.localGunSoulWaiting = true;
+            if (!plugin.localRecoveryVitals.TryBeginGunSoulWait()) return false;
             plugin.bonfireRecovery.RememberCursedMaximum(cursedHealthMaximum);
             __instance.IsOnFire = false;
             __instance.CurrentFireMeterValue = __instance.CurrentPoisonMeterValue = 0f;

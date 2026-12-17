@@ -287,7 +287,7 @@ namespace EtgMultiplayer
             return Mathf.Max(0.25f, Mathf.Min(screen.x / PanelDesignWidth, screen.y / PanelDesignHeight));
         }
 
-        private bool reopenNetworkMenuAfterLeave;
+        private bool reopenNetworkMenuAfterLeave { get { return sessionAdmission.ReopenNetworkMenuAfterLeave; } }
 
         // Wait for the native title scene before taking over its menu.
         private void TickReopenNetworkMenu()
@@ -306,7 +306,7 @@ namespace EtgMultiplayer
                     .Invoke(menu, new object[] { true });
                 if (!revealed) return;
                 OpenNativeNetworkMenu(menu);
-                reopenNetworkMenuAfterLeave = false;
+                sessionAdmission.CompleteMenuReopen();
                 menuTailState.reopenNetworkMenuAt = -1f;
                 LogBoth("Returned to the multiplayer menu after leaving the session.");
             }
@@ -387,7 +387,7 @@ namespace EtgMultiplayer
                     LogBoth("Cannot leave multiplayer before recovery writes complete; session retained.");
                     return;
                 }
-                reopenNetworkMenuAfterLeave = true;
+                sessionAdmission.RequestMenuReopenAfterLeave();
                 LogBoth("Leaving multiplayer session by pause-menu request.");
                 // V-1 遗留①：主动退出同样把全帧序列落盘（开关关闭时是空操作）。
                 DumpFrameSeries();
@@ -1148,7 +1148,7 @@ namespace EtgMultiplayer
                 ClearPeersAndEnemiesForEntry();
             PrepareClientRecovery(handle);
             sessionAuthority.PrepareJoin();
-            clientTeamEntryGranted = false;
+            sessionAdmission.RevokeTeamEntry();
             SetManualPeer(handle);
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);

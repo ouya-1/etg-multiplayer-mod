@@ -391,7 +391,7 @@ namespace EtgMultiplayer
             {
                 if (gunSoulReset.frame.selected == (plugin.IsClient ? plugin.mySlot : 0))
                 {
-                    plugin.localGunSoulWaiting = false;
+                    plugin.localRecoveryVitals.ClearGunSoulWait();
                     plugin.RestoreCoopPlayer(false);
                     if (plugin.localDowned) return false;
                     plugin.gunSoulWorldProgress.CommitPersonalRevival(gunSoulReset.frame.sequence);
@@ -421,7 +421,7 @@ namespace EtgMultiplayer
                     Pixelator.Instance.FadeToBlack(0.5f, true);
                 }
                 gunSoulReset = null;
-                plugin.localGunSoulWaiting = false;
+                plugin.localRecoveryVitals.ClearGunSoulWait();
                 plugin.bonfireRecovery.ForgetObservation();
                 plugin.gunSoulBonfireHandle.Clear();
                 plugin.bonfireRecovery.DiscardNotification();

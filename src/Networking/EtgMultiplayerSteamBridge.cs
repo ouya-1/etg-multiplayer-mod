@@ -670,7 +670,7 @@ namespace EtgMultiplayer
                             {
                                 if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                                 GameManager.Instance.LoadMainMenu();
-                                reopenNetworkMenuAfterLeave = true;
+                                sessionAdmission.RequestMenuReopenAfterLeave();
                             }
                         }
                     }
@@ -1647,7 +1647,7 @@ namespace EtgMultiplayer
                         {
                             if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                             GameManager.Instance.LoadMainMenu();
-                            reopenNetworkMenuAfterLeave = true;
+                            sessionAdmission.RequestMenuReopenAfterLeave();
                         }
                     }
                     return;
@@ -2060,7 +2060,7 @@ namespace EtgMultiplayer
                     {
                         if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                         GameManager.Instance.LoadMainMenu();
-                        reopenNetworkMenuAfterLeave = true;
+                        sessionAdmission.RequestMenuReopenAfterLeave();
                     }
                 }
             }
@@ -2129,7 +2129,7 @@ namespace EtgMultiplayer
                 {
                     if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                     GameManager.Instance.LoadMainMenu();
-                    reopenNetworkMenuAfterLeave = true;
+                    sessionAdmission.RequestMenuReopenAfterLeave();
                 }
             }
             if (!steamBridgeState.steamStartupChecked) { steamBridgeState.steamStartupChecked = true; ReadSteamCommandLine(); }

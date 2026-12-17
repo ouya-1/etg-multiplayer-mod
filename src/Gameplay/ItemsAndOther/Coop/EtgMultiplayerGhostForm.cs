@@ -19,7 +19,7 @@ namespace EtgMultiplayer
         private PlayerController ghostFormPlayer;
         private Color ghostSavedChargedColor, ghostSavedUnchargedColor, ghostSavedFlatColor;
         private float ghostSavedShaderFlag;
-        private float localGhostSpeed;
+        private float localGhostSpeed { get { return localRecoveryVitals.GhostSpeed; } }
 
         private static float ComputeLocalGhostSpeed(PlayerController player)
         {
@@ -59,19 +59,14 @@ namespace EtgMultiplayer
             PlayerController player = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (plugin == null || !plugin.OwnsCoopPlayerDeath(player) || plugin.localDowned
                 || player.healthHaver != __instance) return;
-            plugin.localGhostSpeed = ComputeLocalGhostSpeed(player);
+            plugin.localRecoveryVitals.SampleGhostSpeed(player);
         }
 
         public static bool GhostMovementPrefix(GameActor __instance, ref Vector2 __result)
         {
             PlayerController player = __instance as PlayerController;
             if (player == null || !IsNetworkGhost(player)) return true;
-            float speed = Instance.localGhostSpeed;
-            if (!IsFinite(speed) || speed <= 0.01f)
-            {
-                speed = ResolveValidGhostSpeed(speed, player);
-                Instance.localGhostSpeed = speed;
-            }
+            float speed = Instance.localRecoveryVitals.MovementSpeed(player);
             __result = (Vector2)GhostCommandedDirectionField.GetValue(player) * speed;
             return false;
         }

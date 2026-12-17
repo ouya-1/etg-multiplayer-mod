@@ -108,7 +108,7 @@ namespace EtgMultiplayer
             if (GameManager.HasInstance)
             {
                 GameManager.Instance.LoadMainMenu();
-                reopenNetworkMenuAfterLeave = true;
+                sessionAdmission.RequestMenuReopenAfterLeave();
             }
             return true;
         }

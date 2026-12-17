@@ -382,14 +382,14 @@ namespace EtgMultiplayer
         // 目标对端的设置只此两处：句柄与"有没有"必须一起改，否则 `IsClient` 与发送目标会脱节。
         private void SetManualPeer(PeerHandle handle)
         {
-            if (!HasManualPeer || !manualPeer.Equals(handle)) admissionAttemptId = Guid.NewGuid();
+            if (!HasManualPeer || !manualPeer.Equals(handle)) sessionAdmission.BeginAdmissionAttempt();
             manualPeer = handle;
             HasManualPeer = handle.IsValid;
         }
 
         private void ClearManualPeer()
         {
-            admissionAttemptId = Guid.Empty;
+            sessionAdmission.EndAdmissionAttempt();
             manualPeer = default(PeerHandle);
             HasManualPeer = false;
         }

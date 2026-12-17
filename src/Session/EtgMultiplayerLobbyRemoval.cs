@@ -30,7 +30,7 @@ namespace EtgMultiplayer
         }
 
         private const byte RejectReasonRemoved = 5;
-        private Guid admissionAttemptId;
+        private Guid admissionAttemptId { get { return sessionAdmission.AdmissionAttemptId; } }
         private sealed class PendingLobbyRemoval
         {
             public PeerHandle handle;
@@ -181,7 +181,7 @@ namespace EtgMultiplayer
             {
                 if (GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
                 GameManager.Instance.LoadMainMenu();
-                reopenNetworkMenuAfterLeave = true;
+                sessionAdmission.RequestMenuReopenAfterLeave();
             }
         }
     }

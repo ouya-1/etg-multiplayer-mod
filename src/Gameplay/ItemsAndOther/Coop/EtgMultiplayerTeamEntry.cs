@@ -11,7 +11,7 @@ namespace EtgMultiplayer
         private float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
         private bool teamRoomJoined { get { return teamEntry.RoomJoined; } }
         private int teamOwnSlot { get { return teamEntry.OwnSlot; } }
-        private bool clientTeamEntryGranted;
+        private bool clientTeamEntryGranted { get { return sessionAdmission.ClientTeamEntryGranted; } }
 
         private bool TeamRoomOpen()
         {
