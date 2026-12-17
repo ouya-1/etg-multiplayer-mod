@@ -36,7 +36,7 @@ namespace EtgMultiplayer
 
         private void ClearMasteryEmergencyCrate()
         {
-            clientEmergencyCrateNextSentAt = 0f;
+            emergencyCrateSendGate.Reset();
         }
     }
 }

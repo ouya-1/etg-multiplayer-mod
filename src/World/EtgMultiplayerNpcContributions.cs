@@ -338,7 +338,7 @@ namespace EtgMultiplayer
             npcContributions.Clear();
             npcContributions.AddRange(restored);
             npcContributionRoutines.Clear();
-            npcHostJournalGeneration++;
+            npcHostJournalClock.InvalidateSnapshot();
         }
 
         partial void BindAuthorizedNpcContribution(NpcGunPayment payment, NpcContribution record, ref bool authorized);
@@ -351,7 +351,7 @@ namespace EtgMultiplayer
             npcContributions.Clear();
             npcContributionRoutines.Clear();
             npcJournalRetry.Reset();
-            npcHostJournalGeneration++;
+            npcHostJournalClock.InvalidateSnapshot();
         }
     }
 }

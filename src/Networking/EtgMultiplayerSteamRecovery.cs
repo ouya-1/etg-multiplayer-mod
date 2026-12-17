@@ -95,7 +95,7 @@ namespace EtgMultiplayer
                     steamDirectoryVisibility.InvalidateMembership();
                     RefreshSteamRoster();
                     steamRoomDisposition.ClearError();
-                    helloTimer = 0f;
+                    runIdentityHello.RequestImmediateHello();
                     LogBoth("Steam room membership restored; resuming the existing participant.");
                 });
                 steamMembershipRecovery = call;

@@ -125,7 +125,7 @@ namespace EtgMultiplayer
         private void ReportBlackHolePlanets(BlackHoleView view)
         {
             BlackHolePresentationWire.Frame report = new BlackHolePresentationWire.Frame {
-                Slot = IsClient ? mySlot : (byte)0, Instance = view.Frame.Instance, Sequence = ++blackHoleSequence,
+                Slot = IsClient ? mySlot : (byte)0, Instance = view.Frame.Instance, Sequence = blackHoleFrames.NextFrame(),
                 PlanetReport = true, OwnerSlot = view.Frame.Slot, OwnerBinding = view.Binding, Planets = (uint)view.Planets };
             byte[] packet = BlackHolePresentationWire.Encode(report, ProtocolRevision);
             if (IsClient) SendWorldPacket(packet, manualPeer);

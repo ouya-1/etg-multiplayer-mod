@@ -197,7 +197,7 @@ namespace EtgMultiplayer
         private void ClearRoomLightingObservation()
         {
             ClearRoomLightingVisual();
-            lightingSuppressedRoom = null;
+            lightingSuppressionAnchor.Clear();
             roomLightingSequence = 0;
             observedRoomLighting.Clear();
             roomLightingFinished.Clear();

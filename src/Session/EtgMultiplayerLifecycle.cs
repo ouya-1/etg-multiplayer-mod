@@ -1252,9 +1252,7 @@ namespace EtgMultiplayer
             if (life.revival == CoopRevivalKind.FriendshipCookie)
             {
                 if (cookieRevivingPlayer != null) return;
-                cookieRevivingPlayer = GameManager.Instance.PrimaryPlayer;
-                cookieRevival = RunCookieRevival(cookieRevivingPlayer);
-                StartCoroutine(cookieRevival);
+                cookieRevivalLease.StartRevival(this, GameManager.Instance.PrimaryPlayer);
                 return;
             }
             if (life.revival == CoopRevivalKind.Chest || life.revival == CoopRevivalKind.ChestImmediate)

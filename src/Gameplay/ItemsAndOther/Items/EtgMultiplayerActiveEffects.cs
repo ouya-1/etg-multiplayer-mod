@@ -579,7 +579,7 @@ namespace EtgMultiplayer
             activeEffectsState.activeItemHealAppliedKeys.Clear();
             activeEffectsState.activeItemEscapeAppliedKeys.Clear();
             activeEffectsState.activeUseLedger.ClearEscape();
-            pendingTeleporterResult = TeleporterNone;
+            teleporterResultLatch.ClearDestination();
             teleporterUses.Clear();
             teleporterFlashApplied.Clear();
             activeEffectsState.activeUseLedger.ClearSummon();

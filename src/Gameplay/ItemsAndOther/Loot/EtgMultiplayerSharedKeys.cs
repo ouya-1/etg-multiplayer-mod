@@ -1031,7 +1031,7 @@ namespace EtgMultiplayer
                     out paid, out waived)) return false;
                 BroadcastSharedKeySnapshot();
             }
-            applyingDoorState = true;
+            doorStateApplyScope.BeginApply();
             try
             {
                 UnlockDoor(target);
@@ -1046,7 +1046,7 @@ namespace EtgMultiplayer
             catch (Exception e) { DoorLog("shared-key", "Shared key unlock failed: " + e.Message); }
             finally
             {
-                applyingDoorState = false;
+                doorStateApplyScope.EndApply();
                 if (held) SettleSharedKeys(hold, !DoorIsLocked(target));
             }
             if (DoorIsLocked(target)) return false;

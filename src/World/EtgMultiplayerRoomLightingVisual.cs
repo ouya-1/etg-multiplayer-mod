@@ -6,7 +6,32 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private RoomHandler lightingSuppressedRoom;
+        private sealed class RoomLightingSuppressionAnchorCore
+        {
+            private RoomHandler lightingSuppressedRoom;
+
+            internal void ObserveRoom(RoomHandler room)
+            {
+                if (lightingSuppressedRoom != room) lightingSuppressedRoom = null;
+            }
+
+            internal bool IsSuppressed(RoomHandler room)
+            {
+                return lightingSuppressedRoom == room;
+            }
+
+            internal void SuppressAfterVisualConflict(RoomHandler room)
+            {
+                lightingSuppressedRoom = room;
+            }
+
+            internal void Clear()
+            {
+                lightingSuppressedRoom = null;
+            }
+        }
+
+        private readonly RoomLightingSuppressionAnchorCore lightingSuppressionAnchor = new RoomLightingSuppressionAnchorCore();
 
         private sealed class RoomLightingVisualState
         {
@@ -39,7 +64,7 @@ namespace EtgMultiplayer
             if (lightingState.lightingRoom != null && (lightingState.lightingRoom != room || lightingState.lightingDungeon != gm.Dungeon
                 || lightingState.lightingPixelator != Pixelator.Instance || lightingState.lightingPlayer != player))
                 ClearRoomLightingVisual();
-            if (lightingSuppressedRoom != room) lightingSuppressedRoom = null;
+            lightingSuppressionAnchor.ObserveRoom(room);
             byte[] frame;
             if (IsClient)
             {
@@ -58,12 +83,12 @@ namespace EtgMultiplayer
             bool active = (frame[5] & RoomLightingWire.Active) != 0;
             if (!active)
             {
-                lightingSuppressedRoom = null;
+                lightingSuppressionAnchor.Clear();
                 if (lightingState.lightingRoom != null) ClearRoomLightingVisual();
                 else if (IsClient && room.IsDarkAndTerrifying) room.IsDarkAndTerrifying = false;
                 return;
             }
-            if (lightingSuppressedRoom == room) return;
+            if (lightingSuppressionAnchor.IsSuppressed(room)) return;
             if (lightingState.lightingRoom == null)
             {
                 if (!active) return;
@@ -83,7 +108,7 @@ namespace EtgMultiplayer
                 if (changed)
                 {
                     ClearRoomLightingVisual();
-                    lightingSuppressedRoom = room;
+                    lightingSuppressionAnchor.SuppressAfterVisualConflict(room);
                     return;
                 }
             }

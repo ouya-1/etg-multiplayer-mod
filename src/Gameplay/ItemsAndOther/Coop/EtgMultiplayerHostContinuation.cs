@@ -381,7 +381,7 @@ namespace EtgMultiplayer
                 sessionAuthority.InstallEpoch(epoch);
                 sessionFloorFollow.AdoptHostSeed(checkpoint.hostSeed);
                 EnsureWireSession();
-                runId = GameplayRunId();
+                runIdentityHello.BindGameplayRun(this);
                 ResetBlankBossCapForNewRun();
                 if (checkpoint.sharedKeys == null)
                 {

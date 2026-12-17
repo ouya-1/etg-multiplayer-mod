@@ -184,7 +184,31 @@ namespace EtgMultiplayer
         // applyPostprocess test, SpawnPool.Remove and CustomPostProcessProjectile --
         // while the remaining candidates are still enumerated and still decide for
         // themselves.
-        private bool clientReflectionTailSkipped;
+        private readonly ReflectionClientTailSkipLatchCore reflectionClientTailSkipLatch =
+            new ReflectionClientTailSkipLatchCore();
+
+        private sealed class ReflectionClientTailSkipLatchCore
+        {
+            private bool skipPendingForReflectionTail;
+
+            public void ClearForEntry()
+            {
+                skipPendingForReflectionTail = false;
+            }
+
+            public void MarkSkipped()
+            {
+                skipPendingForReflectionTail = true;
+            }
+
+            public bool TryConsumeSkip()
+            {
+                if (!skipPendingForReflectionTail) return false;
+                skipPendingForReflectionTail = false;
+                return true;
+            }
+        }
+
         // True during ExecuteGrantedClientReflection, including whole-entry replays
         // and the per-projectile execution of an immediate caller's recorded tail.
         internal static bool clientReflectionReplayInProgress;
@@ -2702,7 +2726,7 @@ namespace EtgMultiplayer
             // Every entry resets the per-call tail gate, including the early returns
             // below: a quarantine refusal must never inherit the previous projectile's
             // state and let an unauthorized tail run.
-            clientReflectionTailSkipped = false;
+            reflectionClientTailSkipLatch.ClearForEntry();
             if (NativeReflectionQuarantined(p)) return false;
             if (IsClient)
             {
@@ -2734,7 +2758,7 @@ namespace EtgMultiplayer
                 if (projection == ClientReflectionProjection.NotProjection)
                 {
                     if (clientReflectionReplaying == null) return true;
-                    clientReflectionTailSkipped = true;
+                    reflectionClientTailSkipLatch.MarkSkipped();
                     return false;
                 }
                 NoteRuntimeObservedReflector();
@@ -2789,7 +2813,7 @@ namespace EtgMultiplayer
                 // candidates still run their own decision and their own tail, so one
                 // refusal never swallows the batch.
                 if (nativeReflectionCaller != null && nativeReflectionCaller.immediate)
-                    clientReflectionTailSkipped = true;
+                    reflectionClientTailSkipLatch.MarkSkipped();
                 return false;
             }
             // Client ownership transfer needs its transport path before it can

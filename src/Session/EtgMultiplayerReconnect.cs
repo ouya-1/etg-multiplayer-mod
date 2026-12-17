@@ -1350,7 +1350,7 @@ namespace EtgMultiplayer
             RunCleanupStepIsolated(cleanupPhase, "ClearPendingEnemyHits", ClearPendingEnemyHits);
             rosterAnnouncements.InvalidateReceivedRoster();
             connectionState.SetSinceLastRx(PeerTimeout);
-            helloTimer = 0f;
+            runIdentityHello.RequestImmediateHello();
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             ProtectForRecovery();
         }
@@ -1397,7 +1397,7 @@ namespace EtgMultiplayer
             sessionAuthority.ReleaseSlot();
             rosterAnnouncements.InvalidateReceivedRoster();
             connectionState.SetSinceLastRx(PeerTimeout);
-            helloTimer = 0f;
+            runIdentityHello.RequestImmediateHello();
             connectionState.SetLinkWithError(LinkState.Connecting, "");
         }
 

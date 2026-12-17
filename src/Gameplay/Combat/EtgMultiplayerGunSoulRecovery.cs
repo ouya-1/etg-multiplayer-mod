@@ -82,8 +82,7 @@ namespace EtgMultiplayer
                 GunSoulRecoveryRevival revival, IEnumerator native)
             {
                 this.plugin = plugin; this.revival = revival;
-                this.native = new ScopedNativeIterator<PlayerController>(native, revival.player,
-                    () => plugin.cookieRevivingPlayer, player => plugin.cookieRevivingPlayer = player, null);
+                this.native = plugin.cookieRevivalLease.ScopeGunSoulIterator(native, revival.player);
             }
 
             public object Current { get { return current; } }

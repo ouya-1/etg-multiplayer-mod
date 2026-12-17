@@ -654,9 +654,7 @@ namespace EtgMultiplayer
                     && ReferenceEquals(invocation.caller, caller) && invocation.bodyCompleted;
             }
             // Preserve the refusal fallback for entries outside a live session scope.
-            if (!plugin.clientReflectionTailSkipped) return true;
-            plugin.clientReflectionTailSkipped = false;
-            return false;
+            return !plugin.reflectionClientTailSkipLatch.TryConsumeSkip();
         }
 
         // Answers the guard's second question. The context is bound to the exact

@@ -62,7 +62,7 @@ namespace EtgMultiplayer
 
         private static TableFlipItem cachedTableRocketItem;
 
-        private float clientEmergencyCrateNextSentAt;
+        private readonly EmergencyCrateClientSendGateCore emergencyCrateSendGate = new EmergencyCrateClientSendGateCore();
 
         private static bool MirrorStartOncePrefix(MirrorController __instance)
         {
@@ -202,6 +202,26 @@ namespace EtgMultiplayer
 
         private const int EmergencyCrateTrapSentinelId = 0x20000;
 
+        private sealed class EmergencyCrateClientSendGateCore
+        {
+            private float clientEmergencyCrateNextSentAt;
+
+            internal bool TryReserve(float x, float y, float now)
+            {
+                if (IsFinite(x) && IsFinite(y) && now >= clientEmergencyCrateNextSentAt)
+                {
+                    clientEmergencyCrateNextSentAt = now + 3f;
+                    return true;
+                }
+                return false;
+            }
+
+            internal void Reset()
+            {
+                clientEmergencyCrateNextSentAt = 0f;
+            }
+        }
+
         private static bool ClientSpawnEmergencyCratePrefix(PlayerController __instance, GenericLootTable overrideTable, ref IntVector2 __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
@@ -211,9 +231,8 @@ namespace EtgMultiplayer
             }
             Vector2 pos = __instance.CenterPosition;
             float now = Time.unscaledTime;
-            if (IsFinite(pos.x) && IsFinite(pos.y) && now >= plugin.clientEmergencyCrateNextSentAt)
+            if (plugin.emergencyCrateSendGate.TryReserve(pos.x, pos.y, now))
             {
-                plugin.clientEmergencyCrateNextSentAt = now + 3f;
                 plugin.SendCustomEnvironmentTrapRequest(EmergencyCrateTrapSentinelId, pos, SupplyDropTrapAction);
             }
             __result = __instance.CenterPosition.ToIntVector2(VectorConversions.Floor);

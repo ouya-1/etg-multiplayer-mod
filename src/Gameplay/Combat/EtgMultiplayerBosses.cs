@@ -213,7 +213,11 @@ namespace EtgMultiplayer
 
         private void TrackHostBossState(int id, EnemyState state)
         {
-            if (!HasLiveBosses) bossPartsSendTimer = bossSendTimer = 0f;
+            if (!HasLiveBosses)
+            {
+                bossSendTimer = 0f;
+                bossReplicaPartCadence.Reset();
+            }
             hostBossCandidates[id] = state;
             UpdateHostBlankBossCapEncounter();
         }
@@ -232,7 +236,8 @@ namespace EtgMultiplayer
             hostBossCandidates.Clear();
             hostBossFrames.Clear();
             hostBossStateClearRemaining = 0;
-            bossPartsSendTimer = bossSendTimer = 0f;
+            bossSendTimer = 0f;
+            bossReplicaPartCadence.Reset();
         }
 
         private string DescribeBossRx()
@@ -937,10 +942,8 @@ namespace EtgMultiplayer
             UpdateBlankBossCapTick();
             if (HasLiveBosses || bossChildrenRetirements.Count != 0)
             {
-                bossPartsSendTimer -= dt;
-                if (bossPartsSendTimer <= 0f)
+                if (bossReplicaPartCadence.AdvanceIfDue(dt))
                 {
-                    bossPartsSendTimer = 0.05f;
                     if (HasLiveBosses)
                     {
                         try { BroadcastBossParts(); }

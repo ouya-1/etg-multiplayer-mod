@@ -50,16 +50,15 @@ namespace EtgMultiplayer
             private void ContinueNativeReset(EtgMultiplayerPlugin plugin, PlayerController player,
                 GunSoulRecoveryRevival journal, bool selectedReset)
             {
-                PlayerController previousPlayer = plugin.cookieRevivingPlayer;
                 GunSoulRecoveryRevival previousRevival = startingGunSoulRecoveryRevival;
-                plugin.cookieRevivingPlayer = player;
+                PlayerController previousPlayer = plugin.cookieRevivalLease.BorrowForGunSoulReset(player);
                 // A host selected reset does not capture a resurrection. Journal replay uses its own
                 // record even if a callback replaced the persistent revival during player preparation.
                 startingGunSoulRecoveryRevival = selectedReset ? (plugin.IsClient ? gunSoulRecoveryRevival : null) : journal;
                 try { AccessTools.Method(typeof(PlayerController), "ContinueDarkSoulResetCoop").Invoke(player, null); }
                 finally
                 {
-                    plugin.cookieRevivingPlayer = previousPlayer;
+                    plugin.cookieRevivalLease.RestoreAfterGunSoulReset(previousPlayer);
                     startingGunSoulRecoveryRevival = previousRevival;
                 }
             }

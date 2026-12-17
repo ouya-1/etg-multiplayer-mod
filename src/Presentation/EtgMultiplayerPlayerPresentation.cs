@@ -88,9 +88,17 @@ namespace EtgMultiplayer
         // really turned a remote gun's renderer off.  Counters of applied presentation, never of
         // intent, so the fixture can compare them with the native colours it reads itself.
         private long presentationDownedGreyFrames, presentationDownedGunHidden;
-        // Set by the outline builder and cleared by the frame's timing call, so a frame in which a
-        // material/shader was built is excluded from the warm samples.
-        private bool outlineCreatedThisFrame;
+        // Classify the timing sample only. A local bind or any remote build attempt is
+        // cold, even if no sprite was created. Marking never limits later work this frame.
+        private sealed class PlayerOutlineColdFrameMarkerCore
+        {
+            private bool outlineCreatedThisFrame;
+            internal bool IsMarked { get { return outlineCreatedThisFrame; } }
+            internal void Mark() { outlineCreatedThisFrame = true; }
+            internal void Clear() { outlineCreatedThisFrame = false; }
+        }
+
+        private readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = new PlayerOutlineColdFrameMarkerCore();
         // Warm-path allocation evidence: the managed heap is sampled around this frame's own work
         // every sixteenth frame and the delta accumulated.  A process-wide before/after over a
         // window cannot attribute anything (the fixture's own polling and Unity allocate far more),
@@ -270,8 +278,8 @@ namespace EtgMultiplayer
             // A frame counts as warm unless an outline was created in it; the cold ones are
             // measured and reported separately.
             RecordOutlineCpu((float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency),
-                !outlineCreatedThisFrame);
-            outlineCreatedThisFrame = false;
+                !playerOutlineColdFrameMarker.IsMarked);
+            playerOutlineColdFrameMarker.Clear();
             // P5-25②：他人视图的 meter 表现（燃烧的火星/火苗、愤怒的黑烟）。放在轮廓 CPU 记账
             // **之后**：这一段是状态表现，不该被算进 outline 的温路径样本。
             TickMeterPresentation(dt);

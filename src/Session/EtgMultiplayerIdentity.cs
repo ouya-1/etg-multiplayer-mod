@@ -69,7 +69,7 @@ namespace EtgMultiplayer
         // A 17 peer is refused by the handshake instead of being mis-decoded.
         private const byte ProtocolRevision = WireProtocol.Revision;
         private Guid participantId;
-        private float helloTimer;
+        private readonly RunIdentityHelloStateCore runIdentityHello = new RunIdentityHelloStateCore();
         private readonly Dictionary<Guid, Peer> participants = new Dictionary<Guid, Peer>();
 
         // R2 identity state.  A WireSessionId identifies one host process
@@ -86,7 +86,7 @@ namespace EtgMultiplayer
         // carry it: the host attributes every gameplay datagram to the binding
         // its own connection table recorded, not to whatever the packet claims.
         private uint localOriginBinding;
-        private Guid runId;
+        private Guid runId { get { return runIdentityHello.RunId; } }
         private readonly RecoveryReadiness recoveryReadiness = new RecoveryReadiness();
 
         // Deterministic on purpose: both ends derive the same Guid from values
@@ -301,17 +301,12 @@ namespace EtgMultiplayer
                 {
                     connectionRetryCount++;
                     connectionRetryTimer = Mathf.Min(8f, 0.5f * (float)Math.Pow(2, Math.Min(connectionRetryCount, 4)));
-                    helloTimer = 0f;
+                    runIdentityHello.RequestImmediateHello();
                     LogBoth("Connection retry " + connectionRetryCount + " to " + manualPeer);
                 }
             }
-            // 计划 6.6：连接还没握完手（或已断）时不要消耗 hello 间隔。守卫放在
-            // `helloTimer -= dt` **之前**并直接返回，所以被跳过的那一拍连 helloTimer 都不动
-            // （既不减 dt、也不重置成 0.5s）；连接变成可发后下一拍 helloTimer 仍 <= 0，立刻发送。
-            if (!PeerSendable(manualPeer)) return;
-            helloTimer -= dt;
-            if (helloTimer > 0f) return;
-            helloTimer = 0.5f;
+            // An unsendable transport must not consume any of the hello interval.
+            if (!runIdentityHello.TryBeginHello(PeerSendable(manualPeer), dt)) return;
             // R5 (plan 8.2.6 first half): the hello carries the content manifest
             // fingerprint of this install, so the host can refuse a peer that
             // cannot resolve the session's content at join time instead of
@@ -322,7 +317,7 @@ namespace EtgMultiplayer
             // instead of sending a claim we cannot back.
             if (content == 0u)
             {
-                helloTimer = 0.25f;
+                runIdentityHello.DeferForMissingFingerprint();
                 // Held back, not silently ignored: the deferral is recorded once
                 // per state change and logged with its reason, because a silent
                 // hold looks exactly like a lost datagram in a real run.

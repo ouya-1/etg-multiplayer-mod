@@ -1384,7 +1384,7 @@ namespace EtgMultiplayer
                 ResetFloorDescriptors();
                 ResetSequentialPastQueue(true);
                 sessionAuthority.AcceptClientEpoch(floor.epoch);
-                runId = GameplayRunId();
+                runIdentityHello.BindGameplayRun(this);
                 ResetSharedKeysForNewRun();
                 ResetBlankBossCapForNewRun();
                 if (floor.restart) runBranchId = Guid.Empty;

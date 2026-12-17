@@ -9,7 +9,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private uint challengeWorldEventSequence;
+        private readonly ChallengeRoomEventSequenceCore challengeRoomEventSequence = new ChallengeRoomEventSequenceCore();
         private readonly Dictionary<int, uint> challengeWaveSequences = new Dictionary<int, uint>();
 
         private void BroadcastRoomChallengeSnapshot()
@@ -205,7 +205,7 @@ namespace EtgMultiplayer
             if (group == null || Instance.IsClient) return;
             ChallengeBinding binding = Instance.challengeModifierBindings[__instance];
             Instance.BroadcastWorldPacket(ChallengeRoomWire.WriteEvent(ChallengeRoomWire.StoneWave,
-                NetworkRoomKey(group.Room.area.basePosition), group.Generation, ++Instance.challengeWorldEventSequence,
+                NetworkRoomKey(group.Room.area.basePosition), group.Generation, Instance.challengeRoomEventSequence.NextStoneWave(),
                 binding.CatalogId, startPoint.x, startPoint.y));
         }
 

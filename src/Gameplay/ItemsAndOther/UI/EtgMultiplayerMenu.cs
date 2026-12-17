@@ -1152,7 +1152,7 @@ namespace EtgMultiplayer
             SetManualPeer(handle);
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);
-            helloTimer = 0f;
+            runIdentityHello.RequestImmediateHello();
             lobbyPanelInput.RecordConnectionAddress(address);
             LogBoth("Connecting to " + ConnectionText(handle) + " over udp ...");
             return true;

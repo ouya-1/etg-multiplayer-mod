@@ -147,7 +147,17 @@ namespace EtgMultiplayer
             public float receivedAt;
         }
 
-        private bool applyingDoorState;
+        private sealed class DoorStateApplyScopeCore
+        {
+            private bool applyingDoorState;
+
+            public bool IsApplying { get { return applyingDoorState; } }
+            public void BeginApply() { applyingDoorState = true; }
+            public void EndApply() { applyingDoorState = false; }
+        }
+
+        private readonly DoorStateApplyScopeCore doorStateApplyScope = new DoorStateApplyScopeCore();
+        private bool applyingDoorState { get { return doorStateApplyScope.IsApplying; } }
 
         // 诊断计数 + 节流日志。
         private long doorLockRequests, doorLockRejects;
@@ -746,10 +756,10 @@ namespace EtgMultiplayer
                 }
                 if (!busted)
                 {
-                    applyingDoorState = true;
+                    doorStateApplyScope.BeginApply();
                     try { BreakDoorLock(target); }
                     catch (Exception error) { LogBoth("Door lock bust apply failed: " + error.Message); }
-                    finally { applyingDoorState = false; }
+                    finally { doorStateApplyScope.EndApply(); }
                     doorLockState.doorLockBustedApplied++;
                 }
                 PublishDoorState(pending.doorClass, pending.lockMode, DoorLockWire.StateBusted, pending.id, centre,
@@ -790,10 +800,10 @@ namespace EtgMultiplayer
             if (!paidRequest)
             {
                 // Rat keys and lockpick effects retain their existing native path.
-                applyingDoorState = true;
+                doorStateApplyScope.BeginApply();
                 try { UnlockDoor(target); }
                 catch (Exception error) { LogBoth("Door lock apply failed: " + error.Message); }
-                finally { applyingDoorState = false; }
+                finally { doorStateApplyScope.EndApply(); }
             }
             else if (pending.lockMode != DoorLockWire.LockModeNormal
                 || !TryOpenSharedKeyLock(target, pending.slot, pending.id))
@@ -1010,7 +1020,7 @@ namespace EtgMultiplayer
                     ratRefundPendingById[id] = request.txn;
                 }
             }
-            applyingDoorState = true;
+            doorStateApplyScope.BeginApply();
             try
             {
                 if (state == DoorLockWire.StateUnlocked)
@@ -1042,7 +1052,7 @@ namespace EtgMultiplayer
                 DoorLog("state-failed", "Door state apply failed: " + error.Message);
                 return false;
             }
-            finally { applyingDoorState = false; }
+            finally { doorStateApplyScope.EndApply(); }
             if (verboseLogs || txn != 0 || state != DoorLockWire.StateLocked)
                 LogBoth(DoorLockWire.Describe(id, state, unlockedBy, ends, doorClass, lockMode,
                     "txn=" + txn + " rev=" + revision + " pos=" + position
@@ -1113,7 +1123,7 @@ namespace EtgMultiplayer
             doorLockState.doorApplyCursor = doorLockState.doorSnapshotIndex = 0;
             doorLockState.doorSnapshotAt = 0f;
             doorLockState.doorSnapshotFloor = -1;
-            applyingDoorState = false;
+            doorStateApplyScope.EndApply();
             doorLockState.doorLockLogLast.Clear();
             doorLockState.doorLockLogSuppressed = 0;
         }
@@ -1240,7 +1250,7 @@ namespace EtgMultiplayer
                 doorLockLookupMisses++;
                 return false;
             }
-            applyingDoorState = true;
+            doorStateApplyScope.BeginApply();
             try
             {
                 if (!DoorIsLocked(target) || DoorIsBusted(target))
@@ -1256,7 +1266,7 @@ namespace EtgMultiplayer
                 DoorLog("state-failed", "Door rat relock failed: " + error.Message);
                 return false;
             }
-            finally { applyingDoorState = false; }
+            finally { doorStateApplyScope.EndApply(); }
             return true;
         }
 

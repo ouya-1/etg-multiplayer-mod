@@ -91,7 +91,28 @@ namespace EtgMultiplayer
             }
         }
         private uint bossPartsSequence;
-        private float bossPartsSendTimer;
+        private readonly BossReplicaPartSendCadenceCore bossReplicaPartCadence = new BossReplicaPartSendCadenceCore();
+
+        private sealed class BossReplicaPartSendCadenceCore
+        {
+            private float bossPartsSendTimer;
+
+            public void Reset()
+            {
+                bossPartsSendTimer = 0f;
+            }
+
+            public bool AdvanceIfDue(float dt)
+            {
+                bossPartsSendTimer -= dt;
+                if (bossPartsSendTimer <= 0f)
+                {
+                    bossPartsSendTimer = 0.05f;
+                    return true;
+                }
+                return false;
+            }
+        }
 
         private bool ScheduleReplicaBodyParts(AIActor actor)
         {
@@ -464,7 +485,7 @@ namespace EtgMultiplayer
                 foreach (ReplicaBodyPart part in frame.parts) DestroyBodySprite(part);
             replicaBodyFrames.Clear();
             bossPartsSequence = 0;
-            bossPartsSendTimer = 0f;
+            bossReplicaPartCadence.Reset();
         }
     }
 }

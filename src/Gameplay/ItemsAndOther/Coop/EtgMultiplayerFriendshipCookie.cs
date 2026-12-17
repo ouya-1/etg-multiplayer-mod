@@ -11,8 +11,56 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private const byte ActiveProfileRevive = 12;
-        private PlayerController cookieRevivingPlayer;
-        private IEnumerator cookieRevival;
+        private sealed class FriendshipCookieRevivalLeaseCore
+        {
+            private PlayerController cookieRevivingPlayer;
+            private IEnumerator cookieRevival;
+
+            internal PlayerController Player { get { return cookieRevivingPlayer; } }
+            internal IEnumerator Routine { get { return cookieRevival; } }
+
+            internal void StartRevival(EtgMultiplayerPlugin owner, PlayerController player)
+            {
+                cookieRevivingPlayer = player;
+                cookieRevival = owner.RunCookieRevival(cookieRevivingPlayer);
+                owner.StartCoroutine(cookieRevival);
+            }
+
+            internal void NativeCompleted() { cookieRevival = null; }
+
+            internal void ReleaseAfterRevival()
+            {
+                cookieRevivingPlayer = null;
+                cookieRevival = null;
+            }
+
+            internal IEnumerator TakeForCancellation()
+            {
+                IEnumerator routine = cookieRevival;
+                cookieRevival = null;
+                cookieRevivingPlayer = null;
+                return routine;
+            }
+
+            internal PlayerController BorrowForGunSoulReset(PlayerController player)
+            {
+                PlayerController previous = cookieRevivingPlayer;
+                cookieRevivingPlayer = player;
+                return previous;
+            }
+
+            internal void RestoreAfterGunSoulReset(PlayerController previous) { cookieRevivingPlayer = previous; }
+
+            internal IEnumerator ScopeGunSoulIterator(IEnumerator native, PlayerController player)
+            {
+                return new ScopedNativeIterator<PlayerController>(native, player,
+                    () => cookieRevivingPlayer, current => cookieRevivingPlayer = current, null);
+            }
+        }
+
+        private readonly FriendshipCookieRevivalLeaseCore cookieRevivalLease = new FriendshipCookieRevivalLeaseCore();
+        private PlayerController cookieRevivingPlayer { get { return cookieRevivalLease.Player; } }
+        private IEnumerator cookieRevival { get { return cookieRevivalLease.Routine; } }
         private bool cookieRevivalAborted;
 
         public static bool FriendshipCookieCanBeUsed(HealPlayerItem __instance, PlayerController user,
@@ -123,7 +171,7 @@ namespace EtgMultiplayer
                 native = (IEnumerator)AccessTools.Method(typeof(PlayerController), "CoopResurrectInternal")
                     .Invoke(player, new object[] { player.transform.position, clip, false });
                 while (native.MoveNext()) yield return native.Current;
-                cookieRevival = null;
+                cookieRevivalLease.NativeCompleted();
                 RestoreCoopPlayer(false);
                 BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
@@ -131,8 +179,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                cookieRevivingPlayer = null;
-                cookieRevival = null;
+                cookieRevivalLease.ReleaseAfterRevival();
                 IDisposable disposable = native as IDisposable;
                 if (disposable != null) disposable.Dispose();
                 if (player != null)
@@ -157,9 +204,7 @@ namespace EtgMultiplayer
 
         private void ClearCookieRevival()
         {
-            IEnumerator revival = cookieRevival;
-            cookieRevival = null;
-            cookieRevivingPlayer = null;
+            IEnumerator revival = cookieRevivalLease.TakeForCancellation();
             if (revival == null) return;
             cookieRevivalAborted = true;
             try

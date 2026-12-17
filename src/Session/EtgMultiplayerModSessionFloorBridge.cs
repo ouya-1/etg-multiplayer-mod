@@ -334,7 +334,7 @@ namespace EtgMultiplayer
             // already advertising, so live peers are not invalidated mid-flight;
             // a new host process mints a new one).
             EnsureWireSession();
-            runId = GameplayRunId();
+            runIdentityHello.BindGameplayRun(this);
             runBranchId = Guid.Empty;
             BeginRecoveryBarrier("session-start", 1);
             TickRecoveryBarrier();
@@ -552,7 +552,7 @@ namespace EtgMultiplayer
             ResetGoopWireSession();
             ResetIdentityAnnouncements();
             sessionAuthority.LeaveSessionFlags();
-            runId = Guid.Empty;
+            runIdentityHello.LeaveRun();
             ResetSharedKeysForNewRun();
             ResetBlankBossCapForNewRun();
             OnCultistSessionLeftInFoyer();

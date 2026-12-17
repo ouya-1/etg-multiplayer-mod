@@ -122,7 +122,16 @@ namespace EtgMultiplayer
         private readonly List<BlackHoleDoer> blackHoleRetiredSources = new List<BlackHoleDoer>();
         // Keep original field order even when Dictionary reuses a removed slot.
         private readonly List<BlackHoleView> blackHoleActive = new List<BlackHoleView>();
-        private uint blackHoleInstance, blackHoleSequence;
+        private uint blackHoleInstance;
+        private readonly BlackHolePresentationSequenceCore blackHoleFrames = new BlackHolePresentationSequenceCore();
+
+        private sealed class BlackHolePresentationSequenceCore
+        {
+            private uint blackHoleSequence;
+
+            // Samples, Ends and planet reports share a sequence at frame construction.
+            internal uint NextFrame() { return ++blackHoleSequence; }
+        }
 
         private void InstallBlackHolePresentationHooks(Harmony harmony)
         {
@@ -158,7 +167,7 @@ namespace EtgMultiplayer
             if (coreActive == source.CoreActive && Time.unscaledTime < source.NextSample) return;
             BlackHolePresentationWire.Frame frame = new BlackHolePresentationWire.Frame {
                 Slot = plugin.IsClient ? plugin.mySlot : (byte)0, Instance = source.Instance,
-                Sequence = ++plugin.blackHoleSequence, Center = __instance.sprite.WorldCenter,
+                Sequence = plugin.blackHoleFrames.NextFrame(), Center = __instance.sprite.WorldCenter,
                 Strength = ___m_distortMaterial.GetFloat("_Strength"), TimePulse = ___m_distortMaterial.GetFloat("_TimePulse"),
                 RadiusFactor = ___m_distortMaterial.GetFloat("_RadiusFactor"),
                 CoreActive = coreActive, PhysicsCenter = __instance.specRigidbody.UnitCenter,
@@ -183,7 +192,7 @@ namespace EtgMultiplayer
             BlackHoleSource tracked;
             if (!blackHoleSources.TryGetValue(source, out tracked)) return;
             BlackHolePresentationWire.Frame frame = new BlackHolePresentationWire.Frame { Slot = IsClient ? mySlot : (byte)0,
-                Instance = tracked.Instance, Sequence = ++blackHoleSequence, Ended = true };
+                Instance = tracked.Instance, Sequence = blackHoleFrames.NextFrame(), Ended = true };
             byte[] packet = BlackHolePresentationWire.Encode(frame, ProtocolRevision);
             if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
             blackHoleSources.Remove(source);

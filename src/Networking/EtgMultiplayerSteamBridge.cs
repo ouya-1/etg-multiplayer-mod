@@ -915,7 +915,7 @@ namespace EtgMultiplayer
             steamSocketsBoundPeer = target;
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);
-            helloTimer = 0f;
+            runIdentityHello.RequestImmediateHello();
             // 加入进度从此由既有的连接链路报告（`mySlot>0 && link==Connected` 才进前厅）。
             networkMenuJoinView.ClearSteamJoin();
             if (steamLobby != null) steamLobby.NoteTransportOpened(true, "sockets-connected");
@@ -1497,7 +1497,7 @@ namespace EtgMultiplayer
             SetManualPeer(target);
             connectionState.SetLinkWithError(LinkState.Connecting, "");
             connectionState.SetSinceLastRx(999f);
-            helloTimer = 0f;
+            runIdentityHello.RequestImmediateHello();
             // 加入进度从此由既有的连接链路报告（`mySlot>0 && link==Connected` 才进前厅），
             // 所以 Steam 那条"只看状态行"的进度分支到此结束。
             networkMenuJoinView.ClearSteamJoin();
@@ -2304,7 +2304,7 @@ namespace EtgMultiplayer
             if (visibility == "friends" && ulong.TryParse(steamLobby.HostSteamId, out host) && steamTransport != null
                 && steamTransport.Accept(new CSteamID(host), out error))
             {
-                helloTimer = 0f;
+                runIdentityHello.RequestImmediateHello();
                 steamLobby.NoteReconnectEstablished();
             }
             else

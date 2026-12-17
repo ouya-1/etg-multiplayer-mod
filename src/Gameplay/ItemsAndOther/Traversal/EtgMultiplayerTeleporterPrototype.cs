@@ -24,7 +24,28 @@ namespace EtgMultiplayer
         private static readonly MethodInfo TeleporterNativeEffect = AccessTools.Method(typeof(TeleporterPrototypeItem), "PlayTeleporterEffect");
         private static readonly MethodInfo TeleporterNativeSingle = AccessTools.Method(typeof(TeleporterPrototypeItem), "TelefragRandomEnemy");
         private static readonly MethodInfo TeleporterNativeRoom = AccessTools.Method(typeof(TeleporterPrototypeItem), "TelefragRoom");
-        private byte pendingTeleporterResult;
+        private sealed class TeleporterPrototypeResultLatchCore
+        {
+            // The untouched result means Room (zero); an explicit reset means None.
+            private byte pendingTeleporterResult;
+            public byte Result { get { return pendingTeleporterResult; } }
+
+            public void ClearDestination() { pendingTeleporterResult = TeleporterNone; }
+            public void SelectNextFloor() { pendingTeleporterResult = TeleporterNextFloor; }
+            public void SelectEye() { pendingTeleporterResult = TeleporterEye; }
+            public void SelectSecretFloor(bool sewer)
+            {
+                pendingTeleporterResult = sewer ? TeleporterSewer : TeleporterCathedral;
+            }
+            public void MarkHalfCooldown() { pendingTeleporterResult |= TeleporterHalfCooldown; }
+            public void SelectRoom()
+            {
+                pendingTeleporterResult = (byte)(TeleporterRoom | (pendingTeleporterResult & TeleporterHalfCooldown));
+            }
+        }
+
+        private readonly TeleporterPrototypeResultLatchCore teleporterResultLatch = new TeleporterPrototypeResultLatchCore();
+        private byte pendingTeleporterResult { get { return teleporterResultLatch.Result; } }
         private uint teleporterTelefragOrdinal;
         private readonly List<ulong> teleporterFlashApplied = new List<ulong>();
 
@@ -108,7 +129,7 @@ namespace EtgMultiplayer
 
         private RoomHandler PickTeleporterDestination(TeleporterPrototypeItem item, RoomHandler from, byte flags)
         {
-            pendingTeleporterResult = TeleporterNone;
+            teleporterResultLatch.ClearDestination();
             if (from.CompletelyPreventLeaving) return null;
             Dungeon dungeon = GameManager.Instance.Dungeon;
             GlobalDungeonData.ValidTilesets tileset = dungeon.tileIndices.tilesetId;
@@ -118,13 +139,13 @@ namespace EtgMultiplayer
             if (chance < item.ChanceToGoToNextFloor)
             {
                 if (tileset != GlobalDungeonData.ValidTilesets.FORGEGEON && tileset != GlobalDungeonData.ValidTilesets.HELLGEON)
-                    pendingTeleporterResult = TeleporterNextFloor;
+                    teleporterResultLatch.SelectNextFloor();
             }
             else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom
                 && (flags & TeleporterInCombat) == 0)
             {
-                pendingTeleporterResult = TeleporterEye;
-                if (synergy) pendingTeleporterResult |= TeleporterHalfCooldown;
+                teleporterResultLatch.SelectEye();
+                if (synergy) teleporterResultLatch.MarkHalfCooldown();
             }
             else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom + item.ChanceToGoToSpecialRoom)
             {
@@ -140,20 +161,19 @@ namespace EtgMultiplayer
                             target = room;
                             break;
                         }
-                if (synergy) pendingTeleporterResult |= TeleporterHalfCooldown;
+                if (synergy) teleporterResultLatch.MarkHalfCooldown();
             }
             else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom
                 + item.ChanceToGoToSpecialRoom + item.ChanceToGoToBossFoyer)
             {
                 target = ChestTeleporterItem.FindBossFoyer();
-                if (synergy) pendingTeleporterResult |= TeleporterHalfCooldown;
+                if (synergy) teleporterResultLatch.MarkHalfCooldown();
             }
             else if (chance < item.ChanceToGoToNextFloor + item.ChanceToGoToEyeballRoom
                 + item.ChanceToGoToSpecialRoom + item.ChanceToGoToSecretFloor
                 && (tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON || tileset == GlobalDungeonData.ValidTilesets.GUNGEON))
             {
-                pendingTeleporterResult = tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON
-                    ? TeleporterSewer : TeleporterCathedral;
+                teleporterResultLatch.SelectSecretFloor(tileset == GlobalDungeonData.ValidTilesets.CASTLEGEON);
             }
             else
             {
@@ -167,7 +187,7 @@ namespace EtgMultiplayer
                         break;
                     }
             }
-            if (target != null) pendingTeleporterResult = (byte)(TeleporterRoom | (pendingTeleporterResult & TeleporterHalfCooldown));
+            if (target != null) teleporterResultLatch.SelectRoom();
             return target;
         }
 

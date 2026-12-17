@@ -693,7 +693,7 @@ namespace EtgMultiplayer
             challengeOwnerProfiles.Clear();
             challengeBossRooms.Clear();
             challengeWaveSequences.Clear();
-            challengeWorldEventSequence = 0;
+            challengeRoomEventSequence.ResetForRoomClear();
             challengeClock.ClearOwnerEvents();
             challengeRoomCache.challengeProfileTimer = 0f;
             challengeClock.RequestSnapshot();

@@ -10,7 +10,17 @@ namespace EtgMultiplayer
         private const ushort NpcHostJournalFormat = 2;
         private bool npcHostJournalWriting;
         private readonly EtgMultiplayerNpcJournalRetryCore npcJournalRetry = new EtgMultiplayerNpcJournalRetryCore();
-        private int npcHostJournalGeneration;
+        private readonly HostNpcJournalGenerationCore npcHostJournalClock = new HostNpcJournalGenerationCore();
+        private int npcHostJournalGeneration { get { return npcHostJournalClock.Current; } }
+
+        private sealed class HostNpcJournalGenerationCore
+        {
+            private int npcHostJournalGeneration;
+
+            public int Current { get { return npcHostJournalGeneration; } }
+
+            public void InvalidateSnapshot() { npcHostJournalGeneration++; }
+        }
 
         private sealed class NpcHostJournal
         {
@@ -27,7 +37,7 @@ namespace EtgMultiplayer
         {
             if (IsClient) return PersistClientRecovery();
             npcJournalRetry.MarkDirty();
-            npcHostJournalGeneration++;
+            npcHostJournalClock.InvalidateSnapshot();
             return PersistNpcHostJournal();
         }
 

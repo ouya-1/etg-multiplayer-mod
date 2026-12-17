@@ -165,7 +165,7 @@ namespace EtgMultiplayer
                 outlinesDisplayState.localOutline.material = material;
                 outlinesDisplayState.localOutline.shader = material.shader;
                 outlinesDisplayState.localOutlineOriginal = original;
-                outlineCreatedThisFrame = true;
+                playerOutlineColdFrameMarker.Mark();
             }
             outlinesDisplayState.localOutlineSlot = slot;
             outlinesDisplayState.localOutline.color = OutlineColorForSlot(slot);
@@ -218,7 +218,7 @@ namespace EtgMultiplayer
             if (character == (byte)PlayableCharacters.Eevee) { outlinesDisplayState.outlineEeveeSkipped++; return; }
             // Native Add removes any existing outline first. Do not take one over.
             if (FindOutlineChild(body) != null) { outlinesDisplayState.outlineForeignSkipped++; return; }
-            outlineCreatedThisFrame = true;
+            playerOutlineColdFrameMarker.Mark();
             long start = Stopwatch.GetTimestamp();
             try
             {
