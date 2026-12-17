@@ -105,6 +105,10 @@ $fixture = @'
 '@
 foreach ($variant in 'Before','After') {
     $source = if ($variant -eq 'Before') { $before -join "`n" } else { [IO.File]::ReadAllText((Resolve-EtgmSrc $root $file)) }
+    # Project only the selected receiver fields onto the fixture's flat layout.
+    if ($variant -eq 'After') {
+        $source = $source.Replace('bossesState.', '')
+    }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source)
     $plugin = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
     $names = @('BossRecordSize','BossPacketFlagHostManualCamera','BossPacketFlagHostLockToRoom',
@@ -116,7 +120,11 @@ foreach ($variant in 'Before','After') {
     if ($variant -eq 'After') { $names += 'incomingBossFrames' }
     $code += "`nclass $variant {`n"
     foreach ($name in $names) {
-        $member = @($plugin.Members | Where-Object {
+        $pool = $plugin.Members
+        if ($variant -eq 'After' -and $name -in 'bossHostLockToRoom','bossHostPitTilesBlocked','bossRxInvalidLogged','bossRxIntroInvalid','bossRxIntroInvalidLogged') {
+            $pool = ($plugin.Members | Where-Object { $_.Identifier.ValueText -ceq 'BossesState' }).Members
+        }
+        $member = @($pool | Where-Object {
             $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
         })
         if ($member.Count -ne 1) { throw "Missing or ambiguous $name" }

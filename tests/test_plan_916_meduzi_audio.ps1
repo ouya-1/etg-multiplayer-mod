@@ -13,7 +13,7 @@ function Part($s,$start,$end) {
     $s.Substring($i,$j-$i)
 }
 $body = Source MeduziBodyAnimation
-$boss = Source Bosses
+$boss = (Source Bosses).Replace('bossesState.','') # Project to flat fixture fields
 $bank = Source MeduziAudio
 $visual = Source MeduziVisuals
 $capture = Source AuthoredAudioCapture

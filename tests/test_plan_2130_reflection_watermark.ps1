@@ -1,5 +1,10 @@
 #requires -Version 7.0
 # #2130. Compile in memory. No game, Unity, files generated, sockets or wall-clock waits.
+function UnitPath($name) {
+    $found = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Recurse -Filter "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Missing/ambiguous: $name" }
+    $found[0].FullName
+}
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 foreach ($dll in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
@@ -7,7 +12,7 @@ foreach ($dll in 'Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp') {
 }
 
 function Read-Unit($name) {
-    $path = Join-Path $src "EtgMultiplayer$name.cs"
+    $path = UnitPath $name
     $text = if ($name -eq 'Projectiles') {
         & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
     } else { [IO.File]::ReadAllText($path) }
@@ -17,7 +22,7 @@ function Read-Unit($name) {
 }
 function Pick($unit, [string[]]$names) {
     foreach ($name in $names) {
-        $nodes = @($unit.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+        $nodes = @($unit.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
         if (!$nodes.Count) { throw "Missing production member: $name" }
         foreach ($node in $nodes) { $node.ToString() }
     }
@@ -34,7 +39,7 @@ $native = (Read-Unit ProjectileReflectionNative).Members[0]
 $world = (Read-Unit Projectiles).Members[0]
 $transport = (Read-Unit ProjectileReflectionTransport).Members[0]
 $members = @(
-    Pick $native @('NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
+    Pick $native @('NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
         'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
         'EnsureHostProjectileReflection','RetireHostProjectileReflection','ClearHostProjectileReflections',
         'SuspendNativeReflection','ResumeNativeReflection','NativeReflectionQuarantined',
@@ -44,7 +49,7 @@ $members = @(
         'ApplyReflectionObservation','ReproduceGrantedClientReflection','FinishProjectileReflection',
         'FindAdoptedReflectionResult','HandleProjectileReflectionApplied')
     Pick $world @('ClientReflectionPredictionPhase','ClientReflectionPredictionState',
-        'NetworkProjectile','IsProjectileSampleNewer')
+        'NetworkProjectile','RemoteProjectileCollision','RemoteProjectileExplosion','IsProjectileSampleNewer')
     Pick $transport @('ReleaseLeaseChannel','ReflectionTransportDue')
     Pick $native @('ReleaseLeaseLifetime','CaptureLeaseBirth','InvalidateLeaseBirth','MarkLeaseTopologyDirty',
         'RememberClientReflectionProjection','RememberedClientReflectionProjection','ForgetClientReflectionBirth',
@@ -149,10 +154,10 @@ namespace EtgMultiplayer {
         /*MEMBERS*/
         class NativeReflectionCallerScope {}
         class ClientReflectionPending {}
-        class RemoteProjectileCollision {}
-        class RemoteProjectileExplosion {}
-        struct SourceSampleClock {}
-        class tk2dSpriteAnimationClip {}
+        internal struct SourceSampleClock {}
+        internal class tk2dSpriteAnimationClip {}
+        // The fixture owns the same per-instance world tables as the extracted state.
+        EtgMultiplayerPlugin projectilesState { get { return this; } }
         static EtgMultiplayerPlugin Instance;
         int manualPeer=1, spawningRemoteProjectileReplica;
         Dictionary<int,ReflectionTransportPeer> reflectionTransportPeers=new Dictionary<int,ReflectionTransportPeer>();
@@ -178,7 +183,6 @@ namespace EtgMultiplayer {
         Guid EnsureLocalIncarnation(){return incarnation;}
         Guid CurrentBranchId(){return branch;}
         object projectileReflectionLifetime=new object(), nativeReflectionCaller;
-        long nativeReflectionApplied,nativeReflectionIndeterminate,clientReflectionApplied;
         Dictionary<Projectile,HostProjectileReflection> hostProjectileReflections=new Dictionary<Projectile,HostProjectileReflection>();
         List<NativeReflectionQuarantine> nativeReflectionQuarantines=new List<NativeReflectionQuarantine>();
         Dictionary<uint,NetworkProjectile> hostProjectiles=new Dictionary<uint,NetworkProjectile>(),
@@ -289,7 +293,7 @@ namespace EtgMultiplayer {
             host.position=new Vector3(3,0,0);
             NativeReflectionCall call=new NativeReflectionCall {entry=e,grant=first};
             FinishProjectileReflection(call,true);
-            Check(e.appliedWorldSequence==max-1 && nativeReflectionApplied==1,"local post-state stamp");
+            Check(e.appliedWorldSequence==max-1 && nativeReflectionMetrics.nativeReflectionApplied==1,"local post-state stamp");
             projectileSequence=max;
             FinishProjectileReflection(call,true);
             Check(e.appliedWorldSequence==max-1,"idempotent finish");

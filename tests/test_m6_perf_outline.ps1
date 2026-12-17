@@ -577,7 +577,7 @@ public partial class EtgMultiplayerPlugin {
             EnsureRemoteOutline(1,missing,0); EnsureRemoteOutline(2,eevee,(byte)PlayableCharacters.Eevee);
         }
         SpriteOutlineManager.unavailable=false;
-        Check(SpriteOutlineManager.adds==adds+1 && outlineEeveeSkipped==1 && outlineUnavailable==1,"negative caching");
+        Check(SpriteOutlineManager.adds==adds+1 && outlinesDisplayState.outlineEeveeSkipped==1 && outlinesDisplayState.outlineUnavailable==1,"negative caching");
         player.sprite=new tk2dBaseSprite();
         for(int i=0;i<100;i++)TickLocalOutline();
         Check(player.sprite.transform.finds==1,"local missing cached");
@@ -604,7 +604,7 @@ public partial class EtgMultiplayerPlugin {
             cfgHighlightTeammates.Value=false; EnsureRemoteOutline(0,normal,0);cfgHighlightTeammates.Value=true;
         }
         long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
-        Check(native.writes==1 && outlineCreated==1 && outlineEeveeSkipped==1 && outlineUnavailable==1,"warm path not bypassed");
+        Check(native.writes==1 && outlineCreated==1 && outlinesDisplayState.outlineEeveeSkipped==1 && outlinesDisplayState.outlineUnavailable==1,"warm path not bypassed");
         return bytes;
     }
     public static string Run(){

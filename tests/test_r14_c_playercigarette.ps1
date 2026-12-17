@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Offline .NET Framework. Real plugin segment, Visual, PoolReference, Wire and protocol.
+# Offline CoreCLR. Real plugin segment, Visual, PoolReference, Wire and protocol.
 # No game install or external test inputs. Unity/tk2d, Harmony, time and transport are stubs.
 $ErrorActionPreference = 'Stop'
 
@@ -252,7 +252,7 @@ public partial class EtgMultiplayerPlugin {
         }
         if(nest) {
             nest=false; byte[] before=(byte[])b.Clone();
-            cigaretteNextSample=0; TickPlayerCigarette();
+            playerCigaretteTailState.cigaretteNextSample=0; TickPlayerCigarette();
             Check(Equal(before,b),"nested sample cannot stomp current fragment");
         }
         if(throwNext) { throwNext=false; throw new InvalidOperationException("test send"); }
@@ -483,10 +483,10 @@ public partial class EtgMultiplayerPlugin {
         Check(kept==64 && h.cigaretteViews.Count==0,"bounded per-slot receipts, recent and other slot protected");
         h.ClearPlayerCigaretteSlot(1); h.All(Pack(1,4,false,512));
         Check(h.cigaretteViews.Count==1,"slot clears dedup");
-        h.cigaretteInstance=h.cigaretteSequence=uint.MaxValue;
+        h.playerCigaretteTailState.cigaretteInstance=h.playerCigaretteTailState.cigaretteSequence=uint.MaxValue;
         var src=h.Spawn(66); h.next=c; h.throwNext=true;
         try { h.Step(); Check(false,"send did not throw"); } catch(InvalidOperationException) {}
-        Check(src.Instance==1 && h.cigaretteSequence==1 && !h.cigaretteSampling,"nonzero rollover and exception releases borrow");
+        Check(src.Instance==1 && h.playerCigaretteTailState.cigaretteSequence==1 && !h.playerCigaretteTailState.cigaretteSampling,"nonzero rollover and exception releases borrow");
         h.Step(); Check(c.View(0,1).Count==66 && h.broadcasts==4,"host broadcast after failed send");
         src.Root.GetComponent<tk2dSprite>().renderer.sharedMaterial=null;
         h.Step(); h.Step();
@@ -534,36 +534,14 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main() {
         PickupObjectDatabase.item=new SpawnObjectPlayerItem { objectToSpawn=Prefab() };
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire revisions");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"wire revisions");
         Parity(); AssemblyAndMalformed(); LossAndTimeout(); IdentityAndCleanup();
         long bytes=Warm();
-        Console.WriteLine("R14_C_PLAYERCIGARETTE checks={0} failures={1} parity=0..1000 fragments={2} warm=10000 sources=2 allocatedBytes={3} wire=255 compat=403 native=false network=false",
+        Console.WriteLine("R14_C_PLAYERCIGARETTE checks={0} failures={1} parity=0..1000 fragments={2} warm=10000 sources=2 allocatedBytes={3} wire=255 compat=410 native=false network=false",
             checks,failures,fragments,bytes);
         return failures==0?0:1;
     }
 } }
 '@
-$fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
-$dir = Join-Path $repo ('.r14-cigarette-'+[guid]::NewGuid().ToString('N'))
-$code = Join-Path $dir 'Offline.cs'
-$exe = Join-Path $dir 'Offline.exe'
-$tmp,$temp = $env:TMP,$env:TEMP
-$null = New-Item -ItemType Directory -Path $dir
-try {
-    Plain $dir
-    $env:TMP=$env:TEMP=$dir
-    [IO.File]::WriteAllText($code,$cs)
-    Plain $code
-    & "$fw\csc.exe" /nologo /noconfig /optimize+ /langversion:5 /codepage:65001 "/r:$fw\System.dll" "/r:$fw\System.Core.dll" "/out:$exe" $code @units
-    if ($LASTEXITCODE) { throw "C# 5 compile failed: $LASTEXITCODE" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "Cigarette test failed: $LASTEXITCODE" }
-} finally {
-    $env:TMP,$env:TEMP=$tmp,$temp
-    Plain $dir
-    foreach ($file in $exe,$code) {
-        if (Test-Path -LiteralPath $file) { Plain $file; [IO.File]::Delete($file) }
-    }
-    [IO.Directory]::Delete($dir,$false)
-}
+. (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
+Invoke-P2Fixture $cs $units 'EtgMultiplayer.EtgMultiplayerPlugin'

@@ -2,9 +2,11 @@
 # Run in a fresh pwsh process. Roslyn compiles the real trace and input postfix
 # in memory. No game DLLs, file logger, package restore, or network.
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot
+$src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 function Read-Source($name) {
-    $item = Get-Item -LiteralPath (Join-Path $root "src/$name.cs")
+    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter "$name.cs")
+    if ($files.Count -ne 1) { throw "Expected one $name.cs, found $($files.Count)" }
+    $item = $files[0]
     if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Link: $name" }
     [IO.File]::ReadAllText($item.FullName)
 }
@@ -17,12 +19,25 @@ foreach ($token in 'private const int MinigameActionCount = 7;', 'EndLocalPuncho
     if (!$auth.Contains($token)) { throw "Missing integration: $token" }
 }
 if ([regex]::Matches($auth,'BeginLocalPunchoutTrace\(\);').Count -ne 2) { throw 'Host/client entry' }
-if (!$wire.Contains('const byte Revision = 255;') -or !$wire.Contains('const int CompatibilityRevision = 403;')) {
-    throw 'Unexpected protocol'
+$mod = Read-Source EtgMultiplayerMod
+if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$' -or
+    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 410;\s*$' -or
+    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.410\.0";\s*$') {
+    throw 'Expected wire 255, compatibility 410 and plugin 0.410.0'
 }
-$start = $auth.IndexOf('public static void MinigamePunchoutInputPostfix(')
-$stop = $auth.IndexOf('private void HandlePunchoutPhase(', $start)
-$postfix = $auth.Substring($start, $stop - $start)
+
+# Roslyn's top-level equivalence compares the full signature (including ref), ignoring the body.
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($auth, $options)
+$signature = [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration(
+    'public static void MinigamePunchoutInputPostfix(PunchoutPlayerController __instance, object[] __args, ref bool __result) {}', 0, $options)
+$methods = @($tree.GetRoot().Members.Members.Members | Where-Object {
+    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+    $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.IsEquivalentTo($signature, $true)
+})
+if ($methods.Count -ne 1) { throw "Expected one MinigamePunchoutInputPostfix signature, found $($methods.Count)" }
+$postfix = $methods[0].ToString()
 
 $harness = @'
 namespace HarmonyLib {
@@ -218,7 +233,7 @@ namespace EtgMultiplayer {
             EndLocalPunchoutTrace("reset");
             Expect("reason=reset");
             Check(localPunchoutTrace == null, "floor reset");
-            return "PASS #2366 C# 5: input/timing, skipped-frame replacement, >50ms, bounds, cleanup, protocol 255/402; "
+            return "PASS #2366 C# 5: input/timing, skipped-frame replacement, >50ms, bounds, cleanup, protocol 255/410; "
                 + "4800 quiet stub ticks (reused args, no details, summaries or logging): 0 current-thread managed bytes allocated";
         }
     }

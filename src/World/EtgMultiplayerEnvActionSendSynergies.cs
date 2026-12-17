@@ -69,15 +69,16 @@ namespace EtgMultiplayer
 
         private const byte GooperSynergyGoopTrapAction = 0xD4;
 
-        private float clientPassiveGooperLastSentAt = -999f;
+        private sealed class SynergySendCadence
+        {
+            internal float clientPassiveGooperLastSentAt = -999f;
+            internal float clientWingsGoopLastSentAt = -999f;
+            internal float clientJetpackIgniteLastSentAt = -999f;
+            internal float clientDodgeRollSynergyGoopLastSentAt = -999f;
+            internal float clientGooperSynergyGoopLastSentAt = -999f;
+        }
 
-        private float clientWingsGoopLastSentAt = -999f;
-
-        private float clientJetpackIgniteLastSentAt = -999f;
-
-        private float clientDodgeRollSynergyGoopLastSentAt = -999f;
-
-        private float clientGooperSynergyGoopLastSentAt = -999f;
+        private readonly SynergySendCadence synergySendCadence = new SynergySendCadence();
 
         private int EnvironmentWirePickupId(int localId)
         {
@@ -585,7 +586,7 @@ namespace EtgMultiplayer
             if (!__instance.IsDegooperator) return true;
             PlayerController primary = GameManager.HasInstance ? GameManager.Instance.PrimaryPlayer : null;
             if (__instance.Owner == null || __instance.Owner != primary) return true;
-            return Time.unscaledTime - plugin.clientPassiveGooperLastSentAt >= 0.15f;
+            return Time.unscaledTime - plugin.synergySendCadence.clientPassiveGooperLastSentAt >= 0.15f;
         }
 
         private static void ClientPassiveGooperDoGoopPostfix(PassiveGooperItem __instance)
@@ -599,14 +600,14 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (!MasteryHiddenFloorRules.ShouldSendClientPassiveGooperRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, __instance.PickupObjectId,
-                onDamaged, now - plugin.clientPassiveGooperLastSentAt, 0.15f))
+                onDamaged, now - plugin.synergySendCadence.clientPassiveGooperLastSentAt, 0.15f))
             {
                 return;
             }
             GoopDefinition cachedBase = PassiveGooperCachedGoopField != null
                 ? PassiveGooperCachedGoopField.GetValue(__instance) as GoopDefinition : null;
             bool synergy = cachedBase != null && __instance.goopType != cachedBase;
-            plugin.clientPassiveGooperLastSentAt = now;
+            plugin.synergySendCadence.clientPassiveGooperLastSentAt = now;
             plugin.SendCustomEnvironmentTrapRequest(__instance.PickupObjectId, owner.specRigidbody.UnitCenter,
                 synergy ? PassiveGooperSynergyTrapAction : PassiveGooperTrapAction);
         }
@@ -674,11 +675,11 @@ namespace EtgMultiplayer
             float now = Time.unscaledTime;
             if (!MasteryHiddenFloorRules.ShouldSendClientWingsRollGoopRequest(
                 plugin.IsClient, plugin.sessionStarted, isLocal, __instance.RollGoop != null,
-                __instance.PickupObjectId, now - plugin.clientWingsGoopLastSentAt, 0.12f))
+                __instance.PickupObjectId, now - plugin.synergySendCadence.clientWingsGoopLastSentAt, 0.12f))
             {
                 return;
             }
-            plugin.clientWingsGoopLastSentAt = now;
+            plugin.synergySendCadence.clientWingsGoopLastSentAt = now;
             plugin.SendCustomEnvironmentTrapRequest(
                 __instance.PickupObjectId, owner.specRigidbody.UnitCenter, WingsRollGoopTrapAction);
         }
@@ -732,7 +733,7 @@ namespace EtgMultiplayer
                 ? JetpackSpriteField.GetValue(__instance) as tk2dSprite : null;
             if (sprite == null) return;
             float now = Time.unscaledTime;
-            bool throttleOk = now - plugin.clientJetpackIgniteLastSentAt >= 0.2f;
+            bool throttleOk = now - plugin.synergySendCadence.clientJetpackIgniteLastSentAt >= 0.2f;
             if (!MasteryHiddenFloorRules.ShouldSendClientGoopIgniteRequest(
                 plugin.IsClient, plugin.sessionStarted, true, throttleOk))
             {
@@ -761,7 +762,7 @@ namespace EtgMultiplayer
                 }
             }
             if (!hasIgnitableGoop) return;
-            plugin.clientJetpackIgniteLastSentAt = now;
+            plugin.synergySendCadence.clientJetpackIgniteLastSentAt = now;
             plugin.SendCustomEnvironmentTrapRequest(50, center, IgniteGoopCircleTrapAction);
         }
 
@@ -911,7 +912,7 @@ namespace EtgMultiplayer
                 && item.Owner == owner
                 && owner.specRigidbody != null;
             float now = Time.unscaledTime;
-            float elapsed = now - plugin.clientDodgeRollSynergyGoopLastSentAt;
+            float elapsed = now - plugin.synergySendCadence.clientDodgeRollSynergyGoopLastSentAt;
             if (!MasteryHiddenFloorRules.ShouldSendClientSynergyRollGoopRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
@@ -923,7 +924,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            plugin.clientDodgeRollSynergyGoopLastSentAt = now;
+            plugin.synergySendCadence.clientDodgeRollSynergyGoopLastSentAt = now;
             plugin.SendCustomEnvironmentTrapRequest(
                 item.PickupObjectId, owner.specRigidbody.UnitCenter, DodgeRollSynergyGoopTrapAction);
         }
@@ -973,7 +974,7 @@ namespace EtgMultiplayer
                 && item != null
                 && __0.specRigidbody != null;
             float now = Time.unscaledTime;
-            float elapsed = now - plugin.clientGooperSynergyGoopLastSentAt;
+            float elapsed = now - plugin.synergySendCadence.clientGooperSynergyGoopLastSentAt;
             if (!MasteryHiddenFloorRules.ShouldSendClientSynergyRollGoopRequest(
                 plugin.IsClient,
                 plugin.sessionStarted,
@@ -985,7 +986,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            plugin.clientGooperSynergyGoopLastSentAt = now;
+            plugin.synergySendCadence.clientGooperSynergyGoopLastSentAt = now;
             plugin.SendCustomEnvironmentTrapRequest(
                 item.PickupObjectId, __0.specRigidbody.UnitCenter, GooperSynergyGoopTrapAction);
         }

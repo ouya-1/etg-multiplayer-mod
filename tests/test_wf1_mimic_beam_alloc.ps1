@@ -4,7 +4,9 @@
 $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 function Source([string]$suffix) {
-    [IO.File]::ReadAllText((Join-Path $src "EtgMultiplayer$suffix.cs"))
+    $hits = @(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot) src) -Recurse -File -Filter "EtgMultiplayer$suffix.cs")
+    if ($hits.Count -ne 1) { throw "Missing or ambiguous $suffix" }
+    [IO.File]::ReadAllText($hits[0].FullName)
 }
 function Between([string]$text, [string]$first, [string]$last) {
     $start = $text.IndexOf($first, [StringComparison]::Ordinal)
@@ -25,7 +27,7 @@ if ($capture -notmatch 'void ClearMimicBeams\(\)\s*\{\s*ClearMimicBeamScratch\(\
 $members = @(
     Between $capture 'private sealed class HostMimicBeam' 'private sealed class MimicBeamPending'
     Between $capture 'private readonly HashSet<int> hostMimicBeamCandidates' 'private readonly Dictionary<ulong, MimicBeamPending>'
-    Between $capture 'private uint mimicBeamSequence;' 'private float mimicBeamDiagAt;'
+    Between $capture 'private sealed class MimicBeamState' 'private readonly Dictionary<int, MimicBeamView>'
     Between $capture 'public void CaptureMimicBeam(' '// ---- client'
     Between $world 'private byte[] WrapWorldPacket(' '// A pose is floor state'
     Between $world 'private bool BroadcastWorldPacket(' 'private void SendWorldPacket('
@@ -55,6 +57,7 @@ static class EnvelopeCodec {
     ENVELOPE_MEMBERS
 }
 public sealed class Probe {
+    class MimicBeamTemplate {} struct StatusLogSample {}
     public static int Validations, Counts;
     const byte ProtocolRevision = 255;
     const uint Collection = 0xFEDCBA98u;
@@ -250,7 +253,7 @@ public sealed class Probe {
         // Just over 50 ms to avoid float rounding undershooting the sample gate.
         Time.unscaledTime += 0.05001f;
         if (!measuring) {
-            s.f.Sequence = mimicBeamSequence + 1;
+            s.f.Sequence = mimicBeamState.mimicBeamSequence + 1;
             if (s.f.Sequence==0) s.f.Sequence=1;
             expected[s.f.EnemyId]=s.f;
         }
@@ -304,7 +307,7 @@ public sealed class Probe {
         CaptureMimicBeam(21,actor,null,outer.beam);
         Check(packets-n==6, "unchanged signature throttling");
         outer.beam.filter.transform.position.x=outer.f.X=0.5f;
-        outer.f.Sequence=mimicBeamSequence+1;
+        outer.f.Sequence=mimicBeamState.mimicBeamSequence+1;
         CaptureMimicBeam(21,actor,null,outer.beam);
         Check(packets-n==8, "signature change sent immediately");
         onBorrow=delegate { throw new ApplicationException(); };
@@ -312,9 +315,9 @@ public sealed class Probe {
         try { Drive(outer); } catch (ApplicationException) { threw=true; }
         Check(threw && !mimicBeamSendSlots[0].busy, "exception release");
         outer.f.Vertices[0].U=2;
-        uint seq=mimicBeamSequence;
+        uint seq=mimicBeamState.mimicBeamSequence;
         Drive(outer);
-        Check(mimicBeamSequence==seq && !mimicBeamSendSlots[0].busy && mimicBeamGeometryRejected==1, "invalid geometry release");
+        Check(mimicBeamState.mimicBeamSequence==seq && !mimicBeamSendSlots[0].busy && mimicBeamState.mimicBeamGeometryRejected==1, "invalid geometry release");
         Check(MimicBeamWire.Encode(outer.f,255,0)==null && MimicBeamWire.FragmentCount(outer.f)==0, "public geometry guard");
         outer.f.Vertices[0].U=0;
         outer.f.Sequence=0;
@@ -326,9 +329,9 @@ public sealed class Probe {
         Check(packets-n==3 && !old.busy && !ReferenceEquals(old,mimicBeamSendSlots[0]), "reset during broadcast");
         ClearMimicBeamScratch();
         foreach (var slot in mimicBeamSendSlots) Check(slot==null,"reset retained a slot");
-        mimicBeamSequence=uint.MaxValue;
+        mimicBeamState.mimicBeamSequence=uint.MaxValue;
         Verify(outer);
-        Check(mimicBeamSequence==1,"sequence wrap");
+        Check(mimicBeamState.mimicBeamSequence==1,"sequence wrap");
     }
 
     string Measure(int nv,int ni) {

@@ -4,10 +4,10 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $cases = [ordered]@{
-    ScarfMesh = 21,21; Outlines = 25,16; MinimapDockTooltip = 15,15
+    ScarfMesh = 21,21; Outlines = 25,22; MinimapDockTooltip = 15,15
     BrowserUi = 26,8; Minimap = 12,10; FoyerBossRush = 14,10
-    PlayerBurnBurst = 19,14; PlayerDownwellAfterImage = 16,10; PlayerCheese = 15,10
-    PlayerItemPoof = 18,7; PlayerRageFace = 10,4; PlayerCardboard = 7,7
+    PlayerBurnBurst = 19,18; PlayerDownwellAfterImage = 16,10; PlayerCheese = 15,10
+    PlayerItemPoof = 18,12; PlayerRageFace = 10,4; PlayerCardboard = 7,7
 }
 $parse = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
@@ -147,7 +147,7 @@ public class Fixture {
                     Object.ReferenceEquals(part.GetValue(x), part.GetValue(y)))) throw new Exception(part.Name);
             }
         }
-        if (boxes != 12 || fields != 132) throw new Exception("projected field count");
+        if (boxes != 12 || fields != 147) throw new Exception("projected field count");
         var tip = a.minimapDockTooltipDisplayState;
         if (tip.minimapDockTooltipSignature != -1 || tip.minimapDockTooltipHeaderWidth != -1f ||
             tip.minimapDockTooltipIconSpriteId != -1 || tip.minimapDockTooltipHeaderDisplayName != "" ||

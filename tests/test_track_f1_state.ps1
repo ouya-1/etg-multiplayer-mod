@@ -8,7 +8,7 @@ $opt = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageV
 $cases = @(
     ,@('ItemsAndOther/Jammed','JammedState',46,15)
     ,@('ItemsAndOther/LordOfTheJammed','LordOfTheJammedState',53,6)
-    ,@('Combat/EnemyStatus','EnemyStatusState',23,19)
+    ,@('Combat/EnemyStatus','EnemyStatusState',35,7)
     ,@('Combat/EnemyForm','EnemyFormState',17,2)
 )
 $methods = 'ResetJammedState','ClearJammedSessionEpochs','ClearJammedMirrors','NextJammedRunId',
@@ -119,4 +119,4 @@ $result = $program.Emit($stream)
 if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq 'Error') -join [Environment]::NewLine) }
 $assembly = [Reflection.Assembly]::Load($stream.ToArray())
 $count = $assembly.GetType('F1').GetMethod('Run').Invoke($null,$null)
-"F1 PASS: 4 containers, 139 fields moved, net -135, $count checks; Roslyn C#5/CoreCLR, Unity=false"
+"F1 PASS: 4 containers, 151 fields moved incl. P3, net -147, $count checks; Roslyn C#5/CoreCLR, Unity=false"

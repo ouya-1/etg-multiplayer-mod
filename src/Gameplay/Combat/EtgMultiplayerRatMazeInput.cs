@@ -10,7 +10,7 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class RatMazeInput
+        private struct RatMazeInput
         {
             internal RatMazeInputFrame Frame;
             internal RoomHandler Room;
@@ -19,11 +19,7 @@ namespace EtgMultiplayer
         }
 
         private static readonly FieldInfo RatMazeRooms = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_centralRoomSeries");
-        private readonly Dictionary<int, RatMazeInput> ratMazeInputs = new Dictionary<int, RatMazeInput>();
-        private readonly RatMazeInput hostRatMazeInput = new RatMazeInput();
-        private RatMazeInput ratMazeDecision;
-        private int ratMazeDriver = -1;
-        private bool ratMazeNativeWarped;
+        private readonly RatMazeInputCore ratMazeInputCore = new RatMazeInputCore();
 
         private void InstallRatMazeInputHooks(Harmony harmony)
         {
@@ -34,7 +30,7 @@ namespace EtgMultiplayer
                     transpiler: new HarmonyMethod(typeof(EtgMultiplayerPlugin), "RatMazeLandingTranspiler"));
         }
 
-        private bool TryRatMazeInput(int slot, out RatMazeInput input)
+        private bool TryRatMazeInput(int slot, out RatMazeInput? input)
         {
             input = null;
             if (!CoopSlotConnected(slot) || IsCoopDown(slot)) return false;
@@ -44,35 +40,35 @@ namespace EtgMultiplayer
                 if (player.IsGhost || player.healthHaver.IsDead || player.CurrentRoom == null) return false;
                 Vector2 point = player.transform.position.XY();
                 Vector2 foot = player.specRigidbody.UnitBottomLeft - point;
-                hostRatMazeInput.Room = player.CurrentRoom;
-                hostRatMazeInput.Center = player.CenterPosition;
-                hostRatMazeInput.Frame = new RatMazeInputFrame { X = point.x, Y = point.y,
-                    FootOffsetX = foot.x, FootOffsetY = foot.y, InExit = player.InExitCell };
-                input = hostRatMazeInput;
+                input = ratMazeInputCore.StoreHost(player.CurrentRoom, player.CenterPosition,
+                    new RatMazeInputFrame { X = point.x, Y = point.y,
+                        FootOffsetX = foot.x, FootOffsetY = foot.y, InExit = player.InExitCell });
                 return true;
             }
-            return ratMazeInputs.TryGetValue(slot, out input) && ratMazeBaseline.StoredFrame.HasValue
-                && input.Frame.Sequence == ratMazeBaseline.StoredFrame.Value.Sequence
-                && Time.unscaledTime - input.ReceivedAt <= 1.5f;
+            return ratMazeInputCore.TryReadRemote(slot, ratMazeBaseline.StoredFrame, Time.unscaledTime, out input);
         }
 
         private bool SelectRatMazeInput(ResourcefulRatMazeSystemController controller)
         {
-            ratMazeDecision = null;
-            ratMazeNativeWarped = false;
+            ratMazeInputCore.BeginSelection();
             if (!EnvironmentSceneReady()) return false;
             controller.Initialize();
-            if (ratMazeDriver >= 0 && CoopSlotConnected(ratMazeDriver) && !IsCoopDown(ratMazeDriver))
-                return TryRatMazeInput(ratMazeDriver, out ratMazeDecision);
-            ratMazeDriver = -1;
+            int driver = ratMazeInputCore.Driver;
+            if (driver >= 0 && CoopSlotConnected(driver) && !IsCoopDown(driver))
+            {
+                RatMazeInput? selected;
+                bool valid = TryRatMazeInput(driver, out selected);
+                ratMazeInputCore.SetDecisionFromSlot(driver, selected.HasValue);
+                return valid;
+            }
+            ratMazeInputCore.ReleaseDriver();
             bool entered = (bool)RatMazeEntered.GetValue(controller);
             RoomHandler first = ((List<RoomHandler>)RatMazeRooms.GetValue(controller))[0];
             for (int slot = 0; slot <= MaxPeers; slot++)
             {
-                RatMazeInput candidate;
-                if (!TryRatMazeInput(slot, out candidate) || !entered && candidate.Room != first) continue;
-                ratMazeDriver = slot;
-                ratMazeDecision = candidate;
+                RatMazeInput? candidate;
+                if (!TryRatMazeInput(slot, out candidate) || !entered && candidate.Value.Room != first) continue;
+                ratMazeInputCore.SelectDriver(slot);
                 return true;
             }
             return false;
@@ -104,16 +100,8 @@ namespace EtgMultiplayer
             RoomHandler room = FindRoomByKey(GameManager.Instance.Dungeon.data.rooms, frame.Room);
             PlayerVitals vitals;
             if (room == null || !playerVitals.TryGetValue(frame.Slot, out vitals)) return;
-            RatMazeInput entry;
-            if (!ratMazeInputs.TryGetValue(frame.Slot, out entry))
-            {
-                entry = new RatMazeInput();
-                ratMazeInputs[frame.Slot] = entry;
-            }
-            entry.Frame = frame;
-            entry.Room = room;
-            entry.Center = new Vector2(frame.X, frame.Y) + vitals.hitboxOffset;
-            entry.ReceivedAt = Time.unscaledTime;
+            ratMazeInputCore.StoreRemote(frame, room, new Vector2(frame.X, frame.Y) + vitals.hitboxOffset,
+                Time.unscaledTime);
         }
 
         public static IEnumerable<CodeInstruction> RatMazeInputTranspiler(IEnumerable<CodeInstruction> instructions)
@@ -175,10 +163,10 @@ namespace EtgMultiplayer
             }
         }
 
-        private static RatMazeInput RemoteRatMazeDecision
+        private static RatMazeInput? RemoteRatMazeDecision
         {
-            get { return Instance != null && Instance.RatMazeFloor && !Instance.IsClient && Instance.ratMazeDriver > 0
-                ? Instance.ratMazeDecision : null; }
+            get { return Instance != null && Instance.RatMazeFloor && !Instance.IsClient && Instance.ratMazeInputCore.Driver > 0
+                ? Instance.ratMazeInputCore.Decision : null; }
         }
 
         public static PlayerController RatMazeDecisionPlayer(GameManager manager)
@@ -195,34 +183,35 @@ namespace EtgMultiplayer
         }
         public static RoomHandler RatMazeDecisionRoom(PlayerController player)
         {
-            RatMazeInput input = RemoteRatMazeDecision;
-            return input == null ? player.CurrentRoom : input.Room;
+            RatMazeInput? input = RemoteRatMazeDecision;
+            return input == null ? player.CurrentRoom : input.Value.Room;
         }
         public static Vector2 RatMazeDecisionCenter(PlayerController player)
         {
-            RatMazeInput input = RemoteRatMazeDecision;
-            return input == null ? player.CenterPosition : input.Center;
+            RatMazeInput? input = RemoteRatMazeDecision;
+            return input == null ? player.CenterPosition : input.Value.Center;
         }
         public static bool RatMazeDecisionExit(PlayerController player)
         {
-            RatMazeInput input = RemoteRatMazeDecision;
-            return input == null ? player.InExitCell : input.Frame.InExit;
+            RatMazeInput? input = RemoteRatMazeDecision;
+            return input == null ? player.InExitCell : input.Value.Frame.InExit;
         }
         public static Vector2 RatMazeDecisionOrigin(Vector2 original)
         {
-            RatMazeInput input = RemoteRatMazeDecision;
-            return input == null ? original : new Vector2(input.Frame.X, input.Frame.Y);
+            RatMazeInput? input = RemoteRatMazeDecision;
+            return input == null ? original : new Vector2(input.Value.Frame.X, input.Value.Frame.Y);
         }
         public static void RatMazeNativeWarp(PlayerController player, Vector2 target, bool poof, bool followers)
         {
-            RatMazeInput input = RemoteRatMazeDecision;
-            if (input != null)
+            RatMazeInput? selected = RemoteRatMazeDecision;
+            if (selected.HasValue)
             {
+                RatMazeInput input = selected.Value;
                 Vector2 localFoot = player.specRigidbody.UnitBottomLeft - player.transform.position.XY();
                 target += new Vector2(input.Frame.FootOffsetX, input.Frame.FootOffsetY) - localFoot;
             }
             player.WarpToPointAndBringCoopPartner(target, poof, followers);
-            if (Instance != null) Instance.ratMazeNativeWarped = true;
+            if (Instance != null) Instance.ratMazeInputCore.MarkNativeWarped();
         }
     }
 }

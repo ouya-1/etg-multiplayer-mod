@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot -Parent
 
 # Original direct instance fields, moved fields, private box name.
 $plan = [ordered]@{
-    Bosses = 120,42,'BossesState'
+    Bosses = 120,69,'BossesState'
     ModEnemyLifecycle = 96,38,'EnemyLifecycleState'
     DeathFx = 48,7,'DeathFxState'
     BossMusic = 41,18,'BossMusicState'
@@ -158,4 +158,4 @@ $($members -join [Environment]::NewLine)
 "@
 Add-Type -TypeDefinition ("using Vector3 = System.Int32; using Color = System.Int32;" + $fixture) -CompilerOptions '/langversion:5','/warn:0'
 [I1Fixture]::new().Check()
-'PASS I1: 10 boxes, 402 -> 242 projected direct fields (-160); scratch, cache, retirement, dialogue, camera restore/yield and repeat cleanup (C#5, in memory)'
+'PASS I1: 10 boxes, 402 -> 215 projected direct fields incl. P3 (-187); scratch, cache, retirement, dialogue, camera restore/yield and repeat cleanup (C#5, in memory)'

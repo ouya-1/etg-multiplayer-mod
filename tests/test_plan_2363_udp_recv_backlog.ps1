@@ -1,9 +1,13 @@
 #requires -Version 7.0
 # Exercise the production pump, deadlines and queues in memory, without Unity or sockets.
 $ErrorActionPreference = 'Stop'
+$src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 function Read-Unit($name) {
-    $file = Join-Path (Split-Path $PSScriptRoot -Parent) "src\EtgMultiplayer$name.cs"
-    [IO.File]::ReadAllText($file)
+    $files = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter "EtgMultiplayer$name.cs")
+    if ($files.Count -ne 1) { throw "Expected one EtgMultiplayer$name.cs, found $($files.Count)" }
+    $item = $files[0]
+    if ($item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Link: $name" }
+    [IO.File]::ReadAllText($item.FullName)
 }
 function Slice($source,$start,$stop) {
     $i = $source.IndexOf($start,[StringComparison]::Ordinal)
@@ -14,8 +18,30 @@ function Slice($source,$start,$stop) {
 }
 $mod = Read-Unit Mod
 $wire = Read-Unit Protocol
-if ($wire -notmatch '\bbyte Revision = 255;' -or $wire -notmatch '\bint CompatibilityRevision = 403;') {
-    throw 'Unexpected wire version'
+if ($wire -cnotmatch '(?m)^\s*public const byte Revision = 255;\s*$' -or
+    $wire -cnotmatch '(?m)^\s*public const int CompatibilityRevision = 410;\s*$' -or
+    $mod -cnotmatch '(?m)^\s*public const string PluginVersion = "0\.410\.0";\s*$') {
+    throw 'Expected wire 255, compatibility 410 and plugin 0.410.0'
+}
+
+# Project whole members from the receive partial, not text up to another partial's dispatcher.
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+$tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Unit ModReceivePump), $options)
+$pump = $tree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+$names = foreach ($member in $pump.Members) {
+    if ($member -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+        $member.Declaration.Variables[0].Identifier.ValueText
+    } else {
+        $member.Identifier.ValueText
+    }
+}
+function Pump-Members($first, $last = $first) {
+    $i = [Array]::IndexOf($names, $first)
+    $j = [Array]::LastIndexOf($names, $last)
+    if ($i -lt 0 -or $j -lt $i) { throw "Missing receive members: $first through $last" }
+    $range = foreach ($k in $i..$j) { $pump.Members[$k].ToString() }
+    $range -join [Environment]::NewLine
 }
 $cs = @(
     'using System; using System.Collections.Generic; using System.Net.Sockets;'
@@ -23,13 +49,14 @@ $cs = @(
     'namespace EtgMultiplayer {'
     (Slice (Read-Unit Transport) 'public enum TransportState' 'public struct TransportSendPolicy')
     'public class Regression2363 {'
-    (Slice $mod 'private const int MaxDatagramsPerFrame' 'private float SampleArrivalTime()')
-    (Slice $mod 'private struct DeferredDatagram' 'private bool AuthorizeReceivedDatagram(')
-    (Slice $mod 'private void ClearDeferredDatagrams()' 'private void DropDeferredPacketsFrom(')
-    (Slice $mod 'private static byte InnerTypeOf(byte[] data)' '// R6-P12: the goop cell baseline')
-    # No gameplay-specific exemptions are used in this fixture.
+    (Pump-Members MaxDatagramsPerFrame currentDatagramQueueDelay)
+    (Pump-Members DeferredDatagram receivePreferDeferred)
+    (Pump-Members ClearDeferredDatagrams)
+    (Pump-Members InnerTypeOf)
+    # Keep the real control / realtime budget checks, not the gameplay-specific exemptions.
+    (Slice (Pump-Members IsBudgetExemptDatagram) 'private static bool IsBudgetExemptDatagram(' '// R6-P12: the goop cell baseline')
     'return false; }'
-    (Slice $mod 'private void CountReceiveHardStop()' 'private void HandleWorldPacket(')
+    (Pump-Members CountReceiveHardStop FinishReceiveFrame)
 @'
     // The adapter only pops queue records. All time is virtual: 10 us per read,
     // 80 us per handler; 75 ms between frames. No I/O, sends, sleeps or real time.

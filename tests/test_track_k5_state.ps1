@@ -9,7 +9,7 @@ $options = [CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::
 # Direct counts followed by the exact ordered single-owner move sets. Shared and
 # retained declarations, including mixed declarators, must remain on the plugin.
 $plan = [ordered]@{
-    MapTeleport = 20, 'mapTeleportHooksInstalled mapTeleportRequestsSent mapTeleportVisitedRefused mapTeleportDiagScratch'
+    MapTeleport = 20, 'mapTeleportHooksInstalled mapTeleportArrivalUntil mapTeleportRequestsSent mapTeleportRequestRetries mapTeleportGranted mapTeleportRejected mapTeleportTimeouts mapTeleportExecuted mapTeleportVisitedRefused mapTeleportStaleVerdicts mapTeleportBlocked mapTeleportCancelled mapTeleportDiagScratch'
     NpcDoctorPresentation = 5, 'doctorTents doctorRemoteShows doctorLocalShow doctorDungeon doctorSequence'
     NpcGunActions = 4, 'npcGunActions npcGunActionPruneScratch retiredNpcGunActions npcGunActionsReady'
     NpcGunslingTaskRecovery = 5, 'npcGunslingRewardLedger npcGunslingLastWakeRoom npcGunslingDeliverDelegate npcGunslingLogDelegate'
@@ -110,7 +110,7 @@ foreach ($unit in $plan.Keys) {
     $before += $old.Count; $after += $new.Count; $moved += $inner.Count
     Write-Host "$unit $($old.Count) -> $($new.Count); $($inner.Count) moved"
 }
-if ($before -ne 131 -or $after -ne 81 -or $moved -ne 62 -or $units.Count -ne 12) { throw 'K5 totals' }
+if ($before -ne 131 -or $after -ne 72 -or $moved -ne 71 -or $units.Count -ne 12) { throw 'K5 totals' }
 
 # Select complete production members, including all declarators of mixed fields.
 function Include-Members($unit, $names) {
@@ -123,7 +123,7 @@ function Include-Members($unit, $names) {
         $projection.Add($found[0].ToString())
     }
 }
-Include-Members MapTeleport 'mapTeleportRequestRetries mapTeleportGranted mapTeleportExecuted mapTeleportBlocked DescribeMapTeleport'
+Include-Members MapTeleport 'DescribeMapTeleport'
 Include-Members NpcDoctorPresentation 'ReleaseDoctorMask RemoveDoctorShow ClearDoctorPresentation'
 Include-Members NpcGunActions 'NpcGunAction CloseNpcGunAction ResetNpcGunActions NpcGunActionRetired PruneNpcGunActions'
 Include-Members NpcGunslingTaskRecovery 'npcGunslingTasks TickNpcGunslingGroundRecovery'
@@ -224,7 +224,7 @@ $fixture += @'
         void Diagnostics() {
             MapTeleportTailState map = mapTeleportTail;
             Check(map.mapTeleportDiagScratch.Capacity == 80 && !map.mapTeleportHooksInstalled, "map defaults");
-            map.mapTeleportRequestsSent = 9; map.mapTeleportVisitedRefused = 4; mapTeleportGranted = 2;
+            map.mapTeleportRequestsSent = 9; map.mapTeleportVisitedRefused = 4; map.mapTeleportGranted = 2;
             string expected = "maptp=0/2/0/0/4/0/9/0 maptpBlocked=0 maptpCancelled=0";
             Check(DescribeMapTeleport() == expected && DescribeMapTeleport() == expected, "map scratch and counter order");
             ModLoggingShutdownTailState log = modLoggingShutdownTail;
@@ -664,4 +664,4 @@ $fixture += @'
 '@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0'
 $checks = [TrackK5.EtgMultiplayerPlugin]::Run()
-Write-Host "K5 PASS: 12 holders, $moved moved, $before -> $after (-50), $checks runtime checks; C# 5 in-memory; native=false"
+Write-Host "K5 PASS: 12 holders, $moved moved, $before -> $after (-59 including P4), $checks runtime checks; C# 5 in-memory; native=false"

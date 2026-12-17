@@ -25,6 +25,7 @@ function Members($type,$box,$prefix) {
         $m.ToString().Replace($prefix+'.','').Replace([string][char]13,'')
     }
 }
+function Test-I4([switch]$Historical) {
 $probe=@'
 using System;
 using System.Collections.Generic;
@@ -48,9 +49,17 @@ for($i=0;$i -lt $names.Count;$i++){
     $prefix=$box.Substring(0,1).ToLowerInvariant()+$box.Substring(1)
     $old=git -C $repo show "$base$([char]58)$path"
     if($LASTEXITCODE){throw "Missing baseline: $path"}
+    $current=[IO.File]::ReadAllText((Get-TestInputPlainItem (Join-Path $repo $path)).FullName)
+    if($Historical){
+        $snapshot=git -C $repo show "ac2ac2143113a650751ae152c129841ad94aa7e5:$path"
+        if($LASTEXITCODE){throw "Missing I4 snapshot: $path"}
+        $current=$snapshot -join [char]10
+    }
+    $extra=0
+    if(!$Historical){$extra=[int](@{Stats=13;Magnificence=8;HeartStorage=7}[$name])}
     $sources=@(
         @{Path='old.cs';Text=($old -join [char]10)}
-        @{Path='new.cs';Text=[IO.File]::ReadAllText((Get-TestInputPlainItem (Join-Path $repo $path)).FullName)}
+        @{Path='new.cs';Text=$current}
     )
     $idx=New-TestInputIndex -VirtualSource $sources
     $before,$after=foreach($tree in $idx.Compilation.SyntaxTrees){
@@ -66,8 +75,8 @@ for($i=0;$i -lt $names.Count;$i++){
     $inside=@(Fields $state[0])
     $ref=@($newFields | Where-Object Name -CEQ $prefix)
     if($ref.Count -ne 1 -or $ref[0].Field.ToString() -cne "private readonly $box $prefix = new $box();"){throw "Bad reference $box"}
-    if($oldFields.Count -ne $counts[$i] -or $inside.Count -ne $moved[$i] -or
-        $newFields.Count -ne ($counts[$i]-$moved[$i]+1)){throw "Bad counts $name"}
+    if($oldFields.Count -ne $counts[$i] -or $inside.Count -ne ($moved[$i]+$extra) -or
+        $newFields.Count -ne ($counts[$i]-$moved[$i]-$extra+1)){throw "Bad counts $name"}
     foreach($pair in @(@{Fields=$inside;Moved=$true},@{Fields=@($newFields|Where-Object Name -CNE $prefix);Moved=$false})){
         $expected=@($oldFields|Where-Object {($inside.Name -ccontains $_.Name) -eq $pair.Moved})
         if(($expected.Decl -join '|') -cne ($pair.Fields.Decl -join '|')){throw "Field type, order or initializer changed: $name"}
@@ -117,6 +126,15 @@ $probe+=@'
     }
 }
 '@
+if(!$Historical){
+    Add-Type -TypeDefinition ($probe.Replace('I4Probe','I4P1Probe')) -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
+    if([I4P1Probe]::Check() -ne 181 -or $total -ne 113){throw 'Totals after P1'}
+    'PASS I4+P1: 284 -> 113, 181 moved, 10 isolated boxes; defaults, HUD reset and member equivalence'
+    return
+}
 Add-Type -TypeDefinition $probe -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 if([I4Probe]::Check() -ne 153 -or $total -ne 141){throw 'Totals'}
 'PASS I4: 284 -> 141, 153 moved, 10 isolated boxes; defaults, HUD reset and member equivalence'
+}
+Test-I4 -Historical
+Test-I4

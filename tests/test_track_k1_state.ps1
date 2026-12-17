@@ -70,7 +70,29 @@ foreach ($name in $cases.Keys) {
             'bloodthirstAccumulator.Reset(int.MinValue);',$clear)
     }
     if ($name -ceq 'RatMaze') {
-        # Verify every byte against the post-L baseline before viewing K1's historical layout.
+        # Undo only the exact Q1 call sites, then keep the full frozen L2 byte gate.
+        $source = $source.Replace('plugin.ratMazeInputCore.HasDecision','plugin.ratMazeDecision != null')
+        $source = $source.Replace('                plugin.ratMazeInputCore.ClearDecision();
+                return;','                plugin.ratMazeDecision = null;
+                return;')
+        $source = $source.Replace('plugin.ratMazeInputCore.Driver > 0 && !plugin.ratMazeInputCore.NativeWarped','plugin.ratMazeDriver > 0 && !plugin.ratMazeNativeWarped')
+        $source = $source.Replace('                RatMazeInput input = plugin.ratMazeInputCore.Decision.Value;','                RatMazeInput input = plugin.ratMazeDecision;')
+        $source = $source.Replace('            plugin.ratMazeInputCore.ClearDecision();
+            if (!frame.Entered) plugin.ratMazeInputCore.ReleaseDriver();','            plugin.ratMazeDecision = null;
+            if (!frame.Entered) plugin.ratMazeDriver = -1;')
+        $source = $source.Replace('            RatMazeInput? selected;
+            if (!transition && ratMazeInputCore.Driver > 0 && TryRatMazeInput(ratMazeInputCore.Driver, out selected))
+            {
+                RatMazeInput input = selected.Value;','            RatMazeInput input;
+            if (!transition && ratMazeDriver > 0 && TryRatMazeInput(ratMazeDriver, out input))
+            {')
+        $source = $source.Replace('            ratMazeInputCore.ClearInputs();
+            ratMazeTailState.ratMazeNativeOcclusion = false;
+            ratMazeInputCore.ClearNativeWarped();','            ratMazeInputs.Clear();
+            ratMazeDriver = -1;
+            ratMazeDecision = null;
+            ratMazeTailState.ratMazeNativeOcclusion = false;
+            ratMazeNativeWarped = false;')
         $rat = (git --no-optional-locks -C $root show "f505da08:$file") -join [char]10
         Assert-K1 ($LASTEXITCODE -eq 0 -and $source.TrimEnd() -ceq $rat.TrimEnd()) 'RatMaze partial changed'
         $source = (git --no-optional-locks -C $root show "fe19558d:$file") -join [char]10

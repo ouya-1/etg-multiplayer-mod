@@ -358,7 +358,7 @@ $cs += @'
             HandleHeartWithdrawPacket(EtgMultiplayerHeartStorageWire.BuildWithdraw(ProtocolRevision,1,1),old);
             first.Escrow(true);Drop(first);
             byte[] heartAck=sent;int heart=BitConverter.ToInt32(heartAck,12);
-            Check(heartWithdrawsApplied==1 && published==1 && heart>0 && old.lastDropOperation==1,"first paid heart");
+            Check(heartStorageLocalState.heartWithdrawsApplied==1 && published==1 && heart>0 && old.lastDropOperation==1,"first paid heart");
             Drop(first);Check(published==1 && BitConverter.ToInt32(sent,12)==heart,"heart retry");
             first.Receipt(heartAck,oldBinding);
             Guid other=Guid.NewGuid();dropReceiptWindows.Add(other,new DropReceiptWindow());

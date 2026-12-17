@@ -5,6 +5,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Read-Source([string]$file) {
     $path = Join-Path $root 'src'
+    $hits = @(Get-ChildItem $path -Recurse -File -Filter $file)
+    if ($hits.Count -ne 1) { throw "Missing or ambiguous $file" }
+    $path = $hits[0].DirectoryName
     foreach ($item in $path, (Join-Path $path $file)) {
         if ((Get-Item -Force -LiteralPath $item).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Refusing linked input: $item"
@@ -22,7 +25,7 @@ function Get-Members([string]$source, [string[]]$names) {
         $hits[0].Value
     }
 }
-$boss = Read-Source 'EtgMultiplayerBosses.cs'
+$boss = (Read-Source 'EtgMultiplayerBosses.cs').Replace('bossesState.','') # Project to flat fixture fields
 $child = Read-Source 'EtgMultiplayerBossChildren.cs'
 $wire = Read-Source 'EtgMultiplayerBossChildrenWire.cs'
 $members = @(

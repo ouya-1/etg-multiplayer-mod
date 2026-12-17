@@ -76,7 +76,7 @@ try {
     if ($shardText -notmatch 'ShardClusterOffsetFor\(SpawnShardsOnDeath owner\)[\s\S]*?return -1;') { throw 'SHARD_CLUSTER_OFFSET_MUST_RETURN_MINUS_ONE' }
     if ($shardText -notmatch 'shardBurstBatch\.Clear\(\);[\s\r\n]+return;') { throw 'SHARD_FLUSH_FAIL_MUST_CLEAR_BATCH' }
     if ($shardText -notmatch 'shardPrefabFlatClusters\.Clear\(\)') { throw 'SHARD_PREFAB_CACHE_MUST_CLEAR' }
-    if ($beamText -notmatch 'mimicBeamGeometryRejected != 0 \|\| mimicBeamRejected != 0') { throw 'MIMIC_BEAM_DIAG_GATE_MISSING_REJECTIONS' }
+    if ($beamText -notmatch 'mimicBeamState\.mimicBeamGeometryRejected != 0 \|\| mimicBeamState\.mimicBeamRejected != 0') { throw 'MIMIC_BEAM_DIAG_GATE_MISSING_REJECTIONS' }
     $beamWireText = [IO.File]::ReadAllText($beamWire)
     if ($beamWireText -notmatch 'internal static bool ValidHeader\(Frame frame\)') { throw 'MIMIC_BEAM_VALID_HEADER_NOT_INTERNAL' }
     $envText = [IO.File]::ReadAllText($envSrc)

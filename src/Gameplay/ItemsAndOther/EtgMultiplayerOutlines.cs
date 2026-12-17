@@ -46,9 +46,9 @@ namespace EtgMultiplayer
             internal Color localOutlineOriginal;
             internal int localOutlineSlot, localOutlineMissingCount;
             internal bool localOutlineFlashing;
-            internal long outlineReleased, outlineToggles, outlineForeignSkipped, outlineRebinds, outlineMissingChild;
-            internal int outlineCpuOver;
-            internal long outlineCpuOverAll;
+            internal long outlineReleased, outlineToggles, outlineForeignSkipped, outlineUnavailable, outlineRebinds, outlineMissingChild, outlineEeveeSkipped;
+            internal int outlineCpuCount, outlineCpuCursor, outlineCpuOver;
+            internal long outlineFrames, outlineCpuOverAll, outlineColdFrames;
             internal float outlineCpuWorstMs, outlineCreateWorstMs;
         }
 
@@ -56,7 +56,7 @@ namespace EtgMultiplayer
         // Plan 11.5: "低亮度 slot/participant colorIndex".  The slot colours already exist for
         // ghosts; dimming them keeps a teammate's outline from reading as a game effect.
         private const float OutlineLuminance = 0.55f;
-        private long outlineCreated, outlineUnavailable, outlineEeveeSkipped;
+        private long outlineCreated;
         private int outlineSpritesLive;
         // CPU budget (plan 11.5: outline CPU p95 <= 0.2ms).  The ring is fixed size and the
         // accounting is allocation-free: the p95 criterion is evaluated as "fewer than 5% of the
@@ -66,8 +66,6 @@ namespace EtgMultiplayer
         // own line instead of being averaged into (or hidden by) the warm samples.
         private const int OutlineCpuRing = 512;
         private readonly float[] outlineCpuMs = new float[OutlineCpuRing];
-        private int outlineCpuCount, outlineCpuCursor;
-        private long outlineFrames, outlineColdFrames;
 
         // 原生参数：PlayerController 给每一具玩家身体加描边用的是
         // SpriteOutlineManager.AddOutlineToSprite(sprite, outlineColor, 0.1f, 0f, NORMAL)
@@ -92,13 +90,13 @@ namespace EtgMultiplayer
 
         private void RecordOutlineCpu(float ms, bool warm)
         {
-            outlineFrames++;
+            outlinesDisplayState.outlineFrames++;
             if (ms > OutlineCpuBudgetMs) outlinesDisplayState.outlineCpuOverAll++;
             if (ms > outlinesDisplayState.outlineCpuWorstMs) outlinesDisplayState.outlineCpuWorstMs = ms;
-            if (!warm) { outlineColdFrames++; return; }
-            outlineCpuMs[outlineCpuCursor] = ms;
-            outlineCpuCursor = (outlineCpuCursor + 1) % OutlineCpuRing;
-            if (outlineCpuCount < OutlineCpuRing) outlineCpuCount++;
+            if (!warm) { outlinesDisplayState.outlineColdFrames++; return; }
+            outlineCpuMs[outlinesDisplayState.outlineCpuCursor] = ms;
+            outlinesDisplayState.outlineCpuCursor = (outlinesDisplayState.outlineCpuCursor + 1) % OutlineCpuRing;
+            if (outlinesDisplayState.outlineCpuCount < OutlineCpuRing) outlinesDisplayState.outlineCpuCount++;
             if (ms > OutlineCpuBudgetMs) outlinesDisplayState.outlineCpuOver++;
         }
 
@@ -217,7 +215,7 @@ namespace EtgMultiplayer
             }
             if (body == null || !HighlightTeammates) return;
             outlinesDisplayState.remoteOutlines[slot].body = body;
-            if (character == (byte)PlayableCharacters.Eevee) { outlineEeveeSkipped++; return; }
+            if (character == (byte)PlayableCharacters.Eevee) { outlinesDisplayState.outlineEeveeSkipped++; return; }
             // Native Add removes any existing outline first. Do not take one over.
             if (FindOutlineChild(body) != null) { outlinesDisplayState.outlineForeignSkipped++; return; }
             outlineCreatedThisFrame = true;
@@ -228,10 +226,10 @@ namespace EtgMultiplayer
                 SpriteOutlineManager.AddOutlineToSprite(body, color, NativeOutlineZOffset,
                     NativeOutlineLuminanceCutoff, SpriteOutlineManager.OutlineType.NORMAL);
                 tk2dBaseSprite child = FindOutlineChild(body);
-                if (child == null || !child.IsBraveOutlineSprite) { outlineUnavailable++; return; }
+                if (child == null || !child.IsBraveOutlineSprite) { outlinesDisplayState.outlineUnavailable++; return; }
                 Renderer renderer = child.renderer;
                 Material material = renderer != null ? renderer.sharedMaterial : null;
-                if (material == null) { outlineUnavailable++; return; }
+                if (material == null) { outlinesDisplayState.outlineUnavailable++; return; }
                 outlinesDisplayState.remoteOutlines[slot].sprite = child;
                 outlinesDisplayState.remoteOutlines[slot].renderer = renderer;
                 outlinesDisplayState.remoteOutlines[slot].material = material;
@@ -241,7 +239,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                outlineUnavailable++;
+                outlinesDisplayState.outlineUnavailable++;
                 LogBoth("outline for slot " + slot + " failed: " + e.Message);
             }
             float elapsed = (float)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);
@@ -289,22 +287,22 @@ namespace EtgMultiplayer
         private string DescribeOutlines()
         {
             int over = 0;
-            int sampled = outlineCpuCount == 0 ? 1 : outlineCpuCount;
-            for (int i = 0; i < outlineCpuCount; i++)
+            int sampled = outlinesDisplayState.outlineCpuCount == 0 ? 1 : outlinesDisplayState.outlineCpuCount;
+            for (int i = 0; i < outlinesDisplayState.outlineCpuCount; i++)
                 if (outlineCpuMs[i] > OutlineCpuBudgetMs) over++;
             // p95 <= budget  <=>  under 5% of the warm samples are over the budget.  The cold
             // builds and the cumulative count are printed beside it so a spike is visible rather
             // than smoothed away.
-            bool budgetOk = outlineCpuCount == 0 || (over * 20 <= sampled);
-            bool allOk = outlineFrames == 0 || (outlinesDisplayState.outlineCpuOverAll * 20 <= outlineFrames);
+            bool budgetOk = outlinesDisplayState.outlineCpuCount == 0 || (over * 20 <= sampled);
+            bool allOk = outlinesDisplayState.outlineFrames == 0 || (outlinesDisplayState.outlineCpuOverAll * 20 <= outlinesDisplayState.outlineFrames);
             return "outlines=live" + outlineSpritesLive + ":made" + outlineCreated + ":rel" + outlinesDisplayState.outlineReleased
-                + ":tog" + outlinesDisplayState.outlineToggles + ":re" + outlinesDisplayState.outlineRebinds + ":na" + outlineUnavailable
+                + ":tog" + outlinesDisplayState.outlineToggles + ":re" + outlinesDisplayState.outlineRebinds + ":na" + outlinesDisplayState.outlineUnavailable
                 + ":foreign" + outlinesDisplayState.outlineForeignSkipped + ":miss" + outlinesDisplayState.outlineMissingChild
-                + ":eevee" + outlineEeveeSkipped
-                + " cpu=warm" + outlineCpuCount + ":" + outlineFrames + ":over" + over
+                + ":eevee" + outlinesDisplayState.outlineEeveeSkipped
+                + " cpu=warm" + outlinesDisplayState.outlineCpuCount + ":" + outlinesDisplayState.outlineFrames + ":over" + over
                 + (budgetOk ? "<=p95budget" : ">p95budget")
                 + ":overAll" + outlinesDisplayState.outlineCpuOverAll + (allOk ? "<=5pct" : ">5pct")
-                + ":cold" + outlineColdFrames + ":cworst" + outlinesDisplayState.outlineCreateWorstMs.ToString("F3", CultureInfo.InvariantCulture)
+                + ":cold" + outlinesDisplayState.outlineColdFrames + ":cworst" + outlinesDisplayState.outlineCreateWorstMs.ToString("F3", CultureInfo.InvariantCulture)
                 + ":worst" + outlinesDisplayState.outlineCpuWorstMs.ToString("F3", CultureInfo.InvariantCulture);
         }
     }

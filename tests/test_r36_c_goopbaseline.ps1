@@ -69,10 +69,15 @@ ObserveShooterContact TriggerLocalPredictedEnemyFlash ReceiveEnemyFlashSequence
 ValidEnemyStatusPacket ValidEnemyStatusPacketSlice HandleEnemyStatus DeferEnemyStatus ApplyPendingEnemyStatus PendingEnemyStatus
 EnemyFlashState EnemyFlashSurface TickEnemyFlash DropEnemyFlash
 '@ -split '\s+'
-$types=foreach ($name in 'Goop','GoopBaseline','GoopNativeAdapter','GoopFriendly','ShooterContactCue','EnemyStatus') {Unit $name}
+$types=foreach ($name in 'Goop','GoopBaseline','GoopNativeAdapter','GoopFriendly','ShooterContactCue','EnemyStatus','GoopState') {Unit $name}
 $nodes=($types | Where-Object {$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'}).Members
+# The historical fixture names the same fields directly. Project the current
+# holder declarations and accesses onto that layout, retaining initializers.
+$stateTypes = @($types | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerGoopState' }) +
+              @($nodes | Where-Object { $_.Identifier.ValueText -ceq 'EnemyStatusState' })
+if ($stateTypes.Count -ne 2) { throw 'Missing or ambiguous P3/Goop state holders' }
 $members=foreach ($n in $nodes) {
-    if ($n.Identifier.ValueText -cin $wanted) {$n.ToString()}
+    if ($n.Identifier.ValueText -cin $wanted) {$n.ToString() -creplace '\b(goopState|enemyStatusState)\.',''}
     if ($n.Identifier.ValueText -ceq 'GoopTransformTiming') {
         'struct GoopTransformTiming {'
         ($n.Members | Where-Object {$_.Identifier.ValueText -ceq 'Burn'}).ToString()
@@ -83,12 +88,12 @@ $ids=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($tok in [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens(($members -join [Environment]::NewLine))) {
     $null=$ids.Add($tok.ValueText)
 }
-$fields=foreach ($n in $nodes) {
+$fields=foreach ($n in @($nodes) + @($stateTypes.Members)) {
     if ($n -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {continue}
     foreach ($v in $n.Declaration.Variables) {
         $id=$v.Identifier.ValueText
         if ($id -cnotin 'goopFloodPool','IndependentDamageFlashersField' -and $ids.Contains($id)) {
-            $n.ToString()
+            $n.ToString() -creplace '^(internal|public) ', 'private ' -creplace '\bEtgMultiplayerPlugin\.', ''
             break
         }
     }
@@ -161,7 +166,7 @@ class EtgMultiplayerPlugin {
     readonly Dictionary<int,EnemyState> enemyStates=new Dictionary<int,EnemyState>();
     static readonly System.Reflection.FieldInfo IndependentDamageFlashersField=typeof(HealthHaver).GetField("parts");
     bool PlayerShotTrackedByWorld(Projectile p){return false;}
-    void ApplyEnemyStatusToActor(int id,AIActor actor,byte flags,Color tint){}
+    void ApplyEnemyStatusToActor(int id,AIActor actor,byte flags,Color tint,byte eliteKind){}
     static tk2dBaseSprite shown;
     static void AddEnemyFlashSprite(AIActor a,EnemyFlashState f,tk2dBaseSprite s,bool registered){shown=s;}
     static void RestoreEnemyFlash(AIActor a,EnemyFlashState f){shown=null;}
@@ -420,7 +425,7 @@ class EtgMultiplayerPlugin {
     }
     static int Main(){
         goopNativeAdapterReady=true;
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403 && EnemyStatusRecordSize==16,"wire");
+        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410 && EnemyStatusRecordSize==17,"wire");
         Terrain();
         int terrain=failures;
         new EtgMultiplayerPlugin().Visuals();

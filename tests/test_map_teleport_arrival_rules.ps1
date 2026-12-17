@@ -23,12 +23,10 @@ $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $ids = @(
     "T:$owner.MapTeleportTraveller"
     "F:$owner.mapTeleportArrival"
-    "F:$owner.mapTeleportArrivalUntil"
+    "T:$owner.MapTeleportTailState"
+    "F:$owner.mapTeleportTail"
     "F:$owner.mapTeleportRequest"
     "F:$owner.mapTeleportPendingRoom"
-    "F:$owner.mapTeleportExecuted"
-    "F:$owner.mapTeleportCancelled"
-    "F:$owner.mapTeleportTimeouts"
     "M:$owner.AdvanceMapTeleportRequest(System.Single)"
     "M:$owner.TickMapTeleport(System.Single)"
     "M:$owner.ResetMapTeleportPending"
@@ -37,6 +35,7 @@ $ids = @(
 )
 $prefix = @'
 using System;
+using System.Text;
 namespace EtgMultiplayer {
 public partial class EtgMultiplayerPlugin {
 '@
@@ -67,9 +66,9 @@ $suffix = @'
     }
     void Tick(float now) { Time.unscaledTime = now; TickMapTeleport(0); }
     void Retired(long completed, long cancelled, string label) {
-        Check(mapTeleportExecuted == completed && mapTeleportCancelled == cancelled
-            && mapTeleportArrival == null && mapTeleportArrivalUntil == 0 && mapTeleportRequest.Id == 0
-            && mapTeleportPendingRoom == null && mapTeleportTimeouts == 0 && sends == 0, label);
+        Check(mapTeleportTail.mapTeleportExecuted == completed && mapTeleportTail.mapTeleportCancelled == cancelled
+            && mapTeleportArrival == null && mapTeleportTail.mapTeleportArrivalUntil == 0 && mapTeleportRequest.Id == 0
+            && mapTeleportPendingRoom == null && mapTeleportTail.mapTeleportTimeouts == 0 && sends == 0, label);
     }
     static void Check(bool ok, string label) {
         if (!ok) throw new Exception(label);
@@ -82,7 +81,7 @@ $suffix = @'
             && MapTeleportArrivalRules.HasExpired(11.5f, deadline), "pure four-second deadline is inclusive");
         var p = new EtgMultiplayerPlugin();
         p.Begin(); p.Tick(3.999f);
-        Check(p.mapTeleportArrival != null && p.mapTeleportExecuted == 0, "arrival still pending just below 4s");
+        Check(p.mapTeleportArrival != null && p.mapTeleportTail.mapTeleportExecuted == 0, "arrival still pending just below 4s");
         p.one.Arrive(p.target); p.two.Arrive(p.target); p.Tick(4f);
         p.Retired(0, 1, "4s equality cancels before crediting arrival; not request timeout");
     }
@@ -119,24 +118,24 @@ $suffix = @'
     static void Evidence() {
         var p = new EtgMultiplayerPlugin(); p.one.Silent = true; p.Begin();
         p.one.CurrentRoom = p.target; p.two.Arrive(p.target); p.Tick(1);
-        Check(p.mapTeleportArrival != null && p.mapTeleportExecuted == 0, "walking after silent refusal is not native arrival");
+        Check(p.mapTeleportArrival != null && p.mapTeleportTail.mapTeleportExecuted == 0, "walking after silent refusal is not native arrival");
         p.Tick(4); p.Retired(0, 1, "silent refusal expires without success");
         p = new EtgMultiplayerPlugin(); p.one.CurrentRoom = p.target; p.one.CanReturnTeleport = true;
         p.one.Silent = true; p.Begin(); p.two.Arrive(p.target); p.Tick(1);
-        Check(p.mapTeleportExecuted == 0, "already returnable in target room is not new evidence");
+        Check(p.mapTeleportTail.mapTeleportExecuted == 0, "already returnable in target room is not new evidence");
         p.Tick(4); p.Retired(0, 1, "same-room silent refusal expires");
         p = new EtgMultiplayerPlugin(); p.one.CurrentRoom = p.target; p.one.CanReturnTeleport = true;
         p.Begin(); p.two.Arrive(p.target); p.Tick(1);
-        Check(p.mapTeleportExecuted == 0, "same-room input lock proves dispatch, not completion");
+        Check(p.mapTeleportTail.mapTeleportExecuted == 0, "same-room input lock proves dispatch, not completion");
         p.one.Arrive(p.target); p.Tick(2);
         p.Retired(1, 0, "same-room completion requires return enabled and input recovered");
     }
     static void Staggered() {
         var p = new EtgMultiplayerPlugin(); p.Begin();
         p.one.Arrive(p.target); p.Tick(1);
-        Check(p.mapTeleportExecuted == 0, "first traveller alone does not complete");
+        Check(p.mapTeleportTail.mapTeleportExecuted == 0, "first traveller alone does not complete");
         p.one.CurrentRoom = p.source; p.two.Arrive(p.target); p.Tick(2);
-        Check(p.mapTeleportExecuted == 0, "arrival evidence is not latched across observations");
+        Check(p.mapTeleportTail.mapTeleportExecuted == 0, "arrival evidence is not latched across observations");
         p.one.Arrive(p.target); p.Tick(3); p.Tick(3.5f);
         p.Retired(1, 0, "staggered travellers complete exactly once together");
         Check(MapTeleportArrivalRules.HasArrivalEvidence(true, false, false, true)
@@ -195,5 +194,5 @@ public static class Time { public static float unscaledTime; }
 $fixture = New-TestProjection -Index $index -MemberIds $ids -Prefix $prefix -Suffix $suffix
 $code = ($fixture.Code, $request, $rules) -join [Environment]::NewLine
 # The index keeps grouped declarations intact; unrelated counters are not used by this slice.
-Add-Type -TypeDefinition $code -CompilerOptions ($fixture.CompilerOptions + '/nowarn:0169')
+Add-Type -TypeDefinition $code -CompilerOptions ($fixture.CompilerOptions + '/nowarn:0169,0649')
 [EtgMultiplayer.EtgMultiplayerPlugin]::RunArrivalTests()

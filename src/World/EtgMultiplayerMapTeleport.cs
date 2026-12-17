@@ -45,13 +45,6 @@ namespace EtgMultiplayer
             public bool sameRoom, sawInputLock, couldReturn;
         }
         private MapTeleportTraveller[] mapTeleportArrival;
-        private float mapTeleportArrivalUntil;
-
-        // 只读诊断计数（有界；进 diag 行）。
-        private long mapTeleportRequestRetries;
-        private long mapTeleportGranted, mapTeleportRejected, mapTeleportTimeouts;
-        private long mapTeleportExecuted, mapTeleportStaleVerdicts;
-        private long mapTeleportBlocked, mapTeleportCancelled;
 
         // ---------------------------------------------------------------- 挂点
 
@@ -123,7 +116,7 @@ namespace EtgMultiplayer
             {
                 if (target != null && (!target.RevealedOnMap || !target.TeleportersActive))
                     mapTeleportTail.mapTeleportVisitedRefused++;
-                else mapTeleportBlocked++;
+                else mapTeleportTail.mapTeleportBlocked++;
                 return;
             }
             mapTeleportRequest.Begin(myFloor);
@@ -143,14 +136,14 @@ namespace EtgMultiplayer
             // 这里照发不误 —— 重发节奏由 attempts/nextAt 驱动，超时自然放弃（fail closed）。
             SendWorldPacket(packet, manualPeer);
             mapTeleportTail.mapTeleportRequestsSent++;
-            if (mapTeleportRequest.Attempts > 0) mapTeleportRequestRetries++;
+            if (mapTeleportRequest.Attempts > 0) mapTeleportTail.mapTeleportRequestRetries++;
             mapTeleportRequest.RecordSend(Time.unscaledTime);
         }
 
         private MapTeleportRequest.Step AdvanceMapTeleportRequest(float now)
         {
             MapTeleportRequest.Step step = mapTeleportRequest.Evaluate(myFloor, now, mapTeleportArrival != null);
-            if (step == MapTeleportRequest.Step.Timeout) mapTeleportTimeouts++;
+            if (step == MapTeleportRequest.Step.Timeout) mapTeleportTail.mapTeleportTimeouts++;
             if (step == MapTeleportRequest.Step.Timeout || step == MapTeleportRequest.Step.Cancel)
                 ResetMapTeleportPending();
             return step;
@@ -172,9 +165,9 @@ namespace EtgMultiplayer
 
         private void ResetMapTeleportPending()
         {
-            if (mapTeleportArrival != null) mapTeleportCancelled++;
+            if (mapTeleportArrival != null) mapTeleportTail.mapTeleportCancelled++;
             mapTeleportArrival = null;
-            mapTeleportArrivalUntil = 0f;
+            mapTeleportTail.mapTeleportArrivalUntil = 0f;
             mapTeleportRequest.Clear();
             mapTeleportPendingRoom = null;
         }
@@ -188,7 +181,7 @@ namespace EtgMultiplayer
             byte reason;
             if (!MapTeleportWire.ReadVerdict(data, ProtocolRevision, out txn, out verdict, out reason))
             {
-                mapTeleportRejected++;   // 形状坏包与正常拒绝共用计数出口（都有界）
+                mapTeleportTail.mapTeleportRejected++;   // 形状坏包与正常拒绝共用计数出口（都有界）
                 return;
             }
             // Packets can be handled before the tick on the deadline frame.
@@ -198,16 +191,16 @@ namespace EtgMultiplayer
             if (decision == MapTeleportRequest.Verdict.Stale)
             {
                 // Late, superseded or duplicate verdict: never dispatch twice.
-                mapTeleportStaleVerdicts++;
+                mapTeleportTail.mapTeleportStaleVerdicts++;
                 return;
             }
             if (decision == MapTeleportRequest.Verdict.Reject)
             {
-                mapTeleportRejected++;
+                mapTeleportTail.mapTeleportRejected++;
                 ResetMapTeleportPending();
                 return;
             }
-            mapTeleportGranted++;
+            mapTeleportTail.mapTeleportGranted++;
             ExecuteMapTeleport(mapTeleportPendingRoom);
         }
 
@@ -266,14 +259,14 @@ namespace EtgMultiplayer
             PlayerController[] players;
             if (!CanDispatchMapTeleport(target, out players))
             {
-                mapTeleportBlocked++;
+                mapTeleportTail.mapTeleportBlocked++;
                 ResetMapTeleportPending();
                 return;
             }
 
             MapTeleportTraveller[] travellers = new MapTeleportTraveller[players.Length];
             mapTeleportArrival = travellers;
-            mapTeleportArrivalUntil = MapTeleportArrivalRules.Deadline(Time.unscaledTime);
+            mapTeleportTail.mapTeleportArrivalUntil = MapTeleportArrivalRules.Deadline(Time.unscaledTime);
             try
             {
                 for (int i = 0; i < players.Length; i++)
@@ -298,7 +291,7 @@ namespace EtgMultiplayer
         private void ObserveMapTeleportArrival(float now)
         {
             GameManager manager = GameManager.Instance;
-            if (MapTeleportArrivalRules.HasExpired(now, mapTeleportArrivalUntil)
+            if (MapTeleportArrivalRules.HasExpired(now, mapTeleportTail.mapTeleportArrivalUntil)
                 || !MapTeleportClientReady(manager, mapTeleportPendingRoom))
             {
                 ResetMapTeleportPending();
@@ -335,7 +328,7 @@ namespace EtgMultiplayer
                 }
             }
             mapTeleportArrival = null;
-            mapTeleportExecuted++;
+            mapTeleportTail.mapTeleportExecuted++;
             ResetMapTeleportPending();
         }
 
@@ -368,7 +361,7 @@ namespace EtgMultiplayer
             if (!MapTeleportWire.ReadRequest(data, ProtocolRevision, out slot, out txn,
                 out roomX, out roomY) || connection == null)
             {
-                mapTeleportRejected++;
+                mapTeleportTail.mapTeleportRejected++;
                 return;
             }
             byte verdict = MapTeleportWire.VerdictReject;
@@ -399,8 +392,8 @@ namespace EtgMultiplayer
                     reason = MapTeleportWire.ReasonUnknownRoom;
                 }
             }
-            if (verdict == MapTeleportWire.VerdictGrant) mapTeleportGranted++;
-            else mapTeleportRejected++;
+            if (verdict == MapTeleportWire.VerdictGrant) mapTeleportTail.mapTeleportGranted++;
+            else mapTeleportTail.mapTeleportRejected++;
             byte[] reply = MapTeleportWire.BuildVerdict(txn, verdict, reason);
             SendWorldPacket(reply, connection.handle);
         }
@@ -412,20 +405,25 @@ namespace EtgMultiplayer
             mapTeleportTail.mapTeleportDiagScratch.Length = 0;
             mapTeleportTail.mapTeleportDiagScratch.Append("maptp=");
             mapTeleportTail.mapTeleportDiagScratch
-                .Append(mapTeleportExecuted).Append('/').Append(mapTeleportGranted)
-                .Append('/').Append(mapTeleportRejected).Append('/').Append(mapTeleportTimeouts)
-                .Append('/').Append(mapTeleportTail.mapTeleportVisitedRefused).Append('/').Append(mapTeleportStaleVerdicts)
-                .Append('/').Append(mapTeleportTail.mapTeleportRequestsSent).Append('/').Append(mapTeleportRequestRetries)
-                .Append(" maptpBlocked=").Append(mapTeleportBlocked)
-                .Append(" maptpCancelled=").Append(mapTeleportCancelled);
+                .Append(mapTeleportTail.mapTeleportExecuted).Append('/').Append(mapTeleportTail.mapTeleportGranted)
+                .Append('/').Append(mapTeleportTail.mapTeleportRejected).Append('/').Append(mapTeleportTail.mapTeleportTimeouts)
+                .Append('/').Append(mapTeleportTail.mapTeleportVisitedRefused).Append('/').Append(mapTeleportTail.mapTeleportStaleVerdicts)
+                .Append('/').Append(mapTeleportTail.mapTeleportRequestsSent).Append('/').Append(mapTeleportTail.mapTeleportRequestRetries)
+                .Append(" maptpBlocked=").Append(mapTeleportTail.mapTeleportBlocked)
+                .Append(" maptpCancelled=").Append(mapTeleportTail.mapTeleportCancelled);
             return mapTeleportTail.mapTeleportDiagScratch.ToString();
         }
 
         private sealed class MapTeleportTailState
         {
             internal bool mapTeleportHooksInstalled;
-            internal long mapTeleportRequestsSent;
-            internal long mapTeleportVisitedRefused;
+            internal float mapTeleportArrivalUntil;
+
+            // 只读诊断计数（有界；进 diag 行）。
+            internal long mapTeleportRequestsSent, mapTeleportRequestRetries;
+            internal long mapTeleportGranted, mapTeleportRejected, mapTeleportTimeouts;
+            internal long mapTeleportExecuted, mapTeleportVisitedRefused, mapTeleportStaleVerdicts;
+            internal long mapTeleportBlocked, mapTeleportCancelled;
             internal readonly StringBuilder mapTeleportDiagScratch = new StringBuilder(80);
         }
 

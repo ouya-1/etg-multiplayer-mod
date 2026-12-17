@@ -65,14 +65,12 @@ namespace EtgMultiplayer
             internal long playerBurnBurstCaptured, playerBurnBurstMismatch, playerBurnBurstQueueFull;
             internal long playerBurnBurstSent, playerBurnBurstSendFailed, playerBurnBurstSendNotConnected;
             internal long playerBurnBurstExpired;
-            internal long playerBurnBurstReceived, playerBurnBurstRejected;
-            internal long playerBurnBurstLogLines;
+            internal long playerBurnBurstReceived, playerBurnBurstReplayed, playerBurnBurstRejected;
+            internal long playerBurnBurstOwnSlot, playerBurnBurstReplayFailures, playerBurnBurstLogLines;
+            internal long playerBurnBurstDuplicate;
         }
 
         private readonly PlayerBurnBurstDisplayState playerBurnBurstDisplayState = new PlayerBurnBurstDisplayState();
-        private long playerBurnBurstReplayed;
-        private long playerBurnBurstOwnSlot, playerBurnBurstReplayFailures;
-        private long playerBurnBurstDuplicate;
         private static bool playerBurnBurstHooksReady;
         // `LateUpdate` 的 prefix 写入、`DoRadialParticleBurst` 的 prefix 读走后立刻清空。
         [ThreadStatic] private static PlayerController playerBurnBurstScope;
@@ -323,7 +321,7 @@ namespace EtgMultiplayer
             }
             if (ownerSlot == mySlot)
             {
-                playerBurnBurstOwnSlot += records.Length;
+                playerBurnBurstDisplayState.playerBurnBurstOwnSlot += records.Length;
                 return;
             }
             Peer player;
@@ -398,7 +396,7 @@ namespace EtgMultiplayer
                 playerBurnBurstDisplayState.playerBurnBurstReceived++;
                 if (!AcceptPlayerVfxEvent(playerBurnBurstDisplayState.playerBurnBurstSeen, ownerSlot, binding, record.eventId))
                 {
-                    playerBurnBurstDuplicate++;
+                    playerBurnBurstDisplayState.playerBurnBurstDuplicate++;
                     continue;
                 }
                 if (hosting && !IsClient) EnqueuePlayerBurnBurst(ownerSlot, binding, record);
@@ -414,7 +412,7 @@ namespace EtgMultiplayer
                             PlayerBurnBurstMagnitudeVariance, null, null, Color.red);
                     }
                     finally { playerBurnBurstReplayDepth--; }
-                    playerBurnBurstReplayed++;
+                    playerBurnBurstDisplayState.playerBurnBurstReplayed++;
                     if (playerBurnBurstDisplayState.playerBurnBurstLogLines < PlayerBurnBurstLogLimit)
                         PlayerBurnBurstLog("replay id=" + record.eventId
                             + " min=" + record.minX.ToString("0.000") + "," + record.minY.ToString("0.000")
@@ -422,7 +420,7 @@ namespace EtgMultiplayer
                 }
                 catch (Exception e)
                 {
-                    playerBurnBurstReplayFailures++;
+                    playerBurnBurstDisplayState.playerBurnBurstReplayFailures++;
                     PlayerBurnBurstLog("replay failed: " + e.Message);
                 }
             }

@@ -17,7 +17,8 @@ function Invoke-AdmissionFixture([string]$Name,$Target,[object[]]$Arguments=@())
     $type.GetMethod($Name,$flags).Invoke($Target,$Arguments)
 }
 function Read-Fixture($Target,[string]$Name) {
-    ,$type.GetField($Name,$flags).GetValue($Target)
+    if ($Name -in "mapTeleportGranted","mapTeleportBlocked") { $Target = $type.GetField("mapTeleportTail",$flags).GetValue($Target) }
+    ,$Target.GetType().GetField($Name,$flags).GetValue($Target)
 }
 function Host-Reason($HostPlugin,[single]$RoomX,[single]$RoomY,[bool]$Granted) {
     $actual = Invoke-AdmissionFixture HostAllows $HostPlugin @($RoomX,$RoomY)

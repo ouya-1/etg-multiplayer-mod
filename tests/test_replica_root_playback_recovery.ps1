@@ -10,6 +10,12 @@ function Replica-Source([string]$Name) {
 $playback = [IO.File]::ReadAllText((Replica-Source 'ModReplicaPlayback'))
 $methods=[regex]::Matches($playback,'(?ms)^        private void ApplyEnemyBodyFrame\(.*?^        }')
 $limits=[regex]::Matches($playback,'private const (?:int|float) ReplicaFrame\w+ = [^;]+;').Value -join "`n"
+$state=[regex]::Matches($playback,'(?ms)^        private sealed class ReplicaTimingState\b.*?^        }')
+$ref=[regex]::Matches($playback,'(?m)^        private readonly ReplicaTimingState replicaTimingState = new ReplicaTimingState\(\);')
+if ($state.Count -ne 1 -or $ref.Count -ne 1) { throw 'Replica timing holder missing or ambiguous' }
+# Other timing counters are intentionally not written by this body-frame slice.
+$limits += [Environment]::NewLine + '#pragma warning disable 0649' + [Environment]::NewLine +
+    $state[0].Value + [Environment]::NewLine + '#pragma warning restore 0649' + [Environment]::NewLine + $ref[0].Value
 if ($methods.Count -ne 1 -or !$limits) { throw 'Missing or ambiguous production method or thresholds' }
 $method = $methods[0].Value
 $code=@'
@@ -121,8 +127,7 @@ class Probe {
  const string MeduziMuzzleGuid="med";
  bool ApplyMeduziRootFrame(int id,EnemyState s,tk2dSpriteAnimator a,tk2dSpriteAnimationClip c){return true;}
  void LogBoth(string s){}
- long replicaAnimatorLookups,replicaAnimatorEnabled,replicaFrameNudges,enemyBodyFrameInvalid;
- float enemyBodyDiagAt;
+ long replicaAnimatorLookups,replicaAnimatorEnabled,replicaFrameNudges;
  HashSet<int> enemyBodyDiagReported=new HashSet<int>();
  __LIMITS__
  __METHOD__
@@ -255,18 +260,7 @@ class Probe {
  static void Main(){new Probe().Run();}
 }
 '@
-$dir=Join-Path $repo ('build/root-test-'+[guid]::NewGuid().ToString('N'))
-[void][IO.Directory]::CreateDirectory($dir)
-try {
-    $cs=Join-Path $dir 'Probe.cs'
-    $exe=Join-Path $dir 'Probe.exe'
-    [IO.File]::WriteAllText($cs,$code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method))
-    $files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire' |
-        ForEach-Object { Replica-Source $_ }
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /langversion:5 /warn:4 /warnaserror+ /optimize+ "/out:$exe" $cs @files
-    if($LASTEXITCODE){throw 'Compilation failed'}
-    & $exe
-    if($LASTEXITCODE){throw 'Recovery failed'}
-} finally {
-    Remove-Item -LiteralPath $dir -Recurse -Force
-}
+. (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
+$files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire' |
+    ForEach-Object { Replica-Source $_ }
+Invoke-P2Fixture ($code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method)) $files 'Probe' -WarningsAreErrors

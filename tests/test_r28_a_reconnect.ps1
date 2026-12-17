@@ -1,6 +1,11 @@
 #requires -Version 7.0
 # Offline projections, not Unity/Mono samples. Reuse only the C# literals of
 # prior fixtures; no Invoke-Expression, test edits, game assets or sockets.
+function UnitPath($name) {
+    $found = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Recurse -Filter "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Missing/ambiguous: $name" }
+    $found[0].FullName
+}
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 function Plain($path) {
@@ -15,9 +20,14 @@ Plain $src
 $cache=@{}
 function Source($name) {
     if (!$cache.ContainsKey($name)) {
-        $path=Join-Path $src "EtgMultiplayer$name.cs"
-        Plain $path
-        $cache[$name]=[IO.File]::ReadAllText($path).Replace([string][char]13,'')
+        $text=if ($name -in 'Projectiles','ActiveEffects','Weapons') {
+            & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain $name
+        } else {
+            $path=UnitPath $name
+            Plain $path
+            [IO.File]::ReadAllText($path)
+        }
+        $cache[$name]=$text.Replace([string][char]13,'')
     }
     $cache[$name]
 }
@@ -35,7 +45,7 @@ function Member($name,$prefix) {
     $m[0].Value
 }
 function Constants($name,$pattern) {
-    [regex]::Matches((Source $name),'(?m)^        (?:private|public) const \w+ (?:'+$pattern+')\s*=[^;]+;') |
+    [regex]::Matches((Source $name),'(?m)^        (?:private|internal|public) const \w+ (?:'+$pattern+')\s*=[^;]+;') |
         ForEach-Object {$_.Value}
 }
 function Fixture($name) {
@@ -70,10 +80,10 @@ function Run-CS($name,$body,[string[]]$units=@()) {
     $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
     $cs=Join-Path $scratch "$name.cs"
     $exe=Join-Path $scratch "$name.exe"
-    $extra=@(foreach($u in $units){$path=Join-Path $src "EtgMultiplayer$u.cs"; Plain $path; $path})
+    $extra=@(foreach($u in $units){$path=UnitPath $u; Plain $path; $path})
     [IO.File]::WriteAllText($cs,($body -join [Environment]::NewLine),[Text.UTF8Encoding]::new($true))
     Plain $cs
-    & "$framework\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661,0219 "/r:$framework\System.dll" "/r:$framework\System.Core.dll" "/out:$exe" $cs @extra
+    & "$framework\csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /utf8output /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661,0219 "/r:$framework\System.dll" "/r:$framework\System.Core.dll" "/out:$exe" $cs @extra
     if($LASTEXITCODE){throw "$name C# 5 compile failed: $LASTEXITCODE"}
     Plain $exe
     & $exe
@@ -82,6 +92,7 @@ function Run-CS($name,$body,[string[]]$units=@()) {
 
 function Session-Probe {
     $f=@(Fixture r26_a_session)
+    $f[3]=$f[3].Replace('class TeleporterUse {','internal class TeleporterUse {').Replace('class PendingActiveUseBatch {','internal class PendingActiveUseBatch {')
     $code=@(
         $f[0]
         Member Protocol 'public static Guid ReadGuid('
@@ -89,22 +100,29 @@ function Session-Probe {
         Constants Protocol 'Revision|CompatibilityRevision|Magic'
         Constants Mod 'MaxPeers|PacketSize'
         Constants Session 'MaxLobbyCharacterIdentity|PeerTimeout'
-        Constants ActiveEffects 'ActiveProfile\w+|ActiveItem(?!AnswerCapacityPerSlot|AckCapacityPerSlot)\w+|MsgActiveItem\w+|MsgDamageCredit|ActiveDamageCreditInterval'
+        Constants ActiveEffects 'ActiveProfile\w+|ActiveItem\w+|MsgActiveItem\w+|MsgDamageCredit|ActiveDamageCreditInterval|DamageCreditSkipLogIntervalSeconds'
         Constants RecoveryState 'MaxRecoveryBytes|RecoveryMagic|RecoveryFormat|HostCheckpointFormat|ClientJournalFormat'
         Member Combat 'private static bool IsFinite(float'
         Member Identity 'private static Guid ReadParticipantId('
         Member Identity 'private Guid ParticipantForSlot('
-        Member Currency 'private void OnIncomeRecoveryCancelled('
+        Member Identity 'private bool RecoveryIdentityMatches('
+        Pick ModNetworkHeartbeat @('connectionState','link')
+        Pick MidRunJoin 'midRunCatchUpState'
+        Member CurrencyBaseline 'private void OnIncomeRecoveryCancelled('
+        # R26 literal fields are per plugin instance, including the two split state projections.
+        'Mod currencyState { get { return this; } }'
+        'Mod activeEffectsState { get { return this; } }'
         Slice IdentityAnnouncements 'private const int IdentityAnnouncementSize' 'private void HandleIdentityAnnouncement('
         Slice ActiveEffects '[StructLayout(LayoutKind.Explicit)]' 'private const int ActiveItemProfileOffset'
-        Slice ActiveEffects 'private byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
-        Slice ActiveEffects 'private uint activeItemUseOrdinal' 'private static long ActiveItemRateKey'
-        Slice ActiveEffects 'private readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'private readonly List<int> cheeseEatSlotScratch'
+        Slice ActiveEffectsState 'internal byte damageCreditGeneration' '// Diagnostic accessor for the fixtures'
+        Slice ActiveEffectsState 'internal uint activeItemUseOrdinal' 'internal float activeItemBlockedLogAt'
+        Slice ActiveEffectsState 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch'
+        Pick ActiveEffects @('ActiveItemAnswer','DamageCreditDiagnostic','ActiveItemDamageCreditLast')
         foreach ($sig in 'private void ClearActiveItemSlotReceipts(','private void RestoreActiveItemOrdinal(',
             'private void ClearLocalActiveItemBinding(','private void RetireActiveItemAnswersForRebind(',
             'private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(', 'private bool TryPeerBySlot(',
             'private bool IsActiveItemAnswerSettled(','private static bool ActiveProfileHasSharedHalf(',
-            'private sealed class PendingActiveItemRequest','private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,',
+            'internal sealed class PendingActiveItemRequest','private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,',
             'private static ulong ActiveItemHealKey(','private void MarkActiveItemHealApplied(',
             'private bool ApplyHealOnThisProcess(','private byte[] BuildActiveItemRequest(',
             'private void SendActiveItemReceipt(','private void SendActiveItemConsumerReceipt(',
@@ -123,8 +141,8 @@ function Session-Probe {
         Slice RecoveryState 'private static ushort RecoveryBodyFormat(' 'private static readonly RecoveryFileWriter recoveryFileWriter'
         Slice RecoveryCommit 'private const int ClientJournalRestoreCapacity' 'private sealed class RecoveryEscrowSnapshot'
         Slice RecoveryCommit 'private static bool RecoveryBytesSame(' 'private void PrepareClientJournalCommit('
-        Member RecoveryCommit 'private void RestoreClientJournalTransaction('
-        $f[2]
+        Pick RecoveryCommit @('InstallClientJournalNative','PublishClientJournalInstallation','RestoreClientJournalTransaction')
+        $f[2].Replace('enum LinkState{Connected} LinkState link; string linkError; float sinceLastRx,recoveryHandshakeTimer;', 'float recoveryHandshakeTimer;')
         Slice Session 'bool firstSlotAssignment = mySlot == 0;' 'if (mySlot != data[5])'
         ($f[3].Replace('var b=new byte[8];ReconnectWrite','encodes++;var b=new byte[8];ReconnectWrite') -replace '(?s)SendResult TrySendWorldPacketToPeer\(byte\[\] p,PeerHandle h\)\{.*?return SendResult\.Sent;\s*\}', '')
         Slice PickupState 'state.damageCooldown = Mathf.Max(0f, active.CurrentDamageCooldown);' 'state.roomCooldown = Math.Max(0, active.CurrentRoomCooldown);'
@@ -135,8 +153,8 @@ function Session-Probe {
         Slice Reconnect 'if (!clientRecoveryApplied && worldReady)' 'GunSoulRecovery savedGunSoul = pendingClientJournal.gunSoul;'
         Slice Reconnect 'recoveryHandshakeTimer -= dt;' 'return;'
         $f[6].Replace('R26A','R28A')
-        Slice ActiveEffects 'activeItemAnswerGeneration++;' 'activeItemUseLastReplay = "none";'
-        Slice ActiveEffects 'damageCreditGeneration++;' 'damageCreditSkipLogAt = 0f;'
+        Slice ActiveEffects 'activeEffectsState.activeItemAnswerGeneration++;' 'activeEffectsState.activeItemUseLastReplay = "none";'
+        Slice ActiveEffects 'activeEffectsState.damageCreditGeneration++;' 'activeEffectsState.damageCreditSkipLogAt = 0f;'
         '}'
         Part $f[7] 'static Mod Fresh(' 'static void Damage('
         (Part $f[7] 'byte[] AckFor(' 'public static int Main(').Replace('c.currentFloorDescriptor=new object();',
@@ -233,7 +251,7 @@ function Session-Probe {
             Check(h.damageCreditDirtySlots==0,"generation reset");
         }
         static int Main(){
-            Check(Revision==255&&CompatibilityRevision==403,"wire");
+            Check(Revision==255&&CompatibilityRevision==410,"wire");
             Admission();LastCredit();var file=Save();Reconnect(file);Combined(file,false);Combined(file,true);
             Console.WriteLine("R28A session checks="+checks+" failures=0");return 0;
         }
@@ -241,23 +259,23 @@ function Session-Probe {
 }
 '@
     )
-    Run-CS Session $code @('RecoveryJournal')
+    Run-CS Session $code @('RecoveryJournal','ConnectionStateCore','MidRunCatchUpState')
 }
 
 function Hands-Probe {
     $f=Fixture r26_b_weapons
     $head=(Part $f 'using System;' '    void SpawnRemoteFireCasing(')
+    # Nested engine substitutes appear in the signatures of internal weapon types.
+    $head=$head -replace '(?m)^    (class|struct) ', '    internal $1 '
     $head=$head.Replace('void RequestWeaponDescriptor(Peer p){}','int requests;void RequestWeaponDescriptor(Peer p){requests++;}')
     $head=$head.Replace('public ushort template=7;', 'public ushort template=7; public Vector3 position; public float angle;')
+    $head=$head.Replace('public bool shell;', 'public bool shell,derivedVisual;')
     $head=$head.Replace('public string reloadAnimation,emptyReloadAnimation;',
         'public string reloadAnimation,emptyReloadAnimation,shootAnimation; public int shellsToLaunchOnFire=1,shellCasingOnFireFrameDelay=1;')
     $code=@(
         $head
         Part $f 'readonly byte[] pose=' '    EtgMultiplayerPlugin(){'
         Part $f '    EtgMultiplayerPlugin(){' '    void SharedShots(){'
-        'static class WireProtocol {'
-        Pick Protocol @('Revision','CompatibilityRevision') WireProtocol
-        '}'
         Pick Identity 'ProtocolRevision'
         Pick Mod @('Magic','PacketSize','MsgWeaponDescriptor','MsgWeaponDescriptorRequest','MaxPeers')
         Pick Session 'PeerTimeout'
@@ -268,28 +286,34 @@ function Hands-Probe {
         Pick PlayerShots @('RemoteCasingTrigger','CaptureCasingTrigger','CasingTriggerCurrent','RemoteCasingWorldPosition',
             'SpawnRemoteFireCasing','RemoteCasingRoutine','RemoteCasingVolleyRadiusSqr','RemoteCasingVolleyWindow',
             'CasingHands','casingTriggers','lastCasingTime','lastCasingPosition','remoteCasingVolleys','remoteCasingsSpawned')
-        Pick Weapons @('NoRemoteGun','FromWireGunId','PhaseFire','PhaseThrownOut','WeaponDescriptorSize',
+        Pick Weapons @('NoRemoteGun','FromWireGunId','PhaseIdle','PhaseFire','PhaseThrownOut','WeaponDescriptorSize',
             'WeaponDescriptorKindGun','RemoteWeaponDescriptor','RemoteGunVisual','RemoteSecondarySample',
             'WeaponSecondaryBlockSize','WeaponFooterSize','WeaponFooterOffset','WeaponSecondaryOffset',
             'WeaponMuzzleOverrideOffset','WeaponPhaseOffset','OverrideColorOffset','FlatColorOffset',
             'FlagFireCaptured','FlagFinalPool','FlagCriticalPool','HandOffsetScale','ReadQuantised',
             'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','SameWeaponIdentity','SameWeaponSample',
             'IngestWeaponDescriptor','PeerForSlot','DescriptorFor','WeaponFooterValid','IngestWeaponFooter','RemoteGunOperation',
-            'RemoteGunFireSampleWindow','remoteGunOperations','IngestRemoteGunOperation','BeginRemoteGunOperation',
+            'RemoteGunFireSampleWindow','IngestRemoteGunOperation','BeginRemoteGunOperation',
             'CloseRemoteGunReload','ResolveRemoteGunFire','LatchRemoteGunShot','RemoteGunShotSeen',
-            'ConsumeRemoteGunOperation','remoteGunOperationSegments','remoteGunReloadWindows','descriptorAccepted',
-            'descriptorLastRefusal','descriptorCollectionUnresolved','remoteGunDescriptors','remoteWeaponDescriptorHeads',
-            'remoteGunVisuals','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchGunSlots',
-            'scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','secondaryFooterMisses',
-            'remoteSecondarySamplesReceived','remoteSecondaryAwaitingDescriptor','remoteSecondaryCollectionMismatches',
-            'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates','RemoteAimFlipDebounceSeconds',
+            'ConsumeRemoteGunOperation','RemoteAimFlipDebounceSeconds',
             'UpdateRemoteGunVisual','UpdateRemotePrimaryGunVisual','UpdateRemoteSecondaryGunVisual',
             'PruneRemoteGunVisuals','PruneRemoteGunOperations','CollectionHash','GunVisualResource',
             'StartRemoteReloadCasings','RemoteReloadRoutineCurrent','RemoteReloadCasingRoutine',
             'RemoteReloadContext','TakeRemoteReloadLog','RemoteReloadLogLimit','RemoteReloadLogSeconds',
-            'remoteReloadLogs','remoteReloadLogAt','remoteReloadShells','ReloadSceneRoutineCurrent',
-            'RemoteReloadOrigin','remoteReloadOrigins','DescriptorRefusal')
+            'ReloadSceneRoutineCurrent','RemoteReloadOrigin','DescriptorRefusal')
+        Pick WeaponsState @('remoteGunOperations','remoteGunOperationSegments','remoteGunReloadWindows','descriptorAccepted',
+            'descriptorLastRefusal','descriptorCollectionUnresolved','remoteGunDescriptors','remoteWeaponDescriptorHeads',
+            'remoteGunVisuals','remoteSecondaryGunVisuals','remoteSecondarySamples','scratchGunSlots',
+            'scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','secondaryFooterMisses',
+            'remoteSecondarySamplesReceived','remoteSecondaryAwaitingDescriptor','remoteSecondaryCollectionMismatches',
+            'remoteGunVisualsCreated','remoteGunOutOfHandFrames','remoteGunSpriteUpdates',
+            'remoteReloadLogs','remoteReloadLogAt','remoteReloadShells','remoteReloadOrigins',
+            'localEquipmentRevision','descriptorResendAt','gunSwitchedThisSample') EtgMultiplayerWeaponsState
 @'
+    EtgMultiplayerPlugin weaponsState {get{return this;}}
+    // Shadow rendering and muzzle VFX are sinks, not the hand identity under test.
+    void ObservePrimary(Peer p,ushort floor){}
+    void ObserveRemoteMuzzlePhases(Peer p,RemoteSecondarySample sample){}
     long remoteCasingRetiredSkips;
     bool TakeRemoteCasingLog(){return false;}
     class WaitForSeconds { public WaitForSeconds(float t){} }
@@ -301,8 +325,10 @@ function Hands-Probe {
     void Sample(ushort localEquipmentRevision,ushort secondaryGunId,ushort op,byte phase=PhaseIdle,bool active=false) {
         byte[] pkt=pose;
         bool channelReady=true,primarySampled=true,secondarySampled=true,secondaryPresent=true,
-            gunSwitchedThisSample=false,secondarySwitchedThisSample=false;
-        float descriptorResendAt=Time.unscaledTime+2;
+            secondarySwitchedThisSample=false;
+        weaponsState.localEquipmentRevision=localEquipmentRevision;
+        weaponsState.gunSwitchedThisSample=false;
+        weaponsState.descriptorResendAt=Time.unscaledTime+2;
         byte phaseFlags=active?RemoteSecondarySample.PrimaryOverride:(byte)0;
         Put(pkt,28,(uint)op+100,4);pkt[WeaponFooterOffset]=ProtocolRevision;Put(pkt,WeaponFooterOffset+1,7);
         Put(pkt,WeaponPhaseOffset+1,op);pkt[WeaponPhaseOffset+3]=phaseFlags;
@@ -329,7 +355,7 @@ function Hands-Probe {
 @'
     }
     void Probe(){
-        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==403&&WeaponFooterSize==42&&WeaponDescriptorSize==58,"wire");
+        Check(ProtocolRevision==255&&WireProtocol.CompatibilityRevision==410&&WeaponFooterSize==42&&WeaponDescriptorSize==58,"wire");
         Check(IngestWeaponDescriptor(body,Packet(65535,1,8)),"first descriptor");Sample(65535,8,1);Drive();
         Check(rig.secondaryGunId==8&&remoteSecondaryGunVisuals.Count==1&&drove==1,"pair A");
         Check((pose[WeaponSecondaryOffset]&1)!=0&&body.remoteMuzzleOverrideAddress==0,"old reader presence + no override");
@@ -380,11 +406,12 @@ function Hands-Probe {
 }
 '@
     )
-    Run-CS Hands $code
+    Run-CS Hands $code @('Protocol','ReliableStream','WeaponRefactorRules')
 }
 
 function Meshes-Probe {
     $t=@(Fixture r27_b_playermeshes)
+    $t[1]=$t[1].Replace('class Peer {','internal class Peer {').Replace('enum PeerHandle {','internal enum PeerHandle {')
     $p=Join-Path $PSScriptRoot CompatBeamRelayTests.cs
     Plain $p
     $f=[IO.File]::ReadAllText($p).Replace([string][char]13,'')
@@ -399,7 +426,9 @@ function Meshes-Probe {
         Slice PlayerMeshes 'private static readonly FieldInfo StraightReflection' 'private static bool SpriteDefMatchesFrameUv'
         Slice PlayerMeshes 'private void OnGenericBeamDirty' 'private void ApplyPlayerMeshVisual'
         Slice PlayerMeshes 'private void RelayPlayerMeshPacket' ([char]10 + "    }" + [char]10 + "}")
-        Slice PlayerShotLease 'private sealed class PlayerShotOwnerLease' 'private static bool IsCompletePlayerShotPacket'
+        Pick ShadowPlayer @('ReleasePrimaryBeamMesh','primaryBeamMeshes','HiddenShadowPrimaryBeam',
+            'hiddenShadowPrimaryBeams','shadowDeadBeamsScratch','RestoreShadowPrimaryBeam')
+        Slice PlayerShotLease 'internal sealed class PlayerShotOwnerLease' 'private static bool IsCompletePlayerShotPacket'
         Slice PlayerShotLease 'private Peer PlayerShotPeer' 'private bool TryPlayerShotOwner(byte[]'
         Slice PlayerShotLease 'private bool TryPlayerShotOwner(int slot' 'private void ForceRetirePlayerShotSlot'
         Slice PlayerShots 'private static ulong PlayerShotKey' 'private static bool TryGunShotModule'
@@ -431,7 +460,6 @@ function Reflections-Probe {
     $head=$head -replace '(?m)^ +(?:class ClientReflectionPending|bool HasPendingClientReflectionFor|void AbortClientReflectionPrediction|Projectile ReflectionProjectileOf|void ApplyProjectileVisual).*$', ''
     $head=$head.Replace('class NativeReflectionCallerScope {}','class NativeReflectionCallerScope { public bool clientDeferred=true, immediate=true; public NativeReflectionDeferredCall deferred=new NativeReflectionDeferredCall(); }')
     $head=$head.Replace('new object(), nativeReflectionCaller;', 'new object(); NativeReflectionCallerScope nativeReflectionCaller;')
-    $head=$head.Replace('nativeReflectionIndeterminate,clientReflectionApplied;', 'nativeReflectionIndeterminate;')
     $head=$head.Replace('class ReflectionTransportPeer {','class ReflectionTransportPeer { public Queue<ProjectileReflectionLease> grantRetries=new Queue<ProjectileReflectionLease>();')
     $head=$head.Replace('throw new Exception("unexpected destroy");','destroyed++;')
     $head=$head.Replace('public void UpdateCollisionMask(){}','public bool IsReflectedBySword; public int refresh; public void UpdateCollisionMask(){refresh++;}')
@@ -455,7 +483,7 @@ function Reflections-Probe {
         'using PeerHandle = System.Int32;'
         $motion=(Unit ProjectileMotion).Members | Where-Object {$_.Identifier.ValueText -ceq 'ProjectileMotionHistory'}
         $head.Replace('/*MOTION*/',$motion.ToString())
-        Pick ProjectileReflectionNative @('NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
+        Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
             'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
             'EnsureHostProjectileReflection','RetireHostProjectileReflection','ClearHostProjectileReflections',
             'SuspendNativeReflection','ResumeNativeReflection','NativeReflectionQuarantined',
@@ -467,11 +495,7 @@ function Reflections-Probe {
             'InvalidateLeaseBirth','MarkLeaseTopologyDirty','RememberClientReflectionProjection',
             'RememberedClientReflectionProjection','ForgetClientReflectionBirth','NativeReflectionSpawn',
             'ProjectileReflectionSpawnPrefix','ProjectileReflectionSpawnObserveFinalizer','ProjectileReflectionSpawnFinalizer',
-            'ClientReflectionPending','clientReflectionPending','clientReflectionReportSweepAt','clientReflectionNextTransaction',
-            'clientReflectionForwarded','clientReflectionApplied','clientReflectionReported','clientReflectionResultsSeen',
-            'clientReflectionGrantDelivery','clientReflectionGrantRejection','clientReflectionResultRejection',
-            'clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','hostReflectionGrantsSent',
-            'hostReflectionRequestStale','hostReflectionRequestForeignOwner','ForwardClientReflectionRequest','ReflectionLeasePeer',
+            'ClientReflectionPending','clientReflectionPending','clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','ForwardClientReflectionRequest','ReflectionLeasePeer',
             'HandleProjectileReflectionRequest','ReflectionProjectileOf','TrySendHostReflectionAborted',
             'TrySendPendingProjectileReflectionGrant','SendProjectileReflectionGrant','RetryHostProjectileReflectionGrants',
             'HandleProjectileReflectionGrant','ApplyGrantedClientReflection','RestoreGrantedClientReflection',
@@ -479,7 +503,7 @@ function Reflections-Probe {
             'AbortClientReflectionPrediction','HasPendingClientReflectionFor','TickClientReflectionPrediction',
             'SendProjectileReflectionResult','RememberClientReflectionResultTrace','HandleProjectileReflectionResult',
             'HandleInboundProjectileReflectionClient','HandleInboundProjectileReflectionAuthority','HandleProjectileReflectionReleased')
-        Pick Projectiles @('ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
+        Pick Projectiles @('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
             'IsProjectileSampleNewer','ApplyProjectilePlayerCollision','RemoteProjectileExpirySeconds','HostProjectileKeepaliveSeconds')
         Pick ProjectileReflectionTransport @('ReleaseLeaseChannel','ReflectionTransportDue','ReflectionTransportInbound',
             'ReflectionTransportTickBudget','PeekProjectileReflectionMessage','ConsumeProjectileReflectionMessage',
@@ -572,8 +596,8 @@ function Reflections-Probe {
         var state=c.Ask(entry);var p=state.projectile;
         Instance=this;RetireHostProjectileReflection(gone.projectile);hostProjectiles.Remove(8);hostProjectileIds.Remove(gone.projectile);
         Deliver(cp,hp);
-        Check(Drain(hp)==2&&hp.delivery.InboxCount==0&&hostReflectionRequestStale==1,"removed projectile cannot block live request");
-        Check(hp.delivery.OutboxCount==2&&hostReflectionGrantsSent==1&&entry.authority.Phase==ProjectileReflectionPhase.AwaitingApplication
+        Check(Drain(hp)==2&&hp.delivery.InboxCount==0&&nativeReflectionMetrics.hostReflectionRequestStale==1,"removed projectile cannot block live request");
+        Check(hp.delivery.OutboxCount==2&&nativeReflectionMetrics.hostReflectionGrantsSent==1&&entry.authority.Phase==ProjectileReflectionPhase.AwaitingApplication
             && !entry.endpoint.CanSimulate && !entry.projectile.specRigidbody.enabled,"stopped; aborted + grant queued");
         Stopped(1);Check(live.Count==1&&removed.Count==0,"first stopped update");
         Stopped(1.016f);Check(live.Count==0&&removed.Count==0,"no per-frame force");
@@ -595,19 +619,19 @@ function Reflections-Probe {
         c.PruneClientReflectionReports(1.6f,false);
         Check(c.clientReflectionPending.Count==2&&c.executes==0&&!entry.endpoint.CanSimulate,"no unilateral resume");
         Deliver(hp,cp);
-        Check(c.Drain(cp)==2&&c.executes==1&&c.clientReflectionApplied==1&&c.clientReflectionReported==1
+        Check(c.Drain(cp)==2&&c.executes==1&&c.nativeReflectionMetrics.clientReflectionApplied==1&&c.nativeReflectionMetrics.clientReflectionReported==1
             &&c.suppressed&&c.converges==0&&c.clientReflectionPending.Count==1,"delayed grant applied once; stale aborted");
         Check(!c.HandleProjectileReflectionGrant(cp,c.lastGrant)&&c.executes==1,"duplicate ignored");
         Deliver(cp,hp);
         Check(Drain(hp)==1&&entry.endpoint.CanSimulate&&entry.authority.Phase==ProjectileReflectionPhase.Stable
-            &&entry.projectile.specRigidbody.enabled&&entry.projectile.damage==6&&hostReflectionResultsSent==1,"sole host resume after adoption");
+            &&entry.projectile.specRigidbody.enabled&&entry.projectile.damage==6&&nativeReflectionMetrics.hostReflectionResultsSent==1,"sole host resume after adoption");
         int before=hp.delivery.OutboxCount;
         var versions=new Dictionary<uint,ulong>();
         PublishProjectileReflectionSnapshots(hp.delivery,versions);
         PublishProjectileReflectionSnapshots(hp.delivery,versions);
         Check(versions.Count==1&&reflectionSnapshotsPublished==1&&hp.delivery.OutboxCount==before+1,"publish once");
         Deliver(hp,cp);
-        Check(c.Drain(cp)==2&&c.clientReflectionConfirmed==1&&state.reflection!=null,"confirmation and snapshot");
+        Check(c.Drain(cp)==2&&c.nativeReflectionMetrics.clientReflectionConfirmed==1&&state.reflection!=null,"confirmation and snapshot");
         state.reflectionPrediction.Phase=ClientReflectionPredictionPhase.Converging;
         p.collidesWithPlayer=false;c.ApplyProjectileVisual(state);Check(p.collidesWithPlayer,"converging uses authority");
         state.reflectionPrediction.Phase=ClientReflectionPredictionPhase.Flying;
@@ -682,7 +706,7 @@ function Reflections-Probe {
         },2)==2,"two acknowledgments");
         RetryHostProjectileReflectionGrants(hp);
         PublishProjectileReflectionSnapshots(hp.delivery,first);
-        Check(hp.grantRetries.Count==0&&held.pendingGrant==null&&hostReflectionGrantsSent==1&&first.Count==window+1,
+        Check(hp.grantRetries.Count==0&&held.pendingGrant==null&&nativeReflectionMetrics.hostReflectionGrantsSent==1&&first.Count==window+1,
             "pending grant and dirty snapshots resumed");
         uint retired=0;foreach(uint id in second.Keys){retired=id;break;}
         RetireHostProjectileReflection(hostProjectiles[retired].projectile);
@@ -714,7 +738,7 @@ try {
     Hands-Probe
     Meshes-Probe
     Reflections-Probe
-    Write-Output 'R28A PASS failures=0 warm=8192 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'
+    Write-Output 'R28A PASS failures=0 warm=8192 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false'
 } finally {
     $env:TEMP,$env:TMP=$oldTemp,$oldTmp
     Plain $scratch

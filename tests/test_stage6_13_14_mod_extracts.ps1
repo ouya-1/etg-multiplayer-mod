@@ -5,8 +5,15 @@ $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
 $offline = $options.WithPreprocessorSymbols([string[]]@('ETGM_DIFFICULTY_OFFLINE_TEST'))
+. (Join-Path (Split-Path $src -Parent) 'tools/test_input_index.ps1')
+$script:fixtureSources=@(Get-EtgmSourceFile $src)
+function FixtureSource([string]$leaf) {
+    $hits=@($script:fixtureSources|Where-Object Name -ceq $leaf)
+    if($hits.Count -ne 1){throw "Expected one source: $leaf; found $($hits.Count)"}
+    $hits[0].FullName
+}
 function Parse-Unit($unit, $opt = $options) {
-    $path = Join-Path $src "EtgMultiplayer$unit.cs"
+    $path = FixtureSource "EtgMultiplayer$unit.cs"
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path), $opt, $path)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
     $tree.GetRoot()
@@ -14,11 +21,11 @@ function Parse-Unit($unit, $opt = $options) {
 
 $domains = [ordered]@{
     Mod = 'Awake Update LateUpdate OnGUI OnApplicationQuit OnDestroy TickFrameActors TickFrameInput RemotePoseFresh IsCompletePacket GameActorBlobShadowBuilder enemyChildAnimBatch peerFloorMismatchSince ghostCostumes RemoteOverrideColorId'
-    ModReplicaPlayback = 'ResolveBlobShadowBuilder BuildReplicaBlobShadow RestoreReplicaNativeVisuals ApplyEnemyChildVisibility ApplyEnemyVisibility InterpEntity InterpEntityHistory MeasureReplicaPresentation ApplyEnemyBodyFrame IsReplicaLoopSectionStartValid PendingEnemyChildAnim TrackHostEnemyChild TickEnemyChildAnim HandleEnemyChildAnim ApplyPendingEnemyChildAnim ApplyEnemyChildAnimRecord ResetEnemyChildAnimState'
+    ModReplicaPlayback = 'ResolveBlobShadowBuilder BuildReplicaBlobShadow RestoreReplicaNativeVisuals ApplyEnemyChildVisibility ApplyEnemyVisibility InterpEntity InterpEntityHistory MeasureReplicaPresentation ApplyEnemyBodyFrame IsReplicaLoopSectionStartValid ReplicaTimingState replicaTimingState PendingEnemyChildAnim TrackHostEnemyChild TickEnemyChildAnim HandleEnemyChildAnim ApplyPendingEnemyChildAnim ApplyEnemyChildAnimRecord ResetEnemyChildAnimState'
     ModPresentationUi = 'TickFlipMonitor PeerFloorMismatchSeconds TickGhosts GhostCostume MakeGhost MakeFallbackGhost DriveGhostAnimation ApplyRemoteOverrideColor ApplyRemoteCostume ClearGhosts EnumWindowsProc FindOwnWindowHandle WindowLookup EnforceWindowArrangement SyncNetworkPanelInputLock TryGetBraveInput ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape CommitRebindKey DrawPanel'
 }
-$members = @{}
-$owner = @{}
+$members = [hashtable]::new([StringComparer]::Ordinal)
+$owner = [hashtable]::new([StringComparer]::Ordinal)
 foreach ($unit in (@($domains.Keys) + @('ModEnemyLifecycle','ModSessionFloorBridge','PlayerPresentation','Identity','Session'))) {
     $types = @((Parse-Unit $unit).Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
         ForEach-Object Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
@@ -31,7 +38,12 @@ foreach ($unit in (@($domains.Keys) + @('ModEnemyLifecycle','ModSessionFloorBrid
             $name = $m.Declaration.Variables[0].Identifier.ValueText
             # C# does not specify initialization order between partials.
             if ($extract -and $m.Modifiers.ToString() -notmatch '\bconst\b' -and
-                ($m.Declaration.Variables | Where-Object Initializer)) { throw "Moved field initializer: $name" }
+                ($m.Declaration.Variables | Where-Object Initializer)) {
+                if ($unit -cne 'ModReplicaPlayback' -or $m.ToString() -cne
+                    'private readonly ReplicaTimingState replicaTimingState = new ReplicaTimingState();') {
+                    throw "Moved field initializer: $name"
+                }
+            }
         }
         if (!$name) { continue }
         if ($owner[$name] -and $owner[$name] -cne $unit) { throw "Split member: $name" }
@@ -63,7 +75,7 @@ Check-Order TickEnemySync 'BroadcastEnemySnap();','TickEnemyChildAnim();','TickE
 Check-Order TickEnemyGhosts 'ApplyEnemyPresence(st);','st.actor.transform.position=target;','body.Reinitialize();','spr.FlipX=st.flip;','ApplyEnemyBodyFrame(kv.Key,st,spr);','ApplyEnemyVisibility(st);','MeasureReplicaPresentation(spr,st);','TickReplicaBodyParts();','RemoveEnemyState'
 Check-Order HandleEnemyRemove 'ApplyEnemyTerminal(state,terminalStarted);','st.actor.transform.position=st.net;','RememberDeadEnemyGuid','BuryEnemyId'
 Check-Order ClearEnemies 'DropAllReplicaBodyParts();','ClearEnemyStates();','finalizedHostDeaths.Clear();','ClearEnemyChildPoseState();','ResetEnemyHealthState();','ResetEnemyChildAnimState();','ResetEnemyChildAnimationState();'
-Check-Order ResetLocalSessionState 'peerFloorMismatchSince.Clear();','RetireSessionRecovery();','ResetCombatSession();','ClearEnemies();','ResetFloorDescriptors();','ClearPeerState();','ClearManualPeer();','wireSessionId=Guid.Empty;','ResetIdentityAnnouncements();','sessionAuthority.LeaveSessionFlags();','runId=Guid.Empty;','ResetHeartStorageSession();','RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','followLoadTimer=startLoadTimer=-1f;','sessionAuthority.ReleaseSlot();','sinceLastRx=999f;'
+Check-Order ResetLocalSessionState 'peerFloorMismatchSince.Clear();','RetireSessionRecovery();','ResetCombatSession();','ClearEnemies();','ResetFloorDescriptors();','ClearPeerState();','ClearManualPeer();','wireSessionId=Guid.Empty;','ResetIdentityAnnouncements();','sessionAuthority.LeaveSessionFlags();','runId=Guid.Empty;','ResetHeartStorageSession();','RefreshBossFlagProgressRun();','sessionAuthority.ClearFloors();','followLoadTimer=startLoadTimer=-1f;','sessionAuthority.ReleaseSlot();','connectionState.SetSinceLastRx(999f);'
 Check-Order TickGhosts 'ReleasePresentation(p.assignedSlot);','DestroyShadowPeer','DrawSmoothing.Clear','UnityEngine.Object.Destroy(go);','MakeGhost(p);','p.playoutHistory.Sample','if(!played)','InterpEntityHistory','go.transform.position=target;','DriveGhostAnimation','UpdateRemoteGunVisual','TickShadowPlayer','TickPresentation(dt);','TickMinimapMarkers(dt);','TickGhostCorpses();','ghosts.Remove(dead[i]);','ReleasePresentation(orphanSlot);','PruneRemoteGunVisuals();'
 Check-Order TickPresentation 'mismatchNow<GhostFloorMismatchGraceSeconds','SetPresentationReason(state,PresLink,!alive,poseRevision);','hiddenFor<HideGraceSeconds'
 Check-Order ClearGhosts 'DrawSmoothing.ClearAll();','ClearShadowPlayers();','ClearGhostShots();','ReleasePresentation(PeerSlotForKey(kv.Key));','UnityEngine.Object.Destroy(kv.Value);','ghosts.Clear();','ghostCostumes.Clear();','DisposeAllRemoteGunVisuals','ReleaseMinimapMarkers();','ClearGhostCorpses();','peerFloorMismatchSince.Clear();','ReleaseAllScarfMesh();','ClearPlayerCheeseGhosts();','ClearPlayerCardboardGhosts();'
@@ -88,7 +100,7 @@ $literal = $ast.Find({ param($node)
     $node.Value.Contains('__LIMITS__') -and $node.Value.Contains('__METHOD__')
 }, $false)
 if (!$literal) { throw 'Missing root playback fixture' }
-$limits = (Project 'ReplicaFrameDriftMax ReplicaFrameNudgeSeconds') -join ' '
+$limits = (Project 'ReplicaFrameDriftMax ReplicaFrameNudgeSeconds ReplicaTimingState replicaTimingState') -join ' '
 $probe = $literal.Value.Replace('__LIMITS__', $limits).Replace('__METHOD__', (Project ApplyEnemyBodyFrame))
 
 # Exercise the actual local declarations on both sides of the floor-mismatch gate.
@@ -119,7 +131,7 @@ $code = @(
     'return alive; }'
     Project 'panelOpen panelEscapeConsumedFrame NetworkPanelInputSource panelInputLockedPlayer TryGetBraveInput SyncNetworkPanelInputLock ReleaseNetworkPanelInputLock TryConsumeNetworkPanelEscape'
     Project 'EnumWindowsProc windowLookupProc windowLookupClassBuf windowLookupUnity windowLookupResult windowLookupHiddenFallback FindOwnWindowHandle WindowLookup'
-    Project 'IsEnemySampleNewer enemyStates PendingEnemyChildAnim TrackHostEnemyChild IsReplicaLoopSectionStartValid'
+    Project 'ReplicaTimingState replicaTimingState IsEnemySampleNewer enemyStates PendingEnemyChildAnim TrackHostEnemyChild IsReplicaLoopSectionStartValid'
     foreach ($key in ($members.Keys | Where-Object { $_ -cmatch 'EnemyChildAnim(?!at)|^enemyChildAnim|^hostEnemyChildAnim' } | Sort-Object)) {
         if ($key -cne 'PendingEnemyChildAnim' -and $owner[$key] -in 'Mod','ModReplicaPlayback') { Project $key }
     }
@@ -243,7 +255,7 @@ $code = @(
         client.HandleEnemyChildAnim(packet);
         client.ResetEnemyChildAnimState(); ResetEnemyChildAnimState();
         Check(client.enemyChildAnimPending.Count==0 && client.enemyChildAnimLogAt.Count==0 &&
-            hostEnemyChildAnimCandidates.Count==0 && enemyChildAnimQueued==0, "floor cleanup");
+            hostEnemyChildAnimCandidates.Count==0 && replicaTimingState.enemyChildAnimQueued==0, "floor cleanup");
     }
 
     static string trace;

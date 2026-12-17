@@ -38,12 +38,14 @@ namespace EtgMultiplayer
             public int heartMirrorWritten = -1;
             public bool heartWritingNative;
             public uint heartStorageRevision;
-            public long heartDepositsSent, heartDepositsRejected, heartDepositsWithoutNetId,
-                heartWithdrawsSent, heartMirrorWrites, heartFloorClears, heartStateBroadcasts,
-                heartStateRejects, heartUnreportedDeltas, heartNativeObservedDeposits;
+            public uint heartRequestCounter;
+            public long heartDepositsSent, heartDepositsApplied, heartDepositsRejected, heartDepositsWithoutNetId,
+                heartWithdrawsSent, heartWithdrawsApplied, heartWithdrawsRejected, heartMirrorWrites,
+                heartFloorClears, heartStateBroadcasts, heartStateRejects, heartUnreportedDeltas,
+                heartNativeObservedDeposits, heartRequestExpired, heartRequestsDuplicate;
             public float heartReadyLogged;
             public readonly List<uint> heartRetryKeys = new List<uint>(EtgMultiplayerHeartStorageWire.MaxHalfHearts);
-            public int heartRetryCursor;
+            public int heartRetryCursor, heartColdCount;
             // 主机全量组包复用固定四槽 scratch；客户端直接读取已验形状的记录。
             public readonly int[] heartScratchSlots = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
             public readonly int[] heartScratchValues = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
@@ -52,8 +54,6 @@ namespace EtgMultiplayer
         private int heartLocalHalfHearts;
         // 单槽状态按本槽水位接纳；生命周期与整表版本相同，已接纳 full 对齐四槽。
         private readonly uint[] heartSlotRevisions = new uint[EtgMultiplayerHeartStorageWire.MaxSlots];
-        private uint heartRequestCounter;
-        private long heartDepositsApplied, heartWithdrawsApplied, heartWithdrawsRejected, heartRequestExpired, heartRequestsDuplicate;
 
         private sealed class PendingHeartRequest
         {
@@ -67,7 +67,6 @@ namespace EtgMultiplayer
         private readonly Dictionary<uint, PendingHeartRequest> pendingHeartRequests =
             new Dictionary<uint, PendingHeartRequest>();
         private readonly int[] heartWithdrawalDebt = new int[EtgMultiplayerHeartStorageWire.MaxSlots];
-        private int heartColdCount;
 
         private int LocalHeartSlot()
         {
@@ -197,9 +196,9 @@ namespace EtgMultiplayer
 
         private uint NextHeartTxn()
         {
-            heartRequestCounter++;
-            if (heartRequestCounter == 0) heartRequestCounter++;
-            return heartRequestCounter;
+            heartStorageLocalState.heartRequestCounter++;
+            if (heartStorageLocalState.heartRequestCounter == 0) heartStorageLocalState.heartRequestCounter++;
+            return heartStorageLocalState.heartRequestCounter;
         }
 
         // ------------------------------------------------------------------ 主机：三条消息
@@ -216,7 +215,7 @@ namespace EtgMultiplayer
             uint binding = currentEnvelopeBinding;
             Dictionary<uint, int> ledger = HeartLedger(connection, binding);
             if (ledger == null) return;
-            if (ledger.ContainsKey(txn)) heartRequestsDuplicate++;
+            if (ledger.ContainsKey(txn)) heartStorageLocalState.heartRequestsDuplicate++;
             else
             {
                 ledger.Add(txn, HeartDepositDecision);
@@ -269,7 +268,7 @@ namespace EtgMultiplayer
             }
             heartHalfHearts[slot] = after;
             heartStorageLocalState.heartStorageRevision++;
-            heartDepositsApplied++;
+            heartStorageLocalState.heartDepositsApplied++;
             return true;
         }
 
@@ -280,20 +279,20 @@ namespace EtgMultiplayer
             byte slot;
             uint txn;
             if (!EtgMultiplayerHeartStorageWire.ReadWithdraw(packet, ProtocolRevision, out slot, out txn)) return;
-            if (slot != connection.assignedSlot) { heartWithdrawsRejected++; return; }
+            if (slot != connection.assignedSlot) { heartStorageLocalState.heartWithdrawsRejected++; return; }
             uint binding = currentEnvelopeBinding;
             Dictionary<uint, int> ledger = HeartLedger(connection, binding);
             if (ledger == null) return;
             if (ledger.ContainsKey(txn))
             {
-                heartRequestsDuplicate++;
+                heartStorageLocalState.heartRequestsDuplicate++;
                 SendHeartReceipt(slot, txn, binding, connection.handle);
                 return;
             }
             int before = heartHalfHearts[slot];
             int after = EtgMultiplayerHeartStorageWire.ClampRemove(before);
-            if (after == before) heartWithdrawsRejected++;
-            else heartWithdrawsApplied++;
+            if (after == before) heartStorageLocalState.heartWithdrawsRejected++;
+            else heartStorageLocalState.heartWithdrawsApplied++;
             heartHalfHearts[slot] = after;
             heartStorageLocalState.heartStorageRevision++;
             ledger.Add(txn, after < before ? HeartDropPaid : 0);
@@ -355,7 +354,7 @@ namespace EtgMultiplayer
                 if (txn != 0 && slot == mySlot && pendingHeartRequests.TryGetValue(txn, out pending) && pending.slot == slot)
                 {
                     pendingHeartRequests.Remove(txn);
-                    if (pending.cold) heartColdCount--;
+                    if (pending.cold) heartStorageLocalState.heartColdCount--;
                     if (pending.packet[4] == MsgHeartWithdraw) heartWithdrawalDebt[slot]--;
                 }
             }
@@ -438,8 +437,8 @@ namespace EtgMultiplayer
             {
                 int before = heartHalfHearts[0];
                 int after = EtgMultiplayerHeartStorageWire.ClampRemove(before);
-                if (after == before) heartWithdrawsRejected++;
-                else heartWithdrawsApplied++;
+                if (after == before) heartStorageLocalState.heartWithdrawsRejected++;
+                else heartStorageLocalState.heartWithdrawsApplied++;
                 heartHalfHearts[0] = after;
                 heartStorageLocalState.heartStorageRevision++;
                 heartStoragePaidDrops[txn] = after < before ? HeartDropPaid : 0;
@@ -492,7 +491,7 @@ namespace EtgMultiplayer
             heartLocalHalfHearts = 0;
             heartLastNativeWithdrawTxn = 0;
             pendingHeartRequests.Clear();
-            heartColdCount = heartStorageLocalState.heartRetryCursor = 0;
+            heartStorageLocalState.heartColdCount = heartStorageLocalState.heartRetryCursor = 0;
             Array.Clear(heartWithdrawalDebt, 0, heartWithdrawalDebt.Length);
             Array.Clear(heartTransactions, 0, heartTransactions.Length);
             heartStoragePaidDrops.Clear();
@@ -513,7 +512,7 @@ namespace EtgMultiplayer
         private void ResetHeartStorageSession()
         {
             ResetHeartStorageFloor();
-            heartRequestCounter = 0;
+            heartStorageLocalState.heartRequestCounter = 0;
         }
 
         private void ResetHeartStorageSlot(byte slot)
@@ -555,14 +554,14 @@ namespace EtgMultiplayer
                 if (!pendingHeartRequests.TryGetValue(txn, out pending)) continue;
                 if (!pending.cold && now - pending.firstSentAt >= HeartRequestTotalTimeout)
                 {
-                    heartRequestExpired++;
+                    heartStorageLocalState.heartRequestExpired++;
                     if (pending.packet[4] != MsgHeartWithdraw)
                     {
                         pendingHeartRequests.Remove(txn);
                         continue;
                     }
                     pending.cold = true;
-                    heartColdCount++;
+                    heartStorageLocalState.heartColdCount++;
                 }
                 if (!canSend || pending.slot != mySlot || now < pending.nextRetryAt) continue;
                 if (pending.cold)
@@ -580,16 +579,16 @@ namespace EtgMultiplayer
         {
             StringBuilder sb = new StringBuilder();
             sb.Append("heart[on=").Append(HeartStorageAuthorityEnabled ? 1 : 0)
-                .Append(":dep=").Append(heartStorageLocalState.heartDepositsSent).Append(":depOk=").Append(heartDepositsApplied)
+                .Append(":dep=").Append(heartStorageLocalState.heartDepositsSent).Append(":depOk=").Append(heartStorageLocalState.heartDepositsApplied)
                 .Append(":depRej=").Append(heartStorageLocalState.heartDepositsRejected).Append(":depNoNet=").Append(heartStorageLocalState.heartDepositsWithoutNetId)
-                .Append(":wd=").Append(heartStorageLocalState.heartWithdrawsSent).Append(":wdOk=").Append(heartWithdrawsApplied)
-                .Append(":wdRej=").Append(heartWithdrawsRejected).Append(":mirror=").Append(heartStorageLocalState.heartMirrorWrites)
+                .Append(":wd=").Append(heartStorageLocalState.heartWithdrawsSent).Append(":wdOk=").Append(heartStorageLocalState.heartWithdrawsApplied)
+                .Append(":wdRej=").Append(heartStorageLocalState.heartWithdrawsRejected).Append(":mirror=").Append(heartStorageLocalState.heartMirrorWrites)
                 .Append(":delta=").Append(heartStorageLocalState.heartUnreportedDeltas).Append(":nativeDep=").Append(heartStorageLocalState.heartNativeObservedDeposits)
-                .Append(":dup=").Append(heartRequestsDuplicate)
+                .Append(":dup=").Append(heartStorageLocalState.heartRequestsDuplicate)
                 .Append(":clear=").Append(heartStorageLocalState.heartFloorClears).Append(":cast=").Append(heartStorageLocalState.heartStateBroadcasts)
-                .Append(":bad=").Append(heartStorageLocalState.heartStateRejects).Append(":exp=").Append(heartRequestExpired)
-                .Append(":pending=").Append(pendingHeartRequests.Count - heartColdCount)
-                .Append(":coldWithdraw=").Append(heartColdCount).Append("]")
+                .Append(":bad=").Append(heartStorageLocalState.heartStateRejects).Append(":exp=").Append(heartStorageLocalState.heartRequestExpired)
+                .Append(":pending=").Append(pendingHeartRequests.Count - heartStorageLocalState.heartColdCount)
+                .Append(":coldWithdraw=").Append(heartStorageLocalState.heartColdCount).Append("]")
                 .Append(EtgMultiplayerHeartStorageWire.Describe(heartHalfHearts, heartStorageLocalState.heartStorageRevision));
             return sb.ToString();
         }

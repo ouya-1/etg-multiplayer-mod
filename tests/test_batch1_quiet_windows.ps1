@@ -1,8 +1,10 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$units = Get-H2UnitIndex (Join-Path $root 'src')
 function Get-ProductMethod([string]$File, [string]$Name) {
-    $text = [IO.File]::ReadAllText((Join-Path $root "src/$File.cs"))
+    $text = [IO.File]::ReadAllText(($units.get_Item("$File.cs")))
     $match = [regex]::Match($text, '(?ms)^        private void ' + $Name + '\([^\r\n]*\)\r?\n        \{.*?^        \}')
     if (-not $match.Success) { throw "Missing production method: $Name" }
     $match.Value
@@ -15,7 +17,7 @@ $death = (Get-ProductMethod 'EtgMultiplayerCombat' 'NoteEnemyDeathCredit') + "`n
     (Get-ProductMethod 'EtgMultiplayerCombat' 'RecordEnemyRoomDeath') + "`n" +
     (Get-ProductMethod 'EtgMultiplayerCombat' 'RecordRoomKill')
 
-Add-Type -TypeDefinition @"
+Add-Type -CompilerOptions '/langversion:5' -TypeDefinition @"
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -66,14 +68,20 @@ $goop
 
     private sealed class StatsTable { public int Revision = 1; public long Rejections = 0; }
     private readonly StatsTable statsTable = new StatsTable();
-    private float statsDiagRepeatAt;
-    private int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots, meterRevision, stealthSlots;
-    private long statsDiagFaults, statsDiagMeterFaults, meterFaults;
-    private long statsRejected, statsSlotMismatch = 0, statsSnapshotRejected = 0, statsSelfDrift = 0,
-        statsCollectFailed = 0, statsNonFinite = 0, statsResendsQueued = 0;
+    private readonly StatsLocalState statsLocalState = new StatsLocalState();
+    private int meterRevision, stealthSlots;
+    private long meterFaults;
+    private sealed class StatsLocalState
+    {
+        public float statsDiagRepeatAt;
+        public int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
+        public long statsDiagFaults, statsDiagMeterFaults;
+        public long statsRejected, statsSlotMismatch = 0, statsSnapshotRejected = 0, statsSelfDrift = 0,
+            statsCollectFailed = 0, statsNonFinite = 0, statsResendsQueued = 0;
+    }
     private int MeterDiagnosticState(out long faults, out int stealth)
     { faults = meterFaults; stealth = stealthSlots; return meterRevision; }
-    private string DescribePlayerStatsAuthority() { return "faults=" + statsRejected; }
+    private string DescribePlayerStatsAuthority() { return "faults=" + statsLocalState.statsRejected; }
     private string DescribeMeterAuthority() { return "revision=" + meterRevision; }
 $stats
 
@@ -110,6 +118,7 @@ $stats
     private readonly RoomLedgerEntry roomLedger = new RoomLedgerEntry();
     private readonly RoomLedgerShare roomShare = new RoomLedgerShare();
     private readonly Dictionary<int, HealthHaver> recordedRoomDeathBodies = new Dictionary<int, HealthHaver>();
+    private readonly Dictionary<HealthHaver, Guid> nativeCombatDeathOwners = new Dictionary<HealthHaver, Guid>();
     private int recordedRoomDeathFloor = -1;
     private EnemyState enemyState;
     private readonly Guid identity = new Guid("04d40a1e-b13d-4103-bc35-f0bbac71fcc6");
@@ -206,7 +215,7 @@ $death
         statsProbe.stealthSlots++;
         statsProbe.LogPlayerStatsWindow(75f);
         Check(statsProbe.Count("stats ") == 5, "periodic stats, both revisions and stealth transitions remain observable");
-        statsProbe.statsRejected++;
+        statsProbe.statsLocalState.statsRejected++;
         statsProbe.LogPlayerStatsWindow(80f);
         statsProbe.meterFaults++;
         statsProbe.LogPlayerStatsWindow(85f);

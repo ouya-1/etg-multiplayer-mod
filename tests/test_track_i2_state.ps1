@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../tools/test_input_index.ps1"
 $expected = [ordered]@{
-    Combat=21; PlayerShots=22; Companions=10; MimicBeam=33; EnemyHealth=30
+    Combat=21; PlayerShots=22; Companions=10; MimicBeam=49; EnemyHealth=30
     EnemyDeathDrop=20; EnemyShardFx=6; ProjectileReflectionReplicas=5
     OrbitalsCompanionsDot=8; CombatProfile=6
 }

@@ -3,7 +3,14 @@
 $ErrorActionPreference = 'Stop'
 $testDir = $PSScriptRoot
 $src = Join-Path $testDir '../src'
-function Source($n) { Get-Content -Raw -LiteralPath (Join-Path $src "EtgMultiplayer$n.cs") }
+. (Join-Path $testDir '../tools/test_input_index.ps1')
+$script:fixtureSources=@(Get-EtgmSourceFile $src)
+function FixtureSource([string]$leaf) {
+    $hits=@($script:fixtureSources|Where-Object Name -ceq $leaf)
+    if($hits.Count -ne 1){throw "Expected one source: $leaf; found $($hits.Count)"}
+    $hits[0].FullName
+}
+function Source($n) { [IO.File]::ReadAllText((FixtureSource "EtgMultiplayer$n.cs")) }
 function MatchOne($text,$pattern) {
     $found=[regex]::Matches($text,$pattern)
     if($found.Count -ne 1){throw "Expected one source match: $pattern"}
@@ -24,8 +31,10 @@ foreach($name in 'ApplyManagedRadialSlow','HostRadialSlowNewEnemiesRoutine','Cli
 }
 $sendBody=Member $send SendCustomEnvironmentTrapRequest
 $null=MatchOne $sendBody '(?s)customId = EnvironmentWirePickupId\(customId\);.*?uint txn = ResolveEnvironmentTransaction\(\);.*?BuildEnvironmentTrapRequestPacket\(customId, position, txn, direction\).*?DispatchEnvironmentRequest\(packet, customId, txn\);'
+$cadence=(MatchOne $send '(?ms)^        private sealed class SynergySendCadence\s*\{.*?^        \}').Value
+$null=MatchOne $send '(?m)^        private readonly SynergySendCadence synergySendCadence = new SynergySendCadence\(\);'
 foreach($field in 'clientPassiveGooperLastSentAt','clientWingsGoopLastSentAt','clientJetpackIgniteLastSentAt','clientDodgeRollSynergyGoopLastSentAt','clientGooperSynergyGoopLastSentAt'){
-    $null=MatchOne $send "(?m)^        private float $field = -999f;"
+    $null=MatchOne $cadence "(?m)^            internal float $field = -999f;"
 }
 $guards=@{}
 foreach($name in 'Relodestone','FortuneFavor'){
@@ -77,7 +86,9 @@ $constants
  sealed class DamageEnemiesInRadiusItem {public bool PreventsReinforcements;}
  sealed class Peer {public int floor;public bool hasPos;}
  static EtgMultiplayerPlugin Instance;
- bool IsClient=true,sessionStarted=true,replayingEnvironment;
+ bool IsClient=true,sessionStarted=true;
+ sealed class EnvironmentFixtureState { public bool replayingEnvironment; }
+ readonly EnvironmentFixtureState environmentState=new EnvironmentFixtureState();
  int myFloor=1,clientLocalGunDepletionChestFloor=1,replayedMagazineRackFloor=int.MinValue,hostFloorCounter=1;
  static int clientProjectileRoomTargetsDepth;
  static GameObject prefab=new GameObject();
@@ -116,11 +127,11 @@ $members
     p.remotePlayers[1].floor=2;Check(!p.Relodestone(1,10)&&!p.Fortune(1,21),"stale-floor effect stops");
     var chest=new Chest();p.clientLocalGunDepletionChestFloor=p.myFloor;p.clientLocalGunDepletionChestIds.Add(9);
     bool state;ClientLocalGunDepletionChestOpenPrefix(chest,out state);
-    Check(state&&p.replayingEnvironment,"tracked local chest bypasses host Open route");
+    Check(state&&p.environmentState.replayingEnvironment,"tracked local chest bypasses host Open route");
     ClientLocalGunDepletionChestOpenFinalizer(chest,state);
-    Check(!p.replayingEnvironment&&!p.clientLocalGunDepletionChestIds.Contains(9),"local chest marker is one-shot and restored");
+    Check(!p.environmentState.replayingEnvironment&&!p.clientLocalGunDepletionChestIds.Contains(9),"local chest marker is one-shot and restored");
     ClientLocalGunDepletionChestOpenPrefix(chest,out state);
-    Check(!state&&!p.replayingEnvironment,"other chest follows host request path");
+    Check(!state&&!p.environmentState.replayingEnvironment,"other chest follows host request path");
     Console.WriteLine("PASS Stage 4.11–4.14: {0} C#5 product-slice checks",checks);
  }
 }
@@ -128,14 +139,81 @@ $members
 $type=Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+' -PassThru | Where-Object Name -eq 'EtgMultiplayerPlugin'
 $type::Run41114()
 
-# Both suites now discover the moved partials themselves. Run the original files
-# in fresh processes instead of rewriting their source or sharing fixture types.
+# Run the legacy checks in fresh processes without writing files or sharing fixture types.
 $pwsh = Join-Path $PSHOME 'pwsh.exe'
 foreach ($suite in 'test_we_g1_g2_combat_batch_ack.ps1','test_stage2_7_env_txn_callers.ps1') {
     $path = Get-Item -LiteralPath (Join-Path $testDir $suite) -ErrorAction Stop
     if ($path -isnot [IO.FileInfo] -or ($path.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Invalid Stage 4 test suite path: $suite"
     }
-    & $pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $path.FullName
+    if ($suite -ceq 'test_we_g1_g2_combat_batch_ack.ps1') {
+        # The original ACK suite has literal reads from the old flat src layout.
+        # Resolve those reads and keep the fixture aligned with current ownership.
+        $adapter = @'
+$PSStyle.OutputRendering='PlainText'
+function Get-Content {
+    param([switch]$Raw,[string]$LiteralPath)
+    if ($LiteralPath -and !(Test-Path -LiteralPath $LiteralPath)) {
+        $parent=(Resolve-Path -LiteralPath (Split-Path $LiteralPath -Parent)).Path
+        if ($parent -ceq '__SOURCE__') {
+            $leaf=Split-Path $LiteralPath -Leaf
+            $hits=@(Get-ChildItem -LiteralPath $parent -File -Recurse -Filter $leaf |
+                Where-Object { $_.Name -ceq $leaf -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+            if ($hits.Count -ne 1) { throw "Expected a unique ACK input: $leaf" }
+            $PSBoundParameters['LiteralPath']=$hits[0].FullName
+        }
+    }
+    Microsoft.PowerShell.Management\Get-Content @PSBoundParameters
+}
+$path='__SUITE__'
+$body=[IO.File]::ReadAllText($path)
+if (!$body.Contains('Extract $session sessionEpoch -field')) { throw 'Unexpected ACK fixture shape' }
+# Session epoch is driven explicitly as a test boundary; production now owns it in SessionAuthority.
+$body=$body.Replace('Extract $session sessionEpoch -field',"'private uint sessionEpoch;'")
+$body=$body.Replace('private|public','private|public|internal')
+# Include the actual moved state declarations in the projection, not stale copies.
+$state=Get-Content -Raw -LiteralPath (Join-Path '__SOURCE__' 'EtgMultiplayerActiveEffectsState.cs')
+$state=[regex]::Matches($state,'(?m)^        internal [^;\r\n]+ (?:lifeOrbAckRing|lifeOrbAckCursor|lifeOrbAckEpoch|lifeOrbConfirmDelivered|lifeOrbA2aUnavailable|lifeOrbHookLogs)\b[^;\r\n]*;').Value
+if ($state.Count -ne 6) { throw 'Expected 6 production Life Orb declarations' }
+$body=$body.Replace("'lifeOrbAckRing','lifeOrbAckCursor','lifeOrbAckEpoch',","")
+$body=$body.Replace('    int lifeOrbConfirmDedup, lifeOrbConfirmDelivered, lifeOrbConfirmMissed;', '').
+    Replace('    int lifeOrbHookLogs, lifeOrbA2aUnavailable;', '')
+$pos=$body.IndexOf('    const byte ProtocolRevision')
+if ($pos -lt 0) { throw 'Missing ACK fixture class' }
+$body=[regex]::Replace($body,'\b(lifeOrbAckRing|lifeOrbAckCursor|lifeOrbAckEpoch|lifeOrbConfirmDedup|lifeOrbConfirmDelivered|lifeOrbConfirmMissed|lifeOrbHookLogs|lifeOrbA2aUnavailable)\b','activeEffectsState.$1')
+$body=$body.Insert($pos,("    sealed class OrbState { "+($state -join ' ')+" }"+[char]10+"    readonly OrbState activeEffectsState = new OrbState();"+[char]10))
+$body=$body.Replace('$PSScriptRoot',("'"+(Split-Path -Parent $path).Replace("'","''")+"'"))
+& ([scriptblock]::Create($body))
+'@
+        $runner=$adapter.Replace('__SOURCE__',(Resolve-Path -LiteralPath $src).Path.Replace("'","''")).
+            Replace('__SUITE__',$path.FullName.Replace("'","''"))
+        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($runner))
+        & $pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded
+    } else {
+        # Stage 2.7 predates the accepted EnvironmentState/Cursor extraction.
+        # Keep its scan and differential loop; CursePots now uses the same nonzero cursor.
+        $body=[IO.File]::ReadAllText($path.FullName)
+        $body=$body.Replace('$PSScriptRoot',$testDir)
+        $body=$body.Replace('environmentRequestCounter|ResolveEnvironmentTransaction','environmentRequestCursor|ResolveEnvironmentTransaction|NextEnvironmentRequestId').
+            Replace("'environmentRequestCounter','ResolveEnvironmentTransaction'","'environmentRequestCursor','ResolveEnvironmentTransaction','NextEnvironmentRequestId'").
+            Replace("'EtgMultiplayerEnvironmentSceneObjects.cs')","'EtgMultiplayerEnvironmentSceneObjects.cs','EtgMultiplayerEnvironmentState.cs')")
+        $body=$body.Replace('if ($node -is [MethodDeclarationSyntax]) { $wrapper = $node.ToString() }',
+            'if ($node -is [MethodDeclarationSyntax]) { if ($id -ceq "NextEnvironmentRequestId") { $next = $node.ToString() } else { $wrapper = $node.ToString() } }')
+        $body=$body.Replace('if ($id -ceq ''environmentRequestCounter'')','if ($id -ceq ''environmentRequestCursor'')').
+            Replace('if ($file.Name -cne ''EtgMultiplayerCursePots.cs'') { throw "Direct counter write in $path : $expr" }','throw "Direct counter write in $path : $expr"')
+        $body=$body.Replace('++plugin.environmentRequestCounter','plugin.NextEnvironmentRequestId()').
+            Replace('if (!$field -or !$wrapper)','if (!$field -or !$wrapper -or !$next)').
+            Replace('13 shared calls, 1 CursePots single ++, 0 other external writes','13 resolver calls, 1 CursePots wrapper, 0 external cursor writes')
+        $body=$body.Replace('        $field',('        private sealed class EnvironmentState { $field }'+[char]10+
+            '        private readonly EnvironmentState environmentState = new EnvironmentState();'+[char]10+'        $next'))
+        $body=$body.Replace('var candidate = new Stage27EnvTxn { environmentRequestCounter = seed };',
+            'var candidate = new Stage27EnvTxn(); if (seed != 0u) candidate.environmentState.environmentRequestCursor.Resolve(seed);').
+            Replace('if (site != curse && expected == 0u)','if (expected == 0u)').
+
+            Replace('candidate.environmentRequestCounter','candidate.environmentState.environmentRequestCursor.Current').
+            Replace('wrap regular=1 CursePots=0','wrap regular=1 CursePots=1')
+        $body=[regex]::Replace($body,'(?m)^\s*const int curse = [^\r\n]*\r?$','')
+        & ([scriptblock]::Create($body))
+    }
     if ($LASTEXITCODE -ne 0) { throw "$suite exited $LASTEXITCODE" }
 }

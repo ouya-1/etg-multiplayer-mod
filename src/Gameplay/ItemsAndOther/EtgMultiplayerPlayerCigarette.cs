@@ -191,13 +191,13 @@ namespace EtgMultiplayer
             public readonly int[] cigaretteReceiptNext = new int[MaxPeers + 1];
             public readonly byte[][] cigarettePackets = new byte[CigWire.ChunkBytes / 4 + 1][];
             public readonly byte[] cigaretteSplit = new byte[CigWire.ParticleSize];
+            public uint cigaretteInstance, cigaretteSequence;
+            public float cigaretteNextSample;
+            public bool cigaretteSampling;
         }
 
         private readonly PlayerCigaretteTailState playerCigaretteTailState = new PlayerCigaretteTailState();
         private readonly CigaretteReceipt[] cigaretteReceipts = new CigaretteReceipt[(MaxPeers + 1) * CigaretteReceiptsPerSlot];
-        private uint cigaretteInstance, cigaretteSequence;
-        private float cigaretteNextSample;
-        private bool cigaretteSampling;
 
         private void InstallPlayerCigaretteHooks(Harmony harmony)
         {
@@ -216,22 +216,22 @@ namespace EtgMultiplayer
             if (cigarette == null || cigarette.smokeSystem == null) return;
             ParticleSystem smoke = cigarette.smokeSystem.GetComponent<ParticleSystem>();
             if (smoke == null) return;
-            if (++plugin.cigaretteInstance == 0) ++plugin.cigaretteInstance;
-            var source = new CigaretteSource { Instance = plugin.cigaretteInstance, Root = root, Smoke = smoke };
+            if (++plugin.playerCigaretteTailState.cigaretteInstance == 0) ++plugin.playerCigaretteTailState.cigaretteInstance;
+            var source = new CigaretteSource { Instance = plugin.playerCigaretteTailState.cigaretteInstance, Root = root, Smoke = smoke };
             PlayerCigarettePoolReference reference = smoke.GetComponent<PlayerCigarettePoolReference>();
             if (reference == null) reference = smoke.gameObject.AddComponent<PlayerCigarettePoolReference>();
             reference.Source = source;
             source.Reference = reference;
             plugin.cigaretteSources.Add(source);
-            plugin.cigaretteNextSample = 0f;
+            plugin.playerCigaretteTailState.cigaretteNextSample = 0f;
         }
 
         private PlayerCigaretteWire.Frame CapturePlayerCigarette(CigaretteSource source)
         {
             CigWire.Frame frame = source.Current;
-            if (++cigaretteSequence == 0) ++cigaretteSequence;
+            if (++playerCigaretteTailState.cigaretteSequence == 0) ++playerCigaretteTailState.cigaretteSequence;
             frame.Slot = IsClient ? mySlot : (byte)0; frame.Instance = source.Instance;
-            frame.Sequence = cigaretteSequence; frame.SourceTick = unchecked((uint)Environment.TickCount);
+            frame.Sequence = playerCigaretteTailState.cigaretteSequence; frame.SourceTick = unchecked((uint)Environment.TickCount);
             frame.Flags = 0;
             frame.RenderQueue = 0; frame.OverrideColor = default(Color);
             frame.TextureScale = frame.TextureOffset = default(Vector2);
@@ -481,9 +481,9 @@ namespace EtgMultiplayer
             foreach (ulong key in playerCigaretteTailState.cigaretteRemovals) RetireCigarette(key, cigaretteViews[key], false);
             playerCigaretteTailState.cigaretteRemovals.Clear();
 
-            if (cigaretteSampling || now < cigaretteNextSample || !LocalVitalsReady()) return;
-            cigaretteNextSample = now + ProjectileSnapshotInterval;
-            cigaretteSampling = true;
+            if (playerCigaretteTailState.cigaretteSampling || now < playerCigaretteTailState.cigaretteNextSample || !LocalVitalsReady()) return;
+            playerCigaretteTailState.cigaretteNextSample = now + ProjectileSnapshotInterval;
+            playerCigaretteTailState.cigaretteSampling = true;
             try
             {
                 for (int index = cigaretteSources.Count - 1; index >= 0; index--)
@@ -512,7 +512,7 @@ namespace EtgMultiplayer
                     }
                 }
             }
-            finally { cigaretteSampling = false; }
+            finally { playerCigaretteTailState.cigaretteSampling = false; }
         }
 
         private void HandlePlayerCigaretteUplink(byte[] packet, Peer connection)
@@ -603,7 +603,7 @@ namespace EtgMultiplayer
             cigaretteViews.Clear(); cigaretteSources.Clear();
             Array.Clear(cigaretteReceipts, 0, cigaretteReceipts.Length);
             Array.Clear(playerCigaretteTailState.cigaretteReceiptNext, 0, playerCigaretteTailState.cigaretteReceiptNext.Length);
-            cigaretteNextSample = 0f;
+            playerCigaretteTailState.cigaretteNextSample = 0f;
         }
     }
 }

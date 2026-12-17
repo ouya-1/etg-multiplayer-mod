@@ -91,6 +91,25 @@ namespace EtgMultiplayer
             public long bossBarFramesWant, bossBarFramesLit;
             public float bossBarHostDiagAt = -99f;
             public string bossBarDiagLast = "";
+            public bool bossSavedPreventPausing;
+            public bool bossCameraLeaseSavedManual;
+            public bool bossHostLockToRoom;
+            public bool bossHostPitTilesBlocked;
+            public float bossCombatViewSavedZoom = 1f;
+            public float bossCombatViewAppliedZoom = 1f;
+            public bool bossCombatViewSavedLockToRoom;
+            public bool bossCombatViewAppliedLockToRoom;
+            public float bossSavedZoomTarget = 1f;
+            public float bossSavedZoomCurrent = 1f;
+            public long bossRootPinsSkipped;
+            public int bossRxInvalidLogged;
+            public long bossRxIntroInvalid;
+            public int bossRxIntroInvalidLogged;
+            public long bossSendCandidateFrames, bossSendSkipNoActor, bossSendSkipNoHealth, bossSendSkipNoBar, bossSendSkipDead, bossSendSkipNoRoom, bossSendSkipNoSprite;
+            public long bossSendAcceptedTogether;
+            public bool clientOldKingIntroStarted;
+            public string clientOldKingIntroClip;
+            public long bossBarUpdates, bossBarRegisters, bossBarDeregisters;
         }
 
         private readonly BossesState bossesState = new BossesState();
@@ -115,7 +134,6 @@ namespace EtgMultiplayer
         // 闸门（`sessionStarted && CanCreateEnemyDummies()`）**连续**关闭的秒数，用于把“提前释放”
         // 去抖成“持续关闭才释放”（见 `TickBossSync` 开头的注释）。
         private const float BossGateClosedRescueSeconds = 3f;
-        private bool bossSavedPreventPausing;
         // #91：主机在战斗期用原生 `DemonWallController`/`DemonWallMovementBehavior` 锁住镜头
         // （`decompiled/DemonWallController.cs:51` 取锁、`:69-72` 的 OnDestroy 释放），客机副本
         // 不跑那条流程（`controllerSeen=true` 但 `controllerState` 恒 0=Intro，刚体不碰撞 ⇒
@@ -123,14 +141,11 @@ namespace EtgMultiplayer
         // `bossCameraLeaseApplied` 记住本端**自己**改过这个私有标志，释放时只在仍为自己所写
         // 的值时才还回去——原生入场/死亡回放也在写它，不能覆盖别人的锁。
         private bool bossCameraLeaseApplied;
-        private bool bossCameraLeaseSavedManual;
         private Vector3 bossCameraLeaseSavedPosition;
         private Vector3 bossCameraLeaseAppliedPosition;
         // 最近一包 0x70 里主机那一位的读数（包级事实，见 `BossPacketFlagHostManualCamera`）。
         // 新鲜度沿用整条 Boss 帧通道的 3s 窗口：主机停发就等于这个事实不再成立。
         private bool bossHostManualCamera;
-        private bool bossHostLockToRoom;
-        private bool bossHostPitTilesBlocked;
         private bool bossHostSpotlight;
         private bool bossHostBlankLimited;
         private bool clientBossBlankLimitApplied;
@@ -140,15 +155,9 @@ namespace EtgMultiplayer
         private GameObject dragunClientHeadFocus;
         private CameraController dragunClientHeadCamera;
         private int dragunClientHeadId = -1;
-        private float bossCombatViewSavedZoom = 1f;
-        private float bossCombatViewAppliedZoom = 1f;
-        private bool bossCombatViewSavedLockToRoom;
-        private bool bossCombatViewAppliedLockToRoom;
         private RoomHandler bossPitTilesAppliedRoom;
         private Minimap bossIntroMinimap;
         private bool bossSavedPreventMinimap;
-        private float bossSavedZoomTarget = 1f;
-        private float bossSavedZoomCurrent = 1f;
         // Pack both signed IDs without loss; no Unity references survive the frame.
         private static long BossBarKey(int id, int instance)
         {
@@ -176,21 +185,15 @@ namespace EtgMultiplayer
         private RoomHandler bossBarRoom;
         private long bossPortraitsShown;
         // v4 F.232 诊断（有界计数，打在 [diag] 行）：Boss 帧收包 接受/过期/非法 与"根节点不再被 Boss 帧覆写"的次数。
-        private long bossRxAccepted, bossRxStale, bossRxInvalid, bossRootPinsSkipped;
-        private int bossRxInvalidLogged;
+        private long bossRxAccepted, bossRxStale, bossRxInvalid;
         // #317：入场素材字段契约违规计数（与其它坏帧分开；违规必须显式记录，见 BOSS-RX-REJECT INVALID）。
-        private long bossRxIntroInvalid;
-        private int bossRxIntroInvalidLogged;
         private List<long> bossScratchSignature = new List<long>(12);
         private readonly HashSet<int> bossIntroMaterialLogged = new HashSet<int>();
         private readonly HashSet<int> bossIntroMaterialUnavailableLogged = new HashSet<int>();
         private readonly HashSet<int> bossIntroNoMaterialLogged = new HashSet<int>();
         // #332：主机 BroadcastBossState 的逐具过滤分项（只读）。广播空帧表时，靠它定位是哪一
         // 条过滤条件把那一具挡在门外——否则客机侧只能看到 loop 冻结而无法归因。
-        private long bossSendCandidateFrames, bossSendSkipNoActor, bossSendSkipNoHealth,
-            bossSendSkipNoBar, bossSendSkipDead, bossSendSkipNoRoom, bossSendSkipNoSprite;
         // 通过全部过滤、真正进入帧组装的条目数（只读）。
-        private long bossSendAcceptedTogether;
         // 血条判据挡下的 id（每 id 只打一条，见 `BOSS-SEND-NOBAR`）。
         private readonly HashSet<int> bossSendNoBarLogged = new HashSet<int>();
         // 上一拍枚举到的 Boss 候选 id 序列（只读）。
@@ -238,7 +241,7 @@ namespace EtgMultiplayer
         private string DescribeBossRx()
         {
             return "bossRx=acc:" + bossRxAccepted + "/stale:" + bossRxStale + "/bad:" + bossRxInvalid
-                + "/rootSkip:" + bossRootPinsSkipped
+                + "/rootSkip:" + bossesState.bossRootPinsSkipped
                 + "/gateFrames:" + bossesState.bossGateClosedFrames + "/gateRescue:" + bossesState.bossGateClosedRescues
                 // #242 判据精确计数（不抽样）：boss 帧循环走到哪一步、room 判据真/假各多少帧。
                 + "/loop:" + bossesState.bossLoopFrames + "/actorNull:" + bossesState.bossLoopActorNull
@@ -249,13 +252,13 @@ namespace EtgMultiplayer
                 + "/introMat:" + bossesState.bossIntroMaterialFrames + "/" + bossesState.bossIntroMaterialBosses
                 + "/introMatMiss:" + bossesState.bossIntroMaterialUnavailableFrames + "/" + bossesState.bossIntroMaterialUnavailableBosses
                 + "/introNoMat:" + bossesState.bossIntroNoMaterialFrames + "/" + bossesState.bossIntroNoMaterialBosses
-                + "/introBad:" + bossRxIntroInvalid
+                + "/introBad:" + bossesState.bossRxIntroInvalid
                 // #332：主机广播过滤分项（只读）。顺序与 :307 的筛法一致，前一项命中即计入并跳过。
-                + "/sendCand:" + bossSendCandidateFrames
-                + "/sendNoActor:" + bossSendSkipNoActor + "/sendNoHealth:" + bossSendSkipNoHealth
-                + "/sendNoBar:" + bossSendSkipNoBar + "/sendDead:" + bossSendSkipDead
-                + "/sendNoRoom:" + bossSendSkipNoRoom + "/sendNoSprite:" + bossSendSkipNoSprite
-                + "/sendPass:" + bossSendAcceptedTogether;
+                + "/sendCand:" + bossesState.bossSendCandidateFrames
+                + "/sendNoActor:" + bossesState.bossSendSkipNoActor + "/sendNoHealth:" + bossesState.bossSendSkipNoHealth
+                + "/sendNoBar:" + bossesState.bossSendSkipNoBar + "/sendDead:" + bossesState.bossSendSkipDead
+                + "/sendNoRoom:" + bossesState.bossSendSkipNoRoom + "/sendNoSprite:" + bossesState.bossSendSkipNoSprite
+                + "/sendPass:" + bossesState.bossSendAcceptedTogether;
         }
 
         private sealed class BossFrame
@@ -552,12 +555,12 @@ namespace EtgMultiplayer
                 AIActor actor = entry.Value.actor;
                 // 只读计数：主机侧「这一具为什么没被播出去」的分项。没有它，主机只发空帧表时
                 // 客机侧只能看到 loop 冻结，无法区分是没生成、没过滤还是没广播。
-                bossSendCandidateFrames++;
-                if (actor == null) { bossSendSkipNoActor++; continue; }
-                if (actor.healthHaver == null) { bossSendSkipNoHealth++; continue; }
+                bossesState.bossSendCandidateFrames++;
+                if (actor == null) { bossesState.bossSendSkipNoActor++; continue; }
+                if (actor.healthHaver == null) { bossesState.bossSendSkipNoHealth++; continue; }
                 if (!actor.healthHaver.HasHealthBar)
                 {
-                    bossSendSkipNoBar++;
+                    bossesState.bossSendSkipNoBar++;
                     // 每个 Boss 候选首次被血条判据挡下时打一条，带原生枚举值与身份。
                     if (verboseLogs && bossSendNoBarLogged.Add(entry.Key))
                         LogBoth("BOSS-SEND-NOBAR id=" + entry.Key + " bar=" + actor.healthHaver.bossHealthBar
@@ -565,12 +568,12 @@ namespace EtgMultiplayer
                             + " boss=" + actor.GetActorName());
                     continue;
                 }
-                if (actor.healthHaver.IsDead) { bossSendSkipDead++; continue; }
-                if (actor.ParentRoom == null) { bossSendSkipNoRoom++; continue; }
-                if (actor.sprite == null) { bossSendSkipNoSprite++; continue; }
+                if (actor.healthHaver.IsDead) { bossesState.bossSendSkipDead++; continue; }
+                if (actor.ParentRoom == null) { bossesState.bossSendSkipNoRoom++; continue; }
+                if (actor.sprite == null) { bossesState.bossSendSkipNoSprite++; continue; }
                 // 通过全部过滤、真正进入帧组装的条目数。与 `sendCand` 的差额就是"这一拍被挡掉多少"，
                 // 单独记它是因为 noBar 占绝大多数时，单看分项读不出「Boss 那一具到底过没过」。
-                bossSendAcceptedTogether++;
+                bossesState.bossSendAcceptedTogether++;
                 RevealGuideCombatActor(actor);
                 BossAssembly assembly;
                 bossAssemblies.TryGetValue(NetworkRoomKey(actor.ParentRoom.area.basePosition), out assembly);
@@ -893,9 +896,9 @@ namespace EtgMultiplayer
                     || frame.shadowSprite < 0 || incoming.ContainsKey(frame.id))
                 {
                     bossRxInvalid++;
-                    if (bossRxInvalidLogged < 8)
+                    if (bossesState.bossRxInvalidLogged < 8)
                     {
-                        bossRxInvalidLogged++;
+                        bossesState.bossRxInvalidLogged++;
                         LogBoth("BOSS-RX-REJECT id=" + frame.id + " flags=" + frame.flags + " phase=" + frame.phase
                             + " hp=" + frame.health + "/" + frame.maximum + " scale=" + frame.scale
                             + " zoom=" + frame.zoomTarget + "/" + frame.zoomCurrent + " dup=" + (incoming.ContainsKey(frame.id) ? 1 : 0));
@@ -906,10 +909,10 @@ namespace EtgMultiplayer
                 // bit0=0/bit3=1/introSprite=-1 仍被接受（wire 未变）；违规单独计数并显式记录，不静默丢包。
                 if (!BossIntroFieldsValid(frame.flags, frame.introSprite, frame.gunSprite))
                 {
-                    bossRxIntroInvalid++;
-                    if (bossRxIntroInvalidLogged < 8)
+                    bossesState.bossRxIntroInvalid++;
+                    if (bossesState.bossRxIntroInvalidLogged < 8)
                     {
-                        bossRxIntroInvalidLogged++;
+                        bossesState.bossRxIntroInvalidLogged++;
                         LogBoth("BOSS-RX-REJECT INVALID(boss-intro-frame) id=" + frame.id + " flags=" + frame.flags
                             + " phase=" + frame.phase + " introSprite=" + frame.introSprite
                             + " gunSprite=" + frame.gunSprite);
@@ -925,8 +928,8 @@ namespace EtgMultiplayer
             bossSequence = sequence;
             bossReceivedAt = Time.unscaledTime;
             bossHostManualCamera = hostManualCamera;
-            bossHostLockToRoom = hostLockToRoom;
-            bossHostPitTilesBlocked = hostPitTilesBlocked;
+            bossesState.bossHostLockToRoom = hostLockToRoom;
+            bossesState.bossHostPitTilesBlocked = hostPitTilesBlocked;
             bossHostSpotlight = hostSpotlight;
             bossHostBlankLimited = hostBlankLimited;
         }
@@ -1122,7 +1125,7 @@ namespace EtgMultiplayer
                             local.x = frame.spriteOffset.x; local.y = frame.spriteOffset.y;
                             actor.sprite.transform.localPosition = local;
                         }
-                        else bossRootPinsSkipped++;
+                        else bossesState.bossRootPinsSkipped++;
                         actor.sprite.UpdateZDepth();
                     }
                     actor.transform.localScale = new Vector3(frame.scale, frame.scale, 1f);
@@ -1875,8 +1878,6 @@ namespace EtgMultiplayer
         // 所以入场期客机根 animator 一帧剪辑都没有（窗口 native236c4-*：入场 828 帧 rootClips 为空）。
         // 修法与 Meduzi 同形：只启用 spriteAnimator 并按相位选同名剪辑，不启用 AIAnimator
         // （那会重放原生 AI 与动画事件）。
-        private bool clientOldKingIntroStarted;
-        private string clientOldKingIntroClip;
 
         // #236 C4：Old King 的入场身体剪辑。主机的入场由 `BulletKingIntroDoer.StartIntro` 只登记侍卫
         // animator，王座身体走 AIAnimator 的 idle 变体：相位 0..3 是 `throne_idle`，CameraOutro（4）
@@ -1889,14 +1890,14 @@ namespace EtgMultiplayer
             tk2dSpriteAnimator animator = actor.spriteAnimator;
             if (animator == null) return;
             string want = frame.phase >= 4 ? "throne_throned" : "throne_idle";
-            if (clientOldKingIntroStarted && clientOldKingIntroClip == want) return;
+            if (bossesState.clientOldKingIntroStarted && bossesState.clientOldKingIntroClip == want) return;
             // `tk2dSpriteAnimator.Play(string)` 找不到剪辑时只 LogError 再 Play(null)，
             // 所以先经 Library 确认这支剪辑真在这具 prefab 上（与本仓其它处同一读法）。
             if (animator.Library == null || animator.Library.GetClipByName(want) == null) return;
             animator.enabled = true;
             animator.Play(want);
-            clientOldKingIntroStarted = true;
-            clientOldKingIntroClip = want;
+            bossesState.clientOldKingIntroStarted = true;
+            bossesState.clientOldKingIntroClip = want;
             LogBoth("oldking client intro clip id=" + frame.id + " clip=" + want
                 + " phase=" + frame.phase);
         }
@@ -1962,8 +1963,8 @@ namespace EtgMultiplayer
             bossIntroFlagsSeen.Clear();
             clientBossIntroFrames++;
             ResetClientMeduziIntroEpisode();
-            clientOldKingIntroStarted = false;
-            clientOldKingIntroClip = null;
+            bossesState.clientOldKingIntroStarted = false;
+            bossesState.clientOldKingIntroClip = null;
             // #317：每次入场重新允许「每 id 1 条」的 no-material 记录（同一入场内仍由集合去重，不刷屏）。
             bossIntroNoMaterialLogged.Clear();
             GameManager gm = GameManager.Instance;
@@ -1978,12 +1979,12 @@ namespace EtgMultiplayer
             LogBoth("BOSS-CLIENT-INTRO-BEGIN t=" + Time.unscaledTime.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)
                 + " gameIntro=" + (GameManager.IsBossIntro ? 1 : 0)
                 + " timeScale=" + Time.timeScale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
-            bossSavedPreventPausing = gm.PreventPausing;
+            bossesState.bossSavedPreventPausing = gm.PreventPausing;
             gm.PreventPausing = true;
             // 演出会改镜头缩放：由中心化缩放租约统一记录演出前的基准缩放并在全部租约归零时还原。
             AcquireZoomLease(ZoomLeaseBossIntro, gm.MainCameraController);
-            bossSavedZoomTarget = LocalZoomBaselineTarget();
-            bossSavedZoomCurrent = gm.MainCameraController.CurrentZoomScale;
+            bossesState.bossSavedZoomTarget = LocalZoomBaselineTarget();
+            bossesState.bossSavedZoomCurrent = gm.MainCameraController.CurrentZoomScale;
             GameManager.IsBossIntro = true;
             gm.PrimaryPlayer.SetInputOverride("etgm-boss-intro");
             // #242：客机**不改时间轴**。客机的原生 boss 入场（GenericIntroDoer/GatlingGullIntroDoer）
@@ -2007,10 +2008,10 @@ namespace EtgMultiplayer
         {
             if (!clientBossIntro) return;
             clientBossIntro = false;
-            if (clientOldKingIntroStarted)
+            if (bossesState.clientOldKingIntroStarted)
             {
-                clientOldKingIntroStarted = false;
-                clientOldKingIntroClip = null;
+                bossesState.clientOldKingIntroStarted = false;
+                bossesState.clientOldKingIntroClip = null;
                 try
                 {
                     foreach (EnemyState state in enemyStates.Values)
@@ -2039,7 +2040,7 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm != null)
             {
-                gm.PreventPausing = bossSavedPreventPausing;
+                gm.PreventPausing = bossesState.bossSavedPreventPausing;
                 if (gm.PrimaryPlayer != null) gm.PrimaryPlayer.ClearInputOverride("etgm-boss-intro");
                 if (gm.MainCameraController != null)
                 {
@@ -2088,7 +2089,7 @@ namespace EtgMultiplayer
                 if (!bossCameraLeaseApplied)
                 {
                     bossCameraLeaseApplied = true;
-                    bossCameraLeaseSavedManual = camera.ManualControl;
+                    bossesState.bossCameraLeaseSavedManual = camera.ManualControl;
                     bossCameraLeaseSavedPosition = camera.OverridePosition;
                     bossesState.bossCameraLeaseFrames = 0;
                     camera.StopTrackingPlayer();
@@ -2122,7 +2123,7 @@ namespace EtgMultiplayer
                 // #22: Always restore player camera tracking when the host releases
                 // manual boss camera control (e.g. after DemonWall dies), even if
                 // OverridePosition was nudged or savedManual was transiently true.
-                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual)
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossesState.bossCameraLeaseSavedManual)
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                 if (camera.ManualControl)
                     camera.SetManualControl(false, false);
@@ -2138,18 +2139,18 @@ namespace EtgMultiplayer
             {
                 camera.OverridePosition = bossCameraLeaseSavedPosition;
                 if (camera.ManualControl)
-                    camera.SetManualControl(bossCameraLeaseSavedManual, false);
-                if (!bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
+                    camera.SetManualControl(bossesState.bossCameraLeaseSavedManual, false);
+                if (!bossesState.bossCameraLeaseSavedManual) camera.StartTrackingPlayer();
             }
             LogBoth("BOSS-CAMERA-LEASE release frames=" + bossesState.bossCameraLeaseFrames
-                + " restored=" + (deathViewOwns ? (bossCameraLeaseSavedManual ? 1 : 0) : 0));
+                + " restored=" + (deathViewOwns ? (bossesState.bossCameraLeaseSavedManual ? 1 : 0) : 0));
         }
 
         // #621：「客机看不到 boss 血条」。这条链路有好几个静默早退点
         // （`GameUIRoot==null`、`(flags & 2)==0`、`healthHaver==null`、`removalsOnly && signature 相同`），
         // 光看结果分不清停在哪一步。按「变化时各打一条」记录：进入次数、注册/注销次数，
         // 以及三个 bossController 的 IsActive —— 后者是原生真正决定画不画血条的量。
-        private long bossBarUpdates, bossBarRegisters, bossBarDeregisters, bossBarClears;
+        private long bossBarClears;
 
         internal static bool IsAnyBossBarActive(bool primary, bool secondary, bool side)
         {
@@ -2187,7 +2188,7 @@ namespace EtgMultiplayer
                 + " active=" + (ui == null ? "-" : (ui.bossController != null && ui.bossController.IsActive ? 1 : 0) + "/"
                     + (ui.bossController2 != null && ui.bossController2.IsActive ? 1 : 0) + "/"
                     + (ui.bossControllerSide != null && ui.bossControllerSide.IsActive ? 1 : 0))
-                + " reg=" + bossBarRegisters + " dereg=" + bossBarDeregisters + " clear=" + bossBarClears
+                + " reg=" + bossesState.bossBarRegisters + " dereg=" + bossesState.bossBarDeregisters + " clear=" + bossBarClears
                 + " skipNoFlag=" + bossesState.bossBarNoFlag + " skipNoHealth=" + bossesState.bossBarNoHealth
                 + " hp=" + BossBarDiagHealth()
                 + " ctrl=" + BossBarDiagController(ui == null ? null : ui.bossController)
@@ -2261,7 +2262,7 @@ namespace EtgMultiplayer
                 return;
             }
             if (!GameUIRoot.HasInstance || GameUIRoot.Instance == null) { LogBossBarDiag("no-uiroot", visible.Count); return; }
-            bossBarUpdates++;
+            bossesState.bossBarUpdates++;
             // #621：`BOSS-BAR` 只在值变化时打印，所以它只能回答「曾经点亮」，
             // 回答不了「亮着的时间占多少」。有当前或上一帧的血条时逐帧计数，
             // 直接给出「血条亮着」与「该有血条」两类帧数。
@@ -2279,7 +2280,7 @@ namespace EtgMultiplayer
             {
                 foreach (KeyValuePair<HealthHaver, GameUIBossHealthController> entry in bossBarHealth)
                     if (!visible.Contains(entry.Key) && entry.Value != null)
-                    { entry.Value.DeregisterBossHealthHaver(entry.Key); bossBarDeregisters++; }
+                    { entry.Value.DeregisterBossHealthHaver(entry.Key); bossesState.bossBarDeregisters++; }
             }
             else
             {
@@ -2314,7 +2315,7 @@ namespace EtgMultiplayer
                     {
                         GameUIBossHealthController previous;
                         if (bossBarHealth.TryGetValue(gone, out previous) && previous != null)
-                        { previous.DeregisterBossHealthHaver(gone); bossBarDeregisters++; }
+                        { previous.DeregisterBossHealthHaver(gone); bossesState.bossBarDeregisters++; }
                     }
                 if (visible.Count == 0 && bossBarHealth.Count > 0)
                 {
@@ -2327,7 +2328,7 @@ namespace EtgMultiplayer
                 {
                     GameUIBossHealthController ui = BossController(health);
                     string name = BossHealthBarName(health, room);
-                    if (ui != null) { ui.RegisterBossHealthHaver(health, name); bossBarRegisters++; }
+                    if (ui != null) { ui.RegisterBossHealthHaver(health, name); bossesState.bossBarRegisters++; }
                 }
             }
             bossBarHealth.Clear();
@@ -2361,7 +2362,7 @@ namespace EtgMultiplayer
             {
                 CameraController camera = GameManager.Instance.MainCameraController;
                 bossCameraLeaseApplied = false;
-                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual || !bossHostManualCamera)
+                if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossesState.bossCameraLeaseSavedManual || !bossHostManualCamera)
                 {
                     camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)
@@ -2410,8 +2411,8 @@ namespace EtgMultiplayer
                 ApplyBossRoomPitTiles(bossPitTilesAppliedRoom, false);
                 bossPitTilesAppliedRoom = null;
             }
-            bossHostLockToRoom = false;
-            bossHostPitTilesBlocked = false;
+            bossesState.bossHostLockToRoom = false;
+            bossesState.bossHostPitTilesBlocked = false;
             bossHostSpotlight = false;
             bossHostBlankLimited = false;
             ClearClientDragunSpotlight();
@@ -2680,7 +2681,7 @@ namespace EtgMultiplayer
                 foreach (BossFrame candidate in bossFrames.Values)
                     if (candidate.room == room.area.basePosition) { frame = candidate; break; }
             }
-            bool wantPitBlock = fresh && bossHostPitTilesBlocked && frame != null;
+            bool wantPitBlock = fresh && bossesState.bossHostPitTilesBlocked && frame != null;
             if (wantPitBlock)
             {
                 if (bossPitTilesAppliedRoom != room)
@@ -2698,22 +2699,22 @@ namespace EtgMultiplayer
             bool otherOwnerActive = clientBossIntro || pastSceneActive || minigameAuthority.IsActive
                 || IsParallelPunchoutActive() || clientMechCameraApplied;
             bool wantView = !otherOwnerActive && fresh && !gm.IsPaused && frame != null
-                && (Mathf.Abs(frame.zoomTarget - 1f) > 0.01f || bossHostLockToRoom);
+                && (Mathf.Abs(frame.zoomTarget - 1f) > 0.01f || bossesState.bossHostLockToRoom);
             if (wantView)
             {
                 if (!bossCombatViewLeaseApplied)
                 {
                     bossCombatViewLeaseApplied = true;
                     AcquireZoomLease(ZoomLeaseBossCombat, camera);
-                    bossCombatViewSavedZoom = LocalZoomBaselineTarget();
-                    bossCombatViewSavedLockToRoom = camera.LockToRoom;
+                    bossesState.bossCombatViewSavedZoom = LocalZoomBaselineTarget();
+                    bossesState.bossCombatViewSavedLockToRoom = camera.LockToRoom;
                     bossCombatViewSavedFuseBomb = camera.PreventFuseBombAimOffset;
                 }
-                bossCombatViewAppliedZoom = ApplyZoomLeaseRelative(ZoomLeaseBossCombat, camera,
+                bossesState.bossCombatViewAppliedZoom = ApplyZoomLeaseRelative(ZoomLeaseBossCombat, camera,
                     frame.zoomTarget, frame.zoomTarget, false, false);
-                camera.LockToRoom = bossHostLockToRoom;
-                bossCombatViewAppliedLockToRoom = bossHostLockToRoom;
-                bool wantFuseBomb = bossHostLockToRoom;
+                camera.LockToRoom = bossesState.bossHostLockToRoom;
+                bossesState.bossCombatViewAppliedLockToRoom = bossesState.bossHostLockToRoom;
+                bool wantFuseBomb = bossesState.bossHostLockToRoom;
                 camera.PreventFuseBombAimOffset = wantFuseBomb;
                 bossCombatViewAppliedFuseBomb = wantFuseBomb;
                 if (dragunClientHeadId >= 0 && (dragunClientHeadCamera != camera
@@ -2726,7 +2727,7 @@ namespace EtgMultiplayer
         private void ClearBossCameraLeaseOnDisconnect()
         {
             bossHostManualCamera = false;
-            bossHostLockToRoom = false;
+            bossesState.bossHostLockToRoom = false;
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (bossCameraLeaseApplied)
             {
@@ -2734,7 +2735,7 @@ namespace EtgMultiplayer
                 CameraController camera = gm != null ? gm.MainCameraController : null;
                 if (camera != null && bossDeathView == null && !clientBossIntro)
                 {
-                    if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossCameraLeaseSavedManual)
+                    if (camera.OverridePosition == bossCameraLeaseAppliedPosition || !bossesState.bossCameraLeaseSavedManual)
                         camera.OverridePosition = bossCameraLeaseSavedPosition;
                     if (camera.ManualControl)
                         camera.SetManualControl(false, false);
@@ -2752,9 +2753,9 @@ namespace EtgMultiplayer
             CameraController camera = (gm != null) ? gm.MainCameraController : null;
             ReleaseZoomLease(ZoomLeaseBossCombat, camera, false, yieldedToOtherOwner);
             if (yieldedToOtherOwner || camera == null) return;
-            if (bossCombatViewSavedZoom < 0f && bossCombatViewAppliedZoom < 0f) { }
-            if (camera.LockToRoom == bossCombatViewAppliedLockToRoom)
-                camera.LockToRoom = bossCombatViewSavedLockToRoom;
+            if (bossesState.bossCombatViewSavedZoom < 0f && bossesState.bossCombatViewAppliedZoom < 0f) { }
+            if (camera.LockToRoom == bossesState.bossCombatViewAppliedLockToRoom)
+                camera.LockToRoom = bossesState.bossCombatViewSavedLockToRoom;
             if (camera.PreventFuseBombAimOffset == bossCombatViewAppliedFuseBomb)
                 camera.PreventFuseBombAimOffset = bossCombatViewSavedFuseBomb;
         }

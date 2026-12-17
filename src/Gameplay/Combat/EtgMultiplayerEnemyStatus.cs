@@ -324,6 +324,12 @@ namespace EtgMultiplayer
                 new Dictionary<string, GameActorEffect>();
             public long VfxSpawned, VfxRemoved, VfxMissing;
             public long BurningBursts;
+            public long enemyStatusReceived, enemyStatusApplied, enemyStatusCleared;
+            public long enemyStatusMissing, enemyStatusFailed;
+            public long enemyStatusDeferred, enemyStatusDeferredApplied, enemyStatusDeferredExpired;
+            public long enemyStatusFlashStarted, enemyStatusFlashFinished;
+            public long enemyStatusDeferLogged;
+            public long enemyStatusLogged;
         }
 
         private readonly EnemyStatusState enemyStatusState = new EnemyStatusState();
@@ -331,13 +337,7 @@ namespace EtgMultiplayer
         private readonly Dictionary<int, PendingEnemyStatus> enemyStatusPending =
             new Dictionary<int, PendingEnemyStatus>();
         private static readonly int EnemyStatusSendLimit = Math.Min(60, Math.Max(1, (WireProtocol.MaxInnerPayload - 8) / EnemyStatusRecordSize));
-        private long enemyStatusReceived, enemyStatusApplied, enemyStatusCleared;
-        private long enemyStatusMissing, enemyStatusFailed;
-        private long enemyStatusDeferred, enemyStatusDeferredApplied, enemyStatusDeferredExpired;
-        private long enemyStatusFlashStarted, enemyStatusFlashFinished;
         private readonly List<int> enemyStatusFlashScratch = new List<int>();
-        private long enemyStatusDeferLogged;
-        private long enemyStatusLogged;
 
         // 权威端只采原生颜色源终值；材质 _OverrideColor 还会被 FlashOnHit 临时改白。
         private static void ReadEnemyStatus(AIActor actor, out byte flags, out Color tint)
@@ -614,9 +614,9 @@ namespace EtgMultiplayer
                         || Mathf.Abs(last.tint.a - tint.a) > 0.02f;
                     if (!changed && !refresh) continue;
                     if (changed) enemyStatusState.Changes++;
-                    if (enemyStatusLogged < 4)
+                    if (enemyStatusState.enemyStatusLogged < 4)
                     {
-                        enemyStatusLogged++;
+                        enemyStatusState.enemyStatusLogged++;
                         LogBoth("enemy status tx id=" + kv.Key + " flags=" + flags
                             + " tint=" + tint.r.ToString("F2") + "," + tint.g.ToString("F2")
                             + "," + tint.b.ToString("F2") + "," + tint.a.ToString("F2"));
@@ -720,7 +720,7 @@ namespace EtgMultiplayer
                 uint sequence = BitConverter.ToUInt32(data, off + 8);
                 int flashCollider = BitConverter.ToInt32(data, off + 12);
                 byte eliteKind = data[off + 16];
-                enemyStatusReceived++;
+                enemyStatusState.enemyStatusReceived++;
                 uint seen;
                 if (enemyStatusSequenceSeen.TryGetValue(id, out seen)
                     && unchecked((int)(sequence - seen)) <= 0) continue;
@@ -732,7 +732,7 @@ namespace EtgMultiplayer
                     // 实体定义还没到（新生成实体的定义比状态晚一个往返，实测每个客户端每轮
                     // 3 条）。**先存下来**，等镜像建出来再落上去：直接丢的话，颜色不再变化的
                     // 稳态状态在这一端就永远不显示（上一版就是直接丢，计数 `miss=3`）。
-                    enemyStatusMissing++;
+                    enemyStatusState.enemyStatusMissing++;
                     DeferEnemyStatus(id, flags, tint, flashSeq, flashCollider, eliteKind);
                     if (enemyStatusPending.ContainsKey(id)) enemyStatusSequenceSeen[id] = sequence;
                     continue;
@@ -763,7 +763,7 @@ namespace EtgMultiplayer
                 flash.elapsed = 0f;
                 flash.firstFrame = true;
                 flash.hitCollider = flashCollider;
-                enemyStatusFlashStarted++;
+                enemyStatusState.enemyStatusFlashStarted++;
             }
             enemyFlashSeqSeen[id] = flashSeq;
         }
@@ -873,7 +873,7 @@ namespace EtgMultiplayer
                     RestoreEnemyFlash(actor, kv.Value);
                 }
                 catch (Exception) { }
-                enemyStatusFlashFinished++;
+                enemyStatusState.enemyStatusFlashFinished++;
             }
             for (int i = 0; i < enemyStatusFlashScratch.Count; i++)
             {
@@ -983,18 +983,18 @@ namespace EtgMultiplayer
                 bool wanted = (flags & StatusBits[b]) != 0;
                 bool present = false;
                 try { present = actor.HasSourcedOverrideColor(StatusIdentifiers[b]); }
-                catch (Exception) { enemyStatusFailed++; continue; }
+                catch (Exception) { enemyStatusState.enemyStatusFailed++; continue; }
                 try
                 {
                     if (wanted && !present)
                     {
                         actor.RegisterOverrideColor(tint, StatusIdentifiers[b]);
-                        enemyStatusApplied++;
+                        enemyStatusState.enemyStatusApplied++;
                     }
                     else if (!wanted && present)
                     {
                         actor.DeregisterOverrideColor(StatusIdentifiers[b]);
-                        enemyStatusCleared++;
+                        enemyStatusState.enemyStatusCleared++;
                     }
                     else if (wanted && present)
                     {
@@ -1005,10 +1005,10 @@ namespace EtgMultiplayer
                 }
                 catch (Exception e)
                 {
-                    enemyStatusFailed++;
-                    if (enemyStatusLogged < 4)
+                    enemyStatusState.enemyStatusFailed++;
+                    if (enemyStatusState.enemyStatusLogged < 4)
                     {
-                        enemyStatusLogged++;
+                        enemyStatusState.enemyStatusLogged++;
                         LogBoth("enemy status rx failed src=" + StatusIdentifiers[b]
                             + " err=" + e.GetType().Name + ":" + e.Message);
                     }
@@ -1242,9 +1242,9 @@ namespace EtgMultiplayer
                     catch (Exception error)
                     {
                         enemyStatusState.VfxMissing++;
-                        if (enemyStatusLogged < 8)
+                        if (enemyStatusState.enemyStatusLogged < 8)
                         {
-                            enemyStatusLogged++;
+                            enemyStatusState.enemyStatusLogged++;
                             LogBoth("enemy status vfx spawn failed src=" + identifier
                                 + " err=" + error.GetType().Name + ":" + error.Message);
                         }
@@ -1405,15 +1405,15 @@ namespace EtgMultiplayer
             pending.until = Time.unscaledTime + EnemyStatusPendingSeconds;
             if (!enemyStatusPending.ContainsKey(id) && enemyStatusPending.Count >= EnemyStatusPendingMax)
             {
-                enemyStatusDeferredExpired++;
+                enemyStatusState.enemyStatusDeferredExpired++;
                 return;
             }
             enemyStatusPending[id] = pending;
-            enemyStatusDeferred++;
+            enemyStatusState.enemyStatusDeferred++;
             // 记下"哪个实体"的状态被推迟了：归档时要能说清是哪一个（不然只剩一个计数）。
-            if (enemyStatusDeferLogged < 8)
+            if (enemyStatusState.enemyStatusDeferLogged < 8)
             {
-                enemyStatusDeferLogged++;
+                enemyStatusState.enemyStatusDeferLogged++;
                 LogBoth("enemy status deferred id=" + id + " flags=" + flags
                     + " (definition not here yet)");
             }
@@ -1428,15 +1428,15 @@ namespace EtgMultiplayer
             enemyStatusPending.Remove(id);
             if (Time.unscaledTime >= pending.until)
             {
-                enemyStatusDeferredExpired++;
+                enemyStatusState.enemyStatusDeferredExpired++;
                 return;
             }
             ReceiveEnemyFlashSequence(id, pending.flashSeq, pending.flashCollider);
             ApplyEnemyStatusToActor(id, actor, pending.flags, pending.tint, pending.eliteKind);
-            enemyStatusDeferredApplied++;
-            if (enemyStatusDeferLogged < 8)
+            enemyStatusState.enemyStatusDeferredApplied++;
+            if (enemyStatusState.enemyStatusDeferLogged < 8)
             {
-                enemyStatusDeferLogged++;
+                enemyStatusState.enemyStatusDeferLogged++;
                 LogBoth("enemy status deferred applied id=" + id + " flags=" + pending.flags);
             }
         }
@@ -1454,7 +1454,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < enemyStatusState.PendingScratch.Count; i++)
             {
                 enemyStatusPending.Remove(enemyStatusState.PendingScratch[i]);
-                enemyStatusDeferredExpired++;
+                enemyStatusState.enemyStatusDeferredExpired++;
             }
         }
 
@@ -1509,7 +1509,7 @@ namespace EtgMultiplayer
                 }
                 enemyStatusState.Syncs++;
             }
-            catch (Exception) { enemyStatusFailed++; }
+            catch (Exception) { enemyStatusState.enemyStatusFailed++; }
         }
 
         // 权威端：给原生 `HealthHaver.FlashOnHit` 装一个只计数的 prefix（返回 true，原方法照跑）。
@@ -1549,15 +1549,15 @@ namespace EtgMultiplayer
         private string DescribeEnemyStatus()
         {
             return "enemyStatus[sent=" + enemyStatusState.Sent + ":chg=" + enemyStatusState.Changes
-                + ":got=" + enemyStatusReceived + ":applied=" + enemyStatusApplied
-                + ":cleared=" + enemyStatusCleared + ":sync=" + enemyStatusState.Syncs
-                + ":miss=" + enemyStatusMissing + ":fail=" + enemyStatusFailed
-                + ":defer=" + enemyStatusDeferred + ":deferOk=" + enemyStatusDeferredApplied
-                + ":deferGone=" + enemyStatusDeferredExpired
+                + ":got=" + enemyStatusState.enemyStatusReceived + ":applied=" + enemyStatusState.enemyStatusApplied
+                + ":cleared=" + enemyStatusState.enemyStatusCleared + ":sync=" + enemyStatusState.Syncs
+                + ":miss=" + enemyStatusState.enemyStatusMissing + ":fail=" + enemyStatusState.enemyStatusFailed
+                + ":defer=" + enemyStatusState.enemyStatusDeferred + ":deferOk=" + enemyStatusState.enemyStatusDeferredApplied
+                + ":deferGone=" + enemyStatusState.enemyStatusDeferredExpired
                 + ":pending=" + enemyStatusPending.Count
                 + ":flashNative=" + enemyStatusState.FlashNative
-                + ":flashLocal=" + enemyStatusFlashStarted
-                + ":flashDone=" + enemyStatusFlashFinished + "]";
+                + ":flashLocal=" + enemyStatusState.enemyStatusFlashStarted
+                + ":flashDone=" + enemyStatusState.enemyStatusFlashFinished + "]";
         }
     }
 }

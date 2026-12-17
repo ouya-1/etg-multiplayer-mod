@@ -7,14 +7,19 @@ Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
 function Product([string]$File) {
     if ($Baseline) {
-        $lines = git -C $root show "db9d91da:src/$File"
+        $lines = git --no-lazy-fetch -C $root show "db9d91da:src/$File"
         if ($LASTEXITCODE) { throw "Missing baseline: $File" }
         return $lines -join "`n"
     }
     if ($ChildrenSource -and $File -eq 'EtgMultiplayerBossChildren.cs') {
         return [IO.File]::ReadAllText((Resolve-Path -LiteralPath $ChildrenSource).Path)
     }
-    [IO.File]::ReadAllText((Join-Path $root "src/$File"))
+    $hits = @(Get-ChildItem "$root/src" -Recurse -File -Filter $File)
+    if ($hits.Count -ne 1) { throw "Missing or ambiguous $File" }
+    for ($p = $hits[0].FullName; $p; $p = [IO.Path]::GetDirectoryName($p)) {
+        if ([IO.File]::GetAttributes($p) -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse source: $p" }
+    }
+    [IO.File]::ReadAllText($hits[0].FullName)
 }
 function Parse([string]$Source) {
     [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Source).GetRoot()
@@ -29,7 +34,12 @@ function Members($Type, [string[]]$Names) {
     }
 }
 function Plugin([string]$File) {
-    (Parse (Product $File)).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+    $source = Product $File
+    if (!$Baseline -and $File -eq 'EtgMultiplayerBosses.cs') {
+        $holder = (Parse $source).Members.Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'BossesState' }
+        $source = $source.Replace($holder.ToString(),($holder.Members -join [Environment]::NewLine)).Replace('bossesState.', '')
+    }
+    (Parse $source).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 }
 function Model-NativeFrameRead([string]$Source) {
     $start = $Source.IndexOf('RevealGuideCombatActor(actor);')
@@ -53,7 +63,6 @@ $members += Members $visual @('BroEnrageActiveField','BroOverheadInstanceField',
 $members += Members $parts @('FloatBytesUnion','scratchBossParts','WriteSingleLittleEndian','bossPartsSendTimer','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
 $members += Members $children @('BossChildrenRetirement','bossChildrenRetirements','HasMirroredBossChildren')
 $members += $childrenPublisher
-$symbols = @('/optimize+','/nowarn:0649,0414,0169')
 if ($Baseline) {
     $tick = Members $boss 'TickBossSync'
     $hostBranch = @($tick.Body.Statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq '!IsClient' })
@@ -68,15 +77,23 @@ if ($Baseline) {
         'bossRxAccepted','bossRxInvalidLogged','bossRxIntroInvalid','bossRxIntroInvalidLogged',
         'bossHostManualCamera','bossHostLockToRoom','bossHostPitTilesBlocked','bossHostSpotlight','bossHostBlankLimited',
         'HasActiveBossHealthBarInRoom','UpdateClientBossBars','ClearBossBars','bossBarRoom','bossBarHealth','bossBarSignature',
-        'bossBarUpdates')
+        'bossBarUpdates','bossBarClears')
+    $members += Members $boss @('GetBossStatePacket','bossStatePackets','bossBarHostDiagAt',
+        'bossIntroDummyMissLogged','bossScratchSignature','SameBossBars','BossBarKey')
+    $members += Members $parts 'ReplicaPartsWrite32'
     $members += Members (Plugin 'EtgMultiplayerCombat.cs') 'IsFinite'
+    # Blank caps are a separate game subsystem. Surface any caught boss exceptions
+    # instead of turning them into successful fixture steps.
+    $members += 'void UpdateHostBlankBossCapEncounter() {} void UpdateBlankBossCapTick() {}'
+    $members += 'void LogUpdatePhaseException(string phase, Exception ex) { throw new InvalidOperationException(phase, ex); }'
     $members += Members (Plugin 'EtgMultiplayerGullIntroPresentation.cs') 'GullEnemyGuid'
     $members += Model-NativeFrameRead ((Members $boss 'CollectHostBossFrames').ToString())
-    $symbols += '/define:CANDIDATE'
-    $mod = Plugin 'EtgMultiplayerMod.cs'
+    $mod = Plugin 'EtgMultiplayerModEnemyLifecycle.cs'
+    $world = Plugin 'EtgMultiplayerWorld.cs'
+    $bind = (Members $world 'BindEnemyState').ToString()
     $registration = (Members $mod 'OnEnemyEnabled').ToString()
     $sweep = (Members $mod 'BroadcastEnemySnap').ToString()
-    if (!$registration.Contains('enemyStates[id] = st;') -or !$registration.Contains('TrackHostBossCandidate(id, st);') -or
+    if (!$registration.Contains('BindEnemyState(id, st);') -or !$bind.Contains('enemyStates[id] = st;') -or !$registration.Contains('TrackHostBossCandidate(id, st);') -or
         !$sweep.Contains('RemoveHostBossCandidate(removeIds[i]);') -or
         !(Members $mod 'ClearEnemies').ToString().Contains('ClearBossState();') -or
         !(Members $boss 'ClearBossState').ToString().Contains('ClearHostBossState();') -or
@@ -86,11 +103,38 @@ if ($Baseline) {
     $members += 'private void RefreshFixtureBoss(KeyValuePair<int, EnemyState> kv) { HealthHaver health = kv.Value.actor.healthHaver; bool dead = health != null && health.IsDead; ' + $promotion.Value + ' }'
 }
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'BossAlive2097Tests.cs'))
+$fixture = $fixture.Replace('Console.WriteLine($"BOSS-IDLE old={baseline} smalls={smalls} ticks={ticks} smallScans={scans} packets={sent} allocated={allocated}B");',
+    'Console.WriteLine("BOSS-IDLE old={0} smalls={1} ticks={2} smallScans={3} packets={4} allocated={5}B", baseline, smalls, ticks, scans, sent, allocated);')
+$fixture = $fixture.Replace('Console.WriteLine($"BOSS-CLEAR-UDP PASS successfulEmptySends=3 dropped={dropped} barClearSimMs={settledAfter * 1000:F0} staleRejected={client.bossRxStale} quietTicks=4000 quietAllocated={allocated}B");',
+    'Console.WriteLine("BOSS-CLEAR-UDP PASS successfulEmptySends=3 dropped={0} barClearSimMs={1:F0} staleRejected={2} quietTicks=4000 quietAllocated={3}B", dropped, settledAfter * 1000, client.bossRxStale, allocated);')
+$fixture = $fixture.Replace('value is IntVector2 other && this == other', 'value is IntVector2 && this == (IntVector2)value')
+# Confine both sockets to loopback; the original loss and delivery checks remain intact.
+$fixture = $fixture.Replace('new UdpClient(AddressFamily.InterNetwork)', 'new UdpClient(new IPEndPoint(IPAddress.Loopback, 0))')
+$fixture = $fixture.Replace('byte[] datagram = relay.Receive(ref observedSender);',
+    'byte[] datagram = relay.Receive(ref observedSender); Check(IPAddress.IsLoopback(observedSender.Address), "sender must be loopback");')
+$fixture = $fixture.Replace('public static GameUIRoot Instance;', 'public static GameUIRoot Instance; public static bool HasInstance { get { return Instance != null; } }')
+$fixture = $fixture.Replace('UpdateClientBossBars(visible, room, visible.Count == 0 ? "" : "77");',
+    'var signature = new List<long>(); if (visible.Count != 0) signature.Add(BossBarKey(77, 0)); UpdateClientBossBars(visible, room, signature);')
 $source = 'using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.Reflection; using System.Runtime.InteropServices; using System.Text;' + "`n" + $fixture
 $source += "`nnamespace EtgMultiplayer { partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}`n"
 foreach ($wire in 'EtgMultiplayerProjectileWire.cs','EtgMultiplayerBossPartsWire.cs',
         'EtgMultiplayerBossActorVisualWire.cs','EtgMultiplayerBossPresentationLifetime.cs') {
     $source += "`n" + ((Parse (Product $wire)).Members.ToFullString() -join "`n")
 }
-Add-Type -TypeDefinition $source -CompilerOptions $symbols
+# Compile the assembled fixture in memory with strict C#5 and report all diagnostics.
+$parseOptions = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
+    [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+if (!$Baseline) { $parseOptions = $parseOptions.WithPreprocessorSymbols([string[]]@('CANDIDATE')) }
+$trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$parseOptions))
+$refs = [Microsoft.CodeAnalysis.MetadataReference[]]@(
+    [AppContext]::GetData('TRUSTED_PLATFORM_ASSEMBLIES').Split([IO.Path]::PathSeparator) |
+        ForEach-Object { [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile($_) }
+)
+$options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new(
+    [Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary).WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+$program = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create('BossAlive2097',$trees,$refs,$options)
+$stream = [IO.MemoryStream]::new()
+$result = $program.Emit($stream)
+if (!$result.Success) { throw (($result.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine) }
+$null = [Reflection.Assembly]::Load($stream.ToArray())
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run([bool]$Baseline, $childrenPublisher.Contains('in hostBossCandidates'))

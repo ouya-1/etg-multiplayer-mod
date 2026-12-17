@@ -12,7 +12,19 @@ namespace EtgMultiplayer
     {
         // 复制体补回原生表现初始化的计数（描边光 / 影子对象），进 diag 读数。
         private long replicaOutlinesRestored;
-        private long replicaShadowsRestored;
+        private sealed class ReplicaTimingState
+        {
+            internal long replicaShadowsRestored;
+            internal long replicaShadowHeightMatched;
+            internal long enemyBodyFrameInvalid;
+            internal int replicaVisOn, replicaVisOff, replicaRendererOff, replicaNoGeometry, replicaAlphaZero;
+            internal float enemyBodyDiagAt;
+            internal int enemyChildAnimQueued;
+            internal float enemyChildAnimPendingTimer;
+            internal long enemyChildAnimLogLines;
+        }
+
+        private readonly ReplicaTimingState replicaTimingState = new ReplicaTimingState();
         // 影子三路各自的有界计数器（2026-09-23 P0）：原生反射成功 / 反射拿不到方法 / 自建兜底成功 /
         // 兜底也建不出来（`ShadowPrefab` 为空）。三者之和 + 失败数 = 走过影子补建分支的复制体数，
         // 所以"影子为什么没有"永远能从这四个数里读出来，不必靠日志有没有出现。
@@ -22,7 +34,6 @@ namespace EtgMultiplayer
         // 主机也没有 ⇒ 这是**对齐**，不是失败（2026-09-23 全量扫荡后加的门禁，见 `RestoreReplicaNativeVisuals`）。
         private long replicaShadowSkippedNoHasShadow;
         // 复制体影子按原生 `AIActor.Start` 的三条收尾（AttachRenderer / HeightOffGround=-0.05 / ShadowParent）对齐的次数。
-        private long replicaShadowHeightMatched;
         // 复制体影子补了原生 `SetIsFlying(true, "innate flight")` 那 -0.3 世界 Y 位移的次数
         // （`PathableTiles & CellTypes.PIT` 的 prefab；v3 主线 B 的根因，见 `RestoreReplicaNativeVisuals`）。
         private long replicaShadowInnateFlight;
@@ -165,7 +176,7 @@ namespace EtgMultiplayer
                                 shadowSprite.transform.parent = actor.ShadowParent;
                                 shadowSprite.transform.localPosition = Vector3.zero;
                             }
-                            replicaShadowHeightMatched++;
+                            replicaTimingState.replicaShadowHeightMatched++;
                             // ④ **先天飞行的影子位移**（v3 主线 B 的根因，`decompiled/AIActor.cs:1019-1022`）：
                             //    原生 `AIActor.Start` 在同一个 `if (HasShadow)` 块之后还有
                             //      `if ((PathableTiles & CellTypes.PIT) == CellTypes.PIT) SetIsFlying(true, "innate flight");`
@@ -182,9 +193,9 @@ namespace EtgMultiplayer
                                 replicaShadowInnateFlight++;
                             }
                         }
-                        replicaShadowsRestored++;
-                        if (replicaShadowsRestored <= 3)
-                            LogBoth("replica blob shadow created for " + state.guid + " (total=" + replicaShadowsRestored
+                        replicaTimingState.replicaShadowsRestored++;
+                        if (replicaTimingState.replicaShadowsRestored <= 3)
+                            LogBoth("replica blob shadow created for " + state.guid + " (total=" + replicaTimingState.replicaShadowsRestored
                                 + " reflect=" + replicaShadowReflectionOk + " fallback=" + replicaShadowFallbackOk + ")");
                     }
                     else if (replicaShadowFallbackFailed + replicaShadowReflectionMissing <= 3)
@@ -363,28 +374,28 @@ namespace EtgMultiplayer
         // One replica's presentation state, read from the live objects (no shadow values).
         private void MeasureReplicaPresentation(tk2dBaseSprite spr, EnemyState st)
         {
-            if (spr == null || spr.renderer == null) { replicaNoGeometry++; return; }
+            if (spr == null || spr.renderer == null) { replicaTimingState.replicaNoGeometry++; return; }
             if (st.visible)
             {
-                if (spr.renderer.enabled) replicaVisOn++;
-                else replicaRendererOff++;
+                if (spr.renderer.enabled) replicaTimingState.replicaVisOn++;
+                else replicaTimingState.replicaRendererOff++;
                 if (spr.Collection == null || spr.Collection.spriteDefinitions == null
                     || spr.spriteId < 0 || spr.spriteId >= spr.Collection.spriteDefinitions.Length)
-                    replicaNoGeometry++;
-                else if (spr.color.a <= 0.001f) replicaAlphaZero++;
+                    replicaTimingState.replicaNoGeometry++;
+                else if (spr.color.a <= 0.001f) replicaTimingState.replicaAlphaZero++;
             }
             else
             {
-                replicaVisOff++;
+                replicaTimingState.replicaVisOff++;
             }
         }
 
         // Printed once per diag line, then zeroed so the numbers describe that window only.
         private string DescribeReplicaPresentation()
         {
-            string text = "rep=on" + replicaVisOn + "/off" + replicaVisOff + "/ren" + replicaRendererOff
-                + ":geo" + replicaNoGeometry + ":a0" + replicaAlphaZero;
-            replicaVisOn = replicaVisOff = replicaRendererOff = replicaNoGeometry = replicaAlphaZero = 0;
+            string text = "rep=on" + replicaTimingState.replicaVisOn + "/off" + replicaTimingState.replicaVisOff + "/ren" + replicaTimingState.replicaRendererOff
+                + ":geo" + replicaTimingState.replicaNoGeometry + ":a0" + replicaTimingState.replicaAlphaZero;
+            replicaTimingState.replicaVisOn = replicaTimingState.replicaVisOff = replicaTimingState.replicaRendererOff = replicaTimingState.replicaNoGeometry = replicaTimingState.replicaAlphaZero = 0;
             return text;
         }
 
@@ -395,14 +406,12 @@ namespace EtgMultiplayer
         // animation events (bullets, goop, sounds, drops).  Failures are
         // counted and reported at a bounded rate instead of being silently
         // swallowed into a long-lived broken visual.
-        private long enemyBodyFrameInvalid;
         // Replica presentation counters (why a materialized enemy can still be invisible).
         // "materialized" and "rendered" are different facts: the fixture's hosts-only
         // enemies exist on every client as replicas and are driven every tick, yet the
         // party reports an empty room.  These four numbers separate the cases without
         // guessing: the host said hidden, the renderer is off, the body has no geometry
         // (collection), or the sprite was left fully transparent.
-        private int replicaVisOn, replicaVisOff, replicaRendererOff, replicaNoGeometry, replicaAlphaZero;
         // P6-1：缓存命中/未命中与真正调用 `Reinitialize()` 的次数。改前 `replicaReinitializes` 每帧
         // 每副本各加一次（86 副本 ⇒ 每秒数千次）；改后只在碰撞态变化/首次施加时加。
         private long replicaAnimatorLookups, replicaReinitializes;
@@ -420,7 +429,6 @@ namespace EtgMultiplayer
         private const int ReplicaFrameDriftMax = 6;
         private const float ReplicaFrameNudgeSeconds = 0.5f;
         private long replicaFrameNudges, replicaAnimatorEnabled;
-        private float enemyBodyDiagAt;
 
         private void ApplyEnemyBodyFrame(int enemyId, EnemyState st, tk2dBaseSprite spr)
         {
@@ -630,14 +638,14 @@ namespace EtgMultiplayer
             } while (false);
             if (invalid)
             {
-                enemyBodyFrameInvalid++;
-                if (Time.unscaledTime - enemyBodyDiagAt > 2f
+                replicaTimingState.enemyBodyFrameInvalid++;
+                if (Time.unscaledTime - replicaTimingState.enemyBodyDiagAt > 2f
                     && st.actor != null
                     && enemyBodyDiagReported.Add(st.actor.GetInstanceID()))
                 {
-                    enemyBodyDiagAt = Time.unscaledTime;
+                    replicaTimingState.enemyBodyDiagAt = Time.unscaledTime;
                     LogBoth("Enemy body frame invalid: enemyId=" + enemyId + " clip=" + st.clipIndex
-                        + " frame=" + st.frameIndex + " (total=" + enemyBodyFrameInvalid + ")");
+                        + " frame=" + st.frameIndex + " (total=" + replicaTimingState.enemyBodyFrameInvalid + ")");
                 }
             }
         }
@@ -681,12 +689,10 @@ namespace EtgMultiplayer
             public float until;
         }
 
-        private int enemyChildAnimQueued;
-        private float enemyChildAnimPendingTimer;
         private long enemyChildAnimSentRecords, enemyChildAnimReceived, enemyChildAnimApplied;
         private long enemyChildAnimStaleSeq, enemyChildAnimUnknownPath, enemyChildAnimUnknownClip;
         private long enemyChildAnimMissingActor, enemyChildAnimResolveFailed, enemyChildAnimIndexMismatch;
-        private long enemyChildAnimRejected, enemyChildAnimLogLines;
+        private long enemyChildAnimRejected;
 
         private static uint EnemyChildAnimNowUtcMs()
         {
@@ -772,11 +778,11 @@ namespace EtgMultiplayer
         // 主机：只采样注册表里的 enemy，变化或心跳才排队；组包成功才记账（会话未开时下一帧重试）。
         private void TickEnemyChildAnim()
         {
-            if (hostEnemyChildAnimCandidates.Count == 0) { enemyChildAnimQueued = 0; return; }
+            if (hostEnemyChildAnimCandidates.Count == 0) { replicaTimingState.enemyChildAnimQueued = 0; return; }
             // 会话未开时单机不该为这一票的怪反复组包：没有接收方，广播必然失败，
             // 记账也不会前进（childAnimSentFrame 不动 → 每帧都“变化”）。直接跳过，
             // 会话一旦开始 childAnimPrimed 仍是 false，第一条变化记录会把当前相位补齐。
-            if (!sessionStarted) { enemyChildAnimQueued = 0; return; }
+            if (!sessionStarted) { replicaTimingState.enemyChildAnimQueued = 0; return; }
             int frame = Time.frameCount;
             foreach (KeyValuePair<int, EnemyState> kv in hostEnemyChildAnimCandidates)
             {
@@ -823,8 +829,8 @@ namespace EtgMultiplayer
                     || state.childAnimRot != rot || state.childAnimScale != scale;
                 bool heartbeat = frame - state.childAnimSentFrame >= EnemyChildAnimHeartbeatFrames;
                 if (!changed && !heartbeat) continue;
-                if (enemyChildAnimQueued >= EnemyChildAnimWire.MaxRecords) FlushEnemyChildAnimBatch();
-                EnemyChildAnimWire.Record record = GetEnemyChildAnimRecord(enemyChildAnimQueued);
+                if (replicaTimingState.enemyChildAnimQueued >= EnemyChildAnimWire.MaxRecords) FlushEnemyChildAnimBatch();
+                EnemyChildAnimWire.Record record = GetEnemyChildAnimRecord(replicaTimingState.enemyChildAnimQueued);
                 record.id = (ushort)kv.Key;
                 record.pathHash = state.childAnimPathHash;
                 record.clipHash = clipHash;
@@ -840,15 +846,15 @@ namespace EtgMultiplayer
                 record.scale = scale;
                 record.seq = state.childAnimSeq + 1u;
                 record.hostUtcMs = EnemyChildAnimNowUtcMs();
-                enemyChildAnimQueued++;
+                replicaTimingState.enemyChildAnimQueued++;
             }
             FlushEnemyChildAnimBatch();
         }
 
         private void FlushEnemyChildAnimBatch()
         {
-            int queued = enemyChildAnimQueued;
-            enemyChildAnimQueued = 0;
+            int queued = replicaTimingState.enemyChildAnimQueued;
+            replicaTimingState.enemyChildAnimQueued = 0;
             int start = 0;
             while (start < queued)
             {
@@ -955,9 +961,9 @@ namespace EtgMultiplayer
 
         private void TickPendingEnemyChildAnim(float dt)
         {
-            enemyChildAnimPendingTimer += dt;
-            if (enemyChildAnimPendingTimer < 0.5f) return;
-            enemyChildAnimPendingTimer = 0f;
+            replicaTimingState.enemyChildAnimPendingTimer += dt;
+            if (replicaTimingState.enemyChildAnimPendingTimer < 0.5f) return;
+            replicaTimingState.enemyChildAnimPendingTimer = 0f;
             if (enemyChildAnimPending.Count == 0) return;
             enemyChildAnimScratch.Clear();
             foreach (KeyValuePair<int, PendingEnemyChildAnim> kv in enemyChildAnimPending)
@@ -1072,12 +1078,12 @@ namespace EtgMultiplayer
 
         private void LogEnemyChildAnimClient(int id, EnemyState state)
         {
-            if (enemyChildAnimLogLines >= EnemyChildAnimLogCap) return;
+            if (replicaTimingState.enemyChildAnimLogLines >= EnemyChildAnimLogCap) return;
             float now = Time.unscaledTime;
             float last;
             if (enemyChildAnimLogAt.TryGetValue(id, out last) && now - last < EnemyChildAnimLogSeconds) return;
             enemyChildAnimLogAt[id] = now;
-            enemyChildAnimLogLines++;
+            replicaTimingState.enemyChildAnimLogLines++;
             LogBoth("ENEMY-CHILD-ANIM key=" + id
                 + " clip=" + state.childAnimClipHash.ToString("X8")
                 + " index=" + state.childAnimClipIndex
@@ -1091,12 +1097,12 @@ namespace EtgMultiplayer
         // 楼层/会话级清理：与 ResetEnemyHealthState 同一处调用（逐实体表按层重开）。
         private void ResetEnemyChildAnimState()
         {
-            enemyChildAnimQueued = 0;
+            replicaTimingState.enemyChildAnimQueued = 0;
             hostEnemyChildAnimCandidates.Clear();
             enemyChildAnimPending.Clear();
             enemyChildAnimScratch.Clear();
             enemyChildAnimLogAt.Clear();
-            enemyChildAnimPendingTimer = 0f;
+            replicaTimingState.enemyChildAnimPendingTimer = 0f;
         }
 
         private string DescribeEnemyChildAnim()
@@ -1112,7 +1118,7 @@ namespace EtgMultiplayer
                 + ":idx" + enemyChildAnimIndexMismatch
                 + ":rej" + enemyChildAnimRejected
                 + ":pend" + enemyChildAnimPending.Count
-                + ":log" + enemyChildAnimLogLines + "]";
+                + ":log" + replicaTimingState.enemyChildAnimLogLines + "]";
         }
     }
 }

@@ -2,6 +2,11 @@
 # C# 5 offline regression. Default: compile the current tree, including the real snapshot gate.
 # Optional cross-worktree diagnostic: model only R33B's one-line change, never edit src.
 param([switch]$SimulateR33B)
+function UnitPath($name) {
+    $found = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Recurse -Filter "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Missing/ambiguous: $name" }
+    $found[0].FullName
+}
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 function Plain($path) {
@@ -14,12 +19,14 @@ Plain $PSCommandPath
 $src=Join-Path $repo src
 Plain $src
 function Source($unit) {
-    $path=Join-Path $src "EtgMultiplayer$unit.cs"
+    $path=UnitPath $unit
     Plain $path
     $path
 }
 function Unit($unit) {
-    $text=[IO.File]::ReadAllText((Source $unit))
+    $text=if ($unit -eq 'Projectiles') {
+        & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
+    } else { [IO.File]::ReadAllText((Source $unit)) }
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) {throw "Parse failed: $unit"}
     $tree.GetRoot().Members[0]
@@ -68,13 +75,9 @@ namespace EtgMultiplayer {
 '@
         ((Unit ProjectileMotion).Members | Where-Object {$_.Identifier.ValueText -ceq 'ProjectileMotionHistory'}).ToString()
         'class Probe {'
-        Pick Projectiles @('ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
+        Pick Projectiles @('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
             'IsProjectileSampleNewer','ApplyProjectilePlayerCollision','RemoteProjectileExpirySeconds')
-        Pick ProjectileReflectionNative @('ClientReflectionPending','clientReflectionPending','clientReflectionReportSweepAt',
-            'clientReflectionNextTransaction','clientReflectionForwarded','clientReflectionApplied','clientReflectionReported',
-            'clientReflectionResultsSeen','clientReflectionGrantDelivery','clientReflectionGrantRejection','clientReflectionResultRejection',
-            'clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','clientReflectionPostRejectGraceUntil',
-            'ForwardClientReflectionRequest','ReflectionLeasePeer','HandleProjectileReflectionGrant','ApplyGrantedClientReflection',
+        Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','ClientReflectionPending','clientReflectionPending','clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','ForwardClientReflectionRequest','ReflectionLeasePeer','HandleProjectileReflectionGrant','ApplyGrantedClientReflection',
             'HandleProjectileReflectionResult','RememberClientReflectionResultTrace','ForgetClientReflectionReport',
             'PruneClientReflectionReports','RetireClientReflectionExecution','BeginClientReflectionPrediction',
             'BeginClientReflectionConvergence','TickClientReflectionPrediction','HasPendingClientReflectionFor',
@@ -110,14 +113,12 @@ namespace EtgMultiplayer {
         public static float Clamp(float v,float a,float b){return Math.Max(a,Math.Min(v,b));}
     }
     static class Time {public static float unscaledTime=1f,unscaledDeltaTime=0.016f;}
-    enum CoreDamageTypes {None}
-    class RemoteProjectileCollision {}
-    class RemoteProjectileExplosion {}
-    class tk2dSpriteAnimationClip {}
-    struct SourceSampleClock {}
+    internal enum CoreDamageTypes {None}
+    internal class tk2dSpriteAnimationClip {}
+    internal struct SourceSampleClock {}
     class GameActor {}
-    class Body {public Vector2 Velocity; public void Reinitialize(){}}
-    class Projectile {
+    internal class Body {public Vector2 Velocity; public void Reinitialize(){}}
+    internal class Projectile {
         public Body specRigidbody=new Body(); public Vector3 position;
         public Projectile transform {get{return this;}}
         public Projectile gameObject {get{return this;}}
@@ -158,6 +159,8 @@ namespace EtgMultiplayer {
     NativeReflectionCallerScope nativeReflectionCaller=new NativeReflectionCallerScope();
     class ReflectionTransportPeer {public bool ready=true; public int handle=1; public ProjectileReflectionMessageDelivery delivery;}
     readonly Dictionary<int,ReflectionTransportPeer> reflectionTransportPeers=new Dictionary<int,ReflectionTransportPeer>();
+    // Projected world tables remain local to each probe.
+    Probe projectilesState { get { return this; } }
     readonly Dictionary<uint,NetworkProjectile> remoteProjectiles=new Dictionary<uint,NetworkProjectile>(),
         pendingProjectiles=new Dictionary<uint,NetworkProjectile>();
     readonly Dictionary<Projectile,uint> remoteProjectileIds=new Dictionary<Projectile,uint>();
@@ -258,7 +261,7 @@ namespace EtgMultiplayer {
                 released,sent.ResultHash,TxnState.Executed,sent.Invocation,sent.StateBytes);
             var snap=ProjectileReflectionReplicaState.Create(grant.Lease,host.Holder,(uint)grant.Lease.Version,sent.StateBytes);
             if(!resultFirst)Apply(snap);
-            Check(HandleProjectileReflectionResult(peer,result) && clientReflectionConfirmed==(long)n,"result confirmed");
+            Check(HandleProjectileReflectionResult(peer,result) && nativeReflectionMetrics.clientReflectionConfirmed==(long)n,"result confirmed");
             if(interleave && n==1) {
                 // Another participant completes the next handoff before this client gets a snapshot.
                 var other=new ProjectileReflectionParticipant(2,Guid.NewGuid(),14);
@@ -272,7 +275,7 @@ namespace EtgMultiplayer {
             }
             if(resultFirst)Apply(snap);
             Check(world.reflectionPrediction.Phase==prediction.Phase && world.projectile.collidesWithPlayer,"retain visual phase and authority");
-            Check(health.calls==0 && clientReflectionPostRejectGraceUntil==0,"no rejection grace");
+            Check(health.calls==0 && nativeReflectionMetrics.clientReflectionPostRejectGraceUntil==0,"no rejection grace");
             Check(clientReflectionPending.Count==1 && clientReflectionPending[0].confirmed && clientReflectionPending[0].reportTracker
                 && clientReflectionPending[0].applied==null && clientReflectionPending[0].nextRequest==n,"retain confirmed delivery cursor");
             Check(!TickClientReflectionPrediction(world,world.projectile,Time.unscaledTime,0)
@@ -321,7 +324,7 @@ namespace EtgMultiplayer {
         }
     }
     static int Main() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
         new Probe().Rounds("result-first/flying",.25f,false,true);
         new Probe().Rounds("result-first/hitstop-boundary",.05f,true,true);
         new Probe().Rounds("snapshot-first/clamped",3f,false,false);

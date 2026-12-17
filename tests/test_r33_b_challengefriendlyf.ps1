@@ -1,6 +1,11 @@
 #requires -Version 7.0
 # Offline C# 5. Read prior C# fixture literals as text only; no other scripts are invoked.
 param([switch]$Baseline)
+function UnitPath($name) {
+    $found = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Recurse -Filter "EtgMultiplayer$name.cs")
+    if ($found.Count -ne 1) { throw "Missing/ambiguous: $name" }
+    $found[0].FullName
+}
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Plain($path) {
@@ -15,8 +20,9 @@ function Read($file) {
 }
 $cache = @{}
 function Source($name) {
+    if ($name -eq "Projectiles") { return (& (Join-Path $PSScriptRoot "../tools/extract_product_members.ps1") -Source (Join-Path $PSScriptRoot "../src") -Domain Projectiles) }
     if (!$cache.ContainsKey($name)) {
-        $file = "src/EtgMultiplayer$name.cs"
+        $file = [IO.Path]::GetRelativePath($root,(UnitPath $name)).Replace("\","/")
         if ($Baseline -and $name -in 'ChallengeFriendlyFire','ProjectileReflectionReplicas') {
             $env:GIT_NO_LAZY_FETCH = '1'
             $before = git --no-pager --no-optional-locks -c core.fsmonitor=false -C $root show --no-ext-diff --no-textconv "HEAD:$file"
@@ -52,7 +58,7 @@ function Compile($name,$source,[string[]]$units=@()) {
     $cs = Join-Path $scratch "$name.cs"
     $dll = Join-Path $scratch "$name.dll"
     $extra = foreach ($unit in $units) {
-        $path = Join-Path $root "src/EtgMultiplayer$unit.cs"
+        $path = UnitPath $unit
         Plain $path
         $path
     }
@@ -76,6 +82,7 @@ function Friendly {
     # Real shot receiver/lease, timeout, pool, Arm, contact and claim paths.
     $head = (Part $stub 'using System;' 'internal static class CompatShotShell') +
         (Part $stub 'public enum ChannelId' 'private static bool ProjectileMatches(')
+    $head = $head.Replace('private sealed class Peer','internal sealed class Peer')
     $head = $head -replace '(?m)^ +private void (ChallengeFriendlyFireVisualEnded|TickChallengeFriendlyFire|ClearChallengeFriendlyFire)\(.*$',''
     $head = $head.Replace('public class Collection {','public class Collection { public int GetInstanceID() { return GetHashCode(); }')
     $head = $head.Replace('public struct Vector2' + [char]10 + '    {',@'
@@ -104,7 +111,23 @@ public class SpeculativeRigidbody {
     public PixelCollider HitboxPixelCollider=new PixelCollider();
     public List<PixelCollider> PixelColliders=new List<PixelCollider> {new PixelCollider()};
 '@)
-    $head = $head.Replace('public bool SkipDistanceElapsedCheck,','public bool ImmuneToBlanks,ForcePlayerBlankable,SkipDistanceElapsedCheck,')
+    $head = $head.Replace('public class Projectile : Component',@'
+public class ProjectileData {
+    public float range,damping;
+    public bool UsesCustomAccelerationCurve;
+    public Curve AccelerationCurve;
+    public class Curve { public float Evaluate(float t){throw new InvalidOperationException("Unexpected curve");} }
+}
+public class Projectile : Component
+'@)
+    $head = $head.Replace('public bool SkipDistanceElapsedCheck,',@'
+    public ProjectileData baseData;
+    public bool ManualControl,IsBulletScript;
+    public object PreMoveModifiers,ModifyVelocity;
+    public enum ProjectileDestroyMode { Destroy }
+    public ProjectileDestroyMode DestroyMode;
+    public bool ImmuneToBlanks,ForcePlayerBlankable,SkipDistanceElapsedCheck,
+'@)
     $head = $head.Replace('public Gun CurrentGun;',@'
     public Gun CurrentGun;
     public int CurrentRoom=12;
@@ -117,7 +140,11 @@ public class SpeculativeRigidbody {
     $code = @(
         'using System.Text; using System.Runtime.InteropServices;'
         $head
-        Part (Source ProjectileNativeCapture) 'private static bool ProjectileMatches(' 'private void RegisterHostProjectile('
+        Pick ProjectileNativeCapture @('ProjectileMatches','RestoreProjectileRange')
+        Pick Projectiles 'ReplicaRangeOverride'
+        Pick CompatShadowGuns 'firedShotSources'
+        'EtgMultiplayerPlugin projectilesState { get { return this; } }'
+        'readonly Dictionary<Projectile,ReplicaRangeOverride> replicaRangeOverrides=new Dictionary<Projectile,ReplicaRangeOverride>();'
         Part $stub 'private static tk2dSprite CreateRocketSprite(' 'private SendResult TrySendTo('
         Part $stub 'private void LogBoth(' 'private static EtgMultiplayerPlugin SeparateClient('
         (Part (Source ModSendCoalesce) 'private readonly Dictionary<PeerHandle, Peer> pendingTransportRecovery' ';') + ';'
@@ -325,7 +352,7 @@ public class SpeculativeRigidbody {
             Require(PixelCollider.probes-start==Warm && bytes==0,"warm coverage/allocation");
         }
         public static int Run33() {
-            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"wire");
+            Require(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"wire");
             Case("timeout, wrap, client claim, no re-Arm",delegate{Resume(false,false);});
             Case("Arm first, repeated Arm, host contact",delegate{Resume(true,true);});
             Case("claims, consumed victim and pending settlement",Settlement);
@@ -343,7 +370,7 @@ public class SpeculativeRigidbody {
 }
 '@
     )
-    Compile Friendly $code @('PacketSlice','PlayerShotLease','PlayerShotProduction','ProjectileMotion','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
+    Compile Friendly $code @('PacketSlice','PlayerShotLease','PlayerShotProduction','ProjectileMotion','SourceClockDiagnosticsCore','ProjectileWire','CompatShotShellWire','AllocA1Pilot')
 }
 
 function Reflection {
@@ -352,7 +379,6 @@ function Reflection {
     $head = $head -replace '(?m)^ +(?:class ClientReflectionPending|bool HasPendingClientReflectionFor|void AbortClientReflectionPrediction|void TriggerClientReflectionRejectGrace|Projectile ReflectionProjectileOf|void ApplyProjectileVisual).*$', ''
     $head = $head.Replace('class NativeReflectionCallerScope {}','class NativeReflectionCallerScope { public bool clientDeferred=true,immediate=true; public NativeReflectionDeferredCall deferred=new NativeReflectionDeferredCall(); }')
     $head = $head.Replace('new object(), nativeReflectionCaller;', 'new object(); NativeReflectionCallerScope nativeReflectionCaller;')
-    $head = $head.Replace('nativeReflectionIndeterminate,clientReflectionApplied;', 'nativeReflectionIndeterminate;')
     $head = $head.Replace('class ReflectionTransportPeer {','class ReflectionTransportPeer { public Queue<ProjectileReflectionLease> grantRetries=new Queue<ProjectileReflectionLease>();')
     $head = $head.Replace('public void UpdateCollisionMask(){}','public bool IsReflectedBySword; public void UpdateCollisionMask(){}')
     $head = $head.Replace('public bool enabled=true;', 'public bool enabled=true; public void Reinitialize(){}')
@@ -387,7 +413,7 @@ function Reflection {
     $code = @(
         'using PeerHandle = System.Int32;'
         $head.Replace('/*MOTION*/',$motion.ToString())
-        Pick ProjectileReflectionNative @('NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
+        Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','NativeReflectionSnapshot','NativeReflectionCall','NativeReflectionQuarantine',
             'HostProjectileReflection','AdoptedReflectionResult','HostReflectionCurrent','HostReflectionObjectCurrent',
             'EnsureHostProjectileReflection','RetireHostProjectileReflection','ClearHostProjectileReflections',
             'SuspendNativeReflection','ResumeNativeReflection','NativeReflectionQuarantined','FindNativeReflectionQuarantine',
@@ -399,11 +425,7 @@ function Reflection {
             'MarkLeaseTopologyDirty','RememberClientReflectionProjection','RememberedClientReflectionProjection',
             'ForgetClientReflectionBirth','NativeReflectionSpawn','ProjectileReflectionSpawnPrefix',
             'ProjectileReflectionSpawnObserveFinalizer','ProjectileReflectionSpawnFinalizer',
-            'ClientReflectionPending','clientReflectionPending','clientReflectionReportSweepAt','clientReflectionNextTransaction',
-            'clientReflectionForwarded','clientReflectionApplied','clientReflectionReported','clientReflectionResultsSeen',
-            'clientReflectionGrantDelivery','clientReflectionGrantRejection','clientReflectionResultRejection',
-            'clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','hostReflectionGrantsSent',
-            'hostReflectionRequestStale','hostReflectionRequestForeignOwner','ForwardClientReflectionRequest','ReflectionLeasePeer',
+            'ClientReflectionPending','clientReflectionPending','clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','ForwardClientReflectionRequest','ReflectionLeasePeer',
             'HandleProjectileReflectionRequest','ReflectionProjectileOf','TrySendHostReflectionAborted',
             'TrySendPendingProjectileReflectionGrant','SendProjectileReflectionGrant','RetryHostProjectileReflectionGrants',
             'HandleProjectileReflectionGrant','ApplyGrantedClientReflection','RestoreGrantedClientReflection',
@@ -411,8 +433,8 @@ function Reflection {
             'AbortClientReflectionPrediction','HasPendingClientReflectionFor','TickClientReflectionPrediction',
             'SendProjectileReflectionResult','RememberClientReflectionResultTrace','HandleProjectileReflectionResult',
             'HandleInboundProjectileReflectionClient','HandleInboundProjectileReflectionAuthority','HandleProjectileReflectionReleased',
-            'BeginClientReflectionConvergence','TriggerClientReflectionRejectGrace','clientReflectionPostRejectGraceUntil')
-        Pick Projectiles @('ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
+            'BeginClientReflectionConvergence','TriggerClientReflectionRejectGrace')
+        Pick Projectiles @('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
             'IsProjectileSampleNewer','ApplyProjectilePlayerCollision','RemoteProjectileExpirySeconds')
         Pick ProjectileReflectionTransport @('ReleaseLeaseChannel','ReflectionTransportDue','ReflectionTransportInbound',
             'ReflectionTransportTickBudget','PeekProjectileReflectionMessage','ConsumeProjectileReflectionMessage',
@@ -453,10 +475,10 @@ function Reflection {
         s.reflectionPrediction.ExpectedLeaseVersion=request.ExpectedLease.Version;
         clientReflectionPending.Add(new ClientReflectionPending{projectile=p,id=9,request=request});
         Check(ApplyProjectileReflectionSnapshot(first,route) && s.reflectionPrediction.Predicting
-            && clientReflectionPending.Count==1 && clientReflectionPostRejectGraceUntil==0,"own +1 grant");
+            && clientReflectionPending.Count==1 && nativeReflectionMetrics.clientReflectionPostRejectGraceUntil==0,"own +1 grant");
         s.reflectionPrediction.Phase=ClientReflectionPredictionPhase.Flying;
         Check(ApplyProjectileReflectionSnapshot(second,route) && !s.reflectionPrediction.Active
-            && clientReflectionPending.Count==0 && clientReflectionPostRejectGraceUntil>Time.unscaledTime,
+            && clientReflectionPending.Count==0 && nativeReflectionMetrics.clientReflectionPostRejectGraceUntil>Time.unscaledTime,
             "true +2 supersession aborts and grants grace");
         s.reflectionPrediction.Phase=ClientReflectionPredictionPhase.Hitstop;
         Check(ApplyProjectileReflectionSnapshot(first,route) && s.reflectionPrediction.Predicting
@@ -483,20 +505,20 @@ function Reflection {
                 "delivery ordinal / lease "+round);
             Deliver(cp,hp);
             Check(Drain(hp)==1 && e.authority.Phase==ProjectileReflectionPhase.AwaitingApplication
-                && hostReflectionGrantsSent==round,"host accepts delivery "+round);
-            if(hostReflectionGrantsSent!=round) return;
+                && nativeReflectionMetrics.hostReflectionGrantsSent==round,"host accepts delivery "+round);
+            if(nativeReflectionMetrics.hostReflectionGrantsSent!=round) return;
             s.reflectionPrediction=new ClientReflectionPredictionState{Phase=ClientReflectionPredictionPhase.Flying,
                 ExpectedLeaseVersion=(ulong)round,PredictedPos=new Vector2(1,0),HitstopEndUnscaledTime=Time.unscaledTime};
             Deliver(hp,cp);
-            Check(c.Drain(cp)==1 && c.executes==round && c.clientReflectionReported==round
+            Check(c.Drain(cp)==1 && c.executes==round && c.nativeReflectionMetrics.clientReflectionReported==round
                 && s.reflectionPrediction.Phase==ClientReflectionPredictionPhase.Converging
                 && s.reflectionPrediction.ExpectedLeaseVersion==0 && s.reflectionPrediction.VisualOffset.sqrMagnitude>.0025f,
                 "grant execution enters convergence");
             Deliver(cp,hp);
             Check(Drain(hp)==1 && e.endpoint.CanSimulate && e.authority.Phase==ProjectileReflectionPhase.Stable
-                && hostReflectionResultsSent==round,"adopt and send Result");
+                && nativeReflectionMetrics.hostReflectionResultsSent==round,"adopt and send Result");
             Deliver(hp,cp);
-            Check(c.Drain(cp)==1 && c.clientReflectionConfirmed==round && c.clientReflectionPending.Count==1
+            Check(c.Drain(cp)==1 && c.nativeReflectionMetrics.clientReflectionConfirmed==round && c.clientReflectionPending.Count==1
                 && c.clientReflectionPending[0].confirmed && c.clientReflectionPending[0].nextRequest==(ulong)round,
                 "Result before Snapshot retains ordinal");
             var tracker=c.clientReflectionPending[0];
@@ -504,7 +526,7 @@ function Reflection {
             Deliver(hp,cp);
             Check(c.Drain(cp)==1 && c.reflectionSnapshotsApplied==round && s.reflectionLease.Lease.Version==(ulong)round+1
                 && s.reflectionPrediction.Phase==ClientReflectionPredictionPhase.Converging
-                && s.projectile.collidesWithPlayer && c.clientReflectionPostRejectGraceUntil==0
+                && s.projectile.collidesWithPlayer && c.nativeReflectionMetrics.clientReflectionPostRejectGraceUntil==0
                 && GameManager.Instance.PrimaryPlayer.healthHaver.calls==0,"successful snapshot must not reject");
             Check(c.clientReflectionPending.Count==1 && c.clientReflectionPending[0]==tracker,"tracker survived");
             if(round==1){first=s.reflection;c.Warm(s,cp);}
@@ -540,7 +562,7 @@ try {
     Friendly
     Reflection
     if ($failed) { throw "R33B failures=$failed" }
-    Write-Output 'R33B PASS failures=0 warm=8192 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'
+    Write-Output 'R33B PASS failures=0 warm=8192 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false'
 } finally {
     $env:TEMP,$env:TMP = $beforeTemp,$beforeTmp
     Plain $scratch

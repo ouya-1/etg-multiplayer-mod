@@ -1,4 +1,4 @@
-# R22A: .NET Framework C# 5 compiler; execute the compiled library in pwsh/CoreCLR.
+# R22A: Roslyn C# 5 with .NET Framework references; execute the compiled library in pwsh/CoreCLR.
 # Real Hello / HeartStorage / envelope / pickup wire and drop handlers. Stub Unity, transport and unrelated game systems.
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -8,9 +8,11 @@ function Plain([string]$file) {
 }
 for ($ancestor = [IO.DirectoryInfo]$root; $ancestor; $ancestor = $ancestor.Parent) { Plain $ancestor.FullName }
 Plain (Join-Path $root 'src')
+. (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
+$byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 $src = @{}
 function Source([string]$name) {
-    $path = Join-Path $root "src/EtgMultiplayer$name.cs"
+    $path = $byLeaf.get_Item("EtgMultiplayer$name.cs")
     Plain $path
     $src[$name] = [IO.File]::ReadAllText($path)
     return $path
@@ -83,7 +85,8 @@ $cs += Member HeartStorageDrops 'private static bool IsHeartStorageDrop('
 $cs += Part PickupState 'private const int MaxPickupStateBytes' 'private static readonly FieldInfo'
 $cs += Member PickupState 'private sealed class PickupState'
 $cs += Part PickupState 'private static int PickupStateEncodedSize(' '// Rebuilds a duct-taped volley'
-$cs += Part Pickups 'private const byte MsgPickupDrop =' 'private sealed class PickupOutcome'
+$cs += Part Pickups 'private const byte MsgPickupDrop =' 'private void RememberSharedKeyChimeClaim('
+$cs += Part Pickups 'private sealed class NetPickup' 'private sealed class PickupOutcome'
 $cs += Member Pickups 'private sealed class DropReceiptWindow'
 $cs += Part Pickups 'private readonly Dictionary<int, NetPickup> netPickupsById' 'private readonly Dictionary<int, byte[]> pendingPickupSpawns'
 $cs += Part Pickups '[System.Runtime.InteropServices.StructLayout(' 'public static void DirectPrefabGrantPrefix('
@@ -331,9 +334,9 @@ $cs += @'
             Check(old.sent.Length==17 && BitConverter.ToUInt32(old.sent,9)==1,"old deposit txn 1");
             h.HandleHeartDepositPacket(old.sent,p);
             byte[] oldAck=(byte[])h.sent.Clone();
-            Check(h.heartHalfHearts[1]==2 && h.heartDepositsApplied==1 && pickup.claimed,"deposit accepted");
+            Check(h.heartHalfHearts[1]==2 && h.heartStorageLocalState.heartDepositsApplied==1 && pickup.claimed,"deposit accepted");
             h.HandleHeartDepositPacket(old.sent,p);
-            Check(h.heartDepositsApplied==1 && h.heartRequestsDuplicate==1,"deposit replay");
+            Check(h.heartStorageLocalState.heartDepositsApplied==1 && h.heartStorageLocalState.heartRequestsDuplicate==1,"deposit replay");
             var c=Client(h,who); Peer again=Attach(h,c,b);
             Check(ReferenceEquals(p,again) && p.recoveryRequired && old.localOriginBinding!=p.originBinding,"same seat, new process");
             // Exercise the handlers as dispatched after recovery. The recovery journal/ready gate is not under test.
@@ -348,13 +351,13 @@ $cs += @'
             Check(c.heartWithdrawalDebt[1]==1 && HeartDispenser.CurrentHalfHeartsStored==1,"old ACK not settlement");
             h.currentEnvelopeBinding=old.localOriginBinding;
             h.HandleHeartDepositPacket(old.sent,p); h.HandleHeartWithdrawPacket(wd,p);
-            Check(h.heartHalfHearts[1]==2 && h.heartWithdrawsApplied==0,"stale origin");
+            Check(h.heartHalfHearts[1]==2 && h.heartStorageLocalState.heartWithdrawsApplied==0,"stale origin");
             var pending=Ground(c,1);
             int sent=h.sends;
             Drop(h,c);
             Check(h.createdDrops==0 && h.sends==sent,"drop before debit waits");
             h.HandleHeartWithdrawPacket(wd,p);
-            Check(h.heartWithdrawsApplied==1 && h.heartHalfHearts[1]==1,"process-specific debit");
+            Check(h.heartStorageLocalState.heartWithdrawsApplied==1 && h.heartHalfHearts[1]==1,"process-specific debit");
             Check(h.sent.Length==18 && BitConverter.ToUInt32(h.sent,14)==1 && h.sendBinding==c.localOriginBinding
                 && BitConverter.ToUInt32(h.statePacket,14)==0,"bound 18B ACK / state-only broadcast");
             uint firstBinding=c.localOriginBinding;
@@ -364,7 +367,7 @@ $cs += @'
             Receive(c,firstAck,firstBinding);
             Check(c.heartWithdrawalDebt[1]==1,"retired ACK ignored");
             h.HandleHeartWithdrawPacket(wd,p);
-            Check(h.heartWithdrawsApplied==1 && h.sendBinding==c.localOriginBinding,"same process replay after rebind");
+            Check(h.heartStorageLocalState.heartWithdrawsApplied==1 && h.sendBinding==c.localOriginBinding,"same process replay after rebind");
             Receive(c,h.sent,h.sendBinding); Receive(c,h.sent,h.sendBinding);
             Check(c.heartWithdrawalDebt[1]==0 && HeartDispenser.CurrentHalfHeartsStored==1,"ACK exactly once");
             Drop(h,c);
@@ -396,7 +399,7 @@ $cs += @'
             Ground(next,1); sent=h.sends; Drop(h,next);
             Check(h.sends==sent && h.createdDrops==1,"old operation/receipt cannot pay new process");
             h.HandleHeartWithdrawPacket(request,p);
-            Check(h.heartHalfHearts[1]==0 && h.heartWithdrawsApplied==2,"reused transaction charged");
+            Check(h.heartHalfHearts[1]==0 && h.heartStorageLocalState.heartWithdrawsApplied==2,"reused transaction charged");
             next.currentEnvelopeBinding=c.localOriginBinding; next.HandlePickupDropAck(receipt);
             Check(next.pendingDrops.Count==1,"old process drop receipt ignored");
             h.throwAfterTrack=true;
@@ -407,12 +410,12 @@ $cs += @'
             Check(threw && h.createdDrops==2 && BitConverter.ToInt32(h.sent,12)!=net,"post-track exception, no double spawn");
             Attach(h,c,b);
             h.HandleHeartWithdrawPacket(wd,p);
-            Check(h.heartWithdrawsApplied==2 && h.heartWithdrawsRejected==0,"returning process retains its own decision");
+            Check(h.heartStorageLocalState.heartWithdrawsApplied==2 && h.heartStorageLocalState.heartWithdrawsRejected==0,"returning process retains its own decision");
             var empty=Client(h,who); Attach(h,empty,Guid.NewGuid());
             empty.RequestHeartWithdraw(); h.HandleHeartWithdrawPacket(empty.sent,p);
             Receive(empty,h.sent,h.sendBinding);
             Ground(empty,1); Drop(h,empty); empty.HandlePickupDropAck(h.sent);
-            Check(h.heartWithdrawsRejected==1 && empty.heartWithdrawalDebt[1]==0 && empty.destroyed==1
+            Check(h.heartStorageLocalState.heartWithdrawsRejected==1 && empty.heartWithdrawalDebt[1]==0 && empty.destroyed==1
                 && empty.pendingDrops.Count==0 && h.createdDrops==2,"refusal cannot grant local heart");
             h.ResetHeartStorageSlot(1);
             Check(h.heartTransactions[1]==null && h.heartHalfHearts[1]==0,"slot release");
@@ -449,7 +452,7 @@ $cs += @'
             var h=Host(); var c=Client(h,Guid.NewGuid()); Peer peer=Attach(h,c,Guid.NewGuid());
             h.CreditHostHeartStorage(1,2); Publish(h,c); Use(c);
             h.HandleHeartWithdrawPacket(c.sent,peer);
-            Check(h.heartHalfHearts[1]==1 && h.heartWithdrawsApplied==1,"host 2 to 1");
+            Check(h.heartHalfHearts[1]==1 && h.heartStorageLocalState.heartWithdrawsApplied==1,"host 2 to 1");
             var ack=(byte[])h.sent.Clone();
             float start=Time.unscaledTime;
             for(int i=1;i<=12;i++) {
@@ -461,7 +464,7 @@ $cs += @'
                 Time.unscaledTime=start+5.25f+i*4f;
                 c.TickHeartStorage(.1f); h.HandleHeartWithdrawPacket(c.sent,peer); Publish(h,c);
             }
-            Check(c.sends==15 && c.heartColdCount==1 && c.heartRequestExpired==1,"two cold ACKs dropped");
+            Check(c.sends==15 && c.heartStorageLocalState.heartColdCount==1 && c.heartStorageLocalState.heartRequestExpired==1,"two cold ACKs dropped");
             var full=h.statePacket;
             for(int i=0;i<5000;i++) Receive(c,full,h.localOriginBinding);
             Check(c.sends==15 && c.heartWithdrawalDebt[1]==1,"full flood not an ACK or resend trigger");
@@ -477,14 +480,14 @@ $cs += @'
             for(int i=0;i<N;i++) Retry(h,c,peer,full);
             long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
             Check(allocated==0,"warm allocated="+allocated);
-            Check(c.sends==sent+N && h.heartWithdrawsApplied==1 && h.heartHalfHearts[1]==1
+            Check(c.sends==sent+N && h.heartStorageLocalState.heartWithdrawsApplied==1 && h.heartHalfHearts[1]==1
                 && h.heartTransactions[1][peer.processIdentity].Count==1 && c.pendingHeartRequests.Count==1,
                 "bounded replay, no second debit");
             Receive(c,W.BuildStorageSlot(255,10,2,1,1),c.localOriginBinding);
             Receive(c,W.BuildStorageSlot(255,10,1,1,2),c.localOriginBinding);
             Check(c.heartWithdrawalDebt[1]==1,"foreign slot or txn");
             Receive(c,ack,c.localOriginBinding); Receive(c,ack,c.localOriginBinding);
-            Check(c.heartWithdrawalDebt[1]==0 && c.pendingHeartRequests.Count==0 && c.heartColdCount==0
+            Check(c.heartWithdrawalDebt[1]==0 && c.pendingHeartRequests.Count==0 && c.heartStorageLocalState.heartColdCount==0
                 && HeartDispenser.CurrentHalfHeartsStored==1 && c.heartSlotRevisions[1]==10,"late stale-rev ACK settles only debt");
             Time.unscaledTime+=100; c.TickHeartStorage(0);
             Check(c.sends==sent+N,"no retry after settlement");
@@ -501,9 +504,9 @@ $cs += @'
             for(int i=0;i<255;i++) Use(c);
             c.RequestHeartWithdraw();
             Check(c.pendingHeartRequests.Count==255 && c.heartWithdrawalDebt[1]==255
-                && c.heartLastNativeWithdrawTxn==0 && c.heartRequestCounter==255,"255 cap");
+                && c.heartLastNativeWithdrawTxn==0 && c.heartStorageLocalState.heartRequestCounter==255,"255 cap");
             c.HasManualPeer=false; Time.unscaledTime+=6; c.TickHeartStorage(0);
-            Check(c.heartColdCount==255 && c.sends==255,"cold while disconnected");
+            Check(c.heartStorageLocalState.heartColdCount==255 && c.sends==255,"cold while disconnected");
             c.HasManualPeer=true;
             var seen=new HashSet<uint>();
             c.onSend=delegate {seen.Add(BitConverter.ToUInt32(c.sent,8));};
@@ -518,11 +521,11 @@ $cs += @'
                 c.HandleHeartStoragePacket(W.BuildStorageSlot(255,5,1,0,txn));
             };
             Time.unscaledTime+=5; c.TickHeartStorage(0); c.onSend=null;
-            Check(c.heartColdCount==251 && c.pendingHeartRequests.Count==251 && c.heartWithdrawalDebt[1]==251,"synchronous ACK removal");
+            Check(c.heartStorageLocalState.heartColdCount==251 && c.pendingHeartRequests.Count==251 && c.heartWithdrawalDebt[1]==251,"synchronous ACK removal");
             c.ResetHeartStorageFloor(); h.ResetHeartStorageFloor();
             int previous=c.sends; Time.unscaledTime+=10; c.TickHeartStorage(0);
             Check(c.sends==previous && c.pendingHeartRequests.Count==0 && c.heartWithdrawalDebt[1]==0
-                && c.heartColdCount==0 && h.heartTransactions[1]==null && HeartDispenser.CurrentHalfHeartsStored==0,"floor reset");
+                && c.heartStorageLocalState.heartColdCount==0 && h.heartTransactions[1]==null && HeartDispenser.CurrentHalfHeartsStored==0,"floor reset");
             c.ResetHeartStorageSession();
             Check(c.NextHeartTxn()==1,"new session");
             c.RequestHeartWithdraw();
@@ -532,7 +535,7 @@ $cs += @'
             c.netPickupsByObject[7]=new NetPickup {netId=8};
             c.RequestHeartDeposit(item,null);
             Time.unscaledTime+=6; c.TickHeartStorage(0);
-            Check(c.pendingHeartRequests.Count==0 && c.heartColdCount==0,"deposits still expire");
+            Check(c.pendingHeartRequests.Count==0 && c.heartStorageLocalState.heartColdCount==0,"deposits still expire");
         }
         public static string Run() {
             Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
@@ -544,27 +547,4 @@ $cs += @'
 }
 '@
 
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
-$scratch = Join-Path $root ('.r22a-' + [Guid]::NewGuid().ToString('N'))
-$code = Join-Path $scratch 'Probe.cs'
-$dll = Join-Path $scratch 'Probe.dll'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $scratch
-try {
-    Plain $scratch
-    $env:TEMP=$env:TMP=$scratch
-    [IO.File]::WriteAllText($code,$cs,[Text.UTF8Encoding]::new($true))
-    & $csc /nologo /noconfig /target:library /langversion:5 /optimize+ /warn:0 /r:System.dll /r:System.Core.dll "/out:$dll" $files $code
-    if ($LASTEXITCODE -ne 0) { throw "csc failed $LASTEXITCODE" }
-    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
-    $probe = $assembly.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)
-    $probe::Run()
-} finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    Plain $scratch
-    foreach ($path in $dll,$code) {
-        if (Test-Path -LiteralPath $path) { Plain $path; [IO.File]::Delete($path) }
-    }
-    [IO.Directory]::Delete($scratch,$false)
-}
+Invoke-H2Fixture R22A $cs $files -Library

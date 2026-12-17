@@ -1,5 +1,5 @@
 #requires -Version 7
-# Framework C# 5, offline. Production VFX, wire, envelope, sender gate and selected world routes.
+# CoreCLR C# 5, offline. Production VFX, wire, envelope, sender gate and selected world routes.
 # Harmony, game objects, time and transport endpoint are test doubles. No socket or game process.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -11,8 +11,15 @@ function Plain($path) {
 }
 Plain $PSCommandPath
 Plain "$repo/src"
+. (Join-Path $repo 'tools/test_input_index.ps1')
+$script:fixtureSources=@(Get-EtgmSourceFile "$repo/src")
+function FixtureSource([string]$leaf) {
+    $hits=@($script:fixtureSources|Where-Object Name -ceq $leaf)
+    if($hits.Count -ne 1){throw "Expected one source: $leaf; found $($hits.Count)"}
+    $hits[0].FullName
+}
 function ReadSource($name) {
-    $path = "$repo/src/EtgMultiplayer$name.cs"
+    $path = FixtureSource "EtgMultiplayer$name.cs"
     Plain $path
     [IO.File]::ReadAllText($path)
 }
@@ -45,7 +52,7 @@ if ($throughEffects.Count -ne 1) { throw 'Missing or duplicate effects dispatch'
 $wires = New-TestInputIndex -SourceFiles @(foreach ($file in 'EtgMultiplayerAuthoredAudioDelivery',
     'EtgMultiplayerCrestOfferingWire','CoopSignalState','EtgMultiplayerAuthoredAudioPlayerImpactWire',
     'EtgMultiplayerConsumablePickupVfxWire','EtgMultiplayerCompatAttachedVfx','EtgMultiplayerCoopPastDuelWire',
-    'EtgMultiplayerCompatWorldPointVfx','EtgMultiplayerCompatExploderVfx') { "$repo/src/$file.cs" })
+    'EtgMultiplayerCompatWorldPointVfx','EtgMultiplayerCompatExploderVfx') { FixtureSource "$file.cs" })
 $members = @(
     Member (ReadSource Blanks) 'private Peer FindPeerBySlot('
     Member (ReadSource PlayerShotLease) 'private Peer PlayerShotPeer('
@@ -72,9 +79,9 @@ $inputs = @(
     foreach ($name in 'Protocol','Transport','ReliableStream','PacketSlice','DoorLockWire','SharedKeysCore','DifficultyRules',
         'ProjectileWire','PlayerBurnBurst','PlayerBurnBurstWire',
         'PlayerItemPoof','PlayerItemPoofWire','PlayerDownwellAfterImage','PlayerDownwellAfterImageWire') {
-        "$repo/src/EtgMultiplayer$name.cs"
+        FixtureSource "EtgMultiplayer$name.cs"
     }
-    "$repo/src/PlayerDownwellAfterImageVisual.cs"
+    FixtureSource "PlayerDownwellAfterImageVisual.cs"
     foreach ($name in 'PlayerBurnBurst','PlayerItemPoof','PlayerDownwellAfterImage') {
         "$PSScriptRoot/$($name)WireTests.cs"
     }
@@ -298,7 +305,7 @@ public partial class EtgMultiplayerPlugin {
         int burst=GlobalSparksDoer.calls,poof=SpawnManager.calls;
         HandleClientWorldPacket(Burst(2,42),p.handle);
         HandleClientWorldPacket(Burst(2,41,42,41),p.handle);
-        Check(playerBurnBurstReplayed==2&&playerBurnBurstDuplicate==2&&playerBurnBurstQueue.Count==2,"burst host 42/41");
+        Check(playerBurnBurstDisplayState.playerBurnBurstReplayed==2&&playerBurnBurstDisplayState.playerBurnBurstDuplicate==2&&playerBurnBurstQueue.Count==2,"burst host 42/41");
         TickPlayerBurnBurst();
         Check(sent.Count==4&&playerBurnBurstQueue.Count==0,"both bursts to both recipients");
         int seen1=0,seen3=0;
@@ -308,17 +315,17 @@ public partial class EtgMultiplayerPlugin {
             if(targets[i]==11)seen1++;
             if(targets[i]==13){seen3++;client.HandlePlayerBurnBurst(data);client.HandlePlayerBurnBurst(data);}
         }
-        Check(seen1==2&&seen3==2&&client.playerBurnBurstReplayed==2&&GlobalSparksDoer.calls-burst==4,"burst fanout/replay");
+        Check(seen1==2&&seen3==2&&client.playerBurnBurstDisplayState.playerBurnBurstReplayed==2&&GlobalSparksDoer.calls-burst==4,"burst fanout/replay");
         sent.Clear();targets.Clear();
         HandleClientWorldPacket(Poof(2,42),p.handle);
         HandleClientWorldPacket(Poof(2,41,41,42),p.handle);
-        Check(playerItemPoofReplayed==2&&playerItemPoofDuplicate==2&&sent.Count==4,"poof host 42/41");
+        Check(playerItemPoofDisplayState.playerItemPoofReplayed==2&&playerItemPoofDisplayState.playerItemPoofDuplicate==2&&sent.Count==4,"poof host 42/41");
         for(int i=0;i<sent.Count;i++){
             byte[] data=client.Inner(sent[i],A);
             Check(P.Validate(data,255)&&data[6]==2&&(targets[i]==11||targets[i]==13),"poof fanout");
             if(targets[i]==13)client.HandlePlayerItemPoof(data);
         }
-        Check(client.playerItemPoofReplayed==2&&client.playerItemPoofDuplicate==2&&SpawnManager.calls-poof==4,"poof receive");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==2&&client.playerItemPoofDisplayState.playerItemPoofDuplicate==2&&SpawnManager.calls-poof==4,"poof receive");
         HandleClientWorldPacket(Poof(2,100),p.handle);
         byte[] delayed=sent[sent.Count-1];
         client.playerItemPoofSeen.Remove(2);client.remotePlayers.Remove(2);
@@ -329,9 +336,9 @@ public partial class EtgMultiplayerPlugin {
         Check(!client.playerItemPoofSeen.ContainsKey(2),"stale after slot reset");
         sent.Clear();targets.Clear();
         HandleClientWorldPacket(Poof(2,100),p.handle);HandleClientWorldPacket(Burst(2,110),p.handle);
-        Check(sent.Count==0&&p.lastRx==5&&playerBurnBurstQueue.Count==0&&playerItemPoofReplayed==3,"stale before liveness");
+        Check(sent.Count==0&&p.lastRx==5&&playerBurnBurstQueue.Count==0&&playerItemPoofDisplayState.playerItemPoofReplayed==3,"stale before liveness");
         HandlePlayerItemPoofUplink(Poof(2,101),p);
-        Check(sent.Count==0&&playerItemPoofRejected==1,"direct stale binding");
+        Check(sent.Count==0&&playerItemPoofDisplayState.playerItemPoofRejected==1,"direct stale binding");
         currentEnvelopeBinding=Z;
         HandleClientWorldPacket(Poof(1,10,11),p.handle);
         HandleClientWorldPacket(Burst(1,10,11),p.handle);
@@ -341,25 +348,25 @@ public partial class EtgMultiplayerPlugin {
         Check(sent.Count==0,"recovery still gates events");
         p.lastRx=4;
         HandleClientWorldPacket(Poof(2,1),p.handle);
-        Check(p.lastRx==0&&playerItemPoofReplayed==4&&sent.Count==2,"binding change without host clear");
+        Check(p.lastRx==0&&playerItemPoofDisplayState.playerItemPoofReplayed==4&&sent.Count==2,"binding change without host clear");
         byte[] fresh=sent[0];
         client.HandlePlayerItemPoof(client.Inner(fresh,Z));
         client.HandlePlayerItemPoof(client.Inner(delayed,A));
         client.HandlePlayerItemPoof(client.Inner(fresh,Z));
-        Check(client.playerItemPoofReplayed==3&&client.playerItemPoofSeen[2].Latest==1,"late 100 cannot suppress 1 or reopen duplicate");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==3&&client.playerItemPoofSeen[2].Latest==1,"late 100 cannot suppress 1 or reopen duplicate");
         owner.originBinding=A;client.currentEnvelopeBinding=A;
         client.HandlePlayerItemPoof(Poof(2,1));client.HandlePlayerBurnBurst(Burst(2,1));
-        Check(client.playerItemPoofReplayed==4&&client.playerBurnBurstReplayed==3,"independent event families");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==4&&client.playerBurnBurstDisplayState.playerBurnBurstReplayed==3,"independent event families");
         owner.originBinding=Z;client.currentEnvelopeBinding=Z;
         client.HandlePlayerItemPoof(Poof(2,1));client.HandlePlayerBurnBurst(Burst(2,1));
-        Check(client.playerItemPoofReplayed==5&&client.playerBurnBurstReplayed==4,"rebind with no local clear");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==5&&client.playerBurnBurstDisplayState.playerBurnBurstReplayed==4,"rebind with no local clear");
         client.Add(1,Z);client.HandlePlayerItemPoof(Poof(1,1));client.HandlePlayerBurnBurst(Burst(1,1));
         client.HandlePlayerItemPoof(Poof(3,1));client.HandlePlayerBurnBurst(Burst(3,1));
-        Check(client.playerItemPoofReplayed==6&&client.playerBurnBurstReplayed==5
-            &&client.playerItemPoofOwnSlot==1&&client.playerBurnBurstOwnSlot==1,"slot and self");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==6&&client.playerBurnBurstDisplayState.playerBurnBurstReplayed==5
+            &&client.playerItemPoofDisplayState.playerItemPoofOwnSlot==1&&client.playerBurnBurstDisplayState.playerBurnBurstOwnSlot==1,"slot and self");
         currentEnvelopeBinding=0;p.originBinding=0;p.lastRx=2;owner.originBinding=0;client.currentEnvelopeBinding=0;
         client.HandlePlayerItemPoof(Poof(2,2));HandleClientWorldPacket(Poof(2,2),p.handle);
-        Check(client.playerItemPoofReplayed==6&&p.lastRx==2&&sent.Count==2,"zero origin");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==6&&p.lastRx==2&&sent.Count==2,"zero origin");
         p.originBinding=Z;currentEnvelopeBinding=Z;
         byte[] malformed=Poof(2,2);malformed[17]=1;HandlePlayerItemPoofUplink(malformed,p);
         Check(sent.Count==2,"malformed");
@@ -375,11 +382,11 @@ public partial class EtgMultiplayerPlugin {
         sent.Clear();targets.Clear();
         playerItemPoofQueue.Enqueue(new P.Record{itemId=436,field="BlinkpoofVfx",eventSeq=1});
         TickPlayerItemPoof();client.Add(0,Host);client.HandlePlayerItemPoof(client.Inner(sent[0],Host));
-        Check(client.playerItemPoofReplayed==7,"local host still uses host binding");
+        Check(client.playerItemPoofDisplayState.playerItemPoofReplayed==7,"local host still uses host binding");
         client.localBinding=90;
         client.playerItemPoofQueue.Enqueue(new P.Record{itemId=436,field="BlinkpoofVfx",eventSeq=1});
         client.TickPlayerItemPoof();HandleClientWorldPacket(Inner(client.sent[0],90),FindPeerBySlot(3).handle);
-        Check(playerItemPoofReplayed==5,"local uplink binding");
+        Check(playerItemPoofDisplayState.playerItemPoofReplayed==5,"local uplink binding");
         currentEnvelopeBinding=Z;sent.Clear();targets.Clear();
         gunSoulReset=new Reset();byte[] deferred=Poof(2,3);
         HandleClientWorldPacket(deferred,p.handle);deferred[6]=3;TickPlayerItemPoof();
@@ -400,12 +407,12 @@ public partial class EtgMultiplayerPlugin {
         IsClient=true;hosting=false;mySlot=3;Add(2,A);
         uint[] ids={100,37,36,37,101,100,38,37,165,164,102,101,0x800000A5u,166};
         HandlePlayerBurnBurst(Burst(2,ids));HandlePlayerItemPoof(Poof(2,ids));
-        Check(playerBurnBurstReplayed==8&&playerItemPoofReplayed==8&&playerItemPoofDuplicate==6
-            &&playerBurnBurstDuplicate==6,"63/64, large jump, half-range");
+        Check(playerBurnBurstDisplayState.playerBurnBurstReplayed==8&&playerItemPoofDisplayState.playerItemPoofReplayed==8&&playerItemPoofDisplayState.playerItemPoofDuplicate==6
+            &&playerBurnBurstDisplayState.playerBurnBurstDuplicate==6,"63/64, large jump, half-range");
         ClearPlayerBurnBurstSlot(2);playerItemPoofSeen.Remove(2);
         ids=new uint[]{uint.MaxValue-1,1,uint.MaxValue,1,2,uint.MaxValue-1,3};
         HandlePlayerBurnBurst(Burst(2,ids));HandlePlayerItemPoof(Poof(2,ids));
-        Check(playerBurnBurstReplayed==13&&playerItemPoofReplayed==13,"wrap and delayed max");
+        Check(playerBurnBurstDisplayState.playerBurnBurstReplayed==13&&playerItemPoofDisplayState.playerItemPoofReplayed==13,"wrap and delayed max");
         ClearPlayerBurnBurst();playerItemPoofSeen.Clear();
         var oracle=new HashSet<uint>();var rng=new Random(14);
         uint top=uint.MaxValue-128;long accepted=0;
@@ -417,7 +424,7 @@ public partial class EtgMultiplayerPlugin {
             if(d>-64&&oracle.Add(v))accepted++;
             b[0].eventId=q[0].eventSeq=v;
             PlayerBurnBurstReplay(b,2,A);PlayerItemPoofReplay(q,2,A);
-            Check(playerBurnBurstReplayed==13+accepted&&playerItemPoofReplayed==13+accepted,"random window oracle");
+            Check(playerBurnBurstDisplayState.playerBurnBurstReplayed==13+accepted&&playerItemPoofDisplayState.playerItemPoofReplayed==13+accepted,"random window oracle");
         }
         Console.WriteLine("window PASS 63/64, rollover, oracle={0} accepted={1}",N,accepted);
     }
@@ -518,8 +525,8 @@ public partial class EtgMultiplayerPlugin {
             b[1].eventId=q[1].eventSeq=seq-1;b[2].eventId=q[2].eventSeq=seq;
             client.PlayerBurnBurstReplay(b,2,A);client.PlayerItemPoofReplay(q,2,A);
         });
-        Check(client.playerBurnBurstReplayed==seq&&client.playerItemPoofReplayed==seq&&client.playerBurnBurstDuplicate==seq/2
-            &&client.playerItemPoofDuplicate==seq/2&&client.playerItemPoofReplayFailures==0&&client.playerBurnBurstReplayFailures==0,"measured replay counts");
+        Check(client.playerBurnBurstDisplayState.playerBurnBurstReplayed==seq&&client.playerItemPoofDisplayState.playerItemPoofReplayed==seq&&client.playerBurnBurstDisplayState.playerBurnBurstDuplicate==seq/2
+            &&client.playerItemPoofDisplayState.playerItemPoofDuplicate==seq/2&&client.playerItemPoofDisplayState.playerItemPoofReplayFailures==0&&client.playerBurnBurstDisplayState.playerBurnBurstReplayFailures==0,"measured replay counts");
         Peer p=Add(2,A);Add(3,99);byte[] data=Poof(2,2,1);
         counting=true;
         Measure("world gate + original-binding envelope relay",delegate{
@@ -540,26 +547,5 @@ public partial class EtgMultiplayerPlugin {
     }
 }}
 '@
-$fw = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
-$run = Join-Path $PSScriptRoot ('.r14b-' + [Guid]::NewGuid().ToString('N'))
-$cs = Join-Path $run 'R14B.cs'
-$exe = Join-Path $run 'R14B.exe'
-$oldTemp,$oldTmp = $env:TEMP,$env:TMP
-$null = New-Item -ItemType Directory -Path $run
-try {
-    Plain $run
-    $env:TEMP = $env:TMP = $run
-    [IO.File]::WriteAllText($cs, $fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine)))
-    & "$fw/csc.exe" /nologo /noconfig /target:exe /main:EtgMultiplayer.EtgMultiplayerPlugin /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @inputs
-    if ($LASTEXITCODE) { throw "Framework C# 5 compile failed ($LASTEXITCODE)" }
-    Plain $exe
-    & $exe
-    if ($LASTEXITCODE) { throw "R14B failed ($LASTEXITCODE)" }
-} finally {
-    $env:TEMP,$env:TMP = $oldTemp,$oldTmp
-    Plain $run
-    foreach ($path in $cs,$exe) {
-        if (Test-Path -LiteralPath $path) { Plain $path; [IO.File]::Delete($path) }
-    }
-    [IO.Directory]::Delete($run,$false)
-}
+. (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
+Invoke-P2Fixture ($fixture.Replace('__MEMBERS__',($members -join [Environment]::NewLine))) $inputs 'EtgMultiplayer.EtgMultiplayerPlugin'

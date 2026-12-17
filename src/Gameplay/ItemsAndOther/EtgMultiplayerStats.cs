@@ -46,23 +46,19 @@ namespace EtgMultiplayer
             public float statsSendTimer;
             public float statsSnapshotTimer;
             public float statsDiagTimer;
+            public float statsDiagRepeatAt;
+            public int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
+            public long statsDiagFaults, statsDiagMeterFaults;
             public bool statsDirty;
             public bool statsBaselineSent;
             public bool hasStatsSnapshot;
             public uint statsSnapshotRevision;
-            public long statsReportsSent, statsSendSkipped, statsDedupSkipped, statsAccepted;
-            public long playerStatsSnapshotsSent, statsSnapshotsApplied;
-            public long statsCollected;
+            public long statsReportsSent, statsSendSkipped, statsDedupSkipped, statsAccepted, statsRejected;
+            public long statsSlotMismatch, playerStatsSnapshotsSent, statsSnapshotRejected, statsSnapshotsApplied;
+            public long statsSelfDrift, statsCollected, statsCollectFailed, statsNonFinite, statsResendsQueued;
         }
         private readonly StatsLocalState statsLocalState = new StatsLocalState();
         private readonly Dictionary<int, Peer> statsReportOwners = new Dictionary<int, Peer>();
-
-        private float statsDiagRepeatAt;
-        private int statsDiagRevision, statsDiagMeterRevision, statsDiagStealthSlots;
-        private long statsDiagFaults, statsDiagMeterFaults;
-        private long statsRejected;
-        private long statsSlotMismatch, statsSnapshotRejected;
-        private long statsSelfDrift, statsCollectFailed, statsNonFinite, statsResendsQueued;
 
         // 本端"自己那一槽"：主机是 0，客户端是 mySlot。
         private int LocalStatsSlot()
@@ -87,7 +83,7 @@ namespace EtgMultiplayer
                 GameManager gm = GameManager.Instance;
                 PlayerController player = gm == null ? null : gm.PrimaryPlayer;
                 PlayerStats stats = player == null ? null : player.stats;
-                if (stats == null) { statsCollectFailed++; return false; }
+                if (stats == null) { statsLocalState.statsCollectFailed++; return false; }
                 int clamped = 0;
                 for (int i = 0; i < PlayerStatsWire.StatIndexCount; i++)
                 {
@@ -101,13 +97,13 @@ namespace EtgMultiplayer
                     if (!PlayerStatsWire.IsFinite(value)) clamped++;
                     into[i] = PlayerStatsWire.Sanitize(value);
                 }
-                statsNonFinite += clamped;
+                statsLocalState.statsNonFinite += clamped;
                 statsLocalState.statsCollected++;
                 return true;
             }
             catch (Exception)
             {
-                statsCollectFailed++;
+                statsLocalState.statsCollectFailed++;
                 return false;
             }
         }
@@ -173,21 +169,21 @@ namespace EtgMultiplayer
 
         private void LogPlayerStatsWindow(float now)
         {
-            long faults = statsTable.Rejections + statsRejected + statsSlotMismatch + statsSnapshotRejected
-                + statsSelfDrift + statsCollectFailed + statsNonFinite + statsResendsQueued;
+            long faults = statsTable.Rejections + statsLocalState.statsRejected + statsLocalState.statsSlotMismatch + statsLocalState.statsSnapshotRejected
+                + statsLocalState.statsSelfDrift + statsLocalState.statsCollectFailed + statsLocalState.statsNonFinite + statsLocalState.statsResendsQueued;
             long meterFaults;
             int stealthSlots;
             int meterRevision = MeterDiagnosticState(out meterFaults, out stealthSlots);
-            if (!verboseLogs && !perfReportAlways && now < statsDiagRepeatAt
-                && statsDiagRevision == statsTable.Revision && statsDiagMeterRevision == meterRevision
-                && statsDiagFaults == faults && statsDiagMeterFaults == meterFaults && statsDiagStealthSlots == stealthSlots)
+            if (!verboseLogs && !perfReportAlways && now < statsLocalState.statsDiagRepeatAt
+                && statsLocalState.statsDiagRevision == statsTable.Revision && statsLocalState.statsDiagMeterRevision == meterRevision
+                && statsLocalState.statsDiagFaults == faults && statsLocalState.statsDiagMeterFaults == meterFaults && statsLocalState.statsDiagStealthSlots == stealthSlots)
                 return;
-            statsDiagRepeatAt = now + 60f;
-            statsDiagRevision = statsTable.Revision;
-            statsDiagMeterRevision = meterRevision;
-            statsDiagFaults = faults;
-            statsDiagMeterFaults = meterFaults;
-            statsDiagStealthSlots = stealthSlots;
+            statsLocalState.statsDiagRepeatAt = now + 60f;
+            statsLocalState.statsDiagRevision = statsTable.Revision;
+            statsLocalState.statsDiagMeterRevision = meterRevision;
+            statsLocalState.statsDiagFaults = faults;
+            statsLocalState.statsDiagMeterFaults = meterFaults;
+            statsLocalState.statsDiagStealthSlots = stealthSlots;
             LogBoth("stats " + DescribePlayerStatsAuthority() + " meters " + DescribeMeterAuthority());
         }
 
@@ -212,10 +208,10 @@ namespace EtgMultiplayer
             float[] values;
             if (!PlayerStatsWire.Read(packet, ProtocolRevision, out declaredSlot, out values))
             {
-                statsRejected++;
+                statsLocalState.statsRejected++;
                 return;
             }
-            if (declaredSlot != slot) statsSlotMismatch++;
+            if (declaredSlot != slot) statsLocalState.statsSlotMismatch++;
             RefreshPlayerStatsFloor();
             statsReportOwners[slot] = FindPeerBySlot(slot);
             if (!statsTable.Apply(slot, values)) return;      // 值没变 / 槽位越界（表内已计数）
@@ -255,7 +251,7 @@ namespace EtgMultiplayer
             uint revision;
             if (!PlayerStatsWire.ReadSnapshot(data, ProtocolRevision, out revision, statsLocalState.statsSnapshotRows))
             {
-                statsSnapshotRejected++;
+                statsLocalState.statsSnapshotRejected++;
                 return;
             }
             if (statsLocalState.hasStatsSnapshot && unchecked((int)(revision - statsLocalState.statsSnapshotRevision)) < 0) return;
@@ -268,7 +264,7 @@ namespace EtgMultiplayer
             {
                 statsLocalState.statsBaselineSent = false;
                 statsLocalState.statsDirty = true;
-                statsResendsQueued++;
+                statsLocalState.statsResendsQueued++;
             }
             statsLocalState.statsMirrorScratch.Clear();
             foreach (KeyValuePair<int, float[]> pair in statsLocalState.statsSnapshotRows) statsLocalState.statsMirrorScratch.Add(pair.Key);
@@ -288,10 +284,10 @@ namespace EtgMultiplayer
                 if (own != null && SameStatistics(own, row)) continue;   // 正常情形：主机那份 == 我发的那份
                 // 还没有本地基线（刚换层/刚重连）：先按主机那份建镜像，再推我自己的真值。
                 if (own == null) statsTable.Apply(mine, row);
-                statsSelfDrift++;
+                statsLocalState.statsSelfDrift++;
                 statsLocalState.statsBaselineSent = false;                       // 强制补发，不能被本地同值去重吞掉
                 statsLocalState.statsDirty = true;
-                statsResendsQueued++;
+                statsLocalState.statsResendsQueued++;
             }
         }
 
@@ -303,11 +299,11 @@ namespace EtgMultiplayer
             sb.Append(statsTable.Describe());
             sb.Append(":tx").Append(statsLocalState.statsReportsSent).Append(":skip").Append(statsLocalState.statsSendSkipped)
                 .Append(":dedup").Append(statsLocalState.statsDedupSkipped).Append(":rx").Append(statsLocalState.statsAccepted)
-                .Append(":pktrej").Append(statsRejected).Append(":mismatch").Append(statsSlotMismatch)
+                .Append(":pktrej").Append(statsLocalState.statsRejected).Append(":mismatch").Append(statsLocalState.statsSlotMismatch)
                 .Append(":snap").Append(statsLocalState.playerStatsSnapshotsSent).Append(":snaprx").Append(statsLocalState.statsSnapshotsApplied)
-                .Append(":snaprej").Append(statsSnapshotRejected).Append(":drift").Append(statsSelfDrift)
-                .Append(":collect").Append(statsLocalState.statsCollected).Append(":collectFail").Append(statsCollectFailed)
-                .Append(":nonFinite").Append(statsNonFinite).Append(":resend").Append(statsResendsQueued);
+                .Append(":snaprej").Append(statsLocalState.statsSnapshotRejected).Append(":drift").Append(statsLocalState.statsSelfDrift)
+                .Append(":collect").Append(statsLocalState.statsCollected).Append(":collectFail").Append(statsLocalState.statsCollectFailed)
+                .Append(":nonFinite").Append(statsLocalState.statsNonFinite).Append(":resend").Append(statsLocalState.statsResendsQueued);
             return sb.ToString();
         }
 
@@ -326,7 +322,7 @@ namespace EtgMultiplayer
             statsLocalState.hasStatsSnapshot = false;
             statsLocalState.statsSnapshotRevision = 0u;
             statsLocalState.statsSendTimer = statsLocalState.statsSnapshotTimer = 0f;
-            statsDiagRepeatAt = 0f;
+            statsLocalState.statsDiagRepeatAt = 0f;
             statsLocalState.statsSnapshotRows.Clear();
         }
 

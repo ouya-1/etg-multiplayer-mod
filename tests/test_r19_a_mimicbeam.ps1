@@ -4,7 +4,9 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Source([string]$suffix) {
-    [IO.File]::ReadAllText((Join-Path $root "src/EtgMultiplayer$suffix.cs"))
+    $hits = @(Get-ChildItem (Join-Path (Split-Path $PSScriptRoot) src) -Recurse -File -Filter "EtgMultiplayer$suffix.cs")
+    if ($hits.Count -ne 1) { throw "Missing or ambiguous $suffix" }
+    [IO.File]::ReadAllText($hits[0].FullName)
 }
 function Between([string]$s, [string]$first, [string]$last) {
     $i = $s.IndexOf($first, [StringComparison]::Ordinal)
@@ -119,32 +121,32 @@ public sealed class Probe {
         Time.unscaledTime = 1f;
         state.actor.beholster.LaserBeam=s.beam;
         TickMimicBeams(0.0625f);
-        Check(mimicBeamTxVisible==1, "tick published");
+        Check(mimicBeamState.mimicBeamTxVisible==1, "tick published");
         state.actor.beholster.LaserBeam=null;
         Capture(null);
-        Check(mimicBeamTxCease==1,"immediate cease");
+        Check(mimicBeamState.mimicBeamTxCease==1,"immediate cease");
         Time.unscaledTime=1.049f;
         Capture(null);
-        Check(mimicBeamTxCease==1,"sample interval");
+        Check(mimicBeamState.mimicBeamTxCease==1,"sample interval");
         for (int i=1;i<=80;i++) {
             Time.unscaledTime=1f+i/16f;
             Capture(null);
             TickMimicBeams(0.0625f);
-            Check(mimicBeamTxCease==Math.Min(i+1,12),"fixed 0.75 s replay boundary");
+            Check(mimicBeamState.mimicBeamTxCease==Math.Min(i+1,12),"fixed 0.75 s replay boundary");
         }
-        Check(mimicBeamSequence==13 && packets==13,"no idle sequence or packet");
+        Check(mimicBeamState.mimicBeamSequence==13 && packets==13,"no idle sequence or packet");
         Capture(s.beam);
         Capture(null);
         Time.unscaledTime+=0.0625f;
         Capture(null);
-        Check(mimicBeamTxVisible==2 && mimicBeamTxCease==14 && mimicBeamBegins==2,"restart");
+        Check(mimicBeamState.mimicBeamTxVisible==2 && mimicBeamState.mimicBeamTxCease==14 && mimicBeamState.mimicBeamBegins==2,"restart");
         var second = new AIBeamShooter();
         state.actor.shooters = new AIBeamShooter[] { new AIBeamShooter(), second };
         CaptureMimicBeam(7,state.actor,second,s.beam);
         Time.unscaledTime=7;
         CaptureMimicBeam(7,state.actor,second,null);
         Capture(null);
-        Check(mimicBeamTxCease==15 && mimicBeamTxVisible==3,"independent slots");
+        Check(mimicBeamState.mimicBeamTxCease==15 && mimicBeamState.mimicBeamTxVisible==3,"independent slots");
         DropMimicBeam(7);
         Check(hostMimicBeams.Count==0 && hostMimicBeamShooters.Count==0,"host drop");
     }
@@ -210,7 +212,7 @@ public sealed class Probe {
         badName[52]=65;
         HandleMimicBeam(badName);
         tombstone=true; HandleMimicBeam(all[0]); tombstone=false;
-        Check(mimicBeamPending.Count==0 && mimicBeamPendingBytes==0,"padding/tombstone");
+        Check(mimicBeamPending.Count==0 && mimicBeamState.mimicBeamPendingBytes==0,"padding/tombstone");
         foreach(var p in new byte[][][] {Pack(4,135,2,2,null),Pack(92,6,3,2,"X"),Pack(1024,1536,4,2,LongName)}) {
             Feed(p); Verify(p,2);
         }
@@ -224,7 +226,7 @@ public sealed class Probe {
         Feed(a); var first=Entry(0).Frame;
         HandleMimicBeam(b[1]); HandleMimicBeam(c[2]); HandleMimicBeam(other[0]);
         HandleMimicBeam(b[1]); HandleMimicBeam(c[0]);
-        Check(mimicBeamPending.Count==3 && mimicBeamRejected==1 && mimicBeamReceived==1,"duplicate + overlap");
+        Check(mimicBeamPending.Count==3 && mimicBeamState.mimicBeamRejected==1 && mimicBeamState.mimicBeamReceived==1,"duplicate + overlap");
         var owners = new HashSet<object>();
         owners.Add(first.Vertices); owners.Add(first.Indices);
         foreach (var p in mimicBeamPending.Values)
@@ -233,7 +235,7 @@ public sealed class Probe {
         HandleMimicBeam(b[0]); HandleMimicBeam(b[2]); Verify(b,0); var second=Entry(0).Frame;
         HandleMimicBeam(other[2]); HandleMimicBeam(other[1]); Verify(other,1);
         HandleMimicBeam(c[1]); Verify(c,0);
-        Check(mimicBeamPending.Count==0 && mimicBeamPendingBytes==0,"all detached");
+        Check(mimicBeamPending.Count==0 && mimicBeamState.mimicBeamPendingBytes==0,"all detached");
         Time.unscaledTime=0.125f;
         var d=Pack(92,135,4,0,"A");
         HandleMimicBeam(d[0]);
@@ -253,7 +255,7 @@ public sealed class Probe {
         Check(mimicBeamPending.Count==1 && draws==0,"expiry boundary and stale replay");
         Time.unscaledTime+=0.01f; TickMimicBeams(0.01f);
         Feed(six);
-        Check(mimicBeamDropped==1 && mimicBeamPendingBytes==0 && Entry(0).Sequence==6,"expired cannot revive");
+        Check(mimicBeamState.mimicBeamDropped==1 && mimicBeamState.mimicBeamPendingBytes==0 && Entry(0).Sequence==6,"expired cannot revive");
         Verify(c,0);
         HandleMimicBeam(Pack(48,69,7,0,"A")[0]);
         Feed(Pack(0,0,7,0,null)); Verify(c,0);
@@ -264,17 +266,17 @@ public sealed class Probe {
         HandleMimicBeam(next[1]); Verify(next,0);
         HandleMimicBeam(Pack(48,69,11,0,"A")[0]); HandleMimicBeam(Pack(48,69,11,1,"A")[0]);
         DropMimicBeam(7);
-        Check(mimicBeamReplay.Count==0 && mimicBeamPending.Count==0 && mimicBeamPendingBytes==0,"drop all slots");
+        Check(mimicBeamReplay.Count==0 && mimicBeamPending.Count==0 && mimicBeamState.mimicBeamPendingBytes==0,"drop all slots");
         Feed(Pack(48,69,uint.MaxValue,0,"Wrap")); Feed(a); Verify(a,0);
         ClearMimicBeams();
-        Check(mimicBeamIdle.Count==0 && mimicBeamIdleBytes==0 && mimicBeamReplay.Count==0,"session clear");
+        Check(mimicBeamIdle.Count==0 && mimicBeamState.mimicBeamIdleBytes==0 && mimicBeamReplay.Count==0,"session clear");
         Feed(a); Verify(a,0);
         drawing=delegate(Frame live) {
             Feed(b); Feed(c);
             Check(live.Sequence==1 && live.Vertices[0].R==1,"nested draw retained");
         };
         TickMimicBeams(0.01f);
-        Check(draws==1 && mimicBeamDrawDepth==0,"draw completed"); Verify(c,0);
+        Check(draws==1 && mimicBeamState.mimicBeamDrawDepth==0,"draw completed"); Verify(c,0);
     }
 
     void Capacity() {
@@ -283,34 +285,34 @@ public sealed class Probe {
             ProjectileWire.WriteUInt32(head,8,(uint)j);
             HandleMimicBeam(head);
         }
-        Check(mimicBeamPending.Count==8 && mimicBeamRejected==1,"per-emitter limit");
+        Check(mimicBeamPending.Count==8 && mimicBeamState.mimicBeamRejected==1,"per-emitter limit");
         Feed(Pack(0,0,10,0,null));
-        Check(mimicBeamPendingBytes==0 && mimicBeamIdle.Count==8,"cease recycles generations");
+        Check(mimicBeamState.mimicBeamPendingBytes==0 && mimicBeamIdle.Count==8,"cease recycles generations");
         int bytes=39936+24+128, limit=Wire.MaxPendingBytes/bytes;
         for(int i=0;i<=limit;i++) {
             ProjectileWire.WriteUInt16(head,12,(ushort)(20+i));
             HandleMimicBeam(head);
         }
-        Check(mimicBeamPending.Count==limit && mimicBeamPendingBytes==bytes*limit,"byte limit");
+        Check(mimicBeamPending.Count==limit && mimicBeamState.mimicBeamPendingBytes==bytes*limit,"byte limit");
         Feed(Pack(0,0,11,0,null));
-        Check(Entry(0).Sequence==11 && mimicBeamPendingBytes+mimicBeamIdleBytes<=Wire.MaxPendingBytes,"cease at limit");
+        Check(Entry(0).Sequence==11 && mimicBeamState.mimicBeamPendingBytes+mimicBeamState.mimicBeamIdleBytes<=Wire.MaxPendingBytes,"cease at limit");
         Time.unscaledTime=0.5f;
         TickMimicBeams(0.01f);
-        Check(mimicBeamPendingBytes==0 && mimicBeamDropped==limit,"mass expiry");
+        Check(mimicBeamState.mimicBeamPendingBytes==0 && mimicBeamState.mimicBeamDropped==limit,"mass expiry");
         head=Pack(48,69,12,0,"Short")[0];
         for(int i=0;i<=Wire.MaxPendingFrames;i++) {
             ProjectileWire.WriteUInt16(head,12,(ushort)(20+i));
             HandleMimicBeam(head);
         }
-        Check(mimicBeamPending.Count==384 && mimicBeamIdle.Count==0 && mimicBeamIdleBytes==0,"idle eviction for live slots");
+        Check(mimicBeamPending.Count==384 && mimicBeamIdle.Count==0 && mimicBeamState.mimicBeamIdleBytes==0,"idle eviction for live slots");
         ClearMimicBeams();
-        Check(mimicBeamPending.Count==0 && mimicBeamPendingBytes==0,"session reset in flight");
+        Check(mimicBeamPending.Count==0 && mimicBeamState.mimicBeamPendingBytes==0,"session reset in flight");
         var stop=Pack(0,0,1,0,null)[0];
         for(int i=1;i<=Wire.MaxTracked+1;i++) {
             ProjectileWire.WriteUInt16(stop,12,(ushort)i);
             HandleMimicBeam(stop);
         }
-        Check(mimicBeamReplay.Count==512 && mimicBeamRejected==1,"replay cap");
+        Check(mimicBeamReplay.Count==512 && mimicBeamState.mimicBeamRejected==1,"replay cap");
     }
 
     static long Measure(Action<int> work) {
@@ -329,7 +331,7 @@ public sealed class Probe {
             Time.unscaledTime=i+0.0625f; Capture(null);
             Time.unscaledTime=i+0.75f; Capture(null);
         });
-        Check(mimicBeamTxVisible==N+80 && mimicBeamTxCease==2*(N+80) && packets==3*(N+80),"warm edges");
+        Check(mimicBeamState.mimicBeamTxVisible==N+80 && mimicBeamState.mimicBeamTxCease==2*(N+80) && packets==3*(N+80),"warm edges");
         return bytes;
     }
     long WarmFull() {
@@ -338,13 +340,13 @@ public sealed class Probe {
         long bytes=Measure(delegate(int i) {
             uint seq=(uint)i+1;
             Time.unscaledTime=i/16f;
-            mimicBeamDiagAt=Time.unscaledTime; // exclude periodic string logging
+            mimicBeamState.mimicBeamDiagAt=Time.unscaledTime; // exclude periodic string logging
             Stamp(full,seq); Feed(full);
             TickMimicBeams(0.0625f);
             var live=Entry(0).Frame;
             Check(live.Sequence==seq && live.Vertices[0].R==(byte)seq && live.Indices.Length==1536,"published all");
         });
-        Check(mimicBeamRxVisible==N+80 && mimicBeamRejected==0 && draws==N+80,"all full frames drawn");
+        Check(mimicBeamState.mimicBeamRxVisible==N+80 && mimicBeamState.mimicBeamRejected==0 && draws==N+80,"all full frames drawn");
         Verify(full,0);
         return bytes;
     }
@@ -362,12 +364,12 @@ public sealed class Probe {
             HandleMimicBeam(b[1]); HandleMimicBeam(stop[0]);
             Check(Entry(0).Frame.Sequence==seq+1 && !Entry(1).Frame.IsVisible,"batched cease");
         });
-        Check(mimicBeamRxVisible==3*(N+80) && mimicBeamRxCease==N+80 && mimicBeamRejected==N+80
-            && mimicBeamPendingBytes==0,"batch counts");
+        Check(mimicBeamState.mimicBeamRxVisible==3*(N+80) && mimicBeamState.mimicBeamRxCease==N+80 && mimicBeamState.mimicBeamRejected==N+80
+            && mimicBeamState.mimicBeamPendingBytes==0,"batch counts");
         return bytes;
     }
     public static string Run() {
-        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+        Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
         new Probe(false).Host();
         new Probe(true).Headers();
         new Probe(true).Generations();

@@ -118,45 +118,53 @@ namespace EtgMultiplayer
         private readonly List<NativeReflectionQuarantine> nativeReflectionQuarantines =
             new List<NativeReflectionQuarantine>();
         private object projectileReflectionLifetime = new object();
-        private long nativeReflectionApplied, nativeReflectionIndeterminate, nativeReflectionReentryRejected;
-        // Client-half arbitration readout. `forwarded` counts real Request
-        // messages actually handed to the authenticated channel; `rejected`
-        // counts projections that were not arbitrable at all (stale, removed or
-        // lease-less). Neither lets the native body create local authority.
-        private long clientReflectionForwarded, clientReflectionRejected;
-        private long clientReflectionApplied, clientReflectionIndeterminate;
-        // `reported` counts Applied reports actually handed to the channel,
-        // including re-sends after a lost delivery; `confirmed` counts the ones
-        // the host answered with a final result.
-        private long clientReflectionReported, clientReflectionConfirmed;
-        // Answers the authority actually put on the wire. They exist so a test
-        // can tell "the authority never answered" apart from "the answer never
-        // arrived", which is the difference between a protocol bug and a lost
-        // delivery.
-        private long hostReflectionGrantsSent, hostReflectionResultsSent;
-        // Why the last result was refused. A missing confirmation is either a
-        // lost delivery or a refused delivery, and only the reason tells them
-        // apart.
-        private string clientReflectionResultRejection;
-        // Why the last grant was refused, for the same reason.
-        private string clientReflectionGrantRejection;
-        // How many result frames actually reached the client handler.
-        private long clientReflectionResultsSeen, clientReflectionRestores;
-        // Host-side inbound arbitration refusals. Each is named so a test can tell
-        // a late request from a foreign one instead of reading a counter that only
-        // says "something did not work".
-        private long hostReflectionRequestStale, hostReflectionRequestDuplicate;
-        private long hostReflectionRequestForeignOwner, hostReflectionReleaseRefused;
+        private sealed class NativeReflectionMetrics
+        {
+            internal long nativeReflectionApplied, nativeReflectionIndeterminate, nativeReflectionReentryRejected;
+            // Client-half arbitration readout. `forwarded` counts real Request
+            // messages actually handed to the authenticated channel; `rejected`
+            // counts projections that were not arbitrable at all (stale, removed or
+            // lease-less). Neither lets the native body create local authority.
+            internal long clientReflectionForwarded, clientReflectionRejected;
+            internal long clientReflectionApplied, clientReflectionIndeterminate;
+            // `reported` counts Applied reports actually handed to the channel,
+            // including re-sends after a lost delivery; `confirmed` counts the ones
+            // the host answered with a final result.
+            internal long clientReflectionReported, clientReflectionConfirmed;
+            // Answers the authority actually put on the wire. They exist so a test
+            // can tell "the authority never answered" apart from "the answer never
+            // arrived", which is the difference between a protocol bug and a lost
+            // delivery.
+            internal long hostReflectionGrantsSent, hostReflectionResultsSent;
+            // Why the last result was refused. A missing confirmation is either a
+            // lost delivery or a refused delivery, and only the reason tells them
+            // apart.
+            internal string clientReflectionResultRejection;
+            // Why the last grant was refused, for the same reason.
+            internal string clientReflectionGrantRejection;
+            // How many result frames actually reached the client handler.
+            internal long clientReflectionResultsSeen;
+            // Host-side inbound arbitration refusals. Each is named so a test can tell
+            // a late request from a foreign one instead of reading a counter that only
+            // says "something did not work".
+            internal long hostReflectionRequestStale, hostReflectionRequestDuplicate;
+            internal long hostReflectionRequestForeignOwner, hostReflectionReleaseRefused;
+            // The identity of the last grant the client refused, next to the identity
+            // of the request this end still holds. A refusal is only explained by
+            // these two together.
+            internal ulong clientReflectionGrantDelivery, clientReflectionRequestDelivery,
+                clientReflectionGrantLeaseVersion;
+            internal float clientReflectionReportSweepAt;
+            internal ulong clientReflectionNextTransaction;
+            internal float clientReflectionPostRejectGraceUntil;
+            internal long clientReflectionPruned;
+        }
+
+        private readonly NativeReflectionMetrics nativeReflectionMetrics = new NativeReflectionMetrics();
+        private long clientReflectionRestores;
         private readonly List<string> clientReflectionResultTrace = new List<string>();
-        // The identity of the last grant the client refused, next to the identity
-        // of the request this end still holds. A refusal is only explained by
-        // these two together.
-        private ulong clientReflectionGrantDelivery, clientReflectionRequestDelivery,
-            clientReflectionGrantLeaseVersion;
         private readonly List<ClientReflectionPending> clientReflectionPending =
             new List<ClientReflectionPending>();
-        private float clientReflectionReportSweepAt;
-        private ulong clientReflectionNextTransaction;
         // Independent memory of objects the world layer once registered as host
         // projections. It survives the world tables being cleared, so a pooled
         // object cannot come back as an apparently fresh local projectile.
@@ -308,7 +316,6 @@ namespace EtgMultiplayer
         private static readonly Dictionary<Type, ReflectionEntryFieldCache> ReflectionEntryFieldsByType =
             new Dictionary<Type, ReflectionEntryFieldCache>(16);
 
-        private float clientReflectionPostRejectGraceUntil;
 
         private void InstallProjectileReflectionFeedbackHooks(Harmony harmony)
         {
@@ -639,9 +646,9 @@ namespace EtgMultiplayer
         {
             float graceNow = Time.unscaledTime;
             float targetUntil = graceNow + 0.10f;
-            if (targetUntil > clientReflectionPostRejectGraceUntil + 0.015f)
+            if (targetUntil > nativeReflectionMetrics.clientReflectionPostRejectGraceUntil + 0.015f)
             {
-                clientReflectionPostRejectGraceUntil = targetUntil;
+                nativeReflectionMetrics.clientReflectionPostRejectGraceUntil = targetUntil;
                 PlayerController localGracePlayer = GameManager.HasInstance && GameManager.Instance != null
                     ? GameManager.Instance.PrimaryPlayer : null;
                 if (localGracePlayer != null && localGracePlayer.healthHaver != null
@@ -1246,7 +1253,6 @@ namespace EtgMultiplayer
         // 及其字段引用的整串对象一直钉在堆上（客机每见过一颗主机弹丸就多一条，跨层累积），
         // 堆越大 Boehm GC 每次停顿越长。每次换层只摘掉已销毁的 key（Unity 的 == null），活实例一条不动，语义不变。
         private readonly List<Projectile> clientReflectionPruneScratch = new List<Projectile>();
-        private long clientReflectionPruned;
 
         private void PruneClientReflectionSeenProjects()
         {
@@ -1257,10 +1263,10 @@ namespace EtgMultiplayer
                 if (entry.Key == null) clientReflectionPruneScratch.Add(entry.Key);
             for (int i = 0; i < clientReflectionPruneScratch.Count; i++)
                 clientReflectionSeenProjects.Remove(clientReflectionPruneScratch[i]);
-            clientReflectionPruned += clientReflectionPruneScratch.Count;
+            nativeReflectionMetrics.clientReflectionPruned += clientReflectionPruneScratch.Count;
             // #367 取证：每次换层一行（有界），记录表在摘除前后的大小与累计摘除数。
             LogBoth("REFLECT-SEEN-PRUNE before=" + before + " pruned=" + clientReflectionPruneScratch.Count
-                + " kept=" + clientReflectionSeenProjects.Count + " totalPruned=" + clientReflectionPruned);
+                + " kept=" + clientReflectionSeenProjects.Count + " totalPruned=" + nativeReflectionMetrics.clientReflectionPruned);
             clientReflectionPruneScratch.Clear();
         }
 
@@ -1414,10 +1420,10 @@ namespace EtgMultiplayer
             // sequence its own stream never expects, and the host would never
             // admit it.
             if (pending.nextRequest >= ulong.MaxValue - 1UL
-                || clientReflectionNextTransaction >= ulong.MaxValue - 1UL) return false;
+                || nativeReflectionMetrics.clientReflectionNextTransaction >= ulong.MaxValue - 1UL) return false;
             ulong sequence = pending.nextRequest + 1UL;
             // Business identity spans projectiles; only delivery numbering is local.
-            ulong transaction = clientReflectionNextTransaction + 1UL;
+            ulong transaction = nativeReflectionMetrics.clientReflectionNextTransaction + 1UL;
             // The requester is the local client, not the host that currently
             // holds the lease: the host authenticates the message against the
             // delivery route's remote identity, and the peer route's local side
@@ -1452,7 +1458,7 @@ namespace EtgMultiplayer
             if (message == null || !QueueProjectileReflectionMessage(peer.handle, message)) return false;
             if (pending.deferred != null) pending.deferred.waiting = true;
             pending.nextRequest = sequence;
-            clientReflectionNextTransaction = transaction;
+            nativeReflectionMetrics.clientReflectionNextTransaction = transaction;
             // A fresh request starts a fresh execution. The token of the round
             // trip before it was spent, and carrying it over would make the next
             // granted replay look already consumed and abort the entry, so a
@@ -1481,7 +1487,7 @@ namespace EtgMultiplayer
                     clientReflectionPending.Insert(previousIndex, pending);
                 else clientReflectionPending[previousIndex] = pending;
             }
-            clientReflectionForwarded++;
+            nativeReflectionMetrics.clientReflectionForwarded++;
             return true;
         }
 
@@ -1496,22 +1502,22 @@ namespace EtgMultiplayer
             if (!IsClient || hosting || peer == null || !ReflectionTransportPeerCurrent(peer)
                 || message == null || peer.delivery == null)
             {
-                clientReflectionGrantRejection = "gate";
+                nativeReflectionMetrics.clientReflectionGrantRejection = "gate";
                 return false;
             }
             ProjectileReflectionGrant grant = message.Grant();
             if (grant == null || !peer.delivery.Route.Contains(grant.Lease))
             {
-                clientReflectionGrantRejection = "route";
+                nativeReflectionMetrics.clientReflectionGrantRejection = "route";
                 return false;
             }
-            clientReflectionGrantDelivery = grant.Request.DeliverySequence;
-            clientReflectionGrantLeaseVersion = grant.Lease.Version;
+            nativeReflectionMetrics.clientReflectionGrantDelivery = grant.Request.DeliverySequence;
+            nativeReflectionMetrics.clientReflectionGrantLeaseVersion = grant.Lease.Version;
             ClientReflectionPending pending = null;
             foreach (ClientReflectionPending item in clientReflectionPending)
             {
                 if (item.request == null) continue;
-                clientReflectionRequestDelivery = item.request.DeliverySequence;
+                nativeReflectionMetrics.clientReflectionRequestDelivery = item.request.DeliverySequence;
                 if (item.request.SameDelivery(grant.Request)) { pending = item; break; }
             }
             // A grant for a command this client never issued, or one whose lease
@@ -1521,7 +1527,7 @@ namespace EtgMultiplayer
                 || !grant.Lease.SameProjectile(pending.request.ExpectedLease)
                 || grant.Lease.Version != pending.request.ExpectedLease.Version + 1UL)
             {
-                clientReflectionGrantRejection = "pending " + (pending == null ? "none" : "lease");
+                nativeReflectionMetrics.clientReflectionGrantRejection = "pending " + (pending == null ? "none" : "lease");
                 return false;
             }
             // The invocation must still be the exact command the local caller
@@ -1531,13 +1537,13 @@ namespace EtgMultiplayer
             if (invocation == null || invocation.Length == 0
                 || ProjectileReflectionObservationCodec.Hash(invocation) != pending.request.PayloadHash)
             {
-                clientReflectionGrantRejection = "invocation";
+                nativeReflectionMetrics.clientReflectionGrantRejection = "invocation";
                 return false;
             }
             if (!pending.endpoint.TryBeginExecution(grant))
             {
-                clientReflectionGrantRejection = "begin " + pending.endpoint.ExecutionState;
-                clientReflectionRejected++;
+                nativeReflectionMetrics.clientReflectionGrantRejection = "begin " + pending.endpoint.ExecutionState;
+                nativeReflectionMetrics.clientReflectionRejected++;
                 return false;
             }
             pending.grant = grant;
@@ -1866,15 +1872,15 @@ namespace EtgMultiplayer
                 pending.reportAt = now + pending.reportBackoff;
                 if (QueueProjectileReflectionMessage(peer.handle, message))
                 {
-                    clientReflectionReported++;
+                    nativeReflectionMetrics.clientReflectionReported++;
                     FlushReflectionTransportBatch(peer.handle, 4);
                 }
             }
             int pendingIndex = clientReflectionPending.IndexOf(pending);
             if (pendingIndex >= 0)
                 clientReflectionPending[pendingIndex] = pending.CreateReportTracker();
-            if (state == TxnState.Executed) clientReflectionApplied++;
-            else clientReflectionIndeterminate++;
+            if (state == TxnState.Executed) nativeReflectionMetrics.clientReflectionApplied++;
+            else nativeReflectionMetrics.clientReflectionIndeterminate++;
         }
 
         // The host's stopped state becomes the local projection's pre-state. The
@@ -2023,7 +2029,7 @@ namespace EtgMultiplayer
             ResumeNativeReflection(entry);
             if (!entry.authority.ResumeAuthority(grant, peer.delivery.Route.Remote)) return false;
             NoteReflectionSnapshot(entry);
-            clientReflectionApplied++;
+            nativeReflectionMetrics.clientReflectionApplied++;
             // The result closes the exchange on the client. Until it arrives the
             // client keeps re-sending its report, so the authority is never left
             // holding a lease that nobody owns.
@@ -2066,7 +2072,7 @@ namespace EtgMultiplayer
                 grant.ReleasedStateHash, adopted.hash, TxnState.Executed,
                 applied.Invocation, adopted.state);
             if (result == null || !QueueProjectileReflectionMessage(peer.handle, result)) return false;
-            hostReflectionResultsSent++;
+            nativeReflectionMetrics.hostReflectionResultsSent++;
             return true;
         }
 
@@ -2152,7 +2158,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || hosting || peer == null || !ReflectionTransportPeerCurrent(peer)
                 || message == null || message.Request == null || peer.delivery == null) return false;
-            clientReflectionResultsSeen++;
+            nativeReflectionMetrics.clientReflectionResultsSeen++;
             string resultOutcome = "pending";
             if (message.State == TxnState.Aborted && message.ResultHash != 0u)
             {
@@ -2179,7 +2185,7 @@ namespace EtgMultiplayer
             }
             if (message.State != TxnState.Executed || message.ResultHash == 0u)
             {
-                clientReflectionResultRejection = "state=" + message.State;
+                nativeReflectionMetrics.clientReflectionResultRejection = "state=" + message.State;
                 resultOutcome = "state";
                 return false;
             }
@@ -2187,7 +2193,7 @@ namespace EtgMultiplayer
             if (stateBytes == null || stateBytes.Length == 0
                 || ProjectileReflectionObservationCodec.Hash(stateBytes) != message.ResultHash)
             {
-                clientReflectionResultRejection = "self-hash";
+                nativeReflectionMetrics.clientReflectionResultRejection = "self-hash";
                 resultOutcome = "selfhash";
                 return false;
             }
@@ -2202,25 +2208,25 @@ namespace EtgMultiplayer
                 // request was granted for.
                 if (!pending.applied.Request.SameDelivery(message.Request))
                 {
-                    clientReflectionResultRejection = "delivery";
+                    nativeReflectionMetrics.clientReflectionResultRejection = "delivery";
                     resultOutcome = "delivery";
                     continue;
                 }
                 if (pending.grant == null || !pending.grant.Request.SameDelivery(message.Request))
                 {
-                    clientReflectionResultRejection = "grant";
+                    nativeReflectionMetrics.clientReflectionResultRejection = "grant";
                     resultOutcome = "grant";
                     continue;
                 }
                 if (!message.Request.ExpectedLease.Equals(pending.grant.Request.ExpectedLease))
                 {
-                    clientReflectionResultRejection = "lease";
+                    nativeReflectionMetrics.clientReflectionResultRejection = "lease";
                     resultOutcome = "lease";
                     continue;
                 }
                 if (message.ResultHash != pending.applied.ResultHash)
                 {
-                    clientReflectionResultRejection = "hash " + message.ResultHash + "!="
+                    nativeReflectionMetrics.clientReflectionResultRejection = "hash " + message.ResultHash + "!="
                         + pending.applied.ResultHash;
                     resultOutcome = "hash";
                     continue;
@@ -2230,18 +2236,18 @@ namespace EtgMultiplayer
                 if (!ProjectileReflectionStateCodec.TryRead(stateBytes, pending.grant.Lease,
                     out confirmed, out confirmedAgunim))
                 {
-                    clientReflectionResultRejection = "decode " + pending.grant.Lease.Version;
+                    nativeReflectionMetrics.clientReflectionResultRejection = "decode " + pending.grant.Lease.Version;
                     resultOutcome = "decode";
                     continue;
                 }
                 pending.confirmed = true;
                 ForgetClientReflectionReport(clientReflectionPending.IndexOf(pending));
-                clientReflectionConfirmed++;
+                nativeReflectionMetrics.clientReflectionConfirmed++;
                 resultOutcome = "ok";
                 RememberClientReflectionResultTrace(message.ResultHash, resultOutcome);
                 return true;
             }
-            if (clientReflectionResultRejection == null) clientReflectionResultRejection = "no-pending";
+            if (nativeReflectionMetrics.clientReflectionResultRejection == null) nativeReflectionMetrics.clientReflectionResultRejection = "no-pending";
             RememberClientReflectionResultTrace(message.ResultHash, resultOutcome);
             return false;
         }
@@ -2267,8 +2273,8 @@ namespace EtgMultiplayer
 
         private void PruneClientReflectionReports(float now, bool makeRoom)
         {
-            if (!makeRoom && (clientReflectionPending.Count == 0 || now < clientReflectionReportSweepAt)) return;
-            clientReflectionReportSweepAt = now + ProjectileReflectionDeliveryChannel.RetrySeconds;
+            if (!makeRoom && (clientReflectionPending.Count == 0 || now < nativeReflectionMetrics.clientReflectionReportSweepAt)) return;
+            nativeReflectionMetrics.clientReflectionReportSweepAt = now + ProjectileReflectionDeliveryChannel.RetrySeconds;
             int outstanding = 0;
             ClientReflectionPending oldest = null;
             for (int index = clientReflectionPending.Count - 1; index >= 0; index--)
@@ -2313,7 +2319,7 @@ namespace EtgMultiplayer
                     || !route.Local.Equals(original.Local) || !route.Remote.Equals(original.Remote)) continue;
                 pending.reportBackoff = Math.Min(1f, pending.reportBackoff * 2f);
                 pending.reportAt = now + pending.reportBackoff;
-                if (QueueProjectileReflectionMessage(peer.handle, pending.applied)) clientReflectionReported++;
+                if (QueueProjectileReflectionMessage(peer.handle, pending.applied)) nativeReflectionMetrics.clientReflectionReported++;
             }
         }
 
@@ -2339,7 +2345,7 @@ namespace EtgMultiplayer
             // it cannot be mistaken for a request that simply did not match.
             if (IsClient || !hosting || peer == null || !ReflectionTransportPeerCurrent(peer)
                 || message == null || message.Request == null || peer.delivery == null) return false;
-            hostReflectionReleaseRefused++;
+            nativeReflectionMetrics.hostReflectionReleaseRefused++;
             return false;
         }
 
@@ -2357,7 +2363,7 @@ namespace EtgMultiplayer
                 || entry == null || !HostReflectionCurrent(entry) || entry.id != request.ExpectedLease.ProjectileId
                 || !entry.authority.CurrentLease.SameProjectile(request.ExpectedLease))
             {
-                hostReflectionRequestStale++;
+                nativeReflectionMetrics.hostReflectionRequestStale++;
                 TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA001u);
                 return false;
             }
@@ -2386,25 +2392,25 @@ namespace EtgMultiplayer
                 && entry.inProgress.Key.Equals(request.Key)
                 && entry.inProgress.PayloadHash == request.PayloadHash)
             {
-                hostReflectionRequestDuplicate++;
+                nativeReflectionMetrics.hostReflectionRequestDuplicate++;
                 return TrySendPendingProjectileReflectionGrant(peer, entry);
             }
             if (entry.authority.CurrentLease.Version != request.ExpectedLease.Version
                 || entry.epoch != sessionEpoch || entry.binding != LocalOriginBinding())
             {
-                hostReflectionRequestStale++;
+                nativeReflectionMetrics.hostReflectionRequestStale++;
                 TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA002u);
                 return false;
             }
             if (entry.authority.Phase != ProjectileReflectionPhase.Stable)
             {
-                hostReflectionRequestDuplicate++;
+                nativeReflectionMetrics.hostReflectionRequestDuplicate++;
                 TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA003u);
                 return false;
             }
             if (!ProjectileReflectionAgunimNative.CanExecuteNextPlayerReflection(entry.projectile))
             {
-                hostReflectionRequestStale++;
+                nativeReflectionMetrics.hostReflectionRequestStale++;
                 TrySendHostReflectionAborted(peer, request, message.Invocation, 0xA004u);
                 return false;
             }
@@ -2417,7 +2423,7 @@ namespace EtgMultiplayer
                 || invocation.NewOwner.Kind != ProjectileReflectionActorKind.Player
                 || !invocation.NewOwner.Player.Equals(peer.delivery.Route.Remote))
             {
-                hostReflectionRequestForeignOwner++;
+                nativeReflectionMetrics.hostReflectionRequestForeignOwner++;
                 return false;
             }
             ProjectileReflectionGrant grant;
@@ -2513,7 +2519,7 @@ namespace EtgMultiplayer
                 ProjectileReflectionMessageKind.Grant, grant.Request, grant.PreviousHolder,
                 grant.ReleasedStateHash, 0u, TxnState.Unknown, invocation, state);
             if (reply == null || !QueueProjectileReflectionMessage(peer.handle, reply)) return false;
-            hostReflectionGrantsSent++;
+            nativeReflectionMetrics.hostReflectionGrantsSent++;
             return true;
         }
 
@@ -2760,7 +2766,7 @@ namespace EtgMultiplayer
                     NoteProjectileReflectionLeaseDemand(clientId, p);
                     if (predState != null) TryEnqueueImmediateTier0LeaseQuery(predState);
                 }
-                if (!forwarded && !duplicatePredictedSlash) clientReflectionRejected++;
+                if (!forwarded && !duplicatePredictedSlash) nativeReflectionMetrics.clientReflectionRejected++;
                 // Nothing of this parent entry may touch a host projection: not
                 // the native body, and not the synchronous tail that follows it
                 // (Owner/Shooter rewrites, ammo, audio, position, rigidbody
@@ -2808,7 +2814,7 @@ namespace EtgMultiplayer
                 {
                     if (entry.endpoint.ExecutionState == TxnState.Executing
                         && ContinueNativeReflectionCaller(entry, out call)) return true;
-                    nativeReflectionReentryRejected++;
+                    nativeReflectionMetrics.nativeReflectionReentryRejected++;
                     call = null;
                     return false;
                 }
@@ -2860,7 +2866,7 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                nativeReflectionIndeterminate++;
+                nativeReflectionMetrics.nativeReflectionIndeterminate++;
                 if (entry != null)
                 {
                     entry.endpoint.Close();
@@ -2907,7 +2913,7 @@ namespace EtgMultiplayer
                     entry.endpoint.ExecutionResultHash))
                 {
                     NoteReflectionSnapshot(entry);
-                    nativeReflectionApplied++;
+                    nativeReflectionMetrics.nativeReflectionApplied++;
                     return;
                 }
             }
@@ -2918,7 +2924,7 @@ namespace EtgMultiplayer
                 LogBoth("Native reflection completion failed: " + e.GetType().Name + " " + e.Message);
             }
             entry.authority.ReportIndeterminate(call.grant, entry.local);
-            nativeReflectionIndeterminate++;
+            nativeReflectionMetrics.nativeReflectionIndeterminate++;
             QuarantineNativeReflection(entry);
             LogBoth("Native reflection result is indeterminate for world projectile " + entry.id + ".");
         }

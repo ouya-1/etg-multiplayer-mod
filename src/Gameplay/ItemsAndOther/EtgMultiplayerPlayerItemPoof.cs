@@ -66,17 +66,14 @@ namespace EtgMultiplayer
         {
             internal long playerItemPoofUnidentified, playerItemPoofQueueFull;
             internal long playerItemPoofSent, playerItemPoofSendFailed;
-            internal long playerItemPoofReceived;
-            internal long playerItemPoofPrefabMissing;
-            internal long playerItemPoofLogLines;
+            internal long playerItemPoofReceived, playerItemPoofReplayed, playerItemPoofRejected;
+            internal long playerItemPoofOwnSlot, playerItemPoofReplayFailures, playerItemPoofPrefabMissing;
+            internal long playerItemPoofLogLines, playerItemPoofDuplicate;
         }
 
         private readonly PlayerItemPoofDisplayState playerItemPoofDisplayState = new PlayerItemPoofDisplayState();
         private long playerItemPoofCaptured;
         private long playerItemPoofSendNotConnected;
-        private long playerItemPoofReplayed, playerItemPoofRejected;
-        private long playerItemPoofOwnSlot, playerItemPoofReplayFailures;
-        private long playerItemPoofDuplicate;
         private static bool playerItemPoofHooksReady;
         private static MethodInfo playerItemPoofEffectMethod;
 
@@ -358,19 +355,19 @@ namespace EtgMultiplayer
             PlayerItemPoofWire.Record[] records;
             if (!PlayerItemPoofWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
             {
-                playerItemPoofRejected++;
+                playerItemPoofDisplayState.playerItemPoofRejected++;
                 return;
             }
             if (ownerSlot == mySlot)
             {
-                playerItemPoofOwnSlot += records.Length;
+                playerItemPoofDisplayState.playerItemPoofOwnSlot += records.Length;
                 return;
             }
             Peer player;
             if (currentEnvelopeBinding == 0 || !remotePlayers.TryGetValue(ownerSlot, out player)
                 || player.originBinding != currentEnvelopeBinding)
             {
-                playerItemPoofRejected++;
+                playerItemPoofDisplayState.playerItemPoofRejected++;
                 return;
             }
             PlayerItemPoofReplay(records, ownerSlot, currentEnvelopeBinding);
@@ -384,13 +381,13 @@ namespace EtgMultiplayer
             PlayerItemPoofWire.Record[] records;
             if (!PlayerItemPoofWire.TryRead(data, ProtocolRevision, out ownerSlot, out records))
             {
-                playerItemPoofRejected++;
+                playerItemPoofDisplayState.playerItemPoofRejected++;
                 return;
             }
             uint binding = currentEnvelopeBinding;
             if (ownerSlot != connection.assignedSlot || binding == 0 || binding != connection.originBinding)
             {
-                playerItemPoofRejected++;
+                playerItemPoofDisplayState.playerItemPoofRejected++;
                 return;
             }
             PlayerItemPoofReplay(records, ownerSlot, binding);
@@ -415,7 +412,7 @@ namespace EtgMultiplayer
                 playerItemPoofDisplayState.playerItemPoofReceived++;
                 if (!AcceptPlayerVfxEvent(playerItemPoofSeen, ownerSlot, binding, record.eventSeq))
                 {
-                    playerItemPoofDuplicate++;
+                    playerItemPoofDisplayState.playerItemPoofDuplicate++;
                     continue;
                 }
                 int localId = pickupWireMap != null ? pickupWireMap.FromWirePickupId((int)record.itemId) : -1;
@@ -434,7 +431,7 @@ namespace EtgMultiplayer
                 {
                     GameObject instance = SpawnManager.SpawnVFX(prefab);
                     instance.transform.position = new Vector3(record.x, record.y, record.z);
-                    playerItemPoofReplayed++;
+                    playerItemPoofDisplayState.playerItemPoofReplayed++;
                     if (playerItemPoofDisplayState.playerItemPoofLogLines < PlayerItemPoofLogLimit)
                         PlayerItemPoofLog("replay item=" + record.itemId + " field=" + record.field
                             + " seq=" + record.eventSeq + " at=" + record.x.ToString("0.000") + ","
@@ -442,7 +439,7 @@ namespace EtgMultiplayer
                 }
                 catch (Exception e)
                 {
-                    playerItemPoofReplayFailures++;
+                    playerItemPoofDisplayState.playerItemPoofReplayFailures++;
                     PlayerItemPoofLog("replay failed: " + e.Message);
                 }
             }

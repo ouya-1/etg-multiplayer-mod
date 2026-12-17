@@ -21,7 +21,8 @@ function Extract([string]$src, [string]$name) {
                                   'AcceptMagnificenceState','HandleMagnificencePickupPacket') {
         $m = [regex]::Match($src, "(?ms)^        private (?:void|byte\[\]) $method\(.*?^        }")
         if (!$m.Success) { throw "Missing $method" }
-        $m.Value
+        # Both snapshots use the same flat packet fixture and seed values.
+        $m.Value.Replace('magnificenceLocalState.','')
     }
     $word = [regex]::Match($src,'(?ms)^        \[StructLayout\(LayoutKind.Explicit\)\]\s+private struct MagnificenceWord.*?^        }').Value
     $constants = [regex]::Matches($src,'(?m)^        private const \w+ (?:Msg)?Magnificence\w+ = [^;]+;').Value

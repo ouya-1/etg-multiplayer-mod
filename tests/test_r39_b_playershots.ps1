@@ -8,13 +8,21 @@ function NoLink($path) {
         throw "Unexpected link: $path"
     }
 }
-NoLink $root
-NoLink $PSScriptRoot
-NoLink (Join-Path $root 'src')
-function ReadSource($name) {
-    $path = Join-Path $root "src/EtgMultiplayer$name.cs"
-    NoLink $path
-    [IO.File]::ReadAllText($path)
+for ($dir = $PSScriptRoot; $dir; $dir = Split-Path -Parent $dir) { NoLink $dir }
+NoLink (Join-Path $root 'tools')
+$helper = Join-Path $root 'tools/test_input_index.ps1'
+NoLink $helper
+. $helper
+
+# Add, rather than overwrite, so duplicate leaf names cannot select a different fixture.
+$sourcePaths = @{}
+foreach ($file in Get-EtgmSourceFile (Join-Path $root 'src')) {
+    $sourcePaths.Add($file.Name, $file.FullName)
+}
+function SourcePath($name) {
+    $leaf = "EtgMultiplayer$name.cs"
+    if (!$sourcePaths.ContainsKey($leaf)) { throw "Missing $leaf" }
+    (Get-TestInputPlainItem $sourcePaths[$leaf]).FullName
 }
 function Slice($text, $start, $end) {
     $i = $text.IndexOf($start, [StringComparison]::Ordinal)
@@ -23,21 +31,23 @@ function Slice($text, $start, $end) {
     if ($j -lt 0) { throw "Missing $end" }
     $text.Substring($i, $j - $i)
 }
-$shots = ReadSource 'PlayerShots'
-$lease = ReadSource 'PlayerShotLease'
-$prod = ReadSource 'PlayerShotProduction'
-$wire = ReadSource 'Protocol'
-$mod = ReadSource 'Mod'
+$shots = [IO.File]::ReadAllText((SourcePath 'PlayerShots'))
+$lease = [IO.File]::ReadAllText((SourcePath 'PlayerShotLease'))
+$prod = [IO.File]::ReadAllText((SourcePath 'PlayerShotProduction'))
+$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'))
+$wire = 'EtgMultiplayer.WireProtocol'
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
 $cs = @'
 using System;
 using System.Collections.Generic;
 public sealed class R39B {
 '@
-$cs += (Slice $wire 'public const byte Revision =' ';') + ';'
-$cs += (Slice $wire 'public const int CompatibilityRevision =' ';') + ';'
-$cs += (Slice $mod 'private const int MaxPeers =' ';') + ';'
-$cs += (Slice $mod 'private const uint Magic =' ';') + ';'
+$cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Revision).Source
+$cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name CompatibilityRevision).Source
+$cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name PluginVersion).Source
+$cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name MaxPeers).Source
+$cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Field -Name Magic).Source
 $cs += (Slice $prod 'private const int PlayerShotProductionCapacity =' ';') + ';'
 $cs += 'class PlayerShotProductionEntry {'
 $cs += Slice $prod 'public struct AdmittedRows' 'public ProductionLife life;'
@@ -50,8 +60,8 @@ $cs += Slice $shots 'private static ulong PlayerShotKey(' 'private static tk2dBa
 $cs += Slice $shots 'private bool HandlePlayerShotEnds(' 'private void TickPlayerShots('
 $cs += @'
     const byte ProtocolRevision = Revision;
-    class Peer { public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
-    struct PeerHandle {}
+    internal class Peer { public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
+    internal struct PeerHandle {}
     readonly Peer[] senders = { null, new Peer(), new Peer(), new Peer() };
     readonly Guid wireSessionId = Guid.NewGuid();
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -102,6 +112,7 @@ $cs += @'
         Fill();
         MarkTeammateShotEnded(2, 1);
         var packet = Ends(240);
+        Check(MsgPlayerShotEnds == 0x78 && PlayerShotHeaderSize == 24 && packet.Length == 984, "end wire layout");
         for (int i = 0; i < 240; i++) Row(packet, i, (uint)(EndedShotsPerSlotCapacity + 1 + i));
         Row(packet, 63, 0);
         Row(packet, 64, 1); // Would be evicted by row 0 if mutation were interleaved.
@@ -123,6 +134,7 @@ $cs += @'
         Check(IsTeammateShotEnded(1, UInt32.MaxValue), "high unsigned ID lost");
         packet[6] = 239;
         Check(!HandlePlayerShotEnds(packet) && notifications == 235, "malformed packet mutated state");
+        Check(!HandlePlayerShotEnds(Ends(241)) && notifications == 235, "end row limit");
     }
     // Count production row decoding, excluding fixed header reads. A previous-row
     // scan incurs 28,680 extra reads per full packet even though its mask is correct.
@@ -165,7 +177,8 @@ $cs += @'
         Check(bytes == 0, "warm path allocated");
     }
     public static void Run() {
-        Check(Revision == 255 && CompatibilityRevision == 403, "protocol drift");
+        Check(MaxPeers == 3, "peer limit drift");
+        Check(Revision == 255 && CompatibilityRevision == 410 && PluginVersion == "0.410.0", "protocol drift");
         new R39B().MaximumPacket();
         new R39B().Warm();
         Console.WriteLine("R39B failures=0 wire={0} compat={1} maxRows=240 admitted=235", Revision, CompatibilityRevision);

@@ -17,7 +17,7 @@ $expected = [ordered]@{
     Fireplace = 'fireplaceTerminals fireplaceClock fireplacePublishAt fireplaceCursor fireplaceSequence'
     TrailsGoopCollisionFx = 'clientBeamGoopFloor clientBeamGoopLastSentAt clientBeamGoopScratchBones clientGoopDoerFloor clientGoopDoerSentEnemies'
     InstantSlow = 'instantSlowHighest instantSlowDeliveries deferredInstantSlow instantSlowSequence'
-    PlayerCigarette = 'cigaretteRemovals cigaretteReceiptNext cigarettePackets cigaretteSplit'
+    PlayerCigarette = 'cigaretteRemovals cigaretteReceiptNext cigarettePackets cigaretteSplit cigaretteInstance cigaretteSequence cigaretteNextSample cigaretteSampling'
     PlayerCosmic = 'playerCosmicViews playerCosmicLast playerCosmicSequence playerCosmicNextSend'
     ChallengePlaceables = 'challengePlaceables nextChallengePlaceable challengePlaceableSequence challengePlaceableSendScratch'
 }
@@ -98,7 +98,17 @@ $parts = foreach ($name in $expected.Keys) {
             }
         } elseif ($seen -and $orig[$key] -match ' = ') { $barriers += $key }
     }
+    # The accepted Bloodthirst accumulator refactor postdates K4's field baseline.
+    # Pin just that method; all other K4 members still use the original baseline.
     $a = (OtherMembers $old) -join [char]10
+    if ($name -ceq 'TrailsGoopCollisionFx') {
+        $later = git -C $root show "ac2ac214:$path"
+        if ($LASTEXITCODE) { throw "Missing bloodthirst baseline: $path" }
+        $methodName='ClientBloodthirstPostMovementPostfix'
+        $prior = $old.Members | Where-Object { $_.Identifier.Text -ceq $methodName }
+        $accepted = (Plugin ($later -join [char]10)).Members | Where-Object { $_.Identifier.Text -ceq $methodName }
+        $a = $a.Replace($prior.ToString(), $accepted.ToString())
+    }
     $b = (OtherMembers $new) -join [char]10
     $pattern = '\b(' + ($inner.Keys -join '|') + ')\b'
     if ([regex]::Replace($a,$pattern,$field+'.$1') -cne $b) { throw "Access or member drift: $name" }
@@ -121,7 +131,7 @@ $parts = foreach ($name in $expected.Keys) {
         }
     }
 }
-if ($before -ne 100 -or $after -ne 49 -or $total -ne 64) { throw "Totals $before/$after/$total" }
+if ($before -ne 100 -or $after -ne 45 -or $total -ne 68) { throw "Totals $before/$after/$total" }
 
 # Project production declarations and the complete reset methods. Unity endpoints
 # are stubs; the fixture neither saves a binary nor loads any game assemblies.
@@ -280,4 +290,4 @@ public class TrackK4
 $source = (@($fixture) + $parts + @('}')) -join [Environment]::NewLine
 Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0414,0169'
 [TrackK4]::Run()
-Write-Host 'PASS K4: 100 -> 49, 64 moved / 13 owners, C#5 projection, reflection, isolation and repeated cleanup'
+Write-Host 'PASS K4: 100 -> 45, 68 moved / 13 owners, C#5 projection, reflection, isolation and repeated cleanup'

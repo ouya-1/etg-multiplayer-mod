@@ -104,31 +104,32 @@ namespace EtgMultiplayer
             public long magnificencePickupReportsRejected;
             public long magnificenceLedgerResets;       // 主机观察到的"上报方换了一本账"次数
             public long magnificenceStateSends;         // 主机实际发出的状态包数
+            public long magnificenceStateReceives;      // 客户端收到的状态包数
+            public long magnificenceStateApplies;       // 客户端实际采纳的状态数
             public long magnificenceLocalPickups;       // 本端观察到的、真正计分的拾取（含本地已上报的）
             public long magnificencePickupsIgnored;     // 走 `HandleMagnficence` 但增量为 0（心容器、消耗品…）
             public long magnificenceCurrentReads;       // `DetermineCurrentMagnificence` 被接管改写 M 的次数
             public long magnificenceBroadcastSkips;
+            public long magnificenceLogged;
             // 交叉验证用（只读）：原生自己的账面动了多少次、一共动了多少。拾取钩子若因任何原因没生效，
             // 诊断里就会是"`nadd` 涨了而 `pk/lop` 不动"这种一眼可辨的形状，而不是静默丢分。
             public long magnificenceNativeAdds;
             public float magnificenceNativeAddTotal;
+            // 客户端上报账本
+            public float magnificenceLocalSum;          // 本端累计的 A/S 增量（本账内核单调不减；上报的就是它）
+            public uint magnificenceLocalSeq;           // 本端上报序号（本账内核；诊断用）
+            public byte magnificenceLocalLedger = 1;    // 本端账本号：每次清零累计量就换号（1..255，跳过 0）
+            public int magnificenceLocalLastPickupId;
+            public int magnificenceReportedFloor;       // 客户端：主机状态包里的层号（只读诊断）
             public float magnificenceBroadcastTimer;
             public float magnificenceReportTimer;
         }
         private readonly MagnificenceLocalState magnificenceLocalState = new MagnificenceLocalState();
-        private long magnificenceStateReceives;      // 客户端收到的状态包数
-        private long magnificenceStateApplies;       // 客户端实际采纳的状态数
         private long magnificencePickupsApplied;     // 已计入 item 分量的拾取事件数
         private long magnificenceResets;
-        private long magnificenceLogged;
 
         // ---- 客户端上报账本 ----
-        private float magnificenceLocalSum;          // 本端累计的 A/S 增量（本账内核单调不减；上报的就是它）
-        private uint magnificenceLocalSeq;           // 本端上报序号（本账内核；诊断用）
-        private byte magnificenceLocalLedger = 1;    // 本端账本号：每次清零累计量就换号（1..255，跳过 0）
-        private int magnificenceLocalLastPickupId;
         private byte magnificenceAdoptedEpoch;       // 客户端采纳的本局标识（0 = 还不知道，先不上报）
-        private int magnificenceReportedFloor;       // 客户端：主机状态包里的层号（只读诊断）
 
         private static FieldInfo magnificencePermanentField;
         private static FieldInfo magnificenceFloorField;
@@ -249,9 +250,9 @@ namespace EtgMultiplayer
             magnificenceLocalState.magnificenceDowngradeLastM = m;
             if (result == target) return;
             magnificenceLocalState.magnificenceDowngrades++;
-            if (magnificenceLogged < 12)
+            if (magnificenceLocalState.magnificenceLogged < 12)
             {
-                magnificenceLogged++;
+                magnificenceLocalState.magnificenceLogged++;
                 LogBoth("magnificence downgrade " + target + " -> " + result
                     + " M=" + m.ToString("0.##", CultureInfo.InvariantCulture)
                     + " chance=" + MagnificenceDowngradeChance(m)
@@ -271,7 +272,7 @@ namespace EtgMultiplayer
                 return;
             }
             magnificenceLocalState.magnificenceLocalPickups++;
-            magnificenceLocalLastPickupId = pickupId;
+            magnificenceLocalState.magnificenceLocalLastPickupId = pickupId;
             if (!IsClient)
             {
                 magnificenceItem = Mathf.Clamp(magnificenceItem + delta, 0f, MagnificenceItemCap);
@@ -281,8 +282,8 @@ namespace EtgMultiplayer
             }
             else
             {
-                magnificenceLocalSum += delta;
-                magnificenceLocalSeq++;
+                magnificenceLocalState.magnificenceLocalSum += delta;
+                magnificenceLocalState.magnificenceLocalSeq++;
                 SendMagnificenceReport();
             }
             // 立刻把权威值写回原生账：本机 `PrimaryPlayer.stats` 里的这一次本地加数不能留下
@@ -360,9 +361,9 @@ namespace EtgMultiplayer
                 magnificenceGenerated = IsClient ? 0f : MagnificenceGeneratedNow();
                 magnificenceRevision++;
                 magnificenceStateDirty = true;
-                if (magnificenceLogged < 16)
+                if (magnificenceLocalState.magnificenceLogged < 16)
                 {
-                    magnificenceLogged++;
+                    magnificenceLocalState.magnificenceLogged++;
                     LogBoth("magnificence floor " + floor + " item="
                         + magnificenceItem.ToString("0.##", CultureInfo.InvariantCulture)
                         + " generated=" + magnificenceGenerated.ToString("0.##", CultureInfo.InvariantCulture));
@@ -463,7 +464,7 @@ namespace EtgMultiplayer
             float generated = BitConverter.ToSingle(data, 16);
             if (float.IsNaN(item) || float.IsInfinity(item)
                 || float.IsNaN(generated) || float.IsInfinity(generated)) return;
-            magnificenceStateReceives++;
+            magnificenceLocalState.magnificenceStateReceives++;
             uint revision = BitConverter.ToUInt32(data, 8);
             bool newEpoch = epoch != magnificenceAdoptedEpoch;
             if (!newEpoch && magnificenceHaveState
@@ -481,21 +482,21 @@ namespace EtgMultiplayer
             for (int slot = 0; slot < MagnificenceSlots; slot++)
                 magnificenceAcceptedSum[slot] = BitConverter.ToSingle(data, 24 + slot * 4);
             // 只读诊断：主机报来的层号（本端自己的层号由 `myFloor` 决定，不用它覆盖换层判定）。
-            magnificenceReportedFloor = (int)BitConverter.ToUInt32(data, 20);
+            magnificenceLocalState.magnificenceReportedFloor = (int)BitConverter.ToUInt32(data, 20);
             // 主机报的"已采纳拾取数"（只读诊断：两端的这一格应当收敛到同一个数）。
             magnificencePickupsApplied = BitConverter.ToUInt32(data, 40);
             magnificenceHaveState = true;
             magnificenceRunActive = true;
-            magnificenceStateApplies++;
+            magnificenceLocalState.magnificenceStateApplies++;
             MirrorMagnificenceToNative();
-            if (magnificenceLogged < 20)
+            if (magnificenceLocalState.magnificenceLogged < 20)
             {
-                magnificenceLogged++;
+                magnificenceLocalState.magnificenceLogged++;
                 LogBoth("magnificence state epoch=" + epoch + " rev=" + revision + " item="
                     + magnificenceItem.ToString("0.##", CultureInfo.InvariantCulture) + " gen="
                     + magnificenceGenerated.ToString("0.##", CultureInfo.InvariantCulture)
                     + " accepted=" + magnificenceAcceptedSum[mySlot].ToString("0.##", CultureInfo.InvariantCulture)
-                    + " mine=" + magnificenceLocalSum.ToString("0.##", CultureInfo.InvariantCulture));
+                    + " mine=" + magnificenceLocalState.magnificenceLocalSum.ToString("0.##", CultureInfo.InvariantCulture));
             }
         }
 
@@ -508,21 +509,21 @@ namespace EtgMultiplayer
             new MagnificenceWord { Bits = unchecked((uint)Magic) }.Write(packet, 0);
             packet[4] = MsgMagnificencePickup;
             packet[5] = magnificenceAdoptedEpoch;
-            packet[6] = magnificenceLocalLedger;
+            packet[6] = magnificenceLocalState.magnificenceLocalLedger;
             packet[7] = ProtocolRevision;
-            new MagnificenceWord { Value = magnificenceLocalSum }.Write(packet, 8);
-            new MagnificenceWord { Bits = magnificenceLocalSeq }.Write(packet, 12);
+            new MagnificenceWord { Value = magnificenceLocalState.magnificenceLocalSum }.Write(packet, 8);
+            new MagnificenceWord { Bits = magnificenceLocalState.magnificenceLocalSeq }.Write(packet, 12);
             new MagnificenceWord { Bits = (uint)Mathf.Max(0, myFloor) }.Write(packet, 16);
-            new MagnificenceWord { Bits = unchecked((uint)magnificenceLocalLastPickupId) }.Write(packet, 20);
+            new MagnificenceWord { Bits = unchecked((uint)magnificenceLocalState.magnificenceLocalLastPickupId) }.Write(packet, 20);
             return packet;
         }
 
         private bool MagnificenceReportOutstanding()
         {
             if (!IsClient || mySlot == 0 || mySlot >= MagnificenceSlots) return false;
-            if (magnificenceAdoptedEpoch == 0 || magnificenceLocalSeq == 0) return false;
+            if (magnificenceAdoptedEpoch == 0 || magnificenceLocalState.magnificenceLocalSeq == 0) return false;
             // 回执（主机每槽位已采纳的累计量）还没追上本端的累计量 —— 说明有一份上报丢了。
-            return magnificenceLocalSum > magnificenceAcceptedSum[mySlot] + 0.0001f;
+            return magnificenceLocalState.magnificenceLocalSum > magnificenceAcceptedSum[mySlot] + 0.0001f;
         }
 
         private void SendMagnificenceReport()
@@ -573,9 +574,9 @@ namespace EtgMultiplayer
             magnificenceAcceptedSum[slot] = sum;
             magnificenceItem = Mathf.Clamp(magnificenceItem + delta, 0f, MagnificenceItemCap);
             magnificencePickupsApplied++;
-            if (magnificenceLogged < 24)
+            if (magnificenceLocalState.magnificenceLogged < 24)
             {
-                magnificenceLogged++;
+                magnificenceLocalState.magnificenceLogged++;
                 LogBoth("magnificence pickup report slot=" + slot + " seq=" + seq + " sum="
                     + sum.ToString("0.##", CultureInfo.InvariantCulture) + " delta="
                     + delta.ToString("0.##", CultureInfo.InvariantCulture) + " floor=" + floor
@@ -631,10 +632,10 @@ namespace EtgMultiplayer
         // 不会把"新账第 1 次拾取"当成"小于旧基线"的重复包吞掉。
         private void ClearMagnificenceLocalLedger()
         {
-            magnificenceLocalSum = 0f;
-            magnificenceLocalSeq = 0;
-            magnificenceLocalLastPickupId = 0;
-            magnificenceLocalLedger = NextMagnificenceId(magnificenceLocalLedger);
+            magnificenceLocalState.magnificenceLocalSum = 0f;
+            magnificenceLocalState.magnificenceLocalSeq = 0;
+            magnificenceLocalState.magnificenceLocalLastPickupId = 0;
+            magnificenceLocalState.magnificenceLocalLedger = NextMagnificenceId(magnificenceLocalState.magnificenceLocalLedger);
         }
 
         private static byte NextMagnificenceId(byte current)
@@ -655,12 +656,12 @@ namespace EtgMultiplayer
                 .Append(":e=").Append(magnificenceRunEpoch)
                 .Append(":fl=").Append(magnificenceFloor);
             if (IsClient)
-                sb.Append(":sum=").Append(magnificenceLocalSum.ToString("0.##", CultureInfo.InvariantCulture))
-                    .Append(":led=").Append(magnificenceLocalLedger)
+                sb.Append(":sum=").Append(magnificenceLocalState.magnificenceLocalSum.ToString("0.##", CultureInfo.InvariantCulture))
+                    .Append(":led=").Append(magnificenceLocalState.magnificenceLocalLedger)
                     .Append(":ack=").Append(magnificenceAcceptedSum[mySlot < MagnificenceSlots ? mySlot : 0]
                         .ToString("0.##", CultureInfo.InvariantCulture))
                     .Append(":chk=").Append(magnificenceHaveState ? 1 : 0)
-                    .Append(":hfl=").Append(magnificenceReportedFloor);
+                    .Append(":hfl=").Append(magnificenceLocalState.magnificenceReportedFloor);
             else
                 sb.Append(":ack=[");
             if (!IsClient)
@@ -681,8 +682,8 @@ namespace EtgMultiplayer
                 .Append(":rej=").Append(magnificenceLocalState.magnificencePickupReportsRejected)
                 .Append(":ledRst=").Append(magnificenceLocalState.magnificenceLedgerResets)
                 .Append(":tx=").Append(magnificenceLocalState.magnificenceStateSends)
-                .Append(":rx=").Append(magnificenceStateReceives)
-                .Append(":app=").Append(magnificenceStateApplies)
+                .Append(":rx=").Append(magnificenceLocalState.magnificenceStateReceives)
+                .Append(":app=").Append(magnificenceLocalState.magnificenceStateApplies)
                 .Append(":down=").Append(magnificenceLocalState.magnificenceDowngrades).Append('/').Append(magnificenceLocalState.magnificenceDowngradeChecks)
                 .Append(":read=").Append(magnificenceLocalState.magnificenceCurrentReads)
                 .Append(":rst=").Append(magnificenceResets);
