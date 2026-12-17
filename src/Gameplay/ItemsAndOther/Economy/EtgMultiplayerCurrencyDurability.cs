@@ -102,11 +102,10 @@ namespace EtgMultiplayer
         private void RequestIncomePersist()
         {
             WalletApplication wallet = LocalWallet();
-            currencyState.persistCommitSeq = wallet.InMemoryAppliedCommit;
-            currencyState.persistCumulative = wallet.InMemoryAppliedEarned;
-            if (!currencyState.incomePersistPending && !currencyState.incomePersistInFlight)
+            currencyState.coinIncomeProgress.CaptureWatermark(wallet.InMemoryAppliedCommit, wallet.InMemoryAppliedEarned);
+            if (!currencyState.incomePersistPending && !currencyState.coinIncomeProgress.IncomePersistInFlight)
                 currencyState.incomePersistAt = Math.Max(currencyState.incomePersistAt, Time.unscaledTime + RecoveryPersistSeconds);
-            currencyState.incomePersistPending = true;
+            currencyState.coinIncomeProgress.QueuePersist();
         }
 
         // Bounded, coalescing I/O: at most one write is outstanding and only the
@@ -124,8 +123,8 @@ namespace EtgMultiplayer
                 WalletApplication wallet = LocalWallet();
                 currencyState.writingIncomeWallet = wallet;
                 currencyState.writingIncomeBranch = wallet.BranchId;
-                currencyState.writingIncomeCommit = currencyState.persistCommitSeq;
-                currencyState.writingIncomeCumulative = currencyState.persistCumulative;
+                currencyState.writingIncomeCommit = currencyState.coinIncomeProgress.PersistCommitSeq;
+                currencyState.writingIncomeCumulative = currencyState.coinIncomeProgress.PersistCumulative;
                 currencyState.incomeRecoveryWrite = WriteIncomeJournal(wallet, currencyState.writingIncomeCommit, currencyState.writingIncomeCumulative);
                 wallet.MarkPersistStarted();
             }
@@ -136,8 +135,7 @@ namespace EtgMultiplayer
                 currencyState.writingIncomePayload = currencyState.failedIncomeJournalBytes;
                 currencyState.incomeRecoveryWrite = recoveryFileWriter.Enqueue(currencyState.failedIncomeJournalPath, RecoveryKindIncome, currencyState.writingIncomePayload);
             }
-            currencyState.incomePersistPending = false;
-            currencyState.incomePersistInFlight = true;
+            currencyState.coinIncomeProgress.BeginPersist();
             currencyState.incomePersistAt = now + RecoveryPersistSeconds;
         }
 
@@ -155,14 +153,14 @@ namespace EtgMultiplayer
             var wallet = currencyState.writingIncomeWallet;
             currencyState.incomeRecoveryWrite = null;
             currencyState.writingIncomeWallet = null;
-            currencyState.incomePersistInFlight = false;
+            currencyState.coinIncomeProgress.EndPersist();
             if (write.Error != null)
             {
                 currencyState.failedIncomeJournalBytes = currencyState.writingIncomePayload;
                 currencyState.failedIncomeJournalPath = write.Path;
                 currencyState.failedIncomeJournalBranch = currencyState.writingIncomeBranch;
                 currencyState.incomePersistFailures++;
-                currencyState.incomePersistAttempts++;
+                currencyState.coinIncomeProgress.RecordPersistFailure();
                 currencyState.incomePersistAt = now + IncomePersistRetrySeconds
                     * (currencyState.incomePersistAttempts > IncomePersistMaxAttempts ? 4f : 1f);
             }
@@ -174,7 +172,7 @@ namespace EtgMultiplayer
                     currencyState.failedIncomeJournalPath = null;
                     currencyState.failedIncomeJournalBranch = Guid.Empty;
                 }
-                currencyState.incomePersistAttempts = 0;
+                currencyState.coinIncomeProgress.RecordPersistSuccess();
             }
             currencyState.writingIncomePayload = null;
             if (!ReferenceEquals(wallet, LocalWallet()) || wallet.BranchId != currencyState.writingIncomeBranch)
@@ -191,18 +189,17 @@ namespace EtgMultiplayer
                         + "/" + wallet.DurableAppliedEarned);
                 // A commit applied in memory but not yet in the file is still a
                 // real credit; it just must not be acknowledged as durable.
-                currencyState.incomePersistPending = true;
+                currencyState.coinIncomeProgress.QueuePersist();
                 return;
             }
             wallet.MarkPersistCompleted(currencyState.writingIncomeCommit, currencyState.writingIncomeCumulative);
-            currencyState.incomePersistPending = wallet.InMemoryAppliedCommit != currencyState.writingIncomeCommit
-                || wallet.InMemoryAppliedEarned != currencyState.writingIncomeCumulative;
+            currencyState.coinIncomeProgress.ReconcilePersist(wallet.InMemoryAppliedCommit, currencyState.writingIncomeCommit,
+                wallet.InMemoryAppliedEarned, currencyState.writingIncomeCumulative);
             if (currencyState.incomePersistPending)
             {
                 wallet.Persist = PersistState.Dirty;
                 wallet.DeltaSincePersist = wallet.InMemoryAppliedEarned - currencyState.writingIncomeCumulative;
-                currencyState.persistCommitSeq = wallet.InMemoryAppliedCommit;
-                currencyState.persistCumulative = wallet.InMemoryAppliedEarned;
+                currencyState.coinIncomeProgress.CaptureWatermark(wallet.InMemoryAppliedCommit, wallet.InMemoryAppliedEarned);
             }
             currencyState.incomePersistWrites++;
             if (IsClient) SendIncomeAck(currencyState.writingIncomeCommit, AckDurable);

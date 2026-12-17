@@ -379,8 +379,7 @@ namespace EtgMultiplayer
             if (completion.handshake.hostResume)
             {
                 clientHostResumeRequired = false;
-                clientHostResumeCompletedEpoch = sessionEpoch;
-                clientHostCheckpoint = null;
+                checkpointHandoff.CompleteClientResume(sessionEpoch);
             }
             clientRecoveryCompletedEpoch = sessionEpoch;
             RequireRecovery(clientRecoveryGate.TryConsumePublishedHandshake(completion.handshake), "client recovery publication owner");

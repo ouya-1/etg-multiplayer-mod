@@ -357,8 +357,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null || !plugin.OwnsCoopPlayerDeath(__instance)) return true;
             if (plugin.CoopPastDuelClaimsDeath(__instance)) return false;
-            plugin.localHeroEligible = false;
-            plugin.localHeroFinished = false;
+            plugin.heroSacrificeFlow.BeginEligibilityCheck();
             foreach (PassiveItem passive in __instance.passiveItems)
             {
                 CompanionItem item = passive as CompanionItem;
@@ -369,7 +368,7 @@ namespace EtgMultiplayer
                     : item.ExtantCompanion.GetComponent<SackKnightController>();
                 if ((companion != null && companion.name.StartsWith("Pig")) || item.DisplayName == "Pig"
                     || (junkan != null && junkan.CurrentForm == SackKnightController.SackKnightPhase.HOLY_KNIGHT))
-                    plugin.localHeroEligible = true;
+                    plugin.heroSacrificeFlow.QualifyCompanion();
             }
             int fallingSlot = plugin.IsClient ? plugin.mySlot : 0;
             bool wiped = plugin.LocalVitalsReady() && plugin.CoopTeamWiped(fallingSlot);
@@ -934,7 +933,7 @@ namespace EtgMultiplayer
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, down ? LifePhaseDowned : LifePhaseAlive,
                     down ? LifeReasonLethal : LifeReasonNone);
-                if (down) lastDownSlot = slot;
+                if (down) heroSacrificeFlow.RecordDown(slot);
                 coopLifeSendTimer = 0f;
             }
             else if (down && deaths > life.revivedDeaths && !life.downed)
@@ -945,7 +944,7 @@ namespace EtgMultiplayer
                 life.ghostSpeed = ghostSpeed;
                 life.episodeStart = Time.unscaledTime;
                 SetLifePhase(life, LifePhaseDowned, LifeReasonLethal);
-                lastDownSlot = slot;
+                heroSacrificeFlow.RecordDown(slot);
                 coopLifeSendTimer = 0f;
             }
             else if (!down && life.phase == LifePhaseReviveCommitted && life.committedPublished)
@@ -1009,7 +1008,7 @@ namespace EtgMultiplayer
         {
             ClearBossRevival();
             ClearChestRevival();
-            localHeroEligible = false;
+            heroSacrificeFlow.RevokeEligibility();
             if (heroSacrificeRoutine != null)
             {
                 System.Collections.IEnumerator revival = heroSacrificeRoutine;
@@ -1244,8 +1243,7 @@ namespace EtgMultiplayer
             {
                 if (life.downed && heroSacrificeRoutine == null)
                 {
-                    heroSacrificePlayer = GameManager.Instance.PrimaryPlayer;
-                    heroSacrificeRoutine = RunHeroSacrifice(heroSacrificePlayer);
+                    heroSacrificeFlow.BindAndCreateRoutine(this, GameManager.Instance.PrimaryPlayer);
                     StartCoroutine(heroSacrificeRoutine);
                 }
                 return;

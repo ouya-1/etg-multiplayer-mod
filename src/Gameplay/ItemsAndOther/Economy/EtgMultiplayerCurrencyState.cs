@@ -19,7 +19,7 @@ namespace EtgMultiplayer
         internal readonly HashSet<int> rejectedCoinObjects = new HashSet<int>();
         internal readonly List<EtgMultiplayerPlugin.RejectedCoinRef> rejectedCoinRefs =
             new List<EtgMultiplayerPlugin.RejectedCoinRef>();
-        internal uint minUnadoptedCoinToken;
+        internal readonly CoinIncomeProgressCore coinIncomeProgress = new CoinIncomeProgressCore();
         internal readonly CoinAnnounceCursorCore coinAnnounceCursor = new CoinAnnounceCursorCore();
         internal float rejectedCoinPruneAt;
         internal readonly Dictionary<Guid, EtgMultiplayerPlugin.AnnounceWindow> announceWindows =
@@ -65,7 +65,6 @@ namespace EtgMultiplayer
         internal readonly EtgMultiplayerPlugin.HostRecentTeamMint[] hostRecentTeamMints =
             new EtgMultiplayerPlugin.HostRecentTeamMint[EtgMultiplayerPlugin.HostRecentTeamMintCapacity];
         internal readonly HashSet<int> personalSpawnedCoinIds = new HashSet<int>();
-        internal int hostDeferredPersonalCurrency;
         internal float lastCoinSoundAt = -10f;
         internal float lastCoinBloopAt = -10f;
 
@@ -79,7 +78,6 @@ namespace EtgMultiplayer
 
         internal readonly CoinRegistrationCore coinRegistration = new CoinRegistrationCore();
         internal uint nextCoinId { get { return coinRegistration.NextCoinId; } }
-        internal uint nextCoinAnnounceToken = 1;
         internal uint nextCoinClaimId = 1;
 
         internal ulong localCoinSourceEventId = 1UL;
@@ -89,9 +87,8 @@ namespace EtgMultiplayer
         // commit from anything else is refused.  A client learns it from the
         // baseline install; until then it has none and asks for one.
         internal Guid incomeBranchAuthority = Guid.Empty;
-        internal bool incomePersistPending;
-        internal bool incomePersistInFlight;
-        internal int incomePersistAttempts;
+        internal bool incomePersistPending { get { return coinIncomeProgress.IncomePersistPending; } }
+        internal int incomePersistAttempts { get { return coinIncomeProgress.IncomePersistAttempts; } }
         internal float incomePersistAt;
         internal RecoveryFileWriter.Write incomeRecoveryWrite;
         internal byte[] writingIncomePayload, failedIncomeJournalBytes;
@@ -101,13 +98,9 @@ namespace EtgMultiplayer
         internal Guid writingIncomeBranch;
         internal ulong writingIncomeCommit;
         internal long writingIncomeCumulative;
-        internal ulong persistCommitSeq;
-        internal long persistCumulative;
-        internal float coinBaselineRequestAt;
         internal float coinSnapshotAt;
         internal float coinExpiryScanAt;
         internal float coinSpawnResendAt;
-        internal uint coinSpawnResendAfter;
         internal readonly List<uint> coinSpawnResendIds = new List<uint>();
         internal long coinSpawnsObserved;
 
@@ -128,11 +121,9 @@ namespace EtgMultiplayer
         internal float coinAnnounceBelowCutLogAt = -10f;
         internal long coinAnnouncePressureWarnings;
         internal long coinTerminalStaleRejects;
-        internal long coinTerminalCapacityHolds;
         internal long coinClaimRetries;
         internal long coinClaimDuplicatesAnswered;
         internal long coinClaimRejects;
-        internal long coinClaimStarved;
         // P2-6 (H5): claims whose coin was already gone/terminal when they arrived.  Each now
         // gets a terminal answer (Rejected) so the claimant's transaction ends instead of
         // starving; before this the host returned silently and the claim was never answered.
@@ -158,18 +149,12 @@ namespace EtgMultiplayer
         internal float coinClaimAcceptDistanceLast = -1f;
         internal long coinSpawnResends;
         internal long incomeCoveredDuplicates;
-        internal long incomeProtocolErrors;
-        internal long incomeStaleBranchRejects;
-        internal long incomeRecoverRequired;
-        internal long incomePendingNotReady;
         internal long incomeAppliedCommits;
-        internal long incomeAppliedDelta;
         internal long incomePersistWrites;
         internal long incomePersistFailures;
         internal long incomeAcksSent;
         internal long incomeAcksDurable;
         internal long incomeAcksRejected;
-        internal long incomeDeliveriesRetired;
         internal long incomeDeliveriesAbandoned;
         internal long incomeBaselineInstalls;
         internal long incomeBaselineRelabels;
@@ -182,7 +167,6 @@ namespace EtgMultiplayer
         internal long metaCoinClaimsServed;
         internal long metaCoinClaimsSent;
         internal long metaCoinsCollectedNative;
-        internal long metaGhostTouches;
         internal long metaCoinErrors;
 
         internal RecoveryBaseline incomeInstalledNamespace;

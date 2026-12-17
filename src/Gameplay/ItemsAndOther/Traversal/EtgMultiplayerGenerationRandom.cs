@@ -48,7 +48,7 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (__result == null || plugin == null || !plugin.sessionStarted) return;
-            if (plugin.generationAssemblyOpen) plugin.generationAssemblyDungeon = __instance;
+            plugin.generationAssemblyWindow.ObserveDungeon(__instance);
             isolatedGenerationRuns++;
             plugin.LogBoth("GEN-RANDOM isolating Dungeon.Regenerate run=" + isolatedGenerationRuns);
             __result = plugin.TraceNativeGeneration(new RandomIsolatedEnumerator(__result),

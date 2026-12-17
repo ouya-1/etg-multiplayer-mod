@@ -828,7 +828,7 @@ namespace EtgMultiplayer
         {
             // Only the matched execution invokes this callback. Bank the grant before
             // confirming, even if the original bottle was dropped, filled or destroyed.
-            activeEffectsState.activeItemFairyGrants++;
+            activeEffectsState.activeUseLedger.GrantFairy();
             CompleteFairyCapture(item as EmptyBottleItem);
         }
 
@@ -846,7 +846,7 @@ namespace EtgMultiplayer
             }
             if (target == null) return;
             target.Contents = EmptyBottleItem.EmptyBottleContents.FAIRY;
-            activeEffectsState.activeItemFairyGrants--;
+            activeEffectsState.activeUseLedger.ConsumeFairy();
         }
 
         // Do not remove a replica, predict the bottle contents or roll client loot. Resolve a

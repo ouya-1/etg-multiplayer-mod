@@ -539,11 +539,11 @@ namespace EtgMultiplayer
                 || packet[5] != connection.assignedSlot || BitConverter.ToUInt32(packet, 12) == 0
                 || !IsFinite(BitConverter.ToSingle(packet, 16)) || !IsFinite(BitConverter.ToSingle(packet, 20)))
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 return;
             }
             PlayerItem item = ReadActiveItem(BitConverter.ToInt32(packet, 8));
-            if (item == null) { activeEffectsState.activeItemUseInvalid++; return; }
+            if (item == null) { activeEffectsState.activeUseLedger.RecordInvalidUse(); return; }
             int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             Vector2 point = new Vector2(BitConverter.ToSingle(packet, 16), BitConverter.ToSingle(packet, 20));
@@ -712,8 +712,7 @@ namespace EtgMultiplayer
             // (never an accepted use that does nothing).
             if (profile == ActiveProfileEscape)
             {
-                activeEffectsState.pendingEscapeFrom = null;
-                activeEffectsState.pendingEscapeTo = null;
+                activeEffectsState.activeUseLedger.ClearEscape();
                 GameManager gmEscape = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler fromRoom = gmEscape != null && gmEscape.Dungeon != null && gmEscape.Dungeon.data != null
                     ? gmEscape.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
@@ -724,8 +723,8 @@ namespace EtgMultiplayer
                         "the initiator is not in a resolvable room");
                     return;
                 }
-                activeEffectsState.pendingEscapeFrom = fromRoom;
-                activeEffectsState.pendingEscapeTo = PickTeleporterDestination((TeleporterPrototypeItem)item, fromRoom, requestFlags);
+                activeEffectsState.activeUseLedger.BeginEscape(fromRoom);
+                activeEffectsState.activeUseLedger.ResolveEscape(PickTeleporterDestination((TeleporterPrototypeItem)item, fromRoom, requestFlags));
             }
             // Profile 8 needs its creation site resolved before the use is accepted, too: the item's own
             // "enemies in the room" precondition is part of the item's own rule, and an accepted use
@@ -733,8 +732,7 @@ namespace EtgMultiplayer
             // prefab come from the authority's own dungeon and its own copy of the item.
             if (profile == ActiveProfileSummon)
             {
-                activeEffectsState.pendingSummonPrefab = null;
-                activeEffectsState.pendingSummonRoom = null;
+                activeEffectsState.activeUseLedger.ClearSummon();
                 SpawnObjectPlayerItem summon = item as SpawnObjectPlayerItem;
                 GameObject prefab = SummonEntityPrefab(summon);
                 GameManager gmSummon = GameManager.HasInstance ? GameManager.Instance : null;
@@ -758,15 +756,14 @@ namespace EtgMultiplayer
                         "the initiator's room has no enemies and the item requires one");
                     return;
                 }
-                activeEffectsState.pendingSummonPrefab = prefab;
-                activeEffectsState.pendingSummonRoom = room;
+                activeEffectsState.activeUseLedger.PrepareSummon(prefab, room);
             }
             // Profile 9 resolves its cell before the use is accepted, because "the item's own placement
             // rule finds an available cell next to that body" is part of the item's own `CanBeUsed`:
             // accepting a use whose object cannot be created would spend the item for nothing.
             if (profile == ActiveProfileRoomObject)
             {
-                activeEffectsState.pendingRoomObjectCell = null;
+                activeEffectsState.activeUseLedger.ClearRoomObject();
                 GameManager gmRoom = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler room = gmRoom != null && gmRoom.Dungeon != null && gmRoom.Dungeon.data != null
                     ? gmRoom.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
@@ -774,23 +771,21 @@ namespace EtgMultiplayer
                     ? room.GetNearestAvailableCell(point, IntVector2.One, CellTypes.FLOOR) : null;
                 if (room == null || !cell.HasValue)
                 {
-                    activeEffectsState.activeItemRoomObjectRefused++;
+                    activeEffectsState.activeUseLedger.RecordRoomObjectRefusal();
                     activeEffectsState.activeItemUseRejected++;
                     RejectActiveItemUse(connection, itemId, ordinal, profile, requestFlags, point, ActiveItemReasonProfile,
                         room == null ? "the initiator is not in a resolvable room"
                             : "the item's own placement rule finds no available cell at the reported point");
                     return;
                 }
-                activeEffectsState.pendingRoomObjectCell = cell.Value.ToVector2();
+                activeEffectsState.activeUseLedger.ReserveRoomObject(cell.Value.ToVector2());
             }
             // Profile 10 resolves the item's own destination before the use is accepted, for the same
             // reason profile 7 does: the destination *is* the item's meaning, and the item's own room
             // preconditions are part of its own `CanBeUsed`/`DoEffect`.
             if (profile == ActiveProfileEscapeRope)
             {
-                activeEffectsState.pendingRopeFrom = null;
-                activeEffectsState.pendingRopeTo = null;
-                activeEffectsState.activeItemRopeRule = "none";
+                activeEffectsState.activeUseLedger.ResetRope();
                 GameManager gmRope = GameManager.HasInstance ? GameManager.Instance : null;
                 RoomHandler fromRoom = gmRope != null && gmRope.Dungeon != null && gmRope.Dungeon.data != null
                     ? gmRope.Dungeon.data.GetAbsoluteRoomFromPosition(origin.ToIntVector2()) : null;
@@ -806,8 +801,7 @@ namespace EtgMultiplayer
                                 : "the item's own rule resolves no destination on this floor");
                     return;
                 }
-                activeEffectsState.pendingRopeFrom = fromRoom;
-                activeEffectsState.pendingRopeTo = toRoom;
+                activeEffectsState.activeUseLedger.PrepareRope(fromRoom, toRoom);
             }
             long rateKey = ActiveItemRateKey(connection.assignedSlot, itemId, profile);
             float allowed;
@@ -887,8 +881,8 @@ namespace EtgMultiplayer
                 return;
             }
             activeEffectsState.activeItemUseExecuted++;
-            activeEffectsState.activeItemUseLast = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot="
-                + connection.assignedSlot + " point=" + point + " applied=" + applied;
+            activeEffectsState.activeUseLedger.RecordUse("profile=" + profile + " item=" + itemId + " ordinal=" + ordinal + " slot="
+                + connection.assignedSlot + " point=" + point + " applied=" + applied);
             LogBoth("Active-item use executed: " + activeEffectsState.activeItemUseLast);
             AnswerActiveItemUse(connection.assignedSlot, connection.incarnationId, itemId, ordinal, profile,
                 requestFlags, point, detail, applied, ActiveItemResultExecuted, ActiveItemReasonNone);

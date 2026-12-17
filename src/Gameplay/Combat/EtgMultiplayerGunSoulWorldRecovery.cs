@@ -519,7 +519,7 @@ namespace EtgMultiplayer
                 coopProtection.ClearIdentity();
                 SetLocalDowned(false);
                 localCloneWaiting = false;
-                localHeroEligible = false;
+                heroSacrificeFlow.RevokeEligibility();
                 ReleaseGhostCorpse(mySlot);
                 localVitals.health = player.healthHaver.GetCurrentHealth();
                 localVitals.maximum = player.healthHaver.GetMaxHealth();

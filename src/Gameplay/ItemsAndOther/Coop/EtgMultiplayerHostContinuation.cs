@@ -11,23 +11,17 @@ namespace EtgMultiplayer
     {
         private byte[] bufferedHostCheckpoint;
         private ushort bufferedHostCheckpointVersion;
-        private string hostCheckpointPath, hostCheckpointError = "";
-        private HostCheckpoint availableHostCheckpoint, pendingHostCheckpoint, continuingHostCheckpoint;
-        private HostCheckpoint clientHostCheckpoint;
+        private string hostCheckpointPath;
         private CheckpointNativeContext checkpointGenerationContext;
         private CheckpointReceiver clientHostReceiver;
         private Guid clientHostTransfer;
-        private bool hostContinuationPending, hostContinuationPrepared, hostSelectingCharacter;
         private bool clientHostResumeRequired, clientHostResumePrepared, clientHostResumeApplied;
         private float clientHostResumeDiagTimer;
         private bool clientHostSelectingCharacter;
-        private uint clientHostResumeCompletedEpoch;
-        private float hostCheckpointRetry, hostCheckpointNoticeUntil;
         private long hostCheckpointWrites, hostContinuationRestores, clientHostResumeRestores;
         private const int CheckpointNativeRestoreCapacity = 8;
         private readonly Dictionary<PlayerController, CheckpointNativeRestore> checkpointNativeRestores =
             new Dictionary<PlayerController, CheckpointNativeRestore>();
-        private CheckpointNativeRestore activeCheckpointNativeRestore, hostCheckpointNativeRestore, clientCheckpointNativeRestore;
 
         private sealed class CheckpointNativeRestore
         {
@@ -100,7 +94,7 @@ namespace EtgMultiplayer
             RequireRecovery(checkpointNativeRestores.Count < CheckpointNativeRestoreCapacity,
                 "Too many incomplete native checkpoint restores.");
             checkpointNativeRestores.Add(player, restore);
-            activeCheckpointNativeRestore = restore;
+            checkpointHandoff.EnterRestore(restore);
             return restore;
         }
 
@@ -261,7 +255,7 @@ namespace EtgMultiplayer
                 HostCheckpoint checkpoint = DecodeHostCheckpointBody(bytes, bufferedHostCheckpointVersion);
                 if (checkpoint == null || checkpoint.host != participantId || checkpoint.layout == 0)
                     SetHostCheckpointError("Host checkpoint is damaged or incompatible.");
-                else if (!checkpoint.ended) availableHostCheckpoint = checkpoint;
+                else if (!checkpoint.ended) checkpointHandoff.OfferCheckpoint(checkpoint);
             }
             catch (Exception error) { SetHostCheckpointError("Cannot read host checkpoint: " + error.Message); }
         }
@@ -269,8 +263,7 @@ namespace EtgMultiplayer
         private void SetHostCheckpointError(string message)
         {
             if (message != hostCheckpointError) LogBoth("Host checkpoint: " + message);
-            hostCheckpointError = message;
-            hostCheckpointNoticeUntil = Time.unscaledTime + 8f;
+            checkpointHandoff.ReportError(message);
         }
 
         private HostCheckpoint AssembleHostCheckpoint(HostCheckpointBarrier barrier)
@@ -314,8 +307,7 @@ namespace EtgMultiplayer
             {
                 string path = HostCheckpointSlotPath(ended.players[0].nativeSaveSlot, availableHostCheckpoint.DifficultyMigratedFromLegacy);
                 WriteRecoveryFile(path, 1, EncodeHostCheckpoint(ended));
-                availableHostCheckpoint = null;
-                pendingHostCheckpoint = null;
+                checkpointHandoff.EndCheckpoint();
             }
             catch (Exception error) { SetHostCheckpointError("Cannot close host checkpoint: " + error.Message); }
         }
@@ -423,10 +415,7 @@ namespace EtgMultiplayer
                 if (runBranchId == Guid.Empty) runBranchId = Guid.NewGuid();
                 AdoptIncomeContinuation(runBranchId, checkpoint.incomeCommit, checkpoint.incomeCumulative);
                 RestoreHostNpcTrades(checkpoint);
-                availableHostCheckpoint = continuingHostCheckpoint = checkpoint;
-                pendingHostCheckpoint = null;
-                hostContinuationPending = true;
-                hostContinuationPrepared = hostSelectingCharacter = false;
+                checkpointHandoff.BeginContinuation(checkpoint);
                 foreach (KeyValuePair<int, CheckpointPlayer> pair in checkpoint.players)
                 {
                     // R12（计划 14.3.2）：恢复出来的统计记录带着**它自己的参与者身份**。checkpoint
@@ -463,7 +452,7 @@ namespace EtgMultiplayer
                 }
                 statsRevision = vitalsRevision = coopLifeRevision = 1;
                 connectionState.SetLinkWithError(LinkState.Listening, "");
-                hostCheckpointError = "";
+                checkpointHandoff.ClearError();
                 LogBoth("Host continuation opened: epoch=" + epoch + " checkpoint=" + checkpoint.id
                     + " destination=" + checkpoint.floor.scene + " players=" + checkpoint.players.Count);
                 return true;
@@ -598,7 +587,8 @@ namespace EtgMultiplayer
             GameManager gm = GameManager.Instance;
             if (gm.PrimaryPlayer == null)
             {
-                if (!hostSelectingCharacter) hostSelectingCharacter = SelectCheckpointCharacter(checkpoint.players[0].inventory.character);
+                if (!hostSelectingCharacter)
+                    checkpointHandoff.RecordCharacterSelection(SelectCheckpointCharacter(checkpoint.players[0].inventory.character));
                 return;
             }
             ProtectForRecovery();
@@ -611,7 +601,7 @@ namespace EtgMultiplayer
                 try
                 {
                     restore = BeginCheckpointNativeRestore(checkpoint, 0);
-                    hostCheckpointNativeRestore = restore;
+                    checkpointHandoff.HoldHostRestore(restore);
                     RestoreCheckpointPlayer(checkpoint.players[0]);
                     ApplyCheckpointNativeContext(checkpoint.native);
                     RestoreNpcShopPersonal(gm.PrimaryPlayer, checkpoint.players[0].shop);
@@ -622,13 +612,13 @@ namespace EtgMultiplayer
                     InvokeNativeFloorDestination(checkpoint.floor);
                     RequireCheckpointNativeRestore(restore, false);
                     restore.completed = true;
-                    hostContinuationPrepared = true;
+                    checkpointHandoff.MarkHostPrepared();
                 }
                 catch (Exception error)
                 {
                     SetHostCheckpointError("Host inventory restore failed: " + FailCheckpointNativeRestore(restore, error));
                 }
-                finally { activeCheckpointNativeRestore = null; }
+                finally { checkpointHandoff.LeaveRestore(); }
                 return;
             }
             // Keep input protected while the floor loads. Only validate the complete saved image
@@ -646,24 +636,23 @@ namespace EtgMultiplayer
                 return;
             }
             CheckpointNativeRestore completion = hostCheckpointNativeRestore;
-            activeCheckpointNativeRestore = completion;
+            checkpointHandoff.EnterRestore(completion);
             try
             {
                 ReleaseCheckpointRecoveryProtection(completion);
                 RequireCheckpointNativeRestore(completion, false);
                 checkpointGenerationContext = null;
-                hostContinuationPending = false;
+                checkpointHandoff.CompleteContinuation();
                 hostContinuationRestores++;
                 checkpointNativeRestores.Remove(completion.player);
-                hostCheckpointNativeRestore = null;
-                hostCheckpointNoticeUntil = Time.unscaledTime + 5f;
+                checkpointHandoff.FinishHostRestore();
                 LogBoth("Host continuation restored original inventory, statistics and layout at floor " + hostFloorCounter);
             }
             catch (Exception error)
             {
                 SetHostCheckpointError("Host completion remains blocked: " + FailCheckpointNativeRestore(completion, error));
             }
-            finally { activeCheckpointNativeRestore = null; }
+            finally { checkpointHandoff.LeaveRestore(); }
         }
 
         private void TickHostRestoreTransfers()
@@ -739,7 +728,7 @@ namespace EtgMultiplayer
                 return;
             }
             checkpoint.floor.scene = currentFloorDescriptor.scene;
-            clientHostCheckpoint = checkpoint;
+            checkpointHandoff.AcceptClientCheckpoint(checkpoint);
             clientHostReceiver = null;
             LogBoth("Received authoritative host checkpoint: slot=" + mySlot + " bytes=" + payload.Length);
         }
@@ -760,7 +749,7 @@ namespace EtgMultiplayer
             try
             {
                 restore = BeginCheckpointNativeRestore(clientHostCheckpoint, mySlot);
-                clientCheckpointNativeRestore = restore;
+                checkpointHandoff.HoldClientRestore(restore);
                 RestoreCheckpointPlayer(clientHostCheckpoint.players[mySlot]);
                 ApplyCheckpointNativeContext(clientHostCheckpoint.native);
                 RestoreNpcShopPersonal(player, clientHostCheckpoint.players[mySlot].shop);
@@ -788,7 +777,7 @@ namespace EtgMultiplayer
                 SetRecoveryError("Host checkpoint player restore failed: " + FailCheckpointNativeRestore(restore, error));
                 return false;
             }
-            finally { activeCheckpointNativeRestore = null; }
+            finally { checkpointHandoff.LeaveRestore(); }
         }
 
         // R12-U05：检查点里的每名玩家记录是**登梯那一刻**的状态（屏障在换层前就抓拍：实测
@@ -897,8 +886,9 @@ namespace EtgMultiplayer
         {
             clientRecoveryGate.InvalidateHandshake();
             clientHostResumeRequired = clientHostResumePrepared = clientHostResumeApplied = clientHostSelectingCharacter = false;
-            clientHostCheckpoint = null; clientHostReceiver = null; clientHostTransfer = Guid.Empty;
-            clientHostResumeCompletedEpoch = 0;
+            checkpointHandoff.DiscardClientCheckpoint();
+            clientHostReceiver = null; clientHostTransfer = Guid.Empty;
+            checkpointHandoff.ForgetClientCompletion();
             checkpointGenerationContext = null;
         }
 
@@ -918,7 +908,7 @@ namespace EtgMultiplayer
             if (IsClient || !hosting || !sessionStarted) return;
             if (settlementFinalized)
             {
-                pendingHostCheckpoint = null;
+                checkpointHandoff.DiscardPending();
                 if (availableHostCheckpoint != null && availableHostCheckpoint.epoch == sessionEpoch) EndHostCheckpoint();
                 return;
             }
@@ -927,22 +917,20 @@ namespace EtgMultiplayer
                 || !CheckpointLayoutReady(currentFloorDescriptor) || Time.unscaledTime < hostCheckpointRetry) return;
             try
             {
-                pendingHostCheckpoint.layout = CheckpointLayoutHash();
+                checkpointHandoff.CaptureLayout();
                 string path = HostCheckpointSlotPath(pendingHostCheckpoint.players[0].nativeSaveSlot,
                     bufferedHostCheckpointVersion != 0 && bufferedHostCheckpointVersion < HostCheckpointFormatVersion);
                 WriteRecoveryFile(path, 1, EncodeHostCheckpoint(pendingHostCheckpoint));
                 hostCheckpointPath = path;
-                availableHostCheckpoint = pendingHostCheckpoint;
-                pendingHostCheckpoint = null;
+                checkpointHandoff.PublishPending();
                 hostCheckpointWrites++;
-                hostCheckpointError = "";
-                hostCheckpointNoticeUntil = Time.unscaledTime + 4f;
+                checkpointHandoff.ReportPublication();
                 LogBoth("Complete host checkpoint published: floor=" + hostFloorCounter
                     + " players=" + availableHostCheckpoint.players.Count + " layout=" + availableHostCheckpoint.layout);
             }
             catch (Exception error)
             {
-                hostCheckpointRetry = Time.unscaledTime + 5f;
+                checkpointHandoff.SchedulePublishRetry();
                 SetHostCheckpointError("Cannot publish host checkpoint: " + error.Message);
             }
         }

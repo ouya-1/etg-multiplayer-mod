@@ -1779,7 +1779,7 @@ namespace EtgMultiplayer
                     plugin.IsClient && (plugin.pendingStartSeen || plugin.followLoadTimer >= 0f
                         || plugin.clientLoadingFloor != null)))
                 {
-                    plugin.currencyState.metaGhostTouches++;
+                    plugin.currencyState.coinIncomeProgress.RecordMetaGhostTouch();
                     return false;
                 }
                 return true;

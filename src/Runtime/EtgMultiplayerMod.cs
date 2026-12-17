@@ -696,7 +696,7 @@ namespace EtgMultiplayer
             TryInstallStartupHook("InstallInstantSingleVisualHooks", () => InstallInstantSingleVisualHooks(h));
             try { InstallCompatProjectileImpactVfxHooks(h); }
             catch (Exception ex) { LogBoth("CompatProjectileImpactVfx hooks failed: " + ex.Message); }
-            try { InstallGunPresentationHooks(h); weaponsState.remoteGunVfxReplay = ReplayRemoteHandGunVfx; }
+            try { InstallGunPresentationHooks(h); weaponsState.operationReplay.BindReplay(ReplayRemoteHandGunVfx); }
             catch (Exception e) { LogBoth("Gun presentation hooks failed: " + e); }
             try { InstallBigShotgunPresentationHooks(h); }
             catch (Exception e) { LogBoth("Big Shotgun presentation hooks failed: " + e); }

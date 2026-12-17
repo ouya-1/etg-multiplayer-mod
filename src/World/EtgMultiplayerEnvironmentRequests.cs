@@ -33,8 +33,7 @@ namespace EtgMultiplayer
                 int total = environmentState.pendingHostEnvironmentRequests.Count;
                 while (scanned <= total && queue == null)
                 {
-                    if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
-                        environmentState.pendingHostEnvironmentCursor = 0;
+                    environmentState.replayQueue.WrapHostCursor(environmentState.pendingHostEnvironmentRequests.Count);
                     if (environmentState.pendingHostEnvironmentRequests.Count == 0) break;
                     HostEnvironmentQueue candidate = environmentState.pendingHostEnvironmentRequests[environmentState.pendingHostEnvironmentCursor];
                     if (candidate.requests.Count > 0)
@@ -48,21 +47,17 @@ namespace EtgMultiplayer
                             else candidate.requests.Enqueue(candidateRequest);
                         }
                         if (crestRequest != null) { queue = candidate; break; }
-                        environmentState.pendingHostEnvironmentCursor++;
+                        environmentState.replayQueue.SkipHostQueue();
                         scanned++;
                         continue;
                     }
                     environmentState.pendingHostEnvironmentRequests.RemoveAt(environmentState.pendingHostEnvironmentCursor);
-                    if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
-                        environmentState.pendingHostEnvironmentCursor = 0;
+                    environmentState.replayQueue.WrapHostCursor(environmentState.pendingHostEnvironmentRequests.Count);
                     scanned++;
                 }
                 if (queue == null) return;
                 PendingEnvironmentRequest request = crestRequest ?? queue.requests.Dequeue();
-                environmentState.pendingHostEnvironmentCount--;
-                environmentState.pendingHostEnvironmentCursor++;
-                if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
-                    environmentState.pendingHostEnvironmentCursor = 0;
+                environmentState.replayQueue.HostRequestDequeued(environmentState.pendingHostEnvironmentRequests.Count);
                 // The retained Peer can be rebound in place. Do not settle an old
                 // request (even as Unknown) against the new ledger or its in-flight count.
                 if (request.bigShotgunBinding != 0u && !CurrentBigShotgunOwner(request, queue.connection))
@@ -110,7 +105,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
                     {
                         queue.requests.Enqueue(request);
-                        environmentState.pendingHostEnvironmentCount++;
+                        environmentState.replayQueue.HostRequestQueued();
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -131,7 +126,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
                     {
                         queue.requests.Enqueue(request);
-                        environmentState.pendingHostEnvironmentCount++;
+                        environmentState.replayQueue.HostRequestQueued();
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -145,7 +140,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy && Time.unscaledTime - request.receivedAt < EnvironmentRequestTotalTimeout)
                     {
                         queue.requests.Enqueue(request);
-                        environmentState.pendingHostEnvironmentCount++;
+                        environmentState.replayQueue.HostRequestQueued();
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -160,7 +155,7 @@ namespace EtgMultiplayer
                     if (answer == EnvironmentAckBusy)
                     {
                         queue.requests.Enqueue(request);
-                        environmentState.pendingHostEnvironmentCount++;
+                        environmentState.replayQueue.HostRequestQueued();
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -211,7 +206,7 @@ namespace EtgMultiplayer
                     if (!TryApplyQueuedEnvironmentTrapRequest(request, queue.connection.environmentLedger))
                     {
                         queue.requests.Enqueue(request);
-                        environmentState.pendingHostEnvironmentCount++;
+                        environmentState.replayQueue.HostRequestQueued();
                         queue.connection.environmentInFlight++;
                         continue;
                     }
@@ -233,14 +228,14 @@ namespace EtgMultiplayer
         private void ResetEnvironmentScanBudget()
         {
             environmentState.environmentScansThisFrame = 0;
-            environmentState.environmentReplaysThisFrame = EnvironmentReplaysPerFrame;
+            environmentState.replayQueue.BeginReceiveFrame();
         }
 
         // Remaining allowance for the dedicated replay paths; the general queue has its own drain budget.
         private bool EnvironmentReplayAllowed()
         {
             if (environmentState.environmentReplaysThisFrame <= 0 || !EnvironmentSceneReady() || ClientRecoveryEnvironmentHeld()) return false;
-            environmentState.environmentReplaysThisFrame--;
+            environmentState.replayQueue.ConsumeReplay();
             return true;
         }
 
@@ -511,7 +506,7 @@ namespace EtgMultiplayer
                 {
                     environmentState.terminalPeers[slot] = entry = new EnvironmentReceipts { owner = peer, binding = peer.originBinding,
                         attempt = peer.admissionAttempt, recovering = recovering };
-                    environmentState.terminalAudience++;
+                    environmentState.replayQueue.TerminalPeerChanged();
                 }
                 entry.active = true;
             }
@@ -730,7 +725,7 @@ namespace EtgMultiplayer
             pending.source = connection.handle;
             HostEnvironmentQueue queue = HostEnvironmentQueueFor(connection);
             queue.requests.Enqueue(pending);
-            environmentState.pendingHostEnvironmentCount++;
+            environmentState.replayQueue.HostRequestQueued();
         }
 
         // Drops a departing connection's queued environment requests.
@@ -742,11 +737,9 @@ namespace EtgMultiplayer
             for (int i = environmentState.pendingHostEnvironmentRequests.Count - 1; i >= 0; i--)
             {
                 if (environmentState.pendingHostEnvironmentRequests[i].connection != connection) continue;
-                environmentState.pendingHostEnvironmentCount -= environmentState.pendingHostEnvironmentRequests[i].requests.Count;
-                if (environmentState.pendingHostEnvironmentCount < 0) environmentState.pendingHostEnvironmentCount = 0;
+                environmentState.replayQueue.DiscardHostRequests(environmentState.pendingHostEnvironmentRequests[i].requests.Count);
                 environmentState.pendingHostEnvironmentRequests.RemoveAt(i);
-                if (environmentState.pendingHostEnvironmentCursor >= environmentState.pendingHostEnvironmentRequests.Count)
-                    environmentState.pendingHostEnvironmentCursor = 0;
+                environmentState.replayQueue.WrapHostCursor(environmentState.pendingHostEnvironmentRequests.Count);
             }
         }
 
@@ -1370,7 +1363,7 @@ namespace EtgMultiplayer
                 // Spread over the next few frames instead of overflowing the
                 // host's admission queue in one burst.
                 environmentState.pendingEnvironmentSends.Add(packet);
-                environmentState.environmentSendsPaced++;
+                environmentState.replayQueue.RecordPacedSend();
             }
         }
 

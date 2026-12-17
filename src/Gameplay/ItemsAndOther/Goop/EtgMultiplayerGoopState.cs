@@ -5,7 +5,11 @@ namespace EtgMultiplayer
 {
     internal sealed partial class EtgMultiplayerGoopState
     {
-        internal long goopFreshBaselineThrottled;
+        internal readonly EtgMultiplayerPlugin.GoopCaptureReplayCore Capture = new EtgMultiplayerPlugin.GoopCaptureReplayCore();
+        internal bool applyingNetworkGoop { get { return Capture.ApplyingNetworkGoop; } }
+        internal ulong nextGoopOpId { get { return Capture.NextGoopOpId; } }
+        internal ulong goopNextExpectedOpId { get { return Capture.NextExpectedOpId; } }
+
         internal long goopFreshBaselineInFlight;
 
         // Goop op containment (2026-09-20).  The op apply path used to let a native failure escape
@@ -20,34 +24,22 @@ namespace EtgMultiplayer
         // mutation on a non-host end, and the prompt re-ask that follows a loading deferral.
         internal long goopStaleDatagramDrops;
         internal long goopLocalAuthorRejects;
-        internal bool goopDeferredPrompt;
 
         internal readonly Stack<EtgMultiplayerPlugin.GoopOp> goopFreeCells = new Stack<EtgMultiplayerPlugin.GoopOp>();
         internal readonly byte[][] goopLiveBuffers = new byte[GoopWire.MaxOpsPerMessage + 1][];
-        internal ulong goopDeferredLiveFrom;
-        internal bool goopLiveDebtPending;
         internal readonly EtgMultiplayerPlugin.GoopLiveCoverage[] goopLiveCoverage = new EtgMultiplayerPlugin.GoopLiveCoverage[EtgMultiplayerPlugin.GoopHostRequestSlots];
         internal readonly List<EtgMultiplayerPlugin.GoopOp> goopBatch = new List<EtgMultiplayerPlugin.GoopOp>();
         internal readonly List<EtgMultiplayerPlugin.GoopOp> goopJournal = new List<EtgMultiplayerPlugin.GoopOp>();
         internal readonly Queue<byte[]> goopResendQueue = new Queue<byte[]>();
         internal readonly List<GoopOpWire> receivedGoopOps = new List<GoopOpWire>(GoopWire.MaxOpsPerMessage);
         internal readonly Queue<EtgMultiplayerPlugin.PendingGoopOp> pendingGoopOps = new Queue<EtgMultiplayerPlugin.PendingGoopOp>();
-        internal uint goopSequence;
-        internal uint appliedGoopSequence;   // datagram-level "this whole frame is old" filter
-        internal bool hasAppliedGoopSequence;
-        internal bool goopSnapshotRequired;
-        internal ulong nextGoopOpId = 1UL;
         // How far into goopBatch the paced flush has sent (see TickGoop).
-        internal int goopBatchSent;
         internal long goopLiveFlushPaced;
 
         internal EtgMultiplayerPlugin.GoopTickClock goopClock;
-        internal uint goopSelfTestFrame;
-        internal bool applyingNetworkGoop;
-        internal float goopFlushAt = -1f;
         internal float goopDiagAt;
-        internal long goopStamps, goopReplayDuplicates, goopExpiredReplayRejects, goopUnknownDefinitions;
-        internal long goopOpsReceived, goopOpsApplied, goopOpsSkipped, goopInvalidDrops;
+        internal long goopStamps, goopReplayDuplicates;
+        internal long goopOpsReceived, goopOpsApplied, goopOpsSkipped;
         // Per-epoch attribution (user ruling 2026-09-21): `stamps/applied/gap` used to be cumulative
         // only, so a run could not say *which phase* lost the ids - a boss fight spans several
         // floor/session epochs (`ClearGoopState` runs on each; measured ~4 in `20260921-034758-058`).
@@ -61,7 +53,7 @@ namespace EtgMultiplayer
         // `goopGapDetected` is a ulong (`:goopGapDetected` below), so the epoch snapshots of it are too.
         internal ulong goopEpochStartGap, goopLastEpochGap;
         internal long goopLastEpochStamps, goopLastEpochApplied;
-        internal long goopDefinitionMismatches, goopDefinitionOverflow, goopRequestsReceived;
+        internal long goopDefinitionMismatches, goopRequestsReceived;
         // Round 3: the two apply-path refusals that used to return false without incrementing anything,
         // which makes them invisible to the counters even though they are counted in `:skip` (found by
         // exhausting `skip = dup + exp + gl` on the boss floor; both stayed 0 there, which is how the
@@ -78,8 +70,6 @@ namespace EtgMultiplayer
         internal long goopBaselineRequestsUnserved, goopDefinitionResends, goopUncoverableCuts;
         // The host's proactive offer of the real cells after a burst too big for any receiver to
         // follow from the journal (see TickGoop), and its throttle.
-        internal long goopBaselineProactiveOffers;
-        internal float goopBaselineProactiveAt = -1000f;
         internal long goopTransformUnknowns;
         // Source causality (see GoopWire.CauseFormExact).  `goopSourceCauseZeroCaptured` counts a
         // host cause that really was 0; `goopSourceCauseReplays` counts replayed adds that handed
@@ -99,15 +89,12 @@ namespace EtgMultiplayer
         // Depth counters (prefix ++ / postfix --) keep one native change from being stamped twice:
         // the five primitives and six transformations already publish an area op that replays their
         // inner per-cell calls, so whatever they reach is excluded instead of re-recorded.
-        internal int goopPrimitiveDepth, goopTransformDepth, goopAddPointsDepth, goopAddPositionDepth,
-            goopForceClearDepth;
         // Adapter-initiated native writes (a baseline sweep removing a stale cell) are replays, not the
         // client authoring goop: the capture gate skips them instead of counting them as :glc.
         internal int goopCellReplayGuard;
         // Per-call decisions made in a prefix and consumed by the paired postfix (the pre-state has to
         // be read before the native body runs).
-        internal bool goopIgniteCellPublishable, goopRemoveCellPublishable, goopForceClearPublishable,
-            goopAddPointsAuthority;
+        internal bool goopIgniteCellPublishable;
         internal long goopCellPublishedAdd, goopCellPublishedRemove, goopCellPublishedIgnite,
             goopCellPublishedForceClear;
         internal long goopCellNestedPrim, goopCellNestedTransform, goopCellNestedAddPos, goopCellRmReadd,
@@ -156,26 +143,21 @@ namespace EtgMultiplayer
             new Dictionary<EtgMultiplayerPlugin.GoopDefinitionKey, ushort>();
         internal readonly Dictionary<string, GoopDefinition> goopDefinitionByName = new Dictionary<string, GoopDefinition>();
         internal CompatCustomGoopRegistry goopCustomRegistry = null;
-        internal bool goopDefinitionsDirty;
         internal long goopDefinitionTablesSent, goopDefinitionTablesReceived;
 
         // ---- capture ----
-        internal bool goopClientNativeDecayRemoving;
 
         // Only unfinished owners fence a cut. A line can own several iterators.
         internal readonly HashSet<EtgMultiplayerPlugin.GoopOp> goopSuspendedHostFloods = new HashSet<EtgMultiplayerPlugin.GoopOp>();
-        internal EtgMultiplayerPlugin.GoopOp goopPublishingFlood;
 
         // A factory can return an iterator that Unity has not advanced yet. Fence
         // its owner immediately, not at the first yield, and keep the generation
         // on the lease itself. A line shares one journal record across all seeds.
         internal readonly EtgMultiplayerPlugin.GoopTransformFlood.Pool goopFloodPool = new EtgMultiplayerPlugin.GoopTransformFlood.Pool();
 
-        internal bool goopPrimitiveChanged, goopTransformChanged, goopPrimitiveBurnRefresh;
         internal readonly List<EtgMultiplayerPlugin.GoopPrimitiveBurnOutcome> goopPrimitiveBurnEvidence =
             new List<EtgMultiplayerPlugin.GoopPrimitiveBurnOutcome>();
 
-        internal EtgMultiplayerPlugin.GoopAddObservation goopAddObservation;
         internal readonly Dictionary<EtgMultiplayerPlugin.GoopCellRefreshKey, float> goopCellRefreshSentAt =
             new Dictionary<EtgMultiplayerPlugin.GoopCellRefreshKey, float>();
         internal readonly Queue<KeyValuePair<EtgMultiplayerPlugin.GoopCellRefreshKey, float>> goopCellRefreshExpiry =
@@ -184,7 +166,6 @@ namespace EtgMultiplayer
         // ---- live journal and replay ----
         internal readonly List<GoopOpWire> goopOpWireScratch = new List<GoopOpWire>(64);
 
-        internal int goopOpsAreaOutOfRangeLogs;
 
         // #255: arm the exact native write sites before invoking the original entry.
         // Even a full-duration op needs a scope: its flood can resume many frames later.
@@ -197,17 +178,14 @@ namespace EtgMultiplayer
             new Dictionary<IntVector2, EtgMultiplayerPlugin.GoopTransformTiming.Burn>(EtgMultiplayerPlugin.GoopCellComparer);
         // Installation spans frames. Publish only the accepted baseline's
         // finite oil clocks, including the unlit tail between fade and expiry.
-        internal uint goopRestoredBurnId;
         internal readonly Dictionary<IntVector2, EtgMultiplayerPlugin.GoopTransformTiming.Burn> goopRestoredBurns =
             new Dictionary<IntVector2, EtgMultiplayerPlugin.GoopTransformTiming.Burn>(EtgMultiplayerPlugin.GoopCellComparer);
-        internal EtgMultiplayerPlugin.GoopTransformTiming goopTransformTiming;
         internal EtgMultiplayerPlugin.GoopTransformFlood goopTransformFlood;
         internal readonly Dictionary<IntVector2, EtgMultiplayerPlugin.GoopTransformWrite.Owners> goopTransformOwners =
             new Dictionary<IntVector2, EtgMultiplayerPlugin.GoopTransformWrite.Owners>(EtgMultiplayerPlugin.GoopCellComparer);
 
         internal readonly HashSet<ulong> appliedGoopOpIds = new HashSet<ulong>();
         internal readonly Queue<ulong> appliedGoopOpOrder = new Queue<ulong>();
-        internal ulong appliedGoopOpPrefix;
 
         // ---- requests and recovery ----
         // One exact-size cache per simultaneous queue position, separate from
@@ -216,15 +194,11 @@ namespace EtgMultiplayer
             new byte[GoopWire.MaxOpsPerMessage + 1][], new byte[GoopWire.MaxOpsPerMessage + 1][] };
         internal readonly EtgMultiplayerPlugin.GoopHostRequestWork[] goopHostRequests = new EtgMultiplayerPlugin.GoopHostRequestWork[EtgMultiplayerPlugin.GoopHostRequestSlots];
         internal readonly Queue<string> goopPendingLogLines = new Queue<string>();
-        internal byte[] goopDefinitionTableBytes;
-        internal bool goopDefinitionResendPending;
         internal long goopDefinitionTablesBuilt;
-        internal long goopHostRequestQueued, goopHostRequestHandled, goopHostRequestStale, goopHostRequestFloorDrops, goopHostRequestDeferred;
+        internal long goopHostRequestQueued, goopHostRequestHandled, goopHostRequestDeferred;
         internal long goopHostHandlerCount, goopHostHandlerTicks, goopHostHandlerMaxTicks;
         internal long goopLogRingDrops;
-        internal bool goopCutCollecting;
         internal ulong goopGlobalClearWatermark;
-        internal bool goopProactiveCutPending;
         internal float goopProactiveCutAt = -1000f;
         internal int goopProactiveCutFloor;
         internal bool goopReplayJobActive;
@@ -245,8 +219,6 @@ namespace EtgMultiplayer
         // missing or unappliable.  A gap in a received datagram and a refusal the
         // host can answer (its definition table never arrived) both land here, so
         // one bounded repair loop covers both.
-        internal ulong goopNextExpectedOpId = 1UL;
-        internal ulong goopCutApplied;
         internal readonly List<ulong> goopUnresolvedOpIds = new List<ulong>();
         // #1447：goopRepairGaveUp（:rg）已退役——#253 C4 已移除放弃路径，改由无进展/达上限后升级基线快照（goopRepairEscalations）。
         internal long goopExpiredReplaySettled;
@@ -260,13 +232,11 @@ namespace EtgMultiplayer
         // time, which is exactly the "baseline id 658 -> 671+, one every 0.1-0.5s"
         // storm.  The first ask is immediate; repeats are rate-limited.
         internal long goopBaselineRequestsSuppressed;
-        internal int goopRepairStalls;
         internal long goopBaselineEscalations;
 
         // D2 (#253): the definition wire table is only asked for when this end has evidence it
         // is missing; the bit is cleared on send and only re-armed by a new need episode (2s
         // debounce), so the host answers at most once per request and :dr <= :drs <= :dmn.
-        internal bool goopDefinitionTableNeed;
         internal long goopDefinitionNeedEpisodes, goopDefinitionAsks;
         // D1 (#253): per-id replay ask counts, bounded by GoopUnresolvedCapacity by construction
         // (entries are added with the unresolved id and removed when it is applied or settled).

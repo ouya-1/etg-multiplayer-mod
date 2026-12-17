@@ -338,10 +338,7 @@ namespace EtgMultiplayer
                                 if (PickupObjectDatabase.GetById(item.state.pickupId) is SevenLeafCloverItem)
                                     generationRemoteClover = true;
             }
-            generationAssemblyOpen = true;
-            generationAssemblyDungeon = null;
-            hostAssemblyReads = null;
-            hostAssemblyReadsFloor = -1;
+            generationAssemblyWindow.Open();
             genDiagSeen.Clear();
             genDiagOrder.Clear();
             genDiagSeqHash = 2166136261;

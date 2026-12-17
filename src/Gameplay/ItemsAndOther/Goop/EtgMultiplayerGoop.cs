@@ -223,12 +223,12 @@ namespace EtgMultiplayer
             GoopWireError error;
             if (!GoopWire.TryReadRequest(packet, ProtocolRevision, out floor, out cut, out want, out error))
             {
-                goopState.goopInvalidDrops++;
+                goopState.Capture.RejectInvalid();
                 return;
             }
             // A late inner request must not replace the current slot or arm a
             // definition resend / repair before the outbox checks its floor.
-            if (floor != (ushort)GoopTransferFloor) { goopState.goopHostRequestFloorDrops++; return; }
+            if (floor != (ushort)GoopTransferFloor) { goopState.Capture.RejectRequestFloor(); return; }
             goopState.goopRequestsReceived++;
             // #256: this handler only parses, applies the arrival-time gates and records the work.
             // The snapshot cut, the definition-table build, the replay datagrams and every
@@ -242,7 +242,7 @@ namespace EtgMultiplayer
                 EnqueueGoopLogLine("Goop request: cut=" + cut + " want=" + want + " inFlight=" + (canOpen ? 0 : 1) + " floor=" + floor);
             connection.goopBandFirst = cut + 1UL;
             bool hasDefinitions = (want & GoopWire.RequestWantDefinitions) != 0 && goopState.goopDefinitions.Count > 0;
-            if (hasDefinitions) goopState.goopDefinitionResendPending = true;
+            if (hasDefinitions) goopState.Capture.RequestDefinitionResend();
             bool hasReplay = (want & GoopWire.RequestWantReplay) != 0;
             bool wantsBaseline = (want & GoopWire.RequestWantBaseline) != 0;
             bool gap = (hasReplay || wantsBaseline) && goopState.goopJournal.Count != 0
@@ -257,7 +257,7 @@ namespace EtgMultiplayer
             {
                 if (!canOpen)
                 {
-                    goopState.goopFreshBaselineThrottled++;
+                    goopState.Capture.ThrottleBaseline();
                     goopState.goopFreshBaselineInFlight++;
                 }
                 else if (goopNativeAdapterReady)
@@ -296,7 +296,7 @@ namespace EtgMultiplayer
                 {
                     state.debtThrough = Math.Max(state.debtThrough, through);
                     goopState.goopLiveCoverage[slot] = state;
-                    goopState.goopLiveDebtPending = true;
+                    goopState.Capture.NoteLiveDebt();
                 }
                 else if ((want & GoopWire.RequestWantBaseline) == 0) return;
                 if (!hasBaseline) return;
@@ -383,13 +383,13 @@ namespace EtgMultiplayer
                 if (peer == null || peer != work.peer || peer.incarnationId != work.incarnation)
                 {
                     goopState.goopHostRequests[slot] = new GoopHostRequestWork();
-                    goopState.goopHostRequestStale++;
+                    goopState.Capture.RejectStaleRequest();
                     continue;
                 }
                 if (work.floor != (ushort)GoopTransferFloor)
                 {
                     goopState.goopHostRequests[slot] = new GoopHostRequestWork();
-                    goopState.goopHostRequestFloorDrops++;
+                    goopState.Capture.RejectRequestFloor();
                     continue;
                 }
                 // A queued replay may lose its prefix before the first build.
@@ -456,7 +456,7 @@ namespace EtgMultiplayer
             if (goopState.goopReplayJobActive && (goopState.goopReplayJobFloor != (ushort)GoopTransferFloor
                 || !GoopResendJobSlotOwned(goopState.goopReplayJobSlot, goopState.goopReplayJobPeer, goopState.goopReplayJobIncarnation)))
             {
-                goopState.goopHostRequestStale++;
+                goopState.Capture.RejectStaleRequest();
                 FinishGoopReplayJob();
                 return slots;
             }
@@ -464,11 +464,11 @@ namespace EtgMultiplayer
             {
                 int count = Math.Min(GoopWire.MaxOpsPerMessage, goopState.goopReplayJobValid.Count - goopState.goopReplayJobIndex);
                 if (count <= 0) { FinishGoopReplayJob(); break; }
-                goopState.goopSequence++;
+                goopState.Capture.AdvanceSequence();
                 // A replay keeps the original op ids (plan 7.3): the receiver deduplicates on them
                 // instead of refreshing lifespans.
                 bool needsCut;
-                byte[] packet = BuildGoopOps(goopState.goopReplayJobValid, goopState.goopReplayJobIndex, count, goopState.goopSequence,
+                byte[] packet = BuildGoopOps(goopState.goopReplayJobValid, goopState.goopReplayJobIndex, count, goopState.Capture.Sequence,
                     true, out needsCut, goopState.goopReplayJobPeer, sendBuffers == null ? null : sendBuffers[goopState.goopResendQueue.Count]);
                 if (packet != null)
                 {
@@ -538,11 +538,7 @@ namespace EtgMultiplayer
 
         private void ClearGoopCaptureScopes()
         {
-            goopState.goopPrimitiveDepth = goopState.goopTransformDepth = goopState.goopAddPointsDepth = goopState.goopAddPositionDepth = goopState.goopForceClearDepth = 0;
-            goopState.goopPrimitiveChanged = goopState.goopPrimitiveBurnRefresh = goopState.goopTransformChanged = goopState.goopAddPointsAuthority = false;
-            goopState.goopPrimitiveBurnEvidence.Clear();
-            goopState.goopForceClearPublishable = goopState.goopRemoveCellPublishable = false;
-            goopState.goopAddObservation = default(GoopAddObservation);
+            goopState.Capture.ResetCaptureScopes(goopState);
             goopTimedRectScope = null;
         }
 
@@ -550,26 +546,26 @@ namespace EtgMultiplayer
         // contiguous applied prefix. Binding refreshes keep this namespace.
         private void ResetGoopWireSession()
         {
-            goopState.nextGoopOpId = goopState.goopNextExpectedOpId = 1UL;
-            goopState.appliedGoopOpPrefix = goopState.goopCutApplied = 0UL;
+            goopState.Capture.ResetOpIds();
             goopState.appliedGoopOpIds.Clear();
             goopState.appliedGoopOpOrder.Clear();
-            goopState.goopSequence = goopState.appliedGoopSequence = hostGoopBaselineId = 0;
+            hostGoopBaselineId = 0;
+            goopState.Capture.ResetWireSequences();
             goopBaselineAppliedReceipt = null;
-            goopState.hasAppliedGoopSequence = false;
+            goopState.Capture.ForgetLiveSequence();
             goopState.Repair.DiscardResidual();
         }
 
         private void ClearGoopState()
         {
             Array.Clear(gunGoopWindows, 0, gunGoopWindows.Length);
-            goopState.goopOpsAreaOutOfRangeLogs = 0;
+            goopState.Capture.ResetAreaLogs();
             ClearPendingGoopBaselineRefusal();
             ResetGoopFloods();
             goopState.Repair.ClearTransformCut();
             goopState.goopCellBurns.Clear();
             goopState.goopRestoredBurns.Clear();
-            goopState.goopRestoredBurnId = 0u;
+            goopState.Capture.ClearRestoredBurns();
             goopState.goopTransformOwners.Clear();
             ClearGoopCaptureScopes();
             goopCellCreations.Clear();
@@ -649,23 +645,18 @@ namespace EtgMultiplayer
             goopState.goopBatch.Clear();
             goopState.pendingGoopOps.Clear();
             goopState.receivedGoopOps.Clear();
-            goopState.goopBatchSent = 0;
-            goopState.goopClientNativeDecayRemoving = false;
+            goopState.Capture.ResetLiveBatch();
             goopPeerSentDefFingerprints.Clear();
             goopState.goopJournal.Clear();
             goopState.goopResendQueue.Clear();
             ClearGoopResendJobs();
-            goopState.goopFlushAt = -1f;
-            goopState.appliedGoopSequence = 0;
-            goopState.hasAppliedGoopSequence = false;
-            goopState.goopSnapshotRequired = false;
-            goopState.goopDeferredPrompt = false;
+            goopState.Capture.ResetFloorReplay();
             goopState.ResetRepairSignature();
-            goopState.goopBaselineProactiveAt = -1000f;
+            goopState.Capture.ResetOfferClock();
             goopState.Repair.ResetWatermark();
-            goopState.goopDeferredLiveFrom = 0;
+            goopState.Capture.ClearDeferredLive();
             goopState.goopClock.Reset();
-            goopState.goopSelfTestFrame = 0;
+            goopState.Capture.RestartSelfTest();
             // The op-id space is *session* state and deliberately survives the floor.  Both ends clear
             // here at their own floor change - the host in BeginHostFloor, the receiver when it accepts
             // the descriptor, and the lock-step load puts those seconds apart - so a per-floor restart
@@ -686,28 +677,26 @@ namespace EtgMultiplayer
             goopState.goopUnresolvedOpIds.Clear();
             goopState.goopUnresolvedAsks.Clear();
             goopState.Repair.ResetFloorRepair();
-            goopState.goopRepairStalls = 0;
+            goopState.Capture.ResetRepairStalls();
             goopState.Repair.ResetStallHistory();
             // P0-1: the baseline-request throttle is per floor/generation, like the rest.
             goopState.ResetForFloor();
             // D2: the table need is per floor too; the shape-reject baseline is re-read so a
             // counter that did not move on this floor cannot arm the ask.
-            goopState.goopDefinitionTableNeed = false;
+            goopState.Capture.ClearDefinitionNeed();
             goopState.Repair.ResetDefinitions(goopBaselineShapeRejects);
             goopState.goopDefinitions.Clear();
             goopState.goopReceivedDefinitionKeys.Clear();
             goopState.goopRegisteredDefinitionKeys.Clear();
             goopState.goopDefinitionIndex.Clear();
             goopState.goopDefinitionByName.Clear();
-            goopState.goopDefinitionsDirty = false;
             // #256: the cached table bytes belong to the cleared definitions; pending request work and
             // the log ring are floor state too.
-            goopState.goopDefinitionTableBytes = null;
-            goopState.goopDefinitionResendPending = false;
+            goopState.Capture.DiscardDefinitions();
             ClearGoopHostRequestSlots();
             goopState.goopPendingLogLines.Clear();
-            goopState.goopProactiveCutPending = false;
-            goopState.goopCutCollecting = false;
+            goopState.Capture.ClearProactiveCut();
+            goopState.Capture.EndCut();
             goopState.Repair.ResetFloorRequest();
             // P2-3 (M11): the baseline assembly/install queue is floor state too.
             ClearGoopBaselineFloorState();
@@ -746,13 +735,13 @@ namespace EtgMultiplayer
         {
             return "gp=" + goopState.goopStamps + ":req" + goopState.goopRequestsReceived + ":ops" + goopState.goopOpsReceived
                 + "/" + goopState.goopOpsApplied + ":skip" + goopState.goopOpsSkipped
-                + ":dup" + goopState.goopReplayDuplicates + ":exp" + goopState.goopExpiredReplayRejects
-                + ":unk" + goopState.goopUnknownDefinitions + ":inv" + goopState.goopInvalidDrops
+                + ":dup" + goopState.goopReplayDuplicates + ":exp" + goopState.Capture.ExpiredReplayRejects
+                + ":unk" + goopState.Capture.UnknownDefinitions + ":inv" + goopState.Capture.InvalidDrops
                 + ":def" + goopState.goopDefinitionTablesSent + "/" + goopState.goopDefinitionTablesReceived
-                + ":mm" + goopState.goopDefinitionMismatches + ":of" + goopState.goopDefinitionOverflow
+                + ":mm" + goopState.goopDefinitionMismatches + ":of" + goopState.Capture.DefinitionOverflow
                 + ":bl" + goopState.goopBaselineRequestsUnserved + ":dr" + goopState.goopDefinitionResends
                 + ":uc" + goopState.goopUncoverableCuts
-                + ":fbt" + goopState.goopFreshBaselineThrottled
+                + ":fbt" + goopState.Capture.FreshBaselineThrottled
                 + ":brs" + goopState.goopBaselineRequestsSuppressed
                 + ":gap" + goopState.goopGapDetected + ":rr" + goopState.goopReplayRequests + ":ru" + goopState.goopUnresolvedOpIds.Count
                 + ":rd" + goopState.Repair.Dropped
@@ -779,8 +768,8 @@ namespace EtgMultiplayer
                 + ":h49ms" + (goopState.goopHostHandlerCount > 0 ? (goopState.goopHostHandlerTicks * 1000000L) / System.Diagnostics.Stopwatch.Frequency / goopState.goopHostHandlerCount : 0L)
                 + ":h49max" + (goopState.goopHostHandlerMaxTicks * 1000000L) / System.Diagnostics.Stopwatch.Frequency
                 + ":hqr" + goopState.goopHostRequestQueued + ":hqd" + goopState.goopHostRequestHandled
-                + ":hqs" + goopState.goopHostRequestStale + ":hqx" + goopState.goopHostRequestFloorDrops
-                + ":hbp" + goopState.goopBaselineProactiveOffers + ":hbu" + goopState.goopHostRequestDeferred
+                + ":hqs" + goopState.Capture.HostRequestStale + ":hqx" + goopState.Capture.HostRequestFloorDrops
+                + ":hbp" + goopState.Capture.BaselineProactiveOffers + ":hbu" + goopState.goopHostRequestDeferred
                 + ":hbc" + goopCutDeferredFrames
                 + ":hba" + goopCutAbandons + ":hbj" + goopCutAbandonJournal
                 + ":hbd" + goopCutAbandonDefinition + ":hbf" + goopCutAbandonFloor

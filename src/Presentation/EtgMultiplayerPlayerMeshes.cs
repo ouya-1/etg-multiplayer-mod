@@ -2880,7 +2880,7 @@ namespace EtgMultiplayer
                     int slot = count == PlayerMeshChunkVertices ? local.sentChunks
                         : CompatBeamMeshWire.MaxChunks + count / 4 - 1;
                     byte[] wrapped = meshChunkEnvelopes[slot];
-                    if (!TryWrapWorldPacketInto(packet, wrapped)) worldPacketsDroppedNoSession++;
+                    if (!TryWrapWorldPacketInto(packet, wrapped)) enemyReplicaRecovery.RecordNoSessionDrop();
                     else
                     {
                         TransportSendPolicy policy;

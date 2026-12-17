@@ -293,7 +293,7 @@ namespace EtgMultiplayer
                 activeEffectsState.damageCreditJoinWorld = activeEffectsState.activeItemAnswerGeneration;
             }
             activeEffectsState.damageCreditJoinTotals[slot] = activeEffectsState.damageCreditLedgerTotal;
-            activeEffectsState.damageCreditDirtySlots &= ~(1 << slot);
+            activeEffectsState.activeUseLedger.RetireCredit(1 << slot);
             RetireActiveItemAnswersForRebind(slot, Guid.Empty);
             LogBoth("MIDRUN-ADMIT: slot=" + slot + " floor=" + hostFloorCounter);
         }

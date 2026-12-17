@@ -14,17 +14,19 @@ namespace EtgMultiplayer
         internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses =
             new Dictionary<CheeseWheelItem, uint>();
         internal readonly List<int> cheeseEatSlotScratch = new List<int>();
-        internal float hostCheeseLastEatAudioAt;
-        internal int activeItemRetryCursor;
+        internal readonly ActiveUseLedgerCore activeUseLedger = new ActiveUseLedgerCore();
+        internal float hostCheeseLastEatAudioAt { get { return activeUseLedger.HostCheeseLastEatAudioAt; } }
+        internal int activeItemRetryCursor { get { return activeUseLedger.RetryCursor; } }
         internal readonly ActiveItemResendTraceCore activeItemResendTrace = new ActiveItemResendTraceCore();
         internal int activeItemResendCursor { get { return activeItemResendTrace.Cursor; } }
         internal readonly EtgMultiplayerPlugin.ActiveItemAnswer.ResendBudget activeItemResendsLeft = new EtgMultiplayerPlugin.ActiveItemAnswer.ResendBudget();
         internal readonly List<KeyValuePair<uint, EtgMultiplayerPlugin.ActiveItemAnswer>> activeItemResendScratch =
             new List<KeyValuePair<uint, EtgMultiplayerPlugin.ActiveItemAnswer>>(EtgMultiplayerPlugin.ActiveItemAnswerCapacityPerSlot * 4);
-        internal HealPlayerItem activeItemReservedHeal;
+        internal HealPlayerItem activeItemReservedHeal { get { return activeUseLedger.ReservedHeal; } }
 
         internal long activeItemUseSent, activeItemUseAccepted, activeItemUseRejected;
-        internal long activeItemUseExecuted, activeItemUseDuplicates, activeItemUseInvalid;
+        internal long activeItemUseExecuted, activeItemUseDuplicates;
+        internal long activeItemUseInvalid { get { return activeUseLedger.UseInvalid; } }
         // R11/C10: the answer for an activation is recorded once and replayed verbatim, so a
         // retransmission is answered with the authority's *applied* result (for profiles 7/9/10 the
         // destination the authority itself resolved) instead of the request's own point.  The watermark
@@ -46,7 +48,8 @@ namespace EtgMultiplayer
         internal long activeItemAnswerStaleIdentity, activeItemPresentationFailed;
         internal string activeItemUseLastReplay { get { return activeItemResendTrace.LastReplay; } }
         internal string activeItemUseLastUnknown { get { return activeItemResendTrace.LastUnknown; } }
-        internal long activeItemStrikeSuppressed, activeItemPresentationPlayed, activeItemUseAbandoned;
+        internal long activeItemPresentationPlayed, activeItemUseAbandoned;
+        internal long activeItemStrikeSuppressed { get { return activeUseLedger.StrikeSuppressed; } }
         internal long activeItemGoopCircleAccepted, activeItemGoopLineAccepted, activeItemStrikeAccepted;
         internal long activeItemRadialControlAccepted, activeItemRadialControlTargets;
         internal long activeItemShieldAccepted, activeItemShieldBlocked;
@@ -68,13 +71,13 @@ namespace EtgMultiplayer
         // Host-side preflight result for the *current* accepted profile-7 use: the room the initiator is
         // leaving and the room the authority picked.  Resolved once (the pick consumes randomness) and
         // consumed by the execute step in the same frame, single-threaded.
-        internal RoomHandler pendingEscapeFrom;
-        internal RoomHandler pendingEscapeTo;
+        internal RoomHandler pendingEscapeFrom { get { return activeUseLedger.PendingEscapeFrom; } }
+        internal RoomHandler pendingEscapeTo { get { return activeUseLedger.PendingEscapeTo; } }
         // Profile 8 (spawn-object entity) state.  The wire carries nothing but the item id, the ordinal
         // and the initiator's own body point: the entity, its position rule, its own lifetime and its
         // own cleanup all come from this process's copy of the item and this process's world.
-        internal GameObject pendingSummonPrefab;
-        internal RoomHandler pendingSummonRoom;
+        internal GameObject pendingSummonPrefab { get { return activeUseLedger.PendingSummonPrefab; } }
+        internal RoomHandler pendingSummonRoom { get { return activeUseLedger.PendingSummonRoom; } }
         internal readonly List<EtgMultiplayerPlugin.SummonedEntity> summonedEntities = new List<EtgMultiplayerPlugin.SummonedEntity>();
         internal long activeItemSummonAccepted, activeItemSummonRefused, activeItemSummonGone;
         internal long activeItemCorpseBlastAccepted, activeItemCorpseBlastExploded;
@@ -97,20 +100,21 @@ namespace EtgMultiplayer
         internal int activeItemSummonSlot = -1;
         internal float activeItemSummonLifetime;
         // Recomputed from the real ledger every tick (only the host tracks entities, so it stays 0 on a
-        // receiver).  A non-public field for the same reason as the shield's: the fixture bridge reads
+        // receiver).  A non-public member for the same reason as the shield's: the fixture bridge reads
         // `Instance|NonPublic` members only, and a public one would silently read as absent.
-        internal long activeItemSummonLive;
+        internal long activeItemSummonLive { get { return activeUseLedger.SummonLive; } }
         // Profile 9 (room object).  The object itself belongs to the environment contract from the
         // moment it exists - flips, breaks and chest state are that contract's business - so what is
         // recorded here is the authority's own creation point and the stable environment identity it
         // was published under, plus the counters the case reads.
-        internal long activeItemRoomObjectAccepted, activeItemRoomObjectRefused, activeItemRoomObjectAnnounced;
+        internal long activeItemRoomObjectAccepted, activeItemRoomObjectAnnounced;
+        internal long activeItemRoomObjectRefused { get { return activeUseLedger.RoomObjectRefused; } }
         internal int activeItemRoomObjectSlot = -1;
         internal Vector2 activeItemRoomObjectAt;
         internal string activeItemRoomObjectFacts = "none";
         // The cell this accepted profile-9 use resolved to on the authority, consumed by the execute
         // step in the same frame (single-threaded).
-        internal Vector2? pendingRoomObjectCell;
+        internal Vector2? pendingRoomObjectCell { get { return activeUseLedger.PendingRoomObjectCell; } }
         // Profile 10 (escape rope).  The item is the escape family's own member - it does *not* derive
         // from the teleporter, so profile 7 never classified it - and its destination is deterministic:
         // the floor's shop under the entrance hierarchy, and otherwise the room the user came from.  What
@@ -120,14 +124,14 @@ namespace EtgMultiplayer
         internal long activeItemRopeAccepted, activeItemRopeRefused, activeItemRopeApplied;
         internal long activeItemRopeWorldHalves;
         internal string activeItemRopeDestination = "none";
-        internal string activeItemRopeRule = "none";
+        internal string activeItemRopeRule { get { return activeUseLedger.RopeRule; } }
         internal Vector2 activeItemRopeAuthorityRoom;
         internal Vector2 activeItemRopeAppliedRoom;
         internal readonly List<ulong> activeItemRopeAppliedKeys = new List<ulong>();
         // Host-side preflight result for the *current* accepted profile-10 use, consumed by the execute
         // step in the same frame (single-threaded).
-        internal RoomHandler pendingRopeFrom;
-        internal RoomHandler pendingRopeTo;
+        internal RoomHandler pendingRopeFrom { get { return activeUseLedger.PendingRopeFrom; } }
+        internal RoomHandler pendingRopeTo { get { return activeUseLedger.PendingRopeTo; } }
         // R9.13 (plan 12.5): the attribution window and one authoritative execution's credit record.
         // The window is open only while the item's own effect runs, so what it credits belongs to that
         // activation and to nothing else; the packet is kept so a replayed request can be answered with
@@ -137,10 +141,11 @@ namespace EtgMultiplayer
         // what a tick flush carries.  `damageCreditGeneration` is the ledger's identity: it changes
         // whenever the ledger is dropped, so a receiver can tell "the authority started over" from "a
         // total that is not newer than what I applied".
-        internal byte damageCreditGeneration = 1, damageCreditAppliedGeneration;
+        internal byte damageCreditGeneration = 1;
+        internal byte damageCreditAppliedGeneration { get { return activeUseLedger.DamageCreditAppliedGeneration; } }
         private readonly DamageCreditLedgerCore damageCreditLedger = new DamageCreditLedgerCore();
-        internal int damageCreditDirtySlots;
-        internal uint damageCreditAppliedSequence;
+        internal int damageCreditDirtySlots { get { return activeUseLedger.DamageCreditDirtySlots; } }
+        internal uint damageCreditAppliedSequence { get { return activeUseLedger.DamageCreditAppliedSequence; } }
 
         // Mid-run admission reads the live (not last-sent) total at its cut.
         internal float damageCreditLedgerTotal { get { return damageCreditLedger.Total; } }
@@ -256,8 +261,8 @@ namespace EtgMultiplayer
         // and a boxed `int` behind a `long` read is not a missing value but a hard cast failure in the
         // fixture (measured on the authority: `InvalidCastException` raised inside `FieldOr[Int64]`, which
         // aborted the case body before this stage could even write its own credit record).
-        internal long activeItemDamageCreditEvents;
-        internal float activeItemDamageCreditAmount;
+        internal long activeItemDamageCreditEvents { get { return activeUseLedger.DamageCreditEvents; } }
+        internal float activeItemDamageCreditAmount { get { return activeUseLedger.DamageCreditAmount; } }
 
         internal EtgMultiplayerPlugin.DamageCreditDiagnostic damageCreditDiagnostic;
         internal long activeItemDamageCreditReceived;
@@ -266,7 +271,8 @@ namespace EtgMultiplayer
         // Receiver side: the ledger generation this process is applying and the total of it that it
         // has already applied.  The cumulative message is what makes duplicates harmless; the last
         // update sequence is kept as evidence, not as a dedupe key.
-        internal float activeItemDamageCreditAppliedTotal, damageCreditAppliedTotal;
+        internal float activeItemDamageCreditAppliedTotal { get { return activeUseLedger.NativeAppliedTotal; } }
+        internal float damageCreditAppliedTotal { get { return activeUseLedger.DamageCreditAppliedTotal; } }
         // Diagnostic accessor for the fixtures: the longest shield window any slot still has open, in
         // seconds (0 when none).  A field, not a property, because the fixture bridge reads fields; it
         // is recomputed from the real window bookkeeping every tick, and only the host tracks windows,
@@ -279,15 +285,15 @@ namespace EtgMultiplayer
         internal readonly Dictionary<int, EtgMultiplayerPlugin.ActiveItemShieldWindow> activeItemShieldUntil =
             new Dictionary<int, EtgMultiplayerPlugin.ActiveItemShieldWindow>();
         internal readonly List<uint> activeItemShieldRemovals = new List<uint>();
-        internal string activeItemUseLast = "none";
+        internal string activeItemUseLast { get { return activeUseLedger.UseLast; } }
         internal string activeItemUseLastReject { get { return activeItemResendTrace.LastReject; } }
         // The host's accepted point, kept on every peer so the fixtures can read where the effect was
         // announced without re-deriving it.
-        internal string activeItemUseLastAccepted = "none";
-        internal uint activeItemUseOrdinal, activeItemFairyGrants;
+        internal string activeItemUseLastAccepted { get { return activeUseLedger.UseLastAccepted; } }
+        internal uint activeItemUseOrdinal { get { return activeUseLedger.UseOrdinal; } }
+        internal uint activeItemFairyGrants { get { return activeUseLedger.FairyGrants; } }
         internal uint activeItemRestoredOrdinal;
         internal int activeItemLocalBoundSlot;
-        internal byte[] lastActiveItemRequestPacket;
         // The newest request per profile: one activation can produce more than one (a strike and the
         // goop of the same item), so "the last request" is not one packet - measured as a dedupe
         // assertion that sent the wrong profile's bytes 100 times and counted zero replays.
@@ -318,7 +324,7 @@ namespace EtgMultiplayer
         internal readonly List<EtgMultiplayerPlugin.PendingActiveItemRequest> activeItemPending =
             new List<EtgMultiplayerPlugin.PendingActiveItemRequest>(),
             activeItemLate = new List<EtgMultiplayerPlugin.PendingActiveItemRequest>(EtgMultiplayerPlugin.PendingActiveItemRequest.LateCapacity);
-        internal EtgMultiplayerPlugin.PendingActiveUseBatch activeItemUseInFlightBatch;
+        internal EtgMultiplayerPlugin.PendingActiveUseBatch activeItemUseInFlightBatch { get { return activeUseLedger.UseInFlightBatch; } }
 
         // ---- lane #229 (Life Orb, gun 595): soul level observation and A2a confirmed-hit delivery --
         //

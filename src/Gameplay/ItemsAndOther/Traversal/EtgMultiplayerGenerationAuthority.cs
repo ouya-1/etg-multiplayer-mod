@@ -31,22 +31,78 @@ namespace EtgMultiplayer
         private readonly GenerationAuthorityTailState generationAuthorityTailState = new GenerationAuthorityTailState();
         private const int GenAuthorityMissLogCap = 32;
         private int genAuthorityMissLogged;
-        private bool generationAssemblyOpen;
-        private Dungeonator.Dungeon generationAssemblyDungeon;
-        private Dictionary<string, string> hostAssemblyReads;
-        private int hostAssemblyReadsFloor = -1;
+        private readonly GenerationAssemblyWindowCore generationAssemblyWindow = new GenerationAssemblyWindowCore();
+        private bool generationAssemblyOpen { get { return generationAssemblyWindow.IsOpen; } }
+        private Dungeonator.Dungeon generationAssemblyDungeon { get { return generationAssemblyWindow.Dungeon; } }
+
+        private sealed class GenerationAssemblyWindowCore
+        {
+            private bool generationAssemblyOpen;
+            private Dungeonator.Dungeon generationAssemblyDungeon;
+            private Dictionary<string, string> hostAssemblyReads;
+            private int hostAssemblyReadsFloor = -1;
+
+            internal bool IsOpen { get { return generationAssemblyOpen; } }
+            internal Dungeonator.Dungeon Dungeon { get { return generationAssemblyDungeon; } }
+            internal int HostReadCount { get { return hostAssemblyReads.Count; } }
+
+            internal void Open()
+            {
+                generationAssemblyOpen = true;
+                generationAssemblyDungeon = null;
+                ClearHostReads();
+            }
+
+            internal void ObserveDungeon(Dungeonator.Dungeon dungeon)
+            {
+                if (generationAssemblyOpen) generationAssemblyDungeon = dungeon;
+            }
+
+            internal void Close()
+            {
+                generationAssemblyOpen = false;
+                generationAssemblyDungeon = null;
+            }
+
+            internal void FreezeHostReads(Dictionary<string, string> seen, int floor)
+            {
+                hostAssemblyReads = new Dictionary<string, string>(seen);
+                hostAssemblyReadsFloor = floor;
+            }
+
+            internal bool HasHostReadsFor(int floor)
+            {
+                return hostAssemblyReads != null && hostAssemblyReadsFloor == floor;
+            }
+
+            internal void CopyHostReadsTo(Dictionary<string, string> snapshot)
+            {
+                foreach (KeyValuePair<string, string> pair in hostAssemblyReads)
+                    snapshot.Add(pair.Key, pair.Value);
+            }
+
+            internal void Reset()
+            {
+                Close();
+                ClearHostReads();
+            }
+
+            private void ClearHostReads()
+            {
+                hostAssemblyReads = null;
+                hostAssemblyReadsFloor = -1;
+            }
+        }
 
         public static void FreezeGenerationAssemblyReads()
         {
             EtgMultiplayerPlugin p = Instance;
             if (p == null || !genDiagOpen || !p.generationAssemblyOpen) return;
             p.FreezeGeneratedEnvironmentIdentities();
-            p.generationAssemblyOpen = false;
-            p.generationAssemblyDungeon = null;
+            p.generationAssemblyWindow.Close();
             if (p.IsClient) return;
-            p.hostAssemblyReads = new Dictionary<string, string>(genDiagSeen);
-            p.hostAssemblyReadsFloor = genDiagFloor;
-            p.LogBoth("GENAUTH-ASSEMBLY frozen floor=" + genDiagFloor + " keys=" + p.hostAssemblyReads.Count);
+            p.generationAssemblyWindow.FreezeHostReads(genDiagSeen, genDiagFloor);
+            p.LogBoth("GENAUTH-ASSEMBLY frozen floor=" + genDiagFloor + " keys=" + p.generationAssemblyWindow.HostReadCount);
         }
 
         private bool ClientHasGenAuthorityForCurrentFloor()
@@ -88,10 +144,7 @@ namespace EtgMultiplayer
 
         private void ClearGenAuthority()
         {
-            generationAssemblyOpen = false;
-            generationAssemblyDungeon = null;
-            hostAssemblyReads = null;
-            hostAssemblyReadsFloor = -1;
+            generationAssemblyWindow.Reset();
             hostDungeonLayout = null;
             hostLayoutStamp.Reset();
             clientGenAuthority.Clear();
@@ -162,17 +215,18 @@ namespace EtgMultiplayer
                 LogBoth("DUNGEON-LAYOUT missing authority output; snapshot publication refused.");
                 return;
             }
-            if (hostAssemblyReads == null || hostAssemblyReadsFloor != floor)
+            if (!generationAssemblyWindow.HasHostReadsFor(floor))
             {
                 LogBoth("GENAUTH missing completed scene assembly; snapshot publication refused.");
                 return;
             }
-            Dictionary<string, string> snapshot = new Dictionary<string, string>(hostAssemblyReads);
+            Dictionary<string, string> snapshot = new Dictionary<string, string>(generationAssemblyWindow.HostReadCount);
+            generationAssemblyWindow.CopyHostReadsTo(snapshot);
             snapshot[DungeonLayoutKey] = Convert.ToBase64String(hostDungeonLayout);
             snapshot[GenerationSpiceKey] = generationSpiceStage.ToString(CultureInfo.InvariantCulture);
             generationAuthorityTailState.hostGenAuthorityEncoded = EncodeGenAuthoritySnapshot(snapshot);
             hostGenAuthorityFloor = floor;
-            generationAuthorityTailState.hostGenAuthorityKeys = hostAssemblyReads.Count;
+            generationAuthorityTailState.hostGenAuthorityKeys = generationAssemblyWindow.HostReadCount;
             hostGenAuthorityBytes = Encoding.UTF8.GetBytes(generationAuthorityTailState.hostGenAuthorityEncoded ?? "");
             hostGenAuthorityDigest = ComputeGenAuthSha256(hostGenAuthorityBytes);
             hostGenAuthorityEpoch = sessionEpoch;

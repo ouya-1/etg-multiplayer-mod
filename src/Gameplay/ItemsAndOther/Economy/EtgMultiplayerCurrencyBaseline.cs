@@ -17,8 +17,7 @@ namespace EtgMultiplayer
         {
             if (!IsClient || mySlot <= 0) return;
             float now = Time.unscaledTime;
-            if (now < currencyState.coinBaselineRequestAt) return;
-            currencyState.coinBaselineRequestAt = now + CoinBaselineRequestSeconds;
+            if (!currencyState.coinIncomeProgress.TryRequestBaseline(now, CoinBaselineRequestSeconds)) return;
             SendIncomeAck(LocalWallet().InMemoryAppliedCommit, AckNeedBaseline);
             LogBoth("Income baseline requested (" + reason + ").");
         }
@@ -34,7 +33,7 @@ namespace EtgMultiplayer
             Guid branch = EnvelopeCodec.ReadGuid(packet, 6);
             if (branch == Guid.Empty)
             {
-                currencyState.incomeStaleBranchRejects++;
+                currencyState.coinIncomeProgress.RecordStaleBranch();
                 return;
             }
             if (generation < coinNamespace && LocalWallet().BranchId.Equals(branch)) return;
@@ -46,7 +45,7 @@ namespace EtgMultiplayer
             offset += 2;
             if (terminalCount < 0 || offset + terminalCount * CoinBaselineTerminalSize + 2 > packet.Length)
             {
-                currencyState.incomeProtocolErrors++;
+                currencyState.coinIncomeProgress.RecordProtocolError();
                 return;
             }
             int coinOffset = offset + terminalCount * CoinBaselineTerminalSize;
@@ -54,12 +53,12 @@ namespace EtgMultiplayer
             coinOffset += 2;
             if (coinCount < 0 || coinOffset + coinCount * CoinBaselineCoinSize > packet.Length)
             {
-                currencyState.incomeProtocolErrors++;
+                currencyState.coinIncomeProgress.RecordProtocolError();
                 return;
             }
             if (!ValidateLiveCoinBaselineRows(packet, coinOffset, coinCount))
             {
-                currencyState.incomeProtocolErrors++;
+                currencyState.coinIncomeProgress.RecordProtocolError();
                 RequestIncomeBaseline("conflicting-coin-baseline");
                 return;
             }
@@ -116,7 +115,7 @@ namespace EtgMultiplayer
                 if ((commitSeq == wallet.InMemoryAppliedCommit && cumulative != wallet.InMemoryAppliedEarned)
                     || cumulative < wallet.InMemoryAppliedEarned)
                 {
-                    currencyState.incomeRecoverRequired++;
+                    currencyState.coinIncomeProgress.RecordRecoveryRequired();
                     SendIncomeAck(wallet.InMemoryAppliedCommit, AckRecoverRequired);
                     return;
                 }
@@ -129,7 +128,7 @@ namespace EtgMultiplayer
                 templates[i] = CoinPickupFromWire(BitConverter.ToUInt16(packet, at + 4));
                 if (templates[i] == null)
                 {
-                    currencyState.incomeProtocolErrors++;
+                    currencyState.coinIncomeProgress.RecordProtocolError();
                     RequestIncomeBaseline("unknown-coin-pickup");
                     return;
                 }
@@ -155,7 +154,7 @@ namespace EtgMultiplayer
             // before resetting the wallet, adopting its watermark or sending ACK.
             if (!ready)
             {
-                currencyState.incomePendingNotReady++;
+                currencyState.coinIncomeProgress.RecordPendingNotReady();
                 return;
             }
             bool branchChanged = !wallet.BranchId.Equals(branch);
@@ -196,7 +195,7 @@ namespace EtgMultiplayer
                 IncomeApplyResult result = IncomeApplicator.Apply(wallet, baseline, ready);
                 if (result.Outcome == IncomeOutcome.PendingNotReady)
                 {
-                    currencyState.incomePendingNotReady++;
+                    currencyState.coinIncomeProgress.RecordPendingNotReady();
                     return;
                 }
                 if (result.Outcome == IncomeOutcome.ProtocolError
@@ -204,7 +203,7 @@ namespace EtgMultiplayer
                 {
                     // The file and the host disagree: adopt the host's baseline
                     // explicitly (it is the authority) but keep the count.
-                    currencyState.incomeRecoverRequired++;
+                    currencyState.coinIncomeProgress.RecordRecoveryRequired();
                 }
                 else if (result.Delta != 0L && ready)
                 {
@@ -212,7 +211,7 @@ namespace EtgMultiplayer
                         ? GameManager.Instance.PrimaryPlayer : null;
                     if (player != null && player.carriedConsumables != null)
                         player.carriedConsumables.Currency += (int)Math.Min(result.Delta, int.MaxValue);
-                    currencyState.incomeAppliedDelta += result.Delta;
+                    currencyState.coinIncomeProgress.RecordAppliedDelta(result.Delta);
                 }
             }
             currencyState.incomeBaselineId = baselineIdFrom(branch, commitSeq, cumulative);
@@ -343,7 +342,7 @@ namespace EtgMultiplayer
                     revision = Math.Max(revision, currencyState.coinTerminals.RevisionOf(coinId));
                 if (!currencyState.coinTerminals.InstallGroundedPose(coinId, revision))
                 {
-                    currencyState.coinTerminalCapacityHolds++;
+                    currencyState.coinIncomeProgress.RecordCapacityHold();
                     complete = false;
                     RequestIncomeBaseline("live-coin-ledger");
                     continue;
@@ -517,12 +516,9 @@ namespace EtgMultiplayer
         private void AdoptIncomeContinuation(Guid branch, ulong commitSeq, long cumulative)
         {
             WaitForIncomeRecoveryWrite();
-            currencyState.incomePersistPending = false;
-            currencyState.incomePersistInFlight = false;
-            currencyState.incomePersistAttempts = 0;
+            currencyState.coinIncomeProgress.ResetPersistWork();
             currencyState.incomePersistAt = 0f;
-            currencyState.persistCommitSeq = 0;
-            currencyState.persistCumulative = 0;
+            currencyState.coinIncomeProgress.ClearContinuationWatermark();
             currencyState.incomeLedger.Reset(branch);
             currencyState.incomeLedger.CommitSeq = commitSeq;
             currencyState.incomeLedger.TotalCommitted = cumulative;

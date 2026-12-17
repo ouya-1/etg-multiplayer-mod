@@ -22,13 +22,61 @@ namespace EtgMultiplayer
     {
         private static readonly MethodInfo NativeHeroSacrifice = AccessTools.Method(typeof(PlayerController), "HandleDeath_CR");
         private static readonly MethodInfo NativeHeroPitRespawn = AccessTools.Method(typeof(PlayerController), "PitRespawn");
-        private int lastDownSlot = -1;
+        private sealed class HeroSacrificeFlowCore
+        {
+            private PlayerController heroSacrificePlayer;
+            private IEnumerator heroSacrificeRoutine;
+            private int lastDownSlot = -1;
+            private bool localHeroEligible;
+            private bool localHeroFinished;
+
+            internal PlayerController Player { get { return heroSacrificePlayer; } }
+            internal IEnumerator Routine { get { return heroSacrificeRoutine; } }
+            internal int LastDownSlot { get { return lastDownSlot; } }
+            internal bool Eligible { get { return localHeroEligible; } }
+            internal bool Finished { get { return localHeroFinished; } }
+
+            internal void BeginEligibilityCheck()
+            {
+                localHeroEligible = false;
+                localHeroFinished = false;
+            }
+
+            internal void QualifyCompanion() { localHeroEligible = true; }
+            internal void RevokeEligibility() { localHeroEligible = false; }
+            internal void RecordDown(int slot) { lastDownSlot = slot; }
+
+            internal void BindAndCreateRoutine(EtgMultiplayerPlugin owner, PlayerController player)
+            {
+                heroSacrificePlayer = player;
+                heroSacrificeRoutine = owner.RunHeroSacrifice(heroSacrificePlayer);
+            }
+
+            internal void MarkFinished() { localHeroFinished = true; }
+            internal void DetachForRestore() { heroSacrificeRoutine = null; }
+            internal void CompleteRestore() { localHeroFinished = false; }
+
+            internal void ClearReferences()
+            {
+                heroSacrificePlayer = null;
+                heroSacrificeRoutine = null;
+            }
+
+            internal void ResetAfterPause()
+            {
+                localHeroEligible = localHeroFinished = false;
+                lastDownSlot = -1;
+            }
+        }
+
+        private readonly HeroSacrificeFlowCore heroSacrificeFlow = new HeroSacrificeFlowCore();
+        private PlayerController heroSacrificePlayer { get { return heroSacrificeFlow.Player; } }
+        private IEnumerator heroSacrificeRoutine { get { return heroSacrificeFlow.Routine; } }
+        private int lastDownSlot { get { return heroSacrificeFlow.LastDownSlot; } }
+        private bool localHeroEligible { get { return heroSacrificeFlow.Eligible; } }
+        private bool localHeroFinished { get { return heroSacrificeFlow.Finished; } }
         private int heroSacrificeSlot = -1;
-        private bool localHeroEligible;
-        private bool localHeroFinished;
         private bool heroSacrificePaused;
-        private PlayerController heroSacrificePlayer;
-        private IEnumerator heroSacrificeRoutine;
         private IEnumerator heroSacrificePitRoutine;
 
         private bool TryBeginHeroSacrifice()
@@ -174,7 +222,7 @@ namespace EtgMultiplayer
             bool completed = false;
             try
             {
-                localHeroEligible = false;
+                heroSacrificeFlow.RevokeEligibility();
                 player.sprite.color = coopSavedColor;
                 BraveTime.RegisterTimeScaleMultiplier(0f, GameManager.Instance.gameObject);
                 AkSoundEngine.PostEvent("Stop_SND_All", player.gameObject);
@@ -186,7 +234,7 @@ namespace EtgMultiplayer
                     pending = native.MoveNext();
                 }
                 completed = true;
-                localHeroFinished = true;
+                heroSacrificeFlow.MarkFinished();
                 localVitals.sequence++;
                 vitalsSendTimer = 0f;
                 if (!IsClient)
@@ -198,9 +246,9 @@ namespace EtgMultiplayer
                 }
                 while (heroSacrificePaused) yield return null;
                 while (heroSacrificePitRoutine != null) yield return null;
-                heroSacrificeRoutine = null;
+                heroSacrificeFlow.DetachForRestore();
                 RestoreCoopPlayer(false);
-                localHeroFinished = false;
+                heroSacrificeFlow.CompleteRestore();
                 BeginLocalRecovery();
                 BeginRevivalTraversalTrace();
             }
@@ -212,8 +260,7 @@ namespace EtgMultiplayer
                     if (player != null) player.StopCoroutine(pit);
                     ((IDisposable)pit).Dispose();
                 }
-                heroSacrificePlayer = null;
-                heroSacrificeRoutine = null;
+                heroSacrificeFlow.ClearReferences();
                 IDisposable disposable = native as IDisposable;
                 if (disposable != null) disposable.Dispose();
                 if (!completed)
@@ -263,13 +310,11 @@ namespace EtgMultiplayer
             }
             finally
             {
-                heroSacrificePlayer = null;
-                heroSacrificeRoutine = null;
+                heroSacrificeFlow.ClearReferences();
                 foreach (CoopLife life in coopLives.Values)
                     if (life.revival == CoopRevivalKind.HeroSacrifice) life.revival = CoopRevivalKind.Ordinary;
                 ApplyHeroSacrificePause();
-                localHeroEligible = localHeroFinished = false;
-                lastDownSlot = -1;
+                heroSacrificeFlow.ResetAfterPause();
             }
         }
 

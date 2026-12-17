@@ -565,7 +565,7 @@ namespace EtgMultiplayer
                 return;
             }
             bool prev = plugin.environmentState.replayingTableFlip;
-            plugin.environmentState.replayingTableFlip = true;
+            plugin.environmentState.replayQueue.BeginTableReplay();
             try
             {
                 MasteryFlippableCheckPitMethod.Invoke(table, new object[] { IntVector2.Zero });
@@ -573,7 +573,7 @@ namespace EtgMultiplayer
             catch { }
             finally
             {
-                plugin.environmentState.replayingTableFlip = prev;
+                plugin.environmentState.replayQueue.EndTableReplay(prev);
             }
         }
 

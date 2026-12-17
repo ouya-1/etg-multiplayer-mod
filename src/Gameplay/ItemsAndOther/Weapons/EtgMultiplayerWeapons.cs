@@ -389,7 +389,7 @@ namespace EtgMultiplayer
             byte phase = PhaseIdle;
             byte phaseFlags = 0;
             Gun gunInHand = null, secondaryInHand = null;
-            ushort primaryBefore = weaponsState.localOperationId, secondaryBefore = weaponsState.localSecondaryOperationId;
+            ushort primaryBefore = weaponsState.operationReplay.PrimaryId, secondaryBefore = weaponsState.operationReplay.SecondaryId;
             bool secondaryPresent = false;
             ushort secondaryGunId = NoRemoteGun;
             ushort secondaryBaseSprite = 0;
@@ -440,8 +440,7 @@ namespace EtgMultiplayer
                     }
                     phase = GunPhase(gun, player);
                     phase = SlashPhase(phase, gun);    // #223: legal Hero Sword swing window (7)
-                    phaseFlags = UpdateOperation(phase, gun, ref weaponsState.localOperationId,
-                        ref weaponsState.lastLocalPhase, ref weaponsState.localPhaseStartedAt);
+                    phaseFlags = weaponsState.operationReplay.UpdatePhase(weaponsState, false, phase, gun);
                 }
                 else
                 {
@@ -503,8 +502,7 @@ namespace EtgMultiplayer
                     }
                     secondaryContentHash = GunContentHash(secondary, secondaryGunId);
                     secondaryPhase = GunPhase(secondary, player, true);
-                    secondaryPhaseFlags = UpdateOperation(secondaryPhase, secondary, ref weaponsState.localSecondaryOperationId,
-                        ref weaponsState.lastSecondaryPhase, ref weaponsState.secondaryPhaseStartedAt);
+                    secondaryPhaseFlags = weaponsState.operationReplay.UpdatePhase(weaponsState, true, secondaryPhase, secondary);
                 }
                 secondarySampled = true;
             }
@@ -555,9 +553,9 @@ namespace EtgMultiplayer
             // on the new one; one sample takes at most GunVfxEventsPerSample and the rest wait.
             phaseFlags |= DrainGunVfxEvents(gunInHand, phase);
             secondaryPhaseFlags |= DrainSecondaryGunVfxEvents(secondaryInHand, secondaryPhase);
-            state |= weaponsState.primaryShot.Sample(gunInHand, phase, ref weaponsState.localOperationId, primaryBefore);
-            secondaryState |= weaponsState.secondaryShot.Sample(secondaryInHand, secondaryPhase, ref weaponsState.localSecondaryOperationId, secondaryBefore);
-            ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, weaponsState.gunVfxOverrideAddress);
+            state |= weaponsState.operationReplay.SampleShot(weaponsState, false, gunInHand, phase, primaryBefore);
+            secondaryState |= weaponsState.operationReplay.SampleShot(weaponsState, true, secondaryInHand, secondaryPhase, secondaryBefore);
+            ProjectileWire.WriteUInt32(pkt, WeaponMuzzleOverrideOffset, weaponsState.operationReplay.OverrideAddress);
             // #225: SameWeaponIdentity only names primary bytes, so a secondary-only identity change
             // (other gun, atlas, content, clip, or the pair appearing/disappearing) has to move the
             // equipment revision explicitly or the receiver would never receive the new record.
@@ -600,7 +598,7 @@ namespace EtgMultiplayer
             WriteQuantised(pkt, WeaponFooterOffset + 8, handOffset.x);
             WriteQuantised(pkt, WeaponFooterOffset + 10, handOffset.y);
             pkt[WeaponPhaseOffset] = phase;
-            ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1, weaponsState.localOperationId);
+            ProjectileWire.WriteUInt16(pkt, WeaponPhaseOffset + 1, weaponsState.operationReplay.PrimaryId);
             pkt[WeaponPhaseOffset + 3] = phaseFlags;
             // The secondary block is cleared even though the pose buffer is new: an unchanged
             // buffer must never resurrect a pair the shooter already broke.
@@ -614,7 +612,7 @@ namespace EtgMultiplayer
                 WriteQuantised(pkt, WeaponSecondaryOffset + 6, secondaryHandOffset.x);
                 WriteQuantised(pkt, WeaponSecondaryOffset + 8, secondaryHandOffset.y);
                 pkt[WeaponSecondaryOffset + 10] = secondaryPhase;
-                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 11, weaponsState.localSecondaryOperationId);
+                ProjectileWire.WriteUInt16(pkt, WeaponSecondaryOffset + 11, weaponsState.operationReplay.SecondaryId);
                 pkt[WeaponSecondaryOffset + 13] = secondaryPhaseFlags;
             }
             // A descriptor rides the same equipment change that starts a new gun: the receiver
@@ -791,11 +789,11 @@ namespace EtgMultiplayer
                     try { StartRemoteReloadCasings(reloadSlot, peer); }
                     catch (Exception error)
                     {
-                        weaponsState.remoteReloadCancelSkips++;
+                        weaponsState.operationReplay.RecordReloadCancelSkip();
                         if (TakeRemoteReloadLog())
                             LogBoth("[casing] reload cancel slot=" + reloadSlot
                                 + " op=" + peer.remoteOperationId + " gun=" + peer.remoteGunId
-                                + " cancel=" + weaponsState.remoteReloadCancelSkips + " cause=exception "
+                                + " cancel=" + weaponsState.operationReplay.CancelSkips + " cause=exception "
                                 + error.Message);
                     }
                 }
@@ -922,7 +920,7 @@ namespace EtgMultiplayer
         private void InstallGunPresentationHooks(Harmony harmony)
         {
             if (harmony == null) return;
-            weaponsState.remoteGunVfxReplay = ReplayRemoteGunVfx;
+            weaponsState.operationReplay.BindReplay(ReplayRemoteGunVfx);
             weaponsState.remoteGunVfxRetire = RetireRemoteGunVfx;
             try
             {

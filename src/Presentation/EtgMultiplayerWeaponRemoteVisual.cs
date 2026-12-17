@@ -348,7 +348,7 @@ namespace EtgMultiplayer
             // process draws is placed (plan §6 names this consumption point).  Only a fully
             // placed visual gets here, so a pool event can never invent a gun object; the native
             // spawn work itself lives in ReplayRemoteGunVfx, wired by InstallGunPresentationHooks.
-            if (weaponsState.remoteGunVfxReplay != null) { try { weaponsState.remoteGunVfxReplay(slot); } catch (Exception) { } }
+            weaponsState.operationReplay.Replay(slot);
             // Lane #221: the charge VFX consumer runs only after the gun this process draws is
             // placed, so its anchor rides the same sample and aim as the gun.  It is the merged
             // file's only charge consumer and shares no mutable state with the #217/#222/#228
@@ -493,7 +493,7 @@ namespace EtgMultiplayer
             weaponsState.remoteSecondaryGunVisuals[slot] = visual;
             // #1512: replay the secondary gun's own fire/reload VFX and reload casings using its
             // own negative lease key (~slot), separate from the primary hand's slot lease.
-            if (weaponsState.remoteGunVfxReplay != null) { try { weaponsState.remoteGunVfxReplay(~slot); } catch (Exception) { } }
+            weaponsState.operationReplay.Replay(~slot);
         }
 
         private RemoteGunVisual CreateRemoteSecondaryGunVisual(int slot, GameObject body,
@@ -945,7 +945,7 @@ namespace EtgMultiplayer
         {
             // Plan #215 C2.5: the operation record is part of the slot lease, so the one path
             // every retirement (gate refusal, gun switch, body gone) goes through clears it too.
-            if (weaponsState.remoteGunOperations.Remove(slot)) weaponsState.remoteGunOperationResets++;
+            if (weaponsState.remoteGunOperations.Remove(slot)) weaponsState.operationReplay.RecordOperationReset();
             // Lane #221: the charge VFX state belongs to that same lease; this one funnel retires
             // it even when the visual record itself is already gone.
             ReleaseRemoteCharge(slot, reason);
@@ -1001,9 +1001,7 @@ namespace EtgMultiplayer
         {
             weaponsState.gunVfxEvents.Clear();
             weaponsState.secondaryGunVfxEvents.Clear();
-            weaponsState.gunVfxOverrideAddress = 0u;
-            weaponsState.reloadScenePendingGun = null;
-            weaponsState.reloadScenePendingBits = 0;
+            weaponsState.operationReplay.ClearLocalVfx();
             ResetLocalAimDeadzoneState();
         }
 
@@ -1396,7 +1394,7 @@ namespace EtgMultiplayer
                 + ":miss" + weaponsState.remoteGunFooterMisses + ":spr" + weaponsState.remoteGunSpriteUpdates + ":fb" + weaponsState.remoteGunSpriteFallbacks
                 + ":sw" + weaponsState.localGunSwitches + ":ooh" + weaponsState.remoteGunOutOfHandFrames
                 + ":ops" + weaponsState.remoteGunOperations.Count + ":seg" + weaponsState.remoteGunOperationSegments
-                + ":rst" + weaponsState.remoteGunOperationResets + ":stale" + weaponsState.remoteGunOperationStale
+                + ":rst" + weaponsState.operationReplay.OperationResets + ":stale" + weaponsState.remoteGunOperationStale
                 + ":rld" + weaponsState.remoteGunReloadWindows + ":empty" + weaponsState.remoteGunEmptyGuardedSamples
                 + ":outline0"
                 + ":sec=vis" + secondaryVisible + "/made" + weaponsState.remoteSecondaryVisualsCreated
@@ -1417,7 +1415,7 @@ namespace EtgMultiplayer
                 // #228 reload-scene evidence (sender capture + receiver rebuild counters; the
                 // pending pair shows an event still waiting for a non-fire sample).
                 + " rscene=cap" + weaponsState.reloadSceneCaptured + ":coa" + weaponsState.reloadSceneCoalesced
-                + ":def" + weaponsState.reloadSceneDeferred + ":pend" + weaponsState.reloadScenePendingBits
+                + ":def" + weaponsState.reloadSceneDeferred + ":pend" + weaponsState.operationReplay.PendingBits
                 + ":pd" + weaponsState.reloadScenePendingDropped
                 + ":recv" + weaponsState.reloadSceneRecv + ":sp" + weaponsState.reloadSceneSpawned
                 + ":repl" + weaponsState.reloadSceneReplaced + ":keep" + weaponsState.reloadSceneKept

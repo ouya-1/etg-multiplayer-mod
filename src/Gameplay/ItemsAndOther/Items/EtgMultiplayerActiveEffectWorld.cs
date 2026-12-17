@@ -216,17 +216,17 @@ namespace EtgMultiplayer
         private uint SubmitActiveProfile(PlayerItem item, byte profile, Vector2 point, bool replacedLocalEffect,
             byte flags, byte lineAimLow = 0, Action<PlayerItem, byte> onExecuted = null)
         {
-            if (replacedLocalEffect) activeEffectsState.activeItemStrikeSuppressed++;
+            if (replacedLocalEffect) activeEffectsState.activeUseLedger.RecordSuppressedStrike();
             int itemId = item.PickupObjectId;
             if (!IsFinite(point.x) || !IsFinite(point.y))
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 LogBoth("Active-item profile " + profile + " for " + itemId
                     + " had a non-finite point; not replicated");
                 return 0;
             }
             if (activeEffectsState.activeItemUseOrdinal == uint.MaxValue) return 0u;
-            activeEffectsState.activeItemUseOrdinal++;
+            activeEffectsState.activeUseLedger.NextOrdinal();
             PendingActiveItemRequest pending = new PendingActiveItemRequest();
             pending.itemId = itemId;
             pending.ordinal = activeEffectsState.activeItemUseOrdinal;
@@ -242,7 +242,7 @@ namespace EtgMultiplayer
                 if (batch == null || !ReferenceEquals(batch.itemRef, item))
                 {
                     batch = PendingActiveUseBatch.Begin(item);
-                    activeEffectsState.activeItemUseInFlightBatch = batch;
+                    activeEffectsState.activeUseLedger.BeginBatch(batch);
                 }
                 batch.remainingPending++;
                 pending.useBatch = batch;
@@ -258,8 +258,8 @@ namespace EtgMultiplayer
             pending.deadline = Time.unscaledTime + ActiveItemGiveUpSeconds;
             activeEffectsState.activeItemPending.Add(pending);
             SendActiveItemRequest(pending);
-            activeEffectsState.activeItemUseLast = "profile=" + profile + " item=" + itemId + " ordinal=" + pending.ordinal
-                + " point=" + point;
+            activeEffectsState.activeUseLedger.RecordUse("profile=" + profile + " item=" + itemId + " ordinal=" + pending.ordinal
+                + " point=" + point);
             LogBoth("Active-item use " + (replacedLocalEffect ? "submitted (local effect replaced) " : "reported (owner keeps its native effect) ")
                 + activeEffectsState.activeItemUseLast);
             return pending.ordinal;
@@ -719,8 +719,7 @@ namespace EtgMultiplayer
             {
                 RoomHandler from = activeEffectsState.pendingEscapeFrom;
                 RoomHandler to = activeEffectsState.pendingEscapeTo;
-                activeEffectsState.pendingEscapeFrom = null;
-                activeEffectsState.pendingEscapeTo = null;
+                activeEffectsState.activeUseLedger.ClearEscape();
                 byte destination = (byte)(pendingTeleporterResult & TeleporterDestinationMask);
                 if (destination == TeleporterEye)
                 {
@@ -768,8 +767,7 @@ namespace EtgMultiplayer
                 SpawnObjectPlayerItem spawn = (SpawnObjectPlayerItem)item;
                 GameObject prefab = activeEffectsState.pendingSummonPrefab;
                 RoomHandler room = activeEffectsState.pendingSummonRoom;
-                activeEffectsState.pendingSummonPrefab = null;
-                activeEffectsState.pendingSummonRoom = null;
+                activeEffectsState.activeUseLedger.ClearSummon();
                 if (prefab == null || room == null)
                 {
                     LogBoth("Authoritative summon for " + itemId + " on slot " + slot
@@ -816,7 +814,7 @@ namespace EtgMultiplayer
             {
                 FoldingTableItem folding = (FoldingTableItem)item;
                 Vector2? cell = activeEffectsState.pendingRoomObjectCell;
-                activeEffectsState.pendingRoomObjectCell = null;
+                activeEffectsState.activeUseLedger.ClearRoomObject();
                 if (!cell.HasValue || folding.TableToSpawn == null)
                 {
                     LogBoth("Authoritative room object for " + itemId + " on slot " + slot
@@ -827,7 +825,7 @@ namespace EtgMultiplayer
                 FlippableCover cover = SpawnFoldingTableAuthoritative(cell.Value, folding);
                 if (cover == null)
                 {
-                    activeEffectsState.activeItemRoomObjectRefused++;
+                    activeEffectsState.activeUseLedger.RecordRoomObjectRefusal();
                     LogBoth("Authoritative room object for " + itemId + " on slot " + slot
                         + " could not be created at " + cell.Value);
                     applied = false;
@@ -852,8 +850,7 @@ namespace EtgMultiplayer
             {
                 RoomHandler from = activeEffectsState.pendingRopeFrom;
                 RoomHandler to = activeEffectsState.pendingRopeTo;
-                activeEffectsState.pendingRopeFrom = null;
-                activeEffectsState.pendingRopeTo = null;
+                activeEffectsState.activeUseLedger.ClearRopeRoute();
                 if (from == null || to == null)
                 {
                     LogBoth("Authoritative escape rope for " + itemId + " on slot " + slot
@@ -896,7 +893,7 @@ namespace EtgMultiplayer
             // Unreachable through the accept path (the profile is checked against the item's own
             // capabilities first), and deliberately not a silent fall-through: a profile with no
             // authoritative implementation must not accidentally do one of the implemented ones.
-            activeEffectsState.activeItemUseInvalid++;
+            activeEffectsState.activeUseLedger.RecordInvalidUse();
             LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
                 + " has no implementation");
             applied = false;
@@ -904,7 +901,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 // An exception after removal or FX is not an empty registry.
                 if (profile == ActiveProfileCorpseBlast) throw;
                 LogBoth("Authoritative active profile " + profile + " for " + itemId + " on slot " + slot
@@ -1046,7 +1043,7 @@ namespace EtgMultiplayer
             }
             if (room == null)
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 LogBoth("Escape destination " + wanted + " from the authority is not a room in this dungeon");
                 return false;
             }
@@ -1133,7 +1130,7 @@ namespace EtgMultiplayer
                     RoomHandler shop = data.GetAbsoluteRoomFromPosition(shops[0].transform.position.IntXY());
                     if (shop != null)
                     {
-                        activeEffectsState.activeItemRopeRule = "shop";
+                        activeEffectsState.activeUseLedger.ChooseRopeRule("shop");
                         return shop;
                     }
                 }
@@ -1147,7 +1144,7 @@ namespace EtgMultiplayer
                     RoomHandler room = previous.Invoke(local, new object[] { from }) as RoomHandler;
                     if (room != null)
                     {
-                        activeEffectsState.activeItemRopeRule = "previous";
+                        activeEffectsState.activeUseLedger.ChooseRopeRule("previous");
                         return room;
                     }
                 }
@@ -1156,7 +1153,7 @@ namespace EtgMultiplayer
                     LogBoth("Escape-rope previous-room resolution failed: " + error.Message);
                 }
             }
-            activeEffectsState.activeItemRopeRule = "entrance";
+            activeEffectsState.activeUseLedger.ChooseRopeRule("entrance");
             return data.Entrance;
         }
 
@@ -1255,7 +1252,7 @@ namespace EtgMultiplayer
             }
             if (room == null)
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 LogBoth("Escape-rope destination " + wanted + " from the authority is not a room in this"
                     + " dungeon");
                 return false;
@@ -1280,14 +1277,14 @@ namespace EtgMultiplayer
         // dropped separately, because those are different events.
         private void TickSummonedEntities()
         {
-            activeEffectsState.activeItemSummonLive = 0;
+            activeEffectsState.activeUseLedger.BeginSummonCount();
             if (!hosting || activeEffectsState.summonedEntities.Count == 0) return;
             for (int i = activeEffectsState.summonedEntities.Count - 1; i >= 0; i--)
             {
                 SummonedEntity record = activeEffectsState.summonedEntities[i];
                 if (record.entity != null && record.floor == hostFloorCounter)
                 {
-                    activeEffectsState.activeItemSummonLive++;
+                    activeEffectsState.activeUseLedger.CountLiveSummon();
                     continue;
                 }
                 activeEffectsState.summonedEntities.RemoveAt(i);
@@ -1354,7 +1351,7 @@ namespace EtgMultiplayer
             activeEffectsState.pendingCheeseEatsBySlot.Clear();
             activeEffectsState.cheeseConsumedEnemies.Clear();
             activeEffectsState.activeItemLocalCheeses.Clear();
-            activeEffectsState.hostCheeseLastEatAudioAt = 0f;
+            activeEffectsState.activeUseLedger.ResetCheeseAudio();
         }
 
         private void RetireCheeseWheelSlot(int slot)
@@ -1367,7 +1364,7 @@ namespace EtgMultiplayer
             byte profile, byte flags, Vector2 point)
         {
             if (profile != ActiveProfileCheeseWheel || flags != ActiveItemRequestFlagsCheeseEnded) return false;
-            if (!IsManagedActiveProfile(item, profile)) { activeEffectsState.activeItemUseInvalid++; return true; }
+            if (!IsManagedActiveProfile(item, profile)) { activeEffectsState.activeUseLedger.RecordInvalidUse(); return true; }
             CheeseWheelLease lease;
             if (!activeEffectsState.cheeseWheelLeases.TryGetValue(slot, out lease) || lease.sessionEpoch != sessionEpoch)
             {

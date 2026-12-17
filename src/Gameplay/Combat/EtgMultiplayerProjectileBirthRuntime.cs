@@ -95,7 +95,7 @@ namespace EtgMultiplayer
                     packet[5] = ProtocolRevision;
                     packet[6] = (byte)count;
                     packet[7] = ShotRecordLayout.BirthMemberPacket;
-                    ProjectileWire.WriteUInt32(packet, 8, ++projectilesState.projectileSequence);
+                    ProjectileWire.WriteUInt32(packet, 8, projectilesState.captureLedger.NextSequence());
                     ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, batchKey);
                     for (int i = 0; i < count; i++)
                     {
@@ -238,7 +238,7 @@ namespace EtgMultiplayer
                     continue;
                 }
                 if (PrepareRemoteProjectile(state)) preparedNow++;
-                else if (projectilesState.birthGroupLastCreateDeferred)
+                else if (projectilesState.captureLedger.CreationDeferred)
                 {
                     // 创建配额不足：保留待 prepare 状态，下一帧继续（按组序，不插队）。
                     projectilesState.birthGroupPrepareSpreadFrames++;
@@ -256,18 +256,18 @@ namespace EtgMultiplayer
         private bool PrepareRemoteProjectile(NetworkProjectile state)
         {
             if (state == null || state.projectile != null) return false;
-            projectilesState.birthGroupLastCreateDeferred = false;
+            projectilesState.captureLedger.BeginPrepare();
             bool ok = CreateRemoteProjectileCore(state, true);
             if (!ok)
             {
-                if (projectilesState.birthGroupLastCreateDeferred || state.birthGroupKey == 0u) return false;
-                projectilesState.birthGroupPrepareFailures++;
+                if (projectilesState.captureLedger.CreationDeferred || state.birthGroupKey == 0u) return false;
+                projectilesState.captureLedger.RecordPrepareFailure();
                 return false;
             }
             if (state.projectile == null)
             {
                 // auditNoReplicaCreation 等环境开关：没有对象可 prepare，按失败处理。
-                projectilesState.birthGroupPrepareFailures++;
+                projectilesState.captureLedger.RecordPrepareFailure();
                 return false;
             }
             projectilesState.pendingProjectiles.Remove(state.id);
@@ -595,21 +595,19 @@ namespace EtgMultiplayer
             projectilesState.birthBatchPlan.Reset();
             // A new floor may reuse the same IDs. Do not send the old floor's 0x31 tail into it.
             projectilesState.scratchPlainRemoveIds.Clear();
-            projectilesState.plainRemoveFrame = -1;
+            projectilesState.captureLedger.ResetRemoveBatch();
             projectilesState.bankProjectileComponents.Clear();
-            projectilesState.inspectedBank = null;
-            projectilesState.bankHammer = null;
-            projectilesState.bankStatue = null;
+            projectilesState.captureLedger.ClearBank();
             foreach (NetworkProjectile state in projectilesState.pendingProjectiles.Values) state.birthGroupKey = 0u;
             projectilesState.birthGroupLedger.Reset();
             projectilesState.birthGroupLedger.SetEnabled(!birthGroupOff);
             projectilesState.birthGroupTraceHead = 0;
             projectilesState.birthGroupTraceCount = 0;
             projectilesState.birthGroupDiagAt = 0f;
-            projectilesState.birthGroupScanCapture = false;
-            projectilesState.birthGroupLastCreateDeferred = false;
+            projectilesState.captureLedger.ResetBirthFlags();
             projectilesState.birthGroupSealsReceived = projectilesState.birthGroupSealsRejected = projectilesState.birthGroupSealLateIgnored = 0;
-            projectilesState.birthGroupPrepareFailures = projectilesState.birthGroupPrepareSpreadFrames = 0;
+            projectilesState.birthGroupPrepareSpreadFrames = 0;
+            projectilesState.captureLedger.ResetPrepareFailures();
             projectilesState.birthGroupCommitTombstoned = 0;
             projectilesState.birthGroupCommitEnableTotalMs = projectilesState.birthGroupCommitEnableMaxMs = 0.0;
             projectilesState.birthGroupCommitFrames = 0;
@@ -617,7 +615,8 @@ namespace EtgMultiplayer
             projectilesState.birthGroupCommitBatchMembers = 0;
             projectilesState.birthGroupCommitBatchLastMs = projectilesState.birthGroupCommitBatchMaxMs = 0.0;
             projectilesState.birthGroupBatchesSent = projectilesState.birthGroupMembersSent = projectilesState.birthGroupPacketsSent = 0;
-            projectilesState.birthGroupSealsSent = projectilesState.birthGroupBytesSent = projectilesState.birthGroupMaxBatch = projectilesState.birthGroupLateCaptures = 0;
+            projectilesState.captureLedger.ResetLateCaptures();
+            projectilesState.birthGroupSealsSent = projectilesState.birthGroupBytesSent = projectilesState.birthGroupMaxBatch = 0;
             projectilesState.birthGroupFlushFailures = projectilesState.birthGroupFlushAbandoned = projectilesState.birthGroupFallbackFlushes = 0;
             projectilesState.birthGroupOversizeSplits = 0;
             projectilesState.birthGroupLastBatchMillis = 0f;
@@ -632,11 +631,11 @@ namespace EtgMultiplayer
             LogBoth("[diag] birthgroup send= batches/" + projectilesState.birthGroupBatchesSent + " members/" + projectilesState.birthGroupMembersSent
                 + " packets/" + projectilesState.birthGroupPacketsSent + " seals/" + projectilesState.birthGroupSealsSent + " bytes/" + projectilesState.birthGroupBytesSent
                 + " maxBatch/" + projectilesState.birthGroupMaxBatch + " fallback/" + projectilesState.birthGroupFallbackFlushes
-                + " lateCaptures/" + projectilesState.birthGroupLateCaptures + " flushFail/" + projectilesState.birthGroupFlushFailures
+                + " lateCaptures/" + projectilesState.captureLedger.LateCaptures + " flushFail/" + projectilesState.birthGroupFlushFailures
                 + " flushMs/" + projectilesState.birthGroupLastBatchMillis.ToString("0.00")
                 + " | recv= seals/" + projectilesState.birthGroupSealsReceived + " sealRej/" + projectilesState.birthGroupSealsRejected
                 + " groups/" + projectilesState.birthGroupLedger.GroupsOpened + " prepares/" + projectilesState.birthGroupLedger.CommittedMembers
-                + " prepareFail/" + projectilesState.birthGroupPrepareFailures + " tombstone/" + projectilesState.birthGroupCommitTombstoned
+                + " prepareFail/" + projectilesState.captureLedger.PrepareFailures + " tombstone/" + projectilesState.birthGroupCommitTombstoned
                 + " overflowGroups/" + projectilesState.birthGroupLedger.OverflowEvictedGroups + " overflowMembers/" + projectilesState.birthGroupLedger.OverflowEvictedMembers
                 + " missing/" + projectilesState.birthGroupLedger.MissingMembers + " unsealed/" + projectilesState.birthGroupLedger.UnsealedGroups
                 + " unprepared/" + projectilesState.birthGroupLedger.UnpreparedAtDeadline
@@ -655,7 +654,7 @@ namespace EtgMultiplayer
                 + ";batches=" + inst.projectilesState.birthGroupBatchesSent + ";members=" + inst.projectilesState.birthGroupMembersSent
                 + ";packets=" + inst.projectilesState.birthGroupPacketsSent + ";sealsSent=" + inst.projectilesState.birthGroupSealsSent
                 + ";bytes=" + inst.projectilesState.birthGroupBytesSent + ";maxBatch=" + inst.projectilesState.birthGroupMaxBatch
-                + ";fallback=" + inst.projectilesState.birthGroupFallbackFlushes + ";lateCaptures=" + inst.projectilesState.birthGroupLateCaptures
+                + ";fallback=" + inst.projectilesState.birthGroupFallbackFlushes + ";lateCaptures=" + inst.projectilesState.captureLedger.LateCaptures
                 + ";flushFail=" + inst.projectilesState.birthGroupFlushFailures + ";abandoned=" + inst.projectilesState.birthGroupFlushAbandoned
                 + ";sealsRecv=" + inst.projectilesState.birthGroupSealsReceived + ";sealsRej=" + inst.projectilesState.birthGroupSealsRejected
                 + ";ledgerSeals=" + inst.projectilesState.birthGroupLedger.SealsAccepted
@@ -665,7 +664,7 @@ namespace EtgMultiplayer
                 + ";overflowGroups=" + inst.projectilesState.birthGroupLedger.OverflowEvictedGroups + ";overflowMembers=" + inst.projectilesState.birthGroupLedger.OverflowEvictedMembers
                 + ";missing=" + inst.projectilesState.birthGroupLedger.MissingMembers
                 + ";unsealed=" + inst.projectilesState.birthGroupLedger.UnsealedGroups
-                + ";prepareFail=" + inst.projectilesState.birthGroupPrepareFailures
+                + ";prepareFail=" + inst.projectilesState.captureLedger.PrepareFailures
                 + ";tombstone=" + inst.projectilesState.birthGroupCommitTombstoned
                 + ";unprepared=" + inst.projectilesState.birthGroupLedger.UnpreparedAtDeadline
                 + ";splitMembers=" + inst.birthGroupCommitSplitMembers

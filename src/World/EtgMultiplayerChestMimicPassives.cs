@@ -308,7 +308,7 @@ namespace EtgMultiplayer
                 return false;
             }
             bool prev = __instance.environmentState.replayingTrap;
-            __instance.environmentState.replayingTrap = true;
+            __instance.environmentState.replayQueue.BeginTrapReplay();
             try
             {
                 if (action == 1 && (chest.IsLocked || chest.IsLockBroken || chest.IsSealed))
@@ -328,7 +328,7 @@ namespace EtgMultiplayer
             }
             finally
             {
-                __instance.environmentState.replayingTrap = prev;
+                __instance.environmentState.replayQueue.EndTrapReplay(prev);
             }
             __result = true;
             return false;
@@ -529,7 +529,7 @@ namespace EtgMultiplayer
             {
                 return;
             }
-            plugin.environmentState.replayingEnvironment = true;
+            plugin.environmentState.replayQueue.BeginEnvironmentReplay();
             __state = true;
         }
 
@@ -538,7 +538,7 @@ namespace EtgMultiplayer
             if (!__state) return;
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin == null) return;
-            plugin.environmentState.replayingEnvironment = false;
+            plugin.environmentState.replayQueue.EndEnvironmentReplay();
             if (__instance != null)
             {
                 plugin.chestMimicFloor.ForgetLocal(__instance.GetInstanceID());

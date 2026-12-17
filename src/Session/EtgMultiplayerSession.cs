@@ -1494,7 +1494,7 @@ namespace EtgMultiplayer
                 if (hosting && !sessionStarted)
                 {
                     ResetLobbyReadiness();
-                    if (slot > 0) lobbyFoyerMask &= (byte)~(1 << slot);
+                    if (slot > 0) lobbyReadiness.LeaveFoyer(slot);
                 }
                 // 大厅移除还要经原路收确认，其余路径现在关连接。
                 if (reason != "removed") CloseHostPeer(handle, reason);
@@ -1654,11 +1654,7 @@ namespace EtgMultiplayer
                 ResetRemotePoseState("session-epoch");
                 ResetCombatSession();
                 sessionAuthority.AcceptClientEpoch(epoch);
-                lobbyStage = 0;
-                lobbyAcks = 0;
-                lobbyReady = 0;
-                lobbySeconds = 0;
-                lobbyReadyPending = false;
+                lobbyReadiness.EnterSession();
                 sessionAuthority.ResetLocalFloor();
                 ResetHeartStorageSession();
                 lastFollowedFloor = 0;

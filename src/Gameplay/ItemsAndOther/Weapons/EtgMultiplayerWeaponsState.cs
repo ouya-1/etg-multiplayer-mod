@@ -58,7 +58,7 @@ namespace EtgMultiplayer
         // ids dropped as delayed traffic, records replaced by an origin change, reload windows
         // opened, and Fire phases that arrived without a matching 0x77 shot.  The last number is
         // diagnostic only (momus 口径): it is never read by a pass/failure decision.
-        internal long remoteGunOperationSegments, remoteGunOperationStale, remoteGunOperationResets;
+        internal long remoteGunOperationSegments, remoteGunOperationStale;
         internal long remoteGunReloadWindows, remoteGunEmptyGuardedSamples;
 
         // These diagnostics accumulate for the lifetime of the weapons state, not the visual lease.
@@ -160,7 +160,6 @@ namespace EtgMultiplayer
 
         internal float gunAtlasRetryAt, gunAtlasPositiveRecheckAt;
         private readonly WeaponDescriptorPublicationCore publication = new WeaponDescriptorPublicationCore();
-        internal float weaponFailureLogAt;
         internal ushort localEquipmentRevision { get { return publication.Revision; } }
         internal long descriptorRefused { get { return publication.Refused; } }
         internal bool DescriptorDue(float now) { return publication.Due(now); }
@@ -257,11 +256,11 @@ namespace EtgMultiplayer
                     }
                     weaponDescriptorFailStreak++;
                     weaponDescriptorHadFailure = true;
-                    if (now >= owner.weaponFailureLogAt)
+                    if (now >= owner.operationReplay.FailureLogAt)
                     {
                         int suppressed = weaponDescriptorFailSuppressed;
                         weaponDescriptorFailSuppressed = 0;
-                        owner.weaponFailureLogAt = now + 2f;
+                        owner.operationReplay.RecordFailureLog(now);
                         plugin.LogDescriptor("WEAPON: descriptor failed: send rejected (streak=" + weaponDescriptorFailStreak
                             + (suppressed > 0 ? " suppressed=" + suppressed : "") + ")");
                     }
@@ -300,8 +299,7 @@ namespace EtgMultiplayer
         internal string remoteChargeLastRetire = "";
 
         internal EtgMultiplayerPlugin.ShadowShotHand primaryShot, secondaryShot;
-        internal ushort localOperationId;
-        internal ushort localSecondaryOperationId;
+        internal readonly WeaponOperationReplayCore operationReplay = new WeaponOperationReplayCore();
         internal byte lastLocalPhase = EtgMultiplayerPlugin.PhaseIdle;
         internal byte lastSecondaryPhase = EtgMultiplayerPlugin.PhaseIdle;
         internal bool gunSwitchedThisSample;
@@ -317,11 +315,10 @@ namespace EtgMultiplayer
 
         internal int remoteReloadLogs;
         internal float remoteReloadLogAt;
-        internal long remoteReloadShells, remoteReloadClips, remoteReloadCancelSkips, remoteReloadNoConfig;
+        internal long remoteReloadShells, remoteReloadClips, remoteReloadNoConfig;
 
         internal readonly Queue<EtgMultiplayerPlugin.GunVfxEvent> gunVfxEvents = new Queue<EtgMultiplayerPlugin.GunVfxEvent>();
         internal readonly Queue<EtgMultiplayerPlugin.GunVfxEvent> secondaryGunVfxEvents = new Queue<EtgMultiplayerPlugin.GunVfxEvent>();
-        internal uint gunVfxOverrideAddress;
         // Bounded diagnostics: every count is written here and printed by DescribeRemoteGuns.
         internal long gunVfxCaptured;
         internal long gunVfxSpawned;
@@ -332,22 +329,12 @@ namespace EtgMultiplayer
         internal long gunVfxRetired;
         internal long gunVfxDropped;
         internal long gunVfxOverCap;
-        // #228 reload-scene wire pending slot.  The native trigger hooks only set these two
-        // fields; DrainGunVfxEvents (extracted product subset) publishes them into the footer
-        // on the first non-fire sample and clears them.  Only one gun can be pending at a time:
-        // a pending event for a gun that has already left the hand is dropped, because the
-        // footer cannot name a gun that is not the current one.
-        internal Gun reloadScenePendingGun;
-        internal byte reloadScenePendingBits;
         // #228 reload-scene evidence counters.  Sender side: captured (native trigger hook) and
         // coalesced (a second event of the same kind while one is still pending).  Receiver
         // side: received events, template/prefab misses, spawned copies, replacements, kept
         // live shields, handoffs to the projectile channel, deduplicated re-samples, dropped
-        // and retired copies.  None of these is referenced from extracted code (the offline
-        // product subset only sees the two pending fields above).
+        // and retired copies. The pending slot itself belongs to operationReplay.
         internal long reloadSceneCaptured;
-        // RF-2 deferred count is incremented inside DrainGunVfxEvents, so this name must be part
-        // of the extracted member whitelist together with the two pending fields (3 names total).
         internal long reloadSceneDeferred;
         internal long reloadSceneCoalesced;
         internal long reloadScenePendingDropped;
@@ -367,10 +354,7 @@ namespace EtgMultiplayer
         internal readonly Dictionary<int, List<EtgMultiplayerPlugin.RemoteReloadSceneEntry>> remoteReloadScenes =
             new Dictionary<int, List<EtgMultiplayerPlugin.RemoteReloadSceneEntry>>();
 
-        // The extracted members call only these two seams; InstallGunPresentationHooks wires them
-        // to the native implementations below (the module that owns the offline product subset has
-        // no VFXPool/SpawnManager stand-ins, so the native calls cannot live in extracted code).
-        internal Action<int> remoteGunVfxReplay;
+        // InstallGunPresentationHooks binds retirement here and replay on operationReplay.
         internal Action<int> remoteGunVfxRetire;
 
         internal readonly Dictionary<int, EtgMultiplayerPlugin.RemoteGunVfxLease> remoteGunVfxLeases =

@@ -361,11 +361,7 @@ namespace EtgMultiplayer
             ResetBlankBossCapForNewRun();
             EnsureHostDeathHooks();
             sessionAuthority.PublishSessionStart();
-            lobbyStage = 0;
-            lobbyAcks = 0;
-            lobbyReady = 0;
-            lobbySeconds = 0;
-            lobbyReadyPending = false;
+            lobbyReadiness.EnterSession();
             sessionAuthority.ResetLocalFloor();
             ResetHeartStorageSession();
             // R3: a new run starts a fresh income branch with all four wallets at

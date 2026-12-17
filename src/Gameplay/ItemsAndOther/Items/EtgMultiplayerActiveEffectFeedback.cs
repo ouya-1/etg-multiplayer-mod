@@ -67,7 +67,7 @@ namespace EtgMultiplayer
                 activeEffectsState.damageCreditLogged++;
                 if (verboseLogs) LogBoth("Damage credit recorded: " + ActiveItemDamageCreditLast);
             }
-            activeEffectsState.activeItemDamageCreditEvents = activeEffectsState.damageCreditLedgerEvents;
+            activeEffectsState.activeUseLedger.RecordDamageEvents(activeEffectsState.damageCreditLedgerEvents);
         }
 
         // One cumulative update per recipient per interval. For a new mid-floor seat the
@@ -96,8 +96,7 @@ namespace EtgMultiplayer
             word.Put(packet, 16);
             packet[25] = 0;
             activeEffectsState.activeItemDamageCreditSent++;
-            activeEffectsState.activeItemDamageCreditEvents = activeEffectsState.damageCreditLedgerEvents;
-            activeEffectsState.activeItemDamageCreditAmount = delta;
+            activeEffectsState.activeUseLedger.RecordDamageFlush(activeEffectsState.damageCreditLedgerEvents, delta);
             activeEffectsState.damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 2, generation = activeEffectsState.damageCreditGeneration,
                 sequence = activeEffectsState.damageCreditSequence, events = activeEffectsState.damageCreditLedgerEvents, total = activeEffectsState.damageCreditLedgerTotal, delta = delta };
             if (activeEffectsState.damageCreditJoinWorld != activeEffectsState.activeItemAnswerGeneration)
@@ -108,14 +107,14 @@ namespace EtgMultiplayer
                 // cumulative total supersedes (rather than queues behind) its retry.
                 if (advanced)
                     for (int slot = 1; slot <= MaxPeers; slot++)
-                        if (ParticipantForSlot(slot) != Guid.Empty) activeEffectsState.damageCreditDirtySlots |= 1 << slot;
+                        if (ParticipantForSlot(slot) != Guid.Empty) activeEffectsState.activeUseLedger.QueueCredit(1 << slot);
                 foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
                 {
                     Peer peer = pair.Value;
                     int slot = peer.assignedSlot;
                     if (slot <= 0 || slot > MaxPeers) continue;
                     int bit = 1 << slot;
-                    if (advanced) activeEffectsState.damageCreditDirtySlots |= bit;
+                    if (advanced) activeEffectsState.activeUseLedger.QueueCredit(bit);
                     if ((activeEffectsState.damageCreditDirtySlots & bit) == 0 || peer.lastRx >= PeerTimeout) continue;
                     if (!PeerSendable(pair.Key))
                     {
@@ -126,7 +125,7 @@ namespace EtgMultiplayer
                     word.Put(packet, 12);
                     SendResult result = TrySendWorldPacketToPeer(packet, pair.Key);
                     if (result == SendResult.Sent || result == SendResult.BufferConsumed)
-                        activeEffectsState.damageCreditDirtySlots &= ~bit;
+                        activeEffectsState.activeUseLedger.RetireCredit(bit);
                 }
             }
             if (verboseLogs) LogBoth("Damage credit sent: " + ActiveItemDamageCreditLast);
@@ -184,9 +183,7 @@ namespace EtgMultiplayer
                     activeEffectsState.activeItemDamageCreditIgnored++;
                     return;
                 }
-                activeEffectsState.damageCreditAppliedGeneration = generation;
-                activeEffectsState.damageCreditAppliedTotal = 0f;
-                activeEffectsState.damageCreditAppliedSequence = 0;
+                activeEffectsState.activeUseLedger.BeginGeneration(generation);
                 if (verboseLogs) LogBoth("Damage credit ledger generation changed: this process starts a fresh ledger at "
                     + generation);
             }
@@ -201,8 +198,7 @@ namespace EtgMultiplayer
             {
                 if (local != null && local.IsGhost)
                 {
-                    activeEffectsState.damageCreditAppliedTotal = total;
-                    activeEffectsState.damageCreditAppliedSequence = sequence;
+                    activeEffectsState.activeUseLedger.AdvanceWatermark(total, sequence);
                 }
                 activeEffectsState.activeItemDamageCreditIgnored++;
                 float now = Time.unscaledTime;
@@ -238,9 +234,7 @@ namespace EtgMultiplayer
                     }
             }
             finally { activeEffectsState.applyingDamageCredit = false; }
-            activeEffectsState.damageCreditAppliedTotal = total;
-            activeEffectsState.damageCreditAppliedSequence = sequence;
-            activeEffectsState.activeItemDamageCreditAppliedTotal = total;
+            activeEffectsState.activeUseLedger.RecordAppliedCredit(total, sequence);
             activeEffectsState.activeItemDamageCreditAppliedAmount += delta;
             activeEffectsState.activeItemDamageCreditReceived++;
             activeEffectsState.damageCreditDiagnostic = new DamageCreditDiagnostic { stage = 3, slot = mySlot, generation = generation,

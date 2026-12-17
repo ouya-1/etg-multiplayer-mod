@@ -4,14 +4,108 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal sealed class EnvironmentReplayQueueCore
+    {
+        private long environmentColumnRegressions;
+        private long environmentSendsPaced;
+        private int pendingHostEnvironmentCount;
+        private int pendingHostEnvironmentCursor;
+        private int environmentReplaysThisFrame;
+        private bool replayingTableFlip;
+        private FlippableCover playerTableFlipSource;
+        private bool replayingTrap;
+        private bool replayingEnvironment;
+        private bool replayingChestFuse;
+        private uint terminalAudience;
+
+        internal long ColumnRegressions { get { return environmentColumnRegressions; } }
+        internal long PacedSends { get { return environmentSendsPaced; } }
+        internal int PendingCount { get { return pendingHostEnvironmentCount; } }
+        internal int HostCursor { get { return pendingHostEnvironmentCursor; } }
+        internal int RemainingReplays { get { return environmentReplaysThisFrame; } }
+        internal bool ReplayingTableFlip { get { return replayingTableFlip; } }
+        internal FlippableCover PlayerTableFlipSource { get { return playerTableFlipSource; } }
+        internal bool ReplayingTrap { get { return replayingTrap; } }
+        internal bool ReplayingEnvironment { get { return replayingEnvironment; } }
+        internal bool ReplayingChestFuse { get { return replayingChestFuse; } }
+        internal uint TerminalAudience { get { return terminalAudience; } }
+
+        internal void HostRequestQueued() { pendingHostEnvironmentCount++; }
+
+        internal void SkipHostQueue()
+        {
+            // A crest-only scan wraps on the next probe, not on the skip itself.
+            pendingHostEnvironmentCursor++;
+        }
+
+        internal void WrapHostCursor(int queueCount)
+        {
+            if (pendingHostEnvironmentCursor >= queueCount) pendingHostEnvironmentCursor = 0;
+        }
+
+        internal void HostRequestDequeued(int queueCount)
+        {
+            pendingHostEnvironmentCount--;
+            pendingHostEnvironmentCursor++;
+            WrapHostCursor(queueCount);
+        }
+
+        internal void DiscardHostRequests(int count)
+        {
+            pendingHostEnvironmentCount -= count;
+            if (pendingHostEnvironmentCount < 0) pendingHostEnvironmentCount = 0;
+        }
+
+        internal void ClearHostQueue()
+        {
+            pendingHostEnvironmentCount = 0;
+            pendingHostEnvironmentCursor = 0;
+        }
+
+        internal void BeginReceiveFrame() { environmentReplaysThisFrame = EtgMultiplayerPlugin.EnvironmentReplaysPerFrame; }
+        internal void BeginEnvironmentTick() { environmentReplaysThisFrame = 1; }
+        internal void ConsumeReplay() { environmentReplaysThisFrame--; }
+        internal void RecordPacedSend() { environmentSendsPaced++; }
+        internal void RecordColumnRegression() { environmentColumnRegressions++; }
+        internal void ClearColumnRegressions() { environmentColumnRegressions = 0; }
+        internal void TerminalPeerChanged() { terminalAudience++; }
+        internal void ClearTerminalAudience() { terminalAudience = 0; }
+
+        internal void BeginTableFlip(FlippableCover table, bool byPlayer)
+        {
+            playerTableFlipSource = byPlayer ? table : null;
+        }
+
+        internal void RestoreTableFlipSource(FlippableCover previous) { playerTableFlipSource = previous; }
+
+        // Nested replays restore their saved flag. Non-nested paths always clear it.
+        internal void BeginTableReplay() { replayingTableFlip = true; }
+        internal void EndTableReplay(bool previous = false) { replayingTableFlip = previous; }
+        internal void BeginTrapReplay() { replayingTrap = true; }
+        internal void EndTrapReplay(bool previous = false) { replayingTrap = previous; }
+        internal void BeginEnvironmentReplay() { replayingEnvironment = true; }
+        internal void EndEnvironmentReplay(bool previous = false) { replayingEnvironment = previous; }
+        internal void BeginChestFuseReplay() { replayingChestFuse = true; }
+        internal void EndChestFuseReplay() { replayingChestFuse = false; }
+
+        internal void ClearFloorReplay()
+        {
+            replayingTableFlip = false;
+            playerTableFlipSource = null;
+            replayingEnvironment = false;
+            replayingChestFuse = false;
+        }
+    }
+
     internal sealed class EtgMultiplayerEnvironmentState
     {
+        internal readonly EnvironmentReplayQueueCore replayQueue = new EnvironmentReplayQueueCore();
         internal readonly HashSet<int> completedMimicChestSources = new HashSet<int>();
         internal readonly HashSet<int> completedMimicPedestalSources = new HashSet<int>();
 
         // Diagnostics: cracked-after-broken column packets the regression gate
         // refused. Non-zero only on a broken/reordered host.
-        internal long environmentColumnRegressions;
+        internal long environmentColumnRegressions { get { return replayQueue.ColumnRegressions; } }
 
         internal readonly Dictionary<int, uint> tableRevisions = new Dictionary<int, uint>();
         internal readonly Dictionary<int, byte> tableDirections = new Dictionary<int, byte>();
@@ -48,7 +142,7 @@ namespace EtgMultiplayer
         internal float environmentSendTokenAt;
         internal readonly List<byte[]> pendingEnvironmentSends = new List<byte[]>();
 
-        internal long environmentSendsPaced;
+        internal long environmentSendsPaced { get { return replayQueue.PacedSends; } }
 
         internal long environmentRequestRetries;
         internal long environmentRequestExpired;
@@ -170,8 +264,8 @@ namespace EtgMultiplayer
 
         internal readonly List<EtgMultiplayerPlugin.HostEnvironmentQueue> pendingHostEnvironmentRequests =
             new List<EtgMultiplayerPlugin.HostEnvironmentQueue>();
-        internal int pendingHostEnvironmentCount;
-        internal int pendingHostEnvironmentCursor;
+        internal int pendingHostEnvironmentCount { get { return replayQueue.PendingCount; } }
+        internal int pendingHostEnvironmentCursor { get { return replayQueue.HostCursor; } }
 
         internal long environmentRequestsDeferred;
         internal long environmentRequestDuplicates;
@@ -190,7 +284,7 @@ namespace EtgMultiplayer
         internal int environmentScansThisFrame;
         internal int environmentMaintenanceStage = -1;
         internal long environmentScanBudgetHits;
-        internal int environmentReplaysThisFrame;
+        internal int environmentReplaysThisFrame { get { return replayQueue.RemainingReplays; } }
         internal long environmentReplaysDeferred;
         internal readonly Dictionary<int, byte[]> pendingEnvironmentReplays = new Dictionary<int, byte[]>();
         internal readonly Dictionary<int, float> pendingEnvironmentReplayAt = new Dictionary<int, float>();
@@ -201,10 +295,10 @@ namespace EtgMultiplayer
         internal long environmentReplaysStale;
 
         internal long environmentReplaysPendingMax;
-        internal bool replayingTableFlip;
-        internal FlippableCover playerTableFlipSource;
-        internal bool replayingTrap;
-        internal bool replayingEnvironment;
+        internal bool replayingTableFlip { get { return replayQueue.ReplayingTableFlip; } }
+        internal FlippableCover playerTableFlipSource { get { return replayQueue.PlayerTableFlipSource; } }
+        internal bool replayingTrap { get { return replayQueue.ReplayingTrap; } }
+        internal bool replayingEnvironment { get { return replayQueue.ReplayingEnvironment; } }
         // B-1（第 22 轮裁定）：PathingTrap 读数（现状"零同步零读数"先量化；2s 节流）。
         internal float pathingTrapVisAt;
         internal Dungeon pathingTrapVisDungeon;
@@ -220,12 +314,12 @@ namespace EtgMultiplayer
         internal readonly Dictionary<int, int> invisibleBridgeGeneration = new Dictionary<int, int>();
         internal readonly Dictionary<int, float> invisibleBridgeRequestAt = new Dictionary<int, float>();
         internal EtgMultiplayerPlugin.EnvironmentState lightingClientChest;
-        internal bool replayingChestFuse;
+        internal bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } }
         internal float environmentSnapshotTimer;
 
         internal readonly EtgMultiplayerPlugin.EnvironmentReceipts[] terminalPeers =
             new EtgMultiplayerPlugin.EnvironmentReceipts[EtgMultiplayerPlugin.EnvironmentReceipts.SlotCount];
-        internal uint terminalAudience;
+        internal uint terminalAudience { get { return replayQueue.TerminalAudience; } }
 
         internal readonly Dictionary<long, float> clientKnownUnknownBreakables = new Dictionary<long, float>();
 

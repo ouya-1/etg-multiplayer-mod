@@ -408,10 +408,10 @@ namespace EtgMultiplayer
                 if (authoritative && clientGoopBaselineId != 0u && (originallyLit || data.lifespanOverridden)
                     && !def.usesLifespan && def.ignitionChangesLifetime)
                 {
-                    if (goopState.goopRestoredBurnId != clientGoopBaselineId)
+                    if (goopState.Capture.RestoredBurnId != clientGoopBaselineId)
                     {
                         goopState.goopRestoredBurns.Clear();
-                        goopState.goopRestoredBurnId = clientGoopBaselineId;
+                        goopState.Capture.RestoreBurns(clientGoopBaselineId);
                     }
                     goopState.goopRestoredBurns[cell] = GoopTransformTiming.Burn.FromLife(manager, 0UL,
                         clientGoopBaselineSnapshotTick, originalLife, originallyLit);
@@ -595,14 +595,15 @@ namespace EtgMultiplayer
             if (map == null || !map.ContainsKey(cell)) return false;
             bool previousApplying = goopState.applyingNetworkGoop;
             bool previousInstalling = goopNativeInstalling;
-            goopState.applyingNetworkGoop = goopNativeInstalling = true;
+            goopNativeInstalling = true;
+            goopState.Capture.EnterReplay();
             goopState.goopCellReplayGuard++;
             try { manager.RemoveGoopedPosition(cell); }
             finally
             {
                 if (goopState.goopCellReplayGuard > 0) goopState.goopCellReplayGuard--;
                 goopNativeInstalling = previousInstalling;
-                goopState.applyingNetworkGoop = previousApplying;
+                goopState.Capture.ExitReplay(previousApplying);
             }
             map = GoopNativeCells(manager);
             if (map == null || map.ContainsKey(cell)) return false;
@@ -855,7 +856,7 @@ namespace EtgMultiplayer
                 // Gate the visit before the missing-timer fast path: an eternal
                 // operation has a lease but deliberately no countdown to clamp.
                 if (flood != null && !flood.IsCurrent(plugin)) return false;
-                GoopTransformTiming timing = flood == null ? plugin.goopState.goopTransformTiming : flood.timing;
+                GoopTransformTiming timing = flood == null ? plugin.goopState.Capture.TransformTiming : flood.timing;
                 if (timing.manager == null || timing.kind != kind || !ReferenceEquals(manager, timing.manager)) return true;
                 if (timing.generation != plugin.goopState.goopTransformGeneration || plugin.goopNativeInstalling) return false;
                 var map = GoopNativeCells(manager);

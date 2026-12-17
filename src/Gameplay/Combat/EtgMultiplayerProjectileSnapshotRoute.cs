@@ -19,7 +19,7 @@ namespace EtgMultiplayer
             packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
             packet[6] = (byte)count;
             packet[7] = 0x00; // 扫描、OFF、失败重发均复用组片缓冲，显式清标记。
-            ProjectileWire.WriteUInt32(packet, 8, ++projectilesState.projectileSequence);
+            ProjectileWire.WriteUInt32(packet, 8, projectilesState.captureLedger.NextSequence());
             ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, sourceMillis);
             for (int i = 0; i < count; i++)
             {
@@ -88,7 +88,7 @@ namespace EtgMultiplayer
         {
             if (packet == null || !ShotRecordLayout.IsCompleteProjectileAt(packet, 0, packet.Length))
             {
-                projectilesState.projectileSnapshotShapeRejected++;
+                projectilesState.captureLedger.RejectSnapshotShape();
                 return;
             }
             if (packet[6] == 0)
@@ -129,7 +129,7 @@ namespace EtgMultiplayer
                 bool tombstoned = projectilesState.removedProjectileIds.Contains(id);
                 if (tombstoned)
                 {
-                    projectilesState.projectileTombstoneSkips++;
+                    projectilesState.captureLedger.RecordTombstoneSkip();
                     if (!explicitBirth) continue;
                 }
                 else if (projectilesState.lateCreateProjectileIds.ContainsKey(id))
@@ -138,7 +138,7 @@ namespace EtgMultiplayer
                     // 首个快照）. The marker is consumed only where the create really materializes (the
                     // pending pass), so a record this run later refuses (kind/queue/template) counts as
                     // an attempt here and is never reported as a recovered create (momus-70b).
-                    projectilesState.projectileLateCreateAttempted++;
+                    projectilesState.captureLedger.RecordLateCreateAttempt();
                 }
                 // Decode and validate from the packet before touching any state
                 // object, so an existing sample can be updated in place instead

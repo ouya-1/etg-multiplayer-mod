@@ -9,9 +9,7 @@ namespace EtgMultiplayer
         // Keep field initializers in declaration order across all five projectile roles.
         internal readonly Dictionary<AIBulletBank, int> enemyScriptOwners = new Dictionary<AIBulletBank, int>();
         internal readonly Dictionary<GameObject, Projectile> bankProjectileComponents = new Dictionary<GameObject, Projectile>();
-        internal AIBulletBank inspectedBank;
-        internal ForgeHammerController bankHammer;
-        internal BossStatuesController bankStatue;
+        internal readonly ProjectileCaptureLedgerCore captureLedger = new ProjectileCaptureLedgerCore();
 
         internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> hostProjectiles = new Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile>();
         internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> remoteProjectiles = new Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile>();
@@ -35,7 +33,6 @@ namespace EtgMultiplayer
         // unknownRemovals=remove 落在从未创建过的 id 上；lateCreateAttempted=带标记的快照记录数
         // （只是尝试，随后可能被 kind/队列/模板拒绝）；lateCreateRecovered=**实际创建成功**的恢复数
         // （只在 pending pass 创建成功处计数，momus-70b）；lateCreateExpired=带标记但超时未恢复数。
-        internal long projectileTombstoneSkips, projectileLateCreateAttempted;
 
         private readonly ProjectileReplicaMetricsCore replicaMetrics = new ProjectileReplicaMetricsCore();
 
@@ -194,31 +191,27 @@ namespace EtgMultiplayer
         internal bool remoteProjectileTickActive;
         internal Comparison<uint> pendingProjectileOrder;
         internal uint nextProjectileId;
-        internal uint projectileSequence;
+        internal uint projectileSequence { get { return captureLedger.Sequence; } }
         internal float projectileSendTimer;
         internal long projectileSnapshotsReceived;
         // #246：0x30 的源时钟 offset 按 host 单份（前 8 包取 min、之后常数），以及精确门拒绝计数。
         internal SourceOffsetEstimator projectileSourceOffset;
-        internal long projectileSnapshotShapeRejected;
+        internal long projectileSnapshotShapeRejected { get { return captureLedger.ShapeRejected; } }
         // 陷阱/建筑类炮塔弹丸：本端内容指纹索引 + 权威/抑制/重放读数。
         internal readonly Dictionary<uint, Projectile> trapBulletTemplates = new Dictionary<uint, Projectile>();
-        internal float trapBulletIndexNextScanAt;
         internal float trapAuthoritySeenAt { get { return replicaMetrics.TrapAuthoritySeenAt; } }
-        internal long trapBulletIndexScans, trapBulletIndexEntries, trapBulletIndexMisses;
+        internal long trapBulletIndexScans, trapBulletIndexMisses;
         internal long hostTrapShots, clientTrapSuppressed, clientTrapReplicas;
         // 逐发 fail-open：窗口开着但本端解析不出这一发 ⇒ 不抑制（宁可多一发，不要炮塔空转）。
         internal long clientTrapSuppressSkipped;
         internal float trapAuthorityLogAt;
         internal readonly Dictionary<string, float> trapAuthorityLogLast = new Dictionary<string, float>();
-        internal long trapAuthorityLogSuppressed;
         // #73：ProjectileTrapController 的机关弹走它自己的 ProjectileModule，Owner=null 且没有
         // AIBulletBank，既到不了 EnemyBankProjectileCreated 也过不了 CaptureEnemyProjectile；它的
         // TriggerTrap 会同步调 SpawnManager.SpawnProjectile（decompiled/ProjectileTrapController.cs:33-58）。
         // 因此在这个入口置 host 上下文，用同一次调用内的 spawn 后缀捕获真实对象，再复用既有
         // TrapOwnerFamily 通道（kind=0 + 内容指纹）登记广播；客户端索引追加同一模块的弹 prefab。
         // 不改 kind/接收校验/0x30/0x31/Revision，也不做客户端本地抑制（D6 修订）。
-        internal int trapModuleShotDepth;
-        internal int trapModuleShotFrame = -1;
         internal readonly List<Projectile> trapModuleShotSpawns = new List<Projectile>();
         internal readonly List<GameObject> trapModuleShotPrefabs = new List<GameObject>();
         internal readonly List<uint> trapModuleShotHashes = new List<uint>();
@@ -244,16 +237,15 @@ namespace EtgMultiplayer
         internal readonly BirthGroupTraceRow[] birthGroupTraceRows = new BirthGroupTraceRow[EtgMultiplayerPlugin.BirthGroupTraceCapacity];
         internal int birthGroupTraceHead, birthGroupTraceCount;
         internal float birthGroupDiagAt;
-        internal bool birthGroupScanCapture;
         // 发送侧计数（[diag] birthgroup send= 1s 汇总 + native 回执）
         internal long birthGroupBatchesSent, birthGroupMembersSent, birthGroupPacketsSent;
-        internal long birthGroupSealsSent, birthGroupBytesSent, birthGroupMaxBatch, birthGroupLateCaptures;
+        internal long birthGroupSealsSent, birthGroupBytesSent, birthGroupMaxBatch;
         internal long birthGroupFlushFailures, birthGroupFlushAbandoned, birthGroupFallbackFlushes;
         internal long birthGroupOversizeSplits;
         internal float birthGroupLastBatchMillis;
         // 接收侧计数（封口/组/准备/提交/降级，全部与 missing 分账）
         internal long birthGroupSealsReceived, birthGroupSealsRejected, birthGroupSealLateIgnored;
-        internal long birthGroupPrepareFailures, birthGroupPrepareSpreadFrames;
+        internal long birthGroupPrepareSpreadFrames;
         internal long birthGroupOrphanPreparedMissingProjectiles, birthGroupOrphanPreparedNullStates;
 
         internal long birthGroupCommitTombstoned;
@@ -282,7 +274,6 @@ namespace EtgMultiplayer
         internal readonly HashSet<Projectile> unresolvedEnemyProjectiles = new HashSet<Projectile>();
         internal Action<Projectile> cachedOnNetworkProjectileDestroyed;
 
-        internal int plainRemoveFrame = -1;
         internal readonly List<uint> scratchPlainRemoveIds = new List<uint>(64);
         internal readonly byte[][] plainProjectileRemovePackets = new byte[65][];
 
@@ -334,7 +325,5 @@ namespace EtgMultiplayer
         internal ProjectileResourceKey[] evictionKeys;
         internal float[] evictionUse;
         internal int[] evictionRefs;
-
-        internal bool birthGroupLastCreateDeferred;
     }
 }

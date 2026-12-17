@@ -159,7 +159,7 @@ namespace EtgMultiplayer
                 if (now >= pendingCoinSnapshot.retryAt) RequestIncomeBaseline("coin-snapshot-incomplete");
                 return;
             }
-            if (!currencyState.incomeBaselineInstalled && now >= currencyState.coinBaselineRequestAt)
+            if (!currencyState.incomeBaselineInstalled && now >= currencyState.coinIncomeProgress.CoinBaselineRequestAt)
                 RequestIncomeBaseline("retry");
         }
 
@@ -196,7 +196,7 @@ namespace EtgMultiplayer
                         pendingCoinSnapshot.seenChunks[index] = true;
                         float nextRetry = UnityEngine.Time.unscaledTime + CoinBaselineRequestSeconds;
                         pendingCoinSnapshot.retryAt = nextRetry;
-                        if (nextRetry > currencyState.coinBaselineRequestAt) currencyState.coinBaselineRequestAt = nextRetry;
+                        currencyState.coinIncomeProgress.DeferBaselineRequest(nextRetry);
                     }
                     return;
                 }

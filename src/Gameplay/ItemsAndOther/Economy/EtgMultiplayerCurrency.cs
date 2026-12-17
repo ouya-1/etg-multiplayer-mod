@@ -479,7 +479,7 @@ namespace EtgMultiplayer
             {
                 // 远端玩家的显示幽灵碰到它：不消费，只把拾取闩恢复，免得真玩家拿不到。
                 ResetCoinPickupLatch(coin);
-                currencyState.metaGhostTouches++;
+                currencyState.coinIncomeProgress.RecordMetaGhostTouch();
                 return;
             }
             Vector2 livePos = coin.transform.position;
@@ -566,7 +566,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < finished.Count; i++)
                     {
                         currencyState.pendingIncomeCommits.Remove(finished[i]);
-                        currencyState.incomeDeliveriesRetired++;
+                        currencyState.coinIncomeProgress.RecordDeliveryRetired();
                     }
             }
 
@@ -685,7 +685,7 @@ namespace EtgMultiplayer
                         if (!txn.Starved)
                         {
                             txn.Starved = true;
-                            currencyState.coinClaimStarved++;
+                            currencyState.coinIncomeProgress.RecordClaimStarved();
                             LogBoth("Coin claim " + txn.ClaimId + " still unanswered after "
                                 + CoinClaimAttemptBudget + " attempts (coin " + txn.CoinId
                                 + " stays held; recovery required)");
@@ -714,15 +714,15 @@ namespace EtgMultiplayer
             // stall.
             TickCoinBaselineRecovery(now);
 
-            if (hosting && currencyState.hostDeferredPersonalCurrency > 0)
+            if (hosting && currencyState.coinIncomeProgress.HostDeferredPersonalCurrency > 0)
             {
                 PlayerController hostPlayer = GameManager.HasInstance && GameManager.Instance != null
                     ? GameManager.Instance.PrimaryPlayer : null;
                 if (hostPlayer != null && hostPlayer.carriedConsumables != null)
                 {
-                    hostPlayer.carriedConsumables.Currency += currencyState.hostDeferredPersonalCurrency;
+                    hostPlayer.carriedConsumables.Currency += currencyState.coinIncomeProgress.HostDeferredPersonalCurrency;
                     // This catch-up is an aggregate wallet correction, not one identifiable pickup.
-                    currencyState.hostDeferredPersonalCurrency = 0;
+                    currencyState.coinIncomeProgress.ClearDeferredCurrency();
                 }
             }
 
@@ -896,14 +896,14 @@ namespace EtgMultiplayer
             currencyState.pendingIncomeCommits.Clear();
             currencyState.pendingPersonalCoinCredits.Clear();
             currencyState.personalCoinCreditDedup.Reset(CurrentBranchId());
-            currencyState.hostDeferredPersonalCurrency = 0;
+            currencyState.coinIncomeProgress.ClearDeferredCurrency();
             currencyState.personalSpawnedCoinIds.Clear();
             Array.Clear(currencyState.hostRecentTeamMints, 0, currencyState.hostRecentTeamMints.Length);
             currencyState.coinAnnounceCursor.ResetTeamMints();
             currencyState.clientClaims.Clear();
             currencyState.announcedCoins.Clear();
             currencyState.pendingAnnounceSendQueue.Clear();
-            currencyState.minUnadoptedCoinToken = 0u;
+            currencyState.coinIncomeProgress.ClearUnadopted();
             currencyState.coinAnnounceCursor.ResetAnnounces();
             currencyState.rejectedCoinRefs.Clear();
             currencyState.announceWindows.Clear();
@@ -911,11 +911,9 @@ namespace EtgMultiplayer
             currencyState.incomeBaselineId = Guid.Empty;
             currencyState.incomeBranchAuthority = Guid.Empty;
             currencyState.SetWalletRestored(false);
-            currencyState.incomePersistPending = false;
-            currencyState.incomePersistInFlight = false;
-            currencyState.incomePersistAttempts = 0;
+            currencyState.coinIncomeProgress.ResetPersistWork();
             currencyState.incomePersistAt = 0f;
-            currencyState.coinBaselineRequestAt = 0f;
+            currencyState.coinIncomeProgress.ResetBaselineRequest();
             currencyState.coinSnapshotAt = 0f;
             ResetCoinBaselineTransfers();
             WorldCoinReset();
@@ -923,7 +921,7 @@ namespace EtgMultiplayer
 
         private void WorldCoinReset()
         {
-            currencyState.coinSpawnResendAfter = 0;
+            currencyState.coinIncomeProgress.ResetSpawnResend();
             currencyState.rejectedCoinObjects.Clear();
             currencyState.rejectedCoinRefs.Clear();
             foreach (WorldCoin coin in currencyState.worldCoins.Values)
@@ -944,7 +942,7 @@ namespace EtgMultiplayer
 
         private void ClearWorldCoins()
         {
-            currencyState.coinSpawnResendAfter = 0;
+            currencyState.coinIncomeProgress.ResetSpawnResend();
             currencyState.rejectedCoinObjects.Clear();
             currencyState.rejectedCoinRefs.Clear();
             // Floor-scoped world state: leaving the floor expires the live coins
@@ -963,7 +961,7 @@ namespace EtgMultiplayer
             {
                 WorldCoinReset();
                 pendingCoinSnapshot = null;
-                currencyState.coinBaselineRequestAt = 0f;
+                currencyState.coinIncomeProgress.ResetBaselineRequest();
             }
             currencyState.coinRemoveResends.Clear();
             coinBaselineDeliveries.Clear();
@@ -974,8 +972,7 @@ namespace EtgMultiplayer
             currencyState.pendingAnnounceSendQueue.Clear();
             // 本归零依赖 WorldEnvelope 的 Floor 作用域拦截旧层滞后包（EtgMultiplayerWorld.cs:805），
             // 严禁在未移除本归零前将 MsgCoinAnnounce 改为 runScoped。
-            currencyState.nextCoinAnnounceToken = 1u;
-            currencyState.minUnadoptedCoinToken = 0u;
+            currencyState.coinIncomeProgress.ResetFloorAnnounces();
             currencyState.coinAnnounceCursor.ResetAnnounces();
             currencyState.localCollectedMetaCoins.Clear();
             if (hosting)
@@ -1003,21 +1000,21 @@ namespace EtgMultiplayer
 
         private string DescribeIncomeCounters()
         {
-            return "incC=" + currencyState.incomeAppliedCommits + "/" + currencyState.incomeAppliedDelta
-                + "/dup" + currencyState.incomeCoveredDuplicates + "/nr" + currencyState.incomePendingNotReady
-                + "/rr" + currencyState.incomeRecoverRequired + "/pe" + currencyState.incomeProtocolErrors + "/sb" + currencyState.incomeStaleBranchRejects
+            return "incC=" + currencyState.incomeAppliedCommits + "/" + currencyState.coinIncomeProgress.IncomeAppliedDelta
+                + "/dup" + currencyState.incomeCoveredDuplicates + "/nr" + currencyState.coinIncomeProgress.IncomePendingNotReady
+                + "/rr" + currencyState.coinIncomeProgress.IncomeRecoverRequired + "/pe" + currencyState.coinIncomeProgress.IncomeProtocolErrors + "/sb" + currencyState.coinIncomeProgress.IncomeStaleBranchRejects
                 + "/ack" + currencyState.incomeAcksSent + ":d" + currencyState.incomeAcksDurable + ":r" + currencyState.incomeAcksRejected
-                + "/ret" + currencyState.incomeDeliveriesRetired + ":ab" + currencyState.incomeDeliveriesAbandoned
+                + "/ret" + currencyState.coinIncomeProgress.IncomeDeliveriesRetired + ":ab" + currencyState.incomeDeliveriesAbandoned
                 + "/bl" + currencyState.incomeBaselineInstalls + ":req" + currencyState.incomeBaselineRequestsServed + ":live" + currencyState.liveBaselineInstalls
                 + ":rl" + currencyState.incomeBaselineRelabels + ":jl" + currencyState.incomeJournalLagging
                 + "/pw" + currencyState.incomePersistWrites + ":pf" + currencyState.incomePersistFailures
                 + "/cl" + currencyState.coinClaimRetries + ":dup" + currencyState.coinClaimDuplicatesAnswered + ":rj" + currencyState.coinClaimRejects
-                + ":st" + currencyState.coinClaimStarved + ":mr" + currencyState.metaClaimResendsSent + ":ms" + currencyState.metaClaimsSettled + ":mc" + currencyState.metaCoinClaimsSent + ":cr" + currencyState.coinRemoveResendsSent
+                + ":st" + currencyState.coinIncomeProgress.CoinClaimStarved + ":mr" + currencyState.metaClaimResendsSent + ":ms" + currencyState.metaClaimsSettled + ":mc" + currencyState.metaCoinClaimsSent + ":cr" + currencyState.coinRemoveResendsSent
                 + "/an" + currencyState.coinAnnounceDuplicates + ":cf" + currencyState.coinAnnounceConflicts + ":miss" + currencyState.coinAnnounceAssetMisses
                 + ":val" + currencyState.coinAnnounceValueMismatches + ":rj" + currencyState.coinAnnounceRejects + ":st" + currencyState.coinAnnounceStarved
                 + ":rt" + currencyState.coinAnnounceRetries + ":pe" + currencyState.coinAnnouncePersonalExpired + ":vn" + currencyState.coinAnnounceVanished
                 + ":inv" + currencyState.coinAnnounceInvalid + ":bc" + currencyState.coinAnnounceBelowCut + ":pw" + currencyState.coinAnnouncePressureWarnings
-                + "/tm" + currencyState.coinTerminalStaleRejects + ":cap" + currencyState.coinTerminalCapacityHolds
+                + "/tm" + currencyState.coinTerminalStaleRejects + ":cap" + currencyState.coinIncomeProgress.CoinTerminalCapacityHolds
                 + "/cc" + currencyState.coinCollectRejects
                 + "/rs" + currencyState.coinSpawnResends + ":sp" + currencyState.coinClaimStalePoseAccepts
                 + ":cr" + currencyState.coinClaimsReceived

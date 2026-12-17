@@ -71,29 +71,18 @@ namespace EtgMultiplayer
                 if (object.ReferenceEquals(gun, player.CurrentSecondaryGun)) weaponsState.reloadSceneDropped++;
                 return;
             }
-            if (!gun.IsReloading)
-            {
-                weaponsState.localOperationId++;
-                if (weaponsState.localOperationId == 0) weaponsState.localOperationId = 1;
-            }
-            if (weaponsState.reloadScenePendingGun != null && !object.ReferenceEquals(weaponsState.reloadScenePendingGun, gun))
+            if (!gun.IsReloading) weaponsState.operationReplay.AdvancePrimary();
+            if (weaponsState.operationReplay.ReplacesPending(gun))
             {
                 // The previous pending event belongs to a gun that is no longer in hand; the
                 // footer cannot name it, so it is dropped instead of drawn on the wrong gun.
                 weaponsState.reloadScenePendingDropped++;
-                weaponsState.reloadScenePendingGun = null;
-                weaponsState.reloadScenePendingBits = 0;
+                weaponsState.operationReplay.ClearPendingReload();
             }
-            if ((weaponsState.reloadScenePendingBits & pendingBit) != 0)
-            {
-                weaponsState.reloadSceneCoalesced++;
-            }
-            else
-            {
-                weaponsState.reloadScenePendingBits |= pendingBit;
-                weaponsState.reloadScenePendingGun = gun;
+            if (weaponsState.operationReplay.CaptureReload(gun, pendingBit))
                 weaponsState.reloadSceneCaptured++;
-            }
+            else
+                weaponsState.reloadSceneCoalesced++;
             // RF-6: both ends stamp the same machine clock so the fixture can join the source
             // capture and the receiver spawn by utcTicks.
             if (weaponsState.reloadSceneLogs++ < ReloadSceneLogLimit)
@@ -101,8 +90,8 @@ namespace EtgMultiplayer
                     + " t=" + Time.unscaledTime.ToString("F3", CultureInfo.InvariantCulture)
                     + " case=" + ReloadSceneCaseFor(gun.PickupObjectId)
                     + " gun=" + gun.PickupObjectId + " kind=" + kind
-                    + " reloading=" + gun.IsReloading + " anchor=native opId=" + weaponsState.localOperationId
-                    + " pending=" + weaponsState.reloadScenePendingBits);
+                    + " reloading=" + gun.IsReloading + " anchor=native opId=" + weaponsState.operationReplay.PrimaryId
+                    + " pending=" + weaponsState.operationReplay.PendingBits);
         }
 
         // ---- #228 reload-scene replay ------------------------------------------------------

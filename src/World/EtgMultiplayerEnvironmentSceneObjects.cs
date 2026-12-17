@@ -341,12 +341,12 @@ namespace EtgMultiplayer
             if (!InteractableDoorIsOpen(door))
             {
                 bool prev = environmentState.replayingTrap;
-                environmentState.replayingTrap = true;
+                environmentState.replayQueue.BeginTrapReplay();
                 try
                 {
                     door.Open();
                 }
-                finally { environmentState.replayingTrap = prev; }
+                finally { environmentState.replayQueue.EndTrapReplay(prev); }
             }
             else if (door.specRigidbody != null && door.specRigidbody.enabled)
             {
@@ -401,9 +401,9 @@ namespace EtgMultiplayer
             if (!trigger.referencedSecretRoom.IsOpen)
             {
                 bool prev = environmentState.replayingTrap;
-                environmentState.replayingTrap = true;
+                environmentState.replayQueue.BeginTrapReplay();
                 try { trigger.referencedSecretRoom.OpenDoor(); }
-                finally { environmentState.replayingTrap = prev; }
+                finally { environmentState.replayQueue.EndTrapReplay(prev); }
             }
             return true;
         }
@@ -495,11 +495,11 @@ namespace EtgMultiplayer
             if (egg.m_isBroken) return true;
             try
             {
-                environmentState.replayingTrap = true;
+                environmentState.replayQueue.BeginTrapReplay();
                 egg.HatchToDragun();
                 return true;
             }
-            finally { environmentState.replayingTrap = false; }
+            finally { environmentState.replayQueue.EndTrapReplay(); }
         }
 
         private static ForgeFlamePipeController FindFlamePipe(int id, Vector2 position, float lookupRefreshAt = float.NaN)
@@ -674,12 +674,12 @@ namespace EtgMultiplayer
             chest.ForceKillFuse();
             try
             {
-                environmentState.replayingChestFuse = true;
+                environmentState.replayQueue.BeginChestFuseReplay();
                 chest.ExplodeInSadness();
                 return TrackChestEnd(chest, ChestEnd.Broken, null, true);
             }
             catch (Exception e) { LogBoth("Chest fuse explode replay failed: " + e.Message); return false; }
-            finally { environmentState.replayingChestFuse = false; }
+            finally { environmentState.replayQueue.EndChestFuseReplay(); }
         }
 
         private static bool TryStartCrushDoor(ForgeCrushDoorController door)
@@ -1094,7 +1094,7 @@ namespace EtgMultiplayer
             bool hasPaidKey = !phantomLock;
             pkt[6] = hasPaidKey ? (byte)1 : (byte)0;
             plugin.environmentState.pendingEnvironmentSends.Add(pkt);
-            plugin.environmentState.environmentSendsPaced++;
+            plugin.environmentState.replayQueue.RecordPacedSend();
             if (hasPaidKey)
             {
                 // For ordinary keys retain only the in-flight request marker.

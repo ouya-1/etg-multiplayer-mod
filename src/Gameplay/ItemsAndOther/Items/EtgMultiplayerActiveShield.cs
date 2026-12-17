@@ -68,7 +68,7 @@ namespace EtgMultiplayer
             byte profile, byte flags, Vector2 point)
         {
             if (profile != ActiveProfileShield || flags != ActiveItemRequestFlagsShieldEnded) return false;
-            if (!IsManagedActiveProfile(item, profile)) { activeEffectsState.activeItemUseInvalid++; return true; }
+            if (!IsManagedActiveProfile(item, profile)) { activeEffectsState.activeUseLedger.RecordInvalidUse(); return true; }
             ApplyActiveItemShieldWindow(slot, ordinal, 0f);
             byte[] answer = BuildActiveItemUsedPacket(slot, item.PickupObjectId, ordinal, profile, point,
                 ActiveItemResultExecuted, ActiveItemReasonNone);

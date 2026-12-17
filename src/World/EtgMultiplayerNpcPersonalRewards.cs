@@ -580,7 +580,7 @@ namespace EtgMultiplayer
                 personalVariant = variant, packet = (byte[])packet.Clone(), slot = connection.assignedSlot, txn = variant.request,
                 floor = hostFloorCounter, epoch = sessionEpoch, connectionGeneration = connection.connectionGeneration,
                 receivedAt = Time.unscaledTime, source = connection.handle });
-            environmentState.pendingHostEnvironmentCount++;
+            environmentState.replayQueue.HostRequestQueued();
         }
 
         private NpcPersonalVariant ReadNpcPersonalVariant(byte[] packet)

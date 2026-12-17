@@ -103,7 +103,7 @@ namespace EtgMultiplayer
                     originBinding = peer.originBinding, slot = slot
                 };
                 weaponsState.remoteGunOperations[slot] = operation;
-                weaponsState.remoteGunOperationResets++;
+                weaponsState.operationReplay.RecordOperationReset();
                 BeginRemoteGunOperation(peer, operation);
                 return;
             }
@@ -240,7 +240,7 @@ namespace EtgMultiplayer
                     epoch = lease.epoch, originBinding = lease.binding
                 };
                 weaponsState.remoteGunOperations[slot] = operation;
-                weaponsState.remoteGunOperationResets++;
+                weaponsState.operationReplay.RecordOperationReset();
             }
             if (operation.segments != 0 && body.remoteOperationId != operation.operationId) return false;
             RemoteGunOperation.Arrival arrival = new RemoteGunOperation.Arrival {
@@ -453,11 +453,11 @@ namespace EtgMultiplayer
                 if (secondary) weaponsState.remoteSecondarySamples.TryGetValue(slot, out secSample);
                 if (!RemoteReloadRoutineCurrent(slot, origin, gunId, operation, secondary, revision))
                 {
-                    weaponsState.remoteReloadCancelSkips++;
+                    weaponsState.operationReplay.RecordReloadCancelSkip();
                     if (TakeRemoteReloadLog())
                         LogBoth("[casing] reload cancel"
                             + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                            + " cancel=" + weaponsState.remoteReloadCancelSkips
+                            + " cancel=" + weaponsState.operationReplay.CancelSkips
                             + " phase=" + (secondary ? secSample.phase : peer.remotePhase));
                     yield break;
                 }
@@ -468,11 +468,11 @@ namespace EtgMultiplayer
                     if (!RemoteCasingWorldPosition(slot, gunId, "Casing", aimAngle,
                             out position, out shellMount, out shellFallback, secondary))
                     {
-                        weaponsState.remoteReloadCancelSkips++;
+                        weaponsState.operationReplay.RecordReloadCancelSkip();
                         if (TakeRemoteReloadLog())
                             LogBoth("[casing] reload cancel"
                                 + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                                + " cancel=" + weaponsState.remoteReloadCancelSkips
+                                + " cancel=" + weaponsState.operationReplay.CancelSkips
                                 + " cause=no-mount");
                         yield break;
                     }
@@ -486,11 +486,11 @@ namespace EtgMultiplayer
                     if (!RemoteCasingWorldPosition(slot, gunId, "Clip", aimAngle,
                             out position, out clipMount, out clipFallback, secondary))
                     {
-                        weaponsState.remoteReloadCancelSkips++;
+                        weaponsState.operationReplay.RecordReloadCancelSkip();
                         if (TakeRemoteReloadLog())
                             LogBoth("[casing] reload cancel"
                                 + RemoteReloadContext(slot, operation, gunId, shellCount, shellFrame, clipCount, clipFrame)
-                                + " cancel=" + weaponsState.remoteReloadCancelSkips
+                                + " cancel=" + weaponsState.operationReplay.CancelSkips
                                 + " cause=no-mount");
                         yield break;
                     }
@@ -556,7 +556,7 @@ namespace EtgMultiplayer
                 // The same identity gate that keeps a descriptor current retires an operation
                 // record: a replaced owner never inherits the previous segment.
                 weaponsState.remoteGunOperations.Remove(slot);
-                weaponsState.remoteGunOperationResets++;
+                weaponsState.operationReplay.RecordOperationReset();
                 return;
             }
             if (!operation.firePending) return;
@@ -587,7 +587,7 @@ namespace EtgMultiplayer
                     || kv.Value.originBinding != owner.originBinding) weaponsState.scratchGunSlots.Add(kv.Key);
             }
             for (int i = 0; i < weaponsState.scratchGunSlots.Count; i++)
-                if (weaponsState.remoteGunOperations.Remove(weaponsState.scratchGunSlots[i])) weaponsState.remoteGunOperationResets++;
+                if (weaponsState.remoteGunOperations.Remove(weaponsState.scratchGunSlots[i])) weaponsState.operationReplay.RecordOperationReset();
         }
 
         // Plan 11.3 phase witness: what the receiver believes the held weapon is doing, and the

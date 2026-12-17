@@ -200,7 +200,7 @@ namespace EtgMultiplayer
             activeEffectsState.activeItemUseSent++;
             if (!HasManualPeer)
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 activeEffectsState.activeItemPending.Remove(pending);
                 LogBoth("Active-item use profile=" + pending.profile + " item=" + pending.itemId
                     + " dropped: no host connection");
@@ -209,12 +209,13 @@ namespace EtgMultiplayer
             byte[] packet = BuildActiveItemRequest(pending);
             if (packet == null)
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 activeEffectsState.activeItemPending.Remove(pending);
                 LogBoth("Active-item request dropped: no wire ID for local item " + pending.itemId);
                 return;
             }
             if (pending.profile == ActiveProfileGoopLine) packet[27] = pending.lineAimLow;
+            activeEffectsState.activeUseLedger.RecordRequest(packet);
             SendWorldPacket(packet, manualPeer);
             if (pending.attempts == 1)
                 LogBoth("Active-item request sent profile=" + pending.profile + " item=" + pending.itemId
@@ -281,7 +282,6 @@ namespace EtgMultiplayer
             word.Put(packet, 20);
             packet[ActiveItemProfileOffset] = pending.profile;
             packet[ActiveItemRequestFlagsOffset] = pending.flags;
-            activeEffectsState.lastActiveItemRequestPacket = packet;
             if (pending.profile < activeEffectsState.lastActiveItemRequestByProfile.Length)
                 activeEffectsState.lastActiveItemRequestByProfile[pending.profile] = packet;
             return packet;
@@ -304,6 +304,7 @@ namespace EtgMultiplayer
             // Byte 25 names the result's owner.  A request never used it, so an authority that does not
             // know the receipt flag reads exactly the request it always read.
             packet[25] = (byte)mySlot;
+            activeEffectsState.activeUseLedger.RecordRequest(packet);
             if (!RememberActiveItemAck(mySlot, pending.ordinal, packet)) return;
             SendWorldPacket(packet, manualPeer);
             activeEffectsState.activeItemAnswerConfirmationsSent++;
@@ -320,6 +321,7 @@ namespace EtgMultiplayer
             packet[ActiveItemRequestFlagsOffset] = (byte)(shared.flags | ActiveItemRequestFlagsReceipt);
             packet[6] = kind;
             packet[25] = (byte)ownerSlot;
+            activeEffectsState.activeUseLedger.RecordRequest(packet);
             if (!RememberActiveItemAck(ownerSlot, shared.ordinal, packet)) return;
             SendWorldPacket(packet, manualPeer);
             activeEffectsState.activeItemAnswerConfirmationsSent++;
@@ -369,7 +371,7 @@ namespace EtgMultiplayer
             // Only the host tick drives scheduled recovery; admission pressure cannot refill its quota.
             if (!IsClient)
             {
-                activeEffectsState.activeItemUseInFlightBatch = null;
+                activeEffectsState.activeUseLedger.EndBatch();
                 if (activeEffectsState.activeItemPending.Count > 0) activeEffectsState.activeItemPending.Clear();
                 if (activeEffectsState.activeItemLate.Count > 0) activeEffectsState.activeItemLate.Clear();
                 if (teleporterUses.Count > 0) teleporterUses.Clear();
@@ -408,7 +410,7 @@ namespace EtgMultiplayer
                     // Silence ends retransmission, not settlement. Do not spend space
                     // on purely additive effects that can use the ordinary late path.
                     activeEffectsState.activeItemPending.RemoveAt(i--);
-                    if (pending.useBatch == activeEffectsState.activeItemUseInFlightBatch) activeEffectsState.activeItemUseInFlightBatch = null;
+                    if (pending.useBatch == activeEffectsState.activeItemUseInFlightBatch) activeEffectsState.activeUseLedger.EndBatch();
                     if (pending.profile == ActiveProfileEscape)
                     {
                         teleporterUses.TryGetValue(pending.ordinal, out pending.lateEscape);
@@ -451,9 +453,8 @@ namespace EtgMultiplayer
             for (int left = activeEffectsState.activeItemPending.Count; left > 0 && budget > 0 && activeEffectsState.activeItemPending.Count > 0; left--)
             {
                 // Keep the existing reverse retry order, resuming where this tick's quota ran out.
-                if (activeEffectsState.activeItemRetryCursor <= 0 || activeEffectsState.activeItemRetryCursor > activeEffectsState.activeItemPending.Count)
-                    activeEffectsState.activeItemRetryCursor = activeEffectsState.activeItemPending.Count;
-                PendingActiveItemRequest pending = activeEffectsState.activeItemPending[--activeEffectsState.activeItemRetryCursor];
+                int retryIndex = activeEffectsState.activeUseLedger.NextRetryIndex(activeEffectsState.activeItemPending.Count);
+                PendingActiveItemRequest pending = activeEffectsState.activeItemPending[retryIndex];
                 if (!pending.waitingForOrdinal && now >= pending.nextAttemptAt)
                 {
                     if (budget == 1 && firstWaiter != null)
@@ -463,7 +464,7 @@ namespace EtgMultiplayer
                         if (now >= firstWaiter.nextAttemptAt) SendActiveItemRequest(firstWaiter);
                         if (!firstWaiter.waitingForOrdinal)
                         {
-                            activeEffectsState.activeItemRetryCursor++; // resume with the displaced retry
+                            activeEffectsState.activeUseLedger.DeferRetry(); // resume with the displaced retry
                             return;
                         }
                         firstWaiter = null;
@@ -677,12 +678,12 @@ namespace EtgMultiplayer
                     : packet[5] != ActiveItemResultRejected || packet[6] < ActiveItemReasonUnknownItem
                         || packet[6] > ActiveItemReasonIndeterminate))
             {
-                activeEffectsState.activeItemUseInvalid++;
+                activeEffectsState.activeUseLedger.RecordInvalidUse();
                 return;
             }
             int wireId = BitConverter.ToInt32(packet, 8);
             PlayerItem item = ReadActiveItem(wireId);
-            if (item == null) { activeEffectsState.activeItemUseInvalid++; return; }
+            if (item == null) { activeEffectsState.activeUseLedger.RecordInvalidUse(); return; }
             int itemId = item.PickupObjectId;
             uint ordinal = BitConverter.ToUInt32(packet, 12);
             byte profile = packet[ActiveItemProfileOffset];
@@ -754,7 +755,7 @@ namespace EtgMultiplayer
                         }
                         // A conflicting replay is not a new activation. In particular, it
                         // must not fall through to a second shared effect or presentation.
-                        activeEffectsState.activeItemUseInvalid++;
+                        activeEffectsState.activeUseLedger.RecordInvalidUse();
                         return;
                     }
                 }
@@ -924,8 +925,8 @@ namespace EtgMultiplayer
             }
             if (packet[5] != ActiveItemResultExecuted) return;
             int initiatorSlot = packet[25];
-            activeEffectsState.activeItemUseLastAccepted = "profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
-                + " slot=" + initiatorSlot + " point=(" + x + ", " + y + ")";
+            activeEffectsState.activeUseLedger.RecordAcceptance("profile=" + profile + " item=" + itemId + " ordinal=" + ordinal
+                + " slot=" + initiatorSlot + " point=(" + x + ", " + y + ")");
             if (profile == ActiveProfileDrill) goto applied;
             // Profile 6 on a receiving peer: the item's own "every player" rule for *this* process's own
             // body.  The initiator's body was healed natively in its own process (and marked there), the
@@ -996,7 +997,7 @@ namespace EtgMultiplayer
             {
                 // The asset is not resolvable here and never will be: retrying cannot change that, so this
                 // is a semantic terminal rejection rather than a silent success.
-                activeEffectsState.activeItemStrikeSuppressed++;
+                activeEffectsState.activeUseLedger.RecordSuppressedStrike();
                 LogBoth("Active-item strike presentation unavailable on this process for item=" + itemId
                     + " ordinal=" + ordinal + " (no presentation asset); the strike result is closed here");
                 goto applied;
@@ -1007,7 +1008,7 @@ namespace EtgMultiplayer
             GameObject effect = strike.strikeExplosionData.effect;
             if (effect == null)
             {
-                activeEffectsState.activeItemStrikeSuppressed++;
+                activeEffectsState.activeUseLedger.RecordSuppressedStrike();
                 LogBoth("Active-item strike presentation has no effect object for item=" + itemId
                     + " ordinal=" + ordinal + "; the strike result is closed here");
                 goto applied;

@@ -139,9 +139,9 @@ namespace EtgMultiplayer
                 Guid incarnation = plugin.EnsureLocalIncarnation();
                 if ((plugin.activeEffectsState.activeItemReservedHeal != null && !ReferenceEquals(plugin.activeEffectsState.activeItemReservedHeal, __instance))
                     || !plugin.HostHealHasRoom(__instance, incarnation)) return false;
-                plugin.activeEffectsState.activeItemReservedHeal = null;
+                plugin.activeEffectsState.activeUseLedger.ReleaseHeal();
                 plugin.AnswerActiveItemUse(0, incarnation, __instance.PickupObjectId,
-                    ++plugin.activeEffectsState.activeItemUseOrdinal, ActiveProfileHeal, 0, user.CenterPosition,
+                    plugin.activeEffectsState.activeUseLedger.NextOrdinal(), ActiveProfileHeal, 0, user.CenterPosition,
                     user.CenterPosition, ActiveItemResultExecuted, ActiveItemReasonNone);
             }
             PlayerController owner = plugin == null ? null : plugin.LocalOwnerForActiveItem(__instance);
@@ -316,7 +316,7 @@ namespace EtgMultiplayer
                 if (heal.IsCurrentlyActive || heal.IsOnCooldown || !heal.CanBeUsed(__0)) return true;
                 if (plugin.activeEffectsState.activeItemReservedHeal != null
                     || !plugin.HostHealHasRoom(heal, plugin.EnsureLocalIncarnation())) return false;
-                plugin.activeEffectsState.activeItemReservedHeal = heal;
+                plugin.activeEffectsState.activeUseLedger.ReserveHeal(heal);
                 return true;
             }
             // Do not let a later charge on the same instance race a pending snapshot.
@@ -353,7 +353,7 @@ namespace EtgMultiplayer
             if (batch != null && ReferenceEquals(batch.itemRef, __instance))
             {
                 batch.destroyedByThisUse = __result;
-                plugin.activeEffectsState.activeItemUseInFlightBatch = null;
+                plugin.activeEffectsState.activeUseLedger.EndBatch();
             }
         }
 
@@ -361,11 +361,11 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin plugin = Instance;
             if (plugin != null && ReferenceEquals(plugin.activeEffectsState.activeItemReservedHeal, __instance))
-                plugin.activeEffectsState.activeItemReservedHeal = null;
+                plugin.activeEffectsState.activeUseLedger.ReleaseHeal();
             if (plugin != null && plugin.activeEffectsState.activeItemUseInFlightBatch != null
                 && ReferenceEquals(plugin.activeEffectsState.activeItemUseInFlightBatch.itemRef, __instance))
             {
-                plugin.activeEffectsState.activeItemUseInFlightBatch = null;
+                plugin.activeEffectsState.activeUseLedger.EndBatch();
             }
             return __exception;
         }

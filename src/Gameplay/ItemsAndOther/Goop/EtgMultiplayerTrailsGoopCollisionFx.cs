@@ -1057,7 +1057,7 @@ namespace EtgMultiplayer
                 KeyBulletManController keyMan = state.actor.GetComponent<KeyBulletManController>();
                 if (keyMan != null) keyMan.ForceHandleRewards();
                 bool playAudio = (Time.unscaledTime - activeEffectsState.hostCheeseLastEatAudioAt) >= CheeseEatAudioMinInterval;
-                if (playAudio) activeEffectsState.hostCheeseLastEatAudioAt = Time.unscaledTime;
+                if (playAudio) activeEffectsState.activeUseLedger.RecordCheeseAudio(Time.unscaledTime);
                 state.actor.EraseFromExistenceWithRewards(!playAudio);
             }
             finally

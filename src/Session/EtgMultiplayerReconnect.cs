@@ -271,10 +271,9 @@ namespace EtgMultiplayer
             CompleteClientRecoveryWrite(true);
             WaitForIncomeRecoveryWrite();
             ReleaseRecoveryProtection();
-            availableHostCheckpoint = pendingHostCheckpoint = continuingHostCheckpoint = null;
-            hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
+            checkpointHandoff.ResetSlotCheckpoints();
             hostCheckpointBarrier = null;
-            activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = null;
+            checkpointHandoff.RetireNativeRestores();
             checkpointNativeRestores.Clear();
             ResetClientHostContinuation();
             ReleaseClientCheckpoint();
@@ -290,8 +289,9 @@ namespace EtgMultiplayer
             clientJournalRestores.Clear();
             clientRecoveryCompletions.Clear();
             clientJournalRestoreActive = clientRecoveryCompletionActive = false;
-            recoveryError = hostCheckpointError = "";
-            hostCheckpointRetry = hostCheckpointNoticeUntil = 0f;
+            checkpointHandoff.ClearError();
+            recoveryError = "";
+            checkpointHandoff.ResetTimers();
             recoverySaveSlot = saveSlot;
             clientRecoveryPath = RecoverySlotPath("client", saveSlot);
             RetryFailedClientRecoveryWrite(clientRecoveryPath);

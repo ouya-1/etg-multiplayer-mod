@@ -315,9 +315,9 @@ namespace EtgMultiplayer
             if (item.Minor != null && (record.Flags & ChallengePlaceableWire.Broken) != 0 && !item.Minor.IsBroken)
             {
                 bool previous = environmentState.replayingEnvironment;
-                environmentState.replayingEnvironment = true;
+                environmentState.replayQueue.BeginEnvironmentReplay();
                 try { item.Minor.Break(); }
-                finally { environmentState.replayingEnvironment = previous; }
+                finally { environmentState.replayQueue.EndEnvironmentReplay(previous); }
             }
             if (item.Trap == null || !item.NativeStarted) return;
             ChallengeTrapSetState.Invoke(item.Trap, new object[] { ChallengeTrapStates.GetValue(record.Phase) });

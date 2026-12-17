@@ -100,7 +100,7 @@ namespace EtgMultiplayer
         private long enemyStaleRejects;
         private long enemySpawnEvictions;
         private long enemyTombstoneEvictions;
-        private long enemyMissingClears;
+        private readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();
 
         private sealed class WorldCacheState
         {
@@ -127,7 +127,6 @@ namespace EtgMultiplayer
 
         private readonly WorldCacheState worldCache = new WorldCacheState();
 
-        private float enemyRecoveryTimer;
         private long enemyRecoveryRequestsSent;
         // P3-2：陈旧复制体回收请求数（诊断用）。
         private long staleReplicaRequests;
@@ -254,7 +253,7 @@ namespace EtgMultiplayer
         private long terminalDescriptorsReceived;
         private long missingOwnerDescriptorDrops;
         private long enemyRecoveryIdsSent;
-        private int evictedEnemyTombstoneCount;
+
         // F5: the authoritative dead-id memory is exact, not probabilistic.
         // Every buried id lands here and never leaves before the floor does,
         // so a >600s tombstone expiry only drops the timestamp, not the fact.
@@ -298,14 +297,12 @@ namespace EtgMultiplayer
         // A valid cell without a room uses the dungeon itself as its key (Dictionary disallows null).
         private readonly Dictionary<object, List<AIActor>> replicaTargetRooms = new Dictionary<object, List<AIActor>>();
         private readonly Stack<List<AIActor>> freeReplicaTargetLists = new Stack<List<AIActor>>();
-        private object replicaTargetDungeon;
-        private int replicaTargetFrame = -1, replicaTargetFloor;
+        private int replicaTargetFloor;
         private readonly Dictionary<int, byte[]> enemyDefinitionsById = new Dictionary<int, byte[]>();
 
         internal void ClearReplicaTargetRooms()
         {
-            replicaTargetFrame = -1;
-            replicaTargetDungeon = null;
+            enemyReplicaRecovery.ClearTargetCache();
             foreach (List<AIActor> list in replicaTargetRooms.Values)
             {
                 list.Clear();
@@ -327,7 +324,7 @@ namespace EtgMultiplayer
             if (enemyStates.TryGetValue(id, out old)) UnindexEnemyActor(old);
             st.wireId = (ushort)id;
             enemyStates[id] = st;
-            replicaTargetFrame = -1;
+            enemyReplicaRecovery.InvalidateTargetFrame();
             if (st.actor != null) enemyStatesByActor[st.actor] = st;
         }
 
@@ -335,7 +332,7 @@ namespace EtgMultiplayer
         {
             UnindexEnemyActor(st);
             st.actor = newActor;
-            replicaTargetFrame = -1;
+            enemyReplicaRecovery.InvalidateTargetFrame();
             if (newActor != null) enemyStatesByActor[newActor] = st;
         }
 
@@ -344,7 +341,7 @@ namespace EtgMultiplayer
             EnemyState st;
             if (!enemyStates.TryGetValue(id, out st)) return false;
             UnindexEnemyActor(st);
-            replicaTargetFrame = -1;
+            enemyReplicaRecovery.InvalidateTargetFrame();
             return enemyStates.Remove(id);
         }
 
@@ -377,7 +374,7 @@ namespace EtgMultiplayer
             foreach (KeyValuePair<int, float> pair in removedEnemyIds)
                 if (pair.Value < oldestAt) { oldestAt = pair.Value; oldest = pair.Key; }
             removedEnemyIds.Remove(oldest);
-            evictedEnemyTombstoneCount++;
+            enemyReplicaRecovery.RecordTombstoneEviction();
             enemyTombstoneEvictions++;
         }
         // Expiry is the normal path; the caps are a backstop so a hostile or broken
@@ -440,8 +437,8 @@ namespace EtgMultiplayer
                 enemyPoseExpiries++;
             }
             TrimPendingEnemySpawns();
-            if (missingEnemyIds.Count > MaxMissingEnemyIds) { missingEnemyIds.Clear(); enemyMissingClears++; }
-            long cacheEventTotal = enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyMissingClears;
+            if (missingEnemyIds.Count > MaxMissingEnemyIds) { missingEnemyIds.Clear(); enemyReplicaRecovery.RecordMissingClear(); }
+            long cacheEventTotal = enemyPoseExpiries + enemyPoseRejects + enemySpawnEvictions + enemyTombstoneEvictions + enemyReplicaRecovery.MissingClears;
             if (cacheEventTotal > worldCache.lastEnemyCacheLogTotal
                 && now - worldCache.enemyCacheLogAt > 10f)
             {
@@ -452,9 +449,9 @@ namespace EtgMultiplayer
                     + " expiredPoses=" + enemyPoseExpiries + " rejectedPoses=" + enemyPoseRejects
                     + " evictedSpawns=" + enemySpawnEvictions
                     + " evictedTombstones=" + enemyTombstoneEvictions
-                    + " evictedRemembered=" + evictedEnemyTombstoneCount
+                    + " evictedRemembered=" + enemyReplicaRecovery.EvictedTombstones
                     + " exactDead=" + exactDeadEnemyIds.Count
-                    + " missingClears=" + enemyMissingClears);
+                    + " missingClears=" + enemyReplicaRecovery.MissingClears);
             }
         }
         private sealed class PendingEnemyPose
@@ -882,12 +879,12 @@ namespace EtgMultiplayer
             // 这些发送点一个都不能把 null 丢进 socket。
             if (!IsWorldSessionEnvelopeReady())
             {
-                worldPacketsDroppedNoSession++;
+                enemyReplicaRecovery.RecordNoSessionDrop();
                 return false;
             }
             if (TryCoalesceWorldBroadcast(packet)) return true;
             byte[] wrapped = WrapWorldPacket(packet, true);
-            if (wrapped == null) { worldPacketsDroppedNoSession++; return false; }
+            if (wrapped == null) { enemyReplicaRecovery.RecordNoSessionDrop(); return false; }
             try { BroadcastPacket(wrapped); }
             finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
             return true;
@@ -896,7 +893,7 @@ namespace EtgMultiplayer
         {
             if (!IsWorldSessionEnvelopeReady())
             {
-                worldPacketsDroppedNoSession++;
+                enemyReplicaRecovery.RecordNoSessionDrop();
                 return;
             }
             if (packet[4] == MsgBlankAck)
@@ -910,7 +907,7 @@ namespace EtgMultiplayer
             }
             if (TryCoalesceWorldSend(packet, target)) return;
             byte[] wrapped = WrapWorldPacket(packet, true);
-            if (wrapped == null) { worldPacketsDroppedNoSession++; return; }
+            if (wrapped == null) { enemyReplicaRecovery.RecordNoSessionDrop(); return; }
             try { SendTo(wrapped, target); }
             finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
@@ -920,13 +917,13 @@ namespace EtgMultiplayer
         private SendResult TrySendWorldPacketToPeer(byte[] packet, PeerHandle target)
         {
             byte[] wrapped = WrapWorldPacket(packet, true);
-            if (wrapped == null) { worldPacketsDroppedNoSession++; return SendResult.NotConnected; }
+            if (wrapped == null) { enemyReplicaRecovery.RecordNoSessionDrop(); return SendResult.NotConnected; }
             try { return TrySendTo(wrapped, target); }
             finally { EnvelopeCodec.ReturnAfterSend(wrapped); }
         }
         // 因为"会话还没开"而没发出去的世界包。此前它们是**裸发**的：对端一律按会话未开丢弃，
         // 发送端却以为自己发了（实测 `20260918-140117-819` 的 `shots=tx0/0` 与三发子弹全灭）。
-        private long worldPacketsDroppedNoSession;
+        private long worldPacketsDroppedNoSession { get { return enemyReplicaRecovery.NoSessionDrops; } }
         private byte[] WrapRunPacket(byte[] inner)
         {
             if (!sessionStarted || sessionEpoch == 0 || wireSessionId == Guid.Empty) return inner;
@@ -1586,11 +1583,11 @@ namespace EtgMultiplayer
         private void TickEnemyRecovery(float dt)
         {
             MaintainEnemyCaches();
-            enemyRecoveryTimer -= dt;
+            enemyReplicaRecovery.AdvanceRecovery(dt);
             // P3-2：这里**不能再要求 `missingEnemyIds` 非空** —— 陈旧复制体（有本地状态、但很久没收到姿态）
             // 不会被登记进 `missingEnemyIds`，而它恰恰是"主机早已终结、移除包在我们到达之前就播完"的那种。
-            if (enemyRecoveryTimer > 0f || !TransportReady) return;
-            enemyRecoveryTimer = 0.25f;
+            if (enemyReplicaRecovery.RecoveryPending || !TransportReady) return;
+            enemyReplicaRecovery.ReloadRecovery();
             List<int> ids = worldCache.enemyRecoveryIds;
             ids.Clear();
             foreach (int id in missingEnemyIds)

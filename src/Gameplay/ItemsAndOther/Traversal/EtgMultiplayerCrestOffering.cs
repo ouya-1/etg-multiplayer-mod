@@ -139,7 +139,7 @@ namespace EtgMultiplayer
                     connectionGeneration = connection.connectionGeneration, receivedAt = Time.unscaledTime };
                 HostEnvironmentQueueFor(connection).requests.Enqueue(request);
                 connection.environmentInFlight++;
-                environmentState.pendingHostEnvironmentCount++;
+                environmentState.replayQueue.HostRequestQueued();
             }
             else if (frame.command == CrestOfferingCommand.Query)
             {

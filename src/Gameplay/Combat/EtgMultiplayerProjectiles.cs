@@ -485,12 +485,12 @@ namespace EtgMultiplayer
                 if (projectilesState.projectileSendTimer <= 0f)
                 {
                     projectilesState.projectileSendTimer = ProjectileSnapshotInterval;
-                    projectilesState.birthGroupScanCapture = true;
+                    projectilesState.captureLedger.BeginScan();
                     try
                     {
                         RescanEnemyProjectiles();
                     }
-                    finally { projectilesState.birthGroupScanCapture = false; }
+                    finally { projectilesState.captureLedger.EndScan(); }
                 }
                 projectilesState.scratchRemovedProjectiles.Clear();
                 List<uint> removed = projectilesState.scratchRemovedProjectiles;
@@ -624,15 +624,15 @@ namespace EtgMultiplayer
             ClearPooledProjectileState();
             projectilesState.lateCreateProjectileIds.Clear();
             projectilesState.lateCreateProjectileOrder.Clear();
-            projectilesState.projectileTombstoneSkips = 0;
+            projectilesState.captureLedger.ResetTombstoneSkips();
             projectilesState.projectileSourceOffset.Reset();
-            projectilesState.projectileSnapshotShapeRejected = 0;
+            projectilesState.captureLedger.ResetShapeRejections();
             // #246：源时钟诊断/TRACE 环随会话清理复位（计数不跨会话累计）。
             sourceClockNetGaps = sourceClockSourceStalls = sourceClockAnomalies = 0;
             sourceClockRelocations = 0;
             sourceClockDiagnostics.Reset();
             projectilesState.ResetRemovalEvents();
-            projectilesState.projectileLateCreateAttempted = 0;
+            projectilesState.captureLedger.ResetLateCreateAttempts();
             projectilesState.ResetLateCreateEvents();
             projectilesState.enemyBulletTemplates.Clear();
             projectilesState.enemyBulletTemplateUse.Clear();
@@ -649,16 +649,14 @@ namespace EtgMultiplayer
             projectilesState.ResetOwnerIndex();
             projectilesState.trapBulletTemplates.Clear();
             projectilesState.trapBulletKinds.Clear();
-            projectilesState.trapBulletIndexEntries = 0;
-            projectilesState.trapBulletIndexNextScanAt = 0f;
+            projectilesState.captureLedger.ResetTrapIndex();
             projectilesState.ResetTrapAuthority();
-            projectilesState.trapModuleShotDepth = 0;
-            projectilesState.trapModuleShotFrame = -1;
+            projectilesState.captureLedger.EndTrapShot();
             projectilesState.trapModuleShotSpawns.Clear();
             projectilesState.trapModuleShotPrefabs.Clear();
             projectilesState.trapModuleShotHashes.Clear();
             projectilesState.trapAuthorityLogLast.Clear();
-            projectilesState.trapAuthorityLogSuppressed = 0;
+            projectilesState.captureLedger.ClearSuppressedLogs();
             projectilesState.cartTurretAimLogAt.Clear();
             projectilesState.ResetTemplates();
             projectilesState.projectileSendTimer = 0f;

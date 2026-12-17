@@ -41,7 +41,7 @@ namespace EtgMultiplayer
                 if (!coin.claimStarved)
                 {
                     coin.claimStarved = true;
-                    currencyState.coinClaimStarved++;
+                    currencyState.coinIncomeProgress.RecordClaimStarved();
                     LogBoth("Coin " + coin.coinId + " claim attempts reached the "
                         + CoinClaimAttemptBudget + "-attempt budget: fast re-claims stop,"
                         + " slow retry every " + CoinClaimSlowRetrySeconds + "s (attempts="
@@ -426,7 +426,7 @@ namespace EtgMultiplayer
             }
             if (!currencyState.coinTerminals.CanMarkTerminal(coin.coinId))
             {
-                currencyState.coinTerminalCapacityHolds++;
+                currencyState.coinIncomeProgress.RecordCapacityHold();
                 return;
             }
             CoinOrigin origin = new CoinOrigin(coin.sourceEventId, coin.ordinal);
@@ -506,7 +506,7 @@ namespace EtgMultiplayer
             }
             if (!currencyState.coinTerminals.CanMarkTerminal(coin.coinId))
             {
-                currencyState.coinTerminalCapacityHolds++;
+                currencyState.coinIncomeProgress.RecordCapacityHold();
                 if (claimId != 0u)
                 {
                     RecordAndSendClaimAnswer(new CoinClaimResult {
@@ -549,7 +549,7 @@ namespace EtgMultiplayer
                     }
                     else
                     {
-                        currencyState.hostDeferredPersonalCurrency += amount;
+                        currencyState.coinIncomeProgress.DeferPersonalCurrency(amount);
                         currencyState.personalCoinsReturned++;
                     }
                 }
@@ -680,8 +680,8 @@ namespace EtgMultiplayer
         {
             if (commit.BranchId != IncomeBranch())
             {
-                currencyState.incomeStaleBranchRejects++;
-                if (currencyState.incomeStaleBranchRejects <= 3 || currencyState.incomeStaleBranchRejects % 50 == 0)
+                currencyState.coinIncomeProgress.RecordStaleBranch();
+                if (currencyState.coinIncomeProgress.IncomeStaleBranchRejects <= 3 || currencyState.coinIncomeProgress.IncomeStaleBranchRejects % 50 == 0)
                     LogBoth("Income commit " + commit.CommitSeq + " refused: branch "
                         + WireSessionKey.ShortId(commit.BranchId) + " != local "
                         + WireSessionKey.ShortId(IncomeBranch())
@@ -703,23 +703,23 @@ namespace EtgMultiplayer
             switch (result.Outcome)
             {
                 case IncomeOutcome.Rejected:
-                    currencyState.incomeProtocolErrors++;
+                    currencyState.coinIncomeProgress.RecordProtocolError();
                     return;
                 case IncomeOutcome.StaleBranch:
-                    currencyState.incomeStaleBranchRejects++;
+                    currencyState.coinIncomeProgress.RecordStaleBranch();
                     return;
                 case IncomeOutcome.ProtocolError:
                     // Same commit number, different cumulative: this process and
                     // the host disagree about the commit, so it must not credit.
-                    currencyState.incomeProtocolErrors++;
+                    currencyState.coinIncomeProgress.RecordProtocolError();
                     RequestIncomeBaseline("protocol-error");
                     return;
                 case IncomeOutcome.RecoverRequired:
-                    currencyState.incomeRecoverRequired++;
+                    currencyState.coinIncomeProgress.RecordRecoveryRequired();
                     RequestIncomeBaseline("cumulative-regression");
                     return;
                 case IncomeOutcome.PendingNotReady:
-                    currencyState.incomePendingNotReady++;
+                    currencyState.coinIncomeProgress.RecordPendingNotReady();
                     return;
                 case IncomeOutcome.Covered:
                     currencyState.incomeCoveredDuplicates++;
@@ -732,7 +732,7 @@ namespace EtgMultiplayer
                             ? GameManager.Instance.PrimaryPlayer : null;
                         if (player != null && player.carriedConsumables != null)
                             player.carriedConsumables.Currency += (int)Math.Min(result.Delta, int.MaxValue);
-                        currencyState.incomeAppliedDelta += result.Delta;
+                        currencyState.coinIncomeProgress.RecordAppliedDelta(result.Delta);
                     }
                     break;
             }
@@ -751,7 +751,7 @@ namespace EtgMultiplayer
 
         private void HoldCoinGrant()
         {
-            currencyState.coinTerminalCapacityHolds++;
+            currencyState.coinIncomeProgress.RecordCapacityHold();
             currencyState.InvalidatePair();
             if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-grant-incomplete");
             RequestIncomeBaseline("coin-grant-ledger");
@@ -773,7 +773,7 @@ namespace EtgMultiplayer
             commit.TerminalRevision = BitConverter.ToUInt32(packet, 61);
             if (!commit.IsValid)
             {
-                currencyState.incomeProtocolErrors++;
+                currencyState.coinIncomeProgress.RecordProtocolError();
                 return;
             }
             ApplyIncomeCommit(commit, false);
@@ -833,7 +833,7 @@ namespace EtgMultiplayer
                 if (connection != null)
                 {
                     SendIncomeBaseline(connection, state == AckRecoverRequired ? "recover-required" : "need-baseline");
-                    if (state == AckRecoverRequired) currencyState.incomeRecoverRequired++;
+                    if (state == AckRecoverRequired) currencyState.coinIncomeProgress.RecordRecoveryRequired();
                 }
                 return;
             }
@@ -895,7 +895,7 @@ namespace EtgMultiplayer
                     || pending.deliveries[i].State == DeliveryState.InFlight)
                     return;
             currencyState.pendingIncomeCommits.Remove(commitSeq);
-            currencyState.incomeDeliveriesRetired++;
+            currencyState.coinIncomeProgress.RecordDeliveryRetired();
         }
 
         private void SendIncomeAck(ulong commitSeq, byte state)

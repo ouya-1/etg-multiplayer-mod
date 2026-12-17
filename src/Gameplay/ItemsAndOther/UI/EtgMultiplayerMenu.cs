@@ -1030,10 +1030,10 @@ namespace EtgMultiplayer
             {
                 controls.Remove(networkSteamPublicButton);
                 controls.Remove(networkSteamFriendsButton);
-                controls.Insert(0, menuIpTab);
+                controls.Insert(0, lobbyChrome.IpTab);
                 controls.Insert(0, networkSteamFriendsButton);
                 controls.Insert(0, networkSteamPublicButton);
-                if (steamBrowser) controls.Add(menuRoomIdButton);
+                if (steamBrowser) controls.Add(lobbyChrome.RoomIdButton);
             }
             networkLobbyNavigation.Reset(controls);
             networkLobbyNavigation.Refresh(networkMenu);
@@ -1517,9 +1517,7 @@ namespace EtgMultiplayer
             networkSteamRoomNameInput = null;
             networkSteamRoomRows = null;
             browserControls.ClearForRebuild();
-            menuBackdrop = menuTopBand = menuBottomBand = menuDivider = menuGate = null;
-            menuSubtitle = menuFieldTitle = menuVisibilityTitle = menuFacts = menuGateCaption = null;
-            menuIpTab = menuRoomIdButton = null;
+            lobbyChrome.ClearForRebuild();
             ClearBrowserPresentation();
         }
     }

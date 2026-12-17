@@ -63,7 +63,7 @@ namespace EtgMultiplayer
         private static void EndReplicaMovement(EtgMultiplayerPlugin __instance)
         {
             __instance.replicaMovementDepth--;
-            __instance.replicaTargetFrame = -1;
+            __instance.enemyReplicaRecovery.InvalidateTargetFrame();
         }
 
         public static bool ReplicaRootDeltaTimePrefix(tk2dSpriteAnimator __instance, ref float __result)

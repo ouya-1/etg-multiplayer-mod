@@ -99,8 +99,8 @@ namespace EtgMultiplayer
 
         private void LogWeaponFailure(string operation, Exception error)
         {
-            if (Time.unscaledTime < weaponsState.weaponFailureLogAt) return;
-            weaponsState.weaponFailureLogAt = Time.unscaledTime + 2f;
+            if (Time.unscaledTime < weaponsState.operationReplay.FailureLogAt) return;
+            weaponsState.operationReplay.RecordFailureLog(Time.unscaledTime);
             LogBoth("WEAPON: " + operation + " failed: " + (error == null ? "send rejected" : error.Message));
         }
 
@@ -216,7 +216,7 @@ namespace EtgMultiplayer
         // means "a new fire/reload/charge/throw started at this sample", and the stop flag means
         // "the previous operation phase ended here, with or without a completion packet".  The
         // receiver therefore never depends on a single End event surviving.
-        private byte UpdateOperation(byte phase, Gun gun, ref ushort operationId,
+        internal static byte UpdateOperation(byte phase, Gun gun, ref ushort operationId,
             ref byte lastPhase, ref float phaseStartedAt)
         {
             byte flags = 0;

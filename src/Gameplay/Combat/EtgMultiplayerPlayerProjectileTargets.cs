@@ -370,8 +370,8 @@ namespace EtgMultiplayer
             }
             int frame = Time.frameCount;
             List<AIActor> bucket;
-            if (replicaTargetFrame != frame || replicaTargetFloor != myFloor
-                || !ReferenceEquals(replicaTargetDungeon, dungeon) || replicaMovementDepth != 0)
+            if (!enemyReplicaRecovery.IsTargetFrame(frame) || replicaTargetFloor != myFloor
+                || !enemyReplicaRecovery.IsTargetDungeon(dungeon) || replicaMovementDepth != 0)
             {
                 ClearReplicaTargetRooms();
                 foreach (EnemyState state in enemyStates.Values)
@@ -387,8 +387,7 @@ namespace EtgMultiplayer
                     bucket.Add(actor);
                 }
                 replicaTargetFloor = myFloor;
-                replicaTargetDungeon = dungeon;
-                replicaTargetFrame = frame;
+                enemyReplicaRecovery.PublishTargetCache(dungeon, frame);
             }
 
             // Cache spatial membership only: an authoritative pose can change readiness

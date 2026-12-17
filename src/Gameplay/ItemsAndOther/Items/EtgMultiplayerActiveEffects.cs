@@ -239,29 +239,29 @@ namespace EtgMultiplayer
 
         private void RestoreActiveItemOrdinal(uint reservedThrough)
         {
-            activeEffectsState.activeItemUseInFlightBatch = null;
+            activeEffectsState.activeUseLedger.EndBatch();
             activeEffectsState.activeItemPending.Clear();
             activeEffectsState.activeItemLate.Clear();
             teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
-            activeEffectsState.activeItemFairyGrants = 0;
+            activeEffectsState.activeUseLedger.ClearFairies();
             activeEffectsState.activeItemLocalCheeses.Clear();
-            activeEffectsState.activeItemUseOrdinal = Math.Max(activeEffectsState.activeItemUseOrdinal, reservedThrough);
+            activeEffectsState.activeUseLedger.RestoreOrdinal(reservedThrough);
             activeEffectsState.activeItemRestoredOrdinal = activeEffectsState.activeItemUseOrdinal;
         }
 
         private void ClearLocalActiveItemBinding(int oldSlot, int newSlot, bool wireChanged, bool resetOrdinal = false)
         {
-            activeEffectsState.activeItemUseInFlightBatch = null;
+            activeEffectsState.activeUseLedger.EndBatch();
             activeEffectsState.activeItemPending.Clear();
             activeEffectsState.activeItemLate.Clear();
             teleporterUses.Clear();
             PendingActiveUseBatch.armed.Clear();
-            activeEffectsState.activeItemRetryCursor = 0;
+            activeEffectsState.activeUseLedger.ResetRetries();
             // A delayed end callback must not close a lease in the new ordinal space.
             activeEffectsState.activeItemLocalCheeses.Clear();
-            activeEffectsState.activeItemFairyGrants = 0;
-            activeEffectsState.lastActiveItemRequestPacket = null;
+            activeEffectsState.activeUseLedger.ClearFairies();
+            activeEffectsState.activeUseLedger.ForgetRequest();
             Array.Clear(activeEffectsState.lastActiveItemRequestByProfile, 0, activeEffectsState.lastActiveItemRequestByProfile.Length);
             // A binding retires requests, not the owner's ordinal space. Other consumers
             // still remember (slot, ordinal); keep their receipts here as well.
@@ -271,7 +271,7 @@ namespace EtgMultiplayer
                 activeEffectsState.activeItemAckOrder.Clear();
                 activeEffectsState.activeItemHealAppliedKeys.Clear();
             }
-            if ((wireChanged || resetOrdinal) && !clientRecoveryRequired) activeEffectsState.activeItemUseOrdinal = 0u;
+            activeEffectsState.activeUseLedger.RebindOrdinal(wireChanged, resetOrdinal, clientRecoveryRequired);
             activeEffectsState.activeItemRestoredOrdinal = activeEffectsState.activeItemUseOrdinal;
             int previousSlot = oldSlot != 0 ? oldSlot : activeEffectsState.activeItemLocalBoundSlot;
             if (previousSlot != newSlot && previousSlot != 0) ClearActiveItemSlotReceipts(previousSlot);
@@ -544,12 +544,12 @@ namespace EtgMultiplayer
 
         private void ClearActiveItemState()
         {
-            activeEffectsState.activeItemUseInFlightBatch = null;
+            activeEffectsState.activeUseLedger.EndBatch();
             PendingActiveUseBatch.armed.Clear();
-            activeEffectsState.activeItemReservedHeal = null;
+            activeEffectsState.activeUseLedger.ReleaseHeal();
             activeEffectsState.activeItemResendTrace.ResetCursor();
-            activeEffectsState.activeItemRetryCursor = 0;
-            activeEffectsState.activeItemFairyGrants = 0;
+            activeEffectsState.activeUseLedger.ResetRetries();
+            activeEffectsState.activeUseLedger.ClearFairies();
             activeEffectsState.activeItemResendScratch.Clear();
             activeEffectsState.activeItemPending.Clear();
             activeEffectsState.activeItemLate.Clear();
@@ -570,46 +570,37 @@ namespace EtgMultiplayer
             activeEffectsState.activeItemAnswerGeneration++;
             activeEffectsState.activeItemResendTrace.ClearReplayAndUnknown();
             activeEffectsState.activeItemNextAllowed.Clear();
-            activeEffectsState.activeItemUseLast = "none";
+            activeEffectsState.activeUseLedger.ClearUse();
             activeEffectsState.activeItemResendTrace.ClearReject();
-            activeEffectsState.activeItemUseLastAccepted = "none";
+            activeEffectsState.activeUseLedger.ClearAcceptance();
             activeEffectsState.activeItemShieldUntil.Clear();
             activeItemLocalShields.Clear();
             activeEffectsState.activeItemShieldRemovals.Clear();
             activeEffectsState.activeItemHealAppliedKeys.Clear();
             activeEffectsState.activeItemEscapeAppliedKeys.Clear();
-            activeEffectsState.pendingEscapeFrom = null;
-            activeEffectsState.pendingEscapeTo = null;
+            activeEffectsState.activeUseLedger.ClearEscape();
             pendingTeleporterResult = TeleporterNone;
             teleporterUses.Clear();
             teleporterFlashApplied.Clear();
-            activeEffectsState.pendingSummonPrefab = null;
-            activeEffectsState.pendingSummonRoom = null;
-            activeEffectsState.pendingRoomObjectCell = null;
+            activeEffectsState.activeUseLedger.ClearSummon();
+            activeEffectsState.activeUseLedger.ClearRoomObject();
             activeEffectsState.activeItemRopeAppliedKeys.Clear();
-            activeEffectsState.pendingRopeFrom = null;
-            activeEffectsState.pendingRopeTo = null;
-            activeEffectsState.activeItemRopeRule = "none";
+            activeEffectsState.activeUseLedger.ResetRope();
             // The ledger is dropped with the floor it described, and its generation moves so every
             // receiver drops its own applied total with it instead of comparing across the two.
             activeEffectsState.damageCreditGeneration++;
             if (activeEffectsState.damageCreditGeneration == 0) activeEffectsState.damageCreditGeneration = 1;
             activeEffectsState.ResetDamageCreditTotals();
-            activeEffectsState.damageCreditDirtySlots = 0;
+            activeEffectsState.activeUseLedger.ClearCreditQueue();
             activeEffectsState.ResetDamageCreditDelivery();
-            activeEffectsState.activeItemDamageCreditEvents = 0;
-            activeEffectsState.activeItemDamageCreditAmount = 0f;
-            activeEffectsState.activeItemDamageCreditAppliedTotal = 0f;
-            activeEffectsState.damageCreditAppliedGeneration = 0;
-            activeEffectsState.damageCreditAppliedTotal = 0f;
-            activeEffectsState.damageCreditAppliedSequence = 0;
+            activeEffectsState.activeUseLedger.ResetCredit();
             activeEffectsState.ResetDamageCreditSkipLog();
             // The entities themselves belong to the floor the reset is tearing down; the game destroys
             // them with it.  Only the bookkeeping is dropped, so a ledger entry can never outlive the
             // world it describes (nothing here re-creates an entity, which is also the late-join rule:
             // a joiner sees the entity only while the authority's own actor really exists).
             activeEffectsState.summonedEntities.Clear();
-            activeEffectsState.activeItemSummonLive = 0;
+            activeEffectsState.activeUseLedger.BeginSummonCount();
         }
         private static MethodInfo lifeOrbDealtHandler;
         private static bool lifeOrbDealtHandlerResolved;

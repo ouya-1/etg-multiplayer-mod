@@ -157,7 +157,7 @@ namespace EtgMultiplayer
             FlippableCover previousTable = remoteBlankTable;
             try
             {
-                environmentState.replayingTableFlip = true;
+                environmentState.replayQueue.BeginTableReplay();
                 if (!target.IsFlipped)
                 {
                     // The host also echoes our own authorized flip. Only other
@@ -183,7 +183,7 @@ namespace EtgMultiplayer
             finally
             {
                 remoteBlankTable = previousTable;
-                environmentState.replayingTableFlip = previousReplay;
+                environmentState.replayQueue.EndTableReplay(previousReplay);
             }
         }
 
@@ -381,12 +381,12 @@ namespace EtgMultiplayer
             if (delta <= 0f) return true;
             try
             {
-                environmentState.replayingEnvironment = true;
+                environmentState.replayQueue.BeginEnvironmentReplay();
                 major.ApplyDamage(delta, Vector2.zero, false, false, true);
                 return major.IsDestroyed || major.HitPoints <= hitPoints;
             }
             catch (Exception e) { LogBoth("Major HP replay failed: " + e.Message); return false; }
-            finally { environmentState.replayingEnvironment = false; }
+            finally { environmentState.replayQueue.EndEnvironmentReplay(); }
         }
 
         public static bool BreakableObjectPrefix(BreakableObject __instance)
@@ -584,7 +584,7 @@ namespace EtgMultiplayer
             Vector3 previousPosition = table.transform.position;
             try
             {
-                environmentState.replayingTableFlip = true;
+                environmentState.replayQueue.BeginTableReplay();
                 MoveTableToWorldPosition(table, position);
             }
             catch (Exception e)
@@ -594,7 +594,7 @@ namespace EtgMultiplayer
                 EnvironmentLogThrottled("table-push-apply", "Table push apply failed: " + e.Message);
                 return;
             }
-            finally { environmentState.replayingTableFlip = false; }
+            finally { environmentState.replayQueue.EndTableReplay(); }
             environmentState.tablePushReports++;
             PublishTableFlip(table, (byte)connection.assignedSlot);
             EnvironmentLogThrottled("table-push-report", "Pushed table id=" + id + " accepted from slot "
@@ -883,7 +883,7 @@ namespace EtgMultiplayer
                 // per-kind revision space.
                 if (kind == EnvironmentColumn && old.destroyed && status == EnvironmentColumnCracked)
                 {
-                    environmentState.environmentColumnRegressions++;
+                    environmentState.replayQueue.RecordColumnRegression();
                     return;
                 }
                 if (unchecked((int)(revision - old.revision)) <= 0)
@@ -1039,20 +1039,20 @@ namespace EtgMultiplayer
                     if (action == 0) return true;
                     try
                     {
-                        environmentState.replayingTrap = true;
+                        environmentState.replayQueue.BeginTrapReplay();
                         if (action == 2 && ChallengeTrapSetState != null && ChallengeTrapPhase != null)
                             ChallengeTrapSetState.Invoke(trap, new object[] { Enum.ToObject(ChallengeTrapPhase.FieldType, 0) });
                         trap.Trigger();
                         return true;
                     }
-                    finally { environmentState.replayingTrap = false; }
+                    finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
                 HangingObjectController hanging = FindHanging(id, position);
                 if (hanging != null)
                 {
                     try
                     {
-                        environmentState.replayingTrap = true;
+                        environmentState.replayQueue.BeginTrapReplay();
                         if (CallHangingFall(hanging))
                         {
                             EnvironmentLogThrottled("hanging-replay", "Environment replay id=" + id
@@ -1060,13 +1060,13 @@ namespace EtgMultiplayer
                             return true;
                         }
                     }
-                    finally { environmentState.replayingTrap = false; }
+                    finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
                 ForgeCrushDoorController crushDoor = FindCrushDoor(id, position, lookupRefreshAt);
                 if (crushDoor != null)
                 {
-                    try { environmentState.replayingTrap = true; return TryStartCrushDoor(crushDoor); }
-                    finally { environmentState.replayingTrap = false; }
+                    try { environmentState.replayQueue.BeginTrapReplay(); return TryStartCrushDoor(crushDoor); }
+                    finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
                 MineCartSwitch mineSwitch = FindMineCartSwitch(id, position, lookupRefreshAt);
                 bool altState;
@@ -1081,10 +1081,10 @@ namespace EtgMultiplayer
                 {
                     try
                     {
-                        environmentState.replayingTrap = true;
+                        environmentState.replayQueue.BeginTrapReplay();
                         return brazierBreak ? ApplyBrazierBreak(brazier) : ApplyBrazierFlip(brazier, new Vector2(bx, by), false);
                     }
-                    finally { environmentState.replayingTrap = false; }
+                    finally { environmentState.replayQueue.EndTrapReplay(); }
                 }
                 AlarmMushroom alarm = FindAlarmMushroom(id, position, lookupRefreshAt);
                 if (alarm != null) return TryReplayAlarmMushroomVisuals(alarm);
@@ -1128,7 +1128,7 @@ namespace EtgMultiplayer
             if (target == null) return false;
             try
             {
-                environmentState.replayingEnvironment = true;
+                environmentState.replayQueue.BeginEnvironmentReplay();
                 if (kind == EnvironmentMinor)
                 {
                     MinorBreakable minor = (MinorBreakable)target;
@@ -1155,7 +1155,7 @@ namespace EtgMultiplayer
                 return true;
             }
             catch (Exception e) { LogBoth("Environment replay failed: " + e.Message); return false; }
-            finally { environmentState.replayingEnvironment = false; replayingCoopChestBreak = false; }
+            finally { environmentState.replayQueue.EndEnvironmentReplay(); replayingCoopChestBreak = false; }
         }
 
         private bool TryReplayBrokenMajor(MajorBreakable major, int id, Vector2 position, byte[] packet)

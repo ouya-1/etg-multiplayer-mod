@@ -18,13 +18,13 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             __state = plugin != null ? plugin.environmentState.playerTableFlipSource : null;
             if (plugin == null || !plugin.sessionStarted) return;
-            plugin.environmentState.playerTableFlipSource = flipperRigidbody.gameActor is PlayerController ? __instance : null;
+            plugin.environmentState.replayQueue.BeginTableFlip(__instance, flipperRigidbody.gameActor is PlayerController);
         }
 
         public static void TablePlayerFlipFinalizer(FlippableCover __state)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.environmentState.playerTableFlipSource = __state;
+            if (plugin != null) plugin.environmentState.replayQueue.RestoreTableFlipSource(__state);
         }
 
         // R9.9b: a client still never decides the table's state in its own world, but the flip its own

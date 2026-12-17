@@ -46,7 +46,7 @@ namespace EtgMultiplayer
             columnStats.environmentColumnPublishes = 0;
             columnStats.environmentColumnReplays = 0;
             columnStats.environmentColumnReadFailures = 0;
-            environmentState.environmentColumnRegressions = 0;
+            environmentState.replayQueue.ClearColumnRegressions();
         }
 
         // Mirrors the native TankTreader projectile-prefix guard.
@@ -182,7 +182,7 @@ namespace EtgMultiplayer
             bool previousReplayFlag = environmentState.replayingEnvironment;
             try
             {
-                environmentState.replayingEnvironment = true;
+                environmentState.replayQueue.BeginEnvironmentReplay();
                 if (status == EnvironmentColumnCracked)
                     ReplayColumnCrackedVisual(column);
                 else
@@ -195,7 +195,7 @@ namespace EtgMultiplayer
                 LogBoth("Column replay failed: " + error.Message);
                 return false;
             }
-            finally { environmentState.replayingEnvironment = previousReplayFlag; }
+            finally { environmentState.replayQueue.EndEnvironmentReplay(previousReplayFlag); }
         }
 
         // SpawnFlakes only schedules the authored puff and flake sprites.

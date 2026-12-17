@@ -26,7 +26,7 @@ namespace EtgMultiplayer
         private byte DrainGunVfxEvents(Gun gunInHand, byte phase)
         {
             byte flags = 0;
-            weaponsState.gunVfxOverrideAddress = 0u;
+            weaponsState.operationReplay.BeginVfxSample();
             if (gunInHand == null)
             {
                 if (weaponsState.gunVfxEvents.Count > 0)
@@ -36,11 +36,10 @@ namespace EtgMultiplayer
                 }
                 // #228 G-1: an empty hand cannot name a gun, so a pending reload-scene event for
                 // the previous gun must never survive into the next gun's footer sample.
-                if (weaponsState.reloadScenePendingBits != 0)
+                if (weaponsState.operationReplay.PendingBits != 0)
                 {
                     weaponsState.gunVfxDropped++;
-                    weaponsState.reloadScenePendingGun = null;
-                    weaponsState.reloadScenePendingBits = 0;
+                    weaponsState.operationReplay.ClearPendingReload();
                 }
                 return 0;
             }
@@ -70,7 +69,7 @@ namespace EtgMultiplayer
                 if (drained >= GunVfxEventsPerSample
                     || (captured.kind == GunVfxLifeOrbRelease && (phase == PhaseFire || queuedFire || lifeOrbRelease))
                     || (isFire && (deferFire || (fireCount > 0 && (captured.kind != fireKind
-                        || captured.overrideAddress != weaponsState.gunVfxOverrideAddress)))))
+                        || captured.overrideAddress != weaponsState.operationReplay.OverrideAddress)))))
                 {
                     if (isFire) deferFire = true;
                     weaponsState.gunVfxEvents.Enqueue(captured);
@@ -80,7 +79,7 @@ namespace EtgMultiplayer
                 if (isFire)
                 {
                     fireKind = captured.kind;
-                    weaponsState.gunVfxOverrideAddress = captured.overrideAddress;
+                    weaponsState.operationReplay.CaptureFireOverride(captured.overrideAddress);
                 }
                 switch (captured.kind)
                 {
@@ -107,11 +106,7 @@ namespace EtgMultiplayer
                 // idle every time).  Advancing the operation id on every event-bearing sample
                 // keeps two real shots from being mistaken for one repeated sample; bits 0/1 are
                 // still written only by UpdateOperation, so their meaning is unchanged.
-                if (phase != PhaseReload)
-                {
-                    weaponsState.localOperationId++;
-                    if (weaponsState.localOperationId == 0) weaponsState.localOperationId = 1;
-                }
+                if (phase != PhaseReload) weaponsState.operationReplay.AdvancePrimary();
             }
             // bit5 only says "this reload used the empty pool": a normal reload (or the empty-pool
             // fallback to reloadEffects) leaves it clear (plan §2.1); the receiver triggers the
@@ -120,19 +115,16 @@ namespace EtgMultiplayer
             if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
             // #228: publish the pending reload-scene event bits on the first sample that the
             // receiver can read as an event sample.  A fire sample keeps bit6/7 as shotCount, so
-            // the event waits for a later sample instead of corrupting the count.  Only the two
-            // pending fields are referenced here; the bit arithmetic uses literals because this
-            // member is part of the extracted offline product subset (whitelist stays minimal).
-            if (weaponsState.reloadScenePendingBits != 0)
+            // the event waits for a later sample instead of corrupting the count.
+            if (weaponsState.operationReplay.PendingBits != 0)
             {
-                if (!object.ReferenceEquals(weaponsState.reloadScenePendingGun, gunInHand))
+                if (!weaponsState.operationReplay.PendingFor(gunInHand))
                 {
                     // #228 G-1: the captured gun left the hand before its event could be written;
                     // the footer cannot name it any more, so the event is dropped (counted on the
                     // existing bounded drop counter) instead of being drawn on the wrong gun.
                     weaponsState.gunVfxDropped++;
-                    weaponsState.reloadScenePendingGun = null;
-                    weaponsState.reloadScenePendingBits = 0;
+                    weaponsState.operationReplay.ClearPendingReload();
                 }
                 else if (phase == PhaseFire || fireCount > 0)
                 {
@@ -147,9 +139,8 @@ namespace EtgMultiplayer
                     // bits may be set on the same sample by design (independent bits, independent
                     // receiver dispatch); the old "both bits = anomaly / only bit6" wording is
                     // void and must not be reintroduced.
-                    flags |= (byte)(weaponsState.reloadScenePendingBits << 6);
-                    weaponsState.reloadScenePendingGun = null;
-                    weaponsState.reloadScenePendingBits = 0;
+                    flags |= (byte)(weaponsState.operationReplay.PendingBits << 6);
+                    weaponsState.operationReplay.ClearPendingReload();
                 }
             }
             return flags;
@@ -209,11 +200,7 @@ namespace EtgMultiplayer
                 if (critical) flags |= FlagCriticalPool;
                 int count = fireCount > GunVfxEventsPerSample ? GunVfxEventsPerSample : fireCount;
                 flags |= (byte)(((count - 1) & 3) << 6);
-                if (phase != PhaseReload)
-                {
-                    weaponsState.localSecondaryOperationId++;
-                    if (weaponsState.localSecondaryOperationId == 0) weaponsState.localSecondaryOperationId = 1;
-                }
+                if (phase != PhaseReload) weaponsState.operationReplay.AdvanceSecondary();
             }
             if (reloadCount > 0 && emptyReloadCount == reloadCount) flags |= FlagEmptyReload;
             return flags;
@@ -698,10 +685,10 @@ namespace EtgMultiplayer
                     try { StartRemoteReloadCasings(slot, peer, true, visual.gunId, sample.operationId); }
                     catch (Exception error)
                     {
-                        weaponsState.remoteReloadCancelSkips++;
+                        weaponsState.operationReplay.RecordReloadCancelSkip();
                         if (TakeRemoteReloadLog())
                             LogBoth("[casing] reload cancel slot=" + slot + " op=" + sample.operationId
-                                + " gun=" + visual.gunId + " cancel=" + weaponsState.remoteReloadCancelSkips
+                                + " gun=" + visual.gunId + " cancel=" + weaponsState.operationReplay.CancelSkips
                                 + " cause=exception " + error.Message);
                     }
                 }

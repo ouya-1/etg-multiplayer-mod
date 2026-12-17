@@ -111,13 +111,8 @@ namespace EtgMultiplayer
         {
             // One burst typically uses one bank. Cache its fixed components, not the
             // owner, trap binding or selected bullet (all can change during a burst).
-            if (projectilesState.inspectedBank != bank)
-            {
-                projectilesState.inspectedBank = bank;
-                projectilesState.bankHammer = bank.GetComponent<ForgeHammerController>();
-                projectilesState.bankStatue = bank.GetComponent<BossStatuesController>();
-            }
-            if (projectilesState.bankHammer != null && TryCaptureForgeHammerProjectile(bank, bulletName, created)) return;
+            projectilesState.captureLedger.InspectBank(bank);
+            if (projectilesState.captureLedger.HasHammer && TryCaptureForgeHammerProjectile(bank, bulletName, created)) return;
             // P5-19②（用户裁定 2026-09-22）："LotJ 镰刀弹幕纳入敌人弹丸通道"。`SuperReaperController`
             // 不登记进 `enemyStates`，它的 bank 走**无主**形态那条路（炮塔同款的登记/抑制/指纹索引），
             // 所以在两个分支之前统一短路：`IsLotJBank` 按父子链判、不依赖 `aiActor`/`gameActor` 的
@@ -127,7 +122,7 @@ namespace EtgMultiplayer
                 HandleTrapBankProjectile(bank, bulletName, created, true);
                 return;
             }
-            if (projectilesState.bankStatue != null && projectilesState.bankStatue.bulletBank == bank)
+            if (projectilesState.captureLedger.IsStatueBank(bank))
             {
                 HandleTrapBankProjectile(bank, bulletName, created, false);
                 return;
@@ -482,10 +477,10 @@ namespace EtgMultiplayer
             ReadHostProjectile(state);
             uint captureMillis = SourceMillisNow();
             state.sourceMillis = captureMillis;
-            if (birthGroupOff || projectilesState.birthGroupScanCapture)
+            if (birthGroupOff || projectilesState.captureLedger.Scanning)
             {
                 // OFF 或 50ms 扫描补捕获（帧不可证）：保持旧逐弹单条包路径，不入组/不封口。
-                if (projectilesState.birthGroupScanCapture) projectilesState.birthGroupLateCaptures++;
+                if (projectilesState.captureLedger.Scanning) projectilesState.captureLedger.RecordLateCapture();
                 projectilesState.scratchSingleHostProjectile.Clear();
                 projectilesState.scratchSingleHostProjectile.Add(state);
                 BroadcastProjectileChunk(projectilesState.scratchSingleHostProjectile, 0, 1, captureMillis);
@@ -542,7 +537,7 @@ namespace EtgMultiplayer
                     projectilesState.birthGroupLedger.NotePrepareFailed(prepared.birthGroupKey, preparedId, Time.unscaledTime);
                 }
                 RestorePreparedDestroyedState(preparedId, projectile);
-                projectilesState.birthGroupPrepareFailures++;
+                projectilesState.captureLedger.RecordPrepareFailure();
                 return;
             }
             uint id;
@@ -665,13 +660,9 @@ namespace EtgMultiplayer
                 // never the pooled projectile or its mutable state.
                 ReturnHostNetworkProjectile(state);
                 int frame = Time.frameCount;
-                if (projectilesState.plainRemoveFrame != frame)
-                {
+                if (projectilesState.captureLedger.NeedsRemoveFlush(frame)) FlushPlainProjectileRemoves();
+                if (projectilesState.captureLedger.QueuePlainRemove(frame, id, projectilesState.scratchPlainRemoveIds))
                     FlushPlainProjectileRemoves();
-                    projectilesState.plainRemoveFrame = frame;
-                }
-                projectilesState.scratchPlainRemoveIds.Add(id);
-                if (projectilesState.scratchPlainRemoveIds.Count == 64) FlushPlainProjectileRemoves();
                 return;
             }
             // Preserve reliable order across plain / FX / plain runs.

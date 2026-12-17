@@ -775,8 +775,7 @@ namespace EtgMultiplayer
         private void ResetParticipantRun()
         {
             if (IsClient) return;
-            continuingHostCheckpoint = null;
-            hostContinuationPending = hostContinuationPrepared = false;
+            checkpointHandoff.ResetParticipantRun();
             participants.Clear();
             foreach (Peer peer in peers.Values)
             {

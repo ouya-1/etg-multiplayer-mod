@@ -64,9 +64,7 @@ namespace EtgMultiplayer
                 // authoritative amount (plan 6.4 rule 6).
                 int wireId = CoinWirePickupId(coin);
                 if (wireId < 0) return;
-                uint token = currencyState.nextCoinAnnounceToken++;
-                if (currencyState.nextCoinAnnounceToken == 0u || currencyState.nextCoinAnnounceToken >= PersonalCoinRules.SequenceMask)
-                    currencyState.nextCoinAnnounceToken = 1u;
+                uint token = currencyState.coinIncomeProgress.TakeAnnounceToken();
                 AnnouncedCoin announced = new AnnouncedCoin();
                 announced.pickup = coin;
                 announced.token = token;
@@ -79,8 +77,7 @@ namespace EtgMultiplayer
                 announced.nextAttemptAt = Time.unscaledTime + CoinAnnounceRetrySeconds;
                 announced.initialSendPending = true;
                 currencyState.announcedCoins[token] = announced;
-                if (currencyState.minUnadoptedCoinToken == 0u || CoinAnnounceRingRules.IsCoinTokenBefore(token, currencyState.minUnadoptedCoinToken))
-                    currencyState.minUnadoptedCoinToken = token;
+                currencyState.coinIncomeProgress.TrackUnadopted(token);
                 currencyState.pendingAnnounceSendQueue.Enqueue(token);
                 coin.PreventPickup = true;
                 return;
@@ -166,7 +163,7 @@ namespace EtgMultiplayer
             {
                 // Without a terminal record, a late datagram could revive the
                 // coin. Keep its native entity uncredited and retry on touch.
-                currencyState.coinTerminalCapacityHolds++;
+                currencyState.coinIncomeProgress.RecordCapacityHold();
                 currencyState.coinRegistration.RecordSourceMiss();
                 return;
             }
@@ -257,7 +254,7 @@ namespace EtgMultiplayer
                 // Capacity: the terminal memory refuses the record, so this
                 // replica must not exist either - the client asks for a baseline
                 // instead (plan 6.5: capacity -> baseline, never random eviction).
-                currencyState.coinTerminalCapacityHolds++;
+                currencyState.coinIncomeProgress.RecordCapacityHold();
                 RequestIncomeBaseline("terminal-capacity");
                 return;
             }
@@ -317,7 +314,7 @@ namespace EtgMultiplayer
             // retained. Otherwise a late spawn could recreate the removed copy.
             if (!currencyState.coinTerminals.InstallTerminal(coinId, terminalState, revision))
             {
-                currencyState.coinTerminalCapacityHolds++;
+                currencyState.coinIncomeProgress.RecordCapacityHold();
                 currencyState.InvalidatePair();
                 if (recoveryReadiness.GameplayAllowed)
                     recoveryReadiness.CancelInstall("coin-remove-incomplete");
@@ -552,13 +549,13 @@ namespace EtgMultiplayer
             int count = currencyState.coinSpawnResendIds.Count;
             if (count == 0) return;
             currencyState.coinSpawnResendIds.Sort();
-            int cursor = currencyState.coinSpawnResendIds.BinarySearch(currencyState.coinSpawnResendAfter);
+            int cursor = currencyState.coinSpawnResendIds.BinarySearch(currencyState.coinIncomeProgress.CoinSpawnResendAfter);
             cursor = cursor >= 0 ? cursor + 1 : ~cursor;
             int budget = Math.Min(count, CoinSpawnResendBudget);
             for (int index = 0; index < budget; index++)
             {
                 uint id = currencyState.coinSpawnResendIds[(cursor + index) % count];
-                currencyState.coinSpawnResendAfter = id;
+                currencyState.coinIncomeProgress.AdvanceSpawnResend(id);
                 WorldCoin coin = currencyState.worldCoins[id];
                 if (!currencyState.coinTerminals.IssueGroundedPose(id, ref coin.revision)) continue;
                 BroadcastWorldPacket(BuildCoinSpawn(coin));

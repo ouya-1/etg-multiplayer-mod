@@ -566,7 +566,7 @@ namespace EtgMultiplayer
             if (!workGovernor.TryConsumeCreate(FrameWorkGovernor.CreateClassProjectile, createStarted))
             {
                 workGovernor.NoteCreateDeferred(FrameWorkGovernor.CreateClassProjectile);
-                if (staged) projectilesState.birthGroupLastCreateDeferred = true;
+                if (staged) projectilesState.captureLedger.DeferCreation();
                 return false;
             }
             if (fromTerminalCache || !liveOwner) projectilesState.deadOwnerBulletSpawns++;
@@ -850,7 +850,7 @@ namespace EtgMultiplayer
                     AbandonPreparedHideState(state.id, state.projectile);
                     if (go != null) UnityEngine.Object.Destroy(go);
                     state.projectile = null;
-                    projectilesState.birthGroupPrepareFailures++;
+                    projectilesState.captureLedger.RecordPrepareFailure();
                     return false;
                 }
                 NetworkProjectile current;
@@ -1326,10 +1326,10 @@ namespace EtgMultiplayer
         {
             EtgMultiplayerPlugin inst = Instance;
             if (inst == null) return null;
-            return "tombstoneSkips=" + inst.projectilesState.projectileTombstoneSkips
+            return "tombstoneSkips=" + inst.projectilesState.captureLedger.TombstoneSkips
                 + ";createTombstoneSkips=" + inst.projectilesState.projectileCreateTombstoneSkips
                 + ";unknownRemovals=" + inst.projectilesState.projectileUnknownRemovals
-                + ";lateCreateAttempted=" + inst.projectilesState.projectileLateCreateAttempted
+                + ";lateCreateAttempted=" + inst.projectilesState.captureLedger.LateCreateAttempts
                 + ";lateCreateRecovered=" + inst.projectilesState.projectileLateCreateRecovered
                 + ";lateCreateExpired=" + inst.projectilesState.projectileLateCreateExpired
                 + ";lateCreatePending=" + inst.projectilesState.lateCreateProjectileIds.Count;

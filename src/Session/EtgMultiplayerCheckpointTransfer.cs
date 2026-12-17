@@ -494,7 +494,7 @@ namespace EtgMultiplayer
                     SendTo(BuildCheckpointPacket(CheckpointCancel, (byte)peer.assignedSlot, barrier.floor.epoch,
                         barrier.floor.generation, barrier.id, participantId, peer.processIdentity, null, 0), peer.handle);
             hostCheckpointBarrier = null;
-            pendingHostCheckpoint = null;
+            checkpointHandoff.DiscardPending();
             ReleaseClientCheckpoint();
         }
 
@@ -504,13 +504,13 @@ namespace EtgMultiplayer
             if (barrier == null) return;
             if (captured)
             {
-                try { pendingHostCheckpoint = AssembleHostCheckpoint(barrier); }
+                try { checkpointHandoff.StageCheckpoint(AssembleHostCheckpoint(barrier)); }
                 catch (Exception error)
                 {
                     captured = false;
                     SetHostCheckpointError("Cannot assemble checkpoint: " + error.Message);
                 }
-                if (captured) pendingHostCheckpoint.floor.cloneSlot = 0;
+                if (captured) checkpointHandoff.FinishCapture();
             }
             foreach (Peer peer in barrier.roster.Values)
                 SendTo(BuildCheckpointPacket(captured ? CheckpointRelease : CheckpointCancel,

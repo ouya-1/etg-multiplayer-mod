@@ -24,7 +24,7 @@ namespace EtgMultiplayer
             byte collectorSlot = packet[48];
             if (!branch.Equals(IncomeBranch()))
             {
-                currencyState.incomeStaleBranchRejects++;
+                currencyState.coinIncomeProgress.RecordStaleBranch();
                 return;
             }
             if (coinId == 0u)

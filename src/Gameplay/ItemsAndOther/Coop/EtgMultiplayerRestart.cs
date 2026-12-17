@@ -203,9 +203,7 @@ namespace EtgMultiplayer
 
         private void RetireSessionRecovery()
         {
-            continuingHostCheckpoint = null;
-            hostContinuationPending = hostContinuationPrepared = hostSelectingCharacter = false;
-            activeCheckpointNativeRestore = hostCheckpointNativeRestore = clientCheckpointNativeRestore = null;
+            checkpointHandoff.RetireSession();
             checkpointNativeRestores.Clear();
             ResetClientHostContinuation();
             clientRecoveryGate.DiscardJournal();

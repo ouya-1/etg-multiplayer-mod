@@ -122,9 +122,7 @@ namespace EtgMultiplayer
             lockedRunDifficultyRules = activeFloorDifficultyRules = rules;
             legacyContinuationDifficultyMigrated = migratedFromLegacy;
             hasLockedFloorDifficulty = false;
-            lobbyDifficulty = rules;
-            lobbyDifficulty.ActiveFloorPlayerCount = 0;
-            lobbyDifficultyKnown = true;
+            lobbyReadiness.ResumeRun(rules);
         }
 
         internal void ResetRunDifficultyState()

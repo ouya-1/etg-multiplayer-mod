@@ -243,7 +243,7 @@ namespace EtgMultiplayer
             }
             if (!currencyState.coinRegistration.TryRegisterGrounded(currencyState.coinTerminals, world.coinId))
             {
-                currencyState.coinTerminalCapacityHolds++;
+                currencyState.coinIncomeProgress.RecordCapacityHold();
                 SendWorldPacket(BuildCoinAdopt(token, 0u, 1u), connection.handle);
                 return;
             }
@@ -297,7 +297,7 @@ namespace EtgMultiplayer
                 }
                 if (revision != 0u || announced.adoptedCoinId != 0u) return;
                 currencyState.announcedCoins.Remove(token);
-                if (token == currencyState.minUnadoptedCoinToken) RecomputeMinUnadoptedCoinToken();
+                if (token == currencyState.coinIncomeProgress.MinUnadoptedCoinToken) RecomputeMinUnadoptedCoinToken();
                 if (announced.pickup != null)
                 {
                     int rejectedId = announced.pickup.GetInstanceID();
@@ -325,7 +325,7 @@ namespace EtgMultiplayer
             announced.adoptedCoinId = coinId;
             announced.adoptedRevision = revision;
             announced.initialSendPending = false;
-            if (wasUnadopted && token == currencyState.minUnadoptedCoinToken)
+            if (wasUnadopted && token == currencyState.coinIncomeProgress.MinUnadoptedCoinToken)
                 RecomputeMinUnadoptedCoinToken();
             TryWakeHeadOfLineAnnounce(token, Time.unscaledTime);
             if (!TryCompleteAdoptedCoin(token, announced))
@@ -411,16 +411,16 @@ namespace EtgMultiplayer
                 uint t = pair.Key;
                 if (min == 0u || CoinAnnounceRingRules.IsCoinTokenBefore(t, min)) min = t;
             }
-            currencyState.minUnadoptedCoinToken = min;
+            currencyState.coinIncomeProgress.FinishUnadoptedScan(min);
         }
 
         private void TryWakeHeadOfLineAnnounce(uint adoptedToken, float now)
         {
-            if (currencyState.minUnadoptedCoinToken == 0u) return;
-            if (!CoinAnnounceRingRules.IsCoinTokenBefore(currencyState.minUnadoptedCoinToken, adoptedToken)) return;
+            if (currencyState.coinIncomeProgress.MinUnadoptedCoinToken == 0u) return;
+            if (!CoinAnnounceRingRules.IsCoinTokenBefore(currencyState.coinIncomeProgress.MinUnadoptedCoinToken, adoptedToken)) return;
             if (currencyState.coinAnnounceCursor.IsWakeThrottled(now, CoinAnnounceWakeThrottleSeconds)) return;
             AnnouncedCoin head;
-            if (!currencyState.announcedCoins.TryGetValue(currencyState.minUnadoptedCoinToken, out head) || head.adoptedCoinId != 0u)
+            if (!currencyState.announcedCoins.TryGetValue(currencyState.coinIncomeProgress.MinUnadoptedCoinToken, out head) || head.adoptedCoinId != 0u)
             {
                 RecomputeMinUnadoptedCoinToken();
                 return;
@@ -455,7 +455,7 @@ namespace EtgMultiplayer
             if (currencyState.announcedCoins.Count == 0)
             {
                 if (currencyState.pendingAnnounceSendQueue.Count > 0) currencyState.pendingAnnounceSendQueue.Clear();
-                currencyState.minUnadoptedCoinToken = 0u;
+                currencyState.coinIncomeProgress.ClearUnadopted();
                 return;
             }
 
@@ -512,7 +512,7 @@ namespace EtgMultiplayer
                                 + " inactive=0 count=" + currencyState.coinAnnounceVanished);
                     }
                     currencyState.coinAnnounceDeadKeys.Add(token);
-                    if (token == currencyState.minUnadoptedCoinToken) minAffected = true;
+                    if (token == currencyState.coinIncomeProgress.MinUnadoptedCoinToken) minAffected = true;
                     continue;
                 }
 
@@ -535,7 +535,7 @@ namespace EtgMultiplayer
                                     + " inactive=1 count=" + currencyState.coinAnnounceVanished);
                         }
                         currencyState.coinAnnounceDeadKeys.Add(token);
-                        if (token == currencyState.minUnadoptedCoinToken) minAffected = true;
+                        if (token == currencyState.coinIncomeProgress.MinUnadoptedCoinToken) minAffected = true;
                     }
                     continue;
                 }
@@ -618,14 +618,14 @@ namespace EtgMultiplayer
             new StatsBytes { Single = at.y }.Put32(packet, 18);
             new StatsBytes { U64 = announced.sourceEventId }.Put64(packet, 22);
             new StatsBytes { U32 = announced.ordinal }.Put32(packet, 30);
-            uint minUnadopted = currencyState.minUnadoptedCoinToken;
+            uint minUnadopted = currencyState.coinIncomeProgress.MinUnadoptedCoinToken;
             if (!CoinAnnounceRingRules.IsValidCoinToken(minUnadopted))
             {
                 RecomputeMinUnadoptedCoinToken();
-                minUnadopted = currencyState.minUnadoptedCoinToken;
+                minUnadopted = currencyState.coinIncomeProgress.MinUnadoptedCoinToken;
             }
             if (!CoinAnnounceRingRules.IsValidCoinToken(minUnadopted))
-                minUnadopted = CoinAnnounceRingRules.IsValidCoinToken(currencyState.nextCoinAnnounceToken) ? currencyState.nextCoinAnnounceToken : announced.token;
+                minUnadopted = CoinAnnounceRingRules.IsValidCoinToken(currencyState.coinIncomeProgress.NextCoinAnnounceToken) ? currencyState.coinIncomeProgress.NextCoinAnnounceToken : announced.token;
             if (minUnadopted != announced.token && !CoinAnnounceRingRules.IsCoinTokenBefore(minUnadopted, announced.token))
                 minUnadopted = announced.token;
             new StatsBytes { U32 = minUnadopted }.Put32(packet, 34);

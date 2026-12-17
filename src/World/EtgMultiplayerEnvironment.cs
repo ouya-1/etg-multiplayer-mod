@@ -350,7 +350,7 @@ namespace EtgMultiplayer
         // MsgEnvironmentState datagram costs 5-6ms because it runs a native
         // Break()/flip with VFX and debris (measured: SLOW PACKET inner=0x7D
         // len=52 ms=5.40-5.97). Receive only queues; native replay runs in TickEnvironment.
-        private const int EnvironmentReplaysPerFrame = 0;
+        internal const int EnvironmentReplaysPerFrame = 0;
         private const int EnvironmentReplayDrainPerFrame = 2;
         // The host applies a client's damage request through the same native
         // break path (5-8ms with VFX and debris: RECV-SLOW samples of
@@ -907,7 +907,7 @@ namespace EtgMultiplayer
                 if (environmentState.chestKeyEscrows.Count != 0) CancelUnsentChestKeys(Time.unscaledTime);
                 return;
             }
-            environmentState.environmentReplaysThisFrame = 1;
+            environmentState.replayQueue.BeginEnvironmentTick();
             TickRatMaze(dt);
             TickRatBossRooms(dt);
             TickRatTrapdoors(dt);
@@ -1133,8 +1133,7 @@ namespace EtgMultiplayer
             // replays are part of the world generation too; a request admitted
             // before a floor change must not be applied to the next floor.
             environmentState.pendingHostEnvironmentRequests.Clear();
-            environmentState.pendingHostEnvironmentCount = 0;
-            environmentState.pendingHostEnvironmentCursor = 0;
+            environmentState.replayQueue.ClearHostQueue();
             // P2-1 (H1): the per-connection dedup ledger must share the queue's lifecycle.
             // Clearing the pending queue but not the ledger left every txn already Admitted
             // on the old floor "known" forever, so a fresh request that reused the txn number
@@ -1220,16 +1219,13 @@ namespace EtgMultiplayer
                 environmentState.environmentKindNextRebuildAt[i] = 0f;
             }
             Array.Clear(environmentState.terminalPeers, 0, environmentState.terminalPeers.Length);
-            environmentState.terminalAudience = 0;
+            environmentState.replayQueue.ClearTerminalAudience();
             environmentState.environmentStates.Clear();
             environmentState.pendingEnvironmentStates.Clear();
             ClearTrapLookupCaches();
             ClearExtraTrapLookupCaches();
             environmentState.pendingTableFlips.Clear();
-            environmentState.replayingTableFlip = false;
-            environmentState.playerTableFlipSource = null;
-            environmentState.replayingEnvironment = false;
-            environmentState.replayingChestFuse = false;
+            environmentState.replayQueue.ClearFloorReplay();
             environmentState.mineCartSwitchRequestAt.Clear();
             environmentState.flamePipeRequestAt.Clear();
             environmentState.alarmMushroomRequestAt.Clear();

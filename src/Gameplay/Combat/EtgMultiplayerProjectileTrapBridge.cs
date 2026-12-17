@@ -102,8 +102,7 @@ namespace EtgMultiplayer
             EtgMultiplayerPlugin plugin = Instance;
             __state = plugin != null && plugin.sessionStarted && (plugin.hosting || plugin.IsClient);
             if (!__state) return;
-            plugin.projectilesState.trapModuleShotDepth++;
-            plugin.projectilesState.trapModuleShotFrame = Time.frameCount;
+            plugin.projectilesState.captureLedger.BeginTrapShot();
         }
 
         public static void ProjectileTrapFirePostfix(bool __state)
@@ -121,7 +120,7 @@ namespace EtgMultiplayer
                 EtgMultiplayerPlugin plugin = Instance;
                 if (plugin != null)
                 {
-                    plugin.projectilesState.trapModuleShotDepth = 0;
+                    plugin.projectilesState.captureLedger.EndTrapShot();
                     plugin.projectilesState.trapModuleShotSpawns.Clear();
                     plugin.projectilesState.trapModuleShotPrefabs.Clear();
                     plugin.projectilesState.trapModuleShotHashes.Clear();
@@ -134,7 +133,7 @@ namespace EtgMultiplayer
         public static void SpawnProjectileCapturePostfix(GameObject __0, GameObject __result)
         {
             EtgMultiplayerPlugin plugin = Instance;
-            if (plugin == null || plugin.projectilesState.trapModuleShotDepth == 0) return;
+            if (plugin == null || !plugin.projectilesState.captureLedger.TrapShotOpen) return;
             plugin.NoteProjectileTrapModuleSpawn(__0, __result);
         }
 
@@ -142,9 +141,9 @@ namespace EtgMultiplayer
         {
             if (created == null || prefab == null) return;
             // 陈旧上下文（只在置位那一帧内有效）：清掉，避免影响后续无关 spawn。
-            if (projectilesState.trapModuleShotDepth <= 0 || Time.frameCount != projectilesState.trapModuleShotFrame)
+            if (projectilesState.captureLedger.TrapShotStale)
             {
-                projectilesState.trapModuleShotDepth = 0;
+                projectilesState.captureLedger.EndTrapShot();
                 projectilesState.trapModuleShotSpawns.Clear();
                 projectilesState.trapModuleShotPrefabs.Clear();
                 projectilesState.trapModuleShotHashes.Clear();
@@ -190,7 +189,7 @@ namespace EtgMultiplayer
         {
             if (!sessionStarted || !hosting || IsClient)
             {
-                projectilesState.trapModuleShotDepth = 0;
+                projectilesState.captureLedger.EndTrapShot();
                 projectilesState.trapModuleShotSpawns.Clear();
                 projectilesState.trapModuleShotPrefabs.Clear();
                 projectilesState.trapModuleShotHashes.Clear();
@@ -212,7 +211,7 @@ namespace EtgMultiplayer
                 RegisterHostProjectile(projectile, TrapOwnerFamily, 0,
                     (ushort)hash, (byte)(hash >> 16), (byte)(hash >> 24));
             }
-            projectilesState.trapModuleShotDepth = 0;
+            projectilesState.captureLedger.EndTrapShot();
             projectilesState.trapModuleShotSpawns.Clear();
             projectilesState.trapModuleShotPrefabs.Clear();
             projectilesState.trapModuleShotHashes.Clear();
@@ -292,9 +291,9 @@ namespace EtgMultiplayer
         // 返回 true 表示这一拍真的重扫过（调用方据此决定要不要再查一次）。
         private bool EnsureTrapBulletIndex()
         {
-            if (Time.unscaledTime < projectilesState.trapBulletIndexNextScanAt) return false;
+            if (projectilesState.captureLedger.TrapIndexCoolingDown) return false;
             if (!EnvironmentScanAllowed()) return false;
-            projectilesState.trapBulletIndexNextScanAt = Time.unscaledTime + TrapBulletIndexCooldownSeconds;
+            projectilesState.captureLedger.BeginTrapIndexScan(TrapBulletIndexCooldownSeconds);
             projectilesState.trapBulletIndexScans++;
             projectilesState.trapBulletTemplates.Clear();
             projectilesState.trapBulletKinds.Clear();
@@ -331,7 +330,7 @@ namespace EtgMultiplayer
                     for (int i = 0; i < charges.Count; i++)
                         if (charges[i] != null) AddTrapModuleBullet(charges[i].Projectile);
             }
-            projectilesState.trapBulletIndexEntries = projectilesState.trapBulletTemplates.Count;
+            projectilesState.captureLedger.FinishTrapIndexScan(projectilesState.trapBulletTemplates);
             return true;
         }
 
@@ -361,13 +360,13 @@ namespace EtgMultiplayer
             float last;
             if (projectilesState.trapAuthorityLogLast.TryGetValue(channel, out last) && Time.unscaledTime - last < 1f)
             {
-                projectilesState.trapAuthorityLogSuppressed++;
+                projectilesState.captureLedger.SuppressTrapLog();
                 return;
             }
             projectilesState.trapAuthorityLogLast[channel] = Time.unscaledTime;
             LogBoth("[env-vis trap] " + message
-                + (projectilesState.trapAuthorityLogSuppressed > 0 ? " (+" + projectilesState.trapAuthorityLogSuppressed + " suppressed)" : ""));
-            projectilesState.trapAuthorityLogSuppressed = 0;
+                + (projectilesState.captureLedger.SuppressedLogs > 0 ? " (+" + projectilesState.captureLedger.SuppressedLogs + " suppressed)" : ""));
+            projectilesState.captureLedger.ClearSuppressedLogs();
         }
 
         // 每 ~2s 一行汇总：主机开火数 / 本端抑制数 / 本端重放数 / 索引规模与命中率。
@@ -391,7 +390,7 @@ namespace EtgMultiplayer
             LogBoth("[env-vis trap] tag=" + EnvVisTag() + " role=" + (IsClient ? "client" : "host")
                 + " hostShots=" + projectilesState.hostTrapShots + " suppress=" + projectilesState.clientTrapSuppressed
                 + " replicaTotal=" + projectilesState.clientTrapReplicas + " skip=" + projectilesState.clientTrapSuppressSkipped
-                + " replicas=" + replicas + " index=" + projectilesState.trapBulletIndexEntries
+                + " replicas=" + replicas + " index=" + projectilesState.captureLedger.TrapIndexEntries
                 + " scans=" + projectilesState.trapBulletIndexScans + " misses=" + projectilesState.trapBulletIndexMisses
                 + " moduleShots=" + projectilesState.hostTrapModuleShots + " moduleReplicas=" + projectilesState.clientTrapModuleReplicas
                 + " authority=" + (Time.unscaledTime - projectilesState.trapAuthoritySeenAt <= TrapAuthorityWindowSeconds ? 1 : 0));

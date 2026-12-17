@@ -2271,7 +2271,7 @@ namespace EtgMultiplayer
                     if (missingEnemyIds.Count >= MaxMissingEnemyIds)
                     {
                         missingEnemyIds.Clear();
-                        enemyMissingClears++;
+                        enemyReplicaRecovery.RecordMissingClear();
                     }
                     if (stored)
                     {
@@ -2820,7 +2820,7 @@ namespace EtgMultiplayer
             // a new floor's ids start over, so keeping the filter would reject
             // legitimate new spawns.  F5: the exact dead-id ledger is floor
             // scoped the same way.
-            evictedEnemyTombstoneCount = 0;
+            enemyReplicaRecovery.ResetFloorEvictions();
             exactDeadEnemyIds.Clear();
             deadEnemyGuids.Clear();
             silentRetiredEnemyIds.Clear();
@@ -2854,7 +2854,7 @@ namespace EtgMultiplayer
             // P5-5：LotJ 的 present/镜像/上报重发环同样是楼层级（原生 `Dungeon.CurseReaperActive`
             // 也是每个新 `Dungeon` 实例的字段，见 `decompiled/DungeonAutoLoader.cs:7-10`）。
             ResetLordOfTheJammedState("floor or session reset");
-            enemyRecoveryTimer = 0f;
+            enemyReplicaRecovery.ResetRecovery();
             ClearPendingEnemyHits();
             ClearDeferredHostHits();
             nextEnemyId = 0;

@@ -14,22 +14,20 @@ namespace EtgMultiplayer
             GoopDefinition def = manager.goopDefinition;
             if (def == null) return;
             ushort index = plugin.GoopDefinitionIndexFor(def);
-            if (index == 0xFFFF) { plugin.goopState.goopDefinitionOverflow++; return; }
+            if (index == 0xFFFF) { plugin.goopState.Capture.RecordDefinitionOverflow(); return; }
             plugin.goopState.goopStamps++;
             bool electric = op == GoopWire.OpElectrifyCircle || op == GoopWire.OpElectrifyLine;
-            GoopOp record = electric && plugin.goopState.goopPublishingFlood != null ? plugin.goopState.goopPublishingFlood : new GoopOp();
-            if (electric) plugin.goopState.goopPublishingFlood = null;
+            GoopOp record = plugin.goopState.Capture.TakePublication(electric);
             record.op = op;
             record.definitionIndex = index;
-            record.opId = plugin.goopState.nextGoopOpId++;
-            if (plugin.goopState.nextGoopOpId == 0UL) plugin.goopState.nextGoopOpId = 1UL;
+            record.opId = plugin.goopState.Capture.AllocateOpId();
             record.tick = plugin.goopHostTick;
             record.recordedAt = BraveTime.ScaledTimeSinceStartup;
             record.lifespanSeconds = IsGoopTransformKind(op)
                 ? GoopTransformLifespanSeconds(op, def)
                 : (op != GoopWire.OpRemoveCircle && def.usesLifespan
                     ? def.lifespan + def.fadePeriod : float.MaxValue);
-            if (op <= GoopWire.OpRect && plugin.goopState.goopPrimitiveBurnRefresh)
+            if (op <= GoopWire.OpRect && plugin.goopState.Capture.PrimitiveBurnRefresh)
                 record.burnRefreshSeconds = GoopTransformLifespanSeconds(GoopWire.OpIgniteCell, def);
             if (sourceCause == 0) plugin.goopState.goopSourceCauseZeroCaptured++;
             record.sourceCauseId = GoopWire.EncodeSourceCause(sourceCause);
@@ -62,14 +60,14 @@ namespace EtgMultiplayer
             record.references = 1;
             // Never evict an unsent head to admit a new op. The journal
             // cursor tracks live work; snapshot-only gaps belong to each peer.
-            if (plugin.goopState.goopDeferredLiveFrom == 0)
+            if (plugin.goopState.Capture.DeferredLiveFrom == 0)
             {
                 if (plugin.goopState.goopBatch.Count < GoopLiveLimit)
                 {
                     record.references++;
                     plugin.goopState.goopBatch.Add(record);
                 }
-                else plugin.goopState.goopDeferredLiveFrom = record.opId;
+                else plugin.goopState.Capture.DeferLive(record.opId);
             }
             plugin.goopState.goopJournal.Add(record);
             // A static force-clear can change any manager, including one whose
@@ -78,7 +76,7 @@ namespace EtgMultiplayer
             {
                 unchecked { plugin.goopState.goopGlobalClearWatermark++; }
             }
-            else if (plugin.goopState.goopCutCollecting && manager != null)
+            else if (plugin.goopState.Capture.CutCollecting && manager != null)
                 plugin.NoteGoopCutManagerMutation(manager);
             int effectiveJournalCap = plugin.goopCutStage != GoopCutStageIdle
                 ? GoopJournalCapacity * 2 : GoopJournalCapacity;
@@ -87,10 +85,10 @@ namespace EtgMultiplayer
                 int trim = plugin.goopState.goopJournal.Count - effectiveJournalCap;
                 for (int i = 0; i < trim; i++) plugin.goopState.goopJournal[i].Release(plugin.goopState.goopFreeCells);
                 plugin.goopState.goopJournal.RemoveRange(0, trim);
-                plugin.goopState.goopExpiredReplayRejects += trim;
+                plugin.goopState.Capture.RejectExpired(trim);
             }
             // Batch everything the same frame produced into one datagram.
-            if (plugin.goopState.goopFlushAt < 0f) plugin.goopState.goopFlushAt = Time.unscaledTime;
+            if (plugin.goopState.Capture.FlushAt < 0f) plugin.goopState.Capture.ScheduleFlush(Time.unscaledTime);
         }
 
         // Ignition and a subsequent native burning-oil refresh have independent timers.
@@ -108,14 +106,13 @@ namespace EtgMultiplayer
                 GoopDefinition definition = manager.goopDefinition;
                 if (definition == null) { plugin.goopState.goopCellNoDefinition++; return; }
                 index = plugin.GoopDefinitionIndexFor(definition);
-                if (index == 0xFFFF) { plugin.goopState.goopDefinitionOverflow++; return; }
+                if (index == 0xFFFF) { plugin.goopState.Capture.RecordDefinitionOverflow(); return; }
             }
             GoopOp record = plugin.goopState.goopFreeCells.Count == 0 ? new GoopOp() : plugin.goopState.goopFreeCells.Pop();
             record.burnRefreshSeconds = 0f;
             record.op = op;
             record.definitionIndex = index;
-            record.opId = plugin.goopState.nextGoopOpId++;
-            if (plugin.goopState.nextGoopOpId == 0UL) plugin.goopState.nextGoopOpId = 1UL;
+            record.opId = plugin.goopState.Capture.AllocateOpId();
             record.tick = plugin.goopHostTick;
             record.recordedAt = BraveTime.ScaledTimeSinceStartup;
             record.lifespanSeconds = op == GoopWire.OpIgniteCell && manager != null
@@ -141,9 +138,9 @@ namespace EtgMultiplayer
         private void PrepareGoopLiveBatch()
         {
             ulong common = ulong.MaxValue;
-            ulong first = goopState.goopDeferredLiveFrom == 0 ? 0UL : goopState.goopJournal[0].opId;
-            ulong lostThrough = first > goopState.goopDeferredLiveFrom ? first - 1UL : 0UL;
-            goopState.goopLiveDebtPending = false;
+            ulong first = goopState.Capture.DeferredLiveFrom == 0 ? 0UL : goopState.goopJournal[0].opId;
+            ulong lostThrough = first > goopState.Capture.DeferredLiveFrom ? first - 1UL : 0UL;
+            goopState.Capture.ClearLiveDebt();
             foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
             {
                 Peer peer = pair.Value;
@@ -157,7 +154,7 @@ namespace EtgMultiplayer
                 if (state.debtThrough == 0) continue;
                 // Retry even on an otherwise quiet floor after refusal, expiry
                 // or a cut which was pinned too early to cover the whole gap.
-                goopState.goopLiveDebtPending = true;
+                goopState.Capture.NoteLiveDebt();
                 if (goopNativeAdapterReady && goopCutStage == GoopCutStageIdle
                     && (!goopState.goopHostRequests[slot].hasBaseline || !goopState.goopHostRequests[slot].freshCut)
                     && Time.unscaledTime - goopBaselineServedAt >= GoopBaselineServedWindowSeconds
@@ -166,24 +163,24 @@ namespace EtgMultiplayer
                         GoopWire.RequestWantBaseline, true, true, false, false);
             }
             if (common == ulong.MaxValue) common = 0;
-            while (goopState.goopBatchSent < goopState.goopBatch.Count && goopState.goopBatch[goopState.goopBatchSent].opId <= common)
+            while (goopState.Capture.BatchSent < goopState.goopBatch.Count && goopState.goopBatch[goopState.Capture.BatchSent].opId <= common)
             {
-                goopState.goopBatch[goopState.goopBatchSent].Release(goopState.goopFreeCells);
-                goopState.goopBatch[goopState.goopBatchSent++] = null;
+                goopState.goopBatch[goopState.Capture.BatchSent].Release(goopState.goopFreeCells);
+                goopState.goopBatch[goopState.Capture.RetireBatchHead()] = null;
             }
-            if (goopState.goopDeferredLiveFrom == 0) return;
-            goopState.goopDeferredLiveFrom = Math.Max(first, Math.Max(goopState.goopDeferredLiveFrom, common + 1UL));
-            if (goopState.goopDeferredLiveFrom < goopState.nextGoopOpId) goopState.goopFlushAt = Time.unscaledTime;
+            if (goopState.Capture.DeferredLiveFrom == 0) return;
+            goopState.Capture.RebaseDeferredLive(first, common);
+            if (goopState.Capture.DeferredLiveFrom < goopState.nextGoopOpId) goopState.Capture.ScheduleFlush(Time.unscaledTime);
             // Refill from the exact uncovered suffix. Stop at the hard bound,
             // even if the cut journal temporarily holds twice its normal size.
-            while (goopState.goopDeferredLiveFrom < goopState.nextGoopOpId && goopState.goopBatch.Count < GoopLiveLimit)
+            while (goopState.Capture.DeferredLiveFrom < goopState.nextGoopOpId && goopState.goopBatch.Count < GoopLiveLimit)
             {
-                GoopOp record = goopState.goopJournal[(int)(goopState.goopDeferredLiveFrom - first)];
+                GoopOp record = goopState.goopJournal[(int)(goopState.Capture.DeferredLiveFrom - first)];
                 record.references++;
                 goopState.goopBatch.Add(record);
-                goopState.goopDeferredLiveFrom++;
+                goopState.Capture.AdvanceDeferredLive();
             }
-            if (goopState.goopDeferredLiveFrom >= goopState.nextGoopOpId) goopState.goopDeferredLiveFrom = 0;
+            if (goopState.Capture.DeferredLiveFrom >= goopState.nextGoopOpId) goopState.Capture.ClearDeferredLive();
         }
 
         private int GoopLiveBudget(int pending)
@@ -200,7 +197,7 @@ namespace EtgMultiplayer
         // schedule more than four 14-record datagrams in a frame.
         private void TickGoop()
         {
-            goopState.goopSelfTestFrame++;
+            goopState.Capture.AdvanceSelfTest();
             // #256: flush the bounded request-log ring outside the receive pump.
             FlushGoopPendingLogLines();
             CheckGoopRepairResidual();
@@ -211,17 +208,17 @@ namespace EtgMultiplayer
             if (hosting && sessionStarted)
             {
                 TickGoopWatermark();
-                if (goopState.goopBatch.Count != 0 || goopState.goopDeferredLiveFrom != 0 || goopState.goopLiveDebtPending) PrepareGoopLiveBatch();
+                if (goopState.goopBatch.Count != 0 || goopState.Capture.DeferredLiveFrom != 0 || goopState.Capture.LiveDebtPending) PrepareGoopLiveBatch();
             }
-            bool flushDue = goopState.goopFlushAt >= 0f && Time.unscaledTime >= goopState.goopFlushAt;
+            bool flushDue = goopState.Capture.FlushAt >= 0f && Time.unscaledTime >= goopState.Capture.FlushAt;
             // A paced flush continues on the frames after it started: the batch's ids are already in
             // the journal (GoopRecord), so the rest of the burst is replayable while it is still going
             // out, and the receivers see a bounded number of op datagrams per frame instead of the
             // whole burst in one.
-            if (goopState.goopBatchSent > 0) flushDue = true;
+            if (goopState.Capture.BatchSent > 0) flushDue = true;
             if (!flushDue) return;
-            goopState.goopFlushAt = -1f;
-            if (goopState.goopBatch.Count == 0) { goopState.goopBatchSent = 0; return; }
+            goopState.Capture.ConsumeFlush();
+            if (goopState.goopBatch.Count == 0) { goopState.Capture.RestartBatch(); return; }
             if (hosting && sessionStarted)
             {
                 // Plan 7.3 by construction: a burst bigger than the journal cannot be followed by
@@ -231,12 +228,11 @@ namespace EtgMultiplayer
                 // of them while asking nothing further.  The real cells are therefore offered
                 // without waiting to be asked, throttled so a goop-heavy stretch cannot turn into a
                 // baseline storm.
-                int pendingOps = goopState.goopBatch.Count - goopState.goopBatchSent;
+                int pendingOps = goopState.goopBatch.Count - goopState.Capture.BatchSent;
                 if (pendingOps > GoopJournalCapacity
-                    && Time.unscaledTime - goopState.goopBaselineProactiveAt >= GoopBaselineProactiveSeconds)
+                    && Time.unscaledTime - goopState.Capture.BaselineProactiveAt >= GoopBaselineProactiveSeconds)
                 {
-                    goopState.goopBaselineProactiveAt = Time.unscaledTime;
-                    goopState.goopBaselineProactiveOffers++;
+                    goopState.Capture.OfferBaseline(Time.unscaledTime);
                     LogBoth("Goop backlog of " + pendingOps + " ops exceeds the journal ("
                         + GoopJournalCapacity + "): offering the real cells to every peer");
                     QueueGoopProactiveCutOffer();
@@ -249,36 +245,36 @@ namespace EtgMultiplayer
                 // `recv` grew by 13k) and differing from the host by the same 192 cells afterwards.
                 int datagrams = 0;
                 int budget = GoopLiveBudget(pendingOps);
-                while (goopState.goopBatchSent < goopState.goopBatch.Count && datagrams < budget)
+                while (goopState.Capture.BatchSent < goopState.goopBatch.Count && datagrams < budget)
                 {
-                    int count = Math.Min(GoopWire.MaxOpsPerMessage, goopState.goopBatch.Count - goopState.goopBatchSent);
-                    goopState.goopSequence++;
+                    int count = Math.Min(GoopWire.MaxOpsPerMessage, goopState.goopBatch.Count - goopState.Capture.BatchSent);
+                    goopState.Capture.AdvanceSequence();
                     // Broadcast wraps the inner packet synchronously. Replay
                     // packets may outlive this call and never use this cache.
                     bool needsCut;
-                    byte[] packet = BuildGoopOps(goopState.goopBatch, goopState.goopBatchSent, count, goopState.goopSequence, false,
+                    byte[] packet = BuildGoopOps(goopState.goopBatch, goopState.Capture.BatchSent, count, goopState.Capture.Sequence, false,
                         out needsCut, null, goopState.goopLiveBuffers);
                     if (packet != null) BroadcastWorldPacket(packet);
-                    for (int index = goopState.goopBatchSent; index < goopState.goopBatchSent + count; index++)
+                    for (int index = goopState.Capture.BatchSent; index < goopState.Capture.BatchSent + count; index++)
                     {
                         goopState.goopBatch[index].Release(goopState.goopFreeCells);
                         goopState.goopBatch[index] = null;
                     }
-                    goopState.goopBatchSent += count;
+                    goopState.Capture.RecordBatchSent(count);
                     datagrams++;
                 }
-                if (goopState.goopBatchSent > 0 && goopState.goopBatchSent < goopState.goopBatch.Count) goopState.goopLiveFlushPaced++;
+                if (goopState.Capture.BatchSent > 0 && goopState.Capture.BatchSent < goopState.goopBatch.Count) goopState.goopLiveFlushPaced++;
             }
-            if (goopState.goopBatchSent >= goopState.goopBatch.Count)
+            if (goopState.Capture.BatchSent >= goopState.goopBatch.Count)
             {
                 goopState.goopBatch.Clear();
-                goopState.goopBatchSent = 0;
+                goopState.Capture.RestartBatch();
             }
-            else if (goopState.goopBatchSent >= GoopJournalCapacity && goopState.goopBatchSent >= goopState.goopBatch.Count / 2)
+            else if (goopState.Capture.BatchSent >= GoopJournalCapacity && goopState.Capture.BatchSent >= goopState.goopBatch.Count / 2)
             {
-                goopState.goopBatch.RemoveRange(0, goopState.goopBatchSent);
-                goopState.goopBatchSent = 0;
-                goopState.goopFlushAt = Time.unscaledTime;
+                goopState.goopBatch.RemoveRange(0, goopState.Capture.BatchSent);
+                goopState.Capture.RestartBatch();
+                goopState.Capture.ScheduleFlush(Time.unscaledTime);
             }
         }
 
