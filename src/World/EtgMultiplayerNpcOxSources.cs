@@ -29,13 +29,24 @@ namespace EtgMultiplayer
             public uint LastReport;
         }
 
-        private sealed class NpcOxSourcesTailState
+        private sealed class NpcOxSourcesTailState : NpcOxSnapshotRecoveryCore.IDropSlots
         {
             internal readonly Dictionary<Guid, NpcOxOwner> npcOxOwners = new Dictionary<Guid, NpcOxOwner>();
             internal PickupObject npcOxArmDrop, npcOxBalloonDrop;
             internal BalloonAttachmentDoer npcOxCarrierBalloon;
             internal AIActor npcOxShownCarrier;
             internal bool npcOxAllocating;
+
+            bool NpcOxSnapshotRecoveryCore.IDropSlots.IsDestroyed(byte bit)
+            {
+                PickupObject drop = bit == 1 ? npcOxArmDrop : npcOxBalloonDrop;
+                return !(ReferenceEquals(drop, null) || drop != null);
+            }
+
+            void NpcOxSnapshotRecoveryCore.IDropSlots.Clear(byte bit)
+            {
+                if (bit == 1) npcOxArmDrop = null; else npcOxBalloonDrop = null;
+            }
         }
 
         private readonly NpcOxSourcesTailState npcOxSourcesTail = new NpcOxSourcesTailState();
@@ -425,6 +436,28 @@ namespace EtgMultiplayer
             npcOxSourcesTail.npcOxArmDrop = npcOxSourcesTail.npcOxBalloonDrop = null; npcOxSourcesTail.npcOxShownCarrier = null;
             if (npcOxSourcesTail.npcOxCarrierBalloon != null) UnityEngine.Object.Destroy(npcOxSourcesTail.npcOxCarrierBalloon.gameObject);
             npcOxSourcesTail.npcOxCarrierBalloon = null;
+        }
+
+        internal void ApplyNpcOxSnapshotProgress(byte stage, byte flags)
+        {
+            ApplyNpcOxPersonalProgress(stage, flags);
+            RetireNpcOxTakenSources();
+        }
+
+        internal void PersistNpcOxSnapshot()
+        {
+            PersistClientRecovery();
+        }
+
+        internal bool PublishNpcOxReport(NpcOxProgress progress)
+        {
+            if (IsClient)
+            {
+                SendWorldPacket(NpcOxSourceWire.Write(progress, NpcOxSourceWire.Report, ProtocolRevision), manualPeer);
+                return false;
+            }
+            AcceptNpcOxReport(participantId, connectionProcessId, progress);
+            return true;
         }
     }
 }

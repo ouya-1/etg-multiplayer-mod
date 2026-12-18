@@ -26,7 +26,7 @@ $edges = @(
     Extract $mastery '(?m)^        private readonly HiddenFloorEntryDwell hiddenFloorEntryDwell = [^;]+;'
     Member $achievements ClearMasteryTemplates
     Member (Read-Unit MasteryWorldReset) ClearMasteryGunslingCaches
-    Member (Read-Unit MasteryCombatReset) ClearMasteryBlinkIterators
+    Extract (Read-Unit BulletClearTargetScopes) '(?m)^        private static readonly HashSet<object> ownedClientBlinkIterators = [^;]+;'
     Extract $achievements '(?m)^        private readonly MasteryItemCreditLedger masteryItemCredits = new MasteryItemCreditLedger\(\);'
     Member $entries TickHiddenFloorForLivingRemotes
     (Extract $entries '(?ms)^        private void TickRemoteHiddenFloorEntries\(.*?(?=^            for \(int i = 0; i < hiddenFloorCache\.HellDragZones\.Length)') + '        }'
@@ -38,12 +38,14 @@ $gates = @(
     Member $rules ShouldTriggerRemotePitEntry
 ) -join [Environment]::NewLine
 $code = @"
+$(Read-Unit MagazineRackReplayFloorCore)
+$(Read-Unit MasteryCombatReset)
+namespace EtgMultiplayer {
 using System;
 using System.Collections.Generic;
 using CrestDoorController = EtgMultiplayer.Stage25Dwell.Entry;
 using SecretFloorInteractableController = EtgMultiplayer.Stage25Dwell.Entry;
 using SellCellController = EtgMultiplayer.Stage25Dwell.Entry;
-namespace EtgMultiplayer {
 public sealed class Stage25Dwell {
     static class MasteryHiddenFloorRules {
 $gates
@@ -58,8 +60,7 @@ $edges
     object hostCheckpointBarrier;
     bool sessionStarted=true;
     readonly HashSet<int> bossFlawlessRooms=new HashSet<int>(), bossFlawlessEligibilityByRoom=new HashSet<int>(),
-        masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>(),
-        ownedClientBlinkIterators=new HashSet<int>();
+        masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>();
     int CreditCount(string field) {
         return ((HashSet<int>)typeof(MasteryItemCreditLedger).GetField(field,
             System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(masteryItemCredits)).Count;
@@ -217,14 +218,14 @@ $edges
         }
         Stage25Dwell reset=Setup(0,false);reset.Prime();reset.hiddenFloorWitness.MarkTransitionTriggered();
         Check(reset.masteryItemCredits.TryCreditMastery(2),"seed mastery credit");
-        reset.masteryItemCredits.RecordForgeCredit(3);reset.ownedClientBlinkIterators.Add(1);
+        reset.masteryItemCredits.RecordForgeCredit(3);ownedClientBlinkIterators.Add(reset);
         reset.hiddenFloorWitness.ObserveLivingRemote();reset.hiddenFloorCache.trace=12;reset.ClearMasteryTemplates();
         Check(reset.Empty()&&!reset.hiddenFloorWitness.TransitionTriggered&&reset.HadLivingRemote
             &&reset.hiddenFloorCache.trace==12,"template reset clears timers and latch only");
         Check(!reset.masteryItemCredits.TryCreditMastery(2)&&reset.masteryItemCredits.HasForgeCredit(3),
             "template cleanup leaves both floor ledgers intact");
         reset.Prime();reset.hiddenFloorWitness.MarkTransitionTriggered();reset.ClearMasteryAndHiddenFloorState();
-        Check(reset.ownedClientBlinkIterators.Count==0&&reset.CreditCount("localMasteryCreditedFloors")==0
+        Check(ownedClientBlinkIterators.Count==0&&reset.CreditCount("localMasteryCreditedFloors")==0
             &&reset.CreditCount("localForgeClearCreditedFloors")==0,"full reset clears blink and both credit sets");
         Check(reset.Empty()&&!reset.hiddenFloorWitness.TransitionTriggered&&!reset.HadLivingRemote
             &&reset.hiddenFloorCache.trace==0&&reset.sleepingGunslingCache==null&&reset.sleepingGunslingCacheDungeon==null

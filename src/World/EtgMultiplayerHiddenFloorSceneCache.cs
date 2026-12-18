@@ -113,21 +113,4 @@ namespace EtgMultiplayer
             internal static readonly T[] Items = new T[0];
         }
     }
-
-    public partial class EtgMultiplayerPlugin
-    {
-        private static bool EnsureHiddenFloorSceneCache(Dungeon dungeon)
-        {
-            EtgMultiplayerPlugin plugin = Instance;
-            int floor = plugin == null ? 0 : plugin.IsClient ? plugin.myFloor : plugin.hostFloorCounter;
-            return HiddenFloorSceneCache.Shared.RefreshIfNeeded(dungeon, floor, Time.unscaledTime, false);
-        }
-
-        private static T[] HiddenFloorCandidates<T>() where T : Component
-        {
-            Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
-            return EnsureHiddenFloorSceneCache(dungeon)
-                ? HiddenFloorSceneCache.Shared.Candidates<T>() : HiddenFloorSceneCache.Empty<T>.Items;
-        }
-    }
 }

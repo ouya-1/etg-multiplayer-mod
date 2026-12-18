@@ -21,14 +21,15 @@ public static class W1003Audit
     const string Pending = "clientHotJoinWarpPending", Floor = "clientHotJoinWarpFloor";
     static readonly CSharpParseOptions Options = new CSharpParseOptions(LanguageVersion.CSharp5);
     static readonly Dictionary<string,MethodDeclarationSyntax> methods = new Dictionary<string,MethodDeclarationSyntax>();
-    static ClassDeclarationSyntax core;
+    static ClassDeclarationSyntax core, ghostFlag;
     static FieldDeclarationSyntax owner;
     static readonly List<string> enums = new List<string>();
     static string Flat(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t => t.Text)); }
     static void Need(bool ok, string why) { if (!ok) throw new Exception(why); }
     static bool IsCore(TypeDeclarationSyntax t, string file) {
-        var parent = t == null ? null : t.Parent as ClassDeclarationSyntax;
-        return file == CorePath && parent != null && parent.Identifier.ValueText == Plugin && t.Identifier.ValueText == Core;
+        var parent = t == null ? null : t.Parent as NamespaceDeclarationSyntax;
+        return file == CorePath && parent != null && parent.Parent is CompilationUnitSyntax
+            && parent.Name.ToString() == "EtgMultiplayer" && t.Identifier.ValueText == Core;
     }
     public static void Scan(string file, string text) {
         var tree = CSharpSyntaxTree.ParseText(text, Options, file);
@@ -59,19 +60,22 @@ public static class W1003Audit
         }
         foreach (var c in root.DescendantNodes().OfType<ClassDeclarationSyntax>()) {
             if (c.Identifier.ValueText == Core) {
-                Need(core == null && IsCore(c, file) && c.Modifiers.ToString() == "private sealed", "duplicate or misplaced core");
+                Need(core == null && IsCore(c, file) && c.Modifiers.ToString() == "internal sealed", "duplicate or misplaced core");
                 core = c;
             }
             if (c.Identifier.ValueText != Plugin) continue;
+            Need(file != CorePath, "plugin wrapper in standalone core file");
             foreach (var m in c.Members.OfType<MethodDeclarationSyntax>()) {
                 var name = m.Identifier.ValueText;
                 if ((file == Mid && new[]{"ResetMidRunJoinState","ApplyHostDirectedGhostWait","TickClientHotJoinAutoWarp","ComputeClientGameplayReadiness"}.Contains(name))
                     || (file == Session && name == "ApplyAdmittedSlot") || (file == Floors && name == "ApplyRecoveryFloor"))
                     methods.Add(name,m);
             }
-            if (file == Mid)
+            if (file == Mid) {
                 enums.AddRange(c.Members.OfType<EnumDeclarationSyntax>().Where(e => e.Identifier.ValueText == "ClientGameplayReadiness"
                     || e.Identifier.ValueText == "ReadinessBlockMask").Select(e => e.ToString()));
+                ghostFlag = c.Members.OfType<ClassDeclarationSyntax>().Single(g => g.Identifier.ValueText == "MidRunGhostWaitFlagCore");
+            }
         }
     }
     static void Order(MethodDeclarationSyntax method, string first, string second, string why) {
@@ -87,6 +91,7 @@ public static class W1003Audit
         return methods[method].DescendantNodes().OfType<InvocationExpressionSyntax>()
             .Where(i => Flat(i.Expression) == Owner + "." + name).Select(i => (ExpressionStatementSyntax)i.Parent).Single();
     }
+    public static string CoreSource() { return core.ToString(); }
     public static string Project() {
         Need(owner != null && core != null && methods.Count == 6 && enums.Count == 2, "incomplete production projection");
         var fields = core.Members.OfType<FieldDeclarationSyntax>().Select(Flat);
@@ -109,10 +114,10 @@ public static class W1003Audit
         Need(di > 0 && di+1 < ds.Count && Flat(ds[di-1])=="ResetBlankBossCapForNewFloor(myFloor);" && Flat(ds[di+1])=="BeginClientFloorWait(floor);", "descriptor publication point");
         var ghost = Call("ApplyHostDirectedGhostWait","RetirePending");
         var gb = (BlockSyntax)ghost.Parent; int gi = gb.Statements.IndexOf(ghost);
-        Need(gi > 0 && gi+1 < gb.Statements.Count && Flat(gb.Statements[gi-1])=="localMidRunGhostWaiting=true;"
+        Need(gi > 0 && gi+1 < gb.Statements.Count && Flat(gb.Statements[gi-1])=="midRunGhostWait.BeginHostDirectedWait();"
             && Flat(gb.Statements[gi+1])=="ProtectCoopPlayer(player);", "ghost takeover order");
         var guard = (IfStatementSyntax)gb.Parent;
-        return string.Join("\n", new[]{core.ToString(), owner.ToString(), string.Join("\n",enums),
+        return string.Join("\n", new[]{ghostFlag.ToString(), owner.ToString(), string.Join("\n",enums),
             "void OnReset(){"+reset+"}", "void OnDescriptor(FloorDescriptor floor, bool newSession){"+descriptor+"}",
             "void OnWelcome(){"+welcome+"}",
             "void OnGhost(CoopLife life){if("+guard.Condition+"){"+gb.Statements[gi-1]+ghost.ToString()+"}}",
@@ -141,12 +146,15 @@ if ($negative -ne 6) { throw "negative controls rejected $negative/6" }
 $fixture = @'
 using System;
 using System.Collections.Generic;
-public sealed class W1003Spec
+using W1003Spec = EtgMultiplayer.EtgMultiplayerPlugin;
+namespace EtgMultiplayer {
+'@ + [W1003Audit]::CoreSource() + @'
+public sealed class EtgMultiplayerPlugin
 {
 '@ + $production + @'
     // Only gameplay dependencies are stand-ins. The core, its per-plugin field, tick and
     // readiness methods, descriptor/welcome branches and ghost/reset commands above are real.
-    sealed class FloorDescriptor { public int generation; public byte lobbyMembers; public bool restart, resume; }
+    internal sealed class FloorDescriptor { public int generation; public byte lobbyMembers; public bool restart, resume; }
     const int LifeReasonMidRunWait = 3;
     sealed class CoopLife { public bool downed; public int reason, anchorFloor; }
     sealed class Area { public int basePosition = 9; }
@@ -188,7 +196,9 @@ public sealed class W1003Spec
     enum LinkState { Connected }
     LinkState link=LinkState.Connected;
     bool IsClient=true, sessionStarted=true, TransportReady=true, HasManualPeer=true;
-    bool vitalsReady=true, localDowned, localMidRunGhostWaiting, clientRecoveryRequired, clientHostResumeRequired;
+    bool vitalsReady=true, localDowned, clientRecoveryRequired, clientHostResumeRequired;
+    readonly MidRunGhostWaitFlagCore midRunGhostWait = new MidRunGhostWaitFlagCore();
+    bool localMidRunGhostWaiting { get { return midRunGhostWait.Waiting; } }
     byte mySlot; int myFloor,lastFollowedFloor;
     FloorDescriptor clientLoadingFloor,currentFloorDescriptor;
     bool LocalVitalsReady(){return vitalsReady;}
@@ -236,7 +246,7 @@ public sealed class W1003Spec
         p.Describe(1,2,0,true,false,false,false,false);p.State(true,1,"unassigned slot");p.mySlot=1;
         p.OnWelcome();p.State(false,0,"welcomed starting member resets both");
         foreach(int flags in Range(16)){
-            p.Arm(4);p.myFloor=4;p.localMidRunGhostWaiting=false;p.localDowned=(flags&1)!=0;
+            p.Arm(4);p.myFloor=4;p.midRunGhostWait.EndWait();p.localDowned=(flags&1)!=0;
             p.OnGhost(new CoopLife{downed=(flags&2)!=0,reason=(flags&4)!=0?LifeReasonMidRunWait:0,anchorFloor=(flags&8)!=0?4:5});
             bool take=flags==14;
             p.State(!take,4,"ghost guard flags="+flags); Check(p.localMidRunGhostWaiting==take,"ghost takeover paired");
@@ -273,14 +283,14 @@ public sealed class W1003Spec
         Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Handshaking && mask==ReadinessBlockMask.None,"handshake precedes loading");
         p.clientLoadingFloor=null;p.TransportReady=true;p.OnGhost(new CoopLife{downed=true,anchorFloor=3,reason=LifeReasonMidRunWait});
         Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.GhostWait && mask==ReadinessBlockMask.None,"ghost takes over pending");
-        p.localMidRunGhostWaiting=false;
+        p.midRunGhostWait.EndWait();
         Check(p.ComputeClientGameplayReadiness(out mask)==ClientGameplayReadiness.Ready && mask==ReadinessBlockMask.None,"retired generation alone never blocks");
     }
     static void TickCases(){
         Block("not a client",p=>p.IsClient=false);
         Block("session stopped",p=>p.sessionStarted=false);
         Block("downed",p=>p.localDowned=true);
-        Block("in ghost wait",p=>p.localMidRunGhostWaiting=true);
+        Block("in ghost wait",p=>p.midRunGhostWait.BeginHostDirectedWait());
         Block("floor loading",p=>p.clientLoadingFloor=new FloorDescriptor());
         Block("did not follow floor",p=>p.lastFollowedFloor=2);
         Block("intent from a different floor",p=>p.Arm(4));
@@ -320,7 +330,8 @@ public sealed class W1003Spec
         return "runtime="+checks+" descriptor="+descriptorRows+" welcome="+welcomeRows+" ghost="+ghostRows+" blockedTickGates="+blockedTicks;
     }
 }
+}
 '@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649'
-$summary = [W1003Spec]::Run()
+$summary = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 Write-Output "PASS #2739 T3-P2-W10-03 | C#5 in-memory | src=$($files.Count) | external field writes=0 ref/out=0 mutable returns=0 | negatives=$negative/6 | $summary"

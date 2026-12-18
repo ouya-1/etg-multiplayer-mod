@@ -120,7 +120,6 @@ $members = @(
     [W812RackSource]::Field($hit,'MagazineRackSpawnTrapAction')
     foreach ($n in 'EnvironmentPacketSize','EnvironmentTrap','EnvironmentFlipDirectionOffset') { [W812RackSource]::Field($envRoot,$n) }
     foreach ($n in 'MagazineRackDoEffectPostfix','TryReplayMagazineRackTrapPrefix') { [W812RackSource]::Method($hit,$n) }
-    [W812RackSource]::Method($reset,'ClearMasteryMagazineRacks')
 ) -join [Environment]::NewLine
 $rules = @('ShouldSyncMagazineRackUse','ShouldReplayMagazineRackTrap') | ForEach-Object { [W812RackSource]::Method($rulesRoot,$_) }
 $ruleMembers = $rules -join [Environment]::NewLine
@@ -128,6 +127,7 @@ $fixture = @"
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+$($reset.ToString())
 namespace UnityEngine {
     public static class Object {
         public static int Spawns;
@@ -242,10 +242,10 @@ $members
         a.myFloor=12;
         Check(Handle(a,packet) && Floor(x)==12 && Floor(y)==11 && UnityEngine.Object.Spawns==3,"same ID replayable on next floor");
         x.RecordLocalUse(99,120f); y.RecordLocalUse(88,120f);
-        a.ClearMasteryMagazineRacks();
+        MasteryCombatReset.ClearMagazineRacks(a.magazineRackReplay);
         Check(LocalCount(x)==0 && Floor(x)==int.MinValue && !x.HasReplayed(7),"mastery reset clears all three");
         Check(LocalCount(y)==1 && Floor(y)==11 && y.HasReplayed(7),"reset does not touch another instance");
-        a.ClearMasteryMagazineRacks();
+        MasteryCombatReset.ClearMagazineRacks(a.magazineRackReplay);
         Check(Handle(a,packet) && Floor(x)==12 && UnityEngine.Object.Spawns==4,"reset is repeatable; same floor can replay again");
         a.sessionStarted=false; a.myFloor=13; before=lookups;
         Check(Handle(a,packet) && Floor(x)==13 && !x.HasReplayed(7) && lookups==before,"matching packet updates floor before session gate");
@@ -260,6 +260,18 @@ $members
         Check(LocalCount(prune)==1 && prune.IsLocalEcho(2,40.125f),"record prunes older IDs and refreshes same ID");
         Check(!prune.IsLocalEcho(2,40.25f) && LocalCount(prune)==0,"lookup prunes strictly expired timestamps");
         CheckOrder();
+        ExpectMissingCollection(delegate { MasteryCombatReset.ClearBlinkIterators(null); }, "blink clear propagates faults");
+        ExpectMissingCollection(delegate { MasteryCombatReset.ClearMagazineRacks(null); }, "rack reset propagates faults");
+        var blink=new HashSet<object>();
+        blink.Add(a); x.MarkReplayed(1);
+        MasteryCombatReset.ClearBlinkIterators(blink);
+        Check(blink.Count==0 && x.HasReplayed(1),"blink reset does not reset rack");
+        blink.Add(a); MasteryCombatReset.ClearMagazineRacks(x);
+        Check(blink.Contains(a) && !x.HasReplayed(1),"rack reset does not clear blink");
+        for(int i=0;i<8192;i++) { MasteryCombatReset.ClearBlinkIterators(blink); MasteryCombatReset.ClearMagazineRacks(x); }
+        long beforeBytes=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<32768;i++) { MasteryCombatReset.ClearBlinkIterators(blink); MasteryCombatReset.ClearMagazineRacks(x); }
+        Check(GC.GetAllocatedBytesForCurrentThread()==beforeBytes,"warmed combat reset commands allocate nothing");
         return checks;
     }
 }

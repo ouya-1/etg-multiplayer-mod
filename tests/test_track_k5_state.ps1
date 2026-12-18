@@ -56,9 +56,9 @@ function Other-Code($type) {
 # Reverse only the *pinned* migration hunks in memory after matching every new
 # line and its context exactly. Never derive a delta from the working tree.
 # This projection is for historical comparisons only; compile the live members.
-function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
-    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 380f8a1a 57ca09e67 -- $path)
-    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned P2 migration: $path" }
+function Get-BeforeMove([string]$rootDir, [string]$path, [string]$live, [string]$beforeMove, [string]$afterMove) {
+    $patch = @(git --no-optional-locks -C $rootDir -c color.ui=false diff --no-ext-diff --no-textconv --unified=3 $beforeMove $afterMove -- $path)
+    if ($LASTEXITCODE -or !$patch.Count) { throw "Missing pinned migration $afterMove for $path" }
     $lines = [Collections.Generic.List[string]]::new([string[]]($live.Replace("`r",'') -split "`n"))
     for ($i = $patch.Count - 1; $i -ge 0; --$i) {
         if ($patch[$i] -cnotmatch '^@@ -[0-9]+(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@') { continue }
@@ -72,7 +72,7 @@ function Get-PreP2View([string]$rootDir, [string]$path, [string]$live) {
             if ($line.StartsWith(' ') -or $line.StartsWith('+')) { $now.Add($line.Substring(1)) }
         }
         if ($now.Count -ne $count -or $start -lt 0 -or $start + $count -gt $lines.Count -or
-            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed P2 migration at line $($start+1)" }
+            ($now -join "`n") -cne ($lines.GetRange($start,$count) -join "`n")) { throw "$path differs from reviewed migration $afterMove at line $($start+1)" }
         $lines.RemoveRange($start,$count); $lines.InsertRange($start,$old)
     }
     $lines -join "`n"
@@ -90,6 +90,25 @@ foreach ($unit in $plan.Keys) {
     $text = [IO.File]::ReadAllText((Join-Path $repo $path))
     $live = $units[$unit] = Parse-Plugin $text
     if ($unit -ceq 'NpcOxSources') {
+        # W9 adds only a two-operation view of the private slots and three effect adapters.
+        # Match each live declaration in full before removing it from the historical view.
+        $tail = @($live.Members.Where({$_.Identifier.ValueText -ceq 'NpcOxSourcesTailState'}))
+        if ($tail.Count -ne 1 -or $tail[0].BaseList.ToString() -cne ': NpcOxSnapshotRecoveryCore.IDropSlots') { throw 'W9 Ox slot view' }
+        $bridgeTokens = @{
+            IsDestroyed = 'boolNpcOxSnapshotRecoveryCore.IDropSlots.IsDestroyed(bytebit){PickupObjectdrop=bit==1?npcOxArmDrop:npcOxBalloonDrop;return!(ReferenceEquals(drop,null)||drop!=null);}'
+            Clear = 'voidNpcOxSnapshotRecoveryCore.IDropSlots.Clear(bytebit){if(bit==1)npcOxArmDrop=null;elsenpcOxBalloonDrop=null;}'
+            ApplyNpcOxSnapshotProgress = 'internalvoidApplyNpcOxSnapshotProgress(bytestage,byteflags){ApplyNpcOxPersonalProgress(stage,flags);RetireNpcOxTakenSources();}'
+            PersistNpcOxSnapshot = 'internalvoidPersistNpcOxSnapshot(){PersistClientRecovery();}'
+            PublishNpcOxReport = 'internalboolPublishNpcOxReport(NpcOxProgressprogress){if(IsClient){SendWorldPacket(NpcOxSourceWire.Write(progress,NpcOxSourceWire.Report,ProtocolRevision),manualPeer);returnfalse;}AcceptNpcOxReport(participantId,connectionProcessId,progress);returntrue;}'
+        }
+        foreach ($name in $bridgeTokens.Keys) {
+            $owner = if ($name -cin 'IsDestroyed','Clear') { $tail[0] } else { $live }
+            $method = @($owner.Members.Where({$_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name}))
+            if ($method.Count -ne 1 -or ($method[0].DescendantTokens().Text -join '') -cne $bridgeTokens[$name]) { throw "W9 Ox adapter: $name" }
+            $text = $text.Replace($method[0].ToFullString(), '')
+        }
+        $text = $text.Replace('class NpcOxSourcesTailState : NpcOxSnapshotRecoveryCore.IDropSlots', 'class NpcOxSourcesTailState')
+        $withoutOxBridge = Parse-Plugin $text
         # Undo only W8-12's two exact call-site substitutions in the historical view.
         foreach ($pair in @(
             ,@('__state = !NpcOxHeldItemRecovery.IsPickedUp(__instance);', '__state = !(bool)(__instance is RobotArmItem ? NpcOxArmPicked : NpcOxBalloonsPicked).GetValue(__instance);')
@@ -99,9 +118,13 @@ foreach ($unit in $plan.Keys) {
             $text = $text.Replace($pair[0], $pair[1])
         }
     }
+    if ($unit -ceq 'WorldLoot') {
+        # W5 moved the rainbow registration/selection boundary; undo its two pinned hunks first.
+        $text = Get-BeforeMove $repo $path $text 'd6d4b3aa9^' 'd6d4b3aa9'
+    }
     $physicalAfter += @(Instance-Fields $live).Count
     $current = if ($unit -cin 'MapTeleport','NpcOxSources','NpcTradeStorage','ShrineTransactions','WorldLoot') {
-        Parse-Plugin (Get-PreP2View $repo $path $text)
+        Parse-Plugin (Get-BeforeMove $repo $path $text '380f8a1a' '57ca09e67')
     } else { $live }
     $count, $names = $plan[$unit]
     $names = $names.Split(' ')
@@ -149,8 +172,9 @@ foreach ($unit in $plan.Keys) {
     }
     $liveBox = @($live.Members.Where({$_.Identifier.ValueText -ceq $holder}))
     $liveRef = @((Instance-Fields $live) | Where-Object Name -ceq $refName)
+    $checkedBox = if ($unit -ceq 'NpcOxSources') { $withoutOxBridge.Members.Where({$_.Identifier.ValueText -ceq $holder})[0] } else { $liveBox[0] }
     if ($liveBox.Count -ne 1 -or $liveRef.Count -ne 1 -or
-        ($liveBox[0].DescendantTokens().Text -join ' ') -cne ($nested[0].DescendantTokens().Text -join ' ') -or
+        ($checkedBox.DescendantTokens().Text -join ' ') -cne ($nested[0].DescendantTokens().Text -join ' ') -or
         $liveRef[0].Field.ToString() -cne $state[0].Field.ToString()) { throw "$unit live K5 holder or storage" }
     $projection.Add($liveBox[0].ToString())
     $projection.Add($liveRef[0].Field.ToString())
@@ -182,7 +206,7 @@ $namespaceProjection = [Collections.Generic.List[string]]::new()
 # Keep only complete live owner members needed by the standalone fixture.
 function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
     $code = [IO.File]::ReadAllText((Join-Path $repo "src/World/EtgMultiplayer$file.cs"))
-    if ($class -ceq 'NpcTradeJournalManager') {
+    if ($class -cin 'NpcTradeJournalManager','NpcOxSnapshotRecoveryCore') {
         $tree = [CSharpSyntaxTree]::ParseText($code, $options)
         foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
         $parent = $tree.GetRoot().Members[0]
@@ -206,7 +230,12 @@ function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
             if ($method.Count -ne 1) { throw "Ox transition: $id" }
             $tokens = ($method[0].Body.DescendantTokens().Text -join '')
             $tokens = $tokens.Substring(1,$tokens.Length-2).Replace('ScheduleReport();','npcOxSendTimer=0f;')
+            # Inline only the checked W9 slot operations; keep the original guard, order and writes pinned.
+            $tokens = $tokens.Replace('tail.Clear(bit);','if(bit==1)tail.npcOxArmDrop=null;elsetail.npcOxBalloonDrop=null;').
+                Replace('tail.Clear(2);tail.Clear(1);','tail.npcOxArmDrop=tail.npcOxBalloonDrop=null;')
             if ($id -ceq 'ObserveSourceLoss') {
+                $tokens = $tokens.Replace('if(source.State!=3||(npcOxLocal.Taken&bit)!=0||!tail.IsDestroyed(bit))continue;',
+                    'PickupObjectdrop=bit==1?tail.npcOxArmDrop:tail.npcOxBalloonDrop;if(source.State!=3||(npcOxLocal.Taken&bit)!=0||ReferenceEquals(drop,null)||drop!=null)continue;')
                 $normalized = $tokens.Replace('tail.','npcOxSourcesTail.')
                 if (!$prev.Contains("boolObserveNpcOxSourceLoss(){$normalized}")) { throw 'Ox source-loss guard or retirement changed' }
             } else {
@@ -219,7 +248,7 @@ function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
     $units[$class] = $core[0]; Include-Members $class $members $destination; $destination.Add('}')
     $units.Remove($class)
 }
-Include-CoreSlice NpcOxSnapshotRecoveryCore NpcOxSnapshotRecoveryCore 'npcOxLocal npcOxSendTimer npcOxAwaitingSnapshot AwaitingSnapshot Clear'
+Include-CoreSlice NpcOxSnapshotRecoveryCore NpcOxSnapshotRecoveryCore 'npcOxLocal npcOxSendTimer npcOxAwaitingSnapshot IDropSlots AwaitingSnapshot Clear'
 Include-CoreSlice NpcTradeJournalManager NpcTradeJournalManager 'trades generation Generation Count At ValidateSuccessor BeginRestore ClearTransactions RecordChange TryPublish'
 Include-CoreSlice Shrines ShrineDispatchManager 'beholsterRecipeSendAt shrineSpentRepeatCursor shrineRelaysSent BeginTick BeginFlush EndFlush RecordRelay ResetScan ResetRecipe ResetSpentRotation'
 $units['Shrines'] = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerShrines.cs')))
@@ -260,6 +289,7 @@ namespace UnityEngine {
     }
 }
 namespace TrackK5 {
+    class NpcOxProgress {}
     class NpcTrade {}
     static class NpcTradeCodec { public static void ValidateSuccessor(List<NpcTrade> old, List<NpcTrade> next) {} }
 $($namespaceProjection -join [char]10)
@@ -367,7 +397,7 @@ $fixture += @'
             public DoctorRemoteShow Frame { get { return this; } }
             public int Slot;
         }
-        class NpcOxOwner {} class NpcOxProgress {}
+        class NpcOxOwner {}
         class BalloonAttachmentDoer { public GameObject gameObject = new GameObject(); }
         class AIActor { public RoomHandler ParentRoom; }
         void Visuals() {

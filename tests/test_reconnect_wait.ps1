@@ -265,7 +265,7 @@ $ids = @(
         "F:$type.$field"
     }
     foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules') { "P:$type.$alias" }
-    foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','IdentityAnnouncementSequenceCore','MidRunGhostWaitFlagCore','MidRunJoinWarpIntentCore',
+    foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','IdentityAnnouncementSequenceCore','MidRunGhostWaitFlagCore',
         'TerminalReplaySettlementCore','SettlementDisplayStateCore','CoopRecoveryInteractionCore','HeroSacrificeFlowCore',
         'FriendshipCookieRevivalLeaseCore','CoopChestRevivalContextCore','BossRevivalInvocationCore') { "T:$type.$ownerType" }
     foreach ($alias in 'localSessionLeftNatively','lastSentIdentity','localMidRunGhostWaiting') { "P:$type.$alias" }
@@ -313,6 +313,7 @@ $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;'
     'T:EtgMultiplayer.RosterAnnouncementLedgerCore'
     'T:EtgMultiplayer.SessionFloorFollowStateCore'
     'T:EtgMultiplayer.SessionAdmissionTransitionsCore'
+    'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
     'T:EtgMultiplayer.ScopedNativeIterator`1'
     'T:EtgMultiplayer.CoopLifeReplicationCore'
     'T:EtgMultiplayer.RunFloorDifficultySelectionCore'
@@ -342,7 +343,7 @@ private void RestoreCoopPlayer(bool heal, bool fieldRescue)
     RestoreCoopPlayer(heal);
 }
 private partial class Peer { public Guid incarnationId; }
-private sealed class FloorDescriptor { public int generation,lobbyMembers; public bool restart,resume; }
+internal sealed class FloorDescriptor { public int generation,lobbyMembers; public bool restart,resume; }
 private void RetireCoinAnnounceWindow(Guid participant, Guid incarnation) {}
 private void FlushRelayedPlayerPoseBatches() {}
 private static class Dungeonator { public static class Dungeon { public static bool IsGenerating; } }

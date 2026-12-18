@@ -317,6 +317,10 @@ public static class R12ContractTests
             "contract: TransportSendPolicy carries a ChannelId and a DeliveryKind");
         Check(typeof(IDisposable).IsAssignableFrom(iface),
             "contract: ITransport is IDisposable (plan 15.1)");
+        Type adapter = typeof(UdpTransport);
+        Check(adapter.FullName == "EtgMultiplayer.UdpTransport" && adapter.IsNotPublic && adapter.IsSealed
+            && typeof(IPacketRecycler).IsAssignableFrom(adapter) && typeof(IReceiveBacklogProbe).IsAssignableFrom(adapter),
+            "contract: namespace-internal sealed UDP adapter retains recycling and backlog interfaces");
         Check(typeof(UdpTransport).GetInterface("ITransport") != null,
             "contract: the UDP adapter implements ITransport");
 

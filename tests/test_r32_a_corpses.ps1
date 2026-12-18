@@ -79,16 +79,6 @@ $code=@(
         default:return false;}
     }
 
-    // A nested type shadows System.Net.Sockets.UdpClient in the adapter, with a
-    // compile-time type check in Main. Not even a loopback socket is created.
-    sealed class UdpClient {
-        public UdpClient(int ignored){}
-        public UdpClient Client {get{return this;}}
-        public int ReceiveBufferSize,SendBufferSize,Available;
-        public int ReceiveFrom(byte[] b,ref System.Net.EndPoint endpoint){throw new Exception("no receive");}
-        public void Send(byte[] b,int n,System.Net.IPEndPoint endpoint){throw new Exception("no send");}
-        public void Close(){}
-    }
     static UdpTransport drop;
     static PeerHandle destination=new PeerHandle{id=16,endpoint=new System.Net.IPEndPoint(System.Net.IPAddress.None,0)};
     readonly EnemyReplicaRecoveryCore enemyReplicaRecovery = new EnemyReplicaRecoveryCore();
@@ -340,6 +330,16 @@ $code=@(
         return failures==0?0:1;
     }
 }
+    // A namespace-local stub shadows System.Net.Sockets.UdpClient in the adapter, with a
+    // compile-time type check in Main. Not even a loopback socket is created.
+    sealed class UdpClient {
+        public UdpClient(int ignored){}
+        public UdpClient Client {get{return this;}}
+        public int ReceiveBufferSize,SendBufferSize,Available;
+        public int ReceiveFrom(byte[] b,ref System.Net.EndPoint endpoint){throw new Exception("no receive");}
+        public void Send(byte[] b,int n,System.Net.IPEndPoint endpoint){throw new Exception("no send");}
+        public void Close(){}
+    }
 }
 '@
 )

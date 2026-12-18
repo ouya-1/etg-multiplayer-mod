@@ -36,7 +36,7 @@ using UnityEngine;
 namespace EtgMultiplayer
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-    public partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext
+    public partial class EtgMultiplayerPlugin : BaseUnityPlugin, CoopCommsHud.IContext, VersionBadge.IView
     {
         public const string PluginGuid = "com.local.etg.multiplayer";
         public const string PluginName = "EtG Multiplayer";
@@ -349,6 +349,12 @@ namespace EtgMultiplayer
         private readonly LobbyPanelInputSessionCore lobbyPanelInput = new LobbyPanelInputSessionCore();
         // 版本角标在左下角时面板不能压过去（EtgMultiplayerVersionBadge.cs 的角标宽度上限约 400）。
         private const float ScreenshotPanelMaxWidth = 418f;
+        private readonly VersionBadge versionBadgeTailState = new VersionBadge();
+        bool VersionBadge.IView.NetworkMenuVisible { get { return networkMenu != null && networkMenu.IsVisible; } }
+        bool VersionBadge.IView.CoveringPanelVisible
+        {
+            get { return (foyerLobbyPanel != null && foyerLobbyPanel.IsVisible) || panelOpen || settlementVisible; }
+        }
         private string ipField { get { return lobbyPanelInput.Address; } }
         private long packetsOut;
 
@@ -470,7 +476,7 @@ namespace EtgMultiplayer
                 LogCritical("Harmony patch failed: " + e);
             }
 
-            BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);
+            VersionBadge.BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);
             LogBoth(PluginName + " v" + PluginVersion + " protocol " + WireProtocol.Revision + " initialized (" +
                     (HasManualPeer ? "client -> " + manualPeer : hosting ? "host OPEN" : "host, press panel to open") +
                     "). Press " + cfgToggleKey.Value + " to toggle the panel.");
@@ -1150,7 +1156,7 @@ namespace EtgMultiplayer
             PerfArms.Tick(Time.realtimeSinceStartup);
             TickCrestConversation();
             // #389：原生右上角面板占位时，时钟与角标整体下移（只读原生矩形，不改它）。
-            TickHudCorner();
+            versionBadgeTailState.TickHudCorner();
             TickNpcResponses(false);
             TickNpcConversationLocks(false);
             TickNpcTransactions();
@@ -1940,14 +1946,14 @@ namespace EtgMultiplayer
                     // #365（2026-10-29 实机 960x540）：原上限 `Screen.height - 24` 让面板下沿落在 528，盖住角标
                     // （516..534）上半截——GUI.Window 总画在普通 OnGUI 之上，所以上限按角标上沿算。
                     Rect win = new Rect(12, 12, Mathf.Min(ScreenshotPanelMaxWidth, Screen.width - 24f),
-                        Mathf.Min(520f, PanelMaxHeightAboveBadge(Screen.height)));
+                        Mathf.Min(520f, VersionBadge.PanelMaxHeightAboveBadge(Screen.height)));
                     GUI.Window(WindowId, win, DrawPanel, MenuText("Co-op Panel  v", "联机面板  v") + PluginVersion +
                                (tag.Length > 0 ? "  [" + tag + "]" : ""));
                 }
                 finally { GUI.skin = skin; }
             }
             // 版本角标最后画：同一个 OnGUI 里按调用顺序叠放，结算页这类整屏底色不能把它盖住。
-            DrawVersionBadge();
+            versionBadgeTailState.DrawVersionBadge(this);
         }
 
         // Stage 1.5 traces both Unity callbacks here. Logging and shutdown state live in ModLoggingShutdown.

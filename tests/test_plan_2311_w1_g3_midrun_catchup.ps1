@@ -28,8 +28,8 @@ $fields = Extract '^        private enum ClientGameplayReadiness\b.*?^        pr
 $index = New-TestInputIndex -SourceFiles @(foreach ($unit in 'MidRunJoinWarpIntentCore','ActiveUseLedgerCore','CoopLifeReplicationCore') {
     Resolve-EtgmSrc $root "EtgMultiplayer${unit}.cs"
 })
-$warp = 'EtgMultiplayer.EtgMultiplayerPlugin.MidRunJoinWarpIntentCore'
-$warpReset = New-TestProjection -Index $index -Prefix 'private sealed class MidRunJoinWarpIntentCore {' -Suffix '}' -MemberIds @(
+$warp = 'EtgMultiplayer.MidRunJoinWarpIntentCore'
+$warpReset = New-TestProjection -Index $index -Prefix 'internal sealed class MidRunJoinWarpIntentCore {' -Suffix '}' -MemberIds @(
     "F:$warp.clientHotJoinWarpPending", "F:$warp.clientHotJoinWarpFloor", "M:$warp.Reset"
 )
 $credit = 'EtgMultiplayer.ActiveUseLedgerCore'
@@ -49,12 +49,12 @@ $methods = @(
 $grant = Extract '^        private void GrantMidRunFloorCatchUp\(.*?^            midRunCatchUpState\.RecordGrant\(winner, floorNumber\);'
 $code = @"
 $state
+namespace EtgMultiplayer { $($warpReset.Code) }
 namespace MidRun2311G3 {
 using EtgMultiplayer;
 $rules
 public class Probe {
 $fields
-$($warpReset.Code)
 $($broadcast.Code)
 $($isolator[0].Value)
 $($methods -join "`n")

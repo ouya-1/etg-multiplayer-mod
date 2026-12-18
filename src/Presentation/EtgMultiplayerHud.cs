@@ -337,8 +337,8 @@ namespace EtgMultiplayer
             {
                 // 时钟和版本角标用屏幕像素；按偏移、钳制后的实际横向位置避让，不再乘 HUD 缩放。
                 float cornerLeft = Screen.width - HudCornerGeometry.HudClockLeftInset;
-                if (VersionBadgePlacement() == VersionBadgeTopRight)
-                    cornerLeft = Mathf.Min(cornerLeft, Screen.width - VersionBadgeRightMargin - versionBadgeWidth);
+                if (versionBadgeTailState.VersionBadgePlacement(this) == VersionBadge.VersionBadgeTopRight)
+                    cornerLeft = Mathf.Min(cornerLeft, Screen.width - VersionBadge.VersionBadgeRightMargin - versionBadgeTailState.Width);
                 if (startX + panelWidth > cornerLeft && startX < Screen.width)
                 {
                     float cornerBottom = HudCornerGeometry.HudClockTop + versionBadgeTailState.hudCornerShift

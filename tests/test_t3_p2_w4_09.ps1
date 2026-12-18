@@ -111,8 +111,9 @@ foreach ($f in $files) {
     catch { throw "$path : $_" }
     if ($isCore) { $coreText = $code; $coreType = $ast.Members[0].Members[0] }
     if ($path -cin $owned) {
-        $plugin = @($ast.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
-        if ($plugin.Count -ne 1) { throw "Expected one plugin partial in $path" }
+        $ownerName = if ($path -ceq 'Networking/EtgMultiplayerSteamRecovery.cs') { 'SteamMembershipRecovery' } else { 'EtgMultiplayerPlugin' }
+        $plugin = @($ast.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $ownerName })
+        if ($plugin.Count -ne 1) { throw "Expected one $ownerName in $path" }
         $units[$path] = $plugin[0]
     }
 }

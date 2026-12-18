@@ -45,7 +45,7 @@ public static class Settlement2779Audit
     {
         var s = new StringBuilder();
         s.AppendLine("using System; using System.Globalization; using System.Collections.Generic; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {");
-        string keyNamespace = null;
+        string keyNamespace = null, rowNamespace = null;
         int files = 0, negatives = 0, inputs = 0, keyOwners = 0;
         foreach (string path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
         {
@@ -93,6 +93,14 @@ public static class Settlement2779Audit
                 s.AppendLine(Named<ClassDeclarationSyntax>(root,"KeyConflictRescanClockCore").ToString());
                 s.AppendLine(Field(root,"keyConflictRescanClock").ToString());
             }
+            else if (rel == "Gameplay/ItemsAndOther/Coop/EtgMultiplayerTeamSettlement.cs")
+            {
+                inputs++;
+                var renderer = Named<ClassDeclarationSyntax>(root,"TeamSettlementRenderer");
+                var rowContract = Named<InterfaceDeclarationSyntax>(renderer,"IRow");
+                s.AppendLine();
+                rowNamespace = "namespace EtgMultiplayer { internal sealed class TeamSettlementRenderer { " + rowContract + " } }";
+            }
             else if (rel == "Session/EtgMultiplayerSettlementViewKey.cs")
             {
                 inputs++;
@@ -105,7 +113,7 @@ public static class Settlement2779Audit
             }
             Audit(root,core,rel);
         }
-        Need(inputs == 4 && keyOwners == 1 && keyNamespace != null,"missing product sources or duplicate key owner");
+        Need(inputs == 5 && keyOwners == 1 && keyNamespace != null && rowNamespace != null,"missing product sources or duplicate key owner");
         foreach (string bad in new[]{"p."+Raw+" = null;", "M(ref p."+Raw+");", "M(out p."+Raw+");", "p."+Raw+".rows.Clear();"})
         {
             var r = CSharpSyntaxTree.ParseText("class Bad { void F() {"+bad+"} }",C5).GetRoot();
@@ -114,7 +122,7 @@ public static class Settlement2779Audit
             throw new InvalidOperationException("missed: "+bad);
         }
         Console.WriteLine("Roslyn: {0} src files; 1 private instance field; external raw reads/writes=0/0, ref/out=0, mutable collection returns=0; negatives={1}/{1}",files,negatives);
-        return s.AppendLine("}").AppendLine(keyNamespace).ToString();
+        return s.AppendLine("}").AppendLine(keyNamespace).AppendLine(rowNamespace).ToString();
     }
 }
 '@

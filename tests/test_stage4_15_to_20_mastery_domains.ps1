@@ -47,24 +47,32 @@ $period = (ResetBody EndLivingRemotePeriod EtgMultiplayer.HiddenFloorTransitionW
 if ($period -cne 'if (!hiddenFloorHadLivingRemote) return false;|hiddenFloorHadLivingRemote = false;|return true;') {
     throw 'Ending a living period must clear the witness and report exactly one transition'
 }
-$delegates = 'ClearMasteryGunslingCaches','ClearMasteryBlinkIterators',
-    'ClearMasteryWorldRequestsAndMimics','ClearMasteryMagazineRacks','ClearMasteryWorldReplicas',
+$combatCalls = @{
+    'MasteryCombatReset.ClearBlinkIterators(ownedClientBlinkIterators);' = 'ClearBlinkIterators(System.Collections.Generic.HashSet{System.Object})'
+    'MasteryCombatReset.ClearMagazineRacks(magazineRackReplay);' = 'ClearMagazineRacks(EtgMultiplayer.MagazineRackReplayFloorCore)'
+}
+$delegates = 'ClearMasteryGunslingCaches',
+    'ClearMasteryWorldRequestsAndMimics','ClearMasteryWorldReplicas',
     'ClearMasteryGunDepletionChests','ClearMasteryEmergencyCrate'
 $expanded = @(foreach ($stmt in ResetBody ClearMasteryAndHiddenFloorState) {
     $call = $stmt.ToString()
-    if ($call -cmatch '^(\w+)\(\);$' -and $Matches[1] -cin $delegates) {
-        foreach ($inner in ResetBody $Matches[1]) {
-            $line = $inner.ToString()
-            if ($line -cmatch '^chestMimicFloor\.(ResetMimics|ResetLocalChests)\(\);$') {
-                ResetBody $Matches[1] 'EtgMultiplayer.ChestMimicFloorCore' | ForEach-Object ToString
-            } elseif ($coreResets.ContainsKey($line)) {
-                $type,$method = $coreResets[$line]
-                ResetBody $method "EtgMultiplayer.$type" | ForEach-Object ToString
-            } else { $line }
-        }
+    if ($call -cin $combatCalls.Keys) {
+        $innerStatements = ResetBody $combatCalls[$call] 'EtgMultiplayer.MasteryCombatReset'
+    } elseif ($call -cmatch '^(\w+)\(\);$' -and $Matches[1] -cin $delegates) {
+        $innerStatements = ResetBody $Matches[1]
     } elseif ($call -ceq 'masteryItemCredits.Reset();') {
         ResetBody Reset 'EtgMultiplayer.MasteryItemCreditLedger' | ForEach-Object ToString
-    } else { $call }
+        continue
+    } else { $call; continue }
+    foreach ($inner in $innerStatements) {
+        $line = $inner.ToString()
+        if ($line -cmatch '^chestMimicFloor\.(ResetMimics|ResetLocalChests)\(\);$') {
+            ResetBody $Matches[1] 'EtgMultiplayer.ChestMimicFloorCore' | ForEach-Object ToString
+        } elseif ($coreResets.ContainsKey($line)) {
+            $type,$method = $coreResets[$line]
+            ResetBody $method "EtgMultiplayer.$type" | ForEach-Object ToString
+        } else { $line }
+    }
 })
 $expected = @"
 sleepingGunslingCacheDungeon = null;

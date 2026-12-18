@@ -37,6 +37,9 @@ namespace EtgMultiplayer
 
         private sealed class SteamBridgeState
         {
+            internal readonly SteamMembershipRecovery<SteamLobbyCalls<LobbyEnter_t>.Slot> membershipRecovery =
+                new SteamMembershipRecovery<SteamLobbyCalls<LobbyEnter_t>.Slot>();
+            internal SteamMembershipRecoveryPortAdapter membershipRecoveryPort;
             internal float steamNextStatusAt;
             // R13.2：`+connect_lobby` 的冷启动打算（游戏外点"加入游戏"）、房间成员列表缓存、
             // 以及给玩家看的一次性提示。三者都只在菜单/覆盖层读，不参与任何权威判定。
@@ -96,6 +99,58 @@ namespace EtgMultiplayer
         private static readonly string[] SteamProbeArgs = new string[] { "-etgm-steam-probe" };
         private readonly SteamLobbyCalls<LobbyCreated_t> steamPendingCreates = new SteamLobbyCalls<LobbyCreated_t>();
         private readonly SteamLobbyCalls<LobbyEnter_t> steamPendingJoins = new SteamLobbyCalls<LobbyEnter_t>();
+
+        private SteamMembershipRecoveryPortAdapter SteamMembershipRecoveryPort
+        {
+            get
+            {
+                if (steamBridgeState.membershipRecoveryPort == null)
+                    steamBridgeState.membershipRecoveryPort = new SteamMembershipRecoveryPortAdapter(this);
+                return steamBridgeState.membershipRecoveryPort;
+            }
+        }
+
+        private void CancelSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Cancel(); }
+        private void TickSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Tick(SteamMembershipRecoveryPort); }
+        private void BeginSteamMembershipRecovery() { steamBridgeState.membershipRecovery.Begin(SteamMembershipRecoveryPort); }
+
+        private sealed class SteamMembershipRecoveryPortAdapter : ISteamMembershipRecoveryPort<SteamLobbyCalls<LobbyEnter_t>.Slot>
+        {
+            private readonly EtgMultiplayerPlugin plugin;
+
+            public SteamMembershipRecoveryPortAdapter(EtgMultiplayerPlugin plugin) { this.plugin = plugin; }
+
+            public SteamLobbySession Session { get { return plugin.steamLobby; } }
+            public CSteamID Target { get { return plugin.steamLobbyId; } }
+            public bool Client { get { return plugin.IsClient; } }
+            public int PendingJoins { get { return plugin.steamPendingJoins.Count; } }
+
+            public bool Retained(CSteamID target, SteamLobbySession session, bool requestData)
+            {
+                if (requestData) SteamMatchmaking.RequestLobbyData(target);
+                bool recovering;
+                return plugin.ValidateSteamRoomAuthority(target, SteamMatchmaking.GetLobbyData(target, SteamLobbyMetadata.Key), out recovering)
+                    && SteamMatchmaking.GetLobbyOwner(target).m_SteamID.ToString(CultureInfo.InvariantCulture) == session.HostSteamId;
+            }
+            public bool Member(CSteamID target) { return IsActualSteamMember(target, OwnSteamId()); }
+            public SteamLobbyCalls<LobbyEnter_t>.Slot Reserve(Action<LobbyEnter_t, bool> callback) { return plugin.steamPendingJoins.Reserve(callback); }
+            public void Join(SteamLobbyCalls<LobbyEnter_t>.Slot call, CSteamID target) { call.Set(SteamMatchmaking.JoinLobby(target)); }
+            public void CancelSlot(SteamLobbyCalls<LobbyEnter_t>.Slot call) { call.Cancel(); }
+            public void Note(bool stale) { plugin.NoteSteamCallback("membership-recovery", stale); }
+            public void Release(ulong lobby) { plugin.ReleaseStaleSteamLobby(lobby); }
+            public string Text(string english, string chinese) { return MenuText(english, chinese); }
+            public void Report(string reason) { plugin.steamRoomDisposition.RecordError(reason); }
+            public void LeaveExhausted() { plugin.LeaveSteamLobby("membership-recovery-exhausted"); }
+
+            void ISteamMembershipRecoveryPort<SteamLobbyCalls<LobbyEnter_t>.Slot>.Restored()
+            {
+                plugin.steamDirectoryVisibility.InvalidateMembership();
+                plugin.RefreshSteamRoster();
+                plugin.steamRoomDisposition.ClearError();
+                plugin.runIdentityHello.RequestImmediateHello();
+                plugin.LogBoth("Steam room membership restored; resuming the existing participant.");
+            }
+        }
 
         private sealed class SteamLobbyCalls<T>
         {

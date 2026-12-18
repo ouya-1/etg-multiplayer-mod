@@ -81,7 +81,7 @@ public static class W1102Audit {
   }
   Check(owners==1&&cores==1&&raw==2&&aliases==1&&pieces.Count==5,"core/owner/getter/projection");
   var expected=new List<string>();
-  foreach(string m in new[]{"TickParticipantHello","ResetCurrentClientForReconnect","ResetUnstartedClientForRebind","BeginClientConnection","CompleteSteamClientBinding","BeginSteamClientSession","TickSteamReconnect","BeginSteamMembershipRecovery"})expected.Add(m+":runIdentityHello.RequestImmediateHello()");
+  foreach(string m in new[]{"TickParticipantHello","ResetCurrentClientForReconnect","ResetUnstartedClientForRebind","BeginClientConnection","CompleteSteamClientBinding","BeginSteamClientSession","TickSteamReconnect","Restored"})expected.Add(m+":runIdentityHello.RequestImmediateHello()");
   foreach(string m in new[]{"StartSession","BeginHostContinuation","ApplyRecoveryFloor"})expected.Add(m+":runIdentityHello.BindGameplayRun(this)");
   expected.Add("ResetLocalSessionState:runIdentityHello.LeaveRun()");
   expected.Add("TickParticipantHello:runIdentityHello.TryBeginHello(PeerSendable(manualPeer),dt)");

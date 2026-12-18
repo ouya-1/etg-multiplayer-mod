@@ -99,7 +99,7 @@ public sealed partial class RealPlayProbe
             dfLabel status = AccessTools.Field(typeof(EtgMultiplayerPlugin), "networkSteamStatus").GetValue(mod) as dfLabel;
             dfGUIManager manager = menuPanel == null ? null : menuPanel.GUIManager;
             Vector2 size = manager == null ? Vector2.zero : manager.GetScreenSize();
-            Rect slot = Field<Rect>("lobbyBadgeSlot");
+            Rect slot = StateField<Rect>("versionBadgeTailState", "LobbySlot");
             CultureInfo c = CultureInfo.InvariantCulture;
             return " ui=" + (manager == null ? "-" : manager.UIScale.ToString("F3", c))
                 + " virtual=" + size.x.ToString("F0", c) + "x" + size.y.ToString("F0", c)

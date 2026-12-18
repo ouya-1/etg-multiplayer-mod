@@ -17,7 +17,10 @@ $r26Members = @(
     Get-T3Members RecoveryState 'MaxRecoveryBytes RecoveryMagic RecoveryFormat HostCheckpointFormat ClientJournalFormat'
     Get-T3Members TeleporterEye 'TeleporterPositionTicket DeferredTeleporterJournalPositionCore deferredTeleporterPosition pendingTeleporterJournalPosition'
     Get-T3Members MidRunJoin midRunJoinWarpIntent
-    Get-T3Members MidRunJoinWarpIntentCore MidRunJoinWarpIntentCore
+    # Keep the full standalone core's members with R26's private descriptor double.
+    'private sealed class MidRunJoinWarpIntentCore {'
+    (Get-T3Member MidRunJoinWarpIntentCore MidRunJoinWarpIntentCore '').Members | ForEach-Object { $_.ToString() }
+    '}'
     Get-T3Members Session sessionAdmission
     Get-T3Members CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'
     Get-T3Members HostContinuation clientHostResumeRequired

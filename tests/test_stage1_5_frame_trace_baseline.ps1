@@ -102,7 +102,7 @@ public static class Stage15FrameTrace
         var trace = Trace("Awake", body, "Log=Logger Instance=this OpenFileLog TryInstallStartupHook:\"PickupObjectDatabase.Instance\" " +
             "CheckStockPickupColdLoadPreemption TryInstallStartupHook:\"GameManager.LoadMainMenu\" try:InstallBeholsterChildHooks " +
             "try:InstallBlobulordPresentationHooks ParseArgs InitializeParticipantIdentity StartListen InitializePlayerName " +
-            "InitializeRecovery try:local:h BeginVersionBadgeIdentity");
+            "InitializeRecovery try:local:h VersionBadge.BeginVersionBadgeIdentity");
         var attempts = body.Statements.OfType<TryStatementSyntax>().ToArray();
         Require(attempts.Length == 3, "Awake startup isolation");
         foreach (var attempt in attempts) Catch(attempt, "LogCritical");

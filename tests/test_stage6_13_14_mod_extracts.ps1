@@ -93,7 +93,7 @@ Check-Order TickPresentation 'mismatchNow<GhostFloorMismatchGraceSeconds','SetPr
 Check-Order ClearGhosts 'DrawSmoothing.ClearAll();','ClearShadowPlayers();','ClearGhostShots();','ReleasePresentation(PeerSlotForKey(kv.Key));','UnityEngine.Object.Destroy(kv.Value);','ghosts.Clear();','ghostCostumes.Clear();','DisposeAllRemoteGunVisuals','ReleaseMinimapMarkers();','ClearGhostCorpses();','peerFloorMismatchSince.Clear();','ReleaseAllScarfMesh();','ClearPlayerCheeseGhosts();','ClearPlayerCardboardGhosts();'
 Check-Order TickFrameInput 'EnforceWindowArrangement();','ToggleNetworkUi();','TryConsumeNetworkPanelEscape();','SyncNetworkPanelInputLock();'
 Check-Order EnforceWindowArrangement 'if(!wantWindow)return;','FindOwnWindowHandle();','SWP_NOSIZE|SWP_NOACTIVATE','SetWindowPos(hwnd,HWND_BOTTOM,winX,winY,0,0,flags);'
-Check-Order OnGUI 'DrawSystemClock();','if(panelOpen)','GUISkinskin=GUI.skin;','GUI.skin=UiTheme.PanelSkin();','try{','GUI.Window(WindowId,win,DrawPanel,','finally{GUI.skin=skin;}','DrawVersionBadge();'
+Check-Order OnGUI 'DrawSystemClock();','if(panelOpen)','GUISkinskin=GUI.skin;','GUI.skin=UiTheme.PanelSkin();','try{','GUI.Window(WindowId,win,DrawPanel,','finally{GUI.skin=skin;}','versionBadgeTailState.DrawVersionBadge(this);'
 Check-Order OnDestroy 'Application.logMessageReceived-=CaptureNativeFloorError;','ReleaseNetworkPanelInputLock();','SteamSessionTeardown','DisposeFoyerLobbyUi();','ClearNativeNetworkMenu();','ClearGhosts();','ClearEnemies();','ClearShadowPlayers();'
 Check-Order DrawPanel 'GUILayout.BeginScrollView','LeaveNetworkSession("panel-stop",true);','GUILayout.EndScrollView();','GUILayout.EndVertical();','GUI.DragWindow();'
 

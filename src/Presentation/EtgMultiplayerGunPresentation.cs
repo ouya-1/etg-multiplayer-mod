@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using RemoteWeaponDescriptor = EtgMultiplayer.EtgMultiplayerPlugin.RemoteWeaponDescriptor;
+using RemoteGunVisual = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunVisual;
+using GunVisualResource = EtgMultiplayer.EtgMultiplayerPlugin.GunVisualResource;
 
 // Ticket #222 (gun-sync/beam-switch): the receiver-side lifetime of the *continuous* gun
 // muzzle presentation.  The remote gun visual is a single tk2dSprite re-sprited from each
@@ -18,8 +22,19 @@ using UnityEngine;
 // operation cannot kill the next one.
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class RemoteGunPresentationService
     {
+        internal interface IHost
+        {
+            WireSessionKey Run { get; }
+            bool Verbose { get; }
+            Peer OwnerForSlot(int slot);
+            bool OriginCurrent(Peer peer, RemoteWeaponDescriptor origin);
+            GunVisualResource ResolveGun(ushort gunId);
+            float SignedAngle(float angle);
+            void Log(string message);
+        }
+
         private const float RemoteGunPresentationLogSeconds = 5f;
         private const int RemoteGunPresentationLimit = 8;
 
@@ -57,38 +72,39 @@ namespace EtgMultiplayer
 
         // One record per remote slot is the working set; the cap is only a hard stop so a bug
         // cannot leak objects per slot.
-        private bool GunPresentationOwnerCurrent(RemoteGunPresentation record, Peer peer)
+        private static bool GunPresentationOwnerCurrent(RemoteGunPresentation record, Peer peer, WireSessionKey run)
         {
             return peer != null && ReferenceEquals(record.owner, peer) && record.binding == peer.originBinding
-                && record.wireSession == wireSessionId && record.epoch == sessionEpoch;
+                && record.wireSession == run.WireSessionId && record.epoch == run.SessionEpoch;
         }
 
-        private void ReleaseRemoteGunPresentation(int slot)
+        private void ReleaseRemoteGunPresentation(IHost host, int slot)
         {
-            RetireRemoteGunPresentation(slot, "owner-changed");
+            Retire(host, slot, "owner-changed");
             remoteGunPresentations.Remove(slot);
             remoteGunPresentationLogAt.Remove(slot);
         }
 
-        private RemoteGunPresentation RemoteGunPresentationRecord(int slot, Peer peer)
+        private RemoteGunPresentation RemoteGunPresentationRecord(IHost host, int slot, Peer peer)
         {
             RemoteGunPresentation record;
             if (remoteGunPresentations.TryGetValue(slot, out record))
             {
-                if (GunPresentationOwnerCurrent(record, peer)) return record;
-                ReleaseRemoteGunPresentation(slot);
+                if (GunPresentationOwnerCurrent(record, peer, host.Run)) return record;
+                ReleaseRemoteGunPresentation(host, slot);
             }
             if (remoteGunPresentations.Count >= RemoteGunPresentationLimit) return null;
+            WireSessionKey run = host.Run;
             record = new RemoteGunPresentation {
-                owner = peer, binding = peer.originBinding, wireSession = wireSessionId, epoch = sessionEpoch
+                owner = peer, binding = peer.originBinding, wireSession = run.WireSessionId, epoch = run.SessionEpoch
             };
             remoteGunPresentations[slot] = record;
             return record;
         }
 
-        private bool TakeRemoteGunPresentationLog(int slot)
+        private bool TakeRemoteGunPresentationLog(IHost host, int slot)
         {
-            if (!verboseLogs) return false;
+            if (!host.Verbose) return false;
             float now = Time.unscaledTime;
             float last;
             if (remoteGunPresentationLogAt.TryGetValue(slot, out last)
@@ -97,23 +113,23 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private void LogRemoteGunPresentation(int slot, string message)
+        private static void LogRemoteGunPresentation(IHost host, int slot, string message)
         {
-            LogBoth("REMOTE-GUN-LOOP slot=" + slot + " " + message);
+            host.Log("REMOTE-GUN-LOOP slot=" + slot + " " + message);
         }
 
         // The native continuous muzzle flash is spawned once per firing operation and destroyed
         // only when the operation ends (Gun.HandleShootEffects / Gun.CeaseAttack / Gun.ClearBeams,
         // decompiled/Gun.cs:3292-3320, :3172-3187, :4816-4845).  This is the receiver equivalent,
         // driven by the current phase and operation the footer already carries.
-        private void TickRemoteGunPresentation(int slot, Peer peer, RemoteWeaponDescriptor descriptor,
-            RemoteGunVisual visual)
+        internal void Tick(IHost host, int slot, Peer peer, RemoteWeaponDescriptor descriptor,
+            RemoteGunVisual visual, Dictionary<ushort, GunVisualResource> resources, byte firePhase, byte capturedMask)
         {
             // A delayed visual cannot take the slot back or advance its new owner's watermark.
-            if (visual.go == null || !WeaponDescriptorOriginCurrent(peer, visual.origin)) return;
+            if (visual.go == null || !host.OriginCurrent(peer, visual.origin)) return;
             try
             {
-                RemoteGunPresentation record = RemoteGunPresentationRecord(slot, peer);
+                RemoteGunPresentation record = RemoteGunPresentationRecord(host, slot, peer);
                 if (record == null) return;
                 byte flags = peer.remoteOperationFlags;
                 ushort operation = peer.remoteOperationId;
@@ -125,8 +141,8 @@ namespace EtgMultiplayer
                         // A reordered footer from an older operation must not retire the current
                         // one, and its flags must not start anything either.
                         record.staleOperations++;
-                        if (TakeRemoteGunPresentationLog(slot))
-                            LogRemoteGunPresentation(slot, "stale op=" + operation + " last=" + record.lastOperation);
+                        if (TakeRemoteGunPresentationLog(host, slot))
+                            LogRemoteGunPresentation(host, slot, "stale op=" + operation + " last=" + record.lastOperation);
                         return;
                     }
                     if (!record.hasOperation || operation != record.lastOperation)
@@ -139,21 +155,21 @@ namespace EtgMultiplayer
                 if (record.active)
                 {
                     string reason = null;
-                    if (peer.remotePhase != PhaseFire) reason = "phase-ended";
+                    if (peer.remotePhase != firePhase) reason = "phase-ended";
                     else if (peer.remoteGunId != record.gunId) reason = "gun-changed";
                     else if (operation != record.operationId) reason = "operation-changed";
                     // Only the active operation is retired here; an older operation's stop was
                     // already filtered by the stale-operation check above.
-                    if (reason != null) RetireRemoteGunPresentation(slot, reason);
+                    if (reason != null) Retire(host, slot, reason);
                 }
-                if ((flags & FlagFireCaptured) != 0)
+                if ((flags & capturedMask) != 0)
                 {
                     if (!record.sharedVfxDeferred)
                     {
                         record.sharedVfxDeferred = true;
                         record.sharedPoolSkips++;
-                        if (TakeRemoteGunPresentationLog(slot))
-                            LogRemoteGunPresentation(slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
+                        if (TakeRemoteGunPresentationLog(host, slot))
+                            LogRemoteGunPresentation(host, slot, "vfx deferred to captured replay gun=" + peer.remoteGunId
                                 + " op=" + operation + " flags=" + flags);
                     }
                     if (record.muzzlePool != null)
@@ -162,24 +178,24 @@ namespace EtgMultiplayer
                         catch (Exception) { record.failures++; }
                         record.muzzlePool = null;
                         record.sharedPoolLateRetires++;
-                        if (TakeRemoteGunPresentationLog(slot))
-                            LogRemoteGunPresentation(slot, "vfx late-retire gun=" + peer.remoteGunId
+                        if (TakeRemoteGunPresentationLog(host, slot))
+                            LogRemoteGunPresentation(host, slot, "vfx late-retire gun=" + peer.remoteGunId
                                 + " op=" + operation + " flags=" + flags);
                     }
                 }
                 if (operation == 0) return;
-                if (peer.remotePhase != PhaseFire) return;
-                if (peer.remoteGunId == NoRemoteGun || peer.remoteGunId != visual.gunId) return;
-                if (descriptor == null || !descriptor.present || descriptor.kind != WeaponDescriptorKindGun
+                if (peer.remotePhase != firePhase) return;
+                if (peer.remoteGunId == EtgMultiplayerPlugin.NoRemoteGun || peer.remoteGunId != visual.gunId) return;
+                if (descriptor == null || !descriptor.present || descriptor.kind != EtgMultiplayerPlugin.WeaponDescriptorKindGun
                     || descriptor.gunId != peer.remoteGunId) return;
-                if (!WeaponDescriptorOriginCurrent(peer, visual.origin)) return;
+                if (!host.OriginCurrent(peer, visual.origin)) return;
                 bool startEdge = (flags & 1) != 0 && operation != record.lastStartOperation;
                 if ((flags & 1) != 0 && !startEdge) record.duplicateStarts++;
                 if (!startEdge)
                 {
                     if (record.muzzlePool != null || record.sharedVfxDeferred) return;
                     GunVisualResource resource;
-                    if (!weaponsState.gunVisualResources.TryGetValue(peer.remoteGunId, out resource)
+                    if (!resources.TryGetValue(peer.remoteGunId, out resource)
                         || resource.nativeGun == null || !resource.nativeGun.usesContinuousMuzzleFlash) return;
                     ProjectileModule module = resource.nativeGun.DefaultModule;
                     if (module == null || module.shootStyle != ProjectileModule.ShootStyle.Beam) return;
@@ -195,31 +211,31 @@ namespace EtgMultiplayer
                     }
                     if (!hasEffects) return;
                 }
-                StartRemoteGunPresentation(slot, peer, descriptor, visual, record, operation, startEdge);
+                StartRemoteGunPresentation(host, slot, peer, descriptor, visual, record, operation, startEdge);
             }
             catch (Exception e)
             {
                 RemoteGunPresentation record;
                 if (remoteGunPresentations.TryGetValue(slot, out record) && record != null) record.failures++;
-                if (TakeRemoteGunPresentationLog(slot))
-                    LogRemoteGunPresentation(slot, "tick failed: " + e.GetType().Name + " " + e.Message);
+                if (TakeRemoteGunPresentationLog(host, slot))
+                    LogRemoteGunPresentation(host, slot, "tick failed: " + e.GetType().Name + " " + e.Message);
             }
         }
 
-        private void StartRemoteGunPresentation(int slot, Peer peer, RemoteWeaponDescriptor descriptor,
+        private void StartRemoteGunPresentation(IHost host, int slot, Peer peer, RemoteWeaponDescriptor descriptor,
             RemoteGunVisual visual, RemoteGunPresentation record, ushort operation, bool startEdge)
         {
             if (startEdge) record.lastStartOperation = operation;
             Gun gun = null;
-            GunVisualResource resource = ResolveGunVisual(peer.remoteGunId);
+            GunVisualResource resource = host.ResolveGun(peer.remoteGunId);
             if (resource != null) gun = resource.nativeGun;
             if (gun == null)
             {
                 // A mod gun resolved from its atlas hash has no native Gun on this end: there is
                 // no module, shoot style or pool to rebuild from.  Counted, not guessed.
                 record.ineligible++;
-                if (TakeRemoteGunPresentationLog(slot))
-                    LogRemoteGunPresentation(slot, "skip no-native-gun gun=" + peer.remoteGunId + " op=" + operation);
+                if (TakeRemoteGunPresentationLog(host, slot))
+                    LogRemoteGunPresentation(host, slot, "skip no-native-gun gun=" + peer.remoteGunId + " op=" + operation);
                 return;
             }
             bool hasBeamModule = false;
@@ -249,8 +265,8 @@ namespace EtgMultiplayer
                 // Non-Beam continuous roots belong to the captured per-hand VFX lease in Weapons.
                 // Starting a second loop here would give the same muzzle two owners.
                 record.ineligible++;
-                if (TakeRemoteGunPresentationLog(slot))
-                    LogRemoteGunPresentation(slot, "skip non-beam gun=" + peer.remoteGunId + " op=" + operation);
+                if (TakeRemoteGunPresentationLog(host, slot))
+                    LogRemoteGunPresentation(host, slot, "skip non-beam gun=" + peer.remoteGunId + " op=" + operation);
                 return;
             }
             bool wantsVfx = false;
@@ -269,7 +285,7 @@ namespace EtgMultiplayer
                 try
                 {
                     float angle = peer.remoteGunAngle * 360f / 65535f;
-                    float zRotation = gun.preventRotation ? 0f : BrakeAngle180(angle);
+                    float zRotation = gun.preventRotation ? 0f : host.SignedAngle(angle);
                     pool.SpawnAtPosition(muzzlePosition, zRotation,
                         visual.go != null ? visual.go.transform : null,
                         Vector2.zero, Vector2.zero, -0.05f, true);
@@ -288,8 +304,8 @@ namespace EtgMultiplayer
                 if (record.muzzlePool == null)
                 {
                     record.ineligible++;
-                    if (TakeRemoteGunPresentationLog(slot))
-                        LogRemoteGunPresentation(slot, "skip no-effect gun=" + peer.remoteGunId
+                    if (TakeRemoteGunPresentationLog(host, slot))
+                        LogRemoteGunPresentation(host, slot, "skip no-effect gun=" + peer.remoteGunId
                             + " beam=1 continuous=" + (wantsVfx ? "1" : "0"));
                 }
                 return;
@@ -299,12 +315,12 @@ namespace EtgMultiplayer
             record.operationId = operation;
             if (pool != null) record.muzzlePool = pool;
             record.starts++;
-            if (TakeRemoteGunPresentationLog(slot))
-                LogRemoteGunPresentation(slot, "start gun=" + record.gunId + " op=" + operation
+            if (TakeRemoteGunPresentationLog(host, slot))
+                LogRemoteGunPresentation(host, slot, "start gun=" + record.gunId + " op=" + operation
                     + " vfx=" + (vfxSpawned ? "1" : "0"));
         }
 
-        private void RetireRemoteGunPresentation(int slot, string reason)
+        internal void Retire(IHost host, int slot, string reason)
         {
             RemoteGunPresentation record;
             if (!remoteGunPresentations.TryGetValue(slot, out record) || record == null || !record.active) return;
@@ -316,15 +332,32 @@ namespace EtgMultiplayer
             catch (Exception) { record.failures++; }
             record.muzzlePool = null;
             record.retirements++;
-            if (TakeRemoteGunPresentationLog(slot))
-                LogRemoteGunPresentation(slot, "retire " + reason + " gun=" + record.gunId + " op=" + record.operationId);
+            if (TakeRemoteGunPresentationLog(host, slot))
+                LogRemoteGunPresentation(host, slot, "retire " + reason + " gun=" + record.gunId + " op=" + record.operationId);
         }
 
-        private void RetireAllRemoteGunPresentations(string reason)
+        internal void RetireVisual(IHost host, int slot, string reason)
+        {
+            RemoteGunPresentation record;
+            if (remoteGunPresentations.TryGetValue(slot, out record)
+                && !GunPresentationOwnerCurrent(record, host.OwnerForSlot(slot), host.Run))
+                ReleaseRemoteGunPresentation(host, slot);
+            else Retire(host, slot, reason);
+        }
+
+        internal void Prune(IHost host, List<int> scratch)
+        {
+            scratch.Clear();
+            foreach (KeyValuePair<int, RemoteGunPresentation> entry in remoteGunPresentations)
+                if (!GunPresentationOwnerCurrent(entry.Value, host.OwnerForSlot(entry.Key), host.Run)) scratch.Add(entry.Key);
+            for (int i = 0; i < scratch.Count; i++) ReleaseRemoteGunPresentation(host, scratch[i]);
+        }
+
+        internal void RetireAll(IHost host, string reason)
         {
             if (remoteGunPresentations.Count == 0) return;
             List<int> slots = new List<int>(remoteGunPresentations.Keys);
-            for (int i = 0; i < slots.Count; i++) RetireRemoteGunPresentation(slots[i], reason);
+            for (int i = 0; i < slots.Count; i++) Retire(host, slots[i], reason);
             remoteGunPresentations.Clear();
             remoteGunPresentationLogAt.Clear();
         }

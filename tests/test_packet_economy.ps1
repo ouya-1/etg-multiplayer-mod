@@ -83,6 +83,11 @@ function Get-EconomySource($Index, [string]$Side, $Methods) {
     }
     "namespace $Side.EtgMultiplayer {"
     'using System;'
+    if ($Side -ceq 'Candidate') {
+        $domain = Get-TestMember -Index $Index -Id 'T:EtgMultiplayer.PacketEconomy'
+        foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
+        $domain.Source
+    }
     'public static class WireProtocol {'
     $wireIds = 'Revision','Magic','EnvelopeSize','DatagramBudget','MaxInnerPayload','MsgWorldEnvelope' |
         ForEach-Object { "F:EtgMultiplayer.WireProtocol.$_" }
@@ -127,9 +132,15 @@ $before = $cases = $legacy = $null
 # Index only this projection's current inputs, not other in-flight domain files.
 $parts = 'Mod','Identity','Protocol','Combat','Clover','Spice','Currency','Pickups','PickupState',
     'SellDelivery','SellPresentation','Environment','Sharing','ActiveEffects','NpcTradeNetwork',
-    'Magnificence','PacketInput','PacketEconomy'
+    'Magnificence','PacketInput','PacketEconomy','PacketValidation'
 $inputs = $wireFiles + @('NpcTradeWire.cs','NpcTradeLedger.cs') + @($parts | ForEach-Object { "EtgMultiplayer$_.cs" })
-$after = New-TestInputIndex -SourceFiles @($inputs | ForEach-Object { Join-Path $root "src/$_" })
+$paths = @{}
+foreach ($source in Get-EtgmSourceFile (Join-Path $root 'src')) {
+    if ($source.Name -in $inputs) { $paths.Add($source.Name,$source.FullName) }
+}
+$after = New-TestInputIndex -SourceFiles @($inputs | ForEach-Object {
+    if (!$paths.ContainsKey($_)) { throw "Missing candidate input $_" }; $paths[$_]
+})
 $validator = Get-PacketDomainValidator $after B06
 $actual = @(Get-PacketOuterCases $after $validator | ForEach-Object Opcode | Sort-Object)
 if (($actual -join ',') -ne ($ops -join ',')) { throw 'PacketEconomy owner set mismatch' }
@@ -138,7 +149,7 @@ $current = @(
     'private static class PacketInput {'
     (Get-TestMember -Index $after -Id "M:$plugin.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)").Source
     '}'
-    (Get-TestMember -Index $after -Id "T:$plugin.PacketEconomy").Source
+    (Get-TestMember -Index $after -Id "T:$plugin.EconomyPacketAccess").Source
 )
 $newCode = (Get-EconomySource $after Candidate $current) -join $nl
 $after = $null
@@ -149,7 +160,7 @@ namespace Offline
     using System;
     using Old = Legacy.EtgMultiplayer.EtgMultiplayerPlugin;
     using Entry = Candidate.EtgMultiplayer.EtgMultiplayerPlugin.PacketEntry;
-    using Domain = Candidate.EtgMultiplayer.EtgMultiplayerPlugin.PacketEconomy;
+    using Domain = Candidate.EtgMultiplayer.PacketEconomy;
 
     internal static class EconomyTests
     {
@@ -399,7 +410,7 @@ namespace Offline
 }
 '@
 $fixture = $fixture.Replace('B06_CODES', ($ops -join ','))
-$scratch = Join-Path (Split-Path -Parent $root) ("etgm-b06-$PID-" + [Guid]::NewGuid().ToString('N'))
+$scratch = Join-Path $root ("etgm-b06-$PID-" + [Guid]::NewGuid().ToString('N'))
 $source = Join-Path $scratch 'EconomyTests.cs'
 $exe = Join-Path $scratch 'EconomyTests.exe'
 $oldTmp = $env:TMP; $oldTemp = $env:TEMP

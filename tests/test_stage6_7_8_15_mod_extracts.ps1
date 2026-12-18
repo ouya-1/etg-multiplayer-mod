@@ -97,9 +97,13 @@ $code = @(
     Read-Unit ConnectionStateCore
     Read-Unit ReceiveLatencyCore
     'namespace EtgMultiplayer {'
+    'using TransportKind = EtgMultiplayer.EtgMultiplayerPlugin.TransportKind;'
+    'using CompositeHostTransport = EtgMultiplayer.EtgMultiplayerPlugin.CompositeHostTransport;'
+    (Parse-Unit SessionUdpTransportOwnerCore).Members.Members | ForEach-Object ToString
+    (Parse-Unit HostTransportSelectionCore).Members.Members | ForEach-Object ToString
     $protocol.ToString()
     (Parse-Unit Transport).Members.Members | Where-Object { $_.Identifier.ValueText -cin $types.Split(' ') } | ForEach-Object ToString
-    'public partial class EtgMultiplayerPlugin {'
+    'public partial class EtgMultiplayerPlugin : IHostTransportBinding {'
     $authority.Members
     Select-Code Mod $base
     New-B08Projection -Index $index -Codes $heartbeat.Opcode -ModTest
@@ -111,13 +115,13 @@ $code = @(
     static int checks;
     static void Check(bool ok, string what) { if (!ok) throw new Exception(what); checks++; }
     static class Time { public static float unscaledTime, realtimeSinceStartup, unscaledDeltaTime = .075f; }
-    class Clock {
+    internal class Clock {
         public long ElapsedTicks;
         public TimeSpan Elapsed { get { return TimeSpan.FromTicks(10 * ElapsedTicks); } }
     }
     readonly Clock profileClock = new Clock();
     static double ProfileSeconds(long ticks) { return ticks / 1000000.0; }
-    class Adapter : ITransport, IReceiveBacklogProbe {
+    internal class Adapter : ITransport, IReceiveBacklogProbe {
         public readonly Queue<ReceivedPacket> queue = new Queue<ReceivedPacket>();
         public Clock clock;
         public int reads, rejects;
@@ -134,7 +138,6 @@ $code = @(
         public void Close(PeerHandle h, DisconnectReason r) { throw new NotSupportedException(); }
         public void Dispose() { Trace("udp"); }
     }
-    class UdpTransport : Adapter { public int PendingBytes { get { return queue.Count * 8; } } public int DeferredDrains; }
     class SteamSocketsTransport : Adapter {
         public int ReceiveMessagesReceived, StagedCount, StagingCapacity = 64, limit;
         public bool IsCurrentReceivedPacket(ReceivedPacket item) { return item.connectionToken == 1; }
@@ -145,10 +148,10 @@ $code = @(
             return result;
         }
     }
-    enum PeerTransportOrigin { Unknown, Steam, Lan }
-    class CompositeHostTransport : Adapter {
+    internal enum PeerTransportOrigin { Unknown, Steam, Lan }
+    internal class CompositeHostTransport : Adapter {
         public bool HasSteam = true, HasUdp = true;
-        public CompositeHostTransport(UdpTransport u, ITransport s) {}
+        public CompositeHostTransport(ITransport u, ITransport s) {}
         public PeerTransportOrigin GetPeerOrigin(PeerHandle h) { return h.id == 1 ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan; }
     }
     enum SteamLobbyPhase { Idle, Unavailable }
@@ -179,8 +182,10 @@ $code = @(
     void NoteUntoleratedDrop(Peer p, byte t, string why) { throw new Exception(why); }
     EtgMultiplayerPlugin() {
         Log = new ManualLogSource();
-        udpTransport = new UdpTransport { clock = profileClock };
-        activeTransport = udpTransport; activeTransportKind = TransportKind.Udp;
+        int bound; SocketError error; string log;
+        Check(sessionUdp.TryStartListen(1, true, out bound, out error, out log), "in-memory UDP bind");
+        udpTransport.clock = profileClock;
+        hostTransportSelection.SelectUdp(this);
     }
     ReceivedPacket Park(int id) {
         var p = new ReceivedPacket { peer = new PeerHandle { id = id } };
@@ -425,6 +430,13 @@ $code = @(
         return "STAGE6_7_8_15 PASS checks=" + checks + " failures=0 wire=255/410/0.410.0 C#5 in-memory; native=false";
     }
 }
+    internal sealed class UdpTransport : EtgMultiplayerPlugin.Adapter {
+        public int PendingBytes { get { return queue.Count * 8; } }
+        public int DeferredDrains;
+        public bool TryBind(int port, int attempts, out int bound, out SocketError error, out string log) {
+            bound=port; error=SocketError.Success; log=""; return true;
+        }
+    }
     public class Pool { public bool IsClosed; }
     public class ReceivedPacket {
         public Pool Owner = new Pool();

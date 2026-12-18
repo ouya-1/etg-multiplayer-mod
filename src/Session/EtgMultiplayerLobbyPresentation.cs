@@ -435,19 +435,6 @@ namespace EtgMultiplayer
             return image;
         }
 
-        // DrawVersionBadge 传入整数 Screen.width/height。实屏入口优先用原有时钟下方的右上定位；
-        // 原生货币占角时，退回 float 版的底栏专属空位，非大厅页面的定位不变。
-        private Rect VersionBadgeBounds(int screenWidth, int screenHeight, float width, int placement, Rect slot)
-        {
-            if (placement == VersionBadgeLobbySlot)
-            {
-                if (versionBadgeTailState.hudCornerShift == 0f && width + 12f <= screenWidth * LobbyMetrics.LobbyMaxRailShare)
-                    return VersionBadgeBoundsBelow(screenWidth, width, 0f);
-                width = Mathf.Min(width, slot.width);
-            }
-            return VersionBadgeBounds((float)screenWidth, screenHeight, width, placement, slot);
-        }
-
         private sealed class LobbyChromeManager
         {
             private dfTextureSprite menuBackdrop, menuTopBand, menuBottomBand, menuDivider, menuGate;
@@ -569,8 +556,8 @@ namespace EtgMultiplayer
             float w = screen.x / s, h = screen.y / s;
             float screenScale = LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height);
             LobbyLayout page = new LobbyLayout(w, h);
-            float headerRight = LobbyMetrics.LobbyHeaderRight(w, screenScale, versionBadgeWidth);
-            lobbyBadgeSlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);
+            float headerRight = LobbyMetrics.LobbyHeaderRight(w, screenScale, versionBadgeTailState.Width);
+            versionBadgeTailState.LobbySlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);
             bool browser = networkMenuView == NetworkMenuView.SteamBrowser;
             bool choose = networkMenuView == NetworkMenuView.Choose;
             bool create = networkMenuView == NetworkMenuView.SteamCreate;

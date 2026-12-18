@@ -83,7 +83,7 @@ try {
     $wiring = @(
         @($presentation, 'label.TextScale = LobbyMetrics.LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
         @($presentation, 'button.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
-        @($presentation, 'lobbyBadgeSlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);', 'lobby publishes the badge slot'),
+        @($presentation, 'versionBadgeTailState.LobbySlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);', 'lobby publishes the badge slot'),
         @($presentation, 'LobbyPlace(networkBackButton, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
         @($browser, 'browserControls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'browser search text lifted'),
         @($browser, 'LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);', 'create-room button clears the clock'),

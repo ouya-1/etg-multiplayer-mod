@@ -188,7 +188,7 @@ public static class RealPlayNativeGc
             string[] methods = { "PumpReceive", "Receive", "TickSession", "Suppress", "ReleaseNativeQuarantineObstacles", "TickEnemyGhosts",
                 "HandlePacket", "HandleWorldEnvelope", "HandleEnemySnap", "HandleProjectileSnapshot",
                 "TickProjectileSync", "TickProjectileReflectionTransport", "RefreshResourceTelemetry" };
-            Type[] owners = { pluginType, pluginType.GetNestedType("UdpTransport", BindingFlags.NonPublic), pluginType,
+            Type[] owners = { pluginType, pluginType.Assembly.GetType("EtgMultiplayer.UdpTransport", true), pluginType,
                 pluginType.Assembly.GetType("EtgMultiplayer.NativeEnemyQuarantine"), pluginType, pluginType,
                 pluginType, pluginType, pluginType, pluginType, pluginType, pluginType, pluginType };
             for (int slot = 0; slot < (projectileNet ? methods.Length : packetNet ? 10 : methodNet ? 6 : 4); slot++)

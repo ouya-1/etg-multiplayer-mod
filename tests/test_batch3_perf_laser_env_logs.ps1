@@ -52,7 +52,15 @@ Assert-True ($envSrc -match 'clientKnownUnknownBreakables\.Clear\(\);') "clientK
 
 # 6. Log spam gating & deduplication
 $gpSrc = Get-Content (Resolve-EtgmSrc $Repo 'EtgMultiplayerGunPresentation.cs') -Raw
-Assert-True ($gpSrc -match 'LogRemoteGunPresentation[\s\S]{0,80}if \(!verboseLogs\) return;') "REMOTE-GUN-LOOP gated by verboseLogs"
+$viewSrc = Get-Content (Resolve-EtgmSrc $Repo 'EtgMultiplayerWeaponRemoteVisual.cs') -Raw
+$gate = 'TakeRemoteGunPresentationLog\(IHost host, int slot\)\s*\{\s*if \(!host\.Verbose\) return false;\s*float now = Time\.unscaledTime;'
+$sites = [regex]::Matches($gpSrc, '(?m)^\s*LogRemoteGunPresentation\(host, slot,')
+$guarded = $sites.Count -eq 9
+foreach ($site in $sites) {
+    if ($gpSrc.Substring(0,$site.Index) -notmatch 'if \(TakeRemoteGunPresentationLog\(host, slot\)\)\s*$') { $guarded = $false }
+}
+Assert-True ($guarded -and $gpSrc -match $gate -and
+    $viewSrc -match 'bool RemoteGunPresentationService\.IHost\.Verbose\s*\{\s*get\s*\{\s*return verboseLogs;') "REMOTE-GUN-LOOP gated before formatting"
 
 $gcpSrc = Get-Content (Resolve-EtgmSrc $Repo 'EtgMultiplayerGunChildPresentation.cs') -Raw
 Assert-True ($gcpSrc -match 'if \(verboseLogs\) LogBoth\("REMOTE-GUN-CHILD retire-all') "REMOTE-GUN-CHILD retire-all gated by verboseLogs"

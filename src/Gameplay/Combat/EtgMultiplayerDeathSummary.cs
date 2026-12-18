@@ -237,8 +237,8 @@ namespace EtgMultiplayer
                 view.difficultyBadge = DifficultySettlementFormat.FormatSettlementBadge(
                     FrozenDifficultyPresetId, FrozenDifficultyModesMask, UiLanguageIsChinese());
             float s = PanelLayoutScale(new Vector2(Screen.width, Screen.height));
-            UiTheme.ShadowedLabel(new Rect(0f, 8f * s, Screen.width, 28f * s), view.difficultyBadge,
-                SettlementPx(17, s), UiTheme.BrassBright, TextAnchor.MiddleCenter, true, s);
+            UiTheme.ShadowedLabel(TeamSettlementRenderer.ScreenBand(Screen.width, 8f, 28f, s), view.difficultyBadge,
+                TeamSettlementRenderer.SettlementPx(17, s), UiTheme.BrassBright, TextAnchor.MiddleCenter, true, s);
         }
 
         private void ApplyDeathSummaryNumbersPage(AmmonomiconDeathPageController page, PlayerRunStats stats,

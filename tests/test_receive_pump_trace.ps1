@@ -186,7 +186,11 @@ public partial class EtgMultiplayerPlugin {
         public void Close(PeerHandle h, DisconnectReason why) { throw new NotSupportedException(); }
         public void Dispose() {}
     }
+#if P3_STANDALONE_UDP
+    internal class TraceUdpAdapter : Adapter {
+#else
     internal sealed class UdpTransport : Adapter {
+#endif
         public int DeferredDrains, probes, pending;
 #if P2_TRANSPORT_OWNER
         // Bind the deterministic in-memory adapter, never a socket.
@@ -559,7 +563,11 @@ public partial class EtgMultiplayerPlugin {
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e); return 1; }
     }
-}}
+}
+#if P3_STANDALONE_UDP
+internal sealed class UdpTransport : EtgMultiplayerPlugin.TraceUdpAdapter {}
+#endif
+}
 '@
 
 function Run-Projection($revision) {
@@ -583,7 +591,9 @@ function Run-Projection($revision) {
         $trace = $trace.Replace('pendingDatagramQueueDelay.ToString(', 'pendingDatagramDelay.ObservedDelay.ToString(').
             Replace('pumpLeftoverEpochPeak,', 'receivePumpBacklogPeakCore.EpochPeak,')
     }
-    $defines = @(if ($ownedTransport) { '/define:P2_TRANSPORT_OWNER' })
+    $udpTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Unit UdpTransport), $options)
+    $standaloneUdp = @($udpTree.GetRoot().Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'UdpTransport' }).Count -eq 1
+    $defines = @(if ($ownedTransport) { '/define:P2_TRANSPORT_OWNER' }; if ($standaloneUdp) { '/define:P3_STANDALONE_UDP' })
     $sources = @{
         'Pump.cs' = $pump
         'Transport.cs' = $transport

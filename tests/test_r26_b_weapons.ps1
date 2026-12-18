@@ -220,13 +220,15 @@ public class EtgMultiplayerPlugin {
     void RetireRemoteCharge(int s,string reason){}
     void ReleaseRemoteCharge(int s,string reason){remoteChargeStates.Remove(s);}
     void RetireRemoteGunPresentation(int s,string reason){}
-    void ReleaseRemoteGunPresentation(int s){remoteGunPresentations.Remove(s);}
     void TickRemoteGunPresentation(int s,Peer p,RemoteWeaponDescriptor d,RemoteGunVisual v){}
     void UpdateRemoteChargeVisual(int s,Peer p,GameObject o,GunVisualResource a,RemoteWeaponDescriptor d,float x,bool b){}
     class RemoteChargeState{}
-    class RemoteGunPresentation{}
-    readonly Dictionary<int,RemoteGunPresentation> remoteGunPresentations=new Dictionary<int,RemoteGunPresentation>();
-    bool GunPresentationOwnerCurrent(RemoteGunPresentation p,Peer x){return x!=null;}
+    // This fixture never starts a continuous muzzle effect (Tick above is a native-boundary
+    // stand-in). The sweep still resets the shared scratch list. R19B exercises live records.
+    sealed class EmptyMuzzlePresentations {
+        internal void Prune(EtgMultiplayerPlugin owner,List<int> scratch){scratch.Clear();}
+    }
+    readonly EmptyMuzzlePresentations gunPresentation=new EmptyMuzzlePresentations();
     void DisposeRemoteGunVisual(int s,string reason){remoteGunVisuals.Remove(s);}
     void DisposeRemoteSecondaryGunVisual(int s,string reason){remoteSecondaryGunVisuals.Remove(s);}
     RemoteGunVisual Visual(GameObject g,RemoteWeaponDescriptor d,ushort id,ushort sprite) {

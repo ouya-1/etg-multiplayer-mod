@@ -96,7 +96,7 @@ namespace EtgMultiplayer
         public LinkState link;
         public int mySlot, myFloor, lastFollowedFloor;
         public object clientLoadingFloor, currentFloorDescriptor;
-        private sealed class FloorDescriptor { public bool restart = false, resume = false; public int generation = 0; public byte lobbyMembers = 0; }
+        internal sealed class FloorDescriptor { public bool restart = false, resume = false; public int generation = 0; public byte lobbyMembers = 0; }
         private readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
         public bool clientRecoveryRequired, clientHostResumeRequired, localMidRunGhostWaiting;
         public bool TestExplicitFloorReady, TestFloorEstablished;

@@ -18,28 +18,28 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class VersionBadge
     {
         // 后台线程写、主线程读；引用赋值是原子的，volatile 保证主线程看到的是写完的字符串。
         private static volatile string versionBadgeDllTag;
-        private sealed class VersionBadgeTailState
+        internal interface IView
         {
-            internal float hudCornerShift;
-            internal GUIStyle versionBadgeStyle;
-            // 左下角那一份：同样的字号，但左对齐（右侧那道黄铜边是它的收口）。
-            internal GUIStyle versionBadgeLeftStyle;
-            internal string versionBadgeText, versionBadgeTextTag;
-            internal bool versionBadgeTextEn;
+            bool NetworkMenuVisible { get; }
+            bool CoveringPanelVisible { get; }
         }
-        private readonly VersionBadgeTailState versionBadgeTailState = new VersionBadgeTailState();
-        private float versionBadgeWidth;
+
+        internal float hudCornerShift { get; private set; }
+        internal float Width { get; private set; }
+        private GUIStyle versionBadgeStyle, versionBadgeLeftStyle;
+        private string versionBadgeText, versionBadgeTextTag;
+        private bool versionBadgeTextEn;
 
         internal const float VersionBadgeTop = HudCornerGeometry.HudClockTop + HudCornerGeometry.HudClockHeight + HudCornerGeometry.HudBadgeGap;
         internal const float VersionBadgeHeight = HudCornerGeometry.HudBadgeHeight, VersionBadgeRightMargin = 6f;
 
         internal void TickHudCorner()
         {
-            versionBadgeTailState.hudCornerShift = HudCornerAvoidanceView.MeasureShift();
+            hudCornerShift = HudCornerAvoidanceView.MeasureShift();
         }
 
         internal static string VersionBadgeText(string pluginVersion, int protocol, string dllTag)
@@ -85,7 +85,7 @@ namespace EtgMultiplayer
         internal const int VersionBadgeTopRight = 0, VersionBadgeBottomLeft = 1, VersionBadgeLobbySlot = 2;
 
         // 大厅版式每帧写入的角标空位（屏幕像素，IMGUI 坐标）；宽为 0 = 大厅版式还没给。
-        internal Rect lobbyBadgeSlot;
+        internal Rect LobbySlot { get; set; }
 
         // 联机面板（GUI.Window，从 y=12 起）的高度上限：下沿与左下角角标上沿之间至少留 4 px。
         internal static float PanelMaxHeightAboveBadge(float screenHeight)
@@ -93,13 +93,13 @@ namespace EtgMultiplayer
             return screenHeight - 12f - VersionBadgeBottomMargin - VersionBadgeHeight - 4f;
         }
 
-        private int VersionBadgePlacement()
+        internal int VersionBadgePlacement(IView view)
         {
             try
             {
-                if (networkMenu != null && networkMenu.IsVisible)
-                    return lobbyBadgeSlot.width > 0f ? VersionBadgeLobbySlot : VersionBadgeBottomLeft;
-                return (foyerLobbyPanel != null && foyerLobbyPanel.IsVisible) || panelOpen || settlementVisible
+                if (view.NetworkMenuVisible)
+                    return LobbySlot.width > 0f ? VersionBadgeLobbySlot : VersionBadgeBottomLeft;
+                return view.CoveringPanelVisible
                     ? VersionBadgeBottomLeft : VersionBadgeTopRight;
             }
             catch (Exception) { return VersionBadgeTopRight; }
@@ -125,37 +125,50 @@ namespace EtgMultiplayer
                 width, VersionBadgeHeight);
         }
 
-        private void DrawVersionBadge()
+        // DrawVersionBadge 传入整数 Screen.width/height。实屏入口优先用原有时钟下方的右上定位；
+        // 原生货币占角时，退回 float 版的底栏专属空位，非大厅页面的定位不变。
+        private Rect VersionBadgeBounds(int screenWidth, int screenHeight, float width, int placement, Rect slot)
+        {
+            if (placement == VersionBadgeLobbySlot)
+            {
+                if (hudCornerShift == 0f && width + 12f <= screenWidth * LobbyMetrics.LobbyMaxRailShare)
+                    return VersionBadgeBoundsBelow(screenWidth, width, 0f);
+                width = Mathf.Min(width, slot.width);
+            }
+            return VersionBadgeBounds((float)screenWidth, screenHeight, width, placement, slot);
+        }
+
+        internal void DrawVersionBadge(IView view)
         {
             if (Event.current == null || Event.current.type != EventType.Repaint
                 || Screen.width < 160 || Screen.height < 60) return;
             string tag = versionBadgeDllTag;
-            int placement = VersionBadgePlacement();
+            int placement = VersionBadgePlacement(view);
             bool leftCorner = placement != VersionBadgeTopRight;
-            if (versionBadgeTailState.versionBadgeStyle == null)
+            if (versionBadgeStyle == null)
             {
-                versionBadgeTailState.versionBadgeStyle = new GUIStyle(GUI.skin.label);
-                versionBadgeTailState.versionBadgeStyle.fontSize = 11;
-                versionBadgeTailState.versionBadgeStyle.alignment = TextAnchor.MiddleRight;
-                versionBadgeTailState.versionBadgeStyle.padding = new RectOffset(6, 6, 0, 0);
-                versionBadgeTailState.versionBadgeStyle.wordWrap = false;
-                versionBadgeTailState.versionBadgeStyle.normal.textColor = Color.white;
-                versionBadgeTailState.versionBadgeLeftStyle = new GUIStyle(versionBadgeTailState.versionBadgeStyle);
-                versionBadgeTailState.versionBadgeLeftStyle.alignment = TextAnchor.MiddleLeft;
+                versionBadgeStyle = new GUIStyle(GUI.skin.label);
+                versionBadgeStyle.fontSize = 11;
+                versionBadgeStyle.alignment = TextAnchor.MiddleRight;
+                versionBadgeStyle.padding = new RectOffset(6, 6, 0, 0);
+                versionBadgeStyle.wordWrap = false;
+                versionBadgeStyle.normal.textColor = Color.white;
+                versionBadgeLeftStyle = new GUIStyle(versionBadgeStyle);
+                versionBadgeLeftStyle.alignment = TextAnchor.MiddleLeft;
             }
             bool english = AppDomain.CurrentDomain.GetData("ETGM_UI_EN") != null;
-            if (versionBadgeTailState.versionBadgeText == null || !string.Equals(tag, versionBadgeTailState.versionBadgeTextTag) || english != versionBadgeTailState.versionBadgeTextEn)
+            if (versionBadgeText == null || !string.Equals(tag, versionBadgeTextTag) || english != versionBadgeTextEn)
             {
-                versionBadgeTailState.versionBadgeTextTag = tag;
-                versionBadgeTailState.versionBadgeTextEn = english;
-                versionBadgeTailState.versionBadgeText = VersionBadgeText(PluginVersion, WireProtocol.CompatibilityRevision, tag)
+                versionBadgeTextTag = tag;
+                versionBadgeTextEn = english;
+                versionBadgeText = VersionBadgeText(EtgMultiplayerPlugin.PluginVersion, WireProtocol.CompatibilityRevision, tag)
                     + " · wire " + WireProtocol.Revision;
-                versionBadgeWidth = Mathf.Ceil(versionBadgeTailState.versionBadgeStyle.CalcSize(new GUIContent(versionBadgeTailState.versionBadgeText)).x);
+                Width = Mathf.Ceil(versionBadgeStyle.CalcSize(new GUIContent(versionBadgeText)).x);
             }
-            float width = Mathf.Min(versionBadgeWidth, Screen.width - 2f * VersionBadgeRightMargin);
+            float width = Mathf.Min(Width, Screen.width - 2f * VersionBadgeRightMargin);
             Rect bounds = placement == VersionBadgeTopRight
-                ? VersionBadgeBoundsBelow(Screen.width, width, versionBadgeTailState.hudCornerShift)
-                : VersionBadgeBounds(Screen.width, Screen.height, width, placement, lobbyBadgeSlot);
+                ? VersionBadgeBoundsBelow(Screen.width, width, hudCornerShift)
+                : VersionBadgeBounds(Screen.width, Screen.height, width, placement, LobbySlot);
             Matrix4x4 matrix = GUI.matrix;
             Color color = GUI.color, content = GUI.contentColor;
             int depth = GUI.depth;
@@ -172,7 +185,7 @@ namespace EtgMultiplayer
                 GUI.DrawTexture(new Rect(bounds.x + bounds.width - 2f, bounds.y, 2f, bounds.height), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.contentColor = UiTheme.WithAlpha(UiTheme.Ink, 0.9f);
-                GUI.Label(bounds, versionBadgeTailState.versionBadgeText, leftCorner ? versionBadgeTailState.versionBadgeLeftStyle : versionBadgeTailState.versionBadgeStyle);
+                GUI.Label(bounds, versionBadgeText, leftCorner ? versionBadgeLeftStyle : versionBadgeStyle);
             }
             finally
             {

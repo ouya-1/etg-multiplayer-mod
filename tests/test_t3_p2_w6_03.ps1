@@ -183,6 +183,8 @@ $state.ToString()
 (MembersText $comp @('udpBackend','steamBackend','CompositeHostTransport','HasUdp','HasSteam','IsBackendAlive','State'))
 '}'
 $core.ToString()
+'internal class Stub : ITransport { public TransportState State { get; set; } }'
+'internal sealed class UdpTransport : Stub { }'
 'public partial class EtgMultiplayerPlugin : IHostTransportBinding {'
 (MembersText $heart @('Udp','ListenFailed','Active'))
 (MembersText $heart @('TransportKind','udpTransport','hostTransportSelection','hybridHostTransport','boundReceiveTransport','activeTransport','activeTransportKind','UsesSteamTransport','UsesUdpTransport','TransportReady','UseUdpTransport','UseSteamTransport','UseHybridHostTransport'))
@@ -192,8 +194,6 @@ $core.ToString()
 "void DetachLegacy() { $($legacyOwner.Body.Statements[0]) $legacy }"
 "void AfterNoLobbyFault() { $fault }"
 @'
-    private class Stub : ITransport { public TransportState State { get; set; } }
-    private sealed class UdpTransport : Stub { }
     private sealed class UdpSlot { public UdpTransport Current; }
     private readonly UdpSlot sessionUdp = new UdpSlot();
     private enum SteamLobbyPhase { Idle, Unavailable, Busy }

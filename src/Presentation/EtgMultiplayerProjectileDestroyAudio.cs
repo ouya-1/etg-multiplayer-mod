@@ -4,23 +4,11 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class ProjectileDestroyAudio
     {
         private const int MaxActiveDestroyAudioEmitters = 16;
 
-        private sealed class ProjectileDestroyAudioState
-        {
-            public readonly HashSet<uint> projectileDestroyAudioSeen = new HashSet<uint>();
-            public readonly List<GameObject> projectileDestroyAudioEmitters = new List<GameObject>();
-            public readonly ProjectileDestroyAudioBurstLimiter projectileDestroyAudioReceiverLimiter =
-                new ProjectileDestroyAudioBurstLimiter(12);
-            public long projectileDestroyAudioReplayed, projectileDestroyAudioDuplicates, projectileDestroyAudioReplayFailed, projectileDestroyAudioReceiveThrottled;
-        }
-
-        private readonly ProjectileDestroyAudioState destroyAudio = new ProjectileDestroyAudioState();
-
-
-        private void HandleProjectileDestroyAudio(byte[] packet)
+        internal static void Handle(EtgMultiplayerPlugin.ProjectileDestroyAudioState destroyAudio, byte[] packet)
         {
             uint id = BitConverter.ToUInt32(packet, 8);
             if (!destroyAudio.projectileDestroyAudioSeen.Add(id))
@@ -62,10 +50,11 @@ namespace EtgMultiplayer
             destroyAudio.projectileDestroyAudioReplayed++;
         }
 
-        private void ClearProjectileDestroyAudio()
+        internal static void Clear(EtgMultiplayerPlugin.ProjectileDestroyAudioState destroyAudio,
+            ProjectileDestroyAudioBurstLimiter senderLimiter)
         {
             destroyAudio.projectileDestroyAudioSeen.Clear();
-            projectileDestroyAudioSenderLimiter.Clear();
+            senderLimiter.Clear();
             destroyAudio.projectileDestroyAudioReceiverLimiter.Clear();
             for (int index = destroyAudio.projectileDestroyAudioEmitters.Count - 1; index >= 0; index--)
             {

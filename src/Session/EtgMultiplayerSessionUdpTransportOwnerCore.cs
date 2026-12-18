@@ -1,6 +1,5 @@
 #if !ETGM_DIFFICULTY_OFFLINE_TEST
 using System.Net.Sockets;
-using UdpTransport = EtgMultiplayer.EtgMultiplayerPlugin.UdpTransport;
 
 namespace EtgMultiplayer
 {

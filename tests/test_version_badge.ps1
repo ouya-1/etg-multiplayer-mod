@@ -41,6 +41,7 @@ $copyInputs = @(
     Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'
     Resolve-EtgmSrc 'EtgMultiplayerHudCorner.cs'
     Resolve-EtgmSrc 'EtgMultiplayerHudCornerAvoidance.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerLobbyMetrics.cs'
     Join-Path $root 'tests/VersionBadgeTests.cs'
     Join-Path $root 'tests/test_version_badge.ps1'
 )
@@ -71,7 +72,7 @@ $result.status = 'failed'
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -noconfig -nologo -langversion:5 -codepage:65001 -utf8output `
     -r:System.dll -r:System.Core.dll -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
     (Join-Path $out 'EtgMultiplayerVersionBadge.cs') (Join-Path $out 'EtgMultiplayerHudCorner.cs') `
-    (Join-Path $out 'EtgMultiplayerHudCornerAvoidance.cs') (Join-Path $out 'VersionBadgeTests.cs') 2>&1 |
+    (Join-Path $out 'EtgMultiplayerHudCornerAvoidance.cs') (Join-Path $out 'EtgMultiplayerLobbyMetrics.cs') (Join-Path $out 'VersionBadgeTests.cs') 2>&1 |
     Tee-Object -FilePath (Join-Path $out 'compile.log')
 $result.compileExitCode = $LASTEXITCODE
 if ($result.compileExitCode -ne 0) { throw 'Version badge test compile failed' }
@@ -83,7 +84,7 @@ if ($result.testExitCode -ne 0) { throw 'Version badge tests failed' }
 $mod = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerMod.cs'))
 # The actual Update prelude publishes the measurement exactly once, at the original frame position.
 if (([regex]::Matches($mod, 'TickHudCorner\(\);')).Count -ne 1 -or
-    $mod -notmatch '(?s)TickCrestConversation\(\);\s*(?://[^\n]*\n\s*)?TickHudCorner\(\);\s*TickNpcResponses\(false\);') {
+    $mod -notmatch '(?s)TickCrestConversation\(\);\s*(?://[^\n]*\n\s*)?versionBadgeTailState\.TickHudCorner\(\);\s*TickNpcResponses\(false\);') {
     throw 'HUD corner is not sampled once at its original frame position'
 }
 $protocol = [IO.File]::ReadAllText((Join-Path $out 'EtgMultiplayerProtocol.cs'))
@@ -100,26 +101,27 @@ for ($i = $open; $i -lt $mod.Length; $i++) {
 if ($close -lt 0) { throw 'OnGUI body not closed' }
 $body = $mod.Substring($open + 1, $close - $open - 1).Trim()
 if (-not $body.StartsWith('DrawSystemClock();')) { throw 'OnGUI no longer starts with the system clock' }
-if (-not $body.EndsWith('DrawVersionBadge();')) { throw 'Version badge is not the last draw in OnGUI' }
-if (([regex]::Matches($body, 'DrawVersionBadge\(\);')).Count -ne 1) { throw 'Version badge drawn more than once' }
-if (-not $mod.Contains('BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);')) {
+if (-not $body.EndsWith('versionBadgeTailState.DrawVersionBadge(this);')) { throw 'Version badge is not the last draw in OnGUI' }
+if (([regex]::Matches($body, 'DrawVersionBadge\(')).Count -ne 1) { throw 'Version badge drawn more than once' }
+if (-not $mod.Contains('VersionBadge.BeginVersionBadgeIdentity(typeof(EtgMultiplayerPlugin).Assembly.Location);')) {
     throw 'Plugin DLL identity not started in Awake'
 }
 # 2026-10-28 实机截图后加的一条：前厅集结面板/联机面板/结算页显示时，角标要落到左下角，
 # 否则压住页面的「返回」按钮；判断必须只看已有界面页，不许在绘制路径上建控件或改版式。
 # #365（2026-10-29 实机 960x540）：联机大厅里改落到大厅版式每帧写入的底栏空位。
 $badge = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerVersionBadge.cs'))
-if (-not $badge.Contains('private int VersionBadgePlacement()') -or
-    -not $badge.Contains('networkMenu != null && networkMenu.IsVisible') -or
-    -not $badge.Contains('foyerLobbyPanel != null && foyerLobbyPanel.IsVisible')) {
+if (-not $badge.Contains('internal int VersionBadgePlacement(IView view)') -or
+    -not $badge.Contains('if (view.NetworkMenuVisible)') -or -not $badge.Contains('return view.CoveringPanelVisible') -or
+    -not $mod.Contains('networkMenu != null && networkMenu.IsVisible') -or
+    -not $mod.Contains('foyerLobbyPanel != null && foyerLobbyPanel.IsVisible')) {
     throw 'Version badge corner-clearance placement missing'
 }
 $lobbyLayout = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerLobbyPresentation.cs'))
-if (-not $lobbyLayout.Contains('lobbyBadgeSlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);')) {
+if (-not $lobbyLayout.Contains('versionBadgeTailState.LobbySlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);')) {
     throw 'Lobby layout no longer publishes the version badge slot'
 }
 # #365（2026-10-29 实机 960x540）：联机面板是 GUI.Window，总画在角标之上；高度上限必须按角标上沿算。
-if (-not $mod.Contains('Mathf.Min(520f, PanelMaxHeightAboveBadge(Screen.height))')) {
+if (-not $mod.Contains('Mathf.Min(520f, VersionBadge.PanelMaxHeightAboveBadge(Screen.height))')) {
     throw 'F9 panel height is not bounded by the version badge'
 }
 foreach ($pair in @(@('EtgMultiplayerMenu.cs', 'networkMenu'), @('EtgMultiplayerFoyerLobby.cs', 'foyerLobbyPanel'))) {

@@ -213,12 +213,13 @@ $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
     "T:$owner.CoopRecoveryInteractionCore"; "F:$owner.coopRecoveryInteraction"
-    "T:$owner.MidRunJoinWarpIntentCore"
 )
-$floorReady = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FloorReadyCore'
+$floorOwners = New-TestProjection -Index $index -MemberIds @(
+    'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
+)
 $count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
 $code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core
-$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($floorReady.Source) }"
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($floorOwners.Code) }"
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { internal static class FoyerLobbyRules { $($count.Source) } }"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

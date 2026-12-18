@@ -79,8 +79,10 @@ function Get-PacketDomainMap {
 # Each result exposes .Source, .Node and .Id for New-TestProjection.
 function Get-PacketDomainValidator($Index, [string]$Domain) {
     $type = @(Get-PacketDomainMap -Domain $Domain)[0].TypeName
-    if ($Domain -eq 'B02' -and $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.PacketPlayer')) {
-        $type = 'EtgMultiplayer.PacketPlayer'
+    # The historical map is intentionally unchanged. Resolve a migrated domain at its actual owner.
+    $standalone = @{ B02='EtgMultiplayer.PacketPlayer'; B06='EtgMultiplayer.PacketEconomy' }[$Domain]
+    if ($standalone -and $Index.Compilation.GetTypeByMetadataName($standalone)) {
+        $type = $standalone
     }
     $argsForMethod = @{
         Index = $Index; TypeName = $type; Kind = 'Method'; Name = 'TryValidate'

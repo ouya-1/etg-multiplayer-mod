@@ -65,7 +65,9 @@ public static class OxAudit12
             {
                 cores++;
                 var fields = owner.Members.OfType<FieldDeclarationSyntax>().ToArray();
-                if (!owner.Modifiers.Any(SyntaxKind.PrivateKeyword) || !owner.Modifiers.Any(SyntaxKind.SealedKeyword)
+                var ns = owner.Parent as NamespaceDeclarationSyntax;
+                if (ns == null || ns.Name.ToString() != "EtgMultiplayer" || ns.Members.Count != 1
+                    || !owner.Modifiers.Any(SyntaxKind.InternalKeyword) || !owner.Modifiers.Any(SyntaxKind.SealedKeyword)
                     || fields.Length != 3 || fields.Any(f => !f.Modifiers.Any(SyntaxKind.PrivateKeyword) || f.Modifiers.Any(SyntaxKind.StaticKeyword))
                     || !Targets.SetEquals(fields.SelectMany(f => f.Declaration.Variables.Select(v => v.Identifier.ValueText))))
                     throw new Exception("Expected three private instance fields");
@@ -123,6 +125,7 @@ function OxMembers($part, $names) {
 $members = @(
     OxMembers Sources 'PendingNpcOxDrop NpcOxOwner NpcOxSourcesTailState npcOxSourcesTail npcOxRecovery'
     OxMembers Sources 'RefreshNpcOxProgress DistributeNpcOxSources NpcOxPickupPostfix NpcOxCombinedPostfix'
+    OxMembers Sources 'ApplyNpcOxSnapshotProgress PersistNpcOxSnapshot PublishNpcOxReport'
     OxMembers Sources 'AcceptNpcOxReport NpcOxTileset HandleClientNpcOxSource ProcessReceivedNpcOxSource ShowNpcOxSources TickNpcOxSources ClearNpcOxSources'
     OxMembers Journal 'CaptureNpcOxProgress WriteNpcOxProgress ReadNpcOxProgress PrepareNpcOxRecovery ApplyNpcOxPersonalProgress RestoreNpcOxSources RetireNpcOxTakenSources'
 )
@@ -178,6 +181,12 @@ namespace EtgMultiplayer
             public GameManager tileIndices { get { return this; } }
             public EtgMultiplayerPlugin.GlobalDungeonData.ValidTilesets tilesetId = EtgMultiplayerPlugin.GlobalDungeonData.ValidTilesets.MINEGEON;
         }
+    internal enum GungeonFlags { META_SHOP_EVER_SEEN_ROBOT_ARM, META_SHOP_DELIVERED_ROBOT_ARM, META_SHOP_RECEIVED_ROBOT_ARM_REWARD }
+    internal class GameStatsManager {
+        public static GameStatsManager Instance = new GameStatsManager();
+        public int CurrentRobotArmFloor = 5;
+        public HashSet<GungeonFlags> m_flags = new HashSet<GungeonFlags>();
+    }
     static class WireProtocol { $protocol }
     public partial class EtgMultiplayerPlugin
     {
@@ -206,13 +215,7 @@ namespace EtgMultiplayer
         private void AssignNpcOxCarriers(NpcOxOwner owner) {}
         private static void ResolvePendingNpcOxDrops(NpcOxOwner owner) {}
         private static void RequireRecovery(bool ok, string reason) { if (!ok) throw new Exception(reason); }
-        private enum GungeonFlags { META_SHOP_EVER_SEEN_ROBOT_ARM, META_SHOP_DELIVERED_ROBOT_ARM, META_SHOP_RECEIVED_ROBOT_ARM_REWARD }
         private enum TrackedStats { TIMES_CLEARED_FORGE }
-        private class GameStatsManager {
-            public static GameStatsManager Instance = new GameStatsManager();
-            public int CurrentRobotArmFloor = 5;
-            public HashSet<GungeonFlags> m_flags = new HashSet<GungeonFlags>();
-        }
         private static float NpcOxPersonalStat(GameStatsManager stats, TrackedStats stat) { return 0f; }
         private static class Mathf {
             public static int Clamp(int v, int min, int max) { return Math.Min(max, Math.Max(min, v)); }

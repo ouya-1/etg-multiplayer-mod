@@ -173,6 +173,7 @@ namespace EtgMultiplayer
             internal long settlementViewModelDraws;
             internal float runStartUnscaled = -1f;
             internal bool nativeSkinResolved;
+            internal readonly TeamSettlementRenderer teamRenderer = new TeamSettlementRenderer();
             // 角色头像：游戏 UI 里每个角色都有一张 `talking_bar_character_window_<角色>_001`。
             // 卡片上那个位置就放这个（参考图里是角色立绘，我们没有立绘，用游戏自己的角色图）。
             internal readonly Dictionary<int, Texture> nativePortraits = new Dictionary<int, Texture>();
@@ -288,7 +289,7 @@ namespace EtgMultiplayer
         // 首领伤害、击杀/倒地/救援）、道具图标网格、底部资源条。**没有真实来源的格子留空**
         // （用户在 2026-09-18 明确："有真实来源的就填，没有的你自己看看有没有什么可以替代的，
         // 实在没有就不填"），不编数字。
-        private sealed class SettlementViewRow
+        private sealed class SettlementViewRow : TeamSettlementRenderer.IRow
         {
             public int slot;
             public string label = "-";          // 已截断的显示名
@@ -321,6 +322,25 @@ namespace EtgMultiplayer
             public string currencyLine = "";
             public string blanksLine = "";
             public bool hasResources;
+
+            int TeamSettlementRenderer.IRow.Slot { get { return slot; } }
+            bool TeamSettlementRenderer.IRow.Present { get { return present; } }
+            string TeamSettlementRenderer.IRow.Label { get { return label; } }
+            string TeamSettlementRenderer.IRow.Badge { get { return badge; } }
+            bool TeamSettlementRenderer.IRow.HasResources { get { return hasResources; } }
+            string TeamSettlementRenderer.IRow.HealthLine { get { return healthLine; } }
+            string TeamSettlementRenderer.IRow.ArmorLine { get { return armorLine; } }
+            string TeamSettlementRenderer.IRow.KeysLine { get { return keysLine; } }
+            string TeamSettlementRenderer.IRow.CurrencyLine { get { return currencyLine; } }
+            string TeamSettlementRenderer.IRow.BlanksLine { get { return blanksLine; } }
+            string TeamSettlementRenderer.IRow.Participation { get { return participation; } }
+            int TeamSettlementRenderer.IRow.StatCount { get { return statLabels.Count; } }
+            int TeamSettlementRenderer.IRow.NumberCount { get { return statNumbers.Count; } }
+            double TeamSettlementRenderer.IRow.Number(int n) { return statNumbers[n]; }
+            string TeamSettlementRenderer.IRow.StatLabel(int n) { return statLabels[n]; }
+            string TeamSettlementRenderer.IRow.StatValue(int n) { return statValues[n]; }
+            int TeamSettlementRenderer.IRow.ItemCount { get { return items == null ? 0 : items.Count; } }
+            int TeamSettlementRenderer.IRow.Item(int n) { return items[n]; }
         }
 
         private sealed class SettlementViewModel
@@ -2584,6 +2604,95 @@ namespace EtgMultiplayer
             }
             scoreboardState.settlementPickupNameStyle.normal.textColor = new Color(1f, 0.86f, 0.58f);
             return scoreboardState.settlementPickupNameStyle;
+        }
+
+        private struct TeamPage : TeamSettlementRenderer.IPage
+        {
+            private readonly EtgMultiplayerPlugin game;
+            private readonly SettlementViewModel view;
+
+            internal TeamPage(EtgMultiplayerPlugin game, SettlementViewModel view)
+            {
+                this.game = game;
+                this.view = view;
+            }
+
+            public int RowCount { get { return view.rows.Count; } }
+            public TeamSettlementRenderer.IRow RowAt(int index) { return view.rows[index]; }
+            public Guid Identity(TeamSettlementRenderer.IRow row)
+            {
+                PlayerRunStats stats = game.RowStatsOf((SettlementViewRow)row);
+                return stats == null ? Guid.Empty : stats.participantId;
+            }
+            public string Character(TeamSettlementRenderer.IRow row)
+            {
+                PlayerRunStats stats = game.RowStatsOf((SettlementViewRow)row);
+                return stats == null || stats.character == 255 ? "" : game.ShortNameOf((byte)stats.character);
+            }
+            public int LocalSlot { get { return game.mySlot; } }
+            public bool Duel { get { return game.settlementReason == 3; } }
+            public bool Victory { get { return game.settlementReason == 2 || game.victorySettlementRequested; } }
+            public int Winner { get { return game.coopPastDuelWinner; } }
+            public bool Finalized { get { return game.settlementFinalized; } }
+            public bool Client { get { return game.IsClient; } }
+            public string DifficultyBadge()
+            {
+                if (view.difficultyBadge == null)
+                    view.difficultyBadge = DifficultySettlementFormat.FormatSettlementBadge(
+                        game.FrozenDifficultyPresetId, game.FrozenDifficultyModesMask, UiLanguageIsChinese());
+                return view.difficultyBadge;
+            }
+            public string SummaryDamage { get { return view.summaryDamage; } }
+            public string SummaryDuration { get { return view.summaryDuration; } }
+            public string SummaryBosses { get { return view.summaryBosses; } }
+            public string DetailLine { get { return view.detailLine; } }
+            public float Scale(Vector2 screen) { return PanelLayoutScale(screen); }
+            public string Text(string english, string chinese) { return MenuText(english, chinese); }
+            public Color SlotColor(int slot) { return EtgMultiplayerPlugin.SlotColor(slot); }
+            public void PrepareIcons() { game.PrepareSettlementItemIcons(); }
+            public void Portrait(TeamSettlementRenderer.IRow row, Rect area) { game.DrawCardPortrait((SettlementViewRow)row, area); }
+            public void ItemIcon(int pickupId, Rect cellRect, float s, Color before) { game.DrawTeamItemIcon(pickupId, cellRect, s, before); }
+            public void CardDrawn() { game.settlementCardsDrawn++; }
+            public void Report(int displayIndex)
+            {
+                game.settlementCardReport = "cards=" + displayIndex + " style=brass-plum size=" + Screen.width + "x" + Screen.height;
+            }
+            public void Leave() { game.LeaveMultiplayerToMainMenu(); }
+            public void Restart() { game.RestartToFoyer(); }
+        }
+
+        private void DrawTeamSettlement(SettlementViewModel view)
+        {
+            if (view != null) scoreboardState.teamRenderer.DrawTeamSettlement(new TeamPage(this, view));
+        }
+
+        private void DrawTeamItemIcon(int pickupId, Rect cellRect, float s, Color before)
+        {
+            SettlementIcon icon;
+            if (!settlementRuntimeWeaponIcons.TryGetValue(pickupId, out icon) || icon == null || icon.texture == null)
+                settlementIcons.TryGetValue(pickupId, out icon);
+            if (icon != null && icon.texture != null)
+            {
+                Rect innerRect = new Rect(cellRect.x + 2f * s, cellRect.y + 2f * s,
+                    cellRect.width - 4f * s, cellRect.height - 4f * s);
+                float aspect = icon.aspect > 0.01f ? icon.aspect : 1f;
+                if (aspect > 1f)
+                {
+                    float nh = innerRect.height / aspect;
+                    innerRect.y += (innerRect.height - nh) * 0.5f;
+                    innerRect.height = nh;
+                }
+                else if (aspect < 1f)
+                {
+                    float nw = innerRect.width * aspect;
+                    innerRect.x += (innerRect.width - nw) * 0.5f;
+                    innerRect.width = nw;
+                }
+                GUI.color = Color.white;
+                try { GUI.DrawTextureWithTexCoords(innerRect, icon.texture, icon.uv, true); }
+                catch (System.Exception) { }
+                GUI.color = before;
+            }
         }
 
         private PlayerRunStats RowStatsOf(SettlementViewRow row)

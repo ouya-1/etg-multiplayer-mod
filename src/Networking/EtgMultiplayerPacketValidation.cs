@@ -67,6 +67,75 @@ namespace EtgMultiplayer
             }
         }
 
+        // Private, immutable inputs to the economy domain; packet definitions stay with their owners.
+        internal static class EconomyPacketAccess
+        {
+            internal const byte MsgCoinSpawn = EtgMultiplayerPlugin.MsgCoinSpawn;
+            internal const byte MsgCoinClaim = EtgMultiplayerPlugin.MsgCoinClaim;
+            internal const byte MsgCoinGrant = EtgMultiplayerPlugin.MsgCoinGrant;
+            internal const byte MsgCoinRemove = EtgMultiplayerPlugin.MsgCoinRemove;
+            internal const byte MsgCoinGrantAck = EtgMultiplayerPlugin.MsgCoinGrantAck;
+            internal const byte MsgCoinLedger = EtgMultiplayerPlugin.MsgCoinLedger;
+            internal const byte MsgCoinAnnounce = EtgMultiplayerPlugin.MsgCoinAnnounce;
+            internal const byte MsgCoinAdopt = EtgMultiplayerPlugin.MsgCoinAdopt;
+            internal const byte MsgCoinResult = EtgMultiplayerPlugin.MsgCoinResult;
+            internal const byte MsgCoinBaseline = EtgMultiplayerPlugin.MsgCoinBaseline;
+            internal const byte MsgPickupDrop = EtgMultiplayerPlugin.MsgPickupDrop;
+            internal const byte MsgPickupSpawn = EtgMultiplayerPlugin.MsgPickupSpawn;
+            internal const byte MsgPickupRemove = EtgMultiplayerPlugin.MsgPickupRemove;
+            internal const byte MsgPickupClaim = EtgMultiplayerPlugin.MsgPickupClaim;
+            internal const byte MsgPickupAck = EtgMultiplayerPlugin.MsgPickupAck;
+            internal const byte MsgPickupDropAck = EtgMultiplayerPlugin.MsgPickupDropAck;
+            internal const byte MsgPickupReject = EtgMultiplayerPlugin.MsgPickupReject;
+            internal const byte MsgPickupShare = EtgMultiplayerPlugin.MsgPickupShare;
+            internal const byte MsgPickupShareResult = EtgMultiplayerPlugin.MsgPickupShareResult;
+            internal const byte MsgPickupRetract = EtgMultiplayerPlugin.MsgPickupRetract;
+            internal const byte MsgActiveItemUse = EtgMultiplayerPlugin.MsgActiveItemUse;
+            internal const byte MsgActiveItemUsed = EtgMultiplayerPlugin.MsgActiveItemUsed;
+            internal const byte MsgDamageCredit = EtgMultiplayerPlugin.MsgDamageCredit;
+            internal const byte MsgCloverReport = EtgMultiplayerPlugin.MsgCloverReport;
+            internal const byte MsgSellPickup = EtgMultiplayerPlugin.MsgSellPickup;
+            internal const byte MsgSellControl = EtgMultiplayerPlugin.MsgSellControl;
+            internal const byte MsgMagnificenceState = EtgMultiplayerPlugin.MsgMagnificenceState;
+            internal const byte MsgMagnificencePickup = EtgMultiplayerPlugin.MsgMagnificencePickup;
+            internal const byte MsgNpcTradeRequest = EtgMultiplayerPlugin.MsgNpcTradeRequest;
+            internal const byte MsgNpcTradeReply = EtgMultiplayerPlugin.MsgNpcTradeReply;
+            internal const byte MsgSpiceState = EtgMultiplayerPlugin.MsgSpiceState;
+            internal const byte RewardPassiveHoldingMask = EtgMultiplayerPlugin.RewardPassiveHoldingMask;
+            internal const byte SellBeginAck = EtgMultiplayerPlugin.SellBeginAck;
+            internal const byte SellPitAck = EtgMultiplayerPlugin.SellPitAck;
+            internal const byte SellPitStage = EtgMultiplayerPlugin.SellPitStage;
+            internal const byte EnvironmentTriggered = EtgMultiplayerPlugin.EnvironmentTriggered;
+            internal const byte EnvironmentSellPit = EtgMultiplayerPlugin.EnvironmentSellPit;
+            internal const int CoinSpawnPacketSize = EtgMultiplayerPlugin.CoinSpawnPacketSize;
+            internal const int CoinClaimPacketSize = EtgMultiplayerPlugin.CoinClaimPacketSize;
+            internal const int CoinGrantPacketSize = EtgMultiplayerPlugin.CoinGrantPacketSize;
+            internal const int CoinRemovePacketSize = EtgMultiplayerPlugin.CoinRemovePacketSize;
+            internal const int CoinGrantAckPacketSize = EtgMultiplayerPlugin.CoinGrantAckPacketSize;
+            internal const int CoinLedgerPacketSize = EtgMultiplayerPlugin.CoinLedgerPacketSize;
+            internal const int CoinAnnouncePacketSize = EtgMultiplayerPlugin.CoinAnnouncePacketSize;
+            internal const int CoinAdoptPacketSize = EtgMultiplayerPlugin.CoinAdoptPacketSize;
+            internal const int CoinResultPacketSize = EtgMultiplayerPlugin.CoinResultPacketSize;
+            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+            internal const int PickupSpawnLength = EtgMultiplayerPlugin.PickupSpawnLength;
+            internal const int MaxPickupStateBytes = EtgMultiplayerPlugin.MaxPickupStateBytes;
+            internal const int PickupHeaderSize = EtgMultiplayerPlugin.PickupHeaderSize;
+            internal const int PickupStateMinimum = EtgMultiplayerPlugin.PickupStateMinimum;
+            internal const int SellPickupTailSize = EtgMultiplayerPlugin.SellPickupTailSize;
+            internal const int MagnificenceStateSize = EtgMultiplayerPlugin.MagnificenceStateSize;
+            internal const int MagnificencePickupSize = EtgMultiplayerPlugin.MagnificencePickupSize;
+
+            internal static PacketSlice Slice(byte[] data, int offset, int length)
+            {
+                return PacketInput.Slice(data, offset, length);
+            }
+
+            internal static bool Finite(float value)
+            {
+                return IsFinite(value);
+            }
+        }
+
         private static class CompletePacketScratch
         {
             [ThreadStatic] private static byte[][] buffers;

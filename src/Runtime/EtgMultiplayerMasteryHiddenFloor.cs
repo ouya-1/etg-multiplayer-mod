@@ -117,13 +117,13 @@ namespace EtgMultiplayer
         private void ClearMasteryAndHiddenFloorState()
         {
             ClearMasteryGunslingCaches();
-            ClearMasteryBlinkIterators();
+            MasteryCombatReset.ClearBlinkIterators(ownedClientBlinkIterators);
             ClearMasteryTemplates();
             masteryItemCredits.Reset();
             hiddenFloorCache.Clear();
             hiddenFloorWitness.EndLivingRemotePeriod();
             ClearMasteryWorldRequestsAndMimics();
-            ClearMasteryMagazineRacks();
+            MasteryCombatReset.ClearMagazineRacks(magazineRackReplay);
             ClearMasteryWorldReplicas();
             hostRelodestoneTokens.Clear();
             hostFortuneFavorTokens.Clear();

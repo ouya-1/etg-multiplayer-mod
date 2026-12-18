@@ -17,6 +17,7 @@ public static class W705Scan {
     const string Core="SteamRoomDirectoryVisibilityCore", Handle="steamDirectoryVisibility";
     static HashSet<string> raw=new HashSet<string>{"directoryVisible","steamRoomVisibility","steamMembershipRefreshAt"};
     public static string Owner, Alias, Enum, Interval, Refresh, Cancel, Toggle, Tick, Announce, VisibilityField;
+    public static bool RecoveryCall,RecoveryMember;
     public static int Flow,PrivateFields,Selections,Invalidations,Shows,Hides,Refreshes,ExternalReads;
     public static void Need(bool ok,string why){if(!ok)throw new Exception(why);}
     static string T(SyntaxNode node){return String.Concat(node.DescendantTokens().Select(x=>x.Text));}
@@ -29,6 +30,16 @@ public static class W705Scan {
     static void Order(string body,params string[] seq){int i=0;foreach(var s in seq){int p=body.IndexOf(s,i,StringComparison.Ordinal);Need(p>=0,"order: "+s);i=p+s.Length;}}
     public static void Scan(string src,string file){
         var root=CSharpSyntaxTree.ParseText(src,new CSharpParseOptions(LanguageVersion.CSharp5)).GetRoot();
+        if(file=="EtgMultiplayerSteamRecovery.cs"){
+            var begin=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="Begin");
+            Order(T(begin),"!bridge.Retained(target,session,false)","||!bridge.Member(target)","return;}","bridge.Restored();");
+            RecoveryCall=true;
+        }
+        if(file=="EtgMultiplayerSteamBridge.cs"){
+            var member=root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="Member" && (x.ExplicitInterfaceSpecifier!=null || x.Ancestors().OfType<ClassDeclarationSyntax>().Any(c=>c.Identifier.ValueText=="SteamMembershipRecoveryPortAdapter")));
+            Need(T(member.Body)=="{returnIsActualSteamMember(target,OwnSteamId());}","recovery member adapter");
+            RecoveryMember=true;
+        }
         foreach(var trivia in root.DescendantTrivia())
             Need(!trivia.IsKind(SyntaxKind.DisabledTextTrivia) || !Regex.IsMatch(trivia.ToString(),@"\b(directoryVisible|steamRoomVisibility|steamMembershipRefreshAt|steamDirectoryVisibility)\b"),"conditional owner access");
         foreach(var t in root.DescendantTokens()){
@@ -61,7 +72,12 @@ public static class W705Scan {
                 Owner=v.Parent.Parent.ToString();continue;
             }
             var access=t.Parent.Parent as MemberAccessExpressionSyntax;
-            Need(access!=null && access.Expression==t.Parent,"owner escaped");
+            if(access!=null && access.Expression!=t.Parent && file=="EtgMultiplayerSteamBridge.cs" && cls!=null && cls.Identifier.ValueText=="SteamMembershipRecoveryPortAdapter" && T(access.Expression)=="plugin" && access.Name.Identifier.ValueText==Handle){
+                access=access.Parent as MemberAccessExpressionSyntax;
+                Need(access!=null && T(access.Expression)=="plugin."+Handle,"owner escaped");
+            }else{
+                Need(access!=null && access.Expression==t.Parent,"owner escaped");
+            }
             string op=access.Name.Identifier.ValueText;
             if(op=="RoomVisibility" || op=="DirectoryVisible"){Need(!Mutation(id),"owner property written");continue;}
             var call=access.Parent as InvocationExpressionSyntax;
@@ -77,8 +93,8 @@ public static class W705Scan {
                     Order(body,"steamRoomDisposition.RecordError(message);",T(call),"SteamMatchmaking.RequestLobbyData(");Flow|=1;
                 }else if(m=="OnSteamLobbyChatUpdate"){
                     Order(body,"update.m_ulSteamIDLobby!=steamLobbyId.m_SteamID)return;",T(call),"NoteSteamCallback(","RefreshSteamMembership(","RefreshSteamRoster();");Flow|=2;
-                }else if(file=="EtgMultiplayerSteamRecovery.cs"){
-                    Order(body,"!IsActualSteamMember(target,OwnSteamId())","return;}",T(call),"RefreshSteamRoster();","steamRoomDisposition.ClearError();");Flow|=4;
+                }else if(file=="EtgMultiplayerSteamBridge.cs" && m=="Restored" && method.ExplicitInterfaceSpecifier!=null){
+                    Order(body,T(call),"RefreshSteamRoster();","steamRoomDisposition.ClearError();");Flow|=4;
                 }else throw new Exception("unapproved invalidation");
                 Invalidations++;
             }else if(op=="SelectRoomVisibility"){
@@ -109,7 +125,7 @@ public static class W705Scan {
 }
 '@
 foreach($f in $files){[W705Scan]::Scan([IO.File]::ReadAllText($f.FullName),$f.Name)}
-if([W705Scan]::PrivateFields -ne 3 -or [W705Scan]::Flow -ne 127 -or [W705Scan]::Selections -ne 8 -or [W705Scan]::Invalidations -ne 3 -or [W705Scan]::Shows -ne 1 -or [W705Scan]::Hides -ne 2 -or [W705Scan]::Refreshes -ne 1 -or [W705Scan]::ExternalReads -ne 4){throw 'incomplete site inventory'}
+if(![W705Scan]::RecoveryCall -or ![W705Scan]::RecoveryMember -or [W705Scan]::PrivateFields -ne 3 -or [W705Scan]::Flow -ne 127 -or [W705Scan]::Selections -ne 8 -or [W705Scan]::Invalidations -ne 3 -or [W705Scan]::Shows -ne 1 -or [W705Scan]::Hides -ne 2 -or [W705Scan]::Refreshes -ne 1 -or [W705Scan]::ExternalReads -ne 4){throw 'incomplete site inventory'}
 $neg=0
 foreach($bad in 'steamRoomVisibility=SteamRoomVisibility.Public;','M(ref p.steamRoomVisibility);','M(out p.steamMembershipRefreshAt);','p.directoryVisible=false;'){
     try{[W705Scan]::Scan("class Other { void Bad(){ $bad } }",'negative.cs')}

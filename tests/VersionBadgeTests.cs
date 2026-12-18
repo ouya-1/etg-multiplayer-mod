@@ -18,11 +18,24 @@ namespace EtgMultiplayer
         internal static Color WithAlpha(Color color, float alpha) { color.a = alpha; return color; }
     }
 
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : VersionBadge.IView
     {
         public const string PluginVersion = "9.78.4";
         private static dfPanel networkMenu, foyerLobbyPanel;
         private static bool panelOpen, settlementVisible;
+        private readonly VersionBadge versionBadgeTailState = new VersionBadge();
+        bool VersionBadge.IView.NetworkMenuVisible { get { return networkMenu != null && networkMenu.IsVisible; } }
+        bool VersionBadge.IView.CoveringPanelVisible
+        {
+            get { return (foyerLobbyPanel != null && foyerLobbyPanel.IsVisible) || panelOpen || settlementVisible; }
+        }
+        private static readonly System.Reflection.FieldInfo identityField = typeof(VersionBadge).GetField("versionBadgeDllTag",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        private static string Identity
+        {
+            get { return (string)identityField.GetValue(null); }
+            set { identityField.SetValue(null, value); }
+        }
         private static int checks, failures;
         private static void Check(bool ok, string label)
         {
@@ -32,18 +45,22 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
-            Check(VersionBadgeText("0.143.0", 143, null) == "联机 Mod v0.143.0 · 协议 143", "text without identity");
-            Check(VersionBadgeText("0.143.0", 143, "") == "联机 Mod v0.143.0 · 协议 143", "empty identity ignored");
-            Check(VersionBadgeText("0.143.0", 143, "54EB31AA") == "联机 Mod v0.143.0 · 协议 143 · 54EB31AA",
+            Check(typeof(VersionBadge).DeclaringType == null && typeof(VersionBadge).IsNotPublic
+                && typeof(VersionBadge).IsSealed && !typeof(VersionBadge).IsAbstract, "standalone sealed owner");
+            Check(identityField != null && Array.IndexOf(identityField.GetRequiredCustomModifiers(),
+                typeof(System.Runtime.CompilerServices.IsVolatile)) >= 0, "static volatile identity publication");
+            Check(VersionBadge.VersionBadgeText("0.143.0", 143, null) == "联机 Mod v0.143.0 · 协议 143", "text without identity");
+            Check(VersionBadge.VersionBadgeText("0.143.0", 143, "") == "联机 Mod v0.143.0 · 协议 143", "empty identity ignored");
+            Check(VersionBadge.VersionBadgeText("0.143.0", 143, "54EB31AA") == "联机 Mod v0.143.0 · 协议 143 · 54EB31AA",
                 "text with identity");
-            Check(VersionDigestTag(new byte[] { 0x54, 0xEB, 0x31, 0xAA, 0x07 }) == "54EB31AA", "digest prefix upper hex");
-            Check(VersionDigestTag(new byte[] { 0x00, 0x0A, 0xB0, 0x01 }) == "000AB001", "digest keeps leading zeros");
-            Check(VersionDigestTag(new byte[] { 1, 2, 3 }) == null && VersionDigestTag(null) == null, "short digest");
+            Check(VersionBadge.VersionDigestTag(new byte[] { 0x54, 0xEB, 0x31, 0xAA, 0x07 }) == "54EB31AA", "digest prefix upper hex");
+            Check(VersionBadge.VersionDigestTag(new byte[] { 0x00, 0x0A, 0xB0, 0x01 }) == "000AB001", "digest keeps leading zeros");
+            Check(VersionBadge.VersionDigestTag(new byte[] { 1, 2, 3 }) == null && VersionBadge.VersionDigestTag(null) == null, "short digest");
 
             EtgMultiplayerPlugin mod = new EtgMultiplayerPlugin();
-            versionBadgeDllTag = null;
+            Identity = null;
             Event.current.type = EventType.Layout;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.labels == 0 && GUIStyle.calcCalls == 0, "layout pass skipped");
 
             Event.current.type = EventType.Repaint;
@@ -52,7 +69,7 @@ namespace EtgMultiplayer
             GUI.color = new Color(.1f, .2f, .3f, .4f);
             GUI.contentColor = new Color(.5f, .6f, .7f, .8f);
             Color color = GUI.color, content = GUI.contentColor;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.text == "联机 Mod v9.78.4 · 协议 78 · wire 77", "draws the real constants");
             float expectedWidth = GUIStyle.WidthOf(GUI.text);
             Check(GUI.bounds.width == expectedWidth && GUI.bounds.x == 960 - 6 - expectedWidth
@@ -63,84 +80,105 @@ namespace EtgMultiplayer
             Check(GUI.style != null && GUI.style.fontSize == 11 && !GUI.style.wordWrap, "fixed nonwrapping style");
 
             int calc = GUIStyle.calcCalls;
-            mod.DrawVersionBadge();
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUIStyle.calcCalls == calc, "no re-measure while identity unchanged");
 
-            versionBadgeDllTag = "54EB31AA";
-            mod.DrawVersionBadge();
+            Identity = "54EB31AA";
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.text == "联机 Mod v9.78.4 · 协议 78 · 54EB31AA · wire 77", "identity appears once known");
             Check(GUIStyle.calcCalls == calc + 1, "re-measured exactly once");
             Check(GUI.bounds.x == 960 - 6 - GUIStyle.WidthOf(GUI.text), "wider text stays right-aligned");
 
+            AppDomain.CurrentDomain.SetData("ETGM_UI_EN", true);
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
+            Check(GUI.text == "Co-op Mod v9.78.4 · Proto 78 · 54EB31AA · wire 77" && GUIStyle.calcCalls == calc + 2,
+                "language change invalidates the measured width");
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
+            Check(GUIStyle.calcCalls == calc + 2, "unchanged language reuses cached width");
+            AppDomain.CurrentDomain.SetData("ETGM_UI_EN", null);
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
+            Check(GUIStyle.calcCalls == calc + 3 && GUI.text.StartsWith("联机 Mod"), "restoring language invalidates once");
+
             foreach (int width in new int[] { 640, 1280, 1920, 3840 })
             {
                 Screen.width = width;
-                mod.DrawVersionBadge();
+                mod.versionBadgeTailState.DrawVersionBadge(mod);
                 Check(GUI.bounds.x + GUI.bounds.width == width - 6, "right edge at width " + width);
             }
             Screen.width = 200;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.bounds.x >= 6 && GUI.bounds.width <= 200 - 12, "clamped on a narrow screen");
 
             // 2026-10-28：前厅集结面板/联机面板/结算页显示时角标落到左下角（不压「返回」按钮），
             // 其余时候仍在右上角。只读已有界面页的状态，不新建控件。
             Screen.width = 960;
             networkMenu = new dfPanel { IsVisible = true };
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.bounds.x == 6 && GUI.bounds.y == 540 - 6 - 18, "left corner before the lobby lays out its slot");
             Check(GUI.style.alignment == TextAnchor.MiddleLeft, "left corner text aligns left");
             // #365（2026-10-29 实机 960x540）：大厅给出底栏空位后（设计 506..944 × 0.75 = 379.5..708），
             // 角标居中落在空位里、贴底，不再压左下角的「房间号加入 / 复制房间号」。
-            mod.lobbyBadgeSlot = new Rect(379.5f, 475.5f, 328.5f, 64.5f);
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.LobbySlot = new Rect(379.5f, 475.5f, 328.5f, 64.5f);
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
+            Check(GUI.bounds.y == 28f && GUI.bounds.x + GUI.bounds.width == 954f, "clear lobby uses the top rail");
+            GameUIRoot.Instance = new GameUIRoot { PauseMenuPanel = new dfPanel {
+                controller = new PauseMenuController { metaCurrencyPanel = new dfPanel { bounds = new Rect(840, 12, 56, 76) } }
+            } };
+            mod.versionBadgeTailState.TickHudCorner();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             float slotBadge = GUI.bounds.width;
             Check(GUI.bounds.y == 540 - 6 - 18 && GUI.bounds.x >= 379.5f
                 && GUI.bounds.x + slotBadge <= 379.5f + 328.5f, "lobby badge inside the bottom-band slot");
             Check(Math.Abs(GUI.bounds.x + slotBadge / 2f - (379.5f + 328.5f / 2f)) <= 1f, "lobby badge centered in the slot");
             Check(GUI.bounds.x + slotBadge <= 717f, "lobby badge left of the right-hand bottom button at 960x540");
-            Rect squeezed = VersionBadgeBounds(960, 540, 300f, VersionBadgeLobbySlot, new Rect(400f, 470f, 100f, 70f));
+            Rect squeezed = VersionBadge.VersionBadgeBounds(960, 540, 300f, VersionBadge.VersionBadgeLobbySlot, new Rect(400f, 470f, 100f, 70f));
             Check(squeezed.x == 400f, "badge wider than the slot starts at the slot's left edge");
+            mod.versionBadgeTailState.LobbySlot = new Rect(400f, 470f, 100f, 70f);
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
+            Check(GUI.bounds.x == 400f && GUI.bounds.width == 100f, "crowded lobby clamps to its real slot");
+            GameUIRoot.Instance = null;
+            mod.versionBadgeTailState.TickHudCorner();
             networkMenu.IsVisible = false;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.bounds.x + GUI.bounds.width == 954 && GUI.bounds.y == 28, "right corner when nothing covers it");
-            mod.lobbyBadgeSlot = new Rect(0, 0, 0, 0);
+            mod.versionBadgeTailState.LobbySlot = new Rect(0, 0, 0, 0);
             foyerLobbyPanel = new dfPanel { IsVisible = true };
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.bounds.x == 6, "left corner while the foyer assembly panel is up");
             foyerLobbyPanel = null;
             panelOpen = true;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.bounds.x == 6, "left corner while the F9 panel is up");
             panelOpen = false;
             settlementVisible = true;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.bounds.x == 6, "left corner on the settlement page");
             settlementVisible = false;
             networkMenu = null;
             // #365：联机面板（GUI.Window，y=12 起，总画在角标之上）下沿必须在左下角角标上沿之上。
             foreach (int height in new int[] { 540, 600, 720, 768, 1080 })
             {
-                float panelBottom = 12f + Mathf.Min(520f, PanelMaxHeightAboveBadge(height));
+                float panelBottom = 12f + Mathf.Min(520f, VersionBadge.PanelMaxHeightAboveBadge(height));
                 float badgeTop = height - 6f - 18f;
                 Check(panelBottom <= badgeTop - 4f, "F9 panel clears the badge at height " + height
                     + " (panel bottom " + panelBottom + ", badge top " + badgeTop + ")");
             }
-            Check(Mathf.Min(520f, PanelMaxHeightAboveBadge(1080)) == 520f, "F9 panel keeps its full height at 1080");
+            Check(Mathf.Min(520f, VersionBadge.PanelMaxHeightAboveBadge(1080)) == 520f, "F9 panel keeps its full height at 1080");
 
             int labels = GUI.labels;
             Screen.width = 120;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.labels == labels, "tiny viewport skipped");
             Screen.width = 960;
             Event saved = Event.current;
             Event.current = null;
-            mod.DrawVersionBadge();
+            mod.versionBadgeTailState.DrawVersionBadge(mod);
             Check(GUI.labels == labels, "null event skipped");
             Event.current = saved;
 
             GUI.fail = true;
-            try { mod.DrawVersionBadge(); } catch (InvalidOperationException) { }
+            try { mod.versionBadgeTailState.DrawVersionBadge(mod); } catch (InvalidOperationException) { }
             GUI.fail = false;
             Check(GUI.matrix.value == 99 && GUI.depth == 17 && GUI.color.Equals(color)
                 && GUI.contentColor.Equals(content), "draw failure restores state");
@@ -151,22 +189,22 @@ namespace EtgMultiplayer
             for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 31 + 7);
             File.WriteAllBytes(path, bytes);
             string expected;
-            using (SHA256 sha = SHA256.Create()) expected = VersionDigestTag(sha.ComputeHash(bytes));
+            using (SHA256 sha = SHA256.Create()) expected = VersionBadge.VersionDigestTag(sha.ComputeHash(bytes));
             try
             {
-                versionBadgeDllTag = null;
-                BeginVersionBadgeIdentity(path);
-                for (int i = 0; i < 500 && versionBadgeDllTag == null; i++) Thread.Sleep(10);
-                Check(versionBadgeDllTag == expected, "background SHA256 prefix " + versionBadgeDllTag + " vs " + expected);
+                Identity = null;
+                VersionBadge.BeginVersionBadgeIdentity(path);
+                for (int i = 0; i < 500 && Identity == null; i++) Thread.Sleep(10);
+                Check(Identity == expected, "background SHA256 prefix " + Identity + " vs " + expected);
             }
             finally { File.Delete(path); }
 
-            versionBadgeDllTag = null;
-            BeginVersionBadgeIdentity(null);
-            BeginVersionBadgeIdentity("");
-            BeginVersionBadgeIdentity(Path.Combine(Path.GetTempPath(), "etgm-missing-" + Guid.NewGuid().ToString("N")));
+            Identity = null;
+            VersionBadge.BeginVersionBadgeIdentity(null);
+            VersionBadge.BeginVersionBadgeIdentity("");
+            VersionBadge.BeginVersionBadgeIdentity(Path.Combine(Path.GetTempPath(), "etgm-missing-" + Guid.NewGuid().ToString("N")));
             Thread.Sleep(200);
-            Check(versionBadgeDllTag == null, "missing file leaves identity unknown");
+            Check(Identity == null, "missing file leaves identity unknown");
 
             CheckHudCorner();
             Console.WriteLine("VERSION-BADGE checks=" + checks + " failures=" + failures);
@@ -199,15 +237,15 @@ namespace EtgMultiplayer
                 controller = new PauseMenuController { metaCurrencyPanel = panel }
             } };
             EtgMultiplayerPlugin first = new EtgMultiplayerPlugin(), second = new EtgMultiplayerPlugin();
-            first.TickHudCorner();
+            first.versionBadgeTailState.TickHudCorner();
             Check(first.versionBadgeTailState.hudCornerShift == 88f && second.versionBadgeTailState.hudCornerShift == 0f, "tick shifts only its own instance");
-            first.DrawVersionBadge();
+            first.versionBadgeTailState.DrawVersionBadge(first);
             Check(GUI.bounds.y == 116f, "badge follows the measured shift");
-            second.DrawVersionBadge();
+            second.versionBadgeTailState.DrawVersionBadge(second);
             Check(GUI.bounds.y == 28f, "second badge stays in its default cell");
-            second.TickHudCorner();
+            second.versionBadgeTailState.TickHudCorner();
             GameUIRoot.Instance.Manager.RenderCamera.enabled = false;
-            first.TickHudCorner();
+            first.versionBadgeTailState.TickHudCorner();
             Check(first.versionBadgeTailState.hudCornerShift == 0f && second.versionBadgeTailState.hudCornerShift == 88f, "camera off clears only the ticking instance");
             GameUIRoot.Instance.Manager.RenderCamera.enabled = true;
             panel.IsVisible = false;
@@ -217,7 +255,7 @@ namespace EtgMultiplayer
             Check(HudCornerAvoidanceView.MeasureShift() == 0f, "inactive camera is ignored");
             GameUIRoot.Instance.Manager.RenderCamera.gameObject.activeInHierarchy = true;
             panel.Controls[0].throwOnMeasure = true;
-            second.TickHudCorner();
+            second.versionBadgeTailState.TickHudCorner();
             Check(second.versionBadgeTailState.hudCornerShift == 0f, "measurement exception clears the prior shift");
             panel.Controls[0].throwOnMeasure = false;
             GameUIRoot.Instance.Manager.RenderCamera = null;

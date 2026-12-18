@@ -21,7 +21,7 @@ public sealed partial class RealPlayProbe
         if (string.IsNullOrEmpty(relayRoot)) return;
         Check(roles.Length == 2 && File.Exists(Path.Combine(relayRoot, "relay-owned.json")), "relay ownership marker");
         relayPort = role == "A" ? 19177 : 19178;
-        Type udp = typeof(EtgMultiplayerPlugin).GetNestedType("UdpTransport", BindingFlags.NonPublic);
+        Type udp = typeof(EtgMultiplayerPlugin).Assembly.GetType("EtgMultiplayer.UdpTransport", true);
         Check(udp != null, "product UDP adapter resolved for no-bypass guard");
         Harmony guard = new Harmony("com.local.etg.realplay.steam-relay");
         guard.Patch(AccessTools.Method(udp, "TrySend"), prefix: new HarmonyMethod(typeof(RealPlayProbe), "RelaySendGuard"));

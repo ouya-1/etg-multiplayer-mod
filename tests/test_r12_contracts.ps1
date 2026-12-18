@@ -79,7 +79,7 @@ $inputs | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
     Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation -Encoding UTF8
 foreach ($source in $sources) { Copy-Item -LiteralPath $source -Destination $out }
 
-# The adapter is a partial class of the plugin and uses UnityEngine.Time only as a
+# The standalone UDP adapter uses UnityEngine.Time only as a
 # default clock; strip that single default for the offline build and inject ours.
 $staged = Join-Path $out 'EtgMultiplayerUdpTransport.offline.cs'
 # Read/write as UTF-8 explicitly: PowerShell 5.1's Get-Content/Set-Content default
@@ -104,11 +104,7 @@ if ($budget.Count -ne 1) { throw 'Expected one production DatagramBudget constan
 $text += [Environment]::NewLine + 'namespace EtgMultiplayer { static class WireProtocol { ' + $budget[0].Groups[1].Value + ' } }'
 [IO.File]::WriteAllText($staged, $text, (New-Object Text.UTF8Encoding($false)))
 
-# Let the fixture name the assembly-internal nested type. Never flatten or widen the real adapter.
-$cases = Join-Path $out 'R12ContractTests.offline.cs'
-$alias = 'using UdpTransport = EtgMultiplayer.EtgMultiplayerPlugin.UdpTransport;'
-[IO.File]::WriteAllText($cases, $alias + [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $out 'R12ContractTests.cs')),
-    (New-Object Text.UTF8Encoding($false)))
+$cases = Join-Path $out 'R12ContractTests.cs'
 Remove-Item -LiteralPath $origin
 
 $dll = Join-Path $out 'R12Contracts.exe'

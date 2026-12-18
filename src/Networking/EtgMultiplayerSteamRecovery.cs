@@ -4,12 +4,31 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal interface ISteamMembershipRecoveryPort<TSlot> where TSlot : class
     {
-        private SteamLobbyCalls<LobbyEnter_t>.Slot steamMembershipRecovery;
+        SteamLobbySession Session { get; }
+        CSteamID Target { get; }
+        bool Client { get; }
+        int PendingJoins { get; }
+        bool Retained(CSteamID target, SteamLobbySession session, bool requestData);
+        bool Member(CSteamID target);
+        TSlot Reserve(Action<LobbyEnter_t, bool> callback);
+        void Join(TSlot call, CSteamID target);
+        void CancelSlot(TSlot call);
+        void Note(bool stale);
+        void Release(ulong lobby);
+        void Restored();
+        string Text(string english, string chinese);
+        void Report(string reason);
+        void LeaveExhausted();
+    }
+
+    internal sealed class SteamMembershipRecovery<TSlot> where TSlot : class
+    {
+        private TSlot steamMembershipRecovery;
         private float steamMembershipRecoveryDeadline;
 
-        private void CancelSteamMembershipRecovery()
+        internal void Cancel()
         {
             // Cancelling CallResult does not cancel JoinLobby in Steam. Keep its
             // bounded pending callback alive to leave a late, obsolete success.
@@ -17,95 +36,82 @@ namespace EtgMultiplayer
             steamMembershipRecoveryDeadline = 0f;
         }
 
-        private void RetrySteamMembershipRecovery(string reason)
+        private void Retry(ISteamMembershipRecoveryPort<TSlot> bridge, string reason)
         {
-            CancelSteamMembershipRecovery();
-            steamRoomDisposition.RecordError(reason);
-            if (steamLobby == null) return;
+            Cancel();
+            bridge.Report(reason);
+            if (bridge.Session == null) return;
             double delay;
-            if (!steamLobby.BeginReconnect(Time.realtimeSinceStartup, out delay))
+            if (!bridge.Session.BeginReconnect(Time.realtimeSinceStartup, out delay))
             {
-                LeaveSteamLobby("membership-recovery-exhausted");
-                steamRoomDisposition.RecordError(MenuText("Could not recover room membership. The original host must keep your seat.",
+                bridge.LeaveExhausted();
+                bridge.Report(bridge.Text("Could not recover room membership. The original host must keep your seat.",
                     "无法恢复房间成员关系，请确认原房主仍保留你的席位。"));
             }
         }
 
-        private void TickSteamMembershipRecovery()
+        internal void Tick(ISteamMembershipRecoveryPort<TSlot> bridge)
         {
             if (steamMembershipRecovery != null && Time.unscaledTime >= steamMembershipRecoveryDeadline)
-                RetrySteamMembershipRecovery(MenuText("Room membership recovery timed out; retrying.",
+                Retry(bridge, bridge.Text("Room membership recovery timed out; retrying.",
                     "恢复房间成员关系超时，正在重试。"));
         }
 
-        private void BeginSteamMembershipRecovery()
+        internal void Begin(ISteamMembershipRecoveryPort<TSlot> bridge)
         {
-            if (steamMembershipRecovery != null || steamLobby == null || !IsClient
-                || steamLobbyId.m_SteamID == 0UL) return;
-            if (steamPendingJoins.Count >= 4)
+            if (steamMembershipRecovery != null || bridge.Session == null || !bridge.Client
+                || bridge.Target.m_SteamID == 0UL) return;
+            if (bridge.PendingJoins >= 4)
             {
-                RetrySteamMembershipRecovery(MenuText("Waiting for pending Steam room requests.",
+                Retry(bridge, bridge.Text("Waiting for pending Steam room requests.",
                     "正在等待之前的 Steam 房间请求结束。"));
                 return;
             }
-            CSteamID target = steamLobbyId;
-            SteamLobbySession session = steamLobby;
+            CSteamID target = bridge.Target;
+            SteamLobbySession session = bridge.Session;
             int generation = session.OperationGeneration;
-            SteamLobbyCalls<LobbyEnter_t>.Slot call = null;
+            TSlot call = null;
             try
             {
-                SteamMatchmaking.RequestLobbyData(target);
-                bool recovering;
-                if (!ValidateSteamRoomAuthority(target,
-                    SteamMatchmaking.GetLobbyData(target, SteamLobbyMetadata.Key), out recovering)
-                    || SteamMatchmaking.GetLobbyOwner(target).m_SteamID.ToString(
-                        System.Globalization.CultureInfo.InvariantCulture) != session.HostSteamId)
+                if (!bridge.Retained(target, session, true))
                 {
-                    RetrySteamMembershipRecovery(MenuText("The room has not confirmed a retained seat.",
+                    Retry(bridge, bridge.Text("The room has not confirmed a retained seat.",
                         "房间尚未确认保留席位，正在重试。"));
                     return;
                 }
-                steamRoomDisposition.RecordError(MenuText("Restoring membership in the original Steam room.",
+                bridge.Report(bridge.Text("Restoring membership in the original Steam room.",
                     "正在恢复原 Steam 房间成员关系。"));
-                call = steamPendingJoins.Reserve(delegate(LobbyEnter_t result, bool io)
+                call = bridge.Reserve(delegate(LobbyEnter_t result, bool io)
                 {
-                    bool stale = steamMembershipRecovery != call || steamLobby != session
-                        || session.OperationGeneration != generation || steamLobbyId != target || !IsClient;
-                    NoteSteamCallback("membership-recovery", stale);
+                    bool stale = steamMembershipRecovery != call || bridge.Session != session
+                        || session.OperationGeneration != generation || bridge.Target != target || !bridge.Client;
+                    bridge.Note(stale);
                     if (stale)
                     {
-                        ReleaseStaleSteamLobby(result.m_ulSteamIDLobby);
+                        bridge.Release(result.m_ulSteamIDLobby);
                         return;
                     }
                     steamMembershipRecovery = null;
                     steamMembershipRecoveryDeadline = 0f;
-                    bool restored;
                     if (io || result.m_ulSteamIDLobby != target.m_SteamID
                         || result.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess
-                        || !ValidateSteamRoomAuthority(target,
-                            SteamMatchmaking.GetLobbyData(target, SteamLobbyMetadata.Key), out restored)
-                        || SteamMatchmaking.GetLobbyOwner(target).m_SteamID.ToString(
-                            System.Globalization.CultureInfo.InvariantCulture) != session.HostSteamId
-                        || !IsActualSteamMember(target, OwnSteamId()))
+                        || !bridge.Retained(target, session, false)
+                        || !bridge.Member(target))
                     {
-                        RetrySteamMembershipRecovery(MenuText("Room membership recovery was refused; retrying.",
+                        Retry(bridge, bridge.Text("Room membership recovery was refused; retrying.",
                             "恢复房间成员关系被拒绝，正在重试。"));
                         return;
                     }
-                    steamDirectoryVisibility.InvalidateMembership();
-                    RefreshSteamRoster();
-                    steamRoomDisposition.ClearError();
-                    runIdentityHello.RequestImmediateHello();
-                    LogBoth("Steam room membership restored; resuming the existing participant.");
+                    bridge.Restored();
                 });
                 steamMembershipRecovery = call;
                 steamMembershipRecoveryDeadline = Time.unscaledTime + 10f;
-                call.Set(SteamMatchmaking.JoinLobby(target));
+                bridge.Join(call, target);
             }
             catch (Exception error)
             {
-                if (call != null) call.Cancel();
-                RetrySteamMembershipRecovery(error.Message);
+                if (call != null) bridge.CancelSlot(call);
+                Retry(bridge, error.Message);
             }
         }
     }

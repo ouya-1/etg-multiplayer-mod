@@ -248,7 +248,10 @@ function Get-TransportWiringReasons([hashtable]$text) {
         $reasons.Add('transport-contract-has-no-four-state-receive')
     }
     # the adapter that really read the datagram owns filling it
-    if ($text['udp'] -notmatch 'packet\.peer = HandleFor\(from\)') {
+    if ($text['udp'] -notmatch 'namespace EtgMultiplayer\s*\{\s*internal sealed class UdpTransport\s*:\s*ITransport,\s*IPacketRecycler,\s*IReceiveBacklogProbe' -or
+        $text['udp'] -notmatch 'ReceiveFrom\(receiveBuffer, ref from\)' -or
+        $text['udp'] -notmatch 'IPEndPoint sender = \(IPEndPoint\)from;' -or
+        $text['udp'] -notmatch 'packet\.peer = HandleFor\(sender\)') {
         $reasons.Add('udp-adapter-does-not-publish-the-handle')
     }
     # the Steam adapter must publish the sender ReadP2PPacket returned, never a synthesized one
@@ -312,8 +315,8 @@ foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
 $mutated['transport'] = $r133['transport'] -replace 'ReceiveResult Receive\(', 'bool TryReceive('
 if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
 foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
-$mutated['udp'] = $r133['udp'] -replace 'packet\.peer = HandleFor\(from\)', 'packet.peer = default(PeerHandle)'
-if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }
+$mutated['udp'] = $r133['udp'] -replace 'packet\.peer = HandleFor\(sender\)', 'packet.peer = default(PeerHandle)'
+if (@(Get-TransportWiringReasons $mutated) -notcontains 'udp-adapter-does-not-publish-the-handle') { $transportControl++ }
 foreach ($name in $r133.Keys) { $mutated[$name] = $r133[$name] }
 $mutated['steam'] = $r133['steam'] -replace 'packet\.peer = HandleFor\(sender\)', 'packet.peer = HandleFor(SteamUser.GetSteamID())'
 if (@(Get-TransportWiringReasons $mutated).Count -eq 0) { $transportControl++ }

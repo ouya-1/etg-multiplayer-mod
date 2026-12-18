@@ -1,13 +1,15 @@
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using System.Collections.Generic;
+
+    internal static class MasteryCombatReset
     {
-        private void ClearMasteryBlinkIterators()
+        internal static void ClearBlinkIterators(HashSet<object> ownedClientBlinkIterators)
         {
             ownedClientBlinkIterators.Clear();
         }
 
-        private void ClearMasteryMagazineRacks()
+        internal static void ClearMagazineRacks(MagazineRackReplayFloorCore magazineRackReplay)
         {
             magazineRackReplay.Reset();
         }

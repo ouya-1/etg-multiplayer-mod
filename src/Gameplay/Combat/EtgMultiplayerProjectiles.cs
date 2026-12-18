@@ -27,6 +27,27 @@ namespace EtgMultiplayer
         private const float HostProjectileKeepaliveSeconds = 0.4f;
         private readonly EtgMultiplayerProjectilesState projectilesState = new EtgMultiplayerProjectilesState();
 
+        internal sealed class ProjectileDestroyAudioState
+        {
+            public readonly HashSet<uint> projectileDestroyAudioSeen = new HashSet<uint>();
+            public readonly List<GameObject> projectileDestroyAudioEmitters = new List<GameObject>();
+            public readonly ProjectileDestroyAudioBurstLimiter projectileDestroyAudioReceiverLimiter =
+                new ProjectileDestroyAudioBurstLimiter(12);
+            public long projectileDestroyAudioReplayed, projectileDestroyAudioDuplicates, projectileDestroyAudioReplayFailed, projectileDestroyAudioReceiveThrottled;
+        }
+
+        private readonly ProjectileDestroyAudioState destroyAudio = new ProjectileDestroyAudioState();
+
+        private void HandleProjectileDestroyAudio(byte[] packet)
+        {
+            ProjectileDestroyAudio.Handle(destroyAudio, packet);
+        }
+
+        private void ClearProjectileDestroyAudio()
+        {
+            ProjectileDestroyAudio.Clear(destroyAudio, projectileDestroyAudioSenderLimiter);
+        }
+
         // ------------------------------------------------------------------
         // 陷阱/建筑类炮塔弹丸的唯一权威（缺陷：四端各发一份）
         // ------------------------------------------------------------------

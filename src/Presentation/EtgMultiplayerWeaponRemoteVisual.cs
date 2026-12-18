@@ -10,8 +10,31 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : RemoteGunPresentationService.IHost
     {
+        private readonly RemoteGunPresentationService gunPresentation = new RemoteGunPresentationService();
+
+        WireSessionKey RemoteGunPresentationService.IHost.Run { get { return new WireSessionKey(wireSessionId, sessionEpoch); } }
+        bool RemoteGunPresentationService.IHost.Verbose { get { return verboseLogs; } }
+        Peer RemoteGunPresentationService.IHost.OwnerForSlot(int slot) { return WeaponOwnerForSlot(slot); }
+        bool RemoteGunPresentationService.IHost.OriginCurrent(Peer peer, RemoteWeaponDescriptor origin)
+        {
+            return WeaponDescriptorOriginCurrent(peer, origin);
+        }
+        GunVisualResource RemoteGunPresentationService.IHost.ResolveGun(ushort gunId) { return ResolveGunVisual(gunId); }
+        float RemoteGunPresentationService.IHost.SignedAngle(float angle) { return BrakeAngle180(angle); }
+        void RemoteGunPresentationService.IHost.Log(string message) { LogBoth(message); }
+
+        private void TickRemoteGunPresentation(int slot, Peer peer, RemoteWeaponDescriptor descriptor, RemoteGunVisual visual)
+        {
+            gunPresentation.Tick(this, slot, peer, descriptor, visual, weaponsState.gunVisualResources, PhaseFire, FlagFireCaptured);
+        }
+
+        private void RetireRemoteGunPresentation(int slot, string reason) { gunPresentation.Retire(this, slot, reason); }
+        private void RetireAllRemoteGunPresentations(string reason) { gunPresentation.RetireAll(this, reason); }
+
+        // Existing probe entry point; the service owns the record and its counters.
+        internal string DescribeRemoteGunPresentation(int slot) { return gunPresentation.DescribeRemoteGunPresentation(slot); }
 
         internal struct RemoteGunVisual
         {
@@ -950,11 +973,7 @@ namespace EtgMultiplayer
             // it even when the visual record itself is already gone.
             ReleaseRemoteCharge(slot, reason);
             // A temporary loss of the sprite/descriptor is not a change of slot owner.
-            RemoteGunPresentation presentation;
-            if (remoteGunPresentations.TryGetValue(slot, out presentation)
-                && !GunPresentationOwnerCurrent(presentation, WeaponOwnerForSlot(slot)))
-                ReleaseRemoteGunPresentation(slot);
-            else RetireRemoteGunPresentation(slot, reason);
+            gunPresentation.RetireVisual(this, slot, reason);
             RemoteGunVisual visual;
             if (!weaponsState.remoteGunVisuals.TryGetValue(slot, out visual)) return;
             // lane #217: every existing teardown path (gun switch, no gun, out of hand, no
@@ -1353,10 +1372,7 @@ namespace EtgMultiplayer
             for (int i = 0; i < weaponsState.scratchGunSlots.Count; i++)
                 DisposeRemoteGunVisual(weaponsState.scratchGunSlots[i], "body-gone");
             // The visual may already be gone while the ordering record still belongs to a departed peer.
-            weaponsState.scratchGunSlots.Clear();
-            foreach (KeyValuePair<int, RemoteGunPresentation> kv in remoteGunPresentations)
-                if (!GunPresentationOwnerCurrent(kv.Value, WeaponOwnerForSlot(kv.Key))) weaponsState.scratchGunSlots.Add(kv.Key);
-            for (int i = 0; i < weaponsState.scratchGunSlots.Count; i++) ReleaseRemoteGunPresentation(weaponsState.scratchGunSlots[i]);
+            gunPresentation.Prune(this, weaponsState.scratchGunSlots);
             // #225: the secondary visuals and their samples are pruned by the same body rule.  A
             // peer that left, or a ghost that was rebuilt, must not leave a second gun behind.
             weaponsState.scratchSecondaryGunSlots.Clear();

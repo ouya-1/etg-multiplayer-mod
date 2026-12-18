@@ -46,7 +46,7 @@ function Test-Ownership($root, [string]$path, $owner) {
 
 $src = (Resolve-Path (Join-Path $PSScriptRoot '../src')).Path
 $files = @(Get-EtgmSourceFile $src)
-$want = $coreName,'MasteryHiddenFloor','MasteryAchievements','MasteryHiddenFloorRules','HiddenFloorEntries','HiddenFloorEntryDwell','MasteryItemReset'
+$want = $coreName,'MasteryHiddenFloor','MasteryAchievements','MasteryHiddenFloorRules','HiddenFloorEntries','HiddenFloorEntryDwell','MasteryItemReset','MasteryCombatReset','MagazineRackReplayFloorCore'
 $units = @{}
 foreach ($f in $files) {
     $unit = $f.BaseName -creplace '^EtgMultiplayer',''
@@ -106,7 +106,10 @@ function Method([string]$unit,[string]$name) {
 # Keep the two owner resets, complete four-route scan, liveness filter, four predicates,
 # witness and real dwell accumulator unmodified. Native side effects are observations only.
 $fixture = @(
+$units.MagazineRackReplayFloorCore.ToString()
+$units.MasteryCombatReset.ToString()
 @'
+namespace EtgMultiplayer {
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -114,7 +117,6 @@ using CrestDoorController = EtgMultiplayer.W710Probe.Entry;
 using SecretFloorInteractableController = EtgMultiplayer.W710Probe.Entry;
 using SellCellController = EtgMultiplayer.W710Probe.Entry;
 using HellDragZoneController = EtgMultiplayer.W710Probe.Entry;
-namespace EtgMultiplayer {
 public sealed class W710Probe {
 '@
 $owners[0].ToString()
@@ -247,7 +249,9 @@ foreach ($name in 'CanHostTriggerHiddenFloorTransition','ShouldTriggerRemoteStai
         masteryTemplateEligibility=new HashSet<int>(), masteryTemplateTokens=new HashSet<int>(),
         hostRelodestoneTokens=new HashSet<int>(), hostFortuneFavorTokens=new HashSet<int>();
     void ClearMasteryWorldRequestsAndMimics() { Note("after-cache"); }
-    void ClearMasteryGunslingCaches() { } void ClearMasteryBlinkIterators() { } void ClearMasteryMagazineRacks() { }
+    static readonly HashSet<object> ownedClientBlinkIterators = new HashSet<object>();
+    readonly MagazineRackReplayFloorCore magazineRackReplay = new MagazineRackReplayFloorCore();
+    void ClearMasteryGunslingCaches() { }
     void ClearMasteryWorldReplicas() { } void ClearMasteryGunDepletionChests() { } void ClearMasteryOrbitalDotState() { }
     void ClearMasteryBloodthirstState() { } void ClearMasteryDirectStunState() { } void ClearMasteryTrailGoopState() { }
     void ClearMasteryStatusState() { } void ClearMasteryEmergencyCrate() { } void ClearMasteryStatusEnemyState() { }

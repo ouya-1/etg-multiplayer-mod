@@ -60,9 +60,19 @@ Assert-Code $score HandleSettlement @('preset=packet[SettlementDifficultyPresetO
     'SettlementHeaderSize+i*SettlementRecordSize', 'FrozenDifficultyPresetId=preset;', 'FrozenDifficultyModesMask=modes;')
 Assert-Code $score ResetSettlement @('FrozenDifficultyPresetId=0;', 'FrozenDifficultyModesMask=0;')
 $badge = 'DifficultySettlementFormat.FormatSettlementBadge(FrozenDifficultyPresetId,FrozenDifficultyModesMask,UiLanguageIsChinese())'
-Assert-Code (Read-Plugin TeamSettlement) DrawTeamSettlement $badge
+$teamSource = Get-Content -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerTeamSettlement.cs') -Raw
+$teamType = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($teamSource).GetRoot().Members.Members |
+    Where-Object { $_.Identifier.ValueText -ceq 'TeamSettlementRenderer' }
+$port = $score.Members | Where-Object { $_.Identifier.ValueText -ceq 'TeamPage' }
+Assert-Code $score DrawTeamSettlement 'scoreboardState.teamRenderer.DrawTeamSettlement(newTeamPage(this,view));'
+Assert-Code $teamType DrawTeamSettlement 'view.DifficultyBadge()'
+Assert-Code $port DifficultyBadge 'DifficultySettlementFormat.FormatSettlementBadge(game.FrozenDifficultyPresetId,game.FrozenDifficultyModesMask,UiLanguageIsChinese())'
 Assert-Code (Read-Plugin DeathSummary) DrawDeathSummaryDifficulty $badge
 Assert-Code (Read-Plugin Hud) DrawTeamVitals @('GetActiveFloorDifficultyRules().PresetId', 'GetActiveFloorPlayerCount()',
     'DifficultySettlementFormat.FormatPresetLabel(presetId,chinese)',
-    'totalHeight=badgeHeight+visibleRows*42f*scale;', 'y+=badgeHeight;', 'teamVitalsBottom=occupiesLeftTopColumn?Mathf.Max(0f,y-viewport.y)')
+    'blankCapHeight=string.IsNullOrEmpty(blankCapText)?0f:19f*scale;',
+    'totalHeight=badgeHeight+blankCapHeight+visibleRows*42f*scale;', 'y+=badgeHeight;', 'y+=blankCapHeight;',
+    'teamVitalsLayout.PublishPanelBottom(occupiesLeftTopColumn,y-viewport.y);')
+$layout = (Read-Plugin Hud).Members | Where-Object { $_.Identifier.ValueText -ceq 'TeamVitalsLayoutCore' }
+Assert-Code $layout PublishPanelBottom 'teamVitalsBottom=occupiesLeftTopColumn?Mathf.Max(0f,heightInViewport):0f;'
 'DIFFICULTY_SETTLEMENT: 0x54, reset and UI static wiring passed (Unity not run)'

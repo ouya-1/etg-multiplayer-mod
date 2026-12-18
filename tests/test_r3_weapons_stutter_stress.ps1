@@ -30,7 +30,7 @@ if (($motion -split 'while \(j >= 0 && MedianScratch').Count -ne 2 -or
 if ($child -notmatch 'record\.gunderfury = controller;' -or
     (Members $child 'TickRemoteGunChildGunderfury') -match 'GetComponent') { throw 'Controller not cached' }
 foreach ($pair in @(@($weapons, 'LogBoth\("\[casing\]', 'TakeRemoteReloadLog\(\)'),
-                    @($loop, 'LogRemoteGunPresentation\(slot,', 'TakeRemoteGunPresentationLog\(slot\)'))) {
+                    @($loop, 'LogRemoteGunPresentation\(host, slot,', 'TakeRemoteGunPresentationLog\(host, slot\)'))) {
     $sites = [regex]::Matches($pair[0], $pair[1])
     if (!$sites.Count) { throw 'Missing diagnostic sites' }
     foreach ($site in $sites) {
@@ -147,6 +147,15 @@ $fixture = @'
         class GunVisualResource {public Gun nativeGun=new Gun();}
         GunVisualResource resource=new GunVisualResource();
         GunVisualResource ResolveGunVisual(ushort gunId){return resource;}
+        // Only host boundaries used by the projected methods; create outside the warm loop.
+        sealed class IHost {
+            readonly R3 fixture;
+            public IHost(R3 fixture){this.fixture=fixture;}
+            public bool Verbose {get{return fixture.verboseLogs;}}
+            public GunVisualResource ResolveGun(ushort id){return fixture.ResolveGunVisual(id);}
+            public float SignedAngle(float angle){return BrakeAngle180(angle);}
+            public void Log(string message){fixture.LogBoth(message);}
+        }
         ProjectileModule ResolveChargedModule(Gun g){return g.DefaultModule;}
         static float BrakeAngle180(float a){return a;}
         VFXPool ownPool=new VFXPool();
@@ -250,6 +259,7 @@ $fixture = @'
             f.LateUpdate();Check(Probe.Writes==baseline && f.particleTransform.localPosition.y==-2 && f.particleRenderer.enabled,"particles");
         }
         void Diagnostics() {
+            var host=new IHost(this);
             var peer=new Peer{assignedSlot=1};var rec=new RemoteGunPresentation();
             var op=new RemoteGunOperation{owner=peer,slot=1,firePending=true,fireStartedAt=1,fireDeadline=1.25f,fireCheckAt=1};
             remoteGunOperations[1]=op;
@@ -266,11 +276,11 @@ $fixture = @'
             Check(gunVfxSpawnScope.pool==null,"thread-local warmup");
             for(int k=0;k<2;k++){
                 verboseLogs=k==1;
-                StartRemoteGunPresentation(1,peer,null,null,rec,3,true);
+                StartRemoteGunPresentation(host,1,peer,null,null,rec,3,true);
                 Check(TakeRemoteReloadLog()==verboseLogs,"reload reservation");
                 long start=GC.GetAllocatedBytesForCurrentThread();
                 for(int i=0;i<10000;i++){
-                    StartRemoteGunPresentation(1,peer,null,null,rec,3,true);
+                    StartRemoteGunPresentation(host,1,peer,null,null,rec,3,true);
                     Check(!TakeRemoteReloadLog(),"throttle");
                     GunVfxSpawnScope previous=gunVfxSpawnScope;
                     try{gunVfxSpawnScope=new GunVfxSpawnScope{slot=1,pool=ownPool};}

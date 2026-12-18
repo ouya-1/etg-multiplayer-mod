@@ -25,10 +25,17 @@ $trees = @{}
 $sources = @()
 $spans = @()
 $names = @('EtgMultiplayerCurrency.cs','EtgMultiplayerMod.cs','EtgMultiplayerProtocol.cs','EtgMultiplayerIdentity.cs')
-$hasNamespace = Test-Path -LiteralPath (Join-Path $Source 'EtgMultiplayerCoinNamespace.cs')
+# Accept both the historical flat tree and current thematic source directories.
+$paths = @{}
+foreach ($file in Get-ChildItem -LiteralPath $Source -Filter '*.cs' -File -Recurse) {
+    if ($file.Name -notin ($names + @('EtgMultiplayerCoinNamespace.cs','EtgMultiplayerPacketEconomy.cs','EtgMultiplayerPacketValidation.cs'))) { continue }
+    if ($paths.ContainsKey($file.Name)) { throw "Ambiguous source: $($file.Name)" }
+    $paths[$file.Name] = $file.FullName
+}
+$hasNamespace = $paths.ContainsKey('EtgMultiplayerCoinNamespace.cs')
 if ($hasNamespace) { $names += 'EtgMultiplayerCoinNamespace.cs' }
 foreach ($name in $names) {
-    $path = Join-Path $Source $name
+    $path = $paths[$name]
     Copy-Item -LiteralPath $path -Destination (Join-Path $out $name)
     $sources += Identity $path
     $text = [IO.File]::ReadAllText((Join-Path $out $name))
@@ -55,11 +62,11 @@ $packetNames = if ($AllCoinPackets) {
 } else { @('Grant','Ledger') }
 $sourceFileForSections='EtgMultiplayerMod.cs'
 $projectedMethod=$method[0]
-$coinRule=''
+$coinRule=''; $portUsing=''; $portClass=''
 $domainMode=$projectedMethod.ToString() -cnotmatch '\bcase MsgCoinGrant:'
 if ($domainMode) {
     $sourceFileForSections='EtgMultiplayerPacketEconomy.cs'
-    $path=Join-Path $Source $sourceFileForSections
+    $path=$paths[$sourceFileForSections]
     Copy-Item -LiteralPath $path -Destination (Join-Path $out $sourceFileForSections)
     $sources += Identity $path
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $out $sourceFileForSections)))
@@ -70,12 +77,38 @@ if ($domainMode) {
     if ($validators.Count -ne 1 -or $rules.Count -ne 1) {throw 'Expected Economy validator and actual coin predicate'}
     $projectedMethod=$validators[0]
     $coinRule=RecordNode $rules[0] $sourceFileForSections
+    $domain=$projectedMethod.Parent
+    if ($domain.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]) {
+        $using=@($domain.Parent.Usings | Where-Object { $_.Alias -and $_.Alias.Name.Identifier.ValueText -ceq 'Port' })
+        if ($using.Count -ne 1) { throw 'Expected economy adapter alias' }
+        $portUsing=RecordNode $using[0] $sourceFileForSections
+        $hostFile='EtgMultiplayerPacketValidation.cs'
+        $path=$paths[$hostFile]
+        Copy-Item -LiteralPath $path -Destination (Join-Path $out $hostFile)
+        $sources += Identity $path
+        $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $out $hostFile)))
+        if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) {throw 'Invalid adapter source'}
+        $owners=@($tree.GetRoot().DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EconomyPacketAccess' -and
+            $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+        if ($owners.Count -ne 1) {throw 'Missing economy adapter'}
+        $portMembers=foreach ($key in $packetNames) {
+            foreach ($fieldName in "MsgCoin$key","Coin${key}PacketSize") {
+                $field=@($owners[0].Members | Where-Object {
+                    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+                    $_.Declaration.Variables.Identifier.ValueText -ccontains $fieldName })
+                if ($field.Count -ne 1) {throw "Missing original adapter alias $fieldName"}
+                RecordNode $field[0] $hostFile
+            }
+        }
+        $portClass="internal static class EconomyPacketAccess { $($portMembers -join [Environment]::NewLine) }"
+    }
 }
 $sections = foreach ($kind in $packetNames) {
     $name = "MsgCoin$kind"
     $section = @($projectedMethod.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchSectionSyntax] -and
-        @($_.Labels | Where-Object { $_.Value -and $_.Value.ToString() -eq $name }).Count -eq 1 })
+        @($_.Labels | Where-Object { $_.Value -and ($_.Value.ToString() -ceq $name -or ($portUsing -and $_.Value.ToString() -ceq "Port.$name")) }).Count -eq 1 })
     if ($section.Count -ne 1 -or $section[0].Labels.Count -ne 1) { throw "Expected one owned switch branch: $name" }
     RecordNode $section[0] $sourceFileForSections
 }
@@ -101,8 +134,10 @@ $namespaceLiteral = $hasNamespace.ToString().ToLowerInvariant()
 $allLiteral = $AllCoinPackets.IsPresent.ToString().ToLowerInvariant()
 $generated = @"
 using System;
+$portUsing
 internal static class WireProtocol { $revision }
-internal static class GrantWireProbe {
+internal static class EtgMultiplayerPlugin {
+$portClass
 $($fields -join "`n")
 $binding
 $namespaceHelper
@@ -123,7 +158,7 @@ private static int Main() {
         int size = payloadSizes[i] + ($namespaceLiteral ? 8 : 0);
         Check(type,size,ProtocolRevision,true,"current");
         Check(type,size,(byte)(ProtocolRevision-1),false,"older-version");
-        Check(type,size,(byte)(ProtocolRevision+1),false,"newer-version");
+        Check(type,size,unchecked((byte)(ProtocolRevision+1)),false,"newer-version");
         Check(type,size-1,ProtocolRevision,false,"short");
         Check(type,size+1,ProtocolRevision,false,"long");
         int other = $namespaceLiteral ? payloadSizes[i] : payloadSizes[i] + 8;

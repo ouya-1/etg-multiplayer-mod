@@ -25,9 +25,8 @@ public static class W711Audit
             var adapter = n as ClassDeclarationSyntax;
             if (adapter != null && adapter.Identifier.ValueText == "UdpTransport")
             {
-                var plugin = adapter.Parent as ClassDeclarationSyntax;
-                var ns = plugin == null ? null : plugin.Parent as NamespaceDeclarationSyntax;
-                if (ns == null || ns.Name.ToString() != "EtgMultiplayer" || plugin.Identifier.ValueText != "EtgMultiplayerPlugin" ||
+                var ns = adapter.Parent as NamespaceDeclarationSyntax;
+                if (ns == null || ns.Name.ToString() != "EtgMultiplayer" ||
                     adapter.Modifiers.ToString() != "internal sealed") throw new Exception("changed concrete UDP adapter identity");
                 if (count) Adapters++;
             }
@@ -138,14 +137,6 @@ using System;
 using System.Reflection;
 $core
 namespace EtgMultiplayer {
-public partial class EtgMultiplayerPlugin {
-    $start
-    $stop
-    sealed class Config { public int Reads; public int Value { get { Reads++; return 41000; } } }
-    sealed class Selection {
-        public int Calls;
-        public void SelectUdp(EtgMultiplayerPlugin p) { Calls++; p.selected = p.udpTransport; }
-    }
     internal sealed class UdpTransport {
         internal static Action<UdpTransport> Binding, Disposing;
         internal static int Occupied;
@@ -161,6 +152,14 @@ public partial class EtgMultiplayerPlugin {
             return false;
         }
         public void Dispose() { disposals++; Disposing(this); }
+    }
+public partial class EtgMultiplayerPlugin {
+    $start
+    $stop
+    sealed class Config { public int Reads; public int Value { get { Reads++; return 41000; } } }
+    sealed class Selection {
+        public int Calls;
+        public void SelectUdp(EtgMultiplayerPlugin p) { Calls++; p.selected = p.udpTransport; }
     }
     readonly Config cfgListenPort = new Config();
     readonly Selection hostTransportSelection = new Selection();

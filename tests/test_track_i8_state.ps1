@@ -32,6 +32,23 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
     $expected = $specs[$i].Split(' ')
     $tree = $index.Compilation.SyntaxTrees[$i]
     $node = $tree.GetCompilationUnitRoot($ct)
+    # The W7 and W9 audio/visual owners keep their actual CLR boxes on the plugin.
+    # Also audit the extracted domain's references; it cannot carry a plugin partial.
+    $domain = $null
+    $visibility = 'private sealed'
+    $hostFile = switch ($name) {
+        'EnemyExplosionVisuals' { 'src/Gameplay/ItemsAndOther/Environment/EtgMultiplayerNativeExplosionCapture.cs' }
+        'ProjectileDestroyAudio' { 'src/Gameplay/Combat/EtgMultiplayerProjectiles.cs' }
+    }
+    if ($hostFile) {
+        $domain = $node
+        $mod = if ($name -ceq 'ProjectileDestroyAudio') {'internal static'} else {'internal sealed'}
+        $defs = @($domain.Members[0].Members.Where({$_.Identifier.ValueText -ceq $name -and $_.Modifiers.ToString() -ceq $mod}))
+        if ($defs.Count -ne 1 -or @($domain.DescendantNodes().Where({$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $_.Kind().ToString() -ceq 'ClassDeclaration'})).Count) { throw "$name domain ownership" }
+        $tree = (New-TestInputIndex -SourceFiles @((Join-Path $root $hostFile))).Compilation.SyntaxTrees[0]
+        $node = $tree.GetCompilationUnitRoot($ct)
+        $visibility = 'internal sealed'
+    }
     $plugin = @($node.DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
         $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
@@ -42,10 +59,22 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
         $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     })
     $direct = @($fields.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText })
+    if ($hostFile) {
+        # Validate all co-located fields before attributing this track's share.
+        $others = if ($name -ceq 'ProjectileDestroyAudio') { @('projectilesState') } else {
+            'nativeExplosionLifetime explosionSequence explosionObserved explosionWarningsObserved explosionObservationErrors explosionTriggers explosionChains'.Split(' ')
+        }
+        $here = if ($name -ceq 'ProjectileDestroyAudio') { @('destroyAudio') } else {
+            'explosionState explosionViews explosionViewIdsScratch explosionSoundErrors enemyExplosionVisuals'.Split(' ')
+        }
+        if (Compare-Object (@($others) + @($here)) $direct -CaseSensitive) { throw "$name co-located fields: $direct" }
+        $direct = @($direct | Where-Object {$_ -cnotin $others})
+    }
     $physicalAfter += $direct.Count
+    if ($name -ceq 'EnemyExplosionVisuals') { $direct = @($direct | Where-Object {$_ -cne 'enemyExplosionVisuals'}) }
     $state = @($plugin[0].Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-        $_.Identifier.ValueText -ceq $class -and $_.Modifiers.ToString() -ceq 'private sealed'
+        $_.Identifier.ValueText -ceq $class -and $_.Modifiers.ToString() -ceq $visibility
     })
     $declaration = "private readonly $class $owner = new $class();"
     if ($state.Count -ne 1 -or @($fields | Where-Object { $_.ToString() -ceq $declaration }).Count -ne 1) {
@@ -59,6 +88,7 @@ for ($i = 0; $i -lt $paths.Count; $i++) {
     # P2 handed retained fields to dedicated owners; expand the actual private
     # declarations for this historical I8 count, never the migrated I8 list.
     $delegates = [Collections.Generic.List[object]]::new()
+    if ($null -ne $domain) { $delegates.Add($domain) }
     $plans = @(switch ($name) {
         'World' {
             ,@('enemyReplicaRecovery','EnemyReplicaRecoveryCore','enemyMissingClears enemyRecoveryTimer evictedEnemyTombstoneCount replicaTargetDungeon replicaTargetFrame worldPacketsDroppedNoSession')
