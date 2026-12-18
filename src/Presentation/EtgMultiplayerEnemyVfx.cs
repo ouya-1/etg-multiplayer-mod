@@ -544,7 +544,7 @@ namespace EtgMultiplayer
         //     开场 roar_shake 在死亡表登记前发出，因此这四个名字级例外不依赖 dying 状态。
         private static bool EnemyVfxExcluded(AIActor actor, string name)
         {
-            if (actor.EnemyGuid == MeduziMuzzleGuid) return true;
+            if (actor.EnemyGuid == MeduziMuzzle.Guid) return true;
             if (actor.EnemyGuid == "465da2bb086a4a88a803f79fe3a27677") return true;   // DraGun
             if (actor.EnemyGuid == AdvancedDraGunEnemyGuid)
                 return name != "roar_shake" && name != "death_small_shake"

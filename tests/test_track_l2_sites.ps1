@@ -135,8 +135,8 @@ function Slice($name) {
     if ($node -is [Microsoft.CodeAnalysis.CSharp.Syntax.VariableDeclaratorSyntax]) { $node = $node.Parent.Parent }
     $node.ToString()
 }
-$parts = foreach ($name in 'ratMazeBaseline','ratMazeTailState','RatMazeTailState','RatMazeInput','ratMazeInputCore',
-    'RatMazeInputCore','RatMazeBaselineReady','FindRoomByKey','RatMazeUpdatePostfix',
+$parts = foreach ($name in 'ratMazeBaseline','ratMazeTailState','RatMazeTailState','ratMazeInputCore',
+    'RatMazeBaselineReady','FindRoomByKey','RatMazeUpdatePostfix',
     'PublishRatMazeState','HandleRatMazeState','ResetRatMazeRecoveryBaseline','ApplyRatMazeBaseline','ClearRatMaze',
     'TryRatMazeInput','SelectRatMazeInput','SendRatMazeInput','TickRatMaze','RemoteRatMazeDecision','RatMazeNativeWarp',
     'RatMazeOcclusionPostfix','RatMazeDecisionOrigin','RatMazeDecisionRoom','RatMazeDecisionCenter') { Slice $name }
@@ -149,9 +149,30 @@ $code = @"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Dungeonator;
+using UnityEngine;
 $($wire -join [char]10)
 $([IO.File]::ReadAllText($core.Path))
+namespace Dungeonator {
+    public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, BOSS } }
+    public class RoomHandler {
+        public RoomHandler area { get { return this; } }
+        public int basePosition = 7;
+        public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;
+    }
+}
+namespace UnityEngine {
+    public struct Vector2 {
+        public Vector2(float x, float y) { this.x=x; this.y=y; }
+        public static Vector2 operator +(Vector2 a,Vector2 b) { return new Vector2(a.x+b.x,a.y+b.y); }
+        public float x,y;
+        public Vector2 XY() { return this; }
+        public static Vector2 operator -(Vector2 a,Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
+    }
+}
 namespace EtgMultiplayer {
+    $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.RatMazeInput').Source)
+    $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.RatMazeInputCore').Source)
     public class EtgMultiplayerPlugin {
         $($parts -join [char]10)
 
@@ -162,19 +183,6 @@ namespace EtgMultiplayer {
             public override int GetHashCode(T t) { return t.GetHashCode(); }
         }
         public class ResourcefulRatMazeSystemController { public void Initialize() {} }
-        public class PrototypeDungeonRoom { public enum RoomCategory { NORMAL, BOSS } }
-        public class RoomHandler {
-            public RoomHandler area { get { return this; } }
-            public int basePosition = 7;
-            public PrototypeDungeonRoom.RoomCategory PrototypeRoomCategory;
-        }
-        public struct Vector2 {
-            public Vector2(float x, float y) { this.x=x; this.y=y; }
-            public static Vector2 operator +(Vector2 a,Vector2 b) { return new Vector2(a.x+b.x,a.y+b.y); }
-            public float x,y;
-            public Vector2 XY() { return this; }
-            public static Vector2 operator -(Vector2 a,Vector2 b) { return new Vector2(a.x-b.x,a.y-b.y); }
-        }
         public class PlayerController {
             public bool warpFails;
             public Vector2 landing;

@@ -15,6 +15,7 @@ function ReadFile($path) {
     Plain $path
     [IO.File]::ReadAllText($path)
 }
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 function Unit($name) {
@@ -47,6 +48,7 @@ $holes = @(
     Slice $a 'using System;' '__PEER__'
     Slice (Source Protocol) 'public static class WireProtocol' 'public sealed class RemotePoseGate'
     $peer
+    Get-B09Wire403
     'public partial class EtgMultiplayerPlugin {'
     Member PlayerShotLease 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
@@ -57,18 +59,27 @@ $holes = @(
     Member World 'private bool TryWrapWorldPacketInto('
     Slice (Source BossFlagProgress) 'private const byte MsgBossFlagProgress =' 'private const byte NormalLichParadoxProgress'
     Slice $world 'private readonly PoseBufferSlot bossProgressReceive' '// The scope is decided'
+    Member World 'private bool AdmitWorldEnvelope('
+    Member World 'private void DeliverWorldInner('
     Member World 'private void DispatchWorldEnvelope('
     Member World 'private bool TryGetClientWorldSender('
-    Slice $world 'private void HandleClientWorldPacket(' 'if (packet[4] == CrestOfferingWire.Message'
-    Slice $world 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
-    Slice $world 'if (packet[4] == MsgBlackHoleState' 'if (packet[4] == MsgInstantSingleVisual)'
+    Get-B09WorldUplink $world 'packet[4] == MsgBlackHoleState || packet[4] == MsgBlackHoleEnd'
+    (Slice $a 'const int PacketSize=' 'class AdrenalineRoomState').Replace('sessionEpoch=4,currentEnvelopeBinding;', 'sessionEpoch=4;').Replace('applyingEffectAttributionSlot,','')
+    Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
+    (Select-String -LiteralPath (Unit 'EtgMultiplayerBlanks') -Pattern '^        private uint currentEnvelopeBinding ' -CaseSensitive).Line
+    'static class DoorLockWire {' + ([regex]::Match((Source DoorLockWire), 'public const byte MsgDoorLockRequest\s*=\s*0xA0;').Value) + '}'
+    'static class SharedKeyWire {' + ([regex]::Match((Source SharedKeysCore), 'public const int Size\s*=\s*104;').Value) + '}'
+    Slice (Source Combat) 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
+    Slice (Source Projectiles) 'private readonly EtgMultiplayerProjectilesState projectilesState' '// ---'
+    'internal sealed class EtgMultiplayerProjectilesState {'
+    Slice (Source ProjectilesState) 'internal readonly Dictionary<Projectile, uint> remoteProjectileIds' 'internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> pendingProjectiles'
     '}'
-    Slice $a 'const int PacketSize=' 'class AdrenalineRoomState'
+    'class FlippableCover {}'
     Slice $a 'Dictionary<PeerHandle,Peer> peers=' 'void ClearSlotVitalsEquipment('
     Slice (Source Combat) 'private const byte MsgEnemyHitAck =' 'private const byte MsgRunStats ='
     Member Combat 'private sealed class HitHistory'
     'readonly Dictionary<Peer,HitHistory> hitHistories=new Dictionary<Peer,HitHistory>();'
-    Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot'
+    (Slice $a 'class Ready {' 'readonly string[] hitSourceBySlot').Replace('Dictionary<Projectile,int> remoteProjectileIds=new Dictionary<Projectile,int>();','')
     Slice $a 'static int checks;' 'void Receive(byte[] data,PeerHandle source)'
     Slice $a 'static byte[] Hole(' 'void Holes(bool client)'
 @'
@@ -155,7 +166,7 @@ $holes = @(
     }
     public static int Main() {
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
             new Mod().Holes(false); new Mod().Holes(true);
             Console.WriteLine("R15B black-hole checks={0} failures=0",checks); return 0;
         } catch(Exception e) { Console.Error.WriteLine("R15B black-hole failures=1: "+e); return 1; }
@@ -181,14 +192,20 @@ struct Vector2 {
     public static Vector2 Lerp(Vector2 a,Vector2 b,float t){return a+(b-a)*t;}
 '@)
 $update = Member Mod 'private void Update('
-$order = [regex]::Matches($update,'\b(?:PumpReceive\(\)|TickGhosts\(dt\)|TickPlayerCheese\(\));').Value -join ' '
+$plan = Member Mod 'private static class FramePlan'
+if ($update -cnotmatch '(?s)TickFrameReceive\(\);.*FramePlan\.RunGameplay\(this, dt\);' -or
+    !$plan.Contains('plugin.TickFrameActors(dt);')) { throw 'Frame routing changed' }
+$stages = (Member Mod 'private void TickFrameReceive(') + (Member Mod 'private void TickFrameActors(')
+$order = [regex]::Matches($stages,'\b(?:PumpReceive\(\)|TickGhosts\(dt\)|TickPlayerCheese\(\));').Value -join ' '
 if ($order -cne 'PumpReceive(); TickGhosts(dt); TickPlayerCheese();') { throw "Update changed: $order" }
 $id = Source IdentityAnnouncements
 $cheese = @(
     $stubs
     'namespace EtgMultiplayer {'
     $peer
+    Get-B09Wire403
     Slice (Source Protocol) 'public static class WireProtocol' '// Immutable identity of one host'
+    'internal sealed class EtgMultiplayerActiveEffectsState {' + (Slice (Source ActiveEffectsState) 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch') + '}'
     'public partial class EtgMultiplayerPlugin {'
     Slice $id 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
     Slice $id 'private bool IdentityAnnouncementContextCurrent' 'private bool IdentityAnnouncementNewer'
@@ -198,14 +215,15 @@ $cheese = @(
     Slice (Source Session) 'private const float PeerTimeout' 'private const float FloorLoadPeerTimeout'
     Member Mod 'internal static bool ReplicaHeldByOutage('
     Member Mod 'private bool RemotePoseFresh('
-    Slice (Source Mod) 'private readonly Dictionary<int, float> peerFloorMismatchSince' 'private sealed class GhostCostume'
-    Member Mod 'private int PeerSlotForKey('
-    Member Mod 'private bool GhostWantsShip('
+    Slice (Source Mod) 'private readonly Dictionary<int, float> peerFloorMismatchSince' 'private readonly Dictionary<int, GhostCostume>'
+    Slice (Source ModPresentationUi) 'private const float GhostFloorMismatchGraceSeconds' 'private sealed class GhostCostume'
+    Member ModPresentationUi 'private int PeerSlotForKey('
+    Member ModPresentationUi 'private bool GhostWantsShip('
     "void Frame(float dt) { $order }"
 @'
     const int FlagFlipX=1;
     class Pose {
-        public byte charIdentity;
+        public byte charIdentity,presOverrideAnimKind,remoteOverrideAnimKind;
         public int presClip,presFrame,presClipFlags,presGunId,clipIndex,clipFrame,clipFlags;
         public bool flipX,presFlip,presGunPlayed;
         public float ghostFrameNudgeAt,lastPacketTime,lastPoseRenderTime,poseUpdatedAt,sprLocalX,presSprX,presGunAngle;
@@ -213,7 +231,7 @@ $cheese = @(
         public Vector2 presGunOffset,smoothVel;
         public History history=new History(),playoutHistory=new History(),poseGate=new History(),playoutClock=new History();
     }
-    struct PlayoutFrame { public int clip,flags,frame,gunId; public float sprX,gunAngle,gunOffsetX,gunOffsetY; }
+    struct PlayoutFrame { public byte overrideAnimKind; public int clip,flags,frame,gunId; public float sprX,gunAngle,gunOffsetX,gunOffsetY; }
     class History {
         public bool Started,HasPoseSeq;
         public int Count;
@@ -227,7 +245,7 @@ $cheese = @(
     Option<bool> cfgRemotePlayout=new Option<bool>(),cfgRemotePlayerArrivalExtrapolation=new Option<bool>();
     int playoutLegacyFrames,playoutExtrapolatedFrames,playoutInterpolatedFrames;
     bool lastLocalValid=true,gameOverRequested,settlementPending,settlementFinalized,pastSceneActive,pastSceneIsPilot;
-    float sinceLastRx;
+    float sinceLastRx,lastDownlinkGap,lastDownlinkGapEndedAt=-100f;
     List<int> scratchDeadIds=new List<int>();
     Dictionary<int,byte> ghostIdentity=new Dictionary<int,byte>();
     HashSet<int> ghostShips=new HashSet<int>(),ghostCostumes=new HashSet<int>(),ghostBodies=new HashSet<int>();
@@ -348,7 +366,7 @@ $cheese = @(
         }
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
         PickupObjectDatabase.item=new CheeseWheelItem{TransformationVFX=Source()};
         Node(false).Exercise(); Node(true).Exercise(); Warm(false); Warm(true); WarmDetach();
         Console.WriteLine("R15B cheese checks={0} failures={1}",checks,failures);
@@ -370,7 +388,7 @@ function Probe($name,$code,$files) {
         Plain $dir
         $env:TEMP=$env:TMP=$dir
         [IO.File]::WriteAllText($cs,$code)
-        & "$fw/csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @units
+        & "$fw/csc.exe" /nologo /noconfig /utf8output /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @units
         if ($LASTEXITCODE) { throw "$name C# 5 compile failed: $LASTEXITCODE" }
         Plain $exe
         & $exe
@@ -387,11 +405,11 @@ function Probe($name,$code,$files) {
 $failed = 0
 try {
     Probe 'Holes' $holes @('EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
-        'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot')
+        'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice','PoseBufferSlot','EtgMultiplayerEffectAttributionState')
 } catch { Write-Warning $_; $failed++ }
 try {
     Probe 'Cheese' $cheese @('EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire',
-        'PoseBufferSlot','EtgMultiplayerIdentityRosterCore')
+        'PoseBufferSlot','EtgMultiplayerIdentityRosterCore','EtgMultiplayerRosterAnnouncementLedgerCore')
 } catch { Write-Warning $_; $failed++ }
 if ($failed) { throw "R15B failed probes=$failed" }
-'R15B failures=0 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false'
+'R15B failures=0 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false'

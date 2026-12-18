@@ -1,11 +1,13 @@
 #requires -Version 7.0
 param(
     [string]$SourceDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'src'),
-    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$OutputDirectory,
     [string]$SourceRevision = ''
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$temporaryOutput = !$OutputDirectory
+if ($temporaryOutput) { $OutputDirectory = Join-Path ([IO.Path]::GetTempPath()) ('reconnect-identity-' + [guid]::NewGuid().ToString('N')) }
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $outputRoot) { throw "Output already exists: $outputRoot" }
 $null = New-Item -ItemType Directory -Path $outputRoot
@@ -64,9 +66,21 @@ try {
         'EtgMultiplayerReconnect.cs' = @('ReconnectCurrentClient', 'ResetCurrentClientForReconnect', 'RebindSteamClientForReconnect')
         'EtgMultiplayerBlanks.cs' = @('FindPeerBySlot')
     }
-    # Pre-Q8 overlays still carry the mask and lease in IdentityAnnouncements itself.
-    if ((Read-Product 'EtgMultiplayerIdentityAnnouncements.cs').Contains('IdentityRosterCore')) {
-        $specifications['EtgMultiplayerIdentityRosterCore.cs'] = @('IdentityRosterCore')
+    # Compile the complete owner once: both historical nested and current namespace form are valid inputs.
+    $units = @()
+    if ((Read-Product 'EtgMultiplayerIdentityAnnouncements.cs').Contains('IdentityRosterCore')) { $units += 'EtgMultiplayerIdentityRosterCore.cs' }
+    $currentOwners = (Read-Product 'EtgMultiplayerSession.cs').Contains('RosterAnnouncementLedgerCore rosterAnnouncements')
+    if ($currentOwners) {
+        $units += 'EtgMultiplayerRosterAnnouncementLedgerCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerCoopRecoveryInteractionCore.cs'
+        $specifications['EtgMultiplayerSession.cs'] = @($specifications['EtgMultiplayerSession.cs'] | Where-Object { $_ -cne 'hasRosterRevision' }) + @('rosterAnnouncements','sessionAdmission','ClearRetiredSlotVisuals')
+        $specifications['EtgMultiplayerModNetworkHeartbeat.cs'] = @('connectionState')
+        $specifications['EtgMultiplayerIdentity.cs'] += 'runIdentityHello'
+        $specifications['EtgMultiplayerRunIdentityHelloStateCore.cs'] = @('RunIdentityHelloStateCore')
+        $specifications['EtgMultiplayerClientRecoveryGateCore.cs'] = @('ClientRecoveryGateCore','clientRecoveryGate')
+        $specifications['EtgMultiplayerLobbyRemoval.cs'] = @('admissionAttemptId')
+        $specifications['EtgMultiplayerCoinAttract.cs'] = @('coinAttractSnapshot','CoinAttractSnapshotFrameCore')
+        $specifications['EtgMultiplayerSteamBridge.cs'] = @('steamBoundPeerHandle','SteamBoundPeerHandleCore')
+        $specifications['EtgMultiplayerLifecycle.cs'] = @('RunCleanupStepIsolated','ClearClientLinkEffects','ClearClientLinkPresentation','ClearTransientRevivals')
     }
     # -SourceRevision can still point to a pre-extraction or pre-authority tree.
     $heartbeat = if ((Read-Product 'EtgMultiplayerMod.cs') -cmatch 'private\s+PeerHandle\s+manualPeer\s*;') {
@@ -104,9 +118,17 @@ try {
     }
     $generated = [Text.StringBuilder]::new()
     $null = $generated.AppendLine('using System; using System.Collections.Generic; using System.Net; using System.Runtime.InteropServices; using UnityEngine;')
+    foreach ($unit in $units) {
+        $unitRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Read-Product $unit)).GetRoot()
+        if ($unitRoot.ContainsDiagnostics -or $unitRoot.Members.Count -ne 1 -or $unitRoot.Members[0].Name.ToString() -cne 'EtgMultiplayer') { throw "Invalid unit $unit" }
+        $null = $generated.AppendLine($unitRoot.Members[0].ToString())
+    }
     if ($authority) { $null = $generated.AppendLine($authority.Core) }
     $null = $generated.AppendLine('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
     if ($authority) { $null = $generated.AppendLine($authority.Members) }
+    if ($currentOwners) {
+        $null = $generated.AppendLine('class ClientRecoveryJournal {} class ClientRecoveryHandshake {} Guid GameplayRunId() { throw new InvalidOperationException(); }')
+    }
     # Only native cleanup endpoints; retirement and roster logic remain product.
     $null = $generated.AppendLine(@'
     readonly object[] primaryInbox = new object[MaxPeers + 1];
@@ -149,6 +171,15 @@ try {
         $fixture = $fixture.Replace('owner.mySlot = 1;', 'owner.SeedSessionAuthority(slot:1);')
         $fixture = $fixture.Replace('client.mySlot = 2;', 'client.SeedSessionAuthority(slot:2);')
         $fixture = $fixture.Replace('client.mySlot = 3;', 'client.SeedSessionAuthority(slot:3);')
+        if ($currentOwners) {
+            $fixture = $fixture.Replace('private enum LinkState { Connecting, Connected }','').
+                Replace('wireSessionId, participantId, admissionAttemptId;', 'wireSessionId, participantId;').
+                Replace('private void ClearClientDisconnectExtras()', 'private void ClearClientDisconnectExtras(string phase)').
+                Replace('host.rosterRevision = 1;', 'if (host.rosterRevision != 1u) throw new InvalidOperationException("fresh roster revision");').
+                Replace('host.rosterRevision++;','host.rosterAnnouncements.AdvanceMembershipRevision();').
+                Replace('client.hasRosterRevision','client.rosterAnnouncements.HasReceivedRoster').
+                Replace('client.steamSocketsBoundPeer.Equals(client.manualPeer)', 'client.steamBoundPeerHandle.Matches(client.manualPeer)')
+        }
         $fixturePath = Join-Path $outputRoot 'ReconnectIdentityFixture.cs'
         [IO.File]::WriteAllText($fixturePath, $fixture)
     }
@@ -174,5 +205,12 @@ try {
     throw
 } finally {
     $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outputRoot 'result.json') -Encoding utf8NoBOM
-    Write-Output "RECONNECT_IDENTITY_OUTPUT $outputRoot"
+    if ($temporaryOutput) {
+        $owned = 'ProductMembers.cs','ReconnectIdentityFixture.cs','ReconnectIdentityRetirementTests.exe','EtgMultiplayerIdentityAnnouncements.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerSessionAuthorityCore.cs','EtgMultiplayerSessionAuthorityAccess.cs','compile.log','run.log','result.json'
+        foreach ($file in Get-ChildItem -LiteralPath $outputRoot -Force) {
+            if ($file.PSIsContainer -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint -or $file.Name -cnotin $owned) { throw "Unexpected fixture output $file" }
+            [IO.File]::Delete($file.FullName)
+        }
+        [IO.Directory]::Delete($outputRoot,$false)
+    } else { Write-Output "RECONNECT_IDENTITY_OUTPUT $outputRoot" }
 }

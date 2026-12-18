@@ -501,7 +501,7 @@ namespace EtgMultiplayer
                 // above still means "authority has no clip", so their current presentation is kept.
                 // Other enemies retain the smooth local playback introduced for #242.
                 bool bossPresentation = st.actor.healthHaver != null && st.actor.healthHaver.HasHealthBar;
-                if (st.guid == MeduziMuzzleGuid
+                if (st.guid == MeduziMuzzle.Guid
                     && ApplyMeduziRootFrame(enemyId, st, liveAnim, clip)) return;
                 if (!bossPresentation && liveAnim != null && liveAnim.Library != null
                     && ReferenceEquals(liveAnim.gameObject, spr.gameObject))
@@ -512,7 +512,7 @@ namespace EtgMultiplayer
                         if (root != null) root.checkOnWake = true;
                         return;
                     }
-                    bool takingOverRoot = st.replica != null && root == null && st.guid != MeduziMuzzleGuid
+                    bool takingOverRoot = st.replica != null && root == null && st.guid != MeduziMuzzle.Guid
                         && ReferenceEquals(liveAnim.gameObject, st.actor.gameObject)
                         && st.actor.healthHaver != null && !st.actor.healthHaver.IsBoss
                         && !CompanionAdmission.ActorIsCompanion(st.actor);

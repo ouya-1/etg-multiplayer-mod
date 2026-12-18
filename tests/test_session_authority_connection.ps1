@@ -138,7 +138,8 @@ $fixture = @'
 using System;
 using EtgMultiplayer;
 using PeerHandle = System.Int32;
-class SlotTrace {
+namespace EtgMultiplayer {
+public partial class EtgMultiplayerPlugin {
     /* MEMBERS */
     const int PacketSize = 24;
     string trace;
@@ -154,7 +155,7 @@ class SlotTrace {
     class ClientRecoveryJournal {} class ClientRecoveryHandshake {}
     Guid wireSessionId;
     class Peer { public bool checkpointDeflate, playerShotShell, stablePoof; }
-    class FloorDescriptor { public int generation, lobbyMembers; public uint epoch; public bool restart, resume; }
+    internal sealed class FloorDescriptor { public int generation, lobbyMembers; public uint epoch; public bool restart, resume; }
     FloorDescriptor currentFloorDescriptor, clientFloorWait = new FloorDescriptor { epoch = 9, generation = 3 };
     class Lobby { public void NoteSessionEstablished() {} public void NoteBaselineInstalled() {} }
     Lobby steamLobby;
@@ -188,7 +189,7 @@ class SlotTrace {
             throw new Exception("slot trace " + trace + " expected " + expected);
     }
     static void Main() {
-        var t = new SlotTrace();
+        var t = new EtgMultiplayerPlugin();
         t.SeedSessionAuthority(started:true, epoch:9, floor:3, hostFloor:6);
         t.Step(1, 7, true,  "wire0resetbind7rotatebarrier0item0to1seat1");
         t.Step(1, 7, false, "wire1");
@@ -197,6 +198,7 @@ class SlotTrace {
         t.Step(2, 8, true,  "wire2resetbind8barrier2item2to2");
         Console.WriteLine("PASS A5 admitted-slot traces=5 failures=0 (offline C# 5)");
     }
+}
 }
 '@
 $connection = New-TestProjection -Index $index -MemberIds @(
@@ -211,10 +213,12 @@ $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
     "T:$owner.CoopRecoveryInteractionCore"; "F:$owner.coopRecoveryInteraction"
-    "T:$owner.FloorReadyCore"; "T:$owner.MidRunJoinWarpIntentCore"
+    "T:$owner.MidRunJoinWarpIntentCore"
 )
+$floorReady = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FloorReadyCore'
 $count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
 $code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($floorReady.Source) }"
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { internal static class FoyerLobbyRules { $($count.Source) } }"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

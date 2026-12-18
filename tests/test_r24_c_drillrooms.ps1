@@ -410,7 +410,6 @@ $code += Slice $rooms 'private sealed class DrillTransitionContext' 'private sea
 $code += Slice $rooms 'private static readonly MethodInfo DrillExpandRoom' 'private void InstallDrillRoomHooks('
 $code += Slice $rooms 'private void HandleDrillRoomEvent(' 'private void BeginDrillRoomReplay('
 $code += Slice $rooms 'private bool DrillRoomRecoveryActive(' 'static partial void OnDrillObstacleReinitialized('
-$code += Slice (ReadSource 'EtgMultiplayerDrillRequestCore.cs') 'private sealed class DrillRequestCore' ([char]10 + '    }')
 $code += Slice $participants 'private sealed class DrillParticipant' 'public static bool DrillChestInteractPrefix('
 $code += Slice $participants 'private void ApplyDrillParticipant(' 'public static float DrillParticipantsDistance('
 $code += Slice (ReadSource 'EtgMultiplayerRooms.cs') 'private static int NetworkRoomKey(' '// 0 = no remote seal observed'
@@ -418,6 +417,7 @@ $code += Slice (ReadSource 'EtgMultiplayerFloors.cs') '[System.Runtime.InteropSe
 $code += '}}'
 
 . (Join-Path $PSScriptRoot 'test_track_q3_sites.ps1') -ProjectionOnly
-$assembly = New-DrillAssembly @($code,[IO.File]::ReadAllText($wire))
+$requestUnit = 'using Chest = Drill.Chest; using PaydayDrillItem = Drill.PaydayDrillItem;' + [char]10 + (ReadSource 'EtgMultiplayerDrillRequestCore.cs')
+$assembly = New-DrillAssembly @($code,[IO.File]::ReadAllText($wire),$requestUnit)
 $type = $assembly.GetType('Drill.Client',$true)
 if ($type::Run() -ne 0) { throw 'R24C failed' }

@@ -50,7 +50,8 @@ public static class RoomEntryAudit2699
     public static string[] Project(string[] files, out int negatives)
     {
         ClassDeclarationSyntax core = null, room = null, ledger = null, rules = null;
-        FieldDeclarationSyntax holder = null;
+        FieldDeclarationSyntax holder = null, sealHolder = null;
+        ClassDeclarationSyntax sealSnapshot = null;
         MethodDeclarationSyntax entered = null, seal = null, clear = null, key = null;
         foreach (string file in files)
         {
@@ -63,8 +64,10 @@ public static class RoomEntryAudit2699
             Need(leak == null, file + ": " + leak);
             if (here != null)
             {
-                Need(core == null && here.Parent is ClassDeclarationSyntax && ((ClassDeclarationSyntax)here.Parent).Identifier.ValueText == "EtgMultiplayerPlugin"
-                    && here.Modifiers.Any(SyntaxKind.PrivateKeyword) && here.Modifiers.Any(SyntaxKind.SealedKeyword), "duplicate or non-private instance core");
+                Need(Path.GetFileName(file) == "EtgMultiplayerClientRoomEntryDoorStateCore.cs" &&
+                    !root.DescendantNodes().OfType<ClassDeclarationSyntax>().Any(c => c.Identifier.ValueText == "EtgMultiplayerPlugin") &&
+                    core == null && here.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)here.Parent).Name.ToString() == "EtgMultiplayer"
+                    && here.Modifiers.Any(SyntaxKind.InternalKeyword) && here.Modifiers.Any(SyntaxKind.SealedKeyword), "duplicate or non-internal namespace-level core");
                 core = here;
             }
             foreach (var f in root.DescendantNodes().OfType<FieldDeclarationSyntax>().Where(f => f.Declaration.Type.GetLastToken().ValueText == Owner))
@@ -80,11 +83,16 @@ public static class RoomEntryAudit2699
                 entered = Method(plugin, "ClientRoomEnteredPostfix"); clear = Method(plugin, "ClearNetworkRooms");
                 key = Method(plugin, "NetworkRoomKey"); room = Class(plugin, "NetworkRoom");
             }
+            if (leaf == "EtgMultiplayerModSessionFloorBridge.cs")
+            {
+                sealSnapshot = Class(root, "CurrentRoomSealSnapshotCore");
+                sealHolder = root.DescendantNodes().OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Type.ToString() == "CurrentRoomSealSnapshotCore");
+            }
             if (leaf == "EtgMultiplayerRoomAdmission.cs") seal = Method(Class(root, "EtgMultiplayerPlugin"), "SealClientEnteredRoom");
             if (leaf == "RoomEntrySealRules.cs") rules = Class(root, "RoomEntrySealRules");
             if (leaf == "EtgMultiplayerNetworkRoomApplyLedgerCore.cs") ledger = Class(root, "NetworkRoomApplyLedgerCore");
         }
-        Need(core != null && holder != null && room != null && ledger != null && rules != null && entered != null && seal != null && clear != null && key != null, "missing production members");
+        Need(core != null && holder != null && room != null && ledger != null && rules != null && entered != null && seal != null && clear != null && key != null && sealSnapshot != null && sealHolder != null, "missing production members");
         var storage = core.Members.OfType<FieldDeclarationSyntax>().Select(Flat).OrderBy(x => x).ToArray();
         Need(storage.SequenceEqual(new[] { "privateNetworkRoomlastClientDoorState;", "privateRoomHandlerpendingClientRoomEntry;" }), "two private instance references with null defaults");
         var view = core.Members.OfType<StructDeclarationSyntax>().Single();
@@ -125,8 +133,8 @@ public static class RoomEntryAudit2699
         var reversed = reset.WithBody(reset.Body.WithStatements(SyntaxFactory.List(reset.Body.Statements.Reverse())));
         Need(!Statements(reversed, "pendingClientRoomEntry=null;", "lastClientDoorState=null;"), "missed reversed reset"); negatives++;
 
-        return new[] { string.Join("\n", new SyntaxNode[] { room, core, holder, key, entered, seal }.Select(n => n.ToString())) + "\n" + resetSegment,
-            ledger.ToString() + "\n" + rules.ToString() };
+        return new[] { string.Join("\n", new SyntaxNode[] { room, holder, sealSnapshot, sealHolder, key, entered, seal }.Select(n => n.ToString())) + "\n" + resetSegment,
+            core.ToString() + "\n" + ledger.ToString() + "\n" + rules.ToString() };
     }
 }
 '@
@@ -139,6 +147,7 @@ using System.Collections.Generic;
 using System.Reflection;
 namespace W610RoomEntry
 {
+    using NetworkRoom = EtgMultiplayerPlugin.NetworkRoom;
     public struct IntVector2 { internal int x, y; internal IntVector2(int x, int y) { this.x = x; this.y = y; } }
     enum RoomEventTriggerAction { SEAL_ROOM }
     enum RoomEventTriggerCondition { ON_ENTER, ON_ENTER_WITH_ENEMIES }
@@ -158,12 +167,14 @@ namespace W610RoomEntry
     class Dungeon { internal DungeonData data = new DungeonData(); }
     class GameManager { internal static GameManager Instance; internal Dungeon Dungeon = new Dungeon(); internal PlayerController PrimaryPlayer; }
     static class Time { internal static float unscaledTime; }
-    /* real rules and apply ledger */
+    /* real door owner, rules and apply ledger */
     public class EtgMultiplayerPlugin
     {
-        /* real owner, state type, entry, application and reset segment */
+        /* real state type, holder, entry, application and reset segment */
         static EtgMultiplayerPlugin Instance;
-        bool IsClient = true, sessionStarted = true, hosting, held, currentRoomSealed;
+        bool IsClient = true, sessionStarted = true, hosting, held;
+        bool CurrentRoomSealed { get { return (bool)typeof(CurrentRoomSealSnapshotCore).GetField("currentRoomSealed",
+            BindingFlags.Instance | BindingFlags.NonPublic).GetValue(currentRoomSealSnapshot); } }
         readonly NetworkRoomApplyLedgerCore networkRoomLedger = new NetworkRoomApplyLedgerCore();
         readonly HashSet<RoomHandler> ghostExploredRooms = new HashSet<RoomHandler>();
         readonly RoomTable networkRooms = new RoomTable();
@@ -208,6 +219,11 @@ namespace W610RoomEntry
 
             q.clientRoomEntryDoors.BeginEntry(a); q.clientRoomEntryDoors.RememberEntryBaseline(oldA);
             p.clientRoomEntryDoors.AcceptDoorState(oldA);
+            ClientRoomEntryDoorStateCore.Baseline baseline;
+            Check(!p.clientRoomEntryDoors.TryGetBaseline(a, oldA, out baseline), "same accepted snapshot reference");
+            var equalButDistinct = State(a, oldA.flags, oldA.remoteDoorRevision, oldA.enemies);
+            Check(p.clientRoomEntryDoors.TryGetBaseline(a, equalButDistinct, out baseline) && !baseline.OnEntry
+                && baseline.WasSealed && baseline.Releases == 3 && baseline.Enemies == 4, "distinct snapshot with identical values");
             a.IsSealed = true; a.npcSealState = RoomHandler.NPCSealState.Sealed;
             a.nativeOpen = delegate { Check(p.networkRoomLedger.IsApplying, "vacated-room apply guard"); };
             int lookups = 0;
@@ -224,7 +240,7 @@ namespace W610RoomEntry
             local.alive = true;
             b.nativeSeal = delegate { p.Expect(null, first, "accepted before native seal"); Check(p.networkRoomLedger.IsApplying, "native apply guard"); };
             p.SealClientEnteredRoom(b, first);
-            Check(b.IsSealed && b.seals == 1 && p.currentRoomSealed && !p.networkRoomLedger.IsApplying, "first accepted seal");
+            Check(b.IsSealed && b.seals == 1 && p.CurrentRoomSealed && !p.networkRoomLedger.IsApplying, "first accepted seal");
             b.nativeSeal = null; b.IsSealed = false;
             p.SealClientEnteredRoom(b, first);
             Check(!b.IsSealed && b.seals == 1, "same accepted object is not a fresh edge");
@@ -272,7 +288,7 @@ namespace W610RoomEntry
     }
 }
 '@
-$fixture = $fixture.Replace('/* real owner, state type, entry, application and reset segment */', $parts[0]).Replace('/* real rules and apply ledger */', $parts[1])
+$fixture = $fixture.Replace('/* real state type, holder, entry, application and reset segment */', $parts[0]).Replace('/* real door owner, rules and apply ledger */', $parts[1])
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/warn:0'
 $cases = [W610RoomEntry.EtgMultiplayerPlugin]::Run()
 Write-Output "PASS T3-P2-W6-10 src=$($files.Count) privateFields=2 pluginHolders=1 externalWrites=0 externalReads=0 fieldRefOut=0 mutableEscapes=0 negatives=$negative runtimeChecks=$cases CSharp5=in-memory"

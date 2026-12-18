@@ -11,9 +11,11 @@ $refs = [Microsoft.CodeAnalysis.MetadataReference[]]@($paths | Sort-Object -Uniq
 })
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
     [Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-function Compile-InMemory([string]$name, [string]$code) {
-    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($code,$options)
-    $comp = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create($name,[Microsoft.CodeAnalysis.SyntaxTree[]]@($tree),
+function Compile-InMemory([string]$name, [string[]]$sources) {
+    $trees = [Microsoft.CodeAnalysis.SyntaxTree[]]@(foreach ($source in $sources) {
+        [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$options)
+    })
+    $comp = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create($name,$trees,
         $refs,[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary))
     $stream = [IO.MemoryStream]::new()
     try {
@@ -109,7 +111,8 @@ public static class SealAudit05 {
         var ownBlock = (BlockSyntax)own.Parent;
         Require(ownBlock.Statements.Last() is ContinueStatementSyntax && ownBlock.Statements[ownBlock.Statements.Count-2] == own &&
             ((IfStatementSyntax)ownBlock.Parent).Condition.ToString() == "room == gm.PrimaryPlayer.CurrentRoom","own-room readback control flow");
-        return owner + "\n" + member + "\n" + Method(b,"HandleRoomSeal") + "\n" + entry +
+        var snapshot = Source(src,"World/EtgMultiplayerRooms.cs").DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "NetworkRoom");
+        return snapshot + "\n" + owner + "\n" + member + "\n" + Method(b,"HandleRoomSeal") + "\n" + entry +
             "\nvoid Batch() { GameManager gm = GameManager.Instance; networkRoomLedger.BeginApply(); " + batch + " }\n" +
             "void EnemyResetProjection() { " + clean[i] + " " + clean[i+1] + " " + clean[i+2] + " }";
     }
@@ -139,20 +142,16 @@ namespace Dungeonator {
         public void SetRoomActive(bool v) { Wakes++; if(DuringWake != null) DuringWake(); }
     }
 }
+namespace EtgMultiplayer {
 class PlayerController { public RoomHandler CurrentRoom; public void OnRoomCleared() {} }
 class GameManager {
     public static GameManager Instance = new GameManager(); public PlayerController PrimaryPlayer = new PlayerController();
     public GameManager Dungeon { get { return this; } } public GameManager data { get { return this; } }
     public List<RoomHandler> rooms = new List<RoomHandler>();
 }
-class NetworkRoom { public int flags,enemies,remoteDoorRevision; }
+public struct IntVector2 { public int x, y; }
 class Ledger { public bool Applying; public bool BeginApply() { bool old = Applying; Applying = true; return old; }
     public void RestoreApply(bool old) { Applying = old; } }
-class ClientRoomEntryDoorStateCore {
-    public struct Baseline { public bool OnEntry,WasSealed; public int Releases,Enemies; }
-    public bool TryGetBaseline(RoomHandler r,NetworkRoom n,out Baseline b) { b = new Baseline(); return true; }
-    public void AcceptDoorState(NetworkRoom s) {}
-}
 class Arrival { public int Count; public void QueueRoomSeal() { Count++; } }
 class RoomEntrySealRules { public static bool WillSealOnEntry(RoomHandler r,bool l,bool e) { return false; } }
 class Time { public static float unscaledTime; }
@@ -214,7 +213,9 @@ public class EtgMultiplayerPlugin {
         return checks;
     }
 }
+}
 '@
-[void](Compile-InMemory 'CurrentRoomSealRuntime05' ($fixture.Replace('@@PRODUCT@@',$projection)))
-$checks = [EtgMultiplayerPlugin]::Exercise()
+$doorCore = [IO.File]::ReadAllText((Join-Path $root 'src/World/EtgMultiplayerClientRoomEntryDoorStateCore.cs'))
+[void](Compile-InMemory 'CurrentRoomSealRuntime05' @($fixture.Replace('@@PRODUCT@@',$projection), $doorCore))
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Exercise()
 Write-Output "PASS W14-05 | src=$([SealAudit05]::Files) AST external field uses=0/ref-out escapes=0 | negative controls=$([SealAudit05]::Negatives) | C#5 in-memory runtime checks=$checks"

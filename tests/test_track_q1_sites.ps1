@@ -2,12 +2,17 @@
 # L2 supplies the pinned ac2ac214 input, source index and executable C#5 projection.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_track_l2_sites.ps1')
-$ownerName = "$pluginName.RatMazeInputCore"
+$ownerName = 'EtgMultiplayer.RatMazeInputCore'
 $qcore = Get-TestMember -Index $index -Id "T:$ownerName"
 $owner = Get-TestMember -Index $index -Id "F:$pluginName.ratMazeInputCore"
 $legacy = 'ratMazeInputs','hostRatMazeInput','ratMazeDecision','ratMazeDriver','ratMazeNativeWarped'
 if ($qcore.Path -ne (Join-Path $root "$($path)InputCore.cs") -or
-    ($qcore.Node.Modifiers.Text -join ' ') -cne 'private sealed' -or
+    $qcore.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+    ($qcore.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or
+    @($qcore.Node.Parent.Parent.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
+    }).Count -ne 0 -or
     ($owner.Node.Modifiers.Text -join ' ') -cne 'private readonly' -or
     $owner.Node.Declaration.Variables[0].Initializer.Value.ToString() -cne 'new RatMazeInputCore()' -or
     @($fields | Where-Object { $_.Type.ToString() -ceq $ownerName }).Count -ne 1) { throw 'Q1 ownership' }

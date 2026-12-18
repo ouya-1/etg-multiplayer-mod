@@ -17,13 +17,16 @@ function One($s,$regex) {
 function Audit($source,$path,$isCore) {
     $tree = [CSharpSyntaxTree]::ParseText($source,$options,$path)
     foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$path : $d" } }
-    # Reject any field token outside the nested owner, including assignments, ref/out and reads.
-    if ($source -cnotmatch $pattern -and $source -cnotmatch '\\[uU]') { return }
+    # Reject any field token outside the namespace-level owner, including assignments, ref/out and reads.
+    if (!$isCore -and $source -cnotmatch $pattern -and $source -cnotmatch '\\[uU]') { return }
     $root = $tree.GetRoot()
     if ($isCore) {
-        $owner = $root.Members[0].Members[0].Members[0]
+        $ns = $root.Members[0]
+        if ($root.Members.Count -ne 1 -or $ns -isnot [NamespaceDeclarationSyntax] -or
+            $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1) { throw 'Expected one type in namespace EtgMultiplayer' }
+        $owner = $ns.Members[0]
         if ($owner -isnot [ClassDeclarationSyntax] -or $owner.Identifier.ValueText -cne 'FloorReadyCore' -or
-            $owner.Modifiers.ToString() -cne 'private sealed') { throw 'Core is not private sealed' }
+            $owner.Modifiers.ToString() -cne 'internal sealed') { throw 'Core is not namespace-level internal sealed' }
         $fields = @()
         foreach ($m in $owner.Members) {
             if ($m -is [FieldDeclarationSyntax]) {
@@ -68,6 +71,7 @@ $s = [IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerSession.cs'))
 $core = [IO.File]::ReadAllText($corePath)
 $transport = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerTransport.cs'))
 $peer = One $transport '(?ms)^    public struct PeerHandle : IEquatable<PeerHandle>.*?^    \}'
+$descriptorHeader = One $f '(?m)^        (?:private|internal) sealed class FloorDescriptor$'
 $ownerField = One $f 'private readonly FloorReadyCore floorReadyCore = new FloorReadyCore\(\);'
 $reset = One $f 'currentFloorDescriptor = null;\s*clientLoadingFloor = null;\s*floorReadyCore.ForgetAdvertisement\(\);\s*clientFloorWait = null;\s*floorReadyCore.ClearWait\(\);\s*floorsState.clientFloorWaitStartedAt = 0f;\s*floorsState.clientFloorNativeWaitStarted = floorsState.clientFloorWaitFailed = false;'
 $assign = One $s '(?s)if \(firstSlotAssignment\) floorReadyCore.ForgetAdvertisement\(\);.*?floorReadyCore.RebindWait\(clientFloorWait, sessionEpoch, myFloor, manualPeer, wireSessionId, mySlot\);'
@@ -89,7 +93,7 @@ namespace EtgMultiplayer {
         $($methods -join [Environment]::NewLine)
         void Assign(bool firstSlotAssignment) { $assign }
         void Reset() { $reset }
-        sealed class FloorDescriptor { public uint epoch; public int generation; }
+$descriptorHeader { public uint epoch; public int generation; }
         sealed class FloorState {
             public float clientFloorWaitStartedAt;
             public bool clientFloorNativeWaitStarted, clientFloorWaitFailed;

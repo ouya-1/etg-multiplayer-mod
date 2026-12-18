@@ -215,7 +215,7 @@ namespace EtgMultiplayer
                 personalSequence = personalSequence
             };
             PendingGunSoulRecoveryWorld pending = CurrentGunSoulRecoveryWorld();
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             HashSet<int> livePiles = new HashSet<int>();
             bool mayHavePiles = player.IsDarkSoulsHollow || localGunSoulWaiting || pending != null
                 || bonfireRecovery.Sequence > 0 || gunSoulCompletedSequence > 0
@@ -491,7 +491,7 @@ namespace EtgMultiplayer
             pending.bonfires.AddRange(saved.bonfires);
             foreach (GunSoulPileRecovery contents in pending.piles)
                 nextGunSoulPileRecoveryId = Math.Max(nextGunSoulPileRecoveryId, contents.id);
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (PileOfDarkSoulsPickup pile in GunSoulRecoveryPile.LiveInstances)
             {
                 if (pile == null || !scenes.Contains(pile.gameObject) || pile.TargetPlayerID != player.PlayerIDX) continue;
@@ -508,7 +508,7 @@ namespace EtgMultiplayer
             if (pending == null || GameManager.Instance.IsLoadingLevel) return;
             PlayerController player = pending.player;
             DungeonData data = pending.data;
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             Dictionary<IntVector2, GameObject> fires = new Dictionary<IntVector2, GameObject>();
             List<GunSoulRecoveryBonfire> activeBonfires = GunSoulRecoveryBonfire.LiveInstances;
             for (int bi = activeBonfires.Count - 1; bi >= 0; bi--)
@@ -617,7 +617,7 @@ namespace EtgMultiplayer
 
         private static bool HasLiveGunSoulRecoveryPile(int id, PlayerController player)
         {
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (PileOfDarkSoulsPickup pile in GunSoulRecoveryPile.LiveInstances)
             {
                 if (pile == null || !scenes.Contains(pile.gameObject) || pile.TargetPlayerID != player.PlayerIDX) continue;

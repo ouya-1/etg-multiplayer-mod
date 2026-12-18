@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $byLeaf = Get-H2UnitIndex $src
 function SourceType($file, $name = 'EtgMultiplayerPlugin') {
@@ -28,6 +29,18 @@ function Pick($type, [string[]]$names) {
 
 $protocol = SourceType Protocol WireProtocol
 $types = @(
+    Get-B09Wire403
+    (SourceType RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore).ToString()
+    'internal sealed class WeaponOperationReplayCore {'
+    Pick (SourceType WeaponOperationReplayCore WeaponOperationReplayCore) @('remoteGunOperationResets','RecordOperationReset')
+    '}'
+    'internal sealed class EtgMultiplayerWeaponsState {'
+    Pick (SourceType WeaponsState EtgMultiplayerWeaponsState) @('operationReplay','remoteGunVisualsDisposed','remoteGunVfxRetire',
+        'remoteGunVisuals','remoteGunOperations','remoteSecondaryGunVisuals','remoteSecondarySamples',
+        'scratchGunSlots','scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','gunVisualResources')
+    '}'
+    (SourceType CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore).ToString()
+    (SourceType IdentityRosterCore IdentityRosterCore).ToString()
     (SourceType Protocol WireSessionKey).ToString()
     (SourceType Transport PeerHandle).ToString()
     (SourceType PacketSlice PacketSlice).ToString()
@@ -43,15 +56,13 @@ $members = @(
             }
         }
     }
-    Pick (SourceType IdentityRosterCore) 'IdentityRosterCore'
     Pick (SourceType IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
         'identityRosterCore','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
     Pick (SourceType Weapons) @(
         'WeaponOwnerForSlot','WeaponDescriptorOriginCurrent','DisposeRemoteGunVisual',
         'PruneRemoteGunVisuals','PruneRemoteGunOperations','RemoteWeaponDescriptor','RemoteGunVisual',
-        'NoRemoteGun','PhaseFire','WeaponDescriptorKindGun','FlagFireCaptured',
-        'remoteGunVisuals','remoteGunOperations','remoteSecondaryGunVisuals','remoteSecondarySamples',
-        'scratchGunSlots','scratchSecondaryGunSlots','scratchChargeSlots','remoteChargeStates','gunVisualResources')
+        'NoRemoteGun','PhaseIdle','PhaseFire','WeaponDescriptorKindGun','FlagFireCaptured')
+    Pick (SourceType Weapons) 'weaponsState'
 )
 $flags = [regex]::Matches(($members -join ' '), '\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
@@ -101,7 +112,7 @@ namespace EtgMultiplayer {
         public void SetCharacterSpecificFlag(PlayableCharacters c,CharacterSpecificGungeonFlags f,bool v){credited=c;personalWrites++;}
         public void RegisterStatChange(TrackedStats stat,float v){statWrites++;}
     }
-    public struct QuickRestartOptions { public int token; }
+    public struct QuickRestartOptions { public int token; public byte ChallengeMode; }
     public class GameManager {
         public static GameManager Instance = new GameManager();
         public static bool HasInstance=true;
@@ -139,14 +150,21 @@ $fixture = @'
         const byte ProtocolRevision=WireProtocol.Revision;
         const uint Magic=0x4D475445;
         const int MaxPeers=3,PeerTimeout=20;
-        bool hosting=true,sessionStarted=true,IsClient,coordinatedRestart,nextFloorRestartsRun,verboseLogs;
+        bool hosting=true,sessionStarted=true,IsClient,verboseLogs;
+        readonly CoordinatedRestartFlagsCore restartFlags=new CoordinatedRestartFlagsCore();
+        bool coordinatedRestart {get{return restartFlags.IsCoordinatingRestart;}}
+        bool nextFloorRestartsRun {get{return restartFlags.NextFloorRestartsRun;}}
+        RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
+        System.Collections.IEnumerator WaitCoopPastRewardsThenExitCR(bool toFoyer){throw new Exception("unexpected exit wait");}
+        Coroutine StartCoroutine(System.Collections.IEnumerator routine){throw new Exception("unexpected exit wait");}
+        void StopCoroutine(Coroutine routine){throw new Exception("unexpected exit wait");}
         uint sessionEpoch=51,localOriginBinding=7,currentEnvelopeBinding=7;
         Guid wireSessionId=Guid.NewGuid();
         PeerHandle manualPeer;
         class FloorDescriptor { internal uint epoch; internal bool restart; }
         FloorDescriptor currentFloorDescriptor;
         PlayerController networkRestartLockedPlayer;
-        class Peer {
+        internal class Peer {
             public PeerHandle handle; public int assignedSlot; public uint originBinding;
             public float lastRx; public Guid participantId;
             public bool hasIdentity,contentVerified,transportRecoveryPending,recoveryRequired;
@@ -156,7 +174,7 @@ $fixture = @'
         readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
         readonly Dictionary<int,Peer> remotePlayers = new Dictionary<int,Peer>();
         byte mySlot;
-        bool hasRosterRevision; uint lastRosterEpoch;
+        readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore(); uint lastRosterEpoch;
         void Admit(Peer source,PlayableCharacters character){
             int slot=source.assignedSlot;
             source.contentVerified=true;
@@ -168,16 +186,15 @@ $fixture = @'
             Check(RemoteIdentityAdmitted(slot,source.originBinding,player),"original character admitted");
         }
         readonly Dictionary<int,GameObject> ghosts = new Dictionary<int,GameObject>();
-        class GunVisualResource { public Gun nativeGun=new Gun(); }
-        class RemoteGunOperation { public Peer owner; public Guid wireSession; public uint epoch,originBinding; }
-        class RemoteChargeState {}
-        class RemoteSecondarySample {}
-        int remoteGunOperationResets,remoteGunVisualsDisposed,myFloor=1,hostFloorCounter=1;
-        Action<int> remoteGunVfxRetire;
+        internal class GunVisualResource { public Gun nativeGun=new Gun(); }
+        internal class RemoteGunOperation { public Peer owner; public Guid wireSession; public uint epoch,originBinding; }
+        internal class RemoteChargeState {}
+        internal class RemoteSecondarySample {}
+        int myFloor=1,hostFloorCounter=1;
         void ReleaseRemoteCharge(int s,string r){}
         void DisposeRemoteSecondaryGunVisual(int s,string r){}
         float BrakeAngle180(float value){return value;}
-        GunVisualResource ResolveGunVisual(ushort gun){return gunVisualResources[gun];}
+        GunVisualResource ResolveGunVisual(ushort gun){return weaponsState.gunVisualResources[gun];}
 
         int sessions,sends,timeouts;
         byte[] sent;
@@ -374,12 +391,12 @@ $fixture = @'
             const ushort gun=5;
             peer.remoteGunId=gun;peer.remotePhase=PhaseFire;peer.remoteOperationId=op;peer.remoteOperationFlags=flags;
             remotePlayers[1]=peer;
-            if(!gunVisualResources.ContainsKey(gun))gunVisualResources.Add(gun,new GunVisualResource());
+            if(!weaponsState.gunVisualResources.ContainsKey(gun))weaponsState.gunVisualResources.Add(gun,new GunVisualResource());
             RemoteWeaponDescriptor d=new RemoteWeaponDescriptor {owner=peer,wireSession=wireSessionId,
                 originBinding=peer.originBinding,epoch=sessionEpoch,floor=hostFloorCounter,
                 present=true,kind=WeaponDescriptorKindGun,gunId=gun};
             GameObject body=ghosts[1]=new GameObject();
-            return remoteGunVisuals[1]=new RemoteGunVisual {go=new GameObject(),body=body,origin=d,gunId=gun};
+            return weaponsState.remoteGunVisuals[1]=new RemoteGunVisual {go=new GameObject(),body=body,origin=d,gunId=gun};
         }
         void Present(Peer peer,RemoteGunVisual v){TickRemoteGunPresentation(1,peer,v.origin,v);}
         static void Presentation(){
@@ -429,8 +446,8 @@ $fixture = @'
             rebound=h.Attach(b,1,0);h.Present(b,rebound);
             Check(h.remoteGunPresentations[1].active && h.remoteGunPresentations[1].starts==1,"epoch replace");
             h.wireSessionId=Guid.NewGuid();h.PruneRemoteGunVisuals();
-            Check(h.remoteGunPresentations.Count==0 && h.remoteGunVisuals.Count==0,"wire change prunes both");
-            Check(h.gunVisualResources[5].nativeGun.muzzleFlashEffects.destroys==0 && VFXPool.spawns==VFXPool.destroyed,
+            Check(h.remoteGunPresentations.Count==0 && h.weaponsState.remoteGunVisuals.Count==0,"wire change prunes both");
+            Check(h.weaponsState.gunVisualResources[5].nativeGun.muzzleFlashEffects.destroys==0 && VFXPool.spawns==VFXPool.destroyed,
                 "only wrapper pools destroyed and balanced");
         }
 
@@ -459,7 +476,7 @@ $fixture = @'
             return bytes;
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"protocol");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
             Delivery();Relay();CharacterRecovery();Lifecycle();Presentation();long bytes=Warm();
             return "R19B PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes
                 +" wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision+" nativeUnityExecution=false";
@@ -476,7 +493,7 @@ $null = New-Item -ItemType Directory -Path $work
 try {
     $env:TEMP = $env:TMP = $work
     [IO.File]::WriteAllLines($cs,[string[]]$program,[Text.UTF8Encoding]::new($true))
-    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $cs
+    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $cs $byLeaf.get_Item("EtgMultiplayerDifficultyRules.cs")
     if ($LASTEXITCODE -ne 0) { throw "C# 5 compile failed: $LASTEXITCODE" }
     $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
     $asm.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)::Run()

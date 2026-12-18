@@ -767,7 +767,6 @@ __GATE__
 $request = if ($Baseline) {
     'PaydayDrillItem pendingRemoteDrillItem; Chest pendingDrillRequestChest;'
 } else {
-    (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerPlugin.DrillRequestCore').Source +
     (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.drillRequest').Source
 }
 if (!$Baseline) {
@@ -804,6 +803,8 @@ $code += Slice $gun 'private void ReceiveGunSoulWorldFrame(' 'private void Apply
 $code += Slice $gun 'private IEnumerator ReplayGunSoulWorldHistory(' 'private void TickGunSoulOnlineRecovery('
 $code += '}}' + [char]10 + (Slice (Source GunSoulResetWire) 'namespace EtgMultiplayer' '// Overlay each scalar') + '}}'
 . (Join-Path $PSScriptRoot 'test_track_q3_sites.ps1') -ProjectionOnly
-$assembly = New-DrillAssembly @($code,(Source DrillRoomWire),(Source ProjectileWire),(Source PacketSlice))
+$units = @($code,(Source DrillRoomWire),(Source ProjectileWire),(Source PacketSlice))
+if (!$Baseline) { $units += 'using Chest = Drill.Chest; using PaydayDrillItem = Drill.PaydayDrillItem;' + [char]10 + (Source DrillRequestCore) }
+$assembly = New-DrillAssembly $units
 $type = $assembly.GetType('Test',$true)
 if ($type::Run() -ne 0) { throw 'R22C failed' }

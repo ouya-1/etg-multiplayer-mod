@@ -76,11 +76,12 @@ function ReadNoticeUnit($leaf) {
     [IO.File]::ReadAllText($hit[0].FullName)
 }
 $teamCore=ReadNoticeUnit 'EtgMultiplayerFoyerTeamEntryStateCore.cs'
-$view=(Parse (ReadNoticeUnit 'EtgMultiplayerNetworkMenuJoinViewCore.cs')).Members[0].Members[0].Members[0].ToString()
+$view=ReadNoticeUnit 'EtgMultiplayerNetworkMenuJoinViewCore.cs'
 $code = @"
 using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
+class MainMenuFoyerController {} class dfButton {}
 public sealed class NoticeFixture {
     $owner
     $($members.Values -join [Environment]::NewLine)
@@ -102,8 +103,6 @@ public sealed class NoticeFixture {
     bool board, lost, SteamHasLobby, hosting, IsClient, HasManualPeer;
     string steamError, order="";
     float lobbyHostLostAt;
-    $view
-    class MainMenuFoyerController {} class dfButton {}
     readonly FoyerTeamEntryStateCore teamEntry=new FoyerTeamEntryStateCore();
     readonly NetworkMenuJoinViewCore networkMenuJoinView=new NetworkMenuJoinViewCore();
     float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
@@ -160,6 +159,7 @@ public sealed class NoticeFixture {
 }
 $core
 $teamCore
+$view
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 [NoticeFixture]::Run()

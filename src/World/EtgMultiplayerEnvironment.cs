@@ -880,7 +880,6 @@ namespace EtgMultiplayer
         // Client -> host: "my player pushed this flipped table here".  The
         // packet reuses the table-flip format with [6]=1 marking a push
         // report, so no protocol version change is needed.
-        private const float TablePushReportInterval = 0.1f;
         private const float TablePushDistanceSq = 0.04f;
 
         // The old postfix picked the table nearest the player within 3

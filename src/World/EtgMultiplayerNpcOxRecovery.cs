@@ -64,7 +64,7 @@ namespace EtgMultiplayer
                 }
             }
 
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             HashSet<PickupObject> owned = new HashSet<PickupObject>();
             foreach (PlayerController holder in Resources.FindObjectsOfTypeAll<PlayerController>())
                 foreach (PickupObject item in holder.additionalItems) owned.Add(item);

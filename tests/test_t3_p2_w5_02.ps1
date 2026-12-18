@@ -46,15 +46,17 @@ public static class W502Audit {
         string s=Flat(node);int i=0;
         foreach(var part in parts){int j=s.IndexOf(part,i,StringComparison.Ordinal);Check(j>=i,"missing/out of order in "+node.Kind()+": "+part);i=j+part.Length;}
     }
-    public static string Project(string src,out string summary) {
+    public static string Project(string src,out string summary,out string coreSource) {
         var paths=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories);int[] w=new int[5];int outside=0,holders=0,cores=0,browser=0,presentation=0;
         var byFile=new Dictionary<string,ClassDeclarationSyntax>();
-        ClassDeclarationSyntax core=null;FieldDeclarationSyntax owner=null;
+        ClassDeclarationSyntax core=null,hello=null;FieldDeclarationSyntax owner=null;
         foreach(string f in paths){
             var r=CSharpSyntaxTree.ParseText(File.ReadAllText(f),opt,f).GetRoot();
             var classes=r.DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
             var c=classes.SingleOrDefault(x=>x.Identifier.ValueText==C);
             if(c!=null){core=c;cores++;}
+            if(Path.GetFileName(f)=="EtgMultiplayerRunIdentityHelloStateCore.cs")
+                hello=classes.Single(x=>x.Identifier.ValueText=="RunIdentityHelloStateCore");
             foreach(var p in classes){
                 if(p.Identifier.ValueText=="EtgMultiplayerPlugin"){
                     byFile[Path.GetFileName(f)]=p;
@@ -70,7 +72,13 @@ public static class W502Audit {
             if(Path.GetFileName(f)=="EtgMultiplayerLobbyPresentation.cs")presentation=r.DescendantNodes().OfType<IdentifierNameSyntax>().Count(x=>x.Identifier.ValueText=="steamJoining");
         }
         Check(cores==1&&holders==1&&outside==0&&Flat(owner)=="privatereadonly"+C+holder+"=new"+C+"();","one private per-instance owner");
-        Check(core.Modifiers.Any(SyntaxKind.PrivateKeyword)&&core.Modifiers.Any(SyntaxKind.SealedKeyword),"core visibility");
+        var ns=core.Parent as NamespaceDeclarationSyntax;
+        Check(ns!=null && ns.Parent is CompilationUnitSyntax && ns.Name.ToString()=="EtgMultiplayer" &&
+            core.Modifiers.ToString()=="internal sealed","namespace-level internal sealed core");
+        Check(Path.GetFileName(core.SyntaxTree.FilePath)=="EtgMultiplayerNetworkMenuJoinViewCore.cs" &&
+            !core.SyntaxTree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().Any(x=>x.Identifier.ValueText=="EtgMultiplayerPlugin"),"core file cannot be a plugin partial");
+        Check(owner.Parent==byFile["EtgMultiplayerMenu.cs"],"holder belongs to menu plugin");
+        coreSource=core.SyntaxTree.GetText().ToString();
         var fields=core.Members.OfType<FieldDeclarationSyntax>().ToArray();
         Check(fields.Length==5 && w.SequenceEqual(new[]{2,2,2,2,3}),"core field/write counts: "+string.Join(",",w));
         for(int i=0;i<5;i++)Check(fields.Any(f=>Flat(f)=="private"+types[i]+names[i]+(i==3?"=\"\"":"")+";"),"backing field: "+names[i]);
@@ -92,7 +100,10 @@ public static class W502Audit {
         Ordered(M(menu,"CancelPendingMenuJoin"),"ResetLocalSessionState();","if(steamJoining||","LeaveSteamLobby(\"menu-cancel\");","ClearPendingSteamJoin();");
         Check(Flat(M(team,"ClearPendingSteamJoin").Body)=="{"+h+"ClearSteamJoin();}","cancel clear");
         var binds=bridge.Members.OfType<MethodDeclarationSyntax>().Where(m=>Flat(m).Contains(h+"ClearSteamJoin();")).ToArray();
-        Check(binds.Length==2,"both Steam binds");foreach(var m in binds)Ordered(m,"if(ReconnectCurrentClient(target))return;","PrepareClientRecovery(target);","SetManualPeer(target);","helloTimer=0f;",h+"ClearSteamJoin();");
+        var helloOwner=byFile["EtgMultiplayerIdentity.cs"].Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="runIdentityHello"));
+        Check(Flat(helloOwner)=="privatereadonlyRunIdentityHelloStateCorerunIdentityHello=newRunIdentityHelloStateCore();" &&
+            hello!=null && Flat(M(hello,"RequestImmediateHello").Body)=="{remainingHelloSeconds=0f;}","delegated immediate hello must still reset the timer to zero");
+        Check(binds.Length==2,"both Steam binds");foreach(var m in binds)Ordered(m,"if(ReconnectCurrentClient(target))return;","PrepareClientRecovery(target);","SetManualPeer(target);","runIdentityHello.RequestImmediateHello();",h+"ClearSteamJoin();");
         Ordered(M(menu,"ConfigureNetworkMenuEntry"),"if(networkMainMenu!=menu){ClearNativeNetworkMenu();",h+"BindMainMenu(menu);");
         Ordered(M(menu,"EnterFoyerFromNetworkMenu"),"MainMenuFoyerControllermenu=networkMainMenu;","if(menu==null)menu=UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();","if(menu==null){",h+"BindMainMenu(menu);");
         foreach(string m in new[]{"ShowTeamRoom","StartTeamCharacterSelection"})Ordered(M(team,m),"if(networkMainMenu==null)",h+"BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());","if(networkMainMenu==null)return");
@@ -102,15 +113,17 @@ public static class W502Audit {
         string[] negatives={"p.networkMainMenu=x;","F(ref p.networkSteamCopyButton);","F(out steamJoinLobbyTarget);","++p.steamJoining;","connectionFromBrowser|=b;"};
         foreach(var s in negatives){bool rejected=false;var n=CSharpSyntaxTree.ParseText("class Bad{void X(){"+s+"}}",opt).GetRoot();Check(!n.ContainsDiagnostics,"negative syntax");try{Scan(n,null,new int[5]);}catch(InvalidOperationException){rejected=true;}Check(rejected,"missed negative "+s);}
         summary="src="+paths.Length+" fields=5->1 owner; core private=5; raw assignments=21->11 inside (2/2/2/2/3), plus one empty initializer; external writes/ref/out=0; mutable collections=0; BrowserUi/LobbyPresentation reads=2/1; negatives="+negatives.Length;
-        return owner.ToString()+"\n"+string.Join("\n",views.Select(p=>p.ToString()))+"\n"+core.ToString()+"\n"+clear.ToString();
+        return owner.ToString()+"\n"+string.Join("\n",views.Select(p=>p.ToString()))+"\n"+clear.ToString();
     }
 }
 '@
 $summary=''
-$members=[W502Audit]::Project($src,[ref]$summary)
+$coreSource=''
+$members=[W502Audit]::Project($src,[ref]$summary,[ref]$coreSource)
 $fixture=@'
 using System;
 using System.Reflection;
+using EtgMultiplayer;
 class MainMenuFoyerController {}
 class dfButton {}
 class Panel { public object gameObject=new object(); }
@@ -144,7 +157,7 @@ $runtime=@'
     }
 }
 '@
-Add-Type -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649' -TypeDefinition ($fixture+"~NL~"+$members+"~NL~"+$runtime).Replace('~NL~',[Environment]::NewLine)
+Add-Type -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649' -TypeDefinition ($fixture+"~NL~"+$members+"~NL~"+$runtime+"~NL~"+$coreSource).Replace('~NL~',[Environment]::NewLine)
 Write-Output $summary
 Write-Output ([W502Projection]::Verify())
 Write-Output 'PASS T3-P2-W5-02'

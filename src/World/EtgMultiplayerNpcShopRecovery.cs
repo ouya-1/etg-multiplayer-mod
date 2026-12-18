@@ -206,7 +206,7 @@ namespace EtgMultiplayer
             RefreshNpcShopDungeon();
             if (shop == null || npcShopRecoveryState.npcShopDungeon == null || GameManager.Instance.IsFoyer
                 || shop.baseShopType == BaseShopController.AdditionalShopType.FOYER_META
-                || !CurrentRecoveryScenes().Contains(shop.gameObject)) return null;
+                || !RecoveryScenes.Current().Contains(shop.gameObject)) return null;
             NpcShopRuntime runtime;
             if (npcShopRuntimes.TryGetValue(shop, out runtime)) return runtime;
             if (npcShopRecoveryState.npcShopRestored == null && IsClient && clientRecoveryRequired && !clientRecoveryApplied && !clientHostResumeRequired

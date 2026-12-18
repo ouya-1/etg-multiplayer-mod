@@ -62,7 +62,7 @@ namespace EtgMultiplayer
 
         private void RetireNpcOxTakenSources()
         {
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             if ((npcOxRecovery.Flags & (NpcOxSourceWire.Completed | NpcOxSourceWire.Delivered | NpcOxSourceWire.Rewarded)) != 0)
             {
                 PlayerController player = GameManager.Instance.PrimaryPlayer;

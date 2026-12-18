@@ -129,8 +129,11 @@ $gates=@(
 $cheese = New-TestProjection -Index $index -MemberIds @(
     'F:EtgMultiplayer.ActiveUseLedgerCore.hostCheeseLastEatAudioAt','P:EtgMultiplayer.ActiveUseLedgerCore.HostCheeseLastEatAudioAt',
     'M:EtgMultiplayer.ActiveUseLedgerCore.RecordCheeseAudio(System.Single)')
-$statusScope = One (Source StatusDamageAttributionScopeCore) '(?ms)^        private sealed class StatusDamageAttributionScopeCore\s*\{.*?^        \}'
+$statusScope = Source StatusDamageAttributionScopeCore
+$null = One $statusScope '(?m)^    internal sealed class StatusDamageAttributionScopeCore\s*\{'
 $code=@"
+$statusScope
+namespace EtgMultiplayer {
 using System;
 using System.Collections.Generic;
 public sealed class EtgMultiplayerPlugin {
@@ -178,7 +181,6 @@ $gates
  const float CheeseEatAudioMinInterval=1f;
  static EtgMultiplayerPlugin Instance;
  bool IsClient=true,sessionStarted=true,hosting=true;
- $statusScope
  readonly StatusDamageAttributionScopeCore statusDamageScope=new StatusDamageAttributionScopeCore();
  int activeItemFairyGrants=1,myFloor=1,hostFloorCounter=1,applyingEffectAttributionSlot=11;
  int sends,hits,acks; byte lastAck;
@@ -271,6 +273,7 @@ $members
    Check(clientReplicaHasActiveEnemiesDepth==0&&clientDirectStunForwardDepth==0,"no capture/stun scope leaks");
    Console.WriteLine("PASS Stage 4.15–4.20: {0} C#5 product-slice checks",checks);
  }
+}
 }
 "@
 $type = Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649' -PassThru |

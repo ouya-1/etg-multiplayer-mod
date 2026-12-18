@@ -67,8 +67,8 @@ $restore = [ordered]@{
     'mirrorShatterCore.Reset();' = (($storage | ForEach-Object { "$_.Clear();" }) -join ([char]10 + '            '))
 }
 $restore[$owner] = $declarations -join ([char]10 + '        ')
-# These are the Phase 2 caller edits unrelated to the mirror transfer. Match both
-# sides exactly; the delegated operations themselves are checked from live source.
+# Restore unrelated caller edits, including the table clock's moved constant.
+# Match both sides exactly; check the delegated operations against live source.
 $phase2=@{
     'EtgMultiplayerEnvMechanisms.cs'=@'
 =
@@ -117,6 +117,9 @@ $phase2=@{
     'EtgMultiplayerEnvironment.cs'=@'
          private readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
 +        private readonly EnvironmentTableReplayCore tableReplay = new EnvironmentTableReplayCore();
+@@
+-        private const float TablePushReportInterval = 0.1f;
+         private const float TablePushDistanceSq = 0.04f;
 @@
 -            environmentState.environmentIdsDumped = false;
 -            environmentState.environmentKindsRebuiltMask = 0;
@@ -174,7 +177,9 @@ Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentReplayQueueCore' @{
     ClearHostQueue='pendingHostEnvironmentCount=0;pendingHostEnvironmentCursor=0;'; ClearTerminalAudience='terminalAudience=0;'
     ClearFloorReplay='replayingTableFlip=false;playerTableFlipSource=null;replayingEnvironment=false;replayingChestFuse=false;'
 }
-Assert-TrackCoreBodies $audit 'EtgMultiplayer.EtgMultiplayerPlugin+EnvironmentTableReplayCore' @{
+$interval = Get-TestMember -Index $audit -TypeName 'EtgMultiplayer.EnvironmentTableReplayCore' -Kind Field -Name 'TablePushReportInterval'
+if ($interval.Source -cne 'private const float TablePushReportInterval = 0.1f;') { throw 'Changed table push interval' }
+Assert-TrackCoreBodies $audit 'EtgMultiplayer.EnvironmentTableReplayCore' @{
     InvalidatePushSnapshot='tablePushDirty=true;'; ResetPushClocks='tablePushReportTimer=hostTablePushTimer=0f;'
     ResetReplayCursors='pendingEnvironmentCursor=pendingTableFlipCursor=0;'; FinishFloorClear='tablePushDirty=false;'
 }

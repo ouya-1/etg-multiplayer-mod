@@ -29,7 +29,7 @@ $cs = @(
     (Read-Unit MapTeleportRequest)
     (Read-Unit MapTeleportArrivalRules)
     (Read-Unit MapTeleportAdmissionRules)
-    foreach ($unit in 'NetworkRoomApplyLedgerCore','ChallengeSnapshotClockCore') {
+    foreach ($unit in 'NetworkRoomApplyLedgerCore','ChallengeSnapshotClockCore','ClientRoomEntryDoorStateCore') {
         $source = Read-Unit $unit
         $source.Substring($source.IndexOf('namespace EtgMultiplayer'))
     }
@@ -192,8 +192,7 @@ namespace EtgMultiplayer {
     (Member (Read-Unit GhostExploration) 'private static bool IsPermanentSecretRoom(')
     (Section $rooms 'private readonly List<Dictionary<int, int>> roomPageOffsets' 'private sealed class ClientRoomClearWitness')
     (Member (Read-Unit NpcGunslingChallenge) 'private sealed class NpcGunslingTargetRoomCore')
-    (Member (Read-Unit ClientRoomEntryDoorStateCore) 'private sealed class ClientRoomEntryDoorStateCore')
-    (Member $rooms 'private sealed class NetworkRoom')
+    (Member $rooms 'internal sealed class NetworkRoom')
     (Member $rooms 'private static int NetworkRoomKey(')
     (Member $rooms 'private void HandleRoomState(')
     (Member $rooms 'private void ClearNetworkRooms(')

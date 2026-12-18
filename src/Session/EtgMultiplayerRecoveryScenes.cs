@@ -1,15 +1,15 @@
-using Dungeonator;
-using UnityEngine.SceneManagement;
-
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using Dungeonator;
+    using UnityEngine.SceneManagement;
+
+    internal static class RecoveryScenes
     {
         private static Dungeon recoverySceneDungeon;
         private static bool recoverySceneEventsBound;
         private static FloorScenes recoveryScenes;
 
-        private static FloorScenes CurrentRecoveryScenes()
+        internal static FloorScenes Current()
         {
             if (!recoverySceneEventsBound)
             {

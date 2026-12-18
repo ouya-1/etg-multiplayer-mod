@@ -54,7 +54,6 @@ $cores = @(
     CoreSlice CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore
     CoreSlice FoyerTeamEntryStateCore FoyerTeamEntryStateCore
     CoreSlice SessionFloorFollowStateCore SessionFloorFollowStateCore 'localSessionLeftNatively startLoadTimer LeftNatively StartPending StartDelay FollowDelay SilenceNativeLeave ReleaseNativeLeave WaitForStart ScheduleHostStart TickStartDelay ScheduleFollowRetry TickLegacyFollowDelay CancelPendingLoads'
-    CoreSlice NetworkMenuJoinViewCore NetworkMenuJoinViewCore 'connectionFromBrowser steamJoining steamJoinLobbyTarget FromBrowser Joining MarkDirectoryOrigin ClearBrowserOrigin SteamJoinAccepted DirectJoinAccepted ClearSteamJoin'
     CoreSlice WireSessionAdmissionIdentityCore WireSessionAdmissionIdentityCore 'wireSessionId WireSessionId BeginHost Leave'
     CoreSlice RunIdentityHelloStateCore RunIdentityHelloStateCore 'activeGameplayRun remainingHelloSeconds RunId RequestImmediateHello BindGameplayRun LeaveRun'
     CoreSlice ClientRecoveryProgressCore ClientRecoveryProgressCore 'clientRecoveryApplied clientRecoveryCompletedEpoch Retire'
@@ -70,6 +69,9 @@ using System.Runtime.InteropServices;
 using EtgMultiplayer;
 using EtgMultiplayerPlugin = Stage513;
 using Coroutine = System.Collections.IEnumerator;
+
+internal sealed class MainMenuFoyerController {}
+internal sealed class dfButton {}
 
 public sealed class Stage513
 {
@@ -596,5 +598,6 @@ $projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::Ne
 $projected = (Get-LifeRecoveryGate) + [Environment]::NewLine + $projected
 $code = $fixture.Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
+$code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath NetworkMenuJoinViewCore))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')
 [Stage513]::Run()

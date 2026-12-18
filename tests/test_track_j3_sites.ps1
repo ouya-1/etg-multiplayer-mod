@@ -110,7 +110,7 @@ $start = 'joinClock.BeginAttempt(Time.unscaledTime); SetNetworkMenuView(NetworkM
 Require-Site $begin "networkMenuJoinView.SteamJoinAccepted(target); $start"
 Require-Site $begin "networkMenuJoinView.DirectJoinAccepted(); $start"
 Require-Site $callback "networkMenuJoinView.SteamJoinAccepted(id); networkMenuJoinView.MarkDirectoryOrigin(); $start"
-$join = (Get-TestMember -Index $index -Id "T:$pluginName.NetworkMenuJoinViewCore").Node
+$join = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.NetworkMenuJoinViewCore').Node
 Require-Site $join 'void SteamJoinAccepted(string target) { steamJoining = true; steamJoinLobbyTarget = target; }'
 Require-Site $join 'void DirectJoinAccepted() { steamJoining = false; }'
 Require-Site $join 'void MarkDirectoryOrigin() { connectionFromBrowser = true; }'

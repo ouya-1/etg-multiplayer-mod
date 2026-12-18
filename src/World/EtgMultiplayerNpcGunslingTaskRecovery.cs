@@ -349,7 +349,7 @@ namespace EtgMultiplayer
 
         private static PlayMakerFSM FindNpcGunslingMachine(int source, string name)
         {
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (PlayMakerFSM machine in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {
                 if (!machine.gameObject.scene.IsValid() || !scenes.Contains(machine.gameObject)

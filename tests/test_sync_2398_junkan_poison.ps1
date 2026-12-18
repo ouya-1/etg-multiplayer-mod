@@ -13,12 +13,14 @@ function Get-Method($source, $name) {
     $method.Value
 }
 
-$scopeUnit = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerStatusDamageAttributionScopeCore.cs')
-$scope = [regex]::Matches($scopeUnit, '(?ms)^        private sealed class StatusDamageAttributionScopeCore\s*\{.*?^        \}')
+$scopePath = Resolve-EtgmSrc 'EtgMultiplayerStatusDamageAttributionScopeCore.cs'
+$scopeUnit = Get-Content -Raw -LiteralPath $scopePath
+$scope = [regex]::Matches($scopeUnit, '(?m)^    internal sealed class StatusDamageAttributionScopeCore\s*\{')
 if ($scope.Count -ne 1) { throw 'Expected exactly one product status-damage scope' }
 $code = @"
 using System;
 using System.Collections.Generic;
+using EtgMultiplayer;
 
 class EtgMultiplayerPlugin
 {
@@ -30,7 +32,6 @@ $(Get-Method $health HealthEffectTickFinalizer)
     static readonly EtgMultiplayerPlugin Instance = new EtgMultiplayerPlugin();
     bool IsClient = false, hosting = true, sessionStarted = true;
     int hostFloorCounter = 1;
-    $($scope[0].Value)
     readonly StatusDamageAttributionScopeCore statusDamageScope = new StatusDamageAttributionScopeCore();
     int applyingHealthHitSlot { get { return statusDamageScope.HealthHitSlot; } }
     Guid? statusDamageParticipant { get { return statusDamageScope.DamageParticipant; } }
@@ -139,13 +140,13 @@ $(Get-Method $health HealthEffectTickFinalizer)
 "@
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$work = Join-Path $PSScriptRoot ('.junkan-2398-' + [guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('.junkan-2398-' + [guid]::NewGuid().ToString('N'))
 $cs = Join-Path $work 'Test.cs'
 $exe = Join-Path $work 'Test.exe'
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
     Set-Content -LiteralPath $cs -Value $code -Encoding UTF8
-    & $csc /nologo /langversion:5 "/out:$exe" $cs
+    & $csc /nologo /langversion:5 "/out:$exe" $cs $scopePath
     if ($LASTEXITCODE -ne 0) { throw "csc failed: $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "Junkan regression failed: $LASTEXITCODE" }

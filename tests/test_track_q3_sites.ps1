@@ -29,12 +29,17 @@ $all = Get-H2UnitIndex (Join-Path $root 'src')
 $paths = @($names + 'DrillRequestCore' | ForEach-Object { $all.get_Item("EtgMultiplayer$_.cs") })
 $index = New-TestInputIndex -SourceFiles $paths
 $type = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$core = Get-TestMember -Index $index -Id "T:$type.DrillRequestCore"
+$coreType = 'EtgMultiplayer.DrillRequestCore'
+$core = Get-TestMember -Index $index -Id "T:$coreType"
 $owner = Get-TestMember -Index $index -Id "F:$type.drillRequest"
 if ($owner.Source -cne 'private readonly DrillRequestCore drillRequest = new DrillRequestCore();' -or
-    ($core.Node.Modifiers.Text -join ' ') -cne 'private sealed') { throw 'owner' }
+    ($core.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or
+    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+    $core.Node.Parent.Members.Count -ne 1 -or
+    $core.Node.Parent.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.CompilationUnitSyntax] -or
+    $core.Node.Parent.Parent.Members.Count -ne 1) { throw 'owner' }
 foreach ($n in 'pendingRemoteDrillItem','pendingDrillRequestChest') {
-    $field = Get-TestMember -Index $index -Id "F:$type.DrillRequestCore.$n"
+    $field = Get-TestMember -Index $index -Id "F:$coreType.$n"
     if (($field.Node.Modifiers.Text -join ' ') -cne 'private') { throw "storage: $n" }
 }
 function Fields($text) {
@@ -217,13 +222,14 @@ $test = @'
 using System;
 using System.Collections;
 using System.Reflection;
+using EtgMultiplayer;
+class Chest {}
+class PaydayDrillItem {
+    public int id;
+    public static bool operator ==(PaydayDrillItem a,PaydayDrillItem b) { return (object)a==null ? (object)b==null : (object)b!=null && a.id==b.id; }
+    public static bool operator !=(PaydayDrillItem a,PaydayDrillItem b) { return !(a==b); }
+}
 public class Probe {
-    class Chest {}
-    class PaydayDrillItem {
-        public int id;
-        public static bool operator ==(PaydayDrillItem a,PaydayDrillItem b) { return (object)a==null ? (object)b==null : (object)b!=null && a.id==b.id; }
-        public static bool operator !=(PaydayDrillItem a,PaydayDrillItem b) { return !(a==b); }
-    }
     static class GameManager { public static Probe Instance; }
     Probe Dungeon { get { return this; } }
     int fault, calls;
@@ -255,11 +261,11 @@ public class Probe {
         if(drillRequest.MatchesRemote(item) || drillRequest.RequestChest!=null) throw new Exception("repeat");
     }
     public static void Test() { for(int i=0;i<3;i++) { GameManager.Instance=new Probe(); GameManager.Instance.Run(i); } }
-    __CORE__
+    __OWNER__
 }
 '@
-$test = $test.Replace('__CORE__', $core.Source + $owner.Source).Replace('__BODY__', $body.Replace('transition.Invoke(item,','transition.Invoke(this,'))
-$assembly = New-DrillAssembly @($test)
+$test = $test.Replace('__OWNER__', $owner.Source).Replace('__BODY__', $body.Replace('transition.Invoke(item,','transition.Invoke(this,'))
+$assembly = New-DrillAssembly @($test,[IO.File]::ReadAllText($core.Path))
 $probe = $assembly.GetType('Probe',$true)
 $probe::Test()
 "Q3 PASS files=$($all.Count) externalWrites=0 negatives=6 invoke=3 delta=-1"

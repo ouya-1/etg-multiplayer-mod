@@ -25,6 +25,7 @@ using UnityEngine;
 using W = tk2dSpriteAnimationClip.WrapMode;
 using EtgMultiplayer;
 namespace UnityEngine {
+ public class GameObject : Obj {}
  public static class Mathf {
     public static float Min(float a,float b){return Math.Min(a,b);}
     public static int Clamp(int n,int a,int b){return Math.Max(a,Math.Min(b,n));}
@@ -36,6 +37,11 @@ public class BraveTime {public const float DeltaTime=.01f;}
 public class SpriteOutlineManager {public static bool HasOutline(object s){return false;}}
 public class CompanionAdmission {public static bool ActorIsCompanion(AIActor a){return a.companion;}}
 public class Obj {public bool activeInHierarchy=true;}
+public class VFXPool {
+ readonly GameObject[] effects;
+ public VFXPool(params GameObject[] effects){this.effects=effects;}
+ public void ForEach(Action<GameObject> visit){foreach(GameObject effect in effects)visit(effect);}
+}
 public class AIActor {
  public Obj gameObject=new Obj();
  public bool companion,IsBlackPhantom,procedurallyOutlined,IsBoss,HasHealthBar;
@@ -124,8 +130,8 @@ public class EnemyState {
  public string guid;
 }
 class Probe {
- const string MeduziMuzzleGuid="med";
- bool ApplyMeduziRootFrame(int id,EnemyState s,tk2dSpriteAnimator a,tk2dSpriteAnimationClip c){return true;}
+ int meduziRootCalls;
+ bool ApplyMeduziRootFrame(int id,EnemyState s,tk2dSpriteAnimator a,tk2dSpriteAnimationClip c){meduziRootCalls++;return true;}
  void LogBoth(string s){}
  long replicaAnimatorLookups,replicaAnimatorEnabled,replicaFrameNudges;
  HashSet<int> enemyBodyDiagReported=new HashSet<int>();
@@ -246,9 +252,14 @@ class Probe {
     Check(callbacks==3,"callbacks");
     Init(W.Once);s.frameIndex=13;Tick();a.Stop();Tick(100);Check(a.plays==1&&a.seeks==1,"terminal");
     s.frameIndex=0;s.bodyFrameRewound=true;Tick(100);Check(a.plays==2&&a.seeks==2,"rewound");
-    Init();s.actor.HasHealthBar=true;Tick();s.actor.HasHealthBar=false;s.guid="med";Tick();
+    Check(MeduziMuzzle.LiveVfxCount(null)==0 && MeduziMuzzle.LiveVfxCount(new VFXPool(null,
+        new GameObject{activeInHierarchy=false}))==0 && MeduziMuzzle.LiveVfxCount(new VFXPool(null,
+        new GameObject(),new GameObject{activeInHierarchy=false},new GameObject()))==2,"Meduzi live VFX");
+    Init();s.actor.HasHealthBar=true;Tick();s.actor.HasHealthBar=false;
+    s.guid="c367f00240a64d5d9f3c26484dc35833";Tick();
     s.guid=null;s.actor.companion=true;Tick();s.actor.companion=false;s.replica=null;Tick();
     Check(a.plays==0&&a.seeks==0&&s.rootPlayback==null&&!ReplicaRootPlayback.TryGetDeltaTime(a,out dt),"special");
+    Check(meduziRootCalls==1,"Meduzi GUID routing");
     StoppedOnce();
     FrozenPingPong(false);FrozenPingPong(true);
     Console.WriteLine("PASS stopped Once thaw and frozen PingPong LateUpdate");
@@ -261,6 +272,6 @@ class Probe {
 }
 '@
 . (Join-Path $PSScriptRoot 'test_track_p2_state.ps1') -HarnessOnly
-$files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire' |
+$files='ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire','MeduziMuzzle' |
     ForEach-Object { Replica-Source $_ }
 Invoke-P2Fixture ($code.Replace('__LIMITS__',$limits).Replace('__METHOD__',$method)) $files 'Probe' -WarningsAreErrors

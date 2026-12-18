@@ -63,12 +63,20 @@ function Confirm-Core([string]$root,$files,[string]$leaf,[string]$type) {
     $nodes=@(foreach($s in $code) {
         $t=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s)
         $m=@($t.GetRoot().DescendantNodes() | Where-Object {$_.Kind() -eq 'ClassDeclaration' -and $_.Identifier.Text -ceq $type})
-        if($m.Count -ne 1){throw "Missing $type in $path"}; $m[0].ToString()
+        if($m.Count -ne 1){throw "Missing $type in $path"}; $m[0]
     })
-    if($nodes[0] -cne $nodes[1]) {throw "Core implementation drift: $type"}
+    $old,$live=$nodes
+    if($live.Parent.Kind() -ne 'NamespaceDeclaration' -or $live.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
+        $live.Parent.Members.Count -ne 1 -or $live.Modifiers.ToString() -cne 'internal sealed') {throw "Core placement: $type"}
+    $delay=$live.Members[0]
+    if ($delay.ToString() -cne 'private const float ChestCarryFloorPlanDelay = 1f;') {throw 'Floor plan delay drift'}
+    $expected=$old.ToString().Replace("private sealed class $type","internal sealed class $type") -creplace '(?m)^    ',''
+    $actual=$live.ToString().Remove($delay.FullSpan.Start-$live.SpanStart,$delay.FullSpan.Length)
+    if($expected -cne $actual) {throw "Core implementation drift: $type"}
+    $live
 }
 $planFile=Get-Item -LiteralPath (Join-Path $root 'src/World/EtgMultiplayerChestCarryFloorPlanCore.cs')
-Confirm-Core $root @($planFile) $planFile.Name 'ChestCarryFloorPlanCore'
+$plan=Confirm-Core $root @($planFile) $planFile.Name 'ChestCarryFloorPlanCore'
 $files = 'EtgMultiplayerMineCart','MineCartSeats','EtgMultiplayerDoorLock','EtgMultiplayerShrines','EtgMultiplayerChestCarry'
 $counts = 61,25,38,19,18
 $base = @()
@@ -82,7 +90,14 @@ for ($i = 0; $i -lt $files.Length; $i++) {
     $file=Join-Path $root $path
     $src=[IO.File]::ReadAllText($file).Replace([string][char]13,'')
     $live=Read-Plugin $src
-    $b=Read-Plugin (Project-PriorOwners $root $file $src)
+    $prior=$src
+    if($files[$i] -ceq 'EtgMultiplayerChestCarry') {
+        # Restore only the moved constant, including its live comment, before replaying the older pinned hunks.
+        $anchor='        private const float ChestCarryReannounceDelay = 0.5f;'
+        if([regex]::Matches($prior,[regex]::Escape($anchor)).Count -ne 1){throw 'Floor plan constant anchor'}
+        $prior=$prior.Replace($anchor, $plan.Members[0].ToFullString()+$anchor)
+    }
+    $b=Read-Plugin (Project-PriorOwners $root $file $prior)
     $base += $a
     $current += $live
     $type = ($files[$i] -replace '^EtgMultiplayer','') + 'State'
@@ -115,6 +130,7 @@ $fixture = @'
 using System;
 using System.Collections.Generic;
 namespace F2FixtureScope {
+// FLOOR_PLAN
 namespace UnityEngine { public class Object {} }
 class Vector2 {} class SerializedPath {} class Dungeon {} class RoomHandler {}
 class SpeculativeRigidbody {} class IntVector2 {} class DungeonDoorController {}
@@ -178,10 +194,9 @@ function Probe($plugins, $label) {
                     ($m.Kind() -eq 'FieldDeclaration' -and $m.Declaration.Variables[0].Identifier.Text -cin 'doorStateApplyScope','chestCarryFloorPlan')) { $members += $m.ToString() }
             }
         }
-        $plan=(Read-Plugin ([IO.File]::ReadAllText($planFile.FullName))).Members|Where-Object {$_.Identifier.Text -ceq 'ChestCarryFloorPlanCore'}
-        $members += $plan.ToString()
     }
     $source = $fixture.Replace('F2Fixture',"F2$label")
+    if($label -eq 'After') { $source=$source.Replace('// FLOOR_PLAN',$plan.ToString()) }
     $prefix = 'M.','T.','D.','S.','C.'
     for ($i = 0; $i -lt 5; $i++) {
         $type = ($files[$i] -replace '^EtgMultiplayer','') + 'State'

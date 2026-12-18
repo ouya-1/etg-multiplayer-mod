@@ -99,7 +99,7 @@ namespace EtgMultiplayer
             if (plugin == null || !plugin.hosting) return;
             AIActor actor = __instance.GetComponent<AIActor>();
             int id;
-            if (actor == null || actor.EnemyGuid != MeduziMuzzleGuid || !plugin.TryFindEnemyActor(actor, out id)) return;
+            if (actor == null || actor.EnemyGuid != MeduziMuzzle.Guid || !plugin.TryFindEnemyActor(actor, out id)) return;
             string name = "AttackBehaviors";
             BehaviorBase active = __instance.ActiveContinuousAttackBehavior;
             AttackBehaviorGroup group = active as AttackBehaviorGroup;
@@ -159,7 +159,7 @@ namespace EtgMultiplayer
             id = -1;
             if (animator == null) return false;
             AIActor actor = animator.GetComponent<AIActor>();
-            return actor != null && actor.EnemyGuid == MeduziMuzzleGuid && TryFindEnemyActor(actor, out id);
+            return actor != null && actor.EnemyGuid == MeduziMuzzle.Guid && TryFindEnemyActor(actor, out id);
         }
 
         private void CaptureMeduziBodyAnimation(int id, AIAnimator animator, string name, bool cancelled,
@@ -331,7 +331,7 @@ namespace EtgMultiplayer
             AIActor actor;
             List<MeduziBodyCommand> pending;
             if (meduziPendingBody.TryGetValue(id, out pending)
-                || !TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzleGuid
+                || !TryGetBossChildrenActor(id, out actor) || actor == null || actor.EnemyGuid != MeduziMuzzle.Guid
                 || actor.aiAnimator == null || actor.spriteAnimator == null)
             {
                 if (pending == null)
@@ -385,7 +385,7 @@ namespace EtgMultiplayer
                 for (int i = 0; i < animator.OtherVFX.Count; i++)
                     if (animator.OtherVFX[i].name == vfxName)
                         LogBoth("meduzi vfx client id=" + id + " kind=" + kind + " name=" + vfxName
-                            + " live=" + MeduziVfxLiveCount(animator.OtherVFX[i].vfxPool));
+                            + " live=" + MeduziMuzzle.LiveVfxCount(animator.OtherVFX[i].vfxPool));
                 return;
             }
             meduziReplayCore.EnterReplay();
@@ -470,7 +470,7 @@ namespace EtgMultiplayer
                     if (expired != 0) pending.RemoveRange(0, expired);
                     AIActor actor;
                     if (pending.Count != 0 && TryGetBossChildrenActor(id, out actor) && actor != null
-                        && actor.EnemyGuid == MeduziMuzzleGuid && actor.aiAnimator != null && actor.spriteAnimator != null)
+                        && actor.EnemyGuid == MeduziMuzzle.Guid && actor.aiAnimator != null && actor.spriteAnimator != null)
                     {
                         int budget = Math.Min(pending.Count, MeduziPendingBodyPerTick);
                         for (int index = 0; index < budget; index++)

@@ -103,7 +103,7 @@ namespace EtgMultiplayer
 
         private static PlayMakerFSM FindNpcWinchesterMachine(int source)
         {
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (PlayMakerFSM machine in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
             {
                 if (!machine.gameObject.scene.IsValid() || !scenes.Contains(machine.gameObject)
@@ -117,7 +117,7 @@ namespace EtgMultiplayer
 
         private static ArtfulDodgerRoomController FindNpcWinchesterController(int source)
         {
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (ArtfulDodgerRoomController controller in Resources.FindObjectsOfTypeAll<ArtfulDodgerRoomController>())
             {
                 if (!controller.gameObject.scene.IsValid() || !scenes.Contains(controller.gameObject)) continue;
@@ -404,7 +404,7 @@ namespace EtgMultiplayer
         private List<NpcWinchesterGame> CaptureNpcWinchesterGames(PlayerController player)
         {
             List<NpcWinchesterGame> saved = new List<NpcWinchesterGame>();
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (NpcWinchesterGame game in npcWinchesterGames)
             {
                 if (game.controller == null || !scenes.Contains(game.controller.gameObject))

@@ -8,16 +8,16 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
+    internal struct RatMazeInput
+    {
+        internal RatMazeInputFrame Frame;
+        internal RoomHandler Room;
+        internal Vector2 Center;
+        internal float ReceivedAt;
+    }
+
     public partial class EtgMultiplayerPlugin
     {
-        private struct RatMazeInput
-        {
-            internal RatMazeInputFrame Frame;
-            internal RoomHandler Room;
-            internal Vector2 Center;
-            internal float ReceivedAt;
-        }
-
         private static readonly FieldInfo RatMazeRooms = AccessTools.Field(typeof(ResourcefulRatMazeSystemController), "m_centralRoomSeries");
         private readonly RatMazeInputCore ratMazeInputCore = new RatMazeInputCore();
 

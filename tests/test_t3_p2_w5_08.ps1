@@ -18,10 +18,11 @@ function Scan([string]$s,[string]$path){
         $parts[$path]=$r.Members[0].Members[0]
     }
     if($path -ceq $targets[3]){
-        $core=$parts[$path].Members[0]
-        if($core.Identifier.ValueText -cne 'ChestCarryFloorPlanCore' -or $core.Modifiers.ToString() -cne 'private sealed'){throw 'Core type'}
+        $core=$parts[$path]
+        if($core.Identifier.ValueText -cne 'ChestCarryFloorPlanCore' -or $core.Modifiers.ToString() -cne 'internal sealed' -or $core.Parent -isnot [NamespaceDeclarationSyntax] -or $core.Parent.Name.ToString() -cne 'EtgMultiplayer' -or $core.Parent.Members.Count -ne 1){throw 'Core type'}
         $fields=@(foreach($m in $core.Members){
             if($m -is [FieldDeclarationSyntax]){
+                if($m.ToString() -ceq 'private const float ChestCarryFloorPlanDelay = 1f;'){continue}
                 if($m.Modifiers.ToString() -cne 'private' -or $m.Declaration.Type.ToString() -cnotin 'int','float','long'){throw "mutable/static field: $m"}
                 $m.Declaration.Variables[0].Identifier.ValueText
             }elseif($m -is [MethodDeclarationSyntax]){
@@ -62,13 +63,19 @@ Order (Member $a 'TakeOverChestCarry') @('RegisterHostLocalCarry(','RecordHostFl
 Order (Member $a 'OnChestCarryFloorLoaded') @('if (IsClient)','return;','RecordHostFloor(hostFloorCounter);','ScheduleFloorPlan(Time.unscaledTime);','ChestCarryChestos(item)')
 Order ($parts[$a].ToString()) @('PublishChestCarrySource(source, sourceRecord','else if (chestCarryFloorPlan.IsIdle)','ScheduleFloorPlan(Time.unscaledTime);','SendChestCarryAck(')
 Order (Member $targets[1] 'ClearHostChestCarries') @('hostChestCarries.Clear();','hostCarryResolvePacketOrder.Clear();','chestCarryFloorPlan.ClearHostRecords();')
-Order (Member $targets[2] 'ClearEnemies') @('environmentState.environmentLogLast.Clear();','chestCarryLogLast.Clear();','environmentState.environmentLogSuppressed = chestCarryFloorPlan.ClearSuppressedLogs();')
-$core=Member $targets[3] 'ChestCarryFloorPlanCore'
+Order (Member $targets[2] 'ClearEnemies') @('environmentState.environmentLogLast.Clear();','chestCarryLogLast.Clear();','environmentState.logSuppression.ResetAfterChestClear(chestCarryFloorPlan.ClearSuppressedLogs());')
+$core=$parts[$targets[3]].ToString()
 Order $core @('ClearHostRecords()','chestCarryFloor = -1;','chestCarryPlanAt = 0f;')
+$envTree=[CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerEnvironmentState.cs')),$opt)
+if($envTree.GetRoot().ContainsDiagnostics){throw 'EnvironmentState parse'}
+$envLog=@($envTree.GetRoot().Members[0].Members | Where-Object {$_.Identifier.ValueText -ceq 'EnvironmentLogSuppressionCore'})
+if($envLog.Count -ne 1){throw 'EnvironmentLogSuppressionCore owner'}
 $fixture=@(
-'using System; using System.Collections.Generic; public sealed class ChestFloorPlanProbe {'
-$core
-($parts[$a].Members | Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -cin 'ChestCarryFloorPlanDelay','ChestCarrySpawnsPerFrame','chestCarryFloorPlan','chestCarryLogLast'} | ForEach-Object {$_.ToString()})
+'using System; using System.Collections.Generic; using EtgMultiplayer;'
+($parts[$targets[3]].Parent.ToString())
+('namespace EtgMultiplayer {'+$envLog[0].ToString()+'}')
+'public sealed class ChestFloorPlanProbe {'
+($parts[$a].Members | Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -cin 'ChestCarrySpawnsPerFrame','chestCarryFloorPlan','chestCarryLogLast'} | ForEach-Object {$_.ToString()})
 (Member $a 'TickChestCarryPlan')
 (Member $a 'ChestCarryLog')
 @'
@@ -104,6 +111,10 @@ public static int Run(){
  Check(a.last=="actual (+2 suppressed)"&&c.SuppressionSuffix=="","clear after output");
  c.RecordHostFloor(99);c.ScheduleFloorPlan(50);c.CountSuppressedLog();Check(c.ClearSuppressedLogs()==0&&c.SuppressionSuffix==""&&!c.IsIdle&&c.IsHostFloor(99),"enemy reset independent");
  Check(b.chestCarryFloorPlan.IsHostFloor(-1)&&b.chestCarryFloorPlan.IsIdle&&b.chestCarryFloorPlan.SuppressionSuffix=="","two plugin instances");
+ var envLog=new EnvironmentLogSuppressionCore();envLog.ResetAfterChestClear(3);
+ Check(envLog.SuppressionSuffix==" (+3 suppressed)","environment preserves supplied count");
+ c.CountSuppressedLog();envLog.ResetAfterChestClear(c.ClearSuppressedLogs());
+ Check(envLog.SuppressionSuffix==""&&c.SuppressionSuffix=="","chest clear resets both log counters");
  return checks;
 }}
 '@

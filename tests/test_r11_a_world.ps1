@@ -123,7 +123,7 @@ public partial class EtgMultiplayerPlugin {
     class ClientRecoveryHandshake {}
     class Lobby {public void NoteSessionEstablished(){} public void NoteBaselineInstalled(){}}
     Lobby steamLobby;
-    class FloorDescriptor { public uint epoch; public int generation; public byte lobbyMembers; public bool restart,resume; }
+    internal sealed class FloorDescriptor { public uint epoch; public int generation; public byte lobbyMembers; public bool restart,resume; }
     FloorDescriptor currentFloorDescriptor,clientFloorWait;
     readonly EtgMultiplayerConnectionStateCore connectionState = new EtgMultiplayerConnectionStateCore();
     int srcMismatch,srcMismatchChunk,poseDropClientNotHost,envelopeOriginRejects;

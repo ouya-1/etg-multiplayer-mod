@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Source($file, $name = 'EtgMultiplayerPlugin', $old = $false) {
@@ -48,11 +49,14 @@ $flags = [regex]::Matches(($current -join ' '), '\bGungeonFlags\.(\w+)') |
     ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
 $mod = Source Mod
 $update = Pick $mod Update
-$paused = Section $update 'PumpReceive();' 'workGovernor.Enter(FrameWorkGovernor.PhaseControl'
+$receive = Pick $mod TickFrameReceive
+$paused = (Section $receive 'PumpReceive();' 'ProfileMark("net");') + (Section $update 'TickGunSoulReset();' 'FramePlan.RunGameplay(this, dt);')
 $rooms = Source Rooms
 $roomTick = Section (Pick $rooms TickNetworkRooms) 'private void TickNetworkRooms(' 'if (!sessionStarted'
-if ($update.IndexOf('TickNetworkRooms(dt);') -le $update.IndexOf('TickGunSoulReset();') -or
-    !$mod.ToString().Contains('if (IsClient) DispatchBossFlagProgress(data);')) { throw 'Update/dispatch route changed' }
+if ($update -cnotmatch '(?s)TickFrameReceive\(\);.*TickGunSoulReset\(\);.*FramePlan\.RunGameplay\(this, dt\);' -or
+    !(Pick $mod FramePlan).Contains('plugin.TickFrameStateAndRooms(dt);') -or
+    !(Pick $mod TickFrameStateAndRooms).Contains('TickNetworkRooms(dt);') -or
+    !(Source ModProtocolIngress).ToString().Contains('if (IsClient) DispatchBossFlagProgress(data);')) { throw 'Update/dispatch route changed' }
 $drill = Source DrillRooms
 $drillTick = Pick $drill TickDrillRooms
 # Keep host send budget/retry/recovery filters. Extract the host branch
@@ -62,20 +66,60 @@ $hostBranch = @($drill.Members | Where-Object { $_.Identifier.ValueText -ceq 'Ti
 if ($hostBranch.Count -ne 1) { throw 'Drill sender missing' }
 $drillBefore = $drillTick.Substring(0, $drillTick.IndexOf($hostBranch[0].ToString(), [StringComparison]::Ordinal) + $hostBranch[0].ToString().Length)
 $reset = Source GunSoulReset
+function Nested($type,$name) {
+    $nodes = @($type.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($nodes.Count -ne 1) { throw "Expected one ${name} in $($type.Identifier.ValueText)" }
+    $nodes[0]
+}
+$ownership = Source GunSoulResetOwnershipCore
+$owner = Nested $ownership GunSoulResetOwnershipCore
+$bonfire = Nested $reset GunSoulBonfireRecoveryCore
+$recovery = Source GunSoulWorldRecovery
 $members = @(
-    Pick $reset @('GunSoulResetBytes','GunSoulRoomReward','localGunSoulWaiting','localGunSoulCursedMaximum',
-        'gunSoulSequence','pendingGunSoulBonfire','gunSoulSendAt','gunSoulVisitedRooms','gunSoulReset','gunSoulRoutine',
-        'GunSoulResetPlan','TryBeginGunSoulReset','TickGunSoulReset','RunGunSoulWorld','HandleGunSoulReset',
-        'HandleGunSoulResetFrame','SendGunSoulAck','HandleGunSoulAck')
-    Pick $rooms CaptureGunSoulTopology
+    Pick $reset @('GunSoulResetBytes','GunSoulRoomReward','localGunSoulWaiting','localGunSoulCursedMaximum','bonfireRecovery',
+        'gunSoulSequence','gunSoulSendAt','gunSoulVisitedRooms','TryBeginGunSoulReset','TickGunSoulReset','HandleGunSoulReset','SendGunSoulAck','HandleGunSoulAck')
+    Pick $ownership @('gunSoulResetOwnership','gunSoulReset','gunSoulCompletedSequence','GunSoulResetReadView','GunSoulResetFrameView')
+    'private sealed class GunSoulResetOwnershipCore {'
+    Pick $owner @('gunSoulCompletedSequence','gunSoulReset','gunSoulRoutine','CompletedSequence','View','GunSoulResetPlan',
+        'TryBeginGunSoulReset','RunGunSoulWorld','TickGunSoulReset','HandleGunSoulReset','HandleGunSoulResetFrame','HandleGunSoulAck','CaptureGunSoulTopology','GunSoulRoomShouldReset')
+    # The same native preparation/finish and journal seams as before. Observers only read the actual, now-private plan.
+@'
+    void PrepareGunSoulPlayer(EtgMultiplayerPlugin plugin) { gunSoulReset.localReady=true; gunSoulReset.receipts[plugin.mySlot]=1; }
+    void RememberGunSoulWorldPlan(EtgMultiplayerPlugin plugin,GunSoulResetPlan plan) {}
+    bool FinishGunSoulReset(EtgMultiplayerPlugin plugin) { return true; }
+    void BeginGunSoulWorldRecovery(EtgMultiplayerPlugin plugin) { plugin.BeginGunSoulWorldRecovery(); }
+    void HandleGunSoulWorldRequest(EtgMultiplayerPlugin plugin,byte[] packet,int slot) { plugin.HandleGunSoulWorldRequest(packet,slot); }
+    internal int ObservedStepCount {get{return gunSoulReset.steps.Count;}}
+    internal int ObservedStepX {get{return gunSoulReset.steps[gunSoulReset.stepCursor].x;}}
+    internal byte ObservedMembers {get{return gunSoulReset.frame.members;}}
+    internal bool ObservedAnnounced {get{return gunSoulReset.announced;}}
+    internal byte ObservedReceipt(int slot){return gunSoulReset.receipts[slot];}
+    internal int ObservedParts {get{return gunSoulReset.receivedParts;}}
+    internal bool ObservedLocalDone {get{return gunSoulReset.localDone;}}
+    internal byte[] EncodeObservedFrame(byte revision) {return GunSoulResetWire.Encode(gunSoulReset.frame,revision);}
+}
+'@
+    'private sealed class GunSoulBonfireRecoveryCore {'
+    Pick $bonfire @('localGunSoulCursedMaximum','localBonfireSequence','pendingGunSoulBonfire','gunSoulBonfireSendAt','CursedMaximum','HasPending','ResendIfDue','Acknowledge')
+    '} private sealed class LocalRecoveryVitalsCore {'
+    Pick (Nested (Source Vitals) LocalRecoveryVitalsCore) @('localGunSoulWaiting','GunSoulWaiting','TryBeginGunSoulWait')
+    '}'
+    Pick (Source Vitals) localRecoveryVitals
+    'private sealed class GunSoulWorldReplayProgressCore {'
+    Pick (Nested (Source GunSoulWorldReplayProgressCore) GunSoulWorldReplayProgressCore) @('gunSoulWorldPendingLive','gunSoulWorldRecovering','gunSoulWorldHistoryApplied','HistoryApplied','ResumePendingLive')
+    '}'
+    Pick $recovery @('gunSoulWorldProgress','gunSoulOnlineReceipt','GunSoulOnlineWorldReceiptCore')
+    'private sealed class ClientRecoveryProgressCore {'
+    Pick (Nested (Source ClientRecoveryProgressCore) ClientRecoveryProgressCore) @('clientRecoveryTimer','RequestPersistence')
+    '}'
+    Pick (Source ClientRecoveryProgressCore) clientRecoveryProgress
     Pick (Source GunSoulWorld) @('GunSoulActiveEnemies','GunSoulRoomShouldReset')
     Pick (Source GunSoulWorldRecovery) @('GunSoulLivePlayerReady','CopyGunSoulFrame')
-    Pick (Source IdentityRosterCore) 'IdentityRosterCore'
     Pick (Source IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
         'identityRosterCore','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
     Pick (Source Lifecycle) CoopSlotConnected
     Pick (Source Blanks) FindPeerBySlot
-    Pick $drill @('drillRoomHistory','pendingDrillRoomEvents','drillRoomSentSequence',
+    Pick $drill @('drillRoomHistory','pendingDrillRoomEvents','drillRoomSentSequence','drillRoomAppliedSequence','drillRoomSequence',
         'HandleDrillRoomEvent','HandleDrillRoomAcknowledgement','DrillRoomRecoveryActive')
     $drillBefore
     # A valid client consumes one contiguous event, installs the room before ACK,
@@ -90,9 +134,14 @@ $members = @(
     'TickNetworkRooms(dt); }'
 )
 $types = @(
+    Get-B09Wire403
+    (Source RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore).ToString()
+    (Source CoordinatedRestartFlagsCore CoordinatedRestartFlagsCore).ToString()
+    (Source DrillRooms DrillRoomSentSequenceCore).ToString()
     'public static class WireProtocol {'
     Pick (Source Protocol WireProtocol) @('Magic','Revision','CompatibilityRevision')
     '}'
+    (Source IdentityRosterCore IdentityRosterCore).ToString()
     (Source Protocol WireSessionKey).ToString()
     (Source Transport PeerHandle).ToString()
     (Source Transport SendResult).ToString()
@@ -148,7 +197,7 @@ $stubs2 = @'
         public void SetCharacterSpecificFlag(PlayableCharacters c,CharacterSpecificGungeonFlags f,bool v){credited=c;targetedWrites++;}
         public void RegisterStatChange(TrackedStats s,float v){stats++;}
     }
-    public struct QuickRestartOptions {}
+    public struct QuickRestartOptions { public byte ChallengeMode; }
     public class GameManager {
         public static GameManager Instance=new GameManager();
         public static bool HasInstance=true;
@@ -269,7 +318,9 @@ $fixture = @'
         class EnemyState {public AIActor actor;}
         class GunSoulWorldTransfer {public GunSoulResetWire.Frame frame;}
         readonly Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
-        bool hasRosterRevision; uint lastRosterEpoch;
+        readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore(); uint lastRosterEpoch;
+        readonly CoordinatedRestartFlagsCore restartFlags=new CoordinatedRestartFlagsCore();
+        RunDifficultyRules lockedRunDifficultyRules=RunDifficultyRules.CreateNormal();
         void Admit(Peer source,PlayableCharacters character){
             int slot=source.assignedSlot;
             source.contentVerified=true;
@@ -302,12 +353,12 @@ $fixture = @'
         bool IsCoopDown(int s){return true;}
         Guid ParticipantForSlot(int s){return playerId;}
         Life GetCoopLife(int s){return new Life();}
-        void PrepareGunSoulPlayer(){gunSoulReset.localReady=true;gunSoulReset.receipts[mySlot]=1;}
         void CommitCoopRevival(int slot,int deaths,int n,int floor){commits++;}
-        void RememberGunSoulWorldPlan(GunSoulResetPlan p){}
-        bool FinishGunSoulReset(){return true;}
         void BroadcastCoopLife(){}
         void StartCoroutine(IEnumerator e){while(e.MoveNext()){}}
+        object WaitCoopPastRewardsThenExitCR(bool foyer){throw new NotSupportedException();}
+        Coroutine StartCoroutine(object e){throw new NotSupportedException();}
+        void StopCoroutine(Coroutine e){throw new NotSupportedException();}
         void TickTeleporterJournalPosition(){drillTicks++;}
         void TickNativeSessionExit(){}
         void TickNativeSessionExitTeardown(){}
@@ -354,7 +405,7 @@ $fixture = @'
                 || e.Operation==DrillRoomOperation.CreepyEye) gm.Dungeon.data.Add(e.TargetX);
         }
         void Add(DrillRoomOperation op,int target){
-            DrillRoomEvent e=new DrillRoomEvent{Operation=op,Sequence=++drillRoomSentSequence,TargetX=target,Width=24,Height=24};
+            DrillRoomEvent e=new DrillRoomEvent{Operation=op,Sequence=drillRoomSequence.NextForEvent(),TargetX=target,Width=24,Height=24};
             if(op!=DrillRoomOperation.CreepyEye)e.ChestId=123;
             if(op>=DrillRoomOperation.ParticipantEnter && op<=DrillRoomOperation.ParticipantRestore)e.Participant=playerId;
             drillRoomHistory.Add(e);
@@ -363,9 +414,9 @@ $fixture = @'
         void VisitRooms(){
             worldRuns++;
             if(IsClient) {
-                Check(gunSoulReset.steps.Count==gm.Dungeon.data.rooms.Count,"complete ordered replay");
+                Check(gunSoulResetOwnership.ObservedStepCount==gm.Dungeon.data.rooms.Count,"complete ordered replay");
                 foreach(RoomHandler room in gm.Dungeon.data.rooms){
-                    Check(gunSoulReset.steps[gunSoulReset.stepCursor].x==room.area.basePosition.x,"step origin");
+                    Check(gunSoulResetOwnership.ObservedStepX==room.area.basePosition.x,"step origin");
                     GunSoulRoomShouldReset(room);replays++;
                 }
                 return;
@@ -380,7 +431,7 @@ $fixture = @'
         }
         void Active(){Instance=this;GameManager.Instance=gm;}
         void Begin(){
-            Active();network=true;localGunSoulWaiting=true;
+            Active();network=true;if(!localRecoveryVitals.TryBeginGunSoulWait())throw new Exception("already waiting");
             Check(TryBeginGunSoulReset() && gm.paused,"begin reset");
         }
         void Frame(float t){
@@ -394,7 +445,7 @@ $fixture = @'
             h.Add(DrillRoomOperation.Duplicate,50); h.Add(DrillRoomOperation.ChestState,50);
             h.Add(DrillRoomOperation.Fallback,60); h.Add(DrillRoomOperation.Expand,60);
             h.Add(DrillRoomOperation.ParticipantCameraHold,60); h.Begin();
-            Check(h.gunSoulReset.frame.members==7,"exclude recovering slot");
+            Check(h.gunSoulResetOwnership.ObservedMembers==7,"exclude recovering slot");
             h.blocked=true;h.Frame(0);
             Check(h.gunSoulReset.frame.topologyCut==4 && h.output.Count==0 && a.drillRoomReplayCursor==0,"blocked does not advance");
             h.blocked=false;h.Frame(.01f);
@@ -407,7 +458,7 @@ $fixture = @'
             c.Frame(.39f);c.Frame(.40f);c.Frame(.41f); // drop first three ACKs
             Check(c.drillRoomAppliedSequence==4,"contiguous cumulative ack");
             c.Pass(h);h.Frame(.42f);
-            Check(a.drillRoomAcknowledgedCursor==4 && h.gunSoulReset.waitingForTopology && !h.gunSoulReset.announced,"second member still pending");
+            Check(a.drillRoomAcknowledgedCursor==4 && h.gunSoulReset.waitingForTopology && !h.gunSoulResetOwnership.ObservedAnnounced,"second member still pending");
             h.HandleDrillRoomAcknowledgement(DrillRoomWire.BuildAcknowledgement(4,ProtocolRevision),b);
             h.Frame(.43f);
             Check(h.output.Count==1 && h.output[0][5]==1 && BitConverter.ToUInt32(h.output[0],52)==4,"phase 1 ignores unrelated tail");
@@ -416,7 +467,7 @@ $fixture = @'
             c.Pass(h);h.HandleGunSoulAck(c.output[0],2);
             h.Add(DrillRoomOperation.CreepyEye,80);
             h.Frame(.61f);
-            Check(h.worldRuns==0 && h.gunSoulReset.receipts[1]==1 && h.gunSoulReset.frame.topologyCut==6,"phase ACK cannot replace topology ACK");
+            Check(h.worldRuns==0 && h.gunSoulResetOwnership.ObservedReceipt(1)==1 && h.gunSoulReset.frame.topologyCut==6,"phase ACK cannot replace topology ACK");
             h.Pass(c);c.inbox.Enqueue(oldPhase);c.Frame(.62f);
             Check(c.gunSoulReset.frame.topologyCut==6 && c.drillRoomAppliedSequence==5 && c.output.Count==1
                 && c.output[0][4]==DrillRoomWire.Message,"stale phase cannot lower cut, pump prefix while paused");
@@ -428,20 +479,20 @@ $fixture = @'
             Check(h.worldRuns==1 && h.output.Count==2 && h.gunSoulReset.frame.phase==2
                 && BitConverter.ToUInt32(h.output[0],52)==7,"native visits all rooms incl. late creation, two fragments");
             c.inbox.Enqueue(h.output[1]);c.Frame(.66f);
-            Check(c.worldRuns==0 && c.gunSoulReset.receivedParts==0 && c.gunSoulReset.frame.topologyCut==7,"early fragment records cut but not progress");
+            Check(c.worldRuns==0 && c.gunSoulResetOwnership.ObservedParts==0 && c.gunSoulReset.frame.topologyCut==7,"early fragment records cut but not progress");
             h.Frame(.68f);h.Pass(c);c.Frame(.69f);
             Check(c.drillRoomAppliedSequence==7 && h.drillTicks>0 && h.normalRooms==0,"paused phase 2 retry and install");
             c.Pass(h);h.Frame(.85f);
             Check(h.output.Count==2 && h.worldRuns==1,"phase 2 reissue, no native rerun");
             c.inbox.Enqueue(h.output[1]);c.inbox.Enqueue(h.output[1]);c.Frame(.86f);
-            Check(c.worldRuns==0 && c.gunSoulReset.receivedParts==1,"duplicate last part is not completion");
+            Check(c.worldRuns==0 && c.gunSoulResetOwnership.ObservedParts==1,"duplicate last part is not completion");
             c.inbox.Enqueue(h.output[0]);c.Frame(.87f);
-            Check(c.worldRuns==1 && c.replays==35 && c.gunSoulReset.localDone,"out of order replay once");
+            Check(c.worldRuns==1 && c.replays==35 && c.gunSoulResetOwnership.ObservedLocalDone,"out of order replay once");
             c.Pass(h);h.Frame(.90f);h.Pass(c);c.Frame(.92f);c.Pass(h);h.Frame(.94f);
             Check(h.commits==1 && h.gunSoulReset==null && c.gunSoulReset==null && !h.gm.paused && !c.gm.paused,"phase 3 releases both");
             Check(h.gunSoulCompletedSequence==1 && c.gunSoulCompletedSequence==1 && h.polls==h.maintenance+h.normalRooms,"actual Update receives while paused");
             h=new EtgMultiplayerPlugin();h.Join(1);h.Begin();h.Frame(1);
-            Check(h.gunSoulReset.announced && h.drillTicks==0 && h.gunSoulReset.frame.topologyCut==0,"no topology, no extra tick");
+            Check(h.gunSoulResetOwnership.ObservedAnnounced && h.drillTicks==0 && h.gunSoulReset.frame.topologyCut==0,"no topology, no extra tick");
             h.Add(DrillRoomOperation.Shrink,10);h.Add(DrillRoomOperation.ChestState,10);h.Frame(1.2f);
             Check(h.gunSoulReset.frame.topologyCut==1 && h.gunSoulReset.waitingForTopology,"shrink counts, trailing chest does not");
         }
@@ -558,7 +609,7 @@ $tests = @'
             Time.unscaledTime=0;
             EtgMultiplayerPlugin h=new EtgMultiplayerPlugin(),c=new EtgMultiplayerPlugin(true);
             Peer a=h.Join(1);h.Add(DrillRoomOperation.Duplicate,50);h.Begin();h.Frame(0);
-            c.inbox.Enqueue(GunSoulResetWire.Encode(h.gunSoulReset.frame,ProtocolRevision));c.Frame(0);
+            c.inbox.Enqueue(h.gunSoulResetOwnership.EncodeObservedFrame(ProtocolRevision));c.Frame(0);
             EtgMultiplayerPlugin retry=new EtgMultiplayerPlugin(),receiver=new EtgMultiplayerPlugin(true);
             retry.Join(1);receiver.Adopt(retry,false);
             retry.PublishBossFlagProgress((int)TrackedStats.META_CURRENCY,3);receiver.DispatchBossFlagProgress(retry.sent);
@@ -587,7 +638,7 @@ $tests = @'
             return bytes;
         }
         public static string Run(){
-            Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==403,"wire revision");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"wire revision");
             Live();Mixed();Carry();DelayedCharacter();long bytes=Warm();
             return "R22B PASS checks="+checks+" failures=0 warm="+N+" allocatedBytes="+bytes
                 +" legacy=023f45f6 wire="+WireProtocol.Revision+" compat="+WireProtocol.CompatibilityRevision
@@ -609,7 +660,7 @@ $null = New-Item -ItemType Directory -Path $work
 try {
     $env:TEMP = $env:TMP = $work
     [IO.File]::WriteAllLines($cs,[string[]]$program,[Text.UTF8Encoding]::new($true))
-    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $cs
+    & $csc /noconfig /nologo /utf8output /langversion:5 /target:library /optimize+ /r:System.dll /r:System.Core.dll '/nowarn:0649,0414,0169' "/out:$dll" $cs $byLeaf.get_Item("EtgMultiplayerDifficultyRules.cs")
     if ($LASTEXITCODE -ne 0) { throw "C# 5 compile failed: $LASTEXITCODE" }
     $asm = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll))
     $asm.GetType('EtgMultiplayer.EtgMultiplayerPlugin',$true)::Run()

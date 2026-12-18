@@ -11,6 +11,7 @@ function Plain([string]$path) {
 }
 Plain $PSCommandPath
 Plain (Join-Path $repo 'src')
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $repo 'src')
 function Unit([string]$name) {
@@ -26,7 +27,7 @@ function Part($name,$from,$until) {
     $text.Substring($start,$stop-$start)
 }
 $units = 'EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot',
-    'EtgMultiplayerIdentityRosterCore' | ForEach-Object { Unit $_ }
+    'EtgMultiplayerIdentityRosterCore','EtgMultiplayerRosterAnnouncementLedgerCore' | ForEach-Object { Unit $_ }
 $cs = @'
 using System;
 using System.Net;
@@ -164,8 +165,10 @@ public class BraveTime { public const float DeltaTime=0.04f; }
 
 namespace EtgMultiplayer {
 '@
+$cs += Get-B09Wire403
 $cs += Part Protocol 'public static class WireProtocol' '// Immutable identity of one host'
 $cs += Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4：**进程级**'
+$cs += 'internal sealed class EtgMultiplayerActiveEffectsState {' + (Part ActiveEffectsState 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch') + '}'
 $cs += 'public partial class EtgMultiplayerPlugin {'
 $cs += Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
 $cs += Part IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent' 'private bool IdentityAnnouncementNewer'
@@ -188,17 +191,18 @@ $cs += @'
     Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
     Dictionary<int,GameObject> ghosts=new Dictionary<int,GameObject>();
-    Dictionary<CheeseWheelItem,uint> activeItemLocalCheeses=new Dictionary<CheeseWheelItem,uint>();
+    readonly EtgMultiplayerActiveEffectsState activeEffectsState = new EtgMultiplayerActiveEffectsState();
+    readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
     List<CheeseWheelItem> cheeseCleanupScratch=new List<CheeseWheelItem>();
-    bool IsClient,hosting,sessionStarted=true,ClientRecoveryBlocked,hasRosterRevision=true;
+    bool IsClient,hosting,sessionStarted=true,ClientRecoveryBlocked;
     uint localOriginBinding=22,currentEnvelopeBinding=77,sessionEpoch=1,lastRosterEpoch=1;
     byte mySlot;
-    EtgMultiplayerPlugin() { identityRosterCore.SetMask(15); }
+    EtgMultiplayerPlugin() { rosterAnnouncements.AcceptRoster(); identityRosterCore.SetMask(15); }
     int myFloor=5,hostFloorCounter=5;
     Guid wireSessionId=Guid.NewGuid();
     PeerHandle manualPeer=new PeerHandle { id=9 };
     void RefreshReplicaContactGateNow(bool immediate) {}
-    void SendCheeseWheelLeaseEnd(CheeseWheelItem item) { activeItemLocalCheeses.Remove(item); }
+    void SendCheeseWheelLeaseEnd(CheeseWheelItem item) { activeEffectsState.activeItemLocalCheeses.Remove(item); }
     bool LocalVitalsReady() { return sessionStarted && !ClientRecoveryBlocked; }
     int relays, sends, broadcasts;
     bool nest, throwSend, separated;
@@ -398,7 +402,7 @@ $cs += @'
         var go=Begin(c);
         if(ending) DespawnPlayerCheeseSource(go);
         var item=new CheeseWheelItem { IsCurrentlyActive=true };
-        c.activeItemLocalCheeses.Add(item,1);
+        c.activeEffectsState.activeItemLocalCheeses.Add(item,1);
         var target=new AIActor { sprite=go.sprite,gameObject=go };
         var body=new SpeculativeRigidbody();
         long bytes=0;
@@ -425,11 +429,11 @@ $cs += @'
         return bytes;
     }
     public static int Main() {
-        Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"revision");
+        Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"revision");
         PickupObjectDatabase.item=new CheeseWheelItem { TransformationVFX=Source() };
         Routes(); Presentation(); Encoding();
         long active=Warm(false),end=Warm(true);
-        Console.WriteLine("R13_B_PLAYERCHEESE checks={0} failures={1} warm=10000x2 activeBytes={2} endBytes={3} allocatedBytes={4} wire=255 compat=403 native=false network=false",
+        Console.WriteLine("R13_B_PLAYERCHEESE checks={0} failures={1} warm=10000x2 activeBytes={2} endBytes={3} allocatedBytes={4} wire=255 compat=410 native=false network=false",
             checks,failures,active,end,active+end);
         return failures==0?0:1;
     }

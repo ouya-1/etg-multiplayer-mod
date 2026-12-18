@@ -9,10 +9,12 @@ function SourcePath($leaf) {
     $p[0].FullName
 }
 $build = Join-Path $project 'build'
-if (!$OutputDirectory) { $OutputDirectory = Join-Path $build ('scene-assets-2105-' + [guid]::NewGuid().ToString('N')) }
+$tempRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath())
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $tempRoot ('scene-assets-2105-' + [guid]::NewGuid().ToString('N')) }
 $out = [IO.Path]::GetFullPath($OutputDirectory)
-if (!$out.StartsWith($build + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $out)) {
-    throw 'Use a fresh output directory inside this worktree build root.'
+if ((!$out.StartsWith($build + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -and
+    [IO.Path]::GetDirectoryName($out) -ne $tempRoot) -or (Test-Path -LiteralPath $out)) {
+    throw 'Use a fresh output directory in this worktree build root or directly under the process temp directory.'
 }
 $null = New-Item -ItemType Directory -Path $out
 $src = Join-Path $project 'src'

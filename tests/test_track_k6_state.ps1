@@ -225,6 +225,8 @@ $probe = @(
     'using System.Collections.Generic; using System.Globalization; using System.Reflection; using PeerHandle = System.Int32;'
     Source PlayerPoseBatchWire
     Source LocalPoseRefsCore
+    Source NetworkMenuJoinViewCore
+    'class MainMenuFoyerController {} class dfButton {}'
     'namespace EtgMultiplayer {'
     'class tk2dBaseSprite { public T GetComponent<T>() { return default(T); } }'
     'class tk2dSpriteAnimator {}'
@@ -241,7 +243,6 @@ $probe = @(
     }
     '}'
     Get-T3Members PlayerItemPoof 'PlayerItemPoofDisconnectedCountCore playerItemPoofDisconnects DiscardDisconnectedPlayerItemPoofs'
-    Get-T3Members NetworkMenuJoinViewCore 'NetworkMenuJoinViewCore'
     Get-T3Members Menu 'networkMenuJoinView steamJoining'
 @'
     static int checks;
@@ -552,7 +553,6 @@ $probe = @(
     Clock joinClock=new Clock();
     enum NetworkMenuView { Connecting }
     void SetNetworkMenuView(NetworkMenuView v) {}
-    class MainMenuFoyerController {} class dfButton {}
     enum SteamRoomVisibility { Public, Friends }
     string steamError;
     static class Mathf { public static float Min(float x,float y) { return Math.Min(x,y); } }

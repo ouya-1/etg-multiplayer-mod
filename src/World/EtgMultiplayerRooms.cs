@@ -101,7 +101,7 @@ namespace EtgMultiplayer
         private float roomObservationTimer;
         private long remoteRoomEntries;
 
-        private sealed class NetworkRoom
+        internal sealed class NetworkRoom
         {
             public IntVector2 origin;
             public byte flags;

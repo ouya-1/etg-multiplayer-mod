@@ -1,6 +1,6 @@
 # R26A: compile live session, identity, active effect and journal projections.
 . (Join-Path $PSScriptRoot 'RecoveryHandshake.ps1')
-$r26Inputs = 'RecoveryJournal','ConnectionStateCore','MidRunCatchUpState','ActiveUseLedgerCore','RosterAnnouncementLedgerCore','SessionAdmissionTransitionsCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ }
+$r26Inputs = 'IdentityRosterCore','RecoveryJournal','ConnectionStateCore','MidRunCatchUpState','ActiveUseLedgerCore','RosterAnnouncementLedgerCore','SessionAdmissionTransitionsCore','PickupGrantAndIdentityCore' | ForEach-Object { Get-T3Path $_ }
 $r26Guid = Get-T3Members Protocol ReadGuid EnvelopeCodec
 $reconnectType = Get-T3Owner Reconnect EtgMultiplayerPlugin
 $r26Members = @(
@@ -40,7 +40,6 @@ $r26Members = @(
     Get-T3Members IncomeBaselineGateCore 'IncomeBaselineGateCore gate incomeBaselineInstalled liveCoinsInstalled
         incomeWalletRestored InvalidatePair InstallIncome PublishPair InstallLocal ClearIncome SetWalletRestored' EtgMultiplayerCurrencyState
     'Mod activeEffectsState { get { return this; } }'
-    Get-T3Members IdentityRosterCore IdentityRosterCore
     Get-T3Members IdentityAnnouncements 'IdentityAnnouncementSize IdentityAnnouncementCursor identityAnnouncements
         retiredIdentityBindings identityAnnouncementWire IdentityAnnouncementSequenceCore identityAnnouncementSequenceCore identityRosterCore
         ResetIdentityAnnouncements EnsureIdentityAnnouncementNamespace IsCompleteIdentityPacket IdentityAnnouncementContextCurrent

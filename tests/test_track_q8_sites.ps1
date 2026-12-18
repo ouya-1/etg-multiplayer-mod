@@ -4,6 +4,7 @@
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$rosterType = 'EtgMultiplayer.IdentityRosterCore'
 $legacy = 'identityRosterMask','identityRosterLease'
 $reference = New-PacketDomainIndex -Baseline e1154440
 $index = New-PacketDomainIndex
@@ -60,18 +61,19 @@ foreach ($move in @(
     if ($to.Node.ToString() -cne $from.Node.ToString().Replace($move[0],$move[2])) { throw "Changed Phase 2 storage: $($move[0])" }
 }
 
-$core = Get-TestMember -Index $index -Id "T:$plugin.IdentityRosterCore"
+$core = Get-TestMember -Index $index -Id "T:$rosterType"
 $holder = Get-TestMember -Index $index -Id "F:$plugin.identityRosterCore"
 if ($core.Path -cne (Join-Path $root 'src/Session/EtgMultiplayerIdentityRosterCore.cs') -or
-    $core.Node.Modifiers.ToString() -cne 'private sealed' -or $core.Node.BaseList -or
+    $core.Node.Modifiers.ToString() -cne 'internal sealed' -or $core.Node.BaseList -or
+    $core.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
     $core.Node.Members.Count -ne 8 -or
     $holder.Path -cne (Join-Path $root 'src/Session/EtgMultiplayerIdentityAnnouncements.cs') -or
     $holder.Source -cne 'private readonly IdentityRosterCore identityRosterCore = new IdentityRosterCore();' -or
-    @($live | Where-Object { $_.Type.ToString() -ceq "$plugin.IdentityRosterCore" }).Count -ne 1) {
-    throw 'Expected a single readonly holder and private sealed Core'
+    @($live | Where-Object { $_.Type.ToString() -ceq $rosterType }).Count -ne 1) {
+    throw 'Expected a single readonly holder and namespace-level internal sealed Core'
 }
 foreach ($field in $legacy) {
-    $f = Get-TestMember -Index $index -Id "F:$plugin.IdentityRosterCore.$field"
+    $f = Get-TestMember -Index $index -Id "F:$rosterType.$field"
     if ($f.Node.Modifiers.ToString() -cne 'private' -or $f.Node.Declaration.Variables.Count -ne 1) {
         throw "Storage escaped: $field"
     }
@@ -81,12 +83,12 @@ $api = @{
     'BeginLease' = 'object'; 'SetMask(System.Byte)' = 'void'; 'IsCurrent(System.Object)' = 'bool'
 }
 foreach ($name in $api.Keys) {
-    $m = Get-TestMember -Index $index -Id "M:$plugin.IdentityRosterCore.$name"
+    $m = Get-TestMember -Index $index -Id "M:$rosterType.$name"
     if ($m.Node.Modifiers.ToString() -cne 'internal' -or $m.Node.ReturnType.ToString() -cne $api[$name]) {
         throw "Bad Core API: $name"
     }
 }
-$current = Get-TestMember -Index $index -Id "M:$plugin.IdentityRosterCore.IsCurrent(System.Object)"
+$current = Get-TestMember -Index $index -Id "M:$rosterType.IsCurrent(System.Object)"
 if (($current.Node.Body.DescendantTokens().Text -join '') -cne '{returnobject.ReferenceEquals(identityRosterLease,lease);}') {
     throw 'Lease identity must use ReferenceEquals'
 }
@@ -153,7 +155,6 @@ foreach ($method in 'ApplyRoster','BroadcastRoster','ResetIdentityAnnouncements'
 }
 
 $ids = @(
-    "T:$plugin.IdentityRosterCore"
     "T:$plugin.IdentityAnnouncementCursor"
     "T:$plugin.IdentityAnnouncementSequenceCore"
     foreach ($field in ('Magic MaxPeers MsgRoster MsgIdentity ProtocolRevision MaxLobbyCharacterIdentity PacketSize ' +
@@ -171,6 +172,7 @@ $validator = Get-B09PacketProjection $index @{ B01='MsgRoster' } -WholeOnly
 $projection = New-TestProjection -Index $index -MemberIds $ids -Suffix $validator
 $body = @(
     'using System; using System.Net; using System.Collections.Generic; namespace EtgMultiplayer {'
+    $core.Source
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PeerHandle').Source
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.LinkState').Source
     (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.RosterAnnouncementLedgerCore').Source

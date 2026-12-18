@@ -65,7 +65,6 @@ namespace EtgMultiplayer
         private const float ChestCarryRemoveResendWindow = 30f;
         // 主机侧"已经落地过的 token"记忆（有界）：重发的宣告据此回答"重复"，绝不重复登记。
         private const int ChestCarryResolvedTokenLimit = 128;
-        private const float ChestCarryFloorPlanDelay = 1f; // 等层生成完（原生 `while (Dungeon.IsGenerating) yield`）
         private const float ChestCarryReannounceDelay = 0.5f;
 
         private static FieldInfo chestCarryChestosField;

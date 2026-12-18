@@ -207,6 +207,9 @@ foreach ($name in @('ChestCarry', 'ChestCarryWire', 'TransactionLedger', 'Protoc
     'StateCoalesce', 'TransportPolicy', 'DifficultyRules', 'SharedKeysCore', 'DoorLockWire')) {
     $texts += [IO.File]::ReadAllText((Get-C1Source $SourceDirectory ('EtgMultiplayer' + $name + '.cs')))
 }
+$plan = Read-Type 'EtgMultiplayerChestCarryFloorPlanCore.cs' 'ChestCarryFloorPlanCore'
+if ($plan.Parent.Kind() -ne 'NamespaceDeclaration' -or $plan.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
+    $plan.Modifiers.ToString() -cne 'internal sealed') { throw 'Chest carry floor plan must be a namespace-level internal sealed class' }
 $assembly = New-C1Assembly $texts -Main 'EtgMultiplayer.ChestCarrySessionResetEntry'
 $compileExit = 0
 $run = Invoke-C1Main $assembly

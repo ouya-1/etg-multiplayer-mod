@@ -10,6 +10,7 @@ function Plain($path) {
     }
 }
 Plain $PSCommandPath
+. (Join-Path $PSScriptRoot 'test_reconnect_wait.ps1') -B09Projection
 . (Join-Path $PSScriptRoot 'test_track_h2_session_audio_goop.ps1')
 $byLeaf = Get-H2UnitIndex (Join-Path $root 'src')
 function Unit($name) {
@@ -121,10 +122,12 @@ public static class SpawnManager {
 $w = Source World
 $id = Source IdentityAnnouncements
 $context = Slice $a 'const int PacketSize=' 'class AdrenalineRoomState'
+$context = $context.Replace('sessionEpoch=4,currentEnvelopeBinding;', 'sessionEpoch=4;').Replace('applyingEffectAttributionSlot,','')
 $context = $context.Replace('static Mod Instance;', 'internal static Mod Instance;')
 $context = $context.Replace('class Peer {','class Peer { public bool transportRecoveryPending,contentVerified,hasIdentity;')
 $code = @(
     $stubs
+    Get-B09Wire403
     Slice (Source Protocol) 'public static class WireProtocol' 'public sealed class RemotePoseGate'
     Slice (Source Transport) 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4'
     Slice (Source Transport) 'public enum SendResult' '// 一次接收尝试'
@@ -160,7 +163,8 @@ public partial class EtgMultiplayerPlugin {
     static bool IsShadowPlayer(GameActor a){return false;}
     static bool IsShadowProjectile(Projectile p){return false;}
     static bool ExplosionVisualPrefabSafe(GameObject g,int depth){return true;}
-    bool HasManualPeer=true,hasRosterRevision=true;
+    bool HasManualPeer=true;
+    readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
     uint localOriginBinding=8,lastRosterEpoch=4;
     CompatPickupWireMap pickupWireMap;
     Dictionary<int,GameObject> ghosts=new Dictionary<int,GameObject>();
@@ -189,6 +193,12 @@ public partial class EtgMultiplayerPlugin {
     }
 '@
     $context
+    Slice (Source Combat) 'private readonly EtgMultiplayerEffectAttributionState effectAttributionState' 'private void ResetEffectAttributionScope('
+    Slice (Source Projectiles) 'private readonly EtgMultiplayerProjectilesState projectilesState' '// ---'
+    'internal sealed class EtgMultiplayerProjectilesState {'
+    Slice (Source ProjectilesState) 'internal readonly Dictionary<Projectile, uint> remoteProjectileIds' 'internal readonly Dictionary<uint, EtgMultiplayerPlugin.NetworkProjectile> pendingProjectiles'
+    '}'
+    'class FlippableCover {}'
     Slice $a 'Dictionary<PeerHandle,Peer> peers=' 'void ClearSlotVitalsEquipment('
     Slice $a 'class Ready {' 'void DispatchClientWorldPacket('
     Slice $a 'uint wireSenderBinding;' 'readonly string[] hitSourceBySlot'
@@ -199,7 +209,6 @@ public partial class EtgMultiplayerPlugin {
     Member PlayerShotLease 'private Peer PlayerShotPeer('
     Member Blanks 'private Peer FindPeerBySlot('
     Member PlayerShots 'private static ulong PlayerShotKey('
-    Member IdentityRosterCore 'private sealed class IdentityRosterCore'
     Slice $id 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
     Member IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent('
     Member IdentityAnnouncements 'private bool IdentityAnnouncementCurrent('
@@ -207,21 +216,24 @@ public partial class EtgMultiplayerPlugin {
     Member World 'private bool IsWorldSessionEnvelopeReady('
     Member World 'private ushort CurrentWorldFloor('
     Member World 'private bool TryWrapWorldPacketInto('
+    Member World 'private bool AdmitWorldEnvelope('
+    Member World 'private void DeliverWorldInner('
     Member World 'private void DispatchWorldEnvelope('
     Member World 'private void RelayWrappedPoseForOrigin('
     Member World 'private SendResult SendWrappedPoseForOrigin('
-    Slice $w 'private bool TryGetClientWorldSender(' 'if (packet[4] == CrestOfferingWire.Message'
-    Slice $w 'if (connection.recoveryRequired && packet[4] != MsgEnemyRequest)' '// #220'
-    Slice $w 'if (packet[4] == CompatAttachedVfxWire.Message)' 'if (packet[4] == CoopPastDuelWire.Message)'
-    Slice $w 'if (packet[4] == CompatWorldPointVfxWire.Message)' '// #643'
-    Slice $w 'if (packet[4] == MsgCompatPersistentVisual)' 'if (packet[4] == MsgPlayerBattleStandardState)'
-    Slice $w 'if (packet[4] == MsgBlackHoleState' 'if (packet[4] == MsgInstantSingleVisual)'
-    '}'
+    Slice (Source Blanks) 'private readonly WorldReplayOriginContextCore' '// ---- diagnostics'
+    (Select-String -LiteralPath (Unit 'EtgMultiplayerBlanks') -Pattern '^        private uint currentEnvelopeBinding ' -CaseSensitive).Line
+    'static class DoorLockWire {' + ([regex]::Match((Source DoorLockWire), 'public const byte MsgDoorLockRequest\s*=\s*0xA0;').Value) + '}'
+    'static class SharedKeyWire {' + ([regex]::Match((Source SharedKeysCore), 'public const int Size\s*=\s*104;').Value) + '}'
+    Slice $w 'private readonly uint[] compatVisualBindings' 'private void HandleClientWorldPacket('
+    Member World 'private bool TryGetClientWorldSender('
+    Get-B09WorldUplink $w @('packet[4] == CompatAttachedVfxWire.Message','packet[4] == CompatWorldPointVfxWire.Message',
+        'packet[4] == CompatExploderVfxWire.Message','packet[4] == MsgCompatPersistentVisual','packet[4] == MsgBlackHoleState || packet[4] == MsgBlackHoleEnd')
 @'
     readonly PeerHandle uplink=new PeerHandle{id=12};
     Peer link;
     void Setup(bool client) {
-        Instance=this; IsClient=client; hosting=!client; mySlot=(byte)(client?3:0);
+        rosterAnnouncements.AcceptRoster(); Instance=this; IsClient=client; hosting=!client; mySlot=(byte)(client?3:0);
         link=new Peer{assignedSlot=1,originBinding=70,handle=uplink,loadedFloor=1};
         if(client){
             peers[manualPeer]=new Peer{handle=manualPeer};
@@ -334,9 +346,9 @@ public partial class EtgMultiplayerPlugin {
         int baseCalls=SpawnManager.calls, baseSent=sent;
         Measure((client?"client ":"host ")+op.ToString("X2"),delegate(int i) {
             ProjectileWire.WriteUInt32(warm,op==0x3B?12:8,(uint)(1000+i));
-            currentEnvelopeBinding=70;
+            worldReplayOrigin.AdmitWorldEnvelope(70);
             if(client)DispatchClientWorldPacket(stale,manualPeer);else HandleClientWorldPacket(stale,uplink);
-            currentEnvelopeBinding=72;
+            worldReplayOrigin.AdmitWorldEnvelope(72);
             if(client)DispatchClientWorldPacket(warm,manualPeer);else HandleClientWorldPacket(warm,uplink);
         });
         Check(sent-baseSent==(client?0:N+256) && SpawnManager.calls-baseCalls==(persistent?0:N+256),"warm events actually replay");
@@ -443,7 +455,7 @@ public partial class EtgMultiplayerPlugin {
     }
     public static int Main(){
         try {
-            Check(ProtocolRevision==255 && WireProtocol.CompatibilityRevision==403,"version");
+            Check(Wire403.Revision==255 && Wire403.CompatibilityRevision==403 && ProtocolRevision==255 && WireProtocol.CompatibilityRevision==410,"version");
             var star=new GameObject("star");
             Check(CompatApi.RegisterAttachedVfx(Key,star) && CompatApi.RegisterPersistentVisualAsset(Key,star)
                 && CompatApi.RegisterWorldPointVfx(CompatWorldPointVfxWire.DefaultItemPoofKey,star),"assets");
@@ -452,7 +464,7 @@ public partial class EtgMultiplayerPlugin {
                 new Mod().Visuals(false,op);new Mod().Visuals(true,op);
             }
             new Mod().BlackHoles();
-            Console.WriteLine("R17B checks={0} failures=0 allocatedBytes=0 wire=255 compat=403 nativeUnityExecution=false network=false",checks);
+            Console.WriteLine("R17B checks={0} failures=0 allocatedBytes=0 wire=255 compat=410 nativeUnityExecution=false network=false",checks);
             return 0;
         } catch(Exception e){Console.Error.WriteLine("R17B failures=1 "+e);return 1;}
     }
@@ -460,7 +472,7 @@ public partial class EtgMultiplayerPlugin {
 '@
 ) -join [Environment]::NewLine
 
-$units = foreach ($name in 'EtgMultiplayerCompatAttachedVfx','EtgMultiplayerCompatAttachedVfxBridge',
+$units = foreach ($name in 'EtgMultiplayerIdentityRosterCore','EtgMultiplayerRosterAnnouncementLedgerCore','EtgMultiplayerEffectAttributionState','EtgMultiplayerCompatAttachedVfx','EtgMultiplayerCompatAttachedVfxBridge',
     'EtgMultiplayerCompatWorldPointVfx','EtgMultiplayerCompatExploderVfx','EtgMultiplayerCompatPersistentVisual',
     'EtgMultiplayerCompatPersistentVisualUnity','EtgMultiplayerBlackHolePresentation','EtgMultiplayerBlackHoleAuthority',
     'BlackHolePresentationWire','BlackHolePresentationVisual','EtgMultiplayerProjectileWire','EtgMultiplayerPacketSlice') { Unit $name }
@@ -474,7 +486,7 @@ try {
     Plain $dir
     $env:TEMP=$env:TMP=$dir
     [IO.File]::WriteAllText($cs,$code)
-    & "$fw/csc.exe" /nologo /noconfig /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @units
+    & "$fw/csc.exe" /nologo /noconfig /utf8output /target:exe /langversion:5 /optimize+ /codepage:65001 /nowarn:0649,0414,0169,0162,0660,0661 "/r:$fw/System.dll" "/r:$fw/System.Core.dll" "/out:$exe" $cs @units
     if ($LASTEXITCODE) { throw "R17B C# 5 compile failed: $LASTEXITCODE" }
     Plain $exe
     & $exe

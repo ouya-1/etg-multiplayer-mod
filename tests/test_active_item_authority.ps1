@@ -339,12 +339,14 @@ try {
     $ledgerSource = $byLeaf['EtgMultiplayerActiveUseLedgerCore.cs']
     $stateCores = @($ledgerSource, $byLeaf['EtgMultiplayerActiveItemResendTraceCore.cs'] | Where-Object { $_ })
     $combatScopeSource = $byLeaf['EtgMultiplayerCombatHitScopeCore.cs']
+    $drillRequestSource = $byLeaf['EtgMultiplayerDrillRequestCore.cs']
     $loggingSource = @($byLeaf['EtgMultiplayerModLoggingShutdown.cs'] | Where-Object { $_ })
     $inputPaths += @(& $extractor -Source $sourceRoot -Domain ActiveEffects -PathsOnly | Where-Object { $_ -ne $product })
     if ($retirementSource) { $inputPaths += $retirementSource }
     if ($stateSource) { $inputPaths += $stateSource }
     $inputPaths += $stateCores
     if ($combatScopeSource) { $inputPaths += $combatScopeSource }
+    if ($drillRequestSource) { $inputPaths += $drillRequestSource }
     if ($SyncStress) { $inputPaths += Join-Path $PSScriptRoot 'test_r2_active_items_sync_stress.ps1' }
     $inputPaths += $loggingSource
     $identityBefore = @($inputPaths | ForEach-Object { Identity $_ })
@@ -818,8 +820,8 @@ try {
             $selection['EtgMultiplayerCombatHitScopeCore.cs'] = @('CombatHitScopeCore')
             $selection['EtgMultiplayerCombat.cs'] += @('combatHitScope', 'HitTicket', 'PendingEnemyHit')
         }
-        if ($byLeaf.ContainsKey('EtgMultiplayerDrillRequestCore.cs')) {
-            $selection['EtgMultiplayerDrillRequestCore.cs'] = @('DrillRequestCore')
+        if ($drillRequestSource) {
+            # Compile the unmodified unit from this checkout, including older nested layouts.
             $selection['EtgMultiplayerDrillParticipants.cs'] = @('drillRequest')
         } else {
             $selection['EtgMultiplayerDrillParticipants.cs'] = @('pendingDrillRequestChest')
@@ -1186,6 +1188,7 @@ byte[] wire = TestSentRequestPacket(TestSentRequests - 1);
             if ($splitRetirement) { $arguments += $retirementSource }
             if ($stateSource) { $arguments += $stateSource }
             $arguments += $stateCores
+            if ($drillRequestSource) { $arguments += $drillRequestSource }
             if ($memberText.Contains('private int ActiveItemWireId(')) {
                 $arguments += Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'
                 foreach ($dependency in 'CompatWireMap','CompatCatalogHello','CompatPickups') { $arguments += $byLeaf.get_Item("EtgMultiplayer$dependency.cs") }

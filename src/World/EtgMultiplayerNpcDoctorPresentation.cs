@@ -78,7 +78,7 @@ namespace EtgMultiplayer
             Dungeon dungeon = GameManager.Instance.Dungeon;
             if (npcDoctorPresentationTail.doctorDungeon == dungeon) return;
             npcDoctorPresentationTail.doctorDungeon = dungeon;
-            FloorScenes scenes = CurrentRecoveryScenes();
+            FloorScenes scenes = RecoveryScenes.Current();
             foreach (SmashTentController source in Resources.FindObjectsOfTypeAll<SmashTentController>())
             {
                 if (!scenes.Contains(source.gameObject)) continue;

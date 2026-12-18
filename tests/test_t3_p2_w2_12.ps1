@@ -130,13 +130,38 @@ $members = @(
 $protocol = [OxAudit12]::Select((Join-Path $src 'Networking/EtgMultiplayerProtocol.cs'), 'WireProtocol', 'Magic Revision')
 $wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerNpcOxSourceWire.cs'))
 $core = [IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNpcOxSnapshotRecoveryCore.cs'))
+$sceneCache = [IO.File]::ReadAllText((Join-Path $src 'Session/EtgMultiplayerRecoveryScenes.cs'))
 $projection = @"
 using System.Collections.Generic;
 using System.Reflection;
 $wire
 $core
+$sceneCache
+namespace Dungeonator { internal class Dungeon {} }
+namespace UnityEngine.SceneManagement {
+    internal struct Scene {}
+    internal enum LoadSceneMode { Single, Additive }
+    internal static class SceneManager {
+        public static event Action<Scene, LoadSceneMode> sceneLoaded;
+        internal static void Load() { if (sceneLoaded != null) sceneLoaded(new Scene(), LoadSceneMode.Additive); }
+        internal static int Subscribers { get { return sceneLoaded == null ? 0 : sceneLoaded.GetInvocationList().Length; } }
+    }
+}
 namespace EtgMultiplayer
 {
+    internal struct FloorScenes {
+        internal static int builds;
+        internal FloorScenes(Dungeonator.Dungeon dungeon) { builds++; }
+        internal bool Contains(EtgMultiplayerPlugin.GameObject obj) { return true; }
+    }
+    internal class GameManager : Dungeonator.Dungeon {
+            public static GameManager Instance = new GameManager();
+            public bool IsFoyer;
+            public EtgMultiplayerPlugin.PlayerController PrimaryPlayer = new EtgMultiplayerPlugin.PlayerController();
+            public GameManager Dungeon { get { return this; } }
+            public GameManager tileIndices { get { return this; } }
+            public EtgMultiplayerPlugin.GlobalDungeonData.ValidTilesets tilesetId = EtgMultiplayerPlugin.GlobalDungeonData.ValidTilesets.MINEGEON;
+        }
     static class WireProtocol { $protocol }
     public partial class EtgMultiplayerPlugin
     {
@@ -165,12 +190,6 @@ namespace EtgMultiplayer
         private void AssignNpcOxCarriers(NpcOxOwner owner) {}
         private static void ResolvePendingNpcOxDrops(NpcOxOwner owner) {}
         private static void RequireRecovery(bool ok, string reason) { if (!ok) throw new Exception(reason); }
-        private class FloorScenes { public bool Contains(GameObject obj) { return true; } }
-        private FloorScenes CurrentRecoveryScenes() {
-            retired++; timerAtRetire = Timer; revisionAtRetire = Local.Revision;
-            return new FloorScenes();
-        }
-
         private enum GungeonFlags { META_SHOP_EVER_SEEN_ROBOT_ARM, META_SHOP_DELIVERED_ROBOT_ARM, META_SHOP_RECEIVED_ROBOT_ARM_REWARD }
         private enum TrackedStats { TIMES_CLEARED_FORGE }
         private class GameStatsManager {
@@ -183,15 +202,7 @@ namespace EtgMultiplayer
             public static int Clamp(int v, int min, int max) { return Math.Min(max, Math.Max(min, v)); }
             public static int Min(int x, int y) { return Math.Min(x, y); }
         }
-        private static class GlobalDungeonData { public enum ValidTilesets { FORGEGEON, CATACOMBGEON, MINEGEON, GUNGEON, CASTLEGEON } }
-        private class GameManager {
-            public static GameManager Instance = new GameManager();
-            public bool IsFoyer;
-            public PlayerController PrimaryPlayer = new PlayerController();
-            public GameManager Dungeon { get { return this; } }
-            public GameManager tileIndices { get { return this; } }
-            public GlobalDungeonData.ValidTilesets tilesetId = GlobalDungeonData.ValidTilesets.MINEGEON;
-        }
+        internal static class GlobalDungeonData { public enum ValidTilesets { FORGEGEON, CATACOMBGEON, MINEGEON, GUNGEON, CASTLEGEON } }
         public class DungeonData {
             public void DistributeComplexSecretPuzzleItems(List<PickupObject> items, RoomHandler room, bool prefer, float chance) {
                 throw new Exception("unexpected native distribution");
@@ -207,7 +218,7 @@ namespace EtgMultiplayer
         private class EnemyState { public AIActor actor; }
         private struct Vector2 { public static Vector2 zero; }
         private struct Vector3 { public Vector3(float x, float y, float z) {} }
-        private class PlayerController {
+        internal class PlayerController {
             public List<PickupObject> additionalItems = new List<PickupObject>();
             public void UsePuzzleItem(PickupObject item) { additionalItems.Remove(item); }
         }
@@ -243,7 +254,11 @@ namespace EtgMultiplayer
         }
         private static class Resources {
             public static PickupObject[] drops = new PickupObject[0];
-            public static T[] FindObjectsOfTypeAll<T>() { return typeof(T) == typeof(PickupObject) ? (T[])(object)drops : new T[0]; }
+            public static T[] FindObjectsOfTypeAll<T>() {
+                if (typeof(T) == typeof(PlayerController)) {
+                    Instance.retired++; Instance.timerAtRetire = Instance.Timer; Instance.revisionAtRetire = Instance.Local.Revision;
+                }
+                return typeof(T) == typeof(PickupObject) ? (T[])(object)drops : new T[0]; }
         }
         private static class GlobalItemIds { public const int RobotArm = 1, RobotBalloons = 2; }
         private static class PickupObjectDatabase {
@@ -278,6 +293,12 @@ namespace EtgMultiplayer
 
         public static int Run() {
             var a = Fresh();
+            RecoveryScenes.Current(); RecoveryScenes.Current();
+            Check(FloorScenes.builds == 1 && global::UnityEngine.SceneManagement.SceneManager.Subscribers == 1, "same dungeon cache and single scene subscription");
+            global::UnityEngine.SceneManagement.SceneManager.Load();
+            Check(FloorScenes.builds == 1, "additive load invalidation is lazy");
+            RecoveryScenes.Current(); RecoveryScenes.Current();
+            Check(FloorScenes.builds == 2 && global::UnityEngine.SceneManagement.SceneManager.Subscribers == 1, "load reuses subscription and rebuilds once");
             var b = new EtgMultiplayerPlugin();
             Check(a.Empty && b.Empty && a.npcOxRecovery != b.npcOxRecovery, "per-instance defaults");
             a.PrepareNpcOxRecovery(new ClientRecoveryJournal());

@@ -314,7 +314,7 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private sealed class FloorDescriptor
+        internal sealed class FloorDescriptor
         {
             public uint epoch;
             public int generation;

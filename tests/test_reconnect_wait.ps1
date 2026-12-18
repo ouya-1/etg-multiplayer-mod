@@ -164,6 +164,32 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
     $pieces -join "`n"
 }
 
+# R15B/R17B: keep the complete source and recovery gates. In each called route
+# compile only the feature's original if statements; unrelated opcodes fall through.
+function Get-B09WorldUplink([string]$source, [string[]]$conditions) {
+    $type = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot().Members.Members
+    $entries = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq 'HandleClientWorldPacket' })
+    if ($entries.Count -ne 1) { throw 'Expected one world uplink entry' }
+    $entry = $entries[0]
+    $entry.ToString()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($call in $entry.Body.DescendantNodes()) {
+        if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -or $call.Expression.ToString() -cnotlike 'TryUp*') { continue }
+        $methods = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $call.Expression.ToString() })
+        if ($methods.Count -ne 1) { throw "Expected one uplink route $($call.Expression)" }
+        $method = $methods[0]
+        $statements = [Activator]::CreateInstance($method.Body.Statements.GetType())
+        foreach ($s in $method.Body.Statements) {
+            if ($s -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -or $s.Condition.ToString() -cnotin $conditions) { continue }
+            if (!$seen.Add($s.Condition.ToString())) { throw "Duplicate uplink arm: $($s.Condition)" }
+            $statements = $statements.Add($s)
+        }
+        $statements = $statements.Add([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement('return false;'))
+        $method.WithBody($method.Body.WithStatements($statements)).ToString()
+    }
+    if ($seen.Count -ne $conditions.Count) { throw "Missing uplink arms: $($conditions.Where({ !$seen.Contains($_) }))" }
+}
+
 # R17/R22/R23 pinned 403 at ad05db88. Keep that exact historical check
 # independent of the equally strict live 409 check (local Git only).
 function Get-B09Wire403 {
@@ -265,7 +291,6 @@ $ids = @(
         "P:$type.localLifePhase"
         "P:$type.localRecoveryStart"
     }
-    "T:$type.IdentityRosterCore"
     "F:$type.identityRosterCore"
     "T:$type.ReconnectWait"
     "T:$type.SessionWireBits"
@@ -282,6 +307,7 @@ $ids = @(
     }
 )
 $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;' -MemberIds @(
+    'T:EtgMultiplayer.IdentityRosterCore'
     'T:EtgMultiplayer.EtgMultiplayerLocalLifeState'
     'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore'
     'T:EtgMultiplayer.RosterAnnouncementLedgerCore'

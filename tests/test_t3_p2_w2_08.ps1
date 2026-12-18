@@ -29,12 +29,17 @@ function Audit($s,$path) {
     $root = $tree.GetRoot()
     $coreNode = $null
     if ($path -eq "$($prefix)TableReplayCore.cs") {
-        $coreNode = $root.Members[0].Members[0].Members[0]
+        $ns = $root.Members[0]
+        if ($root.Members.Count -ne 1 -or $ns -isnot [NamespaceDeclarationSyntax] -or
+            $ns.Name.ToString() -cne 'EtgMultiplayer' -or $ns.Members.Count -ne 1) { throw 'Wrong Core namespace' }
+        $coreNode = $ns.Members[0]
         if ($coreNode -isnot [ClassDeclarationSyntax] -or $coreNode.Identifier.ValueText -cne 'EnvironmentTableReplayCore' -or
-            $coreNode.Modifiers.ToString() -cne 'private sealed') { throw 'Wrong Core' }
+            $coreNode.Modifiers.ToString() -cne 'internal sealed') { throw 'Wrong Core' }
+        $intervalCount = 0
         $actual = @()
         foreach ($m in $coreNode.Members) {
             if ($m -is [FieldDeclarationSyntax]) {
+                if ($m.ToString() -ceq 'private const float TablePushReportInterval = 0.1f;') { $intervalCount++; continue }
                 if ($m.Modifiers.ToString() -cne 'private' -or $m.Declaration.Type.ToString() -cnotin 'int','bool','float') { throw 'Exposed or shared state' }
                 foreach ($v in $m.Declaration.Variables) {
                     if ($null -ne $v.Initializer) { throw 'Changed default' }
@@ -43,6 +48,7 @@ function Audit($s,$path) {
             } elseif ($m -isnot [MethodDeclarationSyntax] -or $m.ReturnType.ToString() -cnotin 'int','bool','void' -or
                 $m.ParameterList.ToString() -match '\b(ref|out)\b') { throw 'Unexpected Core surface' }
         }
+        if ($intervalCount -ne 1) { throw 'Wrong push interval' }
         if ($actual.Count -ne 5 -or (Compare-Object $keys $actual -CaseSensitive)) { throw 'Wrong field set' }
     }
     # Forbid *any* reference outside the actual class body, even a read or a redeclaration.
@@ -76,7 +82,6 @@ $envSource = [IO.File]::ReadAllText("$prefix.cs")
 $views = [IO.File]::ReadAllText("$($prefix)ReplayViews.cs")
 $core = [IO.File]::ReadAllText("$($prefix)TableReplayCore.cs")
 $owner = One $envSource 'private readonly EnvironmentTableReplayCore tableReplay = new EnvironmentTableReplayCore\(\);'
-$interval = One $envSource 'private const float TablePushReportInterval = 0\.1f;'
 $clear = One $envSource '(?ms)^        private void ClearEnvironmentState\(\).*?^        \}'
 $null = One $clear '(?s)tablePushScratch.Clear\(\);\s*tableReplay.ResetPushClocks\(\);\s*environmentState.tableRevisions.Clear\(\);.*?pendingTableFlipScratch.Clear\(\);\s*tableReplay.ResetReplayCursors\(\);\s*environmentState.flipDue.Wake\(\);\s*environmentState.scannedAudience = 0;\s*environmentState.scannedPeerCount = 0;\s*tableReplay.FinishFloorClear\(\);\s*environmentState.environmentSweepResetGen\+\+;'
 $reset = [regex]::Matches($clear,'tableReplay\.\w+\(\);').Value -join "`n"
@@ -96,7 +101,6 @@ namespace EtgMultiplayer {
     using System.Collections.Generic;
     public partial class EtgMultiplayerPlugin {
         $owner
-        $interval
         $($methods -join [Environment]::NewLine)
         void ClearStages() { $reset }
         const byte EnvironmentSpawned=2, EnvironmentTableSpawn=4, EnvironmentBroken=1;
