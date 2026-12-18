@@ -13,7 +13,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class W162796Audit {
     const string Raw="pendingTeleporterJournalPosition", Core="DeferredTeleporterJournalPositionCore";
-    public static string Eye,Receipt,Rat,Journal;
+    public static string Eye,Receipt,Rat,Journal,PositionPolicy,PositionAdapter;
     public static int Stored,Facade,Writes,Sites;
     static void Need(bool b,string s){if(!b)throw new Exception(s);}
     static string Flat(SyntaxNode n){return string.Concat(n.DescendantTokens().Select(t=>t.Text));}
@@ -38,9 +38,22 @@ public static class W162796Audit {
                 Need(owned,"external write");Writes++;
             }
         }
-        if(!new[]{"EtgMultiplayerTeleporterEye.cs","EtgMultiplayerRecoveryCommit.cs","EtgMultiplayerGunSoulRecovery.cs","EtgMultiplayerReconnect.cs","EtgMultiplayerDrillRooms.cs","EtgMultiplayerRatTrapdoor.cs","EtgMultiplayerRecoveryJournal.cs"}.Contains(file))return;
+        if(!new[]{"EtgMultiplayerTeleporterEye.cs","EtgMultiplayerRecoveryCommit.cs","EtgMultiplayerGunSoulRecovery.cs","EtgMultiplayerReconnect.cs","EtgMultiplayerDrillRooms.cs","EtgMultiplayerRatTrapdoor.cs","EtgMultiplayerRecoveryJournal.cs","EtgMultiplayerRecoveryCompletion.cs"}.Contains(file))return;
         Need(!tree.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error),"C#5 syntax "+file);
-        var plugin=root.DescendantNodes().OfType<ClassDeclarationSyntax>().First(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin");
+        if(file=="EtgMultiplayerRecoveryJournal.cs"){
+            var policy=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="ClientJournalCodecPolicy");
+            Need(policy.Parent is NamespaceDeclarationSyntax && policy.Modifiers.ToString()=="internal static","standalone journal policy");
+            var wire=policy.Members.OfType<InterfaceDeclarationSyntax>().Single(i=>i.Identifier.ValueText=="IWire");
+            var position=wire.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="position");
+            Need(Flat(position)=="Vector2position{get;set;}","journal wire position");
+            var codecMethods=policy.Members.OfType<MethodDeclarationSyntax>();
+            Need(Flat(codecMethods.Single(m=>m.Identifier.ValueText=="Encode")).Contains("writer.Write(journal.position.x);writer.Write(journal.position.y);") &&
+                Flat(codecMethods.Single(m=>m.Identifier.ValueText=="Decode")).Contains("journal.position=newVector2(reader.ReadSingle(),reader.ReadSingle());"),"journal position encoding");
+            PositionPolicy=policy.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(
+                wire.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(position)))).ToString();
+            return;
+        }
+        var plugin=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin");
         var methods=plugin.Members.OfType<MethodDeclarationSyntax>().ToArray();
         if(file=="EtgMultiplayerTeleporterEye.cs"){
             Eye=string.Join("\n",plugin.Members.Where(m=>!(m is MethodDeclarationSyntax) || new[]{"TickTeleporterJournalPosition","RestoreTeleporterJournalPosition"}.Contains(((MethodDeclarationSyntax)m).Identifier.ValueText)).Select(m=>m.ToFullString()));
@@ -62,7 +75,15 @@ public static class W162796Audit {
             Need(Flat(clear.Body.Statements.First())=="deferredTeleporterPosition.Cancel();" && methods.Any(m=>Flat(m).Contains("StartCoroutine(RestoreTeleporterJournalPosition(restore))")),"drill cleanup/replay");Sites++;
         }
         if(file=="EtgMultiplayerRatTrapdoor.cs")Rat=methods.Single(m=>m.Identifier.ValueText=="RatTrapdoorClusterPostfix").ToFullString();
-        if(file=="EtgMultiplayerRecoveryJournal.cs")Journal=methods.Single(m=>m.Identifier.ValueText=="CaptureClientJournal").DescendantNodes().OfType<IfStatementSyntax>().Single(s=>Flat(s.Condition)==Raw+"!=null").ToFullString();
+        if(file=="EtgMultiplayerRecoveryCompletion.cs"){
+            var journal=plugin.Members.OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="ClientRecoveryJournal");
+            Need(journal.BaseList.Types.Single().Type.ToString()=="ClientJournalCodecPolicy.IWire","journal DTO policy binding");
+            PositionAdapter=journal.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="position" &&
+                p.ExplicitInterfaceSpecifier.Name.ToString()=="ClientJournalCodecPolicy.IWire").ToString();
+            Need(Flat(methods.Single(m=>m.Identifier.ValueText=="EncodeClientJournal").Body)=="{returnClientJournalCodecPolicy.Encode(journal,MaxRecoveryBytes,newClientJournalCodecPort());}" &&
+                Flat(methods.Single(m=>m.Identifier.ValueText=="DecodeClientJournal").Body)=="{returnClientJournalCodecPolicy.Decode<ClientRecoveryJournal>(payload,MaxRecoveryBytes,newClientJournalCodecPort());}","journal codec forwarding");
+            Journal=methods.Single(m=>m.Identifier.ValueText=="CaptureClientJournal").DescendantNodes().OfType<IfStatementSyntax>().Single(s=>Flat(s.Condition)==Raw+"!=null").ToFullString();
+        }
     }
 }
 '@
@@ -77,6 +98,8 @@ $body=@'
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Vector2 = EtgMultiplayerPlugin.Vector2;
+POSITION_POLICY
 public class EtgMultiplayerPlugin {
     CORE
     static EtgMultiplayerPlugin Instance;
@@ -92,12 +115,14 @@ public class EtgMultiplayerPlugin {
     public class Dungeon{public DungeonData data=new DungeonData();}class GameManager{public static GameManager Instance;public Dungeon Dungeon=new Dungeon();public Player PrimaryPlayer=new Player();}
     class Transform{public Vector2 position=new Vector2(3);}class Player{public Transform transform=new Transform();public Action<Vector2> warp;public void WarpToPoint(Vector2 v,bool a,bool b){Check(!a&&b,"warp flags");warp(v);}}
     class WaitForSeconds{public float delay;public WaitForSeconds(float d){delay=d;}}
-    class ClientRecoveryJournal{public Vector2 position;public readonly List<int> drops=new List<int>();}
+    class ClientRecoveryJournal : ClientJournalCodecPolicy.IWire { POSITION_ADAPTER
+        public Vector2 position;public readonly List<int> drops=new List<int>();}
     class ClientJournalRestore{RECEIPT
         public ClientRecoveryJournal snapshot;public uint epoch;public int floor;public object data;public Player player;public Vector2 positionBeforeRoomReplay;public bool completed,positionPending;
         public readonly List<int> drops=new List<int>();}
     RAT
-    Vector2 JournalPosition(){var journal=new ClientRecoveryJournal();JOURNAL return journal.position;}
+    Vector2 JournalPosition(){var journal=new ClientRecoveryJournal();JOURNAL
+        Check(((ClientJournalCodecPolicy.IWire)journal).position==journal.position,"codec sees capture position");return journal.position;}
     string log=""; void PersistClientRecovery(){Check(log=="W"&&pendingTeleporterJournalPosition==null,"persist after warp");log+="P";}
     static int checks;static void Check(bool ok,string why){if(!ok)throw new Exception(why);checks++;}
     ClientJournalRestore Make(){var gm=GameManager.Instance;return new ClientJournalRestore{completed=true,positionPending=true,epoch=1,floor=1,data=gm.Dungeon.data,player=gm.PrimaryPlayer,positionBeforeRoomReplay=new Vector2(3),snapshot=new ClientRecoveryJournal{position=new Vector2(9)}};}
@@ -112,6 +137,8 @@ public class EtgMultiplayerPlugin {
             Check(p.JournalPosition().x==9,"actual recovery journal consumer");
             ClientJournalRestore copy=p.pendingTeleporterJournalPosition;Check(!ReferenceEquals(copy,a)&&!ReferenceEquals(copy.snapshot,a.snapshot)&&!ReferenceEquals(copy.drops,a.drops),"detached compatibility");
             copy.snapshot.position=new Vector2(44);copy.drops.Add(3);copy.snapshot.drops.Add(4);Check(a.drops.Count==0&&a.snapshot.drops.Count==0&&p.JournalPosition().x==9,"no alias");
+            ((ClientJournalCodecPolicy.IWire)copy.snapshot).position=new Vector2(55);
+            Check(copy.snapshot.position.x==55 && p.JournalPosition().x==9,"wire setter writes only detached DTO");
             var e=p.BeginRat();Check(p.log==""&&p.pendingTeleporterJournalPosition!=null,"pending until wake");gm.PrimaryPlayer.warp=delegate(Vector2 v){Check(v.x==9&&p.pendingTeleporterJournalPosition==null,"clear before warp");p.log+="W";};
             switch(invalid){case 1:p.sessionStarted=false;break;case 2:p.sessionEpoch++;break;case 3:p.myFloor++;break;case 4:GameManager.Instance=null;break;case 5:gm.Dungeon=null;break;case 6:gm.Dungeon.data=new DungeonData();break;case 7:gm.PrimaryPlayer=new Player();break;case 8:a.player=null;gm.PrimaryPlayer=null;break;case 9:gm.PrimaryPlayer.transform.position=new Vector2(4);break;case 10:p.deferredTeleporterPosition.Cancel();p.deferredTeleporterPosition.DeferCompleted(b);break;}
             Check(!e.MoveNext(),"coroutine done");Check(p.log==(invalid==0?"WP":""),"post-wake validation "+invalid);
@@ -121,7 +148,7 @@ public class EtgMultiplayerPlugin {
     }
 }
 '@
-$body=$body.Replace('CORE',[W162796Audit]::Eye).Replace('RECEIPT',[W162796Audit]::Receipt).Replace('RAT',[W162796Audit]::Rat).Replace('JOURNAL',[W162796Audit]::Journal)
+$body=$body.Replace('CORE',[W162796Audit]::Eye).Replace('RECEIPT',[W162796Audit]::Receipt).Replace('RAT',[W162796Audit]::Rat).Replace('JOURNAL',[W162796Audit]::Journal).Replace('POSITION_POLICY',[W162796Audit]::PositionPolicy).Replace('POSITION_ADAPTER',[W162796Audit]::PositionAdapter)
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $body
 $n=[EtgMultiplayerPlugin]::Run()
 Write-Output "PASS #2796 C#5 in-memory: files=$($files.Count) privateStorage=1 facade=1 coreWrites=2 externalWrites=0 refOut=0 integrationSites=5 negative=$badCount runtimeChecks=$n (RatTrapdoor/RecoveryJournal; detached snapshot; no Unity)."

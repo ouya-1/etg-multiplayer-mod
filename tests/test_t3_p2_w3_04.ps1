@@ -89,7 +89,27 @@ $native = [IO.File]::ReadAllText($stem+'NativeCapture.cs')
 $sync = [IO.File]::ReadAllText($stem+'s.cs')
 $trap = [IO.File]::ReadAllText($stem+'TrapBridge.cs')
 $snapshot = [IO.File]::ReadAllText($stem+'SnapshotRoute.cs')
-Ordered $birth @('void ClearBirthGroupState()', 'scratchPlainRemoveIds.Clear();','ResetRemoveBatch();',
+function Member($type,$name) {
+    $hits = @(foreach ($m in $type.Members) {
+        if ($m.Identifier.ValueText -ceq $name -or
+            ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+             $m.Declaration.Variables.Identifier.ValueText -ccontains $name)) { $m }
+    })
+    Check ($hits.Count -eq 1) "expected one $($type.Identifier).$name, found $($hits.Count)"
+    $hits[0]
+}
+$birthNs = (Parse $birth).Members[0]
+$birthFlow = Member $birthNs 'ProjectileBirthGroupFlow'
+$birthReset = Member $birthFlow 'ClearBirthGroupState'
+$birthHostUnit = Parse ([IO.File]::ReadAllText((Join-Path $src 'Gameplay/Combat/EtgMultiplayerEnemyProjectileSpeed.cs')))
+$birthPlugin = Member $birthHostUnit.Members[0] 'EtgMultiplayerPlugin'
+$birthPort = Member $birthPlugin 'ProjectileBirthHost'
+$birthAlias = @($birthNs.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'BirthHost' })
+Check ($birthFlow.Modifiers.ToString() -ceq 'internal static' -and $birthAlias.Count -eq 1) 'standalone birth flow and port alias'
+$clearBirth = Member $birthPlugin 'ClearBirthGroupState'
+$syncPlugin = Member (Parse $sync).Members[0] 'EtgMultiplayerPlugin'
+Ordered $birthReset.ToString() @('void ClearBirthGroupState(BirthHost host)', 'EtgMultiplayerProjectilesState projectilesState = host.State;',
+    'scratchPlainRemoveIds.Clear();','ResetRemoveBatch();',
     'bankProjectileComponents.Clear();','ClearBank();','birthGroupLedger.Reset();','birthGroupDiagAt = 0f;',
     'ResetBirthFlags();','birthGroupPrepareSpreadFrames = 0;', 'ResetPrepareFailures();','ResetLateCaptures();','birthGroupMaxBatch = 0;')
 Ordered $coreText @('void ClearBank()', 'inspectedBank = null;', 'bankHammer = null;', 'bankStatue = null;',
@@ -111,12 +131,11 @@ foreach ($route in $birth,$snapshot) {
 }
 
 # Project the two real reset paths in source order, omitting unrelated maps/diagnostics.
-function ResetCalls($text,$name) {
-    $method = (Parse $text).Members[0].Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name }
-    Check ($null -ne $method) "missing $name"
+function ResetCalls($method) {
     foreach ($statement in $method.Body.Statements) {
         $line = $statement.ToString()
-        if ($line.StartsWith('projectilesState.captureLedger.') -or $line -ceq 'ClearBirthGroupState();') { $line }
+        if ($line.StartsWith('projectilesState.captureLedger.') -or $line -ceq 'ClearBirthGroupState();' -or
+            $line -ceq 'EtgMultiplayerProjectilesState projectilesState = host.State;') { $line }
     }
 }
 $fixture = @"
@@ -125,6 +144,7 @@ namespace UnityEngine {
     internal static class Time { internal static int frameCount; internal static float unscaledTime; }
 }
 namespace EtgMultiplayer {
+    $($birthAlias[0])
     class Projectile {}
     class ForgeHammerController {}
     class BossStatuesController { internal AIBulletBank bulletBank; }
@@ -138,18 +158,26 @@ namespace EtgMultiplayer {
             return statue as T;
         }
     }
-    class State04 {
+    class EtgMultiplayerProjectilesState {
         $($parts -join [Environment]::NewLine)
     }
-    public class Capture04 {
-        State04 projectilesState = new State04();
-        void ClearBirthGroupState() { $( (ResetCalls $birth 'ClearBirthGroupState') -join ' ' ) }
-        void ClearProjectileState() { $( (ResetCalls $sync 'ClearProjectileState') -join ' ' ) }
+    internal static class ProjectileBirthGroupFlow {
+        internal static void ClearBirthGroupState$($birthReset.ParameterList) { $((ResetCalls $birthReset) -join ' ') }
+    }
+    public class EtgMultiplayerPlugin {
+        $(Member $syncPlugin 'projectilesState')
+        internal struct ProjectileBirthHost {
+            $(Member $birthPort 'owner')
+            $(Member $birthPort 'ProjectileBirthHost')
+            $(Member $birthPort 'State')
+        }
+        $clearBirth
+        void ClearProjectileState() { $((ResetCalls (Member $syncPlugin 'ClearProjectileState')) -join ' ') }
         static void Expect(bool ok,string label) { if (!ok) throw new System.Exception(label); }
         static int Field(ProjectileCaptureLedgerCore c,string name) {
             return (int)c.GetType().GetField(name,System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(c);
         }
-        static void Defaults(State04 state,uint sequence) {
+        static void Defaults(EtgMultiplayerProjectilesState state,uint sequence) {
             var c = state.captureLedger;
             Expect(!c.HasHammer && !c.IsStatueBank(null) && !c.Scanning && !c.CreationDeferred, "capture defaults");
             Expect(!c.NeedsRemoveFlush(-1) && !c.TrapShotOpen && c.TrapShotStale &&
@@ -159,8 +187,8 @@ namespace EtgMultiplayer {
                 c.TombstoneSkips==0 && state.projectileSnapshotShapeRejected==0 && state.projectileSequence==sequence, "counter defaults");
         }
         public static void Run() {
-            var host = new Capture04();
-            var other = new Capture04();
+            var host = new EtgMultiplayerPlugin();
+            var other = new EtgMultiplayerPlugin();
             var state = host.projectilesState;
             var c = state.captureLedger;
             Defaults(state,0);
@@ -217,5 +245,5 @@ namespace EtgMultiplayer {
 }
 "@
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5'
-[EtgMultiplayer.Capture04]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "PASS T3-P2-W3-04 Roslyn=$($files.Count) stateFields=$direct privateFields=$($fields.Count) externalWrites=0 ref/out=0 mutableEscapes=0 getters=2 negatives=$($negative.Count) C#5 defaults isolation bank reset-order trap sequence"

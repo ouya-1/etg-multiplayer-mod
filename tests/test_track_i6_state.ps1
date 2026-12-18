@@ -25,6 +25,9 @@ $index = New-TestInputIndex -SourceFiles @(foreach ($row in $cases) {
 # These standalone leaves keep their per-plugin state in a neighboring partial.
 # Only the listed, pre-existing neighbor fields are outside the I6 census.
 $relocated = @{
+    SpecialBosses = @{
+        Core = 'SpecialBossReplicaFlow'; Adapter = 'EtgMultiplayerBossWall.cs'; Prior = @('bossWallCursor')
+    }
     MineFlayerTrailHost = @{
         Core = 'MineFlayerTrailHostPump'; Adapter = 'EtgMultiplayerBossChildren.cs'
         Prior = 'bossChildren','bossChildrenFrames','bossChildrenRetirements','bossChildrenExpired',
@@ -36,11 +39,11 @@ $relocated = @{
         Prior = 'movingHazardCorrections','movingHazardNodeWaits','movingHazardRemoteWaits','movingHazardNodeWaitSequence'
     }
 }
-function WallProjection($type, $members) {
+function LeafProjection($type, $members) {
     $header = $type.ToString().Substring(0, $type.OpenBraceToken.SpanStart - $type.SpanStart)
     $header + '{' + [Environment]::NewLine + (($members | ForEach-Object ToString) -join [Environment]::NewLine) + '}'
 }
-$wallParts = [Collections.Generic.List[string]]::new()
+$leafParts = [Collections.Generic.List[string]]::new()
 $parts = [Collections.Generic.List[string]]::new()
 $before = $after = $moved = $physicalAfter = 0
 foreach ($row in $cases) {
@@ -83,8 +86,8 @@ foreach ($row in $cases) {
         if ($box.Count -ne 1 -or $box[0].Modifiers.ToString() -cne 'private sealed' -or
             $ref.Count -ne 1 -or $ref[0].ToString() -cne "private readonly $state $owner = new $state();" -or
             $clear.Count -ne 1 -or $hostOps.Count -ne 2) { throw 'Wall census owner or clear entry' }
-        $wallParts.Add((WallProjection $types[0] (@($hostFields) + @($hostOps))))
-        $wallParts.Add((WallProjection $binding (@($bindingFields) + @($bindingOps))))
+        $leafParts.Add((LeafProjection $types[0] (@($hostFields) + @($hostOps))))
+        $leafParts.Add((LeafProjection $binding (@($bindingFields) + @($bindingOps))))
         $parts.Add($box[0].ToString()); $parts.Add($ref[0].ToString()); $parts.Add($clear[0].ToString())
         $left = $ref.Count
         $physicalAfter += $left; $before += $old; $after += $left; $moved += $count
@@ -98,6 +101,13 @@ foreach ($row in $cases) {
         if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'internal static' -or
             @($types | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }).Count) {
             throw "$name standalone owner"
+        }
+        if ($name -ceq 'SpecialBosses') {
+            # Both host clear paths now unbind through the same real static leaf.
+            $bind = @($core[0].Members.Where({$_.Identifier.Text -ceq 'BindRestrictor'}))
+            if ($types.Count -ne 1 -or $core[0].Parent.Name.ToString() -cne 'EtgMultiplayer' -or
+                $bind.Count -ne 1 -or $bind[0].Modifiers.ToString() -cne 'internal static') { throw 'Special boss restrictor entry' }
+            $leafParts.Add((LeafProjection $core[0] $bind))
         }
         $adapter = @($sourceFiles | Where-Object Name -ceq $relocation.Adapter)
         if ($adapter.Count -ne 1) { throw "$name state adapter" }
@@ -191,23 +201,26 @@ using EtgMultiplayer;
 namespace EtgMultiplayer {
     internal struct PeerHandle { public int id; }
     internal sealed class DemonWallDeathTransport {}
-    __WALL_PROJECTIONS__
+    __LEAF_PROJECTIONS__
 }
 namespace UnityEngine {
     static class Object { public static void Destroy(object obj) {} }
 }
+internal struct IntVector2 {}
+internal class GameObject {}
+internal class SpeculativeRigidbody {
+    public delegate void MovementRestrictorDelegate(SpeculativeRigidbody body, IntVector2 oldOffset, IntVector2 offset, ref bool valid);
+    public MovementRestrictorDelegate MovementRestrictor;
+    public GameObject gameObject; public bool enabled, CollideWithOthers;
+}
 public sealed class TrackI6Check {
-    // Engine and adjacent modules are substitutes. The state, field initializers
-    // and methods below come directly from the production partials.
-    struct IntVector2 {} struct Vector2 {} struct Vector3 { public static Vector3 zero; }
-    class GameObject {} class RoomHandler {} class AIActor { public SpeculativeRigidbody OverrideTarget; }
-    class SpeculativeRigidbody {
-        public delegate void MovementRestrictorDelegate();
-        public MovementRestrictorDelegate MovementRestrictor;
-        public GameObject gameObject; public bool enabled, CollideWithOthers;
-    }
+    // Engine and adjacent modules are substitutes; the state, initializers and
+    // lifecycle paths come from the production owners.
+    struct Vector2 {} struct Vector3 { public static Vector3 zero; }
+    class RoomHandler {} class AIActor { public SpeculativeRigidbody OverrideTarget; }
     class AdditionalBraveLight { public GameObject gameObject; }
-    void ClientBossArenaMovementRestrictor() {} void ClientDemonWallMovementRestrictor() {}
+    void ClientBossArenaMovementRestrictor(SpeculativeRigidbody b, IntVector2 p, IntVector2 n, ref bool valid) {}
+    void ClientDemonWallMovementRestrictor(SpeculativeRigidbody b, IntVector2 p, IntVector2 n, ref bool valid) {}
     void ReleaseClientAgunimCameraFocus() {}
 
     bool IsClient, hosting, sessionStarted;
@@ -309,6 +322,14 @@ public sealed class TrackI6Check {
         var s = a.specialBossesState;
         s.clientDragunSpotlightElapsed = 3; s.clientDemonWallActor = new AIActor();
         s.clientBossArenaHasMinY = true; s.clientBossArenaMinY = 22;
+        var wallBody = new SpeculativeRigidbody(); var arenaBody = new SpeculativeRigidbody();
+        // Each cleanup must remove its own callback, without dropping the other subscriber.
+        wallBody.MovementRestrictor = a.ClientBossArenaMovementRestrictor;
+        arenaBody.MovementRestrictor = a.ClientDemonWallMovementRestrictor;
+        SpecialBossReplicaFlow.BindRestrictor(ref s.clientDemonWallBoundBody, wallBody, a.ClientDemonWallMovementRestrictor);
+        SpecialBossReplicaFlow.BindRestrictor(ref s.clientBossArenaBoundBody, arenaBody, a.ClientBossArenaMovementRestrictor);
+        Check(wallBody.MovementRestrictor.GetInvocationList().Length == 2 &&
+            arenaBody.MovementRestrictor.GetInvocationList().Length == 2, "real restrictor binding");
         var h = a.helicopterDeathState;
         h.helicopterCaptures.Add(2,new HelicopterDeathCapture());
         h.helicopterEnded.Add(new HelicopterDeathLease());
@@ -362,6 +383,9 @@ public sealed class TrackI6Check {
                 c.corpseOffersLeft == 1 && c.corpseSampleSequence == 4, "corpse reset");
             Check(s.clientDragunSpotlightElapsed == 0 && s.clientDemonWallActor == null &&
                 !s.clientBossArenaHasMinY && s.clientBossArenaMinY == 0, "boss cleanup");
+            Check(s.clientDemonWallBoundBody == null && s.clientBossArenaBoundBody == null &&
+                wallBody.MovementRestrictor == a.ClientBossArenaMovementRestrictor &&
+                arenaBody.MovementRestrictor == a.ClientDemonWallMovementRestrictor, "real restrictor unbinding");
             Check(h.helicopterCaptures.Count == 0 && h.helicopterEnded.Count == 0 &&
                 h.helicopterCaptureGeneration == i && a.retired == 1, "helicopter generation");
             Check(!m.mineFlayerTrailBound && m.mineFlayerTrailEpoch == 0 && m.mineFlayerTrailQueued.Count == 0 &&
@@ -388,7 +412,7 @@ public sealed class TrackI6Check {
     }
 }
 '@
-$code = $code.Replace('__WALL_PROJECTIONS__', ($wallParts -join [Environment]::NewLine))
+$code = $code.Replace('__LEAF_PROJECTIONS__', ($leafParts -join [Environment]::NewLine))
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/nowarn:0169,0414,0649'
 [TrackI6Check]::Run()
 "PASS I6 C#5: historical direct $before -> $after, moved $moved, net $($before-$after); physical after P2=$physicalAfter; Goop anchors, defaults, isolation, repeated cleanup."

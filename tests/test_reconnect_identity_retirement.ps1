@@ -95,7 +95,11 @@ try {
         $gateFile = 'EtgMultiplayerClientRecoveryGateCore.cs'
         if ((Read-Type $gateFile 'ClientRecoveryGateCore').Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]) {
             $units += $gateFile
-            $specifications['EtgMultiplayerRecoveryJournal.cs'] = @('clientRecoveryGate')
+            # The journal codec extraction left the actual gate owner on RecoveryCompletion.
+            $gateOwner = if ((Read-Product 'EtgMultiplayerRecoveryJournal.cs').Contains('internal static class ClientJournalCodecPolicy')) {
+                'EtgMultiplayerRecoveryCompletion.cs'
+            } else { 'EtgMultiplayerRecoveryJournal.cs' }
+            $specifications[$gateOwner] += @('clientRecoveryGate')
         } else {
             # Historical sources keep the gate and its owner together in the plugin partial.
             $specifications[$gateFile] = @('ClientRecoveryGateCore','clientRecoveryGate')

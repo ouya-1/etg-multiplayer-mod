@@ -22,6 +22,7 @@ public static class W1802Audit
     const string P="EtgMultiplayerPlugin", C="LocalRecoveryVitalsCore", O="localRecoveryVitals";
     const string V="Gameplay/ItemsAndOther/Coop/EtgMultiplayerVitals.cs", G="Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostForm.cs",
         R="Gameplay/Combat/EtgMultiplayerGunSoulReset.cs", W="Gameplay/Combat/EtgMultiplayerGunSoulWorldRecovery.cs",
+        Y="Gameplay/Combat/EtgMultiplayerGunSoulWorld.cs",
         X="Gameplay/Combat/EtgMultiplayerGunSoulResetOwnershipCore.cs", H="Gameplay/ItemsAndOther/Coop/EtgMultiplayerHeroSacrifice.cs",
         L="Session/EtgMultiplayerLifecycle.cs", M="Session/EtgMultiplayerMidRunJoin.cs", Q="Session/EtgMultiplayerRecoveryCompletion.cs",
         F="Gameplay/Combat/EtgMultiplayerCombat.cs", Readers="Gameplay/Combat/EtgMultiplayerGunSoulRecovery.cs";
@@ -29,7 +30,7 @@ public static class W1802Audit
     static readonly string[] facades={V,G,R};
     static readonly string[] access={"ReportCountdown","GhostSpeed","GunSoulWaiting"};
     static readonly string[] types={"float","float","bool"};
-    static readonly HashSet<string> need=new HashSet<string>(new[]{V,G,R,W,X,H,L,M,Q,F});
+    static readonly HashSet<string> need=new HashSet<string>(new[]{V,G,R,W,Y,X,H,L,M,Q,F});
     static readonly CSharpParseOptions opts=new CSharpParseOptions(LanguageVersion.CSharp5);
     static readonly Dictionary<string,SyntaxNode> roots=new Dictionary<string,SyntaxNode>();
     static readonly Dictionary<string,PropertyDeclarationSyntax> props=new Dictionary<string,PropertyDeclarationSyntax>();
@@ -37,6 +38,7 @@ public static class W1802Audit
     static FieldDeclarationSyntax owner;
     static int outsideReads;
     public static int Rules;
+    public static string OnlineFlow;
     static void Need(bool ok,string msg) { if(!ok)throw new InvalidOperationException(msg); }
     static string Flat(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t=>t.Text)); }
     static bool Slot(ExpressionSyntax e,SyntaxToken name)
@@ -151,8 +153,12 @@ public static class W1802Audit
         Has(Method(L,"ApplyLocalDowning"),"SetLocalDowned(true);if(recordDeath)localVitals.deaths++;localVitals.sequence++;"+quick+"if(recordDeath)player.DeathsThisRun++;ApplyCoopDowningNative(");
         Has(Method(L,"RestoreCoopPlayer"),"((IDisposable)revival).Dispose();}"+done+"ClearCookieRevival();","if(player==null)return;","SetLocalDowned(false);","ReleaseGhostCorpse(IsClient?mySlot:0);localVitals.sequence++;"+quick);
         Has(Method(H,"RunHeroSacrifice"),"heroSacrificeFlow.MarkFinished();localVitals.sequence++;"+quick+"if(!IsClient)","finally{");
-        Has(Method(W,"TickGunSoulOnlineRecovery"),"if(revivalPending){GunSoulRecoverysaved=","outapplied))return;gunSoulWorldState.gunSoulOnlineRevival=null;"+done,
-            "localVitals.sequence++;"+quick+"BeginLocalRecovery();ProtectForRecovery();}");
+        var forward=Method(Y,"TickGunSoulOnlineRecovery"); var online=Method(W,"TickOnline"); var revive=Method(Y,"RevivePlayer");
+        Need(Flat(forward.Body)=="{GunSoulWorldRecoveryFlow.TickOnline(newGunSoulWorldRecoveryPort(this));}","wrong online recovery forwarder");
+        Has(online,"if(!port.CanTickOnline)return;","if(!port.WorldReady)return;","if(ownResult!=null&&!port.RevivePlayer(player,ownResult))return;","port.MarkResultApplied();");
+        Has(revive,"GunSoulRecoverysaved=owner.gunSoulWorldState.gunSoulOnlineRevival;",
+            "if(!owner.PrepareGunSoulRecoveryRevival(saved,owner.localVitals.deaths,owner.myFloor,sequence,position,outapplied))returnfalse;owner.gunSoulWorldState.gunSoulOnlineRevival=null;owner."+done,
+            "owner.localVitals.sequence++;owner."+quick+"owner.BeginLocalRecovery();owner.ProtectForRecovery();returntrue;}");
         Has(Method(X,"FinishGunSoulReset"),"if(gunSoulReset.frame.selected==(plugin.IsClient?plugin.mySlot:0)){plugin."+done+"plugin.RestoreCoopPlayer(false);","}elseplugin.ApplyCoopDowningNative(");
         Has(Method(X,"ClearGunSoulReset"),"gunSoulReset=null;plugin."+done+"plugin.bonfireRecovery.ForgetObservation();");
         Has(Method(R,"NetworkGunSoulDeathPrefix"),"GameManager.Instance.PrimaryPlayer!=__instance)returntrue;if(!plugin.localRecoveryVitals.TryBeginGunSoulWait())returnfalse;plugin.bonfireRecovery.RememberCursedMaximum(");
@@ -175,7 +181,24 @@ public static class W1802Audit
         Has(Method(V,"BuildVitalsReportPacket"),"ProjectileWire.WriteSingle(packet,16+VitalsRecordSize,localGhostSpeed);returnpacket;");
         var gain=Branch(apply,"completion.nextDowned"); var down=Branch(pub,"completion.nextDowned");
         var multiplier=roots[G].DescendantNodes().OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText=="GhostMovementMultiplier"));
-        var onlineBranch=Method(W,"TickGunSoulOnlineRecovery").DescendantNodes().OfType<IfStatementSyntax>().Single(s=>Flat(s.Condition)=="revivalPending" && Flat(s.Statement).Contains("localRecoveryVitals.ClearGunSoulWait();"));
+        // Compile the complete real online dispatch and revival, not a reconstructed revivalPending branch.
+        var flow=(ClassDeclarationSyntax)online.Parent; var port=(StructDeclarationSyntax)revive.Parent;
+        Need(flow.Identifier.ValueText=="GunSoulWorldRecoveryFlow" && flow.Modifiers.ToString()=="internal static" &&
+            flow.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)flow.Parent).Name.ToString()=="EtgMultiplayer" &&
+            port.Identifier.ValueText=="GunSoulWorldRecoveryPort" && ((ClassDeclarationSyntax)port.Parent).Identifier.ValueText==P &&
+            forward.Parent==port.Parent,"wrong flow/port ownership");
+        var flowMembers=flow.Members.Where(m=>m is StructDeclarationSyntax && ((StructDeclarationSyntax)m).Identifier.ValueText=="GunSoulWorldRecoveryBits"
+            || m is MethodDeclarationSyntax && new[]{"GunSoulWorldRecoveryWrite","Acknowledgement","TickOnline"}.Contains(((MethodDeclarationSyntax)m).Identifier.ValueText));
+        OnlineFlow=flow.WithMembers(SyntaxFactory.List(flowMembers)).NormalizeWhitespace().ToFullString();
+        var pm=new List<MemberDeclarationSyntax>();
+        foreach(string name in new[]{"owner","PacketMagic","Revision"})
+            pm.Add(port.Members.OfType<FieldDeclarationSyntax>().Single(f=>f.Declaration.Variables.Any(v=>v.Identifier.ValueText==name)));
+        pm.Add(port.Members.OfType<ConstructorDeclarationSyntax>().Single());
+        foreach(string name in new[]{"State","CanTickOnline","NeedsClientRecovery","RequestAt","WorldReady","Results","HistoryApplied"})
+            pm.Add(port.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText==name));
+        foreach(string name in new[]{"Protect","IsOwnResult","RevivePlayer"})
+            pm.Add(port.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText==name));
+        string portSource=port.AddModifiers(SyntaxFactory.Token(SyntaxKind.PartialKeyword)).WithMembers(SyntaxFactory.List(pm)).NormalizeWhitespace().ToFullString();
         var chosen=Branch(Method(X,"FinishGunSoulReset"),"gunSoulReset.frame.selected==(plugin.IsClient?plugin.mySlot:0)");
         var hero=(BlockSyntax)Method(H,"RunHeroSacrifice").DescendantNodes().OfType<ExpressionStatementSyntax>().Single(s=>Flat(s)=="heroSacrificeFlow.MarkFinished();").Parent;
         var snapshot=Method(Q,"CaptureClientRecoveryCompletion").DescendantNodes().OfType<AssignmentExpressionSyntax>().Single(s=>Flat(s.Left)=="sendTimer" && Flat(s.Right)=="vitalsSendTimer");
@@ -194,7 +217,7 @@ public static class W1802Audit
             "\nvoid Down(PlayerController player,bool recordDeath){"+Pick(Method(L,"ApplyLocalDowning").Body,"if(localDowned||","SetLocalDowned(true);","if(recordDeath)localVitals.deaths++;","localVitals.sequence++;",quick,"if(recordDeath)player.DeathsThisRun++;","ApplyCoopDowningNative(")+"}"+
             "\nvoid RestoreAfterLookup(PlayerController player){"+Pick(Method(L,"RestoreCoopPlayer").Body,done,"if(player==null)return;","SetLocalDowned(false);","localVitals.sequence++;",quick)+"}"+
             "\nvoid Hero(){"+Pick(hero,"heroSacrificeFlow.MarkFinished();","localVitals.sequence++;",quick)+"}"+
-            "\nvoid Online(bool revivalPending){object saved=null,position=null;uint sequence=0,applied;if("+onlineBranch.Condition+"){"+Pick((BlockSyntax)onlineBranch.Statement,"if(!PrepareGunSoulRecoveryRevival(",done,"localVitals.sequence++;",quick,"BeginLocalRecovery();")+"}}"+
+            "\n"+forward+"\n"+portSource+
             "\nvoid FinishSelected(){var plugin=this;if("+chosen.Condition+"){"+Pick((BlockSyntax)chosen.Statement,"plugin."+done,"plugin.RestoreCoopPlayer(false);")+"}}"+
             "\nvoid ResetGun(){var plugin=this;"+Pick(Method(X,"ClearGunSoulReset").Body,"gunSoulReset=null;","plugin."+done,"plugin.bonfireRecovery.ForgetObservation();")+"}"+
             "\nfloat SnapshotTimer(){return "+snapshot.Right+";} bool SnapshotCurrent(Completion completion){return "+same+";}";
@@ -209,14 +232,24 @@ $neg = [W1802Audit]::NegativeControls()
 $projection = [W1802Audit]::Project()
 $fixture = @'
 using System;
+using System.Collections.Generic;
+using EtgMultiplayer;
 using EtgMultiplayerPlugin = W1802Spec;
+using GunSoulWorldRecoveryPort = W1802Spec.GunSoulWorldRecoveryPort;
+using PlayerController = W1802Spec.PlayerController;
+using GameManager = W1802Spec.GameManager;
+internal static class Time { internal static float unscaledTime; }
+internal static class GunSoulResetWire {
+    internal const byte AckMessage = 0xF1;
+    internal sealed class Frame { public int cellX,cellY,deaths; public uint sequence; public Guid participant; }
+}
 public sealed class W1802Spec
 {
-    public sealed class HealthHaver {public float current,Armor;public bool IsDead;public float GetCurrentHealth(){return current;}}
-    sealed class PlayerStats {}
-    sealed class PlayerController {public HealthHaver healthHaver=new HealthHaver();public PlayerStats stats=new PlayerStats();public float sampled;public int calls,DeathsThisRun;}
+    public sealed class HealthHaver {public float current,Armor,CursedMaximum;public bool IsDead;public float GetCurrentHealth(){return current;} public float GetMaxHealth(){return current;}}
+    internal sealed class PlayerStats {}
+    internal sealed class PlayerController {public HealthHaver healthHaver=new HealthHaver();public PlayerStats stats=new PlayerStats();public float sampled;public int calls,DeathsThisRun; public bool IsDarkSoulsHollow,IsFalling; public int GetInstanceID(){return 7;}}
     sealed class PlayerDamageObservation {public float health,armor;}
-    sealed class Vitals {public int deaths;public uint sequence;public double damageTaken,armorLost;}
+    sealed class Vitals {public int deaths;public uint sequence;public double damageTaken,armorLost;public float health,maximum,armor;public byte flags;}
     static class Mathf {public static float Max(float a,float b){return Math.Max(a,b);}}
     sealed class Frame {public int selected;}
     sealed class Plan {public Frame frame=new Frame();}
@@ -228,9 +261,35 @@ public sealed class W1802Spec
     void SetLocalDowned(bool value){localDowned=value;}
     void ApplyCoopDowningNative(PlayerController p,object validate){seqAtDown=localVitals.sequence;countdownAtDown=vitalsSendTimer;}
     void BeginLocalRecovery(){began++;seqAtBegin=localVitals.sequence;countdownAtBegin=vitalsSendTimer;}
-    bool PrepareGunSoulRecoveryRevival(object saved,int deaths,int floor,uint seq,object position,out uint applied){applied=seq;waitAtPrepare=localGunSoulWaiting;return prepareRevive;}
+    // Native/world collaborators only; the owner, TickOnline and RevivePlayer are production source.
+    const uint Magic=0x4D475445; const byte ProtocolRevision=255;
+    sealed class GunSoulRecovery { public bool waiting,hollow; public int pendingCursedMaximum; public float cursedMaximum; public uint personalSequence; }
+    sealed class GunSoulWorldRecoveryState { public GunSoulRecovery gunSoulOnlineRevival; public bool gunSoulOnlineRevivalFailed; public uint PersonalSequence,HistoryApplied; public float gunSoulWorldRequestAt=1f; }
+    sealed class Revival { public bool failed; } Revival gunSoulRecoveryRevival;
+    readonly GunSoulWorldRecoveryState gunSoulWorldState=new GunSoulWorldRecoveryState(),gunSoulWorldProgress=new GunSoulWorldRecoveryState();
+    readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults=new List<GunSoulResetWire.Frame>();
+    bool gunSoulWorldRecovering=true,gunSoulWorldRecoveryReady=true,clientRecoveryRequired,clientHostResumeRequired;
+    readonly Guid participantId=Guid.NewGuid(); int localGunSoulCursedMaximum,coopProtectedPlayerId,prepareCalls,commits,marks;
+    PlayerController coopProtectedPlayer; bool coopSavedPreventDamage;
+    struct Vector3 { public Vector3(float x,float y,float z){} }
+    void ProtectForRecovery(){} void ReleaseGhostCorpse(int slot){}
+    internal partial struct GunSoulWorldRecoveryPort {
+        internal void TickOnlineWorld(){} internal bool AcceptsResult(GunSoulResetWire.Frame f){return true;}
+        internal void MovePlayer(PlayerController p,GunSoulResetWire.Frame f){throw new Exception("unexpected remote result");}
+        internal void CommitResult(GunSoulResetWire.Frame f){owner.commits++;} internal void MarkResultApplied(){owner.marks++;}
+        internal void Send(byte[] packet){throw new Exception("unexpected ACK before request deadline");}
+    }
+    void Online(bool ownResult){
+        IsClient=true;sessionStarted=true;gunSoulRecoveryResults.Clear();
+        if(ownResult)gunSoulRecoveryResults.Add(new GunSoulResetWire.Frame{sequence=1,participant=participantId,deaths=localVitals.deaths});
+        TickGunSoulOnlineRecovery();
+    }
+    bool PrepareGunSoulRecoveryRevival(GunSoulRecovery saved,int deaths,int floor,uint seq,Vector3 position,out uint applied){
+        ++prepareCalls;applied=seq;waitAtPrepare=localGunSoulWaiting;return prepareRevive;
+    }
     void RestoreCoopPlayer(bool heal){restores++;waitAtRestore=localGunSoulWaiting;}
-    sealed class GameManager {
+    internal sealed class GameManager {
+        internal bool IsLoadingLevel;
         public static GameManager Instance=new GameManager();
         public static bool HasInstance {get{return Instance!=null;}}
         public PlayerController PrimaryPlayer;
@@ -245,11 +304,12 @@ public sealed class W1802Spec
         readonly W1802Spec p; public Observer(W1802Spec owner){p=owner;}
         public void ClearDownAnchor(){p.speedAtAnchorClear=p.localGhostSpeed;}
         public void ForgetObservation(){p.resetAtForget=p.gunSoulReset==null && !p.localGunSoulWaiting;}
+        public void ClearIdentity(){} public void RevokeEligibility(){} public void InheritCoopProtection(bool value){} public void ClearLocalWait(){}
         public void MarkFinished(){p.seqAtHero=p.localVitals.sequence;p.countdownAtHero=p.vitalsSendTimer;}
         public byte ApplyLocalVitals(byte flags){p.waitAtClone=p.localGunSoulWaiting;return p.clone && (flags&1)!=0?(byte)(flags|4):flags;}
     }
-    readonly Observer coopLifeReplication,teamCloneWaitSlot,heroSacrificeFlow,bonfireRecovery;
-    public W1802Spec(){coopLifeReplication=teamCloneWaitSlot=heroSacrificeFlow=bonfireRecovery=new Observer(this);}
+    readonly Observer coopLifeReplication,teamCloneWaitSlot,heroSacrificeFlow,bonfireRecovery,clientRecoveryProgress,coopProtection;
+    public W1802Spec(){coopLifeReplication=teamCloneWaitSlot=heroSacrificeFlow=bonfireRecovery=clientRecoveryProgress=coopProtection=new Observer(this);}
     bool OwnsCoopPlayerDeath(PlayerController p){return owns && p!=null;}
     static float ComputeLocalGhostSpeed(PlayerController p){p.calls++;return p.sampled;} // native movement sampler boundary
     bool clone,waitAtClone,failWorld,failPacket;
@@ -345,9 +405,13 @@ public sealed class W1802Spec
         Check(!e.localGunSoulWaiting && e.localDowned && e.vitalsSendTimer==.2f && e.localVitals.sequence==2,"missing player clears wait not timer");
         ecore.TryBeginGunSoulWait();e.RestoreAfterLookup(p);Check(!e.localGunSoulWaiting && !e.localDowned && e.vitalsSendTimer==0f && e.localVitals.sequence==3,"revival quick report");
         e.Tick(0);e.Hero();Check(e.seqAtHero==3 && e.countdownAtHero==.2f && e.localVitals.sequence==4 && e.vitalsSendTimer==0f,"hero finish before sequence and timer");
-        e.Tick(0);ecore.TryBeginGunSoulWait();e.Online(false);e.Online(true);
+        e.Tick(0);ecore.TryBeginGunSoulWait();e.Online(false);
+        Check(e.prepareCalls==0 && e.marks==1 && e.commits==0 && e.localGunSoulWaiting,"absent result skips revival");
+        e.Online(true);
+        Check(e.prepareCalls==1 && e.marks==1 && e.commits==0 && e.gunSoulWorldState.gunSoulOnlineRevival!=null,"failed prepare leaves receipt and pending revival");
         Check(e.waitAtPrepare && e.localGunSoulWaiting && e.began==0 && e.vitalsSendTimer==.2f,"no online result or prepare failure");
         e.prepareRevive=true;e.Online(true);Check(e.waitAtPrepare && !e.localGunSoulWaiting && e.began==1 && e.seqAtBegin==5 && e.countdownAtBegin==0f,"prepared revival clears wait then reports before begin");
+        Check(e.prepareCalls==2 && e.marks==2 && e.commits==1 && e.gunSoulWorldState.gunSoulOnlineRevival==null,"successful retry publishes one result");
         e.gunSoulReset=new Plan();e.IsClient=true;ecore.TryBeginGunSoulWait();e.FinishSelected();
         Check(e.restores==0 && e.localGunSoulWaiting,"other slot remains waiting");
         e.gunSoulReset.frame.selected=e.mySlot;e.FinishSelected();Check(e.restores==1 && !e.waitAtRestore && !e.localGunSoulWaiting,"selected clears before restore");
@@ -356,6 +420,7 @@ public sealed class W1802Spec
     }
 }
 '@
+$fixture += [Environment]::NewLine + 'namespace EtgMultiplayer {' + [W1802Audit]::OnlineFlow + '}'
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0219,0649,0414'
 $n = [W1802Spec]::Run()
 Write-Output "PASS #2800 T3-P2-W18-02 | src=$($files.Count) privateFields=3 externalWrites=0 ref/out=0 mutableEscapes=0 externalGunSoulReads=3 | callerRules=$([W1802Audit]::Rules) negatives=$neg runtime=$n | C#5 in-memory"

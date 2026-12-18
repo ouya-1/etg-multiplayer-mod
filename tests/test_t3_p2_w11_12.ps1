@@ -21,8 +21,9 @@ public static class TeleporterW1112Audit
     const string Core="TeleporterPrototypeResultLatchCore", Field="pendingTeleporterResult", Owner="teleporterResultLatch";
     const string Tele="EtgMultiplayerTeleporterPrototype.cs", Active="EtgMultiplayerActiveEffects.cs";
     const string Auth="EtgMultiplayerActiveEffectAuthority.cs", World="EtgMultiplayerActiveEffectWorld.cs";
+    const string Host="EtgMultiplayerItemSustainedTxns.cs", Port="AuthorityPendingTeleporterResult";
     static readonly string[] Commands={"ClearDestination","SelectNextFloor","SelectEye","SelectSecretFloor","MarkHalfCooldown","SelectRoom"};
-    public static int Reads, AuthorityReads, WorldReads, CommandCalls, Controls;
+    public static int Reads, AuthorityReads, BridgeReads, WorldReads, CommandCalls, Controls;
     static void Require(bool ok,string message){if(!ok)throw new Exception(message);}
     static string Flat(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
     static SyntaxNode Parse(string s,string f){
@@ -57,12 +58,24 @@ public static class TeleporterW1112Audit
     }
     static string Violation(IdentifierNameSyntax id,string file,bool count){
         string name=id.Identifier.ValueText;
-        if(name!=Field && name!=Owner)return null;
+        if(name!=Field && name!=Owner && name!=Port)return null;
         var expr=Whole(id);
+        if(name==Port){
+            string op=Mutation(expr);
+            if(op!=null)return "authority view "+op;
+            var m=id.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+            if(file!=Auth || Flat(expr)!="host."+Port || m==null || ((ClassDeclarationSyntax)m.Parent).Identifier.ValueText!="ActiveItemAuthorityFlow" ||
+                !m.Modifiers.Any(SyntaxKind.StaticKeyword) || !m.ParameterList.Parameters.Any(p=>Flat(p)=="EtgMultiplayerPluginhost"))return "authority receiver";
+            if(count){Reads++;AuthorityReads++;}
+            return null;
+        }
         if(name==Field){
             string op=Mutation(expr);
             if(op!=null && (!InCore(id)||op!="write"))return "field "+op;
-            if(count && !InCore(id)){Reads++;if(file==Auth)AuthorityReads++;if(file==World)WorldReads++;}
+            if(count && !InCore(id)){
+                if(file==Host)BridgeReads++;
+                else {Reads++;if(file==World)WorldReads++;}
+            }
             return null;
         }
         var access=expr.Parent as MemberAccessExpressionSyntax;
@@ -91,7 +104,7 @@ public static class TeleporterW1112Audit
             string file=Path.GetFileName(f);
             var root=Parse(File.ReadAllText(f),f);
             foreach(var disabled in root.DescendantTrivia().Where(t=>t.IsKind(SyntaxKind.DisabledTextTrivia))){
-                var s=disabled.ToString();Require(!s.Contains(Field)&&!s.Contains(Owner),"conditional target requires audit: "+f);
+                var s=disabled.ToString();Require(!s.Contains(Field)&&!s.Contains(Owner)&&!s.Contains(Port),"conditional target requires audit: "+f);
             }
             foreach(var id in root.DescendantNodes().OfType<IdentifierNameSyntax>()){
                 string bad=Violation(id,file,true);
@@ -101,6 +114,13 @@ public static class TeleporterW1112Audit
                 foreach(var v in field.Declaration.Variables){
                     string n=v.Identifier.ValueText;
                     if(n==Field){raw++;Require(InCore(field)&&Flat(field)=="privatebyte"+Field+";","not private implicit-zero storage: "+f);}
+                    Require(n!=Port,"authority bridge must be a getter, not storage: "+f);
+                    if(file==Host && (n=="TeleporterDestinationMask" || n=="TeleporterRoom")){
+                        var c=(ClassDeclarationSyntax)field.Parent;
+                        Require(c.Identifier.ValueText=="AuthorityValues" && ((ClassDeclarationSyntax)c.Parent).Identifier.ValueText=="EtgMultiplayerPlugin" &&
+                            Flat(field)=="internalconstbyte"+n+"=EtgMultiplayerPlugin."+n+";","authority constant forwarding: "+n);
+                        parts.Add(n,field.ToString());
+                    }
                     if(n==Owner){
                         Require(file==Tele && Flat(field)=="privatereadonly"+Core+Owner+"=new"+Core+"();","holder lifetime");
                         parts.Add("owner",field.ToString());
@@ -125,6 +145,11 @@ public static class TeleporterW1112Audit
                     Flat(p)=="privatebyte"+Field+"{get{return"+Owner+".Result;}}","missing read-only plugin facade");
                 parts.Add("facade",p.ToString());
             }
+            foreach(var p in root.DescendantNodes().OfType<PropertyDeclarationSyntax>().Where(n=>n.Identifier.ValueText==Port)){
+                Require(file==Host && ((ClassDeclarationSyntax)p.Parent).Identifier.ValueText=="EtgMultiplayerPlugin" &&
+                    Flat(p)=="internalbyte"+Port+"{get{return"+Field+";}}","authority bridge must read this plugin's facade");
+                parts.Add("bridge",p.ToString());
+            }
             if(file==Tele || file==Active){
                 foreach(var m in root.DescendantNodes().OfType<MethodDeclarationSyntax>()){
                     if(file==Tele && m.Identifier.ValueText=="PickTeleporterDestination"){
@@ -140,14 +165,18 @@ public static class TeleporterW1112Audit
                 }
             }
             if(file==Auth){
+                Require(root.DescendantNodes().OfType<UsingDirectiveSyntax>().Count(u=>Flat(u)=="usingV=EtgMultiplayer.EtgMultiplayerPlugin.AuthorityValues;")==1,"authority values alias");
                 var ss=root.DescendantNodes().OfType<ExpressionStatementSyntax>().Where(s=>
-                    s.DescendantNodes().OfType<IdentifierNameSyntax>().Any(id=>id.Identifier.ValueText==Field)).ToArray();
-                Require(ss.Length==2 && Flat(ss[0])=="answer.packet[27]="+Field+";" &&
-                    Flat(ss[1])=="answer.escapeWorldPending=("+Field+"&TeleporterDestinationMask)==TeleporterRoom;","authority result consumers");
-                parts.Add("encode","void Encode(Answer answer){\n"+String.Join("\n",ss.Select(s=>s.ToString()))+"\n}");
+                    s.DescendantNodes().OfType<IdentifierNameSyntax>().Any(id=>id.Identifier.ValueText==Port)).ToArray();
+                Require(ss.Length==2 && Flat(ss[0])=="answer.packet[27]=host."+Port+";" &&
+                    Flat(ss[1])=="answer.escapeWorldPending=(host."+Port+"&V.TeleporterDestinationMask)==V.TeleporterRoom;","authority result consumers");
+                var dest=root.DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Single(s=>
+                    s.DescendantNodes().OfType<IdentifierNameSyntax>().Any(id=>id.Identifier.ValueText==Port));
+                Require(Flat(dest)=="bytedestination=(byte)(host."+Port+"&V.TeleporterDestinationMask);","authority destination read");
+                parts.Add("encode","static void Encode(EtgMultiplayerPlugin host, Answer answer){\n"+String.Join("\n",ss.Select(s=>s.ToString()))+"\n}");
             }
         }
-        Require(raw==1 && AuthorityReads==3 && WorldReads==1 && CommandCalls==9,"ownership/call sites");
+        Require(raw==1 && Reads==4 && AuthorityReads==3 && BridgeReads==1 && WorldReads==1 && CommandCalls==9,"ownership/call sites");
         Negative("this.pendingTeleporterResult=3;","field write");
         Negative("other.pendingTeleporterResult|=8;","field write");
         Negative("++pendingTeleporterResult;","field write");
@@ -158,7 +187,11 @@ public static class TeleporterW1112Audit
         Negative("Use(ref this.teleporterResultLatch.Result);","view ref");
         Negative("var alias=teleporterResultLatch;","holder escape");
         Negative("this.teleporterResultLatch.SelectRoom();","command site");
-        return String.Join("\n",constants.Concat(new[]{"size","core","owner","facade","pick","clear","encode"}.Select(k=>parts[k])));
+        Negative("host.AuthorityPendingTeleporterResult=3;","authority view write");
+        Negative("Use(ref host.AuthorityPendingTeleporterResult);","authority view ref");
+        Negative("Use(other.AuthorityPendingTeleporterResult);","authority receiver");
+        parts.Add("values","internal static class AuthorityValues {\n"+parts["TeleporterDestinationMask"]+"\n"+parts["TeleporterRoom"]+"\n}");
+        return String.Join("\n",constants.Concat(new[]{"size","core","owner","facade","bridge","values","pick","clear","encode"}.Select(k=>parts[k])));
     }
 }
 '@
@@ -167,6 +200,7 @@ $harness = @'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using V = TeleporterW1112.EtgMultiplayerPlugin.AuthorityValues;
 namespace UnityEngine { public static class Random { public static float value; } }
 namespace TeleporterW1112 {
 public static class ShuffleDouble { public static List<T> Shuffle<T>(this List<T> rooms){return rooms;} }
@@ -206,7 +240,7 @@ public class EtgMultiplayerPlugin {
         GameManager.Instance.Dungeon.tileIndices.tilesetId=tiles;UnityEngine.Random.value=chance;
         Check(Object.ReferenceEquals(PickTeleporterDestination(item,from,flags),expected),why+": room");
         Check(pendingTeleporterResult==value,why+": expected "+value+" got "+pendingTeleporterResult);
-        var answer=new Answer();Encode(answer);
+        var answer=new Answer();Encode(this,answer);
         Check(answer.packet.Length==28 && answer.packet[27]==value && answer.escapeWorldPending==((value&7)==0),why+": announced byte");cases++;
     }
     public static int Run(){
@@ -256,4 +290,4 @@ public class EtgMultiplayerPlugin {
 '@
 Add-Type -CompilerOptions $opts -TypeDefinition $harness
 $checks = [TeleporterW1112.EtgMultiplayerPlugin]::Run()
-Write-Output ('PASS T3-P2-W11-12: src={0}, external writes/ref/out=0/0/0, mutable escapes=0, read sites={1} (Authority={2}, World={3}), command sites={4}, negatives={5}, C#5 in-memory checks={6}, destination cases={7}, bit inputs=256 x 2' -f $files.Count,[TeleporterW1112Audit]::Reads,[TeleporterW1112Audit]::AuthorityReads,[TeleporterW1112Audit]::WorldReads,[TeleporterW1112Audit]::CommandCalls,[TeleporterW1112Audit]::Controls,$checks,[TeleporterW1112.EtgMultiplayerPlugin]::Cases)
+Write-Output ('PASS T3-P2-W11-12: src={0}, external writes/ref/out=0/0/0, mutable escapes=0, read sites={1} (Authority={2}, World={3}, forwarding getter={8}), command sites={4}, negatives={5}, C#5 in-memory checks={6}, destination cases={7}, bit inputs=256 x 2' -f $files.Count,[TeleporterW1112Audit]::Reads,[TeleporterW1112Audit]::AuthorityReads,[TeleporterW1112Audit]::WorldReads,[TeleporterW1112Audit]::CommandCalls,[TeleporterW1112Audit]::Controls,$checks,[TeleporterW1112.EtgMultiplayerPlugin]::Cases,[TeleporterW1112Audit]::BridgeReads)

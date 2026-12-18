@@ -31,6 +31,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 public static class RecoveryAudit09 {
     const string Raw = "applyingRecovery", Anchor = "recoveryApplyScope", Core = "RecoveryApplyScopeCore";
     const string Inventory = "Session/EtgMultiplayerRecoveryState.cs", Soul = "Gameplay/Combat/EtgMultiplayerGunSoulRecovery.cs";
+    const string CrestHost = "Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestConversation.cs", CrestPolicy = "Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestOffering.cs";
     static readonly CSharpParseOptions C5 = new CSharpParseOptions(LanguageVersion.CSharp5);
     public static int Files, RawFields, Facades, Anchors, CoreTypes, CoreWrites, CommandSites, OutsideReads;
     public static readonly HashSet<string> ReaderFiles = new HashSet<string>(StringComparer.Ordinal);
@@ -161,26 +162,43 @@ public static class RecoveryAudit09 {
         var tail = m.Body.ReplaceNode(outer, guarded).Statements.SkipWhile(s => !s.DescendantTokens().Any(Tracked));
         return "void Soul(Action work, Action<Exception> fault) " + SyntaxFactory.Block(tail).NormalizeWhitespace();
     }
+    // Only the recovery gate from each real Crest reader is projected. The rest performs native work.
+    static string CrestGuard(ClassDeclarationSyntax host, string name) {
+        var method = Method(host, name);
+        var guard = method.Body.Statements.OfType<IfStatementSyntax>().Single(s => s.Condition.DescendantTokens().Any(t => t.ValueText == Raw));
+        Need(guard.Else == null && guard.Statement is ReturnStatementSyntax, "Crest admission: " + name);
+        var body = new List<StatementSyntax> { guard, SyntaxFactory.ParseStatement("crestPassed = true;") };
+        if (name == "ApplyCrestOffering") body.Add(SyntaxFactory.ParseStatement("return true;"));
+        return method.WithBody(SyntaxFactory.Block(body)).NormalizeWhitespace().ToString();
+    }
     public static string Project(string src) {
-        ClassDeclarationSyntax inv = null, soul = null;
+        ClassDeclarationSyntax inv = null, soul = null, crest = null, policy = null;
         foreach (string path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)) {
             string rel = Path.GetRelativePath(src, path).Replace('\\','/');
             var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(path), C5, rel);
             var err = tree.GetDiagnostics().FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
             Need(err == null, "C#5 syntax: " + err);
             var root = tree.GetRoot(); Files++; Audit(root, rel);
+            if (rel == CrestPolicy) policy = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "CrestOfferingCoordinator");
+            if (rel == CrestHost) crest = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin");
             if (rel == Inventory || rel == Soul) {
                 var plugin = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin");
                 if (rel == Inventory) inv = plugin; else soul = plugin;
             }
         }
         Need(RawFields == 1 && Facades == 1 && Anchors == 1 && CoreTypes == 1 && CoreWrites == 2 && CommandSites == 4, "storage or writer count");
-        foreach (var name in new[]{"Magnificence","Spice","EncounterGuard","CrestOffering","Reconnect"})
+        foreach (var name in new[]{"Magnificence","Spice","EncounterGuard","CrestConversation","Reconnect"})
             Need(ReaderFiles.Contains("EtgMultiplayer" + name), "missing read-only caller: " + name);
         var members = new SyntaxNode[]{inv.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == Core), Field(inv, Anchor),
             inv.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == Raw), Method(inv,"RequireRecovery"),
             Field(inv,"recoveryInventoryQuarantine"), Method(inv,"CheckRecoveryInventoryQuarantine")};
-        return "using System; using System.IO; using System.Collections.Generic; namespace Ticket2769 { public partial class EtgMultiplayerPlugin {\n" +
+        var transaction = policy.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "Transaction");
+        var adapter = crest.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "CrestOfferingTransaction");
+        Need(policy.Parent is NamespaceDeclarationSyntax && policy.Modifiers.ToString() == "internal static" &&
+            adapter.BaseList.Types.Single().Type.ToString() == "CrestOfferingCoordinator.Transaction", "Crest transaction ownership");
+        return "using System; using System.IO; using System.Collections.Generic; namespace Ticket2769 {\n" +
+            policy.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(transaction)).ToString() + "\npublic partial class EtgMultiplayerPlugin {\n" +
+            adapter + "\n" + CrestGuard(crest,"PrepareLocalCrestOffering") + "\n" + CrestGuard(crest,"ApplyCrestOffering") + "\n" +
             String.Join("\n", members.Select(x => x.ToString())) + "\n" + InventoryScope(Method(inv,"ApplyRecoveryInventory")) + "\n" +
             SoulScope(Method(soul,"TickGunSoulRecoveryWorld")) + "\n} }";
     }
@@ -196,7 +214,21 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
-namespace Ticket2769 { public partial class EtgMultiplayerPlugin {
+namespace Ticket2769 { public class CrestOfferingFrame {} public partial class EtgMultiplayerPlugin {
+    class CrestDoorBinding {}
+    class GameManager {
+        internal static bool HasInstance { get { return true; } }
+        internal static readonly GameManager Instance = new GameManager();
+        internal readonly PlayerController PrimaryPlayer = new PlayerController();
+    }
+    bool clientJournalRestoreActive, crestPassed;
+    readonly object currentFloorDescriptor = new object();
+    bool FloorAlreadyStandsHere(object floor) { return floor == currentFloorDescriptor; }
+    void CheckCrestReaders(bool allow) {
+        var tx = new CrestOfferingTransaction();
+        crestPassed = false; PrepareLocalCrestOffering(tx); Check(crestPassed == allow, "Crest prepare recovery gate");
+        crestPassed = false; Check(ApplyCrestOffering(tx) == allow && crestPassed == allow, "Crest apply recovery gate");
+    }
     enum PlayableCharacters { First }
     class PlayerController { public PlayableCharacters characterIdentity; }
     class PickupObject {}
@@ -246,10 +278,12 @@ namespace Ticket2769 { public partial class EtgMultiplayerPlugin {
         Check(c.GetProperties(flags).All(x=>!x.CanWrite) && c.GetMethods(flags).All(x=>!x.IsStatic &&
             (x.ReturnType==typeof(void)||x.ReturnType==typeof(bool)) && x.GetParameters().All(v=>v.ParameterType==typeof(bool))),"no setter, byref or mutable surface");
         Check(a.Phase()==0 && b.Phase()==0,"initially clear");
+        a.CheckCrestReaders(true);
         for(int mode=0;mode<3;mode++) {
             bool cleaned=false; int cleanupPhase=-1;
             Action body=delegate {
                 Check(a.Phase()==511 && !b.applyingRecovery,"inventory guards active on owner");
+                a.CheckCrestReaders(false); b.CheckCrestReaders(true);
                 int validations=a.validated, samples=a.trace.Count;
                 try { a.Recover(FailBody,FailCleanup); throw new Exception("inventory re-entry admitted"); }
                 catch(InvalidDataException e){ Check(e.Message=="Recovery inventory restore is already active.","re-entry reason"); }

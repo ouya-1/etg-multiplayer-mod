@@ -36,15 +36,44 @@ $sections=@($switch.Sections|Where-Object {$_.Labels.Value -and $_.Labels.Value.
 if($sections.Count -ne 1){$sections=@($switch.Sections|Where-Object {($_.Labels|ForEach-Object ToString) -ccontains 'case Port.MsgSuperhotReport:'})}
 if($sections.Count -ne 1){throw 'Expected canonical grouped superhot cases'}
 $actualCases=$sections[0].ToString()
+# Keep the real World entry, including its guards and PacketSlice reads. Isolate one
+# grouped production case and the no-owner default; only the synthetic 0..6 cases
+# record which validator the dispatcher called, as in the other five domains.
+$worldNs=Unit EtgMultiplayerPacketWorld.cs
+$world=Member $worldNs WorldPacketShapePolicy
+$entry=Member $world TryValidate
+$sw=@($entry.Body.Statements | Where-Object {$_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax]})
+if($sw.Count -ne 1){throw 'Expected one world dispatch switch'}
+$sw=$sw[0]
+$floor=@($sw.Sections | Where-Object {($_.Labels | ForEach-Object ToString) -join ',' -ceq 'case Port.MsgFloorReady:,case Port.MsgRoomSeal:'})
+$otherwise=@($sw.Sections | Where-Object {($_.Labels | ForEach-Object ToString) -ccontains 'default:'})
+if($floor.Count -ne 1 -or $otherwise.Count -ne 1){throw 'Missing or ambiguous grouped world cases or default'}
+$probe=[Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseStatement(
+    'switch(opcode){case 0:case 1:case 2:case 3:case 4:case 5:case 6:return EtgMultiplayerPlugin.Route(4,data,offset,length,opcode,entry,out valid);}').Sections[0]
+$cases=[Activator]::CreateInstance($sw.Sections.GetType()).Add($probe).Add($floor[0]).Add($otherwise[0])
+$body=$entry.Body.WithStatements($entry.Body.Statements.Replace($sw,$sw.WithSections($cases)))
+$members=[Activator]::CreateInstance($world.Members.GetType())
+$projectedWorld=$world.WithMembers($members.Add($entry.WithBody($body)))
+$worldSource=$worldNs.WithMembers($members.Add($projectedWorld)).ToString()
 $code=@(
     'using System;'
     $ns.ToString()
+    $worldSource
     'namespace EtgMultiplayer {'
+    (Member (Unit EtgMultiplayerPacketSlice.cs) PacketSlice).ToString()
+    'internal static class PacketInput {'
+    Source EtgMultiplayerPacketInput.cs PacketInput Slice
+    '}'
     'internal static class WireProtocol {'
     Source EtgMultiplayerProtocol.cs WireProtocol @('Magic','Revision','MaxInnerPayload','DatagramBudget','EnvelopeSize','MsgEnemyHitBatch')
     '} public partial class EtgMultiplayerPlugin {'
-    Source EtgMultiplayerPacketWorld.cs EtgMultiplayerPlugin PacketEntry
-    Source EtgMultiplayerMod.cs EtgMultiplayerPlugin @('Magic','PacketSize','IsCompletePacket')
+    Source EtgMultiplayerEnvironmentRequests.cs EtgMultiplayerPlugin @('PacketEntry','PacketWorld')
+    Source EtgMultiplayerMod.cs EtgMultiplayerPlugin @('Magic','PacketSize','IsCompletePacket','MsgRoomSeal')
+    Source EtgMultiplayerFloors.cs EtgMultiplayerPlugin MsgFloorReady
+    'internal static class WorldPacketAccess {'
+    $worldPort=Member (Member (Unit EtgMultiplayerEnvironmentRequests.cs) EtgMultiplayerPlugin) WorldPacketAccess
+    foreach($cn in 'PacketSize','MsgRoomSeal','MsgFloorReady'){(Member $worldPort $cn).ToString()}
+    '}'
     Source EtgMultiplayerIdentity.cs EtgMultiplayerPlugin ProtocolRevision
     Source EtgMultiplayerBosses.cs EtgMultiplayerPlugin BossRecordSize
     Source EtgMultiplayerRooms.cs EtgMultiplayerPlugin RoomRecordSize
@@ -97,6 +126,12 @@ $code=@(
             Put(a,12,BitConverter.GetBytes(v));Put(pad,off,a);bool good=v>=0f&&v<=1f;
             Check(IsCompletePacket(a)==good && IsCompletePacket(pad,off,24)==good && TryValidatePacketShape(pad,off,24,a[4],out valid)&&valid==good,"real player modes");
         }
+        foreach(byte kind in new byte[]{MsgFloorReady,MsgRoomSeal})foreach(int length in new int[]{23,24,25}){
+            byte[] world=new byte[length]; Put(world,0,BitConverter.GetBytes(Magic));world[4]=kind;Put(pad,off,world);
+            bool good=length>=24;
+            Check(IsCompletePacket(world)==good && IsCompletePacket(pad,off,length)==good &&
+                TryValidatePacketShape(pad,off,length,kind,out valid) && valid==good,"world owner, all entry modes");
+        }
         a[4]=6;a[5]=1;
         for(int i=0;i<1024;i++)IsCompletePacket(a);
         long before=GC.GetAllocatedBytesForCurrentThread();int accepted=0;
@@ -106,7 +141,6 @@ $code=@(
     }
 '@
     $domains='PacketPlayer','PacketActors','CombatPacketRules','PacketWorld','PacketEconomy','PacketSession'
-    "internal static class PacketWorld {internal static bool TryValidate(byte[] d,int o,int l,byte op, PacketEntry e,out bool v){return Route(4,d,o,l,op,e,out v);} }"
     '}'
     for($i=0;$i -lt 6;$i++){
         if($i -eq 3){continue}

@@ -75,7 +75,8 @@ function PieceVariable($tree,$name) {
     return $hits[0]
 }
 $ct = Ast ([IO.File]::ReadAllText((Join-Path $root ($dir + 'EtgMultiplayerGunSoulWorldReplayProgressCore.cs'))))
-$wt = Ast ([IO.File]::ReadAllText((Join-Path $root $wf)))
+$ft = Ast ([IO.File]::ReadAllText((Join-Path $root $wf)))
+$wt = Ast ([IO.File]::ReadAllText((Join-Path $root ($dir + 'EtgMultiplayerGunSoulWorld.cs'))))
 $rt = Ast ([IO.File]::ReadAllText((Join-Path $root $rf)))
 $core = Piece $ct $owner ClassDeclarationSyntax
 $recovery = Piece $wt $recoveryOwner ClassDeclarationSyntax
@@ -95,12 +96,49 @@ $transfer = Piece $wt GunSoulWorldTransfer ClassDeclarationSyntax
 $replay = Piece $rt ReplayGunSoulWorldHistory MethodDeclarationSyntax
 $receipt = Piece $wt GunSoulOnlineWorldReceiptCore ClassDeclarationSyntax
 $parts = @($core.ToString(),$transfer.ToString(),$recovery.ToString(),$receipt.ToString())
+$flow = Piece $ft GunSoulWorldRecoveryFlow ClassDeclarationSyntax
+$port = Piece $wt GunSoulWorldRecoveryPort StructDeclarationSyntax
+Check ($flow.Parent.GetType().Name -ceq 'NamespaceDeclarationSyntax' -and $flow.Parent.Name.ToString() -ceq 'EtgMultiplayer' -and $flow.Modifiers.ToString() -ceq 'internal static') 'standalone recovery flow'
+Check ($port.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and $port.Modifiers.ToString() -ceq 'internal') 'host value-type recovery port'
+
+# Project the exact production members on the receive/request/replay route. Unrelated
+# host-side retirement and native player handling are not needed by this offline fixture.
+function TypeSlice($type,[string[]]$names,$overloads=@{}) {
+    $members = foreach ($name in $names) {
+        $hits = @($type.Members | Where-Object {
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                return @($_.Declaration.Variables | ForEach-Object { $_.Identifier.ValueText }) -ccontains $name
+            }
+            $_.Identifier.ValueText -ceq $name
+        })
+        $count = if ($overloads.ContainsKey($name)) { $overloads[$name] } else { 1 }
+        Check ($hits.Count -eq $count) "projection $($type.Identifier).$name ($($hits.Count))"
+        foreach ($hit in $hits) { $hit.ToString() }
+    }
+    $header=$type.ToString().Substring(0,$type.OpenBraceToken.Span.End-$type.SpanStart)
+    return $header + [Environment]::NewLine + ($members -join [Environment]::NewLine) + [Environment]::NewLine + '}'
+}
+$aliases = foreach ($name in 'GunSoulWorldRecoveryPort','GunSoulWorldTransfer') {
+    $alias=@($flow.Parent.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq $name })
+    Check ($alias.Count -eq 1 -and $alias[0].Name.ToString() -ceq ('EtgMultiplayer.EtgMultiplayerPlugin.'+$name)) "flow alias $name"
+    $alias[0].ToString()
+}
+$flowSource=TypeSlice $flow @('GunSoulWorldRecoveryBits','GunSoulWorldRecoveryWrite','Acknowledgement','ReceiveFrame','RequestHistory','AdvanceReplay') @{GunSoulWorldRecoveryWrite=2}
+$portSource=TypeSlice $port @('owner','GunSoulWorldRecoveryPort','State','PacketMagic','Revision','End','RequestAt','Pending','CompletedSequence','AppliedTopology','NeedsClientRecovery','PlanApplied','Send','RoomsReady','StartReplay','StartRoutine','StopRoutine')
+$routes=foreach ($name in 'ReceiveGunSoulWorldFrame','TickGunSoulWorldRecovery','CompleteGunSoulWorldRecovery','ClearGunSoulWorldRecovery') {
+    (Piece $wt $name MethodDeclarationSyntax).ToString()
+}
+# The observer instruments disposal only; the replay target/arguments come from the actual host route.
+$replayRoute=Piece $wt ReplayGunSoulWorldHistory MethodDeclarationSyntax
+Check ($replayRoute.Body.Statements.Count -eq 1 -and ($replayRoute.Body.Statements[0].DescendantTokens().Text -join '') -ceq 'returngunSoulResetOwnership.ReplayGunSoulWorldHistory(this,transfer,history);') 'replay forwarding'
+$replayCall=$replayRoute.Body.Statements[0].Expression.ToString()
 # Verify the sequence of otherwise unobservable zeroing operations (the chained assignments run right to left).
 function Ordered($node,[string[]]$tokens) {
     $s=$node.ToString();$last=-1
     foreach($token in $tokens) { $now=$s.IndexOf($token,$last+1,[StringComparison]::Ordinal); Check ($now -gt $last) "order $token";$last=$now }
 }
-Ordered (Piece $recovery ClearRecovery MethodDeclarationSyntax) @('StopCoroutine(','.Dispose();','gunSoulWorldRecoveryRoutine = null;','ApplyGunSoulWorldRetirement(','gunSoulWorldHistory.Clear();','gunSoulWorldPending.Clear();','gunSoulWorldAppliedPlans.Clear();','gunSoulWorldReceipts.Clear();','gunSoulRecoveryResults.Clear();','progress.ClearSequences();','gunSoulWorldObjectSequence = 0;','gunSoulOnlineRevival = null;','gunSoulOnlineRevivalFailed = false;','CompleteRecovery(plugin);')
+Ordered (Piece $recovery ClearRecovery MethodDeclarationSyntax) @('new GunSoulWorldRecoveryPort(plugin).StopRoutine(gunSoulWorldRecoveryRoutine);','.Dispose();','gunSoulWorldRecoveryRoutine = null;','ApplyGunSoulWorldRetirement(','gunSoulWorldHistory.Clear();','gunSoulWorldPending.Clear();','gunSoulWorldAppliedPlans.Clear();','gunSoulWorldReceipts.Clear();','gunSoulRecoveryResults.Clear();','progress.ClearSequences();','gunSoulWorldObjectSequence = 0;','gunSoulOnlineRevival = null;','gunSoulOnlineRevivalFailed = false;','CompleteRecovery(plugin);')
+Check (((Piece $port StopRoutine MethodDeclarationSyntax).Body.DescendantTokens().Text -join '') -ceq '{owner.StopCoroutine(routine);}') 'port forwards stop to native coroutine'
 Ordered (Piece $core ClearSequences MethodDeclarationSyntax) @('gunSoulWorldHistoryApplied = gunSoulPersonalSequence = 0;')
 Ordered (Piece $recovery CompleteRecovery MethodDeclarationSyntax) @('progress.CompleteRecovery();','plugin.gunSoulOnlineReceipt.CompleteRecovery();','gunSoulOnlineRevivalFailed = false;','gunSoulWorldPendingLive = null;','gunSoulWorldEnd = null;','gunSoulOnlineRevival = null;')
 Ordered (Piece $core CompleteRecovery MethodDeclarationSyntax) @('gunSoulWorldRecovering = false;','gunSoulWorldRecoveryReady = false;')
@@ -111,10 +149,12 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
-namespace T3W801 {
+namespace EtgMultiplayer {
+__ALIASES__
 public class GameManager { public static bool HasInstance=true; public static GameManager Instance=new GameManager(); public object Dungeon=new object(); public bool IsLoadingLevel; }
 public static class Time { public static float unscaledTime; }
 __CORE__
+__FLOW__
 internal static class GunSoulResetWire {
     public const byte Live=0, History=1, Retirements=2, HistoryEnd=3, AckMessage=248;
     public class Frame { public uint sequence,history,topologyCut; public Guid participant; public byte phase,mode,members,parts,part; public int deaths; public List<Step> steps=new List<Step>(); }
@@ -124,6 +164,8 @@ public class EtgMultiplayerPlugin {
 __TRANSFER__
 __RECOVERY__
 __RECEIPT__
+__PORT__
+__ROUTES__
 private class GunSoulWorldObject { }
 private class GunSoulRecovery { }
 private class ResetOwner {
@@ -146,7 +188,6 @@ private bool IsClient=true,sessionStarted=true,clientRecoveryRequired=true,clien
 private uint drillRoomAppliedSequence,handled; private int mySlot=1,manualPeer=1,started;
 private const uint Magic=0x4d475445; private const byte ProtocolRevision=255;
 private readonly List<byte[]> packets=new List<byte[]>(); private readonly List<string> trace=new List<string>();
-private static void GunSoulWorldRecoveryWrite(byte[] b,int offset,uint value){ Array.Copy(BitConverter.GetBytes(value),0,b,offset,4); }
 private void SendWorldPacket(byte[] b,int peer){packets.Add(b);}
 private bool GunSoulWorldRoomsReady(GunSoulResetWire.Frame frame,List<GunSoulResetWire.Step> steps){return rooms;}
 private bool GunSoulLivePlayerReady(){return livePlayer;}
@@ -160,18 +201,18 @@ private class Observed : IEnumerator,IDisposable {
     public object Current {get{return inner.Current;}} public bool MoveNext(){return inner.MoveNext();}public void Reset(){inner.Reset();}
     public void Dispose(){p.CheckClearStage("dispose",true);((IDisposable)inner).Dispose();}
 }
-private IEnumerator ReplayGunSoulWorldHistory(GunSoulWorldTransfer t,bool history){return new Observed(this,gunSoulResetOwnership.ReplayGunSoulWorldHistory(this,t,history));}
+private IEnumerator ReplayGunSoulWorldHistory(GunSoulWorldTransfer transfer,bool history){return new Observed(this,__REPLAY_CALL__);}
 private void StartCoroutine(IEnumerator r){Verify(r==Routine && r!=null,"assigned before Start");started++;}
 private void StopCoroutine(IEnumerator r){Verify(r==Routine,"Stop identity");CheckClearStage("stop",true);}
 private void ApplyGunSoulWorldRetirement(GunSoulResetWire.Step step){CheckClearStage("retire",false);gunSoulWorldState.gunSoulWorldObjects.Remove(step.objectId);}
 private void CheckClearStage(string s,bool routinePresent){Verify((Routine!=null)==routinePresent && gunSoulWorldProgress.HistoryApplied==2 && gunSoulWorldProgress.PersonalSequence==17 && gunSoulWorldProgress.Recovering && Pending!=null && gunSoulWorldState.gunSoulWorldHistory.Count==1 && gunSoulWorldReceipts.Count==1,s+" sees pre-clear state");trace.Add(s);}
 private GunSoulResetWire.Frame Receive(byte mode,uint h,uint seq,byte phase,uint cut,Guid who,byte part,byte parts){
     var f=new GunSoulResetWire.Frame{mode=mode, history=h, sequence=seq, phase=phase, topologyCut=cut, participant=who, part=part, parts=parts,members=1};
-    gunSoulWorldProgress.ReceiveFrame(this,f);return f;
+    ReceiveGunSoulWorldFrame(f);return f;
 }
 private void End(uint h,uint seq,byte phase,uint top,Guid who){Receive(GunSoulResetWire.HistoryEnd,h,seq,phase,top,who,0,1);}
 private void Hist(uint h,uint seq,byte part,byte parts){Receive(GunSoulResetWire.History,h,seq,3,0,Guid.Empty,part,parts);}
-private void Tick(bool personal,bool topology){gunSoulWorldProgress.TickRecovery(this,personal,topology);}
+private void Tick(bool personal,bool topology){TickGunSoulWorldRecovery(personal,topology);}
 private void RunRoutine(){IEnumerator r=Routine;Verify(r!=null && r.MoveNext() && r==Routine,"first replay yield");Verify(!r.MoveNext() && Routine==null,"replay completion");}
 private static int checks;
 private static void Verify(bool ok,string name){if(!ok)throw new Exception(name);checks++;}
@@ -182,6 +223,7 @@ public static int Run(){
     Verify(c.BeginClientRecovery(true)&&c.Recovering&&!c.Ready,"client begin");p.Tick(true,true);Verify(!c.Ready,"missing end");
     p.End(0,0,3,0,Guid.Empty);Time.unscaledTime=1;p.Tick(true,true);Verify(c.Ready,"empty finished cut");
     Verify(p.packets.Count==3 && p.packets[2].Length==12 && p.packets[2][5]==2 && p.packets[2][6]==128 && BitConverter.ToUInt32(p.packets[2],8)==0,"history acknowledgment");
+    Verify(BitConverter.ToUInt32(p.packets[2],0)==Magic && p.packets[2][4]==GunSoulResetWire.AckMessage && p.packets[2][7]==ProtocolRevision,"recovery flow ACK header");
     Verify(!c.BeginClientRecovery(true)&&c.Ready,"repeat begin is no-op");
     p.End(2,12,3,5,Guid.Empty);p.Hist(2,12,0,1);p.drillRoomAppliedSequence=5;p.Tick(true,true);Verify(!c.Ready&&p.started==0,"history cannot skip #1");
     p.Hist(1,11,0,2);p.Hist(1,11,0,2);Time.unscaledTime=2;p.Tick(true,true);byte[] request=p.packets[p.packets.Count-1];
@@ -207,7 +249,7 @@ public static int Run(){
     var duplicate=p.Receive(GunSoulResetWire.HistoryEnd,2,14,3,6,id,0,1);
     Verify(object.ReferenceEquals(p.gunSoulWorldState.gunSoulWorldEnd,duplicate)&&!object.ReferenceEquals(duplicate,last)&&c.Ready,"exact tied end replaces inclusively");
     c.CommitPersonalRevival(20);c.RestorePersonalSequence(17);Verify(c.PersonalSequence==17&&q.Defaults(),"sequences isolated");
-    c.CompleteRecovery(p);Verify(!c.Recovering&&!c.Ready&&p.Pending==null&&c.PersonalSequence==17&&c.HistoryApplied==2,"completion retains cursors");
+    p.CompleteGunSoulWorldRecovery();Verify(!c.Recovering&&!c.Ready&&p.Pending==null&&c.PersonalSequence==17&&c.HistoryApplied==2,"completion retains cursors");
     p.Receive(GunSoulResetWire.Live,0,18,1,0,id,0,1);p.Receive(GunSoulResetWire.Live,0,17,1,0,id,0,1);
     p.livePlayer=false;c.ResumePendingLive(p);Verify(p.handled==0&&p.Pending.frame.sequence==18,"hold latest pending");p.livePlayer=true;c.ResumePendingLive(p);
     Verify(p.handled==18&&p.Pending==null,"native live handoff");p.Receive(GunSoulResetWire.Live,0,20,2,0,id,0,1);c.ResumePendingLive(p);
@@ -215,17 +257,19 @@ public static int Run(){
     p.End(3,21,3,6,id);p.Hist(3,21,0,1);p.Tick(true,true);Verify(p.Routine!=null,"clear active routine");
     p.gunSoulWorldState.gunSoulWorldHistory.Add(new GunSoulResetWire.Frame());p.gunSoulWorldState.gunSoulWorldObjects.Add(42,new GunSoulWorldObject());p.gunSoulWorldReceipts.Add(1,1);
     p.gunSoulWorldState.gunSoulWorldObjectSequence=40;p.gunSoulWorldState.gunSoulOnlineRevival=new GunSoulRecovery();p.gunSoulOnlineReceipt.MarkOnlineResultApplied();p.gunSoulWorldState.gunSoulOnlineRevivalFailed=true;
-    c.ClearRecovery(p);Verify(string.Join(",",p.trace.ToArray())=="stop,dispose,retire","Stop -> Dispose -> retire");
+    p.ClearGunSoulWorldRecovery();Verify(string.Join(",",p.trace.ToArray())=="stop,dispose,retire","Stop -> Dispose -> retire");
     Verify(p.Defaults()&&q.Defaults()&&p.gunSoulWorldState.gunSoulWorldEnd==null&&p.gunSoulWorldState.gunSoulWorldObjectSequence==0&&p.gunSoulWorldState.gunSoulWorldHistory.Count==0&&p.gunSoulWorldState.gunSoulWorldObjects.Count==0&&p.gunSoulWorldState.gunSoulWorldPending.Count==0&&p.gunSoulWorldAppliedPlans.Count==0&&p.gunSoulWorldReceipts.Count==0&&p.gunSoulRecoveryResults.Count==0&&p.gunSoulWorldState.gunSoulOnlineRevival==null&&!p.gunSoulOnlineReceipt.ResultApplied&&!p.gunSoulWorldState.gunSoulOnlineRevivalFailed,"all reset state");return checks;
 }
 }
 }
 '@
 $h=$h.Replace('__CORE__',$parts[0]).Replace('__TRANSFER__',$parts[1]).Replace('__RECOVERY__',$parts[2]).Replace('__RECEIPT__',$parts[3]).Replace('__REPLAY__',$replay.ToString())
+$h=$h.Replace('__ALIASES__',($aliases -join [Environment]::NewLine)).Replace('__FLOW__',$flowSource).Replace('__PORT__',$portSource)
+$h=$h.Replace('__ROUTES__',($routes -join [Environment]::NewLine)).Replace('__REPLAY_CALL__',$replayCall)
 $h=$h.Replace('__PROGRESSVIEW__',(Piece $wt gunSoulWorldProgress PropertyDeclarationSyntax).ToString())
 foreach ($field in @(@('gunSoulWorldState','__STATEFIELD__'),@('gunSoulOnlineReceipt','__RECEIPTFIELD__'))) {
     $h=$h.Replace($field[1],(PieceVariable $wt $field[0]).Parent.Parent.ToString())
 }
 Add-Type -TypeDefinition $h -CompilerOptions '/langversion:5','/warn:0' -ErrorAction Stop
-$n=[T3W801.EtgMultiplayerPlugin]::Run()
+$n=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 Write-Host "PASS T3-P2-W8-01 src=$($files.Count) privateFields=6 externalWrites=0 refOut=0 mutableReturns=0 readonlyFacades=2 negative=4/4 CSharp5=$n/$n resetOrder=stop,dispose,retire,clear,sequences,flags,pending"

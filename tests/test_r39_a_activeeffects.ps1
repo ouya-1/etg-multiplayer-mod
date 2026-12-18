@@ -15,14 +15,44 @@ function Part($src,$first,$next) {
     if ($j -lt 0) { throw $next }
     $src.Substring($i,$j-$i)
 }
-$a = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain ActiveEffects
+$root = Split-Path $PSScriptRoot
+$domain = @(& (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $root 'src') -Domain ActiveEffects -PathsOnly)
+. (Join-Path $root 'tools/test_input_index.ps1')
+$index = New-TestInputIndex -SourceFiles ($domain + @(
+    (Resolve-EtgmSrc $root 'EtgMultiplayerItemSustainedTxns.cs')
+    (Resolve-EtgmSrc $root 'EtgMultiplayerActiveEffectsState.cs')
+    (Resolve-EtgmSrc $root 'EtgMultiplayerModNetworkHeartbeat.cs')
+))
+function Members($owner, $kind, [string[]]$names) {
+    $sources = foreach ($name in $names) {
+        (Get-TestMember -Index $index -TypeName $owner -Kind $kind -Name $name).Source
+    }
+    ($sources | Select-Object -Unique) -join [Environment]::NewLine
+}
+$plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
+$flow = 'EtgMultiplayer.ActiveItemAuthorityFlow'
+$eviction = Members $flow Method EnsureActiveItemAnswerRoom
+$flowRest = Members $flow Method @('PruneActiveItemAnswerOrder', 'TryPeerBySlot')
+$hostMembers = @(
+    (Members $plugin Field ActiveItemAnswerCapacityPerSlot)
+    (Members $plugin NestedType AuthorityPeerView)
+    (Members $plugin Property @('AuthorityState', 'AuthorityPeers'))
+    (Members $plugin Method @('EnsureActiveItemAnswerRoom', 'TryPeerBySlot', 'AuthorityLogBoth'))
+) -join [Environment]::NewLine
+$capacityPort = Members "$plugin+AuthorityValues" Field ActiveItemAnswerCapacityPerSlot
+$answerFields = Members "$plugin+ActiveItemAnswer" Field @('confirmed', 'escapeWorldPending', 'ownerAcked')
+$peerFields = Members "$plugin+Peer" Field @('assignedSlot', 'incarnationId')
+$stateFields = Members 'EtgMultiplayer.EtgMultiplayerActiveEffectsState' Field @(
+    'activeItemAnswers', 'activeItemAnswerOrder', 'activeItemAnswerEvicted',
+    'activeItemAnswerGeneration', 'activeItemEscapeWorldHalves', 'activeItemEscapeProjectilesCleared')
+$world = [IO.File]::ReadAllText((Resolve-EtgmSrc $root 'EtgMultiplayerActiveEffectWorld.cs'))
 $t=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerTeleporterPrototype.cs')
 $m=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerPlayerMeshes.cs')
 $d=Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Split-Path $PSScriptRoot) 'EtgMultiplayerRemoteDispersal.cs')
 if ([regex]::Matches($d,'plugin\.ResolveRemoteDispersalProjectile\(gFrame\)').Count -ne 2 -or
     $m -notmatch 'internal Projectile ResolveRemoteDispersalProjectile\(CompatBeamMeshFrame frame\)\s*\{\s*return ResolveGenericBeamProjectileForDispersal\(frame\);\s*\}') { throw 'Dispersal frame missing' }
-if (!$a.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')) { throw 'Pending answer evictable' }
-$hostLoop=Part $a 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"
+if (!$eviction.Contains('!pair.Value.confirmed || pair.Value.escapeWorldPending')) { throw 'Pending answer evictable' }
+$hostLoop=Part $world 'private IEnumerator HostEscapeWorldHalf(' "// The initiator's own body"
 $confirm=Part $t 'private IEnumerator ConfirmTeleporterMovement(' 'public static bool TeleporterCooldownPrefix('
 $entry=Part $m 'private struct GenericBeamAtlasEntry' 'private const float PersistentBeamMeshStaleSeconds'
 $extract=Part $m 'private static bool SpriteDefMatchesFrameUv(' 'private void EnsureGlobalBeamAtlasIndex('
@@ -33,7 +63,23 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-public class R39A {
+using ActiveItemAnswer = R39AEscape.EtgMultiplayerPlugin.ActiveItemAnswer;
+using Peer = R39AEscape.EtgMultiplayerPlugin.Peer;
+using V = R39AEscape.EtgMultiplayerPlugin.AuthorityValues;
+namespace EtgMultiplayer {
+// Only the host fixture has a different namespace from the emitter's host below.
+using EtgMultiplayerPlugin = R39AEscape.EtgMultiplayerPlugin;
+internal struct PeerHandle {}
+internal static class ActiveItemAuthorityFlow { $eviction
+ $flowRest
+}
+internal sealed class EtgMultiplayerActiveEffectsState { $stateFields }
+}
+namespace R39AEscape {
+using EtgMultiplayer;
+public class EtgMultiplayerPlugin {
+ internal static class AuthorityValues { $capacityPort }
+ $hostMembers
  static void Check(bool ok,string name){if(!ok)throw new Exception(name);}
  class PendingActiveItemRequest { public uint ordinal=1; }
  class TeleporterUse { public bool Moved; }
@@ -43,9 +89,9 @@ public class R39A {
  void SendActiveItemReceipt(PendingActiveItemRequest p,byte kind){Check(kind==1,"kind");sent++;receipt=new byte[]{kind};}
  byte[] ActiveItemAckLookup(int slot,uint ordinal){return receipt;}
  $confirm
- class Peer {public Guid incarnationId=Guid.NewGuid();}
- Peer peer=new Peer();
- bool TryPeerBySlot(int slot,out Peer p){p=peer;return peer!=null;}
+ internal sealed class Peer { $peerFields }
+ readonly Peer peer=new Peer{assignedSlot=1,incarnationId=Guid.NewGuid()};
+ readonly Dictionary<PeerHandle,Peer> peers=new Dictionary<PeerHandle,Peer>();
  struct Vector2 {public float x,y;public static Vector2 zero;public int ToIntVector2(){return 1;} public static bool operator !=(Vector2 a,Vector2 b){return a.x!=b.x;} public static bool operator ==(Vector2 a,Vector2 b){return a.x==b.x;} public override bool Equals(object o){return o is Vector2 && this==(Vector2)o;} public override int GetHashCode(){return x.GetHashCode();} }
  bool TryCoopPosition(int slot,out Vector2 p){p=new Vector2{x=1};return true;}
  class RoomHandler {
@@ -59,13 +105,8 @@ public class R39A {
   public RoomHandler GetAbsoluteRoomFromPosition(int p){return room;}
  }
  Manager GameManager=new Manager();
- class ActiveItemAnswer {public bool escapeWorldPending=true,ownerAcked;}
- sealed class ActiveEffectsState {
-  public readonly Dictionary<Guid,Dictionary<uint,ActiveItemAnswer>> activeItemAnswers=new Dictionary<Guid,Dictionary<uint,ActiveItemAnswer>>();
-  public int activeItemAnswerGeneration;
-  public long activeItemEscapeWorldHalves,activeItemEscapeProjectilesCleared;
- }
- readonly ActiveEffectsState activeEffectsState=new ActiveEffectsState();
+ internal sealed class ActiveItemAnswer { $answerFields }
+ readonly EtgMultiplayerActiveEffectsState activeEffectsState=new EtgMultiplayerActiveEffectsState();
  int resets,callbacks;
  class PlayerController {public enum EscapeSealedRoomStyle{TELEPORTER}}
  void EscapeWorldReset(RoomHandler r,PlayerController.EscapeSealedRoomStyle s){resets++;}
@@ -112,10 +153,34 @@ public class R39A {
  }
  void Set(CompatBeamMeshFrame f,float u){for(int i=0;i<4;i++)f.Vertices[i].U=u;}
  void Arrive(){callbacks++;}
+ void CheckAnswerAdmission(){
+  var id=Guid.NewGuid();
+  var table=new Dictionary<uint,ActiveItemAnswer>();
+  var order=new Queue<uint>();
+  activeEffectsState.activeItemAnswerOrder[id]=order;
+  for(uint i=1;i<=ActiveItemAnswerCapacityPerSlot;i++){
+   table.Add(i,new ActiveItemAnswer{confirmed=i==1,escapeWorldPending=i==1});
+   order.Enqueue(i);
+  }
+  Check(!EnsureActiveItemAnswerRoom(id,table) && table.Count==ActiveItemAnswerCapacityPerSlot
+   && order.Count==table.Count && activeEffectsState.activeItemAnswerEvicted==0,"pending/unconfirmed answers not evictable");
+  table[3].confirmed=table[4].confirmed=true;
+  Check(EnsureActiveItemAnswerRoom(id,table) && activeEffectsState.activeItemAnswerEvicted==1
+   && table.Count==ActiveItemAnswerCapacityPerSlot-1 && table.ContainsKey(1) && table.ContainsKey(2)
+   && !table.ContainsKey(3) && table.ContainsKey(4),"evict only oldest confirmed non-pending answer");
+  uint next=1;
+  foreach(uint ordinal in order){if(next==3)next++; Check(ordinal==next++,"surviving answer order");}
+  Check(order.Count==table.Count,"pruned order size");
+  Console.WriteLine("PASS authority: pending/unconfirmed pinned, oldest eligible reclaimed, order preserved; capacity="+ActiveItemAnswerCapacityPerSlot);
+ }
  void Test(){
+  CheckAnswerAdmission();
+  peers.Add(new PeerHandle(),peer);
+  Peer found;
+  Check(!TryPeerBySlot(0,out found) && found==null && !TryPeerBySlot(2,out found) && found==null,"absent owner");
   GameManager.Instance=GameManager.Dungeon=GameManager.data=GameManager;
   RoomHandler from=new RoomHandler(),to=new RoomHandler();
-  var answer=new ActiveItemAnswer();
+  var answer=new ActiveItemAnswer{escapeWorldPending=true};
   var table=new Dictionary<uint,ActiveItemAnswer>();
   activeEffectsState.activeItemAnswers[peer.incarnationId]=table;
   var host=HostEscapeWorldHalf(from,to,1,1,Arrive);
@@ -166,10 +231,11 @@ public class R39A {
   Check(!stale.MoveNext() && resets==1,"generation");
   Console.WriteLine("PASS movement, late receipt, once-only cleanup, generation; dispersal/draw UV collisions; 10000 warm iterations: "+bytes+" B");
  }
- public static void Run(){new R39A().Test();}
+ public static void Run(){new EtgMultiplayerPlugin().Test();}
+}
 }
 "@
-[R39A]::Run()
+[R39AEscape.EtgMultiplayerPlugin]::Run()
 
 # Execute the actual emitter and its four PlayerMeshes adapter members, not the relay fixture's no-op emitter.
 $adapter=Part $m 'internal int RemoteDispersalMeshCount' 'private const byte MsgPlayerMesh'

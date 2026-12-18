@@ -84,5 +84,69 @@ namespace EtgMultiplayer
                     + (__exception == null ? " ok" : " error=" + __exception.GetType().Name));
             return __exception;
         }
+
+        private const byte MsgSpectrePhase = SpectrePhaseFlow.MsgSpectrePhase;
+
+        // CacheCensus relies on the declared SpectreState fields and the direct view map.
+        private sealed class SpectreState
+        {
+            internal readonly System.Collections.Generic.Dictionary<int, SpectrePhaseFlow.SpectrePhaseBroadcast> spectrePhaseLedger =
+                new System.Collections.Generic.Dictionary<int, SpectrePhaseFlow.SpectrePhaseBroadcast>();
+            internal readonly System.Collections.Generic.Dictionary<int, SpectreTeleportBehavior> spectreBehaviors =
+                new System.Collections.Generic.Dictionary<int, SpectreTeleportBehavior>();
+            internal float spectrePollTimer;
+        }
+
+        private readonly SpectreState spectreState = new SpectreState();
+        private readonly System.Collections.Generic.Dictionary<int, SpectrePhaseFlow.ClientSpectreView> clientSpectreViews =
+            new System.Collections.Generic.Dictionary<int, SpectrePhaseFlow.ClientSpectreView>();
+        private long spectrePhasesReceived, spectreHauntPhasesReceived;
+
+        private struct SpectreHostPort : SpectrePhaseFlow.IHost<EnemyState>
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal SpectreHostPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            public AIActor Actor(EnemyState enemy) { return enemy.actor; }
+            public void Publish(byte[] packet) { owner.BroadcastWorldPacket(packet); }
+        }
+
+        private struct SpectreClientPort : SpectrePhaseFlow.IClient<EnemyState>
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal SpectreClientPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            public AIActor Actor(EnemyState enemy) { return enemy.actor; }
+            public byte ClipIndex(EnemyState enemy) { return enemy.clipIndex; }
+            public byte FrameIndex(EnemyState enemy) { return enemy.frameIndex; }
+            public bool Flip(EnemyState enemy) { return enemy.flip; }
+            public bool IsEnemyTombstoned(int id) { return owner.IsEnemyTombstoned(id); }
+            public bool IsPresented(tk2dBaseSprite sprite) { return owner.enemyChildPresentedSprites.Contains(sprite); }
+            public void LogBoth(string message) { owner.LogBoth(message); }
+        }
+
+        private void TickSpectrePhase(float dt)
+        {
+            if (!sessionStarted) return;
+            if (hosting)
+                SpectrePhaseFlow.TickHost(new SpectreHostPort(this), enemyStates, spectreState.spectrePhaseLedger,
+                    spectreState.spectreBehaviors, ref spectreState.spectrePollTimer, dt);
+            else if (IsClient)
+                SpectrePhaseFlow.TickClient(new SpectreClientPort(this), enemyStates, clientSpectreViews);
+        }
+
+        private void HandleSpectrePhase(byte[] data)
+        {
+            if (IsClient)
+                SpectrePhaseFlow.Receive(data, clientSpectreViews, ref spectrePhasesReceived, ref spectreHauntPhasesReceived);
+        }
+
+        private void ClearSpectreState()
+        {
+            SpectrePhaseFlow.Clear(spectreState.spectrePhaseLedger, spectreState.spectreBehaviors, clientSpectreViews);
+        }
+
+        private void RemoveSpectreView(int id)
+        {
+            SpectrePhaseFlow.Remove(id, spectreState.spectrePhaseLedger, spectreState.spectreBehaviors, clientSpectreViews);
+        }
     }
 }

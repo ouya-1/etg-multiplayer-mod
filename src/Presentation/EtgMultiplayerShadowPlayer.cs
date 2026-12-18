@@ -8,8 +8,143 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : PlayerOutlines.IView
     {
+        // These two names are also used by lobby and scenario consumers on the plugin instance.
+        private string localPlayerName;
+        private readonly Dictionary<int, string> playerNames = new Dictionary<int, string>();
+        private readonly PlayerNamePresentation.State namePresentation = new PlayerNamePresentation.State();
+        private static readonly string[] slotLabels = PlayerNamePresentation.SlotLabels;
+        private const byte MsgPlayerName = PlayerNamePresentation.MsgPlayerName;
+        private const int PlayerNameMaxBytes = PlayerNamePresentation.PlayerNameMaxBytes;
+        private const float DisconnectBannerGrace = PlayerNamePresentation.DisconnectBannerGrace;
+        private PlayerNamePresentation.NoticeClickBlockClockCore noticeClickBlockClock { get { return namePresentation.NoticeClock; } }
+        private PlayerOutlines playerOutlines { get { return namePresentation.Outlines; } }
+        private bool playerNameAnnounced { get { return namePresentation.Announced; } }
+        private float playerNameSendTimer { get { return namePresentation.SendTimer; } }
+
+        internal struct PlayerNamePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal PlayerNamePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal const uint PacketMagic = Magic;
+            internal const byte Revision = ProtocolRevision;
+            internal const int MaxGuestSlots = MaxPeers;
+            internal const float Radius = RescueRadius;
+            internal int BoundPort { get { return owner.boundPort; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal int ClientSlot { get { return owner.mySlot; } }
+            internal int LocalSlot { get { return owner.IsClient ? owner.mySlot : 0; } }
+            internal bool SettlementVisible { get { return owner.settlementVisible; } }
+            internal bool LocalDowned { get { return owner.localDowned; } }
+            internal bool RescueUiBusy { get { return owner.settlementPending || owner.settlementFinalized || owner.panelOpen; } }
+            internal bool HighlightSelf { get { return owner.cfgHighlightSelf != null && owner.cfgHighlightSelf.Value; } }
+            internal bool Connected { get { return owner.link == LinkState.Connected; } }
+            internal void Log(string message) { owner.LogBoth(message); }
+            internal void SendToHost(byte[] packet) { owner.SendWorldPacket(packet, owner.manualPeer); }
+            internal void Broadcast(byte[] packet) { owner.BroadcastWorldPacket(packet); }
+            internal void Relay(byte[] packet) { owner.RelayPlayerName(packet); }
+            internal string Name(int slot) { return owner.DisplayName(slot); }
+            internal static string Text(string english, string chinese) { return MenuText(english, chinese); }
+            internal float Scale() { return owner.HudScale(); }
+            internal void Leave() { owner.LeaveMultiplayerToMainMenu(); }
+            internal bool IsReserved(int slot) { return owner.ParticipantSlotReserved(slot); }
+
+            internal bool TryHostPeerAge(int slot, out float age)
+            {
+                foreach (Peer peer in owner.peers.Values)
+                    if (peer.assignedSlot == slot) { age = peer.lastRx; return true; }
+                age = 0f;
+                return false;
+            }
+
+            internal bool TryRemotePeerAge(int slot, out float age)
+            {
+                Peer remote;
+                if (owner.remotePlayers.TryGetValue(slot, out remote)) { age = remote.lastRx; return true; }
+                age = 0f;
+                return false;
+            }
+
+            // Keep the private CoopLife binding and its native enumeration order here.
+            internal void DrawDownedAnchors(GameManager gm, Vector2 here)
+            {
+                foreach (KeyValuePair<int, CoopLife> pair in owner.coopLives)
+                {
+                    if (pair.Key == LocalSlot || !pair.Value.downed) continue;
+                    Vector2 there;
+                    if (owner.TryCoopAnchor(pair.Key, out there))
+                        PlayerNamePresentation.DrawRescueAnchor(this, gm, here, there);
+                }
+            }
+
+            internal bool TryHintRect(Camera camera, Vector2 there, out Rect hint, out float scale)
+            {
+                Vector2 screen;
+                if (!WorldToHud(camera, there, out screen)) { hint = default(Rect); scale = 0f; return false; }
+                Rect hudRect = CameraHudRect(camera);
+                scale = owner.HudScale();
+                Rect label, progress;
+                CoopHudRects(screen, hudRect, scale, out label, out progress, out hint);
+                return true;
+            }
+
+            internal void BindLocalOutline(PlayerController player, int slot)
+            {
+                owner.playerOutlines.TickLocalOutline(owner, player, slot, RemoteOverrideColorId);
+            }
+        }
+
+        private void InitializePlayerName() { PlayerNamePresentation.InitializePlayerName(new PlayerNamePort(this), ref localPlayerName); }
+        private static string SanitizePlayerName(string name) { return PlayerNamePresentation.SanitizePlayerName(name); }
+        private static string LoadSteamPersonaName() { return PlayerNamePresentation.LoadSteamPersonaName(); }
+        private static string[] SplitVdfLine(string line) { return PlayerNamePresentation.SplitVdfLine(line); }
+        private static void NamesWrite32(byte[] packet, int offset, uint value) { PlayerNamePresentation.NamesWrite32(packet, offset, value); }
+        private byte[] BuildPlayerNamePacket() { return PlayerNamePresentation.BuildPlayerNamePacket(localPlayerName, IsClient ? mySlot : 0); }
+        private bool IsCompletePlayerNamePacket(byte[] packet) { return PlayerNamePresentation.IsCompletePlayerNamePacket(packet); }
+        private static bool IsCompletePlayerNamePacketSlice(PacketSlice packet) { return PlayerNamePresentation.IsCompletePlayerNamePacketSlice(packet); }
+        private void HandlePlayerNamePacket(byte[] packet) { PlayerNamePresentation.HandlePlayerNamePacket(new PlayerNamePort(this), namePresentation, playerNames, packet); }
+        private void RelayPlayerName(byte[] packet) { BroadcastWorldPacket(packet); }
+        private void TickPlayerName(float dt) { PlayerNamePresentation.TickPlayerName(new PlayerNamePort(this), namePresentation, localPlayerName, dt); }
+        private string DisplayName(int slot) { return PlayerNamePresentation.DisplayName(slot, IsClient ? mySlot : 0, localPlayerName, playerNames); }
+        private void ClearPlayerNames() { PlayerNamePresentation.ClearPlayerNames(namePresentation, playerNames); }
+        private bool SessionOverlayAllowed() { return PlayerNamePresentation.SessionOverlayAllowed(new PlayerNamePort(this)); }
+        private void DrawNotices() { PlayerNamePresentation.DrawNotices(new PlayerNamePort(this), noticeClickBlockClock); }
+        private string BuildDisconnectBanner(List<int> slots) { return PlayerNamePresentation.BuildDisconnectBanner(new PlayerNamePort(this), slots); }
+        private bool WaitingForReconnect(int slot) { return PlayerNamePresentation.WaitingForReconnect(new PlayerNamePort(this), slot); }
+        private void DrawRescueHints() { PlayerNamePresentation.DrawRescueHints(new PlayerNamePort(this)); }
+        private void DrawCenteredHint(string text, Color color) { PlayerNamePresentation.DrawCenteredHint(new PlayerNamePort(this), text, color); }
+
+        private bool HighlightTeammates
+        {
+            get { return cfgHighlightTeammates == null || cfgHighlightTeammates.Value; }
+        }
+        bool PlayerOutlines.IView.HighlightTeammates { get { return HighlightTeammates; } }
+        void PlayerOutlines.IView.MarkCold() { playerOutlineColdFrameMarker.Mark(); }
+        void PlayerOutlines.IView.LogOutlineError(string message) { LogBoth(message); }
+
+        private void TickLocalOutline() { PlayerNamePresentation.TickLocalOutline(new PlayerNamePort(this)); }
+        private void RestoreLocalOutline() { playerOutlines.RestoreLocalOutline(RemoteOverrideColorId); }
+        private void EnsureRemoteOutline(int slot, tk2dBaseSprite body, byte character)
+        {
+            playerOutlines.EnsureRemoteOutline(this, slot, body, character);
+        }
+        private void ReleaseRemoteOutline(int slot, string reason, bool count) { playerOutlines.ReleaseRemoteOutline(slot, reason, count); }
+        private void SetRemoteOutlineVisible(int slot, bool value) { playerOutlines.SetRemoteOutlineVisible(slot, value); }
+        private void RecordOutlineCpu(float ms, bool warm) { playerOutlines.RecordOutlineCpu(ms, warm); }
+
+        // FourPlayerScenario and PerfOutlineProbe use these names on the plugin instance.
+        private long outlineCreated { get { return playerOutlines.Created; } }
+        private int outlineSpritesLive { get { return playerOutlines.Live; } }
+        private float[] outlineCpuMs { get { return playerOutlines.Samples; } }
+        private int outlineCpuCount { get { return playerOutlines.SampleCount; } }
+        private int outlineCpuCursor { get { return playerOutlines.Cursor; } }
+        private long outlineFrames { get { return playerOutlines.Frames; } }
+        private long outlineColdFrames { get { return playerOutlines.ColdFrames; } }
+        private string DescribeOutlines() { return playerOutlines.DescribeOutlines(); }
+
         private ConfigEntry<bool> cfgShadowPlayerGuns;
 
         private bool ShadowPlayerGunsEnabled

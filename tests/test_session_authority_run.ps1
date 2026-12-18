@@ -7,7 +7,9 @@ $sourceDirs = [Collections.Generic.Dictionary[string,string]]::new([StringCompar
 foreach ($file in Get-EtgmSourceFile $sourceRoot) { $sourceDirs.Add($file.BaseName, $file.DirectoryName) }
 $src = $sourceDirs['EtgMultiplayerSessionAuthorityCore']
 $authority = Get-SessionAuthorityProjection $src
-$units = 'Floors','HostContinuation','ModSessionFloorBridge','Restart'
+# Restart now owns the coordinator; FoyerGate owns its host adapter and the run teardown.
+# Keep both in the write scan so neither side can bypass the 16 authority commands.
+$units = 'Floors','HostContinuation','ModSessionFloorBridge','Restart','FoyerGate'
 $index = New-TestInputIndex -SourceFiles @(
     foreach ($unit in ($units + @('Mod','SessionAuthorityCore','SessionAuthorityAccess'))) {
         $src = $sourceDirs["EtgMultiplayer$unit"]
@@ -101,6 +103,21 @@ Check-Order ApplyRecoveryFloor @(
     'sessionFloorFollow.ForgetFollowedFloor();}elseif(floor.generation>myFloor)','PrepareCoopFloorLoad(floor.generation);','currentFloorDescriptor=floor;',
     'BeginClientFloorTiming(floor);','HoldLobbyLoadInput();','sessionAuthority.PublishClientFloor(floor.generation);',
     'AdvanceSharedKeysFloor(myFloor);','ResetBlankBossCapForNewFloor(myFloor);','BeginClientFloorWait(floor);','sessionFloorFollow.OpenDescriptorWindow();')
+# Follow the real coordinator's two entry paths through its explicit host port.
+# Otherwise the retirement body could be correct but disconnected from both restart paths.
+$coordinator = 'EtgMultiplayer.FoyerRestartCoordinator'
+$edges = @(
+    @($owner, 'RestartToFoyerInternal', '{FoyerRestartCoordinator.Request(foyerRestartState,this,skipRewardAckWait);}'),
+    @($coordinator, 'Request', 'p.Broadcast(packet);p.Enter();'),
+    @($owner, 'TickFoyerRestart', '{FoyerRestartCoordinator.Tick(foyerRestartState,this);}'),
+    @($coordinator, 'Tick', 's.restartFlags.ClearFoyerRequest();p.Enter();'),
+    @($owner, "$coordinator.IPort.Enter", '{EnterFoyerRestart();}'),
+    @($owner, 'EnterFoyerRestart', 'RetireRunForFoyer();')
+)
+foreach ($edge in $edges) {
+    $node = (Get-TestMember -Index $index -TypeName $edge[0] -Kind Method -Name $edge[1]).Node
+    if (!(($node.Body.DescendantTokens().Text -join '').Contains($edge[2]))) { throw "Missing foyer restart edge: $($edge -join ' / ')" }
+}
 Check-Order RetireRunForFoyer @(
     'ResetFloorDescriptors();','RetireFoyerRecovery();','RetireFoyerLobby();','sessionAuthority.RetireRunFlags();',
     'ResetHeartStorageSession();','sessionAuthority.ClearFloors();','sessionFloorFollow.CancelPendingLoads();')
@@ -178,7 +195,7 @@ try {
     if ($LASTEXITCODE) { throw "Run projection compile exit $LASTEXITCODE" }
     & $exe
     if ($LASTEXITCODE) { throw "Run projection exit $LASTEXITCODE" }
-    "PASS files=$($units.Count) directWrites=0 commands=$references orderedMethods=$($calls.Count)"
+    "PASS files=$($units.Count) directWrites=0 commands=$references orderedMethods=$($calls.Count) foyerEdges=$($edges.Count)"
 } finally {
     [IO.File]::Delete($source)
     [IO.File]::Delete($exe)

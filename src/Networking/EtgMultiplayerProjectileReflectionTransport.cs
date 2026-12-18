@@ -4,9 +4,9 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class ReflectionTransportFlow
     {
-        private sealed class ReflectionTransportScope
+        internal class ScopeState
         {
             internal object lifetime;
             internal Guid session, participant, branch, authority;
@@ -15,10 +15,43 @@ namespace EtgMultiplayer
             internal bool client;
         }
 
-        private sealed class ReflectionTransportPeer
+        internal class TickBudget
         {
-            internal ReflectionTransportScope scope;
-            internal Peer connection, identity;
+            internal int consumed, sent;
+        }
+
+        // The host owns one table and scope per session. Identity lookups, world sends
+        // and gameplay callbacks stay on their native side of this boundary.
+        internal interface IPort<TPeer> where TPeer : PeerState
+        {
+            Dictionary<PeerHandle, TPeer> Peers { get; }
+            ScopeState Scope { get; set; }
+            ulong NextClient { get; set; }
+            ulong NextHost { get; set; }
+
+            bool Client { get; }
+            PeerHandle ManualPeer { get; }
+            uint EnvelopeBinding { get; }
+            float Now { get; }
+            int Frame { get; }
+            bool ScopeCurrent(ScopeState scope);
+            ScopeState CaptureScope();
+            bool IdentityCurrent(TPeer peer);
+            TPeer CapturePeer(PeerHandle handle);
+
+            bool Send(TPeer peer, byte[] packet);
+            void Release(TPeer peer, ProjectileReflectionMessageDelivery channel);
+            void Retired();
+            void Rejected();
+            bool HasConsumer { get; }
+            void ApplyPending(TPeer peer);
+            bool Dispatch(TPeer peer, ProjectileReflectionMessage message);
+            void RetryAndPublish(TPeer peer, float now, ProjectileReflectionMessageDelivery channel);
+        }
+
+        internal abstract class PeerState
+        {
+            internal abstract ScopeState Scope { get; }
             internal PeerHandle handle;
             internal Guid participant, incarnation, identityParticipant, challenge;
             internal uint binding, generation, identityBinding;
@@ -30,264 +63,194 @@ namespace EtgMultiplayer
             internal Func<byte[], bool> cachedSendCallback;
             internal readonly Dictionary<uint, ulong> publishedReflections = new Dictionary<uint, ulong>();
             internal readonly Queue<ProjectileReflectionLease> grantRetries = new Queue<ProjectileReflectionLease>();
-            internal readonly Dictionary<uint, PendingReflectionLeaseQuery> leaseQueries =
-                new Dictionary<uint, PendingReflectionLeaseQuery>();
             internal readonly Dictionary<uint, ProjectileReflectionReplicaState> pendingReflections =
                 new Dictionary<uint, ProjectileReflectionReplicaState>();
             internal int leaseQueryCursor;
             internal ulong nextLeaseQuery;
             internal float lastLeaseQuery = float.NaN;
+            internal abstract void ClearLeaseQueries();
         }
 
-        private sealed class ReflectionTransportInbound
+        internal class Inbound<TPeer>
         {
-            internal ReflectionTransportPeer owner;
+            internal TPeer owner;
             internal ProjectileReflectionMessageDelivery channel;
             internal ProjectileReflectionMessage message;
             internal ulong sequence;
         }
 
-        private sealed class ReflectionTransportTickBudget
+        internal class TickPeers<TPeer>
         {
-            internal int consumed, sent;
+            internal readonly List<TPeer> peers = new List<TPeer>();
         }
 
-        private sealed class ReflectionTransportTick
+        private static void DropChannel<TPeer>(IPort<TPeer> port, TPeer peer) where TPeer : PeerState
         {
-            internal readonly List<ReflectionTransportPeer> peers = new List<ReflectionTransportPeer>();
+            port.Release(peer, peer.delivery);
+            if (peer.delivery != null) peer.delivery.Close();
+            peer.publishedReflections.Clear();
+            peer.grantRetries.Clear();
+            peer.ClearLeaseQueries();
+            peer.pendingReflections.Clear();
         }
 
-        private readonly Dictionary<PeerHandle, ReflectionTransportPeer> reflectionTransportPeers =
-            new Dictionary<PeerHandle, ReflectionTransportPeer>();
-        private readonly Stack<ReflectionTransportTick> reflectionTransportTicks = new Stack<ReflectionTransportTick>();
-        private readonly List<ReflectionTransportTickBudget> reflectionTransportBudgetPool = new List<ReflectionTransportTickBudget>();
-        private ReflectionTransportScope reflectionTransportScope;
-        private ulong reflectionTransportNextClient, reflectionTransportNextHost;
-        private bool reflectionTransportBusy, reflectionTransportGrantDispatch;
-        private Dictionary<PeerHandle, ReflectionTransportTickBudget> reflectionTransportTickBudgets;
-        private long reflectionTransportRejected, reflectionTransportRetired;
-
-        partial void ReleaseLeaseChannel(ReflectionTransportPeer peer, ProjectileReflectionMessageDelivery channel);
-
-        private void CloseReflectionTransportPeer(ReflectionTransportPeer peer)
+        internal static void ClosePeer<TPeer>(IPort<TPeer> port, TPeer peer) where TPeer : PeerState
         {
             if (peer == null || peer.closed) return;
             peer.closed = true;
             peer.ready = false;
-            ReleaseLeaseChannel(peer, peer.delivery);
-            if (peer.delivery != null) peer.delivery.Close();
-            peer.publishedReflections.Clear();
-            peer.grantRetries.Clear();
-            peer.leaseQueries.Clear();
-            peer.pendingReflections.Clear();
-            ReflectionTransportPeer current;
-            if (reflectionTransportPeers.TryGetValue(peer.handle, out current) && ReferenceEquals(peer, current))
-                reflectionTransportPeers.Remove(peer.handle);
-            reflectionTransportRetired++;
+            DropChannel(port, peer);
+            TPeer current;
+            if (port.Peers.TryGetValue(peer.handle, out current) && ReferenceEquals(peer, current))
+                port.Peers.Remove(peer.handle);
+            port.Retired();
         }
 
-        private void ClearProjectileReflectionTransport()
+        internal static void Clear<TPeer>(IPort<TPeer> port) where TPeer : PeerState
         {
-            if (reflectionTransportPeers.Count != 0)
-                foreach (ReflectionTransportPeer peer in new List<ReflectionTransportPeer>(reflectionTransportPeers.Values))
-                    CloseReflectionTransportPeer(peer);
-            reflectionTransportScope = null;
+            if (port.Peers.Count != 0)
+                foreach (TPeer peer in new List<TPeer>(port.Peers.Values)) ClosePeer(port, peer);
+            port.Scope = null;
             // Handshake generations never rewind when a floor/recovery scope is retired.
         }
 
-        private bool ReflectionTransportScopeCurrent(ReflectionTransportScope scope)
+        internal static bool EnsureScope<TPeer>(IPort<TPeer> port) where TPeer : PeerState
         {
-            int floor = IsClient ? myFloor : hostFloorCounter;
-            return scope != null && ReferenceEquals(Instance, this) && sessionStarted && TransportReady
-                && !localSessionLeftNatively
-                && !gameOverRequested && !settlementFinalized && (IsClient || hosting)
-                && !ClientRecoveryBlocked && recoveryReadiness.AllowGameplayRequest()
-                && IsFinite(Time.unscaledTime) && floor > 0 && floor <= ushort.MaxValue
-                && scope.client == IsClient && scope.floor == floor && scope.epoch == sessionEpoch
-                && sessionEpoch != 0 && scope.session == wireSessionId && wireSessionId != Guid.Empty
-                && scope.participant == participantId && scope.binding != 0 && scope.binding == LocalOriginBinding()
-                && scope.slot == (IsClient ? mySlot : 0) && scope.slot >= 0 && scope.slot <= MaxPeers
-                && (!IsClient || scope.slot > 0)
-                && ReferenceEquals(scope.lifetime, projectileReflectionLifetime)
-                && (IsClient || (scope.branch == CurrentBranchId() && scope.authority == EnsureLocalIncarnation()));
-        }
-
-        private bool EnsureProjectileReflectionTransport()
-        {
-            if (ReflectionTransportScopeCurrent(reflectionTransportScope)) return true;
-            ClearProjectileReflectionTransport();
-            ReflectionTransportScope scope = new ReflectionTransportScope {
-                lifetime = projectileReflectionLifetime, client = IsClient, session = wireSessionId,
-                participant = participantId, epoch = sessionEpoch, binding = LocalOriginBinding(),
-                floor = IsClient ? myFloor : hostFloorCounter, slot = IsClient ? mySlot : 0,
-                branch = IsClient ? Guid.Empty : CurrentBranchId(),
-                authority = IsClient ? Guid.Empty : EnsureLocalIncarnation()
-            };
-            if (!ReflectionTransportScopeCurrent(scope)) return false;
-            reflectionTransportScope = scope;
+            if (port.ScopeCurrent(port.Scope)) return true;
+            Clear(port);
+            ScopeState scope = port.CaptureScope();
+            if (!port.ScopeCurrent(scope)) return false;
+            port.Scope = scope;
             return true;
         }
 
-        private bool ReflectionTransportPeerCurrent(ReflectionTransportPeer peer)
+        internal static bool Current<TPeer>(IPort<TPeer> port, TPeer peer) where TPeer : PeerState
         {
-            Peer current, identity;
-            if (peer == null || peer.closed || !ReferenceEquals(peer.scope, reflectionTransportScope)
-                || !ReflectionTransportScopeCurrent(peer.scope)
-                || !peers.TryGetValue(peer.handle, out current) || !ReferenceEquals(current, peer.connection)
-                || !current.handle.Equals(peer.handle) || current.assignedSlot != peer.slot
-                || current.participantId != peer.participant || current.originBinding != peer.binding
-                || current.connectionGeneration != peer.generation || current.incarnationId != peer.incarnation
-                || current.lastRx >= PeerTimeout || current.recoveryRequired || current.transportRecoveryPending)
-                return false;
-            if (!IsClient)
-                return peer.slot > 0 && peer.slot <= MaxPeers && peer.binding != 0
-                    && peer.incarnation != Guid.Empty && current.contentVerified
-                    && current.loadedFloor == peer.scope.floor && ReferenceEquals(FindPeerBySlot(peer.slot), current);
-            return peer.slot == 0 && peer.handle.Equals(manualPeer)
-                && remotePlayers.TryGetValue(0, out identity) && ReferenceEquals(identity, peer.identity)
-                && identity.handle.Equals(peer.handle) && identity.assignedSlot == 0
-                && identity.participantId == peer.identityParticipant && identity.originBinding == peer.identityBinding
-                && peer.identityBinding != 0 && RemoteIdentityAdmitted(0, peer.identityBinding, identity);
+            return peer != null && !peer.closed && ReferenceEquals(peer.Scope, port.Scope)
+                && port.ScopeCurrent(peer.Scope) && port.IdentityCurrent(peer);
         }
 
-        private ReflectionTransportPeer GetReflectionTransportPeer(PeerHandle handle)
+        internal static TPeer GetPeer<TPeer>(IPort<TPeer> port, PeerHandle handle) where TPeer : PeerState
         {
-            ReflectionTransportPeer peer;
-            if (reflectionTransportPeers.TryGetValue(handle, out peer))
+            TPeer peer;
+            if (port.Peers.TryGetValue(handle, out peer))
             {
-                if (ReflectionTransportPeerCurrent(peer)) return peer;
-                CloseReflectionTransportPeer(peer);
+                if (Current(port, peer)) return peer;
+                ClosePeer(port, peer);
             }
-            Peer connection, identity = null;
-            if (reflectionTransportScope == null || !peers.TryGetValue(handle, out connection) || connection == null
-                || reflectionTransportPeers.Count >= MaxPeers
-                || (IsClient && (!handle.Equals(manualPeer) || !remotePlayers.TryGetValue(0, out identity)))) return null;
-            peer = new ReflectionTransportPeer {
-                scope = reflectionTransportScope, connection = connection, identity = identity, handle = handle,
-                participant = connection.participantId, incarnation = connection.incarnationId,
-                binding = connection.originBinding, generation = connection.connectionGeneration,
-                slot = connection.assignedSlot, identityBinding = identity == null ? 0 : identity.originBinding,
-                identityParticipant = identity == null ? Guid.Empty : identity.participantId
-            };
-            if (!ReflectionTransportPeerCurrent(peer)) return null;
-            if (IsClient)
+            peer = port.CapturePeer(handle);
+            if (!Current(port, peer)) return null;
+            if (port.Client)
             {
-                if (reflectionTransportNextClient >= ulong.MaxValue - 1) return null;
-                peer.clientGeneration = ++reflectionTransportNextClient;
+                if (port.NextClient >= ulong.MaxValue - 1) return null;
+                peer.clientGeneration = ++port.NextClient;
                 peer.challenge = Guid.NewGuid();
             }
-            reflectionTransportPeers.Add(handle, peer);
+            port.Peers.Add(handle, peer);
             return peer;
         }
 
-        private bool SendReflectionTransportPacket(ReflectionTransportPeer peer, byte[] packet)
-        {
-            if (packet == null || !ReflectionTransportPeerCurrent(peer)) return false;
-            SendResult result = TrySendWorldPacketToPeer(packet, peer.handle);
-            return result == SendResult.Sent && ReflectionTransportPeerCurrent(peer);
-        }
-
-        private static bool ReflectionTransportDue(float now, float last, float interval)
+        internal static bool Due(float now, float last, float interval)
         {
             return float.IsNaN(last) || now < last || now - last >= interval;
         }
 
-        private void SendReflectionTransportOffer(ReflectionTransportPeer peer)
+        internal static void SendOffer<TPeer>(IPort<TPeer> port, TPeer peer) where TPeer : PeerState
         {
             if (peer.delivery == null) return;
-            SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.EncodeOffer(
+            port.Send(peer, ProjectileReflectionTransportWire.EncodeOffer(
                 ProjectileReflectionTransportWire.Offer, peer.clientGeneration, peer.challenge,
                 peer.hostGeneration, peer.delivery.Route));
         }
 
-        private void TickProjectileReflectionTransport()
+        internal static void Tick<TPeer, TTick, TBudget>(IPort<TPeer> port,
+            ref bool busy, ref bool grantDispatch, Stack<TTick> ticks, List<TBudget> pool,
+            ref Dictionary<PeerHandle, TBudget> budgets)
+            where TPeer : PeerState where TTick : TickPeers<TPeer>, new() where TBudget : TickBudget, new()
         {
-            bool nested = reflectionTransportBusy;
-            if (nested && (!IsClient || !reflectionTransportGrantDispatch
-                || reflectionTransportTickBudgets == null)) return;
-            bool previousGrantDispatch = reflectionTransportGrantDispatch;
-            reflectionTransportBusy = true;
-            reflectionTransportGrantDispatch = false;
+            bool nested = busy;
+            if (nested && (!port.Client || !grantDispatch
+                || budgets == null)) return;
+            bool previousGrantDispatch = grantDispatch;
+            busy = true;
+            grantDispatch = false;
             if (!nested)
             {
                 // Reused: this branch runs once per frame, and a fresh table here made
                 // the per-frame cost of an idle reflection channel a whole dictionary.
-                if (reflectionTransportTickBudgets == null)
-                    reflectionTransportTickBudgets = new Dictionary<PeerHandle, ReflectionTransportTickBudget>();
-                else reflectionTransportTickBudgets.Clear();
+                if (budgets == null)
+                    budgets = new Dictionary<PeerHandle, TBudget>();
+                else budgets.Clear();
             }
-            ReflectionTransportTick tick = reflectionTransportTicks.Count == 0
-                ? new ReflectionTransportTick() : reflectionTransportTicks.Pop();
+            TTick tick = ticks.Count == 0
+                ? new TTick() : ticks.Pop();
             try
             {
                 if (nested)
                 {
-                    if (!ReflectionTransportScopeCurrent(reflectionTransportScope)) return;
+                    if (!port.ScopeCurrent(port.Scope)) return;
                 }
                 else
                 {
-                    if (!EnsureProjectileReflectionTransport()) return;
-                    foreach (ReflectionTransportPeer peer in reflectionTransportPeers.Values) tick.peers.Add(peer);
-                    foreach (ReflectionTransportPeer old in tick.peers)
-                        if (!ReflectionTransportPeerCurrent(old)) CloseReflectionTransportPeer(old);
+                    if (!EnsureScope(port)) return;
+                    foreach (TPeer peer in port.Peers.Values) tick.peers.Add(peer);
+                    foreach (TPeer old in tick.peers)
+                        if (!Current(port, old)) ClosePeer(port, old);
                     tick.peers.Clear();
-                    if (IsClient) GetReflectionTransportPeer(manualPeer);
+                    if (port.Client) GetPeer(port, port.ManualPeer);
                 }
-                float now = Time.unscaledTime;
-                foreach (ReflectionTransportPeer peer in reflectionTransportPeers.Values) tick.peers.Add(peer);
-                foreach (ReflectionTransportPeer peer in tick.peers)
+                float now = port.Now;
+                foreach (TPeer peer in port.Peers.Values) tick.peers.Add(peer);
+                foreach (TPeer peer in tick.peers)
                 {
-                    if (!ReflectionTransportPeerCurrent(peer)) continue;
-                    if (!nested && IsClient && ReflectionTransportDue(now, peer.lastHello,
+                    if (!Current(port, peer)) continue;
+                    if (!nested && port.Client && Due(now, peer.lastHello,
                         peer.ready ? 1f : ProjectileReflectionDeliveryChannel.RetrySeconds))
                     {
                         peer.lastHello = now;
-                        SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.EncodeHello(
-                            (byte)peer.scope.slot, peer.clientGeneration, peer.challenge,
-                            peer.scope.binding, peer.identityBinding));
+                        port.Send(peer, ProjectileReflectionTransportWire.EncodeHello(
+                            (byte)peer.Scope.slot, peer.clientGeneration, peer.challenge,
+                            peer.Scope.binding, peer.identityBinding));
                     }
-                    else if (!nested && !IsClient && !peer.ready && peer.delivery != null
-                        && ReflectionTransportDue(now, peer.lastOffer, ProjectileReflectionDeliveryChannel.RetrySeconds))
+                    else if (!nested && !port.Client && !peer.ready && peer.delivery != null
+                        && Due(now, peer.lastOffer, ProjectileReflectionDeliveryChannel.RetrySeconds))
                     {
                         peer.lastOffer = now;
-                        SendReflectionTransportOffer(peer);
+                        SendOffer(port, peer);
                     }
-                    if (!ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null) continue;
+                    if (!Current(port, peer) || !peer.ready || peer.delivery == null) continue;
                     ProjectileReflectionMessageDelivery channel = peer.delivery;
-                    ReflectionTransportTickBudget budget;
-                    if (!reflectionTransportTickBudgets.TryGetValue(peer.handle, out budget))
+                    TBudget budget;
+                    if (!budgets.TryGetValue(peer.handle, out budget))
                     {
-                        int index = reflectionTransportTickBudgets.Count;
-                        if (index == reflectionTransportBudgetPool.Count)
-                            reflectionTransportBudgetPool.Add(new ReflectionTransportTickBudget());
-                        budget = reflectionTransportBudgetPool[index];
+                        int index = budgets.Count;
+                        if (index == pool.Count)
+                            pool.Add(new TBudget());
+                        budget = pool[index];
                         budget.consumed = budget.sent = 0;
-                        reflectionTransportTickBudgets.Add(peer.handle, budget);
+                        budgets.Add(peer.handle, budget);
                     }
-                    if (!nested) ApplyPendingProjectileReflectionSnapshots(peer);
-                    ReflectionTransportInbound inbound;
-                    while (budget.consumed < 8 && PeekProjectileReflectionMessage(peer.handle, out inbound))
+                    if (!nested) port.ApplyPending(peer);
+                    Inbound<TPeer> inbound;
+                    while (budget.consumed < 8 && Peek(port, peer.handle, out inbound))
                     {
                         ProjectileReflectionMessageKind kind = inbound.message.Kind;
                         bool requiresBusinessHandler = kind != ProjectileReflectionMessageKind.Snapshot
                             && kind != ProjectileReflectionMessageKind.LeaseQuery
                             && kind != ProjectileReflectionMessageKind.LeaseReply;
                         // No installed consumer is not an authenticated business refusal.
-                        if (requiresBusinessHandler && inboundProjectileReflectionAuthority == null
-                            && inboundProjectileReflectionGrant == null) break;
+                        if (requiresBusinessHandler && !port.HasConsumer) break;
                         bool grant = kind == ProjectileReflectionMessageKind.Grant;
                         // A Grant is terminal. Remove it before its body can drive a nested Tick.
-                        if (grant && !ConsumeProjectileReflectionMessage(inbound)) break;
+                        if (grant && !Consume(port, inbound)) break;
                         budget.consumed++;
                         bool handled;
-                        reflectionTransportGrantDispatch = grant;
+                        grantDispatch = grant;
                         try
                         {
-                            handled = kind == ProjectileReflectionMessageKind.Snapshot
-                                ? HandleProjectileReflectionSnapshot(peer, inbound.message.Snapshot)
-                                : HandleInboundProjectileReflection(peer, inbound.message);
+                            handled = port.Dispatch(peer, inbound.message);
                         }
-                        finally { reflectionTransportGrantDispatch = false; }
+                        finally { grantDispatch = false; }
                         if (!handled)
                         {
                             // A snapshot or a lease query that was refused is left
@@ -302,212 +265,172 @@ namespace EtgMultiplayer
                             if (kind == ProjectileReflectionMessageKind.Snapshot
                                 || kind == ProjectileReflectionMessageKind.LeaseQuery) break;
                         }
-                        if (!grant && !ConsumeProjectileReflectionMessage(inbound)) break;
+                        if (!grant && !Consume(port, inbound)) break;
                     }
-                    now = Time.unscaledTime;
-                    if (!nested)
-                    {
-                        if (retryProjectileReflectionGrants != null)
-                            retryProjectileReflectionGrants(peer);
-                        QueueProjectileReflectionLeaseQueries(peer, now);
-                        // The native unit owns report retries; nested calls only drain queued work.
-                        if (retryProjectileReflectionReports != null)
-                            retryProjectileReflectionReports(peer, now);
-                        PublishProjectileReflectionSnapshots(channel, peer.publishedReflections);
-                    }
+                    now = port.Now;
+                    if (!nested) port.RetryAndPublish(peer, now, channel);
                     if (channel.OutboxCount != 0 && ReferenceEquals(peer.delivery, channel))
-                        budget.sent += FlushReflectionTransportBatch(peer.handle, 8 - budget.sent);
+                        budget.sent += Flush(port, peer.handle, 8 - budget.sent);
                 }
             }
             finally
             {
                 tick.peers.Clear();
-                reflectionTransportTicks.Push(tick);
-                reflectionTransportGrantDispatch = nested && previousGrantDispatch;
+                ticks.Push(tick);
+                grantDispatch = nested && previousGrantDispatch;
                 if (!nested)
                 {
-                    reflectionTransportBusy = false;
-                    reflectionTransportTickBudgets.Clear();
+                    busy = false;
+                    budgets.Clear();
                 }
             }
         }
 
-        private void HandleProjectileReflectionTransport(byte[] packet, PeerHandle source)
+        internal static void Receive<TPeer>(IPort<TPeer> port, byte[] packet, PeerHandle source) where TPeer : PeerState
         {
             ProjectileReflectionTransportWire.Frame frame;
             if (!ProjectileReflectionTransportWire.TryRead(packet, out frame)
-                || !EnsureProjectileReflectionTransport()) { reflectionTransportRejected++; return; }
-            ReflectionTransportPeer peer = GetReflectionTransportPeer(source);
-            uint binding = peer == null ? 0 : (IsClient ? peer.identityBinding : peer.binding);
-            if (peer == null || binding == 0 || currentEnvelopeBinding != binding || frame.Slot != peer.slot)
-            { reflectionTransportRejected++; return; }
-            if (!IsClient && frame.Kind == ProjectileReflectionTransportWire.Hello)
+                || !EnsureScope(port)) { port.Rejected(); return; }
+            TPeer peer = GetPeer(port, source);
+            uint binding = peer == null ? 0 : (port.Client ? peer.identityBinding : peer.binding);
+            if (peer == null || binding == 0 || port.EnvelopeBinding != binding || frame.Slot != peer.slot)
+            { port.Rejected(); return; }
+            if (!port.Client && frame.Kind == ProjectileReflectionTransportWire.Hello)
             {
-                if (frame.ClientBinding != peer.binding || frame.HostBinding != peer.scope.binding
+                if (frame.ClientBinding != peer.binding || frame.HostBinding != peer.Scope.binding
                     || frame.ClientGeneration < peer.clientGeneration
                     || (frame.ClientGeneration == peer.clientGeneration && frame.Challenge != peer.challenge))
-                { reflectionTransportRejected++; return; }
+                { port.Rejected(); return; }
                 if (frame.ClientGeneration != peer.clientGeneration)
                 {
-                    if (reflectionTransportNextHost >= ulong.MaxValue - 1)
-                    { reflectionTransportRejected++; return; }
-                    ReleaseLeaseChannel(peer, peer.delivery);
-                    if (peer.delivery != null) peer.delivery.Close();
-                    peer.publishedReflections.Clear();
-                    peer.grantRetries.Clear();
-                    peer.leaseQueries.Clear();
-                    peer.pendingReflections.Clear();
+                    if (port.NextHost >= ulong.MaxValue - 1)
+                    { port.Rejected(); return; }
+                    DropChannel(port, peer);
                     peer.leaseQueryCursor = 0;
                     peer.ready = false;
                     peer.clientGeneration = frame.ClientGeneration;
                     peer.challenge = frame.Challenge;
-                    peer.hostGeneration = ++reflectionTransportNextHost;
+                    peer.hostGeneration = ++port.NextHost;
                     peer.delivery = new ProjectileReflectionMessageDelivery(new ProjectileReflectionDeliveryRoute(
-                        peer.scope.session, peer.scope.branch, peer.scope.authority, (ushort)peer.scope.floor,
-                        Guid.NewGuid(), new ProjectileReflectionParticipant(0, peer.scope.authority, peer.scope.binding),
+                        peer.Scope.session, peer.Scope.branch, peer.Scope.authority, (ushort)peer.Scope.floor,
+                        Guid.NewGuid(), new ProjectileReflectionParticipant(0, peer.Scope.authority, peer.Scope.binding),
                         new ProjectileReflectionParticipant((byte)peer.slot, peer.incarnation, peer.binding)));
                 }
-                peer.lastOffer = Time.unscaledTime;
-                SendReflectionTransportOffer(peer);
+                peer.lastOffer = port.Now;
+                SendOffer(port, peer);
                 return;
             }
-            if (IsClient && frame.Kind == ProjectileReflectionTransportWire.Offer)
+            if (port.Client && frame.Kind == ProjectileReflectionTransportWire.Offer)
             {
                 ProjectileReflectionDeliveryRoute route = frame.Route;
                 if (frame.ClientGeneration != peer.clientGeneration || frame.Challenge != peer.challenge
-                    || frame.HostGeneration < peer.hostGeneration || route.WireSession != peer.scope.session
-                    || route.Floor != peer.scope.floor || route.Remote.Slot != peer.scope.slot
-                    || route.Remote.ConnectionGeneration != peer.scope.binding
+                    || frame.HostGeneration < peer.hostGeneration || route.WireSession != peer.Scope.session
+                    || route.Floor != peer.Scope.floor || route.Remote.Slot != peer.Scope.slot
+                    || route.Remote.ConnectionGeneration != peer.Scope.binding
                     || route.Local.ConnectionGeneration != peer.identityBinding
                     || (frame.HostGeneration == peer.hostGeneration
                         && (peer.delivery == null || !peer.delivery.Route.Same(route.Reverse()))))
-                { reflectionTransportRejected++; return; }
+                { port.Rejected(); return; }
                 if (frame.HostGeneration != peer.hostGeneration)
                 {
-                    ReleaseLeaseChannel(peer, peer.delivery);
-                    if (peer.delivery != null) peer.delivery.Close();
-                    peer.publishedReflections.Clear();
-                    peer.grantRetries.Clear();
-                    peer.leaseQueries.Clear();
-                    peer.pendingReflections.Clear();
+                    DropChannel(port, peer);
                     peer.leaseQueryCursor = 0;
                     peer.hostGeneration = frame.HostGeneration;
                     peer.delivery = new ProjectileReflectionMessageDelivery(route.Reverse());
                 }
                 peer.ready = true;
-                SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.EncodeOffer(
+                port.Send(peer, ProjectileReflectionTransportWire.EncodeOffer(
                     ProjectileReflectionTransportWire.Accept, peer.clientGeneration, peer.challenge,
                     peer.hostGeneration, route));
                 return;
             }
-            if (!IsClient && frame.Kind == ProjectileReflectionTransportWire.Accept)
+            if (!port.Client && frame.Kind == ProjectileReflectionTransportWire.Accept)
             {
                 if (peer.delivery == null || frame.ClientGeneration != peer.clientGeneration
                     || frame.Challenge != peer.challenge || frame.HostGeneration != peer.hostGeneration
                     || !peer.delivery.Route.Same(frame.Route))
-                { reflectionTransportRejected++; return; }
+                { port.Rejected(); return; }
                 peer.ready = true;
                 return;
             }
             if (frame.Kind != ProjectileReflectionTransportWire.Delivery || !peer.ready || peer.delivery == null)
-            { reflectionTransportRejected++; return; }
+            { port.Rejected(); return; }
             ProjectileReflectionMessageDelivery delivery = peer.delivery;
             byte[] ack;
             if (!delivery.Receive(frame.Packet, delivery.Route.Remote, out ack))
-            { reflectionTransportRejected++; return; }
+            { port.Rejected(); return; }
             // Storage ACKs are not grants. No native callback runs in this receive path.
-            if (ack != null && ReflectionTransportPeerCurrent(peer) && ReferenceEquals(delivery, peer.delivery))
-                SendReflectionTransportPacket(peer, ProjectileReflectionTransportWire.WrapDelivery(ack));
+            if (ack != null && Current(port, peer) && ReferenceEquals(delivery, peer.delivery))
+                port.Send(peer, ProjectileReflectionTransportWire.WrapDelivery(ack));
         }
 
-        private bool QueueProjectileReflectionMessage(PeerHandle target, ProjectileReflectionMessage message)
+        internal static bool Queue<TPeer>(IPort<TPeer> port, PeerHandle target, ProjectileReflectionMessage message)
+            where TPeer : PeerState
         {
-            ReflectionTransportPeer peer;
+            TPeer peer;
             ulong sequence;
-            return reflectionTransportPeers.TryGetValue(target, out peer) && ReflectionTransportPeerCurrent(peer)
+            return port.Peers.TryGetValue(target, out peer) && Current(port, peer)
                 && peer.ready && peer.delivery != null && peer.delivery.TryEnqueue(message, out sequence);
         }
 
-        private int FlushReflectionTransportBatch(PeerHandle target, int maxAttempts = 4)
+        internal static int Flush<TPeer>(IPort<TPeer> port, PeerHandle target, int maxAttempts) where TPeer : PeerState
         {
-            ReflectionTransportPeer peer;
-            if (maxAttempts <= 0 || !reflectionTransportPeers.TryGetValue(target, out peer)
-                || !ReflectionTransportPeerCurrent(peer) || !peer.ready || peer.delivery == null
+            TPeer peer;
+            if (maxAttempts <= 0 || !port.Peers.TryGetValue(target, out peer)
+                || !Current(port, peer) || !peer.ready || peer.delivery == null
                 || peer.delivery.Closed || peer.delivery.OutboxCount == 0) return 0;
-            if (peer.cachedSendCallback == null)
-            {
-                ReflectionTransportPeer captured = peer;
-                peer.cachedSendCallback = new ProjectileReflectionDeliveryChannel.FrameSender {
-                    Wrap = ProjectileReflectionTransportWire.WrapDelivery,
-                    Send = delegate(byte[] packet) {
-                        ProjectileReflectionMessageDelivery channel = captured.delivery;
-                        return SendReflectionTransportPacket(captured, packet) && ReferenceEquals(captured.delivery, channel);
-                    }
-                }.Dispatch;
-            }
+            if (peer.cachedSendCallback == null) peer.cachedSendCallback = CreateSender(port, peer);
             // A render frame can contain immediate sends and multiple nested or
             // root ticks. Charge attempts, including WouldBlock, before dispatch.
             var sender = (ProjectileReflectionDeliveryChannel.FrameSender)peer.cachedSendCallback.Target;
-            int frame = Time.frameCount;
+            int frame = port.Frame;
             if (sender.Frame != frame)
             {
                 sender.Frame = frame;
                 sender.Attempts = 0;
             }
             int before = sender.Attempts;
-            peer.delivery.Flush(Time.unscaledTime, peer.cachedSendCallback, Math.Min(maxAttempts, 8 - before));
+            peer.delivery.Flush(port.Now, peer.cachedSendCallback, Math.Min(maxAttempts, 8 - before));
             return sender.Attempts - before;
         }
 
-        private bool PeekProjectileReflectionMessage(PeerHandle source, out ReflectionTransportInbound inbound)
+        // Construct the closure only when binding the peer's cached sender, never on a warm flush.
+        private static Func<byte[], bool> CreateSender<TPeer>(IPort<TPeer> port, TPeer peer) where TPeer : PeerState
+        {
+            return new ProjectileReflectionDeliveryChannel.FrameSender {
+                Wrap = ProjectileReflectionTransportWire.WrapDelivery,
+                Send = delegate(byte[] packet) {
+                    ProjectileReflectionMessageDelivery channel = peer.delivery;
+                    return port.Send(peer, packet) && ReferenceEquals(peer.delivery, channel);
+                }
+            }.Dispatch;
+        }
+
+        internal static bool Peek<TPeer, TInbound>(IPort<TPeer> port, PeerHandle source, out TInbound inbound)
+            where TPeer : PeerState where TInbound : Inbound<TPeer>, new()
         {
             inbound = null;
-            ReflectionTransportPeer peer;
+            TPeer peer;
             ProjectileReflectionMessage message;
             ulong sequence;
-            if (!reflectionTransportPeers.TryGetValue(source, out peer) || !ReflectionTransportPeerCurrent(peer)
+            if (!port.Peers.TryGetValue(source, out peer) || !Current(port, peer)
                 || !peer.ready || peer.delivery == null || !peer.delivery.TryPeek(out sequence, out message)) return false;
-            inbound = new ReflectionTransportInbound { owner = peer, channel = peer.delivery,
+            inbound = new TInbound { owner = peer, channel = peer.delivery,
                 message = message, sequence = sequence };
             return true;
         }
 
-        private bool ConsumeProjectileReflectionMessage(ReflectionTransportInbound inbound)
+        internal static bool Consume<TPeer>(IPort<TPeer> port, Inbound<TPeer> inbound) where TPeer : PeerState
         {
-            return inbound != null && ReflectionTransportPeerCurrent(inbound.owner)
+            return inbound != null && Current(port, inbound.owner)
                 && ReferenceEquals(inbound.channel, inbound.owner.delivery) && inbound.channel.Consume(inbound.sequence);
-        }
-
-        // The authority half of the reflection protocol lives in the native
-        // compilation unit, which is the only place that owns the host
-        // projection table. It installs its own handlers here, so the routing in
-        // this file never has to know about host entries; a transport-only
-        // build can install its own arbitration core instead. A handler that
-        // does not recognize the message returns false and the message falls
-        // through to the lease lookup path.
-        private Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool>
-            inboundProjectileReflectionAuthority;
-        private Func<ReflectionTransportPeer, ProjectileReflectionMessage, bool>
-            inboundProjectileReflectionGrant;
-        private Action<ReflectionTransportPeer, float> retryProjectileReflectionReports;
-        private Action<ReflectionTransportPeer> retryProjectileReflectionGrants;
-
-        private bool HandleInboundProjectileReflection(ReflectionTransportPeer peer,
-            ProjectileReflectionMessage message)
-        {
-            if (message == null) return false;
-            if (inboundProjectileReflectionAuthority != null
-                && inboundProjectileReflectionAuthority(peer, message)) return true;
-            if (inboundProjectileReflectionGrant != null
-                && inboundProjectileReflectionGrant(peer, message)) return true;
-            return HandleProjectileReflectionLeaseLookup(peer, message);
         }
 
         // The arbitration core of the host half, kept free of Unity types so it
         // can be exercised by the transport-only compilation unit. The caller
         // supplies the capture of the stopped state, which is what actually
         // takes the simulation away from the projectile before the lease moves.
-        internal static bool ArbitrateProjectileReflectionRequest(ProjectileReflectionHandoff authority,
+        internal static bool Arbitrate(Func<float> clock, ProjectileReflectionHandoff authority,
             ProjectileReflectionEndpoint endpoint, ProjectileReflectionRequest request,
             ProjectileReflectionParticipant requester, Func<uint> captureStoppedState, bool callerPending,
             out ProjectileReflectionGrant grant)
@@ -521,7 +444,7 @@ namespace EtgMultiplayer
             // not settled and the release capture would read a half-applied
             // object. The request stays refused rather than released.
             if (callerPending) return false;
-            TransactionReceiveResult received = authority.Receive(request, requester, Time.unscaledTime, true);
+            TransactionReceiveResult received = authority.Receive(request, requester, clock(), true);
             if (received.Outcome != ReceiveOutcome.AcceptedInOrder
                 || received.State == TxnState.Aborted) return false;
             uint stoppedHash;

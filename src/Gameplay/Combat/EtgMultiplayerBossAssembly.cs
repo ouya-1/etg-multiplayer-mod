@@ -10,6 +10,108 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        private uint bossDeathViewSequence;
+        private BossDeathViewStream bossDeathView;
+        private CameraController bossDeathCamera;
+        internal sealed class BossDeathViewState
+        {
+            public Pixelator bossDeathPixelator;
+            public PlayerController bossDeathPlayer;
+            public GameUIRoot bossDeathUi;
+            public GameManager bossDeathManager;
+            public bool bossDeathSavedManual, bossDeathSavedPause, bossDeathViewLocked;
+            public Vector3 bossDeathSavedPosition, bossDeathAppliedPosition;
+            public float bossDeathSavedZoom, bossDeathSavedCurrentZoom, bossDeathSavedFade;
+            public float bossDeathAppliedZoom, bossDeathAppliedCurrentZoom, bossDeathAppliedFade;
+            public Color bossDeathSavedColor, bossDeathAppliedColor;
+            public int ReplacedDragunBodiesSilenced { get; set; }
+        }
+
+        private readonly BossDeathViewState bossDeathViewState = new BossDeathViewState();
+
+        private static bool IsAdvancedDragunActor(AIActor actor) { return EnemyResourceResolver.IsAdvancedDragunActor(actor); }
+        internal static string OrbitalItemResourceIdentity(int itemId) { return EnemyResourceResolver.OrbitalItemResourceIdentity(itemId); }
+        private static string EnemyResourceIdentity(AIActor actor) { return EnemyResourceResolver.EnemyResourceIdentity(actor); }
+        private static void ClearEnemyResourcePrefabCache() { EnemyResourceResolver.Clear(); }
+        private static AIActor ResolveEnemyResourcePrefab(string identity) { return EnemyResourceResolver.Resolve(identity); }
+        private static AIActor FindLoadedEnemyRoomClearPrefab(string identity) { return EnemyResourceResolver.FindLoadedEnemyRoomClearPrefab(identity); }
+        private static AIActor FindEnemyDummyRealBody(AIActorDummy dummy) { return EnemyResourceResolver.FindEnemyDummyRealBody(dummy); }
+
+        internal static int MapEnemyOrbitalItemId(int id, bool toWire)
+        {
+            CompatPickupWireMap map = Instance == null ? null : Instance.pickupWireMap;
+            if (map == null) return -1;
+            return toWire ? map.ToWirePickupId(id) : map.FromWirePickupId(id);
+        }
+
+        // #93：原生 `ConvertToGold` 先 Spawn 高级体、再 `Object.Destroy` 旧体
+        // （`decompiled/DraGunController.cs:506,510`）；旧体不是战死。被替换掉的普通枪龙 id 必须走
+        // 既有的静默退役通道（`CompanionAdmission.DeathFlagsSilentRetire`，`EtgMultiplayerWorld.cs`
+        // 的移除 flags 构建），否则客机会把这条"无 descriptor 的移除"当成尸体去演一次死亡。
+        // 只在主机注册高级体的同一拍执行；判据只认 `DraGunController.isAdvanced == false`。
+        private void MarkReplacedDragunBodiesSilentRetired(AIActor advanced)
+        {
+            if (advanced == null || IsClient) return;
+            int marked = 0;
+            foreach (var entry in enemyStates)
+            {
+                AIActor other = entry.Value.actor;
+                if (!BossDeathViewPlayback.TryRetireBody(new BossDeathViewPort(this), entry.Key, other, advanced)) continue;
+                marked++;
+            }
+            if (marked > 0)
+                LogBoth("BP93-GOLD: replaced dragun body marked silent retire ids=" + marked
+                    + " (total " + bossDeathViewState.ReplacedDragunBodiesSilenced + ")");
+        }
+
+        internal struct BossDeathViewPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal BossDeathViewPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal BossDeathViewState State { get { return owner.bossDeathViewState; } }
+            internal BossDeathViewStream Stream { get { return owner.bossDeathView; } set { owner.bossDeathView = value; } }
+            internal CameraController Camera { get { return owner.bossDeathCamera; } set { owner.bossDeathCamera = value; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal bool VictorySettlementRequested { get { return owner.victorySettlementRequested; } }
+            internal bool NoOtherBossOwner { get { return !owner.clientBossIntro && !owner.bossCameraLeaseApplied && !owner.bossHostManualCamera; } }
+            internal bool YieldedZoom { get { return owner.clientBossIntro || GameManager.IsBossIntro || owner.pastSceneActive
+                || owner.minigameAuthority.IsActive || owner.IsParallelPunchoutActive()
+                || owner.clientMechCameraApplied || owner.bossCombatViewLeaseApplied
+                || (GameManager.HasInstance && GameManager.Instance != null && GameManager.Instance.IsLoadingLevel); } }
+            internal const uint Magic = EtgMultiplayerPlugin.Magic;
+            internal const byte Revision = EtgMultiplayerPlugin.ProtocolRevision;
+            internal uint NextSequence() { return BossDeathViewPlayback.NextSequence(ref owner.bossDeathViewSequence); }
+            internal void LogBoth(string value) { owner.LogBoth(value); }
+            internal void Broadcast(byte[] packet) { owner.BroadcastWorldPacket(packet); }
+            internal float NormalizeHostZoom(float value) { return owner.NormalizeHostZoom(value); }
+            internal void CaptureZoom(CameraController camera) { owner.AcquireZoomLease(ZoomLeaseBossDeath, camera); }
+            internal float BaselineZoom() { return owner.LocalZoomBaselineTarget(); }
+            internal void ApplyZoom(CameraController camera, float target, float current)
+            { owner.ApplyZoomLeaseRelative(ZoomLeaseBossDeath, camera, target, current, true, false); }
+            internal void RestoreZoom(CameraController camera, bool yielded)
+            { owner.ReleaseZoomLease(ZoomLeaseBossDeath, camera, false, yielded); }
+            internal bool MarkSilent(int id)
+            {
+                if (owner.silentRetiredEnemyIds.Contains(id)) return false;
+                owner.silentRetiredEnemyIds.Add(id);
+                owner.bossDeathViewState.ReplacedDragunBodiesSilenced++;
+                return true;
+            }
+        }
+
+        private void BeginBossDeathView(int id, AIActor actor) { BossDeathViewPlayback.Begin(new BossDeathViewPort(this), id, actor); }
+        private void BroadcastBossDeathView(int id, BossChildrenRetirement retirement)
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null || gm.MainCameraController == null || !Pixelator.HasInstance) return;
+            BossDeathViewPlayback.Broadcast(new BossDeathViewPort(this), id, gm, retirement.lifetime, ref retirement.viewEnded, retirement.room);
+        }
+        private void HandleBossDeathView(byte[] packet) { BossDeathViewPlayback.Handle(new BossDeathViewPort(this), packet); }
+        private void SetBossDeathViewLocked(bool locked) { BossDeathViewPlayback.SetLocked(new BossDeathViewPort(this), locked); }
+        private void TickBossDeathView() { BossDeathViewPlayback.Tick(new BossDeathViewPort(this)); }
+        private void ClearBossDeathView() { BossDeathViewPlayback.Clear(new BossDeathViewPort(this)); }
+
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
         private struct BossAssemblyWireBits
         {

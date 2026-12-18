@@ -50,14 +50,44 @@ foreach ($pair in @(@('Enter',8),@('Restore',7),@('Clear',1))) {
         throw "Unexpected number of $($pair[0]) calls"
     }
 }
-if ($all -cmatch '\bspawningSharedPickup\s*=(?!=)' -or [regex]::Matches($all,'\bspawningSharedPickup\b').Count -ne 19) {
-    throw 'Expected read-only property and 18 reads'
+# Three observations still read the same guard, now through a value port. Count
+# its consumers, not its getter as a fourth read. The port owns the original
+# snapshot/Enter/finally, so project that method and the real route into it.
+$index = New-TestInputIndex -SourceFiles @($byLeaf['EtgMultiplayerCurrencyWorldView.cs'], $byLeaf['EtgMultiplayerPickupState.cs'])
+$flow = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldCoinPresentation').Node
+$portId = 'EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort'
+$port = (Get-TestMember -Index $index -Id "T:$portId").Node
+function CoinMember($type, $name) {
+    $found = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    if ($found.Count -ne 1) { throw "Expected one $($type.Identifier).$name; got $($found.Count)" }
+    $found[0]
 }
+$observe = (CoinMember $flow ObserveWorldCoin).ToString()
+$getReplica = (CoinMember $port SpawningReplica).ToString()
+$direct = [regex]::Matches($all, '\bspawningSharedPickup\b').Count - 2 # declaration and adapter getter
+$ported = [regex]::Matches($all, '\bSpawningReplica\b').Count - 1     # adapter declaration
+if ($getReplica -cne 'internal bool SpawningReplica { get { return owner.spawningSharedPickup; } }' -or
+    $all -cmatch '\b(spawningSharedPickup|SpawningReplica)\s*=(?!=)|\b(ref|out)\s+(?:\w+\.)?(spawningSharedPickup|SpawningReplica)\b' -or
+    $direct + $ported -ne 18 -or $ported -ne 3 -or [regex]::Matches($observe,'\bport\.SpawningReplica\b').Count -ne 3 -or
+    !$observe.Contains('if (!port.Started || port.SpawningReplica || coin == null) return;')) {
+    throw "Expected read-only guard and 18 reads: $direct direct, $ported through the port"
+}
+$currency = Product CurrencyWorldView
+$aliases = (One $currency 'using Port = EtgMultiplayer\.EtgMultiplayerPlugin\.WorldCoinViewPort;') + [char]10 +
+    (One $currency 'using WorldCoin = EtgMultiplayer\.EtgMultiplayerPlugin\.WorldCoin;')
+$create = (CoinMember $flow CreateCoinReplica).ToString()
+$null = One $create 'CurrencyPickup replica = port\.Spawn\(template, coin\.position, out go\);'
+$coinState = (CoinMember $port State).ToString()
+$forward = (CoinMember $port.Parent CreateCoinReplica).ToString()
+$null = One $forward 'WorldCoinPresentation\.CreateCoinReplica\(new WorldCoinViewPort\(this\), coin, template\);'
+$owner = (Get-TestMember -Index $index -Id "F:$portId.owner").Source
+$ctor = (CoinMember $port WorldCoinViewPort).ToString()
+$coinSpawn = (CoinMember $port Spawn).ToString()
 $methods = foreach ($part in $parts) {
-    $text = Product $part
+    $text = if ($part -eq 'CurrencyWorldView') { Product PickupState } else { Product $part }
     $tree = [CSharpSyntaxTree]::ParseText($text,$opts)
     if ($tree.GetRoot().ContainsDiagnostics) { throw "C#5 syntax: $part" }
-    $prefix = if ($part -eq 'HeartStorageDrops') { 'plugin.' } else { '' }
+    $prefix = if ($part -eq 'CurrencyWorldView') { 'owner.' } elseif ($part -eq 'HeartStorageDrops') { 'plugin.' } else { '' }
     $scope = $prefix + 'pickupsLocalState.spawn.'
     $enter = One $text ([regex]::Escape($scope+'Enter();'))
     $pos = $text.IndexOf($enter,[StringComparison]::Ordinal)
@@ -91,15 +121,63 @@ $methods = foreach ($part in $parts) {
     }
     if ($part -eq 'NpcWinchesterChestRecovery' -and $tail -cnotmatch 'npcWinchesterChestInitializing = previousInitializing;\s*npcPersonalSpawnPlayer = previousPlayer; npcPersonalSpawnOwner = previousOwner;\s*pickupsLocalState.spawn.Restore') { throw 'Chest cleanup order' }
     if ($part -eq 'NpcGunslingTaskRecovery' -and $tail -cnotmatch 'npcPersonalSpawnPlayer = previousPlayer;\s*pickupsLocalState.spawn.Restore') { throw 'Gunsling cleanup order' }
+    if ($part -eq 'CurrencyWorldView') {
+        'void CurrencyWorldView(Action work) { CreateCoinReplica(new WorldCoin(), new CurrencyPickup { gameObject = new GameObject { work = work } }); }'
+        continue
+    }
     $body = if ($nested) { 'try { work(); } finally { try { cleanup(); } finally { '+$cleanup+' } }' }
             else { 'try { work(); } finally { '+$cleanup+' }' }
     "void $part(Action work) { var plugin = this; $capture $enter $body }"
 }
 $code = @"
 using System;
-using EtgMultiplayer;
+using R1 = EtgMultiplayer.EtgMultiplayerPlugin;
+$aliases
 $Core
-public class R1 {
+namespace EtgMultiplayer {
+internal struct Vector2 { public float x {get;set;} public float y {get;set;} }
+internal struct Vector3 { internal Vector3(float x, float y, float z) {} }
+internal struct Quaternion { internal static readonly Quaternion identity = new Quaternion(); }
+internal class GameObject { internal Action work; internal T GetComponent<T>() where T:class { return null; } }
+internal class CurrencyPickup {
+    internal GameObject gameObject;
+    internal int currencyValue;
+    internal bool IsMetaCurrency { get { return false; } }
+    internal int GetInstanceID() { return 1; }
+}
+internal class EtgMultiplayerCurrencyState {
+    internal class Registration { internal void RecordSourceMiss() {} }
+    internal readonly Registration coinRegistration = new Registration();
+    internal readonly System.Collections.Generic.HashSet<int> rejectedCoinObjects = new System.Collections.Generic.HashSet<int>();
+    internal readonly System.Collections.Generic.Dictionary<int,uint> coinIdByObject = new System.Collections.Generic.Dictionary<int,uint>();
+    internal int metaReplicasMade;
+}
+internal static class SpawnManager {
+    internal static GameObject SpawnDebris(GameObject template, Vector3 at, Quaternion rotation) { template.work(); return null; }
+}
+internal static class WorldCoinPresentation { $create }
+public partial class EtgMultiplayerPlugin {
+    internal class WorldCoin {
+        internal Vector2 position = new Vector2();
+        internal int amount {get;set;} internal int pickupObjectId {get;set;}
+        internal int personalOwnerSlot {get;set;} internal float personalLifespan {get;set;}
+        internal bool announced {get;set;} internal uint coinId {get;set;}
+        internal bool isMeta; internal CurrencyPickup pickup; internal int instanceId;
+    }
+    readonly EtgMultiplayerCurrencyState currencyState = new EtgMultiplayerCurrencyState();
+    internal struct WorldCoinViewPort {
+        $owner $ctor $getReplica $coinState $coinSpawn
+        // The spawn stand-in calls the observer and returns no Unity object.
+        // Visual work must never be reached on this path.
+        internal static void Destroy(GameObject go) { throw new NotSupportedException(); }
+        internal static void ShowReplica(WorldCoin coin, CurrencyPickup pickup) { throw new NotSupportedException(); }
+        internal static void DisablePersonalMover(WorldCoin coin) { throw new NotSupportedException(); }
+        internal static float PersonalLifespan { get { throw new NotSupportedException(); } }
+        internal static bool Tracing { get { throw new NotSupportedException(); } }
+        internal static void Trace(string text) { throw new NotSupportedException(); }
+        internal static void DropReplica(WorldCoin coin, GameObject go) { throw new NotSupportedException(); }
+    }
+    $forward
     $guard
     $($methods -join [char]10)
     Action cleanup = delegate {};
@@ -128,19 +206,21 @@ public class R1 {
                 }
         p.pickupsLocalState.spawn.Clear();
         p.CurrencyWorldView(delegate {
+            Check(new WorldCoinViewPort(p).SpawningReplica && !new WorldCoinViewPort(other).SpawningReplica,"coin port isolation");
             p.HeartStorageDrops(delegate { Check(p.spawningSharedPickup,"nested enter"); });
             Check(p.spawningSharedPickup,"nested restore");
             p.Pickups(delegate { Check(p.spawningSharedPickup,"nested Pickups"); });
             Check(!p.spawningSharedPickup,"nested clear");
         });
         Check(!p.spawningSharedPickup && !other.spawningSharedPickup,"isolated");
+        Check(!new WorldCoinViewPort(p).SpawningReplica,"coin port restored");
         p.cleanup = delegate { throw new InvalidOperationException(); };
         try { p.RecoveryState(delegate {}); throw new Exception("cleanup not run"); }
         catch (InvalidOperationException) { Check(!p.spawningSharedPickup,"inner finally"); }
         return checks;
     }
-}
+}}
 "@
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5'
-$checks = [R1]::Run()
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "R1 PASS: $checks checks, 32 path cases, 8 Enter, 7 Restore, 1 Clear, 18 reads, 0 writes, 0 failures; native=false"

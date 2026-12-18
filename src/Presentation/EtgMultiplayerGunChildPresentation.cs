@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using GunChildPort = EtgMultiplayer.EtgMultiplayerPlugin.GunChildPort;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using RemoteGunVisual = EtgMultiplayer.EtgMultiplayerPlugin.RemoteGunVisual;
 
 namespace EtgMultiplayer
 {
@@ -31,7 +34,7 @@ namespace EtgMultiplayer
     // strip everything except render/animator/particle components (including the native
     // SpriteAnimatorKiller on the Gunderfury idle VFX, whose deparent/despawn hooks would
     // detach or kill our clone) -> copy authored local pose -> activate -> VerifyChildParent.
-    public partial class EtgMultiplayerPlugin
+    internal static class RemoteGunChildFlow
     {
         private const int RemoteGunChildLimit = 8;
         private const float RemoteGunChildLogSeconds = 5f;
@@ -42,7 +45,7 @@ namespace EtgMultiplayer
 
         // One remote slot's rebuilt gun children.  The record follows the gun visual: a rebuild
         // of the visual (gun switch / body respawn) retires it and attaches fresh clones.
-        private sealed class RemoteGunChildPresentation
+        internal sealed class RemoteGunChildPresentation
         {
             internal int slot;
             internal GameObject anchor;
@@ -96,62 +99,44 @@ namespace EtgMultiplayer
             internal float logAt;
         }
 
-        private readonly Dictionary<int, RemoteGunChildPresentation> remoteGunChildPresentations =
-            new Dictionary<int, RemoteGunChildPresentation>();
-
-        private sealed class GunChildPresentationTailState
-        {
-            internal readonly List<int> scratchGunChildSlots = new List<int>();
-            internal long remoteGunChildFires;
-            internal long remoteGunChildReloads;
-            internal long remoteGunChildEmits;
-        }
-        private readonly GunChildPresentationTailState gunChildTail = new GunChildPresentationTailState();
-
-        private long remoteGunChildAttached;
-        private long remoteGunChildRetired;
-        private long remoteGunChildIneligible;
-        private long remoteGunChildFailures;
-        private long remoteGunChildTicks;
-
-        private void TickRemoteGunChildPresentation(int slot)
+        internal static void TickRemoteGunChildPresentation(GunChildPort host, int slot)
         {
             try
             {
-                if (!sessionStarted) return;
-                if (weaponsState.remoteGunVisuals.Count == 0 && remoteGunChildPresentations.Count > 0)
+                if (!host.SessionStarted) return;
+                if (host.Visuals.Count == 0 && host.Records.Count > 0)
                 {
-                    RetireAllRemoteGunChildPresentations("visuals-gone");
+                    RetireAllRemoteGunChildPresentations(host, "visuals-gone");
                     return;
                 }
-                Peer peer = WeaponOwnerForSlot(slot);
-                if (peer == null) { RetireRemoteGunChildPresentation(slot); return; }
+                Peer peer = host.Owner(slot);
+                if (peer == null) { RetireRemoteGunChildPresentation(host, slot); return; }
                 RemoteGunVisual visual;
-                if (!weaponsState.remoteGunVisuals.TryGetValue(slot, out visual)
+                if (!host.Visuals.TryGetValue(slot, out visual)
                     || visual.go == null || visual.body == null)
                 {
-                    RetireRemoteGunChildPresentation(slot);
+                    RetireRemoteGunChildPresentation(host, slot);
                     return;
                 }
                 // Same "no gun in hand" surface the other gun consumers use (Weapons.cs:1759-1761).
-                if (peer.remoteGunId == NoRemoteGun
+                if (peer.remoteGunId == EtgMultiplayerPlugin.NoRemoteGun
                     || (peer.remoteGunState & (16 | 32)) != 0
-                    || peer.remotePhase == PhaseThrownOut)
+                    || peer.remotePhase == GunChildPort.PhaseThrownOut)
                 {
-                    RetireRemoteGunChildPresentation(slot);
+                    RetireRemoteGunChildPresentation(host, slot);
                     return;
                 }
                 RemoteGunChildPresentation record;
-                remoteGunChildPresentations.TryGetValue(slot, out record);
+                host.Records.TryGetValue(slot, out record);
                 if (record != null && record.kind == RemoteGunChildKindGunderfury
                     && record.root == null && record.failures != 0 && record.template != null
                     && record.gunId == peer.remoteGunId && record.anchor == visual.go
-                    && GunderfuryAttachmentUnchanged(record, peer))
+                    && GunderfuryAttachmentUnchanged(host, record, peer))
                 {
                     // Missing authored input waits for repair. A failed clone of
                     // valid input gets another chance even with identical assets.
                     if (record.cloneRetryDelay <= 0f || Time.unscaledTime < record.cloneRetryAt) return;
-                    AttachRemoteGunChild(peer, visual, record.template, record);
+                    AttachRemoteGunChild(host, peer, visual, record.template, record);
                     if (record.root == null) return;
                 }
                 Gun template;
@@ -165,22 +150,22 @@ namespace EtgMultiplayer
                 }
                 else
                 {
-                    template = GunTemplateFor(peer);
+                    template = host.Template(peer);
                     if (template == null)
                     {
-                        remoteGunChildIneligible++;
-                        RetireRemoteGunChildPresentation(slot);
+                        host.Ineligible();
+                        RetireRemoteGunChildPresentation(host, slot);
                         return;
                     }
                     bool classified;
                     kind = RemoteGunChildKindFor(template, out classified);
                     if (kind == RemoteGunChildKindNone)
                     {
-                        remoteGunChildIneligible++;
-                        RetireRemoteGunChildPresentation(slot);
+                        host.Ineligible();
+                        RetireRemoteGunChildPresentation(host, slot);
                         if (classified)
                         {
-                            record = RemoteGunChildRecord(slot);
+                            record = RemoteGunChildRecord(host, slot);
                             if (record != null)
                             {
                                 record.templateGunId = peer.remoteGunId;
@@ -198,8 +183,8 @@ namespace EtgMultiplayer
                     || (kind == RemoteGunChildKindGunderfury && record.gunderfury == null);
                 if (rebuild)
                 {
-                    RetireRemoteGunChildPresentation(slot);
-                    record = RemoteGunChildRecord(slot);
+                    RetireRemoteGunChildPresentation(host, slot);
+                    record = RemoteGunChildRecord(host, slot);
                     if (record == null) return;
                     record.anchor = visual.go;
                     record.gunId = peer.remoteGunId;
@@ -207,21 +192,21 @@ namespace EtgMultiplayer
                     record.templateGunId = peer.remoteGunId;
                     record.templateKnown = true;
                     record.template = template;
-                    AttachRemoteGunChild(peer, visual, template, record);
+                    AttachRemoteGunChild(host, peer, visual, template, record);
                 }
                 if (record == null || record.root == null) return;
-                EnsureRemoteGunChildActivated(record, visual);
+                EnsureRemoteGunChildActivated(host, record, visual);
                 if (record.root == null || !record.stageActivated) return;
-                if (record.kind == RemoteGunChildKindIdleVfx) TickRemoteGunChildIdleVfx(record);
-                else if (record.kind == RemoteGunChildKindGunderfury) TickRemoteGunChildGunderfury(record, template, visual);
-                else if (record.kind == RemoteGunChildKindParticles) TickRemoteGunChildParticles(record, peer);
+                if (record.kind == RemoteGunChildKindIdleVfx) TickRemoteGunChildIdleVfx(host, record);
+                else if (record.kind == RemoteGunChildKindGunderfury) TickRemoteGunChildGunderfury(host, record, template, visual);
+                else if (record.kind == RemoteGunChildKindParticles) TickRemoteGunChildParticles(host, record, peer);
                 record.ticks++;
-                remoteGunChildTicks++;
+                host.Ticked();
             }
-            catch (Exception e) { LogGunVfxFailure("child", e); }
+            catch (Exception e) { host.LogFailure("child", e); }
         }
 
-        private bool GunderfuryAttachmentUnchanged(RemoteGunChildPresentation record, Peer peer)
+        private static bool GunderfuryAttachmentUnchanged(GunChildPort host, RemoteGunChildPresentation record, Peer peer)
         {
             // Source repair is visible even on a live controller. Revalidate the more
             // expensive catalog/component identities periodically, without cloning.
@@ -235,7 +220,7 @@ namespace EtgMultiplayer
             bool retryDue = record.cloneRetryDelay > 0f && Time.unscaledTime >= record.cloneRetryAt;
             if (++record.failedProbes < 32 && !retryDue) return true;
             record.failedProbes = 0;
-            if (GunTemplateFor(peer) != record.template) return false;
+            if (host.Template(peer) != record.template) return false;
             GunderfuryController current = record.template.GetComponent<GunderfuryController>();
             return current == null || (current == controller
                 && (source == null || source.gameObject == null || source.sprite == record.sourceSprite));
@@ -256,50 +241,50 @@ namespace EtgMultiplayer
             return RemoteGunChildKindNone;
         }
 
-        private RemoteGunChildPresentation RemoteGunChildRecord(int slot)
+        private static RemoteGunChildPresentation RemoteGunChildRecord(GunChildPort host, int slot)
         {
             RemoteGunChildPresentation record;
-            if (remoteGunChildPresentations.TryGetValue(slot, out record) && record != null) return record;
-            if (remoteGunChildPresentations.Count >= RemoteGunChildLimit)
+            if (host.Records.TryGetValue(slot, out record) && record != null) return record;
+            if (host.Records.Count >= RemoteGunChildLimit)
             {
                 int victim = -1;
-                foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in remoteGunChildPresentations)
+                foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in host.Records)
                 {
-                    if (!weaponsState.remoteGunVisuals.ContainsKey(pair.Key)) { victim = pair.Key; break; }
+                    if (!host.Visuals.ContainsKey(pair.Key)) { victim = pair.Key; break; }
                 }
                 if (victim < 0)
                 {
-                    foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in remoteGunChildPresentations)
+                    foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in host.Records)
                     {
                         victim = pair.Key;
                         break;
                     }
                 }
                 if (victim < 0) return null;
-                RetireRemoteGunChildPresentation(victim);
+                RetireRemoteGunChildPresentation(host, victim);
             }
             record = new RemoteGunChildPresentation();
             record.slot = slot;
-            remoteGunChildPresentations[slot] = record;
+            host.Records[slot] = record;
             return record;
         }
 
-        private void AttachRemoteGunChild(Peer peer, RemoteGunVisual visual, Gun template, RemoteGunChildPresentation record)
+        private static void AttachRemoteGunChild(GunChildPort host, Peer peer, RemoteGunVisual visual, Gun template, RemoteGunChildPresentation record)
         {
             record.attachFrame = Time.frameCount;
             record.stageActivated = false;
             try
             {
                 if (record.kind == RemoteGunChildKindIdleVfx || record.kind == RemoteGunChildKindGunderfury)
-                    AttachRemoteGunChildIdle(record, visual, template);
+                    AttachRemoteGunChildIdle(host, record, visual, template);
                 else if (record.kind == RemoteGunChildKindParticles)
-                    AttachRemoteGunChildParticles(record, peer, visual, template);
+                    AttachRemoteGunChildParticles(host, record, peer, visual, template);
             }
             catch (Exception)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "attach-failed");
+                RetireRemoteGunChildRecord(host, record, "attach-failed");
             }
             if (record.kind != RemoteGunChildKindGunderfury) return;
             if (record.root != null || record.sourceObject == null || record.sourceSprite == null)
@@ -311,7 +296,7 @@ namespace EtgMultiplayer
             record.cloneRetryAt = Time.unscaledTime + record.cloneRetryDelay;
         }
 
-        private void AttachRemoteGunChildIdle(RemoteGunChildPresentation record, RemoteGunVisual visual, Gun template)
+        private static void AttachRemoteGunChildIdle(GunChildPort host, RemoteGunChildPresentation record, RemoteGunVisual visual, Gun template)
         {
             tk2dSpriteAnimator source = null;
             GunderfuryController controller = null;
@@ -335,9 +320,9 @@ namespace EtgMultiplayer
             catch (Exception) { source = null; }
             if (source == null || source.gameObject == null)
             {
-                remoteGunChildIneligible++;
+                host.Ineligible();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "idle-source-missing");
+                RetireRemoteGunChildRecord(host, record, "idle-source-missing");
                 return;
             }
             GameObject root;
@@ -346,9 +331,9 @@ namespace EtgMultiplayer
             if (!TryCreateRenderOnlyChild(source.gameObject, visual.go.transform,
                     record.cloneName, out root, out destroyed))
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "idle-clone-failed");
+                RetireRemoteGunChildRecord(host, record, "idle-clone-failed");
                 return;
             }
             record.root = root;
@@ -358,9 +343,9 @@ namespace EtgMultiplayer
             if (record.idleSprite == null) record.idleSprite = root.GetComponentInChildren<tk2dBaseSprite>(true);
             if (record.idleAnimator == null || record.idleSprite == null)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "idle-clone-incomplete");
+                RetireRemoteGunChildRecord(host, record, "idle-clone-incomplete");
                 return;
             }
             EtgmRemoteGunChildFollower follower = root.AddComponent<EtgmRemoteGunChildFollower>();
@@ -380,11 +365,11 @@ namespace EtgMultiplayer
                 // from the shared form animation clips.  No sprite-id constants are hard-coded.
                 record.tierSpriteMap = BuildGunderfuryTierSpriteMap(controller, template, record);
             }
-            remoteGunChildAttached++;
-            LogRemoteGunChild(record, "attached");
+            host.Attached();
+            LogRemoteGunChild(host, record, "attached");
         }
 
-        private void AttachRemoteGunChildParticles(RemoteGunChildPresentation record, Peer peer,
+        private static void AttachRemoteGunChildParticles(GunChildPort host, RemoteGunChildPresentation record, Peer peer,
             RemoteGunVisual visual, Gun template)
         {
             GunParticleSystemController controller = null;
@@ -392,9 +377,9 @@ namespace EtgMultiplayer
             catch (Exception) { controller = null; }
             if (controller == null || controller.TargetSystem == null)
             {
-                remoteGunChildIneligible++;
+                host.Ineligible();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "planet-source-missing");
+                RetireRemoteGunChildRecord(host, record, "planet-source-missing");
                 return;
             }
             GameObject root;
@@ -402,9 +387,9 @@ namespace EtgMultiplayer
             if (!TryCreateRenderOnlyChild(controller.TargetSystem.gameObject, visual.go.transform,
                     "EtgmRemoteGunChild_" + record.slot, out root, out destroyed))
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "planet-clone-failed");
+                RetireRemoteGunChildRecord(host, record, "planet-clone-failed");
                 return;
             }
             record.root = root;
@@ -421,16 +406,16 @@ namespace EtgMultiplayer
             // Baseline tokens: an event that predates the clone must not be replayed on attach.
             byte flags = peer.remoteOperationFlags;
             record.lastFireOperationId = peer.remoteOperationId;
-            record.lastFireFlags = (byte)(flags & (FlagFireCaptured | FlagFinalPool
-                | FlagCriticalPool | FlagShotCountMask));
+            record.lastFireFlags = (byte)(flags & (GunChildPort.FlagFireCaptured | GunChildPort.FlagFinalPool
+                | GunChildPort.FlagCriticalPool | GunChildPort.FlagShotCountMask));
             record.lastFireOverrideAddress = peer.remoteMuzzleOverrideAddress;
-            record.lastReloadOperationId = peer.remotePhase == PhaseReload
+            record.lastReloadOperationId = peer.remotePhase == GunChildPort.PhaseReload
                 ? peer.remoteOperationId : (ushort)0;
             if (record.particles == null)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
-                RetireRemoteGunChildRecord(record, "planet-clone-incomplete");
+                RetireRemoteGunChildRecord(host, record, "planet-clone-incomplete");
                 return;
             }
             EtgmRemoteGunChildFollower follower = root.AddComponent<EtgmRemoteGunChildFollower>();
@@ -441,11 +426,11 @@ namespace EtgMultiplayer
             follower.particleRenderer = record.particleRenderer;
             follower.particleTransform = root.transform;
             follower.particleBaseLocal = record.particleBaseLocal;
-            remoteGunChildAttached++;
-            LogRemoteGunChild(record, "attached");
+            host.Attached();
+            LogRemoteGunChild(host, record, "attached");
         }
 
-        private void EnsureRemoteGunChildActivated(RemoteGunChildPresentation record, RemoteGunVisual visual)
+        private static void EnsureRemoteGunChildActivated(GunChildPort host, RemoteGunChildPresentation record, RemoteGunVisual visual)
         {
             if (record.root == null) return;
             if (!record.stageActivated)
@@ -461,17 +446,17 @@ namespace EtgMultiplayer
                 }
                 catch (Exception)
                 {
-                    remoteGunChildFailures++;
+                    host.Failed();
                     record.failures++;
                     return;
                 }
-                if (!VerifyRemoteGunChildParent(record, visual, true)) return;
+                if (!VerifyRemoteGunChildParent(host, record, visual, true)) return;
                 return;
             }
-            VerifyRemoteGunChildParent(record, visual, false);
+            VerifyRemoteGunChildParent(host, record, visual, false);
         }
 
-        private bool VerifyRemoteGunChildParent(RemoteGunChildPresentation record, RemoteGunVisual visual, bool initial)
+        private static bool VerifyRemoteGunChildParent(GunChildPort host, RemoteGunChildPresentation record, RemoteGunVisual visual, bool initial)
         {
             if (record == null || record.root == null) return false;
             if (visual.go == null) return false;
@@ -481,19 +466,19 @@ namespace EtgMultiplayer
             // parent (Gunderfury SpriteAnimatorKiller is stripped for this reason, but keep the
             // assertion as the native-probe backstop).
             record.failures++;
-            remoteGunChildFailures++;
-            LogRemoteGunChild(record, initial ? "parent-drift-at-activate" : "parent-drift");
+            host.Failed();
+            LogRemoteGunChild(host, record, initial ? "parent-drift-at-activate" : "parent-drift");
             if (initial)
             {
-                RetireRemoteGunChildRecord(record, "parent-drift");
+                RetireRemoteGunChildRecord(host, record, "parent-drift");
                 return false;
             }
             try { record.root.transform.parent = parent; }
-            catch (Exception) { RetireRemoteGunChildRecord(record, "parent-repair-failed"); return false; }
+            catch (Exception) { RetireRemoteGunChildRecord(host, record, "parent-repair-failed"); return false; }
             return true;
         }
 
-        private void TickRemoteGunChildIdleVfx(RemoteGunChildPresentation record)
+        private static void TickRemoteGunChildIdleVfx(GunChildPort host, RemoteGunChildPresentation record)
         {
             if (record.root == null || record.idleAnimator == null) return;
             try
@@ -505,12 +490,12 @@ namespace EtgMultiplayer
             }
             catch (Exception)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
             }
         }
 
-        private void TickRemoteGunChildGunderfury(RemoteGunChildPresentation record, Gun template, RemoteGunVisual visual)
+        private static void TickRemoteGunChildGunderfury(GunChildPort host, RemoteGunChildPresentation record, Gun template, RemoteGunVisual visual)
         {
             if (record.root == null || record.idleAnimator == null) return;
             GunderfuryController controller = record.gunderfury;
@@ -525,11 +510,11 @@ namespace EtgMultiplayer
                 // Unknown/unmapped frame: keep the last tier (plan §2.4 step 4) and count it.
                 record.tierUnknown++;
                 if (record.tierUnknown == 1 || record.tierUnknown % 120 == 0)
-                    LogRemoteGunChild(record, "tier-unresolved");
+                    LogRemoteGunChild(host, record, "tier-unresolved");
                 if (!record.tierKnown)
                 {
                     try { if (record.root.activeSelf) record.root.SetActive(false); }
-                    catch (Exception) { remoteGunChildFailures++; }
+                    catch (Exception) { host.Failed(); }
                     return;
                 }
                 tier = record.tier;
@@ -542,10 +527,10 @@ namespace EtgMultiplayer
                     record.tierKnown = true;
                 }
             }
-            ApplyGunderfuryTier(record, controller, tier);
+            ApplyGunderfuryTier(host, record, controller, tier);
         }
 
-        private void ApplyGunderfuryTier(RemoteGunChildPresentation record, GunderfuryController controller, int tier)
+        private static void ApplyGunderfuryTier(GunChildPort host, RemoteGunChildPresentation record, GunderfuryController controller, int tier)
         {
             if (controller == null || controller.tiers == null) return;
             if (tier < 0 || tier >= controller.tiers.Count) return;
@@ -560,8 +545,8 @@ namespace EtgMultiplayer
                 bool changed = clip != record.idleClip;
                 if (changed) record.idleClip = clip;
                 try { if (record.root != null && record.root.activeSelf) record.root.SetActive(false); }
-                catch (Exception) { remoteGunChildFailures++; }
-                if (changed && verboseLogs) LogRemoteGunChild(record, "tier" + tier + "-no-idlevfx");
+                catch (Exception) { host.Failed(); }
+                if (changed && host.Verbose) LogRemoteGunChild(host, record, "tier" + tier + "-no-idlevfx");
                 return;
             }
             try
@@ -574,8 +559,8 @@ namespace EtgMultiplayer
                     {
                         if (record.root.activeSelf) record.root.SetActive(false);
                         record.failures++;
-                        remoteGunChildFailures++;
-                        if (verboseLogs) LogRemoteGunChild(record, "tier" + tier + "-clip-missing");
+                        host.Failed();
+                        if (host.Verbose) LogRemoteGunChild(host, record, "tier" + tier + "-clip-missing");
                         return;
                     }
                     record.idleClip = clip;
@@ -586,13 +571,13 @@ namespace EtgMultiplayer
             }
             catch (Exception)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
-                if (verboseLogs) LogRemoteGunChild(record, "tier" + tier + "-play-failed");
+                if (host.Verbose) LogRemoteGunChild(host, record, "tier" + tier + "-play-failed");
             }
         }
 
-        private Dictionary<int, int> BuildGunderfuryTierSpriteMap(GunderfuryController controller,
+        private static Dictionary<int, int> BuildGunderfuryTierSpriteMap(GunderfuryController controller,
             Gun template, RemoteGunChildPresentation record)
         {
             Dictionary<int, int> map = new Dictionary<int, int>();
@@ -665,7 +650,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void TickRemoteGunChildParticles(RemoteGunChildPresentation record, Peer peer)
+        private static void TickRemoteGunChildParticles(GunChildPort host, RemoteGunChildPresentation record, Peer peer)
         {
             if (record.root == null || record.particles == null) return;
             try
@@ -675,15 +660,15 @@ namespace EtgMultiplayer
             }
             catch (Exception)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
                 return;
             }
             bool allows = PlanetQualityAllows();
             byte flags = peer.remoteOperationFlags;
-            byte fireFlags = (byte)(flags & (FlagFireCaptured | FlagFinalPool
-                | FlagCriticalPool | FlagShotCountMask));
-            if ((flags & FlagFireCaptured) != 0
+            byte fireFlags = (byte)(flags & (GunChildPort.FlagFireCaptured | GunChildPort.FlagFinalPool
+                | GunChildPort.FlagCriticalPool | GunChildPort.FlagShotCountMask));
+            if ((flags & GunChildPort.FlagFireCaptured) != 0
                 && (peer.remoteOperationId != record.lastFireOperationId
                     || fireFlags != record.lastFireFlags
                     || peer.remoteMuzzleOverrideAddress != record.lastFireOverrideAddress))
@@ -693,31 +678,31 @@ namespace EtgMultiplayer
                 record.lastFireOverrideAddress = peer.remoteMuzzleOverrideAddress;
                 if (record.fireEnabled && allows)
                 {
-                    int shots = ((flags & FlagShotCountMask) >> 6) + 1;
+                    int shots = ((flags & GunChildPort.FlagShotCountMask) >> 6) + 1;
                     if (shots < 1) shots = 1;
-                    if (shots > GunVfxEventsPerSample) shots = GunVfxEventsPerSample;
+                    if (shots > GunChildPort.GunVfxEventsPerSample) shots = GunChildPort.GunVfxEventsPerSample;
                     for (int i = 0; i < shots; i++)
                     {
-                        EmitPlanetParticles(record, record.fireMin, record.fireMax);
+                        EmitPlanetParticles(host, record, record.fireMin, record.fireMax);
                         record.fires++;
-                        gunChildTail.remoteGunChildFires++;
+                        host.Fired();
                     }
                 }
             }
-            if (peer.remotePhase == PhaseReload && peer.remoteOperationId != 0
+            if (peer.remotePhase == GunChildPort.PhaseReload && peer.remoteOperationId != 0
                 && peer.remoteOperationId != record.lastReloadOperationId)
             {
                 record.lastReloadOperationId = peer.remoteOperationId;
                 if (record.reloadEnabled && allows)
                 {
-                    EmitPlanetParticles(record, record.reloadMin, record.reloadMax);
+                    EmitPlanetParticles(host, record, record.reloadMin, record.reloadMax);
                     record.reloads++;
-                    gunChildTail.remoteGunChildReloads++;
+                    host.Reloaded();
                 }
             }
         }
 
-        private void EmitPlanetParticles(RemoteGunChildPresentation record, int min, int max)
+        private static void EmitPlanetParticles(GunChildPort host, RemoteGunChildPresentation record, int min, int max)
         {
             if (record == null || record.particles == null) return;
             try
@@ -727,11 +712,11 @@ namespace EtgMultiplayer
                 if (count <= 0) return;
                 record.particles.Emit(count);
                 record.emits += count;
-                gunChildTail.remoteGunChildEmits += count;
+                host.Emitted(count);
             }
             catch (Exception)
             {
-                remoteGunChildFailures++;
+                host.Failed();
                 record.failures++;
             }
         }
@@ -750,15 +735,15 @@ namespace EtgMultiplayer
             catch (Exception) { return false; }
         }
 
-        private void RetireRemoteGunChildPresentation(int slot)
+        internal static void RetireRemoteGunChildPresentation(GunChildPort host, int slot)
         {
             RemoteGunChildPresentation record;
-            if (!remoteGunChildPresentations.TryGetValue(slot, out record)) return;
-            remoteGunChildPresentations.Remove(slot);
-            RetireRemoteGunChildRecord(record, "retired");
+            if (!host.Records.TryGetValue(slot, out record)) return;
+            host.Records.Remove(slot);
+            RetireRemoteGunChildRecord(host, record, "retired");
         }
 
-        private void RetireRemoteGunChildRecord(RemoteGunChildPresentation record, string reason)
+        private static void RetireRemoteGunChildRecord(GunChildPort host, RemoteGunChildPresentation record, string reason)
         {
             if (record == null) return;
             if (record.root != null)
@@ -774,25 +759,25 @@ namespace EtgMultiplayer
             record.particles = null;
             record.particleRenderer = null;
             record.tierSpriteMap = null;
-            remoteGunChildRetired++;
-            LogRemoteGunChild(record, reason);
+            host.Retired();
+            LogRemoteGunChild(host, record, reason);
         }
 
-        private void RetireAllRemoteGunChildPresentations(string reason)
+        internal static void RetireAllRemoteGunChildPresentations(GunChildPort host, string reason)
         {
-            if (remoteGunChildPresentations.Count == 0) return;
-            gunChildTail.scratchGunChildSlots.Clear();
-            foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in remoteGunChildPresentations)
-                gunChildTail.scratchGunChildSlots.Add(pair.Key);
-            for (int i = 0; i < gunChildTail.scratchGunChildSlots.Count; i++)
-                RetireRemoteGunChildPresentation(gunChildTail.scratchGunChildSlots[i]);
-            if (verboseLogs) LogBoth("REMOTE-GUN-CHILD retire-all " + reason);
+            if (host.Records.Count == 0) return;
+            host.ScratchSlots.Clear();
+            foreach (KeyValuePair<int, RemoteGunChildPresentation> pair in host.Records)
+                host.ScratchSlots.Add(pair.Key);
+            for (int i = 0; i < host.ScratchSlots.Count; i++)
+                RetireRemoteGunChildPresentation(host, host.ScratchSlots[i]);
+            if (host.Verbose) host.Log("REMOTE-GUN-CHILD retire-all " + reason);
         }
 
         // Inactive stage -> clone -> strip non-render components -> authored local pose copied to
         // the stage (the clone itself is reset to identity).  Activation is deferred by the
         // caller when a component had to be destroyed.
-        private bool TryCreateRenderOnlyChild(GameObject source, Transform parent, string name,
+        private static bool TryCreateRenderOnlyChild(GameObject source, Transform parent, string name,
             out GameObject stage, out int destroyed)
         {
             stage = null;
@@ -872,10 +857,10 @@ namespace EtgMultiplayer
             return false;
         }
 
-        private string DescribeRemoteGunChild(int slot)
+        internal static string DescribeRemoteGunChild(GunChildPort host, int slot)
         {
             RemoteGunChildPresentation record;
-            if (!remoteGunChildPresentations.TryGetValue(slot, out record) || record == null)
+            if (!host.Records.TryGetValue(slot, out record) || record == null)
                 return "child=none";
             return "child=k" + record.kind + ":gun" + record.gunId
                 + ":stage" + (record.stageActivated ? 1 : 0)
@@ -887,16 +872,16 @@ namespace EtgMultiplayer
                 + ":fail" + record.failures;
         }
 
-        private void LogRemoteGunChild(RemoteGunChildPresentation record, string reason)
+        private static void LogRemoteGunChild(GunChildPort host, RemoteGunChildPresentation record, string reason)
         {
-            if (record == null || !verboseLogs) return;
+            if (record == null || !host.Verbose) return;
             try
             {
                 float now = Time.unscaledTime;
                 if (record.logAt > 0f && now - record.logAt < RemoteGunChildLogSeconds) return;
                 record.logAt = now;
-                LogBoth("REMOTE-GUN-CHILD slot" + record.slot + " " + reason + " "
-                    + DescribeRemoteGunChild(record.slot));
+                host.Log("REMOTE-GUN-CHILD slot" + record.slot + " " + reason + " "
+                    + DescribeRemoteGunChild(host, record.slot));
             }
             catch (Exception) { }
         }

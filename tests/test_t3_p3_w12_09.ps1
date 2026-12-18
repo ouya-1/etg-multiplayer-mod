@@ -9,8 +9,9 @@ $offering = Join-Path $traversal 'EtgMultiplayerCrestOffering.cs'
 $wire = Join-Path $root 'src/Networking/EtgMultiplayerCrestOfferingWire.cs'
 $bindings = Join-Path $traversal 'EtgMultiplayerCrestBindingCore.cs'
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$inputs = @($journal, $offering, $bindings, $wire,
+$inputs = @($journal, $offering, (Join-Path $traversal 'EtgMultiplayerCrestConversation.cs'), $bindings, $wire,
     "$root/src/Session/EtgMultiplayerRecoveryState.cs", "$root/src/Session/EtgMultiplayerRecoveryJournal.cs",
+    "$root/src/Session/EtgMultiplayerRecoveryCompletion.cs",
     "$root/src/Session/EtgMultiplayerHostCheckpointState.cs", "$root/src/World/EtgMultiplayerNpcTradeDelivery.cs")
 $index = New-TestInputIndex -SourceFiles $inputs
 $core = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CrestRecoveryJournal'
@@ -40,6 +41,9 @@ $nested = foreach ($name in 'CrestRecoverySnapshot','CrestOfferingTransaction','
 }
 $fields = foreach ($name in 'crestOfferings','crestBindings') { (Get-TestMember -Index $index -Id "F:$owner.$name").Source }
 $require = (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name 'RequireRecovery').Source
+$coordinator = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CrestOfferingCoordinator'
+if ($coordinator.Path -cne (Resolve-Path $offering).Path -or $coordinator.Node.Modifiers.ToString() -cne 'internal static' -or
+    $coordinator.Node.Parent.Members.Count -ne 1) { throw 'Expected only the standalone offering coordinator' }
 $types = foreach ($name in 'CrestOfferingCommand','CrestOfferingFrame','CrestOfferingWire','EtgMultiplayerCrestBindingCore') {
     (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
 }
@@ -231,6 +235,7 @@ using System.Collections.Generic;
 using System.IO;
 namespace EtgMultiplayer {
     $($types -join [Environment]::NewLine)
+    $($coordinator.Source)
     $($core.Source)
     class PassiveItem {} sealed class CathedralCrestItem : PassiveItem {}
     sealed class PlayerController { public readonly List<PassiveItem> passiveItems = new List<PassiveItem>(); }

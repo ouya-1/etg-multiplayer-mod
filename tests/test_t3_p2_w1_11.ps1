@@ -41,6 +41,16 @@ public static class JournalAudit11
             && new[]{"trades","pairs","generation","resume","cursor","map"}.Contains(member.Name.Identifier.ValueText);
     }
 
+    public static string Member(string source, string type, string name)
+    {
+        var owner = CSharpSyntaxTree.ParseText(source, options).GetRoot().DescendantNodes()
+            .OfType<TypeDeclarationSyntax>().Single(t => t.Identifier.ValueText == type);
+        return owner.Members.Single(m => (m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText == name)
+            || (m is PropertyDeclarationSyntax && ((PropertyDeclarationSyntax)m).Identifier.ValueText == name)
+            || (m is ConstructorDeclarationSyntax && ((ConstructorDeclarationSyntax)m).Identifier.ValueText == name)
+            || (m is FieldDeclarationSyntax && ((FieldDeclarationSyntax)m).Declaration.Variables.Any(v => v.Identifier.ValueText == name))).ToString();
+    }
+
     public static string Run(string root)
     {
         int sources = 0, fields = 0, owners = 0, getters = 0, controls = 0, external = 0;
@@ -98,10 +108,12 @@ public static class JournalAudit11
 '@
 [JournalAudit11]::Run($src)
 function Part($name) { [IO.File]::ReadAllText((Join-Path $world ("EtgMultiplayerNpcTrade" + $name + ".cs"))) }
-$storage = Part 'Storage'
-if ($storage.Contains('internal static class NpcTradeStorageFlow')) { $storage = Part 'Delivery' }
 $delivery = Part 'Delivery'
-$admission = Part 'Admission'
+$storage = $delivery
+$admission = [IO.File]::ReadAllText((Join-Path $world 'EtgMultiplayerNpcTalkAdmission.cs'))
+$policy = Part 'Admission'
+$hostPorts = [IO.File]::ReadAllText((Join-Path $world 'EtgMultiplayerNpcCoopFixes.cs'))
+$wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/NpcTradeWire.cs'))
 $network = Part 'Network'
 function Ordered($s, $steps) {
     $i = 0
@@ -115,7 +127,23 @@ Ordered $storage @('partial void ResetNpcTransactions()', 'npcTradeJournal.Clear
 Ordered $delivery @('private void ResetNpcTradeRuntime()', 'npcTradeActions.Clear();','npcTradeJournal.ClearResume();','npcTradeRewards.Clear();','npcTradeInbox.Clear();','npcTradeJournal.ClearReceipts();','npcTradeGrantActive = false;')
 Ordered $admission @('private sealed class NpcTradeAction : INpcTradeResumeIdentity', '(NpcTradeAction)npcTradeJournal.ConsumeResume(action);', 'npcTradeJournal.ArmResume(pending);','try { pending.action.action.OnEnter(); }', 'finally','npcTradeJournal.CancelResume(pending);','if (!pending.nativeDebitEntered) CancelNpcTradeAction(pending);')
 Ordered $storage @('private bool CommitNpcHostTransactions','npcTradeJournal.ValidateSuccessor(candidate);','if (!PersistNpcContributionState())', 'generation != npcTradeGeneration', 'npcTradeJournal.TryPublish(generation, candidate)', 'npcTradePersistedGeneration = npcTradeGeneration;', 'finally { npcTradeStorageTail.npcTradeHostCandidate = null; npcTradeStorageTail.npcTradeWriting = false; }')
-Ordered $network @('MsgNpcTradeRequest = 0xB3', 'MsgNpcTradeReply = 0xB4', 'npcTradeJournal.Lookup(', 'npcTradeJournal.Remember(', 'target.Payment(payment) != null) return NpcTradeCodec.Copy(current);', 'expectedGeneration != npcTradeGeneration', 'CommitNpcHostTransactions(next)')
+Ordered $wire @('internal static class NpcTradeWire','const byte Request = 0xB3, Reply = 0xB4')
+Ordered $hostPorts @('MsgNpcTradeRequest = NpcTradeWire.Request;', 'MsgNpcTradeReply = NpcTradeWire.Reply;')
+$binding = [regex]::Matches($network, '(?m)^using Port = [^;\r\n]+;')
+if ($binding.Count -ne 1) { throw 'Missing or ambiguous NPC message port alias' }
+Ordered $network @($binding[0].Value,'internal static class NpcTradeMessageFlow','internal static byte[] TryMapNpcTradeEquipment(', 'internal static NpcTrade ProcessNpcTradeCommand(')
+$map = [JournalAudit11]::Member($network, 'NpcTradeMessageFlow', 'TryMapNpcTradeEquipment')
+$process = [JournalAudit11]::Member($network, 'NpcTradeMessageFlow', 'ProcessNpcTradeCommand')
+$mapForward = [JournalAudit11]::Member($hostPorts, 'EtgMultiplayerPlugin', 'TryMapNpcTradeEquipment')
+$commandForward = [JournalAudit11]::Member($hostPorts, 'EtgMultiplayerPlugin', 'ProcessNpcTradeCommand')
+Ordered $map @('port.Journal.Lookup(map, bytes, toWire);', 'if (cached != null) return cached;', 'port.ProjectReceipt(bytes, toWire, out source);', 'port.Journal.Remember(map, source, projected, toWire);')
+Ordered $process @('int expectedGeneration = port.Journal.Generation;', 'target.Payment(payment) != null) return NpcTradeCodec.Copy(current);', 'expectedGeneration != port.Journal.Generation || !port.Commit(next)')
+Ordered $commandForward @('return NpcTradeMessageFlow.ProcessNpcTradeCommand(new NpcTradeMessagePort(this), request, command, payment, participant, slot);')
+Ordered ([JournalAudit11]::Member($hostPorts, 'NpcTradeMessagePort', 'Commit')) @('return owner.CommitNpcHostTransactions(next);')
+$portMembers = foreach ($key in 'owner','NpcTradeMessagePort','Journal','Map') {
+    [JournalAudit11]::Member($hostPorts, 'NpcTradeMessagePort', $key)
+}
+Ordered $admission @('NpcTradeAdmissionPolicy.BeginSubmission(ref pending.submitted)', 'NpcTradeAdmissionPolicy.Submit(npcTradeJournal, request, IsClient,', 'NpcTradeAdmissionPolicy.Prepare(npcTradeJournal, authority, pending.payment)')
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -124,13 +152,23 @@ using System.IO;
 namespace EtgMultiplayer
 {
     internal sealed class CompatPickupWireMap {}
+    internal static class NpcTradeMessageFlow { MAP_METHOD }
     public partial class EtgMultiplayerPlugin
     {
         private sealed class NpcGunAction { public object action = new object(); }
         private sealed class NpcTradeAction : INpcTradeResumeIdentity { public NpcGunAction action = new NpcGunAction(); RESUME_IDENTITY }
         OWNER
-        static void Check(bool value, string reason) { if (!value) throw new Exception(reason); }
-        public static void Run()
+        private CompatPickupWireMap pickupWireMap;
+        internal struct NpcTradeMessagePort {
+            PORT_MEMBERS
+            internal byte[] ProjectReceipt(byte[] data, bool toWire, out byte[] source) {
+                throw new Exception("a cached receipt must not enter native projection");
+            }
+        }
+        MAP_FORWARD
+        static int checks;
+        static void Check(bool value, string reason) { if (!value) throw new Exception(reason); checks++; }
+        public static int Run()
         {
             var p = new EtgMultiplayerPlugin();
             var q = new EtgMultiplayerPlugin();
@@ -149,6 +187,7 @@ namespace EtgMultiplayer
             next.Clear();
             Check(!a.TryPublish(0, next) && a.Count == 1 && p.npcTradeGeneration == 1, "stale generation");
             Check(a.Find(t.id) == t && a.FindPayment(payment.id) == t && a.At(0) == t, "identity");
+            Check(!NpcTradeAdmissionPolicy.Prepare(a, t, payment.id) && !payment.authorized && a.Generation == 1, "unconfirmed admission cannot change journal");
             var copy = a.Snapshot();
             copy[0].payments[0].equipment[0] = 3;
             copy.Clear();
@@ -201,6 +240,9 @@ namespace EtgMultiplayer
             Check(a.Lookup(m, local, true) == null, "cold");
             a.Remember(m, local, wire, true);
             Check(a.Lookup(m, local, true) == wire && a.Lookup(m, wire, false) == local, "receipt direction");
+            p.pickupWireMap = m;
+            Check(p.TryMapNpcTradeEquipment(local, true) == wire && p.TryMapNpcTradeEquipment(wire, false) == local,
+                "both directions use this owner's journal through the real message port");
             Check(a.Lookup(n, local, true) == null && a.Lookup(m, local, true) == null, "map invalidation");
             a.Remember(n, local, wire, true);
             Check(a.Lookup(m, local, true) == null, "stale map published");
@@ -210,6 +252,7 @@ namespace EtgMultiplayer
             a.ClearTransactions(); a.RecordChange(); a.ClearResume(); a.ClearReceipts();
             Check(a.Count == 0 && p.npcTradeGeneration == 3 && a.Lookup(m, local, true) == null
                 && a.ConsumeResume(action) == null && !a.TryPublish(2, next), "reset");
+            return checks;
         }
     }
 }
@@ -219,7 +262,11 @@ $identity = [regex]::Matches($admission, '(?m)^\s*(object INpcTradeResumeIdentit
 if ($identity.Count -ne 1) { throw 'live private resume identity getter' }
 $fixture = $fixture.Replace('OWNER',$owner).Replace('RESUME_IDENTITY',$identity[0].Groups[1].Value)
 $ledger = [IO.File]::ReadAllText((Join-Path $world 'NpcTradeLedger.cs'))
-$unit = $ledger + [Environment]::NewLine + ((Part 'JournalManager') -replace '(?m)^using [^\r\n]+','') + [Environment]::NewLine + ($fixture -replace '(?m)^using [^\r\n]+','')
+$fixture = $fixture.Replace('MAP_METHOD',$map).Replace('MAP_FORWARD',$mapForward).Replace('PORT_MEMBERS',($portMembers -join [Environment]::NewLine))
+$unit = $binding[0].Value + [Environment]::NewLine + $ledger
+foreach ($piece in @((Part 'JournalManager'),$policy,$fixture)) {
+    $unit += [Environment]::NewLine + ($piece -replace '(?m)^using [^\r\n]+','')
+}
 Add-Type -TypeDefinition $unit -CompilerOptions '/langversion:5'
-[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
-'PASS T3-P2-W1-11 real manager + ledger C#5: isolation, stale, duplicate, cancel, resume, map, snapshot, reset order'
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
+"PASS T3-P2-W1-11 real manager + ledger C#5: isolation, stale, duplicate, cancel, resume, map, snapshot, reset order; checks=$checks"

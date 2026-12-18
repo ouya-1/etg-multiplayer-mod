@@ -8,8 +8,64 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : ProjectileSnapshotRouter.IRuntime
     {
+        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
+            uint sourceMillis)
+        {
+            BroadcastProjectilePacket(ProjectileSnapshotRouter.BuildChunk(projectilesState, states, start, count,
+                sourceMillis, ProjectileSourceOffset));
+        }
+
+        private bool BroadcastProjectilePacket(byte[] packet)
+        {
+            return BroadcastWorldPacket(packet);
+        }
+
+        private byte[] ProjectileChunkScratch(int count)
+        {
+            return ProjectileSnapshotRouter.ChunkScratch(projectilesState, count);
+        }
+
+        private void WriteProjectileRecord(byte[] packet, int offset, NetworkProjectile state)
+        {
+            ProjectileSnapshotRouter.WriteRecord(packet, offset, state);
+        }
+
+        private static bool IsProjectileSampleNewer(uint incoming, uint previous)
+        {
+            return ProjectileSnapshotRouter.IsNewer(incoming, previous);
+        }
+
+        private void HandleProjectileSnapshot(byte[] packet)
+        {
+            ProjectileSnapshotRouter.Receive(this, projectilesState, packet, ProjectileSourceOffset, CorpseProjectileKind);
+        }
+
+        void ProjectileSnapshotRouter.IRuntime.Seal(byte[] packet) { HandleBirthGroupSeal(packet); }
+        void ProjectileSnapshotRouter.IRuntime.ProfileRecords(int count) { ProfileEntityRecords(count); }
+        float ProjectileSnapshotRouter.IRuntime.ArrivalTime() { return SampleArrivalTime(); }
+        void ProjectileSnapshotRouter.IRuntime.RecordAnomaly() { playerShotSourceClock.RecordAnomaly(); }
+        void ProjectileSnapshotRouter.IRuntime.RecordGap(byte kind) { playerShotSourceClock.RecordGap(kind); }
+        void ProjectileSnapshotRouter.IRuntime.RecordRelocation() { playerShotSourceClock.RecordRelocation(); }
+        void ProjectileSnapshotRouter.IRuntime.PruneLateCreates() { PruneLateCreateProjectiles(); }
+        bool ProjectileSnapshotRouter.IRuntime.IsChallengeTrap(ushort owner, byte kind)
+        {
+            return IsTrapOwner(owner) && kind == RoomChallengeProjectileKind;
+        }
+        NetworkProjectile ProjectileSnapshotRouter.IRuntime.NewRecord()
+        {
+            return IsClient ? RentClientNetworkProjectile() : new NetworkProjectile();
+        }
+        void ProjectileSnapshotRouter.IRuntime.AcceptSprite(NetworkProjectile state, ushort spriteId)
+        {
+            AcceptLoopSnapshot(state, spriteId);
+        }
+        void ProjectileSnapshotRouter.IRuntime.TraceBirth(uint id, uint key)
+        {
+            BirthGroupTraceRecord(BirthGroupTraceRow.StageReceive, id, key, 0, 0, 0);
+        }
+
         private readonly List<AIActor> playerProjectileTargets = new List<AIActor>();
         private readonly List<AIActor> playerMeleeTargets = new List<AIActor>();
         private readonly List<AIActor> boomerangTargets = new List<AIActor>();

@@ -13,7 +13,11 @@ function Resolve-CurrentSource([string]$leaf) {
 $base=New-PacketDomainIndex -Baseline $Baseline
 $now=New-PacketDomainIndex
 $legacy=Get-PacketLegacyCases $base
-$validator=Get-PacketDomainValidator $now B05
+$forward=Get-PacketDomainValidator $now B05
+$policyType='EtgMultiplayer.WorldPacketShapePolicy'
+$validator=Get-TestMember -Index $now -Id ($forward.Id.Replace('EtgMultiplayer.EtgMultiplayerPlugin.PacketWorld.',"$policyType."))
+if ($validator.Node.ReturnType.ToString() -cne 'bool' -or 'internal' -cnotin $validator.Node.Modifiers.ValueText -or
+    'static' -cnotin $validator.Node.Modifiers.ValueText) { throw "Expected internal static bool $policyType.TryValidate" }
 $from=@(Get-PacketOuterCases $now $validator)
 $want=@(Get-PacketDomainMap -Domain B05 | ForEach-Object Opcode)
 if ($from.Count -ne 39 -or @(Compare-Object ($want | Sort-Object) ($from.Opcode | Sort-Object)).Count) {
@@ -54,17 +58,60 @@ foreach($id in [regex]::Matches($room.Source,'\b[A-Z][\w]+\b') | ForEach-Object 
 }
 $members+=$room.Source
 $members+=(Get-TestMember -Index $base -TypeName $owner -Kind Method -Name IsCompleteTableFlipSlice).Source
-$nested='EtgMultiplayer.EtgMultiplayerPlugin+PacketWorld'
-$newFlip=(Get-TestMember -Index $now -TypeName $nested -Kind Method -Name IsCompleteTableFlipSlice).Source
-$beforeSwitch=@($validator.Node.Body.Statements | Select-Object -First ($validator.Node.Body.Statements.Count-1) | ForEach-Object ToString)
-$beforeSwitch=$beforeSwitch.Replace('PacketInput.Slice(data, offset, length)','new PacketSlice(data, offset, length)')
+# Keep the policy's real method, aliases, grouped cases and default. Project
+# only the original matrix's routes; ownership above still checks all 39.
+$switch = @($validator.Node.Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax] })[0]
+$keep = @($exec | ForEach-Object { if (!$index[$_]) { throw "Missing live case $_" }; $index[$_].Name })
+$projected = @(
+    $validator.Source.Substring(0,$switch.OpenBraceToken.Span.End - $validator.Start)
+    foreach ($section in $switch.Sections) {
+        $labels = @($section.Labels | Where-Object { !$_.Value -or $_.Value.ToString() -cin $keep })
+        if (!$labels.Count) { continue }
+        foreach ($label in $labels) { $label.ToString() }
+        $section.Statements.ToString()
+    }
+    $validator.Source.Substring($switch.CloseBraceToken.Span.Start - $validator.Start)
+) -join [Environment]::NewLine
+$flip = (Get-TestMember -Index $now -TypeName $policyType -Kind Method -Name IsCompleteTableFlipSlice).Source
+$portMethods = 'IsCompleteRoomStatePacket','LogGoopOpsAreaOutOfRange'
+$fields = @([regex]::Matches($projected + $flip,'\bPort\.(\w+)') | ForEach-Object { $_.Groups[1].Value } |
+    Where-Object { $_ -cnotin $portMethods } | Sort-Object -Unique)
+$candidate = @(
+    'namespace EtgMultiplayer {'
+    $validator.Node.Parent.Parent.Usings.ToString()
+    'using Values = EtgMultiplayerPlugin.PacketValidationValues;'
+    'internal static class WorldPacketShapePolicy {'
+    $projected
+    $flip
+    '} internal static class PacketInput {'
+    (Get-TestMember -Index $now -Id 'M:EtgMultiplayer.PacketInput.Slice(System.Byte[],System.Int32,System.Int32)').Source
+    '} internal static class PacketValidationDispatcher {'
+    (Get-TestMember -Index $now -Id 'M:EtgMultiplayer.PacketValidationDispatcher.IsCompleteRoomStatePacket(System.Int32,System.Byte,System.Byte)').Source
+    '} public partial class EtgMultiplayerPlugin {'
+    (Get-TestMember -Index $now -Id "T:$owner.PacketEntry").Source
+    (Get-TestMember -Index $now -Id "T:$owner.PacketWorld").Source
+    (New-TestProjection -Index $now -MemberIds @(($fields + 'RoomRecordSize') | ForEach-Object { "F:$owner.$_" })).Code
+    (Get-TestMember -Index $now -TypeName $owner -Kind Method -Name IsCompleteRoomStatePacket).Source
+    'internal static class PacketValidationValues {'
+    (Get-TestMember -Index $now -Id "F:$owner.PacketValidationValues.RoomRecordSize").Source
+    '} internal static class WorldPacketAccess {'
+    (New-TestProjection -Index $now -MemberIds @($fields | ForEach-Object { "F:$owner.WorldPacketAccess.$_" })).Code
+    foreach ($name in $portMethods) {
+        (Get-TestMember -Index $now -TypeName "$owner+WorldPacketAccess" -Kind Method -Name $name).Source
+    }
+    '}'
+    # Only the side-effecting host log sink is shared with the baseline probe.
+    'private static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong id, float x, float y, int n) { WorldDifferential.LogGoopOpsAreaOutOfRange(source,kind,id,x,y,n); }'
+    '} }'
+) -join [Environment]::NewLine
 $prefix=@'
 using System;
 namespace EtgMultiplayer {
+using Current = EtgMultiplayerPlugin.PacketWorld;
+using PacketEntry = EtgMultiplayerPlugin.PacketEntry;
 public sealed class WorldDifferential {
- private enum PacketEntry { Whole, Slice, Shape }
  private static int diagnostics;
- private static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float x, float y, int n) {
+ internal static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float x, float y, int n) {
   if (source != "wire-range") throw new Exception("diagnostic route"); diagnostics++;
  }
 '@
@@ -76,16 +123,16 @@ $run=@'
   byte op=exact[4]; int n=exact.Length;
   bool v, old, claimed;
   diagnostics=0; old=LegacyWhole(exact); int logs=diagnostics;
-  diagnostics=0; claimed=Current.Try(exact,0,n,op,PacketEntry.Whole,out v);
+  diagnostics=0; claimed=Current.TryValidate(exact,0,n,op,PacketEntry.Whole,out v);
   Expect(claimed && v==old && diagnostics==logs,"Whole 0x"+op.ToString("X2")+" len="+n);
   if(v)accepted++;
   byte[] guarded=new byte[n+29]; for(int i=0;i<guarded.Length;i++)guarded[i]=0xD3;
   Buffer.BlockCopy(exact,0,guarded,11,n);
   diagnostics=0; bool handled=LegacyShape(guarded,11,n,op,out old);logs=diagnostics;
-  diagnostics=0; claimed=Current.Try(guarded,11,n,op,PacketEntry.Slice,out v);
+  diagnostics=0; claimed=Current.TryValidate(guarded,11,n,op,PacketEntry.Slice,out v);
   Expect(handled && claimed && v==old && diagnostics==logs,"Slice 0x"+op.ToString("X2")+" len="+n);
   diagnostics=0; bool expected=LegacyShape(exact,0,n,op,out old); logs=diagnostics;
-  diagnostics=0; claimed=Current.Try(exact,0,n,op,PacketEntry.Shape,out v);
+  diagnostics=0; claimed=Current.TryValidate(exact,0,n,op,PacketEntry.Shape,out v);
   Expect(expected && claimed && v==old && diagnostics==logs,"Shape 0x"+op.ToString("X2")+" len="+n);
  }
  public static void Main() {
@@ -104,9 +151,9 @@ $run=@'
   }
   byte[] table=new byte[32];SetMagic(table);table[4]=0x7C;table[7]=ProtocolRevision;table[27]=255;
   Compare(table);bool v;
-  Expect(Current.Try(table,0,table.Length,0x7C,PacketEntry.Whole,out v)&&v,"positive table flip");
+  Expect(Current.TryValidate(table,0,table.Length,0x7C,PacketEntry.Whole,out v)&&v,"positive table flip");
   table[28]=1;Compare(table);
-  Expect(Current.Try(table,0,table.Length,0x7C,PacketEntry.Whole,out v)&&!v,"ownerless flip cannot carry binding");
+  Expect(Current.TryValidate(table,0,table.Length,0x7C,PacketEntry.Whole,out v)&&!v,"ownerless flip cannot carry binding");
   Expect(accepted>0,"non-vacuous positives");
   Console.WriteLine("B05_DIFF PASS opcodes="+ops.Length+" checks="+checks+" wholeAccepted="+accepted+" offsets=0/11");
  }
@@ -117,10 +164,7 @@ $run=$run.Replace('__OPS__',($exec -join ','))
 $src = (@($prefix) + $members + @('private static bool LegacyWhole(byte[] data) { switch(data[4]) {') +
     @(Cases $legacy.Whole) + @('default: return false; } }',
     'private static bool LegacyShape(byte[] data,int offset,int length,byte opcode,out bool valid) { valid=false; int header=offset+6; byte count=data[header]; byte revision=data[offset+7]; PacketSlice packet=new PacketSlice(data,offset,length); switch(opcode){') +
-    @(Cases $legacy.Shape) + @('default: return false; } }',
-    'private static class Current {',$newFlip,
-    'internal static bool Try(byte[] data,int offset,int length,byte opcode,PacketEntry entry,out bool valid) {') +
-    $beforeSwitch + @('switch(opcode){') + @(Cases $index) + @('default: return false; } } }',$run)) -join [char]10
+    @(Cases $legacy.Shape) + @('default: return false; } }',$run,$candidate)) -join [char]10
 $workspace=Get-Item -LiteralPath $repo
 for($dir=$workspace;$null -ne $dir;$dir=$dir.Parent){if($dir.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Reparse scratch path'}}
 $scratch=Join-Path $repo ('.b05-packet-'+[Guid]::NewGuid().ToString('N'))

@@ -6,26 +6,47 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;
+
+    internal static class ProjectileSnapshotRouter
     {
+        private const int ProjectileHeaderSize = EtgMultiplayerPlugin.ProjectileHeaderSize;
+        private const int ProjectileRecordSize = EtgMultiplayerPlugin.ProjectileRecordSize;
+
+        // Packet state stays with the session. Only operations that need the plugin cross this boundary.
+        internal interface IRuntime
+        {
+            void Seal(byte[] packet);
+            void ProfileRecords(int count);
+            float ArrivalTime();
+            void RecordAnomaly();
+            void RecordGap(byte kind);
+            void RecordRelocation();
+            void PruneLateCreates();
+            bool IsChallengeTrap(ushort owner, byte kind);
+            NetworkProjectile NewRecord();
+            void AcceptSprite(NetworkProjectile state, ushort spriteId);
+            void TraceBirth(uint id, uint key);
+        }
+
         // #246：sourceMillis 由调用方在"采样 tick"取一次并传给本 tick 的所有分包（不得在 send 时
         // 重取）；包体一旦构建，源时刻随包保存，跨帧排队时不会改变。
-        private void BroadcastProjectileChunk(List<NetworkProjectile> states, int start, int count,
-            uint sourceMillis)
+        internal static byte[] BuildChunk(EtgMultiplayerProjectilesState projectilesState, List<NetworkProjectile> states,
+            int start, int count, uint sourceMillis, int sourceOffset)
         {
-            byte[] packet = ProjectileChunkScratch(count);
-            ProjectileWire.WriteUInt32(packet, 0, Magic);
-            packet[4] = MsgProjectileSnapshot;
-            packet[5] = ProtocolRevision;   // #246：版本字节（原来恒 0 的保留位）
+            byte[] packet = ChunkScratch(projectilesState, count);
+            ProjectileWire.WriteUInt32(packet, 0, WireProtocol.Magic);
+            packet[4] = BirthGroupPolicy.MessageTypeProjectile;
+            packet[5] = WireProtocol.Revision;   // #246：版本字节（原来恒 0 的保留位）
             packet[6] = (byte)count;
             packet[7] = 0x00; // 扫描、OFF、失败重发均复用组片缓冲，显式清标记。
             ProjectileWire.WriteUInt32(packet, 8, projectilesState.captureLedger.NextSequence());
-            ProjectileWire.WriteUInt32(packet, ProjectileSourceOffset, sourceMillis);
+            ProjectileWire.WriteUInt32(packet, sourceOffset, sourceMillis);
             for (int i = 0; i < count; i++)
             {
                 NetworkProjectile state = states[start + i];
                 state.sourceMillis = sourceMillis;
-                WriteProjectileRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
+                WriteRecord(packet, ProjectileHeaderSize + i * ProjectileRecordSize, state);
             }
             int mask;
             int packedLength = ProjectileWire.GetPackedRecordsLength(packet, ProjectileHeaderSize, out mask);
@@ -37,15 +58,10 @@ namespace EtgMultiplayer
                 ProjectileWire.PackRecordsInto(packet, ProjectileHeaderSize, mask, packed);
                 packet = packed;
             }
-            BroadcastProjectilePacket(packet);
+            return packet;
         }
 
-        private bool BroadcastProjectilePacket(byte[] packet)
-        {
-            return BroadcastWorldPacket(packet);
-        }
-
-        private byte[] ProjectileChunkScratch(int count)
+        internal static byte[] ChunkScratch(EtgMultiplayerProjectilesState projectilesState, int count)
         {
             byte[] packet = projectilesState.projectileChunks[count];
             if (packet == null) projectilesState.projectileChunks[count] = packet = new byte[ProjectileHeaderSize + count * ProjectileRecordSize];
@@ -54,7 +70,7 @@ namespace EtgMultiplayer
 
         // #248：52B 记录编码（原 BroadcastProjectileChunk 循环内联体抽取）；发送帧批在抓取时刻
         // 用它写捕获快照，flush 只复制字节、不重读 state（保 #246 样本值=样本时刻语义）。
-        private void WriteProjectileRecord(byte[] packet, int offset, NetworkProjectile state)
+        internal static void WriteRecord(byte[] packet, int offset, NetworkProjectile state)
         {
             ProjectileWire.WriteUInt32(packet, offset, state.id);
             ProjectileWire.WriteUInt16(packet, offset + 4, (ushort)state.owner);
@@ -79,12 +95,18 @@ namespace EtgMultiplayer
         // Sequence comparison for one entity, correct across uint wrap-around:
         // the signed difference of the two unsigned values is positive exactly
         // when `incoming` is logically newer than `previous`.
-        private static bool IsProjectileSampleNewer(uint incoming, uint previous)
+        internal static bool IsNewer(uint incoming, uint previous)
         {
             return unchecked((int)(incoming - previous)) > 0;
         }
 
-        private void HandleProjectileSnapshot(byte[] packet)
+        private static bool IsFinite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        internal static void Receive(IRuntime runtime, EtgMultiplayerProjectilesState projectilesState, byte[] packet,
+            int sourceOffset, int corpseKind)
         {
             if (packet == null || !ShotRecordLayout.IsCompleteProjectileAt(packet, 0, packet.Length))
             {
@@ -96,31 +118,31 @@ namespace EtgMultiplayer
                 // #248：count=0 是出生组封口（[8..11]=totalMembers、[12..15]=组键）。
                 // 必须在 ProfileEntityRecords/Observe/Classify 之前分流（§19.2/§21.2）：
                 // 封口不计 projectileSnapshotsReceived、不进 offset 估计、不进记录循环。
-                HandleBirthGroupSeal(packet);
+                runtime.Seal(packet);
                 return;
             }
             bool explicitBirth = packet[7] == ShotRecordLayout.BirthMemberPacket;
-            ProfileEntityRecords(packet[6]);
+            runtime.ProfileRecords(packet[6]);
             uint sequence = BitConverter.ToUInt32(packet, 8);
             // #246：16B 头的源采样时刻（本次采样 tick 共用）；经 host 常数 offset 映射到本地真实时间轴。
             // legacy 开关下退回 134 语义（到达时间 key、无外推）。
-            uint sourceMillis = BitConverter.ToUInt32(packet, ProjectileSourceOffset);
-            float arrivedAt = SampleArrivalTime();
+            uint sourceMillis = BitConverter.ToUInt32(packet, sourceOffset);
+            float arrivedAt = runtime.ArrivalTime();
             float mappedTime = arrivedAt;
             if (!SourceClock.Legacy)
             {
                 if (!projectilesState.projectileSourceOffset.Observe(sourceMillis, arrivedAt, sequence))
                 {
-                    playerShotSourceClock.RecordAnomaly();
+                    runtime.RecordAnomaly();
                     return;
                 }
                 mappedTime = projectilesState.projectileSourceOffset.Map(sourceMillis);
                 // #246 分类计数：源端停顿与网络缺口分开（只读，有界日志见 SourceClockDiagLog）。
                 byte gapKind = projectilesState.projectileSourceOffset.Classify(sourceMillis, arrivedAt);
-                playerShotSourceClock.RecordGap(gapKind);
+                runtime.RecordGap(gapKind);
             }
             projectilesState.projectileSnapshotsReceived++;
-            PruneLateCreateProjectiles();
+            runtime.PruneLateCreates();
             for (int i = 0; i < packet[6]; i++)
             {
                 int offset = ProjectileHeaderSize + i * ProjectileRecordSize;
@@ -159,9 +181,8 @@ namespace EtgMultiplayer
                 Vector2 scale = new Vector2(BitConverter.ToSingle(packet, offset + 40),
                     BitConverter.ToSingle(packet, offset + 44));
                 float stoppingTrailLifetime = BitConverter.ToSingle(packet, offset + 48);
-                if (id == 0 || (kind > 3 && !(IsTrapOwner(owner) && kind == RoomChallengeProjectileKind)
-                        && kind != CorpseProjectileKind)
-                    || (kind == CorpseProjectileKind && template == 0 && module == 0 && variant == 0)
+                if (id == 0 || (kind > 3 && !runtime.IsChallengeTrap(owner, kind) && kind != corpseKind)
+                    || (kind == corpseKind && template == 0 && module == 0 && variant == 0)
                     || damage < 0f
                     || !IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(velocity.x)
                     || !IsFinite(velocity.y) || !IsFinite(damage) || !IsFinite(scale.x)
@@ -176,11 +197,11 @@ namespace EtgMultiplayer
                 bool existed = projectilesState.remoteProjectiles.TryGetValue(id, out previous)
                     || projectilesState.pendingProjectiles.TryGetValue(id, out previous)
                     || projectilesState.preparedProjectiles.TryGetValue(id, out previous);
-                if (existed && !IsProjectileSampleNewer(sequence, previous.sequence)) continue;
-                if (existed && (previous.kind == CorpseProjectileKind || kind == CorpseProjectileKind)
+                if (existed && !IsNewer(sequence, previous.sequence)) continue;
+                if (existed && (previous.kind == corpseKind || kind == corpseKind)
                     && (previous.kind != kind || previous.template != template || previous.module != module
                         || previous.variant != variant || previous.owner != owner)) continue;
-                NetworkProjectile state = existed ? previous : (IsClient ? RentClientNetworkProjectile() : new NetworkProjectile());
+                NetworkProjectile state = existed ? previous : runtime.NewRecord();
                 if (!existed)
                 {
                     state.receivedAt = Time.unscaledTime;
@@ -204,14 +225,14 @@ namespace EtgMultiplayer
                     {
                         state.clock.Relocate(Time.unscaledTime - ProjectileMotionHistory.Delay);
                         state.relocateFrame = true;
-                        playerShotSourceClock.RecordRelocation();
+                        runtime.RecordRelocation();
                     }
                     else if (!firstSample)
                     {
                         if (SourceClock.IsFutureSampleAnomaly(mappedTime, state.clock.DisplayTime, arrivedAt))
                         {
                             state.clock.Anomaly();
-                            playerShotSourceClock.RecordAnomaly();
+                            runtime.RecordAnomaly();
                             continue;
                         }
                     }
@@ -227,7 +248,7 @@ namespace EtgMultiplayer
                 state.velocity = velocity;
                 state.damage = damage;
                 state.damageTypes = damageTypes;
-                AcceptLoopSnapshot(state, spriteId);
+                runtime.AcceptSprite(state, spriteId);
                 state.angle = angle;
                 state.scale = scale;
                 state.stoppingTrailLifetime = stoppingTrailLifetime;
@@ -253,7 +274,7 @@ namespace EtgMultiplayer
                         || groupAction == BirthGroupLedger.MemberAction.Candidate)
                     {
                         state.birthGroupKey = sourceMillis;
-                        BirthGroupTraceRecord(BirthGroupTraceRow.StageReceive, id, sourceMillis, 0, 0, 0);
+                        runtime.TraceBirth(id, sourceMillis);
                     }
                     else
                     {

@@ -33,8 +33,8 @@ $current = GoopType1210 DefinitionsSync GoopDefinitionCatalog
 if ($current.Modifiers.ToString() -cne 'internal static' -or $current.Parent.Members.Count -ne 1) {
     throw 'DefinitionsSync must contain only the standalone GoopDefinitionCatalog'
 }
-$live = GoopType1210 LiveJournal EtgMultiplayerPlugin
-$bridge = Members1210 $live @'
+$catalogHost = GoopType1210 Causality EtgMultiplayerPlugin
+$bridge = Members1210 $catalogHost @'
 GoopDefinitionKey GoopDefinitionFingerprint MixBits ResolveGoopDefinition VerifyGoopDefinitionForFrame
 GoopDefinitionIndexFor GoopDefinitionByIndex BuildGoopDefinitionTable NoteCatalogDefinitionNeed LogGoopCatalog
 HandleGoopDefinitions TickGoopDefinitions

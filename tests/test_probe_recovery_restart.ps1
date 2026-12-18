@@ -130,7 +130,7 @@ foreach ($change in @(
 }
 Case 'before-endpoint-does-not-match-original-client' { $value=Fresh; $value.before.endpoint='18179'; Validate $value } $true
 Case 'client-old-endpoint-does-not-match-before' { $value=Fresh; $value.client.oldEndpoint='18179'; Validate $value } $true
-$roslyn = Join-Path $PSScriptRoot '..\tools\sync_audit\bin\Debug\net8.0'
+$roslyn = $PSHOME
 foreach ($name in @('Microsoft.CodeAnalysis', 'Microsoft.CodeAnalysis.CSharp')) {
     Add-Type -Path (Join-Path $roslyn "$name.dll")
 }

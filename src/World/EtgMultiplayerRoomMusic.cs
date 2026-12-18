@@ -9,6 +9,137 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        internal sealed class RoomPresentationState
+        {
+            internal readonly Dictionary<RoomHandler, int> occDiagRoomBlack = new Dictionary<RoomHandler, int>();
+            internal readonly Dictionary<RoomHandler, int> occDiagRoomMapped = new Dictionary<RoomHandler, int>();
+            internal readonly List<RoomPresentationFlow.OccDiagRoomStat> occDiagRooms = new List<RoomPresentationFlow.OccDiagRoomStat>();
+            internal readonly HashSet<string> roomEventsLogged = new HashSet<string>();
+            internal readonly CameraZoom.Service zoom = new CameraZoom.Service();
+            internal float occDiagNextAt;
+            internal string occDiagLast = "";
+            internal int occDiagStable;
+            internal long occDiagScans;
+
+            internal readonly Dictionary<int, RoomPresentationFlow.RoomWater> roomWaterHelpers = new Dictionary<int, RoomPresentationFlow.RoomWater>();
+            internal float roomPresentationTimer;
+            internal float roomPresentationLogAt;
+            internal long roomPresentationScans;
+            internal long roomPresentationApplies;
+            internal long roomPresentationFailures;
+            internal long roomPresentationSuppressed;
+            internal bool roomPresentationMissingLogged;
+        }
+
+        private readonly RoomPresentationState roomPresentationState = new RoomPresentationState();
+
+        // Native camera owners keep their existing constants and entry points.
+        private const int ZoomLeaseBossIntro = 1 << 0;
+        private const int ZoomLeaseBossCombat = 1 << 1;
+        private const int ZoomLeaseBossDeath = 1 << 2;
+        private const int ZoomLeasePastScene = 1 << 3;
+        private const int ZoomLeaseRatMech = 1 << 4;
+        private const int ZoomLeaseMinigame = 1 << 5;
+        private int activeZoomLeases { get { return roomPresentationState.zoom.ActiveLeases; } }
+        private Dictionary<RoomHandler, int> occDiagRoomBlack { get { return roomPresentationState.occDiagRoomBlack; } }
+        private Dictionary<RoomHandler, int> occDiagRoomMapped { get { return roomPresentationState.occDiagRoomMapped; } }
+        private List<RoomPresentationFlow.OccDiagRoomStat> occDiagRooms { get { return roomPresentationState.occDiagRooms; } }
+        private HashSet<string> roomEventsLogged { get { return roomPresentationState.roomEventsLogged; } }
+
+        // A value port for this plugin only; no callbacks or owner state are cached globally.
+        internal struct RoomPresentationPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal RoomPresentationPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal RoomPresentationState State { get { return owner.roomPresentationState; } }
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal bool ClientBossIntro { get { return owner.clientBossIntro; } }
+            internal bool HasBossDeath { get { return owner.bossDeathView != null; } }
+            internal bool PastSceneActive { get { return owner.pastSceneActive; } }
+            internal bool MinigameActive { get { return owner.minigameAuthority.IsActive; } }
+            internal bool PunchoutActive { get { return owner.IsParallelPunchoutActive(); } }
+            internal bool ClientMechCameraApplied { get { return owner.clientMechCameraApplied; } }
+            internal bool BossCombatViewLeaseApplied { get { return owner.bossCombatViewLeaseApplied; } }
+            internal bool HasBossChildrenRetirements { get { return owner.bossChildrenRetirements != null && owner.bossChildrenRetirements.Count > 0; } }
+            internal void ReleaseMechCamera() { owner.ReleaseClientMechCamera(); }
+            internal void ReleaseCombatView() { owner.ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false); }
+            internal void ResetCombatView() { owner.bossRoomViewLease.ResetCombatView(); }
+            internal void ResetMechLease() { owner.ratMechCameraLease.Reset(); }
+            internal string Side { get { return owner.IsClient ? "client" : "host"; } }
+            internal string PresentationTag { get { return owner.tag != null && owner.tag.Length > 0 ? owner.tag : "-"; } }
+            internal void Log(string line) { owner.LogBoth(line); }
+            internal static string RoomName(RoomHandler room) { return SafeRoomName(room); }
+            internal static int RoomKey(IntVector2 origin) { return NetworkRoomKey(origin); }
+            internal RoomHandler FootRoom(DungeonData data, PlayerController local)
+            {
+                try
+                {
+                    RoomFootprint footprint = SampleRoomFootprint(local);
+                    if (!footprint.Present) return null;
+                    int cx = (footprint.MinX + footprint.MaxX) / 2;
+                    int cy = (footprint.MinY + footprint.MaxY) / 2;
+                    CellData cell = FootprintCell(data, cx, cy);
+                    if (cell != null && cell.parentRoom != null) return cell.parentRoom;
+                    return owner.ResolveFootprintRoom(footprint, null);
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            }
+        }
+
+        private int SpecialCameraZoomContextMask(GameManager gm)
+        {
+            return RoomPresentationFlow.SpecialCameraZoomContextMask(new RoomPresentationPort(this), gm);
+        }
+
+        private bool IsSpecialCameraZoomContextActive(GameManager gm)
+        {
+            return RoomPresentationFlow.IsSpecialCameraZoomContextActive(new RoomPresentationPort(this), gm);
+        }
+
+        private void TickCameraZoomBaseline()
+        {
+            RoomPresentationFlow.TickCameraZoomBaseline(new RoomPresentationPort(this));
+        }
+
+        private float NormalizeHostZoom(float rawZoom)
+        {
+            return RoomPresentationFlow.NormalizeHostZoom(new RoomPresentationPort(this), rawZoom);
+        }
+
+        private float LocalZoomBaselineTarget()
+        {
+            return RoomPresentationFlow.LocalZoomBaselineTarget(new RoomPresentationPort(this));
+        }
+
+        private void AcquireZoomLease(int leaseBit, CameraController cam)
+        {
+            RoomPresentationFlow.AcquireZoomLease(new RoomPresentationPort(this), leaseBit, cam);
+        }
+
+        private float ApplyZoomLeaseRelative(int leaseBit, CameraController cam, float ratioTarget, float ratioCurrent,
+            bool applyCurrent, bool immediate)
+        {
+            return RoomPresentationFlow.ApplyZoomLeaseRelative(new RoomPresentationPort(this), leaseBit, cam, ratioTarget, ratioCurrent, applyCurrent, immediate);
+        }
+
+        private void ReleaseZoomLease(int leaseBit, CameraController cam, bool immediate, bool yieldedToOtherOwner)
+        {
+            RoomPresentationFlow.ReleaseZoomLease(new RoomPresentationPort(this), leaseBit, cam, immediate, yieldedToOtherOwner);
+        }
+
+        private void ResetCameraZoomLeases()
+        {
+            RoomPresentationFlow.ResetCameraZoomLeases(new RoomPresentationPort(this));
+        }
+
+        private void TickRoomPresentation(float dt)
+        {
+            RoomPresentationFlow.TickRoomPresentation(new RoomPresentationPort(this), dt);
+        }
+
         private bool clientRoomMusicHooksReady;
         private RoomHandler clientMusicRoom;
         private bool clientMusicBattle;

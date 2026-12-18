@@ -22,7 +22,7 @@ $members = $getMembers.Invoke($plugin,@())
 $fields = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' })
 $owners = @($fields | Where-Object { $_.Type.ToString() -ceq $coreName })
 if ($owners.Count -ne 1 -or $owners[0].Name -cne 'crestBindings' -or
-    $owner.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCrestOffering.cs') -or
+    $owner.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCrestConversation.cs') -or
     ($owner.Source -replace '\s','') -cne 'privatereadonlyEtgMultiplayerCrestBindingCorecrestBindings=newEtgMultiplayerCrestBindingCore();' -or
     $transactions.Path -cne $owner.Path -or $transactions.Start -ge $owner.Start) { throw 'Expected one readonly core after crestOfferings' }
 if ($core.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCrestBindingCore.cs') -or
@@ -128,12 +128,20 @@ function Require-Site($name, $text) {
     if (!(($methods[$name].DescendantTokens().Text -join '').Contains(($text -replace '\s','')))) { throw "Order changed in $name : $text" }
 }
 Require-Site RequestCrestOffering 'crestBindings.SetEpoch(sessionEpoch); crestOfferings.Add(frame.operation,transaction); binding.requestPending=true;'
-Require-Site ProcessReceivedCrestOffering 'RejectCrestOffering(transaction); crestBindings.SetEpoch(sessionEpoch); return;'
+Require-Site ProcessReceivedCrestOffering 'case CrestOfferingCoordinator.ClientStep.Reject: RejectCrestOffering(transaction); break; } crestBindings.SetEpoch(sessionEpoch); return;'
 Require-Site ProcessReceivedCrestOffering 'crestOfferings.Add(frame.operation,transaction); crestBindings.SetEpoch(sessionEpoch); if(frame.floor!=hostFloorCounter'
 Require-Site TickCrestOfferings 'if(clientJournalRestoreActive)return; if(!sessionStarted||crestBindings.HasEpochChanged(sessionEpoch)){ crestOfferings.Clear(); crestBindings.ClearItems(); foreach(CrestDoorBinding binding in crestDoorBindings)'
 Require-Site TickCrestOfferings 'binding.requestOperation=Guid.Empty; } crestBindings.SetEpoch(sessionEpoch); return;'
 $epoch = 'if(crestBindings.HasEpochChanged(sessionEpoch))crestOfferings.Clear(); crestBindings.SetEpoch(sessionEpoch);'
-Require-Site RestoreCrestTransactions "if(snapshot==null)return; $epoch foreach(CrestOfferingFrame saved in snapshot.transactions)"
+Require-Site RestoreCrestTransactions "if(snapshot==null)return; $epoch CrestOfferingCoordinator.RestoreTransactions(snapshot,crestOfferings,sessionEpoch,participantId,IsClient);"
+$coordinator = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CrestOfferingCoordinator'
+if ($coordinator.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCrestOffering.cs') -or
+    $coordinator.Node.Modifiers.ToString() -cne 'internal static') { throw 'Not a standalone offering coordinator' }
+$restore = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.CrestOfferingCoordinator' -Kind Method -Name RestoreTransactions
+if ($restore.Node.Body.Statements.Count -ne 1 -or
+    !($restore.Node.Body.Statements[0].DescendantTokens().Text -join '').StartsWith('foreach(CrestOfferingFramesavedinsnapshot.transactions){')) {
+    throw 'Restore must iterate the supplied snapshot transactions'
+}
 Require-Site RestoreCrestRecovery "bindings.Add(item.Key,player.passiveItems[item.Value]); } $epoch crestBindings.ReplaceItems(bindings); RestoreCrestTransactions(snapshot);"
 if (@($methods.RestoreCrestRecovery.DescendantTokens().ValueText -ceq 'bindings').Count -ne 3) { throw 'Restore table alias escaped' }
 
@@ -147,6 +155,7 @@ using System.IO;
 using PeerHandle = System.Int32;
 namespace EtgMultiplayer {
     $($core.Source)
+    $($coordinator.Source)
     $($wire -join [Environment]::NewLine)
     $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CrestRecoveryJournal').Source)
     class PassiveItem { public int PickupObjectId = 305; }
@@ -239,6 +248,14 @@ namespace EtgMultiplayer {
             var client = new EtgMultiplayerPlugin();
             client.ProcessReceivedCrestOffering(CrestOfferingWire.Build(CrestOfferingWire.Copy(request,CrestOfferingCommand.Prepare)),1);
             Check(client.crestBindings.HasEpochChanged(8) && client.crestOfferings[request.operation].prepared, "Client receive");
+
+            client.ProcessReceivedCrestOffering(CrestOfferingWire.Build(CrestOfferingWire.Copy(request,CrestOfferingCommand.Reject)),1);
+            Check(client.crestOfferings[request.operation].cancelled && client.crestBindings.HasEpochChanged(8), "Client reject / epoch");
+            var drop = new EtgMultiplayerPlugin();
+            var otherFloor = CrestOfferingWire.Copy(request,CrestOfferingCommand.Prepare);
+            otherFloor.floor++;
+            drop.ProcessReceivedCrestOffering(CrestOfferingWire.Build(otherFloor),1);
+            Check(drop.crestOfferings.Count == 0 && !drop.crestBindings.HasEpochChanged(8), "Dropped prepare must not advance epoch");
 
             var tx = p.crestOfferings[request.operation];
             tx.frame.offerings.Add(p.participantId,one);

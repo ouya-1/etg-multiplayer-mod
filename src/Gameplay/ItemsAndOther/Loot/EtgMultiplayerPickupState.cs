@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using BepInEx;
 using UnityEngine;
 
 namespace EtgMultiplayer
@@ -467,6 +468,206 @@ namespace EtgMultiplayer
             if (inventory && acquired && pickup is ChestTeleporterItem)
                 TakeOverChestCarry((ChestTeleporterItem)pickup);
         }
+
+        // A value adapter: observations and replicas always use this plugin's existing currency state.
+        internal struct WorldCoinViewPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal WorldCoinViewPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal EtgMultiplayerCurrencyState State { get { return owner.currencyState; } }
+            internal bool Started { get { return owner.sessionStarted; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool SpawningReplica { get { return owner.spawningSharedPickup; } }
+            internal bool ClientFloorPending
+            { get { return owner.pendingStartSeen || owner.followLoadTimer >= 0f || owner.clientLoadingFloor != null; } }
+            internal int LocalFloor { get { return owner.myFloor; } }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal byte LocalSlot { get { return owner.mySlot; } }
+            internal static bool PersonalSpill { get { return personalWalletCoinDepth > 0; } }
+            internal static GameManager Game { get { return GameManager.Instance; } }
+            internal static float Now { get { return Time.unscaledTime; } }
+            internal static float PersonalLifespan
+            { get { return PersonalCoinRules.ResolveLifespanSeconds(BankBagItem.cachedCoinLifespan); } }
+
+            internal static bool Tracing { get { return !string.IsNullOrEmpty(groundLootTracePath) && groundLootTraceLines < 600; } }
+            internal static void Trace(string line) { SweepTrace(line); }
+            internal void Log(string line) { owner.LogBoth(line); }
+            internal bool LoadingForCoins() { return owner.IsLoadingLevelForCoins(); }
+            internal bool IsPendingDrop(int id) { return owner.pendingLocalDrops.ContainsKey(id); }
+            internal bool IsNetworkPickup(int id) { return owner.netPickupsByObject.ContainsKey(id); }
+            internal int WireId(CurrencyPickup coin) { return owner.CoinWirePickupId(coin); }
+            internal CurrencyPickup PickupFromWire(ushort wireId) { return owner.CoinPickupFromWire(wireId); }
+            internal static bool HasPickupDatabase { get { return PickupObjectDatabase.HasInstance; } }
+            internal static CurrencyPickup StockCoin(int id) { return PickupObjectDatabase.GetById(id) as CurrencyPickup; }
+            internal static bool Finite(float value) { return IsFinite(value); }
+            internal static Dungeonator.RoomHandler RoomAt(Vector2 position) { return CoinAttractRoomAt(position); }
+            internal Vector2 CollectorPosition(byte slot, Vector2 fallback) { return owner.CoinCollectorPosition(slot, fallback); }
+
+            internal bool AcceptPacket(ref byte[] packet) { return owner.AcceptCoinPacket(ref packet); }
+            internal void AdvanceCut() { owner.TryAdvanceHostCoinCut(); }
+            internal void RecordTeamMint(WorldCoin world) { owner.RecordHostRecentTeamMint(world); }
+            internal void PublishSpawn(WorldCoin world) { owner.BroadcastWorldPacket(owner.BuildCoinSpawn(world)); }
+            internal void CompleteAdopted(uint id) { owner.TryCompleteAdoptedCoinsForId(id); }
+            internal void RequestBaseline(string reason) { owner.RequestIncomeBaseline(reason); }
+            internal void AnnounceRemoval(uint id) { owner.HostAnnounceCoinRemoval(id); }
+            internal void ClearBaselineDeliveries() { owner.coinBaselineDeliveries.Clear(); }
+            internal void CancelRemoveInstallIfAllowed()
+            {
+                if (owner.recoveryReadiness.GameplayAllowed) owner.recoveryReadiness.CancelInstall("coin-remove-incomplete");
+            }
+
+            internal const int CoinSpawnPacketSize = EtgMultiplayerPlugin.CoinSpawnPacketSize;
+            internal const int CoinRemovePacketSize = EtgMultiplayerPlugin.CoinRemovePacketSize;
+            internal const byte CoinPhaseGrounded = EtgMultiplayerPlugin.CoinPhaseGrounded;
+            internal const byte CoinPhaseExpired = EtgMultiplayerPlugin.CoinPhaseExpired;
+            internal const float CoinAnnounceRetrySeconds = EtgMultiplayerPlugin.CoinAnnounceRetrySeconds;
+            internal const float CoinWirePoseDeadZoneSq = EtgMultiplayerPlugin.CoinWirePoseDeadZoneSq;
+            internal const float CoinAudioThrottleSeconds = EtgMultiplayerPlugin.CoinAudioThrottleSeconds;
+            internal const float CoinSpawnResendSeconds = EtgMultiplayerPlugin.CoinSpawnResendSeconds;
+            internal const float CoinSpawnResendWindowSeconds = EtgMultiplayerPlugin.CoinSpawnResendWindowSeconds;
+            internal const int CoinSpawnResendBudget = EtgMultiplayerPlugin.CoinSpawnResendBudget;
+
+            internal static void CacheNativeView(WorldCoin world, CurrencyPickup coin)
+            {
+                world.cachedMover = coin.GetComponent<PickupMover>();
+                world.cachedDebris = coin.debris;
+                world.cachedRenderer = coin.renderer;
+                world.cachedSprite = coin.sprite;
+            }
+
+            internal static void DisablePersonalMover(WorldCoin coin)
+            {
+                if (coin.cachedMover != null) coin.cachedMover.enabled = false;
+                coin.personalMoverDisabled = true;
+            }
+
+            internal CurrencyPickup Spawn(CurrencyPickup template, Vector2 position, out GameObject go)
+            {
+                bool previousSpawning = owner.spawningSharedPickup;
+                owner.pickupsLocalState.spawn.Enter();
+                try
+                {
+                    go = SpawnManager.SpawnDebris(template.gameObject,
+                        new Vector3(position.x, position.y, 0f), Quaternion.identity);
+                }
+                finally { owner.pickupsLocalState.spawn.Restore(previousSpawning); }
+                return go != null ? go.GetComponent<CurrencyPickup>() : null;
+            }
+
+            internal static void ShowReplica(WorldCoin coin, CurrencyPickup replica)
+            {
+                coin.cachedMover = replica.GetComponent<PickupMover>();
+                coin.cachedRenderer = replica.renderer;
+                coin.cachedSprite = replica.sprite;
+                replica.PreventPickup = false;
+                if (coin.cachedRenderer != null) coin.cachedRenderer.enabled = true;
+                if (coin.cachedSprite != null) coin.cachedSprite.color = Color.white;
+            }
+
+            internal static void DropReplica(WorldCoin coin, GameObject go)
+            {
+                DebrisObject debris = go.GetOrAddComponent<DebrisObject>();
+                coin.cachedDebris = debris;
+                debris.shouldUseSRBMotion = true;
+                debris.angularVelocity = 0f;
+                debris.Priority = EphemeralObject.EphemeralPriority.Critical;
+                debris.canRotate = false;
+                // 位置由权威端的生成位姿给定，所以不掷速度：原地落下，落点就是权威位置。
+                debris.Trigger(Vector3.zero, 0.05f);
+            }
+
+            internal static void MoveRestingReplica(WorldCoin coin)
+            {
+                DebrisObject debris = coin.pickup.gameObject.GetComponent<DebrisObject>();
+                if (debris != null && !debris.Static) return;   // 本地还在弹跳，等它落定再说
+                // #382：死区按「副本现在显示在哪」判断，而不是按记录位姿。否则本地还在弹跳时到来的那一包
+                // 已把记录位姿改成目标，落地后同一位姿的重播/基线会被死区挡掉，副本永远停在本地落点。
+                Vector2 shown = coin.pickup.transform.position;
+                if ((shown - coin.position).sqrMagnitude <= CoinWirePoseDeadZoneSq) return;
+                coin.pickup.transform.position = new Vector3(coin.position.x, coin.position.y, coin.pickup.transform.position.z);
+                if (coin.pickup.specRigidbody != null) coin.pickup.specRigidbody.Reinitialize();
+            }
+
+            internal static void Destroy(GameObject go) { UnityEngine.Object.Destroy(go); }
+            internal static void PlayAudio(string eventName, GameObject target)
+            {
+                try { AkSoundEngine.PostEvent(eventName, target); }
+                catch (Exception) { }
+            }
+        }
+
+        private int CoinWirePickupId(CurrencyPickup coin)
+        {
+            int id = coin.PickupObjectId;
+            return pickupWireMap != null && PickupObjectDatabase.GetById(id) is CurrencyPickup
+                ? pickupWireMap.ToWirePickupId(id) : -1;
+        }
+
+        private CurrencyPickup CoinPickupFromWire(ushort wireId)
+        {
+            int local = pickupWireMap == null ? -1 : pickupWireMap.FromWirePickupId(wireId);
+            return local < 0 ? null : PickupObjectDatabase.GetById(local) as CurrencyPickup;
+        }
+
+        private Vector2 CoinCollectorPosition(byte collectorSlot, Vector2 fallback)
+        {
+            int slot = IsClient ? mySlot : 0;
+            if (collectorSlot == slot)
+            {
+                PlayerController player = GameManager.Instance != null ? GameManager.Instance.PrimaryPlayer : null;
+                if (player != null) return player.transform.position;
+                return fallback;
+            }
+            Peer ghost;
+            if (remotePlayers.TryGetValue(collectorSlot, out ghost) && ghost.hasPos) return ghost.netPos;
+            return fallback;
+        }
+
+        private void ObserveWorldCoin(CurrencyPickup coin)
+        { WorldCoinPresentation.ObserveWorldCoin(new WorldCoinViewPort(this), coin); }
+
+        private bool ContainsAnnouncedCoin(int instanceId)
+        { return WorldCoinPresentation.ContainsAnnouncedCoin(currencyState, instanceId); }
+
+        private void RegisterHostWorldCoin(CurrencyPickup coin, Vector2 position, int personalOwnerSlot = -1)
+        { WorldCoinPresentation.RegisterHostWorldCoin(new WorldCoinViewPort(this), coin, position, personalOwnerSlot); }
+
+        private void HandleCoinSpawn(byte[] packet)
+        { WorldCoinPresentation.HandleCoinSpawn(new WorldCoinViewPort(this), packet); }
+
+        private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)
+        { WorldCoinPresentation.FollowCoinWirePose(currencyState, coin, pose); }
+
+        private void HandleCoinRemove(byte[] packet)
+        { WorldCoinPresentation.HandleCoinRemove(new WorldCoinViewPort(this), packet); }
+
+        private void CreateCoinReplica(WorldCoin coin, CurrencyPickup template)
+        { WorldCoinPresentation.CreateCoinReplica(new WorldCoinViewPort(this), coin, template); }
+
+        private void DestroyCoinReplica(uint coinId)
+        { WorldCoinPresentation.DestroyCoinReplica(currencyState, coinId); }
+
+        private static string CoinPickupEventName(int pickupId)
+        { return WorldCoinPresentation.CoinPickupEventName(pickupId); }
+
+        private string PersonalCoinPickupEventName(uint coinId, uint revision, byte ownerSlot, int amount)
+        { return WorldCoinPresentation.PersonalCoinPickupEventName(new WorldCoinViewPort(this), coinId, revision, ownerSlot, amount); }
+
+        private void TryPlayCoinAudio(string eventName, GameObject target)
+        { WorldCoinPresentation.TryPlayCoinAudio(currencyState, eventName, target); }
+
+        private void StartCoinFlight(uint coinId, byte collectorSlot)
+        { WorldCoinPresentation.StartCoinFlight(new WorldCoinViewPort(this), coinId, collectorSlot); }
+
+        private void RetireCoinView(WorldCoin coin)
+        { WorldCoinPresentation.RetireCoinView(currencyState, coin); }
+
+        private bool TryExpireWorldCoin(WorldCoin coin, bool announce)
+        { return WorldCoinPresentation.TryExpireWorldCoin(new WorldCoinViewPort(this), coin, announce); }
+
+        private void ResendGroundedCoinSpawns(float now)
+        { WorldCoinPresentation.ResendGroundedCoinSpawns(new WorldCoinViewPort(this), now); }
 
         public static bool SharedPassiveDeserializePrefix()
         {

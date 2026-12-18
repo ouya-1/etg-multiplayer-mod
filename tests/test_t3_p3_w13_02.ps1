@@ -2,9 +2,10 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $leaf=[IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerClientRecoveryGateCore.cs'))
-$adapter=[IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerRecoveryJournal.cs'))
+$adapter=[IO.File]::ReadAllText((Join-Path $root 'src/Session/EtgMultiplayerRecoveryCompletion.cs'))
 if($leaf -match 'partial\s+class\s+EtgMultiplayerPlugin|ClientRecoveryJournal|ClientRecoveryHandshake' -or $leaf -cnotmatch 'internal static class ClientRecoveryGateCore') {throw 'The gate must be an independent generic service.'}
-$memberLines=@($adapter -split '\r?\n' | Where-Object { $_ -match '^\s*private .*\b(clientRecoveryGate|clientRecoveryRequired|pendingClientJournal|clientRecoveryHandshake)\b' })
+# Match C# identifiers case-sensitively: ClientRecoveryHandshake is also a method parameter type.
+$memberLines=@($adapter -split '\r?\n' | Where-Object { $_ -cmatch '^\s*private .*\b(clientRecoveryGate|clientRecoveryRequired|pendingClientJournal|clientRecoveryHandshake)\b' })
 if($memberLines.Count -ne 4 -or @($memberLines -match 'private readonly .* clientRecoveryGate = new ').Count -ne 1 -or @($memberLines -match 'get \{ return clientRecoveryGate\.').Count -ne 3 -or ($memberLines -match '\bset\b')) {throw 'Expected the four actual private owner/getter declarations.'}
 $sourcePaths=(Get-ChildItem (Join-Path $root 'src') -File -Filter '*.cs' -Recurse).FullName
 $names='clientRecoveryRequired|pendingClientJournal|clientRecoveryHandshake'

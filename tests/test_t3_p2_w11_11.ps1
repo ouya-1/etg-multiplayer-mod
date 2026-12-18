@@ -6,13 +6,50 @@ $src=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../src')).Path
 $files=@(Get-ChildItem -LiteralPath $src -File -Force -Recurse -Filter '*.cs')
 $pres='Presentation/EtgMultiplayerPlayerPresentation.cs'
 $outlines='Gameplay/ItemsAndOther/UI/EtgMultiplayerOutlines.cs'
-$adapter='Gameplay/ItemsAndOther/UI/EtgMultiplayerNames.cs'
-$adapterChecked=$false
+$names='Gameplay/ItemsAndOther/UI/EtgMultiplayerNames.cs'
+$adapter='Presentation/EtgMultiplayerShadowPlayer.cs'
+$namesChecked=$false; $adapterChecked=$false
 $type='PlayerOutlineColdFrameMarkerCore'; $owner='playerOutlineColdFrameMarker'; $raw='outlineCreatedThisFrame'
 $opt=[Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
-$parts=@{}; $seen=@{type=0;owner=0;raw=0;local=0;remote=0;sample=0;clear=0}
+$parts=@{}; $seen=@{type=0;owner=0;raw=0;local=0;remote=0;sample=0;clear=0;bridge=0}
 function Tok($n){$n.DescendantTokens().Text -join ''}
 function Up($n,[string]$kind){while($null -ne $n -and $n.GetType().Name -ne $kind){$n=$n.Parent};$n}
+function RequireMembers($cls,[string[]]$expected){
+ $actual=@(foreach($member in $cls.Members){Tok $member})
+ foreach($shape in $expected){if(@($actual -ceq $shape).Count -ne 1){throw "missing or duplicate $($cls.Identifier.ValueText) member: $shape"}}
+}
+function AuditOutlineAdapter($root,[string]$path){
+ $ns=$root.Members[0]; $cls=$ns.Members[0]
+ if($ns.Name.ToString() -cne 'EtgMultiplayer'){throw "unexpected outline namespace: $path"}
+ if($path -ceq $names){
+  if($cls.Identifier.ValueText -cne 'PlayerNamePresentation' -or $cls.Modifiers.ToString() -cne 'internal static' -or
+     @($ns.Usings|Where-Object {(Tok $_) -ceq 'usingNamePort=EtgMultiplayerPlugin.PlayerNamePort;'}).Count -ne 1){throw 'W18-03 name service/port alias'}
+  $state=@($cls.Members|Where-Object {$_.GetType().Name -eq 'ClassDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'State'})
+  if($state.Count -ne 1 -or $state[0].Modifiers.ToString() -cne 'internal sealed'){throw 'W18-03 outline state'}
+  RequireMembers $state[0] 'internalreadonlyPlayerOutlinesOutlines=newPlayerOutlines();'
+  RequireMembers $cls 'internalstaticvoidTickLocalOutline(NamePortport){boolclient=port.IsClient;PlayerControllerplayer=port.HighlightSelf&&(client?port.ClientSlot>0&&port.Connected:port.Hosting)&&GameManager.HasInstance?GameManager.Instance.PrimaryPlayer:null;port.BindLocalOutline(player,client?port.ClientSlot:0);}'
+  return
+ }
+ if($cls.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $cls.Modifiers.ToString() -cne 'public partial' -or (Tok $cls.BaseList) -cne ':PlayerOutlines.IView'){throw 'W18-03 outline host'}
+ # Every W7-09 adapter member is still required. Only the per-instance storage and the local tick
+ # were split across W18-03; verify both replacement chains all the way back to PlayerOutlines.
+ $prior=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText("class Prior { $(Get-W709Adapter) }",$opt).GetRoot().Members[0]
+ $expected=@(foreach($m in $prior.Members){
+  if($m.GetType().Name -eq 'FieldDeclarationSyntax'){'privatePlayerOutlinesplayerOutlines{get{returnnamePresentation.Outlines;}}'}
+  elseif($m.Identifier.ValueText -ceq 'TickLocalOutline'){'privatevoidTickLocalOutline(){PlayerNamePresentation.TickLocalOutline(newPlayerNamePort(this));}'}
+  else{Tok $m}
+ })
+ RequireMembers $cls ($expected+'privatereadonlyPlayerNamePresentation.StatenamePresentation=newPlayerNamePresentation.State();')
+ $port=@($cls.Members|Where-Object {$_.GetType().Name -eq 'StructDeclarationSyntax' -and $_.Identifier.ValueText -ceq 'PlayerNamePort'})
+ if($port.Count -ne 1){throw 'W18-03 player name port'}
+ RequireMembers $port[0] @(
+  'privatereadonlyEtgMultiplayerPluginowner;','internalPlayerNamePort(EtgMultiplayerPluginowner){this.owner=owner;}',
+  'internalboolIsClient{get{returnowner.IsClient;}}','internalintClientSlot{get{returnowner.mySlot;}}',
+  'internalboolConnected{get{returnowner.link==LinkState.Connected;}}','internalboolHosting{get{returnowner.hosting;}}',
+  'internalboolHighlightSelf{get{returnowner.cfgHighlightSelf!=null&&owner.cfgHighlightSelf.Value;}}',
+  'internalvoidBindLocalOutline(PlayerControllerplayer,intslot){owner.playerOutlines.TickLocalOutline(owner,player,slot,RemoteOverrideColorId);}'
+ )
+}
 function Audit($root,[string]$path,$counts){
  foreach($t in $root.DescendantTokens()){
   $name=$t.ValueText; if($name -cnotin $raw,$owner,$type){continue}
@@ -50,6 +87,7 @@ function Audit($root,[string]$path,$counts){
    $counts.sample++;continue
   }
   if($a.Parent.GetType().Name -ne 'InvocationExpressionSyntax' -or $a.Parent.Parent.GetType().Name -ne 'ExpressionStatementSyntax' -or (Tok $a.Parent.Parent) -cne "$owner.$call();"){throw 'marker method escape or guarded use'}
+  if($path -ceq $adapter -and $call -ceq 'Mark' -and $m.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' -and (Tok $m) -ceq 'voidPlayerOutlines.IView.MarkCold(){playerOutlineColdFrameMarker.Mark();}'){$counts.bridge++;continue}
   if($path -ceq $outlines -and $call -ceq 'Mark' -and $m.Identifier.ValueText -ceq 'TickLocalOutline'){$counts.local++;continue}
   if($path -ceq $outlines -and $call -ceq 'Mark' -and $m.Identifier.ValueText -ceq 'EnsureRemoteOutline'){$counts.remote++;continue}
   if($path -ceq $pres -and $call -ceq 'Clear' -and $m.Identifier.ValueText -ceq 'TickPresentation'){$counts.clear++;continue}
@@ -61,10 +99,10 @@ foreach($f in $files){
  $s=[IO.File]::ReadAllText($f.FullName)
  if ($path -ceq $pres) { $s=Get-W709PriorPresentation $s }
  if ($path -ceq $outlines) { $s=Get-W709PriorOutlines $s }
- # Reverse only the exact W7-09 adapter; audit all other code in this file too.
- if ($path -ceq $adapter) { $s=Get-W709PriorHost $s; $adapterChecked=$true }
  $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s,$opt);$r=$tree.GetRoot()
  if($r.ContainsDiagnostics){foreach($d in $tree.GetDiagnostics()){if($d.Severity -eq 'Error'){throw "$path : $d"}}}
+ if($path -ceq $names){AuditOutlineAdapter $r $path; $namesChecked=$true}
+ if($path -ceq $adapter){AuditOutlineAdapter $r $path; $adapterChecked=$true}
  # Escaped identifiers take the Roslyn token path too. Never filter by basename or plugin partial.
  if($s -cmatch 'outlineCreatedThisFrame|playerOutlineColdFrameMarker|PlayerOutlineColdFrameMarkerCore|\\[uU]'){Audit $r $path $seen}
  if($path -cnotin $pres,$outlines){continue}
@@ -93,7 +131,7 @@ foreach($f in $files){
   }
  }
 }
-if(!$adapterChecked){throw 'missing W7-09 outline adapter host'}
+if(!$adapterChecked -or !$namesChecked -or $seen.bridge -ne 1){throw 'missing or duplicate W18-03 outline forwarding path'}
 if($parts.Count -ne 6 -or $seen.type -ne 3 -or $seen.raw -ne 4 -or $seen.owner -ne 1 -or $seen.local -ne 1 -or $seen.remote -ne 1 -or $seen.sample -ne 1 -or $seen.clear -ne 1){throw "source audit counts: $($seen|Out-String), parts=$($parts.Keys)"}
 $neg=0
 foreach($stmt in 'outlineCreatedThisFrame=true;','Use(ref outlineCreatedThisFrame);','Use(out \u006futlineCreatedThisFrame);','Use(playerOutlineColdFrameMarker);','playerOutlineColdFrameMarker=null;','playerOutlineColdFrameMarker.Mark();'){

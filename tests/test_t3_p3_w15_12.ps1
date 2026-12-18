@@ -50,7 +50,7 @@ $owner = Unit1512 ''
 $apply = Unit1512 ReplayApply
 $hooks = Unit1512 CaptureHooks
 $native = Unit1512 NativeAdapter
-$live = Unit1512 LiveJournal
+$definitionHost = Unit1512 Causality
 $catalog = Unit1512 DefinitionsSync GoopDefinitionCatalog
 $timing = $apply.Members | Where-Object { $_.Identifier.ValueText -ceq 'GoopTransformTiming' }
 $bridge = Parts1512 $apply 'CanCaptureGoopCell ShouldObserveGoopPosition TryReadGoopCaptureRefresh SetGoopCaptureCellOwner ObserveGoopCaptureFlood BuildGoopCaptureDefinitions NoteGoopCaptureDefinitionsBuilt BroadcastGoopCaptureDefinitions SendGoopCaptureDefinitions'
@@ -60,7 +60,7 @@ $pluginMembers = @(
     Parts1512 $hooks 'GoopAddObservation GoopPrimitiveBurnOutcome GoopObserveHostFlood GoopCellCaptureGate GoopCellAuthorityHost'
     Parts1512 $native 'GoopNativeAddRefresh GoopReadAddRefresh goopNativeAdapterReady goopNativeInstalling'
     Parts1512 (Unit1512 Friendly) 'friendlyGoopCells SetFriendlyGoopCell'
-    Parts1512 $live 'GoopDefinitionKey BuildGoopDefinitionTable'
+    Parts1512 $definitionHost 'GoopDefinitionKey BuildGoopDefinitionTable'
 )
 $catMembers = Parts1512 $catalog 'BuildTable SendPending'
 $protocol = (Parse1512 ([IO.File]::ReadAllText((Join-Path $repo 'src/Networking/EtgMultiplayerProtocol.cs')))).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'WireProtocol' }

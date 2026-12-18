@@ -7,6 +7,70 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Keep the per-replica fields and the cache census's gunChildTail type identity.
+        private readonly Dictionary<int, RemoteGunChildFlow.RemoteGunChildPresentation> remoteGunChildPresentations =
+            new Dictionary<int, RemoteGunChildFlow.RemoteGunChildPresentation>();
+
+        private sealed class GunChildPresentationTailState
+        {
+            internal readonly List<int> scratchGunChildSlots = new List<int>();
+            internal long remoteGunChildFires;
+            internal long remoteGunChildReloads;
+            internal long remoteGunChildEmits;
+        }
+        private readonly GunChildPresentationTailState gunChildTail = new GunChildPresentationTailState();
+
+        private long remoteGunChildAttached;
+        private long remoteGunChildRetired;
+        private long remoteGunChildIneligible;
+        private long remoteGunChildFailures;
+        private long remoteGunChildTicks;
+
+        internal struct GunChildPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal GunChildPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal const byte PhaseThrownOut = EtgMultiplayerPlugin.PhaseThrownOut;
+            internal const byte PhaseReload = EtgMultiplayerPlugin.PhaseReload;
+            internal const byte FlagFireCaptured = EtgMultiplayerPlugin.FlagFireCaptured;
+            internal const byte FlagFinalPool = EtgMultiplayerPlugin.FlagFinalPool;
+            internal const byte FlagCriticalPool = EtgMultiplayerPlugin.FlagCriticalPool;
+            internal const byte FlagShotCountMask = EtgMultiplayerPlugin.FlagShotCountMask;
+            internal const int GunVfxEventsPerSample = EtgMultiplayerPlugin.GunVfxEventsPerSample;
+
+            internal bool SessionStarted { get { return owner.sessionStarted; } }
+            internal bool Verbose { get { return owner.verboseLogs; } }
+            internal Dictionary<int, RemoteGunVisual> Visuals { get { return owner.weaponsState.remoteGunVisuals; } }
+            internal Dictionary<int, RemoteGunChildFlow.RemoteGunChildPresentation> Records
+            { get { return owner.remoteGunChildPresentations; } }
+            internal List<int> ScratchSlots { get { return owner.gunChildTail.scratchGunChildSlots; } }
+            internal Peer Owner(int slot) { return owner.WeaponOwnerForSlot(slot); }
+            internal Gun Template(Peer peer) { return owner.GunTemplateFor(peer); }
+            internal void Log(string line) { owner.LogBoth(line); }
+            internal void LogFailure(string where, Exception error) { owner.LogGunVfxFailure(where, error); }
+            internal void Attached() { owner.remoteGunChildAttached++; }
+            internal void Retired() { owner.remoteGunChildRetired++; }
+            internal void Ineligible() { owner.remoteGunChildIneligible++; }
+            internal void Failed() { owner.remoteGunChildFailures++; }
+            internal void Ticked() { owner.remoteGunChildTicks++; }
+            internal void Fired() { owner.gunChildTail.remoteGunChildFires++; }
+            internal void Reloaded() { owner.gunChildTail.remoteGunChildReloads++; }
+            internal void Emitted(int count) { owner.gunChildTail.remoteGunChildEmits += count; }
+        }
+
+        private void TickRemoteGunChildPresentation(int slot)
+        { RemoteGunChildFlow.TickRemoteGunChildPresentation(new GunChildPort(this), slot); }
+
+        private void RetireRemoteGunChildPresentation(int slot)
+        { RemoteGunChildFlow.RetireRemoteGunChildPresentation(new GunChildPort(this), slot); }
+
+        private void RetireAllRemoteGunChildPresentations(string reason)
+        { RemoteGunChildFlow.RetireAllRemoteGunChildPresentations(new GunChildPort(this), reason); }
+
+        private string DescribeRemoteGunChild(int slot)
+        { return RemoteGunChildFlow.DescribeRemoteGunChild(new GunChildPort(this), slot); }
+
         private sealed class LocalBigShotgunVisual
         {
             internal PlayerShotOwnerLease Owner;

@@ -496,5 +496,217 @@ namespace EtgMultiplayer
                 ReleaseBeholsterChildSet(beholsterChildScratch[i]);
             beholsterChildScratch.Clear();
         }
+
+        // Body-frame and Bro diagnostic fields are inspected on the plugin by native
+        // receipts. Keep one table, scratch list and cadence per plugin instance.
+        private readonly List<BashelliskSegment> scratchBossParts = new List<BashelliskSegment>();
+        private readonly Dictionary<int, ReplicaPartsOrchestrator.ReplicaBodyFrame> replicaBodyFrames = new Dictionary<int, ReplicaPartsOrchestrator.ReplicaBodyFrame>();
+        private uint bossPartsSequence;
+        private readonly ReplicaPartsOrchestrator.BossReplicaPartSendCadenceCore bossReplicaPartCadence = new ReplicaPartsOrchestrator.BossReplicaPartSendCadenceCore();
+
+        private void RefreshReplicaPartContactGates()
+        {
+            foreach (ReplicaPartsOrchestrator.ReplicaBodyFrame frame in replicaBodyFrames.Values)
+            {
+                if (frame == null || frame.parts == null) continue;
+                for (int i = 0; i < frame.parts.Count; i++)
+                {
+                    ReplicaPartsOrchestrator.ReplicaBodyPart part = frame.parts[i];
+                    if (part != null && part.body != null) SyncReplicaContactGateForBody(part.body);
+                }
+            }
+        }
+
+        private bool ScheduleReplicaBodyParts(AIActor actor)
+        {
+            return ReplicaPartsOrchestrator.ScheduleReplicaBodyParts(actor);
+        }
+
+        private void BroadcastBossParts()
+        {
+            if (IsClient || !hosting || !sessionStarted || !HasLiveBosses) return;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
+            {
+                byte[] packet = ReplicaPartsOrchestrator.CaptureBossParts(pair.Key, pair.Value.actor,
+                    scratchBossParts, ref bossPartsSequence, Magic, ProtocolRevision);
+                if (packet != null) BroadcastWorldPacket(packet);
+            }
+        }
+
+        private void HandleBossParts(byte[] packet)
+        {
+            if (!IsClient || !BossPartsWire.Valid(packet, ProtocolRevision)) return;
+            int id = BitConverter.ToUInt16(packet, 12);
+            if (IsEnemyTombstoned(id)) return;
+            ReplicaPartsOrchestrator.AcceptFrame(replicaBodyFrames, id, packet);
+        }
+
+        private struct ReplicaPartsNative : ReplicaPartsOrchestrator.IClientNative<EnemyState>
+        {
+            private readonly EtgMultiplayerPlugin owner;
+
+            internal ReplicaPartsNative(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            public bool Tombstoned(int id) { return owner.IsEnemyTombstoned(id); }
+            public AIActor Actor(EnemyState enemy) { return enemy.actor; }
+            public bool Hittable(EnemyState enemy) { return enemy.hittable; }
+            public tk2dSprite CreateSprite(tk2dBaseSprite source, string name) { return CreateRocketSprite(source, name); }
+            public SpeculativeRigidbody CreateHitbox(GameObject template, tk2dSprite sprite, AIActor actor)
+            {
+                return CreateReplicaBodyHitbox(template, sprite, actor);
+            }
+        }
+
+        private void TickReplicaBodyParts()
+        {
+            if (!IsClient) return;
+            ReplicaPartsOrchestrator.TickReplicaBodyParts(replicaBodyFrames, enemyStates, new ReplicaPartsNative(this));
+        }
+
+        private static SpeculativeRigidbody CreateReplicaBodyHitbox(GameObject template,
+            tk2dSprite sprite, AIActor actor)
+        {
+            SpeculativeRigidbody source = template.GetComponent<SpeculativeRigidbody>();
+            if (source == null || source.PixelColliders == null) return null;
+            List<PixelCollider> colliders = new List<PixelCollider>();
+            foreach (PixelCollider original in source.PixelColliders)
+            {
+                if (original.CollisionLayer != CollisionLayer.EnemyHitBox) continue;
+                colliders.Add(new PixelCollider {
+                    Enabled = original.Enabled,
+                    CollisionLayer = original.CollisionLayer,
+                    IsTrigger = original.IsTrigger,
+                    ColliderGenerationMode = original.ColliderGenerationMode,
+                    BagleUseFirstFrameOnly = original.BagleUseFirstFrameOnly,
+                    SpecifyBagelFrame = original.SpecifyBagelFrame,
+                    BagelColliderNumber = original.BagelColliderNumber,
+                    ManualOffsetX = original.ManualOffsetX, ManualOffsetY = original.ManualOffsetY,
+                    ManualWidth = original.ManualWidth, ManualHeight = original.ManualHeight,
+                    ManualDiameter = original.ManualDiameter,
+                    ManualLeftX = original.ManualLeftX, ManualLeftY = original.ManualLeftY,
+                    ManualRightX = original.ManualRightX, ManualRightY = original.ManualRightY,
+                    Sprite = sprite
+                });
+            }
+            if (colliders.Count == 0) return null;
+            SpeculativeRigidbody body = sprite.gameObject.AddComponent<SpeculativeRigidbody>();
+            body.PixelColliders = colliders;
+            body.TK2DSprite = sprite;
+            body.healthHaver = actor.healthHaver;
+            body.aiActor = actor;
+            body.gameActor = actor;
+            body.CollideWithTileMap = false;
+            body.CollideWithOthers = false;
+            EtgMultiplayerPlugin plugin = Instance;
+            if (plugin != null) plugin.SyncReplicaContactGateForBody(body);
+            else body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
+            body.CanPush = body.CanBePushed = body.CanCarry = body.CanBeCarried = false;
+            body.UpdateCollidersOnRotation = source.UpdateCollidersOnRotation;
+            body.UpdateCollidersOnScale = source.UpdateCollidersOnScale;
+            return body;
+        }
+
+        private void DropReplicaBodyPartsFor(AIActor actor)
+        {
+            if (actor == null) return;
+            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
+                if (pair.Value.actor == actor)
+                {
+                    DropReplicaBodyParts(pair.Key);
+                    break;
+                }
+        }
+
+        private void DropReplicaBodyParts(int id)
+        {
+            ReplicaPartsOrchestrator.DropReplicaBodyParts(replicaBodyFrames, id);
+        }
+
+        private void DropAllReplicaBodyParts()
+        {
+            ReplicaPartsOrchestrator.ClearFrames(replicaBodyFrames);
+            bossPartsSequence = 0;
+            bossReplicaPartCadence.Reset();
+        }
+
+        // Keep the original diagnostic fields on the plugin: the Twins receipt reads
+        // the counters by name. Replay objects are per plugin and per enemy ID.
+        private static readonly System.Reflection.FieldInfo BroEnrageActiveField = HarmonyLib.AccessTools.Field(
+            typeof(BroController), "m_isEnraged");
+        private static readonly System.Reflection.FieldInfo BroOverheadInstanceField = HarmonyLib.AccessTools.Field(
+            typeof(BroController), "m_overheadVfxInstance");
+        private static readonly System.Reflection.FieldInfo BroOverheadTimerField = HarmonyLib.AccessTools.Field(
+            typeof(BroController), "m_overheadVfxTimer");
+
+        private readonly Dictionary<int, BroEnrageVisualReplay.ActorState> bossActorVisuals =
+            new Dictionary<int, BroEnrageVisualReplay.ActorState>();
+        private long bossActorVisualSent, bossActorVisualReceived;
+        internal long bossActorVisualBodySpawned, bossActorVisualOverheadSpawned, bossActorVisualDropped;
+
+        private void TickBossActorVisuals(float dt)
+        {
+            if (IsClient) { TickClientBossActorVisuals(); return; }
+            if (!HasLiveBosses) return;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
+            {
+                AIActor actor = pair.Value == null ? null : pair.Value.actor;
+                if (actor == null) continue;
+                BroEnrageVisualReplay.ActorState state = BroEnrageVisualReplay.GetOrCreate(bossActorVisuals, pair.Key);
+                byte[] packet = BroEnrageVisualReplay.Capture(state, pair.Key, actor, ProtocolRevision);
+                if (packet == null) continue;
+                bool active = state.active;
+                if (BroadcastWorldPacket(packet)) bossActorVisualSent++;
+                if (active) LogBoth("BOSS-ACTOR-VISUAL tx id=" + pair.Key + " seq=" + state.sequence
+                    + " sent=" + bossActorVisualSent);
+            }
+        }
+
+        private void HandleBossActorVisual(byte[] data)
+        {
+            if (!IsClient || !BossActorVisualWire.Valid(data, ProtocolRevision)) return;
+            int id = BossActorVisualWire.ReadId(data);
+            if (IsEnemyTombstoned(id)) return;
+            uint sequence = BossActorVisualWire.ReadSequence(data);
+            BroEnrageVisualReplay.ActorState state = BroEnrageVisualReplay.GetOrCreate(bossActorVisuals, id);
+            if (!BroEnrageVisualReplay.Accept(state, sequence, data)) return;
+            bossActorVisualReceived++;
+            if (state.active) LogBoth("BOSS-ACTOR-VISUAL rx id=" + id + " seq=" + sequence
+                + " received=" + bossActorVisualReceived);
+            if (!state.active) BroEnrageVisualReplay.DropObjects(state);
+        }
+
+        private void TickClientBossActorVisuals()
+        {
+            List<int> stale = null;
+            foreach (KeyValuePair<int, BroEnrageVisualReplay.ActorState> pair in bossActorVisuals)
+            {
+                int id = pair.Key;
+                BroEnrageVisualReplay.ActorState state = pair.Value;
+                bool updateOverhead = BroEnrageVisualReplay.AdvanceFace(state);
+                EnemyState enemy;
+                if (!state.active || !enemyStates.TryGetValue(id, out enemy)
+                    || enemy == null || enemy.actor == null)
+                {
+                    if (BroEnrageVisualReplay.ReleaseMissingOrInactive(state) && !enemyStates.ContainsKey(id))
+                    {
+                        if (stale == null) stale = new List<int>();
+                        stale.Add(id);
+                    }
+                    continue;
+                }
+                BroEnrageVisualReplay.Apply(state, id, enemy.actor, updateOverhead, this,
+                    ref bossActorVisualBodySpawned, ref bossActorVisualOverheadSpawned);
+            }
+            if (stale != null) for (int i = 0; i < stale.Count; i++) bossActorVisuals.Remove(stale[i]);
+        }
+
+        private void DropBossActorVisual(int id)
+        {
+            BroEnrageVisualReplay.Drop(bossActorVisuals, id, ref bossActorVisualDropped);
+        }
+
+        private void ClearBossActorVisuals()
+        {
+            BroEnrageVisualReplay.Clear(bossActorVisuals);
+        }
     }
 }

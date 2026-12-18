@@ -74,7 +74,8 @@ function Nested($type,$name) {
 $ownership = Source GunSoulResetOwnershipCore
 $owner = Nested $ownership GunSoulResetOwnershipCore
 $bonfire = Nested $reset GunSoulBonfireRecoveryCore
-$recovery = Source GunSoulWorldRecovery
+$recovery = Source GunSoulWorld
+$recoveryFlow = Source GunSoulWorldRecovery GunSoulWorldRecoveryFlow
 $identityHost = Source SessionAuthorityAccess
 $admission = Source IdentityAnnouncements IdentityAnnouncementAdmission
 $members = @(
@@ -116,8 +117,7 @@ $members = @(
     Pick (Source ClientRecoveryProgressCore ClientRecoveryProgressCore) @('clientRecoveryTimer','RequestPersistence')
     '}'
     Pick (Source RecoveryState) clientRecoveryProgress
-    Pick (Source GunSoulWorld) @('GunSoulActiveEnemies','GunSoulRoomShouldReset')
-    Pick (Source GunSoulWorldRecovery) @('GunSoulLivePlayerReady','CopyGunSoulFrame')
+    Pick $recovery @('GunSoulActiveEnemies','GunSoulRoomShouldReset','GunSoulLivePlayerReady','CopyGunSoulFrame')
     Pick $identityHost @('identityAdmission','identityAnnouncements','retiredIdentityBindings','identityRosterCore','RemoteIdentityAdmitted')
     'internal struct IdentityAnnouncementAccess {'
     Pick (Nested $identityHost IdentityAnnouncementAccess) @('owner','IdentityAnnouncementAccess','State','Wire','Epoch',
@@ -143,6 +143,9 @@ $types = @(
     (Source IdentityAnnouncements IdentityAnnouncementCursor).ToString()
     'internal static class IdentityAnnouncementAdmission {'
     Pick $admission @('State','IdentityAnnouncementSequenceCore','ContextCurrent','Current','Admitted')
+    '}'
+    'internal static class GunSoulWorldRecoveryFlow {'
+    Pick $recoveryFlow CopyGunSoulFrame
     '}'
     (Source GunSoulWorldReplayProgressCore GunSoulWorldReplayProgressCore).ToString()
     Get-B09Wire403

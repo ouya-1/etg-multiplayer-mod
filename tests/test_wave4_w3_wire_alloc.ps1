@@ -28,6 +28,23 @@ try {
             } else {
                 $src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
                 $expected = [int]($i -eq 1)
+                if ($name -eq 'RecoveryJournal') {
+                    # The codec moved out, but the vitals capture and its writer stayed together on the host.
+                    if ($src -notmatch 'internal static class ClientJournalCodecPolicy\b' -or $src.Contains('BitConverter.GetBytes(')) {
+                        throw 'RecoveryJournal policy or allocation contract'
+                    }
+                    $src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerRecoveryCompletion.cs')
+                    if ($src -notmatch 'return ClientJournalCodecPolicy\.Encode\(journal, MaxRecoveryBytes, new ClientJournalCodecPort\(\)\);') {
+                        throw 'RecoveryCompletion no longer forwards to the journal policy'
+                    }
+                }
+                if ($name -eq 'CoinBaselineTransfer') {
+                    $hostSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerNpcCoopFixes.cs')
+                    if ($src -notmatch 'internal static class CoinBaselineTransferPump\b' -or
+                        $hostSource -notmatch 'private bool TryAdvanceHostCoinCut\(\)\s*\{\s*return CoinBaselineTransferPump\.TryAdvanceHostCoinCut\(new CoinBaselinePort\(this\), currencyState\);\s*\}') {
+                        throw 'coin cut no longer forwards to the transfer pump'
+                    }
+                }
                 $code += Extract $src "\[System\.Runtime\.InteropServices\.StructLayout[^\n]+\n        private struct $($name)Bytes\b.*?^        }"
                 if ($i -ne 4) { $code += Extract $src "private static void $($name)Write\(.*?^        }" }
             }
@@ -44,11 +61,14 @@ try {
                     $code += Extract $src 'public static byte\[\] BuildAck\(.*?^        }'
                 }
                 2 {
-                    $line = Extract $src '    [^\n;]*Math\.Max\(1u, localVitals\.sequence\)[^\n;]*;'
+                    $capture = Extract $src 'private ClientRecoveryJournal CaptureClientJournal\(\).*?^        }'
+                    $line = Extract $capture '    [^\n;]*Math\.Max\(1u, localVitals\.sequence\)[^\n;]*;'
                     $code += "struct V { public uint sequence; } static void Save(byte[] record,uint x){V localVitals=new V(); localVitals.sequence=x; $line }"
                 }
                 3 {
-                    $line = Extract $src '    (?:Array\.Copy|CoinBaselineTransferWrite)\([^\n;]*payload, 38,[^\n;]*;'
+                    $cut = if ($version -eq 'Before') { Extract $src 'private bool TryAdvanceHostCoinCut\(\).*?^        }' }
+                        else { Extract $src 'internal static bool TryAdvanceHostCoinCut\(.*?^        }' }
+                    $line = Extract $cut '    (?:Array\.Copy|CoinBaselineTransferWrite)\([^\n;]*payload, 38,[^\n;]*;'
                     $code += "static void Coin(byte[] payload,uint frontier){ $line }"
                 }
                 4 { $code += Extract $src 'private static void WriteSingle\(.*?^        }' }

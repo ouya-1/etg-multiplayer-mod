@@ -152,7 +152,7 @@ foreach ($mode in $modes) {
         })
     }
 }
-$roslyn = Join-Path $project 'tools\sync_audit\bin\Debug\net8.0'
+$roslyn = $PSHOME
 $parsers = foreach ($name in @('Microsoft.CodeAnalysis','Microsoft.CodeAnalysis.CSharp')) {
     $path = Join-Path $roslyn "$name.dll"
     Add-Type -Path $path

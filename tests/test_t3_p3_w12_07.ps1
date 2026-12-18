@@ -31,7 +31,7 @@ $before = $before -join [Environment]::NewLine
 $current = Read-Src $path
 $types = @(Types $current)
 if ($types.Count -ne 1 -or $types[0].Identifier.Text -cne 'GullOutroPlayback' -or $types[0].Modifiers.ToString() -cne 'internal static') { throw 'GullOutro must contain only the standalone playback class' }
-$bridge = Slice (Read-Src 'Gameplay/Combat/EtgMultiplayerBossDeath.cs') EtgMultiplayerPlugin @(
+$bridge = Slice (Read-Src 'Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMeduziCorpse.cs') EtgMultiplayerPlugin @(
     'GullOutroTailState','gullOutroTailState','gullOutroSources','gullOutroReplicas','gullOutroFinished','VisualWireScratch',
     'gullOutroSequence','gullOutroErrors','gullOutroFrames','GullOutroCrowSnapshot','GullOutroPort','GullSpriteTemplate',
     'RegisterGullOutroSource','RegisterGullOutroReplica','TickGullOutro','HandleGullOutro','ClearGullOutro','SnapshotGullOutroCrowForActor')

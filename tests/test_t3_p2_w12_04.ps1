@@ -15,7 +15,7 @@ public static class FoyerCadenceAudit2764 {
     const string Target="foyerGateDiagnosticAt", Core="FoyerGateDiagnosticCadenceCore";
     const string Folder="Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyer";
     static readonly CSharpParseOptions Options=new CSharpParseOptions(LanguageVersion.CSharp5);
-    public static string CoreCode, InstanceField, Tick, ResetWindow;
+    public static string CoreCode, InstanceField, RestartState, RestartFlags, RestartBridge, Tick, ResetWindow;
     public static int Fields, Writes;
     static void Need(bool ok,string why){if(!ok)throw new Exception(why);}
     static string Flat(SyntaxNode n){return string.Concat(n.DescendantTokens().Select(t=>t.Text));}
@@ -41,10 +41,19 @@ public static class FoyerCadenceAudit2764 {
                 if(a!=null && a.Left==n)Writes++;
             }
         }
+        if(path=="Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs"){
+            var owner=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="FoyerRestartCoordinator");
+            RestartState=owner.Members.OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="State").ToString();
+        }
+        if(path=="Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoordinatedRestartFlagsCore.cs")
+            RestartFlags=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="CoordinatedRestartFlagsCore").ToString();
         if(!gate && !lobby)return;
         if(gate){
             var core=root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText==Core);
-            Need(core.Members.Count==3 && core.Members.OfType<MethodDeclarationSyntax>().All(m=>
+            // Four members now: the original field/two operations and exactly one readonly restart-state slot.
+            Need(core.Members.Count==4 && core.Members.OfType<FieldDeclarationSyntax>().Count(f=>
+                Flat(f)=="internalreadonlyFoyerRestartCoordinator.StateRestart=newFoyerRestartCoordinator.State();")==1
+                && core.Members.OfType<MethodDeclarationSyntax>().Count()==2 && core.Members.OfType<MethodDeclarationSyntax>().All(m=>
                 !m.Modifiers.Any(SyntaxKind.StaticKeyword) && m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)
                 && (m.ReturnType.ToString()=="bool" || m.ReturnType.ToString()=="void")), "unexpected mutable core API");
             CoreCode=core.ToString();
@@ -54,6 +63,9 @@ public static class FoyerCadenceAudit2764 {
             var f=plugin.Members.OfType<FieldDeclarationSyntax>().Single(x=>x.Declaration.Type.ToString()==Core);
             Need(Flat(f)=="privatereadonly"+Core+"foyerGateDiagnostics=new"+Core+"();","instance ownership");
             InstanceField=f.ToString();
+            var bridge=plugin.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="foyerRestartState");
+            Need(Flat(bridge)=="privateFoyerRestartCoordinator.StatefoyerRestartState{get{returnfoyerGateDiagnostics.Restart;}}","restart state must forward to the same owner");
+            RestartBridge=bridge.ToString();
             Tick=plugin.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="TickFoyerGate").ToString();
         }else{
             var s=plugin.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="ResetFoyerLobby").Body.Statements;
@@ -88,9 +100,16 @@ namespace UnityEngine {
     class Object { public static T[] FindObjectsOfType<T>() { throw new Exception("unexpected door scan"); } }
 }
 namespace EtgMultiplayer {
+__FLAGS__
+internal static class FoyerRestartCoordinator {
+#pragma warning disable 0649 // Other restart operations, the writers of these unrelated fields, are not projected.
+__STATE__
+#pragma warning restore 0649
+}
 __CORE__
 public class EtgMultiplayerPlugin {
     __FIELD__
+    __RESTART_BRIDGE__
     __TICK__
     void ResetWindow(){ __RESET__ }
 
@@ -131,6 +150,8 @@ public class EtgMultiplayerPlugin {
 
     public static int Run(){
         var a=new EtgMultiplayerPlugin(); var b=new EtgMultiplayerPlugin();
+        Check(a.foyerRestartState!=null && Object.ReferenceEquals(a.foyerRestartState,a.foyerGateDiagnostics.Restart)
+            && !Object.ReferenceEquals(a.foyerRestartState,b.foyerRestartState),"restart bridge uses per-instance state");
         a.gate=b.gate=false;
         Check(a.Deadline()==0f && b.Deadline()==0f,"defaults");
         a.At(-1f);a.At(float.NaN);Check(a.logs==0 && a.Deadline()==0f,"non-due must not reserve");
@@ -167,6 +188,7 @@ public class EtgMultiplayerPlugin {
 }
 }
 '@
+$fixture=$fixture.Replace('__FLAGS__',[FoyerCadenceAudit2764]::RestartFlags).Replace('__STATE__',[FoyerCadenceAudit2764]::RestartState).Replace('__RESTART_BRIDGE__',[FoyerCadenceAudit2764]::RestartBridge)
 $fixture=$fixture.Replace('__CORE__',[FoyerCadenceAudit2764]::CoreCode).Replace('__FIELD__',[FoyerCadenceAudit2764]::InstanceField).Replace('__TICK__',[FoyerCadenceAudit2764]::Tick).Replace('__RESET__',[FoyerCadenceAudit2764]::ResetWindow)
 Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $fixture
 $count=[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

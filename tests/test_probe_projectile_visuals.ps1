@@ -1,6 +1,8 @@
+param([string]$EvidenceRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$run = Join-Path $root ('build/probe-projectile-visuals-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+if (-not $EvidenceRoot) { $EvidenceRoot = Join-Path $root 'build' }
+$run = Join-Path $EvidenceRoot ('probe-projectile-visuals-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $inputs = Join-Path $run 'inputs'
 $null = New-Item -ItemType Directory -Path $inputs
 foreach ($name in @('RealPlayProjectileVisuals.cs','ProbeProjectileVisualTests.cs','test_probe_projectile_visuals.ps1','RealPlayCapture.cs','run_real_play_probe.ps1')) {
@@ -10,6 +12,13 @@ Get-ChildItem -LiteralPath $inputs -File | Get-FileHash | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $run 'inputs.json') -Encoding utf8
 $source = [IO.File]::ReadAllText((Join-Path $inputs 'RealPlayProjectileVisuals.cs'))
 $managed = Join-Path (Split-Path $root -Parent) 'EtG_Data/Managed'
+if (-not (Test-Path -LiteralPath (Join-Path $managed 'Assembly-CSharp.dll') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $root '.git') -PathType Leaf)) {
+    # Linked worktrees live outside the installed mod. Reference its original FullSerializer, not a stub.
+    $common = & git -C $root rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE -ne 0 -or !$common) { throw 'Could not locate the main checkout for the offline managed references.' }
+    $managed = Join-Path (Split-Path (Split-Path $common -Parent) -Parent) 'EtG_Data/Managed'
+}
 foreach ($name in @('Assembly-CSharp.dll','UnityEngine.dll','UnityEngine.CoreModule.dll')) {
     Copy-Item -LiteralPath (Join-Path $managed $name) -Destination $run
 }

@@ -1,147 +1,38 @@
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.Reflection;
 using Dungeonator;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class BossDeathPresentationFlow
     {
-        // CacheCensus reads these exact per-plugin fields and the declared fields of its tail.
-        private sealed class GullOutroTailState
+        internal interface INative
         {
-            internal readonly Dictionary<int, GatlingGullOutroDoer> gullOutroWaiting = new Dictionary<int, GatlingGullOutroDoer>();
-            internal readonly Dictionary<int, GullOutroPlayback.GullOutroPending> gullOutroPending = new Dictionary<int, GullOutroPlayback.GullOutroPending>();
-            internal readonly VisualWireScratch<GullOutroWire.Part> gullPartBuffer =
-                new VisualWireScratch<GullOutroWire.Part>(GullOutroWire.MaxParts);
-            internal readonly List<GullOutroWire.Part> gullSampleParts = new List<GullOutroWire.Part>();
-            internal readonly List<byte> gullBirdKeys = new List<byte>();
-            internal readonly HashSet<byte> gullUsedBirds = new HashSet<byte>();
-            internal readonly List<int> gullOutroIds = new List<int>();
-            internal float gullOutroAt;
+            ushort Id { get; }
+            string Guid { get; }
+            bool HasHelicopter(AIActor actor);
+            void Restore();
+            void Prepare(AIActor actor, Component controller);
+            bool Begin(int token);
+            void Missing();
+            void Schedule(AIActor actor, int token, IEnumerator routine);
+            void Retire(AIActor actor, int token, RetiringVisualReason reason);
+            bool Current(GameObject body, int token);
+            bool Terminal(ushort id);
+            void LogBoth(string message);
+            long CountRefusal();
+            long CountRat();
+            long CountMech();
+            void CountShow();
+            void ReplayGunonDeathShow(AIActor actor, Component controller, int token);
+            void ReplayGuideDeathShow(AIActor actor, Component controller, int token);
+            void ReplayConvictDeathShow(AIActor actor, Component controller, int token);
+            void ReplayHelicopterDeathShow(AIActor actor, Component controller, int token);
         }
-
-        private readonly GullOutroTailState gullOutroTailState = new GullOutroTailState();
-        private readonly Dictionary<int, GullOutroPlayback.GullOutroSource> gullOutroSources = new Dictionary<int, GullOutroPlayback.GullOutroSource>();
-        private readonly Dictionary<int, GullOutroPlayback.GullOutroReplica> gullOutroReplicas = new Dictionary<int, GullOutroPlayback.GullOutroReplica>();
-        private readonly HashSet<int> gullOutroFinished = new HashSet<int>();
-        // Only borrowed by synchronous encoders. The packets they return own their
-        // bytes; never put these input buffers into pending or replay state.
-        private sealed class VisualWireScratch<T>
-        {
-            private readonly T[][] byCount;
-
-            internal VisualWireScratch(int maximum)
-            {
-                byCount = new T[maximum + 1][];
-            }
-
-            internal T[] Get(int count)
-            {
-                // Preserve encoder behavior for oversized inputs without caching them.
-                if (count >= byCount.Length) return new T[count];
-                return byCount[count] ?? (byCount[count] = new T[count]);
-            }
-
-            internal T[] Copy(List<T> source)
-            {
-                T[] result = Get(source.Count);
-                source.CopyTo(result);
-                return result;
-            }
-        }
-
-        private uint gullOutroSequence;
-        private int gullOutroErrors, gullOutroFrames;
-
-        internal struct GullOutroCrowSnapshot
-        {
-            public int id;
-            public int crows;
-            public int visible;
-            public int firstSprite;
-            public uint sequence;
-            public bool found;
-        }
-
-        // A stack-only view of this plugin's existing storage and private services.
-        internal struct GullOutroPort
-        {
-            private readonly EtgMultiplayerPlugin owner;
-            internal GullOutroPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
-            internal Dictionary<int, GatlingGullOutroDoer> Waiting { get { return owner.gullOutroTailState.gullOutroWaiting; } }
-            internal Dictionary<int, GullOutroPlayback.GullOutroPending> Pending { get { return owner.gullOutroTailState.gullOutroPending; } }
-            internal List<GullOutroWire.Part> SampleParts { get { return owner.gullOutroTailState.gullSampleParts; } }
-            internal List<byte> BirdKeys { get { return owner.gullOutroTailState.gullBirdKeys; } }
-            internal HashSet<byte> UsedBirds { get { return owner.gullOutroTailState.gullUsedBirds; } }
-            internal List<int> Ids { get { return owner.gullOutroTailState.gullOutroIds; } }
-            internal float SampleAt
-            {
-                get { return owner.gullOutroTailState.gullOutroAt; }
-                set { owner.gullOutroTailState.gullOutroAt = value; }
-            }
-            internal GullOutroWire.Part[] CopyParts(List<GullOutroWire.Part> parts) { return owner.gullOutroTailState.gullPartBuffer.Copy(parts); }
-            internal Dictionary<int, GullOutroPlayback.GullOutroSource> Sources { get { return owner.gullOutroSources; } }
-            internal Dictionary<int, GullOutroPlayback.GullOutroReplica> Replicas { get { return owner.gullOutroReplicas; } }
-            internal HashSet<int> Finished { get { return owner.gullOutroFinished; } }
-            internal bool IsClient { get { return owner.IsClient; } }
-            internal bool SessionStarted { get { return owner.sessionStarted; } }
-            internal bool Hosting { get { return owner.hosting; } }
-            internal bool TryGetCorpse(int id, out GameObject corpse) { return owner.corpseObjectByEntity.TryGetValue(id, out corpse); }
-            internal void BroadcastWorldPacket(byte[] packet) { owner.BroadcastWorldPacket(packet); }
-            internal void LogBoth(string message) { owner.LogBoth(message); }
-            internal uint NextSequence()
-            {
-                if (++owner.gullOutroSequence == 0) ++owner.gullOutroSequence;
-                return owner.gullOutroSequence;
-            }
-            internal int RecordError() { return ++owner.gullOutroErrors; }
-            internal int RecordDraw() { return ++owner.gullOutroFrames; }
-        }
-
-        // Share the Beholster resource checks without copying its collection table.
-        internal struct GullSpriteTemplate
-        {
-            private readonly ChargeTemplate template;
-            internal GullSpriteTemplate(tk2dSprite sprite)
-            {
-                template = new ChargeTemplate { source = sprite, valid = sprite != null && sprite.renderer != null };
-            }
-            internal bool valid { get { return template != null && template.valid; } }
-            internal tk2dSprite source { get { return template.source; } }
-            internal Dictionary<uint, tk2dSpriteCollectionData> collections { get { return template.collections; } }
-            internal void AddCollection(tk2dSpriteCollectionData collection) { AddChargeCollection(template, collection); }
-            internal static bool CreatesCollider(tk2dSpriteDefinition definition) { return ChargeCreatesCollider(definition); }
-            internal static void DestroySprite(tk2dSprite sprite) { DestroyChargeSprite(sprite); }
-        }
-
-        private bool RegisterGullOutroSource(int id, GameObject corpse)
-        { return GullOutroPlayback.RegisterGullOutroSource(new GullOutroPort(this), id, corpse); }
-        private void RegisterGullOutroReplica(int id, GameObject corpse)
-        { GullOutroPlayback.RegisterGullOutroReplica(new GullOutroPort(this), id, corpse); }
-        private void TickGullOutro() { GullOutroPlayback.TickGullOutro(new GullOutroPort(this)); }
-        private void HandleGullOutro(byte[] packet) { GullOutroPlayback.HandleGullOutro(new GullOutroPort(this), packet); }
-        private void ClearGullOutro() { GullOutroPlayback.ClearGullOutro(new GullOutroPort(this)); }
-        internal GullOutroCrowSnapshot SnapshotGullOutroCrowForActor(AIActor actor)
-        { return GullOutroPlayback.SnapshotGullOutroCrowForActor(new GullOutroPort(this), SnapshotBossIntroIdForActor(actor)); }
-
-        // Boss death sequences (BulletKing/Blobulord/Helicopter/TankTreader/…)
-        // use ManualDeathHandling: the generic death chain never runs and a
-        // dedicated death controller stages a multi-phase show (death clip ->
-        // serial explosions -> final big explosion).  The controller is a
-        // serialized component on the enemy prefab, so the client's frozen
-        // replica carries it - including its VFX prefab references.  The host
-        // marks boss deaths in the remove packet; the client then simply
-        // invokes the controller's own death coroutine on the replica, which
-        // replays the full native show without any per-boss protocol.
-        private const byte DeathFlagsBoss = 0x01;
-
-        private long bossDeathShows;
-
         // Host side: does this dying enemy stage its own death show?
-        private static bool HasManualDeathShow(AIActor actor)
+        internal static bool HasManualDeathShow(AIActor actor)
         {
             if (actor == null || actor.healthHaver == null) return false;
             // #111 Convict Past: BossFinalConvictDeathController deliberately does NOT set
@@ -204,25 +95,21 @@ namespace EtgMultiplayer
         // body the show forgot.
         private const float BossShowDeadlineSeconds = 6f;
 
-        private void ReplayBossDeathShow(EnemyState st)
+        internal static void Replay<T>(T port, AIActor actor) where T : struct, INative
         {
-            ObserveOldKingReplay(st);
-            if (st == null || st.actor == null)
+            if (actor == null)
             {
-                retiringVisuals.Dispose(0, RetiringVisualReason.MissingEntry, Time.unscaledTime);
+                port.Missing();
                 return;
             }
-            AIActor actor = st.actor;
-            foreach (HelicopterDeathLease helicopter in helicopterDeaths.Values)
-                if (ReferenceEquals(helicopter.Actor, actor)) return;
+            if (port.HasHelicopter(actor)) return;
             int token = actor.gameObject != null ? actor.gameObject.GetInstanceID() : 0;
-            if (!retiringVisuals.Begin(token, Time.unscaledTime))
+            if (!port.Begin(token))
             {
-                // A duplicate terminal must not leak a second boss body.
-                if (actor.gameObject != null) UnityEngine.Object.Destroy(actor.gameObject);
+                // The existing presentation owns this exact body until it retires.
                 return;
             }
-            if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
+            port.Restore();
             Component controller = null;
             try
             {
@@ -237,8 +124,8 @@ namespace EtgMultiplayer
                 {
                     // No visual entry at all: the body is reclaimed immediately
                     // instead of waiting for a show that cannot come (E02).
-                    LogBoth("boss death show: no controller on " + st.guid + "; reclaiming the replica");
-                    RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
+                    port.LogBoth("boss death show: no controller on " + port.Guid + "; reclaiming the replica");
+                    port.Retire(actor, token, RetiringVisualReason.MissingEntry);
                     return;
                 }
 
@@ -249,20 +136,20 @@ namespace EtgMultiplayer
 
                 // #77 子弹王：它的原生 show 要推进作者级 King Sprite（0xAD 镜像把它藏了），
                 // 再由同一棵子树例化王座与死亡灯光。进入控制器之前把这套动画器还给原生链路。
-                PrepareBulletKingNativeDeathShow(actor, controller, st);
+                port.Prepare(actor, controller);
 
                 // Gunon's 14.9-second native show must not inherit the old six-second cutoff.
                 // Drive its original enumerator on the plugin so native body destruction cannot
                 // silently kill the watchdog and leak the retiring-visual token.
                 if (controller.GetType().Name == "GunonDeathController")
                 {
-                    ReplayGunonDeathShow(actor, controller, token);
+                    port.ReplayGunonDeathShow(actor, controller, token);
                     return;
                 }
 
                 if (controller.GetType().Name == "MeduziDeathController")
                 {
-                    ReplayMeduziDeathShow(actor, token, st.wireId);
+                    ReplayMeduziDeathShow(port, actor, token, port.Id);
                     return;
                 }
 
@@ -278,10 +165,7 @@ namespace EtgMultiplayer
                 // 同一条"专用重放"路径；房间/地牢/击杀镜头三项原版副作用不在此端伪造。
                 if (controller.GetType().Name == "ResourcefulRatDeathController")
                 {
-                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
-                        routine = ReplayRatBurrowDeathShowRoutine(actor, token) };
-                    activeEnemyDeaths.Add(token, playback);
-                    StartCoroutine(playback.routine);
+                    port.Schedule(actor, token, ReplayRatBurrowDeathShowRoutine(port, actor, token));
                     return;
                 }
 
@@ -292,10 +176,7 @@ namespace EtgMultiplayer
                 // 客机只重放身体；具名震屏走 0xD1，直接生成的爆炸走 0xB5，不重复造。
                 if (controller.GetType().Name == "MetalGearRatDeathController")
                 {
-                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
-                        routine = ReplayMechDeathShowRoutine(actor, token) };
-                    activeEnemyDeaths.Add(token, playback);
-                    StartCoroutine(playback.routine);
+                    port.Schedule(actor, token, ReplayMechDeathShowRoutine(port, actor, token));
                     return;
                 }
 
@@ -309,7 +190,7 @@ namespace EtgMultiplayer
                 // writes and never runs the companion-damaging OnBossDeath on this replica.
                 if (controller.GetType().Name == "BossFinalGuideDeathController")
                 {
-                    ReplayGuideDeathShow(actor, controller, token);
+                    port.ReplayGuideDeathShow(actor, controller, token);
                     return;
                 }
                 // #111 Convict Past: the controller has no death show of its own; its entire
@@ -319,17 +200,17 @@ namespace EtgMultiplayer
                 // here, so the generic reflection entry below would never find an entry method.
                 if (controller.GetType().Name == "BossFinalConvictDeathController")
                 {
-                    ReplayConvictDeathShow(actor, controller, token);
+                    port.ReplayConvictDeathShow(actor, controller, token);
                     return;
                 }
                 if (controller.GetType().Name == "HelicopterDeathController")
                 {
-                    ReplayHelicopterDeathShow(actor, controller, token);
+                    port.ReplayHelicopterDeathShow(actor, controller, token);
                     return;
                 }
                 if (DeathDirectorUnsafeOnReplica(controller.GetType().Name))
                 {
-                    RefuseBossDeathDirector(actor, controller, token);
+                    RefuseBossDeathDirector(port, actor, controller, token);
                     return;
                 }
 
@@ -349,8 +230,8 @@ namespace EtgMultiplayer
                     object[] args = parameters.Length == 1
                         ? new object[] { Vector2.up } : new object[0];
                     object result = method.Invoke(controller, args);
-                    bossDeathShows++;
-                    LogBoth("boss death show started via " + controller.GetType().Name
+                    port.CountShow();
+                    port.LogBoth("boss death show started via " + controller.GetType().Name
                         + "." + method.Name);
                     if (result is IEnumerator)
                         actor.StartCoroutine((IEnumerator)result);
@@ -360,44 +241,28 @@ namespace EtgMultiplayer
                     // The native show destroys the actor. A coroutine on that actor would die with
                     // it before reaching RetireBossBody, leaving its ledger token active forever.
                     // The persistent plugin owns only the watchdog, not the authored show.
-                    EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
-                        routine = WatchBossDeathShow(actor, token) };
-                    activeEnemyDeaths.Add(token, playback);
-                    StartCoroutine(playback.routine);
+                    port.Schedule(actor, token, WatchBossDeathShow(port, actor, token));
                     return;
                 }
-                LogBoth("boss death show: no death entry on " + controller.GetType().Name
+                port.LogBoth("boss death show: no death entry on " + controller.GetType().Name
                     + "; reclaiming the replica");
-                RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
+                port.Retire(actor, token, RetiringVisualReason.MissingEntry);
             }
             catch (Exception e)
             {
-                LogBoth("boss death show failed: guid=" + st.guid
+                port.LogBoth("boss death show failed: guid=" + port.Guid
                     + " controller=" + (controller == null ? "missing" : controller.GetType().FullName)
                     + " token=" + token + " exception=" + e);
                 // An exception in the show path is an exit too: release the body and
                 // record it, never leave the presentation pinned.
-                RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
+                port.Retire(actor, token, RetiringVisualReason.MissingEntry);
             }
         }
 
-        private void ReplayMeduziDeathShow(AIActor actor, int token, ushort id)
+        private static void ReplayMeduziDeathShow<T>(T port, AIActor actor, int token, ushort id) where T : struct, INative
         {
-            EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject,
-                routine = ReplayMeduziDeathShowRoutine(actor, token, id) };
-            activeEnemyDeaths.Add(token, playback);
-            StartCoroutine(playback.routine);
+            port.Schedule(actor, token, ReplayMeduziDeathShowRoutine(port, actor, token, id));
         }
-
-        private sealed class BossDeathState
-        {
-            // ------------------------------------------------------------------ M4
-            public long bossDeathDirectorRefusals;
-            public long ratBurrowShows;
-            public long mechDeathShows;
-        }
-
-        private readonly BossDeathState bossDeathState = new BossDeathState();
 
         // M4 (#98/#102): a death controller whose OnBossDeath also runs the next-stage director
         // must never be entered on a replica. Two known cases, both read from the decompiled
@@ -419,16 +284,16 @@ namespace EtgMultiplayer
             return controllerName == "MegalichDeathController";
         }
 
-        private void RefuseBossDeathDirector(AIActor actor, Component controller, int token)
+        private static void RefuseBossDeathDirector<T>(T port, AIActor actor, Component controller, int token) where T : struct, INative
         {
-            bossDeathState.bossDeathDirectorRefusals++;
-            LogBoth("boss death director refused on replica: controller=" + controller.GetType().Name
-                + " refusals=" + bossDeathState.bossDeathDirectorRefusals
+            long refusals = port.CountRefusal();
+            port.LogBoth("boss death director refused on replica: controller=" + controller.GetType().Name
+                + " refusals=" + refusals
                 + " reason=OnBossDeath-also-runs-the-next-stage-director; reclaiming the replica");
-            RetireBossBody(actor, token, RetiringVisualReason.MissingEntry);
+            port.Retire(actor, token, RetiringVisualReason.MissingEntry);
         }
 
-        private IEnumerator ReplayMeduziDeathShowRoutine(AIActor actor, int token, ushort id)
+        private static IEnumerator ReplayMeduziDeathShowRoutine<T>(T port, AIActor actor, int token, ushort id) where T : struct, INative
         {
             bool deathStarted = false;
             try
@@ -440,14 +305,14 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                LogBoth("meduzi client death show: could not start death clip: " + error.Message);
+                port.LogBoth("meduzi client death show: could not start death clip: " + error.Message);
             }
-            LogBoth("meduzi client death show: started=" + (deathStarted ? 1 : 0));
-            while (actor != null && actor.gameObject != null && !meduziCorpseTerminals.Contains(id))
+            port.LogBoth("meduzi client death show: started=" + (deathStarted ? 1 : 0));
+            while (actor != null && actor.gameObject != null && !port.Terminal(id))
                 yield return null;
             if (actor == null || actor.gameObject == null)
             {
-                RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+                port.Retire(actor, token, RetiringVisualReason.ClipDone);
                 yield break;
             }
             if (actor.aiAnimator != null) actor.aiAnimator.enabled = false;
@@ -455,15 +320,15 @@ namespace EtgMultiplayer
             actor.spriteAnimator.PlayAndDestroyObject("burst");
             while (actor != null && actor.gameObject != null && actor.gameObject.activeSelf)
                 yield return null;
-            RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+            port.Retire(actor, token, RetiringVisualReason.ClipDone);
         }
 
         // #94：原版时间轴（decompiled/ResourcefulRatDeathController.cs:27-70）与客机只重放的部分。
         // 等 0.66s → 播格栅 → 等 0.33s → move 7 单位/秒朝 (17,12) 偏移点走 → 距 2.5 时切 dodge → 停下 → pitfall
         // → 等当前剪辑长度 → 销毁。房间侧与击杀镜头在客机不执行（见 `ReplayBossDeathShow` 的注释）。
-        private IEnumerator ReplayRatBurrowDeathShowRoutine(AIActor actor, int token)
+        private static IEnumerator ReplayRatBurrowDeathShowRoutine<T>(T port, AIActor actor, int token) where T : struct, INative
         {
-            long shows = ++bossDeathState.ratBurrowShows;
+            long shows = port.CountRat();
             Vector2 deathPosition = actor.transform.position;
             Dungeon dungeon = GameManager.HasInstance ? GameManager.Instance.Dungeon : null;
             CellData cell = dungeon != null && dungeon.data != null ? dungeon.data.GetCellSafe(
@@ -527,12 +392,12 @@ namespace EtgMultiplayer
             catch (Exception) { }
             float holdUntil = Time.time + Mathf.Clamp(pitfallLength, 0f, BossShowDeadlineSeconds);
             while (actor != null && actor.gameObject != null && Time.time < holdUntil) yield return null;
-            LogBoth("rat client burrow show complete: token=" + token + " move=" + (started ? 1 : 0)
+            port.LogBoth("rat client burrow show complete: token=" + token + " move=" + (started ? 1 : 0)
                 + " dodge=" + (dodgeStarted ? 1 : 0) + " pitfall=" + (pitfallStarted ? 1 : 0)
                 + " pitfallLen=" + pitfallLength.ToString("0.00")
                 + " walked=" + walked.ToString("0.0")
                 + " shows=" + shows);
-            RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+            port.Retire(actor, token, RetiringVisualReason.ClipDone);
         }
 
         // `decompiled/ResourcefulRatDeathController.cs:32` 的目标点：房间 `UnitBottomLeft + (17,12)`。
@@ -561,7 +426,7 @@ namespace EtgMultiplayer
         // 原版那三个剪辑名在真实动画库里分别是 move/dodge/pitfall
         // （`decompiled/ResourcefulRatDeathController.cs:40/:46/:52`）。走 `PlayUntilCancelled`
         // 与原生同一条路径，让它按方向选帧；失败时退回精灵动画器。
-        private bool PlayRetiringBossClip(AIActor actor, string clip)
+        private static bool PlayRetiringBossClip(AIActor actor, string clip)
         {
             if (actor == null || actor.gameObject == null) return false;
             bool played = false;
@@ -593,9 +458,9 @@ namespace EtgMultiplayer
         // 不在这里重新随机生成。
         // 死亡剪辑长度由资源决定，按 `CurrentClipLength` 等它播完再交还退休台账，
         // 与鼠王/Meduzi 同一条「播完再退休」的形状。
-        private IEnumerator ReplayMechDeathShowRoutine(AIActor actor, int token)
+        private static IEnumerator ReplayMechDeathShowRoutine<T>(T port, AIActor actor, int token) where T : struct, INative
         {
-            long shows = ++bossDeathState.mechDeathShows;
+            long shows = port.CountMech();
             bool started = false;
             float clipLength = 0f;
             try
@@ -609,7 +474,7 @@ namespace EtgMultiplayer
             }
             catch (Exception error)
             {
-                LogBoth("mech client death show: could not start death: " + error.Message);
+                port.LogBoth("mech client death show: could not start death: " + error.Message);
             }
             // `tk2dSpriteAnimator.CurrentClip` 要等播放头推一帧才更新。
             yield return null;
@@ -618,7 +483,7 @@ namespace EtgMultiplayer
                 if (actor != null && actor.aiAnimator != null) clipLength = actor.aiAnimator.CurrentClipLength;
             }
             catch (Exception) { }
-            LogBoth("mech client death show: token=" + token + " deathStarted=" + (started ? 1 : 0)
+            port.LogBoth("mech client death show: token=" + token + " deathStarted=" + (started ? 1 : 0)
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
             // OnDeathCR 与剪辑并行，完整尾段仍未重放；这里仅保持既有剪辑退休，
             // 直接爆炸已独立承载，不依赖这具客机身体的生命周期。
@@ -629,38 +494,26 @@ namespace EtgMultiplayer
                 yield return null;
                 elapsed += BraveTime.DeltaTime;
             }
-            LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)
+            port.LogBoth("mech client death show complete: token=" + token + " death=" + (started ? 1 : 0)
                 + " clipLen=" + clipLength.ToString("0.00") + " shows=" + shows);
-            RetireBossBody(actor, token, RetiringVisualReason.ClipDone);
+            port.Retire(actor, token, RetiringVisualReason.ClipDone);
         }
 
-        private IEnumerator WatchBossDeathShow(AIActor actor, int token)
+        private static IEnumerator WatchBossDeathShow<T>(T port, AIActor actor, int token) where T : struct, INative
         {
             GameObject body = actor == null ? null : actor.gameObject;
             float elapsed = 0f;
-            while (elapsed < BossShowDeadlineSeconds && body != null)
+            while (elapsed < BossShowDeadlineSeconds && body != null && port.Current(body, token))
             {
                 elapsed += BraveTime.DeltaTime;
                 yield return null;
             }
+            if (!port.Current(body, token)) yield break;
             // A show that freed its own body released the presentation the good way;
             // one that did not is taken down by the fixed deadline (plan 8.5.4:
             // missing resource, exception and timeout all call the same dispose).
-            RetireBossBody(actor, token, body == null ? RetiringVisualReason.ClipDone
+            port.Retire(actor, token, body == null ? RetiringVisualReason.ClipDone
                 : RetiringVisualReason.Timeout);
-        }
-
-        private void RetireBossBody(AIActor actor, int token, RetiringVisualReason reason)
-        {
-            activeEnemyDeaths.Remove(token);
-            ObserveOldKingRetireEntry(token);
-            DropBossActorVisual(EnemyIdOfInstance(token));
-            // #77 N4 证据：原生 show 是否真的产出了王座/死亡灯光，以及子动画器是否被:57 隐藏。
-            LogBulletKingNativeShow(token, reason);
-            if (actor != null && actor.gameObject != null)
-                try { UnityEngine.Object.Destroy(actor.gameObject); } catch { }
-            retiringVisuals.Dispose(token, reason, Time.unscaledTime);
-            ObserveOldKingRetired(token, reason);
         }
     }
 }

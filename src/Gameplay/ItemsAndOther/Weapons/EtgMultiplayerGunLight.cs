@@ -2,14 +2,32 @@ using System;
 using System.Collections;
 using HarmonyLib;
 using UnityEngine;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class GunLightReplication
     {
-        private const byte MsgGunLightState = GunLightWire.Message;
+        internal interface IPort
+        {
+            bool Ready { get; }
+            PlayerController LocalOwner { get; }
+            float Now { get; }
+            uint SourceTick { get; }
+            byte LocalSlot { get; }
+            int LocalFloor { get; }
+            ushort EquipmentRevision { get; }
+            uint EnvelopeBinding { get; }
+            ushort WireGunId(int localId);
+            ushort LocalGunId(ushort wireId);
+            Peer Owner(int slot);
+            bool TryResolveAnchor(int slot, bool secondary, ushort gunId, ushort equipmentRevision,
+                out Transform anchor, out bool visible);
+            void Send(byte[] packet);
+            void Relay(byte[] packet, Peer connection);
+        }
 
-        private sealed class GunLightSource
+        internal sealed class GunLightSource
         {
             internal bool Sent;
             internal Light Light;
@@ -18,49 +36,44 @@ namespace EtgMultiplayer
             internal int AbsentRepeatsRemaining;
         }
 
-        private sealed class GunLightView
+        internal sealed class GunLightView
         {
             internal uint Binding;
             internal GunLightWire.Frame Frame;
             internal readonly GunLightVisual Visual = new GunLightVisual();
         }
 
-        private sealed class GunLightState
+        internal sealed class GunLightState
         {
             internal readonly GunLightSource[] gunLightSources = { new GunLightSource(), new GunLightSource() };
-            internal readonly GunLightView[,] gunLightViews = new GunLightView[MaxPeers + 1, 2];
+            internal readonly GunLightView[,] gunLightViews = new GunLightView[EtgMultiplayerPlugin.MaxPeers + 1, 2];
             internal uint gunLightSequence;
         }
 
-        private readonly GunLightState gunLightState = new GunLightState();
-
-        private void InstallGunLightHooks(Harmony harmony)
-        {
-            StartCoroutine(CaptureGunLightFrames());
-        }
-
-        private IEnumerator CaptureGunLightFrames()
+        internal static IEnumerator CaptureGunLightFrames(GunLightState state, IPort port,
+            float snapshotInterval, float heartbeatInterval)
         {
             WaitForEndOfFrame endOfFrame = new WaitForEndOfFrame();
             while (true)
             {
                 yield return endOfFrame;
-                if (sessionStarted && !ClientRecoveryBlocked && !GameManager.Instance.IsLoadingLevel)
-                    SampleGunLight(LocalVitalsReady() ? GameManager.Instance.PrimaryPlayer : null);
+                if (port.Ready)
+                    SampleGunLight(state, port, port.LocalOwner, snapshotInterval, heartbeatInterval);
             }
         }
 
-        private void SampleGunLight(PlayerController owner)
+        private static void SampleGunLight(GunLightState state, IPort port, PlayerController owner,
+            float snapshotInterval, float heartbeatInterval)
         {
-            float now = Time.unscaledTime;
+            float now = port.Now;
             for (int hand = 0; hand < 2; hand++)
             {
-                GunLightSource source = gunLightState.gunLightSources[hand];
+                GunLightSource source = state.gunLightSources[hand];
                 Gun gun = owner == null ? null : hand == 0 ? owner.CurrentGun : owner.CurrentSecondaryGun;
                 Light light = gun != null ? gun.light : null;
                 bool hasLight = light != null && gun.transform.IsChildOf(owner.transform);
                 if (!hasLight && !source.Sent) continue;
-                GunLightWire.Frame frame = CaptureGunLight(owner, gun, hand != 0);
+                GunLightWire.Frame frame = CaptureGunLight(port, owner, gun, hand != 0);
                 bool present = (frame.Flags & GunLightWire.Present) != 0;
                 if (!present && !source.Sent) continue;
                 bool wasPresent = (source.Frame.Flags & GunLightWire.Present) != 0;
@@ -68,17 +81,16 @@ namespace EtgMultiplayer
                 bool changed = !source.Sent || source.Light != resolvedLight || source.Frame.Flags != frame.Flags
                     || source.Frame.GunId != frame.GunId || source.Frame.EquipmentRevision != frame.EquipmentRevision;
                 if (!changed && now < source.NextSample) continue;
-                frame.Slot = IsClient ? mySlot : (byte)0;
-                frame.Sequence = ++gunLightState.gunLightSequence;
-                frame.SourceTick = unchecked((uint)Environment.TickCount);
-                byte[] packet = GunLightWire.Encode(frame, ProtocolRevision);
-                if (IsClient) SendWorldPacket(packet, manualPeer); else BroadcastWorldPacket(packet);
+                frame.Slot = port.LocalSlot;
+                frame.Sequence = ++state.gunLightSequence;
+                frame.SourceTick = port.SourceTick;
+                port.Send(GunLightWire.Encode(frame, WireProtocol.Revision));
                 source.Light = resolvedLight; source.Frame = frame;
                 if (present)
                 {
                     source.Sent = true;
                     source.AbsentRepeatsRemaining = 0;
-                    source.NextSample = now + ProjectileSnapshotInterval;
+                    source.NextSample = now + snapshotInterval;
                 }
                 else
                 {
@@ -86,18 +98,18 @@ namespace EtgMultiplayer
                         source.AbsentRepeatsRemaining = 3;
                     source.AbsentRepeatsRemaining--;
                     source.Sent = source.AbsentRepeatsRemaining > 0;
-                    source.NextSample = now + GameplayHeartbeatInterval;
+                    source.NextSample = now + heartbeatInterval;
                 }
             }
         }
 
-        private GunLightWire.Frame CaptureGunLight(PlayerController owner, Gun gun, bool secondary)
+        private static GunLightWire.Frame CaptureGunLight(IPort port, PlayerController owner, Gun gun, bool secondary)
         {
             GunLightWire.Frame frame = new GunLightWire.Frame { Flags = secondary ? GunLightWire.Secondary : (byte)0,
-                GunId = ushort.MaxValue, EquipmentRevision = weaponsState.localEquipmentRevision };
+                GunId = ushort.MaxValue, EquipmentRevision = port.EquipmentRevision };
             if (gun == null || gun.light == null || !gun.transform.IsChildOf(owner.transform)) return frame;
-            frame.GunId = ToWireGunId(gun.PickupObjectId);
-            if (frame.GunId == NoRemoteGun) return frame;
+            frame.GunId = port.WireGunId(gun.PickupObjectId);
+            if (frame.GunId == EtgMultiplayerPlugin.NoRemoteGun) return frame;
             Light light = gun.light;
             Transform transform = light.transform;
             Vector3 scale = transform.lossyScale, gunScale = gun.transform.lossyScale;
@@ -115,29 +127,29 @@ namespace EtgMultiplayer
             return frame;
         }
 
-        private void HandleGunLightUplink(byte[] packet, Peer connection)
+        internal static void HandleUplink(GunLightState state, IPort port, byte[] packet, Peer connection)
         {
-            if (packet[5] != connection.assignedSlot || currentEnvelopeBinding != connection.originBinding
-                || !ReceiveGunLight(packet)) return;
-            RelayWrappedPoseForOrigin(packet, (ushort)hostFloorCounter, connection);
+            if (packet[5] != connection.assignedSlot || port.EnvelopeBinding != connection.originBinding
+                || !Receive(state, port, packet)) return;
+            port.Relay(packet, connection);
         }
 
-        private bool ReceiveGunLight(byte[] packet)
+        internal static bool Receive(GunLightState state, IPort port, byte[] packet)
         {
             GunLightWire.Frame frame = GunLightWire.ReadValidated(packet);
-            Peer owner = PlayerShotPeer(frame.Slot);
-            if (frame.Slot == (IsClient ? mySlot : 0) || owner == null || owner.originBinding != currentEnvelopeBinding) return false;
+            Peer owner = port.Owner(frame.Slot);
+            if (frame.Slot == port.LocalSlot || owner == null || owner.originBinding != port.EnvelopeBinding) return false;
             if ((frame.Flags & GunLightWire.Present) != 0)
             {
-                frame.GunId = FromWireGunId(frame.GunId);
-                if (frame.GunId == NoRemoteGun) return false;
+                frame.GunId = port.LocalGunId(frame.GunId);
+                if (frame.GunId == EtgMultiplayerPlugin.NoRemoteGun) return false;
             }
             int hand = (frame.Flags & GunLightWire.Secondary) != 0 ? 1 : 0;
-            GunLightView view = gunLightState.gunLightViews[frame.Slot, hand];
-            if (view == null || view.Binding != currentEnvelopeBinding)
+            GunLightView view = state.gunLightViews[frame.Slot, hand];
+            if (view == null || view.Binding != port.EnvelopeBinding)
             {
                 if (view != null) view.Visual.Clear();
-                view = gunLightState.gunLightViews[frame.Slot, hand] = new GunLightView { Binding = currentEnvelopeBinding };
+                view = state.gunLightViews[frame.Slot, hand] = new GunLightView { Binding = port.EnvelopeBinding };
             }
             else if (unchecked((int)(frame.Sequence - view.Frame.Sequence)) <= 0) return false;
             view.Frame = frame;
@@ -145,46 +157,29 @@ namespace EtgMultiplayer
             return true;
         }
 
-        private bool TryResolveRemoteGunEffectAnchor(int slot, bool secondary, ushort gunId,
-            ushort equipmentRevision, out Transform anchor, out bool visible)
+        internal static void Tick(GunLightState state, IPort port)
         {
-            anchor = null;
-            visible = false;
-            RemoteGunVisual visual;
-            var visuals = secondary ? weaponsState.remoteSecondaryGunVisuals : weaponsState.remoteGunVisuals;
-            if (!visuals.TryGetValue(slot, out visual)
-                || !GunEffectAnchor.TrySelectVisual(visual.go, visual.sprite, visual.drawReady,
-                    visual.gunId, gunId, out anchor)) return false;
-            // TalkingGun can keep an existing box at this anchor even when the descriptor is stale.
-            RemoteWeaponDescriptor descriptor = DescriptorFor(slot);
-            return descriptor != null && GunEffectAnchor.TryResolveVisibility(secondary, gunId, equipmentRevision,
-                descriptor.equipmentRevision, descriptor.gunId, descriptor.secondaryFlags, descriptor.secondaryGunId,
-                visual.go, visual.sprite, out visible);
-        }
-
-        private void TickGunLight()
-        {
-            if (!sessionStarted || ClientRecoveryBlocked || GameManager.Instance.IsLoadingLevel)
+            if (!port.Ready)
             {
-                ClearGunLight();
+                Clear(state);
                 return;
             }
-            for (int slot = 0; slot <= MaxPeers; slot++)
+            for (int slot = 0; slot <= EtgMultiplayerPlugin.MaxPeers; slot++)
             {
-                Peer owner = PlayerShotPeer(slot);
+                Peer owner = port.Owner(slot);
                 for (int hand = 0; hand < 2; hand++)
                 {
-                    GunLightView view = gunLightState.gunLightViews[slot, hand];
+                    GunLightView view = state.gunLightViews[slot, hand];
                     if (view == null) continue;
-                    if (owner == null || owner.originBinding != view.Binding || owner.floor != (IsClient ? myFloor : hostFloorCounter))
+                    if (owner == null || owner.originBinding != view.Binding || owner.floor != port.LocalFloor)
                     {
-                        ClearGunLightSlot(slot);
+                        ClearSlot(state, slot);
                         break;
                     }
                     if ((view.Frame.Flags & GunLightWire.Present) == 0) continue;
                     Transform anchor;
                     bool visible;
-                    if (!TryResolveRemoteGunEffectAnchor(slot, hand != 0, view.Frame.GunId, view.Frame.EquipmentRevision, out anchor, out visible))
+                    if (!port.TryResolveAnchor(slot, hand != 0, view.Frame.GunId, view.Frame.EquipmentRevision, out anchor, out visible))
                     {
                         view.Visual.Clear();
                         continue;
@@ -194,20 +189,20 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ClearGunLightSlot(int slot)
+        internal static void ClearSlot(GunLightState state, int slot)
         {
             for (int hand = 0; hand < 2; hand++)
             {
-                GunLightView view = gunLightState.gunLightViews[slot, hand];
+                GunLightView view = state.gunLightViews[slot, hand];
                 if (view != null) view.Visual.Clear();
-                gunLightState.gunLightViews[slot, hand] = null;
+                state.gunLightViews[slot, hand] = null;
             }
         }
 
-        private void ClearGunLight()
+        internal static void Clear(GunLightState state)
         {
-            for (int slot = 0; slot <= MaxPeers; slot++) ClearGunLightSlot(slot);
-            foreach (GunLightSource source in gunLightState.gunLightSources)
+            for (int slot = 0; slot <= EtgMultiplayerPlugin.MaxPeers; slot++) ClearSlot(state, slot);
+            foreach (GunLightSource source in state.gunLightSources)
             {
                 source.Sent = false; source.Light = null; source.Frame = new GunLightWire.Frame();
                 source.NextSample = 0f; source.AbsentRepeatsRemaining = 0;

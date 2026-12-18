@@ -77,7 +77,8 @@ function Audit([string]$code, [string]$path) {
 $files = @(Get-ChildItem -LiteralPath $src -Filter '*.cs' -Recurse -File -Force)
 foreach ($f in $files) { Audit ([IO.File]::ReadAllText($f.FullName)) $f.FullName }
 if ($fields.Count -ne 4 -or $getters.Count -ne 1 -or $ownerFound -ne 1) { throw 'Missing private fields, owner or read-only facade' }
-foreach ($reader in 'EtgMultiplayerBossAssembly.cs','EtgMultiplayerBossDeathView.cs') {
+# The direct reads are now in the plugin and its ports; verify the forwarded reads below.
+foreach ($reader in 'EtgMultiplayerBossAssembly.cs','EtgMultiplayerRoomMusic.cs') {
     if (!$readerPaths.ContainsKey($reader)) { throw "Lost external lease reader: $reader" }
 }
 $negatives = 0
@@ -101,17 +102,24 @@ foreach ($n in $core.Members) {
 }
 
 # Bind behavioral witnesses to the original production entry points as well.
-function Ordered([string]$file,[string]$method,[string[]]$parts) {
+$integration = 0
+function Ordered([string]$file,[string]$method,[string[]]$parts,[string]$ownerType,[switch]$getter) {
     $t = [CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Resolve-Path "$src/$file").Path),$opts)
-    $m = @($t.GetRoot().DescendantNodes() | Where-Object { $_ -is [MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $method })
-    if ($m.Count -ne 1) { throw "Missing method $method" }
-    $body = $m[0].Body.ToString() -replace '\s',''
+    $kind = if ($getter) { [PropertyDeclarationSyntax] } else { [MethodDeclarationSyntax] }
+    $m = @($t.GetRoot().DescendantNodes() | Where-Object {
+        $_ -is $kind -and
+        $_.Identifier.ValueText -ceq $method -and (!$ownerType -or $_.Parent.Identifier.ValueText -ceq $ownerType)
+    })
+    if ($m.Count -ne 1) { throw "Expected one $method in $file ($ownerType), found $($m.Count)" }
+    $node = if ($getter) { $m[0].AccessorList } else { $m[0].Body }
+    $body = ($node.DescendantTokens() | ForEach-Object Text) -join ''
     $i = 0
     foreach ($part in $parts) {
         $j = $body.IndexOf($part,$i,[StringComparison]::Ordinal)
         if ($j -lt 0) { throw "$method missing or reordered: $part" }
         $i = $j + $part.Length
     }
+    $script:integration++
 }
 $bf = 'Gameplay/Combat/EtgMultiplayerBosses.cs'
 Ordered $bf 'ClearBossState' @('ClearClientBossBlankLimiter();','bossRoomViewLease.ClearBossPitTiles();')
@@ -119,8 +127,19 @@ Ordered $bf 'BeginClientBossIntro' @('bossRoomViewLease.BeginIntroMinimap(Minima
 Ordered $bf 'EndClientBossIntro' @('bossRoomViewLease.EndIntroMinimap();','BraveTime.ClearMultiplier(gameObject);')
 Ordered $bf 'TickBossCombatViewLease' @('if(bossRoomViewLease.TryAcquireCombatView())','AcquireZoomLease(ZoomLeaseBossCombat,camera);')
 Ordered $bf 'ReleaseBossCombatViewLease' @('ClearDragunHeadFocus();','if(!bossRoomViewLease.TryReleaseCombatView())return;','ReleaseZoomLease(')
-# The host still releases the boss lease, clears the real service mask, then resets the boss owner.
-Ordered 'World/EtgMultiplayerRoomPresentation.cs' 'ResetCameraZoomLeases' @('if(bossCombatViewLeaseApplied)ReleaseBossCombatViewLease(','roomPresentationState.zoom.RestoreAndClearLeases();','bossRoomViewLease.ResetCombatView();')
+$assembly = 'Gameplay/Combat/EtgMultiplayerBossAssembly.cs'
+Ordered $assembly 'ClientDraGunRoomUpdatePrefix' @('(p.clientBossIntro||p.bossCombatViewLeaseApplied||p.HasActiveBossFrameInRoom(room))') 'EtgMultiplayerPlugin'
+Ordered $assembly 'ClearBossDeathView' @('{BossDeathViewPlayback.Clear(newBossDeathViewPort(this));}') 'EtgMultiplayerPlugin'
+Ordered $assembly 'YieldedZoom' @('||owner.bossCombatViewLeaseApplied||') 'BossDeathViewPort' -getter
+Ordered 'Gameplay/Combat/EtgMultiplayerBossDeathView.cs' 'Clear' @('boolyieldedZoom=port.YieldedZoom;','port.RestoreZoom(port.Camera,yieldedZoom);') 'BossDeathViewPlayback'
+# Follow the real reset flow and the port members it uses back to the original instance.
+$roomHost = 'World/EtgMultiplayerRoomMusic.cs'
+Ordered $roomHost 'ResetCameraZoomLeases' @('{RoomPresentationFlow.ResetCameraZoomLeases(newRoomPresentationPort(this));}') 'EtgMultiplayerPlugin'
+Ordered $roomHost 'BossCombatViewLeaseApplied' @('{get{returnowner.bossCombatViewLeaseApplied;}}') 'RoomPresentationPort' -getter
+Ordered $roomHost 'ReleaseCombatView' @('{owner.ReleaseBossCombatViewLease(GameManager.HasInstance?GameManager.Instance:null,false);}') 'RoomPresentationPort'
+Ordered $roomHost 'State' @('{get{returnowner.roomPresentationState;}}') 'RoomPresentationPort' -getter
+Ordered $roomHost 'ResetCombatView' @('{owner.bossRoomViewLease.ResetCombatView();}') 'RoomPresentationPort'
+Ordered 'World/EtgMultiplayerRoomPresentation.cs' 'ResetCameraZoomLeases' @('if(p.BossCombatViewLeaseApplied)p.ReleaseCombatView();','p.State.zoom.RestoreAndClearLeases();','p.ResetCombatView();') 'RoomPresentationFlow'
 Ordered 'Presentation/EtgMultiplayerCameraZoom.cs' 'RestoreAndClearLeases' @('activeZoomLeases=0;')
 Ordered 'Gameplay/Combat/EtgMultiplayerEnemyReplicaLifecycle.cs' 'HostDragunPitTilesPostfix' @('if(value)','plugin.bossRoomViewLease.BlockPitTiles(__instance.aiActor.ParentRoom.area.basePosition);','elseplugin.bossRoomViewLease.UnblockPitTiles();')
 Ordered 'Gameplay/ItemsAndOther/UI/EtgMultiplayerMinimap.cs' 'ReleaseAbandonedBossIntroMinimap' @('if(!bossRoomViewLease.HasIntroMinimap)return;','ShouldReleaseAbandonedBossIntroMinimap(','bossRoomViewLease.AbandonIntroMinimap();')
@@ -202,4 +221,4 @@ namespace EtgMultiplayer {
 '@
 Add-Type -TypeDefinition ($coreText + [Environment]::NewLine + $fixture) -CompilerOptions '/langversion:5'
 $checks = [EtgMultiplayer.RoomViewChecks]::Run()
-Write-Output "PASS T3-P2-W4-07 src=$($files.Count) privateFields=4 facadeGetters=1 externalWrites=0 refOut=0 mutableEscapes=0 negatives=$negatives/5 integration=8 CSharp5Checks=$checks"
+Write-Output "PASS T3-P2-W4-07 src=$($files.Count) privateFields=4 facadeGetters=1 externalWrites=0 refOut=0 mutableEscapes=0 negatives=$negatives/5 integration=$integration CSharp5Checks=$checks"

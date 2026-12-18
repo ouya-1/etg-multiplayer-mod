@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # C# 5 offline regression. Default: compile the current tree, including the real snapshot gate.
 # Optional cross-worktree diagnostic: model only R33B's one-line change, never edit src.
-param([switch]$SimulateR33B)
+param([switch]$SimulateR33B,[switch]$InMemory)
 function UnitPath($name) {
     $found = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../src') -File -Recurse -Filter "EtgMultiplayer$name.cs")
     if ($found.Count -ne 1) { throw "Missing/ambiguous: $name" }
@@ -24,15 +24,16 @@ function Source($unit) {
     $path
 }
 function Unit($unit) {
-    $text=if ($unit -eq 'Projectiles') {
+    $text=if ($unit -ceq 'LegacyProjectiles') {
         & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles
     } else { [IO.File]::ReadAllText((Source $unit)) }
     $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     if (@($tree.GetDiagnostics() | Where-Object Severity -eq Error).Count) {throw "Parse failed: $unit"}
     $tree.GetRoot().Members[0]
 }
-function Pick($unit,[string[]]$names) {
-    $plugin=(Unit $unit).Members | Where-Object {$_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'}
+function Pick($unit,[string[]]$names,[string]$owner='EtgMultiplayerPlugin') {
+    $plugin=@((Unit $unit).Members | Where-Object {$_.Identifier.ValueText -ceq $owner})
+    if ($plugin.Count -ne 1) {throw "Expected one $owner in $unit"}
     foreach ($name in $names) {
         $nodes=@($plugin.Members | Where-Object {
             $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
@@ -43,15 +44,17 @@ function Pick($unit,[string[]]$names) {
 }
 $dir=Join-Path $PSScriptRoot ('.r33c-'+[guid]::NewGuid().ToString('N'))
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP
-$created=(New-Item -ItemType Directory -Path $dir).CreationTimeUtc
+$created=$null
 try {
-    Plain $dir
-    $env:TEMP=$env:TMP=$dir
     Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
     $units=foreach ($u in 'Protocol','ReliableStream','ProjectileReflectionHandoff','ProjectileReflectionDelivery',
         'ProjectileReflectionMessages','ProjectileReflectionObservation','ProjectileReflectionState','ProjectileReflectionReplicaState') {
         Source $u
     }
+    # Preserve the optional diagnostic on pre-router, including pre-split, worktrees.
+    $parts=@(& (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source $src -Domain Projectiles -PathsOnly)
+    $haveRouteFile=@($parts | Where-Object {[IO.Path]::GetFileName($_) -ceq 'EtgMultiplayerProjectileSnapshotRoute.cs'}).Count -eq 1
+    $hasRouter=$haveRouteFile -and ((Unit ProjectileSnapshotRoute).Members.Identifier.ValueText -ccontains 'ProjectileSnapshotRouter')
     $replicas=Unit ProjectileReflectionReplicas
     $standalone=$replicas.Members.Count -eq 1 -and $replicas.Members[0].Identifier.ValueText -ceq 'ProjectileReflectionReplicaFlow'
     if ($standalone) {
@@ -94,9 +97,20 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
         if ($standalone) { $flowText }
         'namespace EtgMultiplayer {'
         ((Unit ProjectileMotion).Members | Where-Object {$_.Identifier.ValueText -ceq 'ProjectileMotionHistory'}).ToString()
+        if ($hasRouter) {
+            'internal static class ProjectileSnapshotRouter {'
+            Pick ProjectileSnapshotRoute IsNewer ProjectileSnapshotRouter
+            '}'
+        }
         'class EtgMultiplayerPlugin {'
-        Pick Projectiles @('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
-            'IsProjectileSampleNewer','ApplyProjectilePlayerCollision','RemoteProjectileExpirySeconds')
+        $types=@('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile','RemoteProjectileExpirySeconds')
+        if ($hasRouter) {
+            Pick Projectiles $types
+            Pick ProjectileReplicaLifecycle @('NetworkProjectile','ApplyProjectilePlayerCollision')
+            Pick PlayerProjectileTargets IsProjectileSampleNewer
+        } else {
+            Pick LegacyProjectiles ($types+@('IsProjectileSampleNewer','ApplyProjectilePlayerCollision'))
+        }
         Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','ClientReflectionPending','clientReflectionPending','clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','ForwardClientReflectionRequest','ReflectionLeasePeer','HandleProjectileReflectionGrant','ApplyGrantedClientReflection',
             'HandleProjectileReflectionResult','RememberClientReflectionResultTrace','ForgetClientReflectionReport',
             'PruneClientReflectionReports','RetireClientReflectionExecution','BeginClientReflectionPrediction',
@@ -365,6 +379,8 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
     }
     static int Main() {
         Check(WireProtocol.Revision==255 && WireProtocol.CompatibilityRevision==410,"protocol");
+        Check(IsProjectileSampleNewer(0,uint.MaxValue) && !IsProjectileSampleNewer(uint.MaxValue,0)
+            && !IsProjectileSampleNewer(9,9),"world sequence wrap, stale predecessor and equality");
         new Probe().Rounds("result-first/flying",.25f,false,true);
         new Probe().Rounds("result-first/hitstop-boundary",.05f,true,true);
         new Probe().Rounds("snapshot-first/clamped",3f,false,false);
@@ -380,6 +396,31 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
 }
 '@
     )
+    # Alternate runner for read-only worktrees. Keep the Framework csc/CLR gate available.
+    if ($InMemory) {
+        . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+        $sources = @(@{Path='Probe.cs'; Text=($code -join [Environment]::NewLine)}) + @(foreach ($path in $units) {
+            @{Path=$path; Text=[IO.File]::ReadAllText($path)}
+        })
+        $compiler=(New-TestInputIndex -VirtualSource $sources).Compilation
+        $framework=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+        $refs=[Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($name in 'mscorlib','System','System.Core') {
+            [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework "$name.dll"))
+        })
+        $opts=[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+        $stream=[IO.MemoryStream]::new()
+        try {
+            $emit=$compiler.WithAssemblyName('OfflineProbe_'+[guid]::NewGuid().ToString('N')).WithReferences($refs).WithOptions($opts).Emit($stream)
+            if (!$emit.Success) {throw (($emit.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine)}
+            $rc=[Reflection.Assembly]::Load($stream.ToArray()).EntryPoint.Invoke($null,@())
+            if ($rc -ne 0) {throw "In-memory probe exit $rc"}
+            'C# 5 / Framework references / CoreCLR in-memory; no temporary files'
+        } finally { $stream.Dispose() }
+        return
+    }
+    $created=(New-Item -ItemType Directory -Path $dir).CreationTimeUtc
+    Plain $dir
+    $env:TEMP=$env:TMP=$dir
     $cs=Join-Path $dir 'Probe.cs'
     $exe=Join-Path $dir 'Probe.exe'
     $fx=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -391,13 +432,15 @@ using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
     & $exe
     if($LASTEXITCODE){throw "R33C regression failed: $LASTEXITCODE"}
 } finally {
-    $env:TEMP,$env:TMP=$oldTemp,$oldTmp
-    Plain $dir
-    if ((Get-Item -LiteralPath $dir).CreationTimeUtc -ne $created) {throw 'Scratch directory changed'}
-    foreach ($file in Get-ChildItem -LiteralPath $dir -Force) {
-        if ($file.PSIsContainer -or $file.Name -cnotin 'Probe.cs','Probe.exe') {throw "Unexpected scratch output: $file"}
-        Plain $file.FullName
-        [IO.File]::Delete($file.FullName)
+    if ($null -ne $created) {
+        $env:TEMP,$env:TMP=$oldTemp,$oldTmp
+        Plain $dir
+        if ((Get-Item -LiteralPath $dir).CreationTimeUtc -ne $created) {throw 'Scratch directory changed'}
+        foreach ($file in Get-ChildItem -LiteralPath $dir -Force) {
+            if ($file.PSIsContainer -or $file.Name -cnotin 'Probe.cs','Probe.exe') {throw "Unexpected scratch output: $file"}
+            Plain $file.FullName
+            [IO.File]::Delete($file.FullName)
+        }
+        [IO.Directory]::Delete($dir,$false)
     }
-    [IO.Directory]::Delete($dir,$false)
 }

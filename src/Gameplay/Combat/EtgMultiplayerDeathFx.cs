@@ -1,11 +1,11 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class EnemyDeathFxFlow
     {
         // Clients do not run native AI, so an enemy's authoritative death
         // arrives as a plain REMOVE packet: without help the frozen replica
@@ -25,116 +25,41 @@ namespace EtgMultiplayer
         private const float DeathTimelineCeiling = 6f;
         private const string CorpseShadowShader = "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadow";
         private const string CorpseShadowPaletteShader = "Brave/LitTk2dCustomFalloffTiltedCutoutFastPixelShadowPalette";
-        private bool corpseShadersPrewarmed;
-        private readonly List<GameObject> deathFxCorpses = new List<GameObject>();
-        // Why a corpse was not presented, counted by cause: a claim that says "this end presented the
-        // corpse the authority left" must be able to tell a wrong policy from a missing sprite.
-        private long deathFxCorpseSkips, deathFxCorpseBodyMissing, deathFxCorpseRendererMissing;
-        private long deathFxCorpsesBuilt;
-        // R10.3 (plan 13.4.1): the clip this end's presentation really resolved for the last death, by
-        // name.  The cause branch's claim is that the timeline the authority's own chain selected is the
-        // one this end played, and a play *count* cannot tell one clip from another.
-        private string deathLastClipName = "none";
-        // Which native variant that clip belongs to, read from the body's own `FreezeOnDeath` names: the
-        // ordinary directional death, the freeze branch, the shatter branch or the quick shatter.  The
-        // receiving side has no variant selection today, so this reports what it really did.
-        private string deathLastVariant = "normal";
-        // Why a variant timeline could not be presented, and how often each one was: a claim that says
-        // "this end ran the authority's own variant" must be able to tell a missing clip from a missing
-        // controller.
-        private long deathVariantFreezePlays, deathVariantShatterPlays, deathVariantQuickShatterPlays;
-        private long deathVariantClipMissing, deathVariantControllerMissing;
-        // R10.3 (plan 13.5 ice row, "fragments/VFX"): the freeze family's own VFX is the part of its
-        // timeline this build really has - the body's `FreezeOnDeath.shatterVfx` - so it is spawned here
-        // on the receiving end and counted, with the two reasons it could not be.
-        private long deathShatterVfxSpawned, deathShatterVfxMissing;
-        private sealed class DeathFxState
+
+        internal interface IEnemy
         {
-            // R10/R11（§11.86）：死亡粒子那两条通道各自的"真的做了 / 为什么没做"。
-            public long deathEffectSpawned, deathEffectMissing;
-            public long deathEmberBursts, deathEmberBurstsSkipped;
-            // 仅保留旧 FourPlayerLifecycleScenario 反射字段；不作为现役原生 Trigger stream 的验收证据。
-            public long deathExplosionFlagsSeen, deathExplosionVfxSpawned, deathExplosionVfxMissing;
+            bool Exists { get; }
+            AIActor Actor { get; }
+            ushort Id { get; }
+            string Guid { get; }
+            bool Displacer { get; }
+            void Restore();
+        }
+        internal static bool HasCorpsePrefab(bool actorPresent, bool prefabPresent) { return actorPresent && prefabPresent; }
+        internal static int CloneBodyStatus(bool wanted, bool bodyPresent, bool rendererPresent)
+        {
+            return !wanted ? 0 : !bodyPresent ? 1 : !rendererPresent ? 2 : 3;
         }
 
-        private readonly DeathFxState deathFxState = new DeathFxState();
-        private string deathLastVariantVfx = "none";
-        // R10.3 (plan 13.5 dissolve row): the shader timeline the receiving end really ran, its endpoint,
-        // and the two reasons it could not run it.  `lastValue` is kept because the body itself is gone by
-        // the time a run reads its facts.
-        private long deathDissolvePlays, deathDissolveMissing;
-        private float deathDissolveLastValue = -1f;
-        // What the descriptor asked this end to present, kept apart from what it really presented.
-        private string deathVariantWanted = "none";
-        private long deathFxReplays, deathFxAnimations;
-        // The profile's own accounting: which path resolved the clip, and whether the timeline ended on the
-        // clip's own end or on its bound.  These are read as evidence; the assertion is the body itself.
-        private long deathDirectionalPlays, deathAnglePlays, deathLegacyPlays;
-        // 无描述符（丢包）时按尸体自身朝向解析成功的次数，以及那一次走的是哪条路径
-        // （`directional` = 游戏方向表选的 clip；`by-angle` = 角度表；`override` = 本体指定）。
-        private long deathFacingPlays;
-        private string deathLastFallbackPath = "-";
-        private long deathTimelineClipDone, deathTimelineTimeouts;
-        // R5 (plan 8.5.4/8.6, E01/E02): the presentation's lifecycle accounting and
-        // its terminal->disposed latency.  The ledger is Unity-free so every exit
-        // path (clip done, missing entry, timeout, floor change, disconnect) is
-        // offline-tested, and the gauge can never go negative or stay stuck.
-        private readonly RetiringVisualLedger retiringVisuals = new RetiringVisualLedger();
-        // The other two R5 metrics of plan 8.6: spawnReceived -> renderer/colliderReady
-        // and terminalReceived -> collisionOff (the harm-end target is "within two
-        // frames of receipt", so the collision number is the handler's own work).
-        private float enemySpawnToReadyMs, enemySpawnToReadyMaxMs;
-        private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
-        // The token of the presentation this coroutine owns: the *instance id* of the
-        // native body, never just the wire id, so an entity that is handed the same
-        // id after a floor change can never be destroyed by an old presentation (E02).
-        private struct PendingEnemyDeathVisual
+        internal static void ReplayEnemyDeathVisuals<T>(EtgMultiplayerPlugin.DeathFxPort p, T st, EnemyDeathDescriptor? descriptor) where T : struct, IEnemy
         {
-            public EnemyState state;
-            public EnemyDeathDescriptor? descriptor;
-        }
-        private readonly Queue<PendingEnemyDeathVisual> pendingEnemyDeathVisuals = new Queue<PendingEnemyDeathVisual>();
-        private sealed class EnemyDeathPlayback
-        {
-            public GameObject body;
-            public IEnumerator routine;
-        }
-        private readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths =
-            new Dictionary<int, EnemyDeathPlayback>();
-
-        private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
-        {
-            pendingEnemyDeathVisuals.Enqueue(new PendingEnemyDeathVisual { state = state, descriptor = descriptor });
-        }
-
-        private void TickEnemyDeathPresentations()
-        {
-            while (pendingEnemyDeathVisuals.Count != 0)
-            {
-                PendingEnemyDeathVisual pending = pendingEnemyDeathVisuals.Dequeue();
-                ReplayEnemyDeathVisuals(pending.state, pending.descriptor);
-            }
-        }
-
-        private void ReplayEnemyDeathVisuals(EnemyState st, EnemyDeathDescriptor? descriptor)
-        {
-            if (st == null || st.actor == null || st.actor.gameObject == null)
+            if (!st.Exists || st.Actor == null || st.Actor.gameObject == null)
             {
                 // Nothing to retire: recorded as an explicit disposal reason instead
                 // of a silently skipped visual.
-                retiringVisuals.Dispose(0, RetiringVisualReason.MissingEntry, Time.unscaledTime);
+                p.Ledger.Dispose(0, RetiringVisualReason.MissingEntry, Time.unscaledTime);
                 return;
             }
-            AIActor actor = st.actor;
+            AIActor actor = st.Actor;
             int token = actor.gameObject.GetInstanceID();
-            if (!retiringVisuals.Begin(token, Time.unscaledTime)) return;
+            if (!p.Ledger.Begin(token, Time.unscaledTime)) return;
             try
             {
-                if (st.replica != null && st.replica.rootPlayback != null) st.replica.rootPlayback.Restore();
-                ReplayPendingDyingPosition(st.wireId);
+                st.Restore();
+                p.ReplayPendingDyingPosition(st.Id);
                 bool displacerImage = IsDisplacerImage(st, actor) || (descriptor.HasValue
                     && (descriptor.Value.flags & EnemyDeathProfiles.FlagDisplacerImage) != 0);
-                if (st.guid == DeathFxDisplacerGuid)
+                if (st.Guid == DeathFxDisplacerGuid)
                 {
                     Material displacerMaterial = OwnedPresentationMaterial.Get(actor.renderer);
                     if (displacerMaterial != null) displacerMaterial.SetFloat("_DisplacerFade", 0f);
@@ -165,7 +90,7 @@ namespace EtgMultiplayer
                         }
                     }
                 }
-                deathFxReplays++;
+                p.CountDeathFxReplays();
                 // R10/R11（用户报告「怪物死亡的一些粒子特效，在非主机客户端似乎还不会渲染」）：
                 // 原生死亡还有两条粒子通道没带过来，这里各补一次**纯表现**的原生调用：
                 //   1. `HealthHaver.deathEffect` —— 每只敌人自己的死亡特效预制体
@@ -173,73 +98,67 @@ namespace EtgMultiplayer
                 //   2. 燃烧死亡的火星爆发 —— `GameActorFireEffect.DestroyFlames` 在 HP<=0 时按身体
                 //      碰撞盒面积发 `EMBERS_SWIRLING`（`decompiled/GameActorFireEffect.cs:149-157`）。
                 // 判据用**粒子数**读，不按名字扫场景：火花池挂在全局对象上（§11.86 实测）。
-                PresentDeathParticles(actor, descriptor);
+                PresentDeathParticles(p, actor, descriptor);
                 // Explosions have a separate actual-native-trigger visual stream.
                 // Do not replay the old inferred death flag (it missed PreDeath and
                 // default resources, guessed canceled events and duplicated chains).
-                if (descriptor.HasValue) deathDescriptorsApplied++;
-                EnemyDeathPlayback playback = new EnemyDeathPlayback { body = actor.gameObject };
-                playback.routine = PlayDeathAnimationThenCorpse(actor, st.guid, token, descriptor,
-                    st.wireId, displacerImage);
-                activeEnemyDeaths.Add(token, playback);
-                StartCoroutine(playback.routine);
+                if (descriptor.HasValue) p.CountDeathDescriptorsApplied();
+                GameObject playbackBody = actor.gameObject;
+                IEnumerator routine = PlayDeathAnimationThenCorpse(p, actor, st.Guid, token, descriptor,
+                    st.Id, displacerImage);
+                p.BeginPlayback(token, playbackBody, routine);
             }
             catch (Exception e)
             {
-                LogBoth("death fx replay failed: " + e.Message);
-                activeEnemyDeaths.Remove(token);
+                p.LogBoth("death fx replay failed: " + e.Message);
+                p.RemovePlayback(token);
                 if (actor != null && actor.gameObject != null) UnityEngine.Object.Destroy(actor.gameObject);
-                retiringVisuals.Dispose(token, RetiringVisualReason.MissingEntry, Time.unscaledTime);
+                p.Ledger.Dispose(token, RetiringVisualReason.MissingEntry, Time.unscaledTime);
             }
         }
 
-        private static bool IsDisplacerImage(EnemyState state, AIActor actor)
+        internal static bool IsDisplacerImage<T>(T state, AIActor actor) where T : struct, IEnemy
         {
-            return state != null && state.guid == DeathFxDisplacerGuid
-                && (state.displacerImage || (actor != null && actor.GetComponent<DisplacedImageController>() != null));
+            return state.Exists && state.Guid == DeathFxDisplacerGuid
+                && (state.Displacer || (actor != null && actor.GetComponent<DisplacedImageController>() != null));
         }
 
-        // 死亡的两条粒子通道（R10/R11，用户报告）。都用**本端自己的**预制体/参数，走原生同一串调用；
-        // 位置与方向由本端自己的 `UnityEngine.Random` 决定，所以不是逐像素一致（原生本身就是随机的）。
-        private void PresentDeathParticles(AIActor actor, EnemyDeathDescriptor? descriptor)
+        internal static void PresentDeathParticles(EtgMultiplayerPlugin.DeathFxPort p, AIActor actor, EnemyDeathDescriptor? descriptor)
         {
-            if (actor == null) { deathFxState.deathEffectMissing++; return; }
+            if (actor == null) { p.CountDeathEffectMissing(); return; }
             try
             {
                 if (actor.healthHaver != null && actor.healthHaver.deathEffect != null)
                 {
                     SpawnManager.SpawnVFX(actor.healthHaver.deathEffect, actor.transform.position,
                         Quaternion.identity);
-                    deathFxState.deathEffectSpawned++;
+                    p.CountDeathEffectSpawned();
                 }
-                else deathFxState.deathEffectMissing++;
+                else p.CountDeathEffectMissing();
             }
-            catch (Exception) { deathFxState.deathEffectMissing++; }
+            catch (Exception) { p.CountDeathEffectMissing(); }
             // 燃烧死亡的火星爆发：描述符里的状态字节说这一具死的时候在烧（权威端那条链真的跑过
             // `DestroyFlames`），这里按同一公式补一次。
             bool burning = descriptor.HasValue
                 && (descriptor.Value.causeFlags & EnemyDeathProfiles.StatusBurning) != 0;
             if (!burning || GameManager.Options.ShaderQuality != GameOptions.GenericHighMedLowOption.HIGH)
-            { deathFxState.deathEmberBurstsSkipped++; return; }
+            { p.CountDeathEmberBurstsSkipped(); return; }
             try
             {
                 SpeculativeRigidbody body = actor.specRigidbody;
-                if (body == null || body.HitboxPixelCollider == null) { deathFxState.deathEmberBurstsSkipped++; return; }
+                if (body == null || body.HitboxPixelCollider == null) { p.CountDeathEmberBurstsSkipped(); return; }
                 Vector2 bottomLeft = body.HitboxPixelCollider.UnitBottomLeft;
                 Vector2 topRight = body.HitboxPixelCollider.UnitTopRight;
                 float area = (topRight.x - bottomLeft.x) * (topRight.y - bottomLeft.y);
                 GlobalSparksDoer.DoRandomParticleBurst(Mathf.Max(1, (int)(75f * area)), bottomLeft,
                     topRight, new Vector3(1f, 1f, 0f), 120f, 0.75f, null, null, null,
                     GlobalSparksDoer.SparksType.EMBERS_SWIRLING);
-                deathFxState.deathEmberBursts++;
+                p.CountDeathEmberBursts();
             }
-            catch (Exception) { deathFxState.deathEmberBurstsSkipped++; }
+            catch (Exception) { p.CountDeathEmberBurstsSkipped(); }
         }
 
-        // Runs the native death clip on the (frozen but still renderable)
-        // replica body, then swaps in the sinking corpse clone.  The replica's
-        // animator was disabled at spawn; we re-enable it for this one clip.
-        private IEnumerator PlayDeathAnimationThenCorpse(AIActor actor, string guid, int token,
+        internal static IEnumerator PlayDeathAnimationThenCorpse(EtgMultiplayerPlugin.DeathFxPort p, AIActor actor, string guid, int token,
             EnemyDeathDescriptor? descriptor, ushort entityId, bool displacerImage)
         {
             tk2dBaseSprite body = null;
@@ -271,7 +190,7 @@ namespace EtgMultiplayer
             {
                 bool ran = false;
                 float reached = -1f;
-                IEnumerator dissolveTimeline = DissolveTimeline(actor, delegate(bool ok, float value)
+                IEnumerator dissolveTimeline = DissolveTimeline(p, actor, delegate(bool ok, float value)
                 {
                     ran = ok;
                     reached = value;
@@ -281,8 +200,8 @@ namespace EtgMultiplayer
                     waited = true;
                     yield return dissolveTimeline.Current;
                 }
-                deathDissolveLastValue = reached;
-                if (ran) deathDissolvePlays++; else deathDissolveMissing++;
+                p.DeathDissolveLastValue = reached;
+                if (ran) p.CountDeathDissolvePlays(); else p.CountDeathDissolveMissing();
                 timelineFinished = ran;
             }
             else if (descriptor.HasValue)
@@ -299,8 +218,8 @@ namespace EtgMultiplayer
                 // animation, which is the timeline the authority played too.
                 if (descriptor.Value.variant != EnemyDeathProfiles.VariantNormal)
                 {
-                    SpawnVariantVfx(actor, descriptor.Value.variant);
-                    tk2dSpriteAnimationClip variantClip = VariantClip(actor, animator,
+                    SpawnVariantVfx(p, actor, descriptor.Value.variant);
+                    tk2dSpriteAnimationClip variantClip = VariantClip(p, actor, animator,
                         descriptor.Value.variant);
                     if (variantClip != null)
                     {
@@ -308,23 +227,23 @@ namespace EtgMultiplayer
                         directional = false;
                         path = "variant";
                         if (descriptor.Value.variant == EnemyDeathProfiles.VariantFreeze)
-                            deathVariantFreezePlays++;
+                            p.CountDeathVariantFreezePlays();
                         else if (descriptor.Value.variant == EnemyDeathProfiles.VariantShatter)
-                            deathVariantShatterPlays++;
-                        else deathVariantQuickShatterPlays++;
+                            p.CountDeathVariantShatterPlays();
+                        else p.CountDeathVariantQuickShatterPlays();
                     }
                 }
                 if (clip != null && (clip.frames == null || clip.frames.Length == 0)) clip = null;
-                deathLastClipName = clip != null ? clip.name : "none";
+                p.DeathLastClipName = clip != null ? clip.name : "none";
                 // The variant is read from the clip that really plays: a descriptor that asked for the
                 // freeze timeline but whose clip this body cannot resolve must not be reported as if the
                 // timeline had been presented.  What was *asked* for is a separate fact.
-                deathLastVariant = descriptor.Value.variant == EnemyDeathProfiles.VariantNormal
+                p.DeathLastVariant = descriptor.Value.variant == EnemyDeathProfiles.VariantNormal
                     ? "normal" : DeathVariantOf(actor, clip);
-                deathVariantWanted = EnemyDeathProfiles.VariantName(descriptor.Value.variant);
-                if (directional) deathDirectionalPlays++;
-                else if (path == "by-angle") deathAnglePlays++;
-                else deathLegacyPlays++;
+                p.DeathVariantWanted = EnemyDeathProfiles.VariantName(descriptor.Value.variant);
+                if (directional) p.CountDeathDirectionalPlays();
+                else if (path == "by-angle") p.CountDeathAnglePlays();
+                else p.CountDeathLegacyPlays();
                 if (clip != null && !clipPlayed)
                 {
                     try { animator.Play(clip); clipPlayed = true; } catch { }
@@ -358,17 +277,17 @@ namespace EtgMultiplayer
                     out fallbackPlayed, out fallbackDirectional, out fallbackPath);
                 if (clip == null) clip = FindDeathClip(actor, animator);
                 if (clip != null && (clip.frames == null || clip.frames.Length == 0)) clip = null;
-                deathLastClipName = clip != null ? clip.name : "none";
-                deathLastVariant = DeathVariantOf(actor, clip);
+                p.DeathLastClipName = clip != null ? clip.name : "none";
+                p.DeathLastVariant = DeathVariantOf(actor, clip);
                 if (fallbackPath == "directional" || fallbackPath == "by-angle" || fallbackPath == "override")
-                    deathFacingPlays++;
-                else deathLegacyPlays++;
-                deathLastFallbackPath = fallbackPath;
+                    p.CountDeathFacingPlays();
+                else p.CountDeathLegacyPlays();
+                p.DeathLastFallbackPath = fallbackPath;
                 if (clip != null && !fallbackPlayed)
                     try { animator.Play(clip); clipPlayed = true; } catch { }
                 else if (clip != null) clipPlayed = true;
             }
-            if (clip != null && clipPlayed) deathFxAnimations++;
+            if (clip != null && clipPlayed) p.CountDeathFxAnimations();
             if (clip != null && animator != null)
             {
                 // The timeline is the clip's own length: the native body is finalized by
@@ -400,8 +319,8 @@ namespace EtgMultiplayer
                     yield return null;
                 }
                 timelineFinished = finished;
-                if (finished) deathTimelineClipDone++;
-                else deathTimelineTimeouts++;
+                if (finished) p.CountDeathTimelineClipDone();
+                else p.CountDeathTimelineTimeouts();
                 // Freeze on the final frame.
                 try { if (animator != null) animator.enabled = false; } catch { }
             }
@@ -409,8 +328,8 @@ namespace EtgMultiplayer
             if (!waited) yield return null;
             if (bodyKeeper == null)
             {
-                activeEnemyDeaths.Remove(token);
-                retiringVisuals.Dispose(token, RetiringVisualReason.MissingEntry, Time.unscaledTime);
+                p.RemovePlayback(token);
+                p.Ledger.Dispose(token, RetiringVisualReason.MissingEntry, Time.unscaledTime);
                 yield break;
             }
 
@@ -422,19 +341,20 @@ namespace EtgMultiplayer
                 actor.OnCorpseVFX.SpawnAtPosition(actor.specRigidbody.GetUnitCenter(ColliderType.HitBox),
                     0f, null, Vector2.zero, Vector2.zero);
             if (!dissolve && (timelineFinished || clip == null) && actor != null)
-                PresentBlackPhantomDeath(actor, descriptor);
+                p.PresentBlackPhantomDeath(actor, descriptor);
             bool nativeCorpse = descriptor.HasValue
                 && descriptor.Value.corpsePolicy == EnemyDeathProfiles.CorpseAuthoritative;
-            bool nativeBuilt = nativeCorpse && BuildNativeCorpse(actor, body, guid, entityId, descriptor);
+            bool nativeBuilt = nativeCorpse && BuildNativeCorpse(p, actor, body, guid, entityId, descriptor);
             // A corpse this end could not build natively (no prefab / spawn refused) keeps the previous
             // visual-only clone instead of leaving the receiver with nothing.
             bool corpseWanted = !nativeBuilt && (!descriptor.HasValue
                 || descriptor.Value.corpsePolicy == EnemyDeathProfiles.CorpseVisualOnly
                 || descriptor.Value.corpsePolicy == EnemyDeathProfiles.CorpseAuthoritative);
-            if (!corpseWanted && !nativeBuilt) deathFxCorpseSkips++;
-            else if (corpseWanted && body == null) deathFxCorpseBodyMissing++;
-            else if (corpseWanted && body.renderer == null) deathFxCorpseRendererMissing++;
-            if (corpseWanted && body != null && body.renderer != null)
+            int cloneBody = CloneBodyStatus(corpseWanted, body != null, corpseWanted && body != null && body.renderer != null);
+            if (!corpseWanted && !nativeBuilt) p.CountDeathFxCorpseSkips();
+            else if (cloneBody == 1) p.CountDeathFxCorpseBodyMissing();
+            else if (cloneBody == 2) p.CountDeathFxCorpseRendererMissing();
+            if (cloneBody == 3)
             {
                 GameObject corpse = null;
                 try
@@ -451,42 +371,35 @@ namespace EtgMultiplayer
                         clone.IsPerpendicular = false;
                         clone.UpdateZDepth();
                     }
-                    deathFxCorpses.Add(corpse);
-                    deathFxCorpsesBuilt++;
-                    StartCoroutine(FadeDeathFxCorpse(corpse));
+                    p.Clones.Add(corpse);
+                    p.CountDeathFxCorpsesBuilt();
+                    p.Start(FadeDeathFxCorpse(p, corpse));
                 }
                 catch (Exception e)
                 {
-                    LogBoth("death corpse clone failed: " + e.Message);
+                    p.LogBoth("death corpse clone failed: " + e.Message);
                     if (corpse != null) UnityEngine.Object.Destroy(corpse);
                 }
             }
             if (bodyKeeper != null)
                 try { UnityEngine.Object.Destroy(bodyKeeper); } catch { }
-            activeEnemyDeaths.Remove(token);
+            p.RemovePlayback(token);
             // One idempotent release on every exit path: the clip ended, there was no
             // visual entry to play (no body/animator/clip), or the wait ran into the
             // fixed bound.  A body that a *different* instance now owns is never
             // touched - the token only records this coroutine's own object.
-            retiringVisuals.Dispose(token, bodyKeeper == null || body == null || animator == null
+            p.Ledger.Dispose(token, bodyKeeper == null || body == null || animator == null
                 || clip == null ? RetiringVisualReason.MissingEntry
                 : (timelineFinished ? RetiringVisualReason.ClipDone
                     : RetiringVisualReason.Timeout), Time.unscaledTime);
         }
 
-        // The authority's own chain left a corpse that the game registers and corpse gameplay reads.
-        // This end builds the same native object through the native steps `AIActor.ForceDeath` runs
-        // (decompiled 3039-3080): `SpawnManager.SpawnDebris(CorpseObject, position, identity)` ->
-        // `DebrisObject.IsCorpse = true` -> `StaticReferenceManager.AllCorpses.Add` ->
-        // `CorpseSpawnController.Init(actor)` -> the sprite/material this end was already drawing.
-        // The corpse is a *world* object from here on: it is not put on the fading-clone list, because
-        // the native corpse owns its own lifetime (decay, pits, kicks) exactly as on the authority.
-        private bool BuildNativeCorpse(AIActor actor, tk2dBaseSprite body, string guid, ushort entityId,
+        internal static bool BuildNativeCorpse(EtgMultiplayerPlugin.DeathFxPort p, AIActor actor, tk2dBaseSprite body, string guid, ushort entityId,
             EnemyDeathDescriptor? descriptor)
         {
-            if (actor == null || actor.CorpseObject == null)
+            if (!HasCorpsePrefab(actor != null, actor != null && actor.CorpseObject != null))
             {
-                deathFxCorpseNoPrefab++;
+                p.CountDeathFxCorpseNoPrefab();
                 return false;
             }
             GameObject corpse = null;
@@ -497,12 +410,12 @@ namespace EtgMultiplayer
             }
             catch (Exception e)
             {
-                LogBoth("native corpse spawn failed: " + e.Message);
+                p.LogBoth("native corpse spawn failed: " + e.Message);
                 return false;
             }
             if (corpse == null)
             {
-                deathFxCorpseNoPrefab++;
+                p.CountDeathFxCorpseNoPrefab();
                 return false;
             }
             corpse.name = "EtgmCorpse_" + guid;
@@ -558,7 +471,7 @@ namespace EtgMultiplayer
                                 if (material != null && material.HasProperty("_OverrideColor"))
                                 {
                                     material.SetColor("_OverrideColor", descriptor.Value.deathTint);
-                                    if ((descriptor.Value.flags & DeathFlagEffectTint) != 0)
+                                    if ((descriptor.Value.flags & p.EffectTint) != 0)
                                     {
                                         material.SetFloat("_ValueMaximum", .6f);
                                         material.SetFloat("_ValueMinimum", .2f);
@@ -570,9 +483,9 @@ namespace EtgMultiplayer
                                     material.DisableKeyword("EMISSIVE_ON");
                                     material.EnableKeyword("EMISSIVE_OFF");
                                     fade = false;
-                                    deathCorpseTintApplied++;
+                                    p.CountDeathCorpseTintApplied();
                                 }
-                                else deathCorpseTintMissing++;
+                                else p.CountDeathCorpseTintMissing();
                             }
                             else
                             {
@@ -598,7 +511,7 @@ namespace EtgMultiplayer
             {
                 Vector2 direction = Vector2.zero;
                 if (descriptor.HasValue && descriptor.Value.angle != EnemyDeathProfiles.AngleUnknown
-                    && (descriptor.Value.flags & DeathFlagZeroCorpseDirection) == 0)
+                    && (descriptor.Value.flags & p.ZeroDirection) == 0)
                 {
                     float radians = EnemyDeathProfiles.AngleOf(descriptor.Value.angle) * Mathf.Deg2Rad;
                     direction = new Vector2(Mathf.Cos(radians), Mathf.Sin(radians));
@@ -607,15 +520,15 @@ namespace EtgMultiplayer
                 if (fade) debris.FadeToOverrideColor(new Color(0, 0, 0, .6f), .25f);
                 debris.AssignFinalWorldDepth(-1.25f);
             }
-            deathFxCorpsesBuilt++;
-            deathFxNativeCorpses++;
-            corpseObjects.Add(corpse);
+            p.CountDeathFxCorpsesBuilt();
+            p.CountDeathFxNativeCorpses();
+            p.Corpses.Add(corpse);
             // 在原生 Trigger 之后登记：早到的位置在此对齐跟随体并清除初速。
-            RegisterCorpseFollower(entityId, corpse);
+            p.RegisterCorpseFollower(entityId, corpse);
             return true;
         }
 
-        private static void TransferNativeCorpseShadow(AIActor actor, GameObject corpse)
+        internal static void TransferNativeCorpseShadow(AIActor actor, GameObject corpse)
         {
             // AIActor.ForceDeath transfers the existing shadow, not a prefab copy.
             if (actor != null && corpse != null && corpse.GetComponent<tk2dSprite>() != null
@@ -623,33 +536,22 @@ namespace EtgMultiplayer
                 actor.ShadowObject.transform.parent = corpse.transform;
         }
 
-        // 本端建出来的原生尸体（session/场景清理时要一起收，和产品自己创建别的对象一样）。
-        private readonly List<GameObject> corpseObjects = new List<GameObject>();
-        private long deathFxNativeCorpses;
-        private long deathFxCorpseNoPrefab;
-        // R10.3（计划 13.5「火死」行）：权威端送来的死亡色有没有真的落到尸体材质上。
-        private long deathCorpseTintApplied, deathCorpseTintMissing;
-
-        private void ReleaseNativeCorpses(string reason)
+        internal static void ReleaseNativeCorpses(EtgMultiplayerPlugin.DeathFxPort p, string reason)
         {
-            if (corpseObjects.Count == 0) return;
-            for (int i = 0; i < corpseObjects.Count; i++)
+            if (p.Corpses.Count == 0) return;
+            for (int i = 0; i < p.Corpses.Count; i++)
             {
-                GameObject corpse = corpseObjects[i];
+                GameObject corpse = p.Corpses[i];
                 if (corpse == null) continue;
                 try { StaticReferenceManager.AllCorpses.Remove(corpse); } catch (Exception) { }
                 try { SpawnManager.Despawn(corpse); } catch (Exception) { UnityEngine.Object.Destroy(corpse); }
             }
-            int released = corpseObjects.Count;
-            corpseObjects.Clear();
-            LogBoth("native corpses released (" + reason + "): " + released);
+            int released = p.Corpses.Count;
+            p.Corpses.Clear();
+            p.LogBoth("native corpses released (" + reason + "): " + released);
         }
 
-        // The visual half of the body's own dissolve: the shader property its `ShaderProjModifier` names
-        // is lerped from that component's start value to its end value over its own lerp time, then the
-        // body is released.  Only the component's public parameters are used, and the outcome (did it run,
-        // what value it reached) is reported back so a run can read it after the body is gone.
-        private IEnumerator DissolveTimeline(AIActor actor, Action<bool, float> report)
+        internal static IEnumerator DissolveTimeline(EtgMultiplayerPlugin.DeathFxPort p, AIActor actor, Action<bool, float> report)
         {
             ShaderProjModifier modifier = null;
             try
@@ -713,7 +615,7 @@ namespace EtgMultiplayer
                 }
                 catch (Exception e)
                 {
-                    LogBoth("dissolve timeline failed: " + e.Message);
+                    p.LogBoth("dissolve timeline failed: " + e.Message);
                     failed = true;
                     break;
                 }
@@ -722,21 +624,18 @@ namespace EtgMultiplayer
             if (report != null) report(!failed, reached);
         }
 
-        // The freeze family's own VFX, taken from the body's own controller and spawned at the death
-        // position: this is the shatter burst the native `FreezeOnDeath.DeathVfxTriggered` uses, so both
-        // ends use the same prefab object.  The dissolve variant has no VFX of its own here and reports it.
-        private void SpawnVariantVfx(AIActor actor, byte variant)
+        internal static void SpawnVariantVfx(EtgMultiplayerPlugin.DeathFxPort p, AIActor actor, byte variant)
         {
             if (variant != EnemyDeathProfiles.VariantFreeze
                 && variant != EnemyDeathProfiles.VariantShatter
                 && variant != EnemyDeathProfiles.VariantQuickShatter)
             {
-                deathShatterVfxMissing++;
+                p.CountDeathShatterVfxMissing();
                 return;
             }
             if (actor == null || actor.gameObject == null)
             {
-                deathShatterVfxMissing++;
+                p.CountDeathShatterVfxMissing();
                 return;
             }
             FreezeOnDeath controller = null;
@@ -749,30 +648,27 @@ namespace EtgMultiplayer
             GameObject vfx = controller != null ? controller.shatterVfx : null;
             if (vfx == null)
             {
-                deathShatterVfxMissing++;
+                p.CountDeathShatterVfxMissing();
                 return;
             }
             try
             {
                 Vector3 where = actor.transform.position;
                 UnityEngine.Object.Instantiate(vfx, where, Quaternion.identity);
-                deathShatterVfxSpawned++;
-                deathLastVariantVfx = vfx.name;
+                p.CountDeathShatterVfxSpawned();
+                p.DeathLastVariantVfx = vfx.name;
             }
             catch (Exception)
             {
-                deathShatterVfxMissing++;
+                p.CountDeathShatterVfxMissing();
             }
         }
 
-        // The clip the body's own `FreezeOnDeath` controller names for a variant.  The names come from the
-        // same prefab the authority ran, so this is the game's own data on both ends; a body without the
-        // controller (or without that clip) reports why instead of playing something else silently.
-        private tk2dSpriteAnimationClip VariantClip(AIActor actor, tk2dSpriteAnimator animator, byte variant)
+        internal static tk2dSpriteAnimationClip VariantClip(EtgMultiplayerPlugin.DeathFxPort p, AIActor actor, tk2dSpriteAnimator animator, byte variant)
         {
             if (actor == null || actor.gameObject == null || animator == null)
             {
-                deathVariantControllerMissing++;
+                p.CountDeathVariantControllerMissing();
                 return null;
             }
             FreezeOnDeath controller = null;
@@ -784,7 +680,7 @@ namespace EtgMultiplayer
             catch (Exception) { }
             if (controller == null)
             {
-                deathVariantControllerMissing++;
+                p.CountDeathVariantControllerMissing();
                 return null;
             }
             string wanted = variant == EnemyDeathProfiles.VariantFreeze ? controller.deathFreezeAnim
@@ -792,19 +688,16 @@ namespace EtgMultiplayer
                 : controller.deathInstantShatterAnim;
             if (variant == EnemyDeathProfiles.VariantDissolve || string.IsNullOrEmpty(wanted))
             {
-                deathVariantClipMissing++;
+                p.CountDeathVariantClipMissing();
                 return null;
             }
             tk2dSpriteAnimationClip clip = null;
             try { clip = animator.GetClipByName(wanted); } catch (Exception) { }
-            if (clip == null) deathVariantClipMissing++;
+            if (clip == null) p.CountDeathVariantClipMissing();
             return clip;
         }
 
-        // The variant a resolved clip belongs to, in the game's own terms: `FreezeOnDeath` carries the
-        // three branch animations by name, and the body's own component is what decides which name is
-        // the freeze branch at all.
-        private static string DeathVariantOf(AIActor actor, tk2dSpriteAnimationClip clip)
+        internal static string DeathVariantOf(AIActor actor, tk2dSpriteAnimationClip clip)
         {
             if (clip == null || string.IsNullOrEmpty(clip.name) || actor == null) return "normal";
             FreezeOnDeath controller = null;
@@ -824,8 +717,7 @@ namespace EtgMultiplayer
             return "normal";
         }
 
-        // HealthHaver's own selection order for enemy death clips.
-        private tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator animator)
+        internal static tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator animator)
         {
             if (animator == null || animator.Library == null || animator.Library.clips == null)
                 return null;
@@ -849,7 +741,7 @@ namespace EtgMultiplayer
             return fallback;
         }
 
-        private IEnumerator FadeDeathFxCorpse(GameObject corpse)
+        internal static IEnumerator FadeDeathFxCorpse(EtgMultiplayerPlugin.DeathFxPort p, GameObject corpse)
         {
             Transform body = corpse.transform;
             Color tint = Color.black;
@@ -870,45 +762,32 @@ namespace EtgMultiplayer
             }
             if (corpse != null)
             {
-                deathFxCorpses.Remove(corpse);
+                p.Clones.Remove(corpse);
                 UnityEngine.Object.Destroy(corpse);
             }
         }
 
-        private void PrewarmCorpseShaders()
+        internal static void PrewarmCorpseShaders(EtgMultiplayerPlugin.DeathFxPort p)
         {
             ShaderCache.Acquire(CorpseShadowShader);
             ShaderCache.Acquire(CorpseShadowPaletteShader);
-            corpseShadersPrewarmed = true;
+            p.CorpseShadersPrewarmed = true;
         }
 
-        private void ClearDeathFx()
+        internal static void ClearDeathFx(EtgMultiplayerPlugin.DeathFxPort p)
         {
-            corpseShadersPrewarmed = false;
-            pendingDeathDescriptors.Clear();
-            while (pendingEnemyDeathVisuals.Count != 0)
-            {
-                EnemyState state = pendingEnemyDeathVisuals.Dequeue().state;
-                if (state != null && state.actor != null) UnityEngine.Object.Destroy(state.actor.gameObject);
-            }
-            foreach (EnemyDeathPlayback playback in activeEnemyDeaths.Values)
-            {
-                StopCoroutine(playback.routine);
-                if (playback.body != null) UnityEngine.Object.Destroy(playback.body);
-            }
-            activeEnemyDeaths.Clear();
-            // Stopped Bullet King watchdogs never reach RetireBossBody to release their component references.
-            bulletKingNativeShows.Clear();
-            for (int i = 0; i < deathFxCorpses.Count; i++)
-                if (deathFxCorpses[i] != null)
-                    try { UnityEngine.Object.Destroy(deathFxCorpses[i]); } catch { }
-            deathFxCorpses.Clear();
+            p.CorpseShadersPrewarmed = false;
+            p.ClearPending();
+            for (int i = 0; i < p.Clones.Count; i++)
+                if (p.Clones[i] != null)
+                    try { UnityEngine.Object.Destroy(p.Clones[i]); } catch { }
+            p.Clones.Clear();
             // 本端建出来的原生尸体跟着会话/换层一起收（它们自己也有原生寿命，但换层时不能留下）。
-            ReleaseNativeCorpses("death fx cleared");
+            ReleaseNativeCorpses(p, "death fx cleared");
             // Floor/epoch change and disconnect: whatever presentation was still
             // running is released here, with the reason recorded, so the gauge can
             // never stay stuck above zero when a coroutine dies with the scene.
-            retiringVisuals.ReclaimAll(RetiringVisualReason.Reset, Time.unscaledTime);
+            p.Ledger.ReclaimAll(RetiringVisualReason.Reset, Time.unscaledTime);
         }
     }
 }

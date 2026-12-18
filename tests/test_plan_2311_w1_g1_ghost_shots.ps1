@@ -1,34 +1,54 @@
 #requires -Version 7
 param([string]$OutputDirectory)
 . (Join-Path $PSScriptRoot 'test_track_n3_state.ps1')
-function Resolve-EtgmSrc([string]$root, [string]$fileName) {
-    $dir = Join-Path $root 'src'
-    $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $fileName -ErrorAction Stop |
-        Where-Object { $_.Name -eq $fileName })
-    if ($files.Count -ne 1) { throw "Expected one $fileName under $dir, found $($files.Count)" }
-    return $files[0].FullName
-}
 
-$ErrorActionPreference = 'Stop'
-$project = Split-Path $PSScriptRoot -Parent
-function Read-Member([string]$text, [string]$signature) {
-    $start = $text.IndexOf($signature, [StringComparison]::Ordinal)
-    if ($start -lt 0) { throw "Missing member $signature" }
-    $brace = $text.IndexOf('{', $start)
-    $depth = 0
-    for ($offset = $brace; $offset -lt $text.Length; $offset++) {
-        if ($text[$offset] -eq '{') { $depth++ }
-        elseif ($text[$offset] -eq '}') {
-            $depth--
-            if ($depth -eq 0) { return $text.Substring($start, $offset - $start + 1) }
-        }
+# Shared by W1 and W2. Compile the real replication owner and the real plugin entry points.
+function Invoke-Plan2311GhostRegression([string]$cases) {
+    $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
+    function Read-GhostUnit([string]$name) {
+        [IO.File]::ReadAllText((Resolve-N3Source $src "EtgMultiplayer$name.cs"))
     }
-    throw "Unclosed member $signature"
-}
-$ghost = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $project 'EtgMultiplayerGhostShots.cs')
-$protocol = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs')
-$parts = [Collections.Generic.List[string]]::new()
-$parts.Add(@'
+    function Get-GhostType([string]$unit, [string]$name) {
+        $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($unit)
+        $ns = $tree.GetRoot().Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and $_.Name.ToString() -ceq 'EtgMultiplayer'
+        }
+        $matches = @($ns.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+        if ($tree.GetRoot().ContainsDiagnostics -or $matches.Count -ne 1) { throw "Expected one EtgMultiplayer.$name" }
+        $matches[0]
+    }
+    function Get-GhostMember($owner, [string]$name) {
+        $matches = @($owner.Members | Where-Object {
+            $_.Identifier.ValueText -ceq $name -or $name -cin $_.Declaration.Variables.Identifier.ValueText
+        })
+        if ($matches.Count -ne 1) { throw "Expected one $($owner.Identifier).$name" }
+        $matches[0]
+    }
+    function Project-GhostType($owner, [string[]]$names, [string]$extra) {
+        $nodes = @(foreach ($name in $names) { Get-GhostMember $owner $name }
+            if ($extra) { [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($extra) })
+        $owner.WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
+            [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$nodes)).ToString()
+    }
+    $leaf = Get-GhostType (Read-GhostUnit GhostShots) GhostShotReplication
+    $plugin = Get-GhostType (Read-GhostUnit GhostDamage) EtgMultiplayerPlugin
+    $aliases = ($plugin.Parent.Parent.Usings | Where-Object Alias | ForEach-Object ToString) -join "`n"
+    $protocol = Read-GhostUnit Protocol
+    $routes = 'TickGhostShots','AcceptGhostShotIntent','BroadcastGhostShotState','HandleGhostShotState',
+        'HandleGhostShotEnd','EndGhostShot','ClearGhostShots'
+    $owners = @(
+        Project-GhostType $plugin (@('GhostShotState','ghostShotState','ghostShotReceiveSequence','GhostShotData',
+            'GhostShotSequence','GhostShotSessionStarted','GhostShotClient','GhostShotGameOver','GhostShotSettlementPending',
+            'GhostShotSettlementFinalized','GhostShotClientFloor','GhostShotHostFloor','GhostShotHosting','GhostShotLocalDowned',
+            'GhostShotDeaths','GhostShotCheckpointBlocked','GhostShotLocalSlot','GhostShotVitalsReady','GhostShotBackgroundBlocked',
+            'GhostShotInput','GhostShotBinding','SendGhostShotIntent','BroadcastGhostShotPacket','GhostShotTryPosition',
+            'GhostShotOwnerContinues','GhostShotAcceptOwner','GhostShotClientOwner') + $routes)
+        # Only the Unity view factory is replaced, by the original delivery fixture's counted view/body fake.
+        Project-GhostType $leaf (@('GhostShot','GhostShotEmitter','GhostShotReceiveSequenceCore','GhostShotLifetime',
+            'GhostShotInterval') + $routes) 'private static void CreateGhostShotView(EtgMultiplayerPlugin host, GhostShot shot, bool physical) { host.CreateFixtureGhostView(shot, physical); }'
+        Project-GhostType (Get-GhostType $protocol SourceTickCodec) @('IsNewer')
+    )
+    $common = @'
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -71,7 +91,6 @@ namespace EtgMultiplayer
     }
     public partial class EtgMultiplayerPlugin
     {
-        private const float GhostShotLifetime = GhostShotWire.MaxAge, GhostShotInterval = .2f;
         private uint LocalOriginBinding() { return 99u; }
         private bool localDowned = true, CheckpointLocalBlocked;
         private readonly CoopLife localVitals = new CoopLife();
@@ -82,6 +101,27 @@ namespace EtgMultiplayer
         private bool CoopSlotConnected(int slot) { return coopLives.ContainsKey(slot); }
         private bool TryGetBraveInput(PlayerController player, out BraveInput input) { input = testInput; return input != null; }
         private void SendWorldPacket(byte[] packet, object peer) { sentPackets.Add(packet); }
+        internal void CreateFixtureGhostView(GhostShot shot, bool physical) { CreateGhostShotView(shot, physical); }
+'@
+    $delivery = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
+    # The delivery fixture supplied just Magic; the new owner also uses the real Revision.
+    $oldWire = Get-GhostType $delivery WireProtocol
+    $revision = Get-GhostMember (Get-GhostType $protocol WireProtocol) Revision
+    $wire = $oldWire.AddMembers([Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]@($revision)).ToString()
+    $delivery = $delivery.Remove($oldWire.SpanStart,$oldWire.Span.Length).Insert($oldWire.SpanStart,$wire)
+    $code = @(
+        "$aliases`n$common`n$cases`n} }"
+        "using System; using System.Collections.Generic; using UnityEngine;`n$aliases`nnamespace EtgMultiplayer {`n$($owners -join "`n")`n}"
+        "$aliases`n$delivery"
+        foreach ($name in 'GhostShotWire','ProjectileWire','PacketSlice') { Read-GhostUnit $name }
+    )
+    $run = Invoke-N3Fixture $code 'EtgMultiplayer.Regression'
+    $run.Lines
+    if ($run.ExitCode -ne 0) { throw 'Ghost delivery failed' }
+}
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+Invoke-Plan2311GhostRegression @'
         private static byte[] State(uint sequence, uint id, float age)
         {
             return GhostShotWire.BuildState(ProtocolRevision, sequence, new List<GhostShotFrame> {
@@ -164,25 +204,4 @@ namespace EtgMultiplayer
             if (failures == 0) Console.WriteLine("PASS 2311 W1 G1 ghost shots checks=" + checks);
             return failures == 0 ? 0 : 1;
         }
-'@)
-# Include the actual classes, holder, reference and cross-partial receive sequence.
-$first = $ghost.IndexOf('private sealed class GhostShot', [StringComparison]::Ordinal)
-$last = $ghost.IndexOf('private void TickGhostShots(', [StringComparison]::Ordinal)
-if ($first -lt 0 -or $last -le $first) { throw 'Ghost state slice missing' }
-$parts.Add($ghost.Substring($first,$last-$first))
-foreach ($signature in @(
-    'private void TickGhostShots(', 'private void AcceptGhostShotIntent(', 'private void BroadcastGhostShotState(', 'private void HandleGhostShotState(',
-    'private void HandleGhostShotEnd(', 'private void EndGhostShot(', 'private void ClearGhostShots(')) {
-    $parts.Add((Read-Member $ghost $signature))
-}
-$parts.Add('} public static class SourceTickCodec {')
-$parts.Add((Read-Member $protocol 'public static bool IsNewer('))
-$parts.Add('} }')
-$code = @(($parts -join "`n"))
-foreach ($file in 'EtgMultiplayerGhostShotWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPacketSlice.cs') {
-    $code += [IO.File]::ReadAllText((Resolve-N3Source (Join-Path $project 'src') $file))
-}
-$code += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
-$run = Invoke-N3Fixture $code 'EtgMultiplayer.Regression'
-$run.Lines
-if ($run.ExitCode -ne 0) { throw 'Ghost delivery failed' }
+'@

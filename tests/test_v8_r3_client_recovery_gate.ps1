@@ -5,7 +5,7 @@ $root=Split-Path $PSScriptRoot -Parent
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index=New-TestInputIndex -SourceFiles @(
     (Join-Path $root 'src/Session/EtgMultiplayerClientRecoveryGateCore.cs')
-    (Join-Path $root 'src/Session/EtgMultiplayerRecoveryJournal.cs')
+    (Join-Path $root 'src/Session/EtgMultiplayerRecoveryCompletion.cs')
 )
 $gate=Get-TestMember -Index $index -Id 'T:EtgMultiplayer.ClientRecoveryGateCore'
 $owner='EtgMultiplayer.EtgMultiplayerPlugin'

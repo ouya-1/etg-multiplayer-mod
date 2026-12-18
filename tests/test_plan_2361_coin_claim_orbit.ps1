@@ -11,16 +11,6 @@ function Read-Source([string]$name) {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked input: $name" }
     [IO.File]::ReadAllText($item.FullName)
 }
-function Block([string]$body, [string]$header) {
-    $at = $body.IndexOf($header, [StringComparison]::Ordinal)
-    if ($at -lt 0 -or $body.IndexOf($header, $at+1, [StringComparison]::Ordinal) -ge 0) {
-        throw "Missing or ambiguous production block: $header"
-    }
-    # All selected methods and types are single class members, indented eight spaces.
-    $end = $body.IndexOf(([string][char]10 + '        }'), $at, [StringComparison]::Ordinal)
-    if ($end -lt 0) { throw "Unterminated production block: $header" }
-    $body.Substring($at, $end + 10 - $at)
-}
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 function Owner([string]$unit, [string]$name) {
@@ -37,14 +27,21 @@ function OwnedMember($owner, [string]$name, [switch]$Node) {
     if ($Node) { return $members[0] }
     $members[0].ToFullString()
 }
-# The four claim partials still own the exercised plugin paths. Durability is
-# projected in its standalone owner, with its production plugin bridge.
-$currency = @(foreach ($unit in 'Currency','CurrencyClaims','CurrencyWorldView','CurrencyBaseline') {
-    (Owner $unit EtgMultiplayerPlugin).Members | ForEach-Object ToFullString
-}) -join [char]10
-$journal = Owner RecoveryJournal EtgMultiplayerPlugin
+function Project-Type($owner, [string[]]$names, [string]$extra) {
+    $nodes = @(foreach ($name in $names) { OwnedMember $owner $name -Node }
+        if ($extra) { [Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($extra) })
+    $owner.WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
+        [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$nodes)).ToString()
+}
+$currency = Owner Currency EtgMultiplayerPlugin
+$claims = Owner CurrencyClaims EtgMultiplayerPlugin
+$attract = Owner CoinAttract EtgMultiplayerPlugin
+$viewBridge = Owner PickupState EtgMultiplayerPlugin
+$view = Owner CurrencyWorldView WorldCoinPresentation
+$baselineBridge = Owner ShopStealable EtgMultiplayerPlugin
+$baseline = Owner CurrencyBaseline CurrencyBaselineFlow
+$journal = Owner RecoveryCompletion EtgMultiplayerPlugin
 $durability = Owner CurrencyDurability IncomeJournalDurability
-$attract = Read-Source CoinAttract
 $protocol = Read-Source Protocol
 if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*410\s*;') {
     throw 'Unexpected protocol revisions'
@@ -53,6 +50,8 @@ $source = @'
 using System;
 using System.Collections.Generic;
 using Dungeonator;
+using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoinViewPort;
 namespace Dungeonator { class RoomHandler {} }
 namespace EtgMultiplayer {
 static class WireSessionKey { public static string ShortId(Guid id) { return id.ToString(); } }
@@ -113,32 +112,19 @@ public partial class EtgMultiplayerPlugin {
     static bool IsFinite(float f) { return !float.IsInfinity(f) && !float.IsNaN(f); }
     bool CoinAttractCoinFor(PickupMover mover,out uint id) { id=2066; return true; }
     bool sessionStarted=true,hosting,down;
-    EtgMultiplayerPlugin currencyState { get { return this; } }
+    // Sample #2066 starts after the host has already minted that ID.
+    EtgMultiplayerPlugin() {
+        typeof(CoinRegistrationCore).GetField("nextCoinId", System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic).SetValue(currencyState.coinRegistration,2067u);
+    }
     bool IsClient { get { return !hosting; } }
     bool IsCoopDown(int slot) { return down && slot!=0; }
     int myFloor=8,hostFloorCounter=8,mySlot=3,currentEnvelopeBinding;
-    uint nextCoinId=2067,nextCoinClaimId=1;
     uint coinSnapshotRevisionBoundary;
     bool coinSnapshotApplying;
-    readonly CoinIncomeProgressCore coinIncomeProgress=new CoinIncomeProgressCore();
-    long liveBaselineCoins,liveBaselineInstalls;
-    float coinSpawnResendAt; PeerHandle manualPeer;
+    PeerHandle manualPeer;
     Recovery recoveryReadiness=new Recovery();
-    HashSet<uint> localCollectedMetaCoins=new HashSet<uint>();
-    Dictionary<int,uint> coinIdByObject=new Dictionary<int,uint>();
-    long metaCoinsCollectedNative;
-    List<uint> coinSpawnResendIds=new List<uint>();
-    Dictionary<uint,WorldCoin> worldCoins=new Dictionary<uint,WorldCoin>();
     Dictionary<int,Peer> remotePlayers=new Dictionary<int,Peer>();
-    Dictionary<uint,CoinClaimTransaction> clientClaims=new Dictionary<uint,CoinClaimTransaction>();
-    CoinTerminalLedger coinTerminals=new CoinTerminalLedger();
-    CoinClaimRegistry coinClaims=new CoinClaimRegistry();
-    IncomeLedger incomeLedger=new IncomeLedger();
-    class CoinFlight { public WorldCoin coin; }
-    List<CoinFlight> coinFlights=new List<CoinFlight>();
-    long coinClaimDuplicatesAnswered,coinClaimsReceived,coinClaimStalePoseAccepts,
-        coinCollectRejects,coinClaimLateAccepts,metaCoinClaimsServed,coinClaimRejects,coinClaimTerminalRejects,
-        coinClaimGoneRejects,coinTerminalStaleRejects,coinSpawnResends,coinClaimMismatched;
     bool ShouldLogCoinClaim() { return false; }
     void LogBoth(string message) {}
     void RecordCoinClaimAccepted(uint a,uint b,Vector2 c,Vector2 d,float e,int f) {}
@@ -147,7 +133,7 @@ public partial class EtgMultiplayerPlugin {
     void TryRolloverHostCoins() {}
     void StartCoinFlight(uint c,byte s) {}
     void RegisterPendingIncomeCommit(IncomeCommit c,byte[] b) {}
-    Guid IncomeBranch() { return incomeLedger.BranchId; }
+    Guid IncomeBranch() { return currencyState.incomeLedger.BranchId; }
     bool AcceptCoinPacket(ref byte[] p, Peer c=null) { return true; }
     byte[] StampCoinPacket(byte[] p) { return p; }
     List<byte[]> sent=new List<byte[]>();
@@ -156,54 +142,45 @@ public partial class EtgMultiplayerPlugin {
     void BroadcastRunPacket(byte[] p) { sent.Add(p); }
     int applied;
     void ApplyIncomeCommit(IncomeCommit c,bool host) { applied++; }
-    void DestroyCoinReplica(uint id) { worldCoins.Remove(id); }
+    void DestroyCoinReplica(uint id) { currencyState.worldCoins.Remove(id); }
     void RequestIncomeBaseline(string reason) { throw new Exception(reason); }
     void ResetCoinPickupLatch(CurrencyPickup pickup) {}
     CurrencyPickup CoinPickupFromWire(ushort id) { throw new Exception("unexpected new replica"); }
     void CreateCoinReplica(WorldCoin c,CurrencyPickup p) { throw new Exception("unexpected new replica"); }
     void TryCompleteAdoptedCoinsForId(uint id) {}
 '@
-$members = @(
-    'internal sealed class WorldCoin', 'private uint NextCoinClaimId(',
-    'private void OnNativeMetaPickup(',
-    'private void BeginLocalCoinClaim(', 'private void HandleCoinClaim(',
-    'private void HandleCoinResult(', 'private void ReleaseRejectedCoinClaim(',
-    'private void RecordAndSendClaimAnswer(', 'private void GrantTeamIncome(',
-    'private void FinishCoin(',
-    'private byte[] BuildCoinClaim(', 'private byte[] BuildCoinResult(',
-    'private byte[] BuildCoinSpawn(', 'private byte[] BuildCoinGrant(',
-    'private Vector2 CoinWirePose(', 'private void FollowCoinWirePose(',
-    'private void HandleCoinSpawn(', 'private void ResendGroundedCoinSpawns(',
-    'private byte[] BuildCoinBaseline(', 'private bool TryPrepareBaselineCoinState(',
-    'private bool ApplyLiveCoinBaseline('
-)
+# Only the methods reached by this claim fixture belong in its baseline port.
+# Select the same contract members on the real interface and the real struct.
+$baselineRoutes = 'BuildCoinBaseline','TryPrepareBaselineCoinState','ApplyLiveCoinBaseline'
+$baselinePortMembers = 'Namespace','Progress','Ledger','Floor','Frontier','CoinSize','TerminalSize',
+    'Request','Now','Grounded','MagicValue','BaselineTag','Version','CommitSequence','TotalCommitted','Branch',
+    'Coins','SuppressMeta','DestroyReplica','Follow','CreateReplica','WirePose','CountLiveCoin','CountLiveInstall',
+    'WriteU16','WriteU32','WriteU64','WriteSingle'
+$viewRoutes = 'HandleCoinSpawn','FollowCoinWirePose','ResendGroundedCoinSpawns'
+$viewPortMembers = 'owner','WorldCoinViewPort','State','IsClient','Hosting','HostFloor','LocalFloor','Now',
+    'PersonalLifespan','Finite','PickupFromWire','AcceptPacket','RequestBaseline','CompleteAdopted','PublishSpawn',
+    'CoinSpawnPacketSize','CoinPhaseGrounded','CoinWirePoseDeadZoneSq','CoinSpawnResendSeconds',
+    'CoinSpawnResendWindowSeconds','CoinSpawnResendBudget','MoveRestingReplica'
 $parts = @(
     $source
-    & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -ProjectMethods @('SelectPose','Spawn','Claim','Grant')
+    foreach ($name in 'currencyState','WorldCoin','CoinFlight','CoinNativeWords','NextCoinClaimId','OnNativeMetaPickup',
+            'CoinWirePose','BuildCoinClaim','BuildCoinSpawn','BuildCoinGrant') { OwnedMember $currency $name }
+    foreach ($name in 'BeginLocalCoinClaim','HandleCoinClaim','HandleCoinResult','ReleaseRejectedCoinClaim',
+            'RecordAndSendClaimAnswer','GrantTeamIncome','FinishCoin','BuildCoinResult') { OwnedMember $claims $name }
     OwnedMember (Owner PersonalLootDedup EtgMultiplayerPlugin) coinNamespaceInstall
-    foreach ($unit in 'CoinIncomeProgressCore','CoinAnnounceRingRules') {
-        $raw = Read-Source $unit
-        $ns = $raw.IndexOf('{', $raw.IndexOf('namespace EtgMultiplayer')) + 1
-        $raw.Substring($ns, $raw.LastIndexOf('}') - $ns)
-    }
-    & (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly
-    [regex]::Matches($currency, '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
-    foreach ($header in $members) { Block $currency $header }
+    # Keep production constants, including cutoffs, budget, packet lengths and the pose dead zone.
+    [regex]::Matches($currency.ToFullString(), '(?m)^        private const (?:byte|float|int) (?:MsgCoin|Coin)(?:Phase|Claim|Result|Grant|Spawn|RejectedTouch|Magnet|WirePose|Baseline)\w*\s*=[^;]+;') | ForEach-Object { $_.Value }
+    foreach ($name in $viewRoutes) { OwnedMember $viewBridge $name }
+    Project-Type (OwnedMember $viewBridge WorldCoinViewPort -Node) $viewPortMembers
+    foreach ($name in $baselineRoutes) { OwnedMember $baselineBridge $name }
+    Project-Type (OwnedMember $baselineBridge CurrencyBaselinePort -Node) (@('p','CurrencyBaselinePort') + $baselinePortMembers)
     foreach ($name in 'CommitContentHash','PutIncomeWord32','PutIncomeWord64') { OwnedMember $journal $name }
-    '[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]'
-    Block (Read-Source Combat) 'private struct StatsBytes'
-    $start = $attract.IndexOf('private const float CoinAttractSwitchMargin')
-    $attract.Substring($start, $attract.IndexOf('private void InstallCoinAttractHook') - $start)
-    Block $attract 'private static void ReleaseHostCoinAttract('
-    Block $attract 'internal static void CoinAttractPostfix('
-    'static class PersonalCoinRules {'
-    [regex]::Match((Read-Source PersonalCoinRules), 'public const uint SequenceMask = [^;]+;').Value
-    Block (Read-Source PersonalCoinRules) 'public static bool ShouldAttractToRemote('
-    'public static float ResolveLifespanSeconds(float cached) { throw new Exception("personal spawn"); }'
-    '} static class MetaCoinRules {'
-    Block (Read-Source MetaCoinRules) 'public static bool ShouldAllowHostSpawnResend('
-    Block (Read-Source MetaCoinRules) 'public static bool ShouldSuppressClientMetaReplica('
-    '}'
+    OwnedMember (Owner Combat EtgMultiplayerPlugin) StatsBytes
+    foreach ($name in 'CoinAttractSwitchMargin','CoinAttractDwellSeconds','CoinAttractHostLeaseSeconds',
+            'CoinAttractCloseLockDistSq','CoinAttractPoseFreshSeconds','CoinAttractMaxCandidates','CoinAttractLogLimit',
+            'CoinAttractTickBudget','CoinAttractCacheLimit','CoinAttractCandidate','CoinAttractNearer','PickCoinAttractSlot',
+            'coinAttractScratch','CoinAttractSnapshotFrameCore','coinAttractSnapshot','CoinAttractLocalState',
+            'coinAttractLocalState','coinAttractErrors','ReleaseHostCoinAttract','CoinAttractPostfix') { OwnedMember $attract $name }
 )
 $fixture = @'
     static void Check(bool ok,string name) { if (!ok) throw new Exception(name); }
@@ -212,9 +189,9 @@ $fixture = @'
         WorldCoin coin=new WorldCoin { coinId=2066, sourceEventId=2066, amount=5, pickupObjectId=1,
             phase=CoinPhaseGrounded, floor=8, position=entry, cachedMover=new PickupMover(),
             pickup=new CurrencyPickup { position=live } };
-        Check(coinTerminals.MarkGrounded(coin.coinId,0),"register");
-        coin.revision=coinTerminals.RevisionOf(coin.coinId);
-        worldCoins.Add(coin.coinId,coin);
+        Check(currencyState.coinTerminals.MarkGrounded(coin.coinId,0),"register");
+        coin.revision=currencyState.coinTerminals.RevisionOf(coin.coinId);
+        currencyState.worldCoins.Add(coin.coinId,coin);
         return coin;
     }
     static Peer At(int slot,Vector2 p,float age) {
@@ -250,7 +227,7 @@ $fixture = @'
         Check(coin.claimRejects==attempt && host.sent.Count==2,"missing pose repair at "+attempt);
         Check(host.sent[0].Length==37 && host.sent[0][14]==CoinClaimOutcome.Rejected,"retryable range refusal");
         Check(host.sent[1].Length==38 && host.sent[1][4]==MsgCoinSpawn,"existing spawn format");
-        Check(coin.attractSlot==-1 && host.applied==0 && host.incomeLedger.CommitSeq==0,"no credit or lock");
+        Check(coin.attractSlot==-1 && host.applied==0 && host.currencyState.incomeLedger.CommitSeq==0,"no credit or lock");
         if (attempt%2==0) client.HandleCoinSpawn(host.sent[1]);
         client.HandleCoinResult(host.sent[0]);
         if (attempt%2!=0 && attempt!=1) client.HandleCoinSpawn(host.sent[1]);
@@ -259,7 +236,7 @@ $fixture = @'
         Check(host.sent.Count==3,"budgeted repair replay");
         if (attempt==1) client.HandleCoinSpawn(host.sent[2]); // First correction lost.
         Check(Vector2.Distance(view.pickup.transform.position,live)<0.01f,"wrong replica position");
-        Check(!view.pickup.PreventPickup && client.clientClaims.Count==0,"latch release");
+        Check(!view.pickup.PreventPickup && client.currencyState.clientClaims.Count==0,"latch release");
         Move(client,view);
         Check(view.cachedMover.specRigidbody.Velocity.sqrMagnitude==0,"replica pulled back");
         Move(host,coin);
@@ -275,11 +252,11 @@ $fixture = @'
             Check(client.sent.Count==2,"real subsequent touch");
             host.HandleCoinClaim(client.sent[1],peer);
             host.HandleCoinClaim(client.sent[1],peer); // Lost receipt: ordinary retry.
-            Check(host.coinClaimDuplicatesAnswered==1,"receipt replay");
+            Check(host.currencyState.coinClaimDuplicatesAnswered==1,"receipt replay");
         }
-        Check(host.applied==1 && host.incomeLedger.TotalCommitted==5 &&
-              host.incomeLedger.CommitSeq==1 && host.coinTerminals.CollectedCount==1 &&
-              host.worldCoins.Count==0,"expected one +5 commit and one terminal");
+        Check(host.applied==1 && host.currencyState.incomeLedger.TotalCommitted==5 &&
+              host.currencyState.incomeLedger.CommitSeq==1 && host.currencyState.coinTerminals.CollectedCount==1 &&
+              host.currencyState.worldCoins.Count==0,"expected one +5 commit and one terminal");
         Check(host.sent.FindAll(delegate(byte[] b){return b[4]==MsgCoinGrant;}).Count==1,"grant count");
     }
     static void Lag(bool otherRoom) {
@@ -327,7 +304,7 @@ $fixture = @'
         client.BeginLocalCoinClaim(view,new PlayerController { CenterPosition=near });
         host.HandleCoinClaim(client.sent[0],peer);
         client.HandleCoinResult(host.sent[0]);
-        Check(!coin.remoteAttractReleased && client.clientClaims.Count==0 && !view.pickup.PreventPickup,
+        Check(!coin.remoteAttractReleased && client.currencyState.clientClaims.Count==0 && !view.pickup.PreventPickup,
             "transient refusal did not rearm");
         Check(Vector2.Distance(view.pickup.position,near)<.01f,"refusal snapped to cached entry");
         Time.unscaledTime=150.7f;
@@ -343,7 +320,7 @@ $fixture = @'
         client.BeginLocalCoinClaim(view,new PlayerController { CenterPosition=near });
         Check(client.sent.Count==2,"next touch blocked");
         host.HandleCoinClaim(client.sent[1],peer);
-        Check(host.applied==1 && host.incomeLedger.TotalCommitted==5,"retry did not settle once");
+        Check(host.applied==1 && host.currencyState.incomeLedger.TotalCommitted==5,"retry did not settle once");
     }
     // Production baseline builder, prepare/install and live-row reconciliation.
     void InstallOne(byte[] snapshot,uint frontier) {
@@ -353,9 +330,9 @@ $fixture = @'
         coinSnapshotApplying=true; coinSnapshotRevisionBoundary=frontier;
         CoinTerminalLedger prepared;
         Check(TryPrepareBaselineCoinState(snapshot,44,0,46,1,cut,out prepared),"prepare snapshot");
-        coinTerminals.InstallPreparedBaseline(prepared);
+        currencyState.coinTerminals.InstallPreparedBaseline(prepared);
         Check(ApplyLiveCoinBaseline(snapshot,46,1,new CurrencyPickup[1]),"apply snapshot");
-        coinTerminals.CompactBehindCut(cut);
+        currencyState.coinTerminals.CompactBehindCut(cut);
         coinSnapshotApplying=false;
     }
     static void DelayedMetaBaseline() {
@@ -366,29 +343,29 @@ $fixture = @'
         var view=client.AddCoin(entry);
         coin.isMeta=view.isMeta=true;
         coin.spawnedAt=Time.unscaledTime;
-        client.coinIdByObject.Add(view.pickup.GetInstanceID(),view.coinId);
+        client.currencyState.coinIdByObject.Add(view.pickup.GetInstanceID(),view.coinId);
         byte[] delayed=host.BuildCoinBaseline();
         uint frontier=coin.revision;
         host.ResendGroundedCoinSpawns(Time.unscaledTime);
         client.HandleCoinSpawn(host.sent[0]);
         client.OnNativeMetaPickup(view.pickup,GameManager.Instance.PrimaryPlayer);
-        Check(coin.revision>frontier && client.coinTerminals.RevisionOf(coin.coinId)==coin.revision &&
-            client.localCollectedMetaCoins.Contains(coin.coinId) && !client.worldCoins.ContainsKey(coin.coinId),
+        Check(coin.revision>frontier && client.currencyState.coinTerminals.RevisionOf(coin.coinId)==coin.revision &&
+            client.currencyState.localCollectedMetaCoins.Contains(coin.coinId) && !client.currencyState.worldCoins.ContainsKey(coin.coinId),
             "meta pickup must remove only the display after the newer spawn");
         client.InstallOne(delayed,frontier); // RequestIncomeBaseline throws on a rejected install.
         byte state; uint revision;
-        Check(client.coinTerminals.TryGet(coin.coinId,out state,out revision) &&
+        Check(client.currencyState.coinTerminals.TryGet(coin.coinId,out state,out revision) &&
             state==CoinTerminalState.Grounded && revision==coin.revision,"delayed meta revision regressed");
         // A subsequent snapshot must still advance the hidden row if its resend was lost.
         Time.unscaledTime+=.7f;
         host.ResendGroundedCoinSpawns(Time.unscaledTime);
         client.InstallOne(host.BuildCoinBaseline(),coin.revision);
         client.HandleCoinSpawn(host.sent[0]);
-        Check(coin.revision>revision && client.coinTerminals.RevisionOf(coin.coinId)==coin.revision &&
-            client.coinIncomeProgress.CoinTerminalCapacityHolds==0 && client.worldCoins.Count==0 && client.sent.Count==0,
+        Check(coin.revision>revision && client.currencyState.coinTerminals.RevisionOf(coin.coinId)==coin.revision &&
+            client.currencyState.coinIncomeProgress.CoinTerminalCapacityHolds==0 && client.currencyState.worldCoins.Count==0 && client.sent.Count==0,
             "suppressed meta row stalled or reappeared");
-        Check(client.metaCoinsCollectedNative==1 && client.applied==0 && host.applied==0 &&
-            client.incomeLedger.TotalCommitted==0 && host.incomeLedger.TotalCommitted==0,
+        Check(client.currencyState.metaCoinsCollectedNative==1 && client.applied==0 && host.applied==0 &&
+            client.currencyState.incomeLedger.TotalCommitted==0 && host.currencyState.incomeLedger.TotalCommitted==0,
             "meta replay duplicated pickup or credited team income");
     }
     static void OrderedPoses() {
@@ -398,12 +375,12 @@ $fixture = @'
         var coin=host.AddCoin(entry);
         var view=client.AddCoin(entry);
         byte[] original=host.BuildCoinSpawn(coin);
-        Check(host.coinTerminals.MarkTerminal(99,CoinTerminalState.Expired,0),"cut setup");
-        uint cut=host.coinTerminals.RevisionOf(99);
-        host.coinTerminals.CompactBehindCut(cut);
+        Check(host.currencyState.coinTerminals.MarkTerminal(99,CoinTerminalState.Expired,0),"cut setup");
+        uint cut=host.currencyState.coinTerminals.RevisionOf(99);
+        host.currencyState.coinTerminals.CompactBehindCut(cut);
         client.InstallOne(host.BuildCoinBaseline(),cut);
-        Check(view.revision<cut && client.coinTerminals.CutRevision==cut &&
-            ReferenceEquals(client.worldCoins[2066],view),"baseline did not retain coin");
+        Check(view.revision<cut && client.currencyState.coinTerminals.CutRevision==cut &&
+            ReferenceEquals(client.currencyState.worldCoins[2066],view),"baseline did not retain coin");
         Vector2 repair=new Vector2(entry.x+25f,entry.y);
         coin.pickup.position=repair;
         var far=new Vector2(entry.x+60f,entry.y);
@@ -434,8 +411,8 @@ $fixture = @'
         client.HandleCoinSpawn(original);
         client.InstallOne(delayed,frontier);
         Check(Vector2.Distance(view.pickup.position,latest)<.01f && Vector2.Distance(view.position,latest)<.01f &&
-            view.revision==coin.revision && client.coinTerminals.RevisionOf(2066)==view.revision &&
-            host.coinTerminals.RevisionOf(2066)==coin.revision,"older pose won");
+            view.revision==coin.revision && client.currencyState.coinTerminals.RevisionOf(2066)==view.revision &&
+            host.currencyState.coinTerminals.RevisionOf(2066)==coin.revision,"older pose won");
         // Same-revision snapshot follows this spawn. Late replay must not roll it back.
         var landed=new Vector2(entry.x+45f,entry.y);
         coin.pickup.position=landed;
@@ -449,14 +426,14 @@ $fixture = @'
         Check(view.revision==coin.revision && Vector2.Distance(view.pickup.position,repair)<.01f,
             "baseline missed newer pose");
         host.GrantTeamIncome(coin,0,0,default(PeerHandle));
-        Check(host.applied==1 && host.incomeLedger.TotalCommitted==5 && host.coinTerminals.CollectedCount==1
-            && coin.revision>view.revision && client.coinTerminals.InstallTerminal(2066,
+        Check(host.applied==1 && host.currencyState.incomeLedger.TotalCommitted==5 && host.currencyState.coinTerminals.CollectedCount==1
+            && coin.revision>view.revision && client.currencyState.coinTerminals.InstallTerminal(2066,
                 CoinTerminalState.Collected,coin.revision),"terminal did not supersede pose");
         client.DestroyCoinReplica(2066);
         client.HandleCoinSpawn(host.sent[4]);
-        client.coinTerminals.CompactBehindCut(coin.revision);
+        client.currencyState.coinTerminals.CompactBehindCut(coin.revision);
         client.HandleCoinSpawn(host.sent[4]);
-        Check(client.worldCoins.Count==0 && client.applied==0,"late pose revived or credited coin");
+        Check(client.currencyState.worldCoins.Count==0 && client.applied==0,"late pose revived or credited coin");
     }
     public static int Main() {
         try {
@@ -487,19 +464,29 @@ $fixture = @'
     }
 } }
 '@
-$fixture += "`nnamespace EtgMultiplayer { internal static class IncomeJournalDurability {`n" +
-    (OwnedMember $durability CommitContentHash) + "`n} }`n"
-# The claim fixture needs the namespace's install state, not its transport/rollover port.
-# Project the same state and transitions as before, now on their actual namespace owner.
-$install = Owner CoinNamespace CoinNamespaceInstallCore
-$installState = foreach ($name in 'coinNamespace','installingCoinNamespace','replacingCoinNamespace',
-    'Active','IsReplacing','CommitPreparedHostRollover','BeginClientInstall','NeedsReplacement',
-    'ApplyPreparedClientNamespace','EndCoinStateInstall','EndClientInstall','ResetIncome') {
-    OwnedMember $install $name -Node
-}
-$projected = $install.WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
-    [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$installState))
-$fixture += "`nnamespace $($install.Parent.Name) {`n" + $projected.ToString() + "`n}`n"
+# Behavior stays on its namespace owner. The two throwing Unity-only branches remain
+# negative controls: none of these cases may fabricate a personal coin or a new replica.
+$standalone = @(
+    Project-Type $durability @('CommitContentHash')
+    Project-Type (Owner CurrencyPacketAdapters CoinPacketBodyCodec) @('SelectPose','Spawn','Claim','Grant')
+    Project-Type $view $viewRoutes 'private static void CreateCoinReplica(Port port, WorldCoin coin, CurrencyPickup template) { throw new Exception("unexpected new replica"); }'
+    $contract = Project-Type (OwnedMember $baseline IPort -Node) $baselinePortMembers
+    Project-Type $baseline $baselineRoutes $contract
+    Project-Type (Owner CoinNamespace CoinNamespaceInstallCore) @('coinNamespace','installingCoinNamespace',
+        'replacingCoinNamespace','Active','IsReplacing','CommitPreparedHostRollover','BeginClientInstall','NeedsReplacement',
+        'ApplyPreparedClientNamespace','EndCoinStateInstall','EndClientInstall','ResetIncome')
+    Project-Type (Owner CurrencyState EtgMultiplayerCurrencyState) @('coinRegistration','nextCoinId','nextCoinClaimId',
+        'coinIncomeProgress','liveBaselineCoins','liveBaselineInstalls','coinSpawnResendAt','localCollectedMetaCoins',
+        'coinIdByObject','metaCoinsCollectedNative','coinSpawnResendIds','worldCoins','clientClaims','coinTerminals',
+        'coinClaims','incomeLedger','coinFlights','coinClaimDuplicatesAnswered','coinClaimsReceived','coinClaimStalePoseAccepts',
+        'coinCollectRejects','coinClaimLateAccepts','metaCoinClaimsServed','coinClaimRejects','coinClaimTerminalRejects',
+        'coinClaimGoneRejects','coinTerminalStaleRejects','coinSpawnResends','coinClaimMismatched')
+    (Owner IncomeBaselineGateCore EtgMultiplayerCurrencyState).ToString()
+    foreach ($name in 'CoinRegistrationCore','CoinIncomeProgressCore','CoinAnnounceRingRules') { (Owner $name $name).ToString() }
+    Project-Type (Owner PersonalCoinRules PersonalCoinRules) @('SequenceMask','ShouldAttractToRemote') 'public static float ResolveLifespanSeconds(float cached) { throw new Exception("personal spawn"); }'
+    Project-Type (Owner MetaCoinRules MetaCoinRules) @('ShouldAllowHostSpawnResend','ShouldSuppressClientMetaReplica')
+)
+$fixture += "`nnamespace EtgMultiplayer {`n" + ($standalone -join "`n") + "`n}`n"
 $income = Read-Source Income
 if ($InMemory) {
     $incomeBody=$income.Substring($income.IndexOf('namespace EtgMultiplayer'))

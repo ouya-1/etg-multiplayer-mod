@@ -22,6 +22,8 @@ public static class ActiveLedgerAudit
     public static string Reset;
     public static string Bind;
     public static string Recover;
+    public static string ReserveMethod, CaptureMethod;
+    static string Tokens(SyntaxNode n) { return String.Concat(n.DescendantTokens().Select(t => t.Text)); }
 
     static bool Mutable(TypeSyntax type)
     {
@@ -44,8 +46,35 @@ public static class ActiveLedgerAudit
         var owner = file == "EtgMultiplayerActiveUseLedgerCore.cs"
             ? root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "ActiveUseLedgerCore") : null;
         bool state = file == "EtgMultiplayerActiveEffectsState.cs";
-        bool journal = file == "EtgMultiplayerRecoveryJournal.cs";
+        // The serialized ordinal is not the live ledger. Identify the actual DTO and its
+        // explicit wire view; never exempt a whole file or an arbitrary variable named journal.
+        var dto = file == "EtgMultiplayerRecoveryCompletion.cs" ? root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(c => c.Identifier.ValueText == "ClientRecoveryJournal" && c.Parent is ClassDeclarationSyntax
+                && ((ClassDeclarationSyntax)c.Parent).Identifier.ValueText == "EtgMultiplayerPlugin") : null;
+        var codec = file == "EtgMultiplayerRecoveryJournal.cs" ? root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(c => c.Identifier.ValueText == "ClientJournalCodecPolicy" && c.Parent is NamespaceDeclarationSyntax
+                && ((NamespaceDeclarationSyntax)c.Parent).Name.ToString() == "EtgMultiplayer") : null;
+        var dtoOrdinal = dto == null ? null : dto.Members.OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "activeItemUseOrdinal");
+        var wireOrdinal = codec == null ? null : codec.Members.OfType<InterfaceDeclarationSyntax>()
+            .Single(i => i.Identifier.ValueText == "IWire").Members.OfType<PropertyDeclarationSyntax>()
+            .Single(p => p.Identifier.ValueText == "activeItemUseOrdinal");
         int errors = 0;
+        if (dto != null)
+        {
+            var stored = dto.Members.OfType<FieldDeclarationSyntax>()
+                .Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "activeItemUseOrdinal"));
+            if (stored.Declaration.Type.ToString() != "uint" || stored.Modifiers.Any(SyntaxKind.StaticKeyword)
+                || Tokens(dtoOrdinal) != "uintClientJournalCodecPolicy.IWire.activeItemUseOrdinal{get{returnactiveItemUseOrdinal;}set{activeItemUseOrdinal=value;}}")
+                errors++;
+            CaptureMethod = ((ClassDeclarationSyntax)dto.Parent).Members.OfType<MethodDeclarationSyntax>()
+                .Single(m => m.Identifier.ValueText == "CaptureActiveItemOrdinalReservation").ToString();
+        }
+        if (codec != null)
+        {
+            if (Tokens(wireOrdinal) != "uintactiveItemUseOrdinal{get;set;}") errors++;
+            ReserveMethod = codec.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Reserve").ToString();
+        }
         foreach (var node in root.DescendantNodes())
         {
             var f = node as FieldDeclarationSyntax;
@@ -57,14 +86,13 @@ public static class ActiveLedgerAudit
                     if (state && key == "activeUseLedger") Facade.Add(f.ToString());
                     if (!targets.Contains(key)) continue;
                     // The serialized DTO has a distinct ordinal with the same spelling.
-                    if (journal && key == "activeItemUseOrdinal" &&
-                        ((ClassDeclarationSyntax)f.Parent).Identifier.ValueText == "ClientRecoveryJournal") continue;
+                    if (f.Parent == dto && key == "activeItemUseOrdinal" && f.Declaration.Type.ToString() == "uint") continue;
                     if (f.Parent != owner || !f.Modifiers.Any(SyntaxKind.PrivateKeyword)
                         || f.Modifiers.Any(SyntaxKind.StaticKeyword) || !Fields.Add(key)) errors++;
                 }
             }
             var p = node as PropertyDeclarationSyntax;
-            if (p != null && targets.Contains(p.Identifier.ValueText))
+            if (p != null && p != dtoOrdinal && p != wireOrdinal && targets.Contains(p.Identifier.ValueText))
             {
                 if (!state || Mutable(p.Type) || p.AccessorList == null || p.AccessorList.Accessors.Count != 1
                     || !p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)
@@ -91,13 +119,12 @@ public static class ActiveLedgerAudit
             }
             var id = node as IdentifierNameSyntax;
             if (id == null || !targets.Contains(id.Identifier.ValueText)) continue;
+            // The getter/setter above must match exactly, including their receiver and value.
+            if (dtoOrdinal != null && id.Ancestors().Contains(dtoOrdinal)) continue;
             SyntaxNode expr = id;
             var access = id.Parent as MemberAccessExpressionSyntax;
             if (access != null && access.Name == id)
-            {
-                if (journal && id.Identifier.ValueText == "activeItemUseOrdinal" && access.Expression.ToString() == "journal") continue;
                 expr = access;
-            }
             while (expr.Parent is ParenthesizedExpressionSyntax ||
                 (expr.Parent is ElementAccessExpressionSyntax && ((ElementAccessExpressionSyntax)expr.Parent).Expression == expr))
                 expr = expr.Parent;
@@ -105,6 +132,14 @@ public static class ActiveLedgerAudit
             if (arg != null && arg.RefKindKeyword.RawKind != 0) { errors++; continue; }
             if (owner != null && id.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault() == owner) continue;
             var assign = expr.Parent as AssignmentExpressionSyntax;
+            if (assign != null && assign.Left == expr && id.Identifier.ValueText == "activeItemUseOrdinal")
+            {
+                var method = id.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                if (dto != null && method != null && method.Parent == dto.Parent && method.Identifier.ValueText == "CaptureClientJournal"
+                    && Tokens(assign) == "journal.activeItemUseOrdinal=CaptureActiveItemOrdinalReservation()") continue;
+                if (codec != null && method != null && method.Parent == codec && method.Identifier.ValueText == "Decode"
+                    && Tokens(assign) == "journal.activeItemUseOrdinal=reader.ReadUInt32()") continue;
+            }
             if ((assign != null && assign.Left == expr) || expr.Parent is PostfixUnaryExpressionSyntax ||
                 expr.Parent.IsKind(SyntaxKind.PreIncrementExpression) || expr.Parent.IsKind(SyntaxKind.PreDecrementExpression)) errors++;
         }
@@ -133,8 +168,22 @@ $owned = @('EtgMultiplayerActiveEffectsState.cs',
     'EtgMultiplayerActiveEffectProtocol.cs',
     'EtgMultiplayerMidRunJoin.cs',
     'EtgMultiplayerRecoveryCommit.cs',
+    'EtgMultiplayerRecoveryCompletion.cs',
+    'EtgMultiplayerRecoveryJournal.cs',
     'EtgMultiplayerRoomDamageControlSummons.cs',
     'EtgMultiplayerActiveUseLedgerCore.cs')
+$dtoMutations = @(
+    @('EtgMultiplayerRecoveryCompletion.cs','set { activeItemUseOrdinal = value; }','set { activeItemUseOrdinal++; }'),
+    @('EtgMultiplayerRecoveryCompletion.cs','journal.activeItemUseOrdinal = CaptureActiveItemOrdinalReservation();','activeEffectsState.activeItemUseOrdinal = CaptureActiveItemOrdinalReservation();'),
+    @('EtgMultiplayerRecoveryJournal.cs','journal.activeItemUseOrdinal = reader.ReadUInt32();','journal.activeItemUseOrdinal++;')
+)
+foreach ($case in $dtoMutations) {
+    $source = [IO.File]::ReadAllText((Join-Path $src "Session/$($case[0])"))
+    if (!$source.Contains($case[1]) -or ![ActiveLedgerAudit]::Check($source.Replace($case[1], $case[2]), $case[0], $true)) {
+        throw "Missed journal boundary mutation: $($case[2])"
+    }
+}
+# Collect the runtime projection from unmodified product source after the negative controls.
 $files = @(Get-ChildItem -LiteralPath $src -Filter '*.cs' -File -Recurse -Force)
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText($file.FullName)
@@ -148,7 +197,16 @@ namespace Dungeonator { internal class RoomHandler {} }
 namespace UnityEngine { internal class GameObject {} internal struct Vector2 {} }
 namespace EtgMultiplayer {
     internal class HealPlayerItem {}
-    internal class EtgMultiplayerPlugin { internal class PendingActiveUseBatch {} }
+    internal static class ClientJournalCodecPolicy { $([ActiveLedgerAudit]::ReserveMethod) }
+    internal class EtgMultiplayerPlugin {
+        internal class PendingActiveUseBatch {}
+        readonly EtgMultiplayerActiveEffectsState activeEffectsState;
+        readonly uint durable;
+        internal EtgMultiplayerPlugin(EtgMultiplayerActiveEffectsState state, uint saved) { activeEffectsState = state; durable = saved; }
+        uint DurableActiveItemOrdinal() { return durable; }
+        $([ActiveLedgerAudit]::CaptureMethod)
+        internal uint Capture() { return CaptureActiveItemOrdinalReservation(); }
+    }
     internal class EtgMultiplayerActiveEffectsState {
         $([ActiveLedgerAudit]::Facade -join [Environment]::NewLine)
     }
@@ -185,6 +243,12 @@ namespace EtgMultiplayer {
                 s.damageCreditDirtySlots == 0, "empty credit");
         }
         public static int Run() {
+            var saved = new EtgMultiplayerActiveEffectsState();
+            saved.activeUseLedger.RestoreOrdinal(100);
+            Check(new EtgMultiplayerPlugin(saved,132).Capture() == 228, "reserve at 32");
+            Check(new EtgMultiplayerPlugin(saved,133).Capture() == 133, "retain beyond 32");
+            saved.activeUseLedger.RestoreOrdinal(uint.MaxValue - 4);
+            Check(new EtgMultiplayerPlugin(saved,0).Capture() == uint.MaxValue, "reserve saturates");
             var a = new EtgMultiplayerActiveEffectsState();
             var b = new EtgMultiplayerActiveEffectsState();
             var c = a.activeUseLedger;
@@ -253,4 +317,4 @@ namespace EtgMultiplayer {
 "@
 Add-Type -TypeDefinition $projection -CompilerOptions '/langversion:5'
 $checks = [EtgMultiplayer.ActiveLedgerProbe]::Run()
-Write-Output "PASS #2655 src=$($files.Count) private=28 externalWrites=0 ref/out=0 mutableEscapes=0 negatives=7 C#5 checks=$checks"
+Write-Output "PASS #2655 src=$($files.Count) private=28 externalWrites=0 ref/out=0 mutableEscapes=0 negatives=7 journalNegatives=$($dtoMutations.Count) C#5 checks=$checks"

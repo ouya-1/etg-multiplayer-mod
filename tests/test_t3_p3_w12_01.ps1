@@ -166,7 +166,8 @@ public static string[] W12Run() {
 function Projection($revision) {
     $ns = (Unit "$traversal/EtgMultiplayerTeleportOverlapGhost.cs" $revision).Members[0]
     $core = $ns.Members[0]
-    $hostType = Plugin (Unit $hostFile $revision)
+    # The callback adapters and all former GhostCorpses fields now live on GhostForm.
+    $hostType = Plugin (Unit 'src/Gameplay/ItemsAndOther/Coop/EtgMultiplayerGhostForm.cs' $revision)
     $patches = Plugin (Unit "$traversal/EtgMultiplayerTeleportOverlapPatches.cs" $revision)
     $rules = Member (Unit "$traversal/EtgMultiplayerTeleportOverlapRules.cs" $revision).Members[0] 'TeleportOverlapRules'
     $old = [bool]$revision
@@ -210,7 +211,18 @@ function Projection($revision) {
         'default: throw new ArgumentOutOfRangeException(); } }'
         $driver; '} }'
     ) -join $lf
-    $fields = @($hostType.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] } | ForEach-Object { $_.ToString() })
+    # Compare every direct field of both original partials with the merged host, not a name whitelist.
+    $fieldOwners = @($hostType)
+    $corpse = Unit $hostFile $revision
+    if ($old) { $fieldOwners += Plugin $corpse }
+    else {
+        $presentation = Member $corpse.Members[0] 'GhostCorpsePresentation'
+        if ($corpse.Members[0].Members.Count -ne 1 -or $presentation.Modifiers.ToString() -cne 'internal static' -or
+            @($presentation.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] }).Count) {
+            throw 'GhostCorpsePresentation must remain a standalone, field-free service'
+        }
+    }
+    $fields = @($fieldOwners | ForEach-Object { $_.Members } | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] } | ForEach-Object { $_.ToString() })
     [pscustomobject]@{ Source=$source; Signatures=($signatures -join $lf); PluginFields=($fields -join $lf) }
 }
 function Compile($source,$space) {

@@ -65,7 +65,7 @@ $members = @(
     ResetMembers ($owner+'+GunSoulResetPlan') @('CapturePoofResetKey','MatchesPoofResetKey')
     '}'
     Member (ReadSource Blanks) 'private Peer FindPeerBySlot('
-    Member (ReadSource PlayerShotLease) 'private Peer PlayerShotPeer('
+    Member (ReadSource BigShotgun) 'private Peer PlayerShotPeer('
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
     Member $world 'private SendResult SendWrappedPoseForOrigin('

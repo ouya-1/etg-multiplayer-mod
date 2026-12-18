@@ -194,7 +194,20 @@ public static class Fixture {
     }
 }
 '@ | Set-Content -LiteralPath $fixture -Encoding utf8
-    & $csc /nologo /langversion:5 /warnaserror /target:exe "/out:$exe" $source $fixture
+    # Compile the real quarantine members, not the unrelated Spectre adapter now in the same partial.
+    Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+    $rootNode = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($source)).GetRoot()
+    $owner = @($rootNode.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($owner.Count -ne 1) { throw 'Missing or duplicate native placement owner' }
+    $names = 'quarantinedPlacements','InstallNativeEnemyPlacementHooks','QuarantinedEnemyRegisterPrefix','QuarantinedEnemyPlayerEnteredPrefix','ExiledPlacementOwner','QuarantinedPlacementPrefix','QuarantinedPlacementFinalizer'
+    $parts = foreach ($name in $names) {
+        $matches = @($owner[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ceq $name })
+        if ($matches.Count -ne 1) { throw "Missing or duplicate placement member: $name" }
+        $matches[0].ToString()
+    }
+    $projected = Join-Path $scratch 'NativePlacement.cs'
+    [IO.File]::WriteAllLines($projected,[string[]]@($rootNode.Usings.ToString(); 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {'; $parts; '}}'))
+    & $csc /nologo /langversion:5 /warnaserror /target:exe "/out:$exe" $projected $fixture
     if ($LASTEXITCODE -ne 0) { throw "Fixture compile failed ($LASTEXITCODE)" }
     & $exe
     if ($LASTEXITCODE -ne 0) { throw "Fixture failed ($LASTEXITCODE)" }

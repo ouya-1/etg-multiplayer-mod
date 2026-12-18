@@ -39,7 +39,12 @@ public static class W902Audit {
             Check(!(a!=null&&a.Left==n||arg!=null&&arg.RefKindKeyword.RawKind!=0||n.Parent is PostfixUnaryExpressionSyntax||
                 n.Parent is RefExpressionSyntax||n.Parent.IsKind(SyntaxKind.PreIncrementExpression)||n.Parent.IsKind(SyntaxKind.PreDecrementExpression)||n.Parent.IsKind(SyntaxKind.AddressOfExpression)),"outside write/ref/out: "+n.GetLocation().GetLineSpan());
             Check(name!=Starting,"outside starting read");
-            if(name==Persistent){readers.Add(Path.GetFileName(r.SyntaxTree.FilePath));continue;}
+            if(name==Persistent){
+                var method=id.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                var type=id.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+                if(method!=null&&type!=null) readers.Add(Path.GetFileName(r.SyntaxTree.FilePath)+":"+type.Identifier.ValueText+"."+method.Identifier.ValueText);
+                continue;
+            }
             var use=n.Parent as MemberAccessExpressionSyntax;Check(use!=null&&use.Expression==n,"owner escape");
             var caller=id.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
             var op=use.Name.Identifier.ValueText;
@@ -52,6 +57,7 @@ public static class W902Audit {
     }
     public static string Run(string src,out string report,out string gate){
         var files=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories);gate=null;string projection=null,cookie=null;int owners=0,raw=0,views=0;var readers=new List<string>();
+        bool onlineFlow=false;
         foreach(string path in files){
             var r=Parse(File.ReadAllText(path),path);Scan(r,readers);
             foreach(var f in r.DescendantNodes().OfType<FieldDeclarationSyntax>())foreach(var v in f.Declaration.Variables){
@@ -77,13 +83,30 @@ public static class W902Audit {
                 Check(prepare.Contains("||revival.sequence!=requestedSequence)){ClearGunSoulRecoveryRevival();revival=null;}")&&prepare.Contains("if(requestedSequence<=saved.personalSequence)returntrue;"),"sequence admission");
                 Check(prepare.Contains("revival=BeginGunSoulRecoveryRevival(player,manager.Dungeon.data,journalDeaths,journalFloor,sessionEpoch,requestedSequence,saved,requestedPosition);ProtectForRecovery();")&&prepare.Contains("RestoreCoopStatusLayer(player);ContinueGunSoulNativeReset(player,revival,selectedReset:false);RequireRecovery("),"journal capture/order");
             }
+            if(Path.GetFileName(path)=="EtgMultiplayerGunSoulWorld.cs"){
+                var plugin=r.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="EtgMultiplayerPlugin");
+                var port=plugin.Members.OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="GunSoulWorldRecoveryPort");
+                var binding=plugin.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="TickGunSoulOnlineRecovery");
+                var revive=port.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="RevivePlayer");
+                Check(Flat(binding.Body)=="{GunSoulWorldRecoveryFlow.TickOnline(newGunSoulWorldRecoveryPort(this));}","online flow forwarding");
+                Check(Flat(revive.Body).Contains("if(owner.gunSoulRecoveryRevival!=null&&owner.gunSoulRecoveryRevival.failed){owner.gunSoulWorldState.gunSoulOnlineRevivalFailed=true;returnfalse;}"),"online failed revival view");
+            }
+            if(Path.GetFileName(path)=="EtgMultiplayerGunSoulWorldRecovery.cs"){
+                var ns=((CompilationUnitSyntax)r).Members.OfType<NamespaceDeclarationSyntax>().Single(x=>x.Name.ToString()=="EtgMultiplayer");
+                var flow=ns.Members.OfType<ClassDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="GunSoulWorldRecoveryFlow");
+                var tick=flow.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="TickOnline");
+                Check(flow.Modifiers.ToString()=="internal static"&&
+                    tick.Body.Statements.Any(s=>Flat(s)=="if(ownResult!=null&&!port.RevivePlayer(player,ownResult))return;"),"online flow must stop on failed revival");
+                onlineFlow=true;
+            }
             if(Path.GetFileName(path)=="EtgMultiplayerGunSoulResetOwnershipCore.cs"){
                 var prep=Flat(r.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="PrepareGunSoulPlayer"));
                 Check(prep.Contains("if(plugin.IsClient){plugin.ClearGunSoulRecoveryRevival();plugin.BeginGunSoulRecoveryRevival(player,GameManager.Instance.Dungeon.data,plan.frame.deaths,plugin.myFloor,plugin.sessionEpoch,plan.frame.sequence);}plugin.ContinueGunSoulNativeReset(player,null,selectedReset:true);player.CurrentInputState="),"reset role/order");
             }
         }
         Check(owners==1&&raw==2&&views==1&&gate!=null&&projection!=null&&cookie!=null,"ownership count");
-        Check(readers.Contains("EtgMultiplayerGunSoulWorld.cs")&&readers.Contains("EtgMultiplayerGunSoulWorldRecovery.cs"),"outside views");
+        Check(readers.Contains("EtgMultiplayerGunSoulWorld.cs:EtgMultiplayerPlugin.GunSoulResetFallSpawn")&&
+            readers.Contains("EtgMultiplayerGunSoulWorld.cs:GunSoulWorldRecoveryPort.RevivePlayer")&&onlineFlow,"outside views");
         string[] bad={"p.gunSoulRecoveryRevival=x;","M(out startingGunSoulRecoveryRevival);","M(ref p.gunSoulRecoveryRevival);","var x=p.gunSoulRevivalGate;","var x=p.gunSoulRevivalGate.Starting;","p.gunSoulRevivalGate.RestoreStarting(x);"};
         foreach(string b in bad){bool caught=false;try{Scan(Parse("class Bad{void X(){"+b+"}}","negative"),new List<string>());}catch(Exception){caught=true;}Check(caught,b);}
         report="Roslyn src="+files.Length+" outside-direct-writes/ref/out=0 owners=1 fields=2 facade=1 gateGetters=2 negative="+bad.Length;return projection+"\n"+cookie;

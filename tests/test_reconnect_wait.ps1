@@ -289,7 +289,7 @@ $index = New-TestInputIndex -VirtualSource @(
 
 $fields = @(
     'PeerTimeout FloorLoadPeerTimeout MsgRoster rosterAnnouncements lastRosterRevision lastRosterEpoch'
-    'leavingSession sessionFloorFollow slotLabels Magic MaxPeers PacketSize MsgHeartbeat noticeClickBlockClock'
+    'leavingSession sessionFloorFollow slotLabels Magic MaxPeers PacketSize MsgHeartbeat namePresentation'
     'HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval'
     'heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs reconnectWait'
     'pendingRemoteLeave RecoveryPersistSeconds'
@@ -334,7 +334,7 @@ $ids = @(
     }
     "T:$type.LocalRecoveryVitalsCore"
     "T:$type.FloorWindowState"
-    "T:$type.NoticeClickBlockClockCore"
+    "P:$type.noticeClickBlockClock"
     if ($legacyLife) {
         "F:$type.coopLifeRevision"; "F:$type.coopLifeSendTimer"
     } else { "F:$type.coopLifeReplication"; "P:$type.localDownAnchor" }
@@ -374,7 +374,15 @@ $admission = New-TestProjection -Index $index -Prefix 'internal static class Ide
     'T:EtgMultiplayer.IdentityAnnouncementAdmission.IdentityAnnouncementSequenceCore'
     'M:EtgMultiplayer.IdentityAnnouncementAdmission.EnsureNamespace(EtgMultiplayer.IdentityAnnouncementAdmission.State,System.Guid,EtgMultiplayer.RosterAnnouncementLedgerCore)'
 )
-$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix ($terminalPhase.Code + [Environment]::NewLine + $admission.Code) -MemberIds @(
+# Project the two name-presentation members the host reads, not the Unity outlines or drawing paths.
+$nameState = New-TestProjection -Index $index -Prefix 'internal sealed class State {' -Suffix '}' -MemberIds @(
+    'F:EtgMultiplayer.PlayerNamePresentation.State.NoticeClock'
+)
+$nameView = New-TestProjection -Index $index -Prefix 'internal static class PlayerNamePresentation {' -Suffix ($nameState.Code + '}') -MemberIds @(
+    'F:EtgMultiplayer.PlayerNamePresentation.SlotLabels'
+    'T:EtgMultiplayer.PlayerNamePresentation.NoticeClickBlockClockCore'
+)
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix ((@($terminalPhase.Code, $admission.Code, $nameView.Code)) -join [Environment]::NewLine) -MemberIds @(
     'T:EtgMultiplayer.IdentityAnnouncementCursor'
     'T:EtgMultiplayer.ReconnectWait'
     'T:EtgMultiplayer.CoopRecoveryInteractionCore'

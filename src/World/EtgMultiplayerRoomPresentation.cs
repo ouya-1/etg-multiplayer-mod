@@ -4,10 +4,11 @@ using System.Reflection;
 using System.Text;
 using Dungeonator;
 using UnityEngine;
+using RoomPresentationPort = EtgMultiplayer.EtgMultiplayerPlugin.RoomPresentationPort;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class RoomPresentationFlow
     {
         // =====================================================================
         // 用户 2026-09-20「为什么四个冰面不一样」——Gorgun/Meduzi 房地面水层的四端一致性
@@ -81,7 +82,7 @@ namespace EtgMultiplayer
         // 每间房一条。缓存**同时**记住房对象：`RoomHandler` 是普通 C# 类
         // （`decompiled/Dungeonator/RoomHandler.cs:12` 无基类 ⇒ 没有 Unity 假 null），
         // 所以按"房实例相同"判命中，换层后即使新房恰好有相同 basePosition（key 相同）也不会命中旧条目。
-        private sealed class RoomWater
+        internal sealed class RoomWater
         {
             public RoomHandler room;
             public Component helper;      // MonoBehaviour：销毁后 Unity 的 == 判空会生效
@@ -120,122 +121,90 @@ namespace EtgMultiplayer
         private const float OccDiagBlackTarget = 0.7f;
         private const float OccDiagFullTarget = 0.99f;
         private const int OccDiagTopRooms = 6;
-        private readonly Dictionary<RoomHandler, int> occDiagRoomBlack = new Dictionary<RoomHandler, int>();
-        private readonly Dictionary<RoomHandler, int> occDiagRoomMapped = new Dictionary<RoomHandler, int>();
-        private readonly List<OccDiagRoomStat> occDiagRooms = new List<OccDiagRoomStat>();
 
-        private sealed class OccDiagRoomStat
+        internal sealed class OccDiagRoomStat
         {
             public RoomHandler room;
             public int black;
             public int mapped;
         }
 
-        private sealed class RoomPresentationState
-        {
-            internal readonly CameraZoom.Service zoom = new CameraZoom.Service();
-            internal float occDiagNextAt;
-            internal string occDiagLast = "";
-            internal int occDiagStable;
-            internal long occDiagScans;
 
-            internal readonly Dictionary<int, RoomWater> roomWaterHelpers = new Dictionary<int, RoomWater>();
-            internal float roomPresentationTimer;
-            internal float roomPresentationLogAt;
-            internal long roomPresentationScans;
-            internal long roomPresentationApplies;
-            internal long roomPresentationFailures;
-            internal long roomPresentationSuppressed;
-            internal bool roomPresentationMissingLogged;
-        }
-
-        private readonly RoomPresentationState roomPresentationState = new RoomPresentationState();
-
-        // Native camera owners keep their existing constants and entry points.
-        private const int ZoomLeaseBossIntro = 1 << 0;
-        private const int ZoomLeaseBossCombat = 1 << 1;
-        private const int ZoomLeaseBossDeath = 1 << 2;
-        private const int ZoomLeasePastScene = 1 << 3;
-        private const int ZoomLeaseRatMech = 1 << 4;
-        private const int ZoomLeaseMinigame = 1 << 5;
-        private int activeZoomLeases { get { return roomPresentationState.zoom.ActiveLeases; } }
-
-        private int SpecialCameraZoomContextMask(GameManager gm)
+        internal static int SpecialCameraZoomContextMask(RoomPresentationPort p, GameManager gm)
         {
             int mask = 0;
             if (gm == null) return 1 << 0;
             if (gm.IsLoadingLevel) mask |= 1 << 1;
             if (gm.IsPaused) mask |= 1 << 2;
             if (GameManager.IsBossIntro) mask |= 1 << 3;
-            if (activeZoomLeases != 0) mask |= 1 << 4;
-            if (clientBossIntro) mask |= 1 << 5;
-            if (bossDeathView != null) mask |= 1 << 6;
-            if (pastSceneActive) mask |= 1 << 7;
-            if (minigameAuthority.IsActive) mask |= 1 << 8;
-            if (IsParallelPunchoutActive()) mask |= 1 << 9;
-            if (clientMechCameraApplied) mask |= 1 << 10;
-            if (bossCombatViewLeaseApplied) mask |= 1 << 11;
+            if (p.State.zoom.ActiveLeases != 0) mask |= 1 << 4;
+            if (p.ClientBossIntro) mask |= 1 << 5;
+            if (p.HasBossDeath) mask |= 1 << 6;
+            if (p.PastSceneActive) mask |= 1 << 7;
+            if (p.MinigameActive) mask |= 1 << 8;
+            if (p.PunchoutActive) mask |= 1 << 9;
+            if (p.ClientMechCameraApplied) mask |= 1 << 10;
+            if (p.BossCombatViewLeaseApplied) mask |= 1 << 11;
             PlayerController player = gm.PrimaryPlayer;
             if (player != null && player.CurrentRoom != null && player.CurrentRoom.area != null
                 && player.CurrentRoom.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS)
                 mask |= 1 << 12;
-            if (bossChildrenRetirements != null && bossChildrenRetirements.Count > 0)
+            if (p.HasBossChildrenRetirements)
                 mask |= 1 << 13;
             return mask;
         }
 
-        private bool IsSpecialCameraZoomContextActive(GameManager gm)
+        internal static bool IsSpecialCameraZoomContextActive(RoomPresentationPort p, GameManager gm)
         {
-            return SpecialCameraZoomContextMask(gm) != 0;
+            return SpecialCameraZoomContextMask(p, gm) != 0;
         }
 
-        private void TickCameraZoomBaseline()
+        internal static void TickCameraZoomBaseline(RoomPresentationPort p)
         {
             GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
             if (gm == null || gm.MainCameraController == null) return;
             CameraController cam = gm.MainCameraController;
-            roomPresentationState.zoom.ObserveCamera(cam);
-            roomPresentationState.zoom.SampleBaseline(cam, IsSpecialCameraZoomContextActive(gm));
+            p.State.zoom.ObserveCamera(cam);
+            p.State.zoom.SampleBaseline(cam, IsSpecialCameraZoomContextActive(p, gm));
         }
 
-        private float NormalizeHostZoom(float rawZoom)
+        internal static float NormalizeHostZoom(RoomPresentationPort p, float rawZoom)
         {
-            return roomPresentationState.zoom.NormalizeHostZoom(rawZoom);
+            return p.State.zoom.NormalizeHostZoom(rawZoom);
         }
 
-        private float LocalZoomBaselineTarget()
+        internal static float LocalZoomBaselineTarget(RoomPresentationPort p)
         {
-            return roomPresentationState.zoom.LocalZoomBaselineTarget();
+            return p.State.zoom.LocalZoomBaselineTarget();
         }
 
-        private void AcquireZoomLease(int leaseBit, CameraController cam)
+        internal static void AcquireZoomLease(RoomPresentationPort p, int leaseBit, CameraController cam)
         {
-            roomPresentationState.zoom.Acquire(leaseBit, cam);
+            p.State.zoom.Acquire(leaseBit, cam);
         }
 
-        private float ApplyZoomLeaseRelative(int leaseBit, CameraController cam, float ratioTarget, float ratioCurrent,
+        internal static float ApplyZoomLeaseRelative(RoomPresentationPort p, int leaseBit, CameraController cam, float ratioTarget, float ratioCurrent,
             bool applyCurrent, bool immediate)
         {
-            return roomPresentationState.zoom.Apply(leaseBit, cam, ratioTarget, ratioCurrent, applyCurrent, immediate);
+            return p.State.zoom.Apply(leaseBit, cam, ratioTarget, ratioCurrent, applyCurrent, immediate);
         }
 
-        private void ReleaseZoomLease(int leaseBit, CameraController cam, bool immediate, bool yieldedToOtherOwner)
+        internal static void ReleaseZoomLease(RoomPresentationPort p, int leaseBit, CameraController cam, bool immediate, bool yieldedToOtherOwner)
         {
-            roomPresentationState.zoom.Release(leaseBit, cam, immediate, yieldedToOtherOwner);
+            p.State.zoom.Release(leaseBit, cam, immediate, yieldedToOtherOwner);
         }
 
-        private void ResetCameraZoomLeases()
+        internal static void ResetCameraZoomLeases(RoomPresentationPort p)
         {
-            if (clientMechCameraApplied) ReleaseClientMechCamera();
-            if (bossCombatViewLeaseApplied)
-                ReleaseBossCombatViewLease(GameManager.HasInstance ? GameManager.Instance : null, false);
-            roomPresentationState.zoom.RestoreAndClearLeases();
-            bossRoomViewLease.ResetCombatView();
-            ratMechCameraLease.Reset();
-            roomPresentationState.zoom.FinishReset();
+            if (p.ClientMechCameraApplied) p.ReleaseMechCamera();
+            if (p.BossCombatViewLeaseApplied)
+                p.ReleaseCombatView();
+            p.State.zoom.RestoreAndClearLeases();
+            p.ResetCombatView();
+            p.ResetMechLease();
+            p.State.zoom.FinishReset();
         }
 
-        private readonly HashSet<string> roomEventsLogged = new HashSet<string>();
 
         private static Type ResolveNativeWaterHelperType()
         {
@@ -270,12 +239,12 @@ namespace EtgMultiplayer
             catch (Exception) { return null; }
         }
 
-        private void TickRoomPresentation(float dt)
+        internal static void TickRoomPresentation(RoomPresentationPort p, float dt)
         {
-            if (!sessionStarted) return;
-            roomPresentationState.roomPresentationTimer -= dt;
-            if (roomPresentationState.roomPresentationTimer > 0f) return;
-            roomPresentationState.roomPresentationTimer = RoomPresentationInterval;
+            if (!p.SessionStarted) return;
+            p.State.roomPresentationTimer -= dt;
+            if (p.State.roomPresentationTimer > 0f) return;
+            p.State.roomPresentationTimer = RoomPresentationInterval;
             GameManager gm = GameManager.Instance;
             // `GameManager.Options` 是**静态**属性，不是实例成员：与
             // `EtgMultiplayerEnemyStatus.cs:604` 一样按类型名读。
@@ -286,25 +255,25 @@ namespace EtgMultiplayer
             bool bossRoom = room.area.PrototypeRoomCategory == PrototypeDungeonRoom.RoomCategory.BOSS;
             // 只扫 boss 房（地板水只在那里；普通房间不付扫描代价），但**日志任何房间都有**
             // —— "某端一行都没有"是不可判形态，这一条就是为它加的。
-            RoomWater entry = bossRoom ? ResolveRoomWater(room) : null;
+            RoomWater entry = bossRoom ? ResolveRoomWater(p, room) : null;
             bool reflections = GameManager.Options.RealtimeReflections;
             bool applied = entry != null && entry.helper != null
-                ? ReassertRoomWaterPresentation(entry, reflections) : false;
+                ? ReassertRoomWaterPresentation(p, entry, reflections) : false;
             if (roomDiagEnabled)
             {
-                LogRoomPresentation(room, bossRoom, reflections, entry, applied);
-                TickOcclusionDiagnostic(room);
+                LogRoomPresentation(p, room, bossRoom, reflections, entry, applied);
+                TickOcclusionDiagnostic(p, room);
             }
         }
 
         // ETGM-DEBUG-BLACK：每 2 s 全量扫描本端 Dungeon.data，只记录、不写回。
-        private void TickOcclusionDiagnostic(RoomHandler ownRoom)
+        internal static void TickOcclusionDiagnostic(RoomPresentationPort p, RoomHandler ownRoom)
         {
             try
             {
                 float now = Time.unscaledTime;
-                if (now < roomPresentationState.occDiagNextAt) return;
-                roomPresentationState.occDiagNextAt = now + OccDiagInterval;
+                if (now < p.State.occDiagNextAt) return;
+                p.State.occDiagNextAt = now + OccDiagInterval;
 
                 GameManager gm = GameManager.Instance;
                 Dungeon dungeon = gm != null ? gm.Dungeon : null;
@@ -315,14 +284,14 @@ namespace EtgMultiplayer
                 // 不把"读不到"折成"不是 FOYER"再继续算。
                 bool isFoyer = gm.CurrentLevelOverrideState == GameManager.LevelOverrideState.FOYER;
 
-                roomPresentationState.occDiagScans++;
+                p.State.occDiagScans++;
                 int scanned = 0;
                 int mapped = 0;
                 int black = 0;
                 int full = 0;
                 int dim = 0;
-                occDiagRoomBlack.Clear();
-                occDiagRoomMapped.Clear();
+                p.State.occDiagRoomBlack.Clear();
+                p.State.occDiagRoomMapped.Clear();
                 int width = data.Width;
                 int height = data.Height;
                 for (int x = 0; x < width; x++)
@@ -345,8 +314,8 @@ namespace EtgMultiplayer
                         if (room != null)
                         {
                             int c;
-                            if (!occDiagRoomMapped.TryGetValue(room, out c)) c = 0;
-                            occDiagRoomMapped[room] = c + 1;
+                            if (!p.State.occDiagRoomMapped.TryGetValue(room, out c)) c = 0;
+                            p.State.occDiagRoomMapped[room] = c + 1;
                         }
                         if (target < OccDiagBlackTarget) continue;
                         black++;
@@ -355,13 +324,13 @@ namespace EtgMultiplayer
                         if (room != null)
                         {
                             int c;
-                            if (!occDiagRoomBlack.TryGetValue(room, out c)) c = 0;
-                            occDiagRoomBlack[room] = c + 1;
+                            if (!p.State.occDiagRoomBlack.TryGetValue(room, out c)) c = 0;
+                            p.State.occDiagRoomBlack[room] = c + 1;
                         }
                     }
                 }
-                RoomHandler footRoom = ResolveOccDiagFootRoom(data, local);
-                EmitOccDiagLine(ownRoom, footRoom, scanned, mapped, black, full, dim);
+                RoomHandler footRoom = p.FootRoom(data, local);
+                EmitOccDiagLine(p, ownRoom, footRoom, scanned, mapped, black, full, dim);
             }
             catch (Exception) { }
         }
@@ -425,43 +394,26 @@ namespace EtgMultiplayer
         // footRoom = 本机 PrimaryPlayer 所在格的 parentRoom（本轮计划口径）。用现有脚点
         // 采样：碰撞体像素四角 → 中心像素 → 本格；中心格没有 parentRoom（门框/出口格
         // 等）时退回 ResolveFootprintRoom 的"四角同房"语义，而不是猜一个房。
-        private RoomHandler ResolveOccDiagFootRoom(DungeonData data, PlayerController local)
-        {
-            try
-            {
-                RoomFootprint footprint = SampleRoomFootprint(local);
-                if (!footprint.Present) return null;
-                int cx = (footprint.MinX + footprint.MaxX) / 2;
-                int cy = (footprint.MinY + footprint.MaxY) / 2;
-                CellData cell = FootprintCell(data, cx, cy);
-                if (cell != null && cell.parentRoom != null) return cell.parentRoom;
-                return ResolveFootprintRoom(footprint, null);
-            }
-            catch (Exception)
-            {
-                return null;
-            }
-        }
 
-        private void EmitOccDiagLine(RoomHandler ownRoom, RoomHandler footRoom,
+        internal static void EmitOccDiagLine(RoomPresentationPort p, RoomHandler ownRoom, RoomHandler footRoom,
             int scanned, int mapped, int blackCount, int full, int dim)
         {
-            occDiagRooms.Clear();
-            foreach (KeyValuePair<RoomHandler, int> kv in occDiagRoomMapped)
+            p.State.occDiagRooms.Clear();
+            foreach (KeyValuePair<RoomHandler, int> kv in p.State.occDiagRoomMapped)
             {
                 OccDiagRoomStat stat = new OccDiagRoomStat();
                 stat.room = kv.Key;
                 stat.mapped = kv.Value;
-                stat.black = OccDiagRoomCount(occDiagRoomBlack, kv.Key);
-                occDiagRooms.Add(stat);
+                stat.black = OccDiagRoomCount(p.State.occDiagRoomBlack, kv.Key);
+                p.State.occDiagRooms.Add(stat);
             }
-            occDiagRooms.Sort(CompareOccDiagRooms);
+            p.State.occDiagRooms.Sort(CompareOccDiagRooms);
             StringBuilder top = new StringBuilder();
             bool footListed = false;
             bool ownListed = false;
-            for (int i = 0; i < occDiagRooms.Count && i < OccDiagTopRooms; i++)
+            for (int i = 0; i < p.State.occDiagRooms.Count && i < OccDiagTopRooms; i++)
             {
-                OccDiagRoomStat stat = occDiagRooms[i];
+                OccDiagRoomStat stat = p.State.occDiagRooms[i];
                 AppendOccDiagRoom(top, stat.room, stat.black, stat.mapped);
                 if (stat.room == footRoom) footListed = true;
                 if (stat.room == ownRoom) ownListed = true;
@@ -470,44 +422,44 @@ namespace EtgMultiplayer
             if (footRoom != null && !footListed)
             {
                 AppendOccDiagRoom(top, footRoom,
-                    OccDiagRoomCount(occDiagRoomBlack, footRoom),
-                    OccDiagRoomCount(occDiagRoomMapped, footRoom));
+                    OccDiagRoomCount(p.State.occDiagRoomBlack, footRoom),
+                    OccDiagRoomCount(p.State.occDiagRoomMapped, footRoom));
             }
             if (ownRoom != null && ownRoom != footRoom && !ownListed)
             {
                 AppendOccDiagRoom(top, ownRoom,
-                    OccDiagRoomCount(occDiagRoomBlack, ownRoom),
-                    OccDiagRoomCount(occDiagRoomMapped, ownRoom));
+                    OccDiagRoomCount(p.State.occDiagRoomBlack, ownRoom),
+                    OccDiagRoomCount(p.State.occDiagRoomMapped, ownRoom));
             }
             string worstName = "-";
             int worstBlack = 0;
-            if (occDiagRooms.Count > 0 && occDiagRooms[0].black > 0)
+            if (p.State.occDiagRooms.Count > 0 && p.State.occDiagRooms[0].black > 0)
             {
-                worstName = SafeRoomName(occDiagRooms[0].room);
-                worstBlack = occDiagRooms[0].black;
+                worstName = RoomPresentationPort.RoomName(p.State.occDiagRooms[0].room);
+                worstBlack = p.State.occDiagRooms[0].black;
             }
-            string line = "tag=- src=" + Side()
-                + " scans=" + roomPresentationState.occDiagScans
+            string line = "tag=- src=" + p.Side
+                + " scans=" + p.State.occDiagScans
                 + " cells=" + scanned
                 + " black=" + blackCount + "/" + mapped
                 + " full=" + full
                 + " dim=" + dim
-                + " rooms=" + occDiagRooms.Count
+                + " rooms=" + p.State.occDiagRooms.Count
                 + " worst=" + worstName + "x" + worstBlack
-                + " ownRoom=" + SafeRoomName(ownRoom)
+                + " ownRoom=" + RoomPresentationPort.RoomName(ownRoom)
                 + " ownVis=" + OccDiagVisibility(ownRoom)
-                + " footRoom=" + SafeRoomName(footRoom)
+                + " footRoom=" + RoomPresentationPort.RoomName(footRoom)
                 + " footVis=" + OccDiagVisibility(footRoom)
                 + " top=[" + top.ToString() + "]";
-            if (line == roomPresentationState.occDiagLast) roomPresentationState.occDiagStable++;
-            else { roomPresentationState.occDiagStable = 0; roomPresentationState.occDiagLast = line; }
-            LogBoth("[occ-diag] " + line + " stable=" + roomPresentationState.occDiagStable);
+            if (line == p.State.occDiagLast) p.State.occDiagStable++;
+            else { p.State.occDiagStable = 0; p.State.occDiagLast = line; }
+            p.Log("[occ-diag] " + line + " stable=" + p.State.occDiagStable);
         }
 
         private static void AppendOccDiagRoom(StringBuilder top, RoomHandler room, int black, int mapped)
         {
             if (top.Length > 0) top.Append(',');
-            top.Append(SafeRoomName(room)).Append(':').Append(black).Append('/').Append(mapped)
+            top.Append(RoomPresentationPort.RoomName(room)).Append(':').Append(black).Append('/').Append(mapped)
                 .Append('@').Append(OccDiagVisibility(room));
         }
 
@@ -541,31 +493,31 @@ namespace EtgMultiplayer
         //   ② actorChildren：活跃敌人（含 mod 复制体）的子物体 —— `Start()` 没跑过的实例只能在这一路
         //      命中（第 12 轮 B/C/D 命中的就是这一路）。
         // 实际用哪一路由 `found=` 字段报告。
-        private RoomWater ResolveRoomWater(RoomHandler room)
+        internal static RoomWater ResolveRoomWater(RoomPresentationPort p, RoomHandler room)
         {
             if (NativeWaterHelperType == null || NativeWaterToggle == null)
             {
-                if (!roomPresentationState.roomPresentationMissingLogged)
+                if (!p.State.roomPresentationMissingLogged)
                 {
-                    roomPresentationState.roomPresentationMissingLogged = true;
-                    LogBoth("[room-pres] this build has no MeduziWaterHelper"
+                    p.State.roomPresentationMissingLogged = true;
+                    p.Log("[room-pres] this build has no MeduziWaterHelper"
                         + " (type=" + (NativeWaterHelperType == null ? "missing" : "ok")
                         + " toggle=" + (NativeWaterToggle == null ? "missing" : "ok")
                         + "): room water keeps native behaviour.");
                 }
                 return null;
             }
-            int key = NetworkRoomKey(room.area.basePosition);
+            int key = RoomPresentationPort.RoomKey(room.area.basePosition);
             RoomWater cached;
-            if (roomPresentationState.roomWaterHelpers.TryGetValue(key, out cached) && cached != null && cached.room == room)
+            if (p.State.roomWaterHelpers.TryGetValue(key, out cached) && cached != null && cached.room == room)
             {
                 if (cached.helper != null) return cached;
                 // 这间房扫过、当前没有 helper：冷却期内不重扫（晚生成的 Boss 由冷却到期的
                 // 那一次重扫补上）。冷却 10s ⇒ 找不到 helper 的 boss 房也只有 0.1 次/秒扫描。
                 if (cached.scanned && Time.unscaledTime < cached.nextScanAt) return cached;
             }
-            if (roomPresentationState.roomWaterHelpers.Count > 16) roomPresentationState.roomWaterHelpers.Clear();
-            roomPresentationState.roomPresentationScans++;
+            if (p.State.roomWaterHelpers.Count > 16) p.State.roomWaterHelpers.Clear();
+            p.State.roomPresentationScans++;
             RoomWater entry = cached != null && cached.room == room ? cached : new RoomWater();
             entry.room = room;
             entry.helper = null;
@@ -577,11 +529,11 @@ namespace EtgMultiplayer
             entry.helper = ScanForWaterHelper(room, entry);
             entry.scanned = true;
             entry.nextScanAt = Time.unscaledTime + RoomPresentationRescanInterval;
-            roomPresentationState.roomWaterHelpers[key] = entry;
+            p.State.roomWaterHelpers[key] = entry;
             return entry;
         }
 
-        private Component ScanForWaterHelper(RoomHandler room, RoomWater entry)
+        private static Component ScanForWaterHelper(RoomHandler room, RoomWater entry)
         {
             try
             {
@@ -625,24 +577,24 @@ namespace EtgMultiplayer
         // 幂等门不信 `m_cachedReflectionsEnabled`：原生 `ToggleToState` 不维护它（只有
         // `Start`/`Update` 维护），第 12 轮实测它恒为 0 ⇒ 旧判据永不满足、每 0.5s 重写一次。
         // 现在用本端自己的 `appliedRefl` 记忆 + quad 存活。
-        private bool ReassertRoomWaterPresentation(RoomWater entry, bool reflections)
+        internal static bool ReassertRoomWaterPresentation(RoomPresentationPort p, RoomWater entry, bool reflections)
         {
             Component helper = entry.helper;
-            AdoptRoomForHelper(entry);
+            AdoptRoomForHelper(p, entry);
             if (entry.applied && entry.appliedRefl == reflections && QuadAlive(helper)) return false;
             try
             {
                 NativeWaterToggle.Invoke(helper, new object[] { reflections });
                 entry.applied = true;
                 entry.appliedRefl = reflections;
-                roomPresentationState.roomPresentationApplies++;
+                p.State.roomPresentationApplies++;
                 return true;
             }
             catch (Exception e)
             {
                 entry.applied = false;
-                roomPresentationState.roomPresentationFailures++;
-                LogBoth("[room-pres] re-assert failed: " + e.GetType().Name + ": " + e.Message);
+                p.State.roomPresentationFailures++;
+                p.Log("[room-pres] re-assert failed: " + e.GetType().Name + ": " + e.Message);
                 return false;
             }
         }
@@ -652,7 +604,7 @@ namespace EtgMultiplayer
         //   ① 该 helper 所属 AIActor 的 ParentRoom（= `MeduziWaterHelper.cs:16-17` 的做法）；
         //   ② helper 的父物体上的 AIActor 的 ParentRoom；
         //   ③ 最后才按位置反查（第 12 轮位置兜底给出过错房间，所以它必须在日志里可见：`roomFrom=`）。
-        private void AdoptRoomForHelper(RoomWater entry)
+        internal static void AdoptRoomForHelper(RoomPresentationPort p, RoomWater entry)
         {
             if (NativeWaterRoomField == null) return;
             RoomHandler current = ReadWaterField(NativeWaterRoomField, entry.helper) as RoomHandler;
@@ -692,7 +644,7 @@ namespace EtgMultiplayer
                 if (resolved != null)
                 {
                     NativeWaterRoomField.SetValue(entry.helper, resolved);
-                    LogBoth("[room-pres] helper had no room (its Start did not run): adopted "
+                    p.Log("[room-pres] helper had no room (its Start did not run): adopted "
                         + resolved.GetRoomName() + " via " + how);
                 }
             }
@@ -700,12 +652,12 @@ namespace EtgMultiplayer
             entry.roomFrom = how;
         }
 
-        private void LogRoomPresentation(RoomHandler room, bool bossRoom, bool reflections,
+        internal static void LogRoomPresentation(RoomPresentationPort p, RoomHandler room, bool bossRoom, bool reflections,
             RoomWater entry, bool applied)
         {
             string roomName = room.GetRoomName();
             if (roomName == null) roomName = "-";
-            if (roomEventsLogged.Add(roomName) && room.area.runtimePrototypeData != null)
+            if (p.State.roomEventsLogged.Add(roomName) && room.area.runtimePrototypeData != null)
             {
                 // 一房一行，**不依赖 helper**：房间自己的事件表（`RuntimePrototypeRoomData.roomEvents`）。
                 List<RoomEventDefinition> events = room.area.runtimePrototypeData.roomEvents;
@@ -719,37 +671,37 @@ namespace EtgMultiplayer
                         list.Append(events[i].condition).Append('>').Append(events[i].action);
                     }
                 }
-                LogBoth("[room-events] tag=" + PresentationTag() + " src=" + Side()
+                p.Log("[room-events] tag=" + p.PresentationTag + " src=" + p.Side
                     + " room=" + roomName + " cat=" + room.area.PrototypeRoomCategory
                     + " events=[" + (list.Length > 0 ? list.ToString() : "none") + "]");
             }
             float now = Time.unscaledTime;
             float interval = bossRoom ? RoomPresentationBossLogInterval : RoomPresentationQuietLogInterval;
-            if (now - roomPresentationState.roomPresentationLogAt < interval)
+            if (now - p.State.roomPresentationLogAt < interval)
             {
-                roomPresentationState.roomPresentationSuppressed++;
+                p.State.roomPresentationSuppressed++;
                 return;
             }
-            roomPresentationState.roomPresentationLogAt = now;
+            p.State.roomPresentationLogAt = now;
             Component helper = entry != null ? entry.helper : null;
             GameManager gm = GameManager.Instance;
             Dungeon dungeon = gm != null ? gm.Dungeon : null;
             Pixelator pixelator = Pixelator.Instance;
-            LogBoth("[room-pres] tag=" + PresentationTag() + " src=" + Side() + " room=" + roomName
+            p.Log("[room-pres] tag=" + p.PresentationTag + " src=" + p.Side + " room=" + roomName
                 + " cat=" + room.area.PrototypeRoomCategory + " boss=" + (bossRoom ? 1 : 0)
                 + " helper=" + (helper != null ? 1 : 0)
                 + " refl=" + (reflections ? 1 : 0)
                 + " caustic=" + (helper != null ? FormatColor(Caustic(helper)) : "none")
                 + " quad=" + (helper != null ? QuadLabel(helper) : "-")
-                + " fail=" + roomPresentationState.roomPresentationFailures
+                + " fail=" + p.State.roomPresentationFailures
                 + " | found=" + (entry != null ? entry.found : "no-scan")
                 + " reason=" + Reason(bossRoom, entry, helper)
                 + " roomFrom=" + (entry != null ? entry.roomFrom : "-")
                 + " cached=" + (helper != null ? CachedLabel(helper) : "-")
                 + " appliedRefl=" + (entry != null && entry.applied ? (entry.appliedRefl ? "1" : "0") : "-")
                 + " appliedNow=" + (applied ? 1 : 0)
-                + " applies=" + roomPresentationState.roomPresentationApplies
-                + " scans=" + roomPresentationState.roomPresentationScans
+                + " applies=" + p.State.roomPresentationApplies
+                + " scans=" + p.State.roomPresentationScans
                 + " | dark=" + (room.IsDarkAndTerrifying ? 1 : 0)
                 + " ambient=" + RenderSettings.ambientIntensity.ToString("0.00")
                 + " playerLight=" + (dungeon != null && dungeon.PlayerIsLight ? 1 : 0)
@@ -757,8 +709,8 @@ namespace EtgMultiplayer
                 + "/" + (dungeon != null ? dungeon.PlayerLightIntensity.ToString("0.0") : "-")
                 + " pointLightMult=" + (pixelator != null ? pixelator.pointLightMultiplier.ToString("0.00") : "-")
                 + " vis=" + room.visibility
-                + (roomPresentationState.roomPresentationSuppressed > 0 ? " (+" + roomPresentationState.roomPresentationSuppressed + " suppressed)" : ""));
-            roomPresentationState.roomPresentationSuppressed = 0;
+                + (p.State.roomPresentationSuppressed > 0 ? " (+" + p.State.roomPresentationSuppressed + " suppressed)" : ""));
+            p.State.roomPresentationSuppressed = 0;
         }
 
         private static string Reason(bool bossRoom, RoomWater entry, Component helper)
@@ -770,17 +722,7 @@ namespace EtgMultiplayer
             return "ok";
         }
 
-        private string Side()
-        {
-            return IsClient ? "client" : "host";
-        }
-
-        private string PresentationTag()
-        {
-            return tag != null && tag.Length > 0 ? tag : "-";
-        }
-
-        private string CachedLabel(Component helper)
+        private static string CachedLabel(Component helper)
         {
             object raw = ReadWaterField(NativeWaterCachedField, helper);
             if (!(raw is bool)) return "?";
@@ -788,13 +730,13 @@ namespace EtgMultiplayer
         }
 
         // 四边形既给出"在不在"，也给出它处在哪一档（原生 `:46` vs `:52` 就是靠层名区分的）。
-        private bool QuadAlive(Component helper)
+        private static bool QuadAlive(Component helper)
         {
             Component quad = ReadWaterField(NativeWaterQuadField, helper) as Component;
             return quad != null && quad.gameObject != null;
         }
 
-        private string QuadLabel(Component helper)
+        private static string QuadLabel(Component helper)
         {
             Component quad = ReadWaterField(NativeWaterQuadField, helper) as Component;
             if (quad == null || quad.gameObject == null) return "none";
@@ -804,7 +746,7 @@ namespace EtgMultiplayer
             return layer;
         }
 
-        private Color Caustic(Component helper)
+        private static Color Caustic(Component helper)
         {
             Material material = ReadWaterField(NativeWaterMaterialField, helper) as Material;
             if (material == null) return Color.black;

@@ -10,11 +10,36 @@ function Source([string]$unit) {
     if ($hits.Count -ne 1) { throw "Expected one source for $unit, found $($hits.Count)" }
     [IO.File]::ReadAllText($hits[0].FullName)
 }
-function Method([string]$text,[string]$name) {
-    $escaped = [regex]::Escape($name)
-    $m = [regex]::Matches($text, "(?ms)^        (?:public|private|internal) [^\r\n{]*?\b$escaped\([^{]*\{.*?^        }")
-    if ($m.Count -ne 1) { throw "Expected one production method: $name" }
-    $m[0].Value
+# Resolve exact owners and direct members, including the port's one-line forwarders.
+function OwnerSlice([string]$text,[string]$owner,[string[]]$names,[switch]$AsType) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text).GetRoot()
+    $ns = @($tree.Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' })
+    if ($ns.Count -ne 1) { throw "Expected one EtgMultiplayer namespace for $owner" }
+    $type = $ns[0]
+    foreach ($part in $owner.Split('.')) {
+        $found = @($type.Members | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $part
+        })
+        if ($found.Count -ne 1) { throw "Expected one production owner: $owner" }
+        $type = $found[0]
+    }
+    $keep = [Activator]::CreateInstance($type.Members.GetType())
+    foreach ($name in $names) {
+        $found = @($type.Members | Where-Object {
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $AsType -and $name -cin $_.Declaration.Variables.Identifier.ValueText
+            } elseif ($AsType -or $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]) {
+                $_.Identifier.ValueText -ceq $name
+            }
+        })
+        if ($found.Count -ne 1) { throw "Expected one production member: $owner.$name" }
+        $keep = $keep.Add($found[0])
+    }
+    if ($AsType) { return $type.WithMembers($keep).ToString() }
+    ($keep | ForEach-Object ToString) -join [Environment]::NewLine
+}
+function Method([string]$text,[string]$name,[string]$owner = 'EtgMultiplayerPlugin') {
+    OwnerSlice $text $owner @($name)
 }
 function Contract([string]$text,[string]$pattern,[string]$reason) {
     if ($text -notmatch $pattern) { throw "Production route missing: $reason" }
@@ -24,7 +49,12 @@ $companion = Source Companions
 $childAnim = Source EnemyChildAnimation
 $childPose = Source EnemyChildPose
 $targets = Source PlayerProjectileTargets
-$currency = (Source Currency) + (Source CurrencyClaims) + (Source CurrencyWorldView)
+$gunPose = Source EnemyGunPose
+$coinHost = Source PickupState
+$coinModel = Source Currency
+$coinClaims = Source CurrencyClaims
+$worldView = Source CurrencyWorldView
+$currency = $coinModel + $coinClaims + $worldView
 $pickups = Source Pedestal
 $keyPickup = Source Pickups
 $targetScopes = Source BulletClearTargetScopes
@@ -34,9 +64,9 @@ Contract $companion '\bIsReplicaLoopSectionStartValid\(' 'companion validates Lo
 if ([regex]::Matches($childAnim, '\bShouldCorrectShortChildLoop\(').Count -lt 2) {
     throw 'Production route missing: companion child-animation caller using short-loop policy'
 }
-$dynamite = Method $childPose ApplyEnemyChildPose
+$dynamite = Method $childPose ApplyEnemyChildPose EnemyChildPosePlayback
 Contract $dynamite '(?s)EnemyChildPoseWire\.FlagEnabled.*?PrepareEnemyChildReplicaAnimator\(.*?animator\.enabled\s*=\s*\w+\s*;' 'disable unsafe Dynamite playback before enable'
-$eyes = Method $childAnim ApplyEnemyChildAnimation
+$eyes = Method $childAnim ApplyEnemyChildAnimation EnemyChildAnimation
 Contract $eyes '(?s)PrepareEnemyChildReplicaAnimator\(.*?SetActive\(' 'disable unsafe eyes playback before activation'
 Contract $dynamite 'bool resuming\s*=\s*EnemyChildAnimation\.ShouldResumeShortChildLoop\(' 'Dynamite uses the shared correction owner'
 foreach ($route in $dynamite.Replace('EnemyChildAnimation.',''),$eyes) {
@@ -60,14 +90,21 @@ Contract $rejectPickup '(?s)entry\.pendingClaim\s*=\s*false;.*?entry\.chimeClaim
 if ($rejectPickup -match '\bpedestalChimeClaim\b') { throw 'Rejection erased pedestal retry provenance' }
 Contract (Method $keyPickup HandlePickupRemove) '(?s)pedestalVariant.*?pedestalChimeClaim' 'matching pedestal winner preserves independent token'
 Contract (Method $keyPickup FinishClientPickupOutcome) '(?s)firstCompletion\s*&&\s*granted\s*&&\s*playGroundKeyChime\s*&&\s*IsCurrentSharedKeyChimeClaim' 'shared key still requires current token and first success'
-Contract (Method $currency GrantPersonalCoinReturn) '(?s)ownerSlot\s*==\s*0.*?Currency\s*\+=\s*amount.*?TryPlayCoinAudio\(\s*CoinPickupEventName\([^\r\n]*(?:PickupObjectId|pickupObjectId)[^\r\n]*\)' 'host personal return sound follows credit'
-Contract (Method $currency HandleCoinPersonalCredit) '(?s)TryClaimCredit\(.*?TryPlayCoinAudio\(PersonalCoinPickupEventName\(' 'dedup credit owns personal sound on client'
+Contract (Method $coinClaims GrantPersonalCoinReturn) '(?s)ownerSlot\s*==\s*0.*?Currency\s*\+=\s*amount.*?TryPlayCoinAudio\(\s*CoinPickupEventName\([^\r\n]*(?:PickupObjectId|pickupObjectId)[^\r\n]*\)' 'host personal return sound follows credit'
+Contract (Method $coinClaims HandleCoinPersonalCredit) '(?s)TryClaimCredit\(.*?TryPlayCoinAudio\(PersonalCoinPickupEventName\(' 'dedup credit owns personal sound on client'
 Contract $currency '(?s)if\s*\(\s*flight\.coin\.personalOwnerSlot\s*<\s*0\s*\)\s*\{?\s*TryPlayCoinAudio\(CoinPickupEventName' 'personal collection flight never plays wallet chime'
 $code = @(
 @'
 using System;
 using System.Collections.Generic;
-using EtgMultiplayerPlugin = CrossClassHardeningProbe;
+'@
+    $usings = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($worldView).GetRoot().Usings
+    foreach ($alias in 'Port','WorldCoin') {
+        $match = @($usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq $alias })
+        if ($match.Count -ne 1) { throw "Missing or ambiguous WorldCoinPresentation alias: $alias" }
+        $match[0].ToString()
+    }
+@'
 class tk2dSpriteAnimator {
     public static bool g_Paused;
     public bool Playing, Paused, playAutomatically=true, enabled;
@@ -113,11 +150,9 @@ static class PickupObjectDatabase {
     public static readonly Dictionary<int,CurrencyPickup> entries = new Dictionary<int,CurrencyPickup>();
     public static PickupObject GetById(int id) { CurrencyPickup p; return entries.TryGetValue(id,out p)?p:null; }
 }
-class WorldCoin {
-    public int floor, pickupObjectId, personalOwnerSlot, amount;
-    public uint revision;
-    public bool isMeta;
-    public CurrencyPickup pickup;
+class FixturePickupMap {
+    public readonly Dictionary<ushort,int> local = new Dictionary<ushort,int>();
+    public int FromWirePickupId(ushort wire) { int id; return local.TryGetValue(wire,out id) ? id : -1; }
 }
 class PlayerController { public GameObject gameObject = new GameObject(); }
 class GameManager {
@@ -128,7 +163,13 @@ class GameManager {
 struct SharedKeyChimeClaim { public PlayerController collector; public int scene, floor; public uint epoch, binding; }
 class PickupOutcome { public PickupState state; public Guid winner; public byte slot; public SharedKeyChimeClaim chimeClaim; }
 static class AkSoundEngine { public static int plays; public static void PostEvent(string e, GameObject go) { if(e=="Play_OBJ_item_pickup_01") plays++; } }
-public class CrossClassHardeningProbe {
+namespace EtgMultiplayer {
+sealed class EtgMultiplayerCurrencyState { internal readonly Dictionary<uint,WorldCoin> worldCoins = new Dictionary<uint,WorldCoin>(); }
+'@
+    OwnerSlice $worldView WorldCoinPresentation @('CoinPickupEventName','PersonalCoinPickupEventName') -AsType
+    OwnerSlice $childAnim EnemyChildAnimation @('ShouldCorrectShortChildLoop','PrepareEnemyChildReplicaAnimator','ShouldResumeShortChildLoop') -AsType
+@'
+public partial class EtgMultiplayerPlugin {
     int myFloor = 7, pickupOutcomeScene = 3;
     uint sessionEpoch=4, localOriginBinding=5;
     byte mySlot=1;
@@ -136,8 +177,8 @@ public class CrossClassHardeningProbe {
     bool ClientRecoveryBlocked, CheckpointLocalBlocked, grant;
     readonly HashSet<int> completedPickupGrants = new HashSet<int>();
     readonly Dictionary<int,PickupOutcome> pickupOutcomes = new Dictionary<int,PickupOutcome>();
-    sealed class CurrencyState { internal readonly Dictionary<uint,WorldCoin> worldCoins = new Dictionary<uint,WorldCoin>(); }
-    readonly CurrencyState currencyState = new CurrencyState();
+    readonly EtgMultiplayerCurrencyState currencyState = new EtgMultiplayerCurrencyState();
+    readonly FixturePickupMap pickupWireMap = new FixturePickupMap();
     readonly Dictionary<int,NetPickup> netPickupsById = new Dictionary<int,NetPickup>();
     List<AIActor> CopyPlayerReplicaRoomBucket(RoomHandler room,List<AIActor> output,bool requireHittable) {
         output.Clear();
@@ -145,17 +186,16 @@ public class CrossClassHardeningProbe {
         return output;
     }
     bool TryAcquireSharedPickup(PickupState state, PickupObject pickup, PlayerController player) { return grant; }
-    CurrencyPickup CoinPickupFromWire(int id){ return PickupObjectDatabase.GetById(id) as CurrencyPickup; }
     readonly Dictionary<AIActor,EnemyState> states = new Dictionary<AIActor,EnemyState>();
     bool TryGetEnemyStateByActor(AIActor actor,out EnemyState state) {
         return states.TryGetValue(actor,out state);
     }
 '@
     Method $root IsReplicaLoopSectionStartValid
-    Method $childPose ChildAnimationLoopValid
-    Method $childAnim ShouldCorrectShortChildLoop
-    Method $childAnim PrepareEnemyChildReplicaAnimator
-    Method $childAnim ShouldResumeShortChildLoop
+    Method $gunPose ChildAnimationLoopValid
+    OwnerSlice $coinModel EtgMultiplayerPlugin.WorldCoin @('floor','pickupObjectId','personalOwnerSlot','amount','revision','isMeta','pickup') -AsType
+    OwnerSlice $coinHost EtgMultiplayerPlugin.WorldCoinViewPort @('owner','WorldCoinViewPort','State','LocalFloor','HasPickupDatabase','StockCoin','PickupFromWire') -AsType
+    Method $coinHost CoinPickupFromWire
     Method $targets AppendPlayerReplicaRoomTargets
     Method $targets PlayerReplicaRoomTargets
     Method $targets PlayerReplicaRoomPresence
@@ -163,13 +203,13 @@ public class CrossClassHardeningProbe {
     Method $targets BoomerangTargetAlive
     Method $targets CanTigerUseReplicaTarget
     Method $targets CanCerebralBoreUseReplicaTarget
-    Method $currency CoinPickupEventName
+    Method $coinHost CoinPickupEventName
     Method $pickups IsPedestalPickupChimeCandidate
     Method $pickups PlayPedestalPickupChime
     Method $pickups AcquireClientPedestalPickup
     Method $keyPickup IsCurrentSharedKeyChimeClaim
     Method $keyPickup HandlePickupReject
-    Method $currency PersonalCoinPickupEventName
+    Method $coinHost PersonalCoinPickupEventName
 @'
     int count;
     void Check(bool value,string label) {
@@ -189,9 +229,9 @@ public class CrossClassHardeningProbe {
             for(int length=1;length<=7;length++) {
                 c.frames=new int[length];
                 bool shortLoop=mode==tk2dSpriteAnimationClip.WrapMode.Loop && length>=2 && length<=5;
-                Check(ShouldCorrectShortChildLoop(0,0,c,false)==false,"no correction at same phase");
-                Check(ShouldCorrectShortChildLoop(0,length-1,c,false)==(shortLoop && length>1),"short loop mismatch");
-                Check(ShouldCorrectShortChildLoop(0,0,c,true)==shortLoop,"short loop wake");
+                Check(EnemyChildAnimation.ShouldCorrectShortChildLoop(0,0,c,false)==false,"no correction at same phase");
+                Check(EnemyChildAnimation.ShouldCorrectShortChildLoop(0,length-1,c,false)==(shortLoop && length>1),"short loop mismatch");
+                Check(EnemyChildAnimation.ShouldCorrectShortChildLoop(0,0,c,true)==shortLoop,"short loop wake");
             }
         }
     }
@@ -199,19 +239,19 @@ public class CrossClassHardeningProbe {
         var good=new tk2dSpriteAnimationClip {frames=new int[3]};
         var bad=new tk2dSpriteAnimationClip {frames=new int[0]};
         var anim=new tk2dSpriteAnimator {Playing=true,CurrentClip=bad};
-        Check(!PrepareEnemyChildReplicaAnimator(anim,bad) && !anim.Playing && !anim.playAutomatically && anim.stops==1,"bad clip cannot autoplay after enable");
+        Check(!EnemyChildAnimation.PrepareEnemyChildReplicaAnimator(anim,bad) && !anim.Playing && !anim.playAutomatically && anim.stops==1,"bad clip cannot autoplay after enable");
         anim=new tk2dSpriteAnimator {Playing=true,CurrentClip=good};
-        Check(!PrepareEnemyChildReplicaAnimator(anim,null) && anim.CurrentClip==null && !anim.Playing,"missing sample clears playback so the same valid clip can re-prime");
+        Check(!EnemyChildAnimation.PrepareEnemyChildReplicaAnimator(anim,null) && anim.CurrentClip==null && !anim.Playing,"missing sample clears playback so the same valid clip can re-prime");
         anim= new tk2dSpriteAnimator {Playing=true,CurrentClip=bad};
-        Check(PrepareEnemyChildReplicaAnimator(anim,good) && !anim.Playing && !anim.playAutomatically,"old malformed clip stopped before good next clip");
+        Check(EnemyChildAnimation.PrepareEnemyChildReplicaAnimator(anim,good) && !anim.Playing && !anim.playAutomatically,"old malformed clip stopped before good next clip");
         anim=new tk2dSpriteAnimator {Playing=true,Paused=true,CurrentClip=good};
-        Check(ShouldResumeShortChildLoop(anim,good,true),"locally paused short loop resumes");
-        Check(!ShouldResumeShortChildLoop(anim,good,false),"hidden or disabled short loop remains paused");
+        Check(EnemyChildAnimation.ShouldResumeShortChildLoop(anim,good,true),"locally paused short loop resumes");
+        Check(!EnemyChildAnimation.ShouldResumeShortChildLoop(anim,good,false),"hidden or disabled short loop remains paused");
         tk2dSpriteAnimator.g_Paused=true;
-        Check(!ShouldResumeShortChildLoop(anim,good,true),"global pause cannot trigger local resume");
+        Check(!EnemyChildAnimation.ShouldResumeShortChildLoop(anim,good,true),"global pause cannot trigger local resume");
         tk2dSpriteAnimator.g_Paused=false;
         good.frames=new int[6];
-        Check(!ShouldResumeShortChildLoop(anim,good,true),"long loop does not use short loop resume");
+        Check(!EnemyChildAnimation.ShouldResumeShortChildLoop(anim,good,true),"long loop does not use short loop resume");
     }
     void SpecializedTargets() {
         var target=new AIActor();
@@ -322,15 +362,20 @@ public class CrossClassHardeningProbe {
         Check(PersonalCoinPickupEventName(81,3,1,9)==null && PersonalCoinPickupEventName(81,4,2,9)==null,"stale revision or different owner does not borrow live gold");
         Check(PersonalCoinPickupEventName(99,10,1,50)=="Play_OBJ_coin_large_01","stock fallback medium/large identities are unique");
         Check(PersonalCoinPickupEventName(99,10,1,6)==null,"unknown amount never guesses");
+        coin.pickup=null; coin.pickupObjectId=901; pickupWireMap.local[901]=74;
+        Check(PersonalCoinPickupEventName(81,4,1,9)=="Play_OBJ_coin_large_01","host port maps the live wire id to the local gold prefab");
+        myFloor++;
+        Check(PersonalCoinPickupEventName(81,4,1,9)==null,"a different local floor cannot borrow the mapped coin");
     }
     public static int Run() {
-        var p=new CrossClassHardeningProbe();
+        var p=new EtgMultiplayerPlugin();
         p.Animation(); p.ChildState(); p.Targets(); p.SpecializedTargets(); p.Pickups(); p.PedestalRetry(); p.PersonalCredit();
         return p.count;
     }
 }
+}
 '@
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
-$checks = [CrossClassHardeningProbe]::Run()
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "CROSS_CLASS_HARDENING PASS: C#5 assertions=$checks; production route checks passed; native=false"

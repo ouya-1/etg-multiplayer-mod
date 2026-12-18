@@ -4,15 +4,19 @@ using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 function Types($file) {
-    $src=[IO.File]::ReadAllText((Join-Path $root ('src/Gameplay/ItemsAndOther/Enemies/'+$file)))
+    $src=[IO.File]::ReadAllText((Join-Path $root $file))
     $tree=[CSharpSyntaxTree]::ParseText($src,[CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5))
     if (@($tree.GetDiagnostics()|Where-Object Severity -eq Error).Count) {throw 'C#5 syntax'}
     $tree.GetRoot().DescendantNodes().Where({$_ -is [ClassDeclarationSyntax]})
 }
-$types=@(Types 'EtgMultiplayerStatueEye.cs')
+$types=@(Types 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerStatueEye.cs')
 if ($types.Count -ne 1 -or $types[0].Identifier.Text -cne 'StatueEyeVisualReplay' -or $types[0].Modifiers.ToString() -cne 'internal static') {throw 'helper owner'}
 $helper=$types[0]
-$plug=@(Types 'EtgMultiplayerStatueTrail.cs').Where({$_.Identifier.Text -ceq 'EtgMultiplayerPlugin'})[0]
+$hosts=@(Types 'src/Presentation/EtgMultiplayerOldKingPresentation.cs').Where({
+    $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' -and $_.Parent -is [NamespaceDeclarationSyntax] -and $_.Parent.Name.ToString() -ceq 'EtgMultiplayer'
+})
+if ($hosts.Count -ne 1) {throw 'statue-eye plugin binding owner'}
+$plug=$hosts[0]
 function Member($type,[string]$name) {
     $hit=@($type.Members.Where({$_.Identifier.Text -ceq $name}));if ($hit.Count -ne 1){throw $name};$hit[0].ToString()
 }
@@ -21,8 +25,9 @@ if (!(Member $plug TickStatueEyeGlow).Contains('if (statueEyeOwners.Count >= 8) 
 $source=@'
 using System;
 using System.Collections.Generic;
+namespace Dungeonator { internal class RoomHandler {} }
 namespace EtgMultiplayer {
-internal class AIActor {} internal class RoomHandler {}
+internal class AIActor {}
 internal struct Vector3 {public Vector3(float x,float y,float z){}}
 internal class Quaternion {public static Quaternion Euler(float x,float y,float z){return null;}}
 internal struct Color32 {public Color32(byte r,byte g,byte b,byte a){}}
@@ -42,7 +47,7 @@ public class EyeCheck {
 private sealed class ChargeTemplate {public bool valid=true;public tk2dSprite source=new tk2dSprite();public Dictionary<uint,tk2dSpriteCollectionData> collections=new Dictionary<uint,tk2dSpriteCollectionData>();}
 private class Tail {public Dictionary<int,StatueEyeView> statueEyeViews=new Dictionary<int,StatueEyeView>(); public int statueEyeDrawn;}
 private Tail statueEyeTailState=new Tail(); private int retired;
-private static ChargeTemplate StatueEyeTemplate(RoomHandler room){var t=new ChargeTemplate();t.collections[1]=new tk2dSpriteCollectionData{spriteDefinitions=new[]{new tk2dSpriteDefinition(),new tk2dSpriteDefinition{collider=true}}};return t;}
+private static ChargeTemplate StatueEyeTemplate(Dungeonator.RoomHandler room){var t=new ChargeTemplate();t.collections[1]=new tk2dSpriteCollectionData{spriteDefinitions=new[]{new tk2dSpriteDefinition(),new tk2dSpriteDefinition{collider=true}}};return t;}
 private static bool ChargeCreatesCollider(tk2dSpriteDefinition def){return def.collider;}
 private void DestroyChargeSprite(tk2dSprite s){retired++;}private void LogBoth(string s){}
 '@

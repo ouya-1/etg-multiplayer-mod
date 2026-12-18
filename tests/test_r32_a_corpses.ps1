@@ -1,6 +1,7 @@
 #requires -Version 7.0
 # Real corpse code, world envelope, both 402 shape gates and UDP loss decision.
 # R29 supplies only C# fixture declarations/helpers. No PowerShell from that file runs.
+param([switch]$InMemory)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 function Plain($path) {
@@ -44,9 +45,46 @@ $stubs=Span $fixture 'using System;' '    const string DeathFxDisplacerGuid'
 $idx=New-PacketDomainIndex
 $entry=Get-PacketEntryMembers $idx
 $whole=$entry.Whole.Source.Replace([string][char]13,'')
+$worldBridge=''
+$policyProjection=''
 if ($whole -cmatch 'case MsgCorpseRemove:') {
     $fullCases=Span $whole '                case MsgCorpseRemove:' '                case MsgEnemyStatus:'
     $rangeCases=Span (Source (Unit SimplePacketRange)) '                case MsgCorpseRemove:' '                case MsgCorpseBlastFx:'
+} elseif ($idx.Compilation.GetTypeByMetadataName('EtgMultiplayer.WorldPacketShapePolicy')) {
+    # PacketWorld is now the real forwarding entry, not the switch owner.
+    $method=Get-TestMember -Index $idx -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate
+    $cases=@(Get-PacketOuterCases $idx $method | Where-Object Opcode -in 0x87,0x88,0x89)
+    if (($cases.Opcode | Sort-Object -Unique) -join ',' -cne '135,136,137' -or $cases.Count -ne 3) {throw 'Expected each corpse opcode exactly once'}
+    $switch=$cases[0].Section.Parent
+    $default=@($switch.Sections | Where-Object {$_.Labels[0] -is [Microsoft.CodeAnalysis.CSharp.Syntax.DefaultSwitchLabelSyntax]})
+    if ($default.Count -ne 1) {throw 'Expected actual unowned-opcode branch'}
+    $first=$switch.OpenBraceToken.Span.End-$method.Node.SpanStart
+    $last=$switch.CloseBraceToken.SpanStart-$method.Node.SpanStart
+    $sections=(@($cases | ForEach-Object {$_.Section.ToString()}) + $default[0].ToString()) -join [Environment]::NewLine
+    $policy=$method.Source.Substring(0,$first)+[Environment]::NewLine+$sections+[Environment]::NewLine+$method.Source.Substring($last)
+    $p='EtgMultiplayer.EtgMultiplayerPlugin'
+    $worldBridge=@(
+        (Get-TestMember -Index $idx -Id ('T:'+$p+'.PacketEntry')).Source
+        (Get-TestMember -Index $idx -Id ('T:'+$p+'.PacketWorld')).Source
+        'internal static class WorldPacketAccess {'
+        foreach ($name in 'MsgCorpseState','MsgCorpseRemove','MsgCorpseKick','CorpseMaxRecordsPerPacket','CorpseRecordSize','CorpseRemovalMaxPerPacket','CorpseKickRecordSize') {
+            (Get-TestMember -Index $idx -TypeName ($p+'+WorldPacketAccess') -Kind Field -Name $name).Source
+        }
+        '}'
+    ) -join [Environment]::NewLine
+    $policyProjection=@(
+        'namespace EtgMultiplayer {'
+        $method.Node.Parent.Parent.Usings.ToString()
+        'internal static class WorldPacketShapePolicy {'
+        $policy
+        '} internal static class PacketInput {'
+        (Get-TestMember -Index $idx -TypeName 'EtgMultiplayer.PacketInput' -Kind Method -Name Slice).Source
+        '} }'
+    ) -join [Environment]::NewLine
+    $units+=Unit PacketSlice
+    $labels='case MsgCorpseState: case MsgCorpseRemove: case MsgCorpseKick:'
+    $fullCases=$labels+'bool ok; return PacketWorld.TryValidate(data,0,data.Length,data[4],PacketEntry.Whole,out ok) && ok;'
+    $rangeCases=$labels+'return PacketWorld.TryValidate(data,offset,length,data[offset+4],PacketEntry.Slice,out valid);'
 } else {
     $cases=@(Get-PacketOuterCases $idx (Get-PacketDomainValidator $idx B05) | Where-Object Opcode -in 0x87,0x88,0x89)
     if ($cases.Count -ne 3) {throw 'Expected actual World corpse branches'}
@@ -55,6 +93,7 @@ if ($whole -cmatch 'case MsgCorpseRemove:') {
 }
 $code=@(
     $stubs.Replace('public static float unscaledTime;', 'public static float unscaledTime,realtimeSinceStartup;')
+    $worldBridge
     Member $world 'private byte[] WrapWithScope('
     Member $world 'private byte[] WrapWorldPacket('
     Member $world 'private ushort CurrentWorldFloor('
@@ -77,6 +116,28 @@ $code=@(
     $rangeCases
 @'
         default:return false;}
+    }
+
+    // The same corpse frame must have the same admission when viewed through an envelope.
+    static void Shape(byte[] packet,bool expected){
+        byte[] wrapped=new byte[packet.Length+7];
+        Buffer.BlockCopy(packet,0,wrapped,3,packet.Length);
+        bool valid;
+        Check(Full(packet)==expected,"whole corpse shape "+packet[4]);
+        Check(Range(wrapped,3,packet.Length,out valid)&&valid==expected,"sliced corpse shape "+packet[4]);
+    }
+    static void Shapes(){
+        foreach(byte opcode in new byte[]{MsgCorpseState,MsgCorpseRemove,MsgCorpseKick}){
+            int width=opcode==MsgCorpseRemove?2:6;
+            int limit=opcode==MsgCorpseState?60:opcode==MsgCorpseRemove?120:30;
+            byte[] p=new byte[8+limit*width];
+            ProjectileWire.WriteUInt32(p,0,WireProtocol.Magic);
+            p[4]=opcode;p[6]=(byte)limit;p[7]=WireProtocol.Revision;
+            Shape(p,true);
+            p[7]--;Shape(p,false);p[7]++;
+            Array.Resize(ref p,p.Length+1);Shape(p,false);
+            Array.Resize(ref p,8+(limit+1)*width);p[6]++;Shape(p,false);
+        }
     }
 
     static UdpTransport drop;
@@ -321,7 +382,7 @@ $code=@(
         if(!drop.TryBind(0,1,out port,out error,out log))throw new Exception("stub initialization");
         UdpClient stub=drop.Client;
         Check(stub!=null&&WireProtocol.Revision==255&&WireProtocol.CompatibilityRevision==410&&CorpseStateSendLimit==60,"stub and protocol");
-        Negotiation();Order();Loss();
+        Shapes();Negotiation();Order();Loss();
         long bytes=Warm();
         Check(drop.SendsAttempted>=N&&drop.SendsSent==0&&drop.SendsFailed==0,"actual 100% emulated UDP loss branch, no socket");
         drop.Dispose();
@@ -342,7 +403,30 @@ $code=@(
     }
 }
 '@
+    $policyProjection
 )
+# Alternate runner for read-only worktrees. Keep the Framework csc/CLR gate available.
+if ($InMemory) {
+    . (Join-Path $PSScriptRoot '../tools/test_input_index.ps1')
+    $sources = @(@{Path='Probe.cs'; Text=($code -join [Environment]::NewLine)}) + @(foreach ($path in $units) {
+        @{Path=$path; Text=[IO.File]::ReadAllText($path)}
+    })
+    $compiler=(New-TestInputIndex -VirtualSource $sources).Compilation
+    $framework=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
+    $refs=[Microsoft.CodeAnalysis.MetadataReference[]]@(foreach ($name in 'mscorlib','System','System.Core') {
+        [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile((Join-Path $framework "$name.dll"))
+    })
+    $opts=[Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::ConsoleApplication).WithOptimizationLevel([Microsoft.CodeAnalysis.OptimizationLevel]::Release)
+    $stream=[IO.MemoryStream]::new()
+    try {
+        $emit=$compiler.WithAssemblyName('OfflineProbe_'+[guid]::NewGuid().ToString('N')).WithReferences($refs).WithOptions($opts).Emit($stream)
+        if (!$emit.Success) {throw (($emit.Diagnostics | Where-Object Severity -eq Error) -join [Environment]::NewLine)}
+        $rc=[Reflection.Assembly]::Load($stream.ToArray()).EntryPoint.Invoke($null,@())
+        if ($rc -ne 0) {throw "In-memory probe exit $rc"}
+        'C# 5 / Framework references / CoreCLR in-memory; no temporary files'
+    } finally { $stream.Dispose() }
+    return
+}
 $fw=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $scratch=Join-Path $env:TEMP ('.r32a-'+[guid]::NewGuid().ToString('N'))
 $oldTemp,$oldTmp=$env:TEMP,$env:TMP

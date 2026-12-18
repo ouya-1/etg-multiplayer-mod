@@ -1181,5 +1181,269 @@ namespace EtgMultiplayer
             compatProjectileImpactReceiverLimiter.Clear();
             compatProjectileImpactReplayDepth = 0;
         }
+
+        private bool corpseShadersPrewarmed;
+        private readonly List<GameObject> deathFxCorpses = new List<GameObject>();
+        // Why a corpse was not presented, counted by cause: a claim that says "this end presented the
+        // corpse the authority left" must be able to tell a wrong policy from a missing sprite.
+        private long deathFxCorpseSkips, deathFxCorpseBodyMissing, deathFxCorpseRendererMissing;
+        private long deathFxCorpsesBuilt;
+        // R10.3 (plan 13.4.1): the clip this end's presentation really resolved for the last death, by
+        // name.  The cause branch's claim is that the timeline the authority's own chain selected is the
+        // one this end played, and a play *count* cannot tell one clip from another.
+        private string deathLastClipName = "none";
+        // Which native variant that clip belongs to, read from the body's own `FreezeOnDeath` names: the
+        // ordinary directional death, the freeze branch, the shatter branch or the quick shatter.  The
+        // receiving side has no variant selection today, so this reports what it really did.
+        private string deathLastVariant = "normal";
+        // Why a variant timeline could not be presented, and how often each one was: a claim that says
+        // "this end ran the authority's own variant" must be able to tell a missing clip from a missing
+        // controller.
+        private long deathVariantFreezePlays, deathVariantShatterPlays, deathVariantQuickShatterPlays;
+        private long deathVariantClipMissing, deathVariantControllerMissing;
+        // R10.3 (plan 13.5 ice row, "fragments/VFX"): the freeze family's own VFX is the part of its
+        // timeline this build really has - the body's `FreezeOnDeath.shatterVfx` - so it is spawned here
+        // on the receiving end and counted, with the two reasons it could not be.
+        private long deathShatterVfxSpawned, deathShatterVfxMissing;
+        private sealed class DeathFxState
+        {
+            // R10/R11（§11.86）：死亡粒子那两条通道各自的"真的做了 / 为什么没做"。
+            public long deathEffectSpawned, deathEffectMissing;
+            public long deathEmberBursts, deathEmberBurstsSkipped;
+            // 仅保留旧 FourPlayerLifecycleScenario 反射字段；不作为现役原生 Trigger stream 的验收证据。
+            public long deathExplosionFlagsSeen, deathExplosionVfxSpawned, deathExplosionVfxMissing;
+        }
+
+        private readonly DeathFxState deathFxState = new DeathFxState();
+        private string deathLastVariantVfx = "none";
+        // R10.3 (plan 13.5 dissolve row): the shader timeline the receiving end really ran, its endpoint,
+        // and the two reasons it could not run it.  `lastValue` is kept because the body itself is gone by
+        // the time a run reads its facts.
+        private long deathDissolvePlays, deathDissolveMissing;
+        private float deathDissolveLastValue = -1f;
+        // What the descriptor asked this end to present, kept apart from what it really presented.
+        private string deathVariantWanted = "none";
+        private long deathFxReplays, deathFxAnimations;
+        // The profile's own accounting: which path resolved the clip, and whether the timeline ended on the
+        // clip's own end or on its bound.  These are read as evidence; the assertion is the body itself.
+        private long deathDirectionalPlays, deathAnglePlays, deathLegacyPlays;
+        // 无描述符（丢包）时按尸体自身朝向解析成功的次数，以及那一次走的是哪条路径
+        // （`directional` = 游戏方向表选的 clip；`by-angle` = 角度表；`override` = 本体指定）。
+        private long deathFacingPlays;
+        private string deathLastFallbackPath = "-";
+        private long deathTimelineClipDone, deathTimelineTimeouts;
+        // R5 (plan 8.5.4/8.6, E01/E02): the presentation's lifecycle accounting and
+        // its terminal->disposed latency.  The ledger is Unity-free so every exit
+        // path (clip done, missing entry, timeout, floor change, disconnect) is
+        // offline-tested, and the gauge can never go negative or stay stuck.
+        private readonly RetiringVisualLedger retiringVisuals = new RetiringVisualLedger();
+        // The other two R5 metrics of plan 8.6: spawnReceived -> renderer/colliderReady
+        // and terminalReceived -> collisionOff (the harm-end target is "within two
+        // frames of receipt", so the collision number is the handler's own work).
+        private float enemySpawnToReadyMs, enemySpawnToReadyMaxMs;
+        private float terminalToCollisionOffMs, terminalToCollisionOffMaxMs;
+        // The token of the presentation this coroutine owns: the *instance id* of the
+        // native body, never just the wire id, so an entity that is handed the same
+        // id after a floor change can never be destroyed by an old presentation (E02).
+        private struct PendingEnemyDeathVisual
+        {
+            public EnemyState state;
+            public EnemyDeathDescriptor? descriptor;
+        }
+        private readonly Queue<PendingEnemyDeathVisual> pendingEnemyDeathVisuals = new Queue<PendingEnemyDeathVisual>();
+        private sealed class EnemyDeathPlayback
+        {
+            public GameObject body;
+            public System.Collections.IEnumerator routine;
+        }
+        private readonly Dictionary<int, EnemyDeathPlayback> activeEnemyDeaths =
+            new Dictionary<int, EnemyDeathPlayback>();
+
+        // 本端建出来的原生尸体（session/场景清理时要一起收，和产品自己创建别的对象一样）。
+        private readonly List<GameObject> corpseObjects = new List<GameObject>();
+        private long deathFxNativeCorpses;
+        private long deathFxCorpseNoPrefab;
+        // R10.3（计划 13.5「火死」行）：权威端送来的死亡色有没有真的落到尸体材质上。
+        private long deathCorpseTintApplied, deathCorpseTintMissing;
+
+
+        private struct DeathFxEnemy : EnemyDeathFxFlow.IEnemy
+        {
+            internal EnemyState state;
+            public bool Exists { get { return state != null; } }
+            public AIActor Actor { get { return state.actor; } }
+            public ushort Id { get { return state.wireId; } }
+            public string Guid { get { return state.guid; } }
+            public bool Displacer { get { return state.displacerImage; } }
+            public void Restore()
+            {
+                if (state.replica != null && state.replica.rootPlayback != null) state.replica.rootPlayback.Restore();
+            }
+        }
+        internal struct DeathFxPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal DeathFxPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal RetiringVisualLedger Ledger { get { return owner.retiringVisuals; } }
+            internal List<GameObject> Corpses { get { return owner.corpseObjects; } }
+            internal List<GameObject> Clones { get { return owner.deathFxCorpses; } }
+            internal byte EffectTint { get { return DeathFlagEffectTint; } }
+            internal byte ZeroDirection { get { return DeathFlagZeroCorpseDirection; } }
+            internal void Start(System.Collections.IEnumerator routine) { owner.StartCoroutine(routine); }
+            internal void BeginPlayback(int token, GameObject body, System.Collections.IEnumerator routine)
+            {
+                owner.activeEnemyDeaths.Add(token, new EnemyDeathPlayback { body = body, routine = routine });
+                owner.StartCoroutine(routine);
+            }
+            internal void RemovePlayback(int token) { owner.activeEnemyDeaths.Remove(token); }
+            internal void ClearPending()
+            {
+                owner.pendingDeathDescriptors.Clear();
+                while (owner.pendingEnemyDeathVisuals.Count != 0)
+                {
+                    EnemyState state = owner.pendingEnemyDeathVisuals.Dequeue().state;
+                    if (state != null && state.actor != null) UnityEngine.Object.Destroy(state.actor.gameObject);
+                }
+                foreach (EnemyDeathPlayback playback in owner.activeEnemyDeaths.Values)
+                {
+                    owner.StopCoroutine(playback.routine);
+                    if (playback.body != null) UnityEngine.Object.Destroy(playback.body);
+                }
+                owner.activeEnemyDeaths.Clear();
+                owner.bulletKingNativeShows.Clear();
+            }
+            internal void RegisterCorpseFollower(ushort id, GameObject corpse) { owner.RegisterCorpseFollower(id, corpse); }
+            internal void ReplayPendingDyingPosition(ushort id) { owner.ReplayPendingDyingPosition(id); }
+            internal void PresentBlackPhantomDeath(AIActor actor, EnemyDeathDescriptor? descriptor) { owner.PresentBlackPhantomDeath(actor, descriptor); }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal void CountDeathFxReplays() { owner.deathFxReplays++; }
+            internal void CountDeathDescriptorsApplied() { owner.deathDescriptorsApplied++; }
+            internal void CountDeathEffectMissing() { owner.deathFxState.deathEffectMissing++; }
+            internal void CountDeathEffectSpawned() { owner.deathFxState.deathEffectSpawned++; }
+            internal void CountDeathEmberBurstsSkipped() { owner.deathFxState.deathEmberBurstsSkipped++; }
+            internal void CountDeathEmberBursts() { owner.deathFxState.deathEmberBursts++; }
+            internal void CountDeathDissolvePlays() { owner.deathDissolvePlays++; }
+            internal void CountDeathDissolveMissing() { owner.deathDissolveMissing++; }
+            internal void CountDeathVariantFreezePlays() { owner.deathVariantFreezePlays++; }
+            internal void CountDeathVariantShatterPlays() { owner.deathVariantShatterPlays++; }
+            internal void CountDeathVariantQuickShatterPlays() { owner.deathVariantQuickShatterPlays++; }
+            internal void CountDeathDirectionalPlays() { owner.deathDirectionalPlays++; }
+            internal void CountDeathAnglePlays() { owner.deathAnglePlays++; }
+            internal void CountDeathLegacyPlays() { owner.deathLegacyPlays++; }
+            internal void CountDeathFacingPlays() { owner.deathFacingPlays++; }
+            internal void CountDeathFxAnimations() { owner.deathFxAnimations++; }
+            internal void CountDeathTimelineClipDone() { owner.deathTimelineClipDone++; }
+            internal void CountDeathTimelineTimeouts() { owner.deathTimelineTimeouts++; }
+            internal void CountDeathFxCorpseSkips() { owner.deathFxCorpseSkips++; }
+            internal void CountDeathFxCorpseBodyMissing() { owner.deathFxCorpseBodyMissing++; }
+            internal void CountDeathFxCorpseRendererMissing() { owner.deathFxCorpseRendererMissing++; }
+            internal void CountDeathFxCorpsesBuilt() { owner.deathFxCorpsesBuilt++; }
+            internal void CountDeathFxCorpseNoPrefab() { owner.deathFxCorpseNoPrefab++; }
+            internal void CountDeathCorpseTintApplied() { owner.deathCorpseTintApplied++; }
+            internal void CountDeathCorpseTintMissing() { owner.deathCorpseTintMissing++; }
+            internal void CountDeathFxNativeCorpses() { owner.deathFxNativeCorpses++; }
+            internal void CountDeathShatterVfxMissing() { owner.deathShatterVfxMissing++; }
+            internal void CountDeathShatterVfxSpawned() { owner.deathShatterVfxSpawned++; }
+            internal void CountDeathVariantControllerMissing() { owner.deathVariantControllerMissing++; }
+            internal void CountDeathVariantClipMissing() { owner.deathVariantClipMissing++; }
+            internal float DeathDissolveLastValue { set { owner.deathDissolveLastValue = value; } }
+            internal string DeathLastClipName { set { owner.deathLastClipName = value; } }
+            internal string DeathLastVariant { set { owner.deathLastVariant = value; } }
+            internal string DeathLastVariantVfx { set { owner.deathLastVariantVfx = value; } }
+            internal string DeathVariantWanted { set { owner.deathVariantWanted = value; } }
+            internal string DeathLastFallbackPath { set { owner.deathLastFallbackPath = value; } }
+            internal bool CorpseShadersPrewarmed { set { owner.corpseShadersPrewarmed = value; } }
+        }
+
+        private void QueueEnemyDeathVisuals(EnemyState state, EnemyDeathDescriptor? descriptor)
+        {
+            pendingEnemyDeathVisuals.Enqueue(new PendingEnemyDeathVisual { state = state, descriptor = descriptor });
+        }
+
+        private void TickEnemyDeathPresentations()
+        {
+            while (pendingEnemyDeathVisuals.Count != 0)
+            {
+                PendingEnemyDeathVisual pending = pendingEnemyDeathVisuals.Dequeue();
+                ReplayEnemyDeathVisuals(pending.state, pending.descriptor);
+            }
+        }
+
+        private void ReplayEnemyDeathVisuals(EnemyState st, EnemyDeathDescriptor? descriptor)
+        {
+            EnemyDeathFxFlow.ReplayEnemyDeathVisuals(new DeathFxPort(this), new DeathFxEnemy { state = st }, descriptor);
+        }
+
+        private static bool IsDisplacerImage(EnemyState state, AIActor actor)
+        {
+            return EnemyDeathFxFlow.IsDisplacerImage(new DeathFxEnemy { state = state }, actor);
+        }
+
+        private void PresentDeathParticles(AIActor actor, EnemyDeathDescriptor? descriptor)
+        {
+            EnemyDeathFxFlow.PresentDeathParticles(new DeathFxPort(this), actor, descriptor);
+        }
+
+        private System.Collections.IEnumerator PlayDeathAnimationThenCorpse(AIActor actor, string guid, int token,
+            EnemyDeathDescriptor? descriptor, ushort entityId, bool displacerImage)
+        {
+            return EnemyDeathFxFlow.PlayDeathAnimationThenCorpse(new DeathFxPort(this), actor, guid, token, descriptor, entityId, displacerImage);
+        }
+
+        private bool BuildNativeCorpse(AIActor actor, tk2dBaseSprite body, string guid, ushort entityId,
+            EnemyDeathDescriptor? descriptor)
+        {
+            return EnemyDeathFxFlow.BuildNativeCorpse(new DeathFxPort(this), actor, body, guid, entityId, descriptor);
+        }
+
+        private static void TransferNativeCorpseShadow(AIActor actor, GameObject corpse)
+        {
+            EnemyDeathFxFlow.TransferNativeCorpseShadow(actor, corpse);
+        }
+
+        private void ReleaseNativeCorpses(string reason)
+        {
+            EnemyDeathFxFlow.ReleaseNativeCorpses(new DeathFxPort(this), reason);
+        }
+
+        private System.Collections.IEnumerator DissolveTimeline(AIActor actor, Action<bool, float> report)
+        {
+            return EnemyDeathFxFlow.DissolveTimeline(new DeathFxPort(this), actor, report);
+        }
+
+        private void SpawnVariantVfx(AIActor actor, byte variant)
+        {
+            EnemyDeathFxFlow.SpawnVariantVfx(new DeathFxPort(this), actor, variant);
+        }
+
+        private tk2dSpriteAnimationClip VariantClip(AIActor actor, tk2dSpriteAnimator animator, byte variant)
+        {
+            return EnemyDeathFxFlow.VariantClip(new DeathFxPort(this), actor, animator, variant);
+        }
+
+        private static string DeathVariantOf(AIActor actor, tk2dSpriteAnimationClip clip)
+        {
+            return EnemyDeathFxFlow.DeathVariantOf(actor, clip);
+        }
+
+        private tk2dSpriteAnimationClip FindDeathClip(AIActor actor, tk2dSpriteAnimator animator)
+        {
+            return EnemyDeathFxFlow.FindDeathClip(actor, animator);
+        }
+
+        private System.Collections.IEnumerator FadeDeathFxCorpse(GameObject corpse)
+        {
+            return EnemyDeathFxFlow.FadeDeathFxCorpse(new DeathFxPort(this), corpse);
+        }
+
+        private void PrewarmCorpseShaders()
+        {
+            EnemyDeathFxFlow.PrewarmCorpseShaders(new DeathFxPort(this));
+        }
+
+        private void ClearDeathFx()
+        {
+            EnemyDeathFxFlow.ClearDeathFx(new DeathFxPort(this));
+        }
     }
 }

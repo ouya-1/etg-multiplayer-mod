@@ -40,7 +40,7 @@ if (!$Baseline) {
     $t = $pump.Members[0].Members
     if ($t.Count -ne 1 -or $t[0].Identifier.ValueText -cne 'CoinBaselineTransferPump' -or
         $t[0].Modifiers.ToString() -cne 'internal static') { throw 'Expected a standalone transfer pump' }
-    $npc = (Unit 'World/EtgMultiplayerNpcTradeNetwork.cs').Members[0].Members[0]
+    $npc = Take (Unit 'World/EtgMultiplayerNpcCoopFixes.cs').Members[0] EtgMultiplayerPlugin
     foreach ($n in ('CoinBaselineDelivery coinBaselineSnapshots coinBaselineDeliveries coinBaselineReceiver coinSnapshotApplying ' +
         'coinSnapshotRevisionBoundary CoinBaselinePort TryAdvanceHostCoinCut QueueCoinBaseline TickCoinBaselineTransfers ' +
         'TickCoinBaselineRecovery HandleCoinBaselineChunk MatchesCoinBaselineSnapshot BeginOrKeepCoinBaselineSnapshot ' +
@@ -58,7 +58,48 @@ foreach ($n in 'MsgCoinBaseline','CoinBaselineTerminalSize','CoinBaselineCoinSiz
     $pluginMembers += (Take $currency $n).ToString()
 }
 $pluginMembers += (Take (Unit 'Gameplay/Combat/EtgMultiplayerCombat.cs').Members[0].Members[0] StatsBytes).ToString()
-$pluginMembers += (Take (Unit ($eco + 'EtgMultiplayerCurrencyBaseline.cs')).Members[0].Members[0] BuildCoinBaseline).ToString()
+$builder = Unit ($eco + 'EtgMultiplayerCurrencyBaseline.cs')
+$namespace = (Unit ($eco + 'EtgMultiplayerCoinNamespace.cs')).Members[0]
+if ($Baseline) {
+    $pluginMembers += (Take (Take $builder.Members[0] EtgMultiplayerPlugin) BuildCoinBaseline).ToString()
+    $namespace = Take $namespace EtgMultiplayerPlugin
+} else {
+    $flow = Take $builder.Members[0] CurrencyBaselineFlow
+    $build = Take $flow BuildCoinBaseline
+    $interface = Take $flow IPort
+    $shop = Take (Unit 'World/EtgMultiplayerShopStealable.cs').Members[0] EtgMultiplayerPlugin
+    $port = Take $shop CurrencyBaselinePort
+    $pluginMembers += (Take $shop BuildCoinBaseline).ToString()
+
+    # Compile the real writer, its host forwarder, and only the port members this writer uses.
+    $used = @($build.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $_.Expression.ToString() -ceq 'port'
+    } | ForEach-Object { $_.Name.Identifier.ValueText } | Sort-Object -Unique)
+    $builderFlow = @(
+        "$($flow.Modifiers) class $($flow.Identifier) {"
+        "$($interface.Modifiers) interface $($interface.Identifier) {"
+        foreach ($name in $used) { (Take $interface $name).ToString() }
+        '}'
+        $build.ToString()
+        '}'
+    )
+    $pluginMembers += @(
+        "$($port.Modifiers) struct $($port.Identifier) $($port.BaseList) {"
+        (Take $port p).ToString()
+        (Take $port CurrencyBaselinePort).ToString()
+        foreach ($name in $used) { (Take $port $name).ToString() }
+        '}'
+    )
+}
+$namespace = Take $namespace CoinNamespaceInstallCore
+$namespaceView = @(
+    "$($namespace.Modifiers) class $($namespace.Identifier) {"
+    (Take $namespace coinNamespace).ToString()
+    (Take $namespace Active).ToString()
+    # Fixture-only injection permits the deliberately invalid zero generation; the reader is production.
+    'internal CoinNamespaceInstallCore(ulong initial) { coinNamespace = initial; }'
+    'internal void SetFixtureNamespace(ulong value) { coinNamespace = value; } }'
+)
 $world = Take $currency WorldCoin
 $wf = foreach ($n in ('coinId revision phase floor position pickupObjectId amount sourceEventId ordinal ' +
     'personalOwnerSlot personalLifespan personalElapsed').Split(' ')) { (Take $world $n).ToString() }
@@ -68,6 +109,7 @@ $progressMembers = foreach ($n in 'coinBaselineRequestAt','CoinBaselineRequestAt
 }
 $code = @(
     ($pump.Usings | ForEach-Object ToString)
+    if (!$Baseline) { ($builder.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'WorldCoin' }).ToString() }
     'using System.Net; using System.Linq; using System.Security.Cryptography; using System.Runtime.InteropServices; using UnityEngine;'
     $pump.Members[0].ToString()
     (Unit ($eco + 'EtgMultiplayerCoinBaselineSnapshotStateCore.cs')).Members[0].ToString()
@@ -81,7 +123,9 @@ $code = @(
     (Take $income CoinTerminalState).ToString()
     'public static class WireProtocol {'; $limits; '}'
     'internal sealed class CoinIncomeProgressCore {'; $progressMembers; '}'
+    if (!$Baseline) { $namespaceView; $builderFlow }
     'public partial class EtgMultiplayerPlugin {'
+    if ($Baseline) { $namespaceView }
     $pluginMembers
     'internal sealed class WorldCoin {'; $wf; '} } }'
     @'
@@ -113,8 +157,7 @@ namespace EtgMultiplayer {
         private int hostFloorCounter = Floor, myFloor = Floor, mySlot = 1;
         private uint sessionEpoch = 5, localOriginBinding = 6;
         private Guid wireSessionId = Guid.NewGuid(), branch = Guid.NewGuid();
-        private sealed class NamespaceView { internal ulong Active = 101; }
-        private readonly NamespaceView coinNamespaceInstall = new NamespaceView();
+        private readonly CoinNamespaceInstallCore coinNamespaceInstall = new CoinNamespaceInstallCore(101);
         private sealed class Readiness {
             internal bool GameplayAllowed = true;
             internal int cancelled;
@@ -165,10 +208,10 @@ namespace EtgMultiplayer {
             currencyState.pendingCoinExpirations.Clear();
             coin.position.x=float.NaN; Check(!TryAdvanceHostCoinCut(),"invalid grounded pose"); coin.position.x=31.5f;
             coin.revision++; Check(!TryAdvanceHostCoinCut(),"unproven grounded revision"); coin.revision--;
-            coinNamespaceInstall.Active=0;
+            coinNamespaceInstall.SetFixtureNamespace(0);
             Check(!TryAdvanceHostCoinCut() && ledger.AtCapacity && ledger.CutRevision==0 &&
                 coinBaselineSnapshots.PreparedSequence==1 && coinBaselineDeliveries.Count==0,"invalid frozen payload before commit");
-            coinNamespaceInstall.Active=101;
+            coinNamespaceInstall.SetFixtureNamespace(101);
             hostFloorCounter=coin.floor=65536; bool threw=false;
             try { TryAdvanceHostCoinCut(); } catch(ArgumentException){threw=true;}
             Check(threw && ledger.AtCapacity && coinBaselineSnapshots.PreparedSequence==1 &&

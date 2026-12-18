@@ -11,12 +11,12 @@ function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $path = 'EtgMultiplayerCurrency.cs'
-$old = git -C $root show "0e123062:src/$path"
+$old = git --no-lazy-fetch -C $root show "0e123062:src/$path"
 if ($LASTEXITCODE) { throw 'Missing 0e123062 baseline' }
 $src = Join-Path $root 'src'
 $new = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerCurrencyDurability.cs')
 $combat = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerCombat.cs')
-$journal = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerRecoveryJournal.cs')
+$completion = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $src 'EtgMultiplayerRecoveryCompletion.cs')
 
 function Extract($text, $pattern) {
     $match = [regex]::Match($text, $pattern + '.*?^        \}', 'Multiline, Singleline')
@@ -27,8 +27,8 @@ $before = (Extract ($old -join [Environment]::NewLine) 'private static uint Comm
 if ($new -cnotmatch '(?m)^    internal static class IncomeJournalDurability\s*$') { throw 'Missing production hash owner' }
 $after = Extract $new 'internal static uint CommitContentHash\('
 $layout = Extract $combat '\[System\.Runtime\.InteropServices\.StructLayout[^\n]+\]\s+private struct StatsBytes\b'
-$put32 = Extract $journal 'internal static void PutIncomeWord32\('
-$put64 = Extract $journal 'internal static void PutIncomeWord64\('
+$put32 = Extract $completion 'internal static void PutIncomeWord32\('
+$put64 = Extract $completion 'internal static void PutIncomeWord64\('
 
 Add-Type -CompilerOptions '/langversion:5','/optimize+' -TypeDefinition @"
 using System;

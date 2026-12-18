@@ -3243,5 +3243,428 @@ namespace EtgMultiplayer
             meshExpiryTimer = 0f;
             localBeamDiffCheckAt = 0f;
         }
+
+        // Descriptor records retain their nested type identities for the weapons state and renderer.
+        // Pose/descriptor views use local IDs, projectile descriptions and relay bytes use wire IDs.
+        private ushort ToWireGunId(int localId)
+        {
+            return pickupWireMap == null || (uint)localId >= NoRemoteGun ? NoRemoteGun
+                : unchecked((ushort)pickupWireMap.ToWirePickupId(localId, true));
+        }
+
+        private ushort FromWireGunId(int wireId)
+        {
+            int localId = pickupWireMap != null ? pickupWireMap.FromWirePickupId(wireId, true) : -1;
+            return (uint)localId < NoRemoteGun ? (ushort)localId : NoRemoteGun;
+        }
+
+        private Gun ResolveWireGun(int wireId)
+        {
+            ushort localId = FromWireGunId(wireId);
+            return localId != NoRemoteGun ? PickupObjectDatabase.GetById(localId) as Gun : null;
+        }
+
+        internal sealed class RemoteWeaponDescriptor
+        {
+            public bool present;
+            public byte kind;
+            public ushort equipmentRevision;
+            public ushort gunId;
+            public ushort baseSpriteId;
+            public ushort collectionHash;
+            public ushort contentHash;
+            public Vector2 handAnchor;
+            public Vector2 muzzleAnchor;
+            public byte clipCount;
+            public byte variant;
+            public uint sourceTick;
+            public long receivedAt;
+            public object owner;
+            public Guid wireSession;
+            public uint epoch, originBinding;
+            public int floor;
+            public byte[] sample;
+            // #225 (protocol 134): the second gun of a native dual-wield pair.  Only meaningful when
+            // secondaryFlags bit0 is set; an absent pair is a sentinel gun id plus a zero tail.
+            public ushort secondaryGunId;
+            public ushort secondaryBaseSpriteId;
+            public ushort secondaryCollectionHash;
+            public ushort secondaryContentHash;
+            public Vector2 secondaryHandAnchor;
+            public Vector2 secondaryMuzzleAnchor;
+            public byte secondaryClipCount;
+            public byte secondaryFlags;
+        }
+
+        // #225: one pose sample's secondary weapon block, decoded by IngestWeaponFooter.  It is kept
+        // here (Weapons-owned) instead of on Peer so the pose path in Mod.cs stays unchanged.
+        internal struct RemoteSecondarySample
+        {
+            public const byte Versioned = 0x80;
+            public const byte PrimaryOverride = FlagFireCaptured | FlagFinalPool | FlagCriticalPool;
+            public bool present, versioned;
+            public ushort equipmentRevision, gunId;
+            public uint sourceTick, binding, epoch;
+            public Guid wire;
+            public int floor;
+            public Peer owner;
+
+            public bool Matches(RemoteWeaponDescriptor descriptor)
+            {
+                if (!present || descriptor == null || !descriptor.present || (descriptor.secondaryFlags & 1) == 0
+                    || descriptor.kind != WeaponDescriptorKindGun || !ReferenceEquals(owner, descriptor.owner)
+                    || binding != descriptor.originBinding || wire != descriptor.wireSession
+                    || epoch != descriptor.epoch || floor != descriptor.floor) return false;
+                // An untagged 402 sample (including primary override) has no
+                // equipment witness except a descriptor from the exact same tick.
+                return versioned ? equipmentRevision == descriptor.equipmentRevision && gunId == descriptor.secondaryGunId
+                    : sourceTick == descriptor.sourceTick;
+            }
+            public ushort spriteId;
+            public ushort angle;
+            public byte state;
+            public Vector2 offset;
+            public byte phase;
+            public ushort operationId;
+            public byte operationFlags;
+        }
+
+        private void LogWeaponFailure(string operation, Exception error)
+        {
+            if (Time.unscaledTime < weaponsState.operationReplay.FailureLogAt) return;
+            weaponsState.operationReplay.RecordFailureLog(Time.unscaledTime);
+            LogBoth("WEAPON: " + operation + " failed: " + (error == null ? "send rejected" : error.Message));
+        }
+
+        // Gun.ContinueAttack keeps IsFiring set even after a blocked muzzle clears this
+        // instance's loop. Read the actual latch without boxing a bool on every pose.
+        private static readonly Func<Gun, bool> ContinuousMuzzleOut = BuildContinuousMuzzleReader();
+
+        private static Func<Gun, bool> BuildContinuousMuzzleReader()
+        {
+            System.Reflection.FieldInfo field = AccessTools.Field(typeof(Gun), "m_isContinuousMuzzleFlashOut");
+            if (field == null) return null;
+            try
+            {
+                var getter = new System.Reflection.Emit.DynamicMethod("Etgm_ContinuousMuzzleOut",
+                    typeof(bool), new Type[] { typeof(Gun) }, typeof(Gun), true);
+                var il = getter.GetILGenerator();
+                il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+                il.Emit(System.Reflection.Emit.OpCodes.Ldfld, field);
+                il.Emit(System.Reflection.Emit.OpCodes.Ret);
+                return (Func<Gun, bool>)getter.CreateDelegate(typeof(Func<Gun, bool>));
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static bool GunFireActive(Gun gun)
+        {
+            if (!gun.IsFiring) return false;
+            if (!gun.usesContinuousMuzzleFlash || ContinuousMuzzleOut == null || ContinuousMuzzleOut(gun)) return true;
+            // Beam loops have their own presentation and don't depend on a muzzle pool.
+            ProjectileModule module = gun.DefaultModule;
+            return module != null && module.shootStyle == ProjectileModule.ShootStyle.Beam;
+        }
+
+        // The native phase of the held weapon, as far as this process can read it.  A phase is
+        // reported only when the native state actually says so; anything unreadable stays Idle.
+        private static byte GunPhase(Gun gun, PlayerController player)
+        {
+            return GunPhase(gun, player, false);
+        }
+
+        private static byte GunPhase(Gun gun, PlayerController player, bool secondary)
+        { return WeaponDescriptorFlow.GunPhase(gun, player, secondary); }
+
+        internal struct ShadowShotPulse
+        {
+            private Gun gun;
+            private int copies, pending, lastFrame;
+            private ushort sentId;
+
+            public void Note(Gun fired)
+            {
+                if (gun == fired && lastFrame == Time.frameCount) return; // pellet/mirrored setter
+                if (gun != fired) pending = 0;
+                gun = fired;
+                lastFrame = Time.frameCount;
+                pending = fired.DefaultModule != null
+                    && fired.DefaultModule.shootStyle == ProjectileModule.ShootStyle.SemiAutomatic ? pending + 1 : 1;
+            }
+
+            public byte Sample(Gun inHand, byte phase, ref ushort operationId, ushort before)
+            {
+                if (gun == null) return 0;
+                // A 1-clip gun (e.g. Quad Laser) or final bullet in any magazine immediately
+                // transitions to PhaseReload on the same frame it fires; preserve the already-noted
+                // shot pulse across that transition instead of dropping it.
+                bool reloadWithShot = phase == PhaseReload
+                    && (pending > 0 || (copies > 0 && operationId == sentId));
+                if (gun != inHand || (phase != PhaseFire && phase != PhaseIdle && phase != PhaseSlash && !reloadWithShot))
+                {
+                    this = default(ShadowShotPulse);
+                    return 0;
+                }
+                if (pending > 0)
+                {
+                    pending--;
+                    if (before == operationId)
+                    {
+                        operationId++;
+                        if (operationId == 0) operationId = 1;
+                    }
+                    sentId = operationId;
+                    copies = 3;
+                }
+                if (copies == 0 || operationId != sentId) return 0;
+                copies--;
+                return ShadowShotBit;
+            }
+        }
+
+        internal static byte UpdateOperation(byte phase, Gun gun, ref ushort operationId,
+            ref byte lastPhase, ref float phaseStartedAt)
+        {
+            return WeaponDescriptorFlow.UpdateOperation(phase, gun, ref operationId, ref lastPhase, ref phaseStartedAt);
+        }
+
+        private byte SlashPhase(byte phase, Gun gun)
+        { return WeaponDescriptorFlow.SlashPhase(new WeaponDescriptorPort(this), weaponsState, phase, gun); }
+
+        private static void WriteQuantised(byte[] pkt, int offset, float value)
+        { WeaponDescriptorFlow.WriteQuantised(pkt, offset, value); }
+
+        private static float ReadQuantised(byte[] data, int offset)
+        { return WeaponDescriptorFlow.ReadQuantised(data, offset); }
+
+        // The state bits the receiver needs to pick a sprite phase.  They describe what the gun is
+        // doing, not how it is drawn: the actual sprite still comes from the gun's own assets.
+        // Only facts this process can read natively are set; a bit nobody sets stays clear.
+        private static byte GunStateFlags(Gun gun, PlayerController player)
+        {
+            return GunStateFlags(gun, player, false);
+        }
+
+        private static byte GunStateFlags(Gun gun, PlayerController player, bool secondary)
+        { return WeaponDescriptorFlow.GunStateFlags(gun, player, secondary); }
+
+        // Whether the shooter's own game currently has this gun attached to the player's hand.
+        // The parent chain is the reading the game moves when a gun is thrown and when it comes
+        // back: measured on a real throw, a returned gun sits under the player's GunAttachPoint
+        // 0.81 units from the root with its renderer on and the same reference as CurrentGun,
+        // while Gun.IsInWorld - which the phase used to be built on - stays true forever
+        // afterwards.  A phase built on that sticky flag read "thrown out" for six seconds of
+        // samples after the return and hid a gun the shooter's own game was drawing.
+        private static bool GunInHand(Gun gun, PlayerController player)
+        {
+            if (gun == null) return false;
+            try
+            {
+                if (player == null) return false;
+                Transform parent = gun.transform.parent;
+                return parent != null && parent.IsChildOf(player.transform);
+            }
+            catch (Exception)
+            {
+                // Unreadable is treated as "in hand": the other error hides a gun the shooter's
+                // own game may be drawing, which a receiver cannot correct for.
+                return true;
+            }
+        }
+
+        internal static ushort CollectionHash(tk2dSpriteCollectionData collection)
+        { return WeaponDescriptorFlow.CollectionHash(collection); }
+
+        internal static ushort GunContentHash(Gun gun, ushort wireId)
+        { return WeaponDescriptorFlow.GunContentHash(gun, wireId); }
+
+        // Keep Unity pickups and muzzle state, slot/connection identity, and transport on the
+        // live plugin. The descriptor flow borrows this value adapter for one synchronous call.
+        internal struct WeaponDescriptorPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal WeaponDescriptorPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal const byte PhaseIdle = EtgMultiplayerPlugin.PhaseIdle, PhaseFire = EtgMultiplayerPlugin.PhaseFire,
+                PhaseReload = EtgMultiplayerPlugin.PhaseReload, PhaseCharge = EtgMultiplayerPlugin.PhaseCharge,
+                PhaseThrowPrep = EtgMultiplayerPlugin.PhaseThrowPrep, PhaseThrownOut = EtgMultiplayerPlugin.PhaseThrownOut,
+                PhaseTransform = EtgMultiplayerPlugin.PhaseTransform, PhaseSlash = EtgMultiplayerPlugin.PhaseSlash;
+            internal const float HandOffsetScale = EtgMultiplayerPlugin.HandOffsetScale,
+                SlashLatchSeconds = EtgMultiplayerPlugin.SlashLatchSeconds;
+            internal const uint Magic = EtgMultiplayerPlugin.Magic;
+            internal const byte MsgWeaponDescriptor = EtgMultiplayerPlugin.MsgWeaponDescriptor,
+                MsgWeaponDescriptorRequest = EtgMultiplayerPlugin.MsgWeaponDescriptorRequest,
+                ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
+
+            internal byte Slot { get { return owner.mySlot; } }
+            internal Guid WireSession { get { return owner.wireSessionId; } }
+            internal uint Epoch { get { return owner.sessionEpoch; } }
+            internal ushort CurrentFloor() { return owner.CurrentWorldFloor(); }
+            internal uint LocalBinding() { return owner.LocalOriginBinding(); }
+            internal bool Ready() { return owner.IsWorldSessionEnvelopeReady(); }
+            internal static bool InHand(Gun gun, PlayerController player) { return GunInHand(gun, player); }
+            internal static bool FireActive(Gun gun) { return GunFireActive(gun); }
+            internal ushort FromWireGunId(int id) { return owner.FromWireGunId(id); }
+            internal Peer OwnerForSlot(int slot) { return owner.WeaponOwnerForSlot(slot); }
+            internal Peer PeerForSlot(int slot) { return owner.PeerForSlot(slot); }
+            internal bool OriginCurrent(Peer peer, RemoteWeaponDescriptor descriptor)
+            { return owner.WeaponDescriptorOriginCurrent(peer, descriptor); }
+            internal bool SenderCurrent(Peer peer) { return owner.WeaponDescriptorSenderCurrent(peer); }
+            internal GunVisualResource ResolveGun(ushort id) { return owner.ResolveGunVisual(id); }
+            internal GunVisualResource ResolveForm(ushort id, ushort atlas, ushort sprite)
+            { return owner.ResolveProvenFormGunVisual(id, atlas, sprite); }
+            internal GunVisualResource ResolveAtlas(ushort atlas, ushort sprite)
+            { return owner.ResolveGunVisualByHash(atlas, sprite); }
+            internal bool Broadcast(byte[] packet) { return owner.BroadcastWorldPacket(packet); }
+            internal void Send(byte[] packet, PeerHandle target) { owner.SendWorldPacket(packet, target); }
+            internal void Publish() { owner.SendWeaponDescriptor(); }
+            internal void Log(string line) { owner.LogBoth(line); }
+
+            internal void ReadEquipment(out WeaponDescriptorFlow.EquipmentHand primary,
+                out WeaponDescriptorFlow.EquipmentHand secondary, out byte variant)
+            {
+                GameManager gm = GameManager.Instance;
+                PlayerController player = gm != null ? gm.PrimaryPlayer : null;
+                Gun gun = player != null ? player.CurrentGun : null;
+                variant = player != null ? (byte)player.characterIdentity : (byte)0;
+                primary = ReadHand(player, gun);
+                // The second hand is only meaningful alongside a mapped primary. Never sample the
+                // primary as a stand-in for a missing secondary or retain bytes of a previous pair.
+                Gun other = player != null ? player.CurrentSecondaryGun : null;
+                secondary = primary.gunId != NoRemoteGun ? ReadHand(player, other)
+                    : new WeaponDescriptorFlow.EquipmentHand { gunId = NoRemoteGun };
+            }
+
+            private WeaponDescriptorFlow.EquipmentHand ReadHand(PlayerController player, Gun gun)
+            {
+                var sample = new WeaponDescriptorFlow.EquipmentHand { gunId = NoRemoteGun };
+                if (gun != null) sample.gunId = owner.ToWireGunId(owner.EffectiveGunPickupId(gun));
+                if (sample.gunId == NoRemoteGun) return sample;
+                tk2dBaseSprite sprite = gun.sprite;
+                if (sprite != null)
+                {
+                    sample.baseSprite = (ushort)Mathf.Clamp(sprite.spriteId, 0, 65535);
+                    sample.collectionHash = CollectionHash(sprite.Collection);
+                    sample.clipCount = (byte)Mathf.Clamp(sprite.Collection != null && sprite.Collection.spriteDefinitions != null
+                        ? sprite.Collection.spriteDefinitions.Length : 0, 0, 255);
+                }
+                sample.contentHash = GunContentHash(gun, sample.gunId);
+                Vector3 root = player.transform.position;
+                Vector3 pos = gun.transform.position;
+                sample.hand = new Vector2(pos.x - root.x, pos.y - root.y);
+                if (gun.barrelOffset != null)
+                {
+                    Vector3 barrel = gun.barrelOffset.position;
+                    sample.muzzle = new Vector2(barrel.x - root.x, barrel.y - root.y);
+                }
+                return sample;
+            }
+
+            internal void RelayDescriptor(byte[] data, Peer connection)
+            {
+                byte[] relay = (byte[])data.Clone();
+                foreach (KeyValuePair<PeerHandle, Peer> other in owner.peers)
+                    if (other.Value.assignedSlot > 0 && other.Value.lastRx < PeerTimeout
+                        && !other.Key.Equals(connection.handle))
+                        owner.SendWorldPacket(relay, other.Key);
+            }
+        }
+
+        internal void BuildWeaponDescriptor(byte[] pkt)
+        { WeaponDescriptorFlow.BuildWeaponDescriptor(new WeaponDescriptorPort(this), weaponsState, pkt); }
+
+        private void SendWeaponDescriptor(uint? poseTick = null)
+        {
+            if (!IsWorldSessionEnvelopeReady()) return;
+            weaponsState.PublishDescriptor(this, poseTick);
+        }
+
+        internal bool BroadcastDescriptor(byte[] packet) { return BroadcastWorldPacket(packet); }
+        internal void LogDescriptor(string message) { LogBoth(message); }
+        internal void LogDescriptorFailure(Exception error) { LogWeaponFailure("descriptor", error); }
+
+        // The record a weapon descriptor belongs to is the SLOT record (remotePlayers[slot]) on
+        // every end, never the *connection* record (peers[handle]).  The two are different objects
+        // in this product: a connection record is built at attach time (src/EtgMultiplayerIdentity.cs:432,
+        // :472) and the slot record is built from that connection's traffic
+        // (src/EtgMultiplayerSession.cs:601-607, src/EtgMultiplayerIdentityAnnouncements.cs:144-150).
+        // PeerForSlot() deliberately answers slot 0 with peers[manualPeer] (the connection), and a
+        // connection record's originBinding is only ever written by the host's BindPeerOrigin
+        // (src/EtgMultiplayerIdentity.cs:130-137) - on a client it stays 0, while the host's binding
+        // lives on remotePlayers[0] (src/EtgMultiplayerIdentityAnnouncements.cs:157).  Resolving the
+        // owner through PeerForSlot therefore made every descriptor look like it came from another
+        // peer (host side) or compared it against binding 0 (client side).
+        private Peer WeaponOwnerForSlot(int slot)
+        {
+            if (slot < 0 || slot > MaxPeers) return null;
+            Peer peer;
+            return remotePlayers.TryGetValue(slot, out peer) && peer != null && peer.assignedSlot == slot
+                ? peer : null;
+        }
+
+        private bool WeaponDescriptorOriginCurrent(Peer peer, RemoteWeaponDescriptor descriptor)
+        {
+            return peer != null && descriptor != null && sessionStarted
+                && wireSessionId != Guid.Empty && sessionEpoch != 0
+                && peer.assignedSlot >= 0 && peer.assignedSlot <= MaxPeers
+                && ReferenceEquals(WeaponOwnerForSlot(peer.assignedSlot), peer)
+                && ReferenceEquals(descriptor.owner, peer)
+                && descriptor.wireSession == wireSessionId && descriptor.epoch == sessionEpoch
+                && descriptor.originBinding != 0 && descriptor.originBinding == peer.originBinding
+                && descriptor.floor == (IsClient ? myFloor : hostFloorCounter);
+        }
+
+        internal static bool SameWeaponIdentity(byte[] a, byte[] b)
+        { return WeaponDescriptorFlow.SameWeaponIdentity(a, b); }
+
+        private static bool SameWeaponSample(byte[] a, byte[] b)
+        { return WeaponDescriptorFlow.SameWeaponSample(a, b); }
+
+        private bool IngestWeaponDescriptor(Peer peer, byte[] data)
+        { return WeaponDescriptorFlow.IngestWeaponDescriptor(new WeaponDescriptorPort(this), weaponsState, peer, data); }
+
+        private void RequestWeaponDescriptor(Peer peer)
+        { WeaponDescriptorFlow.RequestWeaponDescriptor(new WeaponDescriptorPort(this), weaponsState, peer); }
+
+        internal void AcceptWeaponDescriptorPacket(byte[] data)
+        { WeaponDescriptorFlow.AcceptWeaponDescriptorPacket(new WeaponDescriptorPort(this), weaponsState, data); }
+
+        internal void HandleWeaponDescriptorRequestFromHost(byte[] data)
+        { WeaponDescriptorFlow.HandleWeaponDescriptorRequestFromHost(new WeaponDescriptorPort(this), weaponsState, data); }
+
+        private bool WeaponDescriptorSenderCurrent(Peer connection)
+        {
+            Peer live;
+            return hosting && !IsClient && connection != null && connection.assignedSlot > 0
+                && currentEnvelopeBinding != 0 && currentEnvelopeBinding == connection.originBinding
+                && peers.TryGetValue(connection.handle, out live) && ReferenceEquals(live, connection);
+        }
+
+        private void HandleClientWeaponDescriptor(byte[] data, Peer connection)
+        { WeaponDescriptorFlow.HandleClientWeaponDescriptor(new WeaponDescriptorPort(this), weaponsState, data, connection); }
+
+        private void HandleClientWeaponDescriptorRequest(byte[] data, Peer connection)
+        { WeaponDescriptorFlow.HandleClientWeaponDescriptorRequest(new WeaponDescriptorPort(this), weaponsState, data, connection); }
+
+        // The peer that owns a slot, on either side of the connection: slot 0 is the host, which a
+        // client reaches through its configured endpoint rather than through remotePlayers.
+        private Peer PeerForSlot(int slot)
+        {
+            if (slot == 0)
+            {
+                Peer host;
+                if (IsClient && HasManualPeer && peers.TryGetValue(manualPeer, out host)) return host;
+                return null;
+            }
+            Peer peer;
+            return remotePlayers.TryGetValue(slot, out peer) ? peer : null;
+        }
+
+        internal RemoteWeaponDescriptor DescriptorFor(int slot)
+        {
+            RemoteWeaponDescriptor descriptor;
+            return weaponsState.remoteGunDescriptors.TryGetValue(slot, out descriptor)
+                && WeaponDescriptorOriginCurrent(WeaponOwnerForSlot(slot), descriptor) ? descriptor : null;
+        }
     }
 }

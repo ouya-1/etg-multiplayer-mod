@@ -9,8 +9,33 @@ function ReadSrc($name) {
 foreach ($name in 'GullOutro','HelicopterDeath','InstantSingleVisual','ChallengeCircle') {
     if ((ReadSrc "EtgMultiplayer$name") -match '\.ToArray\(') { throw "ToArray in $name" }
 }
-$helper = [regex]::Match((ReadSrc EtgMultiplayerBossDeath),'(?ms)^        private sealed class VisualWireScratch<T>.*?^        }').Value
-if (!$helper) { throw 'Missing shared production VisualWireScratch<T>' }
+Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+function Read-SourceType($file, $type) {
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((ReadSrc $file)).GetRoot()
+    $types = @($root.Members.Members | Where-Object { $_.Identifier.ValueText -ceq $type })
+    if ($types.Count -ne 1) { throw "Expected one $type in $file; found $($types.Count)" }
+    $types[0]
+}
+function Get-MemberNode($type, $name) {
+    $nodes = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    if ($nodes.Count -ne 1) { throw "Expected one $name on $($type.Identifier); found $($nodes.Count)" }
+    $nodes[0]
+}
+function Assert-Path($type, $member, [string[]]$expected) {
+    $tokens = (Get-MemberNode $type $member).DescendantTokens().Text -join ''
+    foreach ($part in $expected) {
+        if (!$tokens.Contains($part)) { throw "Missing $member wiring: $part" }
+    }
+}
+$gullHost = Read-SourceType EtgMultiplayerMeduziCorpse EtgMultiplayerPlugin
+$helper = (Get-MemberNode $gullHost VisualWireScratch).ToString()
+$port = Get-MemberNode $gullHost GullOutroPort
+$playback = Read-SourceType EtgMultiplayerGullOutro GullOutroPlayback
+Assert-Path $gullHost TickGullOutro 'GullOutroPlayback.TickGullOutro(newGullOutroPort(this));'
+Assert-Path $playback TickGullOutro @('parts=port.SampleParts;parts.Clear();',
+    'Parts=port.CopyParts(parts)},WireProtocol.Revision)')
+Assert-Path $port SampleParts 'returnowner.gullOutroTailState.gullSampleParts;'
+Assert-Path $port CopyParts 'returnowner.gullOutroTailState.gullPartBuffer.Copy(parts);'
 $g = (ReadSrc EtgMultiplayerGullOutroWire) -replace '(?s)public sealed class Assembler.*','} }'
 $h = (ReadSrc EtgMultiplayerHelicopterDeathWire) -replace '(?s)public static bool TryRead\(.*?(?=private static bool ValidFrame\()', ''
 $v = (ReadSrc InstantSingleVisualWire) -replace '(?s)internal static bool Valid\(.*','} }'

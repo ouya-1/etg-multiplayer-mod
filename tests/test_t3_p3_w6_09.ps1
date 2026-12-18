@@ -5,9 +5,9 @@ $root=Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $paths=@('Session/EtgMultiplayerRecoveryReceive','Session/EtgMultiplayerReconnect',
  'Networking/EtgMultiplayerTransport','Networking/EtgMultiplayerProtocol',
- 'Networking/EtgMultiplayerCrestOfferingWire','Networking/EtgMultiplayerNpcOxSourceWire',
- 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks','Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestOffering',
- 'World/EtgMultiplayerFloors','World/EtgMultiplayerNpcTradeNetwork','World/EtgMultiplayerNpcOxSources')
+ 'Networking/EtgMultiplayerCrestOfferingWire','Networking/EtgMultiplayerNpcOxSourceWire','Networking/NpcTradeWire',
+ 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerBlanks','Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestConversation',
+ 'World/EtgMultiplayerFloors','World/EtgMultiplayerNpcCoopFixes','World/EtgMultiplayerNpcOxSources')
 $index=New-TestInputIndex -SourceFiles @($paths | ForEach-Object {Join-Path $root "src/$_.cs"})
 function Decl($id) { (Get-TestMember -Index $index -Id $id).Source }
 function PM($name) { (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.EtgMultiplayerPlugin' -Kind Method -Name $name).Source }
@@ -29,9 +29,10 @@ $protocol=@(
 $peer=Decl 'T:EtgMultiplayer.PeerHandle'
 $crest=Decl 'F:EtgMultiplayer.CrestOfferingWire.Message'
 $ox=Decl 'F:EtgMultiplayer.NpcOxSourceWire.Message'
+$trade=(New-TestProjection -Index $index -MemberIds 'F:EtgMultiplayer.NpcTradeWire.Request','F:EtgMultiplayer.NpcTradeWire.Reply').Code
 $reset=PM 'ResetFloorDescriptors'
 if ($reset -notmatch 'ResetRunDifficultyState\(\);\s*recoveryReceiveQueue.Clear\(\);\s*floorsState.pendingRecoveryFloor = null;') {throw 'reset ordering'}
-$src='using System.Net;'+$unit+"namespace EtgMultiplayer { $peer internal static class WireProtocol { $protocol } internal static class CrestOfferingWire { $crest } internal static class NpcOxSourceWire { $ox } public class Check609 { "+$owner+@'
+$src='using System.Net;'+$unit+"namespace EtgMultiplayer { $peer internal static class WireProtocol { $protocol } internal static class CrestOfferingWire { $crest } internal static class NpcOxSourceWire { $ox } internal static class NpcTradeWire { $trade } public class Check609 { "+$owner+@'
     private sealed class Peer { internal uint originBinding = 39; }
     private sealed class FlippableCover { }
     readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();

@@ -469,5 +469,223 @@ namespace EtgMultiplayer
 
         public string StatsValuesForTest(int slot)
         { return PlayerStatsReplication.StatsValuesForTest(new StatsPort(this), slot); }
+
+        // Team HUD: per-plugin owners, existing entry points and native UI adapters.
+        private readonly TeamHudPresentation.TeamVitalsLayoutCore teamVitalsLayout = new TeamHudPresentation.TeamVitalsLayoutCore();
+        private readonly TeamHudPresentation.HudState hudState = new TeamHudPresentation.HudState();
+
+        private static Camera GameplayCamera()
+        {
+            if (GameManager.HasInstance && GameManager.Instance != null
+                && GameManager.Instance.MainCameraController != null
+                && GameManager.Instance.MainCameraController.Camera != null)
+                return GameManager.Instance.MainCameraController.Camera;
+            return null;
+        }
+
+        // Gameplay viewport in IMGUI coordinates (top-left origin, Y downward).
+        // Camera.pixelRect is bottom-up, hence the explicit Y flip; when Pixelator
+        // attaches a low-res RenderTexture, map normalized camera.rect into Screen space.
+        private static Rect CameraHudRect(Camera camera)
+        {
+            bool normalized = camera != null && camera.targetTexture != null;
+            Rect source = camera == null ? default(Rect) : normalized ? camera.rect : camera.pixelRect;
+            return TeamHudPresentation.CameraHudRect(source, normalized, Screen.width, Screen.height);
+        }
+
+        private Rect HudViewportRect()
+        {
+            return CameraHudRect(GameplayCamera());
+        }
+
+        // Screen-space top-left of the game's rendered area.  GUI coordinates
+        // grow downward while Camera.pixelRect is bottom-up, hence the flip.
+        private Vector2 HudOrigin()
+        {
+            Rect viewport = HudViewportRect();
+            return new Vector2(viewport.x, viewport.y);
+        }
+
+        // World point -> GUI point for the gameplay viewport.  A window whose
+        // aspect does not match the render resolution is letterboxed, so the
+        // camera's own viewport mapping and IMGUI rect are both needed; raw
+        // Screen coordinates put overlays inside the black bars.
+        private static bool WorldToHud(Camera camera, Vector3 world, out Vector2 hud)
+        {
+            hud = Vector2.zero;
+            if (camera == null) return false;
+            Vector3 viewport = camera.WorldToViewportPoint(world);
+            if (viewport.z < 0f) return false;
+            return TeamHudPresentation.ViewportToHud(CameraHudRect(camera), viewport, out hud);
+        }
+
+        // Steam persona names can be arbitrary length; the team HUD reserves
+        // ~76px for the name before the health value, so trim to what fits.
+        private static string FitHudLabel(string name)
+        {
+            return FitHudLabel(name, 11);
+        }
+
+        internal static string FitHudLabel(string name, int maxChars)
+        { return TeamHudPresentation.FitHudLabel(name, maxChars); }
+
+        internal static Color SlotColor(int slot)
+        { return TeamHudPresentation.SlotColor(slot); }
+
+        // 队伍血条**实际**画到的下沿（GUI 坐标，相对屏幕顶）。掉落物信息卡按它定位（用户 2026-09-21：
+        // "两个方框上下排列"）；没画过时为 0。
+        internal float TeamVitalsBottom()
+        {
+            return teamVitalsLayout.Bottom;
+        }
+
+        // Four-player HUD and cleanup probes look up the old name as a field or getter.
+        private float teamVitalsBottom { get { return TeamVitalsBottom(); } }
+
+        // Native controls use tile scaling and animated motion groups. Their
+        // actual IMGUI-space bounds include the rows below the hearts too.
+        private bool NativeHealthBottom(out float bottom)
+        {
+            bottom = 0f;
+            if (!GameUIRoot.HasInstance) return false;
+            GameUIRoot ui = GameUIRoot.Instance;
+            if (ui == null) return false;
+            Vector2 origin = HudOrigin();
+            float scale = HudScale();
+            Rect column = new Rect(origin.x + 12f * scale, origin.y, 160f * scale, Screen.height - origin.y);
+            if (ui.heartControllers != null)
+                foreach (GameUIHeartController heart in ui.heartControllers)
+                    if (heart != null) IncludeNativeHudBottom(heart.GetComponent<dfPanel>(), column, ref bottom);
+            if (ui.blankControllers != null)
+                foreach (GameUIBlankController blanks in ui.blankControllers)
+                    if (blanks != null && blanks.extantBlanks != null)
+                        foreach (dfSprite blank in blanks.extantBlanks)
+                            IncludeNativeHudBottom(blank, column, ref bottom);
+            if (ui.p_playerKeyLabel != null)
+                IncludeNativeHudBottom(ui.p_playerKeyLabel.Parent, column, ref bottom);
+            if (ui.p_playerCoinLabel != null)
+                IncludeNativeHudBottom(ui.p_playerCoinLabel.Parent, column, ref bottom);
+            if (ui.p_specialKeySprite != null)
+                IncludeNativeHudBottom(ui.p_specialKeySprite.Parent, column, ref bottom);
+            return bottom > origin.y;
+        }
+
+        private static void IncludeNativeHudBottom(dfControl control, Rect column, ref float bottom)
+        {
+            if (control == null || !control.IsVisible || !control.enabled
+                || !control.gameObject.activeInHierarchy || control.Opacity <= 0f) return;
+            TeamHudPresentation.IncludeNativeHudBottom(control.GetScreenRect(), column, ref bottom);
+        }
+
+        private float HudScale()
+        { return TeamHudPresentation.HudScale(hudState, Screen.height); }
+
+        private void LogPingRows()
+        {
+            if (!verboseLogs || Time.unscaledTime < hudState.nextPingProbeAt) return;
+            hudState.nextPingProbeAt = Time.unscaledTime + 5f;
+            int visibleMask = teamVitalsLayout.VisiblePingMask;
+            LogBoth("HUD-PING role=" + (IsClient ? "client" : "host")
+                + " s0=" + ((visibleMask & 1) != 0 ? hudState.pingRowText[0] : "--")
+                + " s1=" + ((visibleMask & 2) != 0 ? hudState.pingRowText[1] : "--")
+                + " s2=" + ((visibleMask & 4) != 0 ? hudState.pingRowText[2] : "--")
+                + " s3=" + ((visibleMask & 8) != 0 ? hudState.pingRowText[3] : "--")
+                + " visible=" + visibleMask + " own=" + mySlot
+                + " local[" + PingText(LocalPingMs(0)) + "," + PingText(LocalPingMs(1)) + ","
+                + PingText(LocalPingMs(2)) + "," + PingText(LocalPingMs(3)) + "]"
+                + " table[" + PingText(DisplayedPingMs(0)) + "," + PingText(DisplayedPingMs(1)) + ","
+                + PingText(DisplayedPingMs(2)) + "," + PingText(DisplayedPingMs(3)) + "]"
+                + " " + PingChainProbe());
+        }
+
+        private static string PingText(float value)
+        { return TeamHudPresentation.PingText(value); }
+
+        private bool IsBlockingOverlayUiOpen()
+        {
+            GameManager gm = GameManager.HasInstance ? GameManager.Instance : null;
+            bool gamePaused = gm != null && gm.IsPaused;
+            bool minimapFullscreen = Minimap.HasInstance && Minimap.Instance != null && Minimap.Instance.IsFullscreen;
+            bool ammonomiconOpen = AmmonomiconController.HasInstance && AmmonomiconController.Instance != null
+                && (AmmonomiconController.Instance.IsOpen || AmmonomiconController.Instance.IsOpening);
+            return OverlayGateRules.ShouldSuppressWorldHudOverlay(
+                gamePaused, personalPauseActive, minimapFullscreen, ammonomiconOpen);
+        }
+
+        private void DrawTeamVitals()
+        { TeamHudPresentation.DrawTeamVitals(new TeamHudPort(this)); }
+
+        internal struct TeamHudPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal TeamHudPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal TeamHudPresentation.HudState State { get { return owner.hudState; } }
+            internal TeamHudPresentation.TeamVitalsLayoutCore Layout { get { return owner.teamVitalsLayout; } }
+            internal bool CanDraw()
+            {
+                if (!owner.sessionStarted || !GameManager.HasInstance || owner.playerVitals.Count == 0) return false;
+                GameManager gm = GameManager.Instance;
+                if (gm == null || gm.IsFoyer || gm.IsLoadingLevel || GameManager.IsBossIntro
+                    || gm.IsPaused || owner.settlementVisible || owner.gameOverRequested || !GameUIRoot.HasInstance) return false;
+                GameUIRoot ui = GameUIRoot.Instance;
+                return ui != null && ui.IsCoreUIVisible() && ui.Manager != null && ui.Manager.enabled
+                    && ui.Manager.RenderCamera != null && ui.Manager.RenderCamera.enabled;
+            }
+
+            internal float Scale { get { return owner.HudScale(); } }
+            internal Rect Viewport { get { return owner.HudViewportRect(); } }
+            internal bool NativeHealthBottom(out float bottom) { return owner.NativeHealthBottom(out bottom); }
+            internal int ScreenWidth { get { return Screen.width; } }
+            internal bool TopRightBadge { get { return owner.versionBadgeTailState.VersionBadgePlacement(owner) == VersionBadge.VersionBadgeTopRight; } }
+            internal float BadgeWidth { get { return owner.versionBadgeTailState.Width; } }
+            internal float CornerShift { get { return owner.versionBadgeTailState.hudCornerShift; } }
+            internal string Dock { get { return owner.cfgTeamHudDock != null ? owner.cfgTeamHudDock.Value : "TopLeft"; } }
+            internal float OffsetX { get { return owner.cfgTeamHudOffsetX != null ? owner.cfgTeamHudOffsetX.Value : 0f; } }
+            internal float OffsetY { get { return owner.cfgTeamHudOffsetY != null ? owner.cfgTeamHudOffsetY.Value : 0f; } }
+
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal int LocalSlot { get { return owner.mySlot; } }
+            internal bool HasRemote(int slot) { return owner.remotePlayers.ContainsKey(slot); }
+            internal bool HasVitals(int slot) { return owner.playerVitals.ContainsKey(slot); }
+            internal bool TryGetVitals(int slot, out float health, out float maximum, out float armor)
+            {
+                PlayerVitals vitals;
+                if (!owner.playerVitals.TryGetValue(slot, out vitals)) { health = maximum = armor = 0f; return false; }
+                health = vitals.health;
+                maximum = vitals.maximum;
+                armor = vitals.armor;
+                return true;
+            }
+            internal string SlotLabel(int slot) { return slotLabels[slot]; }
+            internal string DisplayName(int slot) { return owner.DisplayName(slot); }
+            internal float DisplayedPingMs(int slot) { return owner.DisplayedPingMs(slot); }
+            internal bool IsCoopDown(int slot) { return owner.IsCoopDown(slot); }
+            internal bool LockedDifficulty { get { return owner.hasLockedFloorDifficulty; } }
+            internal byte PresetId { get { return owner.GetActiveFloorDifficultyRules().PresetId; } }
+            internal int ActivePlayerCount { get { return owner.GetActiveFloorPlayerCount(); } }
+            internal bool Chinese { get { return UiLanguageIsChinese(); } }
+            internal string BlankCapText { get { return owner.GetBlankBossCapHudText(); } }
+            internal void LogPingRows() { owner.LogPingRows(); }
+
+            internal void EnsureStyles()
+            {
+                TeamHudPresentation.HudState hudState = owner.hudState;
+                if (hudState.teamNameStyle != null) return;
+                float fontScale = hudState.hudScale > 0f ? hudState.hudScale : owner.HudScale();
+                hudState.teamNameStyle = new GUIStyle(GUI.skin.label);
+                hudState.teamNameStyle.fontSize = Mathf.RoundToInt(12f * fontScale);
+                hudState.teamNameStyle.normal.textColor = Color.white;
+                hudState.teamValueStyle = new GUIStyle(hudState.teamNameStyle);
+                // 用户 2026-09-21：血条数字要与"名字后面的延迟"**同一列对齐**（原先右对齐、贴到 170 太靠右）。
+                hudState.teamValueStyle.alignment = TextAnchor.UpperLeft;
+                hudState.teamValueStyle.fontSize = Mathf.RoundToInt(11f * fontScale);
+                hudState.teamLatencyStyle = new GUIStyle(hudState.teamNameStyle);
+                hudState.teamLatencyStyle.fontSize = Mathf.RoundToInt(11f * fontScale);
+            }
+
+            internal Color Ink { get { return GUI.color; } set { GUI.color = value; } }
+            internal void Label(Rect rect, string text, GUIStyle style) { GUI.Label(rect, text, style); }
+            internal void Fill(Rect rect) { GUI.DrawTexture(rect, Texture2D.whiteTexture); }
+        }
     }
 }

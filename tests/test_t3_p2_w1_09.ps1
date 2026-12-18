@@ -53,6 +53,9 @@ function Find-ProtectionViolations($idx) {
             if ($name -ceq 'CoopProtectionManager') { "owner:$name"; continue }
             $expr = $token.Parent
             if ($name -ceq 'coopProtection') {
+                # A qualified holder (owner.coopProtection) is legal only as a receiver, never as a value.
+                if ($expr.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and
+                    $expr.Parent.Name -eq $expr) { $expr = $expr.Parent }
                 if ($expr.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -or
                     $expr.Parent.Expression -ne $expr) { "alias:$name" }
                 continue
@@ -89,39 +92,44 @@ class Bad {
         coopSavedColor.r = 0;
         Copy(ref this.coopSavedCollisions, out coopSavedPrevent\u0044amage);
         var alias = coopProtection;
+        Take(this.coopProtection);
     }
 }
 '@})
 $controls = @(Find-ProtectionViolations $bad)
 $expected = 'write:coopProtectedPlayer','write:coopProtectedPlayerId','write:coopSavedColor','ref:coopSavedCollisions',
-    'out:coopSavedPreventDamage','alias:coopProtection'
+    'out:coopSavedPreventDamage','alias:coopProtection','alias:coopProtection'
 if (($controls -join ',') -cne ($expected -join ',')) { throw "Negative controls: $controls" }
 $violations = @(Find-ProtectionViolations $index)
 if ($violations.Count) { throw "External protection access: $violations" }
 
 function Method($name) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Node }
 # Include real command bodies and their transitive storage in the isolated caller fixture.
-function OwnerSlice($field, $names) {
+function OwnerSlice($field, $names, [switch]$ClassOnly) {
     $h = Get-TestMember -Index $index -Id "F:$owner.$field"
     $type = $h.Node.Declaration.Type.ToString()
-    $symbol = $index.Compilation.GetTypeByMetadataName("$owner+$type")
-    if (!$symbol) { $symbol = $index.Compilation.GetTypeByMetadataName("EtgMultiplayer.$type") }
+    # Bind the field's declared type, including source aliases and constructed generic owners.
+    $model = $index.Compilation.GetSemanticModel($h.Node.GetLocation().SourceTree)
+    $symbol = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetTypeInfo($model, $h.Node.Declaration.Type, [Threading.CancellationToken]::None).Type
+    if (!$symbol -or $symbol.OriginalDefinition.DeclaringSyntaxReferences.Count -ne 1) { throw "Ambiguous/missing owner: $field ($type)" }
+    $decl = $symbol.OriginalDefinition.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
     if ($h.Node.Declaration.Type -is [Microsoft.CodeAnalysis.CSharp.Syntax.GenericNameSyntax]) {
-        $g = $h.Node.Declaration.Type
-        $symbol = $index.Compilation.GetTypeByMetadataName('EtgMultiplayer.' + $g.Identifier.ValueText + [char]96 + $g.Arity)
-        $decl = $symbol.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None)
         $type = $decl.Identifier.ValueText + $decl.TypeParameterList.ToString() + ' ' + ($decl.ConstraintClauses -join ' ')
         $names += ' ' + $decl.Identifier.ValueText
     }
-    $members = $symbol.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None).Members
+    $members = $decl.Members
     $lookup = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($m in $members) {
         if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
             foreach ($v in $m.Declaration.Variables) { $lookup[$v.Identifier.ValueText] = $m }
         } elseif ($m.Identifier.ValueText) { $lookup[$m.Identifier.ValueText] = $m }
     }
-    $h.Source
-    "private sealed class $type {"
+    if ($ClassOnly) {
+        "$($decl.Modifiers) class $type {"
+    } else {
+        $h.Source
+        "private sealed class $type {"
+    }
     $pending = [Collections.Generic.Queue[string]]::new()
     $seen = [Collections.Generic.HashSet[int]]::new()
     foreach ($name in $names.Split(' ')) {$pending.Enqueue($name)}
@@ -146,15 +154,34 @@ $completion = Get-TestMember -Index $index -Id "T:$owner.ClientRecoveryCompletio
 if ($completion.Node.Modifiers.ToString() -cne 'private sealed' -or ($core.Node.DescendantTokens().ValueText -ccontains 'ClientRecoveryCompletion')) {
     throw 'Private completion record escaped its recovery owner'
 }
-# Run just the three consecutive Gun Soul handoff statements, not the world or transport.
-$gun = (Method TickGunSoulOnlineRecovery).DescendantNodes()
+# Resolve the host -> standalone flow -> value port route. Run the three consecutive
+# ownership statements on that port; the surrounding world and transport are not under test here.
+$forward = Method TickGunSoulOnlineRecovery
+$flow = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.GunSoulWorldRecoveryFlow'
+$online = (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.GunSoulWorldRecoveryFlow' -Kind Method -Name TickOnline).Node
+$port = Get-TestMember -Index $index -Id "T:$owner.GunSoulWorldRecoveryPort"
+# PlayerController is a native boundary, so select its unambiguous method from the exact port declaration.
+$revive = @($port.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and
+    $_.Identifier.ValueText -ceq 'RevivePlayer' })
+if ($revive.Count -ne 1 -or $revive[0].ParameterList.ToString() -cne '(PlayerController player, GunSoulResetWire.Frame result)') {
+    throw 'Expected one native-player revival entry on the Gun Soul value port'
+}
+$gate = @($online.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
+    $_.Condition.ToString() -ceq 'ownResult != null && !port.RevivePlayer(player, ownResult)' -and $_.Statement.ToString() -ceq 'return;' })
+if ($flow.Node.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or
+    $flow.Node.Modifiers.ToString() -cne 'internal static' -or $gate.Count -ne 1 -or
+    $forward.Body.Statements.Count -ne 1 -or
+    $forward.Body.Statements[0].ToString() -cne 'GunSoulWorldRecoveryFlow.TickOnline(new GunSoulWorldRecoveryPort(this));') {
+    throw 'Gun Soul online flow no longer dispatches the owned result to this port'
+}
+$gun = $revive[0].DescendantNodes()
 $clear = @($gun | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
-    $_.ToString() -ceq 'coopProtection.ClearIdentity();' })
+    $_.ToString() -ceq 'owner.coopProtection.ClearIdentity();' })
 if ($clear.Count -ne 1) { throw 'Missing Gun Soul identity handoff' }
 $block = $clear[0].Parent.Statements
 $i = $block.IndexOf($clear[0])
 if ($i -lt 1 -or $block[$i-1] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -or
-    $block[$i+1].ToString() -cne 'SetLocalDowned(false);') { throw 'Gun Soul handoff order' }
+    $block[$i+1].ToString() -cne 'owner.SetLocalDowned(false);') { throw 'Gun Soul handoff order' }
 $code = @(
 @'
 using System;
@@ -162,6 +189,7 @@ using System.IO;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using GhostShotReceiveSequenceCore = EtgMultiplayer.GhostShotReplication.GhostShotReceiveSequenceCore;
 namespace UnityEngine {
     public class Object {}
     public struct Color {
@@ -211,6 +239,9 @@ namespace EtgMultiplayer {
     }
 '@
     $core.Source
+    'internal static class GhostShotReplication {'
+    OwnerSlice ghostShotReceiveSequence 'ResetForNewRun' -ClassOnly
+    '}'
     'public partial class EtgMultiplayerPlugin {'
     $holder.Source
     $facades
@@ -226,7 +257,7 @@ namespace EtgMultiplayer {
     OwnerSlice midRunGhostWait 'PublishDownedRecovery EndWait'
     OwnerSlice coopRecoveryInteraction 'ClearHostResumeRequirement'
     OwnerSlice checkpointHandoff 'CompleteClientResume ClientHostResumeCompletedEpoch'
-    OwnerSlice ghostShotReceiveSequence 'ResetForNewRun'
+    (Get-TestMember -Index $index -Id "F:$owner.ghostShotReceiveSequence").Source
     OwnerSlice cloneFloorPreparation 'EndPending ResetRunSelection'
     OwnerSlice victorySettlementGate 'ResetForNextSettlement'
     OwnerSlice heroSacrificeFlow 'RevokeEligibility Routine'
@@ -239,9 +270,13 @@ namespace EtgMultiplayer {
         'ProtectForRecovery','ReleaseRecoveryProtection','RestoreCoopPlayer','ResetCoopSession','TickGodMode') {
         (Method $method).ToString()
     }
-    'void GunSoulHandoff(PlayerController player) {'
+    'internal struct GunSoulWorldRecoveryPort {'
+    (Get-TestMember -Index $index -Id "F:$owner.GunSoulWorldRecoveryPort.owner").Source
+    (Get-TestMember -Index $index -Id "M:$owner.GunSoulWorldRecoveryPort.#ctor($owner)").Source
+    'internal void Handoff(PlayerController player) {'
     foreach ($statement in $block[($i-1)..($i+1)]) { $statement.ToString() }
-    '}'
+    '} }'
+    'void GunSoulHandoff(PlayerController player) { new GunSoulWorldRecoveryPort(this).Handoff(player); }'
 @'
     class ClientRecoveryHandshake { public Guid nonce; public bool hostResume; public int floor; public object journal; }
     class ClientJournalRestore { public bool completed, failed; public object journal; }

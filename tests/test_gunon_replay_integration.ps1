@@ -16,7 +16,11 @@ $run = if ($Out) { [IO.Path]::GetFullPath($Out) } else {
 }
 if (Test-Path -LiteralPath $run) { throw 'Out must be fresh.' }
 $null = New-Item -ItemType Directory -Path $run
-$nativePath = Join-Path (Split-Path -Parent $project) 'multiplayer_mod\decompiled\GunonDeathController.cs'
+$workspace = Split-Path -Parent $project
+$nativePath = Join-Path $workspace 'multiplayer_mod\decompiled\GunonDeathController.cs'
+if (-not (Test-Path -LiteralPath $nativePath -PathType Leaf)) {
+    $nativePath = Join-Path $workspace 'decompiled\GunonDeathController.cs'
+}
 if (-not (Test-Path -LiteralPath $nativePath)) { throw "Native Gunon source not found: $nativePath" }
 $native = [IO.File]::ReadAllText($nativePath)
 $countMatch = [regex]::Match($native, 'explosionCount\s*=\s*(\d+)')

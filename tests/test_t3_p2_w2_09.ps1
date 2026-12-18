@@ -9,12 +9,17 @@ foreach ($tree in $index.Compilation.SyntaxTrees) {
     $trees.Add([IO.Path]::GetFileNameWithoutExtension($tree.FilePath), $tree)
 }
 function Types($unit) { $trees["EtgMultiplayer$unit"].GetRoot().Members[0].Members }
-function PluginMember($unit, $name) {
-    $found = @((Types $unit).Members | Where-Object {
+function TypeMember($type, $name) {
+    $found = @($type.Members | Where-Object {
         $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
     })
-    if ($found.Count -ne 1) { throw "Expected one $unit.$name, found $($found.Count)" }
+    if ($found.Count -ne 1) { throw "Expected one $($type.Identifier).$name, found $($found.Count)" }
     $found[0]
+}
+function PluginMember($unit, $name) {
+    $type = @((Types $unit) | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($type.Count -ne 1) { throw "Missing/ambiguous plugin partial in $unit" }
+    TypeMember $type[0] $name
 }
 function Tokens($node) { $node.DescendantTokens().Text -join '' }
 $state = 'EtgMultiplayer.EtgMultiplayerCurrencyState'
@@ -62,7 +67,11 @@ function Find-Escapes($idx) {
             # Only the actual lifted announce method may use the new port spelling.
             $ctx = $token.Parent.Ancestors() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] } | Select-Object -First 1
             $isAnnounce = $tree.FilePath -ceq $trees['EtgMultiplayerCurrencyAnnounceRuntime'].FilePath -and
+                $ctx.Parent.Identifier.ValueText -ceq 'CurrencyAnnounceCoordinator' -and
                 $ctx.Identifier.ValueText -ceq 'HandleCoinAnnounce' -and (Tokens $ctx.ParameterList.Parameters[0]) -ceq 'Portport'
+            $isWorld = $tree.FilePath -ceq $trees['EtgMultiplayerCurrencyWorldView'].FilePath -and
+                $ctx.Parent.Identifier.ValueText -ceq 'WorldCoinPresentation' -and
+                $ctx.Identifier.ValueText -cin 'RegisterHostWorldCoin','CreateCoinReplica' -and (Tokens $ctx.ParameterList.Parameters[0]) -ceq 'Portport'
             $expr = Tokens $use
             $ownerExpr = if ($use.Expression) { Tokens $use.Expression } else { '' }
             if ($isAnnounce) { $expr=$expr.Replace('port.currencyState.','currencyState.'); if ($ownerExpr -ceq 'port.currencyState.coinRegistration') { $ownerExpr='currencyState.coinRegistration' } }
@@ -71,8 +80,7 @@ function Find-Escapes($idx) {
             if ($name -ceq 'coinRegistration' -and $use.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
                 $ownerExpr -ceq 'currencyState.coinRegistration' -and
                 $use.Name.Identifier.ValueText -cin 'RecordMetaRegistration','RecordPersonalRegistration','RecordSourceMiss','TryRegisterGrounded') {
-                $method = $use.Ancestors() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] } | Select-Object -First 1
-                if ($method.Identifier.ValueText -cin 'RegisterHostWorldCoin','HandleCoinAnnounce','CreateCoinReplica') { continue }
+                if ($isWorld -or $isAnnounce) { continue }
             }
             $name
         }
@@ -97,15 +105,18 @@ if (($controls -join ',') -cne 'coinSourceMisses,personalCoinsRegistered,metaCoi
 $escapes = @(Find-Escapes $index)
 if ($escapes.Count) { throw "Unexpected external registration access: $escapes" }
 
-$native = PluginMember CurrencyWorldView RegisterHostWorldCoin
-$announced = PluginMember CurrencyAnnounceRuntime HandleCoinAnnounce
+$view = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WorldCoinPresentation').Node
+if ($view.Modifiers.ToString() -cne 'internal static') { throw 'Expected the standalone world coin presentation class' }
+$native = TypeMember $view RegisterHostWorldCoin
+$replica = TypeMember $view CreateCoinReplica
+$announced = TypeMember (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CurrencyAnnounceCoordinator').Node HandleCoinAnnounce
 $claims = PluginMember CurrencyClaims HandleCoinClaim
 if (!(Tokens $claims).Contains('coinId<currencyState.nextCoinId')) { throw 'CurrencyClaims lost the id query' }
 foreach ($method in $native,$announced) {
     $text = Tokens $method
-    if ($method -eq $announced) { $text=$text.Replace('port.currencyState.','currencyState.').Replace('Port.CoinPhaseGrounded','CoinPhaseGrounded') }
+    if ($method -eq $announced) { $text=$text.Replace('port.currencyState.','currencyState.') }
     if ($text -cnotmatch 'RecordMetaRegistration\(\);.*RecordPersonalRegistration\(\);.*if\(!currencyState\.coinRegistration\.TryRegisterGrounded\(currencyState\.coinTerminals,world\.coinId\)\)' -or
-        !$text.Contains('return;}world.sourceEventId=currencyState.incomeLedger.NextSourceEvent();world.revision=currencyState.coinTerminals.RevisionOf(world.coinId);world.phase=CoinPhaseGrounded;currencyState.worldCoins[world.coinId]=world;')) {
+        !$text.Contains('return;}world.sourceEventId=currencyState.incomeLedger.NextSourceEvent();world.revision=currencyState.coinTerminals.RevisionOf(world.coinId);world.phase=Port.CoinPhaseGrounded;currencyState.worldCoins[world.coinId]=world;')) {
         throw "Registration order: $($method.Identifier)"
     }
 }
@@ -124,7 +135,15 @@ $types += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.WireSessionKey').N
 $members = foreach ($name in ('currencyState WorldCoin CoinFlight PendingIncomeCommit PendingPersonalCoinCredit AnnouncedCoin RejectedCoinRef ' +
     'AnnounceReceipt AnnounceWindow MetaClaimResend CoinRemoveResend HostRecentTeamMint HostRecentTeamMintCapacity CoinPhaseGrounded ' +
     'MaxActiveAnnounceWindow ResetIncomeState WorldCoinReset ClearWorldCoins').Split(' ')) { PluginMember Currency $name }
-$members += PluginMember CurrencyWorldView CreateCoinReplica
+# Run both real forwarding stubs, the standalone methods, and their actual value-port operations.
+$members += PluginMember PickupState RegisterHostWorldCoin
+$members += PluginMember PickupState CreateCoinReplica
+$viewPort = PluginMember PickupState WorldCoinViewPort
+$portNames = 'owner WorldCoinViewPort State HostFloor Now PersonalLifespan Tracing Trace WireId AdvanceCut RecordTeamMint PublishSpawn CoinPhaseGrounded CacheNativeView DisablePersonalMover Spawn ShowReplica DropReplica Destroy'
+$portMembers = foreach ($key in $portNames.Split(' ')) { TypeMember $viewPort $key }
+$members += "internal struct WorldCoinViewPort { $($portMembers -join [Environment]::NewLine) }"
+$viewAliases = @($trees['EtgMultiplayerCurrencyWorldView'].GetRoot().Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -cin 'Port','WorldCoin' })
+if ($viewAliases.Count -ne 2) { throw 'Missing native view aliases' }
 $types += (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.SharedPickupSpawnScopeCore').Node
 $members += PluginMember Pickups spawningSharedPickup
 $install = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoinNamespaceInstallCore').Node
@@ -134,7 +153,7 @@ $types += 'internal sealed class CoinNamespaceInstallCore { ' + ($resetMembers -
 $members += PluginMember PersonalLootDedup coinNamespaceInstall
 $members += PluginMember CoinAttract CoinAttractSnapshotFrameCore
 $members += PluginMember CoinAttract coinAttractSnapshot
-$members += PluginMember NpcTradeNetwork coinBaselineSnapshots
+$members += (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.EtgMultiplayerPlugin.coinBaselineSnapshots').Node
 # This floor-reset fixture never decodes a snapshot. Keep its payload opaque, but
 # use the production storage declaration and the production release operation.
 $snapshot = 'EtgMultiplayer.CoinBaselineSnapshotStateCore'
@@ -145,10 +164,14 @@ $types += "internal sealed class CoinBaselineSnapshotStateCore { private sealed 
 $probe = @"
 using System;
 using System.Collections.Generic;
-using Port = EtgMultiplayer.EtgMultiplayerPlugin;
 #pragma warning disable 0649, 0414, 0169
 namespace UnityEngine { class Object { public static void Destroy(object obj) {} } }
 namespace EtgMultiplayer {
+$($viewAliases -join [char]10)
+internal static class WorldCoinPresentation { $native $replica }
+}
+namespace EtgMultiplayer {
+using Port = EtgMultiplayer.EtgMultiplayerPlugin;
 $($types -join [char]10)
 class RecoveryFileWriter { public class Write {} }
 class RecoveryBaseline {}
@@ -185,7 +208,6 @@ static class BankBagItem { public static float cachedCoinLifespan; }
 static class Mathf { public static int Clamp(int x, int lo, int hi) { return Math.Max(lo, Math.Min(hi, x)); } }
 public partial class EtgMultiplayerPlugin {
     $($members -join [char]10)
-    $native
     class PickupsLocalState { internal readonly SharedPickupSpawnScopeCore spawn = new SharedPickupSpawnScopeCore(); }
     readonly PickupsLocalState pickupsLocalState = new PickupsLocalState();
     class Peer { public int assignedSlot = 1; public Guid participantId; public int handle; }
@@ -194,8 +216,10 @@ public partial class EtgMultiplayerPlugin {
     AnnounceReceipt reply;
     CurrencyPickup templateAsset;
     bool hosting = true, fold;
-    int hostFloorCounter, groundLootTraceLines;
-    string groundLootTracePath, resetTrace;
+    int hostFloorCounter;
+    static int groundLootTraceLines;
+    static string groundLootTracePath;
+    string resetTrace;
     List<int> coinBaselineDeliveries = new List<int>();
     void WaitForIncomeRecoveryWrite() { resetTrace += "wait/"; }
     Guid CurrentBranchId() { return Guid.Empty; }
@@ -205,7 +229,7 @@ public partial class EtgMultiplayerPlugin {
     }
     void RetireCoinView(WorldCoin coin) { resetTrace += "retire/"; }
     void TryExpireWorldCoin(WorldCoin coin, bool notify) { currencyState.worldCoins.Remove(coin.coinId); }
-    void SweepTrace(string line) {}
+    static void SweepTrace(string line) {}
     void LogBoth(string line) {}
     void TryAdvanceHostCoinCut() {}
     void RecordHostRecentTeamMint(WorldCoin coin) {}

@@ -4,7 +4,7 @@ using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
 $callers = [ordered]@{
-    BigShotgun = 'transaction'; CrestOffering = 'request'; DemonFaceWater = 'transaction'
+    BigShotgun = 'transaction'; CrestConversation = 'request'; DemonFaceWater = 'transaction'
     DoorLock = 'txn'; Fireplace = 'txn'; HangingInteraction = 'transaction'; Kickable = 'txn'
     EnvActionSendSynergies = 'txn'; NpcBlockner = 'transaction'; NpcPersonalRewards = 'request'
     RatTrapdoor = 'value.Sequence'; Torch = 'transaction'; TruthChest = 'txn'; CursePots = 'txn'
@@ -17,6 +17,18 @@ $sourceByName = @{}
 foreach ($file in $files) {
     if ($sourceByName.ContainsKey($file.Name)) { throw "Ambiguous C# source basename: $($file.Name)" }
     $sourceByName[$file.Name] = $file
+}
+
+# The native request adapter owns the ID, not the standalone coordinator. Bind its
+# transaction to the actual production base symbol, not a fixture or a same-name type.
+$crestIndex = New-TestInputIndex -SourceFiles @(
+    $sourceByName['EtgMultiplayerCrestConversation.cs'].FullName
+    $sourceByName['EtgMultiplayerCrestOffering.cs'].FullName
+)
+$hostTxn = $crestIndex.Compilation.GetTypeByMetadataName('EtgMultiplayer.EtgMultiplayerPlugin+CrestOfferingTransaction')
+$baseTxn = $crestIndex.Compilation.GetTypeByMetadataName('EtgMultiplayer.CrestOfferingCoordinator+Transaction')
+if (!$hostTxn -or !$baseTxn -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($hostTxn.BaseType, $baseTxn)) {
+    throw 'Crest request adapter is not using the standalone coordinator transaction'
 }
 
 # Inspect syntax, not comments, reflection strings or the read-only Bracket Key log.
@@ -54,6 +66,13 @@ foreach ($file in $files) {
         $expr = $node.Parent
         $name = if ($hangingSender) { 'HangingInteraction' } else { $file.Name -creplace '^EtgMultiplayer(\w+)\.cs$', '$1' }
         if (!$callers.Contains($name) -or $sites.ContainsKey($name)) { throw "Unexpected site in $path : $expr" }
+        # The coordinator does not allocate IDs. Its host adapter still owns this one request.
+        if ($name -ceq 'CrestConversation') {
+            $method = $expr.Ancestors() | Where-Object { $_ -is [MethodDeclarationSyntax] } | Select-Object -First 1
+            if ($method.Identifier.ValueText -cne 'RequestCrestOffering' -or $method.Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin') {
+                throw "Crest resolver outside the request adapter in $path : $expr"
+            }
+        }
         $rhs = if ($name -ceq 'CursePots') { 'plugin.NextEnvironmentRequestId()' }
                elseif ($name -cin $viaPlugin) { 'plugin.ResolveEnvironmentTransaction()' }
                else { 'ResolveEnvironmentTransaction()' }

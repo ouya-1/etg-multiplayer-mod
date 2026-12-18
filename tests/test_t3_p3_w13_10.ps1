@@ -55,7 +55,7 @@ $domain = Read-Product $path
 $domainTree = Syntax $domain
 if ((Class-In $domainTree 'BroEnrageVisualReplay').Modifiers.ToString() -cne 'internal static' -or
     $domain.Contains('partial class EtgMultiplayerPlugin')) { throw 'Expected standalone Bro replay owner' }
-$owner = Class-In (Syntax (Read-Product 'src/Presentation/EtgMultiplayerReplicaParts.cs')) 'EtgMultiplayerPlugin'
+$owner = Class-In (Syntax (Read-Product 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerBeholsterChildren.cs')) 'EtgMultiplayerPlugin'
 $facade = @(
     foreach ($name in 'BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField','bossActorVisuals',
         'bossActorVisualSent','bossActorVisualBodySpawned','TickBossActorVisuals','HandleBossActorVisual',

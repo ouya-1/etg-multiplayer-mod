@@ -70,12 +70,24 @@ function Project-Player($index, [string]$space) {
     }
     "namespace $space {"
     if (!$legacy) {
+        $names = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PlayerNamePresentation'
+        foreach ($using in $names.Node.Parent.Usings) { $using.ToString() }
         $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketPlayer'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
         $dispatcher = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
         foreach ($using in $dispatcher.Node.Parent.Usings) {
             if ($using.Name.ToString() -ceq 'EtgMultiplayerPlugin.PacketValidationValues') { $using.ToString() }
         }
+        # Project the packet-only members, not the Unity presentation flows.
+        'internal static class SpectrePhaseFlow {'
+        (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.SpectrePhaseFlow.MsgSpectrePhase').Source
+        '} internal static class PlayerNamePresentation {'
+        foreach ($id in 'F:EtgMultiplayer.PlayerNamePresentation.MsgPlayerName',
+            'F:EtgMultiplayer.PlayerNamePresentation.PlayerNameMaxBytes',
+            'M:EtgMultiplayer.PlayerNamePresentation.IsCompletePlayerNamePacketSlice(EtgMultiplayer.PacketSlice)') {
+            (Get-TestMember -Index $index -Id $id).Source
+        }
+        '}'
         $domain.Source
         'internal static class PacketValidationDispatcher {'
         foreach ($method in $validationMethods) {
@@ -118,7 +130,14 @@ function Project-Player($index, [string]$space) {
         'StatsCardItemsSize','StatsMaxCardItems','StatsCardItemsTextBytes','StatsCardResourceBytes','StatsMaxRecordsPerPacket',
         'VitalsRecordSize','VitalsEquipBytes','PlayerViewportSize','PlayerNameMaxBytes','BossFlagRelayRetry','CharacterRelaySize',
         'NormalLichParadoxProgress','CoopPastCultistRewardProgress','sharedKillProgressStats','sharedBossFlags')
-    if (!$legacy) { $fields += 'BossRecordSize','RoomRecordSize' } # Declarations referenced by PacketValidationValues.
+    if (!$legacy) {
+        $fields += 'BossRecordSize','RoomRecordSize' # Declarations referenced by PacketValidationValues.
+        'internal struct PlayerNamePort {'
+        foreach ($name in 'Revision','MaxGuestSlots') {
+            (Get-TestMember -Index $index -Id "F:$owner.PlayerNamePort.$name").Source
+        }
+        '}'
+    }
     $fields += @($opcodes | ForEach-Object { $cases.Whole[$_].Name } | Where-Object { $_ -cmatch '^Msg' })
     $ids = @($fields | ForEach-Object { "F:$owner.$_" })
     (New-TestProjection -Index $index -MemberIds $ids).Code

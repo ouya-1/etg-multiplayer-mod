@@ -13,6 +13,9 @@ Take-CoreSlice TerminalCoordination TerminalVictoryCoordinator 'Phase AcceptLife
 '@
 if ([regex]::Matches($revivalProjection,[regex]::Escape($oldLookup)).Count -ne 1) { throw 'Ambiguous terminal settlement projection' }
 $revivalProjection = $revivalProjection.Replace($oldLookup,$newLookup)
+$oldGhostOwner = "Take GhostShots 'ghostShotReceiveSequence'"
+if ([regex]::Matches($revivalProjection,[regex]::Escape($oldGhostOwner)).Count -ne 1) { throw 'Ambiguous ghost sequence owner projection' }
+$revivalProjection = $revivalProjection.Replace($oldGhostOwner,"Take GhostDamage 'ghostShotReceiveSequence'")
 $oldInteraction = "Take CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'"
 $newInteraction = @'
 Take CoopRecoveryInteractionCore $null CoopRecoveryInteractionCore

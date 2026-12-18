@@ -29,6 +29,21 @@ function Methods($s,$names) {
         One $s ('^        (?:private|internal|public) (?:static )?[\w\[\]]+ ' + $name + '\(.*?^        \}')
     }
 }
+# Select complete source members by declaring type, including one-line forwards.
+function Slice($source,$type,$names) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source,$opt)
+    $owner = @($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $type })
+    if ($owner.Count -ne 1) { throw "Ambiguous type: $type" }
+    foreach ($name in $names.Split(' ')) {
+        $member = @($owner[0].Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
+        if ($member.Count -ne 1) { throw "Missing/ambiguous member: $type.$name" }
+        $member[0].ToString()
+    }
+}
+$nameHost = Unit 'EtgMultiplayerShadowPlayer.cs'
+$names = Unit 'EtgMultiplayerNames.cs'
+$birthHost = Unit 'EtgMultiplayerEnemyProjectileSpeed.cs'
+$routeHost = Unit 'EtgMultiplayerPlayerProjectileTargets.cs'
 $mod = Unit 'EtgMultiplayerMod.cs'
 $ui = Unit 'EtgMultiplayerModPresentationUi.cs'
 $present = Unit 'EtgMultiplayerPlayerPresentation.cs'
@@ -187,7 +202,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     static int checks;
     static void Check(bool ok,string label){checks++; if(!ok) throw new Exception(label);}
     static EtgMultiplayerPlugin Instance;
-    static bool birthGroupOff;
+    internal static bool birthGroupOff;
     const byte ProtocolRevision=WireProtocol.Revision;
     const int RemoteOverrideColorId=1;
     internal class PreparedHideState {}
@@ -209,7 +224,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     'static class WireProtocol {'
     One $protocol '^        public const byte Revision = \d+;'
     One $protocol '^        public const uint Magic = [^;]+;'
-    '} static class ShotRecordLayout {'
+    '} internal static class ShotRecordLayout {'
     One $protocol '^        internal const byte BirthMemberPacket = [^;]+;'
     Methods $protocol 'ValidProjectileHeader IsCompleteProjectileAt'
     '}'
@@ -231,15 +246,25 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
         One $all ("^        (?:private|internal) sealed class $name\b.*?^        \}")
     }
     One $replica '^        internal sealed partial class NetworkProjectile.*?^        \}'
-    'class State {'
+    'internal class State {'
     foreach ($field in [regex]::Matches($state,'(?m)^        internal [^;\r\n]+;(?=\r?$)')) {
         if ($field.Value -cmatch '\b(birth\w+|scratchBirth\w+|prepared\w+|pendingProjectiles|remoteProjectiles|hostProjectiles|hostProjectileIds|captureLedger|projectileChunks|projectile(Remove|Impact|Explosion)Packet|scratchPlainRemoveIds|plainProjectileRemovePackets|bankProjectileComponents|meduziBankCaptureLogs|enemyScriptOwners)\b') {
             $field.Value
         }
     }
     '} State projectilesState = new State();'
-    Methods $birth 'CaptureBirthGroupMember FlushBirthGroupBatch CommitBirthGroupBatch ClearBirthGroupState'
-    Methods $route 'ProjectileChunkScratch WriteProjectileRecord'
+    Slice $birthHost EtgMultiplayerPlugin 'CaptureBirthGroupMember FlushBirthGroupBatch ClearBirthGroupState'
+    Slice $routeHost EtgMultiplayerPlugin 'ProjectileChunkScratch WriteProjectileRecord'
+    'internal struct ProjectileBirthHost {'
+    Slice $birthHost ProjectileBirthHost 'owner ProjectileBirthHost Magic SnapshotType Revision SourceOffset Frame WriteRecord ChunkScratch Broadcast'
+    'internal State State { get { return owner.projectilesState; } }
+     internal static double NowMs(){return clock;}
+     internal static bool TraceEnabled { get { return false; } }
+     internal static float Now { get { return Time.unscaledTime; } }
+     internal void Commit(NetworkProjectile s,float now){owner.CommitPreparedGroupMember(s,now);}
+     internal void Abandon(NetworkProjectile s,bool destroy){owner.AbandonPreparedProjectile(s,destroy);}
+    }
+    void CommitBirthGroupBatch(uint key,float now,bool release,ref int budget){ ProjectileBirthGroupFlow.CommitBirthGroupBatch(new ProjectileBirthHost(this),key,now,release,ref budget); }'
     Methods $capture 'RemoveHostProjectile RemoveHostProjectilesBatched FlushPlainProjectileRemoves BankProjectileComponent CaptureBankProjectile MeduziBulletSpawned EnemyBankProjectileCreated MeduziBankProjectileIndex ProjectileMatches'
     Methods $replica 'FindLoop HandleProjectileRemove'
     'void EndFrame(){'
@@ -249,7 +274,11 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
     One $visibility '^    private Color SlotOutlineColor\(int slot\).*?^    \}'
     One $present '^        private const float HurtBlinkInterval = [^;]+;'
     Methods $present ApplyPresentation
-    One (Unit 'EtgMultiplayerNames.cs') '^        private readonly PlayerOutlines playerOutlines = .*?^        private string DescribeOutlines\(\) [^\r\n]+'
+    Slice $nameHost EtgMultiplayerPlugin 'namePresentation playerOutlines'
+    One $nameHost '^        private bool HighlightTeammates\b.*?^        private string DescribeOutlines\(\) [^\r\n]+'
+    'internal struct PlayerNamePort {'
+    Slice $nameHost PlayerNamePort 'owner PlayerNamePort Connected IsClient ClientSlot Hosting HighlightSelf BindLocalOutline'
+    '}'
     'long OutlineCounter(string name){const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;object state=typeof(PlayerOutlines).GetField("outlinesDisplayState",flags).GetValue(playerOutlines);return (long)state.GetType().GetField(name,flags).GetValue(state);}'
     One $present '^        private sealed class PlayerOutlineColdFrameMarkerCore\b.*?^        \}'
     One $present '^        private readonly PlayerOutlineColdFrameMarkerCore playerOutlineColdFrameMarker = [^;]+;'
@@ -329,7 +358,7 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
         replayed.Add(id);
     }
     void BirthGroupTraceRecord(byte stage,uint id,uint key,int ordinal,int total,int chunk){}
-    double clock;
+    static double clock;
     double BirthGroupNowMs(){return clock;}
     void AbandonPreparedProjectile(NetworkProjectile s,bool destroy){throw new Exception("unexpected abandon");}
     void ReleaseBirthGroupMember(NetworkProjectile s,bool deferred){throw new Exception("unexpected release");}
@@ -656,5 +685,23 @@ public partial class EtgMultiplayerPlugin : PlayerOutlines.IView {
 } }
 '@
 ) -join [Environment]::NewLine
+$code += [Environment]::NewLine + (@(
+    'namespace EtgMultiplayer {'
+    'using NamePort = EtgMultiplayer.EtgMultiplayerPlugin.PlayerNamePort;'
+    'using BirthHost = EtgMultiplayer.EtgMultiplayerPlugin.ProjectileBirthHost;'
+    'using NetworkProjectile = EtgMultiplayer.EtgMultiplayerPlugin.NetworkProjectile;'
+    'using BirthBatchMember = EtgMultiplayer.EtgMultiplayerPlugin.BirthBatchMember;'
+    'using EtgMultiplayerProjectilesState = EtgMultiplayer.EtgMultiplayerPlugin.State;'
+    'using ShotRecordLayout = EtgMultiplayer.EtgMultiplayerPlugin.ShotRecordLayout;'
+    'internal static class PlayerNamePresentation {'
+    Slice $names PlayerNamePresentation 'State NoticeClickBlockClockCore TickLocalOutline'
+    '} internal static class ProjectileSnapshotRouter {'
+    Slice $route ProjectileSnapshotRouter 'ProjectileHeaderSize ProjectileRecordSize ChunkScratch WriteRecord'
+    '} internal static class ProjectileBirthGroupFlow {'
+    Slice $birth ProjectileBirthGroupFlow 'BirthGroupTraceRecord CaptureBirthGroupMember FlushBirthGroupBatch CommitBirthGroupBatch ReleaseBirthGroupMember ClearBirthGroupState'
+    'private static void CommitPreparedGroupMember(BirthHost host,NetworkProjectile s,float now){host.Commit(s,now);}
+     private static void AbandonPreparedProjectile(BirthHost host,NetworkProjectile s,bool destroy){host.Abandon(s,destroy);}
+    } }'
+) -join [Environment]::NewLine)
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+','/warn:0'
 [EtgMultiplayer.EtgMultiplayerPlugin]::Run()

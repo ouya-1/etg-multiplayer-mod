@@ -41,12 +41,13 @@ $adapter = @(
     Members $plugin 'ValidateNpcTradeEquipment EncodeNpcTradeEquipment DecodeNpcTradeEquipment WriteNpcTradeJournal ReadNpcTradeJournal NpcAuthorityBranch NpcTradeStorageReady AssertNpcTradeInventoryCapture CaptureLocalNpcTrades ValidateNpcTradeAssets'
     Members $plugin 'RestoreNpcTradeCheckpoint RestoreLocalNpcTrades PreparedNpcTradeRestore PrepareLocalNpcTrades InstallLocalNpcTrades MergeNpcTradeLocalEvidence EnsureNpcHostTransactions PersistLocalNpcTrades CommitNpcHostTransactions CaptureHostNpcTrades RestoreHostNpcTrades ResetNpcTransactions'
     Members (Unit 'src/World/EtgMultiplayerNpcContributions.cs').Members[0] 'NpcDebitEvidence NpcContribution MaxNpcContributions WriteNpcRewardEvidence ReadNpcRewardEvidence ValidateNpcRewardGroups NpcReceiptOperation SameNpcEquipment WriteNpcContributions ReadNpcContributions ValidateNpcContributionInventory'
-    Members (Unit 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestOffering.cs').Members[0] 'CrestRecoverySnapshot ValidateCrestRecovery WriteCrestRecovery ReadCrestRecovery'
+    Members (Unit 'src/Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestConversation.cs').Members[0] 'CrestRecoverySnapshot ValidateCrestRecovery WriteCrestRecovery ReadCrestRecovery'
     Members (Unit 'src/Session/EtgMultiplayerRecoveryState.cs').Members[0] 'MaxRecoveryBytes RequireRecovery'
 ) -join [Environment]::NewLine
 $types = foreach ($file in 'World/NpcTradeLedger','World/EtgMultiplayerNpcTradeJournalManager','World/EtgMultiplayerNpcHostJournal',
     'World/EtgMultiplayerNpcJournalRetryCore','World/EtgMultiplayerNpcCheckpoint','World/EtgMultiplayerNpcRewardReceipt',
-    'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestRecovery','Networking/EtgMultiplayerCrestOfferingWire') {
+    'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestOffering','Gameplay/ItemsAndOther/Traversal/EtgMultiplayerCrestRecovery',
+    'Networking/EtgMultiplayerCrestOfferingWire') {
     (Unit "src/$file.cs").Members | ForEach-Object ToString
 }
 

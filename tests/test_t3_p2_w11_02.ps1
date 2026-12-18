@@ -57,7 +57,7 @@ public static class W1102Audit {
  static void Ordered(string body,params string[] parts){int at=0;foreach(var s in parts){int n=body.IndexOf(s,at,StringComparison.Ordinal);Check(n>=0,"missing/out of order: "+s);at=n+s.Length;}}
  public static string[] Run(string[] files){
   var ops=new List<string>();var readers=new List<string>();var body=new Dictionary<string,string>();
-  var pieces=new List<string>();string coreCode=null;int raw=0,owners=0,cores=0,aliases=0;
+  var pieces=new List<string>();string coreCode=null,codecCode=null,reserveEntry=null;int raw=0,owners=0,cores=0,aliases=0;
   var opts=new CSharpParseOptions(LanguageVersion.CSharp5);
   foreach(string f in files){
    var r=CSharpSyntaxTree.ParseText(File.ReadAllText(f),opts,f).GetRoot();var file=Path.GetFileName(f);
@@ -68,6 +68,13 @@ public static class W1102Audit {
     Check(file=="EtgMultiplayerRunIdentityHelloStateCore.cs"&&!r.DescendantNodes().OfType<TypeDeclarationSyntax>().Any(t=>t.Identifier.ValueText=="EtgMultiplayerPlugin"),"no plugin partial in core file");
     Check(c.Members.Count==8&&c.Members.OfType<PropertyDeclarationSyntax>().All(p=>Flat(p)=="internalGuidRunId{get{returnactiveGameplayRun;}}"),"only immutable getter");
     Check(c.Members.OfType<MethodDeclarationSyntax>().All(m=>(m.ReturnType.ToString()=="void"||m.ReturnType.ToString()=="bool")&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"raw escape/ref/out");cores++;coreCode=c.ToFullString();
+   }
+   foreach(var c in r.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c=>c.Identifier.ValueText=="ClientJournalCodecPolicy")){
+    var ns=c.Parent as NamespaceDeclarationSyntax;
+    Check(codecCode==null&&file=="EtgMultiplayerRecoveryJournal.cs"&&ns!=null&&ns.Parent is CompilationUnitSyntax&&
+      ns.Name.ToString()=="EtgMultiplayer"&&c.Modifiers.ToString()=="internal static","standalone journal policy");
+    var reserve=c.Members.OfType<MethodDeclarationSyntax>().Single(m=>m.Identifier.ValueText=="Reserve");
+    codecCode=c.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(reserve)).ToString();
    }
    foreach(var field in r.DescendantNodes().OfType<FieldDeclarationSyntax>())foreach(var v in field.Declaration.Variables){
     string n=v.Identifier.ValueText;if(n=="remainingHelloSeconds"||n=="activeGameplayRun"){
@@ -83,6 +90,11 @@ public static class W1102Audit {
     string n=m.Identifier.ValueText;if(n=="TickParticipantHello"||n=="GameplayRunId"){pieces.Add(m.ToFullString());}
     if(n=="GameplayRunId")Check(file=="EtgMultiplayerFloors.cs"&&Flat(m.ReturnType)=="Guid"&&m.Modifiers.ToString()=="internal"&&m.ParameterList.Parameters.Count==0,"narrow floors read");
     if(n=="Clear"&&Type(m)=="GameplayRunBranchIdentityCore")body["branchClear"]=Flat(m.Body);
+    if(n=="CaptureClientJournal"&&Type(m)=="EtgMultiplayerPlugin"&&file=="EtgMultiplayerRecoveryCompletion.cs")body.Add("journalCapture",Flat(m.Body));
+    if(n=="CaptureActiveItemOrdinalReservation"&&Type(m)=="EtgMultiplayerPlugin"){
+     Check(reserveEntry==null&&file=="EtgMultiplayerRecoveryCompletion.cs"&&Flat(m.Body)=="{uintdurable=DurableActiveItemOrdinal();returnClientJournalCodecPolicy.Reserve(durable,activeEffectsState.activeItemUseOrdinal);}","capture forwards the two live ordinals");
+     reserveEntry=m.ToFullString();
+    }
     if(new[]{"StartSession","BeginHostContinuation","ApplyRecoveryFloor","ResetLocalSessionState","TickParticipantHello"}.Contains(n)&&Type(m)=="EtgMultiplayerPlugin")body[n]=Flat(m);
    }
   }
@@ -97,7 +109,10 @@ public static class W1102Audit {
   Check(ops.OrderBy(x=>x).SequenceEqual(expected.OrderBy(x=>x)),"command call sites: "+String.Join(";",ops));
   var counts=readers.GroupBy(x=>x).OrderBy(g=>g.Key).Select(g=>g.Key.Replace("EtgMultiplayer","").Replace(".cs","")+":"+g.Count()).ToArray();
   string observed=String.Join(",",counts);
-  Check(observed=="BlankBossCap:11,HostContinuation:2,Identity:1,MidRunJoin:2,ModSessionFloorBridge:4,Reconnect:4,RecoveryCommit:1,RecoveryJournal:2,RecoveryState:2,SharedKeys:2","getter reader inventory: "+observed);
+  Check(observed=="BlankBossCap:11,HostContinuation:2,Identity:1,MidRunJoin:2,ModSessionFloorBridge:4,Reconnect:4,RecoveryCommit:1,RecoveryCompletion:2,RecoveryState:2,SharedKeys:2","getter reader inventory: "+observed);
+  // The codec is now standalone; the same host captures and rechecks the identity across native callbacks.
+  Ordered(body["journalCapture"],"wire=wireSessionId,run=runId;","CaptureCrestRecoveryInventory(","journal.activeItemUseOrdinal=CaptureActiveItemOrdinalReservation();","wireSessionId==wire&&runId==run");
+  Check(codecCode!=null&&reserveEntry!=null,"journal policy/host projection");
   Check(body["branchClear"]=="{runBranchId=Guid.Empty;}","branch clear must still reset the stored Guid");
   Ordered(body["StartSession"],"sessionAuthority.InstallEpoch(","EnsureWireSession();","runIdentityHello.BindGameplayRun(this);","gameplayRunBranchIdentity.Clear();","ResetSharedKeysForNewRun();","ResetBlankBossCapForNewRun();");
   Ordered(body["BeginHostContinuation"],"sessionAuthority.InstallEpoch(epoch);","EnsureWireSession();","runIdentityHello.BindGameplayRun(this);","ResetBlankBossCapForNewRun();","migrated.ResetForNewRun(runId,","ImportSharedKeyCheckpoint(");
@@ -109,7 +124,7 @@ public static class W1102Audit {
    bool rejected=false;try{Scan(CSharpSyntaxTree.ParseText("class EtgMultiplayerPlugin{void X(){"+bad+"}}",opts).GetRoot(),"mutation",new List<string>(),new List<string>());}catch(Exception){rejected=true;}Check(rejected,"negative escaped "+bad);negatives++;
   }
   Console.WriteLine("Roslyn all src: "+files.Length+" files; 2 raw fields / 1 private readonly owner; 14 outside commands; "+readers.Count+" getter reads: "+observed+"; outside writes/ref/out/escapes=0; negatives="+negatives);
-  return new[]{coreCode,String.Join("\n",pieces)};
+  return new[]{coreCode+"\n"+codecCode,String.Join("\n",pieces)+"\n"+reserveEntry};
  }
 }
 '@
@@ -130,6 +145,8 @@ $members
  static class CompatCatalogHello{internal const int TrailerBytes=8;internal static void Write(byte[] p,int o,int a,int b){}}
  static class IdentityWireBits{internal static void Write(byte[] p,int at,uint v){} internal static void Write(byte[] p,int at,int v){}}
  class Map{internal int CatalogStamp,LayoutStamp;} Map pickupWireMap=new Map();
+ class Ordinals{internal uint activeItemUseOrdinal;} Ordinals activeEffectsState=new Ordinals();
+ uint durable; uint DurableActiveItemOrdinal(){return durable;}
  class Tail{internal bool contentHelloHeld;} Tail identityTailState=new Tail();
  bool IsClient=true,TransportReady=true,sendable=true,failFingerprint;
  LinkState link=LinkState.Connected;float sinceLastRx,PeerTimeout=10f,connectionRetryTimer;int connectionRetryCount;
@@ -159,6 +176,11 @@ $members
   a.TickParticipantHello(.25f);C(a.attempts==before,"0.5 scheduled before fingerprint");
   a.wireSessionId=new Guid("11223344-5566-7788-99aa-bbccddeeff00");a.sessionEpoch=7;
   a.runIdentityHello.BindGameplayRun(a);Guid first=a.runId;C(first==new Guid("00000007-5566-7788-99aa-bbccddeeff00")&&b.runId==Guid.Empty,"wire/epoch + instance isolation");
+  a.activeEffectsState.activeItemUseOrdinal=4;a.durable=36;
+  C(a.CaptureActiveItemOrdinalReservation()==132&&a.runId==first,"gap 32 reserves without changing identity");
+  a.durable=37;C(a.CaptureActiveItemOrdinalReservation()==37&&a.runId==first,"gap 33 preserves durable ordinal and identity");
+  a.activeEffectsState.activeItemUseOrdinal=uint.MaxValue-1;
+  C(a.CaptureActiveItemOrdinalReservation()==uint.MaxValue&&b.runId==Guid.Empty,"saturation without cross-owner effects");
   a.sessionEpoch=8;a.runIdentityHello.BindGameplayRun(a);C(a.runId!=first&&a.runId==a.GameplayRunId(),"epoch transition");
   b.TickParticipantHello(0);C(b.sends==1,"other timer remained zero");
   a.runIdentityHello.LeaveRun();a.TickParticipantHello(.125f);C(a.runId==Guid.Empty&&a.attempts==before,"leave does not reset timer");
@@ -175,4 +197,4 @@ $members
 '@
 Add-Type -CompilerOptions $opt -TypeDefinition $proj
 $n=[EtgMultiplayer.EtgMultiplayerPlugin]::Exercise()
-Write-Output "PASS W11-02: strict C#5 production Core + TickParticipantHello + GameplayRunId in memory; $n runtime assertions."
+Write-Output "PASS W11-02: strict C#5 production Core + TickParticipantHello + GameplayRunId + capture policy/forwarder in memory; $n runtime assertions."

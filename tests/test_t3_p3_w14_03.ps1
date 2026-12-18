@@ -117,7 +117,20 @@ $code = @(
         # The host now delegates identity validation and owned copies. Project the exact readers it calls.
         $admission = 'EtgMultiplayer.IdentityAnnouncementAdmission'
         $reader = Get-TestMember -Index $index -Id "M:$admission.IsCompletePacket(System.Byte[])"
+        $checkpoint = 'EtgMultiplayer.CheckpointTransferFlow'
+        $checkpointReader = Get-TestMember -Index $index -Id "M:$checkpoint.IsCompleteCheckpointPacket(System.Byte[])"
+        $checkpointHost = Get-TestMember -Index $index -Id "M:$plugin.IsCompleteCheckpointPacket(System.Byte[])"
+        Assert-DispatchTarget $checkpointHost 'CheckpointTransferFlow.IsCompleteCheckpointPacket' $checkpointReader
+
         ($reader.Node.GetLocation().SourceTree.GetRoot().Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'Access' }).ToString()
+        ($checkpointReader.Node.Parent.Parent.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'Port' }).ToString()
+        'internal static class CheckpointTransferFlow {'
+        # Roslyn returns each whole grouped declaration (all opcodes and both sizes).
+        (New-TestProjection -Index $index -MemberIds @("F:$checkpoint.MsgCheckpoint","F:$checkpoint.CheckpointPrepare",
+            "F:$checkpoint.CheckpointHeaderSize",$checkpointReader.Id)).Code
+        '} internal static class FoyerRestartCoordinator {'
+        (Get-TestMember -Index $index -Id 'F:EtgMultiplayer.FoyerRestartCoordinator.MsgRestartFoyer').Source
+        '}'
         'internal static class IdentityAnnouncementAdmission {'
         (Get-TestMember -Index $index -Id "F:$admission.Size").Source
         $reader.Source
@@ -139,6 +152,10 @@ $code = @(
     }
     'public partial class EtgMultiplayerPlugin {'
     if (!$TicketOnly) {
+        'internal struct CheckpointTransferAccess {'
+        (New-TestProjection -Index $index -MemberIds @("F:$plugin.CheckpointTransferAccess.PlayerLimit",
+            "F:$plugin.CheckpointTransferAccess.RestoreLimit")).Code
+        '}'
         $access = "$plugin.IdentityAnnouncementAccess"
         'internal struct IdentityAnnouncementAccess {'
         (New-TestProjection -Index $index -MemberIds @("F:$access.PacketMagic","F:$access.IdentityMessage",

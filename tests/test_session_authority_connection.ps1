@@ -5,7 +5,7 @@ $src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . (Join-Path $PSScriptRoot 'session_authority_projection.ps1')
 $authority = Get-SessionAuthorityProjection (Join-Path $src Session)
 $units = 'Menu','SteamBridge','Session','Reconnect','ModPresentationUi'
-$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
+$index = New-TestInputIndex -SourceFiles @(foreach ($unit in $units + @('ModProtocolIngress','SessionAuthorityCore','SessionAuthorityAccess','Lifecycle','ModNetworkHeartbeat','ConnectionStateCore','SessionAdmissionTransitionsCore','CoopRecoveryInteractionCore','HostContinuation','ClientRecoveryGateCore','RecoveryCompletion','MidRunJoinWarpIntentCore','FloorReadyCore','FloorArrivalHandoffCore','LobbyRules','Mod')) {
     (Get-ChildItem $src -Recurse -File -Filter "EtgMultiplayer$unit.cs").FullName
 })
 $names = 'sessionStarted','hosting','hostFloorCounter','mySlot','myFloor','sessionEpoch'
@@ -147,7 +147,6 @@ public partial class EtgMultiplayerPlugin {
     readonly FloorArrivalHandoffCore floorArrival = new FloorArrivalHandoffCore();
     readonly FloorReadyCore floorReadyCore = new FloorReadyCore();
     readonly MidRunJoinWarpIntentCore midRunJoinWarpIntent = new MidRunJoinWarpIntentCore();
-    bool clientHostResumeRequired { get { return coopRecoveryInteraction.HostResumeRequired; } }
     int lobbyLoadMembers { get { return floorArrival.LobbyMembers; } }
     bool lobbyGameplayBegun, pendingRuleEditMenu, changeWire;
     int manualPeer;
@@ -177,10 +176,10 @@ public partial class EtgMultiplayerPlugin {
     }
     void LogBoth(string text) {}
     void TryMatchCrossTransportClientJournal() {}
-    void Step(byte slot, byte binding, bool changed, string expected) {
+    void Step(byte slot, byte binding, bool changed, string expected, byte recoveryMode = 0) {
         trace = ""; changeWire = changed;
         if (mySlot != slot) { bool identityChanged; heartbeatIdentity.TryBeginAnnouncement(MsgPlayerState, 7, out identityChanged); }
-        byte[] admitted = new byte[48]; admitted[5] = slot; admitted[40] = binding;
+        byte[] admitted = new byte[48]; admitted[5] = slot; admitted[6] = recoveryMode; admitted[40] = binding;
         connectionState.SetLinkWithError(LinkState.Connecting, "stale");
         ApplyAdmittedSlot(admitted, new Peer());
         if (link != LinkState.Connected || linkError != "") throw new Exception("admission did not publish a clean link");
@@ -197,6 +196,21 @@ public partial class EtgMultiplayerPlugin {
         t.Step(2, 8, false, "wire1item1to2seat2");
         t.Step(2, 8, true,  "wire2resetbind8barrier2item2to2");
         Console.WriteLine("PASS A5 admitted-slot traces=5 failures=0 (offline C# 5)");
+        // Use the real host getters and gate for journal admission, host takeover and a late journal flag.
+        var journal = new ClientRecoveryJournal();
+        var handshake = new ClientRecoveryHandshake();
+        t.clientRecoveryGate.StageJournal(journal);
+        t.clientRecoveryGate.BindValidatedHandshake(handshake);
+        t.Step(2, 8, false, "wire2", 1);
+        if (!t.clientRecoveryRequired || t.clientHostResumeRequired || t.pendingClientJournal != journal || t.clientRecoveryHandshake != handshake)
+            throw new Exception("journal admission");
+        t.Step(2, 8, false, "wire2", 2);
+        if (t.clientRecoveryRequired || !t.clientHostResumeRequired || t.pendingClientJournal != null || t.clientRecoveryHandshake != handshake)
+            throw new Exception("journal did not yield to host resume");
+        t.Step(2, 8, false, "wire2", 1);
+        if (t.clientRecoveryRequired || !t.clientHostResumeRequired || t.pendingClientJournal != null || t.clientRecoveryHandshake != handshake)
+            throw new Exception("late journal flag overrode host resume");
+        Console.WriteLine("PASS A5 recovery admissions=3 failures=0 (offline C# 5)");
     }
 }
 }
@@ -208,18 +222,19 @@ $connection = New-TestProjection -Index $index -MemberIds @(
 )
 $connectionFile = (Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore').Path
 $members = $authority.Members, $connection.Code, $methods['Session.ApplyAdmittedSlot'][0].ToString() -join [Environment]::NewLine
-$members = (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly) + [Environment]::NewLine + $members
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $slotOwners = New-TestProjection -Index $index -MemberIds @(
     "T:$owner.HeartbeatIdentityAnnouncementCore"; "F:$owner.heartbeatIdentity"; "P:$owner.lastSentIdentity"; "F:$owner.MsgPlayerState"
-    "F:$owner.coopRecoveryInteraction"
+    "F:$owner.coopRecoveryInteraction"; "P:$owner.clientHostResumeRequired"
+    # The recovery holder and its three views live on the RecoveryCompletion partial.
+    "F:$owner.clientRecoveryGate"; "P:$owner.clientRecoveryRequired"; "P:$owner.pendingClientJournal"; "P:$owner.clientRecoveryHandshake"
 )
-$floorOwners = New-TestProjection -Index $index -MemberIds @(
-    'T:EtgMultiplayer.CoopRecoveryInteractionCore', 'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
+$coreTypes = New-TestProjection -Index $index -MemberIds @(
+    'T:EtgMultiplayer.ClientRecoveryGateCore', 'T:EtgMultiplayer.CoopRecoveryInteractionCore', 'T:EtgMultiplayer.FloorReadyCore', 'T:EtgMultiplayer.MidRunJoinWarpIntentCore'
 )
 $count = Get-TestMember -Index $index -TypeName 'EtgMultiplayer.FoyerLobbyRules' -Kind Method -Name Count
 $code = $fixture.Replace('/* MEMBERS */', ($members + [Environment]::NewLine + $slotOwners.Code)) + [Environment]::NewLine + $authority.Core
-$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($floorOwners.Code) }"
+$code += [Environment]::NewLine + "namespace EtgMultiplayer { $($coreTypes.Code) }"
 $code += [Environment]::NewLine + "namespace EtgMultiplayer { internal static class FoyerLobbyRules { $($count.Source) } }"
 $work = Join-Path ([IO.Path]::GetTempPath()) ('etgm-a5-' + [guid]::NewGuid().ToString('N'))
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

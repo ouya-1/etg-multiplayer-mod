@@ -32,6 +32,8 @@ public sealed class W1901Audit : CSharpSyntaxWalker
     readonly Dictionary<string, string> facades = new Dictionary<string, string>();
     readonly Dictionary<string, InvocationExpressionSyntax> calls = new Dictionary<string, InvocationExpressionSyntax>();
     string core, storage, lifecycleWord, rescueMessage, prepareKind;
+    ClassDeclarationSyntax checkpointFlow;
+    public string CheckpointSource { get; private set; }
     bool ownerFile, storageFile;
     public string CoreSource { get { return core; } }
     public int Sites { get { return calls.Count; } }
@@ -58,6 +60,12 @@ public sealed class W1901Audit : CSharpSyntaxWalker
                 && n.Modifiers.Any(SyntaxKind.SealedKeyword), "Wrong/duplicate core owner");
             core = n.ToString();
         }
+        if (n.Identifier.ValueText == "CheckpointTransferFlow") {
+            Need(checkpointFlow == null && n.Parent is NamespaceDeclarationSyntax &&
+                ((NamespaceDeclarationSyntax)n.Parent).Name.ToString() == "EtgMultiplayer" &&
+                n.Modifiers.ToString() == "internal static", "Wrong/duplicate checkpoint flow");
+            checkpointFlow = n;
+        }
         base.VisitClassDeclaration(n);
     }
     public override void VisitStructDeclaration(StructDeclarationSyntax n) {
@@ -76,8 +84,8 @@ public sealed class W1901Audit : CSharpSyntaxWalker
                     && Flat(n) == "privatereadonly" + Core + State + "=new" + Core + "();", "State must be readonly and per plugin");
                 storage = n.ToString();
             }
-            if (name == "MsgRescuePulse") rescueMessage = n.ToString();
-            if (name == "CheckpointPrepare") prepareKind = n.ToString();
+            if (name == "MsgRescuePulse" && TypeOf(n) == "EtgMultiplayerPlugin") rescueMessage = n.ToString();
+            if (name == "CheckpointPrepare" && TypeOf(n) == "CheckpointTransferFlow") prepareKind = n.ToString();
         }
         base.VisitFieldDeclaration(n);
     }
@@ -126,8 +134,11 @@ public sealed class W1901Audit : CSharpSyntaxWalker
     public override void VisitRefExpression(RefExpressionSyntax n) { Write(n.Expression); base.VisitRefExpression(n); }
     public override void VisitInvocationExpression(InvocationExpressionSyntax n) {
         var member = n.Expression as MemberAccessExpressionSyntax;
-        if (member != null && Flat(member.Expression) == State) {
+        var qualified = member == null ? null : member.Expression as MemberAccessExpressionSyntax;
+        if (member != null && (Flat(member.Expression) == State || (qualified != null && qualified.Name.Identifier.ValueText == State))) {
             var m = Method(n);
+            if (qualified != null) Need(TypeOf(n) == "CheckpointTransferAccess" &&
+                Flat(m.Body) == "{owner.coopRecoveryInteraction.ClearRescueTarget();}", "Unexpected qualified owner call: " + n);
             calls.Add(m.Identifier.ValueText + "/" + member.Name.Identifier.ValueText, n);
         }
         base.VisitInvocationExpression(n);
@@ -151,12 +162,43 @@ public sealed class W1901Audit : CSharpSyntaxWalker
         Need(i >= 0 && i + after < m.Body.Statements.Count, "Panel handoff moved inside/outside a branch: " + m.Identifier);
         return m.WithBody(SyntaxFactory.Block(m.Body.Statements.Take(i + 1 + after))).NormalizeWhitespace().ToFullString();
     }
+    // Use the original decoded prepare arm, the real value port and its host factory.
+    // Transport admission and the non-prepare arms are outside this interaction-state fixture.
+    void ProjectCheckpoint(StringBuilder b) {
+        var relay = Method(Site("ClearRescueTarget", "ClearRescueTarget"));
+        var port = (StructDeclarationSyntax)relay.Parent;
+        var host = (ClassDeclarationSyntax)port.Parent;
+        var forward = host.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "HandleCheckpointPacket");
+        var factory = host.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "CheckpointPort");
+        Need(host.Identifier.ValueText == "EtgMultiplayerPlugin" &&
+            Flat(forward.Body) == "{CheckpointTransferFlow.HandleCheckpointPacket(CheckpointPort,packet,source);}" &&
+            Flat(factory.AccessorList) == "{get{returnnewCheckpointTransferAccess(this);}}", "Wrong checkpoint forwarding route");
+
+        var handler = checkpointFlow.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "HandleCheckpointPacket");
+        var clear = handler.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(i => Flat(i) == "port.ClearRescueTarget()");
+        var client = Branch(clear, "port.IsClient");
+        var prepare = Branch(clear, "kind==CheckpointPrepare");
+        Need(client.Statement.Span.Contains(prepare.Span), "Prepare must remain under the client guard");
+        CheckpointSource = "internal static class CheckpointTransferFlow {\n" + prepareKind +
+            "\ninternal static void Prepare(Port port, byte kind, Guid id, Guid host, uint epoch, int floor, byte[] packet) {\n" +
+            client.WithStatement(SyntaxFactory.Block(prepare)).WithElse(null).NormalizeWhitespace().ToFullString() + "\n} }";
+        var members = new List<MemberDeclarationSyntax>();
+        members.Add(port.Members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "owner")));
+        members.Add(port.Members.OfType<ConstructorDeclarationSyntax>().Single());
+        foreach (var name in new[] { "IsClient", "ResumeRequired", "RecoveryRequired", "Started", "Epoch", "Floor", "Client", "Slot", "Now" })
+            members.Add(port.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == name));
+        foreach (var name in new[] { "WasReleased", "ClearRescueTarget", "BeginClone", "Protect" })
+            members.Add(port.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == name));
+        b.AppendLine(port.WithMembers(SyntaxFactory.List(members)).NormalizeWhitespace().ToFullString())
+         .AppendLine(factory.ToString())
+         .AppendLine("void Checkpoint(byte kind, Guid id, Guid host, uint epoch, int floor, byte[] packet) { CheckpointTransferFlow.Prepare(CheckpointPort, kind, id, host, epoch, floor, packet); }");
+    }
     public string Project() {
         Need(core != null && storage != null && fields.SetEquals(Names) && facades.Count == 2 && Sites == 17
-            && lifecycleWord != null && rescueMessage != null && prepareKind != null, "Incomplete source/command inventory");
+            && lifecycleWord != null && rescueMessage != null && prepareKind != null && checkpointFlow != null, "Incomplete source/command inventory");
         var b = new StringBuilder();
         b.AppendLine(storage).AppendLine(facades[Names[0]]).AppendLine(facades[Names[2]])
-         .AppendLine(lifecycleWord).AppendLine(rescueMessage).AppendLine(prepareKind);
+         .AppendLine(lifecycleWord).AppendLine(rescueMessage);
         foreach (var key in new[] { "TickLocalRescueInput/TryBeginRescuePulse", "ResetClientHostContinuation/ClearHostResumeRequirement",
             "OpenNativeNetworkMenu/CloseNetworkPanel", "ApplyReceivedSettlement/CloseNetworkPanel", "ToggleNetworkUi/ToggleNetworkPanel",
             "TryConsumeNetworkPanelEscape/CloseNetworkPanel" }) b.AppendLine(Method(calls[key]).ToString());
@@ -168,10 +210,7 @@ public sealed class W1901Audit : CSharpSyntaxWalker
         var publish = Branch(Site("PublishClientRecoveryCompletion","ClearHostResumeRequirement"), null);
         b.AppendLine("void Publish(Completion completion) {").AppendLine(Lines(Range(publish,1,1))).AppendLine("}");
 
-        var prepare = Site("HandleCheckpointPacket","ClearRescueTarget");
-        Branch(prepare, "IsClient");
-        b.AppendLine("void Checkpoint(byte kind, Guid id, Guid host, uint epoch, int floor, byte[] packet) {")
-         .AppendLine(Branch(prepare, "kind==CheckpointPrepare").ToString()).AppendLine("}");
+        ProjectCheckpoint(b);
         var clear = Statement(Site("PrepareCoopFloorLoad","ClearRescueTarget"));
         b.AppendLine("void FloorCleanup(int? nextFloor) {").AppendLine(Method(clear).Body.Statements[0].ToString())
          .AppendLine(Lines(Range(clear,1,1))).AppendLine("}");
@@ -334,7 +373,7 @@ $fixture = @'
         wanted = -1; TickLocalRescueInput(.1f); Pulse(6,255,0,"client");
     }
 
-    sealed class ClientCheckpointBarrier { internal Guid id, host; internal int floor; internal uint epoch; internal byte slot; internal float lastSeen; }
+    internal sealed class ClientCheckpointBarrier { internal Guid id, host; internal int floor; internal uint epoch; internal byte slot; internal float lastSeen; }
     ClientCheckpointBarrier barrier;
     ClientCheckpointBarrier clientCheckpointBarrier {
         get { return barrier; } set { log.Add("barrier:" + Target); barrier = value; }
@@ -357,6 +396,8 @@ $fixture = @'
         Option("-etgm-showui"); coopRecoveryInteraction.TryBeginRescuePulse(2);
         var packet = new byte[73]; packet[72] = 3;
         Time.unscaledTime = 12;
+        Checkpoint(1,id,host,42,1,packet); Expect("", "host cannot enter client prepare");
+        Check(barrier == null && Target == 2, "host prepare did not consume rescue"); IsClient = true;
         released = id; Checkpoint(1,id,host,42,1,packet); released = Guid.Empty;
         Checkpoint(2,id,host,42,1,packet); Checkpoint(1,id,host,42,2,packet);
         coopRecoveryInteraction.RequireHostResume(); Checkpoint(1,id,host,42,1,packet); coopRecoveryInteraction.ClearHostResumeRequirement();
@@ -509,6 +550,9 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 namespace W1901Offline {
+using Port = W1901Offline.EtgMultiplayerPlugin.CheckpointTransferAccess;
+using ClientCheckpointBarrier = W1901Offline.EtgMultiplayerPlugin.ClientCheckpointBarrier;
+$($audit.CheckpointSource)
 $($audit.CoreSource)
 public partial class EtgMultiplayerPlugin {
 $projection

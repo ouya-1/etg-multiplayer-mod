@@ -203,5 +203,410 @@ namespace EtgMultiplayer
         }
 
         static partial void OnGunSoulWorldObstacleReinitialized(object obstacle);
+
+        internal sealed class GunSoulWorldObject
+        {
+            public GameObject value;
+            public RoomHandler room;
+            public bool active;
+        }
+
+        internal sealed class GunSoulWorldTransfer
+        {
+            public GunSoulResetWire.Frame frame;
+            public List<GunSoulResetWire.Step>[] parts;
+            public int received;
+
+            public int MissingPart()
+            {
+                if (parts != null)
+                    for (int index = 0; index < parts.Length; index++)
+                        if (parts[index] == null) return index;
+                return 0;
+            }
+
+            public List<GunSoulResetWire.Step> Steps()
+            {
+                var result = new List<GunSoulResetWire.Step>();
+                foreach (var part in parts) result.AddRange(part);
+                return result;
+            }
+        }
+
+        internal sealed class GunSoulWorldReceipt
+        {
+            public Guid attempt;
+            public uint history, sequence, topologyCut;
+            public bool completed;
+        }
+
+        private sealed class GunSoulWorldRecoveryState
+        {
+            public readonly List<GunSoulResetWire.Frame> gunSoulWorldHistory = new List<GunSoulResetWire.Frame>();
+            public readonly Dictionary<uint, GunSoulWorldObject> gunSoulWorldObjects = new Dictionary<uint, GunSoulWorldObject>();
+            public readonly Dictionary<uint, GunSoulWorldTransfer> gunSoulWorldPending = new Dictionary<uint, GunSoulWorldTransfer>();
+            public GunSoulResetWire.Frame gunSoulWorldEnd;
+            public uint gunSoulWorldObjectSequence;
+            public GunSoulRecovery gunSoulOnlineRevival;
+            public bool gunSoulOnlineRevivalFailed;
+            public float gunSoulWorldRequestAt;
+
+            private readonly GunSoulWorldReplayProgressCore progress = new GunSoulWorldReplayProgressCore();
+            private GunSoulWorldTransfer gunSoulWorldPendingLive;
+            private IEnumerator gunSoulWorldRecoveryRoutine;
+
+            internal uint HistoryApplied { get { return progress.HistoryApplied; } }
+            internal uint PersonalSequence { get { return progress.PersonalSequence; } }
+            internal bool Recovering { get { return progress.Recovering; } }
+            internal bool Ready { get { return progress.Ready; } }
+
+            internal void RestorePersonalSequence(uint sequence) { progress.RestorePersonalSequence(sequence); }
+            internal void CommitPersonalRevival(uint sequence) { progress.CommitPersonalRevival(sequence); }
+            internal void RecordAppliedHistory(uint history) { progress.RecordAppliedHistory(history); }
+            internal bool BeginClientRecovery(bool isClient) { return progress.BeginClientRecovery(isClient); }
+            internal void FinishReplay() { gunSoulWorldRecoveryRoutine = null; }
+            internal void ResumePendingLive(EtgMultiplayerPlugin plugin)
+            {
+                if (plugin.IsClient && !progress.Recovering && gunSoulWorldPendingLive != null && plugin.GunSoulLivePlayerReady())
+                {
+                    GunSoulWorldTransfer pending = gunSoulWorldPendingLive;
+                    if (pending.frame.phase == 1)
+                    {
+                        gunSoulWorldPendingLive = null;
+                        plugin.gunSoulResetOwnership.HandleGunSoulResetFrame(plugin, pending.frame);
+                    }
+                    else plugin.BeginGunSoulWorldRecovery();
+                }
+            }
+
+            internal void ReceiveFrame(EtgMultiplayerPlugin plugin, GunSoulResetWire.Frame frame)
+            {
+                if (frame.mode == GunSoulResetWire.Live
+                    && (gunSoulWorldPendingLive == null || frame.sequence > gunSoulWorldPendingLive.frame.sequence))
+                    gunSoulWorldPendingLive = new GunSoulWorldTransfer { frame = frame };
+                GunSoulWorldRecoveryFlow.ReceiveFrame(new GunSoulWorldRecoveryPort(plugin), progress, gunSoulWorldPendingLive, frame);
+            }
+
+            internal void TickRecovery(EtgMultiplayerPlugin plugin, bool personalReady, bool topologyReady)
+            {
+                if (!plugin.IsClient || !progress.Recovering || plugin.mySlot == 0 || !plugin.sessionStarted) return;
+                GunSoulWorldRecoveryPort port = new GunSoulWorldRecoveryPort(plugin);
+                bool sendDue = GunSoulWorldRecoveryFlow.RequestHistory(port, progress, gunSoulWorldPendingLive);
+                if (!personalReady || !topologyReady || gunSoulWorldEnd == null || gunSoulWorldRecoveryRoutine != null
+                    || plugin.drillRoomAppliedSequence < gunSoulWorldEnd.topologyCut
+                    || !GameManager.HasInstance || GameManager.Instance.Dungeon == null || GameManager.Instance.IsLoadingLevel) return;
+                GunSoulWorldRecoveryFlow.AdvanceReplay(port, progress, gunSoulWorldPendingLive, sendDue);
+            }
+
+            internal void StartReplay(EtgMultiplayerPlugin plugin, GunSoulWorldTransfer transfer, bool history)
+            {
+                gunSoulWorldRecoveryRoutine = plugin.ReplayGunSoulWorldHistory(transfer, history);
+                new GunSoulWorldRecoveryPort(plugin).StartRoutine(gunSoulWorldRecoveryRoutine);
+            }
+
+            internal void CompleteRecovery(EtgMultiplayerPlugin plugin)
+            {
+                progress.CompleteRecovery();
+                plugin.gunSoulOnlineReceipt.CompleteRecovery();
+                gunSoulOnlineRevivalFailed = false;
+                gunSoulWorldPendingLive = null;
+                gunSoulWorldEnd = null;
+                gunSoulOnlineRevival = null;
+            }
+
+            internal void ClearRecovery(EtgMultiplayerPlugin plugin)
+            {
+                if (gunSoulWorldRecoveryRoutine != null)
+                {
+                    new GunSoulWorldRecoveryPort(plugin).StopRoutine(gunSoulWorldRecoveryRoutine);
+                    ((IDisposable)gunSoulWorldRecoveryRoutine).Dispose();
+                    gunSoulWorldRecoveryRoutine = null;
+                }
+                foreach (var pair in new List<KeyValuePair<uint, GunSoulWorldObject>>(gunSoulWorldObjects))
+                    plugin.ApplyGunSoulWorldRetirement(new GunSoulResetWire.Step { kind = 4, objectId = pair.Key });
+                gunSoulWorldHistory.Clear();
+                gunSoulWorldPending.Clear();
+                plugin.gunSoulWorldAppliedPlans.Clear();
+                plugin.gunSoulWorldReceipts.Clear();
+                plugin.gunSoulRecoveryResults.Clear();
+                progress.ClearSequences();
+                gunSoulWorldObjectSequence = 0;
+                gunSoulOnlineRevival = null;
+                gunSoulOnlineRevivalFailed = false;
+                CompleteRecovery(plugin);
+            }
+        }
+
+        private readonly GunSoulWorldRecoveryState gunSoulWorldState = new GunSoulWorldRecoveryState();
+        private readonly HashSet<uint> gunSoulWorldAppliedPlans = new HashSet<uint>();
+        private readonly List<GunSoulResetWire.Frame> gunSoulRecoveryResults = new List<GunSoulResetWire.Frame>();
+        private readonly Dictionary<Peer, GunSoulWorldReceipt> gunSoulWorldReceipts = new Dictionary<Peer, GunSoulWorldReceipt>();
+        // The reset owner uses this view for replay commands without owning a second state.
+        private GunSoulWorldRecoveryState gunSoulWorldProgress { get { return gunSoulWorldState; } }
+        private bool gunSoulWorldRecovering { get { return gunSoulWorldProgress.Recovering; } }
+        private bool gunSoulWorldRecoveryReady { get { return gunSoulWorldProgress.Ready; } }
+        private sealed class GunSoulOnlineWorldReceiptCore
+        {
+            private bool gunSoulWorldOnlineResultApplied;
+            private uint gunSoulWorldOnlineStartSequence;
+
+            internal bool ResultApplied { get { return gunSoulWorldOnlineResultApplied; } }
+
+            internal void BeginRecovery(uint completedSequence)
+            {
+                gunSoulWorldOnlineStartSequence = completedSequence;
+            }
+
+            internal void RestoreJournal(uint? worldSequence)
+            {
+                gunSoulWorldOnlineStartSequence = worldSequence ?? 0u;
+            }
+
+            internal bool AcceptsWorldResult(GunSoulResetWire.Frame frame, byte slot)
+            {
+                return frame.sequence > gunSoulWorldOnlineStartSequence && (frame.members & (1 << slot)) != 0;
+            }
+
+            internal void CommitWorldResult(GunSoulResetWire.Frame latest)
+            {
+                gunSoulWorldOnlineStartSequence = latest.sequence;
+            }
+
+            internal void MarkOnlineResultApplied()
+            {
+                gunSoulWorldOnlineResultApplied = true;
+            }
+
+            internal void CompleteRecovery()
+            {
+                gunSoulWorldOnlineResultApplied = false;
+            }
+        }
+
+        private readonly GunSoulOnlineWorldReceiptCore gunSoulOnlineReceipt = new GunSoulOnlineWorldReceiptCore();
+
+        private uint CaptureGunSoulPersonalSequence() { return gunSoulWorldProgress.PersonalSequence; }
+
+        private void RestoreGunSoulPersonalSequence(uint sequence)
+        {
+            gunSoulWorldProgress.RestorePersonalSequence(sequence);
+        }
+
+        private void CommitGunSoulRecoveryRevival(uint sequence) { gunSoulWorldProgress.CommitPersonalRevival(sequence); }
+
+        private bool GunSoulWorldRecoveryReady
+        {
+            get { return !gunSoulWorldRecovering || gunSoulWorldRecoveryReady; }
+        }
+
+        private uint GunSoulWorldRecoveryRevision { get { return gunSoulWorldProgress.HistoryApplied; } }
+
+        private uint? GunSoulWorldRecoveryTopologyCut
+        {
+            get { return gunSoulWorldState.gunSoulWorldEnd == null ? (uint?)null : gunSoulWorldState.gunSoulWorldEnd.topologyCut; }
+        }
+
+        private bool GunSoulLivePlayerReady()
+        {
+            GameManager manager = GameManager.HasInstance ? GameManager.Instance : null;
+            return !gunSoulWorldRecovering && !clientRecoveryRequired && !clientHostResumeRequired
+                && mySlot != 0 && manager != null && manager.PrimaryPlayer != null
+                && !manager.IsLoadingLevel && (gunSoulReset != null || NativeFloorReady(currentFloorDescriptor));
+        }
+
+        private void BeginGunSoulWorldRecovery()
+        {
+            gunSoulResetOwnership.BeginGunSoulWorldRecovery(this);
+        }
+
+        private static GunSoulResetWire.Frame CopyGunSoulFrame(GunSoulResetWire.Frame source)
+        {
+            return GunSoulWorldRecoveryFlow.CopyGunSoulFrame(source);
+        }
+
+        private void CaptureGunSoulWorldRetirements()
+        {
+            GunSoulWorldRecoveryFlow.CaptureRetirements(new GunSoulWorldRecoveryPort(this));
+        }
+
+        private void ReceiveGunSoulWorldFrame(GunSoulResetWire.Frame frame)
+        {
+            gunSoulWorldProgress.ReceiveFrame(this, frame);
+        }
+
+        private bool GunSoulWorldRoomsReady(GunSoulResetWire.Frame frame, List<GunSoulResetWire.Step> steps)
+        {
+            return GunSoulWorldRecoveryFlow.RoomsReady(GameManager.Instance.Dungeon.data, frame, steps);
+        }
+
+        private void ApplyGunSoulWorldRetirement(GunSoulResetWire.Step step)
+        {
+            new GunSoulWorldRecoveryPort(this).Retire(step);
+        }
+
+        private IEnumerator ReplayGunSoulWorldHistory(GunSoulWorldTransfer transfer, bool history)
+        {
+            return gunSoulResetOwnership.ReplayGunSoulWorldHistory(this, transfer, history);
+        }
+
+        private void TickGunSoulWorldRecovery(bool personalReady, bool topologyReady)
+        {
+            gunSoulWorldProgress.TickRecovery(this, personalReady, topologyReady);
+        }
+
+        private void TickGunSoulOnlineRecovery() { GunSoulWorldRecoveryFlow.TickOnline(new GunSoulWorldRecoveryPort(this)); }
+
+        private bool GunSoulPeerWorldRecoveryReady(Peer peer)
+        {
+            return GunSoulWorldRecoveryFlow.PeerReady(new GunSoulWorldRecoveryPort(this), peer);
+        }
+
+        private void CompleteGunSoulPeerWorldRecovery(Peer peer)
+        {
+            GunSoulWorldRecoveryFlow.CompletePeer(new GunSoulWorldRecoveryPort(this), peer);
+        }
+
+        private void CompleteGunSoulWorldRecovery()
+        {
+            gunSoulWorldProgress.CompleteRecovery(this);
+        }
+
+        private void ClearGunSoulWorldRecovery()
+        {
+            gunSoulWorldProgress.ClearRecovery(this);
+        }
+
+        // Value-type access to this session's private and native operations, never a second owner.
+        internal struct GunSoulWorldRecoveryPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal GunSoulWorldRecoveryPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            private GunSoulWorldRecoveryState State { get { return owner.gunSoulWorldState; } }
+            internal const uint PacketMagic = EtgMultiplayerPlugin.Magic;
+            internal const byte Revision = EtgMultiplayerPlugin.ProtocolRevision;
+            internal GunSoulResetWire.Frame End { get { return State.gunSoulWorldEnd; } set { State.gunSoulWorldEnd = value; } }
+            internal float RequestAt { get { return State.gunSoulWorldRequestAt; } set { State.gunSoulWorldRequestAt = value; } }
+            internal List<GunSoulResetWire.Frame> History { get { return State.gunSoulWorldHistory; } }
+            internal Dictionary<uint, GunSoulWorldTransfer> Pending { get { return State.gunSoulWorldPending; } }
+            internal Dictionary<uint, GunSoulWorldObject> Objects { get { return State.gunSoulWorldObjects; } }
+            internal Dictionary<Peer, GunSoulWorldReceipt> Receipts { get { return owner.gunSoulWorldReceipts; } }
+            internal List<GunSoulResetWire.Frame> Results { get { return owner.gunSoulRecoveryResults; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal uint Sequence { get { return owner.gunSoulSequence; } }
+            internal uint CompletedSequence { get { return owner.gunSoulCompletedSequence; } }
+            internal uint SentTopology { get { return owner.drillRoomSentSequence; } }
+            internal uint AppliedTopology { get { return owner.drillRoomAppliedSequence; } }
+            internal uint HistoryApplied { get { return State.HistoryApplied; } }
+            internal bool NeedsClientRecovery { get { return owner.clientRecoveryRequired || owner.clientHostResumeRequired; } }
+            internal bool WorldReady { get { return owner.gunSoulWorldRecoveryReady; } }
+            internal bool ResetInProgress { get { return owner.gunSoulReset != null && owner.gunSoulReset.frame.phase < 3; } }
+            internal bool ResetAllowsReceipt { get { return owner.gunSoulReset == null || owner.gunSoulReset.frame.phase == 3; } }
+            internal bool PlanApplied(uint sequence) { return owner.gunSoulWorldAppliedPlans.Contains(sequence); }
+            internal void Send(byte[] packet) { owner.SendWorldPacket(packet, owner.manualPeer); }
+            internal bool RoomsReady(GunSoulResetWire.Frame frame, List<GunSoulResetWire.Step> steps)
+            {
+                return owner.GunSoulWorldRoomsReady(frame, steps);
+            }
+            internal void StartReplay(GunSoulWorldTransfer transfer, bool history) { State.StartReplay(owner, transfer, history); }
+            internal void StartRoutine(IEnumerator routine) { owner.StartCoroutine(routine); }
+            internal void StopRoutine(IEnumerator routine) { owner.StopCoroutine(routine); }
+
+            internal void Retire(GunSoulResetWire.Step step)
+            {
+                GunSoulWorldObject item;
+                if (!Objects.TryGetValue(step.objectId, out item)) return;
+                if (item.value != null)
+                {
+                    if (step.spawnKind != 0) { item.value.SetActive(step.spawnKind == 2); return; }
+                    foreach (IPlayerInteractable interactable in item.value.GetInterfacesInChildren<IPlayerInteractable>())
+                    {
+                        item.room.DeregisterInteractable(interactable);
+                        RoomHandler.unassignedInteractableObjects.Remove(interactable);
+                    }
+                    var triggers = (Dictionary<int, RoomEventTriggerArea>)GunSoulTriggerMap.GetValue(item.room);
+                    if (triggers != null)
+                        foreach (IEventTriggerable trigger in item.value.GetInterfacesInChildren<IEventTriggerable>())
+                            foreach (RoomEventTriggerArea area in triggers.Values) area.events.Remove(trigger);
+                    item.value.SetActive(false);
+                    UnityEngine.Object.Destroy(item.value);
+                }
+                Objects.Remove(step.objectId);
+            }
+
+            internal bool CanTickOnline
+            {
+                get { return owner.IsClient && owner.gunSoulWorldRecovering && !NeedsClientRecovery
+                    && owner.mySlot != 0 && owner.sessionStarted && GameManager.HasInstance
+                    && GameManager.Instance.PrimaryPlayer != null && !GameManager.Instance.IsLoadingLevel; }
+            }
+            internal void Protect() { owner.ProtectForRecovery(); }
+            internal void TickOnlineWorld()
+            {
+                uint? topology = owner.GunSoulWorldRecoveryTopologyCut;
+                owner.TickGunSoulWorldRecovery(NativeFloorReady(owner.currentFloorDescriptor),
+                    topology.HasValue && owner.drillRoomAppliedSequence >= topology.Value);
+            }
+            internal bool AcceptsResult(GunSoulResetWire.Frame frame) { return owner.gunSoulOnlineReceipt.AcceptsWorldResult(frame, owner.mySlot); }
+            internal bool IsOwnResult(GunSoulResetWire.Frame frame)
+            {
+                return frame.participant == owner.participantId && frame.deaths == owner.localVitals.deaths
+                    && frame.sequence > State.PersonalSequence;
+            }
+            internal void CommitResult(GunSoulResetWire.Frame frame) { owner.gunSoulOnlineReceipt.CommitWorldResult(frame); }
+            internal void MarkResultApplied() { owner.gunSoulOnlineReceipt.MarkOnlineResultApplied(); }
+
+            internal bool RevivePlayer(PlayerController player, GunSoulResetWire.Frame result)
+            {
+                if (State.gunSoulOnlineRevivalFailed) return false;
+                uint sequence = result.sequence;
+                Vector3 position = new Vector3(result.cellX + 0.5f, result.cellY + 0.5f, -0.1f);
+                GunSoulRecovery saved = owner.gunSoulWorldState.gunSoulOnlineRevival;
+                if (saved == null)
+                {
+                    saved = new GunSoulRecovery {
+                        waiting = true, pendingCursedMaximum = owner.localGunSoulCursedMaximum,
+                        hollow = player.IsDarkSoulsHollow, cursedMaximum = player.healthHaver.CursedMaximum,
+                        personalSequence = owner.gunSoulWorldProgress.PersonalSequence
+                    };
+                    owner.gunSoulWorldState.gunSoulOnlineRevival = saved;
+                }
+                if (owner.gunSoulRecoveryRevival != null && owner.gunSoulRecoveryRevival.failed)
+                {
+                    owner.gunSoulWorldState.gunSoulOnlineRevivalFailed = true;
+                    return false;
+                }
+                uint applied;
+                if (!owner.PrepareGunSoulRecoveryRevival(saved, owner.localVitals.deaths, owner.myFloor,
+                    sequence, position, out applied)) return false;
+                owner.gunSoulWorldState.gunSoulOnlineRevival = null;
+                owner.localRecoveryVitals.ClearGunSoulWait();
+                if (owner.coopProtectedPlayer == player && owner.coopProtectedPlayerId == player.GetInstanceID())
+                    owner.clientRecoveryProgress.InheritCoopProtection(owner.coopSavedPreventDamage);
+                owner.coopProtection.ClearIdentity();
+                owner.SetLocalDowned(false);
+                owner.teamCloneWaitSlot.ClearLocalWait();
+                owner.heroSacrificeFlow.RevokeEligibility();
+                owner.ReleaseGhostCorpse(owner.mySlot);
+                owner.localVitals.health = player.healthHaver.GetCurrentHealth();
+                owner.localVitals.maximum = player.healthHaver.GetMaxHealth();
+                owner.localVitals.armor = player.healthHaver.Armor;
+                owner.localVitals.flags = (byte)(player.IsFalling ? 2 : 0);
+                owner.localVitals.sequence++;
+                owner.localRecoveryVitals.RequestImmediateReport();
+                owner.BeginLocalRecovery();
+                owner.ProtectForRecovery();
+                return true;
+            }
+
+            internal void MovePlayer(PlayerController player, GunSoulResetWire.Frame latest)
+            {
+                player.transform.position = new Vector3(latest.cellX + 0.5f, latest.cellY + 0.5f, -0.1f);
+                player.Reinitialize();
+                player.ForceChangeRoom(player.transform.position.GetAbsoluteRoom());
+                GameManager.Instance.MainCameraController.ForceToPlayerPosition(player);
+                if (owner.localDowned) owner.ApplyCoopDowningNative(player, null);
+                Pixelator.Instance.FadeToBlack(0.5f, true);
+            }
+        }
     }
 }

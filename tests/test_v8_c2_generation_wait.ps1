@@ -87,6 +87,11 @@ namespace EtgMultiplayer {
     namespace Dungeonator { public class Dungeon {} }
     $($core.Source)
     $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.EtgMultiplayerHostDungeonLayoutStampCore').Source)
+    $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.CoordinatedRestartFlagsCore').Source)
+    internal static class FoyerRestartCoordinator {
+        $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FoyerRestartCoordinator.State').Source)
+    }
+    $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.FoyerGateDiagnosticCadenceCore').Source)
     public class EtgMultiplayerPlugin {
         $($declarations -join [char]10)
         $((Get-TestMember -Index $index -Id "T:$plugin.GenerationAssemblyWindowCore").Source)
@@ -101,8 +106,9 @@ namespace EtgMultiplayer {
         class Descriptor { public int generation; }
         Descriptor currentFloorDescriptor = new Descriptor();
         uint sessionEpoch = 3;
-        $((Get-TestMember -Index $index -Id "T:EtgMultiplayer.CoordinatedRestartFlagsCore").Source)
-        $((Get-TestMember -Index $index -Id "F:$plugin.restartFlags").Source)
+        $((Get-TestMember -Index $index -Id "F:$plugin.foyerGateDiagnostics").Source)
+        $((Get-TestMember -Index $index -Id "P:$plugin.foyerRestartState").Source)
+        $((Get-TestMember -Index $index -Id "P:$plugin.restartFlags").Source)
         $((Get-TestMember -Index $index -Id "P:$plugin.pendingFoyerRestart").Source)
         int starts, timeouts, armed, continued;
         string trace;
@@ -137,6 +143,8 @@ namespace EtgMultiplayer {
             var a = new EtgMultiplayerPlugin();
             var b = new EtgMultiplayerPlugin();
             Check(!Object.ReferenceEquals(a.generationWait,b.generationWait), "instance isolation");
+            Check(Object.ReferenceEquals(a.restartFlags, a.foyerGateDiagnostics.Restart.restartFlags)
+                && !Object.ReferenceEquals(a.restartFlags, b.restartFlags), "restart owner and instance isolation");
             Check(!a.generationWait.BeginIfChanged(-1, 9f) && a.generationWait.Elapsed(1f) == 1f, "initial sentinel");
             a.Tick(4, 0f, 0.25f);
             Check(Time.reads == 2 && a.starts == 1 && a.trace == "snapshot-wait", "first wait");

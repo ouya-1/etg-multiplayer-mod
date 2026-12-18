@@ -31,6 +31,18 @@ function Fields($node) {
 function Same($a,$b,$label) {
     if ((($a -join '|') -replace '\s+',' ') -cne (($b -join '|') -replace '\s+',' ')) { throw "$label mismatch" }
 }
+# W17-19 moved the Gull bridge to Meduzi and left the death-show admission
+# used by the three K2 replay types on a standalone leaf. Compile that boundary too.
+$death = Get-K2Type ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerBossDeath.cs'))) 'BossDeathPresentationFlow'
+if ($death.Modifiers.ToString() -cne 'internal static' -or $death.Parent.Members.Count -ne 1 -or
+    $death.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw 'BossDeath standalone' }
+$gullHost = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerMeduziCorpse.cs')))
+$gate = @($death.Members.Where({$_.Identifier.ValueText -ceq 'HasManualDeathShow'}))
+$gateFacade = @($gullHost.Members.Where({$_.Identifier.ValueText -ceq 'HasManualDeathShow'}))
+if ($gate.Count -ne 1 -or $gateFacade.Count -ne 1 -or $gate[0].Modifiers.ToString() -cne 'internal static' -or
+    $gateFacade[0].Modifiers.ToString() -cne 'private static' -or
+    $gateFacade[0].Body.Statements.ToString() -cne 'return BossDeathPresentationFlow.HasManualDeathShow(actor);') { throw 'BossDeath admission bridge' }
+$deathSlice = "namespace $($death.Parent.Name) { $($death.Modifiers) class $($death.Identifier) { $($gate[0]) } }"
 # Reassemble the K2 view of Gull declarations from their real W12 owners. Prove
 # every projected member against the final pre-W12 source, not just its name.
 # The original K2 field/init/cleanup checks below then still compare to 2a55d21a.
@@ -39,7 +51,7 @@ function Gull-K2View([string]$source) {
     if ($ns.Members.Count -ne 1 -or $ns.Members[0].Identifier.Text -cne 'GullOutroPlayback' -or
         $ns.Members[0].Modifiers.ToString() -cne 'internal static') { throw 'Gull standalone' }
     $core = $ns.Members[0]
-    $bridge = Plugin ([IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerBossDeath.cs')))
+    $bridge = $gullHost
     $reference = git --no-optional-locks -C $repo show '53747c4af228bde4b0094274b124a6658ddeb8fd:src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerGullOutro.cs'
     if ($LASTEXITCODE) { throw 'Missing Gull extraction boundary' }
     $former = Plugin ($reference -join [Environment]::NewLine)
@@ -87,7 +99,13 @@ function Gull-K2View([string]$source) {
     foreach ($name in $entries) {
         $facade = Lookup $bridge $name
         $originalEntry = Lookup $former $name
-        Same @($facade.Modifiers,$facade.ReturnType,$facade.ParameterList) @($originalEntry.Modifiers,$originalEntry.ReturnType,$originalEntry.ParameterList) "Gull $name signature"
+        $expectedParameters = $originalEntry.ParameterList.ToString()
+        if ($name -cin 'RegisterGullOutroSource','RegisterGullOutroReplica') {
+            # Meduzi has no using UnityEngine; the two corpse parameters now spell out its type.
+            Same $expectedParameters '(int id, GameObject corpse)' "Gull $name original corpse parameter"
+            $expectedParameters = '(int id, UnityEngine.GameObject corpse)'
+        }
+        Same @($facade.Modifiers,$facade.ReturnType,$facade.ParameterList) @($originalEntry.Modifiers,$originalEntry.ReturnType,$expectedParameters) "Gull $name signature"
         $argsUsed = @('new GullOutroPort(this)') + @($facade.ParameterList.Parameters | ForEach-Object { $_.Identifier.Text })
         if ($name -ceq 'SnapshotGullOutroCrowForActor') { $argsUsed[1] = 'SnapshotBossIntroIdForActor(actor)' }
         $dispatch = 'GullOutroPlayback.'+$name+'('+($argsUsed -join ', ')+');'
@@ -152,8 +170,14 @@ function Gull-K2View([string]$source) {
     Same @($bridge.Members | ForEach-Object { Key $_ } | Where-Object { $_ -cin $bridgeOrder }) $bridgeOrder 'Gull original state order'
     $otherBoss = git --no-optional-locks -C $repo show '53747c4af228bde4b0094274b124a6658ddeb8fd:src/Gameplay/Combat/EtgMultiplayerBossDeath.cs'
     if ($LASTEXITCODE) { throw 'Missing pre-extraction BossDeath source' }
+    # W17-19 moved the entire Gull bridge and the retained BossDeath state to
+    # the Meduzi host. Account for its own pre-existing fields too, in order.
+    $meduzi = git --no-optional-locks -C $repo show '53747c4af228bde4b0094274b124a6658ddeb8fd:src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerMeduziCorpse.cs'
+    if ($LASTEXITCODE) { throw 'Missing pre-extraction MeduziCorpse source' }
+    $adjacent = @((Fields (Plugin ($meduzi -join [Environment]::NewLine))).Sig) +
+        @((Fields (Plugin ($otherBoss -join [Environment]::NewLine))).Sig)
     $extra = @((Fields $bridge) | Where-Object { $_.Name -cnotin @((Fields $former).Name) })
-    Same $extra.Sig @((Fields (Plugin ($otherBoss -join [Environment]::NewLine))).Sig) 'BossDeath has no extra direct state'
+    Same $extra.Sig $adjacent 'Meduzi/BossDeath have no extra direct state'
     Plugin ('namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + ($merged -join [Environment]::NewLine) + '} }')
 }
 $keep = [ordered]@{
@@ -170,7 +194,7 @@ $selected = ('ClearGuideReplays FinishGuideEndingReplay ClearConvictReplays Fini
     'VisualWireScratch FinishGullOutro ClearGullOutro ClearBelloReactions ClearTalkingGun ClearTalkingGunSlot ClearRocketState ClearTeammateShotVisualPool ClearStatusCrystals ' +
     'InstallGuideReplayHooks InstallConvictReplayHooks InstallGunonReplayHooks ' +
     'InstallBelloReactionHooks InstallTalkingGunHooks InstallRocketSyncHooks InstallStatusCrystalHooks NetworkRocketSpawnPostfix').Split()
-$members = @()
+$members = @($gateFacade[0].ToString())
 $before = $after = $moved = $patches = 0
 $identity = @()
 foreach ($name in $keep.Keys) {
@@ -305,6 +329,13 @@ $fixture = @'
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using EtgMultiplayer;
+class HealthHaver { public bool ManualDeathHandling; }
+class AIActor {
+    public HealthHaver healthHaver;
+    public string controller;
+    public object GetComponent(string name) { return controller == name ? this : null; }
+}
 namespace UnityEngine { public static class Object { public static int destroyed; public static void Destroy(object o) { destroyed++; } } }
 public class EtgMultiplayerPlugin {
     const int MaxPeers = 3;
@@ -421,6 +452,15 @@ public class EtgMultiplayerPlugin {
         var a = new EtgMultiplayerPlugin();
         var b = new EtgMultiplayerPlugin();
         // IDENTITY
+        var actor = new AIActor { controller = "GunonDeathController" };
+        Check(!HasManualDeathShow(null) && !HasManualDeathShow(actor));
+        actor.healthHaver = new HealthHaver();
+        Check(!HasManualDeathShow(actor));
+        actor.controller = "BossFinalConvictDeathController"; Check(HasManualDeathShow(actor));
+        actor.healthHaver.ManualDeathHandling = true;
+        actor.controller = "BossFinalGuideDeathController"; Check(HasManualDeathShow(actor));
+        actor.controller = "GunonDeathController"; Check(HasManualDeathShow(actor));
+        actor.controller = "Unrelated"; Check(!HasManualDeathShow(actor));
         var h = new Harmony();
         a.InstallGuideReplayHooks(h); Check(h.calls == 5);
         a.InstallConvictReplayHooks(h); Check(h.calls == 9);
@@ -497,7 +537,7 @@ public class EtgMultiplayerPlugin {
 }
 '@
 $fixture = $fixture.Replace('// PRODUCT', ($members -join [Environment]::NewLine)).Replace('// IDENTITY', ($identity -join [Environment]::NewLine))
-$fixture += [Environment]::NewLine + $coordinatorSlice
+$fixture += [Environment]::NewLine + $coordinatorSlice + [Environment]::NewLine + $deathSlice
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414' -ErrorAction Stop
 $count = [EtgMultiplayerPlugin]::Test()
 "PASS K2 88 -> 37 (-51), 59 migrated / 8 owners, $patches patch sites / 31 simulated calls, $count offline C# 5 checks"

@@ -15,6 +15,8 @@ function Resolve-Source([string]$leaf) {
     $found[0].FullName
 }
 $files = @{
+    reconnectHost = 'EtgMultiplayerShrineChestResults.cs'; customHost = 'EtgMultiplayerTruthChest.cs'
+    protocol = 'EtgMultiplayerProtocol.cs'
     env = 'EtgMultiplayerEnvironment.cs'; views = 'EtgMultiplayerEnvironmentReplayViews.cs'
     identity = 'EtgMultiplayerEnvironmentIdentityIndex.cs'; scene = 'EtgMultiplayerEnvironmentSceneObjects.cs'
     estate = 'EtgMultiplayerEnvironmentState.cs'; fuse = 'EtgMultiplayerTrapAndFuseRules.cs'; requests = 'EtgMultiplayerEnvironmentRequests.cs'
@@ -23,7 +25,8 @@ $files = @{
     weapons = 'EtgMultiplayerWeapons.cs'; wstate = 'EtgMultiplayerWeaponsState.cs'
     shadow = 'EtgMultiplayerShadowPlayer.cs'
     shots = 'EtgMultiplayerPlayerShots.cs'
-    pulse = 'EtgMultiplayerWeaponDescriptorWire.cs'; lease = 'EtgMultiplayerPlayerShotLease.cs'
+    pulse = 'EtgMultiplayerPlayerMeshes.cs'; lease = 'EtgMultiplayerPlayerShotLease.cs'
+    leaseHost = 'EtgMultiplayerBigShotgun.cs'
     wire = 'EtgMultiplayerProjectileWire.cs'; reconnectTest = 'tests/CompatChestReconnectTests.cs'
     envTest = 'tests/EnvironmentTerminalReplayTests.cs'; volleyTest = 'tests/PlayerShotRelayTests.cs'
 }
@@ -39,11 +42,15 @@ foreach ($key in $files.Keys) {
     $trees[$key] = Parse-M6 ([IO.File]::ReadAllText($fullPath)) $fullPath
 }
 # Slice named declarations, not line ranges. Keep the bodies exactly as in the worktree.
-function Members-M6([string] $key, [string] $names) {
+function Members-M6([string] $key, [string] $names, [string] $owner = 'EtgMultiplayerPlugin') {
     $types = $trees[$key].GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
-        $_.Identifier.ValueText -eq 'EtgMultiplayerPlugin'
+        $_.Identifier.ValueText -ceq $owner -and
+        $_.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -and
+        $_.Parent.Name.ToString() -ceq 'EtgMultiplayer'
     }
+    if (@($types).Count -ne 1) { throw "$key does not have one top-level $owner" }
+    if ($owner -ceq 'PlayerShotLeasePolicy' -and ($types.Modifiers.Text -join ' ') -cne 'internal static') { throw 'Unexpected lease policy shape' }
     foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
         $selected = @($types.Members | Where-Object {
             if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
@@ -62,8 +69,9 @@ $references = [Microsoft.CodeAnalysis.MetadataReference[]]@(
     }
 )
 function Run-M6([string] $name, [string[]] $sources, [string[]] $members, [string] $imports) {
+    $ports = if ($name -ceq 'Chest') { ': ChestReconnectSnapshotFlow.IPort, CustomChestVisualFlow.IPort' } else { '' }
     $code = "using System; using System.Collections.Generic; using UnityEngine; $imports
-namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {
+namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin $ports {
 $($members -join [Environment]::NewLine)
 } }"
     $units = [Microsoft.CodeAnalysis.SyntaxTree[]]@(
@@ -86,7 +94,21 @@ $($members -join [Environment]::NewLine)
 # Project the queue state actually used by the terminal replay paths. Other queues are not part of this fixture.
 $queue = @($trees.estate.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EnvironmentReplayQueueCore' })
 if ($queue.Count -ne 1) { throw 'Expected one environment replay queue' }
+# Compile the real two ports, holders and forwarding methods alongside the real standalone flows.
+function Select-PortMembers($key,$flow) {
+    $owner = @($trees[$key].GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($owner.Count -ne 1 -or $owner[0].BaseList.ToString() -notlike "*$flow.IPort*") { throw "Missing host for $flow" }
+    $owner[0].Members | Where-Object { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString().EndsWith("$flow.IPort") } | ForEach-Object ToString
+}
+$revision = @($trees.protocol.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'WireProtocol' } | ForEach-Object Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'Revision' })
+if ($revision.Count -ne 1) { throw 'Missing or ambiguous wire revision' }
+$fixture = $trees.reconnectTest.ToString().Replace('internal const uint Magic =', $revision[0].ToString() + ' internal const uint Magic =')
+$trees.reconnectTest = Parse-M6 $fixture $files.reconnectTest
 $chest = @(
+    Select-PortMembers reconnectHost ChestReconnectSnapshotFlow
+    Members-M6 reconnectHost 'CompatChestReconnectTailState compatChestReconnectTailState TrackHostCompatChestForReconnect NotifyCompatChestReconnectOpenChanged ReplayCompatChestReconnectSnapshotsTo TickCompatChestReconnect HandleCompatChestReconnectSnapshot ClearCompatChestReconnectState'
+    Select-PortMembers customHost CustomChestVisualFlow
+    Members-M6 customHost 'CustomChestState customChestState BindHostCustomChestVisual SetHostCustomChestOpenState NotifyCustomChestOpenChanged TryGetBoundCustomChestVisualKey RepublishCustomChestVisuals HandleCustomChestVisualState TryApplyCustomChestOpenVisual ClearCustomChestVisuals'
     'private sealed class EnvironmentReplayQueueCore {'
     foreach ($id in 'replayingEnvironment','replayingChestFuse','environmentColumnRegressions','BeginEnvironmentReplay','EndEnvironmentReplay','BeginChestFuseReplay','EndChestFuseReplay','RecordColumnRegression','ReplayingEnvironment','ReplayingChestFuse','ColumnRegressions') {
         $part = @($queue[0].Members | Where-Object { $_.Identifier.ValueText -ceq $id -or $_.Declaration.Variables.Identifier.ValueText -ccontains $id })
@@ -104,15 +126,20 @@ $chest = @(
 $envFixture = $trees.envTest.ToString().Replace('replayingCoopChestBreak, replayingChestFuse, replayingEnvironment, verboseLogs','replayingCoopChestBreak, verboseLogs').Replace('private int environmentColumnRegressions;', 'private long environmentColumnRegressions { get { return replayQueue.ColumnRegressions; } } private bool replayingChestFuse { get { return replayQueue.ReplayingChestFuse; } } private bool replayingEnvironment { get { return replayQueue.ReplayingEnvironment; } }')
 $trees.envTest = Parse-M6 $envFixture $files.envTest
 Run-M6 'Chest' @('fuse','wire','reconnect','custom','reconnectTest','envTest') $chest 'using Dungeonator;'
+# Compile the actual header declaration on its standalone policy, and the constant bridge on the plugin.
+$header = Members-M6 lease 'PlayerShotHeaderSize' 'PlayerShotLeasePolicy'
+$trees.leaseHeader = Parse-M6 "namespace EtgMultiplayer { internal static class PlayerShotLeasePolicy { $header } }" 'LeaseHeader.cs'
+$headerBridge = Members-M6 leaseHost 'PlayerShotHeaderSize'
+if (($headerBridge -replace '\s','') -cne 'privateconstintPlayerShotHeaderSize=PlayerShotLeasePolicy.PlayerShotHeaderSize;') { throw 'Unexpected player-shot header bridge' }
 $volley = @(
     Members-M6 guns 'firedShotSources EncodeForcedRelaySource DecodeShotSourceId IsShadowEligibleSource CanShadowDirectShot RememberFiredShot ConfirmDirectShadowShot ForgetFiredShot PlayerShotSourceId ShadowDrawsPlayerShot'
     Members-M6 weapons 'ShadowShotHand PhaseIdle PhaseFire PhaseSlash ShadowShotBit'
     Members-M6 pulse 'ShadowShotPulse'
     Members-M6 shadow 'ShadowPlayerGunsEnabled TakeShadowShot'
     Members-M6 shots 'BuildPlayerShotPacket MsgPlayerShots MsgPlayerShotEnds PlayerShotRecordSize PlayerShotDerivedVisual CloneShotSource820'
-    Members-M6 lease 'PlayerShotHeaderSize'
+    $headerBridge
 )
-Run-M6 'Volley' @('wire','volleyTest') $volley ''
+Run-M6 'Volley' @('wire','leaseHeader','volleyTest') $volley ''
 $drive = Members-M6 shadow 'DriveShadowGun'
 $created = Members-M6 shots 'PlayerShotCreated'
 $receive = Members-M6 views 'TryReplayEnvironmentState'

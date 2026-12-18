@@ -57,7 +57,7 @@ public static class HeroAudit2664
         }
         return false;
     }
-    public static string Members, StartBlock, GunSoul, Vitals;
+    public static string Members, StartBlock, GunSoulEntry, GunSoulAlias, GunSoulTick, GunSoulPort, Vitals;
     public static string Audit(string src)
     {
         var files = Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories);
@@ -106,8 +106,26 @@ public static class HeroAudit2664
                         .Single(s => Tokens(s.Condition) == "life.downed&&heroSacrificeRoutine==null").ToString();
                     break;
                 case "EtgMultiplayerGunSoulWorldRecovery.cs":
-                    GunSoul = Method(root, "TickGunSoulOnlineRecovery").DescendantNodes().OfType<ExpressionStatementSyntax>()
-                        .Single(s => Tokens(s).StartsWith("heroSacrificeFlow.")).ToString();
+                    var flow = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c =>
+                        c.Identifier.ValueText == "GunSoulWorldRecoveryFlow" && c.Parent is NamespaceDeclarationSyntax
+                        && c.Modifiers.Any(SyntaxKind.InternalKeyword) && c.Modifiers.Any(SyntaxKind.StaticKeyword));
+                    GunSoulAlias = ((NamespaceDeclarationSyntax)flow.Parent).Usings
+                        .Single(u => u.Alias != null && u.Alias.Name.Identifier.ValueText == "GunSoulWorldRecoveryPort").ToString();
+                    GunSoulTick = Method(flow, "TickOnline").ToString();
+                    break;
+                case "EtgMultiplayerGunSoulWorld.cs":
+                    var host = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin");
+                    GunSoulEntry = Method(host, "TickGunSoulOnlineRecovery").ToString();
+                    var port = host.Members.OfType<StructDeclarationSyntax>().Single(s => s.Identifier.ValueText == "GunSoulWorldRecoveryPort");
+                    var binding = port.Members.OfType<FieldDeclarationSyntax>().Single(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "owner"));
+                    var revive = Method(port, "RevivePlayer");
+                    var revoke = revive.Body.Statements.OfType<ExpressionStatementSyntax>().Single(s => Tokens(s).StartsWith("owner.heroSacrificeFlow."));
+                    if (!revive.Body.Statements.OfType<IfStatementSyntax>().Any(s => s.Span.End < revoke.SpanStart
+                        && Tokens(s.Condition).StartsWith("!owner.PrepareGunSoulRecoveryRevival(") && Tokens(s.Statement) == "returnfalse;"))
+                        throw new Exception("Hero eligibility must change only after revival preparation succeeds");
+                    // Project only this core's native-side effect, with the actual port binding and success return.
+                    GunSoulPort = binding + "\n" + port.Members.OfType<ConstructorDeclarationSyntax>().Single()
+                        + "\n" + revive.WithBody(SyntaxFactory.Block(revoke, revive.Body.Statements.Last())).NormalizeWhitespace();
                     break;
                 case "EtgMultiplayerVitals.cs":
                     Vitals = String.Join("\n", root.DescendantNodes().OfType<IfStatementSyntax>()
@@ -118,7 +136,8 @@ public static class HeroAudit2664
                     break;
             }
         }
-        if (owners != 1 || !npcRead || StartBlock == null || GunSoul == null || String.IsNullOrEmpty(Vitals))
+        if (owners != 1 || !npcRead || StartBlock == null || GunSoulEntry == null || GunSoulTick == null
+            || GunSoulPort == null || GunSoulAlias == null || String.IsNullOrEmpty(Vitals))
             throw new Exception("Missing projection");
         foreach (var text in new[] { "heroSacrificePlayer = null;", "x.localHeroFinished |= true;",
             "++this.lastDownSlot;", "x.lastDownSlot--;", "M(ref localHeroEligible);", "M(out x.heroSacrificeRoutine);" })
@@ -137,19 +156,48 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 
-public class EtgMultiplayerPlugin
+namespace EtgMultiplayer
 {
-    $([HeroAudit2664]::Members)
-
+    $([HeroAudit2664]::GunSoulAlias)
     class PlayerController {}
-    enum CoopRevivalKind { Ordinary, HeroSacrifice, Other }
-    class CoopLife { internal bool downed = true; internal CoopRevivalKind revival; }
-    readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     class GameManager
     {
         internal static readonly GameManager Instance = new GameManager();
         internal readonly PlayerController PrimaryPlayer = new PlayerController();
     }
+    static class Time { internal const float unscaledTime = 0f; }
+    static class GunSoulResetWire { internal class Frame { internal uint sequence = 1; } }
+    internal static class GunSoulWorldRecoveryFlow
+    {
+        $([HeroAudit2664]::GunSoulTick)
+        static byte[] Acknowledgement(byte phase, int part, uint history) { throw new Exception("unexpected ACK"); }
+    }
+
+public class EtgMultiplayerPlugin
+{
+    $([HeroAudit2664]::Members)
+    $([HeroAudit2664]::GunSoulEntry)
+    bool ownGunSoulResult;
+    internal struct GunSoulWorldRecoveryPort
+    {
+        $([HeroAudit2664]::GunSoulPort)
+        internal bool CanTickOnline { get { return true; } }
+        internal bool WorldReady { get { return true; } }
+        internal float RequestAt { get { return float.PositiveInfinity; } }
+        internal uint HistoryApplied { get { return 0; } }
+        internal GunSoulResetWire.Frame[] Results { get { return new[] { new GunSoulResetWire.Frame() }; } }
+        internal bool AcceptsResult(GunSoulResetWire.Frame frame) { return true; }
+        internal bool IsOwnResult(GunSoulResetWire.Frame frame) { return owner.ownGunSoulResult; }
+        internal void Protect() {}
+        internal void TickOnlineWorld() {}
+        internal void MovePlayer(PlayerController p, GunSoulResetWire.Frame frame) {}
+        internal void CommitResult(GunSoulResetWire.Frame frame) {}
+        internal void MarkResultApplied() {}
+        internal void Send(byte[] packet) { throw new Exception("unexpected send"); }
+    }
+    enum CoopRevivalKind { Ordinary, HeroSacrifice, Other }
+    class CoopLife { internal bool downed = true; internal CoopRevivalKind revival; }
+    readonly Dictionary<int, CoopLife> coopLives = new Dictionary<int, CoopLife>();
     class Routine : IEnumerator, IDisposable
     {
         internal bool stopped, disposed, fail;
@@ -182,7 +230,7 @@ public class EtgMultiplayerPlugin
         ((Routine)r).stopped = true;
     }
     void Start(CoopLife life) { $([HeroAudit2664]::StartBlock) }
-    void GunSoul() { $([HeroAudit2664]::GunSoul) }
+
     int Flags(byte flags) { $([HeroAudit2664]::Vitals) return flags; }
     void ApplyHeroSacrificePause()
     {
@@ -214,7 +262,10 @@ public class EtgMultiplayerPlugin
         var player = heroSacrificePlayer;
         Check(starts == 1 && Flags(1) == 25 && Flags(0) == 0, "start once and down-only flags");
         other.Defaults();
-        GunSoul();
+        TickGunSoulOnlineRecovery();
+        Check(localHeroEligible && localHeroFinished && Flags(1) == 25, "foreign result preserves eligibility");
+        ownGunSoulResult = true;
+        TickGunSoulOnlineRecovery();
         Check(!localHeroEligible && localHeroFinished && Flags(1) == 17 && lastDownSlot == 3
             && heroSacrificePlayer == player && heroSacrificeRoutine == r, "gun soul revokes only eligibility");
         c.QualifyCompanion();
@@ -240,6 +291,7 @@ public class EtgMultiplayerPlugin
         return checks;
     }
 }
+}
 "@
-$checks = [EtgMultiplayerPlugin]::Run()
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 Write-Host "PASS #2664 HeroSacrificeFlowCore C#5 $audit checks=$checks isolation/bind/reset/finally/GunSoul/Vitals/NPC"

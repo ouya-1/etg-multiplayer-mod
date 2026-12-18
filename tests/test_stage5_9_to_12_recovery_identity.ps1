@@ -34,14 +34,14 @@ $coreSlices = @(
     CoreSlice TeleporterEye DeferredTeleporterJournalPositionCore 'pendingTeleporterJournalPosition Snapshot Cancel DeferCompleted'
     CoreSlice PickupGrantAndIdentityCore PickupGrantAndIdentityCore 'nextDropId NextDropId RestoreDropId'
     CoreSlice CombatReplicationProgressCore CombatReplicationProgressCore 'nextHitSequence HitSequence RestorePublishedHitSequence'
-    CoreSlice GunSoulWorldRecovery GunSoulOnlineWorldReceiptCore 'gunSoulWorldOnlineStartSequence RestoreJournal'
+    CoreSlice GunSoulWorld GunSoulOnlineWorldReceiptCore 'gunSoulWorldOnlineStartSequence RestoreJournal'
     CoreSlice Vitals LocalVitalsCheckpointCore 'localVitals Snapshot InstallCheckpointSnapshot'
     CoreSlice IncomeBaselinePersistenceCore IncomeBaselinePersistenceCore 'incomeBaselineId incomeBranchAuthority BaselineId BranchAuthority AdoptAuthoritativeBranch AdoptWalletBaseline'
     CoreSlice ActiveUseLedgerCore ActiveUseLedgerCore 'damageCreditAppliedGeneration damageCreditAppliedSequence activeItemDamageCreditAppliedTotal damageCreditAppliedTotal DamageCreditAppliedGeneration DamageCreditAppliedSequence NativeAppliedTotal DamageCreditAppliedTotal RestoreCredit'
 ) -join [Environment]::NewLine
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
-    @{ Path = 'Signatures.cs'; Text = 'namespace EtgMultiplayer { public struct PeerHandle {} public partial class EtgMultiplayerPlugin { private class HostCheckpoint {} private class ClientRecoveryHandshake {} private class ClientRecoveryJournal {} private class PlayerVitals {} } }' }
+    @{ Path = 'Signatures.cs'; Text = 'namespace EtgMultiplayer { public struct PeerHandle {} public partial class EtgMultiplayerPlugin { private class HostCheckpoint {} private class ClientRecoveryHandshake {} private class PlayerVitals {} } }' }
     foreach ($part in 'Identity','RecoveryCompletion','RecoveryCommit','HostContinuation') {
         $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
@@ -51,6 +51,10 @@ function Product($name) { Get-TestMember -Index $index -TypeName $owner -Kind Me
 $names = 'RecoveryIdentityMatches NextHostContinuationEpoch PersistHostContinuationEpoch OwnsClientRecoveryAcknowledgement ClientRecoveryPublicationCurrent ReleaseCompletedClientRecoveryProtection CompleteClientRecoveryHandshake' -split ' '
 $names += 'RestoreClientJournalTransaction InstallClientJournalNative PublishClientJournalInstallation RequireRecoveryManagedInputs RequireClientJournalRestore ClientJournalRestoreCurrent CleanupClientRecoveryStage' -split ' '
 $slice = New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.clientRecoveryGate"
+    "P:$owner.clientRecoveryRequired"
+    "P:$owner.pendingClientJournal"
+    "P:$owner.clientRecoveryHandshake"
     (Get-TestMember -Index $index -TypeName $owner -Kind NestedType -Name ClientJournalRestore).Id
     foreach ($name in $names) { (Product $name).Id }
 )
@@ -79,6 +83,7 @@ using System.Collections.Generic;
 using EtgMultiplayer;
 using EtgMultiplayerPlugin = Stage5912;
 
+/* RECOVERY GATE */
 namespace EtgMultiplayer {
     public struct WireSessionKey {
         public Guid WireSessionId;
@@ -90,7 +95,6 @@ namespace EtgMultiplayer {
 }
 /* READINESS */
 public sealed class Stage5912 {
-    /* R3 */
 /* PRODUCT */
     enum PlayerInputState { AllInput }
     class Health { public bool PreventAllDamage=true; }
@@ -428,5 +432,6 @@ public sealed class Stage5912 {
 '@
 $fixture = $fixture.Replace('class Domain :','class FixtureDomain :').Replace('new Domain {','new FixtureDomain {')
 $fixture = $fixture.Replace('/* GATE */', (& (Join-Path $PSScriptRoot 'test_v8_r2_income_baseline_gate.ps1') -ProjectionOnly))
-Add-Type -TypeDefinition ($fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */',($coreSlices + [Environment]::NewLine + $slice.Code)).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
+$gate = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerClientRecoveryGateCore.cs'))
+Add-Type -TypeDefinition ($fixture.Replace('/* RECOVERY GATE */',$gate).Replace('/* PRODUCT */',($coreSlices + [Environment]::NewLine + $slice.Code)).Replace('/* READINESS */',$readiness)) -CompilerOptions '/langversion:5','/nowarn:0649'
 [Stage5912]::Run()

@@ -12,6 +12,117 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // Entry is a caller decision: even an exact array can arrive through Slice.
+        internal enum PacketEntry { Whole, Slice, Shape }
+
+        internal static class PacketInputAccess
+        {
+            internal static byte[] CopyOwned(byte[] data, int offset, int length)
+            {
+                return CopyPacket(data, offset, length);
+            }
+
+            internal static byte[] CopyScratch(byte[] data, int offset, int length)
+            {
+                return CompletePacketScratch.Copy(data, offset, length);
+            }
+        }
+
+        internal static class PacketWorld
+        {
+            internal static bool TryValidate(byte[] data, int offset, int length, byte opcode, PacketEntry entry,
+                out bool valid)
+            {
+                return WorldPacketShapePolicy.TryValidate(data, offset, length, opcode, entry, out valid);
+            }
+        }
+
+        internal static class WorldPacketAccess
+        {
+            internal const int PacketSize = EtgMultiplayerPlugin.PacketSize;
+            internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+            internal const int CorpseMaxRecordsPerPacket = EtgMultiplayerPlugin.CorpseMaxRecordsPerPacket;
+            internal const int CorpseRecordSize = EtgMultiplayerPlugin.CorpseRecordSize;
+            internal const int CorpseRemovalMaxPerPacket = EtgMultiplayerPlugin.CorpseRemovalMaxPerPacket;
+            internal const int CorpseKickRecordSize = EtgMultiplayerPlugin.CorpseKickRecordSize;
+            internal const int CorpseBlastFxHeader = EtgMultiplayerPlugin.CorpseBlastFxHeader;
+            internal const int CorpseBlastFxMaxPoints = EtgMultiplayerPlugin.CorpseBlastFxMaxPoints;
+            internal const int CorpseBlastFxPointSize = EtgMultiplayerPlugin.CorpseBlastFxPointSize;
+            internal const int MineCartPacketSize = EtgMultiplayerPlugin.MineCartPacketSize;
+            internal const int MineCartRiderCountOffset = EtgMultiplayerPlugin.MineCartRiderCountOffset;
+            internal const int MineCartDriverOffset = EtgMultiplayerPlugin.MineCartDriverOffset;
+            internal const int MineCartCapacity = EtgMultiplayerPlugin.MineCartCapacity;
+            internal const int BossRewardChestPacketSize = EtgMultiplayerPlugin.BossRewardChestPacketSize;
+            internal const byte MsgFloorDescriptor = EtgMultiplayerPlugin.MsgFloorDescriptor;
+            internal const byte MsgWorldEnvelope = EtgMultiplayerPlugin.MsgWorldEnvelope;
+            internal const byte MsgFloorReady = EtgMultiplayerPlugin.MsgFloorReady;
+            internal const byte MsgRoomSeal = EtgMultiplayerPlugin.MsgRoomSeal;
+            internal const byte MsgGoopOps = EtgMultiplayerPlugin.MsgGoopOps;
+            internal const byte MsgGoopRequest = EtgMultiplayerPlugin.MsgGoopRequest;
+            internal const byte MsgGoopDefinitions = EtgMultiplayerPlugin.MsgGoopDefinitions;
+            internal const byte MsgGoopBaselineBegin = EtgMultiplayerPlugin.MsgGoopBaselineBegin;
+            internal const byte MsgGoopChunk = EtgMultiplayerPlugin.MsgGoopChunk;
+            internal const byte MsgGoopBaselineEnd = EtgMultiplayerPlugin.MsgGoopBaselineEnd;
+            internal const byte MsgRoomState = EtgMultiplayerPlugin.MsgRoomState;
+            internal const byte MsgTableFlip = EtgMultiplayerPlugin.MsgTableFlip;
+            internal const byte MsgEnvironmentState = EtgMultiplayerPlugin.MsgEnvironmentState;
+            internal const byte MsgEnvironmentAck = EtgMultiplayerPlugin.MsgEnvironmentAck;
+            internal const byte MsgGoopBaselineApplied = EtgMultiplayerPlugin.MsgGoopBaselineApplied;
+            internal const byte MsgCorpseState = EtgMultiplayerPlugin.MsgCorpseState;
+            internal const byte MsgCorpseRemove = EtgMultiplayerPlugin.MsgCorpseRemove;
+            internal const byte MsgCorpseKick = EtgMultiplayerPlugin.MsgCorpseKick;
+            internal const byte MsgCorpseBlastFx = EtgMultiplayerPlugin.MsgCorpseBlastFx;
+            internal const byte MsgMineCartRequest = EtgMultiplayerPlugin.MsgMineCartRequest;
+            internal const byte MsgMineCartState = EtgMultiplayerPlugin.MsgMineCartState;
+            internal const byte MsgGenAuthority = EtgMultiplayerPlugin.MsgGenAuthority;
+            internal const byte MineCartOpBoard = EtgMultiplayerPlugin.MineCartOpBoard;
+            internal const byte MineCartOpPose = EtgMultiplayerPlugin.MineCartOpPose;
+            internal const byte MineCartKindState = EtgMultiplayerPlugin.MineCartKindState;
+            internal const byte MineCartNoDriver = EtgMultiplayerPlugin.MineCartNoDriver;
+            internal const byte EnvironmentAckBusy = EtgMultiplayerPlugin.EnvironmentAckBusy;
+            internal const byte BigShotgunEnvironmentKind = EtgMultiplayerPlugin.BigShotgunEnvironmentKind;
+            internal const byte EnvironmentChest = EtgMultiplayerPlugin.EnvironmentChest;
+
+            internal static bool IsFloorDescriptorPacket(byte[] data)
+            {
+                return EtgMultiplayerPlugin.IsFloorDescriptorPacket(data);
+            }
+
+            internal static bool IsCompleteWorldEnvelopeRange(byte[] data, int offset, int length)
+            {
+                return EtgMultiplayerPlugin.IsCompleteWorldEnvelopeRange(data, offset, length);
+            }
+
+            internal static void LogGoopOpsAreaOutOfRange(string source, byte kind, ulong opId, float ax, float ay, int length)
+            {
+                EtgMultiplayerPlugin.LogGoopOpsAreaOutOfRange(source, kind, opId, ax, ay, length);
+            }
+
+            internal static bool IsCompleteGenAuthorityPacketRange(byte[] data, int offset, int length)
+            {
+                return EtgMultiplayerPlugin.IsCompleteGenAuthorityPacketRange(data, offset, length);
+            }
+
+            internal static bool IsNpcPersonalVariantPacketSlice(PacketSlice packet)
+            {
+                return EtgMultiplayerPlugin.IsNpcPersonalVariantPacketSlice(packet);
+            }
+
+            internal static bool ValidNpcPersonalVariantPacketSlice(PacketSlice packet)
+            {
+                return EtgMultiplayerPlugin.ValidNpcPersonalVariantPacketSlice(packet);
+            }
+
+            internal static bool ValidBigShotgunRequestSlice(PacketSlice packet, byte revision)
+            {
+                return EtgMultiplayerPlugin.ValidBigShotgunRequestSlice(packet, revision);
+            }
+
+            internal static bool IsCompleteRoomStatePacket(int length, byte roomCount, byte revision)
+            {
+                return EtgMultiplayerPlugin.IsCompleteRoomStatePacket(length, roomCount, revision);
+            }
+        }
 
         // Drains queued host-side request applications, up to two per frame,
         // rotating between connections (least-recently-served first) so one

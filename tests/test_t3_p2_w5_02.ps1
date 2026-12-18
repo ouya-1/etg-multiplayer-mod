@@ -68,9 +68,19 @@ public static class W502Audit {
                     }
                 }
             }
-            if(c!=null||new[]{"EtgMultiplayerMenu.cs","EtgMultiplayerTeamEntry.cs","EtgMultiplayerCultistSelection.cs","EtgMultiplayerSteamDirectory.cs","EtgMultiplayerSteamBridge.cs","EtgMultiplayerLobbyPanel.cs"}.Contains(Path.GetFileName(f)))Check(!r.ContainsDiagnostics,"parse: "+f);
+            if(c!=null||new[]{"EtgMultiplayerMenu.cs","EtgMultiplayerTeamEntry.cs","EtgMultiplayerCultistSelection.cs","EtgMultiplayerSteamDirectory.cs","EtgMultiplayerSteamBridge.cs","EtgMultiplayerLobbyPanel.cs","EtgMultiplayerBrowserUi.cs","EtgMultiplayerBackgroundInputGuard.cs"}.Contains(Path.GetFileName(f)))Check(!r.ContainsDiagnostics,"parse: "+f);
             Scan(r,c,w);
-            if(Path.GetFileName(f)=="EtgMultiplayerBrowserUi.cs")browser=r.DescendantNodes().OfType<IdentifierNameSyntax>().Count(x=>x.Identifier.ValueText=="networkMainMenu");
+            if(Path.GetFileName(f)=="EtgMultiplayerBrowserUi.cs"){
+                var flow=classes.Single(x=>x.Identifier.ValueText=="RoomBrowserPresentation" && x.Parent is NamespaceDeclarationSyntax);
+                Check(((CompilationUnitSyntax)r).Usings.Any(u=>Flat(u)=="usingRoomBrowserNative=EtgMultiplayer.EtgMultiplayerPlugin.RoomBrowserHost;"),"browser host alias");
+                var controls=flow.Members.OfType<ClassDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="BrowserControlsManager");
+                var build=M(controls,"EnsureBuilt");
+                Check(Flat(build.ParameterList)=="(RoomBrowserNativehost)","real browser host parameter");
+                Ordered(M(flow,"EnsureBrowserControls"),"BrowserControlsManagercontrols=host.Controls;","if(!controls.EnsureBuilt(host))return;");
+                Check(!r.DescendantNodes().OfType<IdentifierNameSyntax>().Any(x=>x.Identifier.ValueText=="networkMainMenu"),"browser must read the menu via its host");
+                browser=r.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Count(x=>Flat(x)=="host.Template");
+                Ordered(build,"browserSearch.Font=host.Template.Font;","browserSearch.TextScale=host.Template.TextScale*0.65f;");
+            }
             if(Path.GetFileName(f)=="EtgMultiplayerLobbyPresentation.cs")presentation=r.DescendantNodes().OfType<IdentifierNameSyntax>().Count(x=>x.Identifier.ValueText=="steamJoining");
         }
         Check(cores==1&&holders==1&&outside==0&&Flat(owner)=="privatereadonly"+C+holder+"=new"+C+"();","one private per-instance owner");
@@ -90,6 +100,11 @@ public static class W502Audit {
         Check(core.Members.OfType<MethodDeclarationSyntax>().All(m=>Flat(m.ReturnType)=="void"&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"method escape");
         var menu=byFile["EtgMultiplayerMenu.cs"];var team=byFile["EtgMultiplayerCultistSelection.cs"];var dir=byFile["EtgMultiplayerSteamDirectory.cs"];var bridge=byFile["EtgMultiplayerSteamBridge.cs"];var panel=byFile["EtgMultiplayerLobbyPanel.cs"];
         var views=menu.Members.OfType<PropertyDeclarationSyntax>().Where(x=>names.Contains(x.Identifier.ValueText)).ToArray();
+        var browserPlugin=byFile["EtgMultiplayerBackgroundInputGuard.cs"];
+        Check(Flat(M(browserPlugin,"EnsureBrowserControls").Body)=="{RoomBrowserPresentation.EnsureBrowserControls(newRoomBrowserHost(this));}","browser entry forwarder");
+        var browserHost=browserPlugin.Members.OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="RoomBrowserHost");
+        var template=browserHost.Members.OfType<PropertyDeclarationSyntax>().Single(p=>p.Identifier.ValueText=="Template");
+        Check(Flat(template)=="internaldfButtonTemplate{get{returnowner.networkMainMenu.NewGameButton;}}","browser template must read this menu's real new-game button");
         Check(views.Length==4&&browser==2&&presentation==1,"compatible readers");
         foreach(var p in views)Check(p.Modifiers.Any(SyntaxKind.PrivateKeyword)&&p.AccessorList.Accessors.Count==1&&p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration),"getter-only "+p.Identifier);
         Check(Flat(M(core,"SteamJoinAccepted").Body)=="{steamJoining=true;steamJoinLobbyTarget=target;}","entry writes/order");
@@ -120,7 +135,7 @@ public static class W502Audit {
         Ordered(clear,"CloseNativeNetworkMenu(false);","networkMenu=null;",h+"ReleaseMainMenu();","steamBoardCache.ClearForRebuild();",h+"ReleaseCopyButton();","ClearBrowserPresentation();");
         string[] negatives={"p.networkMainMenu=x;","F(ref p.networkSteamCopyButton);","F(out steamJoinLobbyTarget);","++p.steamJoining;","connectionFromBrowser|=b;"};
         foreach(var s in negatives){bool rejected=false;var n=CSharpSyntaxTree.ParseText("class Bad{void X(){"+s+"}}",opt).GetRoot();Check(!n.ContainsDiagnostics,"negative syntax");try{Scan(n,null,new int[5]);}catch(InvalidOperationException){rejected=true;}Check(rejected,"missed negative "+s);}
-        summary="src="+paths.Length+" fields=5->1 owner; core private=5; raw assignments=21->11 inside (2/2/2/2/3), plus one empty initializer; external writes/ref/out=0; mutable collections=0; BrowserUi/LobbyPresentation reads=2/1; negatives="+negatives.Length;
+        summary="src="+paths.Length+" fields=5->1 owner; core private=5; raw assignments=21->11 inside (2/2/2/2/3), plus one empty initializer; external writes/ref/out=0; mutable collections=0; BrowserUi template/LobbyPresentation reads=2/1; negatives="+negatives.Length;
         return owner.ToString()+"\n"+string.Join("\n",views.Select(p=>p.ToString()))+"\n"+clear.ToString();
     }
 }

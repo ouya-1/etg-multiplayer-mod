@@ -24,29 +24,51 @@ function Find-SourceMember($type, [string]$name) {
     $found[0]
 }
 
+# Keep each selected declaration intact, including its type's actual modifiers.
+function Project-Type($type, [string[]]$names) {
+    $members = [MemberDeclarationSyntax[]]@(foreach ($name in $names) { Find-SourceMember $type $name })
+    $type.WithMembers([SyntaxFactory]::List[MemberDeclarationSyntax]($members))
+}
+
 $zoom = Read-Tree 'src/Presentation/EtgMultiplayerCameraZoom.cs'
 $room = Read-Tree 'src/World/EtgMultiplayerRoomPresentation.cs'
+$music = Read-Tree 'src/World/EtgMultiplayerRoomMusic.cs'
 $domain = $zoom.Members[0].Members
 if ($zoom.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or $domain.Count -ne 1 -or
     $domain[0].Identifier.ValueText -cne 'CameraZoom' -or $domain[0].Modifiers.ToString() -cne 'internal static') {
     throw 'Camera zoom must be a standalone namespace-level static domain'
 }
-$plugin = $room.Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+$plugin = Find-SourceMember $music.Members[0] 'EtgMultiplayerPlugin'
+$flow = Find-SourceMember $room.Members[0] 'RoomPresentationFlow'
+$port = Find-SourceMember $plugin 'RoomPresentationPort'
 $box = Find-SourceMember $plugin 'RoomPresentationState'
-$serviceSlot = (Find-SourceMember $box 'zoom').ToString()
-$roomSlot = (Find-SourceMember $plugin 'roomPresentationState').ToString()
-$adapterNames = 'ZoomLeaseBossIntro','ZoomLeaseBossCombat','ZoomLeaseBossDeath','ZoomLeasePastScene','ZoomLeaseRatMech',
-    'ZoomLeaseMinigame','activeZoomLeases','SpecialCameraZoomContextMask','IsSpecialCameraZoomContextActive',
-    'TickCameraZoomBaseline','NormalizeHostZoom','LocalZoomBaselineTarget','AcquireZoomLease','ApplyZoomLeaseRelative',
-    'ReleaseZoomLease','ResetCameraZoomLeases'
-$adapter = ($adapterNames | ForEach-Object { (Find-SourceMember $plugin $_).ToString() }) -join [Environment]::NewLine
-$production = $zoom.ToFullString() + @"
+$portUsing = @($room.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'RoomPresentationPort' })
+if ($music.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or $room.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or
+    $flow -isnot [ClassDeclarationSyntax] -or $flow.Modifiers.ToString() -cne 'internal static' -or
+    $port -isnot [StructDeclarationSyntax] -or $portUsing.Count -ne 1) {
+    throw 'Expected the production RoomPresentationFlow and its plugin value port'
+}
+$flowNames = 'SpecialCameraZoomContextMask','IsSpecialCameraZoomContextActive','TickCameraZoomBaseline',
+    'NormalizeHostZoom','LocalZoomBaselineTarget','AcquireZoomLease','ApplyZoomLeaseRelative','ReleaseZoomLease','ResetCameraZoomLeases'
+$adapterNames = @('ZoomLeaseBossIntro','ZoomLeaseBossCombat','ZoomLeaseBossDeath','ZoomLeasePastScene','ZoomLeaseRatMech',
+    'ZoomLeaseMinigame','activeZoomLeases') + $flowNames
+$portNames = 'owner','RoomPresentationPort','State','ClientBossIntro','HasBossDeath','PastSceneActive','MinigameActive',
+    'PunchoutActive','ClientMechCameraApplied','BossCombatViewLeaseApplied','HasBossChildrenRetirements',
+    'ReleaseMechCamera','ReleaseCombatView','ResetCombatView','ResetMechLease'
+# Compile the original wrappers, their actual port and the zoom portion of the standalone flow.
+$bindingMembers = [MemberDeclarationSyntax[]]@(
+    Project-Type $box 'zoom'
+    Project-Type $port $portNames
+    Find-SourceMember $plugin 'roomPresentationState'
+    foreach ($name in $adapterNames) { Find-SourceMember $plugin $name }
+)
+$binding = $plugin.WithMembers([SyntaxFactory]::List[MemberDeclarationSyntax]($bindingMembers))
+$zoomFlow = Project-Type $flow $flowNames
+$production = $portUsing[0].ToString() + [Environment]::NewLine + $zoom.ToFullString() + @"
 namespace EtgMultiplayer {
-public partial class EtgMultiplayerPlugin {
-    private sealed class RoomPresentationState { $serviceSlot }
-    $roomSlot
-    $adapter
-}}
+$zoomFlow
+$binding
+}
 "@
 
 $native = @'
@@ -287,4 +309,4 @@ public static class ZoomThresholds {
 Add-Type -TypeDefinition (($production,$native,$checks,$thresholds) -join [Environment]::NewLine) -CompilerOptions '/langversion:5'
 $behavior = [EtgMultiplayer.EtgMultiplayerPlugin]::RunZoomCases()
 $bounds = [EtgMultiplayer.ZoomThresholds]::Check()
-"PASS W13-12: C#5 syntax 2/2; production camera service + $($adapterNames.Count) adapter members; behavior $behavior, numeric cases $bounds; 32768 warmed tick/apply/release cycles 0 B."
+"PASS W13-12: C#5 syntax 3/3; production camera service + $($flowNames.Count) flow methods + $($adapterNames.Count) adapter members; behavior $behavior, numeric cases $bounds; 32768 warmed tick/apply/release cycles 0 B."

@@ -21,7 +21,8 @@ function Member($r,$n) {
 $unit=Tree 'EtgMultiplayerCurrencyDurability.cs'
 if($unit.ToString() -match 'partial class EtgMultiplayerPlugin'){throw 'still nested'}
 $leaf=(Decl $unit IncomeJournalDurability).ToString()
-$hostType=Decl (Tree 'EtgMultiplayerRecoveryJournal.cs') EtgMultiplayerPlugin
+# The journal codec now stands alone; the wallet adapter stayed on the plugin.
+$hostType=Decl (Tree 'EtgMultiplayerRecoveryCompletion.cs') EtgMultiplayerPlugin
 $adapter=@('LocalWallet','IncomeBranch','WalletFor','IncomeJournalPath','IncomeApplicationReady','IncomeJournalPort','PutIncomeWord32','PutIncomeWord64','CommitContentHash','SyntheticCommit','RequestIncomePersist','TickIncomePersist','WaitForIncomeRecoveryWrite','CompleteIncomeRecoveryWrite','WriteIncomeJournal','ReconcileIncomeJournal')|ForEach-Object {Member $hostType $_}
 $stats=Member (Decl (Tree 'EtgMultiplayerCombat.cs') EtgMultiplayerPlugin) StatsBytes
 $income=Tree 'EtgMultiplayerIncome.cs'

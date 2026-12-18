@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : EtgMultiplayer.ChestReconnectSnapshotFlow.IPort
     {
         private readonly EtgMultiplayerShrineChestCaptureCore shrineChestCapture = new EtgMultiplayerShrineChestCaptureCore();
         private ShrineChestResult initializingShrineChest;
@@ -195,6 +195,91 @@ namespace EtgMultiplayer
                     }
                 }
             }
+        }
+
+        // CacheCensus reads these four dictionaries directly from this named per-plugin holder.
+        private sealed class CompatChestReconnectTailState
+        {
+            internal readonly Dictionary<int, EtgMultiplayer.ChestReconnectSnapshotFlow.HostChestReconnectRecord> hostChestReconnectRecords =
+                new Dictionary<int, EtgMultiplayer.ChestReconnectSnapshotFlow.HostChestReconnectRecord>();
+            internal readonly Dictionary<Chest, int> hostChestReconnectIdByInstance =
+                new Dictionary<Chest, int>();
+            internal readonly Dictionary<int, EtgMultiplayer.ChestReconnectSnapshotFlow.ClientChestReconnectState> clientChestReconnectStates =
+                new Dictionary<int, EtgMultiplayer.ChestReconnectSnapshotFlow.ClientChestReconnectState>();
+            internal float compatChestReconnectClientRetryTimer;
+            internal readonly Dictionary<PeerHandle, float> compatChestReconnectHostBurstRemaining =
+                new Dictionary<PeerHandle, float>();
+            internal float compatChestReconnectHostBurstTimer;
+        }
+        private readonly CompatChestReconnectTailState compatChestReconnectTailState = new CompatChestReconnectTailState();
+
+        Dictionary<int, EtgMultiplayer.ChestReconnectSnapshotFlow.HostChestReconnectRecord> EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.Hosts { get { return compatChestReconnectTailState.hostChestReconnectRecords; } }
+        Dictionary<Chest, int> EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.InstanceIds { get { return compatChestReconnectTailState.hostChestReconnectIdByInstance; } }
+        Dictionary<int, EtgMultiplayer.ChestReconnectSnapshotFlow.ClientChestReconnectState> EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.Clients { get { return compatChestReconnectTailState.clientChestReconnectStates; } }
+        Dictionary<PeerHandle, float> EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.Bursts { get { return compatChestReconnectTailState.compatChestReconnectHostBurstRemaining; } }
+        float EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.ClientRetry
+        {
+            get { return compatChestReconnectTailState.compatChestReconnectClientRetryTimer; }
+            set { compatChestReconnectTailState.compatChestReconnectClientRetryTimer = value; }
+        }
+        float EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.HostRetry
+        {
+            get { return compatChestReconnectTailState.compatChestReconnectHostBurstTimer; }
+            set { compatChestReconnectTailState.compatChestReconnectHostBurstTimer = value; }
+        }
+
+        bool EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.IsClient { get { return IsClient; } }
+        bool EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.Hosting { get { return hosting; } }
+        bool EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.SessionStarted { get { return sessionStarted; } }
+        uint EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.Epoch { get { return sessionEpoch; } }
+        int EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.HostFloor { get { return hostFloorCounter; } }
+        int EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.ClientFloor { get { return myFloor; } }
+        int EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.RoomKey(RoomHandler room) { return NetworkRoomKey(room.area.basePosition); }
+        void EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.FreezeId(Chest chest) { FreezeEnvironmentId(EnvironmentChest, chest); }
+        int EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.ChestId(Chest chest) { return EnvironmentId(EnvironmentChest, chest); }
+        bool EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.HasFinitePosition(Vector3 position) { return IsFinite(position.x) && IsFinite(position.y); }
+        void EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.Send(byte[] packet, PeerHandle target) { SendWorldPacket(packet, target); }
+        Chest EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.FindChest(int id, float x, float y)
+        {
+            return FindTruthChest(id) ?? FindChestCarrySource(id, new Vector2(x, y));
+        }
+        bool EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.IsCoopChest(int id)
+        {
+            EnvironmentState value;
+            return environmentState.environmentStates.TryGetValue(id, out value) && value.coopChest;
+        }
+        ChestEnd EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.CurrentEnd(Chest chest, int id) { return CurrentChestEnd(chest, id); }
+        ChestTerminalView EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.View(Chest chest) { return ChestView(chest); }
+        bool EtgMultiplayer.ChestReconnectSnapshotFlow.IPort.TrackOpened(Chest chest) { return TrackChestEnd(chest, ChestEnd.Opened, chest.openAnimName, false); }
+
+        internal bool TrackHostCompatChestForReconnect(Chest chest, string key)
+        {
+            return EtgMultiplayer.ChestReconnectSnapshotFlow.TrackHost(this, chest, key);
+        }
+
+        internal bool NotifyCompatChestReconnectOpenChanged(int chestId, bool isOpen)
+        {
+            return EtgMultiplayer.ChestReconnectSnapshotFlow.NotifyOpenChanged(this, chestId, isOpen);
+        }
+
+        private void ReplayCompatChestReconnectSnapshotsTo(PeerHandle target)
+        {
+            EtgMultiplayer.ChestReconnectSnapshotFlow.ReplayTo(this, target);
+        }
+
+        private void TickCompatChestReconnect(float dt)
+        {
+            EtgMultiplayer.ChestReconnectSnapshotFlow.Tick(this, dt);
+        }
+
+        internal bool HandleCompatChestReconnectSnapshot(byte[] packet)
+        {
+            return EtgMultiplayer.ChestReconnectSnapshotFlow.Receive(this, packet);
+        }
+
+        internal void ClearCompatChestReconnectState()
+        {
+            EtgMultiplayer.ChestReconnectSnapshotFlow.Clear(this);
         }
     }
 }

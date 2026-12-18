@@ -33,8 +33,9 @@ function Slice($text, $start, $end) {
 }
 $shots = [IO.File]::ReadAllText((SourcePath 'PlayerShots'))
 $lease = [IO.File]::ReadAllText((SourcePath 'PlayerShotLease'))
+$leaseHost = [IO.File]::ReadAllText((SourcePath 'BigShotgun'))
 $prod = [IO.File]::ReadAllText((SourcePath 'PlayerShotProduction'))
-$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'))
+$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'), (SourcePath 'BigShotgun'))
 $wire = 'EtgMultiplayer.WireProtocol'
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
@@ -42,7 +43,9 @@ $cs = @'
 using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
-public sealed class R39B {
+namespace EtgMultiplayer {
+internal struct PeerHandle {}
+public sealed class EtgMultiplayerPlugin {
 '@
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Revision).Source
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name CompatibilityRevision).Source
@@ -53,7 +56,10 @@ $cs += (Slice $prod 'private const int PlayerShotProductionCapacity =' ';') + ';
 $cs += 'class PlayerShotProductionEntry {'
 $cs += Slice $prod 'public struct AdmittedRows' 'public ProductionLife life;'
 $cs += '}'
-$cs += Slice $lease 'private const int PlayerShotHeaderSize =' 'private void RetirePlayerShotOwner('
+# Use the real receive-side port, lease storage and forwarding methods on their host.
+$cs += (Slice $leaseHost 'internal struct PlayerShotLeasePort' 'internal uint LocalBinding()') + '}'
+$cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Property -Name ShotLeasePort).Source
+$cs += Slice $leaseHost 'private const int PlayerShotHeaderSize =' 'private void RetirePlayerShotOwner('
 $cs += Slice $shots 'private const byte MsgPlayerShots =' 'private const byte PlayerShotTerminalReplay ='
 $cs += Slice $shots 'private const int TeammateShotCapacity =' 'private readonly Queue<GameObject> deferredShotDestroyQueue'
 $cs += Slice $shots 'private static SlotEndedShots[] CreateEndedTeammateShotsBySlot(' 'private void ClearEndedTeammateShotsForSlot('
@@ -62,7 +68,6 @@ $cs += Slice $shots 'private bool HandlePlayerShotEnds(' 'private void TickPlaye
 $cs += @'
     const byte ProtocolRevision = Revision;
     internal class Peer { public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
-    internal struct PeerHandle {}
     readonly Peer[] senders = { null, new Peer(), new Peer(), new Peer() };
     readonly Guid wireSessionId = Guid.NewGuid();
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -140,7 +145,7 @@ $cs += @'
     }
     // Count production row decoding, excluding fixed header reads. A previous-row
     // scan incurs 28,680 extra reads per full packet even though its mask is correct.
-    static class BitConverter {
+    internal static class BitConverter {
         public static int reads;
         public static uint ToUInt32(byte[] data, int offset) {
             if (offset >= PlayerShotHeaderSize) reads++;
@@ -181,12 +186,20 @@ $cs += @'
     public static void Run() {
         Check(MaxPeers == 3, "peer limit drift");
         Check(Revision == 255 && CompatibilityRevision == 410 && PluginVersion == "0.410.0", "protocol drift");
-        new R39B().MaximumPacket();
-        new R39B().Warm();
+        new EtgMultiplayerPlugin().MaximumPacket();
+        new EtgMultiplayerPlugin().Warm();
         Console.WriteLine("R39B failures=0 wire={0} compat={1} maxRows=240 admitted=235", Revision, CompatibilityRevision);
     }
 }
+}
 '@
+# Both owners use the counting BitConverter: moving row reads must not hide a rescan.
+$cs += [Environment]::NewLine + 'namespace EtgMultiplayer {' + [Environment]::NewLine
+$cs += 'using BitConverter = EtgMultiplayer.EtgMultiplayerPlugin.BitConverter;' + [Environment]::NewLine
+$cs += Slice $lease 'using Lease =' 'namespace EtgMultiplayer'
+$cs += Slice $lease 'internal static class PlayerShotLeasePolicy' 'internal static void RetirePlayerShotPeer('
+$cs += '}'
+$cs += '}'
 $cs += [Environment]::NewLine + [IO.File]::ReadAllText((SourcePath 'PlayerShotLifecycleCountersCore'))
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0169,0414'
-[R39B]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

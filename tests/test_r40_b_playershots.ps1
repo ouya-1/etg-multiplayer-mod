@@ -33,8 +33,9 @@ function Slice($text, $start, $end) {
 }
 $shots = [IO.File]::ReadAllText((SourcePath 'PlayerShots'))
 $lease = [IO.File]::ReadAllText((SourcePath 'PlayerShotLease'))
+$leaseHost = [IO.File]::ReadAllText((SourcePath 'BigShotgun'))
 $prod = [IO.File]::ReadAllText((SourcePath 'PlayerShotProduction'))
-$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'))
+$index = New-TestInputIndex -SourceFiles @((SourcePath 'Protocol'), (SourcePath 'Mod'), (SourcePath 'BigShotgun'), (SourcePath 'ProjectileWire'))
 $wire = 'EtgMultiplayer.WireProtocol'
 $plugin = 'EtgMultiplayer.EtgMultiplayerPlugin'
 
@@ -42,7 +43,9 @@ $cs = @'
 using System;
 using System.Collections.Generic;
 using EtgMultiplayer;
-public sealed class R40B {
+namespace EtgMultiplayer {
+internal struct PeerHandle {}
+public sealed class EtgMultiplayerPlugin {
 '@
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name Revision).Source
 $cs += (Get-TestMember -Index $index -TypeName $wire -Kind Field -Name CompatibilityRevision).Source
@@ -53,7 +56,11 @@ $cs += (Slice $prod 'private const int PlayerShotProductionCapacity =' ';') + ';
 $cs += 'class PlayerShotProductionEntry {'
 $cs += Slice $prod 'public struct AdmittedRows' 'public ProductionLife life;'
 $cs += '}'
-$cs += Slice $lease 'private const int PlayerShotHeaderSize =' 'private void RetirePlayerShotOwner('
+# Use the real receive-side port, lease storage and forwarding methods on their host.
+$cs += (Slice $leaseHost 'internal struct PlayerShotLeasePort' 'internal uint LocalBinding()') + '}'
+$cs += (Get-TestMember -Index $index -TypeName $plugin -Kind Property -Name ShotLeasePort).Source
+$cs += Slice $leaseHost 'private const int PlayerShotHeaderSize =' 'private void RetirePlayerShotOwner('
+$cs += Slice $leaseHost 'private static void WritePlayerShotHeader(' 'private byte[] BuildPlayerShotEndsPacket('
 $cs += Slice $shots 'private const byte MsgPlayerShots =' 'private const byte PlayerShotTerminalReplay ='
 $cs += Slice $shots 'private const int TeammateShotCapacity =' 'private readonly Queue<GameObject> deferredShotDestroyQueue'
 $cs += Slice $shots 'private static SlotEndedShots[] CreateEndedTeammateShotsBySlot(' 'private void ClearEndedTeammateShotsForSlot('
@@ -65,7 +72,6 @@ $cs += Slice $prod 'private bool SendPlayerShotEndBatch(' 'private void FlushPla
 $cs += @'
     const byte ProtocolRevision = Revision;
     internal class Peer { public bool playerShotShell; public uint originBinding = 11; public bool recoveryRequired, transportRecoveryPending; }
-    internal struct PeerHandle {}
     readonly Peer[] senders = { null, new Peer(), new Peer(), new Peer() };
     readonly Guid wireSessionId = Guid.NewGuid();
     readonly Dictionary<int, Peer> remotePlayers = new Dictionary<int, Peer>();
@@ -143,8 +149,10 @@ $cs += @'
     }
     // Count production row decoding, excluding fixed header reads. A previous-row
     // scan incurs 28,680 extra reads per full packet even though its mask is correct.
-    static class BitConverter {
+    internal static class BitConverter {
         public static int reads;
+        public static byte[] GetBytes(uint value) { return System.BitConverter.GetBytes(value); }
+        public static byte[] GetBytes(int value) { return System.BitConverter.GetBytes(value); }
         public static uint ToUInt32(byte[] data, int offset) {
             if (offset >= PlayerShotHeaderSize) reads++;
             return System.BitConverter.ToUInt32(data, offset);
@@ -187,18 +195,12 @@ $cs += @'
     readonly byte[] playerShotBatchBuffer = new byte[1024];
     long playerShotProductionSendFailures, playerShotProductionWouldBlock, playerShotEndsSent;
     static class WireProtocol { public const int ScopeFloor = 1; }
-    static class ProjectileWire {
-        public static void WriteUInt32(byte[] a, int i, uint id) { Put(a, i, id); }
-    }
     static class EnvelopeCodec {
         public static byte[] RentForSend(byte[] a, int n, int scope, ushort floor, uint epoch, Guid session, uint binding) {
             Check(n == PlayerShotHeaderSize + 4 * a[6], "wire size");
             return a;
         }
         public static void ReturnAfterSend(byte[] a) {}
-    }
-    void WritePlayerShotHeader(byte[] a, byte type, int count, PlayerShotOwnerLease lease, uint seq, uint sample) {
-        a[6] = checked((byte)count);
     }
     byte[] BuildPlayerShotEndsPacket(List<uint> ids, PlayerShotOwnerLease lease, byte[] a) {
         throw new Exception("expected relay");
@@ -247,7 +249,9 @@ $cs += @'
     }
     void Outgoing() {
         var q = new PlayerShotEndQueue { destination = new PlayerShotProductionTarget() };
-        var item = new PendingPlayerShotEnd { owner = new PlayerShotOwnerLease(), origin = new PlayerShotProductionTarget() };
+        var owner = new PlayerShotOwnerLease { slot = 2, floor = 4, binding = 11 };
+        var item = new PendingPlayerShotEnd { owner = owner, origin = new PlayerShotProductionTarget(),
+            sequence = 0x11223344, sampleMillis = 0x89ABCDEF };
         for (uint id = 1; id <= 241; id++) {
             item.id = id;
             q.rows.Add(item);
@@ -256,6 +260,13 @@ $cs += @'
         nested = q;
         Check(SendPlayerShotEndBatch(q, 0, 1), "send failed");
         Check(playerShotBatchBuffer[6] == 240 && playerShotEndsSent == 240, "expected 240 unique IDs");
+        Check(System.BitConverter.ToUInt32(playerShotBatchBuffer, 0) == Magic
+            && playerShotBatchBuffer[4] == MsgPlayerShotEnds && playerShotBatchBuffer[5] == 2
+            && playerShotBatchBuffer[7] == Revision
+            && System.BitConverter.ToUInt32(playerShotBatchBuffer, 8) == item.sequence
+            && System.BitConverter.ToInt32(playerShotBatchBuffer, 12) == owner.floor
+            && System.BitConverter.ToUInt32(playerShotBatchBuffer, 16) == owner.binding
+            && System.BitConverter.ToUInt32(playerShotBatchBuffer, 20) == item.sampleMillis, "relayed end header");
         for (int i = 0; i < 240; i++) {
             Check(System.BitConverter.ToUInt32(playerShotBatchBuffer, PlayerShotHeaderSize + 4*i) == i+1, "wire order");
             Check(q.rows[i].sent, "unacknowledged selected row");
@@ -278,15 +289,27 @@ $cs += @'
     public static void Run() {
         Check(MaxPeers == 3, "peer limit drift");
         Check(Revision == 255 && CompatibilityRevision == 410 && PluginVersion == "0.410.0", "protocol drift");
-        new R40B().NestedAdmission();
-        new R40B().RepeatedQueue();
-        new R40B().Outgoing();
-        new R40B().MaximumPacket();
-        new R40B().Warm();
+        new EtgMultiplayerPlugin().NestedAdmission();
+        new EtgMultiplayerPlugin().RepeatedQueue();
+        new EtgMultiplayerPlugin().Outgoing();
+        new EtgMultiplayerPlugin().MaximumPacket();
+        new EtgMultiplayerPlugin().Warm();
         Console.WriteLine("R40B failures=0 wire={0} compat={1} maxRows=240 admitted=235", Revision, CompatibilityRevision);
     }
 }
+}
 '@
+# Both owners use the counting BitConverter: moving row reads must not hide a rescan.
+$cs += [Environment]::NewLine + 'namespace EtgMultiplayer {' + [Environment]::NewLine
+$cs += 'using BitConverter = EtgMultiplayer.EtgMultiplayerPlugin.BitConverter;' + [Environment]::NewLine
+$cs += Slice $lease 'using Lease =' 'namespace EtgMultiplayer'
+$cs += Slice $lease 'internal static class PlayerShotLeasePolicy' 'internal static void RetirePlayerShotPeer('
+$cs += Slice $lease 'internal static void WritePlayerShotHeader(' 'internal static byte[] BuildPlayerShotEndsPacket('
+$cs += '}'
+$cs += 'internal static class ProjectileWire {'
+$cs += (Get-TestMember -Index $index -TypeName 'EtgMultiplayer.ProjectileWire' -Kind Method -Name WriteUInt32).Source
+$cs += '}'
+$cs += '}'
 $cs += [Environment]::NewLine + [IO.File]::ReadAllText((SourcePath 'PlayerShotLifecycleCountersCore'))
 Add-Type -TypeDefinition $cs -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649,0169,0414'
-[R40B]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()

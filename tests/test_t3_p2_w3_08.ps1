@@ -18,7 +18,7 @@ function Audit([string]$source,[string]$path) {
     $name = [IO.Path]::GetFileNameWithoutExtension($path)
     if ($name -in 'EtgMultiplayerWeaponsState','EtgMultiplayerWeapons','EtgMultiplayerWeaponReloadScene',
         'EtgMultiplayerWeaponRemoteOperation','EtgMultiplayerWeaponNativeVfx','EtgMultiplayerWeaponRemoteVisual',
-        'EtgMultiplayerWeaponDescriptorWire','EtgMultiplayerMod','EtgMultiplayerWeaponOperationReplayCore') {
+        'EtgMultiplayerWeaponDescriptorWire','EtgMultiplayerPlayerMeshes','EtgMultiplayerMod','EtgMultiplayerWeaponOperationReplayCore') {
         foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$path : $d" } }
         $projection[$name] = $tree.GetRoot().Members[0].Members[0]
     }
@@ -73,8 +73,14 @@ foreach ($bad in $negative) {
     catch { if ($_.Exception.Message -like 'External access:*') { continue }; throw }
     throw "Missed negative: $bad"
 }
-function Part($unit,$id) {
-    $hits = @(foreach ($member in $projection["EtgMultiplayer$unit"].Members) {
+function Part($unit,$id,$nested) {
+    $type = $projection["EtgMultiplayer$unit"]
+    if ($nested) {
+        $owners = @($type.Members | Where-Object { $_ -is [TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $nested })
+        if ($owners.Count -ne 1) { throw "Expected exactly one $unit.$nested, got $($owners.Count)" }
+        $type = $owners[0]
+    }
+    $hits = @(foreach ($member in $type.Members) {
         if ($member -is [FieldDeclarationSyntax]) {
             foreach ($v in $member.Declaration.Variables) { if ($v.Identifier.ValueText -ceq $id) { $member.ToString() } }
         } elseif ($member.Identifier.ValueText -ceq $id) { $member.ToString() }
@@ -131,11 +137,19 @@ foreach ($method in 'RecordOperationReset','RecordReloadCancelSkip') {
 }
 "Roslyn: src=$($files.Count) state fields=142->$count core=9 external writes/ref/out=0/0/0 mutable escapes=0 negatives=$($negative.Count)"
 
+# Compile the descriptor algorithm under its real owner, reached through the plugin's ref-forwarder.
+$descriptor = $projection.EtgMultiplayerWeaponDescriptorWire
+if ($descriptor.Identifier.ValueText -cne 'WeaponDescriptorFlow' -or $descriptor.Modifiers.ToString() -cne 'internal static' -or
+    $projection.EtgMultiplayerPlayerMeshes.Identifier.ValueText -cne 'EtgMultiplayerPlugin') { throw 'Wrong descriptor flow or host' }
+$portAlias = @($descriptor.Parent.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'Port' })
+if ($portAlias.Count -ne 1) { throw 'Expected descriptor port alias' }
+
 # Execute real phase, shadow shot, native event, clear and log paths with scene dependencies stubbed.
 $source = @(
 [IO.File]::ReadAllText($owner)
+'namespace EtgMultiplayer {'
+$portAlias[0].ToString()
 @'
-namespace EtgMultiplayer {
     using System.Collections.Generic;
     using System.Globalization;
     class Gun {
@@ -158,13 +172,18 @@ namespace EtgMultiplayer {
 foreach ($f in 'operationReplay','primaryShot','lastLocalPhase','lastSecondaryPhase','localPhaseStartedAt','gunVfxEvents',
     'secondaryGunVfxEvents','gunVfxDropped','reloadSceneCaptured','reloadSceneDropped','reloadSceneDeferred',
     'reloadSceneCoalesced','reloadScenePendingDropped','reloadSceneLogs') { Part WeaponsState $f }
+'} internal static class WeaponDescriptorFlow {'
+Part WeaponDescriptorWire UpdateOperation
 '} public class EtgMultiplayerPlugin {'
+'internal struct WeaponDescriptorPort {'
+Part PlayerMeshes PhaseIdle WeaponDescriptorPort
+'}'
 foreach ($f in 'weaponsState','PhaseIdle','PhaseFire','PhaseThrowPrep','ShadowShotBit','ShadowShotHand','FlagFireCaptured',
     'FlagFinalPool','FlagCriticalPool','FlagEmptyReload','FlagLifeOrbRelease','GunVfxFireNormal','GunVfxFireFinal','GunVfxFireCritical',
     'GunVfxReloadNormal','GunVfxReloadEmpty','GunVfxLifeOrbRelease','GunVfxFireOverride','GunVfxEventsPerSample','ReloadSceneLogLimit') {
     Part Weapons $f
 }
-foreach ($m in 'ShadowShotPulse','UpdateOperation','LogWeaponFailure') { Part WeaponDescriptorWire $m }
+foreach ($m in 'ShadowShotPulse','UpdateOperation','LogWeaponFailure') { Part PlayerMeshes $m }
 foreach ($m in 'GunVfxEvent','DrainGunVfxEvents','DrainSecondaryGunVfxEvents') { Part WeaponNativeVfx $m }
 Part WeaponReloadScene QueueReloadSceneEvent
 Part WeaponRemoteVisual ClearLocalGunVfxQueues

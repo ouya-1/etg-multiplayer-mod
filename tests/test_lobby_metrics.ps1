@@ -85,7 +85,9 @@ try {
         @($presentation, 'button.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
         @($presentation, 'versionBadgeTailState.LobbySlot = LobbyMetrics.LobbyBadgeSlot(w, h, screenScale);', 'lobby publishes the badge slot'),
         @($presentation, 'LobbyPlace(networkBackButton, w - 112, LobbyMetrics.LobbyTopActionY(screenScale), 76, 44, s);', 'back button clears the clock'),
-        @($browser, 'browserControls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'browser search text lifted'),
+        @((Read-Source 'EtgMultiplayerBackgroundInputGuard.cs'), 'RoomBrowserPresentation.LayoutBrowser(new RoomBrowserHost(this), page, width, screen, s);', 'browser layout forwards the host and dimensions'),
+        @($browser, 'BrowserControlsManager controls = host.Controls;', 'browser uses host controls'),
+        @($browser, 'controls.Search.TextScale = LobbyMetrics.LobbyTextScale(18f, controls.Search.Font.FontSize, RoomBrowserNative.PixelsPerUnit(controls.Search));', 'browser search text lifted'),
         @($browser, 'LobbyMetrics.LobbyTopActionY(LobbyMetrics.LobbyScreenScale(s, screen.y, Screen.height)), 220, 44, s);', 'create-room button clears the clock'),
         @($panel, 'LobbyPlace(networkSteamJoinButton, w - 366, LobbyMetrics.LobbyTopActionY(', 'leave-room button clears the clock'),
         # #389 keeps the default cell and shifts it only to clear the native corner UI.

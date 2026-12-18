@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class ReplicaPartsOrchestrator
     {
         private static void ReplicaPartsWrite32(byte[] packet, int offset, uint value)
         {
@@ -16,7 +16,7 @@ namespace EtgMultiplayer
             packet[offset + 3] = bytes.b3;
         }
 
-        private sealed class ReplicaBodyPart
+        internal sealed class ReplicaBodyPart
         {
             public ReplaySpriteMesh mesh = new ReplaySpriteMesh();
             public tk2dSprite sprite;
@@ -42,8 +42,6 @@ namespace EtgMultiplayer
             [System.Runtime.InteropServices.FieldOffset(3)] public byte b3;
         }
 
-        private readonly List<BashelliskSegment> scratchBossParts = new List<BashelliskSegment>();
-
         private static void WriteSingleLittleEndian(byte[] buffer, int offset, float value)
         {
             FloatBytesUnion u = default(FloatBytesUnion);
@@ -64,7 +62,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private sealed class ReplicaBodyFrame
+        internal sealed class ReplicaBodyFrame
         {
             public byte[] packet;
             public uint sequence;
@@ -76,24 +74,7 @@ namespace EtgMultiplayer
             public readonly List<ReplicaBodyPart> parts = new List<ReplicaBodyPart>();
         }
 
-        private readonly Dictionary<int, ReplicaBodyFrame> replicaBodyFrames = new Dictionary<int, ReplicaBodyFrame>();
-
-        private void RefreshReplicaPartContactGates()
-        {
-            foreach (ReplicaBodyFrame frame in replicaBodyFrames.Values)
-            {
-                if (frame == null || frame.parts == null) continue;
-                for (int i = 0; i < frame.parts.Count; i++)
-                {
-                    ReplicaBodyPart part = frame.parts[i];
-                    if (part != null && part.body != null) SyncReplicaContactGateForBody(part.body);
-                }
-            }
-        }
-        private uint bossPartsSequence;
-        private readonly BossReplicaPartSendCadenceCore bossReplicaPartCadence = new BossReplicaPartSendCadenceCore();
-
-        private sealed class BossReplicaPartSendCadenceCore
+        internal sealed class BossReplicaPartSendCadenceCore
         {
             private float bossPartsSendTimer;
 
@@ -114,54 +95,11 @@ namespace EtgMultiplayer
             }
         }
 
-        private bool ScheduleReplicaBodyParts(AIActor actor)
+        internal static bool ScheduleReplicaBodyParts(AIActor actor)
         {
             // Never run Start/Grow/AI on the client. Body hitboxes share the
             // head's health, so existing damage authority handles their hits.
             return actor != null && actor.GetComponent<BashelliskHeadController>() != null;
-        }
-
-        private static SpeculativeRigidbody CreateReplicaBodyHitbox(GameObject template,
-            tk2dSprite sprite, AIActor actor)
-        {
-            SpeculativeRigidbody source = template.GetComponent<SpeculativeRigidbody>();
-            if (source == null || source.PixelColliders == null) return null;
-            List<PixelCollider> colliders = new List<PixelCollider>();
-            foreach (PixelCollider original in source.PixelColliders)
-            {
-                if (original.CollisionLayer != CollisionLayer.EnemyHitBox) continue;
-                colliders.Add(new PixelCollider {
-                    Enabled = original.Enabled,
-                    CollisionLayer = original.CollisionLayer,
-                    IsTrigger = original.IsTrigger,
-                    ColliderGenerationMode = original.ColliderGenerationMode,
-                    BagleUseFirstFrameOnly = original.BagleUseFirstFrameOnly,
-                    SpecifyBagelFrame = original.SpecifyBagelFrame,
-                    BagelColliderNumber = original.BagelColliderNumber,
-                    ManualOffsetX = original.ManualOffsetX, ManualOffsetY = original.ManualOffsetY,
-                    ManualWidth = original.ManualWidth, ManualHeight = original.ManualHeight,
-                    ManualDiameter = original.ManualDiameter,
-                    ManualLeftX = original.ManualLeftX, ManualLeftY = original.ManualLeftY,
-                    ManualRightX = original.ManualRightX, ManualRightY = original.ManualRightY,
-                    Sprite = sprite
-                });
-            }
-            if (colliders.Count == 0) return null;
-            SpeculativeRigidbody body = sprite.gameObject.AddComponent<SpeculativeRigidbody>();
-            body.PixelColliders = colliders;
-            body.TK2DSprite = sprite;
-            body.healthHaver = actor.healthHaver;
-            body.aiActor = actor;
-            body.gameActor = actor;
-            body.CollideWithTileMap = false;
-            body.CollideWithOthers = false;
-            EtgMultiplayerPlugin plugin = Instance;
-            if (plugin != null) plugin.SyncReplicaContactGateForBody(body);
-            else body.AddCollisionLayerIgnoreOverride(ReplicaPlayerBodyIgnoreMask);
-            body.CanPush = body.CanBePushed = body.CanCarry = body.CanBeCarried = false;
-            body.UpdateCollidersOnRotation = source.UpdateCollidersOnRotation;
-            body.UpdateCollidersOnScale = source.UpdateCollidersOnScale;
-            return body;
         }
 
         private static int BodyPrefabIndex(BashelliskHeadController head, BashelliskSegment segment)
@@ -177,68 +115,61 @@ namespace EtgMultiplayer
             return -1;
         }
 
-        private void BroadcastBossParts()
+        // A rejected prefab still consumes the sequence acquired for this candidate; an
+        // oversized list does not. Only the caller with host authority publishes the result.
+        internal static byte[] CaptureBossParts(int id, AIActor actor, List<BashelliskSegment> parts,
+            ref uint bossPartsSequence, uint magic, byte revision)
         {
-            if (IsClient || !hosting || !sessionStarted || !HasLiveBosses) return;
-            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
+            if (actor == null) return null;
+            BashelliskHeadController head = actor.GetComponent<BashelliskHeadController>();
+            if (head == null) return null;
+            parts.Clear();
+            foreach (BashelliskSegment segment in head.Body)
+                if (segment != null && segment != head && segment.sprite != null) parts.Add(segment);
+            if (parts.Count > BossPartsWire.MaxParts) return null;
+            byte[] packet = new byte[BossPartsWire.HeaderSize + parts.Count * BossPartsWire.RecordSize];
+            ReplicaPartsWrite32(packet, 0, magic);
+            packet[4] = BossPartsWire.MsgBossParts;
+            packet[6] = (byte)parts.Count;
+            packet[7] = revision;
+            if (++bossPartsSequence == 0) bossPartsSequence++;
+            packet[8] = (byte)(bossPartsSequence & 0xff);
+            packet[9] = (byte)((bossPartsSequence >> 8) & 0xff);
+            packet[10] = (byte)((bossPartsSequence >> 16) & 0xff);
+            packet[11] = (byte)((bossPartsSequence >> 24) & 0xff);
+            ushort enemyId = (ushort)id;
+            packet[12] = (byte)(enemyId & 0xff);
+            packet[13] = (byte)((enemyId >> 8) & 0xff);
+            for (int i = 0; i < parts.Count; i++)
             {
-                AIActor actor = pair.Value.actor;
-                if (actor == null) continue;
-                BashelliskHeadController head = actor.GetComponent<BashelliskHeadController>();
-                if (head == null) continue;
-                List<BashelliskSegment> parts = scratchBossParts;
-                parts.Clear();
-                foreach (BashelliskSegment segment in head.Body)
-                    if (segment != null && segment != head && segment.sprite != null) parts.Add(segment);
-                if (parts.Count > BossPartsWire.MaxParts) continue;
-                byte[] packet = new byte[BossPartsWire.HeaderSize + parts.Count * BossPartsWire.RecordSize];
-                ReplicaPartsWrite32(packet, 0, unchecked((uint)Magic));
-                packet[4] = BossPartsWire.MsgBossParts;
-                packet[6] = (byte)parts.Count;
-                packet[7] = ProtocolRevision;
-                if (++bossPartsSequence == 0) bossPartsSequence++;
-                packet[8] = (byte)(bossPartsSequence & 0xff);
-                packet[9] = (byte)((bossPartsSequence >> 8) & 0xff);
-                packet[10] = (byte)((bossPartsSequence >> 16) & 0xff);
-                packet[11] = (byte)((bossPartsSequence >> 24) & 0xff);
-                ushort enemyId = (ushort)pair.Key;
-                packet[12] = (byte)(enemyId & 0xff);
-                packet[13] = (byte)((enemyId >> 8) & 0xff);
-                bool valid = true;
-                for (int i = 0; i < parts.Count; i++)
-                {
-                    BashelliskSegment segment = parts[i];
-                    tk2dBaseSprite sprite = segment.sprite;
-                    int prefab = BodyPrefabIndex(head, segment);
-                    if (prefab < 0 || prefab > 255) { valid = false; break; }
-                    int at = BossPartsWire.HeaderSize + i * BossPartsWire.RecordSize;
-                    packet[at] = (byte)prefab;
-                    packet[at + 1] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
-                        | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
-                    ushort sid = (ushort)sprite.spriteId;
-                    packet[at + 2] = (byte)(sid & 0xff);
-                    packet[at + 3] = (byte)((sid >> 8) & 0xff);
-                    Vector2 offset = sprite.transform.position - actor.transform.position;
-                    Vector3 scale = sprite.transform.lossyScale;
-                    WriteSingleLittleEndian(packet, at + 4, offset.x);
-                    WriteSingleLittleEndian(packet, at + 8, offset.y);
-                    WriteSingleLittleEndian(packet, at + 12, sprite.transform.eulerAngles.z);
-                    WriteSingleLittleEndian(packet, at + 16, scale.x);
-                    WriteSingleLittleEndian(packet, at + 20, scale.y);
-                    WriteSingleLittleEndian(packet, at + 24, sprite.HeightOffGround);
-                    Color32 color = sprite.color;
-                    packet[at + 28] = color.r; packet[at + 29] = color.g;
-                    packet[at + 30] = color.b; packet[at + 31] = color.a;
-                }
-                if (valid) BroadcastWorldPacket(packet);
+                BashelliskSegment segment = parts[i];
+                tk2dBaseSprite sprite = segment.sprite;
+                int prefab = BodyPrefabIndex(head, segment);
+                if (prefab < 0 || prefab > 255) return null;
+                int at = BossPartsWire.HeaderSize + i * BossPartsWire.RecordSize;
+                packet[at] = (byte)prefab;
+                packet[at + 1] = (byte)((sprite.renderer.enabled && sprite.gameObject.activeInHierarchy ? 1 : 0)
+                    | (sprite.FlipX ? 2 : 0) | (sprite.FlipY ? 4 : 0) | (sprite.IsPerpendicular ? 8 : 0));
+                ushort sid = (ushort)sprite.spriteId;
+                packet[at + 2] = (byte)(sid & 0xff);
+                packet[at + 3] = (byte)((sid >> 8) & 0xff);
+                Vector2 offset = sprite.transform.position - actor.transform.position;
+                Vector3 scale = sprite.transform.lossyScale;
+                WriteSingleLittleEndian(packet, at + 4, offset.x);
+                WriteSingleLittleEndian(packet, at + 8, offset.y);
+                WriteSingleLittleEndian(packet, at + 12, sprite.transform.eulerAngles.z);
+                WriteSingleLittleEndian(packet, at + 16, scale.x);
+                WriteSingleLittleEndian(packet, at + 20, scale.y);
+                WriteSingleLittleEndian(packet, at + 24, sprite.HeightOffGround);
+                Color32 color = sprite.color;
+                packet[at + 28] = color.r; packet[at + 29] = color.g;
+                packet[at + 30] = color.b; packet[at + 31] = color.a;
             }
+            return packet;
         }
 
-        private void HandleBossParts(byte[] packet)
+        internal static void AcceptFrame(Dictionary<int, ReplicaBodyFrame> replicaBodyFrames, int id, byte[] packet)
         {
-            if (!IsClient || !BossPartsWire.Valid(packet, ProtocolRevision)) return;
-            int id = BitConverter.ToUInt16(packet, 12);
-            if (IsEnemyTombstoned(id)) return;
             uint sequence = BitConverter.ToUInt32(packet, 8);
             ReplicaBodyFrame frame;
             if (!replicaBodyFrames.TryGetValue(id, out frame))
@@ -254,28 +185,39 @@ namespace EtgMultiplayer
             frame.receivedAt = Time.unscaledTime;
         }
 
-        private void TickReplicaBodyParts()
+        // The plugin keeps its enemy record private. A constrained value-type adapter reads
+        // that same record at the point of use, without boxing or copying the hittable flag.
+        internal interface IClientNative<TEnemy>
         {
-            if (!IsClient) return;
+            bool Tombstoned(int id);
+            AIActor Actor(TEnemy enemy);
+            bool Hittable(TEnemy enemy);
+            tk2dSprite CreateSprite(tk2dBaseSprite source, string name);
+            SpeculativeRigidbody CreateHitbox(GameObject template, tk2dSprite sprite, AIActor actor);
+        }
+
+        internal static void TickReplicaBodyParts<TEnemy, TNative>(Dictionary<int, ReplicaBodyFrame> replicaBodyFrames,
+            Dictionary<int, TEnemy> enemyStates, TNative native) where TNative : struct, IClientNative<TEnemy>
+        {
             List<int> expired = null;
             foreach (KeyValuePair<int, ReplicaBodyFrame> pair in replicaBodyFrames)
             {
                 ReplicaBodyFrame frame = pair.Value;
-                EnemyState state;
-                if (IsEnemyTombstoned(pair.Key) || !enemyStates.TryGetValue(pair.Key, out state) || state.actor == null)
+                TEnemy state;
+                if (native.Tombstoned(pair.Key) || !enemyStates.TryGetValue(pair.Key, out state) || native.Actor(state) == null)
                 {
                     // A body packet may precede its head definition, but it must
                     // not leave detached sprites or occupy pending slots forever.
                     foreach (ReplicaBodyPart part in frame.parts) DestroyBodySprite(part);
                     frame.parts.Clear();
-                    if (IsEnemyTombstoned(pair.Key) || Time.unscaledTime - frame.receivedAt > 10f)
+                    if (native.Tombstoned(pair.Key) || Time.unscaledTime - frame.receivedAt > 10f)
                     {
                         if (expired == null) expired = new List<int>();
                         expired.Add(pair.Key);
                     }
                     continue;
                 }
-                AIActor actor = state.actor;
+                AIActor actor = native.Actor(state);
                 if (!object.ReferenceEquals(frame.actor, null) && !object.ReferenceEquals(frame.actor, actor))
                 {
                     foreach (ReplicaBodyPart old in frame.parts) DestroyBodySprite(old);
@@ -311,8 +253,8 @@ namespace EtgMultiplayer
                         DestroyBodySprite(part);
                         tk2dBaseSprite source = head.segmentPrefabs[prefab].GetComponent<tk2dBaseSprite>();
                         if (source == null) continue;
-                        part.sprite = CreateRocketSprite(source, "EtgmBossPart_" + pair.Key + "_" + i);
-                        part.body = CreateReplicaBodyHitbox(head.segmentPrefabs[prefab].gameObject, part.sprite, actor);
+                        part.sprite = native.CreateSprite(source, "EtgmBossPart_" + pair.Key + "_" + i);
+                        part.body = native.CreateHitbox(head.segmentPrefabs[prefab].gameObject, part.sprite, actor);
                         part.prefab = prefab;
                         // #318 jammed-replica-body-parts：这些节段就是 Bashellisk 的**原生身体精灵**
                         // （0xAC 只发头部根精灵，节段由本模块按 prefab 建视图）。原生
@@ -348,7 +290,7 @@ namespace EtgMultiplayer
                     sprite.UpdateZDepth();
                     if (part.body != null)
                     {
-                        bool collides = state.hittable && sprite.renderer.enabled
+                        bool collides = native.Hittable(state) && sprite.renderer.enabled
                             && actor.healthHaver != null && !actor.healthHaver.IsDead;
                         bool collisionChanged = part.body.CollideWithOthers != collides;
                         part.body.CollideWithOthers = collides;
@@ -460,18 +402,7 @@ namespace EtgMultiplayer
             part.collisionPrimed = false;
         }
 
-        private void DropReplicaBodyPartsFor(AIActor actor)
-        {
-            if (actor == null) return;
-            foreach (KeyValuePair<int, EnemyState> pair in enemyStates)
-                if (pair.Value.actor == actor)
-                {
-                    DropReplicaBodyParts(pair.Key);
-                    break;
-                }
-        }
-
-        private void DropReplicaBodyParts(int id)
+        internal static void DropReplicaBodyParts(Dictionary<int, ReplicaBodyFrame> replicaBodyFrames, int id)
         {
             ReplicaBodyFrame frame;
             if (replicaBodyFrames.TryGetValue(id, out frame))
@@ -479,94 +410,11 @@ namespace EtgMultiplayer
             replicaBodyFrames.Remove(id);
         }
 
-        private void DropAllReplicaBodyParts()
+        internal static void ClearFrames(Dictionary<int, ReplicaBodyFrame> replicaBodyFrames)
         {
             foreach (ReplicaBodyFrame frame in replicaBodyFrames.Values)
                 foreach (ReplicaBodyPart part in frame.parts) DestroyBodySprite(part);
             replicaBodyFrames.Clear();
-            bossPartsSequence = 0;
-            bossReplicaPartCadence.Reset();
-        }
-
-        // Keep the original diagnostic fields on the plugin: the Twins receipt reads
-        // the counters by name. Replay objects are per plugin and per enemy ID.
-        private static readonly System.Reflection.FieldInfo BroEnrageActiveField = HarmonyLib.AccessTools.Field(
-            typeof(BroController), "m_isEnraged");
-        private static readonly System.Reflection.FieldInfo BroOverheadInstanceField = HarmonyLib.AccessTools.Field(
-            typeof(BroController), "m_overheadVfxInstance");
-        private static readonly System.Reflection.FieldInfo BroOverheadTimerField = HarmonyLib.AccessTools.Field(
-            typeof(BroController), "m_overheadVfxTimer");
-
-        private readonly Dictionary<int, BroEnrageVisualReplay.ActorState> bossActorVisuals =
-            new Dictionary<int, BroEnrageVisualReplay.ActorState>();
-        private long bossActorVisualSent, bossActorVisualReceived;
-        internal long bossActorVisualBodySpawned, bossActorVisualOverheadSpawned, bossActorVisualDropped;
-
-        private void TickBossActorVisuals(float dt)
-        {
-            if (IsClient) { TickClientBossActorVisuals(); return; }
-            if (!HasLiveBosses) return;
-            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
-            {
-                AIActor actor = pair.Value == null ? null : pair.Value.actor;
-                if (actor == null) continue;
-                BroEnrageVisualReplay.ActorState state = BroEnrageVisualReplay.GetOrCreate(bossActorVisuals, pair.Key);
-                byte[] packet = BroEnrageVisualReplay.Capture(state, pair.Key, actor, ProtocolRevision);
-                if (packet == null) continue;
-                bool active = state.active;
-                if (BroadcastWorldPacket(packet)) bossActorVisualSent++;
-                if (active) LogBoth("BOSS-ACTOR-VISUAL tx id=" + pair.Key + " seq=" + state.sequence
-                    + " sent=" + bossActorVisualSent);
-            }
-        }
-
-        private void HandleBossActorVisual(byte[] data)
-        {
-            if (!IsClient || !BossActorVisualWire.Valid(data, ProtocolRevision)) return;
-            int id = BossActorVisualWire.ReadId(data);
-            if (IsEnemyTombstoned(id)) return;
-            uint sequence = BossActorVisualWire.ReadSequence(data);
-            BroEnrageVisualReplay.ActorState state = BroEnrageVisualReplay.GetOrCreate(bossActorVisuals, id);
-            if (!BroEnrageVisualReplay.Accept(state, sequence, data)) return;
-            bossActorVisualReceived++;
-            if (state.active) LogBoth("BOSS-ACTOR-VISUAL rx id=" + id + " seq=" + sequence
-                + " received=" + bossActorVisualReceived);
-            if (!state.active) BroEnrageVisualReplay.DropObjects(state);
-        }
-
-        private void TickClientBossActorVisuals()
-        {
-            List<int> stale = null;
-            foreach (KeyValuePair<int, BroEnrageVisualReplay.ActorState> pair in bossActorVisuals)
-            {
-                int id = pair.Key;
-                BroEnrageVisualReplay.ActorState state = pair.Value;
-                bool updateOverhead = BroEnrageVisualReplay.AdvanceFace(state);
-                EnemyState enemy;
-                if (!state.active || !enemyStates.TryGetValue(id, out enemy)
-                    || enemy == null || enemy.actor == null)
-                {
-                    if (BroEnrageVisualReplay.ReleaseMissingOrInactive(state) && !enemyStates.ContainsKey(id))
-                    {
-                        if (stale == null) stale = new List<int>();
-                        stale.Add(id);
-                    }
-                    continue;
-                }
-                BroEnrageVisualReplay.Apply(state, id, enemy.actor, updateOverhead, this,
-                    ref bossActorVisualBodySpawned, ref bossActorVisualOverheadSpawned);
-            }
-            if (stale != null) for (int i = 0; i < stale.Count; i++) bossActorVisuals.Remove(stale[i]);
-        }
-
-        private void DropBossActorVisual(int id)
-        {
-            BroEnrageVisualReplay.Drop(bossActorVisuals, id, ref bossActorVisualDropped);
-        }
-
-        private void ClearBossActorVisuals()
-        {
-            BroEnrageVisualReplay.Clear(bossActorVisuals);
         }
     }
 }

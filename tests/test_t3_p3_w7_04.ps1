@@ -21,11 +21,25 @@ $old = (Unit ($before -join [char]10)).Members[0]
 $current = ReadUnit $npcPath
 if ($current.Members.Count -ne 1 -or $current.Members[0].Identifier.ValueText -cne 'NpcCheckpointTrades' -or
     $current.Members[0].Modifiers.ToString() -cne 'internal static') { throw 'NPC file is not a standalone static domain' }
-$transfer = (ReadUnit 'src/Session/EtgMultiplayerCheckpointTransfer.cs').Members[0]
-if ($old.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $transfer.Identifier.ValueText -cne 'EtgMultiplayerPlugin') {
-    throw 'Wrong adapter owner'
+$flowUnit = ReadUnit 'src/Session/EtgMultiplayerCheckpointTransfer.cs'
+$flow = $flowUnit.Members[0]
+$transfer = (ReadUnit 'src/World/EtgMultiplayerRoomAdmission.cs').Members[0]
+if ($old.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or $transfer.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
+    $flowUnit.Members.Count -ne 1 -or $flow.Identifier.ValueText -cne 'CheckpointTransferFlow' -or
+    $flow.Modifiers.ToString() -cne 'internal static') { throw 'Wrong adapter or flow owner' }
+# Keep every original modifier, parameter name/order/type and return type. The moved
+# adapter spells the imported Guid as System.Guid and rewraps its parameter list.
+function Signature($m) {
+    $parameters = ($m.ParameterList.DescendantTokens().Text -join ' ') -creplace '\bSystem \. Guid\b','Guid'
+    @($m.Modifiers.ToString(),$m.ReturnType.ToString(),$m.Identifier.ValueText,$parameters) -join ' '
 }
-function Signature($m) { @($m.Modifiers.ToString(),$m.ReturnType.ToString(),$m.Identifier.ValueText,$m.ParameterList.ToString()) -join ' ' }
+function Member($owner, [string]$name) {
+    $hit = @($owner.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $name -cin @($_.Declaration.Variables.Identifier.ValueText)
+    })
+    if ($hit.Count -ne 1) { throw "Expected exactly one $($owner.Identifier).$name, found $($hit.Count)" }
+    $hit[0]
+}
 $bridges = foreach ($m in $old.Members) {
     $same = @($transfer.Members | Where-Object { $_.Identifier.ValueText -ceq $m.Identifier.ValueText })
     if ($same.Count -ne 1 -or (Signature $same[0]) -cne (Signature $m)) { throw "Lost or changed entry: $($m.Identifier)" }
@@ -214,9 +228,29 @@ public partial class EtgMultiplayerPlugin
 }
 '@
 $usings = 'using System; using System.IO; using System.Collections.Generic;'
-$new = $current.Members[0].ToString() + ' public partial class EtgMultiplayerPlugin { ' + ($bridges -join [char]10) + ' }'
+# Project just the NPC slice of the real transfer flow and its real record/port
+# adapters. Other flow operations touch transport and save files and aren't used here.
+$portAlias = @($flowUnit.Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'Port' })
+if ($portAlias.Count -ne 1 -or $portAlias[0].Name.ToString() -cne 'EtgMultiplayer.EtgMultiplayerPlugin.CheckpointTransferAccess') { throw 'Wrong checkpoint port' }
+$port = Member $transfer CheckpointTransferAccess
+$portParts = foreach ($n in 'owner','CheckpointTransferAccess','Require','Identity','Slot','IsClient','Epoch') { (Member $port $n).ToString() }
+$hostParts = foreach ($n in 'CheckpointPort','CheckpointNativeRecords','npcTransferRecords') { (Member $transfer $n).ToString() }
+$flowParts = foreach ($n in 'INpcRecords','ValidateNpcCheckpoint','NpcCheckpointMatches','RebaseRoster','ValidateNpcRecipients','ValidateNpcRestore') { (Member $flow $n).ToString() }
+$new = @(
+    $current.Members[0].ToString()
+    "$($flow.Modifiers) class $($flow.Identifier) {"
+    $flowParts
+    '} public partial class EtgMultiplayerPlugin {'
+    $hostParts
+    "$($port.Modifiers) struct $($port.Identifier) {"
+    $portParts
+    '}'
+    $bridges
+    '}'
+) -join [char]10
 foreach ($case in @(@('W704Before',$old.ToString()),@('W704After',$new))) {
-    $src = $usings + ' namespace ' + $case[0] + ' { ' + $ledger + [char]10 + $case[1] + [char]10 + $fixture + ' }'
+    $alias = if ($case[0] -ceq 'W704After') { $portAlias[0].ToString().Replace('EtgMultiplayer.', 'W704After.') } else { '' }
+    $src = $usings + ' namespace ' + $case[0] + ' { ' + $alias + $ledger + [char]10 + $case[1] + [char]10 + $fixture + ' }'
     Add-Type -TypeDefinition $src -CompilerOptions '/langversion:5'
 }
 $a = [W704Before.EtgMultiplayerPlugin]::Run()

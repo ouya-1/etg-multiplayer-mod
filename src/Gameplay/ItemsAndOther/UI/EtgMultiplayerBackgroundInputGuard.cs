@@ -223,5 +223,114 @@ namespace EtgMultiplayer
             BackgroundNote();
             if (BackgroundInputGuardActive()) allowAimOffset = false;
         }
+
+        // CacheCensus resolves this exact nested type and its declared browserFiltered field.
+        internal sealed class BrowserUiDisplayState
+        {
+            internal readonly System.Collections.Generic.List<SteamRoomListing> browserFiltered =
+                new System.Collections.Generic.List<SteamRoomListing>();
+            internal dfLabel[] browserColumnTitles;
+            internal dfLabel[,] browserCells;
+            internal dfLabel browserDetailTitle, browserPageLabel, browserEmptyLabel;
+            internal dfTextureSprite browserSelection;
+            internal dfTextureSprite[] browserRowLines;
+            internal string browserSelectedId = "";
+            internal string browserSearchTerm = "", browserSearchApplied = "";
+            internal float browserSearchDueAt = -1f;
+            internal uint browserFilterRevision = uint.MaxValue;
+        }
+
+        private readonly RoomBrowserPresentation.BrowserControlsManager browserControls =
+            new RoomBrowserPresentation.BrowserControlsManager();
+        private readonly BrowserUiDisplayState browserUiDisplayState = new BrowserUiDisplayState();
+        private dfButton browserJoin { get { return browserControls.Join; } }
+
+        private void EnsureBrowserControls() { RoomBrowserPresentation.EnsureBrowserControls(new RoomBrowserHost(this)); }
+        private void SetBrowserControlsVisible(bool visible)
+        {
+            RoomBrowserPresentation.SetBrowserControlsVisible(browserControls, browserUiDisplayState, visible);
+        }
+        private void LayoutBrowser(LobbyLayout page, float width, Vector2 screen, float s)
+        {
+            RoomBrowserPresentation.LayoutBrowser(new RoomBrowserHost(this), page, width, screen, s);
+        }
+        private void UpdateBrowser() { RoomBrowserPresentation.UpdateBrowser(new RoomBrowserHost(this)); }
+        private void SelectBrowserRow(int visibleIndex)
+        {
+            RoomBrowserPresentation.SelectBrowserRow(browserControls, browserUiDisplayState, visibleIndex);
+        }
+        private void ClearBrowserPresentation() { RoomBrowserPresentation.ClearBrowserPresentation(browserUiDisplayState); }
+
+        // A borrowed view: menu widgets, directory and browser state keep their existing owners.
+        internal struct RoomBrowserHost
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal RoomBrowserHost(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal RoomBrowserPresentation.BrowserControlsManager Controls { get { return owner.browserControls; } }
+            internal BrowserUiDisplayState Display { get { return owner.browserUiDisplayState; } }
+            internal dfPanel Menu { get { return owner.networkMenu; } }
+            internal dfButton Template { get { return owner.networkMainMenu.NewGameButton; } }
+            internal dfAtlas InputAtlas { get { return owner.networkAddressInput.Atlas; } }
+            internal dfButton[] RoomRows { get { return owner.networkSteamRoomRows; } }
+            internal dfButton Create { get { return owner.networkSteamCreateButton; } }
+            internal dfButton Browse { get { return owner.networkSteamBrowseButton; } }
+            internal dfLabel Status { get { return owner.networkSteamStatus; } }
+            internal dfTextureSprite Gate { get { return owner.menuGate; } }
+            internal float PanelScale { get { return PanelLayoutScale(Menu.Size); } }
+
+            internal System.Collections.Generic.List<SteamRoomListing> Rooms { get { return owner.directoryRooms; } }
+            internal uint Revision { get { return owner.directoryRevision; } }
+            internal bool OnlyJoinable { get { return owner.directoryOnlyJoinable; } set { owner.directoryOnlyJoinable = value; } }
+            internal bool OnlyCompatible { get { return owner.directoryOnlyCompatible; } set { owner.directoryOnlyCompatible = value; } }
+            internal bool Nearby { get { return owner.directoryNearby; } set { owner.directoryNearby = value; } }
+            internal bool Friends { get { return owner.directoryFriends; } }
+            internal bool Busy { get { return owner.directoryBusy; } }
+            internal bool Validating { get { return owner.directoryJoinTarget.Length > 0; } }
+            internal bool Stale { get { return owner.directoryStale; } }
+            internal float CompletedAt { get { return owner.directoryCompletedAt; } }
+            internal string CompletedClock { get { return owner.directoryCompletedClock; } }
+            internal string Error { get { return owner.directoryError; } }
+            internal bool NeedsRepair { get { return owner.steamAvailabilityReason == SteamGameBridge.InstallFailure; } }
+            internal string AvailabilityDetail() { return owner.SteamAvailabilityDetail(); }
+            internal void RequestDirectory() { owner.RequestSteamDirectory(true); }
+            internal void VerifyRoom(string id) { owner.JoinDirectoryRoom(id); }
+
+            internal static float Now { get { return Time.unscaledTime; } }
+            internal static bool English { get { return !UiLanguageIsChinese(); } }
+            internal static string Text(string english, string chinese) { return MenuText(english, chinese); }
+            internal static string Fit(dfLabel label, string text) { return FitLobbyLabel(label, text); }
+            internal string Difficulty(byte code) { return owner.FormatDifficultyPresetLabel(code); }
+            internal static string VersionText(SteamRoomListing room, bool english)
+            {
+                return room.VersionText(english, ActiveSteamTransportCapability, RecoveryFormat);
+            }
+
+            internal dfButton Button(string name, MouseEventHandler click) { return owner.CreateNetworkMenuButton(name, click); }
+            internal dfLabel Label(string name) { return owner.CreateNetworkMenuLabel(name); }
+            internal Texture2D Sprite(string name) { return owner.LobbySprite(name, true); }
+            internal dfTextureSprite Decor(string name, Color color) { return LobbyImage(Menu, name, Texture2D.whiteTexture, color); }
+            internal static void StyleInput(dfTextbox box) { LobbyInputStyle(box); }
+            internal static void Place(dfControl c, float x, float y, float w, float h, float s) { LobbyPlace(c, x, y, w, h, s); }
+            internal static float PixelsPerUnit(dfControl c) { return LobbyPixelsPerUnit(c); }
+            internal static void LabelMetrics(dfLabel label, float pixels) { LobbyLabelMetrics(label, pixels); }
+            internal static void StyleLabel(dfLabel label, float pixels) { LobbyLabelStyle(label, pixels); }
+            internal static void Heading(dfLabel label, float pixels) { LobbyHeading(label, pixels); }
+            internal void SyncSearchRing(dfControl search, float s) { LobbySyncRing(owner.menuSearchRing, search, s); }
+            internal void Check(dfButton button, bool on, string text)
+            {
+                owner.SetLobbyCheck(button, on ? LobbyCheckState.Checked : LobbyCheckState.Unchecked, text, true);
+            }
+            internal void Secondary(dfButton button, string sprite = null)
+            {
+                owner.LobbyActionStyle(button, LobbyButtonKind.Secondary, sprite, sprite != null);
+            }
+            internal void StyleRow(dfButton button) { owner.LobbyActionStyle(button, LobbyButtonKind.Row); }
+            internal void Frames(LobbyLayout page, float top, float left, float listWidth, float s)
+            {
+                LobbyPlaceFrame(owner.menuListFrame, LobbyMetrics.LobbyMargin, top, page.LeftWidth, page.Bottom - top, s);
+                LobbyPlaceFrame(owner.menuDetailFrame, page.RightX, top, page.RightWidth, page.Bottom - top, s);
+                LobbyPlaceRaw(owner.menuHeaderRule, left * s, (top + 38) * s, listWidth * s, LobbyLine(s));
+            }
+        }
     }
 }

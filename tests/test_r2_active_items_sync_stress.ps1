@@ -1,4 +1,9 @@
-param([switch]$EmitFixture)
+param(
+    [switch]$EmitFixture,
+    # Projection callbacks for the shared authority runner, always against this worktree.
+    [string]$Source, [string]$Domain, [switch]$PathsOnly, [string]$Out,
+    [hashtable]$Members, [string[]]$Usings, [switch]$PinView
+)
 $ErrorActionPreference = 'Stop'
 
 function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
@@ -6,6 +11,124 @@ function Resolve-EtgmSrc([string]$Root, [string]$FileName) {
         Where-Object Name -eq $FileName)
     if ($hits.Count -ne 1) { throw "Expected one $FileName under src, found $($hits.Count)" }
     $hits[0].FullName
+}
+
+# W19-11 moved the dispatch and answer policy into ActiveItemAuthorityFlow.
+# Compile that unit verbatim, with the original ItemSustainedTxns host ports/forwarders.
+# The shared runner also has historical textual pins: give ONLY those pins a view
+# of the live flow with its verified receiver/constant/explicit-host spellings unqualified.
+function Get-R2Class([string]$path, [string]$name) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path))
+    $match = @($tree.GetRoot().Members.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name
+    })
+    if ($tree.GetRoot().ContainsDiagnostics -or $match.Count -ne 1) { throw "Expected one valid $name in $path" }
+    $match[0]
+}
+
+if ($Source) {
+    $repo = Split-Path -Parent $PSScriptRoot
+    if ([IO.Path]::GetFullPath($Source) -ine [IO.Path]::GetFullPath((Join-Path $repo 'src'))) { throw 'Unexpected authority source root' }
+    $extractor = Join-Path $repo 'tools/extract_product_members.ps1'
+    $flowFile = Resolve-EtgmSrc $repo 'EtgMultiplayerActiveEffectAuthority.cs'
+    $hostFile = Resolve-EtgmSrc $repo 'EtgMultiplayerItemSustainedTxns.cs'
+    Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
+    $flow = Get-R2Class $flowFile 'ActiveItemAuthorityFlow'
+    $ports = Get-R2Class $hostFile 'EtgMultiplayerPlugin'
+
+    if ($PinView) {
+        $view = $flow.ToString()
+        $state = @($ports.Members | Where-Object { $_.Identifier.ValueText -ceq 'AuthorityState' })
+        if ($state.Count -ne 1 -or $state[0].AccessorList.ToString() -cne '{ get { return activeEffectsState; } }') { throw 'AuthorityState no longer aliases activeEffectsState' }
+        $view = $view.Replace('host.AuthorityState.', 'activeEffectsState.')
+        $values = @($ports.Members | Where-Object { $_.Identifier.ValueText -ceq 'AuthorityValues' })
+        if ($values.Count -ne 1 -or [IO.File]::ReadAllText($flowFile) -cnotmatch '(?m)^using V = EtgMultiplayer\.EtgMultiplayerPlugin\.AuthorityValues;\r?$') { throw 'Expected AuthorityValues alias' }
+        foreach ($field in $values[0].Members) {
+            $v = $field.Declaration.Variables
+            $name = $v[0].Identifier.ValueText
+            if ('const' -notin $field.Modifiers.ValueText -or $v.Count -ne 1 -or $v[0].Initializer.Value.ToString() -cne "EtgMultiplayerPlugin.$name") { throw "Bad authority constant port: $name" }
+            $view = $view.Replace("V.$name", $name)
+        }
+        foreach ($name in 'TrySendWorldPacketToPeer','ExecuteAuthoritativeActiveProfile') {
+            $port = @($ports.Members | Where-Object { $_.Identifier.ValueText -ceq "Authority$name" })
+            $argsIn = @($port[0].ParameterList.Parameters | ForEach-Object { (@($_.Modifiers.ValueText | Where-Object { $_ }) + $_.Identifier.ValueText) -join ' ' })
+            if ($port.Count -ne 1 -or $port[0].Body.Statements.Count -ne 1 -or
+                $port[0].Body.Statements[0].ToString() -cne ("return $name(" + ($argsIn -join ', ') + ');')) { throw "Bad authority call port: $name" }
+            $view = $view.Replace("host.Authority$name(", "$name(")
+        }
+        foreach ($method in $flow.Members) {
+            $p = $method.ParameterList.Parameters
+            if ($p.Count -and $p[0].ToString() -ceq 'EtgMultiplayerPlugin host') {
+                $name = $method.Identifier.ValueText
+                $view = $view.Replace("$name(host, ", "$name(")
+            }
+        }
+        return $view
+    }
+    if ($Domain) {
+        if ($Domain -cne 'ActiveEffects') { throw "Unexpected authority domain: $Domain" }
+        $paths = @(& $extractor -Source $Source -Domain $Domain -PathsOnly)
+        if ($PathsOnly) { return $paths + $hostFile }
+        return (($paths | ForEach-Object {
+            if ($_ -eq $flowFile) { $flow.ToString() } else { (Get-R2Class $_ 'EtgMultiplayerPlugin').ToString() }
+        }) -join [Environment]::NewLine)
+    }
+    $domainKey = 'EtgMultiplayerActiveEffects.cs'
+    $hostKey = [IO.Path]::GetFileName($hostFile)
+    $tempPrefix = [regex]::Escape([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\')
+    if (!$Out -or [IO.Path]::GetFullPath($Out) -notmatch ('^' + $tempPrefix + 'etgm-issue6-active-authority-[0-9a-f]{32}\\build\\active-item\.ProductMembers\.cs$') -or
+        !$Members.ContainsKey($domainKey) -or $Members.ContainsKey($hostKey)) { throw 'Unexpected authority extraction destination or manifest' }
+    $moved = @($flow.Members.Identifier.ValueText | Sort-Object -Unique) + 'ActiveItemAnswer'
+    $livePorts = @($ports.Members.Identifier.ValueText | Where-Object { $_ -clike 'Authority*' })
+    $toHost = @($Members[$domainKey] | Where-Object { $_.TrimStart('?') -cin $moved })
+    $Members[$domainKey] = @($Members[$domainKey] | Where-Object { $_ -cnotin $toHost })
+    $Members[$hostKey] = $toHost + $livePorts
+    & $extractor -Source $Source -Out $Out -Members $Members -Usings $Usings
+    return
+}
+
+function Invoke-R2AuthorityStress {
+    $repo = Split-Path -Parent $PSScriptRoot
+    $authority = Join-Path $PSScriptRoot 'test_active_item_authority.ps1'
+    $runner = [IO.File]::ReadAllText($authority)
+    function Bind-Once([string]$body, [string]$old, [string]$new) {
+        if ($body.IndexOf($old,[StringComparison]::Ordinal) -lt 0 -or $body.IndexOf($old,[StringComparison]::Ordinal) -ne $body.LastIndexOf($old,[StringComparison]::Ordinal)) { throw "Shared fixture binding is absent or ambiguous: $old" }
+        $body.Replace($old,$new)
+    }
+    # These are input bindings only. All existing pins, runner controls, C# checks,
+    # compiler flags, failure propagation and protected scratch cleanup stay untouched.
+    $runner = Bind-Once $runner '$productText = & (Join-Path $PSScriptRoot ''../tools/extract_product_members.ps1'')' '$productText = & $extractor'
+    $runner = Bind-Once $runner '$memberText = [IO.File]::ReadAllText($members)' '$memberText = [IO.File]::ReadAllText($members) + [Environment]::NewLine + (& $extractor -Source $sourceRoot -PinView)'
+    $runner = Bind-Once $runner '$arguments += $stateCores' '$arguments += $stateCores; $arguments += $byLeaf.get_Item("EtgMultiplayerActiveEffectAuthority.cs")'
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ActiveItemAuthorityTests.cs'))
+    $fixture = Bind-Once $fixture 'private sealed class Peer' 'internal sealed class Peer'
+
+    # The standalone production type can use the same Peer as the transport double.
+    # Use an exclusive GUID staging directory, and unlink only the five known files.
+    $stage = Join-Path ([IO.Path]::GetTempPath()) ('etgm-r2-authority-view-' + [Guid]::NewGuid().ToString('N'))
+    $plain = Get-Item -LiteralPath ([IO.Path]::GetTempPath())
+    for ($p=$plain; $p; $p=$p.Parent) { if ($p.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked fixture temp path' } }
+    $null = New-Item -ItemType Directory -Path $stage
+    $testDir = Join-Path $stage 'tests'
+    $toolDir = Join-Path $stage 'tools'
+    $staged = @((Join-Path $testDir 'test_active_item_authority.ps1'),(Join-Path $testDir 'ActiveItemAuthorityTests.cs'),
+        (Join-Path $testDir 'test_r2_active_items_sync_stress.ps1'),(Join-Path $testDir 'CompatConsumableTypes.cs'),(Join-Path $toolDir 'test_input_index.ps1'))
+    try {
+        $null = New-Item -ItemType Directory -Path $testDir,$toolDir
+        [IO.File]::WriteAllText($staged[0],$runner)
+        [IO.File]::WriteAllText($staged[1],$fixture)
+        [IO.File]::Copy($PSCommandPath,$staged[2])
+        [IO.File]::Copy((Join-Path $PSScriptRoot 'CompatConsumableTypes.cs'),$staged[3])
+        [IO.File]::Copy((Join-Path $repo 'tools/test_input_index.ps1'),$staged[4])
+        & $staged[0] -SyncStress -NoMutation -Label 'sync-stress' -SourceDirectory (Join-Path $repo 'src') -ExtractorPath $PSCommandPath
+        if ($LASTEXITCODE -ne 0) { throw "C# stress runner exit $LASTEXITCODE" }
+    } finally {
+        foreach ($d in $stage,$testDir,$toolDir) {
+            if ([IO.Directory]::Exists($d) -and ((Get-Item -LiteralPath $d -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Linked fixture directory: $d" }
+        }
+        foreach ($file in $staged) { [IO.File]::Delete($file) }
+        foreach ($d in $testDir,$toolDir,$stage) { if ([IO.Directory]::Exists($d)) { [IO.Directory]::Delete($d) } }
+    }
 }
 
 # Use the same unmodified Roslyn product spans, .NET Framework /langversion:5 compiler,
@@ -19,12 +142,12 @@ if (-not $EmitFixture) {
         [regex]::Matches($collect.Value, '\.RemoveRange\(keep, corpses\.Count - keep\)').Count -ne 1) {
         throw 'Corpse registry must compact once and trim the tail, not search or shift per target.'
     }
-    & (Join-Path $PSScriptRoot 'test_active_item_authority.ps1') -SyncStress -NoMutation -Label 'sync-stress'
-    if ($LASTEXITCODE -ne 0) { throw "C# stress runner exit $LASTEXITCODE" }
+    Invoke-R2AuthorityStress
     exit 0
 }
 
 @'
+namespace HarmonyLib { } // unused import on the complete production authority unit
 namespace EtgMultiplayer
 {
     public sealed class tk2dBaseSprite { }

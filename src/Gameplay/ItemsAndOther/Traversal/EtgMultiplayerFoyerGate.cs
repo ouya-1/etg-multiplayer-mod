@@ -6,6 +6,7 @@ namespace EtgMultiplayer
 {
     internal sealed class FoyerGateDiagnosticCadenceCore
     {
+        internal readonly FoyerRestartCoordinator.State Restart = new FoyerRestartCoordinator.State();
         private float foyerGateDiagnosticAt;
 
         internal bool TryReserveRefusal(float now)
@@ -24,8 +25,228 @@ namespace EtgMultiplayer
         }
     }
 
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : FoyerRestartCoordinator.IPort
     {
+        private const byte MsgRestartFoyer = FoyerRestartCoordinator.MsgRestartFoyer;
+        private FoyerRestartCoordinator.State foyerRestartState { get { return foyerGateDiagnostics.Restart; } }
+        private CoordinatedRestartFlagsCore restartFlags { get { return foyerRestartState.restartFlags; } }
+        private bool coordinatedRestart { get { return restartFlags.IsCoordinatingRestart; } }
+        private bool nextFloorRestartsRun { get { return restartFlags.NextFloorRestartsRun; } }
+        private bool pendingFoyerRestart { get { return restartFlags.FoyerRestartPending; } }
+
+        private void ResetFoyerRestartSession() { FoyerRestartCoordinator.Reset(foyerRestartState, this); }
+        private void RestartToFoyer() { RestartToFoyerInternal(false); }
+        private void RestartToFoyerInternal(bool skipRewardAckWait) { FoyerRestartCoordinator.Request(foyerRestartState, this, skipRewardAckWait); }
+        private void TickFoyerRestartRelay() { FoyerRestartCoordinator.Relay(foyerRestartState, this); }
+        private void HandleRestartFoyerPacket(byte[] packet, PeerHandle from) { FoyerRestartCoordinator.Receive(foyerRestartState, this, packet, from); }
+        private void TickFoyerRestart() { FoyerRestartCoordinator.Tick(foyerRestartState, this); }
+
+        bool FoyerRestartCoordinator.IPort.CanStart
+        {
+            get { GameManager gm = GameManager.Instance; return hosting && !IsClient && sessionStarted && gm != null && !gm.IsLoadingLevel; }
+        }
+        bool FoyerRestartCoordinator.IPort.DeferExit() { return DeferExitForRewardAcks(toFoyer: true); }
+        bool FoyerRestartCoordinator.IPort.HasParadox { get { return NormalLichParadoxReached; } }
+        uint FoyerRestartCoordinator.IPort.Epoch { get { return sessionEpoch; } }
+        float FoyerRestartCoordinator.IPort.Now { get { return Time.unscaledTime; } }
+        byte[] FoyerRestartCoordinator.IPort.Build(byte tag) { return BuildPacket(tag, 0, Vector3.zero); }
+        void FoyerRestartCoordinator.IPort.Broadcast(byte[] packet) { BroadcastPacket(packet); }
+        void FoyerRestartCoordinator.IPort.EndAckWait() { relayAckWait.EndAckWait(); }
+        void FoyerRestartCoordinator.IPort.Enter() { EnterFoyerRestart(); }
+        bool FoyerRestartCoordinator.IPort.Returning { get { return lobbyReturning; } }
+        bool FoyerRestartCoordinator.IPort.Authorized(byte[] packet, PeerHandle from)
+        {
+            return IsClient && packet.Length >= PacketSize && mySlot != 0 && HasManualPeer && from.Equals(manualPeer);
+        }
+        bool FoyerRestartCoordinator.IPort.ExistingFoyer { get { return !sessionStarted && GameManager.HasInstance && GameManager.Instance.IsFoyer; } }
+        bool FoyerRestartCoordinator.IPort.Started { get { return sessionStarted; } }
+        bool FoyerRestartCoordinator.IPort.ReadyToEnter { get { return GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel; } }
+        void FoyerRestartCoordinator.IPort.ClearGate() { ClearTimedOutFloorGate(); }
+        void FoyerRestartCoordinator.IPort.Log(string message) { LogBoth(message); }
+        void FoyerRestartCoordinator.IPort.RetireRecovery() { RetireFoyerRecovery(); }
+        void FoyerRestartCoordinator.IPort.ApplyParadox() { ApplyNormalLichParadoxProgress(); }
+        void FoyerRestartCoordinator.IPort.TickGunslinger() { TickGunslingerRelay(); }
+        void FoyerRestartCoordinator.IPort.TickRecovery() { TickFoyerRecoveryCharacter(); }
+
+        private void TickFoyerRecoveryCharacter()
+        {
+            if (sessionStarted)
+            {
+                foyerRestartState.recoveringIntoFoyer = false;
+                return;
+            }
+            if ((IsClient && !clientTeamEntryGranted) || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
+                || !GameManager.Instance.IsFoyer || Foyer.DoMainMenu) return;
+            if (IsClient)
+            {
+                Guid host = ParticipantForSlot(0);
+                if (host == Guid.Empty) return;
+                if (foyerRestartState.foyerRecoverySlot != mySlot || foyerRestartState.foyerRecoveryHost != host)
+                {
+                    foyerRestartState.recoveringIntoFoyer = false;
+                    SetRecoveryError("The recovery character does not belong to this room.");
+                    return;
+                }
+            }
+            if (GameManager.Instance.PrimaryPlayer == null)
+            {
+                byte character = foyerRestartState.foyerRecoveryCharacter;
+                if (character == (byte)PlayableCharacters.Gunslinger
+                    && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))
+                    character = (byte)PlayableCharacters.Eevee;
+                if (!SelectCheckpointCharacter(character)) return;
+            }
+            // The previous run is over. Only its character choice survives.
+            foyerRestartState.recoveringIntoFoyer = false;
+        }
+
+        private void RetireFoyerRecovery()
+        {
+            foyerRestartState.recoveringIntoFoyer = false;
+            GameManager manager = GameManager.Instance;
+            if (manager != null && manager.IsFoyer && manager.PrimaryPlayer == null)
+            {
+                HostCheckpoint checkpoint = IsClient ? clientHostCheckpoint : continuingHostCheckpoint;
+                CheckpointPlayer saved;
+                if (checkpoint != null && checkpoint.players.TryGetValue(IsClient ? mySlot : 0, out saved)
+                    && saved.identity == participantId)
+                {
+                    foyerRestartState.foyerRecoveryCharacter = saved.inventory.character;
+                    foyerRestartState.foyerRecoveryHost = checkpoint.host;
+                    foyerRestartState.foyerRecoverySlot = IsClient ? mySlot : (byte)0;
+                    foyerRestartState.recoveringIntoFoyer = true;
+                }
+                else if (IsClient && pendingClientJournal != null)
+                {
+                    if (pendingClientJournal.identity == participantId && pendingClientJournal.slot == mySlot)
+                    {
+                        foyerRestartState.foyerRecoveryCharacter = pendingClientJournal.inventory.character;
+                        foyerRestartState.foyerRecoveryHost = pendingClientJournal.host;
+                        foyerRestartState.foyerRecoverySlot = mySlot;
+                        foyerRestartState.recoveringIntoFoyer = true;
+                    }
+                    else SetRecoveryError("The recovery character does not belong to this room.");
+                }
+            }
+            RetireSessionRecovery();
+        }
+
+        private void RetireSessionRecovery()
+        {
+            checkpointHandoff.RetireSession();
+            checkpointNativeRestores.Clear();
+            ResetClientHostContinuation();
+            clientRecoveryGate.DiscardJournal();
+            clientRecoveryProgress.Retire(clientRecoveryGate.ClearRequirement);
+            clientJournalRestores.Clear();
+            clientRecoveryCompletions.Clear();
+            ClearClientInventoryPreparation();
+            foreach (Peer peer in participants.Values)
+            {
+                peer.recoveryRequired = false;
+                peer.hostResumeRequired = false;
+                peer.hostResumeSender = null;
+            }
+            ReleaseRecoveryProtection();
+        }
+
+        // Retire only the run. Unlike ResetLocalSessionState this keeps the wire,
+        // roster, slots and restart relay. Recovery and lobby still need the old
+        // session flags, even if one of the world cleanup calls fails.
+        private void RetireRunForFoyer()
+        {
+            try
+            {
+                ReleaseRecoveryProtection();
+                ClearHostChestCarries();
+                CloseCrestConversation(crestConversation);
+                TickNpcResponses(true);
+                TickNpcConversationLocks(true);
+                ResetNpcContributions();
+                ResetNpcGunActions();
+                ResetNpcShopRecovery();
+                ResetNpcWinchesterGames();
+                ResetCombatSession();
+                ClearEnemies();
+                ResetFloorDescriptors();
+                ResetSequentialPastQueue();
+            }
+            catch (Exception e) { LogBoth("Foyer restart teardown failed: " + e); }
+            RetireFoyerRecovery();
+            RetireFoyerLobby();
+            sessionAuthority.RetireRunFlags();
+            ResetHeartStorageSession();
+            sessionAuthority.ClearFloors();
+            sessionFloorFollow.CancelPendingLoads();
+            floorArrival.DiscardRoomSeal();
+        }
+
+        private void EnterFoyerRestart()
+        {
+            GameManager gm = GameManager.Instance;
+            if (gm == null) return;
+            bool keepCharacterEntry = gm.IsFoyer && gm.PrimaryPlayer == null;
+            relayAckWait.EndAckWait();
+            if (GameManager.LastUsedPlayerPrefab != null
+                && GameManager.LastUsedPlayerPrefab.GetComponent<PlayerController>().characterIdentity == PlayableCharacters.Gunslinger
+                && !GameStatsManager.Instance.GetFlag(GungeonFlags.GUNSLINGER_UNLOCKED))
+                GameManager.LastUsedPlayerPrefab = (GameObject)ResourceCache.Acquire("PlayerEevee");
+            RetireRunForFoyer();
+            if (gm.IsPaused) gm.ForceUnpause();
+            if (keepCharacterEntry)
+            {
+                LogBoth("Returned to the existing foyer; native character entry retained.");
+                return;
+            }
+            int oldTarget = gm.TargetQuickRestartLevel;
+            restartFlags.BeginNativeRestart();
+            try
+            {
+                gm.TargetQuickRestartLevel = 0;
+                gm.QuickRestart();
+            }
+            finally
+            {
+                restartFlags.EndNativeRestart();
+                gm.TargetQuickRestartLevel = oldTarget;
+            }
+            LogBoth("Returned to the foyer after the run; the session stays connected.");
+        }
+
+        private void InvokeNativeCoopRestart(FloorDescriptor destination)
+        {
+            GameManager gm = GameManager.Instance;
+            int oldTarget = gm.TargetQuickRestartLevel;
+            if (destination != null)
+            {
+                int target = -1;
+                for (int i = 0; i < gm.dungeonFloors.Count; i++)
+                    if (gm.dungeonFloors[i].dungeonSceneName == destination.scene) { target = i; break; }
+                if (target < 0)
+                {
+                    if (!string.IsNullOrEmpty(destination.customFloorKey))
+                    {
+                        LogBoth("RESTART-SKIP custom floor is not a native quick-restart target: scene="
+                            + (destination.scene ?? "") + " customKey=" + destination.customFloorKey);
+                        return;
+                    }
+                    throw new InvalidOperationException("Restart destination is not a native floor.");
+                }
+                gm.TargetQuickRestartLevel = target;
+                gm.CurrentGameMode = destination.shortcutFloor == 0 ? GameManager.GameMode.NORMAL : GameManager.GameMode.SHORTCUT;
+                gm.LastShortcutFloorLoaded = destination.shortcutFloor;
+                gm.IsLoadingFirstShortcutFloor = destination.firstShortcutFloor;
+            }
+            restartFlags.BeginNativeRestart();
+            try { gm.QuickRestart(new QuickRestartOptions {
+                BossRush = destination != null && destination.bossRushMode == BossRushRoutes.Normal }); }
+            finally
+            {
+                restartFlags.EndNativeRestart();
+                gm.TargetQuickRestartLevel = oldTarget;
+            }
+        }
+
         private FoyerGungeonDoor foyerPartyDoor;
         private float foyerGateScanTimer;
         private readonly FoyerGateDiagnosticCadenceCore foyerGateDiagnostics = new FoyerGateDiagnosticCadenceCore();

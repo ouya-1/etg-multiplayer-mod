@@ -53,7 +53,9 @@ public static class VitalsLayoutAudit2689
     }
     static void CheckDraw(MethodDeclarationSyntax draw, MethodDeclarationSyntax gui)
     {
-        Require(Flat(draw.Body.Statements.First()) == "teamVitalsLayout.ClearPanel();", "clear before every draw/early return");
+        Require(draw.Body.Statements.Take(2).Select(Flat).SequenceEqual(new[] {
+            "TeamVitalsLayoutCoreteamVitalsLayout=view.Layout;", "teamVitalsLayout.ClearPanel();" }),
+            "clear the port's layout before every draw/early return");
         var gate = gui.DescendantNodes().OfType<IfStatementSyntax>().Single(i => Flat(i.Condition) == "!IsBlockingOverlayUiOpen()");
         var shown = ((BlockSyntax)gate.Statement).Statements.Select(Flat).ToList();
         Require(shown.Contains("DrawTeamVitals();") && shown.IndexOf("DrawTeamVitals();") < shown.IndexOf("DrawDropInfoPanel();") &&
@@ -64,24 +66,25 @@ public static class VitalsLayoutAudit2689
         var loop = mark.Ancestors().OfType<ForStatementSyntax>().First();
         var row = (BlockSyntax)loop.Statement;
         var before = row.Statements.TakeWhile(s => !s.Span.Contains(mark.Span)).Select(Flat).ToArray();
-        var label = row.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(c => Flat(c.Expression) == "GUI.Label" &&
+        var label = row.DescendantNodes().OfType<InvocationExpressionSyntax>().Single(c => Flat(c.Expression) == "view.Label" &&
             Flat(c.ArgumentList.Arguments[1].Expression) == "hudState.pingRowText[slot]");
         Require(mark.Parent.Parent == row && Flat(mark.ArgumentList) == "(slot)" && Flat(loop.Declaration) == "intslot=0" &&
-            Flat(loop.Condition) == "slot<=MaxPeers" && Flat(loop.Incrementors.Single()) == "slot++" &&
-            before.Contains("if(!rowLive)continue;") && before.Contains("if(!playerVitals.TryGetValue(slot,outvitals))continue;") &&
+            Flat(loop.Condition) == "slot<=EtgMultiplayerPlugin.MaxPeers" && Flat(loop.Incrementors.Single()) == "slot++" &&
+            before.Contains("if(!RowLive(view,slot))continue;") &&
+            before.Contains("if(!view.TryGetVitals(slot,outhealth,outmaximum,outarmor))continue;") &&
             mark.SpanStart < label.SpanStart, "mark only the admitted slot at the original latency-label position");
         var occupied = draw.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(v => v.Identifier.ValueText == "occupiesLeftTopColumn");
         var publish = Call(draw, "teamVitalsLayout.PublishPanelBottom");
         Require(Flat(occupied.Initializer.Value) == "!string.Equals(dock,\"BottomLeft\",System.StringComparison.OrdinalIgnoreCase)&&" +
             "startX<viewport.x+260f*scale&&startY<viewport.y+viewport.height*0.55f" &&
             publish.Parent.Parent == draw.Body && loop.Span.End < occupied.SpanStart && occupied.Span.End < publish.SpanStart &&
-            Flat(publish.ArgumentList) == "(occupiesLeftTopColumn,y-viewport.y)" && publish.Span.End < Call(draw, "LogPingRows").SpanStart,
+            Flat(publish.ArgumentList) == "(occupiesLeftTopColumn,y-viewport.y)" && publish.Span.End < Call(draw, "view.LogPingRows").SpanStart,
             "viewport-relative height only after rows, then log");
     }
-    public static string Project(string src, out string report)
+    public static string[] Project(string src, out string report)
     {
         var files = Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories);
-        ClassDeclarationSyntax core = null, hud = null, mod = null;
+        ClassDeclarationSyntax core = null, service = null, hud = null, mod = null;
         PropertyDeclarationSyntax legacy = null;
         foreach (string file in files)
         {
@@ -93,8 +96,16 @@ public static class VitalsLayoutAudit2689
             if (local != null)
             {
                 Require(core == null && file == Path.Combine(src, "Presentation", "EtgMultiplayerHud.cs"), "one HUD core only");
-                core = local; hud = local.Parent as ClassDeclarationSyntax;
-                Require(hud != null && hud.Identifier.ValueText == "EtgMultiplayerPlugin", "core attached to the plugin");
+                core = local; service = local.Parent as ClassDeclarationSyntax;
+                Require(core.Modifiers.ToString() == "internal sealed" && service != null &&
+                    service.Identifier.ValueText == "TeamHudPresentation" && service.Modifiers.ToString() == "internal static" &&
+                    service.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)service.Parent).Name.ToString() == "EtgMultiplayer",
+                    "one sealed layout nested in the standalone HUD service");
+            }
+            if (file == Path.Combine(src, "Gameplay", "ItemsAndOther", "UI", "EtgMultiplayerMinimapDockDrop.cs"))
+            {
+                hud = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin" &&
+                    c.Parent is NamespaceDeclarationSyntax && ((NamespaceDeclarationSyntax)c.Parent).Name.ToString() == "EtgMultiplayer");
                 legacy = localGetter = hud.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "teamVitalsBottom");
                 Require(Flat(legacy) == "privatefloatteamVitalsBottom{get{returnTeamVitalsBottom();}}", "read-only legacy reflection getter");
             }
@@ -104,15 +115,30 @@ public static class VitalsLayoutAudit2689
                 mod = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin" &&
                     c.Members.OfType<MethodDeclarationSyntax>().Any(m => m.Identifier.ValueText == "OnGUI"));
         }
-        Require(hud != null && mod != null, "real HUD and OnGUI sources present");
-        var holder = hud.Members.OfType<FieldDeclarationSyntax>().Single(f => Flat(f.Declaration.Type) == "TeamVitalsLayoutCore");
-        Require(Flat(holder) == "privatereadonlyTeamVitalsLayoutCoreteamVitalsLayout=newTeamVitalsLayoutCore();", "readonly per-plugin owner");
+        Require(service != null && hud != null && mod != null, "real HUD service, host and OnGUI sources present");
+        var holder = hud.Members.OfType<FieldDeclarationSyntax>().Single(f => Flat(f.Declaration.Type) == "TeamHudPresentation.TeamVitalsLayoutCore");
+        Require(Flat(holder) == "privatereadonlyTeamHudPresentation.TeamVitalsLayoutCoreteamVitalsLayout=newTeamHudPresentation.TeamVitalsLayoutCore();",
+            "readonly per-plugin owner");
         var height = Method(hud, "TeamVitalsBottom");
         Require(Flat(height) == "internalfloatTeamVitalsBottom(){returnteamVitalsLayout.Bottom;}", "existing height method retained");
         var log = Method(hud, "LogPingRows");
         Require(log.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v => Flat(v) == "visibleMask=teamVitalsLayout.VisiblePingMask"),
             "ping logger uses the published mask");
-        CheckDraw(Method(hud, "DrawTeamVitals"), Method(mod, "OnGUI"));
+        var port = hud.Members.OfType<StructDeclarationSyntax>().Single(s => s.Identifier.ValueText == "TeamHudPort");
+        var layout = port.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "Layout");
+        var portOwner = port.Members.OfType<FieldDeclarationSyntax>().Single(f => Flat(f.Declaration) == "EtgMultiplayerPluginowner");
+        var ctor = port.Members.OfType<ConstructorDeclarationSyntax>().Single();
+        Require(Flat(Method(hud, "DrawTeamVitals").Body) == "{TeamHudPresentation.DrawTeamVitals(newTeamHudPort(this));}" &&
+            Flat(layout) == "internalTeamHudPresentation.TeamVitalsLayoutCoreLayout{get{returnowner.teamVitalsLayout;}}",
+            "draw forwards this plugin and the port returns its layout");
+        Require(Flat(Method(service, "RowLive").Body) == "{returnview.IsClient?(view.LocalSlot>0&&(slot==view.LocalSlot||view.HasRemote(slot))):(slot==0||view.HasRemote(slot));}" &&
+            Flat(Method(port, "HasRemote").Body) == "{returnowner.remotePlayers.ContainsKey(slot);}" &&
+            Flat(Method(port, "TryGetVitals").Body) == "{PlayerVitalsvitals;if(!owner.playerVitals.TryGetValue(slot,outvitals)){health=maximum=armor=0f;returnfalse;}" +
+                "health=vitals.health;maximum=vitals.maximum;armor=vitals.armor;returntrue;}",
+            "row admission still requires a live slot and its actual vitals");
+        Require(Flat(Method(port, "Label").Body) == "{GUI.Label(rect,text,style);}" &&
+            Flat(Method(port, "LogPingRows").Body) == "{owner.LogPingRows();}", "latency label and log reach their original consumers");
+        CheckDraw(Method(service, "DrawTeamVitals"), Method(mod, "OnGUI"));
         var reset = Method(core, "ClearPanel").Body;
         Require(OrderedReset(reset) && !OrderedReset(reset.WithStatements(SyntaxFactory.List(reset.Statements.Reverse()))),
             "real reset order; swapped production statements must fail");
@@ -126,7 +152,11 @@ public static class VitalsLayoutAudit2689
             Require(!bad.ContainsDiagnostics && Violation(bad, null, null) != null, "negative missed: " + probe);
         }
         report = "src=" + files.Length + " fields=2 externalDirectWrites=0 refOut=0 mutableEscapes=0 negatives=" + (probes.Length + 1);
-        return string.Join("\n", new SyntaxNode[] { core, holder, height, legacy }.Select(n => n.ToString()));
+        var serviceSlice = service.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(core));
+        var ns = (NamespaceDeclarationSyntax)service.Parent;
+        var portSlice = port.WithMembers(SyntaxFactory.List<MemberDeclarationSyntax>(new MemberDeclarationSyntax[] { portOwner, ctor, layout }));
+        return new[] { ns.WithMembers(SyntaxFactory.SingletonList<MemberDeclarationSyntax>(serviceSlice)).ToString(),
+            string.Join("\n", new SyntaxNode[] { holder, height, legacy, portSlice }.Select(n => n.ToString())) };
     }
 }
 '@
@@ -140,15 +170,22 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
-public sealed class VitalsLayoutCases2689
+using UnityEngine;
+namespace UnityEngine
 {
-    /* actual core, owner and height readers */
     // Only the Unity scalar maximum is substituted; layout decisions are production code.
     static class Mathf { internal static float Max(float a, float b) { return a > b ? a : b; } }
+}
+/* actual HUD service and nested core */
+namespace EtgMultiplayer
+{
+public partial class EtgMultiplayerPlugin
+{
+    /* actual owner, height readers and layout port */
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
     static int checks;
     static void Check(bool ok, string why) { if (!ok) throw new InvalidOperationException(why); checks++; }
-    static void State(VitalsLayoutCases2689 p, float height, int mask, string why)
+    static void State(EtgMultiplayerPlugin p, float height, int mask, string why)
     {
         Check(p.TeamVitalsBottom() == height && p.teamVitalsBottom == height && p.teamVitalsLayout.VisiblePingMask == mask, why);
     }
@@ -174,12 +211,13 @@ public sealed class VitalsLayoutCases2689
 
     public static int Run()
     {
-        var a = new VitalsLayoutCases2689();
-        var b = new VitalsLayoutCases2689();
+        var a = new EtgMultiplayerPlugin();
+        var b = new EtgMultiplayerPlugin();
         var c = a.teamVitalsLayout;
         var t = c.GetType();
         var fields = t.GetFields(All);
-        Check(t.IsNestedPrivate && t.IsSealed && fields.Length == 2 && fields.All(f => f.IsPrivate && !f.IsStatic) &&
+        Check(t.DeclaringType == typeof(TeamHudPresentation) && t.IsNestedAssembly && t.IsSealed &&
+            fields.Length == 2 && fields.All(f => f.IsPrivate && !f.IsStatic) &&
             t.GetField("teamVitalsBottom", All).FieldType == typeof(float) && t.GetField("pingVisibleMask", All).FieldType == typeof(int),
             "two private per-instance scalar fields");
         Type[] scalars = { typeof(void), typeof(bool), typeof(int), typeof(float) };
@@ -191,6 +229,8 @@ public sealed class VitalsLayoutCases2689
         Check(legacy != null && legacy.CanRead && !legacy.CanWrite && a.GetType().GetField("teamVitalsBottom", All) == null,
             "four-player reflection gets a property rather than a second field");
         Check(!ReferenceEquals(c, b.teamVitalsLayout), "distinct owners");
+        Check(ReferenceEquals(new TeamHudPort(a).Layout, c) && ReferenceEquals(new TeamHudPort(b).Layout, b.teamVitalsLayout),
+            "each draw port returns the original owner's layout");
         State(a, 0f, 0, "first initial layout"); State(b, 0f, 0, "second initial layout");
         b.teamVitalsLayout.MarkPingRowVisible(3); b.teamVitalsLayout.PublishPanelBottom(true, 37.5f);
         for (int subset = 0; subset < 16; subset++)
@@ -219,7 +259,9 @@ public sealed class VitalsLayoutCases2689
         return checks;
     }
 }
+}
 '@
-Add-Type -CompilerOptions '/langversion:5' -TypeDefinition ($runtime.Replace('/* actual core, owner and height readers */', $members))
-$checks = [VitalsLayoutCases2689]::Run()
+$runtime = $runtime.Replace('/* actual HUD service and nested core */', $members[0]).Replace('/* actual owner, height readers and layout port */', $members[1])
+Add-Type -CompilerOptions '/langversion:5' -TypeDefinition $runtime
+$checks = [EtgMultiplayer.EtgMultiplayerPlugin]::Run()
 "PASS #2689 TeamVitalsLayoutCore $report C#5_runtime_checks=$checks masks=16/16 reset=height-then-mask"

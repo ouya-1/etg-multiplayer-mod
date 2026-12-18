@@ -129,6 +129,16 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
             'IsCompleteRocketPacket','IsCompletePlayerMesh'
     } else {
         $members += "T:$plugin.PacketEntry",$packetInput.BridgeId,"T:$plugin.CombatPacketAccess"
+        # Include the actual C#5 shot predicate and its wire constants, but not Unity lease services.
+        'private static class PlayerShotLeasePolicy {'
+        $leaseType = 'EtgMultiplayer.PlayerShotLeasePolicy'
+        (New-TestProjection -Index $Index -MemberIds @("F:$leaseType.PlayerShotHeaderSize",(Get-TestMember -Index $Index -TypeName $leaseType -Kind Method -Name IsCompletePlayerShotPacket).Id)).Code
+        'private static class Port {'
+        $port = Get-TestMember -Index $Index -Id "T:$plugin.PlayerShotLeasePort"
+        foreach ($f in $port.Node.Members) {
+            if ($f -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and 'const' -in @($f.Modifiers | ForEach-Object ValueText)) { $f.ToString() }
+        }
+        '}}'
         $members += (Get-PacketEntryMembers $Index).Whole.Id
         $methods += 'IsCompletePacketCore','TryReadPacketOpcode','TryValidatePacketCore','TryValidatePacketShape'
     }
@@ -178,6 +188,13 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         # aggregate (0x2C) is in scope; preserve each switch's real default.
         foreach ($domain in 'B01','B02','B04','B05','B06') {
             $method = Get-PacketDomainValidator $Index $domain
+            if ($domain -eq 'B05' -and $Index.Compilation.GetTypeByMetadataName('EtgMultiplayer.WorldPacketShapePolicy')) {
+                # Keep the actual nested entry and apply selection to the switch at its real owner.
+                'private static class PacketWorld {'
+                $method.Source
+                '}'
+                $method = Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.WorldPacketShapePolicy' -Kind Method -Name TryValidate
+            }
             $table = @{}
             foreach ($case in Get-PacketOuterCases $Index $method) { $table.Add($case.Opcode, $case) }
             if ($domain -eq 'B01' -and !$table.ContainsKey(0x2C)) { throw 'Missing B01 aggregate' }

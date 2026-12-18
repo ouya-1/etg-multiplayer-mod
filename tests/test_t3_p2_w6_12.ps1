@@ -154,7 +154,7 @@ foreach($f in $files){
  $s=[IO.File]::ReadAllText($f.FullName)
  $coreFile=$r -ceq ($economy+'EtgMultiplayerCoinBaselineSnapshotStateCore.cs')
  $transferFile=$r -ceq ($economy+'EtgMultiplayerCoinBaselineTransfer.cs')
- $holderFile=$r -ceq 'World/EtgMultiplayerNpcTradeNetwork.cs'
+ $holderFile=$r -ceq 'World/EtgMultiplayerNpcCoopFixes.cs'
  try{$tree=[W612]::Parse($s);[W612]::Audit($tree,$coreFile,$holderFile)}catch{throw "$r : $_"}
  if($coreFile){$corePluginFields=[W612]::PluginFields($tree);$parts[$f.Name]=$tree.Members[0].Members[0]}
  elseif($transferFile){$transferTree=$tree; $pump=[W612]::Pump($tree)}
@@ -169,7 +169,7 @@ foreach($f in $files){
 if([W612]::owners -ne 1 -or [W612]::holders -ne 1 -or ([W612]::writes -join '/') -ne '2/2' -or [W612]::innerWrites -ne 4){throw 'wrong owner/write counts'}
 $bad=@('coinBaselineSequence=9;','++p.coinBaselineSequence;','F(ref p.coinBaselineSequence);','F(out pendingCoinSnapshot);','x.pendingCoinSnapshot.seenChunks[0]=false;','F(coinBaselineSnapshots);','coinBaselineSnapshots.PreparedSequence++;','F(coinBaselineSnapshots.ReleasePending);','p.\u0070endingCoinSnapshot=null;')
 foreach($m in $bad){try{[W612]::Audit([W612]::Parse("class Bad{void M(){$m}}"),$false,$false)}catch{if($_.Exception.GetBaseException().Message.StartsWith('ownership:')){continue};throw};throw "undetected: $m"}
-$t=$parts['EtgMultiplayerNpcTradeNetwork.cs'];$u=$parts['EtgMultiplayerCurrency.cs'];$c=$parts['EtgMultiplayerCoinBaselineSnapshotStateCore.cs']
+$t=$parts['EtgMultiplayerNpcCoopFixes.cs'];$u=$parts['EtgMultiplayerCurrency.cs'];$c=$parts['EtgMultiplayerCoinBaselineSnapshotStateCore.cs']
 $nsPort=[W612]::Member($nsOwner,'CoinNamespacePort')
 [W612]::VerifyHost($n,$nsOwner,$nsPort)
 $nsCore=[W612]::RolloverCore($n);$nsPortSource=[W612]::RolloverPort($nsPort)

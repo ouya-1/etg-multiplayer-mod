@@ -128,7 +128,13 @@ $r='Session/EtgMultiplayerReconnect.cs'
 Order $r 'RefreshRecoverySaveSlot' @('DiscardJournal();','clientRecoveryProgress.Retire(clientRecoveryGate.ClearRequirement);','ClearClientInventoryPreparation();')
 Order $r 'PrepareClientRecovery' @('ReleaseRecoveryProtection();','DiscardJournal();','clientRecoveryProgress.Retire(delegate','ClearRequirement();','ClearClientInventoryPreparation();','});')
 Order $r 'ResetClientRecoveryForEpoch' @('clientRecoveryProgress.Retire(delegate','ClearRequirement();','ClearClientInventoryPreparation();','DiscardJournal();','});','ResetClientHostContinuation();','ReleaseRecoveryProtection();')
-Order 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs' 'RetireSessionRecovery' @('DiscardJournal();','clientRecoveryProgress.Retire(clientRecoveryGate.ClearRequirement);','ClearClientInventoryPreparation();')
+# Follow the existing-foyer branch through the coordinator's port back to the same plugin.
+$foyer = 'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerGate.cs'
+Order $foyer 'HandleRestartFoyerPacket' @('FoyerRestartCoordinator.Receive(foyerRestartState, this, packet, from);')
+Order 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs' 'Receive' @('if (p.ExistingFoyer)','p.RetireRecovery();','return;')
+Order $foyer 'RetireRecovery' @('RetireFoyerRecovery();')
+Order $foyer 'RetireFoyerRecovery' @('RetireSessionRecovery();')
+Order $foyer 'RetireSessionRecovery' @('DiscardJournal();','clientRecoveryProgress.Retire(clientRecoveryGate.ClearRequirement);','ClearClientInventoryPreparation();')
 Order $r 'ProtectForRecovery' @('ReleaseRecoveryProtection();','clientRecoveryProgress.Protect(','SetInputOverride(RecoveryInput);','PreventAllDamage = true;')
 Order $r 'ReleaseRecoveryProtection' @('clientRecoveryProgress.ReleaseProtection();','if (player == null) return;','ClearInputOverride(RecoveryInput);','bool protect = recoverySavedPreventDamage','PreventAllDamage = protect;')
 Order 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.cs' 'ReleaseCheckpointRecoveryProtection' @('ReferenceEquals(recoveryProtectedPlayer, player)','bool protect = recoverySavedPreventDamage','ClearInputOverride(RecoveryInput);','PreventAllDamage = protect;','RequireCheckpointNativeRestore(restore, false);','clientRecoveryProgress.ReleaseProtection();')

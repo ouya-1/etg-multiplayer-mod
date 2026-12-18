@@ -801,5 +801,367 @@ namespace EtgMultiplayer
                 plugin.CloseLocalShrineLease(lease, restoreEligible);
             }
         }
+
+        // The coin receiver, pending deliveries and native install flags are scoped to this plugin.
+        private sealed class CoinBaselineDelivery
+        {
+            internal Peer peer;
+            internal Guid incarnation, wire;
+            internal uint epoch;
+            internal CoinBaselineWire.Snapshot snapshot;
+            internal int cursor;
+            internal float nextAt;
+        }
+
+        private readonly CoinBaselineSnapshotStateCore coinBaselineSnapshots = new CoinBaselineSnapshotStateCore();
+        private readonly Dictionary<int, CoinBaselineDelivery> coinBaselineDeliveries =
+            new Dictionary<int, CoinBaselineDelivery>();
+        private CoinBaselineWire.Receiver coinBaselineReceiver = new CoinBaselineWire.Receiver();
+        private bool coinSnapshotApplying;
+        private uint coinSnapshotRevisionBoundary;
+
+        // A stack-only adapter over this plugin. No snapshot or delivery state lives in the pump.
+        internal struct CoinBaselinePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal CoinBaselinePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal bool PrepareHost()
+            {
+                owner.TryRolloverHostCoins();
+                return owner.currencyState.pendingCoinExpirations.Count == 0 && owner.hosting && owner.sessionStarted;
+            }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal const byte GroundedPhase = CoinPhaseGrounded;
+            internal bool AtSequenceLimit { get { return owner.coinBaselineSnapshots.AtSequenceLimit; } }
+            internal ulong PreparedSequence { get { return owner.coinBaselineSnapshots.PreparedSequence; } }
+            internal ulong CommitSequence() { return owner.coinBaselineSnapshots.CommitNextSequence(); }
+            internal byte[] BuildPayload() { return owner.BuildCoinBaseline(); }
+            internal Peer PeerAt(int slot) { return owner.FindPeerBySlot(slot); }
+
+            internal void ClearDeliveries() { owner.coinBaselineDeliveries.Clear(); }
+            internal void RemoveDelivery(int slot) { owner.coinBaselineDeliveries.Remove(slot); }
+            internal void Enqueue(int slot, Peer peer, CoinBaselineWire.Snapshot snapshot)
+            {
+                owner.coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
+                    peer = peer, incarnation = peer.incarnationId, wire = owner.wireSessionId,
+                    epoch = owner.sessionEpoch, snapshot = snapshot
+                };
+            }
+
+            // Keep the selected delivery across the send, just as the original loop did.
+            // Neither the dictionary nor the private delivery is exposed.
+            internal struct Seat
+            {
+                private readonly CoinBaselineDelivery delivery;
+                internal Seat(EtgMultiplayerPlugin owner, int slot)
+                {
+                    owner.coinBaselineDeliveries.TryGetValue(slot, out delivery);
+                }
+                internal bool Exists { get { return delivery != null; } }
+                internal bool Matches(CoinBaselinePort port, Peer current)
+                {
+                    return delivery != null && current != null && delivery.peer == current
+                        && delivery.incarnation == current.incarnationId && delivery.epoch == port.owner.sessionEpoch
+                        && delivery.wire == port.owner.wireSessionId && delivery.snapshot.floor == port.owner.hostFloorCounter;
+                }
+                internal float NextAt { get { return delivery.nextAt; } }
+                internal byte[] Packet(float retryAt)
+                {
+                    delivery.nextAt = retryAt;
+                    return delivery.snapshot.Packet(delivery.cursor);
+                }
+                internal bool Advance() { return ++delivery.cursor == delivery.snapshot.Count; }
+            }
+
+            internal Seat DeliveryAt(int slot) { return new Seat(owner, slot); }
+            internal SendResult Send(byte[] packet, Peer peer)
+            { return owner.TrySendTo(owner.WrapRunPacket(packet), peer.handle); }
+
+            internal bool ClientStarted { get { return owner.IsClient && owner.sessionStarted; } }
+            internal bool HasLocalSeat { get { return owner.mySlot > 0; } }
+            internal int LocalFloor { get { return owner.myFloor; } }
+            internal CoinBaselineWire.Result Accept(byte[] packet, out byte[] payload)
+            { return owner.coinBaselineReceiver.Accept(packet, owner.wireSessionId, owner.sessionEpoch, owner.myFloor, out payload); }
+            internal bool HasCurrentWindow()
+            {
+                owner.coinBaselineSnapshots.ExpireStale(owner);
+                return owner.coinBaselineSnapshots.HasPending;
+            }
+            internal bool HasPayload { get { return owner.coinBaselineSnapshots.HasPayload; } }
+            internal bool RetryDue(float now) { return owner.coinBaselineSnapshots.RetryDue(now); }
+            internal void BeginOrKeep(ulong sequence) { owner.BeginOrKeepCoinBaselineSnapshot(sequence); }
+            internal bool MarkNewChunk(byte[] packet) { return owner.coinBaselineSnapshots.MarkNewChunk(packet); }
+            internal const float RequestSeconds = CoinBaselineRequestSeconds;
+            internal void DeferRetry(float nextRetry)
+            {
+                owner.coinBaselineSnapshots.DeferPendingRetry(nextRetry);
+                owner.currencyState.coinIncomeProgress.DeferBaselineRequest(nextRetry);
+            }
+            internal void Complete(byte[] payload) { owner.coinBaselineSnapshots.CompletePending(payload); }
+            internal void Release() { owner.coinBaselineSnapshots.ReleasePending(); }
+            internal void CancelInstallIfAllowed()
+            {
+                if (owner.recoveryReadiness.GameplayAllowed) owner.recoveryReadiness.CancelInstall("coin-snapshot-pending");
+            }
+            internal void Request(string reason) { owner.RequestIncomeBaseline(reason); }
+            internal void ApplyIfReady()
+            {
+                if (owner.IncomeApplicationReady(true)) owner.coinBaselineSnapshots.ApplyPending(owner);
+            }
+        }
+
+        private bool TryAdvanceHostCoinCut()
+        { return CoinBaselineTransferPump.TryAdvanceHostCoinCut(new CoinBaselinePort(this), currencyState); }
+        private void QueueCoinBaseline(Peer peer)
+        { CoinBaselineTransferPump.QueueCoinBaseline(new CoinBaselinePort(this), currencyState, peer); }
+        private void TickCoinBaselineTransfers(float now)
+        { CoinBaselineTransferPump.TickCoinBaselineTransfers(new CoinBaselinePort(this), now); }
+        private void TickCoinBaselineRecovery(float now)
+        { CoinBaselineTransferPump.TickCoinBaselineRecovery(new CoinBaselinePort(this), currencyState, now); }
+        private void HandleCoinBaselineChunk(byte[] packet)
+        { CoinBaselineTransferPump.HandleCoinBaselineChunk(new CoinBaselinePort(this), currencyState, packet); }
+
+        internal bool MatchesCoinBaselineSnapshot(CoinBaselineWire.Receiver receiver, Guid wire, uint epoch,
+            uint binding, int floor, Guid branch)
+        {
+            return receiver == coinBaselineReceiver && wire == wireSessionId && epoch == sessionEpoch
+                && binding == localOriginBinding && floor == myFloor && branch == IncomeBranch();
+        }
+
+        private void BeginOrKeepCoinBaselineSnapshot(ulong sequence)
+        {
+            if (!coinBaselineSnapshots.IsCurrentSequence(this, sequence))
+                coinBaselineSnapshots.Begin(coinBaselineReceiver, wireSessionId, sessionEpoch, myFloor,
+                    localOriginBinding, IncomeBranch(), sequence);
+        }
+
+        internal void ApplyPendingCoinSnapshot(byte[] payload)
+        {
+            // Recheck namespace, branch, watermark and terminal evidence at
+            // install time; the transfer frontier is not a coin generation.
+            coinSnapshotApplying = true;
+            coinSnapshotRevisionBoundary = coinBaselineReceiver.Frontier;
+            try { HandleCoinBaseline(payload); }
+            finally { coinSnapshotApplying = false; }
+        }
+
+        private void ResetCoinBaselineTransfers()
+        {
+            coinBaselineDeliveries.Clear();
+            coinBaselineReceiver = new CoinBaselineWire.Receiver();
+            coinBaselineSnapshots.ResetSequence();
+            coinSnapshotApplying = false;
+            coinSnapshotRevisionBoundary = 0;
+        }
+
+        private const byte MsgNpcTradeRequest = NpcTradeWire.Request;
+        private const byte MsgNpcTradeReply = NpcTradeWire.Reply;
+        private readonly NpcTradeInbox npcTradeInbox = new NpcTradeInbox();
+        private readonly List<NpcTradeMessageFlow.Outbound> npcTradeOutgoing = new List<NpcTradeMessageFlow.Outbound>();
+        private readonly Dictionary<string, float> npcTradeNextSend = new Dictionary<string, float>();
+        private Func<byte[], bool, byte[]> npcTradeEquipmentProjection;
+        private Func<byte[], bool, byte[]> NpcTradeEquipmentProjection
+        {
+            get { return npcTradeEquipmentProjection ?? (npcTradeEquipmentProjection = MapNpcTradeEquipment); }
+        }
+
+        private byte[] MapNpcTradeEquipment(byte[] bytes, bool toWire)
+        {
+            byte[] result = TryMapNpcTradeEquipment(bytes, toWire);
+            NpcTradeCodec.Require(result != null, "unknown gun in equipment receipt");
+            return result;
+        }
+
+        private byte[] TryMapNpcTradeEquipment(byte[] bytes, bool toWire)
+        { return NpcTradeMessageFlow.TryMapNpcTradeEquipment(new NpcTradeMessagePort(this), bytes, toWire); }
+
+        private bool QueueNpcTradeMessage(NpcTrade trade, NpcTradeCommand command, Guid payment, PeerHandle destination, byte type)
+        { return NpcTradeMessageFlow.QueueNpcTradeMessage(new NpcTradeMessagePort(this), trade, command, payment, destination, type); }
+
+        private bool QueueNpcTradeRequest(NpcTrade trade, NpcTradeCommand command, Guid payment)
+        { return NpcTradeMessageFlow.QueueNpcTradeRequest(new NpcTradeMessagePort(this), trade, command, payment); }
+
+        private void TickNpcTradeNetwork()
+        { NpcTradeMessageFlow.TickNpcTradeNetwork(new NpcTradeMessagePort(this)); }
+
+        private static bool SameNpcRequestPayments(NpcTrade current, NpcTrade request, bool allowOneNew)
+        { return NpcTradeMessageFlow.SameNpcRequestPayments(current, request, allowOneNew); }
+
+        private NpcTrade ProcessNpcTradeCommand(NpcTrade request, NpcTradeCommand command, Guid payment,
+            Guid participant, int slot)
+        { return NpcTradeMessageFlow.ProcessNpcTradeCommand(new NpcTradeMessagePort(this), request, command, payment, participant, slot); }
+
+        private void HandleNpcTradeRequest(byte[] packet, PeerHandle source)
+        {
+            QueueRecoveryReceive(packet, source);
+        }
+
+        private void ProcessReceivedNpcTradeRequest(byte[] packet, PeerHandle source)
+        { NpcTradeMessageFlow.ProcessReceivedNpcTradeRequest(new NpcTradeMessagePort(this), packet, source); }
+
+        private void HandleNpcTradeReply(byte[] packet)
+        {
+            QueueRecoveryReceive(packet, manualPeer);
+        }
+
+        private void ProcessReceivedNpcTradeReply(byte[] packet)
+        { NpcTradeMessageFlow.ProcessReceivedNpcTradeReply(new NpcTradeMessagePort(this), packet); }
+
+        private bool NpcRemoteInReach(int slot, Vector2 target, float maximum, out Peer remote)
+        {
+            remote = null;
+            if (slot == 0)
+            {
+                PlayerController player = GameManager.Instance.PrimaryPlayer;
+                return CanUseLocalNpc(player) && ((Vector2)player.CenterPosition - target).sqrMagnitude <= maximum * maximum;
+            }
+            PlayerVitals vitals;
+            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos || remote.floor != hostFloorCounter
+                || Time.unscaledTime < remote.lastPacketTime || Time.unscaledTime - remote.lastPacketTime > 1.5f
+                || !playerVitals.TryGetValue(slot, out vitals) || (vitals.flags & 1) != 0) return false;
+            return ((Vector2)remote.netPos + vitals.hitboxOffset - target).sqrMagnitude <= maximum * maximum;
+        }
+
+        private bool ValidateNpcReservationNative(NpcTrade request, NpcTradePayment ticket, int slot)
+        {
+            Component service = ResolveNpcService(request);
+            if (service == null) return false;
+            TalkDoerLite talk = service.GetComponent<TalkDoerLite>();
+            if (talk == null && service is WitchCauldronController)
+            {
+                TalkDoerLite[] candidates = service.GetComponentsInChildren<TalkDoerLite>();
+                if (candidates.Length == 1)
+                {
+                    talk = candidates[0];
+                }
+                else
+                {
+                    for (int i = 0; i < candidates.Length && talk == null; i++)
+                    {
+                        TalkDoerLite candidate = candidates[i];
+                        if (candidate == null) continue;
+                        PlayMakerFSM fsm = candidate.GetComponent<PlayMakerFSM>();
+                        if (fsm == null || fsm.FsmStates == null) continue;
+                        for (int s = 0; s < fsm.FsmStates.Length && talk == null; s++)
+                        {
+                            HutongGames.PlayMaker.FsmStateAction[] actions = fsm.FsmStates[s].Actions;
+                            if (actions == null) continue;
+                            for (int a = 0; a < actions.Length; a++)
+                                if (actions[a] is HutongGames.PlayMaker.Actions.TossCurrentGunInPot) { talk = candidate; break; }
+                        }
+                    }
+                }
+            }
+            if (talk == null) return false;
+            RecoveryEquipment equipment = DecodeNpcTradeEquipment(ticket.equipment);
+            Peer remote;
+            float radius = talk.GetOverrideMaxDistance();
+            if (radius < 0f) radius = 3f;
+            if (!IsFinite(radius) || radius <= 0f || !NpcRemoteInReach(slot, service.transform.position, float.MaxValue, out remote)) return false;
+            // Peer poses advertise transform position; native interaction uses the
+            // hitbox center on both ends. NpcRemoteInReach already checked this vitals entry.
+            Vector2 point = slot == 0 ? GameManager.Instance.PrimaryPlayer.CenterPosition
+                : (Vector2)remote.netPos + playerVitals[slot].hitboxOffset;
+            // Do not run GetDistanceToPoint's BestActivePlayer/IsInteractable test for a
+            // remote participant (or for the local payer already INSIDE the conversation).
+            // Those are host-local flags. The native interaction geometry is shared.
+            if (!IsFinite(point.x) || !IsFinite(point.y) || !talk.gameObject.activeSelf
+                || !(NpcServiceDistance(talk, point) <= radius)) return false;
+            if (slot != 0) return remote.remoteGunId == equipment.state.pickupId;
+            PlayerController player = GameManager.Instance.PrimaryPlayer;
+            return ReferenceEquals(talk.TalkingPlayer, player) && ticket.inventoryIndex < player.inventory.AllGuns.Count
+                && ReferenceEquals(player.inventory.AllGuns[ticket.inventoryIndex], player.CurrentGun)
+                && NpcTradeCodec.Same(ticket.equipment, EncodeNpcTradeEquipment(CaptureRecoveryEquipment(player.CurrentGun)));
+        }
+
+        private static float NpcServiceDistance(TalkDoerLite talk, Vector2 point)
+        { return NpcTradeMessageFlow.NpcServiceDistance(talk, point); }
+
+        // Stack-only access to the session, native actions and existing per-plugin queues.
+        internal struct NpcTradeMessagePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal NpcTradeMessagePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            internal NpcTradeJournalManager Journal { get { return owner.npcTradeJournal; } }
+            internal CompatPickupWireMap Map { get { return owner.pickupWireMap; } }
+            internal Func<byte[], bool, byte[]> EquipmentProjection { get { return owner.NpcTradeEquipmentProjection; } }
+            internal List<NpcTradeMessageFlow.Outbound> Outgoing { get { return owner.npcTradeOutgoing; } }
+            internal Dictionary<string, float> NextSend { get { return owner.npcTradeNextSend; } }
+            internal NpcTradeInbox Inbox { get { return owner.npcTradeInbox; } }
+
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Started { get { return owner.sessionStarted; } }
+            internal bool GameplayAllowed { get { return owner.recoveryReadiness.GameplayAllowed; } }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal int LocalFloor { get { return owner.myFloor; } }
+            internal uint Epoch { get { return owner.sessionEpoch; } }
+            internal uint Binding { get { return owner.currentEnvelopeBinding; } }
+            internal Guid Participant { get { return owner.participantId; } }
+            internal Guid Host { get { return owner.ParticipantForSlot(0); } }
+            internal Guid Branch { get { return owner.CurrentBranchId(); } }
+            internal Guid AuthorityBranch { get { return owner.NpcAuthorityBranch(); } }
+            internal PeerHandle ManualPeer { get { return owner.manualPeer; } }
+            internal bool TryPeer(PeerHandle source, out Peer peer) { return owner.peers.TryGetValue(source, out peer); }
+            internal void Send(byte[] packet, PeerHandle destination) { owner.SendRunPacket(packet, destination); }
+
+            // RecoveryEquipment and PickupState stay private. Decode verifies merged ID order.
+            internal byte[] ProjectReceipt(byte[] bytes, bool toWire, out byte[] source)
+            {
+                source = null;
+                RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
+                PickupState state = equipment.state;
+                int id = toWire ? owner.ToWireGunId(state.pickupId) : owner.FromWireGunId(state.pickupId);
+                if (id == NoRemoteGun) return null;
+                bool changed = id != state.pickupId;
+                state.pickupId = id;
+                // Decode verified that both merged lists have the same length and order.
+                for (int i = 0; i < equipment.mergedGuns.Count; i++)
+                {
+                    int merged = equipment.mergedGuns[i];
+                    id = toWire ? owner.ToWireGunId(merged) : owner.FromWireGunId(merged);
+                    if (id == NoRemoteGun) return null;
+                    changed |= id != merged;
+                    state.mergedGunIds[i] = equipment.mergedGuns[i] = id;
+                }
+                // Keep private snapshots: neither the caller's journal nor the receive buffer
+                // (which takes the local IDs after projection) is an immutable cache key.
+                source = (byte[])bytes.Clone();
+                return changed ? EncodeNpcTradeEquipment(equipment) : source;
+            }
+
+            internal bool PrepareHost() { return owner.EnsureNpcHostTransactions(); }
+            internal bool InventoryMismatch { get { return owner.npcTradeHostInventoryMismatch; } }
+            internal bool ReserveNative(NpcTrade request, NpcTradePayment ticket, int slot)
+            { return owner.ValidateNpcReservationNative(request, ticket, slot); }
+            internal bool ServiceExists(NpcTrade request) { return owner.ResolveNpcService(request) != null; }
+            internal bool IsGun(byte[] receipt)
+            { return PickupObjectDatabase.GetById(DecodeNpcTradeEquipment(receipt).state.pickupId) is Gun; }
+            internal int NextPickupId { get { return owner.nextPickupNetId; } }
+            internal bool InClaimReach(int slot, Vector2 target)
+            {
+                Peer remote;
+                return owner.NpcRemoteInReach(slot, target, 3f, out remote);
+            }
+            internal bool Commit(List<NpcTrade> next) { return owner.CommitNpcHostTransactions(next); }
+            internal void ObservePickup(int id) { owner.pickupGrantAndIdentity.ObserveTradePickup(id); }
+            internal void Report(Exception error) { owner.ReportNpcInteractionError(error); }
+            internal void CancelUnentered(Guid operation, Guid payment)
+            {
+                foreach (NpcTradeAction pending in owner.npcTradeActions.Values)
+                    if (pending.operation == operation && pending.payment == payment && !pending.nativeDebitEntered)
+                        owner.CancelNpcTradeAction(pending);
+            }
+            internal void ApplyAdmission(Guid operation, Guid payment, NpcTradeCommand command, NpcTrade merged)
+            {
+                foreach (NpcTradeAction pending in owner.npcTradeActions.Values)
+                    if (pending.operation == operation && pending.payment == payment && !pending.nativeStarted
+                        && !pending.rejected && (command == NpcTradeCommand.Reserve || command == NpcTradeCommand.Query))
+                        owner.SetNpcTradeAdmission(pending, merged);
+            }
+            internal void PersistLocal() { owner.PersistLocalNpcTrades(); }
+        }
     }
 }

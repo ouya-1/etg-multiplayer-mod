@@ -6,81 +6,147 @@ using System.Text;
 using BepInEx;
 using UnityEngine;
 
+using WorldCoin = EtgMultiplayer.EtgMultiplayerPlugin.WorldCoin;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class CurrencyBaselineFlow
     {
-        // ---- income baseline (plan 6.5: income, live coins and the terminal cut
-        // are installed by one Ready) ----
-
-        private void RequestIncomeBaseline(string reason)
+        internal interface IPort
         {
-            if (!IsClient || mySlot <= 0) return;
-            float now = Time.unscaledTime;
-            if (!currencyState.coinIncomeProgress.TryRequestBaseline(now, CoinBaselineRequestSeconds)) return;
-            SendIncomeAck(LocalWallet().InMemoryAppliedCommit, AckNeedBaseline);
-            LogBoth("Income baseline requested (" + reason + ").");
+            bool Client { get; }
+            int Slot { get; }
+            ushort Floor { get; }
+            Guid Participant { get; }
+            Guid Authority { get; }
+            bool Restored { get; }
+            CoinNamespaceInstallCore Namespace { get; }
+            CoinIncomeProgressCore Progress { get; }
+            IncomeBaselinePersistenceCore Persistence { get; }
+            CoinTerminalLedger Ledger { get; }
+            uint? Frontier { get; }
+            int CoinSize { get; }
+            int TerminalSize { get; }
+            byte AckDurableCode { get; }
+            byte AckInMemoryCode { get; }
+            byte AckRecoverRequiredCode { get; }
+            byte AckNeedBaselineCode { get; }
+            WalletApplication Wallet();
+            bool Unpack(ref byte[] packet, out ulong generation);
+            void Ack(ulong seq, byte code);
+            void Log(string message);
+            void Request(string reason);
+            CurrencyPickup Template(ushort id);
+            void RejectLedger();
+            void BeginBarrier();
+            bool Ready();
+            void InstallIncome();
+            void Relabel();
+            void CountInstall();
+            void Persist();
+            void PublishCoins(byte[] packet, int termAt, int terms, int coinAt, int coins, uint cut, CoinTerminalLedger ledger, CurrencyPickup[] templates, bool replace);
+            IncomeCommit Commit(Guid branch, ulong seq, long total);
+            void Credit(long delta);
+            void ClearClaimsAndFlights();
+            void InvalidatePair();
+            void PublishPair();
+            bool ApplyRows(byte[] packet, int at, int count, CurrencyPickup[] templates);
+            void CompleteAdoptions();
+            void CancelIncomplete();
+            float Now { get; }
+            float RequestInterval { get; }
+            bool Hosting { get; }
+            byte Grounded { get; }
+            uint MagicValue { get; }
+            byte BaselineTag { get; }
+            byte Version { get; }
+            ulong CommitSequence { get; }
+            long TotalCommitted { get; }
+            Guid Branch { get; }
+            Dictionary<uint, WorldCoin> Coins { get; }
+            bool SuppressMeta(uint id);
+            void DestroyReplica(uint id);
+            void Follow(WorldCoin coin, Vector2 position);
+            void CreateReplica(WorldCoin coin, CurrencyPickup pickup);
+            Vector2 WirePose(WorldCoin coin);
+            void CountLiveCoin();
+            void CountLiveInstall();
+            void Queue(Peer peer);
+            void InstallLocal();
+            void WaitRecoveryWrite();
+            void ResetLedger(Guid branch, ulong seq, long total);
+            void ClearContinuationCaches();
+            bool Matches(RecoveryBaseline baseline);
+            bool IncomeInstalled { get; }
+            bool LiveInstalled { get; }
+            RecoveryBaseline InstalledNamespace { get; }
+            void ClearInstalledNamespace();
+            void WriteU16(byte[] target, int offset, ushort value);
+            void WriteU32(byte[] target, int offset, uint value);
+            void WriteU64(byte[] target, int offset, ulong value);
+            void WriteSingle(byte[] target, int offset, float value);
         }
 
-        private void HandleCoinBaseline(byte[] packet)
+        internal static void HandleCoinBaseline<T>(T port, byte[] packet) where T : struct, IPort
         {
             ulong generation;
-            if (!IsClient || !UnpackCoinPacket(ref packet, out generation)) return;
+            if (!port.Client || !port.Unpack(ref packet, out generation)) return;
             // Smallest legal baseline: header + branch/commit/cumulative/cut +
             // the two zero counts (46B), so an empty baseline is not mistaken
             // for a truncated one.
-            if (!IsClient || packet.Length < 46) return;
+            if (!port.Client || packet.Length < 46) return;
             Guid branch = EnvelopeCodec.ReadGuid(packet, 6);
             if (branch == Guid.Empty)
             {
-                currencyState.coinIncomeProgress.RecordStaleBranch();
+                port.Progress.RecordStaleBranch();
                 return;
             }
-            if (generation < coinNamespaceInstall.Active && LocalWallet().BranchId.Equals(branch)) return;
+            if (generation < port.Namespace.Active && port.Wallet().BranchId.Equals(branch)) return;
             ulong commitSeq = BitConverter.ToUInt64(packet, 22);
             long cumulative = BitConverter.ToInt64(packet, 30);
             uint cutRevision = BitConverter.ToUInt32(packet, 38);
             int offset = 42;
             int terminalCount = BitConverter.ToUInt16(packet, offset);
             offset += 2;
-            if (terminalCount < 0 || offset + terminalCount * CoinBaselineTerminalSize + 2 > packet.Length)
+            if (terminalCount < 0 || offset + terminalCount * port.TerminalSize + 2 > packet.Length)
             {
-                currencyState.coinIncomeProgress.RecordProtocolError();
+                port.Progress.RecordProtocolError();
                 return;
             }
-            int coinOffset = offset + terminalCount * CoinBaselineTerminalSize;
+            int coinOffset = offset + terminalCount * port.TerminalSize;
             int coinCount = BitConverter.ToUInt16(packet, coinOffset);
             coinOffset += 2;
-            if (coinCount < 0 || coinOffset + coinCount * CoinBaselineCoinSize > packet.Length)
+            if (coinCount < 0 || coinOffset + coinCount * port.CoinSize != packet.Length)
             {
-                currencyState.coinIncomeProgress.RecordProtocolError();
+                port.Progress.RecordProtocolError();
                 return;
             }
-            if (!ValidateLiveCoinBaselineRows(packet, coinOffset, coinCount))
+            if (!ValidateLiveCoinBaselineRows(packet, coinOffset, coinCount, port.CoinSize))
             {
-                currencyState.coinIncomeProgress.RecordProtocolError();
-                RequestIncomeBaseline("conflicting-coin-baseline");
+                port.Progress.RecordProtocolError();
+                port.Request("conflicting-coin-baseline");
                 return;
             }
             // The branch is the host's to name: the wire session, epoch and floor
             // were already checked by the envelope gate, and adopting this branch
             // is what makes every later grant and ACK address one namespace.
-            coinNamespaceInstall.BeginClientInstall(generation);
+            port.Namespace.BeginClientInstall(generation);
             try
             {
-                InstallIncomeBaseline(commitSeq, cumulative, cutRevision, packet, offset, terminalCount,
+                InstallIncomeBaseline(port, commitSeq, cumulative, cutRevision, packet, offset, terminalCount,
                     coinOffset, coinCount, branch);
             }
-            finally { coinNamespaceInstall.EndClientInstall(); }
+            finally { port.Namespace.EndClientInstall(); }
         }
 
-        private static bool ValidateLiveCoinBaselineRows(byte[] packet, int coinOffset, int coinCount)
+        internal static bool ValidateLiveCoinBaselineRows(byte[] packet, int coinOffset, int coinCount, int coinSize)
         {
             if (coinCount == 0) return true;
             Dictionary<uint, int> firstRows = new Dictionary<uint, int>();
             for (int i = 0; i < coinCount; i++)
             {
-                int at = coinOffset + i * CoinBaselineCoinSize;
+                int at = coinOffset + i * coinSize;
                 uint coinId = BitConverter.ToUInt32(packet, at);
                 if (coinId == 0u) return false; // World entity ID; the pickup slot at +4 may be zero.
                 int first;
@@ -91,32 +157,32 @@ namespace EtgMultiplayer
                 }
                 // Counts/bounds were checked by the receiver. The final two
                 // bytes are reserved; all other content must agree for one ID.
-                for (int field = 4; field < CoinBaselineCoinSize - 2; field++)
+                for (int field = 4; field < coinSize - 2; field++)
                     if (packet[first + field] != packet[at + field]) return false;
             }
             return true;
         }
 
-        private void InstallIncomeBaseline(ulong commitSeq, long cumulative, uint cutRevision,
-            byte[] packet, int terminalOffset, int terminalCount, int coinOffset, int coinCount, Guid branch)
+        internal static void InstallIncomeBaseline<T>(T port, ulong commitSeq, long cumulative, uint cutRevision,
+            byte[] packet, int terminalOffset, int terminalCount, int coinOffset, int coinCount, Guid branch) where T : struct, IPort
         {
-            WalletApplication wallet = LocalWallet();
+            WalletApplication wallet = port.Wallet();
             bool crossBranch = !wallet.BranchId.Equals(branch)
-                || (currencyState.incomeBranchAuthority != Guid.Empty && !currencyState.incomeBranchAuthority.Equals(branch));
+                || (port.Authority != Guid.Empty && !port.Authority.Equals(branch));
             if (wallet.BranchId == branch)
             {
                 // A delayed baseline is not a rollback authorization. Keep both
                 // the native balance and its watermark monotonic in this branch.
                 if (commitSeq < wallet.InMemoryAppliedCommit)
                 {
-                    SendIncomeAck(commitSeq, wallet.DurableAppliedCommit >= commitSeq ? AckDurable : AckInMemory);
+                    port.Ack(commitSeq, wallet.DurableAppliedCommit >= commitSeq ? port.AckDurableCode : port.AckInMemoryCode);
                     return;
                 }
                 if ((commitSeq == wallet.InMemoryAppliedCommit && cumulative != wallet.InMemoryAppliedEarned)
                     || cumulative < wallet.InMemoryAppliedEarned)
                 {
-                    currencyState.coinIncomeProgress.RecordRecoveryRequired();
-                    SendIncomeAck(wallet.InMemoryAppliedCommit, AckRecoverRequired);
+                    port.Progress.RecordRecoveryRequired();
+                    port.Ack(wallet.InMemoryAppliedCommit, port.AckRecoverRequiredCode);
                     return;
                 }
             }
@@ -124,65 +190,64 @@ namespace EtgMultiplayer
             CurrencyPickup[] templates = coinCount == 0 ? null : new CurrencyPickup[coinCount];
             for (int i = 0; i < coinCount; i++)
             {
-                int at = coinOffset + i * CoinBaselineCoinSize;
-                templates[i] = CoinPickupFromWire(BitConverter.ToUInt16(packet, at + 4));
+                int at = coinOffset + i * port.CoinSize;
+                templates[i] = port.Template(BitConverter.ToUInt16(packet, at + 4));
                 if (templates[i] == null)
                 {
-                    currencyState.coinIncomeProgress.RecordProtocolError();
-                    RequestIncomeBaseline("unknown-coin-pickup");
+                    port.Progress.RecordProtocolError();
+                    port.Request("unknown-coin-pickup");
                     return;
                 }
             }
             CoinTerminalLedger prepared;
-            if (!TryPrepareBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
+            if (!TryPrepareBaselineCoinState(port, packet, terminalOffset, terminalCount, coinOffset, coinCount,
                 cutRevision, out prepared, crossBranch))
             {
-                currencyState.InvalidatePair();
-                if (recoveryReadiness.GameplayAllowed) recoveryReadiness.CancelInstall("coin-baseline-ledger");
-                SendIncomeAck(wallet.InMemoryAppliedCommit, AckNeedBaseline);
+                port.RejectLedger();
+                port.Ack(wallet.InMemoryAppliedCommit, port.AckNeedBaselineCode);
                 return;
             }
             // From here on this process speaks the host's income namespace, and
             // so does its wallet: a wallet that kept a locally derived branch
             // would refuse every commit the host mints under its own branch.
-            currencyState.incomeBaselinePersistence.AdoptAuthoritativeBranch(branch);
+            port.Persistence.AdoptAuthoritativeBranch(branch);
             // Invalidate the previous namespace before publishing the new income
             // and coin installs. A later Tick must not cancel this very baseline.
-            BeginRecoveryBarrier("income-baseline", (ushort)(IsClient ? myFloor : hostFloorCounter));
-            bool ready = IncomeApplicationReady(true);
+            port.BeginBarrier();
+            bool ready = port.Ready();
             // Empty and restored baselines install live floor state too. Defer
             // before resetting the wallet, adopting its watermark or sending ACK.
             if (!ready)
             {
-                currencyState.coinIncomeProgress.RecordPendingNotReady();
+                port.Progress.RecordPendingNotReady();
                 return;
             }
             bool branchChanged = !wallet.BranchId.Equals(branch);
             if (branchChanged)
             {
-                if (currencyState.incomeWalletRestored)
+                if (port.Restored)
                 {
                     // This wallet was restored from another branch's snapshot (a
                     // host continuation, or a reconnect across a rollback): the
                     // native wallet already contains that snapshot's income, so
                     // the baseline is adopted and never credited again.
-                    wallet.Reset(participantId, branch);
+                    wallet.Reset(port.Participant, branch);
                     wallet.AdoptPendingBaseline(commitSeq, cumulative, baselineIdFrom(branch, commitSeq, cumulative));
-                    currencyState.incomeBaselinePersistence.AdoptWalletBaseline(wallet);
-                    currencyState.InstallIncome();
-                    currencyState.incomeBaselineRelabels++;
-                    InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount,
+                    port.Persistence.AdoptWalletBaseline(wallet);
+                    port.InstallIncome();
+                    port.Relabel();
+                    port.PublishCoins(packet, terminalOffset, terminalCount, coinOffset, coinCount,
                         cutRevision, prepared, templates, crossBranch);
-                    LogBoth("Income baseline adopted across branches: branch=" + WireSessionKey.ShortId(branch)
+                    port.Log("Income baseline adopted across branches: branch=" + WireSessionKey.ShortId(branch)
                         + " commit=" + commitSeq + " cumulative=" + cumulative + " (" + wallet.Describe() + ")");
-                    RequestIncomePersist();
-                    SendIncomeAck(commitSeq, AckInMemory);
+                    port.Persist();
+                    port.Ack(commitSeq, port.AckInMemoryCode);
                     return;
                 }
                 // A fresh participant that only ran a local placeholder wallet:
                 // restart it under the host's branch.  Its watermark is zero, so
                 // the baseline below is what credits the team cumulative.
-                wallet.Reset(participantId, branch);
+                wallet.Reset(port.Participant, branch);
             }
             if (commitSeq != 0UL)
             {
@@ -190,12 +255,11 @@ namespace EtgMultiplayer
                 // run (the preserved C policy), and the install is the one place
                 // that may credit a whole cumulative at once - through the same
                 // applicator, so a wallet that already covers it credits nothing.
-                uint contentHash = CommitContentHash(branch, commitSeq, cumulative, 0u, 0UL, 0u);
-                IncomeCommit baseline = SyntheticCommit(branch, commitSeq, cumulative, 0u, contentHash);
+                IncomeCommit baseline = port.Commit(branch, commitSeq, cumulative);
                 IncomeApplyResult result = IncomeApplicator.Apply(wallet, baseline, ready);
                 if (result.Outcome == IncomeOutcome.PendingNotReady)
                 {
-                    currencyState.coinIncomeProgress.RecordPendingNotReady();
+                    port.Progress.RecordPendingNotReady();
                     return;
                 }
                 if (result.Outcome == IncomeOutcome.ProtocolError
@@ -203,38 +267,35 @@ namespace EtgMultiplayer
                 {
                     // The file and the host disagree: adopt the host's baseline
                     // explicitly (it is the authority) but keep the count.
-                    currencyState.coinIncomeProgress.RecordRecoveryRequired();
+                    port.Progress.RecordRecoveryRequired();
                 }
                 else if (result.Delta != 0L && ready)
                 {
-                    PlayerController player = GameManager.Instance != null
-                        ? GameManager.Instance.PrimaryPlayer : null;
-                    if (player != null && player.carriedConsumables != null)
-                        player.carriedConsumables.Currency += (int)Math.Min(result.Delta, int.MaxValue);
-                    currencyState.coinIncomeProgress.RecordAppliedDelta(result.Delta);
+                    port.Credit(result.Delta);
+                    port.Progress.RecordAppliedDelta(result.Delta);
                 }
             }
-            currencyState.incomeBaselinePersistence.InstallPublishedWatermark(wallet, commitSeq, cumulative,
+            port.Persistence.InstallPublishedWatermark(wallet, commitSeq, cumulative,
                 baselineIdFrom(branch, commitSeq, cumulative));
-            currencyState.InstallIncome();
-            currencyState.incomeBaselineInstalls++;
-            InstallBaselineCoinState(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates, crossBranch);
-            LogBoth("Income baseline installed: branch=" + WireSessionKey.ShortId(branch)
+            port.InstallIncome();
+            port.CountInstall();
+            port.PublishCoins(packet, terminalOffset, terminalCount, coinOffset, coinCount, cutRevision, prepared, templates, crossBranch);
+            port.Log("Income baseline installed: branch=" + WireSessionKey.ShortId(branch)
                 + " commit=" + commitSeq + " cumulative=" + cumulative
                 + " cut=" + cutRevision + " terminals=" + terminalCount + " coins=" + coinCount
                 + " (" + wallet.Describe() + ")");
-            RequestIncomePersist();
-            SendIncomeAck(commitSeq, AckInMemory);
+            port.Persist();
+            port.Ack(commitSeq, port.AckInMemoryCode);
         }
 
-        private bool TryPrepareBaselineCoinState(byte[] packet, int terminalOffset, int terminalCount,
+        internal static bool TryPrepareBaselineCoinState<T>(T port, byte[] packet, int terminalOffset, int terminalCount,
             int coinOffset, int coinCount, uint cutRevision, out CoinTerminalLedger prepared,
-            bool replaceCoinNamespace = false)
+            bool replaceCoinNamespace = false) where T : struct, IPort
         {
             List<CoinTerminalLedger.Record> terminals = new List<CoinTerminalLedger.Record>();
             for (int i = 0; i < terminalCount; i++)
             {
-                int at = terminalOffset + i * CoinBaselineTerminalSize;
+                int at = terminalOffset + i * port.TerminalSize;
                 terminals.Add(new CoinTerminalLedger.Record {
                     CoinId = BitConverter.ToUInt32(packet, at),
                     Revision = BitConverter.ToUInt32(packet, at + 4), State = packet[at + 8]
@@ -243,70 +304,68 @@ namespace EtgMultiplayer
             HashSet<uint> liveIds = new HashSet<uint>();
             for (int i = 0; i < coinCount; i++)
             {
-                int at = coinOffset + i * CoinBaselineCoinSize;
-                if (BitConverter.ToUInt16(packet, at + 32) == (ushort)(IsClient ? myFloor : hostFloorCounter))
+                int at = coinOffset + i * port.CoinSize;
+                if (BitConverter.ToUInt16(packet, at + 32) == port.Floor)
                     liveIds.Add(BitConverter.ToUInt32(packet, at));
             }
-            CoinTerminalLedger source = coinNamespaceInstall.NeedsReplacement(replaceCoinNamespace)
-                ? new CoinTerminalLedger() : currencyState.coinTerminals;
+            CoinTerminalLedger source = port.Namespace.NeedsReplacement(replaceCoinNamespace)
+                ? new CoinTerminalLedger() : port.Ledger;
             return source.TryPrepareBaseline(terminals, liveIds, cutRevision,
-                coinSnapshotApplying ? (uint?)coinSnapshotRevisionBoundary : null, out prepared);
+                port.Frontier, out prepared);
         }
 
-        // The terminal prefix, the live-coin set and the cut are part of the same
-        // install as the watermark: past the cut the host guarantees an old
-        // datagram cannot arrive, so the ledger may forget those records.
-        private void InstallBaselineCoinState(byte[] packet, int terminalOffset, int terminalCount,
+        internal static void InstallBaselineCoinState<T>(T port, byte[] packet, int terminalOffset, int terminalCount,
             int coinOffset, int coinCount, uint cutRevision, CoinTerminalLedger prepared, CurrencyPickup[] templates,
-            bool replaceCoinNamespace = false)
+            bool replaceCoinNamespace = false) where T : struct, IPort
         {
-            currencyState.InvalidatePair();
+            port.InvalidatePair();
             try
             {
-                currencyState.coinTerminals.InstallPreparedBaseline(prepared);
-                if (coinNamespaceInstall.ApplyPreparedClientNamespace(replaceCoinNamespace))
+                port.Ledger.InstallPreparedBaseline(prepared);
+                if (port.Namespace.ApplyPreparedClientNamespace(replaceCoinNamespace))
                 {
-                    currencyState.clientClaims.Clear();
-                    foreach (AnnouncedCoin announced in currencyState.announcedCoins.Values)
-                    {
-                        announced.adoptedCoinId = 0;
-                        announced.adoptedRevision = 0;
-                    }
-                    foreach (CoinFlight flight in currencyState.coinFlights) RetireCoinView(flight.coin);
-                    currencyState.coinFlights.Clear();
+                    port.ClearClaimsAndFlights();
                 }
-                if (!ApplyLiveCoinBaseline(packet, coinOffset, coinCount, templates)) return;
-                currencyState.PublishPair();
-                currencyState.incomeInstalledNamespace = recoveryReadiness.Current;
-                int compacted = currencyState.coinTerminals.CompactBehindCut(cutRevision);
+                if (!port.ApplyRows(packet, coinOffset, coinCount, templates)) return;
+                port.PublishPair();
+                int compacted = port.Ledger.CompactBehindCut(cutRevision);
                 if (compacted > 0)
-                    LogBoth("Coin terminal ledger compacted behind cut " + cutRevision
-                        + " (dropped=" + compacted + ", " + currencyState.coinTerminals.Describe() + ")");
-                TryCompleteAllAdoptedCoins();
+                    port.Log("Coin terminal ledger compacted behind cut " + cutRevision
+                        + " (dropped=" + compacted + ", " + port.Ledger.Describe() + ")");
+                port.CompleteAdoptions();
             }
             finally
             {
-                coinNamespaceInstall.EndCoinStateInstall();
+                port.Namespace.EndCoinStateInstall();
                 // A previously ready barrier is latched; incomplete replacement
                 // must revoke it as well as clearing the per-domain flags.
-                if (!currencyState.liveCoinsInstalled && recoveryReadiness.GameplayAllowed)
-                    recoveryReadiness.CancelInstall("live-coin-baseline-incomplete");
+                port.CancelIncomplete();
             }
         }
 
-        private static Guid baselineIdFrom(Guid branch, ulong commitSeq, long cumulative)
+        internal static Guid baselineIdFrom(Guid branch, ulong commitSeq, long cumulative)
         {
             byte[] bytes = new byte[16];
             Array.Copy(branch.ToByteArray(), 0, bytes, 0, 16);
-            byte[] numbers = new byte[16];
-            new StatsBytes { U64 = commitSeq }.Put64(numbers, 0);
-            new StatsBytes { U64 = unchecked((ulong)cumulative) }.Put64(numbers, 8);
-            for (int i = 0; i < 16; i++) bytes[i] ^= numbers[i];
+            for (int i = 0; i < 8; i++)
+            {
+                bytes[i] ^= (byte)(commitSeq >> (8 * i));
+                bytes[8 + i] ^= (byte)(unchecked((ulong)cumulative) >> (8 * i));
+            }
             bytes[0] ^= 0x52; bytes[1] ^= 0x33; // "R3"
             return new Guid(bytes);
         }
 
-        private bool ApplyLiveCoinBaseline(byte[] packet, int coinOffset, int coinCount, CurrencyPickup[] templates)
+        internal static void RequestIncomeBaseline<T>(T port, string reason) where T : struct, IPort
+        {
+            if (!port.Client || port.Slot <= 0) return;
+            float now = port.Now;
+            if (!port.Progress.TryRequestBaseline(now, port.RequestInterval)) return;
+            port.Ack(port.Wallet().InMemoryAppliedCommit, port.AckNeedBaselineCode);
+            port.Log("Income baseline requested (" + reason + ").");
+        }
+
+        internal static bool ApplyLiveCoinBaseline<T>(T port, byte[] packet, int coinOffset, int coinCount, CurrencyPickup[] templates) where T : struct, IPort
         {
             // Live coins are floor state: the install replaces this process's
             // grounded set for the baseline's floor and leaves the income
@@ -315,15 +374,15 @@ namespace EtgMultiplayer
             bool complete = true;
             for (int i = 0; i < coinCount; i++)
             {
-                int at = coinOffset + i * CoinBaselineCoinSize;
+                int at = coinOffset + i * port.CoinSize;
                 uint coinId = BitConverter.ToUInt32(packet, at);
                 ushort floor = BitConverter.ToUInt16(packet, at + 32);
-                if (floor != (ushort)(IsClient ? myFloor : hostFloorCounter)) continue;
+                if (floor != port.Floor) continue;
                 WorldCoin existing;
-                currencyState.worldCoins.TryGetValue(coinId, out existing);
-                if (currencyState.coinTerminals.IsTerminal(coinId))
+                port.Coins.TryGetValue(coinId, out existing);
+                if (port.Ledger.IsTerminal(coinId))
                 {
-                    if (existing != null && existing.phase == CoinPhaseGrounded) DestroyCoinReplica(coinId);
+                    if (existing != null && existing.phase == port.Grounded) port.DestroyReplica(coinId);
                     continue;
                 }
                 keep.Add(coinId);
@@ -331,41 +390,41 @@ namespace EtgMultiplayer
                 // Baselines are sequenced against each other. For an equal
                 // revision the snapshot follows the spawn, but a newer spawn
                 // may already have arrived while this snapshot was in flight.
-                bool keepPose = !coinNamespaceInstall.IsReplacing && existing != null && existing.revision > revision;
+                bool keepPose = !port.Namespace.IsReplacing && existing != null && existing.revision > revision;
                 if (keepPose) revision = existing.revision;
-                bool suppressMeta = MetaCoinRules.ShouldSuppressClientMetaReplica(currencyState.localCollectedMetaCoins.Contains(coinId));
+                bool suppressMeta = port.SuppressMeta(coinId);
                 // Native meta pickup removes the display, not its grounded row.
                 // Keep its newer pose clock, but still validate and admit the row.
-                if (suppressMeta && !coinNamespaceInstall.IsReplacing && revision != 0u)
-                    revision = Math.Max(revision, currencyState.coinTerminals.RevisionOf(coinId));
-                if (!currencyState.coinTerminals.InstallGroundedPose(coinId, revision))
+                if (suppressMeta && !port.Namespace.IsReplacing && revision != 0u)
+                    revision = Math.Max(revision, port.Ledger.RevisionOf(coinId));
+                if (!port.Ledger.InstallGroundedPose(coinId, revision))
                 {
-                    currencyState.coinIncomeProgress.RecordCapacityHold();
+                    port.Progress.RecordCapacityHold();
                     complete = false;
-                    RequestIncomeBaseline("live-coin-ledger");
+                    port.Request("live-coin-ledger");
                     continue;
                 }
                 if (suppressMeta)
                 {
-                    if (existing != null) DestroyCoinReplica(coinId);
+                    if (existing != null) port.DestroyReplica(coinId);
                     continue;
                 }
                 if (existing != null)
                 {
                     existing.revision = revision;
-                    if (existing.phase == CoinPhaseGrounded && existing.pickup != null)
+                    if (existing.phase == port.Grounded && existing.pickup != null)
                     {
                         // #382: 基线也带主机当前落点，但重播只在入世后 20s 内进行。
                         // 基线装在窗口之后（后加入/恢复/命名空间轮换）时，客机手里
                         // 是一个还在入世点的旧副本，不跟位就永远错着。沿用与重播
                         // 同一套守卫，权威状态与终态不动。
                         if (!keepPose)
-                            FollowCoinWirePose(existing, new Vector2(BitConverter.ToSingle(packet, at + 8),
+                            port.Follow(existing, new Vector2(BitConverter.ToSingle(packet, at + 8),
                                 BitConverter.ToSingle(packet, at + 12)));
                         continue;
                     }
-                    if (existing.phase != CoinPhaseGrounded || existing.pickup != null) continue;
-                    DestroyCoinReplica(coinId);
+                    if (existing.phase != port.Grounded || existing.pickup != null) continue;
+                    port.DestroyReplica(coinId);
                 }
                 WorldCoin coin = new WorldCoin();
                 coin.coinId = coinId;
@@ -394,86 +453,83 @@ namespace EtgMultiplayer
                     {
                         coin.personalElapsed = 0f;
                     }
-                    coin.spawnedAt = Time.unscaledTime - coin.personalElapsed;
-                    coin.personalExpiresAt = Time.unscaledTime + Mathf.Max(0f, coin.personalLifespan - coin.personalElapsed);
+                    coin.spawnedAt = port.Now - coin.personalElapsed;
+                    coin.personalExpiresAt = port.Now + Mathf.Max(0f, coin.personalLifespan - coin.personalElapsed);
                 }
                 coin.floor = floor;
-                coin.phase = CoinPhaseGrounded;
-                currencyState.worldCoins[coinId] = coin;
-                CreateCoinReplica(coin, templates[i]);
+                coin.phase = port.Grounded;
+                port.Coins[coinId] = coin;
+                port.CreateReplica(coin, templates[i]);
                 if (coin.pickup == null) { complete = false; continue; }
-                currencyState.liveBaselineCoins++;
+                port.CountLiveCoin();
             }
             List<uint> stale = null;
-            foreach (KeyValuePair<uint, WorldCoin> pair in currencyState.worldCoins)
+            foreach (KeyValuePair<uint, WorldCoin> pair in port.Coins)
             {
-                if (pair.Value.phase != CoinPhaseGrounded) continue;
+                if (pair.Value.phase != port.Grounded) continue;
                 if (keep.Contains(pair.Key)) continue;
-                if (!coinNamespaceInstall.IsReplacing && coinSnapshotApplying
-                    && pair.Value.revision > coinSnapshotRevisionBoundary) continue;
+                if (!port.Namespace.IsReplacing && port.Frontier.HasValue
+                    && pair.Value.revision > port.Frontier.GetValueOrDefault()) continue;
                 if (stale == null) stale = new List<uint>();
                 stale.Add(pair.Key);
             }
             if (stale != null)
-                for (int i = 0; i < stale.Count; i++) DestroyCoinReplica(stale[i]);
-            currencyState.liveBaselineInstalls++;
+                for (int i = 0; i < stale.Count; i++) port.DestroyReplica(stale[i]);
+            port.CountLiveInstall();
             return complete;
         }
 
-        // Host side: build the install snapshot.  The live coins of the floor and
-        // the bounded terminal prefix ride with the income watermark, because a
-        // receiver that gets only one of them is not recovered.
-        private byte[] BuildCoinBaseline(CoinTerminalLedger replacement = null, ulong generation = 0)
+        internal static byte[] BuildCoinBaseline<T>(T port, CoinTerminalLedger replacement = null, ulong generation = 0) where T : struct, IPort
         {
-            CoinTerminalLedger ledger = replacement ?? currencyState.coinTerminals;
+            CoinTerminalLedger ledger = replacement ?? port.Ledger;
             // Keep the ledger's ordered snapshot; count and write without staging filtered lists.
             var records = ledger.SnapshotRecords();
             int terminalCount = 0;
             foreach (var record in records)
                 if (record.Value.State != CoinTerminalState.Grounded) terminalCount++;
             int coinCount = 0;
-            foreach (var pair in currencyState.worldCoins)
-                if (pair.Value.phase == CoinPhaseGrounded) coinCount++;
+            foreach (var pair in port.Coins)
+                if (pair.Value.phase == port.Grounded) coinCount++;
 
             // Include the StampCoinPacket namespace suffix in the sole output buffer.
-            int size = 42 + 2 + terminalCount * CoinBaselineTerminalSize + 2
-                + coinCount * CoinBaselineCoinSize + 8;
+            int size = 42 + 2 + terminalCount * port.TerminalSize + 2
+                + coinCount * port.CoinSize + 8;
             byte[] packet = new byte[size];
-            new StatsBytes { U32 = Magic }.Put32(packet, 0);
-            packet[4] = MsgCoinBaseline;
-            packet[5] = ProtocolRevision;
-            Array.Copy(IncomeBranch().ToByteArray(), 0, packet, 6, 16);
-            new StatsBytes { U64 = currencyState.incomeLedger.CommitSeq }.Put64(packet, 22);
-            new StatsBytes { U64 = unchecked((ulong)currencyState.incomeLedger.TotalCommitted) }.Put64(packet, 30);
-            new StatsBytes { U32 = ledger.CutRevision }.Put32(packet, 38);
+            port.WriteU32(packet, 0, port.MagicValue);
+            packet[4] = port.BaselineTag;
+            packet[5] = port.Version;
+            Array.Copy(port.Branch.ToByteArray(), 0, packet, 6, 16);
+            port.WriteU64(packet, 22, port.CommitSequence);
+            port.WriteU64(packet, 30, unchecked((ulong)port.TotalCommitted));
+            port.WriteU32(packet, 38, ledger.CutRevision);
             int offset = 42;
-            new StatsBytes { U16 = (ushort)terminalCount }.Put16(packet, offset);
+            port.WriteU16(packet, offset, (ushort)terminalCount);
             offset += 2;
             foreach (var record in records)
             {
                 if (record.Value.State == CoinTerminalState.Grounded) continue;
-                new StatsBytes { U32 = record.Key }.Put32(packet, offset);
-                new StatsBytes { U32 = record.Value.Revision }.Put32(packet, offset + 4);
+                port.WriteU32(packet, offset, record.Key);
+                port.WriteU32(packet, offset + 4, record.Value.Revision);
                 packet[offset + 8] = record.Value.State;
-                offset += CoinBaselineTerminalSize;
+                offset += port.TerminalSize;
             }
-            new StatsBytes { U16 = (ushort)coinCount }.Put16(packet, offset);
+            port.WriteU16(packet, offset, (ushort)coinCount);
             offset += 2;
-            foreach (var pair in currencyState.worldCoins)
+            foreach (var pair in port.Coins)
             {
                 WorldCoin coin = pair.Value;
-                if (coin.phase != CoinPhaseGrounded) continue;
-                new StatsBytes { U32 = coin.coinId }.Put32(packet, offset);
-                new StatsBytes { U16 = coin.pickupObjectId }.Put16(packet, offset + 4);
-                new StatsBytes { U16 = (ushort)coin.amount }.Put16(packet, offset + 6);
-                Vector2 pose = CoinWirePose(coin);
-                new StatsBytes { Single = pose.x }.Put32(packet, offset + 8);
-                new StatsBytes { Single = pose.y }.Put32(packet, offset + 12);
+                if (coin.phase != port.Grounded) continue;
+                port.WriteU32(packet, offset, coin.coinId);
+                port.WriteU16(packet, offset + 4, coin.pickupObjectId);
+                port.WriteU16(packet, offset + 6, (ushort)coin.amount);
+                Vector2 pose = port.WirePose(coin);
+                port.WriteSingle(packet, offset + 8, pose.x);
+                port.WriteSingle(packet, offset + 12, pose.y);
                 uint revision = replacement == null ? coin.revision : ledger.RevisionOf(coin.coinId);
-                new StatsBytes { U32 = revision }.Put32(packet, offset + 16);
-                new StatsBytes { U64 = coin.sourceEventId }.Put64(packet, offset + 20);
-                new StatsBytes { U32 = coin.ordinal }.Put32(packet, offset + 28);
-                new StatsBytes { U16 = (ushort)coin.floor }.Put16(packet, offset + 32);
+                port.WriteU32(packet, offset + 16, revision);
+                port.WriteU64(packet, offset + 20, coin.sourceEventId);
+                port.WriteU32(packet, offset + 28, coin.ordinal);
+                port.WriteU16(packet, offset + 32, (ushort)coin.floor);
                 ushort remainCs = 0;
                 if (coin.personalOwnerSlot >= 0 && coin.personalLifespan > 0f)
                 {
@@ -483,102 +539,59 @@ namespace EtgMultiplayer
                     if (cs > 60000) cs = 60000;
                     remainCs = (ushort)cs;
                 }
-                new StatsBytes { U16 = remainCs }.Put16(packet, offset + 34);
-                offset += CoinBaselineCoinSize;
+                port.WriteU16(packet, offset + 34, remainCs);
+                offset += port.CoinSize;
             }
-            new StatsBytes { U64 = generation == 0 ? coinNamespaceInstall.Active : generation }.Put64(packet, offset);
+            port.WriteU64(packet, offset, generation == 0 ? port.Namespace.Active : generation);
             return packet;
         }
 
-        private void SendIncomeBaseline(Peer peer, string reason)
+        internal static void SendIncomeBaseline<T>(T port, Peer peer, string reason) where T : struct, IPort
         {
-            if (peer == null || peer.handle.IsValid == false || !hosting) return;
-            currencyState.incomeBaselineRequestsServed++;
-            QueueCoinBaseline(peer);
+            if (peer == null || peer.handle.IsValid == false || !port.Hosting) return;
+            port.Queue(peer);
         }
 
-        // Local install used at session start (all participants at zero) and by
-        // the checkpoint continuation (the restored branch and commit).
-        private void InstallLocalIncomeBaseline(ulong commitSeq, long cumulative)
+        internal static void InstallLocalIncomeBaseline<T>(T port, ulong commitSeq, long cumulative) where T : struct, IPort
         {
-            WalletApplication wallet = LocalWallet();
+            WalletApplication wallet = port.Wallet();
             wallet.AdoptBaseline(commitSeq, cumulative, baselineIdFrom(wallet.BranchId, commitSeq, cumulative));
-            currencyState.incomeBaselinePersistence.AdoptLocalIdentity(wallet);
-            currencyState.InstallLocal();
+            port.Persistence.AdoptLocalIdentity(wallet);
+            port.InstallLocal();
         }
 
-        // Host side: adopt a checkpoint continuation.  The restored state is a
-        // *new* branch (a rollback must not be re-applied) that carries the
-        // checkpoint's commit number and cumulative forward.
-        private void AdoptIncomeContinuation(Guid branch, ulong commitSeq, long cumulative)
+        internal static void AdoptIncomeContinuation<T>(T port, Guid branch, ulong commitSeq, long cumulative) where T : struct, IPort
         {
-            WaitForIncomeRecoveryWrite();
-            currencyState.coinIncomeProgress.ResetPersistWork();
-            currencyState.incomeBaselinePersistence.MakePersistDue();
-            currencyState.coinIncomeProgress.ClearContinuationWatermark();
-            currencyState.incomeLedger.Reset(branch);
-            currencyState.incomeLedger.CommitSeq = commitSeq;
-            currencyState.incomeLedger.TotalCommitted = cumulative;
-            currencyState.incomeWallets.Clear();
-            currencyState.coinClaims.Clear();
-            currencyState.pendingIncomeCommits.Clear();
-            currencyState.announceWindows.Clear();
-            LocalWallet();
-            InstallLocalIncomeBaseline(commitSeq, cumulative);
-            currencyState.incomeBaselineInstalls++;
+            port.WaitRecoveryWrite();
+            port.Progress.ResetPersistWork();
+            port.Persistence.MakePersistDue();
+            port.Progress.ClearContinuationWatermark();
+            port.ResetLedger(branch, commitSeq, cumulative);
+            port.ClearContinuationCaches();
+            port.Wallet();
+            InstallLocalIncomeBaseline(port, commitSeq, cumulative);
+            port.CountInstall();
         }
 
-        // ---- recovery domains (plan 6.5) ----
-
-        // The income and live-coin domains the recovery barrier waits for.  Each
-        // one reports a real install for the *same* baseline id: the watermark
-        // install credits nothing until the wallet is really there, and the live
-        // coin install is part of the same snapshot, so a receiver that has only
-        // one of them is still "catching up".
-        private sealed class IncomeDomainProvider : IRecoveryDomainProvider
+        internal static bool IncomeDomainReady<T>(T port, string domain, RecoveryBaseline baseline) where T : struct, IPort
         {
-            private readonly EtgMultiplayerPlugin plugin;
-            private readonly string domain;
-
-            public IncomeDomainProvider(EtgMultiplayerPlugin plugin, string domain)
-            {
-                this.plugin = plugin;
-                this.domain = domain;
-            }
-
-            public string Domain { get { return domain; } }
-
-            public bool IsReady(RecoveryBaseline baseline)
-            {
-                return plugin.IncomeDomainReady(domain, baseline);
-            }
-
-            public void OnRecoveryCancelled(string reason)
-            {
-                plugin.OnIncomeRecoveryCancelled(domain, reason);
-            }
-        }
-
-        private bool IncomeDomainReady(string domain, RecoveryBaseline baseline)
-        {
-            if (!RecoveryNamespaceMatches(baseline) || (domain != "income" && domain != "live-coins")) return false;
-            if (hosting) return true;   // the host owns the authority it would install
-            if (!currencyState.incomeBaselineInstalled || !baseline.SameNamespace(currencyState.incomeInstalledNamespace)
-                || !LocalWallet().BranchId.Equals(baseline.BranchId)) return false;
-            if (domain == "live-coins") return currencyState.liveCoinsInstalled;
+            if (!port.Matches(baseline) || (domain != "income" && domain != "live-coins")) return false;
+            if (port.Hosting) return true;   // the host owns the authority it would install
+            if (!port.IncomeInstalled || !baseline.SameNamespace(port.InstalledNamespace)
+                || !port.Wallet().BranchId.Equals(baseline.BranchId)) return false;
+            if (domain == "live-coins") return port.LiveInstalled;
             return true;
         }
 
-        private void OnIncomeRecoveryCancelled(string domain, string reason)
+        internal static void OnIncomeRecoveryCancelled<T>(T port, string domain, string reason) where T : struct, IPort
         {
             // A different session/branch/floor invalidated the install: the next
             // baseline must be installed again from the host, and nothing may be
             // credited in the meantime.
-            if (hosting) return;
-            currencyState.InvalidatePair();
-            currencyState.incomeInstalledNamespace = new RecoveryBaseline();
-            currencyState.incomeBaselineCancels++;
-            LogBoth("Income domain '" + domain + "' install cancelled (" + reason + ").");
+            if (port.Hosting) return;
+            port.InvalidatePair();
+            port.ClearInstalledNamespace();
+            port.Log("Income domain '" + domain + "' install cancelled (" + reason + ").");
         }
     }
 }

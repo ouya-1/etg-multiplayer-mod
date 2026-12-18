@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : global::EtgMultiplayer.CustomChestVisualFlow.IPort
     {
         private const byte EnvironmentTruthChestUnsealed = 8;
 
@@ -133,6 +133,81 @@ namespace EtgMultiplayer
             if (environmentState.environmentStates.TryGetValue(id, out state)
                 && (state.lastStatus == EnvironmentTruthChestUnsealed || state.lastStatus == EnvironmentOpened))
                 ApplyTruthChestUnseal(chest);
+        }
+
+        // The diagnostic cache census reads these three dictionaries from this named per-plugin holder.
+        private sealed class CustomChestState
+        {
+            public readonly global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.CustomChestVisualFlow.HostCustomChestBinding> hostCustomChestBindings =
+                new global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.CustomChestVisualFlow.HostCustomChestBinding>();
+            public readonly global::System.Collections.Generic.Dictionary<Chest, int> hostCustomChestIdByInstance =
+                new global::System.Collections.Generic.Dictionary<Chest, int>();
+            public readonly global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.CustomChestVisualFlow.ClientCustomChestState> clientCustomChestStates =
+                new global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.CustomChestVisualFlow.ClientCustomChestState>();
+        }
+
+        private readonly CustomChestState customChestState = new CustomChestState();
+
+        global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.CustomChestVisualFlow.HostCustomChestBinding> global::EtgMultiplayer.CustomChestVisualFlow.IPort.Hosts { get { return customChestState.hostCustomChestBindings; } }
+        global::System.Collections.Generic.Dictionary<Chest, int> global::EtgMultiplayer.CustomChestVisualFlow.IPort.InstanceIds { get { return customChestState.hostCustomChestIdByInstance; } }
+        global::System.Collections.Generic.Dictionary<int, global::EtgMultiplayer.CustomChestVisualFlow.ClientCustomChestState> global::EtgMultiplayer.CustomChestVisualFlow.IPort.Clients { get { return customChestState.clientCustomChestStates; } }
+        bool global::EtgMultiplayer.CustomChestVisualFlow.IPort.IsClient { get { return IsClient; } }
+        bool global::EtgMultiplayer.CustomChestVisualFlow.IPort.CanPublish { get { return sessionStarted && TransportReady; } }
+        void global::EtgMultiplayer.CustomChestVisualFlow.IPort.FreezeId(Chest chest) { FreezeEnvironmentId(EnvironmentChest, chest); }
+        int global::EtgMultiplayer.CustomChestVisualFlow.IPort.ChestId(Chest chest) { return EnvironmentId(EnvironmentChest, chest); }
+        bool global::EtgMultiplayer.CustomChestVisualFlow.IPort.HasFinitePosition(Vector3 position) { return IsFinite(position.x) && IsFinite(position.y); }
+        void global::EtgMultiplayer.CustomChestVisualFlow.IPort.Broadcast(byte[] packet) { BroadcastWorldPacket(packet); }
+        Chest global::EtgMultiplayer.CustomChestVisualFlow.IPort.FindChest(int id, float x, float y)
+        {
+            return FindTruthChest(id) ?? FindChestCarrySource(id, new Vector2(x, y));
+        }
+        bool global::EtgMultiplayer.CustomChestVisualFlow.IPort.IsCoopChest(int id)
+        {
+            EnvironmentState state;
+            return environmentState.environmentStates.TryGetValue(id, out state) && state.coopChest;
+        }
+        ChestEnd global::EtgMultiplayer.CustomChestVisualFlow.IPort.CurrentEnd(Chest chest, int id) { return CurrentChestEnd(chest, id); }
+        ChestTerminalView global::EtgMultiplayer.CustomChestVisualFlow.IPort.View(Chest chest) { return ChestView(chest); }
+        bool global::EtgMultiplayer.CustomChestVisualFlow.IPort.TrackOpened(Chest chest, string animation) { return TrackChestEnd(chest, ChestEnd.Opened, animation, false); }
+
+        internal bool BindHostCustomChestVisual(Chest chest, string key)
+        {
+            return global::EtgMultiplayer.CustomChestVisualFlow.Bind(this, chest, key);
+        }
+
+        internal bool SetHostCustomChestOpenState(Chest chest, bool isOpen)
+        {
+            return global::EtgMultiplayer.CustomChestVisualFlow.SetOpen(this, chest, isOpen);
+        }
+
+        internal bool NotifyCustomChestOpenChanged(int chestId, bool isOpen)
+        {
+            return global::EtgMultiplayer.CustomChestVisualFlow.NotifyOpenChanged(this, chestId, isOpen);
+        }
+
+        internal bool TryGetBoundCustomChestVisualKey(Chest chest, out string key)
+        {
+            return global::EtgMultiplayer.CustomChestVisualFlow.TryGetBoundKey(this, chest, out key);
+        }
+
+        private void RepublishCustomChestVisuals()
+        {
+            global::EtgMultiplayer.CustomChestVisualFlow.Republish(this);
+        }
+
+        internal bool HandleCustomChestVisualState(byte[] packet)
+        {
+            return global::EtgMultiplayer.CustomChestVisualFlow.Receive(this, packet);
+        }
+
+        internal bool TryApplyCustomChestOpenVisual(int chestId, Chest chest, out string openAnimName)
+        {
+            return global::EtgMultiplayer.CustomChestVisualFlow.TryApplyOpenVisual(this, chestId, chest, out openAnimName);
+        }
+
+        internal void ClearCustomChestVisuals()
+        {
+            global::EtgMultiplayer.CustomChestVisualFlow.Clear(this);
         }
     }
 }

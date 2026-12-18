@@ -53,11 +53,21 @@ function Fields($text) {
     }
     $count
 }
+$hostPath = $all.get_Item('EtgMultiplayerItemSustainedTxns.cs')
+$hostIndex = New-TestInputIndex -SourceFiles $hostPath
+$view = Get-TestMember -Index $hostIndex -Id "P:$type.AuthorityDrillChest"
+if ($view.Source -cne 'internal Chest AuthorityDrillChest { get { return drillRequest.RequestChest; } }') { throw 'Drill chest port' }
 function Check-External($text) {
-    if ($text -cnotmatch 'pendingRemoteDrillItem|pendingDrillRequestChest|drillRequest|DrillRequestCore|\\[uU]') { return }
+    if ($text -cnotmatch 'pendingRemoteDrillItem|pendingDrillRequestChest|drillRequest|DrillRequestCore|AuthorityDrillChest|\\[uU]') { return }
     $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($text)
     foreach ($token in $tree.GetRoot().DescendantTokens()) {
         if ($token.ValueText -cin 'pendingRemoteDrillItem','pendingDrillRequestChest','DrillRequestCore') { throw "external: $token" }
+        if ($token.ValueText -ceq 'AuthorityDrillChest') {
+            $use = $token.Parent.Parent
+            if ($use.ToString() -ceq 'host.AuthorityDrillChest' -and $use.Parent.Kind().ToString() -ceq 'EqualsExpression' -and
+                $use.Parent.Left -eq $use -and $use.Parent.Right.Kind().ToString() -ceq 'NullLiteralExpression') { continue }
+            throw "alias or write through authority port: $use"
+        }
         if ($token.ValueText -cne 'drillRequest') { continue }
         $expr = $token.Parent
         if ($expr.Parent.Name -eq $expr) { $expr = $expr.Parent }
@@ -71,9 +81,11 @@ foreach ($file in $all.Values) {
     $text = [IO.File]::ReadAllText($file)
     if ($file -eq $owner.Path) { $text = $text.Replace($owner.Source,'') }
     if ($file -eq $core.Path) { $text = $text.Replace($core.Source,'') }
+    if ($file -eq $view.Path) { $text = $text.Replace($view.Source,'') }
     Check-External $text
 }
-foreach ($bad in 'pendingRemoteDrillItem = null;', 'Chest pendingDrillRequestChest;', 'var alias = drillRequest;', 'F(ref drillRequest.RequestChest);','F(out drillRequest);','drillRequest.RequestChest = null;') {
+foreach ($bad in 'pendingRemoteDrillItem = null;', 'Chest pendingDrillRequestChest;', 'var alias = drillRequest;', 'F(ref drillRequest.RequestChest);','F(out drillRequest);','drillRequest.RequestChest = null;',
+    'var alias = host.AuthorityDrillChest;', 'F(ref host.AuthorityDrillChest);', 'host.AuthorityDrillChest = null;') {
     $caught = $false
     try { Check-External "class C { void M() { $bad } }" } catch { $caught = $true }
     if (!$caught) { throw "escaped: $bad" }
@@ -194,12 +206,150 @@ function Expand-Phase2DrillConsumer([string]$text,[string]$unit,[string]$livePat
     $live -join [char]10
 }
 
+# Generate the expected W19 flow from the pinned pre-extraction consumer. Compare
+# the whole live unit (not just the drill branch) and check both sides of each port.
+function Check-W19Authority([string]$old,[string]$live) {
+    function Parse([string]$s) { [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($s).GetRoot() }
+    function Tokens([string]$s) { ([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseTokens($s).Text -join [char]31) }
+    $legacy = (Parse $old).Members[0].Members[0]
+    $ports = (Parse ([IO.File]::ReadAllText($hostPath))).Members[0].Members[0].Members
+    function Port([string]$n) {
+        $hits = @($ports | Where-Object { $_.Identifier.ValueText -ceq $n })
+        if ($hits.Count -ne 1) { throw "Missing or ambiguous authority port $n" }
+        $hits[0]
+    }
+    function Check-Port([string]$name, [string]$expected) {
+        if ((Tokens (Port $name).ToString()) -cne (Tokens $expected)) { throw "Changed W19 host port: $name" }
+    }
+    $getters = @{
+        AuthorityState=@('EtgMultiplayerActiveEffectsState','activeEffectsState'); AuthorityVerboseLogs=@('bool','verboseLogs');
+        AuthorityIsClient=@('bool','IsClient'); AuthorityHosting=@('bool','hosting'); AuthoritySessionStarted=@('bool','sessionStarted');
+        AuthoritySessionEpoch=@('uint','sessionEpoch'); AuthorityPendingTeleporterResult=@('byte','pendingTeleporterResult');
+        AuthorityDrillChest=@('Chest','drillRequest.RequestChest'); AuthorityParticipants=@('Dictionary<Guid,Peer>.ValueCollection','participants.Values');
+        AuthorityPeers=@('AuthorityPeerView','new AuthorityPeerView(peers)')
+    }
+    $replace = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($n in $getters.Keys) {
+        $ret,$value = $getters[$n]
+        Check-Port $n "internal $ret $n { get { return $value; } }"
+        $replace[$value] = "host.$n"
+    }
+    $replace['peers'] = 'host.AuthorityPeers'
+    Check-Port AuthorityPeerView 'internal struct AuthorityPeerView { private readonly Dictionary<PeerHandle,Peer> peers; internal AuthorityPeerView(Dictionary<PeerHandle,Peer> peers){this.peers=peers;} public Dictionary<PeerHandle,Peer>.Enumerator GetEnumerator(){return peers.GetEnumerator();} internal bool TryGetValue(PeerHandle key,out Peer peer){return peers.TryGetValue(key,out peer);} }'
+    Check-Port AuthorityClearDrillChest 'internal void AuthorityClearDrillChest(){drillRequest.ClearRequestChest();}'
+    Check-Port AuthoritySelectDrillChest 'internal void AuthoritySelectDrillChest(Chest chest){drillRequest.SelectChest(chest);}'
+    Check-Port AuthorityDrillRoom 'internal RoomHandler AuthorityDrillRoom(int slot){ Peer remote; return remotePlayers.TryGetValue(slot,out remote) ? ResolveRemoteRoom(remote) : null; }'
+    Check-Port AuthorityDrillRunning 'internal bool AuthorityDrillRunning(RoomHandler room){ foreach(DrillTransitionContext running in drillHostRooms.Values) if(running.Source==room) return true; return false; }'
+    $flash = $legacy.Members.Where({$_.Identifier.ValueText -ceq 'ClearActiveItemSlotReceipts'})[0].Body.Statements[-1].ToString()
+    Check-Port AuthorityClearFlash "internal void AuthorityClearFlash(int slot){$flash}"
+    function CallArgs($m) {
+        @($m.ParameterList.Parameters | ForEach-Object {
+            (@($_.Modifiers.Text | Where-Object { $_ }) + $_.Identifier.Text) -join ' '
+        })
+    }
+    foreach ($target in 'IsManagedActiveProfile','RetireCheeseWheelSlot','LogBoth','TrySendWorldPacketToPeer','BuildActiveItemUsedPacket',
+        'MarkActiveItemRetired','SendActiveItemUsed','IsFinite','ReadActiveItem','HandleActiveItemAnswerConfirmation',
+        'HandleActiveItemShieldEndRequest','HandleActiveItemCheeseEndRequest','TryCoopPosition','PickTeleporterDestination',
+        'SummonEntityPrefab','RopeRefusalReason','ResolveRopeDestination','ExecuteAuthoritativeActiveProfile') {
+        $n = 'Authority' + $target
+        $p = Port $n
+        $prefix = if ($p.ReturnType.ToString() -cne 'void') {'return '} else {''}
+        if ($p.Modifiers.ToString() -cne 'internal' -or
+            (Tokens $p.Body.ToString()) -cne (Tokens ("{" + $prefix + $target + '(' + ((CallArgs $p) -join ',') + ');}'))) { throw "Wrong authority forwarding: $n" }
+        $replace[$target] = "host.$n"
+    }
+    $values = Port AuthorityValues
+    if ($values.Modifiers.ToString() -cne 'internal static') { throw 'AuthorityValues owner' }
+    foreach ($field in $values.Members) {
+        $vars = $field.Declaration.Variables
+        $n = $vars[0].Identifier.ValueText
+        if ($field.Modifiers.ToString() -cne 'internal const' -or $vars.Count -ne 1 -or
+            $vars[0].Initializer.Value.ToString() -cne "EtgMultiplayerPlugin.$n") { throw "Invalid constant alias: $n" }
+        $replace.Add($n, "V.$n")
+    }
+    $aliases = @('Peer','ActiveItemAnswer','CheeseWheelLease','PendingActiveItemRequest','V') | ForEach-Object {
+        $target = if ($_ -ceq 'V') {'AuthorityValues'} else {$_}
+        "using $_ = EtgMultiplayer.EtgMultiplayerPlugin.$target;"
+    }
+    $answer = $legacy.Members[0]
+    if ($answer.Identifier.ValueText -cne 'ActiveItemAnswer' -or (Port ActiveItemAnswer).ToString() -cne $answer.ToString()) { throw 'Moved answer record drift' }
+    $expected = $old.Replace("        " + $answer.ToString() + [char]10 + [char]10,'').
+        Replace('public partial class EtgMultiplayerPlugin','internal static class ActiveItemAuthorityFlow').
+        Replace('namespace EtgMultiplayer', ($aliases -join [char]10) + [char]10 + [char]10 + 'namespace EtgMultiplayer')
+    $methods = @($legacy.Members | Select-Object -Skip 1)
+    $instance = @($methods | Where-Object { 'static' -cnotin $_.Modifiers.Text } | ForEach-Object { $_.Identifier.Text })
+    foreach ($m in $methods) {
+        $name = $m.Identifier.Text
+        $sig = $m.ToString().Substring(0,$m.Body.SpanStart - $m.SpanStart)
+        $params = @(CallArgs $m)
+        $call = @($(if ($name -cin $instance) { 'this' }) | Where-Object { $_ }) + $params
+        $prefix = if ($m.ReturnType.ToString() -cne 'void') { 'return ' } else { '' }
+        $stub = @($ports | Where-Object { $_.Identifier.Text -ceq $name -and $_.ParameterList.ToString() -ceq $m.ParameterList.ToString() })
+        $want = $sig + '{' + $prefix + 'ActiveItemAuthorityFlow.' + $name + '(' + ($call -join ',') + ');}'
+        if ($stub.Count -ne 1 -or (Tokens $stub[0].ToString()) -cne (Tokens $want)) { throw "Invalid authority stub: $name" }
+        $newSig = $sig -creplace '^private (static )?', 'internal static '
+        if ($name -cin $instance) { $newSig = $newSig.Replace("$name(", "$name(EtgMultiplayerPlugin host, ") }
+        $body = $m.Body.ToString()
+        $tokens = @($m.Body.DescendantTokens())
+        for ($k=$tokens.Count-1; $k -ge 0; $k--) {
+            $token = $tokens[$k]; $id = $token.Text; $pos = $token.SpanStart - $m.Body.SpanStart
+            if ($id -ceq 'this') { $body = $body.Remove($pos,$id.Length).Insert($pos,'host'); continue }
+            if ($token.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax] -or $token.Parent.Parent.Name -eq $token.Parent) { continue }
+            if ($replace.ContainsKey($id)) { $body = $body.Remove($pos,$id.Length).Insert($pos,$replace[$id]) }
+            elseif ($id -cin $instance -and $token.Parent.Parent.Expression -eq $token.Parent -and $token.Parent.Parent.ArgumentList) {
+                $body = $body.Insert($token.Parent.Parent.ArgumentList.OpenParenToken.Span.End - $m.Body.SpanStart,'host, ')
+            }
+        }
+        $body = $body.Replace('drillRequest.ClearRequestChest()', 'host.AuthorityClearDrillChest()').
+            Replace('drillRequest.SelectChest(chest)', 'host.AuthoritySelectDrillChest(chest)').
+            Replace('drillRequest.RequestChest', 'host.AuthorityDrillChest').
+            Replace($flash,'host.AuthorityClearFlash(slot);').
+            Replace("foreach (KeyValuePair<Guid, Peer> pair in participants)`n            {`n                Peer seat = pair.Value;",
+                "foreach (Peer seat in host.AuthorityParticipants)`n            {").
+            Replace("Peer remote;`n                RoomHandler room = remotePlayers.TryGetValue(connection.assignedSlot, out remote)`n                    ? ResolveRemoteRoom(remote) : null;",
+                'RoomHandler room = host.AuthorityDrillRoom(connection.assignedSlot);')
+        $before = @'
+foreach (DrillTransitionContext running in drillHostRooms.Values)
+                    if (running.Source == room)
+                    {
+                        RejectActiveItemUse(host, connection, itemId, ordinal, profile, requestFlags, point,
+                            V.ActiveItemReasonBusy, "the source room already has its shared drill battle");
+                        return;
+                    }
+'@
+        $after = @'
+if (host.AuthorityDrillRunning(room))
+                {
+                    RejectActiveItemUse(host, connection, itemId, ordinal, profile, requestFlags, point,
+                        V.ActiveItemReasonBusy, "the source room already has its shared drill battle");
+                    return;
+                }
+'@
+        $body = $body.Replace($before.Replace("`r",''),$after.Replace("`r",''))
+        $expected = $expected.Replace($m.ToString(), $newSig + $body)
+    }
+    if ($live.Trim() -cne $expected.Trim()) {
+        $a=$live.Trim() -split [char]10; $b=$expected.Trim() -split [char]10
+        for ($j=0;$j -lt [Math]::Min($a.Count,$b.Count);$j++) {
+            if ($a[$j] -cne $b[$j]) { throw "W19 authority line $($j+1): expected [$($b[$j])] actual [$($a[$j])]" }
+        }
+        throw "W19 authority line count: $($a.Count) vs $($b.Count)"
+    }
+}
+
 # Inverse only the allowed substitutions. This pins all rejection predicates, both
 # ownership reads, the early disconnect return and disposal ordering to Wave 1.
 for ($i=0;$i -lt 4;$i++) {
     $old = (git --no-optional-locks --no-lazy-fetch show "e1154440:$dir/EtgMultiplayer$($names[$i]).cs") -join [char]10
     if ($LASTEXITCODE) { throw 'baseline' }
     $now = [IO.File]::ReadAllText($paths[$i]).Replace([string][char]13,'')
+    if ($names[$i] -ceq 'ActiveEffectAuthority') {
+        $rel = [IO.Path]::GetRelativePath($root,$paths[$i]).Replace('\','/')
+        $phase2 = (git --no-optional-locks --no-lazy-fetch -C $root show "2d0b72778:$rel") -join [char]10
+        if ($LASTEXITCODE) { throw 'Missing pre-W19 authority source' }
+        Check-W19Authority $phase2 $now
+        $now = $phase2
+    }
     $before = Fields $old
     $after = Fields $now
     if ($before -ne @(2,14,0,0)[$i] -or $after -ne @(1,14,0,0)[$i]) { throw "counts $before $after" }
@@ -268,4 +418,4 @@ $test = $test.Replace('__OWNER__', $owner.Source).Replace('__BODY__', $body.Repl
 $assembly = New-DrillAssembly @($test,[IO.File]::ReadAllText($core.Path))
 $probe = $assembly.GetType('Probe',$true)
 $probe::Test()
-"Q3 PASS files=$($all.Count) externalWrites=0 negatives=6 invoke=3 delta=-1"
+"Q3 PASS files=$($all.Count) externalWrites=0 negatives=9 invoke=3 delta=-1"

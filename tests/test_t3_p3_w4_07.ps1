@@ -5,23 +5,34 @@ $root = Split-Path -Parent $PSScriptRoot
 $weapons = Join-Path $root 'src/Gameplay/ItemsAndOther/Weapons'
 $helper = [IO.File]::ReadAllText((Join-Path $weapons 'EtgMultiplayerGunEffectAnchor.cs'))
 $light = [IO.File]::ReadAllText((Join-Path $weapons 'EtgMultiplayerGunLight.cs'))
+$hostPart = [IO.File]::ReadAllText((Join-Path $weapons 'EtgMultiplayerPersonalGunSelect.cs'))
 $talk = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Quest/EtgMultiplayerTalkingGun.cs'))
 if ($helper -match '\b(EtgMultiplayerPlugin|RemoteGunVisual|RemoteWeaponDescriptor|weaponsState|DescriptorFor)\b') {
     throw 'The namespace helper depends on plugin-owned state.'
 }
+# Inspect the actual standalone Tick, not a same-named call elsewhere in the file.
+$lightClass = [regex]::Match($light, '(?ms)^    internal static class GunLightReplication\b.*?^    \}').Value
+$lightTick = [regex]::Match($lightClass, '(?ms)^        internal static void Tick\(GunLightState state, IPort port\).*?^        \}').Value
 function Check-Callers([string]$a, [string]$b) {
     $a = $a -replace '\s+', ''
     $b = $b -replace '\s+', ''
-    $a.Contains('if(!TryResolveRemoteGunEffectAnchor(slot,hand!=0,view.Frame.GunId,view.Frame.EquipmentRevision,outanchor,outvisible)){view.Visual.Clear();continue;}view.Visual.Apply(view.Frame,anchor,visible);') -and
+    $a.Contains('if(!port.TryResolveAnchor(slot,hand!=0,view.Frame.GunId,view.Frame.EquipmentRevision,outanchor,outvisible)){view.Visual.Clear();continue;}view.Visual.Apply(view.Frame,anchor,visible);') -and
         $b.Contains('boolready=TryResolveRemoteGunEffectAnchor(slot,hand!=0,TalkingGunWire.GunId,view.Frame.EquipmentRevision,outanchor,outvisible);view.Visual.Apply(view.Frame,anchor,ready);')
 }
-if (!(Check-Callers $light $talk)) { throw 'Light must clear on rejection and use visible; speech must use ready including on rejection.' }
-if ((Check-Callers ($light.Replace('view.Frame, anchor, visible','view.Frame, anchor, true')) $talk) -or
-    (Check-Callers $light ($talk.Replace('view.Frame, anchor, ready','view.Frame, anchor, visible'))) -or
-    (Check-Callers ($light.Replace('slot, hand != 0','slot, hand == 0')) $talk) -or
-    (Check-Callers $light ($talk.Replace('slot, hand != 0','slot, hand == 0')))) { throw 'A caller mutation went undetected.' }
-$adapter = [regex]::Match($light, '(?ms)^        private bool TryResolveRemoteGunEffectAnchor\(.*?^        \}').Value
-if (!$adapter) { throw 'Missing caller-side adapter' }
+if (!(Check-Callers $lightTick $talk)) { throw 'Light must clear on rejection and use visible; speech must use ready including on rejection.' }
+if ((Check-Callers ($lightTick.Replace('view.Frame, anchor, visible','view.Frame, anchor, true')) $talk) -or
+    (Check-Callers $lightTick ($talk.Replace('view.Frame, anchor, ready','view.Frame, anchor, visible'))) -or
+    (Check-Callers ($lightTick.Replace('slot, hand != 0','slot, hand == 0')) $talk) -or
+    (Check-Callers $lightTick ($talk.Replace('slot, hand != 0','slot, hand == 0')))) { throw 'A caller mutation went undetected.' }
+$port = [regex]::Match($lightClass, '(?ms)^            bool TryResolveAnchor\([^;]+;').Value
+$bridge = [regex]::Match($hostPart, '(?ms)^        bool GunLightReplication\.IPort\.TryResolveAnchor\(.*?^        \}').Value
+$adapter = [regex]::Match($hostPart, '(?ms)^        private bool TryResolveRemoteGunEffectAnchor\(.*?^        \}').Value
+if (!$port -or !$adapter -or !(($bridge -replace '\s+', '').EndsWith('{returnTryResolveRemoteGunEffectAnchor(slot,secondary,gunId,equipmentRevision,outanchor,outvisible);}'))) {
+    throw 'The light port must forward every caller argument to the shared production adapter.'
+}
+if (!(($hostPart -replace '\s+', '').Contains('privatevoidTickGunLight(){GunLightReplication.Tick(gunLightState,this);}'))) {
+    throw 'Host tick must call the inspected standalone light consumer.'
+}
 $stubsAndChecks = @'
 namespace UnityEngine {
     public sealed class Transform {}
@@ -40,7 +51,10 @@ public sealed class tk2dBaseSprite {
     public UnityEngine.Renderer renderer { get { Reads++; return R; } }
 }
 namespace EtgMultiplayer {
-    public sealed class AnchorW407Test {
+    internal static class GunLightReplication {
+        internal interface IPort { __PORT__ }
+    }
+    public sealed class AnchorW407Test : GunLightReplication.IPort {
         private struct RemoteGunVisual {
             public GameObject go; public tk2dBaseSprite sprite; public bool drawReady; public ushort gunId;
         }
@@ -57,13 +71,14 @@ namespace EtgMultiplayer {
         private RemoteWeaponDescriptor d;
         private int lookups, lastSlot;
         private RemoteWeaponDescriptor DescriptorFor(int slot) { lookups++; lastSlot = slot; return d; }
+        __BRIDGE__
         __ADAPTER__
         private int count;
         private void Check(bool ok, string why) { if (!ok) throw new System.Exception(why); count++; }
         private void Probe(string name, bool hand, ushort gun, bool ready, bool shown, GameObject anchor, int delta) {
             Transform actual; bool visible;
             int n = lookups;
-            bool got = TryResolveRemoteGunEffectAnchor(2, hand, gun, 7, out actual, out visible);
+            bool got = ((GunLightReplication.IPort)this).TryResolveAnchor(2, hand, gun, 7, out actual, out visible);
             Check(got == ready && visible == shown && object.ReferenceEquals(actual, anchor == null ? null : anchor.Anchor),
                 name + ": readiness/visibility/anchor");
             Check(lookups - n == delta && (delta == 0 || lastSlot == 2), name + ": descriptor lookup");
@@ -120,9 +135,10 @@ namespace EtgMultiplayer {
     }
 }
 '@
-$types = @(Add-Type -TypeDefinition ($helper + [Environment]::NewLine + $stubsAndChecks.Replace('__ADAPTER__', $adapter)) -CompilerOptions '/langversion:5' -PassThru)
+$fixture = $stubsAndChecks.Replace('__PORT__', $port).Replace('__BRIDGE__', $bridge).Replace('__ADAPTER__', $adapter)
+$types = @(Add-Type -TypeDefinition ($helper + [Environment]::NewLine + $fixture) -CompilerOptions '/langversion:5' -PassThru)
 $type = $types[0].Assembly.GetType('EtgMultiplayer.GunEffectAnchor', $true)
 if (!$type.IsNotPublic -or !$type.IsAbstract -or !$type.IsSealed -or $type.IsNested -or
     $type.GetFields([Reflection.BindingFlags]'DeclaredOnly,Public,NonPublic,Instance,Static').Count -ne 0) { throw 'Expected a namespace-level internal static helper with no stored state.' }
 $count = [EtgMultiplayer.AnchorW407Test]::Run()
-"W4-07 PASS: C#5 production helper + caller adapter, $count runtime checks, 2 caller contracts, 4 rejected caller mutations."
+"W4-07 PASS: C#5 production helper + port forwarder + caller adapter, $count runtime checks, 2 caller contracts, 4 rejected caller mutations."

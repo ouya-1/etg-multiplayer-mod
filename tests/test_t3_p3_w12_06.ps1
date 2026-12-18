@@ -26,12 +26,18 @@ function Member($type,[string]$name) {
     return $hits[0]
 }
 function Parts($type,[string[]]$names) { foreach ($name in $names) { (Member $type $name).ToString() } }
+function ProjectType($type,[string[]]$names) {
+    [MemberDeclarationSyntax[]]$members = foreach ($name in $names) { Member $type $name }
+    $type.WithMembers([Microsoft.CodeAnalysis.SyntaxList[MemberDeclarationSyntax]]::new($members)).ToString()
+}
 $service = Syntax $file
-$lease = Syntax ($weapons + 'EtgMultiplayerPlayerShotLease.cs')
+$lease = Syntax ($weapons + 'EtgMultiplayerBigShotgun.cs')
+$policy = Syntax ($weapons + 'EtgMultiplayerPlayerShotLease.cs')
+$leasePort = Member $lease 'PlayerShotLeasePort'
 $weap = Syntax ($weapons + 'EtgMultiplayerWeapons.cs')
 $state = Syntax ($weapons + 'EtgMultiplayerWeaponsState.cs')
 $core = Syntax ($weapons + 'EtgMultiplayerWeaponOperationReplayCore.cs')
-$wire = Syntax 'Networking/EtgMultiplayerWeaponDescriptorWire.cs'
+$wire = Syntax 'Presentation/EtgMultiplayerPlayerMeshes.cs'
 $scene = Syntax ($weapons + 'EtgMultiplayerWeaponReloadScene.cs')
 $peer = Member (Syntax 'Session/EtgMultiplayerModNetworkHeartbeat.cs') 'Peer'
 $main = Syntax 'Runtime/EtgMultiplayerMod.cs'
@@ -55,6 +61,11 @@ $baseLines = @(git -C $root -c core.fsmonitor=false --no-pager show ("53747c4af2
 if ($LASTEXITCODE -ne 0) { throw 'W12 input revision not available for the differential control' }
 $before = $baseLines -join [char]10
 $common = @(
+# Only project the real lease predicates and their reachable port members. The port still reads this plugin.
+'namespace EtgMultiplayer {'
+$policy.Parent.Parent.Usings | Where-Object Alias | ForEach-Object { $_.ToString() }
+ProjectType $policy @('PlayerShotOwnerCurrent','PlayerShotOwnerContextCurrent')
+'}'
 @'
 namespace Dungeonator {} namespace HarmonyLib {}
 namespace UnityEngine {
@@ -112,7 +123,8 @@ Parts $peer @('assignedSlot','originBinding','remoteGunId','remoteGunAngle','rem
 '}'
 Parts $wire @('RemoteWeaponDescriptor','RemoteSecondarySample','DescriptorFor','WeaponDescriptorOriginCurrent','WeaponOwnerForSlot','FromWireGunId')
 Parts $scene @('ReloadSceneRoutineCurrent')
-Parts $lease @('PlayerShotOwnerLease','playerShotOwners','PlayerShotPeer','PlayerShotOwnerCurrent','PlayerShotOwnerContextCurrent','playerShotLifetime')
+ProjectType $leasePort @('p','PlayerShotLeasePort','Started','Session','Epoch','Lifetime','Client','Host','Floor','Slot','Blocked','PeerAt','Find')
+Parts $lease @('ShotLeasePort','PlayerShotOwnerLease','playerShotOwners','PlayerShotPeer','PlayerShotOwnerCurrent','PlayerShotOwnerContextCurrent','playerShotLifetime')
 @'
         internal sealed class GunVisualResource { internal Gun nativeGun; }
         internal sealed class NetworkProjectile { internal int owner; internal ushort template; }

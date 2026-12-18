@@ -17,177 +17,119 @@ namespace EtgMultiplayer
     //     SetFrame 并同步播放头，间隔至少 0.2 秒）；spark 只写 SimpleSparksDoer.enabled。
     //     根 0x10 一个字节都不改：本通道是加法型，旧端在三处白名单静默丢弃。
     // 线上布局/量化的真源是 EtgMultiplayerEnemyChildPoseWire；本段只做采样/应用与有界计数。
-    public partial class EtgMultiplayerPlugin
+    internal static class EnemyChildPosePlayback
     {
-        private const float EnemyChildAnimationSampleInterval = 0.1f;
-        private const float EnemyChildAnimationLogSeconds = 10f;
-        private const int EnemyChildAnimationLogCap = 24;
-        // 客机最后应用值：driver 通过反射读 `enemyChildAnimationApplied` 作为新通道应用证据。
-        public sealed class AppliedChildAnimation
+        internal const float SampleInterval = 0.1f;
+        private const int EnemyChildPoseFrameDriftMax = 2;
+        private const float EnemyChildPoseNudgeSeconds = 0.2f;
+
+        internal static bool BeginSample(ref float lastSample, ref int queued)
         {
-            public ushort id;
-            public byte slot;
-            public byte flags;
-            public string clipName;
-            public ushort frame;
-            public float x;
-            public float y;
-            public float rotZ;
-            public float scaleX;
-            public float scaleY;
-            public uint seq;
-            public float wall;
-            public bool clipResolved;
+            if (Time.unscaledTime - lastSample < SampleInterval) return false;
+            lastSample = Time.unscaledTime;
+            queued = 0;
+            return true;
         }
 
-        internal sealed class EnemyChildAnimationState
+        internal static void SampleAnimation(EtgMultiplayerPlugin.EnemyChildWirePort wire,
+            EtgMultiplayerPlugin.EnemyChildAnimationState state, ushort id, ChildAnimationView view)
         {
-            internal readonly EnemyChildAnimation Engine;
-
-            internal EnemyChildAnimationState()
-            {
-                Engine = new EnemyChildAnimation(this);
-            }
-
-            internal readonly Dictionary<int, ChildAnimationView> enemyChildAnimationViews = new Dictionary<int, ChildAnimationView>();
-            internal readonly Dictionary<long, AppliedChildAnimation> enemyChildAnimationApplied = new Dictionary<long, AppliedChildAnimation>();
-            internal readonly Dictionary<long, uint> enemyChildAnimationAppliedSeq = new Dictionary<long, uint>();
-            internal readonly Dictionary<long, float> enemyChildAnimationNudgeAt = new Dictionary<long, float>();
-            internal readonly Dictionary<int, PendingChildAnimation> enemyChildAnimationPending = new Dictionary<int, PendingChildAnimation>();
-            internal readonly List<EnemyChildAnimationWire.Record> enemyChildAnimationBatch = new List<EnemyChildAnimationWire.Record>();
-            internal readonly EnemyChildAnimationWire.Record enemyChildAnimationScratch = new EnemyChildAnimationWire.Record();
-            internal readonly List<int> enemyChildAnimationScratchIds = new List<int>();
-            internal readonly List<long> enemyChildAnimationScratchKeys = new List<long>();
-            internal float enemyChildAnimationLastSample;
-            internal float enemyChildAnimationLogTimer;
-            internal int enemyChildAnimationQueued;
-            internal long childAnimationPendingOverflow;
-            internal long childAnimationLogLines;
+            if (state.enemyChildAnimationQueued >= EnemyChildAnimationWire.MaxRecords)
+                FlushEnemyChildAnimationBatch(wire, state);
+            state.Engine.QueueEnemyChildAnimationRecord(id, view);
         }
 
-        private readonly EnemyChildAnimationState childAnimationState = new EnemyChildAnimationState();
-        private long childAnimationSent, childAnimationReceived, childAnimationDrops, childAnimationStale;
-        private long childAnimationInvalid, childAnimationMissing, childAnimationApplied;
-        private long childAnimationClipResolved, childAnimationClipUnresolved, childAnimationAnimatorEnabled;
-
-        // 主机：与 0x10 同节拍，对 alive 里每个注册实体发一条 eyes 记录。
-        private void BroadcastEnemyChildAnimation(Dictionary<int, EnemyState> alive)
+        internal static void FlushEnemyChildAnimationBatch(EtgMultiplayerPlugin.EnemyChildWirePort wire,
+            EtgMultiplayerPlugin.EnemyChildAnimationState state)
         {
-            childAnimationState.enemyChildAnimationLogTimer += Time.unscaledDeltaTime;
-            if (childAnimationState.enemyChildAnimationLogTimer >= EnemyChildAnimationLogSeconds)
-            {
-                childAnimationState.enemyChildAnimationLogTimer = 0f;
-                LogEnemyChildAnimation();
-            }
-            if (!sessionStarted || alive == null || alive.Count == 0) return;
-            if (Time.unscaledTime - childAnimationState.enemyChildAnimationLastSample
-                < EnemyChildAnimationSampleInterval) return;
-            childAnimationState.enemyChildAnimationLastSample = Time.unscaledTime;
-            childAnimationState.enemyChildAnimationQueued = 0;
-            foreach (KeyValuePair<int, EnemyState> entry in alive)
-            {
-                EnemyState state = entry.Value;
-                if (state == null || state.actor == null) continue;
-                if (!EnemyChildAnimationWire.IsRegisteredGuid(state.guid)) continue;
-                if (state.floor != hostFloorCounter) continue;
-                ChildAnimationView view;
-                if (!childAnimationState.Engine.BindEnemyChildAnimationView(entry.Key, state.actor, out view, ref childAnimationMissing)) continue;
-                if (childAnimationState.enemyChildAnimationQueued >= EnemyChildAnimationWire.MaxRecords)
-                    FlushEnemyChildAnimationBatch();
-                childAnimationState.Engine.QueueEnemyChildAnimationRecord((ushort)entry.Key, view);
-            }
-            FlushEnemyChildAnimationBatch();
-        }
-
-        private void FlushEnemyChildAnimationBatch()
-        {
-            int queued = childAnimationState.enemyChildAnimationQueued;
-            childAnimationState.enemyChildAnimationQueued = 0;
+            int queued = state.enemyChildAnimationQueued;
+            state.enemyChildAnimationQueued = 0;
             int start = 0;
             while (start < queued)
             {
                 int count = Math.Min(EnemyChildAnimationWire.MaxRecords, queued - start);
-                byte[] packet = EnemyChildAnimationWire.Build(ProtocolRevision,
-                    childAnimationState.enemyChildAnimationBatch, start, count);
+                byte[] packet = EnemyChildAnimationWire.Build(WireProtocol.Revision,
+                    state.enemyChildAnimationBatch, start, count);
                 if (packet == null) break;
-                if (!BroadcastWorldPacket(packet)) break;   // 会话未开：不留账，下一拍重来
+                if (!wire.Send(packet)) break;   // 会话未开：不留账，下一拍重来
                 for (int i = 0; i < count; i++)
-                    childAnimationState.Engine.CommitEnemyChildAnimationHost(childAnimationState.enemyChildAnimationBatch[start + i]);
-                childAnimationSent += count;
+                    state.Engine.CommitEnemyChildAnimationHost(state.enemyChildAnimationBatch[start + i]);
+                wire.AnimationSent(count);
                 start += count;
             }
         }
 
         // 客机：Validate 后逐条应用（seq 逐实体拒乱序；复制体未到先挂 pending，TTL 6s）。
-        private void HandleEnemyChildAnimation(byte[] data)
+        internal static void HandleEnemyChildAnimation(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildAnimationState state, byte[] data)
         {
-            if (!IsClient) return;
-            if (!EnemyChildAnimationWire.Validate(data, ProtocolRevision))
+            if (!EnemyChildAnimationWire.Validate(data, WireProtocol.Revision))
             {
-                childAnimationInvalid++;
+                host.childAnimationInvalid++;
                 return;
             }
             int count = data[EnemyChildAnimationWire.CountOffset];
             for (int i = 0; i < count; i++)
             {
-                EnemyChildAnimationWire.Record record = childAnimationState.enemyChildAnimationScratch;
+                EnemyChildAnimationWire.Record record = state.enemyChildAnimationScratch;
                 if (!EnemyChildAnimationWire.ReadRecord(data, i, record))
                 {
-                    childAnimationInvalid++;
+                    host.childAnimationInvalid++;
                     continue;
                 }
-                childAnimationReceived++;
+                host.childAnimationReceived++;
                 long key = ((long)record.id << 32) | record.slot;
                 uint lastApplied;
-                if (childAnimationState.enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
-                    && !IsEnemySampleNewer(record.seq, lastApplied))
+                if (state.enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
+                    && !EtgMultiplayerPlugin.ChildAnimationSampleNewer(record.seq, lastApplied))
                 {
-                    childAnimationStale++;
+                    host.childAnimationStale++;
                     continue;
                 }
-                EnemyState state;
-                if (!enemyStates.TryGetValue(record.id, out state)
-                    || state == null || state.actor == null)
+                AIActor actor = host.ChildPoseEnemyActor(record.id);
+                if (actor == null)
                 {
-                    childAnimationState.Engine.StorePendingEnemyChildAnimation(record);
+                    state.Engine.StorePendingEnemyChildAnimation(record);
                     continue;
                 }
-                ApplyEnemyChildAnimationRecord(record.id, state.actor, record, key);
+                ApplyEnemyChildAnimationRecord(host, state, record.id, actor, record, key);
             }
         }
 
         // HandleEnemySpawn 的同一节点：复制体到达后先补应用挂起的子相位，再清 pending。
-        private void ApplyPendingEnemyChildAnimation(int id, AIActor actor)
+        internal static void ApplyPendingEnemyChildAnimation(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildAnimationState state, int id, AIActor actor)
         {
-            if (hosting || actor == null) return;
             PendingChildAnimation pending;
-            if (!childAnimationState.enemyChildAnimationPending.TryGetValue(id, out pending) || pending == null) return;
-            childAnimationState.enemyChildAnimationPending.Remove(id);
-            if (Time.unscaledTime > pending.expiresAt) { childAnimationDrops++; return; }
+            if (!state.enemyChildAnimationPending.TryGetValue(id, out pending) || pending == null) return;
+            state.enemyChildAnimationPending.Remove(id);
+            if (Time.unscaledTime > pending.expiresAt) { host.childAnimationDrops++; return; }
             long key = ((long)pending.record.id << 32) | pending.record.slot;
             uint lastApplied;
-            if (childAnimationState.enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
-                && !IsEnemySampleNewer(pending.record.seq, lastApplied))
+            if (state.enemyChildAnimationAppliedSeq.TryGetValue(key, out lastApplied)
+                && !EtgMultiplayerPlugin.ChildAnimationSampleNewer(pending.record.seq, lastApplied))
             {
-                childAnimationStale++;
+                host.childAnimationStale++;
                 return;
             }
-            ApplyEnemyChildAnimationRecord(id, actor, pending.record, key);
+            ApplyEnemyChildAnimationRecord(host, state, id, actor, pending.record, key);
         }
 
-        private void ApplyEnemyChildAnimationRecord(int id, AIActor actor,
+        private static void ApplyEnemyChildAnimationRecord(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildAnimationState state,
+            int id, AIActor actor,
             EnemyChildAnimationWire.Record record, long key)
         {
             ChildAnimationView view;
-            if (!childAnimationState.Engine.BindEnemyChildAnimationView(id, actor, out view, ref childAnimationMissing))
+            if (!state.Engine.BindEnemyChildAnimationView(id, actor, out view, ref host.childAnimationMissing))
             {
-                childAnimationMissing++;
+                host.childAnimationMissing++;
                 return;
             }
-            bool clipResolved = childAnimationState.Engine.ApplyEnemyChildAnimation(view, record, ref childAnimationClipResolved,
-                ref childAnimationClipUnresolved, ref childAnimationAnimatorEnabled);
-            childAnimationState.enemyChildAnimationAppliedSeq[key] = record.seq;
-            AppliedChildAnimation applied = new AppliedChildAnimation();
+            bool clipResolved = state.Engine.ApplyEnemyChildAnimation(view, record, ref host.childAnimationClipResolved,
+                ref host.childAnimationClipUnresolved, ref host.childAnimationAnimatorEnabled);
+            state.enemyChildAnimationAppliedSeq[key] = record.seq;
+            EtgMultiplayerPlugin.AppliedChildAnimation applied = new EtgMultiplayerPlugin.AppliedChildAnimation();
             applied.id = record.id;
             applied.slot = record.slot;
             applied.flags = record.flags;
@@ -202,277 +144,74 @@ namespace EtgMultiplayer
             applied.seq = record.seq;
             applied.wall = Time.unscaledTime;
             applied.clipResolved = clipResolved;
-            childAnimationState.enemyChildAnimationApplied[key] = applied;
-            childAnimationApplied++;
+            state.enemyChildAnimationApplied[key] = applied;
+            host.childAnimationApplied++;
         }
 
         // 实体退场/复用后视图与已应用表就没有意义了：只在表显著大于当前敌人数时扫一次。
-        private void PruneEnemyChildAnimationViews()
+        internal static void PruneEnemyChildAnimationViews(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildAnimationState state)
         {
-            if (childAnimationState.enemyChildAnimationViews.Count > enemyStates.Count + 16)
+            if (state.enemyChildAnimationViews.Count > host.ChildPoseEnemyCount + 16)
             {
-                childAnimationState.enemyChildAnimationScratchIds.Clear();
-                foreach (KeyValuePair<int, ChildAnimationView> kv in childAnimationState.enemyChildAnimationViews)
-                    if (!enemyStates.ContainsKey(kv.Key))
-                        childAnimationState.enemyChildAnimationScratchIds.Add(kv.Key);
-                for (int i = 0; i < childAnimationState.enemyChildAnimationScratchIds.Count; i++)
-                    childAnimationState.enemyChildAnimationViews.Remove(childAnimationState.enemyChildAnimationScratchIds[i]);
-                childAnimationState.enemyChildAnimationScratchIds.Clear();
+                state.enemyChildAnimationScratchIds.Clear();
+                foreach (KeyValuePair<int, ChildAnimationView> kv in state.enemyChildAnimationViews)
+                    if (!host.HasChildPoseEnemy(kv.Key))
+                        state.enemyChildAnimationScratchIds.Add(kv.Key);
+                for (int i = 0; i < state.enemyChildAnimationScratchIds.Count; i++)
+                    state.enemyChildAnimationViews.Remove(state.enemyChildAnimationScratchIds[i]);
+                state.enemyChildAnimationScratchIds.Clear();
             }
-            if (childAnimationState.enemyChildAnimationApplied.Count > enemyStates.Count * 2 + 16)
+            if (state.enemyChildAnimationApplied.Count > host.ChildPoseEnemyCount * 2 + 16)
             {
-                childAnimationState.enemyChildAnimationScratchKeys.Clear();
-                foreach (KeyValuePair<long, AppliedChildAnimation> kv
-                    in childAnimationState.enemyChildAnimationApplied)
+                state.enemyChildAnimationScratchKeys.Clear();
+                foreach (KeyValuePair<long, EtgMultiplayerPlugin.AppliedChildAnimation> kv
+                    in state.enemyChildAnimationApplied)
                 {
                     int id = (int)(kv.Key >> 32);
-                    if (!enemyStates.ContainsKey(id))
-                        childAnimationState.enemyChildAnimationScratchKeys.Add(kv.Key);
+                    if (!host.HasChildPoseEnemy(id))
+                        state.enemyChildAnimationScratchKeys.Add(kv.Key);
                 }
-                for (int i = 0; i < childAnimationState.enemyChildAnimationScratchKeys.Count; i++)
-                    childAnimationState.enemyChildAnimationApplied.Remove(childAnimationState.enemyChildAnimationScratchKeys[i]);
-                childAnimationState.enemyChildAnimationScratchKeys.Clear();
+                for (int i = 0; i < state.enemyChildAnimationScratchKeys.Count; i++)
+                    state.enemyChildAnimationApplied.Remove(state.enemyChildAnimationScratchKeys[i]);
+                state.enemyChildAnimationScratchKeys.Clear();
             }
-            if (childAnimationState.enemyChildAnimationPending.Count > 0)
+            if (state.enemyChildAnimationPending.Count > 0)
             {
-                childAnimationState.enemyChildAnimationScratchIds.Clear();
+                state.enemyChildAnimationScratchIds.Clear();
                 foreach (KeyValuePair<int, PendingChildAnimation> kv
-                    in childAnimationState.enemyChildAnimationPending)
+                    in state.enemyChildAnimationPending)
                     if (Time.unscaledTime > kv.Value.expiresAt)
-                        childAnimationState.enemyChildAnimationScratchIds.Add(kv.Key);
-                for (int i = 0; i < childAnimationState.enemyChildAnimationScratchIds.Count; i++)
+                        state.enemyChildAnimationScratchIds.Add(kv.Key);
+                for (int i = 0; i < state.enemyChildAnimationScratchIds.Count; i++)
                 {
-                    childAnimationState.enemyChildAnimationPending.Remove(childAnimationState.enemyChildAnimationScratchIds[i]);
-                    childAnimationDrops++;
+                    state.enemyChildAnimationPending.Remove(state.enemyChildAnimationScratchIds[i]);
+                    host.childAnimationDrops++;
                 }
-                childAnimationState.enemyChildAnimationScratchIds.Clear();
+                state.enemyChildAnimationScratchIds.Clear();
             }
         }
 
-
-        // TickEnemySync(hosting) 的同一节点：按 10 Hz 节拍采样并分片广播。
-        private void TickEnemyChildAnimation()
+        internal static void SamplePose(EtgMultiplayerPlugin.EnemyChildWirePort wire,
+            EtgMultiplayerPlugin.EnemyChildPoseState state, ushort id, EtgMultiplayerPlugin.ChildPoseView view)
         {
-            if (!hosting || !sessionStarted || enemyStates.Count == 0)
-            {
-                PruneEnemyChildAnimationViews();
-                return;
-            }
-            if (Time.unscaledTime - childAnimationState.enemyChildAnimationLastSample
-                < EnemyChildAnimationSampleInterval)
-            {
-                PruneEnemyChildAnimationViews();
-                return;
-            }
-            BroadcastEnemyChildAnimation(enemyStates);
-            PruneEnemyChildAnimationViews();
+            QueueEnemyChildPoseRecord(wire, state, id, EnemyChildPoseWire.VfxPath, view);
+            if (view.sparkDoer != null)
+                QueueEnemyChildPoseRecord(wire, state, id, EnemyChildPoseWire.SparkPath, view);
         }
 
-        // TickEnemySync(client) 的同一节点：让 pending 读数按寿命过期。
-        private void TickPendingEnemyChildAnimation(float dt)
+        private static EnemyChildPoseWire.Record GetEnemyChildPoseRecord(EtgMultiplayerPlugin.EnemyChildPoseState state, int index)
         {
-            if (!IsClient) return;
-            PruneEnemyChildAnimationViews();
+            while (state.enemyChildPoseBatch.Count <= index) state.enemyChildPoseBatch.Add(new EnemyChildPoseWire.Record());
+            return state.enemyChildPoseBatch[index];
         }
 
-        private void LogEnemyChildAnimation()
+        private static void QueueEnemyChildPoseRecord(EtgMultiplayerPlugin.EnemyChildWirePort wire,
+            EtgMultiplayerPlugin.EnemyChildPoseState state,
+            ushort id, string childName, EtgMultiplayerPlugin.ChildPoseView view)
         {
-            if (childAnimationState.childAnimationLogLines >= EnemyChildAnimationLogCap) return;
-            childAnimationState.childAnimationLogLines++;
-            LogBoth("ENEMY-CHILD-ANIM sent=" + childAnimationSent
-                + " rx=" + childAnimationReceived
-                + " applied=" + childAnimationApplied
-                + " invalid=" + childAnimationInvalid
-                + " stale=" + childAnimationStale
-                + " drops=" + childAnimationDrops
-                + " pendingOverflow=" + childAnimationState.childAnimationPendingOverflow
-                + " missing=" + childAnimationMissing
-                + " clipResolved=" + childAnimationClipResolved
-                + " clipUnresolved=" + childAnimationClipUnresolved
-                + " animatorEnabled=" + childAnimationAnimatorEnabled);
-        }
-
-        private void ResetEnemyChildAnimationState()
-        {
-            childAnimationState.Engine.ResetEnemyChildAnimationState();
-        }
-
-        internal static bool ChildAnimationSampleNewer(uint incoming, uint previous)
-        {
-            return IsEnemySampleNewer(incoming, previous);
-        }
-
-        internal static bool ChildAnimationLoopValid(tk2dSpriteAnimationClip clip)
-        {
-            return IsReplicaLoopSectionStartValid(clip);
-        }
-
-        private const float EnemyChildPoseSampleInterval = 0.1f;
-        private const int EnemyChildPoseFrameDriftMax = 2;
-        private const float EnemyChildPoseNudgeSeconds = 0.2f;
-        private const int EnemyChildPoseMaxViews = 512;
-        private const float EnemyChildPoseLogSeconds = 10f;
-        private const int EnemyChildPoseLogCap = 24;
-
-        private sealed class ChildPoseView
-        {
-            public AIActor actor;
-            public Transform vfx;
-            public Transform spark;
-            public tk2dSpriteAnimator vfxAnimator;
-            public tk2dBaseSprite vfxSprite;
-            public MonoBehaviour sparkDoer;
-            public uint vfxSeq;
-            public uint sparkSeq;
-        }
-
-        // 客机最后应用值：driver 通过反射读 `enemyChildPoseApplied` 作为 C2 的"新通道应用"证据。
-        public sealed class AppliedChildPose
-        {
-            public ushort id;
-            public uint childHash;
-            public uint clipHash;
-            public ushort frame;
-            public short x;
-            public short y;
-            public byte flags;
-            public uint seq;
-            public float wall;
-            public bool clipResolved;
-        }
-
-        private sealed class EnemyChildPoseState
-        {
-            internal readonly Dictionary<int, ChildPoseView> enemyChildPoseViews = new Dictionary<int, ChildPoseView>();
-            internal readonly Dictionary<long, AppliedChildPose> enemyChildPoseApplied = new Dictionary<long, AppliedChildPose>();
-            internal readonly Dictionary<long, uint> enemyChildPoseAppliedSeq = new Dictionary<long, uint>();
-            internal readonly Dictionary<long, float> enemyChildPoseNudgeAt = new Dictionary<long, float>();
-            internal readonly List<EnemyChildPoseWire.Record> enemyChildPoseBatch = new List<EnemyChildPoseWire.Record>();
-            internal readonly EnemyChildPoseWire.Record enemyChildPoseScratch = new EnemyChildPoseWire.Record();
-            internal readonly List<int> enemyChildPoseScratchIds = new List<int>();
-            internal readonly List<long> enemyChildPoseScratchKeys = new List<long>();
-            internal float enemyChildPoseLastSample;
-            internal float enemyChildPoseLogAt;
-            internal int enemyChildPoseQueued;
-            internal long childPoseLogLines;
-        }
-
-        private readonly EnemyChildPoseState childPoseState = new EnemyChildPoseState();
-        private long childPoseSent, childPoseReceived, childPoseDrops, childPoseStale;
-        private long childPoseInvalid, childPoseMissing, childPoseApplied;
-        private long childClipResolved, childClipUnresolved, childAnimatorEnabled, childSparkToggles;
-
-        private static Transform FindEnemyChildPoseChild(Transform root, string path)
-        {
-            if (root == null || String.IsNullOrEmpty(path)) return null;
-            Transform direct = null;
-            try { direct = root.Find(path); } catch (Exception) { direct = null; }
-            if (direct != null) return direct;
-            try
-            {
-                Transform[] all = root.GetComponentsInChildren<Transform>(true);
-                for (int i = 0; i < all.Length; i++)
-                {
-                    if (all[i] == null) continue;
-                    if (!String.Equals(all[i].name, path, StringComparison.Ordinal)) continue;
-                    return all[i];
-                }
-            }
-            catch (Exception) { }
-            return null;
-        }
-
-        private MonoBehaviour FindSimpleSparksDoer(Transform child)
-        {
-            if (child == null) return null;
-            try { return child.GetComponent("SimpleSparksDoer") as MonoBehaviour; }
-            catch (Exception) { return null; }
-        }
-
-        // 解析/缓存 vfx（tk2dSpriteAnimator + tk2dBaseSprite）与 spark（SimpleSparksDoer）。
-        // vfx 必需；spark 缺失时只少一路采样，不臆造挂点、不退化成根动画器。
-        private bool BindEnemyChildPoseView(int id, AIActor actor, out ChildPoseView view)
-        {
-            view = null;
-            if (actor == null) return false;
-            ChildPoseView cached;
-            if (childPoseState.enemyChildPoseViews.TryGetValue(id, out cached) && cached != null
-                && ReferenceEquals(cached.actor, actor) && cached.vfx != null && cached.vfxAnimator != null)
-            {
-                view = cached;
-                return true;
-            }
-            ChildPoseView fresh = new ChildPoseView();
-            fresh.actor = actor;
-            fresh.vfx = FindEnemyChildPoseChild(actor.transform, EnemyChildPoseWire.VfxPath);
-            fresh.spark = FindEnemyChildPoseChild(actor.transform, EnemyChildPoseWire.SparkPath);
-            if (fresh.vfx != null)
-            {
-                try { fresh.vfxAnimator = fresh.vfx.GetComponent<tk2dSpriteAnimator>(); }
-                catch (Exception) { fresh.vfxAnimator = null; }
-                if (fresh.vfxAnimator == null)
-                {
-                    try
-                    {
-                        AIAnimator ai = fresh.vfx.GetComponent<AIAnimator>();
-                        if (ai != null) fresh.vfxAnimator = ai.spriteAnimator;
-                    }
-                    catch (Exception) { fresh.vfxAnimator = null; }
-                }
-                try { fresh.vfxSprite = fresh.vfx.GetComponent<tk2dBaseSprite>(); }
-                catch (Exception) { fresh.vfxSprite = null; }
-                if (fresh.vfxSprite == null && fresh.vfxAnimator != null) fresh.vfxSprite = fresh.vfxAnimator.sprite;
-            }
-            fresh.sparkDoer = FindSimpleSparksDoer(fresh.spark);
-            if (fresh.vfx == null || fresh.vfxAnimator == null)
-            {
-                childPoseMissing++;
-                return false;
-            }
-            if (childPoseState.enemyChildPoseViews.Count < EnemyChildPoseMaxViews) childPoseState.enemyChildPoseViews[id] = fresh;
-            view = fresh;
-            return true;
-        }
-
-        private EnemyChildPoseWire.Record GetEnemyChildPoseRecord(int index)
-        {
-            while (childPoseState.enemyChildPoseBatch.Count <= index) childPoseState.enemyChildPoseBatch.Add(new EnemyChildPoseWire.Record());
-            return childPoseState.enemyChildPoseBatch[index];
-        }
-
-        // 主机：与 0x10 同节拍，对 alive 里每个注册实体发 vfx + spark 两条记录。
-        private void BroadcastEnemyChildPose(List<KeyValuePair<int, EnemyState>> alive)
-        {
-            // 计时用墙钟差而不是累加每帧 delta：本方法每 0.1 s 才被调一次（下面是采样节流），
-            // 累加 delta 只按调用次数累计 ≈0.016 s/次 ⇒ 10 s 的门要 600 次调用（真正 60 s），
-            // 短窗口里这行汇总从来没打出来过（#194 之前所有 0x1xx 窗口都没有该行）。
-            if (Time.unscaledTime >= childPoseState.enemyChildPoseLogAt)
-            {
-                childPoseState.enemyChildPoseLogAt = Time.unscaledTime + EnemyChildPoseLogSeconds;
-                LogEnemyChildPose();
-            }
-            if (!sessionStarted || alive == null || alive.Count == 0) return;
-            if (Time.unscaledTime - childPoseState.enemyChildPoseLastSample < EnemyChildPoseSampleInterval) return;
-            childPoseState.enemyChildPoseLastSample = Time.unscaledTime;
-            childPoseState.enemyChildPoseQueued = 0;
-            for (int i = 0; i < alive.Count; i++)
-            {
-                EnemyState state = alive[i].Value;
-                if (state == null || state.actor == null) continue;
-                if (!EnemyChildPoseWire.IsRegisteredGuid(state.guid)) continue;
-                if (state.floor != hostFloorCounter) continue;
-                ChildPoseView view;
-                if (!BindEnemyChildPoseView(alive[i].Key, state.actor, out view)) continue;
-                QueueEnemyChildPoseRecord((ushort)alive[i].Key, EnemyChildPoseWire.VfxPath, view);
-                if (view.sparkDoer != null) QueueEnemyChildPoseRecord((ushort)alive[i].Key, EnemyChildPoseWire.SparkPath, view);
-            }
-            FlushEnemyChildPoseBatch();
-        }
-
-        private void QueueEnemyChildPoseRecord(ushort id, string childName, ChildPoseView view)
-        {
-            if (childPoseState.enemyChildPoseQueued >= EnemyChildPoseWire.MaxRecords) FlushEnemyChildPoseBatch();
-            EnemyChildPoseWire.Record record = GetEnemyChildPoseRecord(childPoseState.enemyChildPoseQueued);
+            if (state.enemyChildPoseQueued >= EnemyChildPoseWire.MaxRecords) FlushEnemyChildPoseBatch(wire, state);
+            EnemyChildPoseWire.Record record = GetEnemyChildPoseRecord(state, state.enemyChildPoseQueued);
             record.id = id;
             record.childHash = EnemyChildPoseWire.HashText(childName);
             record.flags = 0;
@@ -481,7 +220,7 @@ namespace EtgMultiplayer
                 Transform child = view.vfx;
                 tk2dSpriteAnimator animator = view.vfxAnimator;
                 tk2dSpriteAnimationClip clip = animator == null ? null : animator.CurrentClip;
-                bool clipPresent = IsReplicaLoopSectionStartValid(clip) && clip.name != null;
+                bool clipPresent = EtgMultiplayerPlugin.ChildAnimationLoopValid(clip) && clip.name != null;
                 int frame = 0;
                 if (clipPresent) frame = Mathf.Clamp(animator.CurrentFrame, 0, clip.frames.Length - 1);
                 bool visible = false;
@@ -517,7 +256,7 @@ namespace EtgMultiplayer
                 else { record.x = 0; record.y = 0; }
                 record.seq = view.sparkSeq + 1u;
             }
-            childPoseState.enemyChildPoseQueued++;
+            state.enemyChildPoseQueued++;
         }
 
         private static void FillEnemyChildPoseTransform(EnemyChildPoseWire.Record record, Transform child)
@@ -527,73 +266,74 @@ namespace EtgMultiplayer
             record.y = EnemyChildPoseWire.QuantizePosition(localPosition.y);
         }
 
-        private void FlushEnemyChildPoseBatch()
+        internal static void FlushEnemyChildPoseBatch(EtgMultiplayerPlugin.EnemyChildWirePort wire,
+            EtgMultiplayerPlugin.EnemyChildPoseState state)
         {
-            int queued = childPoseState.enemyChildPoseQueued;
-            childPoseState.enemyChildPoseQueued = 0;
+            int queued = state.enemyChildPoseQueued;
+            state.enemyChildPoseQueued = 0;
             int start = 0;
             while (start < queued)
             {
                 int count = Math.Min(EnemyChildPoseWire.MaxRecords, queued - start);
-                byte[] packet = EnemyChildPoseWire.Build(ProtocolRevision, childPoseState.enemyChildPoseBatch, start, count);
+                byte[] packet = EnemyChildPoseWire.Build(WireProtocol.Revision, state.enemyChildPoseBatch, start, count);
                 if (packet == null) break;
-                if (!BroadcastWorldPacket(packet)) break;   // 会话未开：不留账，下一拍重来
-                for (int i = 0; i < count; i++) CommitEnemyChildPoseHost(childPoseState.enemyChildPoseBatch[start + i]);
-                childPoseSent += count;
+                if (!wire.Send(packet)) break;   // 会话未开：不留账，下一拍重来
+                for (int i = 0; i < count; i++) CommitEnemyChildPoseHost(state, state.enemyChildPoseBatch[start + i]);
+                wire.PoseSent(count);
                 start += count;
             }
         }
 
-        private void CommitEnemyChildPoseHost(EnemyChildPoseWire.Record record)
+        private static void CommitEnemyChildPoseHost(EtgMultiplayerPlugin.EnemyChildPoseState state, EnemyChildPoseWire.Record record)
         {
-            ChildPoseView view;
-            if (!childPoseState.enemyChildPoseViews.TryGetValue(record.id, out view) || view == null) return;
+            EtgMultiplayerPlugin.ChildPoseView view;
+            if (!state.enemyChildPoseViews.TryGetValue(record.id, out view) || view == null) return;
             if (record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath)) view.vfxSeq = record.seq;
             else view.sparkSeq = record.seq;
         }
 
         // 客机：Validate 后逐条应用（seq 逐实体逐轨道拒乱序；复制体未到就丢弃，下一拍重发补回）。
-        private void HandleEnemyChildPose(byte[] data)
+        internal static void HandleEnemyChildPose(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildPoseState state, byte[] data)
         {
-            if (!IsClient) return;
-            if (!EnemyChildPoseWire.Validate(data, ProtocolRevision))
+            if (!EnemyChildPoseWire.Validate(data, WireProtocol.Revision))
             {
-                childPoseInvalid++;
+                host.childPoseInvalid++;
                 return;
             }
             int count = data[EnemyChildPoseWire.CountOffset];
             for (int i = 0; i < count; i++)
             {
-                EnemyChildPoseWire.Record record = childPoseState.enemyChildPoseScratch;
+                EnemyChildPoseWire.Record record = state.enemyChildPoseScratch;
                 if (!EnemyChildPoseWire.ReadRecord(data, i, record))
                 {
-                    childPoseInvalid++;
+                    host.childPoseInvalid++;
                     continue;
                 }
-                childPoseReceived++;
+                host.childPoseReceived++;
                 long key = ((long)record.id << 32) | record.childHash;
                 uint lastApplied;
-                if (childPoseState.enemyChildPoseAppliedSeq.TryGetValue(key, out lastApplied)
-                    && !IsEnemySampleNewer(record.seq, lastApplied))
+                if (state.enemyChildPoseAppliedSeq.TryGetValue(key, out lastApplied)
+                    && !EtgMultiplayerPlugin.ChildAnimationSampleNewer(record.seq, lastApplied))
                 {
-                    childPoseStale++;
+                    host.childPoseStale++;
                     continue;
                 }
-                EnemyState state;
-                if (!enemyStates.TryGetValue(record.id, out state) || state == null || state.actor == null)
+                AIActor actor = host.ChildPoseEnemyActor(record.id);
+                if (actor == null)
                 {
-                    childPoseDrops++;
+                    host.childPoseDrops++;
                     continue;
                 }
-                ChildPoseView view;
-                if (!BindEnemyChildPoseView(record.id, state.actor, out view))
+                EtgMultiplayerPlugin.ChildPoseView view;
+                if (!host.BindEnemyChildPoseView(record.id, actor, out view))
                 {
-                    childPoseMissing++;
+                    host.childPoseMissing++;
                     continue;
                 }
-                bool clipResolved = ApplyEnemyChildPose(view, record);
-                childPoseState.enemyChildPoseAppliedSeq[key] = record.seq;
-                AppliedChildPose applied = new AppliedChildPose();
+                bool clipResolved = ApplyEnemyChildPose(host, state, view, record);
+                state.enemyChildPoseAppliedSeq[key] = record.seq;
+                EtgMultiplayerPlugin.AppliedChildPose applied = new EtgMultiplayerPlugin.AppliedChildPose();
                 applied.id = record.id;
                 applied.childHash = record.childHash;
                 applied.clipHash = record.clipHash;
@@ -605,12 +345,14 @@ namespace EtgMultiplayer
                 applied.seq = record.seq;
                 applied.wall = Time.unscaledTime;
                 applied.clipResolved = clipResolved;
-                childPoseState.enemyChildPoseApplied[key] = applied;
-                childPoseApplied++;
+                state.enemyChildPoseApplied[key] = applied;
+                host.childPoseApplied++;
             }
         }
 
-        private bool ApplyEnemyChildPose(ChildPoseView view, EnemyChildPoseWire.Record record)
+        private static bool ApplyEnemyChildPose(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildPoseState state,
+            EtgMultiplayerPlugin.ChildPoseView view, EnemyChildPoseWire.Record record)
         {
             bool clipResolved = false;
             if (record.childHash == EnemyChildPoseWire.HashText(EnemyChildPoseWire.VfxPath))
@@ -629,7 +371,7 @@ namespace EtgMultiplayer
                     {
                         animator.enabled = enabled;
                         enableChanged = true;
-                        if (enabled) childAnimatorEnabled++;
+                        if (enabled) host.childAnimatorEnabled++;
                     }
                     catch (Exception) { }
                 }
@@ -637,11 +379,11 @@ namespace EtgMultiplayer
                 {
                     if (!playable)
                     {
-                        childClipUnresolved++;
+                        host.childClipUnresolved++;
                     }
                     else
                     {
-                        childClipResolved++;
+                        host.childClipResolved++;
                         clipResolved = true;
                         int frame = Mathf.Clamp((int)record.frame, 0, clip.frames.Length - 1);
                         try
@@ -668,9 +410,7 @@ namespace EtgMultiplayer
                                 int currentFrame = EnemyChildPlayback.ReadFrame(animator);
                                 bool waking = visible && renderer != null && !renderer.enabled;
                                 // Parent visibility can keep a wire-visible vfx hidden across many samples.
-                                EnemyState state;
-                                if (waking && enemyStates.TryGetValue(record.id, out state) && state.actor == view.actor)
-                                    waking = state.visible;
+                                if (waking) waking = host.ChildPoseParentVisible(record.id, view.actor);
                                 bool stopped = enabled && visible && !animator.Playing;
                                 bool resuming = EnemyChildAnimation.ShouldResumeShortChildLoop(animator, clip, enabled && visible);
                                 bool shortCorrection = EnemyChildAnimation.ShouldCorrectShortChildLoop(currentFrame, frame, clip,
@@ -681,10 +421,10 @@ namespace EtgMultiplayer
                                     long key = ((long)record.id << 32) | record.childHash;
                                     float lastNudge;
                                     if (enableChanged || (shortCorrection && (waking || resuming))
-                                        || !childPoseState.enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
+                                        || !state.enemyChildPoseNudgeAt.TryGetValue(key, out lastNudge)
                                         || Time.unscaledTime - lastNudge >= EnemyChildPoseNudgeSeconds)
                                     {
-                                        childPoseState.enemyChildPoseNudgeAt[key] = Time.unscaledTime;
+                                        state.enemyChildPoseNudgeAt[key] = Time.unscaledTime;
                                         if (shortCorrection)
                                         {
                                             if (stopped) animator.Play(clip, 0f, fpsKnown ? record.clipFps : 0f, true);
@@ -700,10 +440,10 @@ namespace EtgMultiplayer
                             }
                             if (EnemyChildAnimation.ShouldResumeShortChildLoop(animator, clip, enabled && visible)) animator.Resume();
                         }
-                        catch (Exception) { childClipUnresolved++; }
+                        catch (Exception) { host.childClipUnresolved++; }
                     }
                 }
-                if (renderer != null) ApplyEnemyChildVisibility(record.id, view.actor, renderer, visible);
+                if (renderer != null) host.SetChildPoseVisibility(record.id, view.actor, renderer, visible);
                 ApplyEnemyChildPoseTransform(view.vfx, record);
             }
             else
@@ -717,7 +457,7 @@ namespace EtgMultiplayer
                         if (doer.enabled != enabled)
                         {
                             doer.enabled = enabled;
-                            childSparkToggles++;
+                            host.childSparkToggles++;
                         }
                     }
                     catch (Exception) { }
@@ -748,69 +488,40 @@ namespace EtgMultiplayer
             child.localPosition = localPosition;
         }
 
-        // 客机：每帧推进一次（汇总行挂在这里而不是收包处 —— 记录是"变化即发"，一具敌人
-        // 安静下来就没有新包，收包处的门会一直不打）。
-        private void TickEnemyChildPoseClient()
-        {
-            if (!IsClient) return;
-            if (Time.unscaledTime >= childPoseState.enemyChildPoseLogAt)
-            {
-                childPoseState.enemyChildPoseLogAt = Time.unscaledTime + EnemyChildPoseLogSeconds;
-                LogEnemyChildPose();
-            }
-            PruneEnemyChildPoseViews();
-        }
-
         // 实体退场/复用后视图与已应用表就没有意义了：只在表显著大于当前敌人数时扫一次。
-        private void PruneEnemyChildPoseViews()
+        internal static void PruneEnemyChildPoseViews(EtgMultiplayerPlugin host,
+            EtgMultiplayerPlugin.EnemyChildPoseState state)
         {
-            if (childPoseState.enemyChildPoseViews.Count > enemyStates.Count + 16)
+            if (state.enemyChildPoseViews.Count > host.ChildPoseEnemyCount + 16)
             {
-                childPoseState.enemyChildPoseScratchIds.Clear();
-                foreach (KeyValuePair<int, ChildPoseView> kv in childPoseState.enemyChildPoseViews)
-                    if (!enemyStates.ContainsKey(kv.Key)) childPoseState.enemyChildPoseScratchIds.Add(kv.Key);
-                for (int i = 0; i < childPoseState.enemyChildPoseScratchIds.Count; i++)
-                    childPoseState.enemyChildPoseViews.Remove(childPoseState.enemyChildPoseScratchIds[i]);
-                childPoseState.enemyChildPoseScratchIds.Clear();
+                state.enemyChildPoseScratchIds.Clear();
+                foreach (KeyValuePair<int, EtgMultiplayerPlugin.ChildPoseView> kv in state.enemyChildPoseViews)
+                    if (!host.HasChildPoseEnemy(kv.Key)) state.enemyChildPoseScratchIds.Add(kv.Key);
+                for (int i = 0; i < state.enemyChildPoseScratchIds.Count; i++)
+                    state.enemyChildPoseViews.Remove(state.enemyChildPoseScratchIds[i]);
+                state.enemyChildPoseScratchIds.Clear();
             }
-            if (childPoseState.enemyChildPoseApplied.Count > enemyStates.Count * 2 + 16)
+            if (state.enemyChildPoseApplied.Count > host.ChildPoseEnemyCount * 2 + 16)
             {
-                childPoseState.enemyChildPoseScratchKeys.Clear();
-                foreach (KeyValuePair<long, AppliedChildPose> kv in childPoseState.enemyChildPoseApplied)
+                state.enemyChildPoseScratchKeys.Clear();
+                foreach (KeyValuePair<long, EtgMultiplayerPlugin.AppliedChildPose> kv in state.enemyChildPoseApplied)
                 {
                     int id = (int)(kv.Key >> 32);
-                    if (!enemyStates.ContainsKey(id)) childPoseState.enemyChildPoseScratchKeys.Add(kv.Key);
+                    if (!host.HasChildPoseEnemy(id)) state.enemyChildPoseScratchKeys.Add(kv.Key);
                 }
-                for (int i = 0; i < childPoseState.enemyChildPoseScratchKeys.Count; i++)
-                    childPoseState.enemyChildPoseApplied.Remove(childPoseState.enemyChildPoseScratchKeys[i]);
-                childPoseState.enemyChildPoseScratchKeys.Clear();
+                for (int i = 0; i < state.enemyChildPoseScratchKeys.Count; i++)
+                    state.enemyChildPoseApplied.Remove(state.enemyChildPoseScratchKeys[i]);
+                state.enemyChildPoseScratchKeys.Clear();
             }
         }
 
         // ClearEnemies() 的同一节点：清掉对已不存在的实体持有的子相位状态。
-        private void ClearEnemyChildPoseState()
+        internal static void ClearEnemyChildPoseState(EtgMultiplayerPlugin.EnemyChildPoseState state)
         {
-            childPoseState.enemyChildPoseViews.Clear();
-            childPoseState.enemyChildPoseApplied.Clear();
-            childPoseState.enemyChildPoseAppliedSeq.Clear();
-            childPoseState.enemyChildPoseNudgeAt.Clear();
-        }
-
-        private void LogEnemyChildPose()
-        {
-            if (childPoseState.childPoseLogLines >= EnemyChildPoseLogCap) return;
-            childPoseState.childPoseLogLines++;
-            LogBoth("ENEMY-CHILD-POSE sent=" + childPoseSent
-                + " rx=" + childPoseReceived
-                + " applied=" + childPoseApplied
-                + " invalid=" + childPoseInvalid
-                + " stale=" + childPoseStale
-                + " drops=" + childPoseDrops
-                + " missing=" + childPoseMissing
-                + " clipResolved=" + childClipResolved
-                + " clipUnresolved=" + childClipUnresolved
-                + " animatorEnabled=" + childAnimatorEnabled
-                + " sparkToggles=" + childSparkToggles);
+            state.enemyChildPoseViews.Clear();
+            state.enemyChildPoseApplied.Clear();
+            state.enemyChildPoseAppliedSeq.Clear();
+            state.enemyChildPoseNudgeAt.Clear();
         }
     }
 }

@@ -38,14 +38,18 @@ $cores = @(
 $authority = Get-SessionAuthorityProjection (Split-Path -Parent (Resolve-EtgmSrc 'EtgMultiplayerSessionAuthorityCore.cs'))
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -VirtualSource @(
-    @{ Path = 'Signatures.cs'; Text = 'public class PlayerController {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private class Peer {} private class ClientRecoveryJournal {} } }' }
-    foreach ($part in 'Lifecycle','Session','Reconnect','Floors','RecoveryState','Transport','RecoveryCommit') {
+    @{ Path = 'Signatures.cs'; Text = 'public class PlayerController {} namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { private class Peer {} } }' }
+    foreach ($part in 'Lifecycle','Session','Reconnect','Floors','RecoveryState','Transport','RecoveryCommit','RecoveryCompletion') {
         $path = Resolve-EtgmSrc "EtgMultiplayer$part.cs"
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
     }
 )
 $methods = 'RunCleanupStepIsolated ClearTransientRevivals ClearClientLinkEffects ClearClientLinkPresentation DropConnection ClearClientDisconnectExtras ClearClientInventoryPreparation RetireClientInventoryPreparation CheckRecoveryInventoryQuarantine ClientInventoryPreparationOwnerMatches ClientInventoryPreparationMatches RequireClientInventoryPreparation PrepareRecoveryForFloorLoad ResetCurrentClientForReconnect RebindSteamClientForReconnect ResetUnstartedClientForRebind RequireRecovery' -split ' '
 $projection = New-TestProjection -Index $index -MemberIds @(
+    "F:$owner.clientRecoveryGate"
+    "P:$owner.clientRecoveryRequired"
+    "P:$owner.pendingClientJournal"
+    "P:$owner.clientRecoveryHandshake"
     "F:$owner.recoveryInventoryQuarantine"
     "T:$owner.ClientInventoryPreparationPhase"
     "T:$owner.ClientInventoryPreparation"
@@ -66,8 +70,8 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using EtgMultiplayer;
+/* RECOVERY GATE */
 public sealed class Stage578 {
-    /* R3 */
 /* PRODUCT */
     /* NOOPS */
     class PlayerController {
@@ -294,7 +298,8 @@ public sealed class Stage578 {
 $noops = 'ResetRatMazeRecoveryBaseline BeginGunSoulWorldRecovery ClearBossRevival ClearChestRevival ClearCookieRevival ReleaseDrillRoomsOnDisconnect ClearBossAssemblies ClearHeroSacrifice ClearPastScene CancelLocalClone ClearPingSnapshot ClearPlayerShotState ClearCoopPastDuel ClearSuperhotClock ClearNetworkChallengeRooms ClearRoomChallengePlaceables ClearGhostCorpses ClearAuthoredAudioPlayback EndPersonalBook HandoffPersonalPause ClearGhosts ClearRemotePlayers ResetMapTeleportPending EndClientBossIntro ClearBossDeathView ResetCameraZoomLeases ClearBossMusicState ClearTreadnaughtPresentation ClearPendingEnemyHits ResetLobbyReadiness' -split ' '
 $noopCode = ($noops | ForEach-Object {"void $_() {}"}) -join [char]10
 $projected = $cores + [Environment]::NewLine + $projection.Code + [Environment]::NewLine + $authority.Members
-$code = $fixture.Replace('/* R3 */', (& (Join-Path $PSScriptRoot 'test_v8_r3_client_recovery_gate.ps1') -ProjectionOnly)).Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
+$gate = [IO.File]::ReadAllText((Resolve-EtgmSrc 'EtgMultiplayerClientRecoveryGateCore.cs'))
+$code = $fixture.Replace('/* RECOVERY GATE */', $gate).Replace('/* PRODUCT */', $projected).Replace('/* NOOPS */', $noopCode) +
     [Environment]::NewLine + $authority.Core
 Add-Type -TypeDefinition $code -CompilerOptions ($projection.CompilerOptions + '/nowarn:0169,0414,0649')
 [Stage578]::Run()

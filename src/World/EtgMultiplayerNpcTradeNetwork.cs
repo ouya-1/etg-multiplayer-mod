@@ -1,172 +1,20 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.NpcTradeMessagePort;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    // Owns NPC trade message policy, not a wallet or process-wide session state.
+    internal static class NpcTradeMessageFlow
     {
-        private sealed class CoinBaselineDelivery
-        {
-            internal Peer peer;
-            internal Guid incarnation, wire;
-            internal uint epoch;
-            internal CoinBaselineWire.Snapshot snapshot;
-            internal int cursor;
-            internal float nextAt;
-        }
-
-        private readonly CoinBaselineSnapshotStateCore coinBaselineSnapshots = new CoinBaselineSnapshotStateCore();
-        private readonly Dictionary<int, CoinBaselineDelivery> coinBaselineDeliveries =
-            new Dictionary<int, CoinBaselineDelivery>();
-        private CoinBaselineWire.Receiver coinBaselineReceiver = new CoinBaselineWire.Receiver();
-        private bool coinSnapshotApplying;
-        private uint coinSnapshotRevisionBoundary;
-
-        // A stack-only adapter over this plugin. No snapshot or delivery state lives in the pump.
-        internal struct CoinBaselinePort
-        {
-            private readonly EtgMultiplayerPlugin owner;
-            internal CoinBaselinePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
-
-            internal bool PrepareHost()
-            {
-                owner.TryRolloverHostCoins();
-                return owner.currencyState.pendingCoinExpirations.Count == 0 && owner.hosting && owner.sessionStarted;
-            }
-            internal int HostFloor { get { return owner.hostFloorCounter; } }
-            internal const byte GroundedPhase = CoinPhaseGrounded;
-            internal bool AtSequenceLimit { get { return owner.coinBaselineSnapshots.AtSequenceLimit; } }
-            internal ulong PreparedSequence { get { return owner.coinBaselineSnapshots.PreparedSequence; } }
-            internal ulong CommitSequence() { return owner.coinBaselineSnapshots.CommitNextSequence(); }
-            internal byte[] BuildPayload() { return owner.BuildCoinBaseline(); }
-            internal Peer PeerAt(int slot) { return owner.FindPeerBySlot(slot); }
-
-            internal void ClearDeliveries() { owner.coinBaselineDeliveries.Clear(); }
-            internal void RemoveDelivery(int slot) { owner.coinBaselineDeliveries.Remove(slot); }
-            internal void Enqueue(int slot, Peer peer, CoinBaselineWire.Snapshot snapshot)
-            {
-                owner.coinBaselineDeliveries[slot] = new CoinBaselineDelivery {
-                    peer = peer, incarnation = peer.incarnationId, wire = owner.wireSessionId,
-                    epoch = owner.sessionEpoch, snapshot = snapshot
-                };
-            }
-
-            // Keep the selected delivery across the send, just as the original loop did.
-            // Neither the dictionary nor the private delivery is exposed.
-            internal struct Seat
-            {
-                private readonly CoinBaselineDelivery delivery;
-                internal Seat(EtgMultiplayerPlugin owner, int slot)
-                {
-                    owner.coinBaselineDeliveries.TryGetValue(slot, out delivery);
-                }
-                internal bool Exists { get { return delivery != null; } }
-                internal bool Matches(CoinBaselinePort port, Peer current)
-                {
-                    return delivery != null && current != null && delivery.peer == current
-                        && delivery.incarnation == current.incarnationId && delivery.epoch == port.owner.sessionEpoch
-                        && delivery.wire == port.owner.wireSessionId && delivery.snapshot.floor == port.owner.hostFloorCounter;
-                }
-                internal float NextAt { get { return delivery.nextAt; } }
-                internal byte[] Packet(float retryAt)
-                {
-                    delivery.nextAt = retryAt;
-                    return delivery.snapshot.Packet(delivery.cursor);
-                }
-                internal bool Advance() { return ++delivery.cursor == delivery.snapshot.Count; }
-            }
-
-            internal Seat DeliveryAt(int slot) { return new Seat(owner, slot); }
-            internal SendResult Send(byte[] packet, Peer peer)
-            { return owner.TrySendTo(owner.WrapRunPacket(packet), peer.handle); }
-
-            internal bool ClientStarted { get { return owner.IsClient && owner.sessionStarted; } }
-            internal bool HasLocalSeat { get { return owner.mySlot > 0; } }
-            internal int LocalFloor { get { return owner.myFloor; } }
-            internal CoinBaselineWire.Result Accept(byte[] packet, out byte[] payload)
-            { return owner.coinBaselineReceiver.Accept(packet, owner.wireSessionId, owner.sessionEpoch, owner.myFloor, out payload); }
-            internal bool HasCurrentWindow()
-            {
-                owner.coinBaselineSnapshots.ExpireStale(owner);
-                return owner.coinBaselineSnapshots.HasPending;
-            }
-            internal bool HasPayload { get { return owner.coinBaselineSnapshots.HasPayload; } }
-            internal bool RetryDue(float now) { return owner.coinBaselineSnapshots.RetryDue(now); }
-            internal void BeginOrKeep(ulong sequence) { owner.BeginOrKeepCoinBaselineSnapshot(sequence); }
-            internal bool MarkNewChunk(byte[] packet) { return owner.coinBaselineSnapshots.MarkNewChunk(packet); }
-            internal const float RequestSeconds = CoinBaselineRequestSeconds;
-            internal void DeferRetry(float nextRetry)
-            {
-                owner.coinBaselineSnapshots.DeferPendingRetry(nextRetry);
-                owner.currencyState.coinIncomeProgress.DeferBaselineRequest(nextRetry);
-            }
-            internal void Complete(byte[] payload) { owner.coinBaselineSnapshots.CompletePending(payload); }
-            internal void Release() { owner.coinBaselineSnapshots.ReleasePending(); }
-            internal void CancelInstallIfAllowed()
-            {
-                if (owner.recoveryReadiness.GameplayAllowed) owner.recoveryReadiness.CancelInstall("coin-snapshot-pending");
-            }
-            internal void Request(string reason) { owner.RequestIncomeBaseline(reason); }
-            internal void ApplyIfReady()
-            {
-                if (owner.IncomeApplicationReady(true)) owner.coinBaselineSnapshots.ApplyPending(owner);
-            }
-        }
-
-        private bool TryAdvanceHostCoinCut()
-        { return CoinBaselineTransferPump.TryAdvanceHostCoinCut(new CoinBaselinePort(this), currencyState); }
-        private void QueueCoinBaseline(Peer peer)
-        { CoinBaselineTransferPump.QueueCoinBaseline(new CoinBaselinePort(this), currencyState, peer); }
-        private void TickCoinBaselineTransfers(float now)
-        { CoinBaselineTransferPump.TickCoinBaselineTransfers(new CoinBaselinePort(this), now); }
-        private void TickCoinBaselineRecovery(float now)
-        { CoinBaselineTransferPump.TickCoinBaselineRecovery(new CoinBaselinePort(this), currencyState, now); }
-        private void HandleCoinBaselineChunk(byte[] packet)
-        { CoinBaselineTransferPump.HandleCoinBaselineChunk(new CoinBaselinePort(this), currencyState, packet); }
-
-        internal bool MatchesCoinBaselineSnapshot(CoinBaselineWire.Receiver receiver, Guid wire, uint epoch,
-            uint binding, int floor, Guid branch)
-        {
-            return receiver == coinBaselineReceiver && wire == wireSessionId && epoch == sessionEpoch
-                && binding == localOriginBinding && floor == myFloor && branch == IncomeBranch();
-        }
-
-        private void BeginOrKeepCoinBaselineSnapshot(ulong sequence)
-        {
-            if (!coinBaselineSnapshots.IsCurrentSequence(this, sequence))
-                coinBaselineSnapshots.Begin(coinBaselineReceiver, wireSessionId, sessionEpoch, myFloor,
-                    localOriginBinding, IncomeBranch(), sequence);
-        }
-
-        internal void ApplyPendingCoinSnapshot(byte[] payload)
-        {
-            // Recheck namespace, branch, watermark and terminal evidence at
-            // install time; the transfer frontier is not a coin generation.
-            coinSnapshotApplying = true;
-            coinSnapshotRevisionBoundary = coinBaselineReceiver.Frontier;
-            try { HandleCoinBaseline(payload); }
-            finally { coinSnapshotApplying = false; }
-        }
-
-        private void ResetCoinBaselineTransfers()
-        {
-            coinBaselineDeliveries.Clear();
-            coinBaselineReceiver = new CoinBaselineWire.Receiver();
-            coinBaselineSnapshots.ResetSequence();
-            coinSnapshotApplying = false;
-            coinSnapshotRevisionBoundary = 0;
-        }
-
-        private const byte MsgNpcTradeRequest = 0xB3;
-        private const byte MsgNpcTradeReply = 0xB4;
-        private readonly NpcTradeInbox npcTradeInbox = new NpcTradeInbox();
         private sealed class NpcTradeNativeNotReadyException : Exception
         {
             public NpcTradeNativeNotReadyException() : base("NPC native service or pose is not yet ready.") { }
         }
 
-        private sealed class NpcTradeOutbound
+        internal sealed class Outbound
         {
             public PeerHandle destination;
             public Guid operation, payment;
@@ -175,161 +23,64 @@ namespace EtgMultiplayer
             public List<byte[]> packets;
             public int index, bytes;
         }
-        private readonly List<NpcTradeOutbound> npcTradeOutgoing = new List<NpcTradeOutbound>();
-        private readonly Dictionary<string, float> npcTradeNextSend = new Dictionary<string, float>();
-        private Func<byte[], bool, byte[]> npcTradeEquipmentProjection;
-        private Func<byte[], bool, byte[]> NpcTradeEquipmentProjection
-        {
-            get { return npcTradeEquipmentProjection ?? (npcTradeEquipmentProjection = MapNpcTradeEquipment); }
-        }
 
-        private byte[] MapNpcTradeEquipment(byte[] bytes, bool toWire)
-        {
-            byte[] result = TryMapNpcTradeEquipment(bytes, toWire);
-            NpcTradeCodec.Require(result != null, "unknown gun in equipment receipt");
-            return result;
-        }
-
-        private byte[] TryMapNpcTradeEquipment(byte[] bytes, bool toWire)
+        internal static byte[] TryMapNpcTradeEquipment(Port port, byte[] bytes, bool toWire)
         {
             // Grow on distinct, validated receipts: the evil muncher can query many more
             // payments than the ordinary two-gun recipe. No per-peer buffer is reserved.
-            CompatPickupWireMap map = pickupWireMap;
-            byte[] cached = npcTradeJournal.Lookup(map, bytes, toWire);
+            CompatPickupWireMap map = port.Map;
+            byte[] cached = port.Journal.Lookup(map, bytes, toWire);
             if (cached != null) return cached;
 
-            RecoveryEquipment equipment = DecodeNpcTradeEquipment(bytes);
-            PickupState state = equipment.state;
-            int id = toWire ? ToWireGunId(state.pickupId) : FromWireGunId(state.pickupId);
-            if (id == NoRemoteGun) return null;
-            bool changed = id != state.pickupId;
-            state.pickupId = id;
-            // Decode verified that both merged lists have the same length and order.
-            for (int i = 0; i < equipment.mergedGuns.Count; i++)
-            {
-                int merged = equipment.mergedGuns[i];
-                id = toWire ? ToWireGunId(merged) : FromWireGunId(merged);
-                if (id == NoRemoteGun) return null;
-                changed |= id != merged;
-                state.mergedGunIds[i] = equipment.mergedGuns[i] = id;
-            }
-            // Keep private snapshots: neither the caller's journal nor the receive buffer
-            // (which takes the local IDs after projection) is an immutable cache key.
-            byte[] source = (byte[])bytes.Clone();
-            byte[] projected = changed ? EncodeNpcTradeEquipment(equipment) : source;
-            npcTradeJournal.Remember(map, source, projected, toWire);
-            return changed ? projected : bytes;
+            byte[] source;
+            byte[] projected = port.ProjectReceipt(bytes, toWire, out source);
+            if (projected == null) return null;
+            port.Journal.Remember(map, source, projected, toWire);
+            return ReferenceEquals(source, projected) ? bytes : projected;
         }
 
-        private bool QueueNpcTradeMessage(NpcTrade trade, NpcTradeCommand command, Guid payment, PeerHandle destination, byte type)
+        internal static bool QueueNpcTradeMessage(Port port, NpcTrade trade, NpcTradeCommand command, Guid payment, PeerHandle destination, byte type)
         {
             int buffered = 0;
-            foreach (NpcTradeOutbound pending in npcTradeOutgoing)
+            foreach (Outbound pending in port.Outgoing)
             {
                 buffered += pending.bytes;
                 if (pending.destination.Equals(destination) && pending.type == type && pending.operation == trade.id
                     && pending.command == command && pending.payment == payment) return false;
             }
-            if (npcTradeOutgoing.Count >= 64) return false;
-            byte[] payload = NpcTradeWire.Payload(trade, payment, NpcTradeEquipmentProjection);
+            if (port.Outgoing.Count >= 64) return false;
+            byte[] payload = NpcTradeWire.Payload(trade, payment, port.EquipmentProjection);
             if (buffered + payload.Length > 2 * NpcTradeCodec.MaxBytes) return false;
-            npcTradeOutgoing.Add(new NpcTradeOutbound { destination = destination, type = type, operation = trade.id,
+            port.Outgoing.Add(new Outbound { destination = destination, type = type, operation = trade.id,
                 payment = payment, command = command, packets = NpcTradeWire.Encode(type, command, payload), bytes = payload.Length });
             return true;
         }
 
-        private bool QueueNpcTradeRequest(NpcTrade trade, NpcTradeCommand command, Guid payment)
+        internal static bool QueueNpcTradeRequest(Port port, NpcTrade trade, NpcTradeCommand command, Guid payment)
         {
-            if (!IsClient) return false;
+            if (!port.IsClient) return false;
             string key = trade.id.ToString("N") + ":" + (byte)command + ":" + payment.ToString("N");
             float next;
-            if (npcTradeNextSend.TryGetValue(key, out next) && Time.unscaledTime < next) return false;
-            if (!QueueNpcTradeMessage(trade, command, payment, manualPeer, MsgNpcTradeRequest)) return false;
-            npcTradeNextSend[key] = Time.unscaledTime + 1f;
+            if (port.NextSend.TryGetValue(key, out next) && Time.unscaledTime < next) return false;
+            if (!QueueNpcTradeMessage(port, trade, command, payment, port.ManualPeer, NpcTradeWire.Request)) return false;
+            port.NextSend[key] = Time.unscaledTime + 1f;
             return true;
         }
 
-        private void TickNpcTradeNetwork()
+        internal static void TickNpcTradeNetwork(Port port)
         {
             int budget = 4;
-            while (budget-- > 0 && npcTradeOutgoing.Count > 0)
+            while (budget-- > 0 && port.Outgoing.Count > 0)
             {
-                NpcTradeOutbound next = npcTradeOutgoing[0];
+                Outbound next = port.Outgoing[0];
                 // Every fragment is in the existing authenticated run envelope and the
                 // reliable BULK lane. It never bypasses transport policy or packet budgets.
-                SendRunPacket(next.packets[next.index], next.destination);
-                if (++next.index == next.packets.Count) npcTradeOutgoing.RemoveAt(0);
+                port.Send(next.packets[next.index], next.destination);
+                if (++next.index == next.packets.Count) port.Outgoing.RemoveAt(0);
             }
         }
 
-        private bool NpcRemoteInReach(int slot, Vector2 target, float maximum, out Peer remote)
-        {
-            remote = null;
-            if (slot == 0)
-            {
-                PlayerController player = GameManager.Instance.PrimaryPlayer;
-                return CanUseLocalNpc(player) && ((Vector2)player.CenterPosition - target).sqrMagnitude <= maximum * maximum;
-            }
-            PlayerVitals vitals;
-            if (!remotePlayers.TryGetValue(slot, out remote) || !remote.hasPos || remote.floor != hostFloorCounter
-                || Time.unscaledTime < remote.lastPacketTime || Time.unscaledTime - remote.lastPacketTime > 1.5f
-                || !playerVitals.TryGetValue(slot, out vitals) || (vitals.flags & 1) != 0) return false;
-            return ((Vector2)remote.netPos + vitals.hitboxOffset - target).sqrMagnitude <= maximum * maximum;
-        }
-
-        private bool ValidateNpcReservationNative(NpcTrade request, NpcTradePayment ticket, int slot)
-        {
-            Component service = ResolveNpcService(request);
-            if (service == null) return false;
-            TalkDoerLite talk = service.GetComponent<TalkDoerLite>();
-            if (talk == null && service is WitchCauldronController)
-            {
-                TalkDoerLite[] candidates = service.GetComponentsInChildren<TalkDoerLite>();
-                if (candidates.Length == 1)
-                {
-                    talk = candidates[0];
-                }
-                else
-                {
-                    for (int i = 0; i < candidates.Length && talk == null; i++)
-                    {
-                        TalkDoerLite candidate = candidates[i];
-                        if (candidate == null) continue;
-                        PlayMakerFSM fsm = candidate.GetComponent<PlayMakerFSM>();
-                        if (fsm == null || fsm.FsmStates == null) continue;
-                        for (int s = 0; s < fsm.FsmStates.Length && talk == null; s++)
-                        {
-                            HutongGames.PlayMaker.FsmStateAction[] actions = fsm.FsmStates[s].Actions;
-                            if (actions == null) continue;
-                            for (int a = 0; a < actions.Length; a++)
-                                if (actions[a] is HutongGames.PlayMaker.Actions.TossCurrentGunInPot) { talk = candidate; break; }
-                        }
-                    }
-                }
-            }
-            if (talk == null) return false;
-            RecoveryEquipment equipment = DecodeNpcTradeEquipment(ticket.equipment);
-            Peer remote;
-            float radius = talk.GetOverrideMaxDistance();
-            if (radius < 0f) radius = 3f;
-            if (!IsFinite(radius) || radius <= 0f || !NpcRemoteInReach(slot, service.transform.position, float.MaxValue, out remote)) return false;
-            // Peer poses advertise transform position; native interaction uses the
-            // hitbox center on both ends. NpcRemoteInReach already checked this vitals entry.
-            Vector2 point = slot == 0 ? GameManager.Instance.PrimaryPlayer.CenterPosition
-                : (Vector2)remote.netPos + playerVitals[slot].hitboxOffset;
-            // Do not run GetDistanceToPoint's BestActivePlayer/IsInteractable test for a
-            // remote participant (or for the local payer already INSIDE the conversation).
-            // Those are host-local flags. The native interaction geometry is shared.
-            if (!IsFinite(point.x) || !IsFinite(point.y) || !talk.gameObject.activeSelf
-                || !(NpcServiceDistance(talk, point) <= radius)) return false;
-            if (slot != 0) return remote.remoteGunId == equipment.state.pickupId;
-            PlayerController player = GameManager.Instance.PrimaryPlayer;
-            return ReferenceEquals(talk.TalkingPlayer, player) && ticket.inventoryIndex < player.inventory.AllGuns.Count
-                && ReferenceEquals(player.inventory.AllGuns[ticket.inventoryIndex], player.CurrentGun)
-                && NpcTradeCodec.Same(ticket.equipment, EncodeNpcTradeEquipment(CaptureRecoveryEquipment(player.CurrentGun)));
-        }
-
-        private static float NpcServiceDistance(TalkDoerLite talk, Vector2 point)
+        internal static float NpcServiceDistance(TalkDoerLite talk, Vector2 point)
         {
             if (talk.usesOverrideInteractionRegion)
                 return BraveMathCollege.DistToRectangle(point, (Vector2)talk.transform.position + talk.overrideRegionOffset * 0.0625f,
@@ -342,7 +93,7 @@ namespace EtgMultiplayer
             return BraveMathCollege.DistToRectangle(point, bounds.min, bounds.size);
         }
 
-        private static bool SameNpcRequestPayments(NpcTrade current, NpcTrade request, bool allowOneNew)
+        internal static bool SameNpcRequestPayments(NpcTrade current, NpcTrade request, bool allowOneNew)
         {
             if (!NpcTradeCodec.SameIdentity(current, request)) return false;
             foreach (NpcTradePayment payment in current.payments)
@@ -359,14 +110,14 @@ namespace EtgMultiplayer
             return added <= (allowOneNew ? 1 : 0);
         }
 
-        private NpcTrade ProcessNpcTradeCommand(NpcTrade request, NpcTradeCommand command, Guid payment,
+        internal static NpcTrade ProcessNpcTradeCommand(Port port, NpcTrade request, NpcTradeCommand command, Guid payment,
             Guid participant, int slot)
         {
-            if (!EnsureNpcHostTransactions() || participant == Guid.Empty || request.host != participantId
-                || request.participant != participant || request.branch != CurrentBranchId()
-                || request.epoch != sessionEpoch || request.floor > hostFloorCounter) return null;
+            if (!port.PrepareHost() || participant == Guid.Empty || request.host != port.Participant
+                || request.participant != participant || request.branch != port.Branch
+                || request.epoch != port.Epoch || request.floor > port.HostFloor) return null;
             NpcTradeCodec.Validate(new List<NpcTrade> { request });
-            NpcTrade current = npcTradeJournal.Find(request.id);
+            NpcTrade current = port.Journal.Find(request.id);
             if (current != null && !SameNpcRequestPayments(current, request, command == NpcTradeCommand.Reserve)) return null;
             if (command == NpcTradeCommand.Query) return current == null ? null : NpcTradeCodec.Copy(current);
             if (command == NpcTradeCommand.Result && current != null && current.result != null)
@@ -378,26 +129,26 @@ namespace EtgMultiplayer
                     && current.rewardX == request.rewardX && current.rewardY == request.rewardY
                     ? NpcTradeCodec.Copy(current) : null;
             }
-            if (npcTradeHostInventoryMismatch) return null;
-            int expectedGeneration = npcTradeGeneration;
-            List<NpcTrade> next = npcTradeJournal.Snapshot();
+            if (port.InventoryMismatch) return null;
+            int expectedGeneration = port.Journal.Generation;
+            List<NpcTrade> next = port.Journal.Snapshot();
             NpcTrade target = NpcTradeCodec.Find(next, request.id);
             if (command == NpcTradeCommand.Reserve)
             {
                 NpcTradePayment ticket = request.Payment(payment);
                 if (ticket == null || ticket.stage != NpcTradePaymentStage.Reserved
-                    || ticket.local != NpcTradeLocalPayment.Waiting || request.floor != hostFloorCounter
+                    || ticket.local != NpcTradeLocalPayment.Waiting || request.floor != port.HostFloor
                     || request.result != null || request.proposedResult != null || request.claim != NpcTradeClaim.None) return null;
                 if (target != null && target.Payment(payment) != null) return NpcTradeCodec.Copy(current);
                 if (target != null && !NpcTradeCodec.CanAppendPayment(target)) return null;
-                foreach (NpcTrade other in npcTradeJournal)
+                foreach (NpcTrade other in port.Journal)
                     if (other.id != request.id && other.service == request.service && other.floor == request.floor
                         && other.branch == request.branch && NpcTradeCodec.HoldsService(other)
                         && (other.participant == request.participant
                             || (request.kind != 2 && !other.reusable && other.result != null))) return null;
                 // Bulk authority and realtime pose packets are separate lanes. A stale pose
                 // is not a permanent refusal and must not strand a legitimate request nonce.
-                if (!ValidateNpcReservationNative(request, ticket, slot)) throw new NpcTradeNativeNotReadyException();
+                if (!port.ReserveNative(request, ticket, slot)) throw new NpcTradeNativeNotReadyException();
                 if (target == null)
                 {
                     if (request.payments.Count != 1) return null;
@@ -418,7 +169,7 @@ namespace EtgMultiplayer
                 {
                     if (target == null)
                     {
-                        if (request.payments.Count != 1 || !HarmlessUnreservedNpcTrade(request)) return null;
+                        if (request.payments.Count != 1 || !NpcCheckpointTrades.HarmlessUnreserved(request)) return null;
                         target = NpcTradeCodec.Copy(request); target.Payment(payment).stage = NpcTradePaymentStage.Cancelled;
                         next.Add(target);
                     }
@@ -451,11 +202,10 @@ namespace EtgMultiplayer
                 }
                 else if (command == NpcTradeCommand.Result)
                 {
-                    if (request.proposedResult == null || request.floor != hostFloorCounter || ResolveNpcService(request) == null) return null;
-                    RecoveryEquipment result = DecodeNpcTradeEquipment(request.proposedResult);
-                    if (!(PickupObjectDatabase.GetById(result.state.pickupId) is Gun)
+                    if (request.proposedResult == null || request.floor != port.HostFloor || !port.ServiceExists(request)) return null;
+                    if (!port.IsGun(request.proposedResult)
                         || (new Vector2(request.rewardX - request.x, request.rewardY - request.y)).sqrMagnitude > 144f) return null;
-                    int id = target.pickupId > 0 ? target.pickupId : nextPickupNetId;
+                    int id = target.pickupId > 0 ? target.pickupId : port.NextPickupId;
                     if (id <= 0 || id == int.MaxValue) return null;
                     NpcTradeCodec.CommitResult(target, id, request.proposedResult, request.rewardX, request.rewardY);
                 }
@@ -465,9 +215,8 @@ namespace EtgMultiplayer
                         || !NpcTradeCodec.Same(request.result, target.result)) return null;
                     if (target.claim == NpcTradeClaim.None)
                     {
-                        Peer remote;
-                        if (target.floor != hostFloorCounter || !NpcRemoteInReach(slot,
-                            new Vector2(target.rewardX, target.rewardY), 3f, out remote)) return null;
+                        if (target.floor != port.HostFloor || !port.InClaimReach(slot,
+                            new Vector2(target.rewardX, target.rewardY))) return null;
                     }
                     NpcTradeCodec.CommitClaim(target, participant);
                 }
@@ -480,41 +229,36 @@ namespace EtgMultiplayer
                 else return null;
             }
             NpcTradeCodec.Validate(next); // Capacity refusal is known before any host journal write.
-            if (expectedGeneration != npcTradeGeneration || !CommitNpcHostTransactions(next)) return null;
-            pickupGrantAndIdentity.ObserveTradePickup(target.pickupId);
-            return NpcTradeCodec.Copy(npcTradeJournal.Find(target.id));
+            if (expectedGeneration != port.Journal.Generation || !port.Commit(next)) return null;
+            port.ObservePickup(target.pickupId);
+            return NpcTradeCodec.Copy(port.Journal.Find(target.id));
         }
 
-        private void HandleNpcTradeRequest(byte[] packet, PeerHandle source)
-        {
-            QueueRecoveryReceive(packet, source);
-        }
-
-        private void ProcessReceivedNpcTradeRequest(byte[] packet, PeerHandle source)
+        internal static void ProcessReceivedNpcTradeRequest(Port port, byte[] packet, PeerHandle source)
         {
             Peer connection;
-            if (!hosting || IsClient || !sessionStarted || !peers.TryGetValue(source, out connection)
+            if (!port.Hosting || port.IsClient || !port.Started || !port.TryPeer(source, out connection)
                 || connection.assignedSlot <= 0 || connection.participantId == Guid.Empty
-                || currentEnvelopeBinding == 0 || currentEnvelopeBinding != connection.originBinding
-                || connection.recoveryRequired || !recoveryReadiness.GameplayAllowed) return;
+                || port.Binding == 0 || port.Binding != connection.originBinding
+                || connection.recoveryRequired || !port.GameplayAllowed) return;
             NpcTrade request = null;
             Guid payment = Guid.Empty;
             NpcTradeCommand command = 0;
             try
             {
-                byte[] payload = npcTradeInbox.Accept(connection.participantId, currentEnvelopeBinding, packet,
+                byte[] payload = port.Inbox.Accept(connection.participantId, port.Binding, packet,
                     Time.unscaledTime, out command);
                 if (payload == null) return;
-                request = NpcTradeWire.ReadPayload(payload, out payment, NpcTradeEquipmentProjection);
-                NpcTrade reply = ProcessNpcTradeCommand(request, command, payment, connection.participantId, connection.assignedSlot);
+                request = NpcTradeWire.ReadPayload(payload, out payment, port.EquipmentProjection);
+                NpcTrade reply = ProcessNpcTradeCommand(port, request, command, payment, connection.participantId, connection.assignedSlot);
                 // A denial never says that an unknown native debit was refunded.
-                QueueNpcTradeMessage(reply ?? request, reply == null ? NpcTradeCommand.Rejected : command,
-                    payment, source, MsgNpcTradeReply);
+                QueueNpcTradeMessage(port, reply ?? request, reply == null ? NpcTradeCommand.Rejected : command,
+                    payment, source, NpcTradeWire.Reply);
             }
             catch (Exception error)
             {
                 bool deferred = error is NpcTradeNativeNotReadyException;
-                if (!deferred) ReportNpcInteractionError(error);
+                if (!deferred) port.Report(error);
                 // Malformed undecodable data has no trustworthy reply identity. Well-formed
                 // commands which fail a state/capacity precondition get an explicit response.
                 if (request != null)
@@ -522,32 +266,27 @@ namespace EtgMultiplayer
                     bool capacity = error is System.IO.InvalidDataException
                         && (error.Message == "NPC trade: journal capacity" || error.Message == "NPC trade: payment capacity"
                             || error.Message == "NPC trade: trade capacity");
-                    QueueNpcTradeMessage(request, deferred ? NpcTradeCommand.Deferred
+                    QueueNpcTradeMessage(port, request, deferred ? NpcTradeCommand.Deferred
                         : capacity ? NpcTradeCommand.CapacityRefused : NpcTradeCommand.Rejected,
-                        payment, source, MsgNpcTradeReply);
+                        payment, source, NpcTradeWire.Reply);
                 }
             }
         }
 
-        private void HandleNpcTradeReply(byte[] packet)
+        internal static void ProcessReceivedNpcTradeReply(Port port, byte[] packet)
         {
-            QueueRecoveryReceive(packet, manualPeer);
-        }
-
-        private void ProcessReceivedNpcTradeReply(byte[] packet)
-        {
-            if (!IsClient || !sessionStarted) return;
+            if (!port.IsClient || !port.Started) return;
             try
             {
                 NpcTradeCommand command;
-                Guid host = ParticipantForSlot(0);
-                byte[] payload = npcTradeInbox.Accept(host, currentEnvelopeBinding, packet, Time.unscaledTime, out command);
+                Guid host = port.Host;
+                byte[] payload = port.Inbox.Accept(host, port.Binding, packet, Time.unscaledTime, out command);
                 if (payload == null) return;
-                Guid payment; NpcTrade reply = NpcTradeWire.ReadPayload(payload, out payment, NpcTradeEquipmentProjection);
-                if (reply.host != host || reply.participant != participantId || reply.branch != NpcAuthorityBranch()
-                    || reply.epoch != sessionEpoch || reply.floor > myFloor) return;
-                int expectedGeneration = npcTradeGeneration;
-                NpcTrade local = npcTradeJournal.Find(reply.id);
+                Guid payment; NpcTrade reply = NpcTradeWire.ReadPayload(payload, out payment, port.EquipmentProjection);
+                if (reply.host != host || reply.participant != port.Participant || reply.branch != port.AuthorityBranch
+                    || reply.epoch != port.Epoch || reply.floor > port.LocalFloor) return;
+                int expectedGeneration = port.Journal.Generation;
+                NpcTrade local = port.Journal.Find(reply.id);
                 if (local == null || !NpcTradeCodec.SameIdentity(local, reply)
                     || (payment != Guid.Empty && (local.Payment(payment) == null
                         || (reply.Payment(payment) == null && (command != NpcTradeCommand.Query || local.Payment(payment).authorized))))) return;
@@ -556,30 +295,20 @@ namespace EtgMultiplayer
                 if (command == NpcTradeCommand.Deferred) return;
                 if (command == NpcTradeCommand.Rejected || command == NpcTradeCommand.CapacityRefused)
                 {
-                    foreach (NpcTradeAction pending in npcTradeActions.Values)
-                        if (pending.operation == reply.id && pending.payment == payment && !pending.nativeDebitEntered)
-                            CancelNpcTradeAction(pending);
+                    port.CancelUnentered(reply.id, payment);
                     NpcTradePayment refused = local.Payment(payment);
                     if (command == NpcTradeCommand.CapacityRefused && refused != null && !refused.authorized
                         && refused.local == NpcTradeLocalPayment.Cancelled)
                     {
                         // Capacity is monotone within this branch (no journal eviction). The
                         // host cannot accept a delayed reserve for this unentered nonce later.
-                        refused.stage = NpcTradePaymentStage.Cancelled; npcTradeJournal.RecordChange();
-                        if (npcTradeNextSend.Count > 0 && local.result == null && local.proposedResult == null)
+                        refused.stage = NpcTradePaymentStage.Cancelled; port.Journal.RecordChange();
+                        if (port.NextSend.Count > 0 && local.result == null && local.proposedResult == null)
                         {
                             bool cancelled = true;
                             foreach (NpcTradePayment item in local.payments)
                                 if (item.stage != NpcTradePaymentStage.Cancelled) { cancelled = false; break; }
-                            if (cancelled)
-                            {
-                                string prefix = reply.id.ToString("N") + ":";
-                                List<string> stale = null;
-                                foreach (string key in npcTradeNextSend.Keys)
-                                    if (key.StartsWith(prefix, StringComparison.Ordinal))
-                                        (stale ?? (stale = new List<string>())).Add(key);
-                                if (stale != null) foreach (string key in stale) npcTradeNextSend.Remove(key);
-                            }
+                            if (cancelled) ForgetRetries(port.NextSend, reply.id);
                         }
                     }
                     return;
@@ -593,7 +322,7 @@ namespace EtgMultiplayer
                     merged.proposedResult = (byte[])local.proposedResult.Clone();
                     merged.rewardX = local.rewardX; merged.rewardY = local.rewardY;
                 }
-                MergeNpcTradeLocalEvidence(merged, local);
+                NpcTradeStorageFlow.MergeLocalEvidence(merged, local);
                 NpcTradeCodec.ValidateSuccessor(new List<NpcTrade> { local }, new List<NpcTrade> { merged });
                 bool changed = merged.pickupId != local.pickupId || merged.claim != local.claim
                     || merged.localClaim != local.localClaim || merged.rewardX != local.rewardX || merged.rewardY != local.rewardY
@@ -608,16 +337,13 @@ namespace EtgMultiplayer
                 }
                 if (changed)
                 {
-                    List<NpcTrade> next = npcTradeJournal.Snapshot();
+                    List<NpcTrade> next = port.Journal.Snapshot();
                     next.RemoveAll(delegate(NpcTrade value) { return value.id == merged.id; }); next.Add(merged);
-                    if (!npcTradeJournal.TryPublish(expectedGeneration, next)) return;
+                    if (!port.Journal.TryPublish(expectedGeneration, next)) return;
                 }
-                foreach (NpcTradeAction pending in npcTradeActions.Values)
-                    if (pending.operation == reply.id && pending.payment == payment && !pending.nativeStarted
-                        && !pending.rejected && (command == NpcTradeCommand.Reserve || command == NpcTradeCommand.Query))
-                        SetNpcTradeAdmission(pending, merged);
-                PersistLocalNpcTrades();
-                if (npcTradeNextSend.Count > 0)
+                port.ApplyAdmission(reply.id, payment, command, merged);
+                port.PersistLocal();
+                if (port.NextSend.Count > 0)
                 {
                     bool terminal = merged.localClaim == NpcTradeLocalClaim.Applied && merged.claim == NpcTradeClaim.Acknowledged;
                     if (!terminal && merged.result == null && merged.proposedResult == null)
@@ -626,18 +352,20 @@ namespace EtgMultiplayer
                         foreach (NpcTradePayment item in merged.payments)
                             if (item.stage != NpcTradePaymentStage.Cancelled) { terminal = false; break; }
                     }
-                    if (terminal)
-                    {
-                        string prefix = merged.id.ToString("N") + ":";
-                        List<string> stale = null;
-                        foreach (string key in npcTradeNextSend.Keys)
-                            if (key.StartsWith(prefix, StringComparison.Ordinal))
-                                (stale ?? (stale = new List<string>())).Add(key);
-                        if (stale != null) foreach (string key in stale) npcTradeNextSend.Remove(key);
-                    }
+                    if (terminal) ForgetRetries(port.NextSend, merged.id);
                 }
             }
-            catch (Exception error) { ReportNpcInteractionError(error); }
+            catch (Exception error) { port.Report(error); }
+        }
+
+        private static void ForgetRetries(Dictionary<string, float> nextSend, Guid operation)
+        {
+            string prefix = operation.ToString("N") + ":";
+            List<string> stale = null;
+            foreach (string key in nextSend.Keys)
+                if (key.StartsWith(prefix, StringComparison.Ordinal))
+                    (stale ?? (stale = new List<string>())).Add(key);
+            if (stale != null) foreach (string key in stale) nextSend.Remove(key);
         }
     }
 }

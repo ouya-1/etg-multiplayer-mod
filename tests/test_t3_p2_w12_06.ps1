@@ -14,20 +14,33 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public sealed class RelayAudit2766 {
     const string Flag="gunslingerRelayPending", Handle="relayAckWait", Core="GunslingerRelayPendingCore";
-    const string Relay="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerGunslingerRelay.cs", Foyer="Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs";
+    const string Relay="Gameplay/ItemsAndOther/Weapons/EtgMultiplayerGunslingerRelay.cs", Coordinator="Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs";
+    const string Gate="Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerGate.cs";
     const string Boss="Gameplay/Combat/EtgMultiplayerBossFlagProgress.cs";
     static readonly CSharpParseOptions C5=new CSharpParseOptions(LanguageVersion.CSharp5);
-    public int Fields, Handles, Facades, InsideWrites, BossReads;
+    public int Fields, Handles, Facades, InsideWrites, BossReads, ResetDispatches;
     readonly List<string> calls=new List<string>();
     static void Need(bool v,string s){if(!v)throw new Exception(s);}
     static string Tokens(SyntaxNode n){return String.Concat(n.DescendantTokens().Select(t=>t.Text));}
     public void Scan(string file,string source) {
         var tree=CSharpSyntaxTree.ParseText(source,C5); var root=tree.GetRoot();
-        if(file==Relay || file==Foyer || file==Boss) Need(!tree.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error),"invalid syntax: "+file);
+        if(file==Relay || file==Gate || file==Coordinator || file==Boss) Need(!tree.GetDiagnostics().Any(d=>d.Severity==DiagnosticSeverity.Error),"invalid syntax: "+file);
         foreach(var t in root.DescendantTrivia().Where(t=>t.IsKind(SyntaxKind.DisabledTextTrivia)))
-            Need(!SyntaxFactory.ParseTokens(t.ToString()).Any(x=>x.ValueText==Flag || x.ValueText==Handle),"review inactive target: "+file);
+            Need(!SyntaxFactory.ParseTokens(t.ToString()).Any(x=>x.ValueText==Flag || x.ValueText==Handle || x.ValueText=="EndAckWait"),"review inactive target: "+file);
         foreach(var token in root.DescendantTokens()) {
             string name=token.ValueText;
+            // A call through the new port must not create an extra release path (or escape as a delegate).
+            if(name=="EndAckWait" && token.Parent is IdentifierNameSyntax) {
+                var ackAccess=token.Parent.Parent as MemberAccessExpressionSyntax;
+                if(ackAccess==null || ackAccess.Expression.GetLastToken().ValueText!=Handle) {
+                    var ackMethod=token.Parent.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+                    Need(file==Coordinator && ackMethod!=null && ackMethod.Identifier.ValueText=="Reset" &&
+                        ((TypeDeclarationSyntax)ackMethod.Parent).Identifier.ValueText=="FoyerRestartCoordinator" &&
+                        ackMethod.Body.Statements.Count>0 && ackMethod.Body.Statements[0].Span.Contains(token.Span) &&
+                        Tokens(ackMethod.Body.Statements[0])=="p.EndAckWait();","unexpected foyer ACK dispatch: "+file);
+                    ResetDispatches++;
+                }
+            }
             if(name!=Flag && name!=Handle)continue;
             var node=token.Parent;
             var type=node.AncestorsAndSelf().OfType<TypeDeclarationSyntax>().FirstOrDefault();
@@ -62,10 +75,11 @@ public sealed class RelayAudit2766 {
                 if(cmd=="IsPending")continue;
                 var inv=use.Parent as InvocationExpressionSyntax;
                 var method=node.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
-                string site=(method==null?"":method.Identifier.ValueText)+"."+cmd;
+                string caller=method==null?"":(method.ExplicitInterfaceSpecifier==null?"":Tokens(method.ExplicitInterfaceSpecifier))+method.Identifier.ValueText;
+                string site=caller+"."+cmd;
                 Need(owner=="EtgMultiplayerPlugin" && inv!=null && inv.Expression==use &&
                     ((file==Relay && (site=="QueueGunslingerRelay.BeginAckWait" || site=="TickGunslingerRelay.EndAckWait")) ||
-                    (file==Foyer && (site=="EnterFoyerRestart.EndAckWait" || site=="ResetFoyerRestartSession.EndAckWait"))),"unexpected command: "+at);
+                    (file==Gate && (site=="EnterFoyerRestart.EndAckWait" || site=="FoyerRestartCoordinator.IPort.EndAckWait.EndAckWait"))),"unexpected command: "+at);
                 calls.Add(site);continue;
             }
             // Parentheses, qualified names, assignment operators and increment/decrement are lvalues.
@@ -79,7 +93,8 @@ public sealed class RelayAudit2766 {
         }
     }
     public void Verify() {
-        string[] sites={"QueueGunslingerRelay.BeginAckWait","TickGunslingerRelay.EndAckWait","TickGunslingerRelay.EndAckWait","EnterFoyerRestart.EndAckWait","ResetFoyerRestartSession.EndAckWait"};
+        string[] sites={"QueueGunslingerRelay.BeginAckWait","TickGunslingerRelay.EndAckWait","TickGunslingerRelay.EndAckWait","EnterFoyerRestart.EndAckWait","FoyerRestartCoordinator.IPort.EndAckWait.EndAckWait"};
+        Need(ResetDispatches==1,"missing or repeated reset port dispatch");
         Need(Fields==1 && Handles==1 && Facades==1 && InsideWrites==2 && BossReads==1,"incomplete storage/facade or missing boss reader");
         Need(calls.OrderBy(x=>x).SequenceEqual(sites.OrderBy(x=>x)),"incorrect relay command callers");
     }
@@ -97,7 +112,9 @@ $negatives = @(
     @('Take(ref (p.gunslingerRelayPending));', 'ref/out or address escape:'),
     @('Take(out p.@gunslingerRelayPending);', 'ref/out or address escape:'),
     @('var a = p.relayAckWait;', 'owner escape:'),
-    @('p.relayAckWait.EndAckWait();', 'unexpected command:')
+    @('p.relayAckWait.EndAckWait();', 'unexpected command:'),
+    @('((FoyerRestartCoordinator.IPort)p).EndAckWait();', 'unexpected foyer ACK dispatch:'),
+    @('System.Action f = ((FoyerRestartCoordinator.IPort)p).EndAckWait;', 'unexpected foyer ACK dispatch:')
 )
 foreach ($n in $negatives) {
     try { ([RelayAudit2766]::new()).Scan('Injected.cs',"class X { void F(){ $($n[0]) } }") }
@@ -117,7 +134,15 @@ function Member-From($type,[string]$name) {
     if ($hits.Count -ne 1) { throw "Expected exactly one $name in $($type.Identifier)" }; $hits[0]
 }
 $relay = Type-From 'Gameplay/ItemsAndOther/Weapons/EtgMultiplayerGunslingerRelay.cs' 'EtgMultiplayerPlugin'
-$foyer = Type-From 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs' 'EtgMultiplayerPlugin'
+$gatePath = 'Gameplay/ItemsAndOther/Traversal/EtgMultiplayerFoyerGate.cs'
+$foyer = Type-From $gatePath 'EtgMultiplayerPlugin'
+$cadence = Type-From $gatePath 'FoyerGateDiagnosticCadenceCore'
+$coordinator = Type-From 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerRestart.cs' 'FoyerRestartCoordinator'
+$port = Member-From $coordinator 'IPort'
+if ($coordinator.Parent -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax] -or $coordinator.Parent.Name.ToString() -cne 'EtgMultiplayer' -or
+    $coordinator.Modifiers.ToString() -cne 'internal static' -or @($foyer.BaseList.Types | Where-Object { $_.Type.ToString() -ceq 'FoyerRestartCoordinator.IPort' }).Count -ne 1) {
+    throw 'Expected the standalone coordinator and the plugin implementing its restart port'
+}
 $boss = Type-From 'Gameplay/Combat/EtgMultiplayerBossFlagProgress.cs' 'EtgMultiplayerPlugin'
 $key = Type-From 'Networking/EtgMultiplayerProtocol.cs' 'WireSessionKey'
 $flags = Type-From 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoordinatedRestartFlagsCore.cs' 'CoordinatedRestartFlagsCore'
@@ -129,13 +154,20 @@ $tail = @($queue.Body.Statements | Select-Object -Last 5 | ForEach-Object {
     else { $e.Expression.Name.Identifier.ValueText }
 })
 if (($tail -join ',') -cne 'RefreshBossFlagProgressRun,gunslingerRelayRun,gunslingerRelayDeadline,gunslingerRelayOptions,BeginAckWait') { throw "Queue publication order: $tail" }
-$reset = Member-From $foyer 'ResetFoyerRestartSession'
-if ($reset.Body.Statements[0].Expression.Expression.ToString() -cne 'relayAckWait.EndAckWait') { throw 'Pending must clear first during session reset' }
+$reset = Member-From $coordinator 'Reset'
+if ($reset.Body.Statements[0].Expression.ToString() -cne 'p.EndAckWait()') { throw 'Pending must clear first during session reset' }
+$resetBridge = Member-From $foyer 'ResetFoyerRestartSession'
+$endBridge = Member-From $foyer 'EndAckWait'
+if ($resetBridge.Body.Statements.Count -ne 1 -or $resetBridge.Body.Statements[0].Expression.ToString() -cne 'FoyerRestartCoordinator.Reset(foyerRestartState, this)' -or
+    $endBridge.ExplicitInterfaceSpecifier.Name.ToString() -cne 'FoyerRestartCoordinator.IPort' -or $endBridge.Body.Statements.Count -ne 1 -or
+    $endBridge.Body.Statements[0].Expression.ToString() -cne 'relayAckWait.EndAckWait()') { throw 'Incorrect foyer reset or ACK forwarding bridge' }
 $freeze = @((Member-From $boss 'PublishBossFlagProgress').Body.Statements | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and $_.Condition.ToString().Contains('gunslingerRelayPending') })
 if ($freeze.Count -ne 1) { throw 'Missing production ACK freeze guard' }
 $projected = @(
     foreach ($m in $relay.Members) { if ($m.Identifier.ValueText -cnotin 'InstallGunslingerRelayHooks','GunslingerRelayTranspiler') { $m.ToString() } }
-    foreach ($n in 'restartFlags','enteringFoyerRestart','recoveringIntoFoyer','foyerRestartSequence','appliedFoyerRestartSequence','foyerRestartPacket','foyerRestartRemaining','foyerRestartRetryAt','ResetFoyerRestartSession','EnterFoyerRestart') { (Member-From $foyer $n).ToString() }
+    foreach ($n in 'foyerGateDiagnostics','foyerRestartState','restartFlags','EnterFoyerRestart') { (Member-From $foyer $n).ToString() }
+    $resetBridge.ToString()
+    $endBridge.ToString()
     foreach ($n in 'pendingGunslingerProgress','NormalLichParadoxProgress') { (Member-From $boss $n).ToString() }
 ) -join [Environment]::NewLine
 
@@ -149,6 +181,12 @@ namespace UnityEngine { internal static class Time { internal static float unsca
 namespace EtgMultiplayer {
 $key
 $flags
+$cadence
+internal static class FoyerRestartCoordinator {
+    $(Member-From $coordinator 'State')
+    internal interface IPort { $(Member-From $port 'EndAckWait') }
+    $reset
+}
 struct RunDifficultyRules { $(Member-From $rules 'PresetId') $(Member-From $rules 'ChallengeMode') }
 public struct QuickRestartOptions { public byte ChallengeMode; public int Token; }
 enum GungeonFlags { GUNSLINGER_UNLOCKED, BOSSKILLED_LICH, GUNSLINGER_PAST_KILLED }
@@ -167,7 +205,7 @@ public class GameManager {
     public void QuickRestart(){QuickRestart(default(QuickRestartOptions));}
     public void ForceUnpause(){IsPaused=false;}
 }
-public partial class EtgMultiplayerPlugin {
+public partial class EtgMultiplayerPlugin : FoyerRestartCoordinator.IPort {
 $projected
     void NoteProgress(uint eventId,byte kind,int flag) { $($freeze[0]) }
     static EtgMultiplayerPlugin Instance;
@@ -227,10 +265,11 @@ $projected
         Check(b.gunslingerRelayPending && gm.Restarts==3,"strictly before deadline");UnityEngine.Time.unscaledTime=43f;
         gm.IsLoadingLevel=true;b.TickGunslingerRelay();Check(b.gunslingerRelayPending,"loading defers even at deadline");gm.IsLoadingLevel=false;
         b.TickGunslingerRelay();b.Trace("timeout,release,enemies,npc,start,refresh");Check(!b.gunslingerRelayPending && gm.Restarts==4,"timeout at equality");
-        a.Queue(51);a.gunslingerRelayStarting=true;a.enteringFoyerRestart=a.recoveringIntoFoyer=true;a.foyerRestartSequence=a.appliedFoyerRestartSequence=7;
-        a.foyerRestartPacket=new byte[1];a.foyerRestartRemaining=4;a.foyerRestartRetryAt=20f;a.restartFlags.RequestFoyerRestart();b.Queue(52);
+        Check(!ReferenceEquals(a.foyerRestartState,b.foyerRestartState) && !ReferenceEquals(a.restartFlags,b.restartFlags),"per-instance foyer state and restart flags");
+        a.Queue(51);a.gunslingerRelayStarting=true;a.foyerRestartState.enteringFoyerRestart=a.foyerRestartState.recoveringIntoFoyer=true;a.foyerRestartState.foyerRestartSequence=a.foyerRestartState.appliedFoyerRestartSequence=7;
+        a.foyerRestartState.foyerRestartPacket=new byte[1];a.foyerRestartState.foyerRestartRemaining=4;a.foyerRestartState.foyerRestartRetryAt=20f;a.restartFlags.RequestFoyerRestart();b.Queue(52);
         a.ResetFoyerRestartSession();Check(!a.gunslingerRelayPending && a.gunslingerRelayStarting && b.gunslingerRelayPending,"foyer reset clears only own pending, not starting");
-        Check(!a.enteringFoyerRestart && !a.recoveringIntoFoyer && !a.restartFlags.FoyerRestartPending && a.foyerRestartSequence==0 && a.appliedFoyerRestartSequence==0 && a.foyerRestartPacket==null && a.foyerRestartRemaining==0 && a.foyerRestartRetryAt==-1f,"foyer session reset");a.gunslingerRelayStarting=false;
+        Check(!a.foyerRestartState.enteringFoyerRestart && !a.foyerRestartState.recoveringIntoFoyer && !a.restartFlags.FoyerRestartPending && a.foyerRestartState.foyerRestartSequence==0 && a.foyerRestartState.appliedFoyerRestartSequence==0 && a.foyerRestartState.foyerRestartPacket==null && a.foyerRestartState.foyerRestartRemaining==0 && a.foyerRestartState.foyerRestartRetryAt==-1f,"foyer session reset");a.gunslingerRelayStarting=false;
         b.Trace("capture");GameManager.Instance=null;b.EnterFoyerRestart();Check(b.gunslingerRelayPending,"no foyer manager: no early clear");GameManager.Instance=gm;
         b.gunslingerRelayStarting=true;gm.IsFoyer=true;gm.IsPaused=true;b.EnterFoyerRestart();b.Trace("retire");
         Check(!b.gunslingerRelayPending && b.gunslingerRelayStarting && gm.Restarts==4 && !gm.IsPaused,"reuse existing foyer; independent starting guard");b.gunslingerRelayStarting=false;

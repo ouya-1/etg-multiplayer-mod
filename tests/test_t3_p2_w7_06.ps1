@@ -22,7 +22,8 @@ public sealed class W706Audit
     readonly HashSet<string> fields = new HashSet<string>(), facades = new HashSet<string>(), readers = new HashSet<string>();
     readonly Dictionary<string,int> calls = new Dictionary<string,int>();
     public readonly List<string> PluginProjection = new List<string>();
-    public string CoreSource, ResetMethod;
+    public string CoreSource, ResetMethod, TradeProjection;
+    bool tradeHostRoute;
     public int OwnerReferences, Commands;
     static string Tokens(SyntaxNode node) { return string.Concat(node.DescendantTokens().Select(t => t.Text)); }
     static void Need(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
@@ -66,9 +67,46 @@ public sealed class W706Audit
         }
         else if (command == "RestoreDropId" && name == "PublishClientJournalInstallation") Need(args == "(restore.snapshot.nextDrop)", key);
         else if (command == "RestoreDropId" && name == "PublishClientRecoveryCompletion") Need(args == "(completion.nextDrop)", key);
-        else if (command == "ObserveTradePickup" && name == "ProcessNpcTradeCommand") Need(args == "(target.pickupId)", key);
+        else if (command == "ObserveTradePickup" && name == "ObservePickup") Need(args == "(id)", key);
         else if (command == "ObserveTradePickup" && (name == "EnsureNpcHostTransactions" || name == "RestoreHostNpcTrades")) Need(args == "(trade.pickupId)", key);
         else if (command == "ResetSessionIds") Need(name == "ResetPickupSession" && method.Body.Statements.Last().Span.Contains(call.Span), "not session-tail reset");
+    }
+    // Keep the logical ProcessNpcTradeCommand -> ObserveTradePickup call site anchored
+    // across the extraction. Exercise its real observation statement and bound port below.
+    void TradeRoute(string file, CompilationUnitSyntax root)
+    {
+        if (file == "EtgMultiplayerNpcTradeNetwork.cs")
+        {
+            var ns = root.Members.OfType<NamespaceDeclarationSyntax>().Single();
+            var flow = ns.Members.OfType<ClassDeclarationSyntax>().Single();
+            Need(ns.Name.ToString() == "EtgMultiplayer" && flow.Identifier.ValueText == "NpcTradeMessageFlow"
+                && flow.Modifiers.ToString() == "internal static", "standalone NPC trade flow");
+            var alias = root.Usings.Single(u => u.Alias != null && u.Alias.Name.Identifier.ValueText == "Port");
+            Need(alias.Name.ToString() == "EtgMultiplayer.EtgMultiplayerPlugin.NpcTradeMessagePort", "NPC trade port alias");
+            var m = flow.Members.OfType<MethodDeclarationSyntax>().Single(x => x.Identifier.ValueText == "ProcessNpcTradeCommand");
+            var statements = m.Body.Statements;
+            var observe = statements[statements.Count - 2];
+            var observers = m.DescendantNodes().OfType<MemberAccessExpressionSyntax>().Where(x => x.Name.Identifier.ValueText == "ObservePickup").ToArray();
+            Need(observers.Length == 1 && observe.Span.Contains(observers[0].Span) && Tokens(m.ParameterList.Parameters[0]) == "Portport"
+                && Tokens(statements[statements.Count - 3]) == "if(expectedGeneration!=port.Journal.Generation||!port.Commit(next))returnnull;"
+                && Tokens(observe) == "port.ObservePickup(target.pickupId);", "committed target pickup observation");
+            var probe = SyntaxFactory.ParseMemberDeclaration("internal static void ProbePickup(Port port, W706Trade target) { " + observe + " }");
+            TradeProjection = alias + "\n" + flow.WithMembers(SyntaxFactory.SingletonList(probe)).ToString()
+                + "\ninternal sealed class W706Trade { internal int pickupId; }";
+        }
+        if (file == "EtgMultiplayerNpcCoopFixes.cs")
+        {
+            var host = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == "EtgMultiplayerPlugin");
+            var route = host.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "ProcessNpcTradeCommand");
+            Need(Tokens(route.Body) == "{returnNpcTradeMessageFlow.ProcessNpcTradeCommand(newNpcTradeMessagePort(this),request,command,payment,participant,slot);}", "host NPC trade forwarding");
+            var port = host.Members.OfType<StructDeclarationSyntax>().Single(t => t.Identifier.ValueText == "NpcTradeMessagePort");
+            var holder = port.Members.OfType<FieldDeclarationSyntax>().Single(f => Tokens(f) == "privatereadonlyEtgMultiplayerPluginowner;");
+            var ctor = port.Members.OfType<ConstructorDeclarationSyntax>().Single();
+            var observe = port.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "ObservePickup");
+            Need(Tokens(ctor.Body) == "{this.owner=owner;}" && Tokens(observe) == "internalvoidObservePickup(intid){owner.pickupGrantAndIdentity.ObserveTradePickup(id);}", "port observes on its owner");
+            PluginProjection.Add(port.WithMembers(SyntaxFactory.List(new MemberDeclarationSyntax[]{ holder, ctor, observe })).ToString());
+            tradeHostRoute = true;
+        }
     }
     public void Scan(string file, string source)
     {
@@ -79,9 +117,10 @@ public sealed class W706Audit
             var d = tree.GetDiagnostics().FirstOrDefault(x => x.Severity == DiagnosticSeverity.Error);
             Need(d == null, file + ": " + d);
         }
+        TradeRoute(file, (CompilationUnitSyntax)root);
         foreach (var tr in root.DescendantTrivia())
             if (tr.IsKind(SyntaxKind.DisabledTextTrivia))
-                Need(!Aliases.Keys.Concat(new[]{Ref}).Any(x => tr.ToString().Contains(x)), file + ": unreviewed conditional target");
+                Need(!Aliases.Keys.Concat(new[]{Ref, "ObservePickup"}).Any(x => tr.ToString().Contains(x)), file + ": unreviewed conditional target");
         foreach (var t in root.DescendantTokens())
         {
             if (!t.IsKind(SyntaxKind.IdentifierToken)) continue;
@@ -140,6 +179,9 @@ public sealed class W706Audit
             var arg = loc.Parent as ArgumentSyntax;
             Need(!(arg != null && arg.RefKindKeyword.RawKind != 0) && !(loc.Parent is MakeRefExpressionSyntax), "external reference escape: " + where);
             readers.Add(file + "/" + name);
+            if (name == "nextDropId" && loc.Parent is AssignmentExpressionSyntax && Tokens(loc.Parent) == "journal.nextDrop=nextDropId"
+                && loc.Ancestors().OfType<MethodDeclarationSyntax>().First().Identifier.ValueText == "CaptureClientJournal")
+                readers.Add(file + "/CaptureClientJournal/" + name);
         }
     }
     void Required(string key, int count)
@@ -149,13 +191,14 @@ public sealed class W706Audit
     public void Finish()
     {
         Need(CoreSource != null && fields.SetEquals(Aliases.Keys) && facades.SetEquals(Aliases.Keys) && OwnerReferences == 1, "incomplete ownership");
-        Need(readers.Contains("EtgMultiplayerCurrency.cs/applyingPickupGrant") && readers.Contains("EtgMultiplayerRecoveryJournal.cs/nextDropId"), "existing read-only clients");
+        Need(readers.Contains("EtgMultiplayerCurrency.cs/applyingPickupGrant") && readers.Contains("EtgMultiplayerRecoveryCompletion.cs/CaptureClientJournal/nextDropId"), "existing read-only clients");
         foreach (string path in new[]{"TryAcquireSharedEquipment","TryAcquireWorldConsumable","ApplyRecoveryInventory"})
         { Required(path + "/BeginGrant", 1); Required(path + "/RestoreGrant", 1); }
         foreach (string path in new[]{"RegisterOwnedHostPickup","CommitDirectHostPickup","HandlePickupDrop","TryCommitPitSweepOnce",
             "TryRedropRatPunchoutPickup","RelocateRatPhaseCollapseLoot","EnqueuePitSweepCarryover","TryDeliverPitSweepCarryoverEntry","MaterializePersonalLoot"})
             Required(path + "/TakePickupNetId", path == "MaterializePersonalLoot" ? 2 : 1);
-        foreach (string path in new[]{"EnsureNpcHostTransactions","RestoreHostNpcTrades","ProcessNpcTradeCommand"}) Required(path + "/ObserveTradePickup", 1);
+        foreach (string path in new[]{"EnsureNpcHostTransactions","RestoreHostNpcTrades","ObservePickup"}) Required(path + "/ObserveTradePickup", 1);
+        Need(tradeHostRoute && TradeProjection != null, "missing ProcessNpcTradeCommand observation route");
         Required("PublishClientJournalInstallation/RestoreDropId", 1); Required("PublishClientRecoveryCompletion/RestoreDropId", 1);
         Required("GroundedLocalDrop/CommitPreparedDrop", 1); Required("ResetPickupSession/ResetSessionIds", 1);
     }
@@ -185,7 +228,7 @@ foreach ($n in $negativeCases) {
 }
 
 $nl = [Environment]::NewLine
-$projection = $audit.CoreSource + $nl + 'namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {' + $nl +
+$projection = $audit.CoreSource + $nl + 'namespace EtgMultiplayer {' + $nl + $audit.TradeProjection + $nl + 'public partial class EtgMultiplayerPlugin {' + $nl +
     [string]::Join($nl, $audit.PluginProjection) + $nl + @'
     static int checks;
     static void Check(bool ok, string why) { if (!ok) throw new System.Exception(why); checks++; }
@@ -255,6 +298,9 @@ $projection = $audit.CoreSource + $nl + 'namespace EtgMultiplayer { public parti
         Check(!a.applyingPickupGrant && x.TakePickupNetId() == 1, "restart from one");
         Check(!b.applyingPickupGrant && b.nextDropId == 31 && b.nextPickupNetId == 49, "other instance unchanged");
         Check(new ResetOrderProbe().Observe(), "reset must write drop before network");
+        var routed = new EtgMultiplayerPlugin();
+        NpcTradeMessageFlow.ProbePickup(new NpcTradeMessagePort(routed), new W706Trade { pickupId = 72 });
+        Check(routed.nextPickupNetId == 73 && routed.nextDropId == 1 && a.nextPickupNetId == 2 && b.nextPickupNetId == 49, "standalone trade observation reaches only its bound owner");
         return checks;
     }
 }

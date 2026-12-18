@@ -11,6 +11,327 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        internal sealed class ActiveItemAnswer
+        {
+            // Installed with the native item hooks. Preflight returns null on refusal and never
+            // touches the world; only the admitted, once-per-ordinal call invokes the returned action.
+            public static Func<EtgMultiplayerPlugin, int, PlayerItem, Vector2, Func<byte>> prepareRoomEffect;
+            // The exact bytes that went on the wire (null for a recorded unknown outcome, which is
+            // answered with the terminal `Indeterminate` rejection instead).
+            public byte[] packet;
+            public byte result;
+            public byte reason;
+            public int itemId;
+            public byte profile;
+            public bool unknown;
+            // The result contract's own state: what the *request* said (so a duplicate that contradicts
+            // it is recognised instead of being answered with the old result), which world generation the
+            // record describes, whether the initiator confirmed it (only confirmed records may be
+            // reclaimed), and when the authority may slow-resend it while it is under pressure.
+            public byte flags;
+            public Vector2 requestPoint;
+            public Vector2 appliedPoint;
+            public int generation;
+            public bool confirmed;
+            // Every authenticated slot that has to be able to see this result (captured when the
+            // activation was admitted), which of them already confirmed it, and whether the initiator
+            // itself confirmed - a result is settled only when all of them have, so a consumer whose
+            // first delivery was refused (`WouldBlock`) keeps the record alive for the slow re-send.
+            public readonly HashSet<int> consumers = new HashSet<int>();
+            public readonly HashSet<int> acked = new HashSet<int>();
+            // Who each consumer was when the result was admitted: a slot that changes hands is a different
+            // process, and only that provable rebind - never a temporary gap in the peer map - retires a
+            // consumer that has not confirmed yet.
+            public readonly Dictionary<int, Guid> consumerIncarnations = new Dictionary<int, Guid>();
+            public int ownerSlot;
+            public bool ownerAcked;
+            public bool escapeWorldPending;
+            public bool unknownAcked;
+            public float nextResendAt;
+            public int resumeAtPeer;
+
+            public struct Delivery
+            {
+                public int attempts, sent;
+                public bool complete; // False when the next consumer must wait for another frame.
+            }
+
+            // One bounded ledger for the whole host. Key by answer object, not ordinal:
+            // different owners and world generations can both have an ordinal 1.
+            public sealed class ResendBudget
+            {
+                private readonly ActiveItemAnswer[] answers = new ActiveItemAnswer[ActiveItemResendQuota];
+                private readonly int[] slots = new int[ActiveItemResendQuota];
+                private int used;
+                private int? updateFrame;
+                private float standaloneTime = float.NaN;
+
+                private void Reset()
+                {
+                    if (used != 0) Array.Clear(answers, 0, used);
+                    used = 0;
+                }
+
+                public void BeginFrame()
+                {
+                    if (updateFrame == Time.frameCount) return;
+                    updateFrame = Time.frameCount;
+                    Reset();
+                }
+
+                public bool HasRoom
+                {
+                    get
+                    {
+                        // Standalone simulations have no Update. Once the frame driver
+                        // is active only BeginFrame can refill, even across world resets.
+                        if (!updateFrame.HasValue && standaloneTime != Time.unscaledTime)
+                        {
+                            standaloneTime = Time.unscaledTime;
+                            Reset();
+                        }
+                        return used < ActiveItemResendQuota;
+                    }
+                }
+
+                public enum Charge { Spent, Duplicate, Full }
+
+                public Charge Spend(ActiveItemAnswer answer, int slot, bool ownerOnly)
+                {
+                    bool room = HasRoom;
+                    for (int i = 0; i < used; i++)
+                        if (ReferenceEquals(answers[i], answer) && slots[i] == slot) return Charge.Duplicate;
+                    // Receive runs before the sweep. Leave it a turn even under continuous retries.
+                    if (!room || (ownerOnly && used == ActiveItemResendQuota - 1)) return Charge.Full;
+                    answers[used] = answer;
+                    slots[used++] = slot;
+                    return Charge.Spent;
+                }
+            }
+        }
+
+        internal static class AuthorityValues
+        {
+            internal const byte ActiveProfileRevive = EtgMultiplayerPlugin.ActiveProfileRevive;
+            internal const byte ActiveProfileDrill = EtgMultiplayerPlugin.ActiveProfileDrill;
+            internal const byte ActiveProfileStrike = EtgMultiplayerPlugin.ActiveProfileStrike;
+            internal const byte ActiveProfileGoopCircle = EtgMultiplayerPlugin.ActiveProfileGoopCircle;
+            internal const byte ActiveProfileGoopLine = EtgMultiplayerPlugin.ActiveProfileGoopLine;
+            internal const byte ActiveProfileRadialControl = EtgMultiplayerPlugin.ActiveProfileRadialControl;
+            internal const byte ActiveProfileShield = EtgMultiplayerPlugin.ActiveProfileShield;
+            internal const byte ActiveProfileHeal = EtgMultiplayerPlugin.ActiveProfileHeal;
+            internal const byte ActiveProfileEscape = EtgMultiplayerPlugin.ActiveProfileEscape;
+            internal const byte ActiveProfileSummon = EtgMultiplayerPlugin.ActiveProfileSummon;
+            internal const byte ActiveProfileRoomObject = EtgMultiplayerPlugin.ActiveProfileRoomObject;
+            internal const byte ActiveProfileCorpseBlast = EtgMultiplayerPlugin.ActiveProfileCorpseBlast;
+            internal const byte ActiveProfileEscapeRope = EtgMultiplayerPlugin.ActiveProfileEscapeRope;
+            internal const byte ActiveProfileCheeseWheel = EtgMultiplayerPlugin.ActiveProfileCheeseWheel;
+            internal const int ActiveItemAnswerCapacityPerSlot = EtgMultiplayerPlugin.ActiveItemAnswerCapacityPerSlot;
+            internal const float ActiveItemAnswerResendInterval = EtgMultiplayerPlugin.ActiveItemAnswerResendInterval;
+            internal const byte ActiveItemResultRejected = EtgMultiplayerPlugin.ActiveItemResultRejected;
+            internal const byte ActiveItemReasonIndeterminate = EtgMultiplayerPlugin.ActiveItemReasonIndeterminate;
+            internal const int ActiveItemRequestFlagsOffset = EtgMultiplayerPlugin.ActiveItemRequestFlagsOffset;
+            internal const byte ActiveItemResultExecuted = EtgMultiplayerPlugin.ActiveItemResultExecuted;
+            internal const byte TeleporterDestinationMask = EtgMultiplayerPlugin.TeleporterDestinationMask;
+            internal const byte TeleporterRoom = EtgMultiplayerPlugin.TeleporterRoom;
+            internal const byte ActiveItemReasonUnknownItem = EtgMultiplayerPlugin.ActiveItemReasonUnknownItem;
+            internal const byte ActiveItemReasonProfile = EtgMultiplayerPlugin.ActiveItemReasonProfile;
+            internal const byte ActiveItemReasonDeferred = EtgMultiplayerPlugin.ActiveItemReasonDeferred;
+            internal const int ActiveItemUseDatagramSize = EtgMultiplayerPlugin.ActiveItemUseDatagramSize;
+            internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+            internal const byte MsgActiveItemUse = EtgMultiplayerPlugin.MsgActiveItemUse;
+            internal const byte ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
+            internal const int ActiveItemProfileOffset = EtgMultiplayerPlugin.ActiveItemProfileOffset;
+            internal const byte ActiveItemRequestFlagsReceipt = EtgMultiplayerPlugin.ActiveItemRequestFlagsReceipt;
+            internal const byte ActiveItemReasonBusy = EtgMultiplayerPlugin.ActiveItemReasonBusy;
+            internal const byte ActiveItemReasonAbsentUser = EtgMultiplayerPlugin.ActiveItemReasonAbsentUser;
+            internal const byte ActiveItemReasonRange = EtgMultiplayerPlugin.ActiveItemReasonRange;
+            internal const float ActiveItemMinInterval = EtgMultiplayerPlugin.ActiveItemMinInterval;
+            internal const byte ActiveItemReasonNone = EtgMultiplayerPlugin.ActiveItemReasonNone;
+            internal const byte TeleporterNextFloor = EtgMultiplayerPlugin.TeleporterNextFloor;
+            internal const byte TeleporterSewer = EtgMultiplayerPlugin.TeleporterSewer;
+            internal const byte TeleporterCathedral = EtgMultiplayerPlugin.TeleporterCathedral;
+            internal const float ActiveItemNoReachCheck = EtgMultiplayerPlugin.ActiveItemNoReachCheck;
+        }
+
+        internal EtgMultiplayerActiveEffectsState AuthorityState { get { return activeEffectsState; } }
+        internal struct AuthorityPeerView
+        {
+            private readonly Dictionary<PeerHandle, Peer> peers;
+            internal AuthorityPeerView(Dictionary<PeerHandle, Peer> peers) { this.peers = peers; }
+            public Dictionary<PeerHandle, Peer>.Enumerator GetEnumerator() { return peers.GetEnumerator(); }
+            internal bool TryGetValue(PeerHandle key, out Peer peer) { return peers.TryGetValue(key, out peer); }
+        }
+        internal AuthorityPeerView AuthorityPeers { get { return new AuthorityPeerView(peers); } }
+        internal Dictionary<Guid, Peer>.ValueCollection AuthorityParticipants { get { return participants.Values; } }
+        internal void AuthorityClearFlash(int slot)
+        {
+            for (int index = teleporterFlashApplied.Count - 1; index >= 0; index--)
+                if ((int)(teleporterFlashApplied[index] >> 32) == slot) teleporterFlashApplied.RemoveAt(index);
+        }
+        internal RoomHandler AuthorityDrillRoom(int slot)
+        {
+            Peer remote;
+            return remotePlayers.TryGetValue(slot, out remote) ? ResolveRemoteRoom(remote) : null;
+        }
+        internal bool AuthorityDrillRunning(RoomHandler room)
+        {
+            foreach (DrillTransitionContext running in drillHostRooms.Values)
+                if (running.Source == room) return true;
+            return false;
+        }
+        internal void AuthorityClearDrillChest() { drillRequest.ClearRequestChest(); }
+        internal void AuthoritySelectDrillChest(Chest chest) { drillRequest.SelectChest(chest); }
+        internal Chest AuthorityDrillChest { get { return drillRequest.RequestChest; } }
+        internal bool AuthorityVerboseLogs { get { return verboseLogs; } }
+        internal bool AuthorityIsClient { get { return IsClient; } }
+        internal bool AuthorityHosting { get { return hosting; } }
+        internal bool AuthoritySessionStarted { get { return sessionStarted; } }
+        internal uint AuthoritySessionEpoch { get { return sessionEpoch; } }
+        internal byte AuthorityPendingTeleporterResult { get { return pendingTeleporterResult; } }
+        internal bool AuthorityIsManagedActiveProfile(PlayerItem item, byte profile) { return IsManagedActiveProfile(item, profile); }
+        internal void AuthorityRetireCheeseWheelSlot(int slot) { RetireCheeseWheelSlot(slot); }
+        internal void AuthorityLogBoth(string msg) { LogBoth(msg); }
+        internal SendResult AuthorityTrySendWorldPacketToPeer(byte[] packet, PeerHandle target) { return TrySendWorldPacketToPeer(packet, target); }
+        internal byte[] AuthorityBuildActiveItemUsedPacket(int slot, int itemId, uint ordinal, byte profile, Vector2 point, byte result, byte reason) { return BuildActiveItemUsedPacket(slot, itemId, ordinal, profile, point, result, reason); }
+        internal void AuthorityMarkActiveItemRetired(int slot, uint ordinal) { MarkActiveItemRetired(slot, ordinal); }
+        internal void AuthoritySendActiveItemUsed(Peer recipient, int itemId, uint ordinal, byte profile, Vector2 point, byte result, byte reason) { SendActiveItemUsed(recipient, itemId, ordinal, profile, point, result, reason); }
+        internal bool AuthorityIsFinite(float value) { return IsFinite(value); }
+        internal PlayerItem AuthorityReadActiveItem(int wireId) { return ReadActiveItem(wireId); }
+        internal void AuthorityHandleActiveItemAnswerConfirmation(Peer connection, byte[] packet, int itemId, uint ordinal, Vector2 point, byte profile, byte requestFlags) { HandleActiveItemAnswerConfirmation(connection, packet, itemId, ordinal, point, profile, requestFlags); }
+        internal bool AuthorityHandleActiveItemShieldEndRequest(int slot, PeerHandle source, PlayerItem item, uint ordinal, byte profile, byte flags, Vector2 point) { return HandleActiveItemShieldEndRequest(slot, source, item, ordinal, profile, flags, point); }
+        internal bool AuthorityHandleActiveItemCheeseEndRequest(int slot, PeerHandle source, PlayerItem item, uint ordinal, byte profile, byte flags, Vector2 point) { return HandleActiveItemCheeseEndRequest(slot, source, item, ordinal, profile, flags, point); }
+        internal bool AuthorityTryCoopPosition(int slot, out Vector2 position) { return TryCoopPosition(slot, out position); }
+        internal RoomHandler AuthorityPickTeleporterDestination(TeleporterPrototypeItem item, RoomHandler from, byte flags) { return PickTeleporterDestination(item, from, flags); }
+        internal GameObject AuthoritySummonEntityPrefab(SpawnObjectPlayerItem spawn) { return SummonEntityPrefab(spawn); }
+        internal string AuthorityRopeRefusalReason(RoomHandler from) { return RopeRefusalReason(from); }
+        internal RoomHandler AuthorityResolveRopeDestination(GameManager gm, RoomHandler from) { return ResolveRopeDestination(gm, from); }
+        internal Vector2 AuthorityExecuteAuthoritativeActiveProfile(int slot, int itemId, PlayerItem item, byte profile, Vector2 point, Vector2 origin, uint ordinal, byte requestFlags, Func<byte> roomEffect, ref byte detail, out bool applied) { return ExecuteAuthoritativeActiveProfile(slot, itemId, item, profile, point, origin, ordinal, requestFlags, roomEffect, ref detail, out applied); }
+
+        private static long ActiveItemRateKey(int slot, int itemId, byte profile)
+        {
+            return ActiveItemAuthorityFlow.ActiveItemRateKey(slot, itemId, profile);
+        }
+
+        private void ClearActiveItemSlotReceipts(int slot)
+        {
+            ActiveItemAuthorityFlow.ClearActiveItemSlotReceipts(this, slot);
+        }
+
+        private bool IsAnyManagedActiveItem(PlayerItem item)
+        {
+            return ActiveItemAuthorityFlow.IsAnyManagedActiveItem(this, item);
+        }
+
+        private void ClearActiveItemNextAllowedForSlot(int slot)
+        {
+            ActiveItemAuthorityFlow.ClearActiveItemNextAllowedForSlot(this, slot);
+        }
+
+        private void RetireActiveItemAnswersForRebind(int slot, Guid incarnation)
+        {
+            ActiveItemAuthorityFlow.RetireActiveItemAnswersForRebind(this, slot, incarnation);
+        }
+
+        private Dictionary<uint, ActiveItemAnswer> ActiveItemAnswerTable(int slot, Guid incarnation)
+        {
+            return ActiveItemAuthorityFlow.ActiveItemAnswerTable(this, slot, incarnation);
+        }
+
+        private bool EnsureActiveItemAnswerRoom(Guid incarnation, Dictionary<uint, ActiveItemAnswer> table)
+        {
+            return ActiveItemAuthorityFlow.EnsureActiveItemAnswerRoom(this, incarnation, table);
+        }
+
+        private void PruneActiveItemAnswerOrder(Guid incarnation, Dictionary<uint, ActiveItemAnswer> table)
+        {
+            ActiveItemAuthorityFlow.PruneActiveItemAnswerOrder(this, incarnation, table);
+        }
+
+        private void ResendUnconfirmedActiveItemAnswers(float now)
+        {
+            ActiveItemAuthorityFlow.ResendUnconfirmedActiveItemAnswers(this, now);
+        }
+
+        private bool TryPeerBySlot(int slot, out Peer peer)
+        {
+            return ActiveItemAuthorityFlow.TryPeerBySlot(this, slot, out peer);
+        }
+
+        private ActiveItemAnswer.Delivery SendActiveItemAnswerToConsumers(ActiveItemAnswer entry, uint ordinal,
+            bool retry = false, bool ownerOnly = false)
+        {
+            return ActiveItemAuthorityFlow.SendActiveItemAnswerToConsumers(this, entry, ordinal, retry, ownerOnly);
+        }
+
+        private static bool ActiveProfileHasSharedHalf(byte profile)
+        {
+            return ActiveItemAuthorityFlow.ActiveProfileHasSharedHalf(profile);
+        }
+
+        private bool ParticipantStillHoldsSlot(int slot)
+        {
+            return ActiveItemAuthorityFlow.ParticipantStillHoldsSlot(this, slot);
+        }
+
+        private bool IsActiveItemAnswerSettled(ActiveItemAnswer entry)
+        {
+            return ActiveItemAuthorityFlow.IsActiveItemAnswerSettled(this, entry);
+        }
+
+        private void RememberActiveItemAnswer(int slot, Guid incarnation, int itemId, uint ordinal,
+            byte profile, byte flags, Vector2 requestPoint, Vector2 answerPoint, byte result, byte reason,
+            bool unknown, byte detail = 0)
+        {
+            ActiveItemAuthorityFlow.RememberActiveItemAnswer(this, slot, incarnation, itemId, ordinal, profile, flags, requestPoint, answerPoint, result, reason, unknown, detail);
+        }
+
+        private void AnswerActiveItemUse(int slot, Guid incarnation, int itemId, uint ordinal, byte profile,
+            byte flags, Vector2 requestPoint, Vector2 applied, byte result, byte reason)
+        {
+            ActiveItemAuthorityFlow.AnswerActiveItemUse(this, slot, incarnation, itemId, ordinal, profile, flags, requestPoint, applied, result, reason);
+        }
+
+        private void AnswerActiveItemUse(int slot, Guid incarnation, int itemId, uint ordinal, byte profile,
+            byte flags, Vector2 requestPoint, byte detail, Vector2 applied, byte result, byte reason)
+        {
+            ActiveItemAuthorityFlow.AnswerActiveItemUse(this, slot, incarnation, itemId, ordinal, profile, flags, requestPoint, detail, applied, result, reason);
+        }
+
+        private void AnswerActiveItemDeferred(Peer connection, int itemId, uint ordinal, byte profile,
+            Vector2 requestPoint)
+        {
+            ActiveItemAuthorityFlow.AnswerActiveItemDeferred(this, connection, itemId, ordinal, profile, requestPoint);
+        }
+
+        private void AnswerActiveItemIndeterminate(Peer connection, int itemId, uint ordinal, byte profile,
+            Vector2 requestPoint)
+        {
+            ActiveItemAuthorityFlow.AnswerActiveItemIndeterminate(this, connection, itemId, ordinal, profile, requestPoint);
+        }
+
+        private void HandleActiveItemUse(byte[] packet, PeerHandle source)
+        {
+            ActiveItemAuthorityFlow.HandleActiveItemUse(this, packet, source);
+        }
+
+        private void ReportActiveItemUnknown(Peer connection, int itemId, uint ordinal, byte profile,
+            byte requestFlags, Vector2 point, string detail, byte profileDetail)
+        {
+            ActiveItemAuthorityFlow.ReportActiveItemUnknown(this, connection, itemId, ordinal, profile, requestFlags, point, detail, profileDetail);
+        }
+
+        private float ActiveItemReach(PlayerItem item, byte profile)
+        {
+            return ActiveItemAuthorityFlow.ActiveItemReach(this, item, profile);
+        }
+
+        private void RejectActiveItemUse(Peer connection, int itemId, uint ordinal, byte profile, byte flags,
+            Vector2 requestPoint, byte reason, string detail, byte profileDetail = 0)
+        {
+            ActiveItemAuthorityFlow.RejectActiveItemUse(this, connection, itemId, ordinal, profile, flags, requestPoint, reason, detail, profileDetail);
+        }
+
         private static readonly FieldInfo RemoteMineExtantEffectField =
             AccessTools.Field(typeof(RemoteMineItem), "m_extantEffect");
 

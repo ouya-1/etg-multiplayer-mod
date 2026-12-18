@@ -28,18 +28,34 @@ function Read-Member([string]$text, [string]$signature) {
 }
 $ghost = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerGhostShots.cs')
 $protocol = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs')
-$parts = [Collections.Generic.List[string]]::new()
-$parts.Add('using System; using System.Collections.Generic; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
-# Include the actual classes, holder, reference and cross-partial receive sequence.
-$first = $ghost.IndexOf('private sealed class GhostShot', [StringComparison]::Ordinal)
-$last = $ghost.IndexOf('private void TickGhostShots(', [StringComparison]::Ordinal)
-if ($first -lt 0 -or $last -le $first) { throw 'Ghost state slice missing' }
-$parts.Add($ghost.Substring($first,$last-$first))
-foreach ($signature in @(
-    'private void AcceptGhostShotIntent(', 'private void BroadcastGhostShotState(', 'private void HandleGhostShotState(',
-    'private void HandleGhostShotEnd(', 'private void EndGhostShot(', 'private void ClearGhostShots(')) {
-    $parts.Add((Read-Member $ghost $signature))
+function Select-SourceMembers([string]$source, [string]$owner, [string[]]$names) {
+    $root = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($source).GetRoot()
+    $type = @($root.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq $owner
+    })
+    if ($type.Count -ne 1) { throw "Expected one owner: $owner" }
+    foreach ($name in $names) {
+        $found = @($type[0].Members | Where-Object {
+            if ($_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+                $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+            } else { $_.Identifier.ValueText -ceq $name }
+        })
+        if ($found.Count -ne 1) { throw "Expected one member: $owner.$name" }
+        $found[0].ToString()
+    }
 }
+$hostSource = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerGhostDamage.cs')
+$aliases = [regex]::Matches($hostSource, '(?m)^using GhostShot\w* = [^;]+;').Value -join [Environment]::NewLine
+$methods = 'AcceptGhostShotIntent','BroadcastGhostShotState','HandleGhostShotState','HandleGhostShotEnd','EndGhostShot','ClearGhostShots'
+$parts = [Collections.Generic.List[string]]::new()
+$parts.Add("using System; using System.Collections.Generic; using UnityEngine; $aliases")
+$parts.Add('namespace EtgMultiplayer { internal static class GhostShotReplication {')
+foreach ($member in (Select-SourceMembers $ghost GhostShotReplication (@('GhostShot','GhostShotEmitter','GhostShotReceiveSequenceCore') + $methods))) { $parts.Add($member) }
+# Unity object creation is the existing observable seam; all delivery and host routing are product members.
+$parts.Add('private static void CreateGhostShotView(EtgMultiplayerPlugin host, GhostShot shot, bool physical) { host.CreateGhostShotView(shot, physical); }')
+$parts.Add('} public partial class EtgMultiplayerPlugin {')
+$ports = 'GhostShotState','ghostShotState','ghostShotReceiveSequence','GhostShotData','GhostShotSequence','GhostShotClient','GhostShotGameOver','GhostShotSettlementPending','GhostShotSettlementFinalized','GhostShotHosting','GhostShotHostFloor','GhostShotClientFloor','GhostShotLocalSlot','GhostShotSessionStarted','BroadcastGhostShotPacket','GhostShotTryPosition','GhostShotAcceptOwner','GhostShotClientOwner'
+foreach ($member in (Select-SourceMembers $hostSource EtgMultiplayerPlugin ($ports + $methods))) { $parts.Add($member) }
 $parts.Add('} public static class SourceTickCodec {')
 $parts.Add((Read-Member $protocol 'public static bool IsNewer('))
 $parts.Add('} }')
@@ -47,7 +63,9 @@ $code = @(($parts -join "`n"))
 foreach ($file in 'EtgMultiplayerGhostShotWire.cs','EtgMultiplayerProjectileWire.cs','EtgMultiplayerPacketSlice.cs') {
     $code += [IO.File]::ReadAllText((Resolve-N3Source (Join-Path $project 'src') $file))
 }
-$code += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
+$revision = Select-SourceMembers $protocol WireProtocol @('Revision')
+$harness = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'GhostShotDeliveryTests.cs'))
+$code += $aliases + [Environment]::NewLine + $harness.Replace('private void CreateGhostShotView(', 'internal void CreateGhostShotView(').Replace('public const uint Magic', "$revision public const uint Magic")
 $run = Invoke-N3Fixture $code 'EtgMultiplayer.EtgMultiplayerPlugin'
 $run.Lines
 if ($run.ExitCode -ne 0) { throw 'Ghost delivery failed' }

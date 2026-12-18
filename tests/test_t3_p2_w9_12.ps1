@@ -44,18 +44,18 @@ public static class W912LeaseAudit
                 return "inactive raw field: " + trivia.GetLocation().GetLineSpan();
         return null;
     }
-    static FieldDeclarationSyntax FindField(ClassDeclarationSyntax owner, string name) {
+    static FieldDeclarationSyntax FindField(TypeDeclarationSyntax owner, string name) {
         return owner.Members.OfType<FieldDeclarationSyntax>().Single(f =>
             f.Declaration.Variables.Any(v => v.Identifier.ValueText == name));
     }
-    static MethodDeclarationSyntax FindMethod(ClassDeclarationSyntax owner, string name) {
+    static MethodDeclarationSyntax FindMethod(TypeDeclarationSyntax owner, string name) {
         return owner.Members.OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == name);
     }
     static ClassDeclarationSyntax Plugin(SyntaxNode root) {
         return root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "EtgMultiplayerPlugin");
     }
     public static int CoreWriteSites;
-    public static string Project(SyntaxNode discovery, SyntaxNode birth) {
+    public static string[] Project(SyntaxNode discovery, SyntaxNode birth, SyntaxNode binding) {
         var plugin = Plugin(discovery);
         var core = plugin.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == Core);
         var holder = FindField(plugin,"tier0LeaseFlush");
@@ -73,21 +73,35 @@ public static class W912LeaseAudit
             throw new Exception("mutable storage or collection exposed by the core");
         CoreWriteSites = core.DescendantNodes().OfType<AssignmentExpressionSyntax>().Count(a => Target(a.Left.GetLastToken()));
         var enqueue = FindMethod(plugin,"TryEnqueueImmediateTier0LeaseQuery");
-        var commit = FindMethod(Plugin(birth),"CommitBirthGroupMembers");
-        var cleanup = commit.DescendantNodes().OfType<TryStatementSyntax>().Single().Finally;
+        var ns = ((CompilationUnitSyntax)birth).Members.OfType<NamespaceDeclarationSyntax>().Single(n => n.Name.ToString() == "EtgMultiplayer");
+        var flow = ns.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "ProjectileBirthGroupFlow");
+        var alias = ns.Usings.Single(u => u.Alias != null && u.Alias.Name.Identifier.ValueText == "BirthHost");
+        var hostPlugin = Plugin(binding);
+        var host = hostPlugin.Members.OfType<StructDeclarationSyntax>().Single(s => s.Identifier.ValueText == "ProjectileBirthHost");
+        if (flow.Modifiers.ToString() != "internal static" || host.Modifiers.ToString() != "internal" ||
+            Flat(alias) != "usingBirthHost=EtgMultiplayer.EtgMultiplayerPlugin.ProjectileBirthHost;" ||
+            Flat(FindMethod(hostPlugin,"TickBirthGroups").Body) != "{ProjectileBirthGroupFlow.TickBirthGroups(newProjectileBirthHost(this));}")
+            throw new Exception("birth flow / session host binding");
+        var commit = FindMethod(flow,"CommitBirthGroupMembers");
+        var deferral = FindMethod(host,"CommitWithLeaseDeferral");
+        var cleanup = deferral.DescendantNodes().OfType<TryStatementSyntax>().Single().Finally;
         if (cleanup == null || !cleanup.Block.Statements.Select(Flat).SequenceEqual(
-            new[]{"deferTier0LeaseFlush=nested;","tier0LeaseFlush.LeaveBirthBatch(nested);"}))
+            new[]{"owner.deferTier0LeaseFlush=nested;","owner.tier0LeaseFlush.LeaveBirthBatch(nested);"}))
             throw new Exception("finally must restore the nesting marker before ending the pending-peer scope");
         var result = plugin.Members.OfType<EnumDeclarationSyntax>().Single(e => e.Identifier.ValueText == "LeaseCommit");
-        return String.Join("\n",new SyntaxNode[]{core,holder,FindField(plugin,"deferTier0LeaseFlush"),result,enqueue,commit}.Select(n => n.ToString()));
+        var hostProjection = host.WithMembers(SyntaxFactory.List(new MemberDeclarationSyntax[] {
+            FindField(host,"owner"), host.Members.OfType<ConstructorDeclarationSyntax>().Single(),
+            host.Members.OfType<PropertyDeclarationSyntax>().Single(p => p.Identifier.ValueText == "State"), deferral }));
+        return new[]{String.Join("\n",new SyntaxNode[]{core,holder,FindField(plugin,"deferTier0LeaseFlush"),result,enqueue,hostProjection}.Select(n => n.ToString())),
+            alias.ToString(), commit.ToString()};
     }
 }
 '@
 
 $discoveryPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileReflectionLeaseDiscovery.cs'
 $birthPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerProjectileBirthRuntime.cs'
-$discovery = $null
-$birth = $null
+$bindingPath = Join-Path $src 'Gameplay/Combat/EtgMultiplayerEnemyProjectileSpeed.cs'
+$discovery = $birth = $binding = $null
 foreach ($file in $files) {
     $tree = [W912LeaseAudit]::Parse([IO.File]::ReadAllText($file.FullName),$file.FullName)
     $isDiscovery = $file.FullName -eq [IO.Path]::GetFullPath($discoveryPath)
@@ -95,9 +109,10 @@ foreach ($file in $files) {
     if ($violation) { throw $violation }
     if ($isDiscovery) { $discovery = $tree }
     if ($file.FullName -eq [IO.Path]::GetFullPath($birthPath)) { $birth = $tree }
+    if ($file.FullName -eq [IO.Path]::GetFullPath($bindingPath)) { $binding = $tree }
 }
-if (!$discovery -or !$birth) { throw 'Missing lease or birth production input' }
-$members = [W912LeaseAudit]::Project($discovery,$birth)
+if (!$discovery -or !$birth -or !$binding) { throw 'Missing lease, birth flow or host production input' }
+$members,$hostAlias,$flowCommit = [W912LeaseAudit]::Project($discovery,$birth,$binding)
 
 $negative = 0
 function Reject([string]$code,[bool]$inOwnerFile,[string]$reason) {
@@ -119,24 +134,40 @@ class Outside {
 }
 '@ $false 'inactive raw field'
 
-# Real core, per-instance fields, queue result and both production entry methods above.
-# Only batch work, ledger, admission outcome, clock and the transport boundary are local stand-ins.
+# Compile the real private commit gate in its flow, and the real try/finally in its borrowed host.
+# Only the admitted batch work, ledger, admission outcome, clock and transport are stand-ins.
 $fixture = @"
 using System;
 using System.Collections.Generic;
 namespace EtgMultiplayer {
+$hostAlias
+internal delegate void W912Batch(uint key,float now,bool release,ref int committed);
+internal sealed class Ledger {
+    internal bool complete=true; internal int reads;
+    internal bool GroupReceivedComplete(uint key) { reads++; return complete; }
+}
+internal sealed class EtgMultiplayerProjectilesState {
+    internal readonly Ledger birthGroupLedger=new Ledger();
+    internal readonly W912Batch AdmittedBatch;
+    internal EtgMultiplayerProjectilesState(W912Batch run) { AdmittedBatch=run; }
+}
+internal static class ProjectileBirthGroupFlow {
+    $flowCommit
+    internal static void Exercise(BirthHost host,uint key,float now,bool release,ref int committed) {
+        CommitBirthGroupMembers(host,key,now,release,ref committed);
+    }
+    internal static void CommitBirthGroupBatch(BirthHost host,uint key,float now,bool release,ref int committed) {
+        host.State.AdmittedBatch(key,now,release,ref committed);
+    }
+}
 public sealed class EtgMultiplayerPlugin {
 $members
     sealed class ReflectionTransportPeer { internal readonly int handle; internal ReflectionTransportPeer(int h){ handle=h; } }
     sealed class NetworkProjectile { internal LeaseCommit result; }
     static class Time { internal const float unscaledTime=23.5f; }
-    sealed class Ledger {
-        internal bool complete=true; internal int reads;
-        internal bool GroupReceivedComplete(uint key) { reads++; return complete; }
-    }
-    sealed class States { internal readonly Ledger birthGroupLedger=new Ledger(); }
     sealed class BatchFault : Exception {}
-    readonly States projectilesState=new States();
+    readonly EtgMultiplayerProjectilesState projectilesState;
+    EtgMultiplayerPlugin() { projectilesState=new EtgMultiplayerProjectilesState(CommitBirthGroupBatch); }
     readonly Dictionary<int,ReflectionTransportPeer> reflectionTransportPeers=new Dictionary<int,ReflectionTransportPeer>();
     readonly List<ReflectionTransportPeer> validated=new List<ReflectionTransportPeer>();
     readonly List<int> sent=new List<int>();
@@ -158,7 +189,7 @@ $members
     }
     int Group(uint key,bool release) {
         int committed=0;
-        CommitBirthGroupMembers(key,Time.unscaledTime,release,ref committed);
+        ProjectileBirthGroupFlow.Exercise(new ProjectileBirthHost(this),key,Time.unscaledTime,release,ref committed);
         return committed;
     }
     void CommitBirthGroupBatch(uint key,float now,bool release,ref int committed) {

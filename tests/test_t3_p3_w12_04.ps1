@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $combat = Join-Path (Split-Path $PSScriptRoot -Parent) 'src/Gameplay/Combat'
 $resolver = [IO.File]::ReadAllText((Join-Path $combat 'EtgMultiplayerEnemyResources.cs'))
 $view = [IO.File]::ReadAllText((Join-Path $combat 'EtgMultiplayerBossDeathView.cs'))
+$assembly = [IO.File]::ReadAllText((Join-Path $combat 'EtgMultiplayerBossAssembly.cs'))
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 $options = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion(
@@ -14,21 +15,30 @@ function Parse([string]$source) {
     $tree.GetRoot().Members[0]
 }
 function Member($type, [string]$name) {
-    $found = @($type.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
+    $found = @($type.Members | Where-Object {
+        $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name
+    })
     if ($found.Count -ne 1) { throw "Expected one $($type.Identifier).$name, found $($found.Count)" }
     $found[0]
+}
+function ProjectType($type, [string[]]$names) {
+    [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$members = foreach ($name in $names) { Member $type $name }
+    $type.WithMembers([Microsoft.CodeAnalysis.SyntaxList[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax]]::new($members)).ToString()
 }
 $domain = Parse $resolver
 if ($domain.Name.ToString() -cne 'EtgMultiplayer' -or $domain.Members.Count -ne 1 -or
     $domain.Members[0].Identifier.ValueText -cne 'EnemyResourceResolver' -or
     $domain.Members[0].Modifiers.ToString() -cne 'internal static') { throw 'Expected standalone EnemyResourceResolver' }
-$plugin = Member (Parse $view) EtgMultiplayerPlugin
+$plugin = Member (Parse $assembly) EtgMultiplayerPlugin
+# Project the actual retirement path without pulling in boss camera, renderer or wire services.
+$playback = ProjectType (Member (Parse $view) BossDeathViewPlayback) 'TryRetireBody'
+$port = ProjectType (Member $plugin BossDeathViewPort) @('owner','BossDeathViewPort','MarkSilent')
 $adapters = foreach ($name in 'IsAdvancedDragunActor','OrbitalItemResourceIdentity','EnemyResourceIdentity',
     'ClearEnemyResourcePrefabCache','ResolveEnemyResourcePrefab','FindLoadedEnemyRoomClearPrefab','FindEnemyDummyRealBody',
     'MapEnemyOrbitalItemId','MarkReplacedDragunBodiesSilentRetired') { (Member $plugin $name).ToString() }
 $holder = @($plugin.Members | Where-Object { $_.Declaration.Variables.Identifier.ValueText -ccontains 'bossDeathViewState' })
 if ($holder.Count -ne 1) { throw 'Missing per-plugin BossDeathViewState owner' }
-$count = (Member (Member $plugin BossDeathViewState) ReplacedDragunBodiesSilenced).ToString()
+$state = ProjectType (Member $plugin BossDeathViewState) 'ReplacedDragunBodiesSilenced'
 
 $code = @"
 $resolver
@@ -109,6 +119,7 @@ public class EnemyDatabase {
     }
 }
 namespace EtgMultiplayer {
+    $playback
     internal interface IEtgDiagnosticsSink { void LogBoth(string message); }
     internal sealed class CompatPickupWireMap {
         public int ToWirePickupId(int id) { return id==71 ? 964 : -1; }
@@ -124,7 +135,8 @@ namespace EtgMultiplayer {
         readonly List<string> logs=new List<string>();
         private void LogBoth(string msg) { logs.Add(msg); }
         void IEtgDiagnosticsSink.LogBoth(string msg) { LogBoth(msg); }
-        private sealed class BossDeathViewState { $count }
+        $state
+        $port
         $($holder[0].ToString())
         $($adapters -join [Environment]::NewLine)
 

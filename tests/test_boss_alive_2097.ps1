@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([switch]$Baseline, [string]$ChildrenSource)
+param([switch]$Baseline, [string]$ChildrenSource, [switch]$InMemoryTransport)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
@@ -41,6 +41,11 @@ function Plugin([string]$File) {
     }
     (Parse $source).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 }
+function Standalone([string]$File, [string]$Name) {
+    $types = @((Parse (Product $File)).Members.Members | Where-Object { $_.Identifier.ValueText -ceq $Name })
+    if ($types.Count -ne 1 -or $types[0].Modifiers.ToString() -cne 'internal static') { throw "Missing standalone $Name in $File" }
+    $types[0]
+}
 function Model-NativeFrameRead([string]$Source) {
     $start = $Source.IndexOf('RevealGuideCombatActor(actor);')
     $end = $Source.IndexOf('frames.Add(frame);')
@@ -49,8 +54,6 @@ function Model-NativeFrameRead([string]$Source) {
 }
 
 $boss = Plugin 'EtgMultiplayerBosses.cs'
-$visual = Plugin 'EtgMultiplayerBossActorVisuals.cs'
-$parts = Plugin 'EtgMultiplayerReplicaParts.cs'
 $children = Plugin 'EtgMultiplayerBossChildren.cs'
 $childrenPublisher = (Members $children 'BroadcastBossChildren').ToString()
 $members = @(Members $boss @('MsgBossState','BossRecordSize','BossPacketFlagHostManualCamera',
@@ -58,17 +61,24 @@ $members = @(Members $boss @('MsgBossState','BossRecordSize','BossPacketFlagHost
     'BossPacketFlagHostBlankLimited','bossSendTimer','bossSequence',
     'bossSendCandidateFrames','bossSendAcceptedTogether','bossSendNoBarLogged','bossSendSeenIds','BossFrame'))
 if ($Baseline) {
-$members += Members $visual @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
-    'BossActorVisualState','bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals',
-    'DropBossActorVisual','DropBossActorVisualObjects','ClearBossActorVisuals')
+    $visual = Plugin 'EtgMultiplayerBossActorVisuals.cs'
+    $parts = Plugin 'EtgMultiplayerReplicaParts.cs'
+    $members += Members $visual @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
+        'BossActorVisualState','bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals',
+        'DropBossActorVisual','DropBossActorVisualObjects','ClearBossActorVisuals')
+    $members += Members $parts 'BodyPrefabIndex'
 } else {
-    $replay = @((Parse (Product 'EtgMultiplayerBossActorVisuals.cs')).Members.Members | Where-Object { $_.Identifier.ValueText -ceq 'BroEnrageVisualReplay' })
-    if ($replay.Count -ne 1 -or $replay[0].Modifiers.ToString() -cne 'internal static') { throw 'Missing standalone BroEnrageVisualReplay' }
-    $replayMembers = Members $replay[0] @('ActorState','GetOrCreate','Capture','DropObjects','Drop','Clear')
+    $parts = Plugin 'EtgMultiplayerBeholsterChildren.cs'
+    $members += Members $parts 'scratchBossParts'
+    $replay = Standalone 'EtgMultiplayerBossActorVisuals.cs' 'BroEnrageVisualReplay'
+    $replayMembers = Members $replay @('ActorState','GetOrCreate','Capture','DropObjects','Drop','Clear')
+    $orchestrator = Standalone 'EtgMultiplayerReplicaParts.cs' 'ReplicaPartsOrchestrator'
+    $orchestratorMembers = Members $orchestrator @('FloatBytesUnion','WriteSingleLittleEndian','ReplicaPartsWrite32',
+        'BossReplicaPartSendCadenceCore','BodyPrefabIndex','CaptureBossParts')
     $members += Members $parts @('BroEnrageActiveField','BroOverheadInstanceField','BroOverheadTimerField',
         'bossActorVisuals','bossActorVisualSent','bossActorVisualDropped','TickBossActorVisuals','DropBossActorVisual','ClearBossActorVisuals')
 }
-$members += Members $parts @('FloatBytesUnion','scratchBossParts','WriteSingleLittleEndian','bossPartsSequence','BroadcastBossParts','BodyPrefabIndex')
+$members += Members $parts @('bossPartsSequence','BroadcastBossParts')
 $members += Members $children @('BossChildrenRetirement','bossChildrenRetirements','HasMirroredBossChildren')
 $members += $childrenPublisher
 if ($Baseline) {
@@ -83,7 +93,7 @@ if ($Baseline) {
     $lease = (Parse (Product 'EtgMultiplayerBossRoomViewLeaseCore.cs')).Members.Members
     $members += 'private sealed class BossRoomViewLeaseCore {' + ((Members $lease @('hostBossPitTilesBlocked','hostBossPitTilesRoom','PitTilesBlocked','PitTilesRoom')) -join "`n") + '}'
     $members += Members $boss 'bossRoomViewLease'
-    $members += Members $parts @('BossReplicaPartSendCadenceCore','bossReplicaPartCadence')
+    $members += Members $parts 'bossReplicaPartCadence'
     $members += Members $boss @('hostBossCandidates','hostBossFrames','BossStateClearRepeats','hostBossStateClearRemaining','HasLiveBosses',
         'TrackHostBossCandidate','TrackHostBossState','RemoveHostBossCandidate','ClearHostBossState',
         'BroadcastBossState','SendHostBossState','TickHostBossSync','HandleBossState','BossIntroFieldsValid',
@@ -94,7 +104,6 @@ if ($Baseline) {
         'bossBarUpdates','bossBarClears')
     $members += Members $boss @('GetBossStatePacket','bossStatePackets','bossBarHostDiagAt',
         'bossIntroDummyMissLogged','bossScratchSignature','SameBossBars','BossBarKey')
-    $members += Members $parts 'ReplicaPartsWrite32'
     $members += Members (Plugin 'EtgMultiplayerCombat.cs') 'IsFinite'
     # Blank caps are a separate game subsystem. Surface any caught boss exceptions
     # instead of turning them into successful fixture steps.
@@ -129,11 +138,55 @@ $fixture = $fixture.Replace('byte[] datagram = relay.Receive(ref observedSender)
 $fixture = $fixture.Replace('public static GameUIRoot Instance;', 'public static GameUIRoot Instance; public static bool HasInstance { get { return Instance != null; } }')
 $fixture = $fixture.Replace('UpdateClientBossBars(visible, room, visible.Count == 0 ? "" : "77");',
     'var signature = new List<long>(); if (visible.Count != 0) signature.Add(BossBarKey(77, 0)); UpdateClientBossBars(visible, room, signature);')
-$source = 'using System; using System.Collections.Generic; using System.Net; using System.Net.Sockets; using System.Reflection; using System.Runtime.InteropServices; using System.Text;' + "`n" + $fixture
+# The normal test keeps its real loopback sockets. In offline mode feed the very
+# same send/receive, deliberate loss, cadence and stale-state checks through
+# addressed, copy-on-send mailboxes instead; no socket is constructed.
+if ($InMemoryTransport) {
+    $transportUsing = 'using UdpClient = EtgMultiplayer.BossMemoryDatagram;'
+    $fixture = $fixture.Replace('BOSS-CLEAR-UDP PASS', 'BOSS-CLEAR-IN-MEMORY PASS')
+    $fixture += @'
+namespace EtgMultiplayer {
+    internal sealed class BossMemoryDatagram : IDisposable
+    {
+        private static readonly Dictionary<IPEndPoint, BossMemoryDatagram> bound = new Dictionary<IPEndPoint, BossMemoryDatagram>();
+        private static int nextPort = 12000;
+        private readonly System.Collections.Concurrent.BlockingCollection<KeyValuePair<IPEndPoint, byte[]>> inbox =
+            new System.Collections.Concurrent.BlockingCollection<KeyValuePair<IPEndPoint, byte[]>>();
+        internal readonly IPEndPoint LocalEndPoint;
+        internal BossMemoryDatagram Client { get { return this; } }
+        internal int ReceiveTimeout { get; set; }
+        internal BossMemoryDatagram(IPEndPoint address)
+        {
+            LocalEndPoint = new IPEndPoint(address.Address, address.Port == 0 ? nextPort++ : address.Port);
+            bound.Add(LocalEndPoint, this);
+        }
+        internal int Send(byte[] data, int length, IPEndPoint destination)
+        {
+            byte[] copy = new byte[length];
+            Buffer.BlockCopy(data, 0, copy, 0, length);
+            bound[destination].inbox.Add(new KeyValuePair<IPEndPoint, byte[]>(LocalEndPoint, copy));
+            return copy.Length;
+        }
+        internal byte[] Receive(ref IPEndPoint sender)
+        {
+            KeyValuePair<IPEndPoint, byte[]> message;
+            if (!inbox.TryTake(out message, ReceiveTimeout)) throw new TimeoutException("No fixture datagram");
+            sender = message.Key;
+            return message.Value;
+        }
+        public void Dispose() { bound.Remove(LocalEndPoint); inbox.Dispose(); }
+    }
+}
+'@
+} else {
+    $transportUsing = 'using System.Net.Sockets;'
+}
+$source = 'using System; using System.Collections.Generic; using System.Net; using System.Reflection; using System.Runtime.InteropServices; using System.Text;' + $transportUsing + "`n" + $fixture
 $source += "`nnamespace EtgMultiplayer { partial class EtgMultiplayerPlugin {`n" + ($members -join "`n") + "`n}}`n"
 if (!$Baseline) {
     $source += 'namespace HarmonyLib { internal static class AccessTools { public static System.Reflection.FieldInfo Field(System.Type type, string name) { return type.GetField(name, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static); } } }'
     $source += "`nnamespace EtgMultiplayer { internal static class BroEnrageVisualReplay {`n" + ($replayMembers -join "`n") + "`n}}`n"
+    $source += "`nnamespace EtgMultiplayer { internal static class ReplicaPartsOrchestrator {`n" + ($orchestratorMembers -join "`n") + "`n}}`n"
 }
 foreach ($wire in 'EtgMultiplayerProjectileWire.cs','EtgMultiplayerBossPartsWire.cs',
         'EtgMultiplayerBossActorVisualWire.cs','EtgMultiplayerBossPresentationLifetime.cs') {

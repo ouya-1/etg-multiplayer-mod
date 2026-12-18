@@ -7,7 +7,9 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    using PhaseWire = EtgMultiplayer.EtgMultiplayerPlugin.PacketValidationValues;
+
+    internal static class SpectrePhaseFlow
     {
         [StructLayout(LayoutKind.Explicit)]
         private struct SpectresBytes
@@ -50,14 +52,14 @@ namespace EtgMultiplayer
         //  [11]    count   spectres in the formation (main body + copies)
         //  [12..15] float  hauntAngle (degrees, host-decided)
         //  [16..19] uint   per-enemy revision (monotonic; drops stale packets)
-        private const byte MsgSpectrePhase = 0x81;
+        internal const byte MsgSpectrePhase = 0x81;
 
         private static readonly FieldInfo SpectreStateField =
             AccessTools.Field(typeof(SpectreTeleportBehavior), "m_state");
         private static readonly FieldInfo SpectreAngleField =
             AccessTools.Field(typeof(SpectreTeleportBehavior), "m_hauntAngle");
 
-        private sealed class SpectrePhaseBroadcast
+        internal sealed class SpectrePhaseBroadcast
         {
             public byte phase;
             public float angle;
@@ -67,7 +69,7 @@ namespace EtgMultiplayer
             public float lastSent = -99f;
         }
 
-        private sealed class ClientSpectreView
+        internal sealed class ClientSpectreView
         {
             public byte phase;
             public float angle;
@@ -82,19 +84,24 @@ namespace EtgMultiplayer
             public tk2dBaseSprite[] copyShadows;
         }
 
-        private sealed class SpectreState
+        // The private enemy records stay with the plugin. Neither a client adapter
+        // nor any presentation helper has a transport or a publication method.
+        internal interface IHost<TEnemy>
         {
-            internal readonly Dictionary<int, SpectrePhaseBroadcast> spectrePhaseLedger =
-                new Dictionary<int, SpectrePhaseBroadcast>();
-            internal readonly Dictionary<int, SpectreTeleportBehavior> spectreBehaviors =
-                new Dictionary<int, SpectreTeleportBehavior>();
-            internal float spectrePollTimer;
+            AIActor Actor(TEnemy enemy);
+            void Publish(byte[] packet);
         }
 
-        private readonly SpectreState spectreState = new SpectreState();
-        private readonly Dictionary<int, ClientSpectreView> clientSpectreViews =
-            new Dictionary<int, ClientSpectreView>();
-        private long spectrePhasesReceived, spectreHauntPhasesReceived;
+        internal interface IClient<TEnemy>
+        {
+            AIActor Actor(TEnemy enemy);
+            byte ClipIndex(TEnemy enemy);
+            byte FrameIndex(TEnemy enemy);
+            bool Flip(TEnemy enemy);
+            bool IsEnemyTombstoned(int id);
+            bool IsPresented(tk2dBaseSprite sprite);
+            void LogBoth(string message);
+        }
 
         // The teleport behavior is not a component: it lives inside the
         // BehaviorSpeculator's attack list, possibly nested in groups.
@@ -123,31 +130,26 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private void TickSpectrePhase(float dt)
-        {
-            if (!sessionStarted) return;
-            if (hosting) TickSpectreHost(dt);
-            else if (IsClient) TickSpectreClient();
-        }
-
         // ---------- host: poll the live behavior and broadcast transitions ----------
 
-        private void TickSpectreHost(float dt)
+        internal static void TickHost<TEnemy, TPort>(TPort port, Dictionary<int, TEnemy> enemyStates,
+            Dictionary<int, SpectrePhaseBroadcast> ledger, Dictionary<int, SpectreTeleportBehavior> behaviors,
+            ref float pollTimer, float dt) where TPort : struct, IHost<TEnemy>
         {
-            spectreState.spectrePollTimer -= dt;
-            if (spectreState.spectrePollTimer > 0f) return;
-            spectreState.spectrePollTimer = 0.1f;
+            pollTimer -= dt;
+            if (pollTimer > 0f) return;
+            pollTimer = 0.1f;
 
-            foreach (KeyValuePair<int, EnemyState> kv in enemyStates)
+            foreach (KeyValuePair<int, TEnemy> kv in enemyStates)
             {
-                AIActor actor = kv.Value.actor;
+                AIActor actor = port.Actor(kv.Value);
                 if (actor == null) continue;
                 SpectreTeleportBehavior behavior;
-                if (!spectreState.spectreBehaviors.TryGetValue(kv.Key, out behavior))
+                if (!behaviors.TryGetValue(kv.Key, out behavior))
                 {
                     try { behavior = FindSpectreBehavior(actor); }
                     catch { behavior = null; }
-                    spectreState.spectreBehaviors[kv.Key] = behavior;  // cache the negative too
+                    behaviors[kv.Key] = behavior;  // cache the negative too
                 }
                 if (behavior == null || SpectreStateField == null || SpectreAngleField == null) continue;
 
@@ -162,10 +164,10 @@ namespace EtgMultiplayer
                 if (count > 16) count = 16;
 
                 SpectrePhaseBroadcast entry;
-                spectreState.spectrePhaseLedger.TryGetValue(kv.Key, out entry);
+                ledger.TryGetValue(kv.Key, out entry);
                 if (entry != null && entry.phase == (byte)state && Mathf.Abs(entry.angle - angle) < 0.01f)
                     continue;
-                spectreState.spectrePhaseLedger[kv.Key] = new SpectrePhaseBroadcast
+                ledger[kv.Key] = new SpectrePhaseBroadcast
                 {
                     phase = (byte)state,
                     angle = angle,
@@ -176,7 +178,7 @@ namespace EtgMultiplayer
             }
 
             List<int> drop = null;
-            foreach (KeyValuePair<int, SpectrePhaseBroadcast> kv in spectreState.spectrePhaseLedger)
+            foreach (KeyValuePair<int, SpectrePhaseBroadcast> kv in ledger)
             {
                 // Dead/removed enemies stop broadcasting; the client destroys
                 // the dummy through the regular enemy-removal path.
@@ -195,43 +197,44 @@ namespace EtgMultiplayer
                 if (entry.phase == 0 && !neverSent && Time.unscaledTime - entry.enteredAt > 2.5f) continue;
                 if (!neverSent && Time.unscaledTime - entry.lastSent < 0.5f) continue;
                 entry.lastSent = Time.unscaledTime;
-                BroadcastSpectrePhase(kv.Key, entry);
+                port.Publish(BuildSpectrePhase(kv.Key, entry));
             }
             if (drop != null)
                 for (int i = 0; i < drop.Count; i++)
                 {
-                    spectreState.spectrePhaseLedger.Remove(drop[i]);
-                    spectreState.spectreBehaviors.Remove(drop[i]);
+                    ledger.Remove(drop[i]);
+                    behaviors.Remove(drop[i]);
                 }
         }
 
-        private void BroadcastSpectrePhase(int id, SpectrePhaseBroadcast entry)
+        private static byte[] BuildSpectrePhase(int id, SpectrePhaseBroadcast entry)
         {
-            byte[] pkt = new byte[PacketSize];
-            new SpectresBytes { U = Magic }.Write4(pkt, 0);
+            byte[] pkt = new byte[PhaseWire.PacketSize];
+            new SpectresBytes { U = PhaseWire.Magic }.Write4(pkt, 0);
             pkt[4] = MsgSpectrePhase;
             pkt[5] = 0;
             pkt[6] = 0;
-            pkt[7] = ProtocolRevision;
+            pkt[7] = PhaseWire.ProtocolRevision;
             new SpectresBytes { H = (ushort)id }.Write2(pkt, 8);
             pkt[10] = entry.phase;
             pkt[11] = entry.count;
             new SpectresBytes { F = entry.angle }.Write4(pkt, 12);
             new SpectresBytes { U = entry.revision }.Write4(pkt, 16);
-            BroadcastWorldPacket(pkt);
+            return pkt;
         }
 
         // ---------- client: receive and replay on the frozen dummy ----------
 
-        private void HandleSpectrePhase(byte[] data)
+        internal static void Receive(byte[] data, Dictionary<int, ClientSpectreView> clientSpectreViews,
+            ref long spectrePhasesReceived, ref long spectreHauntPhasesReceived)
         {
-            if (!IsClient || data.Length < PacketSize) return;
+            if (data.Length < PhaseWire.PacketSize) return;
             int id = BitConverter.ToUInt16(data, 8);
             byte phase = data[10];
             byte count = data[11];
             float angle = BitConverter.ToSingle(data, 12);
             uint revision = BitConverter.ToUInt32(data, 16);
-            if (phase > 7 || count == 0 || count > 16 || !IsFinite(angle)) return;
+            if (phase > 7 || count == 0 || count > 16 || !PhaseWire.IsFinite(angle)) return;
             ClientSpectreView view;
             if (!clientSpectreViews.TryGetValue(id, out view))
             {
@@ -248,23 +251,24 @@ namespace EtgMultiplayer
             if (phase >= 3 && phase <= 5) spectreHauntPhasesReceived++;
         }
 
-        private void TickSpectreClient()
+        internal static void TickClient<TEnemy, TPort>(TPort port, Dictionary<int, TEnemy> enemyStates,
+            Dictionary<int, ClientSpectreView> clientSpectreViews) where TPort : struct, IClient<TEnemy>
         {
             if (clientSpectreViews.Count == 0) return;
             List<int> drop = null;
             foreach (KeyValuePair<int, ClientSpectreView> kv in clientSpectreViews)
             {
-                EnemyState st;
-                if (!enemyStates.TryGetValue(kv.Key, out st) || st.actor == null)
+                TEnemy st;
+                if (!enemyStates.TryGetValue(kv.Key, out st) || port.Actor(st) == null)
                 {
-                    if (IsEnemyTombstoned(kv.Key))
+                    if (port.IsEnemyTombstoned(kv.Key))
                     {
                         if (drop == null) drop = new List<int>();
                         drop.Add(kv.Key);
                     }
                     continue;
                 }
-                if (!ResolveSpectreView(kv.Value, st))
+                if (!ResolveSpectreView(port, kv.Value, st))
                 {
                     if (drop == null) drop = new List<int>();
                     drop.Add(kv.Key);
@@ -272,26 +276,27 @@ namespace EtgMultiplayer
                 }
                 ClientSpectreView view = kv.Value;
                 if (view.appliedPhase != view.phase)
-                    ApplySpectrePhase(kv.Key, view, st);
+                    ApplySpectrePhase(port, kv.Key, view, st);
                 bool haunt = view.phase >= 3 && view.phase <= 5;
-                if (haunt) DriveSpectreHaunt(view, st);
+                if (haunt) DriveSpectreHaunt(port, view, st);
                 if (view.phase == 1 || view.phase == 3 || view.phase == 5 || view.phase == 7)
-                    FadeSpectreShadows(view, st);
+                    FadeSpectreShadows(port, view, st);
             }
             if (drop != null)
                 for (int i = 0; i < drop.Count; i++) clientSpectreViews.Remove(drop[i]);
         }
 
-        private bool ResolveSpectreView(ClientSpectreView view, EnemyState st)
+        private static bool ResolveSpectreView<TEnemy, TPort>(TPort port, ClientSpectreView view, TEnemy st)
+            where TPort : struct, IClient<TEnemy>
         {
             if (view.resolved) return view.behavior != null;
             view.resolved = true;
             try
             {
-                view.behavior = FindSpectreBehavior(st.actor);
+                view.behavior = FindSpectreBehavior(port.Actor(st));
                 if (view.behavior == null) return false;
-                view.shooter = st.actor.aiShooter;
-                if (st.actor.ShadowObject == null && st.actor.HasShadow)
+                view.shooter = port.Actor(st).aiShooter;
+                if (port.Actor(st).ShadowObject == null && port.Actor(st).HasShadow)
                 {
                     // The dummy's AIActor.Start never ran (its components are
                     // frozen), so the lazily-built blob shadow is missing;
@@ -299,22 +304,23 @@ namespace EtgMultiplayer
                     MethodInfo build = typeof(GameActor).GetMethod("GenerateDefaultBlobShadow",
                         BindingFlags.Instance | BindingFlags.NonPublic, null, new Type[] { typeof(float) }, null);
                     if (build != null)
-                        build.Invoke(st.actor, new object[] { st.actor.shadowHeightOffset });
+                        build.Invoke(port.Actor(st), new object[] { port.Actor(st).shadowHeightOffset });
                 }
-                if (st.actor.ShadowObject != null)
-                    view.mainShadow = st.actor.ShadowObject.GetComponent<tk2dBaseSprite>();
+                if (port.Actor(st).ShadowObject != null)
+                    view.mainShadow = port.Actor(st).ShadowObject.GetComponent<tk2dBaseSprite>();
                 view.copies = view.behavior.HauntCopies != null
                     ? view.behavior.HauntCopies.ToArray() : new AIAnimator[0];
             }
             catch (Exception e)
             {
-                LogBoth("spectre view resolve failed: " + e.Message);
+                port.LogBoth("spectre view resolve failed: " + e.Message);
                 return false;
             }
             return true;
         }
 
-        private void ApplySpectrePhase(int id, ClientSpectreView view, EnemyState st)
+        private static void ApplySpectrePhase<TEnemy, TPort>(TPort port, int id, ClientSpectreView view, TEnemy st)
+            where TPort : struct, IClient<TEnemy>
         {
             byte phase = view.phase;
             view.appliedPhase = phase;
@@ -328,19 +334,19 @@ namespace EtgMultiplayer
                 // Shadows stay on through the animations and only disappear
                 // while the spectre is fully gone (Gone1/Gone2).
                 SetSpectreShadowsEnabled(view, phase != 2 && phase != 6);
-                SetSpectreCopiesActive(view, haunt);
+                SetSpectreCopiesActive<TEnemy, TPort>(port, view, haunt);
                 if (haunt)
                 {
                     EnsureSpectreCopyShadows(view);
-                    DriveSpectreHaunt(view, st);
+                    DriveSpectreHaunt(port, view, st);
                 }
                 if (phase == 0) SetSpectreShadowAlpha(view, 1f);
-                LogBoth("spectre " + id + " phase -> " + phase
+                port.LogBoth("spectre " + id + " phase -> " + phase
                     + " (copies " + (haunt ? "haunting" : "idle") + ")");
             }
             catch (Exception e)
             {
-                LogBoth("spectre phase apply failed: " + e.Message);
+                port.LogBoth("spectre phase apply failed: " + e.Message);
             }
         }
 
@@ -348,12 +354,13 @@ namespace EtgMultiplayer
         // around the target; because the main body's position is already
         // synced, the copies only need the RELATIVE offset from it, which
         // cancels out both the orbit center and the sprite-pivot correction.
-        private void DriveSpectreHaunt(ClientSpectreView view, EnemyState st)
+        private static void DriveSpectreHaunt<TEnemy, TPort>(TPort port, ClientSpectreView view, TEnemy st)
+            where TPort : struct, IClient<TEnemy>
         {
             if (view.copies.Length == 0 || view.count < 2) return;
             float distance = view.behavior != null ? view.behavior.HauntDistance : 5f;
-            if (distance <= 0f || !IsFinite(distance)) distance = 5f;
-            Vector3 main = st.actor.transform.position;
+            if (distance <= 0f || !PhaseWire.IsFinite(distance)) distance = 5f;
+            Vector3 main = port.Actor(st).transform.position;
             float step = 360f / view.count;
             Vector2 baseOrbit = BraveMathCollege.DegreesToVector(view.angle, distance);
             for (int i = 1; i < view.count && i <= view.copies.Length; i++)
@@ -366,11 +373,11 @@ namespace EtgMultiplayer
                 try { sprite = copy.sprite; } catch { }
                 if (sprite != null)
                 {
-                    if (!enemyChildPresentedSprites.Contains(sprite))
+                    if (!port.IsPresented(sprite))
                     {
                         ApplySpectreClipFrame(sprite, copy.GetComponent<tk2dSpriteAnimator>(),
-                            st.clipIndex, st.frameIndex);
-                        sprite.FlipX = st.flip;
+                            port.ClipIndex(st), port.FrameIndex(st));
+                        sprite.FlipX = port.Flip(st);
                     }
                     sprite.UpdateZDepth();
                 }
@@ -393,48 +400,51 @@ namespace EtgMultiplayer
             catch (Exception) { }
         }
 
-        private void FadeSpectreShadows(ClientSpectreView view, EnemyState st)
+        private static void FadeSpectreShadows<TEnemy, TPort>(TPort port, ClientSpectreView view, TEnemy st)
+            where TPort : struct, IClient<TEnemy>
         {
             if (view.behavior == null || view.behavior.shadowSupport != SpectreTeleportBehavior.ShadowSupport.Fade)
                 return;
-            float progress = SpectreClipProgress(st);
+            float progress = SpectreClipProgress(port, st);
             // The "in" phases fade the shadow up with the clip, the "out"
             // phases fade it down, matching the native ContinuousUpdate.
             float alpha = (view.phase == 3 || view.phase == 7) ? progress : 1f - progress;
             SetSpectreShadowAlpha(view, alpha);
         }
 
-        private float SpectreClipProgress(EnemyState st)
+        private static float SpectreClipProgress<TEnemy, TPort>(TPort port, TEnemy st)
+            where TPort : struct, IClient<TEnemy>
         {
             try
             {
-                tk2dSpriteAnimator pa = st.actor.GetComponent<tk2dSpriteAnimator>();
-                if (pa == null) pa = st.actor.GetComponentInChildren<tk2dSpriteAnimator>();
+                tk2dSpriteAnimator pa = port.Actor(st).GetComponent<tk2dSpriteAnimator>();
+                if (pa == null) pa = port.Actor(st).GetComponentInChildren<tk2dSpriteAnimator>();
                 if (pa != null && pa.Library != null && pa.Library.clips != null
-                    && st.clipIndex < pa.Library.clips.Length)
+                    && port.ClipIndex(st) < pa.Library.clips.Length)
                 {
-                    tk2dSpriteAnimationClip clip = pa.Library.clips[st.clipIndex];
+                    tk2dSpriteAnimationClip clip = pa.Library.clips[port.ClipIndex(st)];
                     if (clip.frames.Length > 0)
-                        return Mathf.Clamp01((st.frameIndex + 1f) / clip.frames.Length);
+                        return Mathf.Clamp01((port.FrameIndex(st) + 1f) / clip.frames.Length);
                 }
             }
             catch (Exception) { }
             return 1f;
         }
 
-        private void SetSpectreCopiesActive(ClientSpectreView view, bool active)
+        private static void SetSpectreCopiesActive<TEnemy, TPort>(TPort port, ClientSpectreView view, bool active)
+            where TPort : struct, IClient<TEnemy>
         {
             for (int i = 0; i < view.copies.Length; i++)
             {
                 AIAnimator copy = view.copies[i];
                 if (copy == null || copy.gameObject == null) continue;
-                if (enemyChildPresentedSprites.Contains(copy.sprite)) continue;
+                if (port.IsPresented(copy.sprite)) continue;
                 if (copy.gameObject.activeSelf != active)
                     copy.gameObject.SetActive(active);
             }
         }
 
-        private void EnsureSpectreCopyShadows(ClientSpectreView view)
+        private static void EnsureSpectreCopyShadows(ClientSpectreView view)
         {
             if (view.copyShadows != null) return;
             tk2dBaseSprite template = view.mainShadow;
@@ -460,7 +470,7 @@ namespace EtgMultiplayer
             view.copyShadows = shadows.ToArray();
         }
 
-        private void SetSpectreShadowsEnabled(ClientSpectreView view, bool enabled)
+        private static void SetSpectreShadowsEnabled(ClientSpectreView view, bool enabled)
         {
             SetShadowRenderer(view.mainShadow, enabled);
             if (view.copyShadows == null) return;
@@ -474,7 +484,7 @@ namespace EtgMultiplayer
             if (shadow.renderer.enabled != enabled) shadow.renderer.enabled = enabled;
         }
 
-        private void SetSpectreShadowAlpha(ClientSpectreView view, float alpha)
+        private static void SetSpectreShadowAlpha(ClientSpectreView view, float alpha)
         {
             SetShadowAlpha(view.mainShadow, alpha);
             if (view.copyShadows == null) return;
@@ -491,17 +501,19 @@ namespace EtgMultiplayer
                 shadow.color = new Color(c.r, c.g, c.b, alpha);
         }
 
-        private void ClearSpectreState()
+        internal static void Clear(Dictionary<int, SpectrePhaseBroadcast> ledger,
+            Dictionary<int, SpectreTeleportBehavior> behaviors, Dictionary<int, ClientSpectreView> clientSpectreViews)
         {
-            spectreState.spectrePhaseLedger.Clear();
-            spectreState.spectreBehaviors.Clear();
+            ledger.Clear();
+            behaviors.Clear();
             clientSpectreViews.Clear();
         }
 
-        private void RemoveSpectreView(int id)
+        internal static void Remove(int id, Dictionary<int, SpectrePhaseBroadcast> ledger,
+            Dictionary<int, SpectreTeleportBehavior> behaviors, Dictionary<int, ClientSpectreView> clientSpectreViews)
         {
-            spectreState.spectrePhaseLedger.Remove(id);
-            spectreState.spectreBehaviors.Remove(id);
+            ledger.Remove(id);
+            behaviors.Remove(id);
             clientSpectreViews.Remove(id);
         }
     }

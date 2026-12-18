@@ -140,11 +140,12 @@ try {
     $storage = if ((Read-Product 'EtgMultiplayerNpcTradeStorage.cs').Contains('internal static class NpcTradeStorageFlow')) { 'EtgMultiplayerNpcTradeDelivery.cs' } else { 'EtgMultiplayerNpcTradeStorage.cs' }
     $managedJournal = $files.ContainsKey('EtgMultiplayerNpcTradeJournalManager.cs')
     $journalFile = 'EtgMultiplayerNpcTradeJournalManager.cs'
+    $resumeOwner = if ((Read-Product 'EtgMultiplayerNpcTradeAdmission.cs').Contains('internal static class NpcTradeAdmissionPolicy')) { 'EtgMultiplayerNpcTalkAdmission.cs' } else { 'EtgMultiplayerNpcTradeAdmission.cs' }
     $topJournal = $managedJournal -and (Read-Product $journalFile).Contains('internal sealed class NpcTradeJournalManager')
     if ($topJournal) {
         $fixtureText = Project-Fixture $fixtureText ([ordered]@{
             'private sealed class NpcTradeAction' = 'private sealed class NpcTradeAction : INpcTradeResumeIdentity'
-            'public NpcGunAction action;' = ('public NpcGunAction action;', (Member 'EtgMultiplayerNpcTradeAdmission.cs' 'object INpcTradeResumeIdentity.ResumeIdentity') -join [char]10)
+            'public NpcGunAction action;' = ('public NpcGunAction action;', (Member $resumeOwner 'object INpcTradeResumeIdentity.ResumeIdentity') -join [char]10)
         })
     }
     if ($managedJournal) {
@@ -202,6 +203,11 @@ try {
         $body.Add((Member $journalFile 'internal interface INpcTradeResumeIdentity'))
         $body.Add((Member $journalFile 'internal sealed class NpcTradeJournalManager'))
     }
+    if ($mapReceipts -and (Read-Product 'EtgMultiplayerNpcTradeNetwork.cs').Contains('internal static class NpcTradeMessageFlow')) {
+        $body.Add('internal static class NpcTradeMessageFlow {')
+        $body.Add((Member 'EtgMultiplayerNpcTradeNetwork.cs' 'internal static byte[] TryMapNpcTradeEquipment(').Replace('Port port','EtgMultiplayerPlugin.NpcTradeMessagePort port'))
+        $body.Add('}')
+    }
     $body.Add('public partial class EtgMultiplayerPlugin {')
     # The historical delivery source was a plugin partial. Its replacement compiles whole;
     # take the private-type adapters and optional-hook declarations from the same revision.
@@ -223,8 +229,9 @@ try {
     if ($mapReceipts) {
         $body.Add('private CompatPickupWireMap pickupWireMap = CompatPickupWireMap.Build(PickupObjectDatabase.RewardSlots(), new CompatPickupCatalog());')
         $body.Add((Member 'EtgMultiplayerWeapons.cs' 'internal const ushort NoRemoteGun' -Field))
+        $weaponOwner = if ((Read-Product 'EtgMultiplayerWeaponDescriptorWire.cs').Contains('internal static class WeaponDescriptorFlow')) { 'EtgMultiplayerPlayerMeshes.cs' } else { 'EtgMultiplayerWeaponDescriptorWire.cs' }
         foreach ($signature in 'private ushort ToWireGunId(', 'private ushort FromWireGunId(') {
-            $body.Add((Member 'EtgMultiplayerWeaponDescriptorWire.cs' $signature))
+            $body.Add((Member $weaponOwner $signature))
         }
         $network = 'EtgMultiplayerNpcTradeNetwork.cs'
         if (!$managedJournal) {
@@ -234,7 +241,17 @@ try {
                 $body.Add((Member $network $signature -Field))
             }
         }
-        $body.Add((Member $network 'private byte[] TryMapNpcTradeEquipment('))
+        if ((Read-Product $network).Contains('internal static class NpcTradeMessageFlow')) {
+            $bridge = 'EtgMultiplayerNpcCoopFixes.cs'
+            $body.Add((Member $bridge 'private byte[] TryMapNpcTradeEquipment('))
+            $body.Add('internal struct NpcTradeMessagePort { private readonly EtgMultiplayerPlugin owner;')
+            foreach ($signature in 'internal NpcTradeMessagePort(EtgMultiplayerPlugin owner)', 'internal NpcTradeJournalManager Journal {', 'internal CompatPickupWireMap Map {', 'internal byte[] ProjectReceipt(') {
+                $body.Add((Member $bridge $signature))
+            }
+            $body.Add('}')
+        } else {
+            $body.Add((Member $network 'private byte[] TryMapNpcTradeEquipment('))
+        }
     }
     foreach ($signature in @(
         'private sealed class NpcTradeReward',
