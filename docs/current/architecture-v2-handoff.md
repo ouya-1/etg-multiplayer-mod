@@ -1,6 +1,14 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
-## 07:20 断点（#3158 收口至 Full8；Architecture V2 保持暂停待审）
+## 07:35 当前断点：#3158 已保存分支，尚未合入
+
+- 主仓 `C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon\multiplayer_mod`，接手 `main=origin/main=31a2e8b9a`；此后 main 仅同步交接文档，实时值用 `git fetch origin; git worktree list; git rev-parse main origin/main`。迁移树 `C:\workbase\etg-wt-test-migration`，`refactor/unify-test-lab` 本地与远端均为 **`1d9bafde0`**，基于 `34fe8d50f`，无 `tests/`。核过原 1611 删除仅属旧根，补齐显式 1510 新路径及 31 修改；索引和提交安全检查过，工作树干净，未改 `src/`。这只是 WIP；不要把分支合入 main 或重复迁移。原树 `etg-wt-refactor`、`etg-wt-t3-p3-w23_24_25`、`etgm-lobby-difficulty-2367` 均未动；不复启 W23–27 或 Stage 3C。
+- **用户已授权**：先完成测试迁移或形成能可靠保护产品的独立验收基线，然后另提交、另验证 V2（先 CacheCensus 真实所有权，再 Networking 纯协议去反向依赖）；不再等待方案审阅。仅离线，不启动游戏/Steam、部署或改网关。#3158 仍 2/4，本次未实机、未用 WINDOW。07:20 及更早均为历史，旧“下一步”不再执行。
+- 历史报告保留迁移树 `etg-test-lab/runs/offline/3158-{core-final2,affected-final2,full8}.json`，Full8 529/92/87，无超时或缺失，不代表提交后通过。未解：RSP 引用根外 publicized DLL 与 15 项独立门禁冲突、92 FAIL、87 未准入、56 个 contracts-pending、21 个 restored-companions、同名探针/离线副本与名称过滤、历史缺失的 R1 输入、16 个有调用方脚本。旧失败与清理拒绝不覆盖。
+- 旧 Dot 11 批均已返回。准备 Batch12，只读 `1d9bafde0`，工作者无写集、不执行测试，调度结果 `C:\workbase\etg-refactor-plan-v10\v2-3158\batch12\<id>.txt`：12a/12b 按路径排序前后各 28 个 pending 追溯独立契约；12c 查 restored-companions/被名称过滤脚本；12d 查同名探针和消费者；12e 查工具、在用调度与文档旧路径；12f 查 Full8 BLOCKED 中 enemy_hit_batch 及同族依赖。以目录中派单记录、返回文件和 Magpie routing 为准，勿重复派发。共享入口、manifest、构建由主会话串行改。
+- 下一步在迁移树处理 RSP/安装门禁、必填输出和投影，再核查各族；验证输出使用独占新名。`$game='C:\Program Files (x86)\Steam\steamapps\common\Enter the Gungeon'; pwsh -NoProfile -NonInteractive -File ./build_and_run.ps1 -BuildOnly -BuildGameRoot $game`；`pwsh -NoProfile -NonInteractive -File etg-test-lab/run_offline.ps1 -Suite Core -JsonOut "3158-core-$([guid]::NewGuid()).json"`。冻结后独立树复验 Harmony、Stage1.6/6.16、Core、Affected、Full 和程序集，不借其他树产物。长任务前先保存本页。
+
+## 07:20 历史断点（#3158 至 Full8）
 
 - **Architecture V2 产品重构保持暂停**：主仓与迁移树 `src/` 均零改动（`SRC_DIFF_EMPTY=True`），未派发任何 A1–A4 / B0–B3 源码实现任务；三份只读勘察与方案留待用户审阅决策。
 - **本轮新增 4 批并发 Magpie Dot（Batch 8–11，累计 11 批 76/76 全部 `ok`，`dots4/dot` + `dots5/dot`）收口成果**：
