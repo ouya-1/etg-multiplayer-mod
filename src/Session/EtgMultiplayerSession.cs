@@ -7,6 +7,68 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
+        // Cold binding only. Keep read access separate from cleanup authority: neither port
+        // publishes the plugin, a mutable collection, or a snapshot of a seat/epoch.
+        private IEtgSessionRoleView CreateSessionRoleView() { return new SessionRoleView(this); }
+        private IEtgCleanupRoute CreateSessionCleanupRoute() { return new SessionCleanupRoute(this); }
+
+        private sealed class SessionRoleView : IEtgSessionRoleView
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal SessionRoleView(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            public bool Hosting { get { return owner.hosting; } }
+            public bool IsClient { get { return owner.IsClient; } }
+            public bool IsConnected { get { return owner.link == LinkState.Connected; } }
+            public bool SessionStarted { get { return owner.sessionStarted; } }
+            public byte LocalSlot { get { return owner.mySlot; } }
+            public uint SessionEpoch { get { return owner.sessionEpoch; } }
+            public int LocalFloor { get { return owner.myFloor; } }
+            public int HostFloorCounter { get { return owner.hostFloorCounter; } }
+        }
+
+        // These are replacement slots, never additional cleanup passes. The outer
+        // entries keep peer identity, admission, generation and native teardown.
+        private sealed class SessionCleanupRoute : IEtgCleanupRoute
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal SessionCleanupRoute(EtgMultiplayerPlugin owner) { this.owner = owner; }
+
+            public void OnDisconnect()
+            {
+                // The client presentation slot inside DropConnection, not ClearPeerState.
+                // Peer retirement, ghost-wait retention, timeout and host leave stay outside.
+                if (owner.IsClient) owner.ClearClientLinkPresentation("disconnect");
+            }
+
+            public void OnRebind()
+            {
+                // After transport identity validation, bind and old-datagram retirement.
+                if (!owner.IsClient) return;
+                if (owner.sessionStarted && owner.recoveryRuntimeEnabled) owner.ResetCurrentClientForReconnect();
+                else owner.ResetUnstartedClientForRebind();
+            }
+
+            public void OnFloorTransition()
+            {
+                // Contiguous in both accepted floor paths; do not infer a generation or
+                // invoke PrepareCoopFloorLoad(null), which means a session reset.
+                owner.ClearEnemies();
+                owner.ResetMapTeleportPending();
+            }
+
+            public void OnDestroy()
+            {
+                // Contiguous segment of the Unity callback, not the callback itself.
+                owner.ClearGhosts();
+                owner.ClearEnemies();
+                owner.ClearShadowPlayers();
+                owner.stateCoalescer.Clear();
+            }
+        }
+#endif
+
         private const byte MsgRoster = 0x07;
         private const byte MsgReject = 0x08;
         // Reason byte [6]: 1 = session full, 2 = content manifest mismatch

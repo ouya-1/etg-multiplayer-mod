@@ -9,8 +9,15 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IEtgEnemyLifecycleRoute
     {
+        // The hook keeps its observation/audio prelude. The route uses this owner's
+        // lifecycle operation, not the static Harmony entry or a second registry.
+        void IEtgEnemyLifecycleRoute.EnableEnemy(AIActor actor) { OnEnemyEnabled(actor); }
+        void IEtgEnemyLifecycleRoute.SpawnEnemy(byte[] packet) { HandleEnemySpawn(packet); }
+        void IEtgEnemyLifecycleRoute.TickEnemy(float dt) { TickEnemySync(dt); }
+        void IEtgEnemyLifecycleRoute.RetireEnemy(byte[] packet) { HandleEnemyRemove(packet); }
+
         private const float EnemySnapInterval = 1f / 60f; // 60Hz delta enemy snapshots
         private const float EnemyIdleRefreshInterval = 0.4f;
         private const float EnemyChildPoseInterval = 0.1f;

@@ -1,0 +1,175 @@
+#requires -Version 7.0
+# Offline projection: real route implementations, receive/return code, batch ACK
+# validation and ACK scope. Transport, the physical Harmony entry and hit lookup
+# are recording doubles; this does not load Harmony or Unity.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$routes = Join-Path $root 'src/Runtime/EtgDomainRoutes.cs'
+$core = Join-Path $root 'src/Gameplay/Combat/EtgMultiplayerCombatHitScopeCore.cs'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$opts = [Microsoft.CodeAnalysis.CSharp.CSharpParseOptions]::Default.WithLanguageVersion([Microsoft.CodeAnalysis.CSharp.LanguageVersion]::CSharp5)
+function TypeNode($path, $name) {
+    $tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText((Join-Path $root $path)), $opts)
+    $nodes = @($tree.GetRoot().DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name })
+    if ($nodes.Count -ne 1) { throw "Expected one $name in $path" }
+    return $nodes[0]
+}
+function Method($type, $name, [bool]$explicit = $false) {
+    $methods = @($type.Members | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -and $_.Identifier.ValueText -ceq $name -and
+        $(if ($explicit) { $_.ExplicitInterfaceSpecifier -and $_.ExplicitInterfaceSpecifier.Name.ToString() -ceq 'IEtgWorldPacketRoute' } else { $null -eq $_.ExplicitInterfaceSpecifier })
+    })
+    if ($methods.Count -ne 1) { throw "Expected one $name (explicit=$explicit)" }
+    $methods[0].ToString()
+}
+function Ordered([string]$body, [string[]]$anchors) {
+    $from = 0
+    foreach ($s in $anchors) {
+        $i = $body.IndexOf($s,$from,[StringComparison]::Ordinal)
+        if ($i -lt 0) { throw "Missing/out-of-order admission or dispatch gate: $s" }
+        $from = $i + $s.Length
+    }
+}
+$world = TypeNode 'src/World/EtgMultiplayerWorld.cs' 'EtgMultiplayerPlugin'
+$combat = TypeNode 'src/Gameplay/Combat/EtgMultiplayerCombat.cs' 'EtgMultiplayerPlugin'
+$peer = TypeNode 'src/Networking/EtgMultiplayerTransport.cs' 'PeerHandle'
+if ($world.BaseList.Types.ToString() -notmatch '\bIEtgWorldPacketRoute\b') { throw 'Route not exposed on the plugin instance' }
+$bridge = @('SendWorldPacket','BroadcastWorldPacket','HandleAdmittedUpstream','HandleAdmittedDownstream' | ForEach-Object { Method $world $_ $true })
+$real = @('BorrowEnvelopeInnerBuffer','DispatchClientWorldPacket' | ForEach-Object { Method $world $_ })
+$real += @('ValidateEnemyHitBatchAckPacket','ValidateEnemyHitBatchAckRange' | ForEach-Object { Method $combat $_ })
+Ordered (Method $world 'HandleWorldEnvelope') @('TryPrepareWorldEnvelope(', 'return;', 'DispatchWorldEnvelope(')
+Ordered (Method $world 'AdmitWorldEnvelope') @('envelope.SessionEpoch != sessionEpoch', 'return false;', '!envelope.WireSessionId.Equals(wireSessionId)', 'return false;', 'floor != (IsClient ? myFloor : hostFloorCounter)', 'return false;', 'return true;')
+Ordered (Method $world 'DispatchWorldEnvelope') @('if (!AdmitWorldEnvelope(', 'worldReplayOrigin.AdmitWorldEnvelope(', '!source.Equals(manualPeer)', 'return;', 'DeliverWorldInner(')
+Ordered (Method $world 'TryGetClientWorldSender') @('!peers.TryGetValue(source, out connection)', 'return false;', 'currentEnvelopeBinding != connection.originBinding', 'return false;', 'connection.lastRx = 0f;')
+Ordered (Method $world 'HandleClientWorldPacket') @('!TryGetClientWorldSender(', 'TryUpBeforeRecovery(', 'connection.recoveryRequired', '!recoveryReadiness.AllowGameplayRequest()', 'TryUpAudioAndEffects(')
+
+$fixture = @'
+using System;
+using System.Net;
+using System.Collections.Generic;
+internal class AIActor { }
+namespace EtgMultiplayer {
+PEER_DECL
+public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute {
+    ROUTE_METHODS
+    ORIGINAL_METHODS
+    private static class WireProtocol { public const byte MsgEnemyHitBatchAck=0x3A; public const int MaxInnerPayload=1164; }
+    private const int MaxHitAckDepth=32, MaxHitAckRecords=64;
+    private const byte MsgEnemyHitAck=0x21, ProtocolRevision=17;
+    private const uint Magic=0x42;
+    private struct HitTicket { internal uint Seq; }
+    private readonly CombatHitScopeCore combatHitScope=new CombatHitScopeCore();
+    private static HitTicket CaptureHitAck(uint seq) { return new HitTicket { Seq=seq }; }
+    private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+    private readonly byte[][] envelopeBorrowBuffers=new byte[WireProtocol.MaxInnerPayload+1][];
+    private readonly List<byte[]> nestedHitReceive=new List<byte[]>(), nestedHitAckScratch=new List<byte[]>();
+    private readonly List<HitTicket[]> hitAckOwners=new List<HitTicket[]>();
+    private byte[] currentHitAckBatch;
+    private int hitReceiveDepth, hitAckScratchDepth;
+    private readonly PeerHandle peer;
+    private readonly byte[] ordinary=new byte[12];
+    private readonly bool broadcastResult;
+    private int sends, broadcasts, upstream, downstream, ackCalls;
+    private bool fault;
+    private EtgMultiplayerPlugin(int id, bool result) { peer=new PeerHandle { id=id }; broadcastResult=result; }
+    private static void Check(bool ok, string why) { if (!ok) throw new Exception(why); }
+    private void SendWorldPacket(byte[] packet, PeerHandle target) { Check(packet==ordinary && peer.Equals(target),"send args"); ++sends; }
+    private bool BroadcastWorldPacket(byte[] packet) { Check(packet==ordinary,"broadcast args"); ++broadcasts; return broadcastResult; }
+    private void HandleClientWorldPacket(byte[] packet, PeerHandle source) { Check(packet==ordinary && peer.Equals(source),"upstream args"); ++upstream; }
+    private void HandleWorldPacket(byte[] packet, PeerHandle source) {
+        Check(peer.Equals(source),"source");
+        if (packet==ordinary) { ++downstream; return; }
+        ++ackCalls;
+        Check(hitReceiveDepth>0,"missing lease");
+        Check(envelopeBorrowBuffers[packet.Length]!=packet,"live alias");
+        bool batch=packet[4]==WireProtocol.MsgEnemyHitBatchAck;
+        uint seq=BitConverter.ToUInt32(packet,8);
+        Check(batch ? currentHitAckBatch==packet && hitAckOwners[hitAckScratchDepth-1][0].Seq==seq :
+            combatHitScope.Ack.Seq==seq && currentHitAckBatch==null,"capture");
+        if (seq==1) {
+            byte[] child=BorrowEnvelopeInnerBuffer(packet.Length);
+            Fill(child,batch,2);
+            ((IEtgWorldPacketRoute)this).HandleAdmittedDownstream(child,source);
+            Check(packet[8]==1 && hitReceiveDepth==1,"outer bytes or depth");
+            Check(batch ? currentHitAckBatch==packet && hitAckScratchDepth==1 && hitAckOwners[0][0].Seq==1 :
+                combatHitScope.Ack.Seq==1,"outer scope");
+        } else if (fault) throw new ApplicationException("nested fault");
+    }
+    private static void Fill(byte[] data,bool batch,byte sequence) {
+        Array.Clear(data,0,data.Length);
+        data[0]=(byte)Magic; data[4]=batch ? WireProtocol.MsgEnemyHitBatchAck : MsgEnemyHitAck;
+        data[6]=1; data[7]=ProtocolRevision; data[8]=sequence;
+    }
+    private void Nested(bool batch,bool throwing) {
+        int n=batch?22:24;
+        byte[] top=BorrowEnvelopeInnerBuffer(n); Fill(top,batch,1);
+        combatHitScope.BeginAck(CaptureHitAck(91));
+        int before=ackCalls; fault=throwing; bool caught=false;
+        try { ((IEtgWorldPacketRoute)this).HandleAdmittedDownstream(top,peer); }
+        catch (ApplicationException ex) { Check(ex.Message=="nested fault","wrong fault"); caught=true; }
+        Check(caught==throwing && ackCalls-before==2,"nested calls or exception");
+        Check(envelopeBorrowBuffers[n]==top,"pool not restored");
+        Check(combatHitScope.Ack.Seq==91 && currentHitAckBatch==null && hitAckScratchDepth==0 && hitReceiveDepth==0,"unwind scope");
+        if (batch) Check(hitAckOwners[0][0].Seq==0 && hitAckOwners[1][0].Seq==0,"owner retained");
+    }
+    private void Cycle(IEtgWorldPacketRoute route) {
+        route.SendWorldPacket(ordinary,peer);
+        Check(route.BroadcastWorldPacket(ordinary)==broadcastResult,"return value");
+        route.HandleAdmittedUpstream(ordinary,peer);
+        route.HandleAdmittedDownstream(ordinary,peer);
+    }
+    private static void Run() {
+        var a=new EtgMultiplayerPlugin(41,true); var b=new EtgMultiplayerPlugin(73,false);
+        a.Cycle(a); Check(a.sends==1 && a.broadcasts==1 && a.upstream==1 && a.downstream==1 && b.sends==0,"directions");
+        b.Cycle(b); a.Nested(false,false); a.Nested(false,true); a.Nested(true,false); a.Nested(true,true);
+        b.Nested(true,true);
+        Check(a.envelopeBorrowBuffers[22]!=b.envelopeBorrowBuffers[22],"shared pool");
+        for(int i=0;i<4096;++i) a.Cycle(a);
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<100000;++i) a.Cycle(a);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-start;
+        Check(a.sends==104097 && a.broadcasts==a.sends && a.upstream==a.sends && a.downstream==a.sends && b.downstream==1,"hot calls");
+        Check(bytes==0,"hot dispatch allocated");
+        Console.WriteLine("C#5: 2 plugin instances, same-buffer/same-peer delivery; single+batch nested ACK, normal+throw unwind; 400000 warm calls, "+bytes+" B");
+    }
+    public static int Main() { try { Run(); return 0; } catch(Exception ex) { Console.Error.WriteLine(ex.Message); return 1; } }
+}
+}
+'@
+$code = $fixture.Replace('PEER_DECL',$peer.ToString()).Replace('ROUTE_METHODS',($bridge -join [char]10)).Replace('ORIGINAL_METHODS',($real -join [char]10))
+$scratch = Join-Path $root ('.p3b04-' + [guid]::NewGuid().ToString('N'))
+for ($dir=Get-Item -LiteralPath $root;$null -ne $dir;$dir=$dir.Parent) {
+    if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse scratch path' }
+}
+if (Test-Path -LiteralPath $scratch) { throw 'Scratch collision' }
+$null = New-Item -ItemType Directory -Path $scratch
+$cs = Join-Path $scratch 'Fixture.cs'
+$exe = Join-Path $scratch 'Fixture.exe'
+$oldTemp = $env:TEMP; $oldTmp = $env:TMP
+try {
+    $env:TEMP=$scratch; $env:TMP=$scratch
+    function Exercise($label,$source,$expected) {
+        [IO.File]::WriteAllText($cs,$source)
+        & $csc /nologo /langversion:5 /optimize+ /warnaserror+ "/out:$exe" $routes $core $cs
+        if ($LASTEXITCODE) { throw "$label did not compile: $LASTEXITCODE" }
+        $output = (& $exe 2>&1 | Out-String).Trim()
+        $ec = $LASTEXITCODE
+        if ($expected) {
+            if ($ec -ne 1 -or $output -cne $expected) { throw "$label did not reject as expected: exit=$ec $output" }
+            "NEGATIVE $label rejected: $output"
+        } elseif ($ec -ne 0) { throw "Failed actual code: $output" } else { $output }
+    }
+    function Mutate($label,$old,$new,$expected) {
+        if ([regex]::Matches($code,[regex]::Escape($old)).Count -ne 1) { throw "Ambiguous mutation $label" }
+        Exercise $label ($code.Replace($old,$new)) $expected
+    }
+    Exercise actual $code ''
+    Mutate direction 'HandleClientWorldPacket(packet, source);' 'DispatchClientWorldPacket(packet, source);' 'directions'
+    Mutate bypass 'DispatchClientWorldPacket(packet, source);' 'HandleWorldPacket(packet, source);' 'missing lease'
+    Mutate alias 'envelopeBorrowBuffers[n] = other != null && other.Length == n ? other : null;' 'envelopeBorrowBuffers[n] = other == null ? data : other;' 'live alias'
+    Mutate return 'envelopeBorrowBuffers[n] = data;' 'envelopeBorrowBuffers[n] = null;' 'pool not restored'
+} finally {
+    $env:TEMP=$oldTemp; $env:TMP=$oldTmp
+    [IO.File]::Delete($cs); [IO.File]::Delete($exe)
+    [IO.Directory]::Delete($scratch,$false)
+}

@@ -6,8 +6,31 @@ using System.Text;
 using UnityEngine;
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : IEtgWorldPacketRoute
     {
+        // These synchronous ports accept the caller's existing buffer. The two
+        // receive ports are for admitted inner packets, not raw network ingress.
+        void IEtgWorldPacketRoute.SendWorldPacket(byte[] packet, PeerHandle target)
+        {
+            SendWorldPacket(packet, target);
+        }
+
+        bool IEtgWorldPacketRoute.BroadcastWorldPacket(byte[] packet)
+        {
+            return BroadcastWorldPacket(packet);
+        }
+
+        void IEtgWorldPacketRoute.HandleAdmittedUpstream(byte[] packet, PeerHandle source)
+        {
+            HandleClientWorldPacket(packet, source);
+        }
+
+        void IEtgWorldPacketRoute.HandleAdmittedDownstream(byte[] packet, PeerHandle source)
+        {
+            // Keep the ACK lease around the physical HandleWorldPacket Harmony entry.
+            DispatchClientWorldPacket(packet, source);
+        }
+
         // 清单裁定：这里原先是与 `WireProtocol.MsgWorldEnvelope` 并列的第二个 `0x0F` 字面量（双声明）。
         // 值不变、线格式不变，改成**别名**指向协议层那一份，避免两处各自漂移。
         private const byte MsgWorldEnvelope = WireProtocol.MsgWorldEnvelope;
