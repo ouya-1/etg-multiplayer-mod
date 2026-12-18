@@ -1,5 +1,12 @@
 # 架构 V2 接手断点（2026-12-19，#3158）
 
+## 03:56 紧急续接（以本节为准）
+
+- 主仓本轮起点 `5d2e8fa44`。迁移仍只在 `C:\workbase\etg-wt-test-migration`，HEAD `34fe8d50f`，`src` 无差异，暂存仅 1611 删除、1307 未跟踪、31 未暂存修改。**不要直接提交索引或删树。** 本轮 Session、Presentation 两个只读 Dot 都已返回，无待接派单。仅离线，不部署，未用 WINDOW。
+- 已按审查额外登记 26 项（共 68 项 + Core 10）。Full 中间报告 `3158-full3.json` 是 **64 PASS / 14 FAIL / 598 BLOCKED**，不是最终数。其后修复结算协调器、恢复提交端口、心跳/大厅、挑战、到达状态、音频和协议投影。最新 `3158-core2.json` 10 PASS，`3158-affected2.json`（Session 路径）42 PASS / 1 FAIL（GoopRecord）/ 276 BLOCKED。上轮 5 个原失败中 4 个已在单测或 Affected 通过；不改历史报告。
+- `tools/build_and_verify.ps1` 的 12 项离线必测已全部在单测或套件内分别过；另 4 项安装程序集检查在迁移 DLL 上分别过（含下水道27项、Boss IL、Boss行为）。过去关结算54项及三组指定负控、发送失败负控、Boss 登船21个变异、光束97项分别过。**不是整个 build_and_verify 通过**。本轮输出 `etg-test-lab/runs/offline/3158-*-temp` 与 `build/boss-intro-native-il-*` 留复核，不提交；旧清理拒绝不绕过。
+- 下次先 `pwsh -NoProfile -NonInteractive -File etg-test-lab/run_offline.ps1 -Suite Full -JsonOut 3158-full4.json`（独占新 TEMP/TMP）。最新两个音频单测 w1_g4、w5_g3 已过。已知未解：`offline/Presentation/test_plan_916_meduzi_audio.ps1` 已缩小 ClearMeduziBodyAnimations 投影，下一处为播放方法新增 IHost 参数，参考 `src/Presentation/EtgMultiplayerAuthoredAudioCapture.cs:106` 的 BeginNative/EndNative，保留真实保护深度和重发断言；`offline/World/test_goop_cell_capture.ps1` 仍依赖旧扁平 GoopRecord，参考新修复的 `support/test_sewer_perf_latency_fix.ps1` 投影 CaptureReplayCore、LiveJournalPolicy。`tools/extract_product_members.ps1` 已允许域内非主文件的独立类型，不可把跳过当实际覆盖。后续按域继续核 598 未审及动态路径、漏迁，勿批量放行。产品 V2 暂不启动。
+
 ## 当前工作区
 
 - 主仓接手基线 `34fe8d50f`，规则与交接入口已同步到 main；旧工作树的 `AGENTS.md` 不含全部新规则，先读主仓版本。原会话暂停，接手后两批各两项只读 Dot 均已返回。只用 PowerShell 7 `-NoProfile`，不启动游戏、不部署、不改网关或 `~/.codex`。
