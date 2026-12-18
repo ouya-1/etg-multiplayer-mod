@@ -158,6 +158,22 @@ PlayerMeshVertexSize RocketHeaderSize BlankDatagramSize BlankCapabilityCountOffs
         internal static bool Slice(byte[] d, int o, int n) { return IsCompletePacket(d, o, n); }
 '@
     } else {
+        # The plugin entry points now forward to the namespace-level dispatcher.
+        # Nest its selected real members beside the domain projections, so their
+        # names resolve without exposing test-only entry points to production.
+        'private static class PacketValidationDispatcher {'
+        'private static class Values {'
+        foreach ($name in 'Magic','IsFinite') {
+            $bridge = Get-TestMember -Index $Index -Id "T:$plugin.PacketValidationValues"
+            $m = @($bridge.Node.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ceq $name })
+            if ($m.Count -ne 1) { throw "Missing packet validation bridge $name" }
+            $m[0].ToString()
+        }
+        '}'
+        foreach ($name in 'IsCompletePacket','IsCompletePacketCore','CopyPacket','TryReadPacketOpcode','TryValidatePacketRange','TryValidatePacketShape','TryValidatePacketCore','IsCompleteProjectileRemoveRange') {
+            (Get-TestMember -Index $Index -TypeName 'EtgMultiplayer.PacketValidationDispatcher' -Kind Method -Name $name).Source
+        }
+        '}'
         # Keep the complete production dispatch chain. Outside B03 only the B01
         # aggregate (0x2C) is in scope; preserve each switch's real default.
         foreach ($domain in 'B01','B02','B04','B05','B06') {

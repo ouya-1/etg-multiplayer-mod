@@ -52,16 +52,33 @@ try {
         'ProjectileReflectionMessages','ProjectileReflectionObservation','ProjectileReflectionState','ProjectileReflectionReplicaState') {
         Source $u
     }
-    $snapshot=Pick ProjectileReflectionReplicas ApplyProjectileReflectionSnapshot
-    if ($SimulateR33B) {
+    $replicas=Unit ProjectileReflectionReplicas
+    $standalone=$replicas.Members.Count -eq 1 -and $replicas.Members[0].Identifier.ValueText -ceq 'ProjectileReflectionReplicaFlow'
+    if ($standalone) {
+        $snapshotUnit='ProjectileReflectionCallers'
+        $flowText=$replicas.ToString()
+        $adapter=[Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration((Pick $snapshotUnit ReflectionReplicaAdapter))
+        $adopt=@($adapter.Members | Where-Object { $_.Identifier.ValueText -ceq 'Adopt' })
+        if ($adopt.Count -ne 1) {throw 'Expected one real replica adapter adoption method'}
+        $method=$adopt[0]
+        $gate='return state.reflectionPrediction.Active'
+        $gateSource=$flowText
+    } else {
+        # Older worktrees had the rejection block directly on the plugin.
+        $snapshotUnit='ProjectileReflectionReplicas'
         $gate='if (state.reflectionPrediction.Active'
-        if ([regex]::Matches($snapshot,[regex]::Escape($gate)).Count -ne 1) {throw 'Expected pre-R33B gate'}
-        $snapshot=$snapshot.Replace($gate,'if (state.reflectionPrediction.Predicting')
+        $gateSource=Pick $snapshotUnit ApplyProjectileReflectionSnapshot
+    }
+    $snapshot=Pick $snapshotUnit ApplyProjectileReflectionSnapshot
+    if ($SimulateR33B) {
+        if ([regex]::Matches($gateSource,[regex]::Escape($gate)).Count -ne 1) {throw 'Expected pre-R33B gate'}
+        $modeled=$gateSource.Replace($gate,$gate.Replace('.Active','.Predicting'))
+        if ($standalone) { $flowText=$modeled } else { $snapshot=$modeled }
         Write-Output 'R33C SIMULATION ONLY: R33B snapshot rejection guard Active -> Predicting, in memory'
     } else { Write-Output 'R33C actual worktree' }
-    # Decode allocates by design. For warm measurements extract the real rejection
-    # statement instead of measuring a duplicate snapshot that bypasses the gate.
-    $method=[Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($snapshot)
+    # Decode allocates by design. Measure the actual abort block on its actual
+    # receiver, not a reimplementation or a duplicate snapshot that skips it.
+    if (!$standalone) { $method=[Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::ParseMemberDeclaration($snapshot) }
     $guard=@($method.Body.Statements | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax] -and
         $_.ToString().Contains('AbortClientReflectionPrediction(')
@@ -71,10 +88,13 @@ try {
 @'
 using System;
 using System.Collections.Generic;
-namespace EtgMultiplayer {
+using Probe = EtgMultiplayer.EtgMultiplayerPlugin;
+using Projectile = EtgMultiplayer.EtgMultiplayerPlugin.Projectile;
 '@
+        if ($standalone) { $flowText }
+        'namespace EtgMultiplayer {'
         ((Unit ProjectileMotion).Members | Where-Object {$_.Identifier.ValueText -ceq 'ProjectileMotionHistory'}).ToString()
-        'class Probe {'
+        'class EtgMultiplayerPlugin {'
         Pick Projectiles @('RemoteProjectileCollision','RemoteProjectileExplosion','ClientReflectionPredictionPhase','ClientReflectionPredictionState','NetworkProjectile',
             'IsProjectileSampleNewer','ApplyProjectilePlayerCollision','RemoteProjectileExpirySeconds')
         Pick ProjectileReflectionNative @('NativeReflectionMetrics','nativeReflectionMetrics','ClientReflectionPending','clientReflectionPending','clientReflectionResultTrace','clientReflectionReplaying','clientReflectionReplayInProgress','ForwardClientReflectionRequest','ReflectionLeasePeer','HandleProjectileReflectionGrant','ApplyGrantedClientReflection',
@@ -82,11 +102,27 @@ namespace EtgMultiplayer {
             'PruneClientReflectionReports','RetireClientReflectionExecution','BeginClientReflectionPrediction',
             'BeginClientReflectionConvergence','TickClientReflectionPrediction','HasPendingClientReflectionFor',
             'AbortClientReflectionPrediction','TriggerClientReflectionRejectGrace')
-        Pick ProjectileReflectionReplicas reflectionSnapshotsApplied
+        Pick $snapshotUnit reflectionSnapshotsApplied
         $snapshot
-        'void RejectionGate(NetworkProjectile state,ProjectileReflectionReplicaState snapshot){'
-        $guard[0].ToString()
-        '}'
+        if ($standalone) {
+            Pick ProjectileReflectionNative @('HostProjectileReflection','NativeReflectionCall','AdoptedReflectionResult')
+            Pick $snapshotUnit @('reflectionReplicaComponentsRestored','ProjectileReflectionReplicasState','projectileReflectionReplicasState')
+            # Keep both interfaces and every production adapter method, including Adopt.
+            # Append a probe in the same struct so the hot gate's owner and "this" are real.
+            $warmGate='internal void RejectionGate(NetworkProjectile state,ProjectileReflectionReplicaState snapshot){' +
+                $guard[0].ToString() + '}'
+            $adapter.ToString().Insert($adapter.CloseBraceToken.SpanStart-$adapter.SpanStart,$warmGate)
+            'void RejectionGate(NetworkProjectile state,ProjectileReflectionReplicaState snapshot){new ReflectionReplicaAdapter(this).RejectionGate(state,snapshot);}'
+            # Publisher and native materialization are outside this client-admission fixture.
+            'bool HostReflectionCurrent(HostProjectileReflection entry){throw new NotSupportedException();}'
+            'bool NativeReflectionQuarantined(Projectile projectile){throw new NotSupportedException();}'
+            'void LeaseReplicaMaterialized(NetworkProjectile state){throw new NotSupportedException();}'
+            'static void SetProjectileBlackBullet(Projectile projectile,bool black){throw new NotSupportedException();}'
+        } else {
+            'void RejectionGate(NetworkProjectile state,ProjectileReflectionReplicaState snapshot){'
+            $guard[0].ToString()
+            '}'
+        }
 @'
     // Unity/engine, lease discovery and in-memory transport boundaries only.
     internal struct Vector2 {
@@ -117,9 +153,12 @@ namespace EtgMultiplayer {
     internal class tk2dSpriteAnimationClip {}
     internal struct SourceSampleClock {}
     class GameActor {}
-    internal class Body {public Vector2 Velocity; public void Reinitialize(){}}
+    internal class SpeculativeRigidbody {public Vector2 Velocity; public bool enabled; public void Reinitialize(){}}
     internal class Projectile {
-        public Body specRigidbody=new Body(); public Vector3 position;
+        public SpeculativeRigidbody specRigidbody=new SpeculativeRigidbody(); public Vector3 position;
+        public bool enabled,collidesWithEnemies,collidesWithProjectiles;
+        public Vector2 Direction,LastVelocity;
+        public float Speed,AdditionalScaleMultiplier;
         public Projectile transform {get{return this;}}
         public Projectile gameObject {get{return this;}}
         public T GetComponent<T>() where T:class {return null;}
@@ -131,6 +170,7 @@ namespace EtgMultiplayer {
     static class ProjectileReflectionAgunimNative {
         public static bool SuppressPredictedFeedback,SuppressPredictedAudio,SuppressPredictedFriction,SuppressPredictedVfx;
         public static bool IsReflectable(Projectile p){return false;}
+        public static bool TryRestoreStopped(Projectile p,ProjectileReflectionAgunimState s){throw new NotSupportedException();}
         public static float GetExpectedPlayerReflectFriction(Projectile p){return .06f;}
     }
     class Health {
@@ -204,7 +244,7 @@ namespace EtgMultiplayer {
     readonly ReflectionTransportPeer peer;
     readonly NetworkProjectile world;
     readonly Health health;
-    Probe() {
+    EtgMultiplayerPlugin() {
         GameManager.Instance=new GameManager();health=GameManager.Instance.PrimaryPlayer.healthHaver;
         var authority=new ProjectileReflectionParticipant(0,Guid.NewGuid(),12);
         var local=new ProjectileReflectionParticipant(1,Guid.NewGuid(),12);

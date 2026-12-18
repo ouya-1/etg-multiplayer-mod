@@ -6,6 +6,158 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        // ---- request ------------------------------------------------------
+        // ---- #256 host request outbox -------------------------------------------------
+        // The receive handler only parses, applies the arrival-time gates and records work here.
+        // TickGoopBaselineCut owns the snapshot cut, TickGoopDefinitions owns the cached table
+        // broadcast and TickGoopResend owns the replay datagram build, so the receive pump
+        // is never held by a snapshot.
+        internal struct GoopHostRequestWork
+        {
+            public Peer peer;
+            public int slot;
+            public Guid incarnation;
+            public ushort floor;
+            public uint cut;
+            public byte want;
+            public bool hasBaseline;
+            public bool freshCut;
+            public bool hasReplay;
+            public float firstAt;
+            public float lastAt;
+            public int arrivals;
+        }
+
+        internal struct GoopRecoveryPort
+        {
+            private readonly EtgMultiplayerPlugin p;
+            internal GoopRecoveryPort(EtgMultiplayerPlugin owner) { p = owner; }
+            internal EtgMultiplayerGoopState State { get { return p.goopState; } }
+            internal float Now { get { return Time.unscaledTime; } }
+            internal bool BlockedFloor { get { return p.currentFloorDescriptor == null || p.clientLoadingFloor != null || p.pendingStartSeen || p.followLoadTimer >= 0f; } }
+            internal bool LoadingLevel { get { return GameManager.Instance != null && GameManager.Instance.IsLoadingLevel; } }
+            internal void BroadcastWatermark(float now) { p.goopState.Repair.BroadcastWatermark(p, now); }
+            internal void Send(byte[] data) { p.SendWorldPacket(data, p.manualPeer); }
+            internal SendResult TrySend(byte[] data) { return p.TrySendWorldPacketToPeer(data, p.manualPeer); }
+            internal int hostFloorCounter { get { return p.hostFloorCounter; } }
+            internal uint sessionEpoch { get { return p.sessionEpoch; } }
+            internal bool IsClient { get { return p.IsClient; } }
+            internal bool sessionStarted { get { return p.sessionStarted; } }
+            internal int myFloor { get { return p.myFloor; } }
+            internal uint clientGoopBaselineId { get { return p.clientGoopBaselineId; } }
+            internal byte clientGoopBaselinePhase { get { return p.clientGoopBaselinePhase; } }
+            internal long goopBaselineShapeRejects { get { return p.goopBaselineShapeRejects; } }
+            internal Guid wireSessionId { get { return p.wireSessionId; } }
+            internal long goopDigestCells { get { return p.goopDigestCells; } }
+            internal uint goopDigestSum { get { return p.goopDigestSum; } }
+            internal long goopDigestRawCells { get { return p.goopDigestRawCells; } }
+            internal uint goopDigestRawSum { get { return p.goopDigestRawSum; } }
+            internal long goopDigestManagers { get { return p.goopDigestManagers; } }
+            internal int goopDigestSampleCount { get { return p.goopDigestSampleCount; } }
+            internal const byte GoopBaselinePhaseInstalling = EtgMultiplayerPlugin.GoopBaselinePhaseInstalling;
+            internal const byte GoopBaselinePhaseCommitting = EtgMultiplayerPlugin.GoopBaselinePhaseCommitting;
+            internal const byte GoopBaselinePhaseIdle = EtgMultiplayerPlugin.GoopBaselinePhaseIdle;
+            internal const float GoopBaselineRepeatSeconds = EtgMultiplayerPlugin.GoopBaselineRepeatSeconds;
+            internal const int GoopUnresolvedCapacity = EtgMultiplayerPlugin.GoopUnresolvedCapacity;
+            internal const int GoopRepairAskPerIdCap = EtgMultiplayerPlugin.GoopRepairAskPerIdCap;
+            internal const int GoopRepairStallLimit = EtgMultiplayerPlugin.GoopRepairStallLimit;
+            internal const byte ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
+            internal void ResetGoopFloods() { p.ResetGoopFloods(); }
+            internal void TickGoopBaselineWatchdog() { p.TickGoopBaselineWatchdog(); }
+            internal void DescribeGoopCellDigest() { p.DescribeGoopCellDigest(); }
+            internal void LogBoth(string message) { p.LogBoth(message); }
+        }
+
+        private void TickGoopWatermark()
+        {
+            GoopRecoveryFlow.TickGoopWatermark(new GoopRecoveryPort(this));
+        }
+
+        private void HandleGoopWatermark(byte[] packet)
+        {
+            GoopRecoveryFlow.HandleGoopWatermark(new GoopRecoveryPort(this), packet);
+        }
+
+        private void NoteGoopDefinitionNeed()
+        {
+            GoopRecoveryFlow.NoteGoopDefinitionNeed(new GoopRecoveryPort(this));
+        }
+
+        private byte GoopDefinitionWant()
+        {
+            return GoopRecoveryFlow.GoopDefinitionWant(new GoopRecoveryPort(this));
+        }
+
+        private void TickGoopRequest()
+        {
+            GoopRecoveryFlow.TickGoopRequest(new GoopRecoveryPort(this));
+        }
+
+        private bool GoopBaselineWantAllowed(float now)
+        {
+            return GoopRecoveryFlow.GoopBaselineWantAllowed(new GoopRecoveryPort(this), now);
+        }
+
+        private void RequestGoopBaseline(string reason)
+        {
+            GoopRecoveryFlow.RequestGoopBaseline(new GoopRecoveryPort(this), reason);
+        }
+
+        private void SettleGoopOp(ulong opId)
+        {
+            GoopRecoveryFlow.SettleGoopOp(new GoopRecoveryPort(this), opId);
+        }
+
+        private void GoopRepairSettled()
+        {
+            GoopRecoveryFlow.GoopRepairSettled(new GoopRecoveryPort(this));
+        }
+
+        private void PublishGoopBaselineCut(ulong opCut)
+        {
+            GoopRecoveryFlow.PublishGoopBaselineCut(new GoopRecoveryPort(this), opCut);
+        }
+
+        private void NoteGoopUnresolved(ulong opId, bool stamped)
+        {
+            GoopRecoveryFlow.NoteGoopUnresolved(new GoopRecoveryPort(this), opId, stamped);
+        }
+
+        private ulong MinGoopUnresolved()
+        {
+            return GoopRecoveryFlow.MinGoopUnresolved(new GoopRecoveryPort(this));
+        }
+
+        private void RequestGoopReplay(string reason)
+        {
+            GoopRecoveryFlow.RequestGoopReplay(new GoopRecoveryPort(this), reason);
+        }
+
+        private uint GoopResidualWireToken()
+        {
+            return GoopRecoveryFlow.GoopResidualWireToken(new GoopRecoveryPort(this));
+        }
+
+        private void LogGoopConvergenceCheckpoint(string stage, int floor)
+        {
+            GoopRecoveryFlow.LogGoopConvergenceCheckpoint(new GoopRecoveryPort(this), stage, floor);
+        }
+
+        private void CheckGoopRepairResidual()
+        {
+            GoopRecoveryFlow.CheckGoopRepairResidual(new GoopRecoveryPort(this));
+        }
+
+        private void TickGoopRepair()
+        {
+            GoopRecoveryFlow.TickGoopRepair(new GoopRecoveryPort(this));
+        }
+
+        private uint GoopCut()
+        {
+            return GoopRecoveryFlow.GoopCut(new GoopRecoveryPort(this));
+        }
+
         // Capture owns the nested scopes and definition cache. These calls retain the
         // plugin's existing native gates, counters and synchronous world transport.
         internal static bool CanCaptureGoopCell(EtgMultiplayerPlugin plugin)

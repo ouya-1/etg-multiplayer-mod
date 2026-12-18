@@ -49,12 +49,14 @@ public static class W502Audit {
     public static string Project(string src,out string summary,out string coreSource) {
         var paths=Directory.GetFiles(src,"*.cs",SearchOption.AllDirectories);int[] w=new int[5];int outside=0,holders=0,cores=0,browser=0,presentation=0;
         var byFile=new Dictionary<string,ClassDeclarationSyntax>();
-        ClassDeclarationSyntax core=null,hello=null;FieldDeclarationSyntax owner=null;
+        ClassDeclarationSyntax core=null,hello=null,teamFlow=null;FieldDeclarationSyntax owner=null;
         foreach(string f in paths){
             var r=CSharpSyntaxTree.ParseText(File.ReadAllText(f),opt,f).GetRoot();
             var classes=r.DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
             var c=classes.SingleOrDefault(x=>x.Identifier.ValueText==C);
             if(c!=null){core=c;cores++;}
+            if(Path.GetFileName(f)=="EtgMultiplayerTeamEntry.cs")
+                teamFlow=classes.Single(x=>x.Identifier.ValueText=="TeamRoomEntryFlow");
             if(Path.GetFileName(f)=="EtgMultiplayerRunIdentityHelloStateCore.cs")
                 hello=classes.Single(x=>x.Identifier.ValueText=="RunIdentityHelloStateCore");
             foreach(var p in classes){
@@ -66,7 +68,7 @@ public static class W502Audit {
                     }
                 }
             }
-            if(c!=null||new[]{"EtgMultiplayerMenu.cs","EtgMultiplayerTeamEntry.cs","EtgMultiplayerSteamDirectory.cs","EtgMultiplayerSteamBridge.cs","EtgMultiplayerLobbyPanel.cs"}.Contains(Path.GetFileName(f)))Check(!r.ContainsDiagnostics,"parse: "+f);
+            if(c!=null||new[]{"EtgMultiplayerMenu.cs","EtgMultiplayerTeamEntry.cs","EtgMultiplayerCultistSelection.cs","EtgMultiplayerSteamDirectory.cs","EtgMultiplayerSteamBridge.cs","EtgMultiplayerLobbyPanel.cs"}.Contains(Path.GetFileName(f)))Check(!r.ContainsDiagnostics,"parse: "+f);
             Scan(r,c,w);
             if(Path.GetFileName(f)=="EtgMultiplayerBrowserUi.cs")browser=r.DescendantNodes().OfType<IdentifierNameSyntax>().Count(x=>x.Identifier.ValueText=="networkMainMenu");
             if(Path.GetFileName(f)=="EtgMultiplayerLobbyPresentation.cs")presentation=r.DescendantNodes().OfType<IdentifierNameSyntax>().Count(x=>x.Identifier.ValueText=="steamJoining");
@@ -86,7 +88,7 @@ public static class W502Audit {
         var props=core.Members.OfType<PropertyDeclarationSyntax>().ToArray();
         Check(props.Length==4&&props.All(p=>p.AccessorList.Accessors.Count==1&&p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration)),"core getter escapes");
         Check(core.Members.OfType<MethodDeclarationSyntax>().All(m=>Flat(m.ReturnType)=="void"&&m.ParameterList.Parameters.All(p=>p.Modifiers.Count==0)),"method escape");
-        var menu=byFile["EtgMultiplayerMenu.cs"];var team=byFile["EtgMultiplayerTeamEntry.cs"];var dir=byFile["EtgMultiplayerSteamDirectory.cs"];var bridge=byFile["EtgMultiplayerSteamBridge.cs"];var panel=byFile["EtgMultiplayerLobbyPanel.cs"];
+        var menu=byFile["EtgMultiplayerMenu.cs"];var team=byFile["EtgMultiplayerCultistSelection.cs"];var dir=byFile["EtgMultiplayerSteamDirectory.cs"];var bridge=byFile["EtgMultiplayerSteamBridge.cs"];var panel=byFile["EtgMultiplayerLobbyPanel.cs"];
         var views=menu.Members.OfType<PropertyDeclarationSyntax>().Where(x=>names.Contains(x.Identifier.ValueText)).ToArray();
         Check(views.Length==4&&browser==2&&presentation==1,"compatible readers");
         foreach(var p in views)Check(p.Modifiers.Any(SyntaxKind.PrivateKeyword)&&p.AccessorList.Accessors.Count==1&&p.AccessorList.Accessors[0].IsKind(SyntaxKind.GetAccessorDeclaration),"getter-only "+p.Identifier);
@@ -106,7 +108,13 @@ public static class W502Audit {
         Check(binds.Length==2,"both Steam binds");foreach(var m in binds)Ordered(m,"if(ReconnectCurrentClient(target))return;","PrepareClientRecovery(target);","SetManualPeer(target);","runIdentityHello.RequestImmediateHello();",h+"ClearSteamJoin();");
         Ordered(M(menu,"ConfigureNetworkMenuEntry"),"if(networkMainMenu!=menu){ClearNativeNetworkMenu();",h+"BindMainMenu(menu);");
         Ordered(M(menu,"EnterFoyerFromNetworkMenu"),"MainMenuFoyerControllermenu=networkMainMenu;","if(menu==null)menu=UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>();","if(menu==null){",h+"BindMainMenu(menu);");
-        foreach(string m in new[]{"ShowTeamRoom","StartTeamCharacterSelection"})Ordered(M(team,m),"if(networkMainMenu==null)",h+"BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());","if(networkMainMenu==null)return");
+        Check(Flat(M(team,"ShowTeamRoom").Body)=="{TeamRoomEntryFlow.Show(newTeamRoomPort(this));}","show current owner");
+        Check(Flat(M(team,"StartTeamCharacterSelection").Body)=="{returnTeamRoomEntryFlow.Start(newTeamRoomPort(this));}","start current owner");
+        var port=team.Members.OfType<StructDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="TeamRoomPort");
+        var ensure=port.Members.OfType<MethodDeclarationSyntax>().Single(x=>x.Identifier.ValueText=="EnsureMainMenu");
+        Check(Flat(ensure.Body)=="{if(owner.networkMainMenu==null)owner."+h+"BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());returnowner.networkMainMenu!=null;}","guarded lazy main menu bind");
+        Ordered(M(teamFlow,"Show"),"if(!room.EnsureMainMenu())return;","room.Join(","room.ShowPanel();");
+        Ordered(M(teamFlow,"Start"),"!room.CanSelect||!room.AdmissionsClear()||!room.EnsureMainMenu())returnfalse;","room.Commit();","room.EnterFoyer();");
         Ordered(M(panel,"EnsureSteamBoardControls"),"steamBoardCache.InstallNotice(",h+"InstallCopyButton(CreateNetworkMenuButton(\"EtgmSteamCopy\",delegate","networkLanCopyButton=CreateNetworkMenuButton(");
         var clear=M(menu,"ClearNativeNetworkMenu");
         Ordered(clear,"CloseNativeNetworkMenu(false);","networkMenu=null;",h+"ReleaseMainMenu();","steamBoardCache.ClearForRebuild();",h+"ReleaseCopyButton();","ClearBrowserPresentation();");

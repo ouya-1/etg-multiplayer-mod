@@ -1003,5 +1003,194 @@ namespace EtgMultiplayer
                     null, -1);
             }
         }
+
+        // Signal state is owned by this session, never by the static routing policy.
+        private readonly CoopSignalState coopSignals = new CoopSignalState();
+
+        internal struct CoopSignalPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal CoopSignalPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal CoopSignalState State { get { return owner.coopSignals; } }
+            internal bool SessionActive { get { return owner.sessionStarted && !owner.localSessionLeftNatively; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Connected { get { return owner.link == LinkState.Connected; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal byte Slot { get { return owner.mySlot; } }
+            internal int ClientFloor { get { return owner.myFloor; } }
+            internal int HostFloor { get { return owner.hostFloorCounter; } }
+            internal uint Epoch { get { return owner.sessionEpoch; } }
+            internal Guid SessionId { get { return owner.wireSessionId; } }
+            internal uint LocalBinding { get { return owner.localOriginBinding; } }
+            internal uint Binding { get { return owner.currentEnvelopeBinding; } }
+            internal bool ClientReady { get { return !owner.ClientRecoveryBlocked && owner.ClientFloorEstablished(); } }
+            internal bool HostReady { get { return !owner.hostFloorLoading && FloorAlreadyStandsHere(owner.currentFloorDescriptor); } }
+            internal bool Loading { get { return owner.hostFloorLoading; } }
+            internal float Now { get { return Time.unscaledTime; } }
+            internal float Timeout { get { return PeerTimeout; } }
+            internal Dictionary<PeerHandle, Peer>.ValueCollection Recipients { get { return owner.peers.Values; } }
+            internal uint Origin() { return owner.LocalOriginBinding(); }
+            internal bool TryAdmit(int slot, uint binding, out Peer player)
+            {
+                return owner.remotePlayers.TryGetValue(slot, out player) && owner.RemoteIdentityAdmitted(slot, binding, player);
+            }
+            internal void SendUp(byte[] packet) { owner.SendWorldPacket(packet, owner.manualPeer); }
+            internal void Send(byte[] packet, Peer peer) { owner.SendTo(packet, peer.handle); }
+        }
+
+        internal void SendCoopPing(float x, float y) { CoopSignalRouting.Ping(new CoopSignalPort(this), x, y); }
+        internal void SendCoopPhrase(byte id) { CoopSignalRouting.Phrase(new CoopSignalPort(this), id); }
+        private int CoopSignalFloor { get { return CoopSignalRouting.Floor(new CoopSignalPort(this)); } }
+        internal bool TryGetCoopPing(int slot, out float x, out float y)
+        {
+            return coopSignals.TryGetPing(slot, CoopSignalFloor, Time.unscaledTime, out x, out y);
+        }
+        internal bool TryGetCoopPhrase(int slot, out byte id)
+        {
+            return coopSignals.TryGetPhrase(slot, CoopSignalFloor, Time.unscaledTime, out id);
+        }
+        private void HandleCoopSignal(byte[] packet) { CoopSignalRouting.Downlink(new CoopSignalPort(this), packet); }
+        private void HandleCoopSignalUplink(byte[] packet, Peer connection)
+        {
+            CoopSignalRouting.Uplink(new CoopSignalPort(this), packet, connection);
+        }
+
+        private readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();
+        private bool teamEntryCommitted { get { return teamEntry.Committed; } }
+        private float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
+        private bool teamRoomJoined { get { return teamEntry.RoomJoined; } }
+        private int teamOwnSlot { get { return teamEntry.OwnSlot; } }
+        private bool clientTeamEntryGranted { get { return sessionAdmission.ClientTeamEntryGranted; } }
+
+        // Integration boundary: the flow receives only its room state and concrete effects.
+        internal struct TeamRoomPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal TeamRoomPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal const int MaxGuestSlots = MaxPeers, LeaveCopies = NativeLeaveSendCount;
+            internal const float ReconnectHold = LobbyReconnectHoldSeconds;
+            internal bool Joined { get { return owner.teamRoomJoined; } }
+            internal int OwnSlot { get { return owner.teamOwnSlot; } }
+            internal bool Committed { get { return owner.teamEntryCommitted; } }
+            internal float LeaveConfirmUntil { get { return owner.teamLeaveConfirmUntil; } }
+            internal void ObserveSlot(int slot) { owner.teamEntry.ObserveClientSlot(slot); }
+            internal void Join(int slot) { owner.teamEntry.JoinRoom(slot); }
+            internal void Commit() { owner.teamEntry.CommitEntry(); }
+            internal void BeginLeave(float now) { owner.teamEntry.BeginLeaveConfirmation(now); }
+
+            internal byte Members { get { return owner.lobbyMembers; } }
+            internal byte PublishedHolds { get { return owner.lastPublishedLobbyHoldMask; } }
+            internal float HostLostAt { get { return owner.lobbyHostLostAt; } }
+            internal uint Epoch { get { return owner.lobbyEpoch; } }
+            internal float NextName { get { return owner.lobbyNameAt; } }
+            internal void BeginHostLoss(float now) { owner.lobbyMembership.BeginHostLoss(now); }
+            internal void ClearHostLoss() { owner.lobbyMembership.ClearHostLoss(); }
+            internal void ReconcileMembers(byte members) { owner.lobbyMembership.ReconcileMembers(members); }
+            internal void PublishHolds(byte holds) { owner.lobbyMembership.PublishHeldSeats(holds); }
+            internal void MarkNameSent(float now) { owner.lobbyMembership.TeamNameSent(now); }
+            internal float NoticeUntil { get { return owner.steamNoticeCore.Until; } }
+            internal string NoticeText { get { return owner.steamNoticeCore.Text; } }
+            internal void ClearNotice() { owner.steamNoticeCore.Clear(); }
+            internal bool InMainMenu { get { return Foyer.DoMainMenu; } }
+            internal bool Started { get { return owner.sessionStarted; } }
+            internal bool Hosting { get { return owner.hosting; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal byte Slot { get { return owner.mySlot; } }
+            internal bool Connected { get { return owner.link == LinkState.Connected; } }
+            internal bool HasSteamLobby { get { return owner.SteamHasLobby; } }
+            internal bool UsesUdp { get { return owner.UsesUdpTransport; } }
+            internal bool SteamConnectionLost
+            {
+                get
+                {
+                    return owner.activeTransportKind == TransportKind.Steam && (owner.steamLobby == null
+                        || !owner.SteamHasLobby || owner.steamLobby.Phase == SteamLobbyPhase.Suspended
+                        || owner.steamLobby.Phase == SteamLobbyPhase.Reconnecting);
+                }
+            }
+            internal float Now { get { return Time.unscaledTime; } }
+            internal float NextBroadcast { get { return owner.lobbyBroadcastAt; } }
+            internal byte Holds { get { return owner.lobbyHoldMask; } }
+            internal byte SteamMask { get { return owner.lobbySteamOriginMask; } }
+            internal string LocalName { get { return owner.localPlayerName; } }
+            internal string SteamError { get { return owner.steamError; } }
+            internal bool CanSelect { get { return GameManager.HasInstance && !GameManager.Instance.IsLoadingLevel; } }
+            internal bool HasManualPeer { get { return owner.HasManualPeer; } }
+
+            // Enumerate seats without handing out the mutable map or boxing its enumerator.
+            public Dictionary<PeerHandle, Peer>.Enumerator GetEnumerator() { return owner.peers.GetEnumerator(); }
+            internal bool IsSteamPeer(PeerHandle key) { return owner.IsSteamPeerHandle(key); }
+            internal LobbyBoardEntry[] SteamBoard() { return owner.SteamLobbyBoardEntries(); }
+            internal byte ConnectedSteamMask() { return owner.ConnectedLobbySteamOriginMask(); }
+            internal byte ConnectedMembers() { return owner.ConnectedLobbyMembers(); }
+            internal string NameAt(int slot)
+            {
+                string name;
+                owner.lobbyNames.TryGetValue(slot, out name);
+                return name;
+            }
+            internal static string Text(string english, string chinese) { return MenuText(english, chinese); }
+
+            internal void UpdateHolds() { owner.UpdateLobbyHolds(); }
+            internal void BeginHostEpoch()
+            {
+                owner.lobbyMembership.BeginHostEpoch(unchecked((uint)Environment.TickCount), owner.lobbyRetiredEpoch);
+            }
+            internal void ResetReadiness() { owner.ResetLobbyReadiness(); }
+            internal bool SteamHostSide() { return owner.SteamIsHostSide(); }
+            internal void OpenSteamSeats() { owner.SetSteamRoomJoinable(true, "lobby"); }
+            internal void SendState() { owner.SendLobbyState(); }
+            internal void SendName() { owner.SendOwnLobbyName(); }
+            internal bool AdmissionsClear() { return owner.LobbyAdmissionsClear(); }
+            internal void CollapseSelection() { owner.foyerLobbySelection.Collapse(); }
+            internal void SendGrant(PeerHandle key, Peer peer) { owner.SendTo(owner.BuildSlotAssignment(peer), key); }
+            internal void AnnounceRoster() { owner.rosterAnnouncements.AnnounceOnNextTick(); }
+            internal void EnterFoyer() { owner.EnterFoyerFromNetworkMenu(); }
+
+            internal bool EnsureMainMenu()
+            {
+                if (owner.networkMainMenu == null)
+                    owner.networkMenuJoinView.BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());
+                return owner.networkMainMenu != null;
+            }
+            internal void ShowPanel()
+            {
+                if (owner.networkMenu == null) owner.CreateNativeNetworkMenu(owner.networkMainMenu);
+                owner.SetNativeMenuButtonsVisible(false);
+                owner.networkMenu.IsVisible = true;
+                if (!dfGUIManager.ModalStackContainsControl(owner.networkMenu)) dfGUIManager.PushModal(owner.networkMenu);
+                owner.SetNetworkMenuView(NetworkMenuView.Steam);
+            }
+            internal byte[] LeavePacket() { return BuildPacket(MsgLeaveSession, 0, Vector3.zero); }
+            internal void SendLeave(byte[] leave, PeerHandle key) { owner.SendTo(leave, key); }
+            internal void NotifyManual(byte[] leave) { owner.NotifyManualPeerOfLeave(leave); }
+            internal void ResetSession() { owner.ResetLocalSessionState(); }
+            internal void TeardownSteam(string reason) { owner.SteamSessionTeardown(reason); }
+            internal void ClearSteamJoin() { owner.ClearPendingSteamJoin(); }
+            internal void ShowClosed(string message)
+            {
+                owner.connectionState.SetLinkError(message);
+                owner.SetNetworkMenuView(NetworkMenuView.Choose);
+                owner.networkMenuStatus.Text = message;
+            }
+        }
+
+        private bool TeamRoomOpen() { return TeamRoomEntryFlow.Open(new TeamRoomPort(this)); }
+        private LobbyBoardEntry[] TeamRoomEntries() { return TeamRoomEntryFlow.Entries(new TeamRoomPort(this)); }
+        private void TickTeamRoom() { TeamRoomEntryFlow.Tick(new TeamRoomPort(this)); }
+        private void ShowTeamRoom() { TeamRoomEntryFlow.Show(new TeamRoomPort(this)); }
+        private bool TeamHostDisconnected() { return TeamRoomEntryFlow.HostDisconnected(new TeamRoomPort(this)); }
+        private string TeamRoomNoticeText() { return TeamRoomEntryFlow.NoticeText(new TeamRoomPort(this)); }
+        private bool StartTeamCharacterSelection() { return TeamRoomEntryFlow.Start(new TeamRoomPort(this)); }
+        private void LeaveTeamRoom() { TeamRoomEntryFlow.Leave(new TeamRoomPort(this)); }
+        private void ClearPendingSteamJoin() { networkMenuJoinView.ClearSteamJoin(); }
+        private void LeaveNetworkSession(string reason, bool notifyPeers)
+        {
+            TeamRoomEntryFlow.LeaveSession(new TeamRoomPort(this), reason, notifyPeers);
+        }
+        private void CloseTeamRoom(string message, bool notifyPeers)
+        {
+            TeamRoomEntryFlow.Close(new TeamRoomPort(this), message, notifyPeers);
+        }
     }
 }

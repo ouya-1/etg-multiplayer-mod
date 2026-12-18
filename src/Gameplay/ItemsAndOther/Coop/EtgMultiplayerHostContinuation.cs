@@ -1028,5 +1028,90 @@ namespace EtgMultiplayer
             UiSkin.DrawBanner(UiSkin.BannerRect(Screen.width * 0.5f, top, width, 44f * scale), text,
                 Mathf.Max(14, Mathf.RoundToInt(14f * scale)));
         }
+
+        // 传输实例：与 lobby 一样按需安装（Steam 不可用时不创建，也不注册任何东西）。
+        private readonly SteamBackendTransportSlotsCore steamBackendTransportSlots = new SteamBackendTransportSlotsCore();
+        private SteamP2PTransport steamTransport { get { return steamBackendTransportSlots.Legacy; } }
+        // 计划 5.3：Sockets 后端的传输实例。它与 Legacy 实例**不同时存在**：装哪个由
+        // `SelectedSteamBackendKind()` 决定，且只有在 bridge 与 context 都就绪后才建得出来。
+        private SteamSocketsTransport steamSocketsTransport { get { return steamBackendTransportSlots.Sockets; } }
+
+        // 计划 5.3/6.1 第 4 步：传输工厂。Sockets 分支只使用已经装好的 bridge/context，
+        // 不假装 Listening/Connected，也不在失败时退回 Legacy（计划 4.2）。
+        private void InstallSteamTransport()
+        {
+            if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
+            {
+                if (steamSocketsTransport != null) return;
+                if (!SteamSocketsBackendReady)
+                {
+                    LogBoth("Steam sockets transport not installed: the bridge backend is not ready ("
+                        + (steamSocketsFailure.Length == 0 ? "not attempted" : steamSocketsFailure) + ").");
+                    return;
+                }
+                // R09（细则 §10.3）：adapter 的 clock 必须与 `ProfileSeconds` 用的是同一口钟
+                // （`profileClock` 是 Stopwatch），否则 SDK 时间戳换算出的 `receivedAt`
+                // 与 profiler 的 receivedAt→appliedAt 落在两个时间轴上，延迟统计整体偏移。
+                steamBackendTransportSlots.InstallSockets(steamSocketsNative.Exports,
+                    steamSocketsContextToken, delegate { return profileClock.Elapsed.TotalSeconds; });
+                LogBoth("Steam sockets transport installed: backend=" + TransportName(TransportKind.Steam)
+                    + " capability=" + ActiveSteamTransportCapability
+                    + " limit=" + steamSocketsTransport.MaxDatagramBytes + "B"
+                    + " lanes=" + EtgMultiplayerTransportPolicy.LaneCount
+                    + " context=" + steamSocketsContextToken);
+                return;
+            }
+            if (steamTransport != null) return;
+            steamBackendTransportSlots.InstallLegacy();
+            // 后端与能力串都要写进日志：迁移期两种后端同时在世，room metadata 的 `t=` 与实际
+            // 收发实现必须是同一处取值，日志里对不上就能立刻看出来（计划 11.1）。
+            LogBoth("Steam P2P transport installed: backend=" + TransportName(TransportKind.Steam)
+                + " capability=" + ActiveSteamTransportCapability
+                + " limit=" + SteamTransportPolicy.StartDatagramBytes
+                + "B mode=per-policy"
+                + " channels=" + SteamTransportPolicy.ChannelCount);
+        }
+
+        // 计划 5.3：当前后端对应的传输实例。**只有一处映射**，UDP/Steam 的切换点
+        // （`UseSteamTransport`）与诊断都取它，避免"日志说 sockets、实际发的是 p2p"。
+        private ITransport SelectedSteamTransportInstance()
+        {
+            if (SelectedSteamBackendKind() == SteamBackendKind.Sockets) return steamSocketsTransport;
+            return steamTransport;
+        }
+
+        // 计划 6.5：身份查询必须是 transport-neutral 的。Sockets 与 Legacy 各自维护自己的
+        // 句柄→身份表，上层继续直接读 `steamTransport` 字段会让 Sockets 后端整条链路因为
+        // 一个 null 字段而静默失效（"日志说 sockets、实际谁也没认出来"）。
+        private string SteamIdOfPeer(PeerHandle handle)
+        {
+            if (!UsesSteamTransport || !handle.IsValid) return "";
+            if (SelectedSteamBackendKind() == SteamBackendKind.Sockets)
+            {
+                if (steamSocketsTransport == null) return "";
+                ulong steamId;
+                return steamSocketsTransport.TryGetSteamId(handle, out steamId) && steamId != 0UL
+                    ? steamId.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+            }
+            return steamTransport == null ? "" : steamTransport.SteamIdOf(handle);
+        }
+
+        // 计划 6.5/7.4：忘记一个 peer 身份（离场、被移除、lobby 清理）。两个后端各自的簿记都要
+        // 照顾到，否则重连时旧 id 会把人认成"上一次已经失败过的 peer"。
+        private void ForgetSteamPeerRecord(string steamId)
+        {
+            if (string.IsNullOrEmpty(steamId)) return;
+            if (steamSocketsTransport != null)
+            {
+                ulong id;
+                if (ulong.TryParse(steamId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out id))
+                {
+                    PeerHandle peer;
+                    if (steamSocketsTransport.HasLivePeerForSteamId(id, out peer))
+                        steamSocketsTransport.Close(peer, DisconnectReason.LocalClose);
+                }
+            }
+            if (steamTransport != null) steamTransport.ForgetPeer(steamId);
+        }
     }
 }

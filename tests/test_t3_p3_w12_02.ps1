@@ -2,13 +2,15 @@ $ErrorActionPreference='Stop'
 $src=Join-Path $PSScriptRoot '../src'
 function Read-W12Src([string]$relative) { [IO.File]::ReadAllText((Join-Path $src $relative)) }
 $protocol=Read-W12Src 'Networking/EtgMultiplayerProtocol.cs'
-$team=Read-W12Src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerTeamEntry.cs'
+$signalHost=Read-W12Src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCultistSelection.cs'
 $service=Read-W12Src 'Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopSignals.cs'
 $state=Read-W12Src 'Gameplay/ItemsAndOther/Coop/CoopSignalState.cs'
 if($service.Contains('partial class EtgMultiplayerPlugin')){throw 'target still contains Plugin partial'}
-$start=$team.IndexOf('        private readonly CoopSignalState')
-$end=$team.IndexOf('        private readonly FoyerTeamEntryStateCore',$start)
-$adapters=$team.Substring($start,$end-$start)
+$start=$signalHost.IndexOf('        private readonly CoopSignalState',[StringComparison]::Ordinal)
+if($start -lt 0){throw 'missing production CoopSignalState owner'}
+$end=$signalHost.IndexOf('        private readonly FoyerTeamEntryStateCore',$start,[StringComparison]::Ordinal)
+if($end -le $start){throw 'missing end of production signal adapters'}
+$adapters=$signalHost.Substring($start,$end-$start)
 $fixture=@'
 namespace EtgMultiplayer
 {

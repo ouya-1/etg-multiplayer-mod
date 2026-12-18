@@ -101,7 +101,7 @@ $project = [ordered]@{
     SessionAuthorityAccess = 'sessionAuthority','mySlot','sessionEpoch'
     ModNetworkHeartbeat = 'connectionState','link'
     Mod = 'NextSessionEpoch','peerFloorMismatchSince','sessionFloorFollow','hostSeed'
-    ModSendCoalesce = 'stateCoalescer'
+    ChallengeRoomTransport = 'sendFlow','stateCoalescer'
     PersonalGunSelect = 'personalGunSelectSources'
     MidRunJoin = 'hostCommittedRecoveryJournals'
     Identity = 'wireSessionId','wireAdmission','runIdentityHello','runId'
@@ -121,6 +121,12 @@ foreach ($file in $project.Keys) {
     $text = [IO.File]::ReadAllText((Get-C1Source $SourceDirectory "EtgMultiplayer$file.cs"))
     $members[$file] = (Get-C1Members $text $project[$file]) -join [Environment]::NewLine
 }
+# Only the coalescer field participates in a session reset; keep its live owner and forwarding property.
+$coalesceState=Read-Type 'EtgMultiplayerModSendCoalesce.cs' 'State'
+$members['SendCoalesceFlow']='private static class SendCoalesceFlow { internal sealed class State {' +
+    (Read-Member $coalesceState 'stateCoalescer').ToString() +
+    (Read-Member $coalesceState 'broadcastSends').ToString() +
+    (Read-Member $coalesceState 'State').ToString() + '} }'
 $difficulty = Read-Type 'EtgMultiplayerHostCheckpointState.cs'
 # Only these lifecycle operations are in the carry boundary; keep their actual storage and bodies.
 $branchType = Read-Type 'EtgMultiplayerBlanks.cs' 'GameplayRunBranchIdentityCore'

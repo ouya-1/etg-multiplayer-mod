@@ -1,26 +1,46 @@
 using System;
 using System.Collections.Generic;
+using Access = EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    // Instant Slow also reads the accepted binding; keep the same cursor and peer objects.
+    internal sealed class IdentityAnnouncementCursor
     {
-        private const int IdentityAnnouncementSize = 56;
-        private sealed class IdentityAnnouncementCursor
+        internal Guid wire, participant;
+        internal uint epoch, binding, sequence, roster, localBinding;
+        internal int slot;
+        internal byte character, localSlot;
+        internal bool client;
+        internal PeerHandle host;
+        internal Peer source, player;
+    }
+
+    internal static class IdentityAnnouncementAdmission
+    {
+        internal const int Size = 56;
+
+        internal sealed class State
         {
-            public Guid wire, participant;
-            public uint epoch, binding, sequence, roster, localBinding;
-            public int slot;
-            public byte character, localSlot;
-            public bool client;
-            public PeerHandle host;
-            public Peer source, player;
+            internal readonly IdentityAnnouncementCursor[] Cursors = new IdentityAnnouncementCursor[EtgMultiplayerPlugin.MaxPeers + 1];
+            internal readonly uint[] Retired = new uint[EtgMultiplayerPlugin.MaxPeers + 1];
+            internal readonly IdentityAnnouncementSequenceCore Sequence = new IdentityAnnouncementSequenceCore();
+            internal readonly IdentityRosterCore Roster = new IdentityRosterCore();
+            internal Guid Wire;
+
+            internal void Reset(Guid wire, RosterAnnouncementLedgerCore announcements)
+            {
+                Wire = wire;
+                Array.Clear(Cursors, 0, Cursors.Length);
+                Array.Clear(Retired, 0, Retired.Length);
+                Sequence.Reset();
+                Roster.Reset();
+                announcements.InvalidateReceivedRoster();
+            }
         }
-        private readonly IdentityAnnouncementCursor[] identityAnnouncements =
-            new IdentityAnnouncementCursor[MaxPeers + 1];
-        private readonly uint[] retiredIdentityBindings = new uint[MaxPeers + 1];
-        private Guid identityAnnouncementWire;
-        private sealed class IdentityAnnouncementSequenceCore
+
+        internal sealed class IdentityAnnouncementSequenceCore
         {
             private uint lastIdentityAnnouncementSequence;
 
@@ -39,69 +59,51 @@ namespace EtgMultiplayer
                 lastIdentityAnnouncementSequence = 0u;
             }
         }
-        private readonly IdentityAnnouncementSequenceCore identityAnnouncementSequenceCore = new IdentityAnnouncementSequenceCore();
-        private readonly IdentityRosterCore identityRosterCore = new IdentityRosterCore();
 
-        private void ResetIdentityAnnouncements()
+        internal static bool EnsureNamespace(State state, Guid wire, RosterAnnouncementLedgerCore announcements)
         {
-            identityAnnouncementWire = Guid.Empty;
-            Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
-            Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
-            identityAnnouncementSequenceCore.Reset();
-            identityRosterCore.Reset();
-            rosterAnnouncements.InvalidateReceivedRoster();
-        }
-
-        private bool EnsureIdentityAnnouncementNamespace()
-        {
-            if (wireSessionId == Guid.Empty) return false;
-            if (identityAnnouncementWire == wireSessionId) return true;
-            identityAnnouncementWire = wireSessionId;
-            Array.Clear(identityAnnouncements, 0, identityAnnouncements.Length);
-            Array.Clear(retiredIdentityBindings, 0, retiredIdentityBindings.Length);
-            identityAnnouncementSequenceCore.Reset();
-            identityRosterCore.Reset();
-            rosterAnnouncements.InvalidateReceivedRoster();
+            if (wire == Guid.Empty) return false;
+            if (state.Wire != wire) state.Reset(wire, announcements);
             return true;
         }
 
-        private static bool IsCompleteIdentityPacket(byte[] packet)
+        internal static bool IsCompletePacket(byte[] packet)
         {
-            return packet != null && packet.Length == IdentityAnnouncementSize
-                && BitConverter.ToUInt32(packet, 0) == Magic && packet[4] == MsgIdentity
-                && packet[5] <= MaxPeers && packet[6] <= MaxLobbyCharacterIdentity
-                && packet[7] == ProtocolRevision && ReadParticipantId(packet, 8) != Guid.Empty
+            return packet != null && packet.Length == Size
+                && BitConverter.ToUInt32(packet, 0) == Access.PacketMagic && packet[4] == Access.IdentityMessage
+                && packet[5] <= EtgMultiplayerPlugin.MaxPeers && packet[6] <= Access.MaxCharacter
+                && packet[7] == Access.Revision && Access.ReadId(packet, 8) != Guid.Empty
                 && BitConverter.ToUInt32(packet, 24) != 0u
-                && ReadParticipantId(packet, 28) != Guid.Empty
+                && Access.ReadId(packet, 28) != Guid.Empty
                 && BitConverter.ToUInt32(packet, 48) != 0u;
         }
 
-        private bool IdentityAnnouncementContextCurrent(IdentityAnnouncementCursor cursor)
+        private static bool ContextCurrent(Access live, IdentityAnnouncementCursor cursor)
         {
-            if (cursor == null || cursor.wire != wireSessionId
-                || cursor.epoch != (sessionStarted ? sessionEpoch : 0u)
-                || cursor.client != IsClient || cursor.localSlot != mySlot
-                || (IsClient && (!cursor.host.Equals(manualPeer) || cursor.localBinding != localOriginBinding)))
+            if (cursor == null || cursor.wire != live.Wire
+                || cursor.epoch != live.Epoch
+                || cursor.client != live.Client || cursor.localSlot != live.LocalSlot
+                || (live.Client && (!cursor.host.Equals(live.Host) || cursor.localBinding != live.LocalBinding)))
                 return false;
             Peer source;
-            if (cursor.source == null || !peers.TryGetValue(cursor.source.handle, out source)
+            if (cursor.source == null || !live.Peers.TryGetValue(cursor.source.handle, out source)
                 || !object.ReferenceEquals(source, cursor.source) || source.transportRecoveryPending)
                 return false;
-            if (IsClient)
-                return mySlot > 0 && localOriginBinding != 0u && source.handle.Equals(manualPeer)
-                    && rosterAnnouncements.HasReceivedRoster && lastRosterEpoch == cursor.epoch
-                    && identityRosterCore.Contains(cursor.slot);
-            return hosting && source.contentVerified && !source.recoveryRequired
+            if (live.Client)
+                return live.LocalSlot > 0 && live.LocalBinding != 0u && source.handle.Equals(live.Host)
+                    && live.Announcements.HasReceivedRoster && live.RosterEpoch == cursor.epoch
+                    && live.State.Roster.Contains(cursor.slot);
+            return live.Hosting && source.contentVerified && !source.recoveryRequired
                 && source.assignedSlot == cursor.slot && source.originBinding == cursor.binding
                 && source.participantId == cursor.participant;
         }
 
-        private bool IdentityAnnouncementNewer(IdentityAnnouncementCursor candidate)
+        private static bool Newer(State state, IdentityAnnouncementCursor candidate)
         {
             // OriginBindingTable never reuses or wraps a binding within a wire
             // session. Packet sequences do wrap, and use the existing serial rule.
-            if (candidate.binding <= retiredIdentityBindings[candidate.slot]) return false;
-            IdentityAnnouncementCursor previous = identityAnnouncements[candidate.slot];
+            if (candidate.binding <= state.Retired[candidate.slot]) return false;
+            IdentityAnnouncementCursor previous = state.Cursors[candidate.slot];
             if (previous == null) return true;
             if (candidate.binding < previous.binding) return false;
             if (candidate.binding != previous.binding) return true;
@@ -110,78 +112,78 @@ namespace EtgMultiplayer
                 || unchecked((int)(candidate.sequence - previous.sequence)) > 0;
         }
 
-        private bool IdentityAnnouncementCurrent(IdentityAnnouncementCursor cursor)
+        private static bool Current(Access live, IdentityAnnouncementCursor cursor)
         {
             Peer player;
-            return IdentityAnnouncementContextCurrent(cursor)
-                && object.ReferenceEquals(identityAnnouncements[cursor.slot], cursor)
-                && cursor.binding > retiredIdentityBindings[cursor.slot]
-                && remotePlayers.TryGetValue(cursor.slot, out player)
+            return ContextCurrent(live, cursor)
+                && object.ReferenceEquals(live.State.Cursors[cursor.slot], cursor)
+                && cursor.binding > live.State.Retired[cursor.slot]
+                && live.Players.TryGetValue(cursor.slot, out player)
                 && object.ReferenceEquals(player, cursor.player) && player.hasIdentity
                 && player.originBinding == cursor.binding && player.participantId == cursor.participant;
         }
 
-        private bool RemoteIdentityAdmitted(int slot, uint binding, Peer player)
+        internal static bool Admitted(Access live, int slot, uint binding, Peer player)
         {
-            if (slot < 0 || slot > MaxPeers) return false;
-            IdentityAnnouncementCursor cursor = identityAnnouncements[slot];
+            if (slot < 0 || slot > EtgMultiplayerPlugin.MaxPeers) return false;
+            IdentityAnnouncementCursor cursor = live.State.Cursors[slot];
             return cursor != null && cursor.binding == binding
-                && object.ReferenceEquals(cursor.player, player) && IdentityAnnouncementCurrent(cursor);
+                && object.ReferenceEquals(cursor.player, player) && Current(live, cursor);
         }
 
-        private void RetireRemoteIdentity(int slot, Peer expected)
+        internal static void Retire(Access live, int slot, Peer expected)
         {
-            if ((!hosting && !IsClient) || slot < 0 || slot > MaxPeers || identityAnnouncementWire != wireSessionId) return;
-            if (!hosting && slot == 0 && expected == null) return;
-            if (IsClient && !peers.ContainsKey(manualPeer)) return;
-            IdentityAnnouncementCursor cursor = identityAnnouncements[slot];
+            if ((!live.Hosting && !live.Client) || slot < 0 || slot > EtgMultiplayerPlugin.MaxPeers || live.State.Wire != live.Wire) return;
+            if (!live.Hosting && slot == 0 && expected == null) return;
+            if (live.Client && !live.Peers.ContainsKey(live.Host)) return;
+            IdentityAnnouncementCursor cursor = live.State.Cursors[slot];
             if (cursor == null || (expected != null && !object.ReferenceEquals(cursor.player, expected))) return;
-            if (cursor.binding > retiredIdentityBindings[slot]) retiredIdentityBindings[slot] = cursor.binding;
+            if (cursor.binding > live.State.Retired[slot]) live.State.Retired[slot] = cursor.binding;
         }
 
-        private IdentityAnnouncementCursor AcceptIdentityAnnouncement(byte[] packet, PeerHandle from)
+        private static IdentityAnnouncementCursor Accept(Access live, byte[] packet, PeerHandle from)
         {
-            if (!IsCompleteIdentityPacket(packet) || wireSessionId == Guid.Empty
-                || ReadParticipantId(packet, 28) != wireSessionId
-                || BitConverter.ToUInt32(packet, 44) != (sessionStarted ? sessionEpoch : 0u)
-                || !EnsureIdentityAnnouncementNamespace())
+            if (!IsCompletePacket(packet) || live.Wire == Guid.Empty
+                || Access.ReadId(packet, 28) != live.Wire
+                || BitConverter.ToUInt32(packet, 44) != live.Epoch
+                || !EnsureNamespace(live.State, live.Wire, live.Announcements))
                 return null;
             Peer source;
-            if (!peers.TryGetValue(from, out source) || source == null) return null;
-            int slot = IsClient ? packet[5] : source.assignedSlot;
-            if (slot < 0 || slot > MaxPeers || (IsClient ? slot == mySlot : slot == 0)) return null;
+            if (!live.Peers.TryGetValue(from, out source) || source == null) return null;
+            int slot = live.Client ? packet[5] : source.assignedSlot;
+            if (slot < 0 || slot > EtgMultiplayerPlugin.MaxPeers || (live.Client ? slot == live.LocalSlot : slot == 0)) return null;
             IdentityAnnouncementCursor candidate = new IdentityAnnouncementCursor {
-                wire = wireSessionId, epoch = BitConverter.ToUInt32(packet, 44), slot = slot,
+                wire = live.Wire, epoch = BitConverter.ToUInt32(packet, 44), slot = slot,
                 binding = BitConverter.ToUInt32(packet, 24), sequence = BitConverter.ToUInt32(packet, 48),
-                roster = BitConverter.ToUInt32(packet, 52), participant = ReadParticipantId(packet, 8),
-                character = packet[6], client = IsClient, host = manualPeer, source = source,
-                localSlot = mySlot, localBinding = localOriginBinding
+                roster = BitConverter.ToUInt32(packet, 52), participant = Access.ReadId(packet, 8),
+                character = packet[6], client = live.Client, host = live.Host, source = source,
+                localSlot = live.LocalSlot, localBinding = live.LocalBinding
             };
-            if (!IdentityAnnouncementContextCurrent(candidate)
-                || (IsClient && candidate.roster != lastRosterRevision)
-                || !IdentityAnnouncementNewer(candidate)) return null;
-            IdentityAnnouncementCursor previous = identityAnnouncements[slot];
+            if (!ContextCurrent(live, candidate)
+                || (live.Client && candidate.roster != live.RosterRevision)
+                || !Newer(live.State, candidate)) return null;
+            IdentityAnnouncementCursor previous = live.State.Cursors[slot];
             Peer player;
-            if (remotePlayers.TryGetValue(slot, out player) && player.hasIdentity
+            if (live.Players.TryGetValue(slot, out player) && player.hasIdentity
                 && (player.originBinding != candidate.binding || player.participantId != candidate.participant
-                    || identityAnnouncements[slot] == null))
+                    || live.State.Cursors[slot] == null))
             {
-                RemoveRemotePlayer(slot);
-                if (!IdentityAnnouncementContextCurrent(candidate)
-                    || (IsClient && candidate.roster != lastRosterRevision)
-                    || !IdentityAnnouncementNewer(candidate)) return null;
+                live.RemovePlayer(slot);
+                if (!ContextCurrent(live, candidate)
+                    || (live.Client && candidate.roster != live.RosterRevision)
+                    || !Newer(live.State, candidate)) return null;
             }
-            if (!remotePlayers.TryGetValue(slot, out player))
+            if (!live.Players.TryGetValue(slot, out player))
             {
                 player = new Peer();
                 player.assignedSlot = slot;
                 player.claimedSlot = (byte)slot;
-                remotePlayers[slot] = player;
+                live.Players[slot] = player;
             }
-            if (IsClient && previous != null
+            if (live.Client && previous != null
                 && (previous.epoch != candidate.epoch || previous.participant != candidate.participant))
-                ClearActiveItemSlotReceipts(slot);
-            if (!IsClient) RetireActiveItemAnswersForRebind(slot, source.incarnationId);
+                live.ClearReceipts(slot);
+            if (!live.Client) live.RetireAnswers(slot, source.incarnationId);
             bool logIdentity = !player.hasIdentity || player.charIdentity != candidate.character;
             bool changedCharacter = player.hasIdentity && logIdentity;
             player.handle = from;
@@ -191,32 +193,31 @@ namespace EtgMultiplayer
             player.originBinding = candidate.binding;
             player.hasIdentity = true;
             candidate.player = player;
-            identityAnnouncements[slot] = candidate;
+            live.State.Cursors[slot] = candidate;
             source.lastRx = 0f;
-            connectionState.ResetSinceLastRx();
-            connectionState.SetLinkWithError(LinkState.Connected, "");
-            if (hosting && !IsClient && !sessionStarted && changedCharacter) ResetLobbyReadiness();
-            if (!IdentityAnnouncementCurrent(candidate)) return null;
-            if (logIdentity) LogBoth("Remote slot " + slot + " is character " + candidate.character);
-            return IdentityAnnouncementCurrent(candidate) ? candidate : null;
+            live.MarkReceived();
+            if (live.Hosting && !live.Client && !live.Started && changedCharacter) live.ResetReadiness();
+            if (!Current(live, candidate)) return null;
+            if (logIdentity) live.Log("Remote slot " + slot + " is character " + candidate.character);
+            return Current(live, candidate) ? candidate : null;
         }
 
-        private void HandleIdentityAnnouncement(byte[] packet, PeerHandle from)
+        internal static void Handle(Access live, byte[] packet, PeerHandle from)
         {
-            IdentityAnnouncementCursor cursor = AcceptIdentityAnnouncement(packet, from);
-            if (cursor == null || IsClient) return;
-            byte[] forwarded = BuildIdentityPacket(cursor.slot, cursor.character, cursor.participant);
-            if (forwarded == null || !IdentityAnnouncementCurrent(cursor)) return;
-            List<Peer> recipients = new List<Peer>(peers.Values);
+            IdentityAnnouncementCursor cursor = Accept(live, packet, from);
+            if (cursor == null || live.Client) return;
+            byte[] forwarded = live.Build(cursor.slot, cursor.character, cursor.participant);
+            if (forwarded == null || !Current(live, cursor)) return;
+            List<Peer> recipients = new List<Peer>(live.Peers.Values);
             foreach (Peer recipient in recipients)
             {
-                if (!IdentityAnnouncementCurrent(cursor)) return;
+                if (!Current(live, cursor)) return;
                 Peer current;
                 if (recipient == null || recipient.handle.Equals(from) || recipient.assignedSlot <= 0
                     || !recipient.contentVerified || recipient.recoveryRequired || recipient.transportRecoveryPending
-                    || recipient.lastRx >= PeerTimeout || !peers.TryGetValue(recipient.handle, out current)
+                    || recipient.lastRx >= Access.Timeout || !live.Peers.TryGetValue(recipient.handle, out current)
                     || !object.ReferenceEquals(current, recipient)) continue;
-                SendTo(forwarded, recipient.handle);
+                live.Send(forwarded, recipient.handle);
             }
         }
     }

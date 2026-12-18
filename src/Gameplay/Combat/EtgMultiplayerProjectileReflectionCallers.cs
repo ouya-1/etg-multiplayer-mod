@@ -1084,5 +1084,238 @@ namespace EtgMultiplayer
             return null;
         }
 
+        private long reflectionSnapshotsPublished, reflectionSnapshotsApplied, reflectionSnapshotsRejected;
+        private long reflectionReplicaComponentsRestored, reflectionReplicaComponentsRejected;
+        private sealed class ProjectileReflectionReplicasState
+        {
+            public long reflectionReplicaMotionRestored, reflectionReplicaMotionSkipped;
+            // How often the adopted collision bits had to be put back after the world
+            // layer rewrote the object from its own sample.
+            public long reflectionReplicaAuthorityReasserted;
+            public ulong reflectionSnapshotRevision;
+            public readonly List<KeyValuePair<uint, ProjectileReflectionReplicaState>> pendingReflectionScratch =
+                new List<KeyValuePair<uint, ProjectileReflectionReplicaState>>(ProjectileReflectionDeliveryChannel.Window);
+        }
+
+        private readonly ProjectileReflectionReplicasState projectileReflectionReplicasState = new ProjectileReflectionReplicasState();
+
+        private readonly ProjectileReflectionReplicaFlow.Publication[] reflectionPublications =
+            new ProjectileReflectionReplicaFlow.Publication[4];
+        private readonly Dictionary<uint, HostProjectileReflection> reflectionSnapshotSources =
+            new Dictionary<uint, HostProjectileReflection>();
+
+        private void NoteReflectionSnapshot(HostProjectileReflection entry)
+        {
+            ProjectileReflectionReplicaFlow.Note(reflectionSnapshotSources,
+                ref projectileReflectionReplicasState.reflectionSnapshotRevision, entry.id, entry);
+        }
+
+        private void RetireReflectionSnapshot(uint id)
+        {
+            ProjectileReflectionReplicaFlow.Retire(reflectionSnapshotSources, reflectionPublications, id);
+        }
+
+        private void PublishProjectileReflectionSnapshots(ProjectileReflectionMessageDelivery channel,
+            Dictionary<uint, ulong> published)
+        {
+            if (!hosting || IsClient) return;
+            ProjectileReflectionReplicaFlow.Publish(new ReflectionReplicaAdapter(this), reflectionSnapshotSources,
+                reflectionPublications, projectileReflectionReplicasState.reflectionSnapshotRevision,
+                channel, published, ref reflectionSnapshotsPublished);
+        }
+
+        private void ApplyPendingProjectileReflectionSnapshots(ReflectionTransportPeer peer)
+        {
+            if (peer != null)
+                ProjectileReflectionReplicaFlow.Drain(new ReflectionReplicaAdapter(this, peer), peer.pendingReflections,
+                    projectileReflectionReplicasState.pendingReflectionScratch, ref reflectionSnapshotsRejected);
+        }
+
+        private bool HandleProjectileReflectionSnapshot(ReflectionTransportPeer peer, ProjectileReflectionReplicaState snapshot)
+        {
+            if (ApplyProjectileReflectionSnapshot(snapshot, peer.delivery.Route, peer.delivery)) return true;
+            return ProjectileReflectionReplicaFlow.Retain(peer.pendingReflections, snapshot, ref reflectionSnapshotsRejected);
+        }
+
+        partial void LeaseSnapshotChanged(NetworkProjectile state, ProjectileReflectionMessageDelivery channel);
+        partial void LeaseReplicaMaterialized(NetworkProjectile state);
+
+        private bool ApplyProjectileReflectionSnapshot(ProjectileReflectionReplicaState snapshot,
+            ProjectileReflectionDeliveryRoute route, ProjectileReflectionMessageDelivery channel = null)
+        {
+            return ProjectileReflectionReplicaFlow.Apply(new ReflectionReplicaAdapter(this), snapshot,
+                route, channel, ref reflectionSnapshotsRejected);
+        }
+
+        private void ApplyProjectileReflectionComponents(NetworkProjectile state)
+        {
+            ProjectileReflectionReplicaFlow.Replay(new ReflectionReplicaAdapter(this), state);
+        }
+
+        // A stack-only adapter: native references, private host entries, and per-peer
+        // transport tables never change owner and the quiet paths allocate no delegates.
+        private struct ReflectionReplicaAdapter : ProjectileReflectionReplicaFlow.ISource<HostProjectileReflection>,
+            ProjectileReflectionReplicaFlow.IWorld
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            private readonly ReflectionTransportPeer peer;
+            internal ReflectionReplicaAdapter(EtgMultiplayerPlugin owner, ReflectionTransportPeer peer = null)
+            { this.owner = owner; this.peer = peer; }
+            public ProjectileReflectionMessageDelivery Delivery { get { return peer.delivery; } }
+
+            public bool TryRead(HostProjectileReflection entry, out ProjectileReflectionReplicaFlow.Source source)
+            {
+                source = default(ProjectileReflectionReplicaFlow.Source);
+                if (!owner.HostReflectionCurrent(entry) || entry.pendingCaller != null
+                    || entry.authority.Phase != ProjectileReflectionPhase.Stable
+                    || entry.endpoint.ExecutionState != TxnState.Executed || !entry.endpoint.CanSimulate
+                    || entry.applied == null || entry.applied.encoded == null) return false;
+                source.id = entry.id;
+                source.lease = entry.authority.CurrentLease;
+                source.holder = entry.authority.Holder;
+                source.worldSequence = entry.appliedWorldSequence;
+                source.encoded = entry.applied.encoded;
+                return true;
+            }
+
+            public bool Accepts(ProjectileReflectionReplicaState snapshot, ProjectileReflectionDeliveryRoute route)
+            {
+                return owner.IsClient && !owner.hosting && owner.sessionStarted && snapshot != null && route != null && route.IsValid
+                    && route.WireSession == owner.wireSessionId && route.Floor == owner.myFloor
+                    && route.Local.Slot == owner.mySlot && route.Local.ConnectionGeneration == owner.LocalOriginBinding()
+                    && route.Remote.Slot == 0 && route.Remote.Incarnation == route.AuthorityIncarnation
+                    && route.Contains(snapshot.Lease);
+            }
+
+            public bool Removed(uint id) { return owner.projectilesState.removedProjectileIds.Contains(id); }
+            public bool TryFind(uint id, out NetworkProjectile state)
+            {
+                return owner.projectilesState.remoteProjectiles.TryGetValue(id, out state)
+                    || owner.projectilesState.pendingProjectiles.TryGetValue(id, out state);
+            }
+            public bool HasPending(uint id, ulong version) { return owner.HasPendingClientReflectionFor(id, version); }
+            public bool NewerSample(uint sequence, uint watermark) { return IsProjectileSampleNewer(sequence, watermark); }
+            public bool BoundBody(NetworkProjectile state, Projectile projectile)
+            {
+                return ReflectionReplicaCurrent(state, projectile) && projectile.specRigidbody != null;
+            }
+
+            public void Adopt(NetworkProjectile state, ProjectileReflectionReplicaState snapshot, ProjectileReflectionMessageDelivery channel,
+                ProjectileReflectionObservation observation, ProjectileReflectionAgunimState agunim)
+            {
+                state.reflection = snapshot;
+                state.reflectionObservation = observation;
+                state.reflectionAgunim = agunim;
+                state.reflectionAppliedTo = null;
+                state.reflectionComponentsRestored = false;
+                state.reflectionMotionRestored = false;
+                // Seed the native projection from the host-owned lease, not a fresh query.
+                if (ProjectileReflectionReplicaFlow.RefreshHostLease(state, snapshot))
+                {
+                    state.reflectionLease = new ProjectileReflectionLeaseLookup(
+                        snapshot.Lease.ProjectileId, 0UL, ProjectileReflectionLeaseStatus.Available,
+                        snapshot.Lease, snapshot.Holder);
+                    if (channel != null) state.reflectionLeaseChannel = channel;
+                    state.reflectionLeaseProjectile = state.projectile;
+                    state.reflectionLeaseAttemptAt = Time.unscaledTime;
+                }
+                // A non-host snapshot may also supersede a previously usable lease.
+                owner.LeaseSnapshotChanged(state, channel);
+                if (ProjectileReflectionReplicaFlow.SupersedesPrediction(this, state, snapshot))
+                {
+                    owner.AbortClientReflectionPrediction(state, "snapshot-superseded");
+                    owner.TriggerClientReflectionRejectGrace();
+                }
+                if (!IsProjectileSampleNewer(state.sequence, snapshot.WorldSequence))
+                {
+                    state.position = new Vector3(observation.X, observation.Y, observation.Z);
+                    state.velocity = new Vector2(observation.VelocityX, observation.VelocityY);
+                    state.damage = observation.Damage;
+                    state.damageTypes = (CoreDamageTypes)observation.DamageTypes;
+                    state.angle = observation.Angle;
+                    state.scale = new Vector2(observation.ScaleX, observation.ScaleY);
+                    if (observation.SpriteId >= 0)
+                        state.spriteId = (ushort)Mathf.Clamp(observation.SpriteId, 0, ushort.MaxValue);
+                    state.flags = (byte)((state.flags & (12 | 0x30 | 0x40)) | (observation.Black ? 1 : 0)
+                        | (observation.PlayerCollision ? 2 : 0));
+                    // The existing per-projectile 0x30 sequence gate rejects pre-reflection packets.
+                    state.sequence = snapshot.WorldSequence;
+                    state.lastPacket = Time.unscaledTime;
+                    state.motion = new ProjectileMotionHistory();
+                    state.motion.Add(state.position.x, state.position.y, state.position.z, state.lastPacket, state.sequence);
+                }
+                owner.reflectionSnapshotsApplied++;
+                owner.ApplyProjectileVisual(state);
+            }
+
+            public void Reassert(NetworkProjectile state, Projectile projectile, ProjectileReflectionObservation observation)
+            {
+                ApplyReplicaCollisionFlags(state, projectile, observation);
+                owner.projectileReflectionReplicasState.reflectionReplicaAuthorityReasserted++;
+            }
+
+            public void Materialize(NetworkProjectile state, Projectile projectile, ProjectileReflectionObservation observation,
+                ProjectileReflectionAgunimState agunim)
+            {
+                owner.LeaseReplicaMaterialized(state);
+                SpeculativeRigidbody body = projectile.specRigidbody;
+                bool projectileEnabled = projectile.enabled, bodyEnabled = body.enabled;
+                state.reflectionAppliedTo = projectile;
+                state.reflectionMotionRestored = false;
+                try
+                {
+                    projectile.enabled = false;
+                    body.enabled = false;
+                    // Recheck at materialization: newer world samples may have arrived while the prefab was unavailable.
+                    if (!IsProjectileSampleNewer(state.sequence, state.reflection.WorldSequence))
+                    {
+                        projectile.Direction = new Vector2(observation.DirectionX, observation.DirectionY);
+                        projectile.Speed = observation.Speed;
+                        projectile.LastVelocity = new Vector2(observation.LastVelocityX, observation.LastVelocityY);
+                        projectile.AdditionalScaleMultiplier = observation.AdditionalScale;
+                        body.Velocity = new Vector2(observation.VelocityX, observation.VelocityY);
+                        ApplyReplicaCollisionFlags(state, projectile, observation);
+                        state.reflectionMotionRestored = true;
+                        owner.projectileReflectionReplicasState.reflectionReplicaMotionRestored++;
+                    }
+                    else owner.projectileReflectionReplicasState.reflectionReplicaMotionSkipped++;
+                    state.reflectionComponentsRestored = ProjectileReflectionAgunimNative.TryRestoreStopped(projectile, agunim);
+                    if (state.reflectionComponentsRestored) owner.reflectionReplicaComponentsRestored++;
+                    else
+                    {
+                        owner.reflectionReplicaComponentsRejected++;
+                        owner.LogBoth("Reflection replica component state rejected for world projectile " + state.id + ".");
+                    }
+                }
+                finally
+                {
+                    // Replica Update remains gated by remoteProjectileIds; this is not a handoff.
+                    if (ReflectionReplicaCurrent(state, projectile) && ReferenceEquals(projectile.specRigidbody, body))
+                    {
+                        projectile.enabled = projectileEnabled;
+                        body.enabled = bodyEnabled;
+                    }
+                }
+            }
+
+            private bool ReflectionReplicaCurrent(NetworkProjectile state, Projectile projectile)
+            {
+                uint id;
+                NetworkProjectile current;
+                return owner.IsClient && !owner.hosting && projectile != null && ReferenceEquals(state.projectile, projectile)
+                    && owner.projectilesState.remoteProjectileIds.TryGetValue(projectile, out id) && id == state.id
+                    && owner.projectilesState.remoteProjectiles.TryGetValue(id, out current) && ReferenceEquals(current, state)
+                    && !owner.NativeReflectionQuarantined(projectile);
+            }
+
+            private static void ApplyReplicaCollisionFlags(NetworkProjectile state, Projectile projectile,
+                ProjectileReflectionObservation observation)
+            {
+                projectile.collidesWithPlayer = !state.reflectionPrediction.Predicting && observation.PlayerCollision;
+                projectile.collidesWithEnemies = observation.EnemyCollision;
+                projectile.collidesWithProjectiles = observation.ProjectileCollision;
+                SetProjectileBlackBullet(projectile, observation.Black);
+            }
+        }
     }
 }

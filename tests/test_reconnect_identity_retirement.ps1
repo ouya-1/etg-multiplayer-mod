@@ -69,7 +69,17 @@ try {
     }
     # Compile the complete owner once: both historical nested and current namespace form are valid inputs.
     $units = @()
-    if ((Read-Product 'EtgMultiplayerIdentityAnnouncements.cs').Contains('IdentityRosterCore')) { $units += 'EtgMultiplayerIdentityRosterCore.cs' }
+    $identitySource = Read-Product 'EtgMultiplayerIdentityAnnouncements.cs'
+    if ($identitySource.Contains('IdentityRosterCore')) { $units += 'EtgMultiplayerIdentityRosterCore.cs' }
+    $identityNamespace = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($identitySource).GetRoot().Members[0]
+    $standaloneAdmission = $identityNamespace.Members.Identifier.ValueText -ccontains 'IdentityAnnouncementAdmission'
+    if ($standaloneAdmission) {
+        # The complete admission unit now calls the plugin through its real value adapter.
+        $specifications['EtgMultiplayerSessionAuthorityAccess.cs'] = @('IdentityAnnouncementSize', 'identityAdmission',
+            'identityAnnouncementWire', 'identityAnnouncements', 'retiredIdentityBindings', 'identityAnnouncementSequenceCore',
+            'identityRosterCore', 'ResetIdentityAnnouncements', 'EnsureIdentityAnnouncementNamespace', 'IsCompleteIdentityPacket',
+            'RemoteIdentityAdmitted', 'RetireRemoteIdentity', 'HandleIdentityAnnouncement', 'IdentityAnnouncementAccess')
+    }
     $currentOwners = (Read-Product 'EtgMultiplayerSession.cs').Contains('RosterAnnouncementLedgerCore rosterAnnouncements')
     if ($currentOwners) {
         $units += 'EtgMultiplayerRosterAnnouncementLedgerCore.cs','EtgMultiplayerConnectionStateCore.cs','EtgMultiplayerSessionAdmissionTransitionsCore.cs','EtgMultiplayerCoopRecoveryInteractionCore.cs'
@@ -146,6 +156,19 @@ try {
     if ($currentOwners) {
         $null = $generated.AppendLine('class ClientRecoveryJournal {} class ClientRecoveryHandshake {} internal Guid GameplayRunId() { throw new InvalidOperationException(); }')
     }
+    if ($standaloneAdmission) {
+        # The old-context assertion must still call Current on the saved cursor itself,
+        # not the slot-based admission shortcut. Keep the private production method unchanged.
+        $null = $generated.AppendLine(@'
+    private bool IdentityAnnouncementCurrent(IdentityAnnouncementCursor cursor)
+    {
+        var current = typeof(IdentityAnnouncementAdmission).GetMethod("Current",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic, null,
+            new Type[] { typeof(IdentityAnnouncementAccess), typeof(IdentityAnnouncementCursor) }, null);
+        return (bool)current.Invoke(null, new object[] { new IdentityAnnouncementAccess(this), cursor });
+    }
+'@)
+    }
     # Only native cleanup endpoints; retirement and roster logic remain product.
     $null = $generated.AppendLine(@'
     readonly object[] primaryInbox = new object[MaxPeers + 1];
@@ -196,6 +219,11 @@ try {
                 Replace('host.rosterRevision++;','host.rosterAnnouncements.AdvanceMembershipRevision();').
                 Replace('client.hasRosterRevision','client.rosterAnnouncements.HasReceivedRoster').
                 Replace('client.steamSocketsBoundPeer.Equals(client.manualPeer)', 'client.steamBoundPeerHandle.Matches(client.manualPeer)')
+        }
+        if ($standaloneAdmission) {
+            # Match the visibility of the production Peer used by the namespace-level cursor.
+            $peer = Read-Type 'EtgMultiplayerModNetworkHeartbeat.cs' 'Peer'
+            $fixture = $fixture.Replace('private sealed class Peer', $peer.Modifiers.ToString() + ' class Peer')
         }
         $fixturePath = Join-Path $outputRoot 'ReconnectIdentityFixture.cs'
         [IO.File]::WriteAllText($fixturePath, $fixture)

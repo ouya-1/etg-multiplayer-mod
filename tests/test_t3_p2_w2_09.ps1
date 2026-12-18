@@ -59,10 +59,17 @@ function Find-Escapes($idx) {
             if ($tree.FilePath -ceq $ownerDecl.Path -and $owner.Span.Contains($token.Span)) { continue }
             if ($tree.FilePath -ceq $idDecl.Path -and $idView.Span.Contains($token.Span)) { continue }
             $use = $token.Parent.Parent.Parent
-            if ($name -ceq 'nextCoinId' -and (Tokens $use) -cin 'currencyState.nextCoinId==0u',
+            # Only the actual lifted announce method may use the new port spelling.
+            $ctx = $token.Parent.Ancestors() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] } | Select-Object -First 1
+            $isAnnounce = $tree.FilePath -ceq $trees['EtgMultiplayerCurrencyAnnounceRuntime'].FilePath -and
+                $ctx.Identifier.ValueText -ceq 'HandleCoinAnnounce' -and (Tokens $ctx.ParameterList.Parameters[0]) -ceq 'Portport'
+            $expr = Tokens $use
+            $ownerExpr = if ($use.Expression) { Tokens $use.Expression } else { '' }
+            if ($isAnnounce) { $expr=$expr.Replace('port.currencyState.','currencyState.'); if ($ownerExpr -ceq 'port.currencyState.coinRegistration') { $ownerExpr='currencyState.coinRegistration' } }
+            if ($name -ceq 'nextCoinId' -and $expr -cin 'currencyState.nextCoinId==0u',
                 'world.coinId=currencyState.nextCoinId','coinId<currencyState.nextCoinId') { continue }
             if ($name -ceq 'coinRegistration' -and $use.Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and
-                (Tokens $use.Expression) -ceq 'currencyState.coinRegistration' -and
+                $ownerExpr -ceq 'currencyState.coinRegistration' -and
                 $use.Name.Identifier.ValueText -cin 'RecordMetaRegistration','RecordPersonalRegistration','RecordSourceMiss','TryRegisterGrounded') {
                 $method = $use.Ancestors() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] } | Select-Object -First 1
                 if ($method.Identifier.ValueText -cin 'RegisterHostWorldCoin','HandleCoinAnnounce','CreateCoinReplica') { continue }
@@ -96,6 +103,7 @@ $claims = PluginMember CurrencyClaims HandleCoinClaim
 if (!(Tokens $claims).Contains('coinId<currencyState.nextCoinId')) { throw 'CurrencyClaims lost the id query' }
 foreach ($method in $native,$announced) {
     $text = Tokens $method
+    if ($method -eq $announced) { $text=$text.Replace('port.currencyState.','currencyState.').Replace('Port.CoinPhaseGrounded','CoinPhaseGrounded') }
     if ($text -cnotmatch 'RecordMetaRegistration\(\);.*RecordPersonalRegistration\(\);.*if\(!currencyState\.coinRegistration\.TryRegisterGrounded\(currencyState\.coinTerminals,world\.coinId\)\)' -or
         !$text.Contains('return;}world.sourceEventId=currencyState.incomeLedger.NextSourceEvent();world.revision=currencyState.coinTerminals.RevisionOf(world.coinId);world.phase=CoinPhaseGrounded;currencyState.worldCoins[world.coinId]=world;')) {
         throw "Registration order: $($method.Identifier)"
@@ -137,6 +145,7 @@ $types += "internal sealed class CoinBaselineSnapshotStateCore { private sealed 
 $probe = @"
 using System;
 using System.Collections.Generic;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin;
 #pragma warning disable 0649, 0414, 0169
 namespace UnityEngine { class Object { public static void Destroy(object obj) {} } }
 namespace EtgMultiplayer {
@@ -202,8 +211,10 @@ public partial class EtgMultiplayerPlugin {
     void RecordHostRecentTeamMint(WorldCoin coin) {}
     int CoinWirePickupId(CurrencyPickup coin) { return coin.wire; }
     CurrencyPickup CoinPickupFromWire(ushort id) { return templateAsset; }
-    void CheckAnnounceWindowPressure(AnnounceWindow w, int slot) {}
-    bool TryFoldClientTeamAnnounce(int slot, int floor, ushort id, int amount, Vector2 p, out uint coin, out uint rev) {
+    float Now { get { return Time.unscaledTime; } }
+    float PersonalLifespan { get { return BankBagItem.cachedCoinLifespan; } }
+    void CheckAnnounceWindowPressure(Port port, AnnounceWindow w, int slot) {}
+    bool TryFoldClientTeamAnnounce(Port port, int slot, int floor, ushort id, int amount, Vector2 p, out uint coin, out uint rev) {
         coin = 1; rev = 1; return fold;
     }
     WorldCoin BuildCoinSpawn(WorldCoin coin) { return coin; }
@@ -221,6 +232,7 @@ public partial class EtgMultiplayerPlugin {
         ulong clientSource = token;
         Vector2 position = new Vector2();
         reply = new AnnounceReceipt { CoinId = 99, Revision = 99 };
+        var port = this;
         $($tail -join [char]10)
     }
     static int checks;

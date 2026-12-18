@@ -6,8 +6,8 @@ $root = Split-Path -Parent $PSScriptRoot
 . "$root/tools/test_input_index.ps1"
 $src = "$root/src"
 $health = "$src/Gameplay/Combat/EtgMultiplayerEnemyHealth.cs"
-$death = "$src/Gameplay/Combat/EtgMultiplayerDeathStream.cs"
-$index = New-TestInputIndex -SourceFiles @($health,$death,
+$adapterPath = "$src/Gameplay/Combat/EtgMultiplayerBossRevival.cs"
+$index = New-TestInputIndex -SourceFiles @($health,$adapterPath,
     "$src/Gameplay/Combat/EtgMultiplayerModEnemyLifecycle.cs",
     "$src/Networking/EtgMultiplayerEnemyHealthWire.cs","$src/Networking/EtgMultiplayerProjectileWire.cs",
     "$src/Networking/EtgMultiplayerProtocol.cs","$src/Session/EtgMultiplayerIdentity.cs")
@@ -22,9 +22,10 @@ if ($unit.Members.Count -ne 1 -or $unit.Members[0].Name.ToString() -cne 'EtgMult
     [IO.Path]::GetFullPath($domain.Path) -cne [IO.Path]::GetFullPath($health)) {
     throw 'Expected one standalone EnemyHealthReplication, no plugin partial'
 }
-$deathTree = @($index.Compilation.SyntaxTrees.Where({ [IO.Path]::GetFullPath($_.FilePath) -ceq [IO.Path]::GetFullPath($death) }))
-if ($deathTree.Count -ne 1) { throw 'Missing DeathStream syntax tree' }
-$hostType = $deathTree[0].GetRoot().Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+$adapterTree = @($index.Compilation.SyntaxTrees.Where({ [IO.Path]::GetFullPath($_.FilePath) -ceq [IO.Path]::GetFullPath($adapterPath) }))
+if ($adapterTree.Count -ne 1) { throw 'Missing BossRevival adapter syntax tree' }
+$hostType = @($adapterTree[0].GetRoot().Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }))
+if ($hostType.Count -ne 1) { throw 'Missing or duplicate BossRevival plugin host' }
 # AIActor is deliberately not referenced by the index. Select each host declaration
 # in that file by its unique identifier; the driver compiles the actual signatures.
 $bridge = foreach ($name in 'EnemyHealthState','EnemyHealthPort','enemyHealthState','TickEnemyHealth',

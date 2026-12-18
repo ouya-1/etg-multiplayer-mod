@@ -28,6 +28,138 @@ namespace EtgMultiplayer
 
     public partial class EtgMultiplayerPlugin
     {
+        internal struct CurrencyAnnouncePort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal CurrencyAnnouncePort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal EtgMultiplayerCurrencyState currencyState { get { return owner.currencyState; } }
+            internal bool hosting { get { return owner.hosting; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal int hostFloorCounter { get { return owner.hostFloorCounter; } }
+            internal int myFloor { get { return owner.myFloor; } }
+            internal PeerHandle manualPeer { get { return owner.manualPeer; } }
+            internal float Now { get { return Time.unscaledTime; } }
+            internal float PersonalLifespan { get { return BankBagItem.cachedCoinLifespan; } }
+            internal bool HasParticipant(Guid id)
+            {
+                foreach (Peer p in owner.peers.Values)
+                    if (p != null && p.participantId.Equals(id)) return true;
+                return false;
+            }
+            internal bool AcceptCoinPacket(ref byte[] packet, Peer p = null) { return owner.AcceptCoinPacket(ref packet, p); }
+            internal CurrencyPickup CoinPickupFromWire(ushort id) { return owner.CoinPickupFromWire(id); }
+            internal void CreateCoinReplica(WorldCoin coin, CurrencyPickup template) { owner.CreateCoinReplica(coin, template); }
+            internal void ResetCoinPickupLatch(CurrencyPickup p) { owner.ResetCoinPickupLatch(p); }
+            internal void LogBoth(string message) { owner.LogBoth(message); }
+            internal void SendWorldPacket(byte[] p, PeerHandle target) { owner.SendWorldPacket(p, target); }
+            internal void BroadcastWorldPacket(byte[] p) { owner.BroadcastWorldPacket(p); }
+            internal byte[] BuildCoinSpawn(WorldCoin coin) { return owner.BuildCoinSpawn(coin); }
+            internal byte[] BuildCoinAdopt(uint token, uint id, uint rev) { return owner.BuildCoinAdopt(token, id, rev); }
+            internal byte[] StampCoinPacket(byte[] p) { return owner.StampCoinPacket(p); }
+            internal void TryAdvanceHostCoinCut() { owner.TryAdvanceHostCoinCut(); }
+            internal void RequestIncomeBaseline(string reason) { owner.RequestIncomeBaseline(reason); }
+            internal const int MaxPeers = EtgMultiplayerPlugin.MaxPeers;
+            internal const int MaxActiveAnnounceWindow = EtgMultiplayerPlugin.MaxActiveAnnounceWindow;
+            internal const int CoinAnnouncePacketSize = EtgMultiplayerPlugin.CoinAnnouncePacketSize;
+            internal const int CoinAdoptPacketSize = EtgMultiplayerPlugin.CoinAdoptPacketSize;
+            internal const int CoinAnnounceRetryBudgetPerFrame = EtgMultiplayerPlugin.CoinAnnounceRetryBudgetPerFrame;
+            internal const int CoinAnnounceTotalBudgetPerFrame = EtgMultiplayerPlugin.CoinAnnounceTotalBudgetPerFrame;
+            internal const int CoinAnnounceNewBudgetPerFrame = EtgMultiplayerPlugin.CoinAnnounceNewBudgetPerFrame;
+            internal const int CoinClaimAttemptBudget = EtgMultiplayerPlugin.CoinClaimAttemptBudget;
+            internal const int HostRecentTeamMintCapacity = EtgMultiplayerPlugin.HostRecentTeamMintCapacity;
+            internal const float CoinAnnounceRetrySeconds = EtgMultiplayerPlugin.CoinAnnounceRetrySeconds;
+            internal const float CoinAnnounceWakeThrottleSeconds = EtgMultiplayerPlugin.CoinAnnounceWakeThrottleSeconds;
+            internal const float RejectedCoinPruneSeconds = EtgMultiplayerPlugin.RejectedCoinPruneSeconds;
+            internal const float CoinAnnounceInactiveGraceSeconds = EtgMultiplayerPlugin.CoinAnnounceInactiveGraceSeconds;
+            internal const float CoinClaimSlowRetrySeconds = EtgMultiplayerPlugin.CoinClaimSlowRetrySeconds;
+            internal const float HostTeamFoldWindowSeconds = EtgMultiplayerPlugin.HostTeamFoldWindowSeconds;
+            internal const float HostTeamFoldDistSq = EtgMultiplayerPlugin.HostTeamFoldDistSq;
+            internal const byte CoinPhaseGrounded = EtgMultiplayerPlugin.CoinPhaseGrounded;
+            internal const byte MsgCoinAnnounce = EtgMultiplayerPlugin.MsgCoinAnnounce;
+            internal const byte ProtocolRevision = EtgMultiplayerPlugin.ProtocolRevision;
+            internal const uint Magic = EtgMultiplayerPlugin.Magic;
+            internal static void PutU32(byte[] packet, int at, uint value) { new StatsBytes { U32 = value }.Put32(packet, at); }
+            internal static void PutU64(byte[] packet, int at, ulong value) { new StatsBytes { U64 = value }.Put64(packet, at); }
+            internal static void PutU16(byte[] packet, int at, ushort value) { new StatsBytes { U16 = value }.Put16(packet, at); }
+            internal static void PutSingle(byte[] packet, int at, float value) { new StatsBytes { Single = value }.Put32(packet, at); }
+        }
+
+        private void RetireCoinAnnounceWindow(Guid participantId, Guid incarnationId)
+        {
+            CurrencyAnnounceCoordinator.RetireCoinAnnounceWindow(new CurrencyAnnouncePort(this), participantId, incarnationId);
+        }
+
+        private void PruneInactiveAnnounceWindows()
+        {
+            CurrencyAnnounceCoordinator.PruneInactiveAnnounceWindows(new CurrencyAnnouncePort(this));
+        }
+
+        private void CheckAnnounceWindowPressure(AnnounceWindow window, int slot)
+        {
+            CurrencyAnnounceCoordinator.CheckAnnounceWindowPressure(new CurrencyAnnouncePort(this), window, slot);
+        }
+
+        private void HandleCoinAnnounce(byte[] packet, Peer connection)
+        {
+            CurrencyAnnounceCoordinator.HandleCoinAnnounce(new CurrencyAnnouncePort(this), packet, connection);
+        }
+
+        private void HandleCoinAdopt(byte[] packet)
+        {
+            CurrencyAnnounceCoordinator.HandleCoinAdopt(new CurrencyAnnouncePort(this), packet);
+        }
+
+        private bool TryCompleteAdoptedCoin(uint token, AnnouncedCoin announced)
+        {
+            return CurrencyAnnounceCoordinator.TryCompleteAdoptedCoin(new CurrencyAnnouncePort(this), token, announced);
+        }
+
+        private void TryCompleteAdoptedCoinsForId(uint coinId)
+        {
+            CurrencyAnnounceCoordinator.TryCompleteAdoptedCoinsForId(new CurrencyAnnouncePort(this), coinId);
+        }
+
+        private void TryCompleteAllAdoptedCoins()
+        {
+            CurrencyAnnounceCoordinator.TryCompleteAllAdoptedCoins(new CurrencyAnnouncePort(this));
+        }
+
+        private void RecomputeMinUnadoptedCoinToken()
+        {
+            CurrencyAnnounceCoordinator.RecomputeMinUnadoptedCoinToken(new CurrencyAnnouncePort(this));
+        }
+
+        private void TryWakeHeadOfLineAnnounce(uint adoptedToken, float now)
+        {
+            CurrencyAnnounceCoordinator.TryWakeHeadOfLineAnnounce(new CurrencyAnnouncePort(this), adoptedToken, now);
+        }
+
+        private void PruneRejectedCoinObjects(float now)
+        {
+            CurrencyAnnounceCoordinator.PruneRejectedCoinObjects(new CurrencyAnnouncePort(this), now);
+        }
+
+        private void TickClientAnnounces(float now)
+        {
+            CurrencyAnnounceCoordinator.TickClientAnnounces(new CurrencyAnnouncePort(this), now);
+        }
+
+        private byte[] BuildCoinAnnounce(AnnouncedCoin announced, CurrencyPickup coin)
+        {
+            return CurrencyAnnounceCoordinator.BuildCoinAnnounce(new CurrencyAnnouncePort(this), announced, coin);
+        }
+
+        private void RecordHostRecentTeamMint(WorldCoin world)
+        {
+            CurrencyAnnounceCoordinator.RecordHostRecentTeamMint(new CurrencyAnnouncePort(this), world);
+        }
+
+        private bool TryFoldClientTeamAnnounce(int slot, int floor, ushort pickupObjectId, int amount, Vector2 position,
+            out uint coinId, out uint revision)
+        {
+            return CurrencyAnnounceCoordinator.TryFoldClientTeamAnnounce(new CurrencyAnnouncePort(this), slot, floor, pickupObjectId, amount, position, out coinId, out revision);
+        }
+
         [StructLayout(LayoutKind.Explicit)]
         private struct NpcPersonalRewardBits
         {

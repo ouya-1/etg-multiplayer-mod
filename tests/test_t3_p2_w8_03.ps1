@@ -77,7 +77,8 @@ public static class FoyerNavAudit
             "CreateNativeNetworkMenu","EnsureSteamBoardControls","HoldFoyerLobbyInput" };
         var views = new Dictionary<string,PropertyDeclarationSyntax>();
         var fixtureTypes = new List<BaseTypeDeclarationSyntax>();
-        string[] fixtureNames = { "SteamRoomDirectoryVisibilityCore", "SteamRoomVisibility", "SessionAdmissionTransitionsCore" };
+        string[] fixtureNames = { "SteamRoomDirectoryVisibilityCore", "SteamRoomVisibility", "SessionAdmissionTransitionsCore", "TeamRoomEntryFlow" };
+        var teamPorts = new List<StructDeclarationSyntax>();
         ClassDeclarationSyntax core = null; FieldDeclarationSyntax holder = null; int files = 0, insideWrites = 0, outsideReads = 0;
         foreach (string file in Directory.EnumerateFiles(src,"*.cs",SearchOption.AllDirectories)) {
             files++;
@@ -97,6 +98,7 @@ public static class FoyerNavAudit
                     }
                 }
                 if (c.Identifier.ValueText != "EtgMultiplayerPlugin") continue;
+                teamPorts.AddRange(c.Members.OfType<StructDeclarationSyntax>().Where(t => t.Identifier.ValueText == "TeamRoomPort"));
                 foreach (var m in c.Members.OfType<MethodDeclarationSyntax>().Where(x => required.Contains(x.Identifier.ValueText))) methods.Add(m.Identifier.ValueText,m);
                 foreach (var p in c.Members.OfType<PropertyDeclarationSyntax>().Where(x => Fields.Contains(x.Identifier.ValueText))) views.Add(p.Identifier.ValueText,p);
             }
@@ -148,7 +150,20 @@ public static class FoyerNavAudit
             && ((BlockSyntax)start.Parent).Statements.IndexOf(start)+1 == ((BlockSyntax)timed.Parent).Statements.IndexOf(timed),
             "original connected branch / delay start order");
         Need(Flat(methods["HoldFoyerLobbyInput"].Body.Statements[0]) == "if(foyerLobbyCollapsed){ReleaseFoyerLobbyInput();return;}","collapsed must release input");
+        // Keep the real Start -> Open path, its host port, and the original forwarding method.
+        var flow = fixtureTypes.OfType<ClassDeclarationSyntax>().Single(t => t.Identifier.ValueText == "TeamRoomEntryFlow");
+        var slice = flow.WithMembers(SyntaxFactory.List<MemberDeclarationSyntax>(flow.Members.OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText == "Start" || m.Identifier.ValueText == "Open")));
+        fixtureTypes.Remove(flow); fixtureTypes.Add(slice);
+        var access = new HashSet<string>(slice.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+            .Where(m => Flat(m.Expression) == "room").Select(m => m.Name.Identifier.ValueText)) { "GetEnumerator" };
+        var port = teamPorts.Single();
+        port = port.WithMembers(SyntaxFactory.List(port.Members.Where(m => m is ConstructorDeclarationSyntax
+            || m is FieldDeclarationSyntax && ((FieldDeclarationSyntax)m).Declaration.Variables.Any(v => v.Identifier.ValueText == "owner")
+            || m is PropertyDeclarationSyntax && access.Contains(((PropertyDeclarationSyntax)m).Identifier.ValueText)
+            || m is MethodDeclarationSyntax && access.Contains(((MethodDeclarationSyntax)m).Identifier.ValueText))));
         string projection = harness.Replace("/*CORE*/",core.ToString()).Replace("/*OWNER*/",holder.ToString())
+            .Replace("/*TEAM_PORT*/",port.ToString())
             .Replace("/*FIXTURE_TYPES*/",String.Join("\n",fixtureTypes.Select(t => t.ToString())))
             .Replace("/*READS*/",String.Join("\n",Fields.Select(n => views[n].ToString())))
             .Replace("/*TOGGLE*/",methods["SetFoyerLobbyCollapsed"].ToString()).Replace("/*TEAM*/",methods["StartTeamCharacterSelection"].ToString())
@@ -166,12 +181,17 @@ using System;
 using System.Collections.Generic;
 namespace UnityEngine { static class Object { internal static T FindObjectOfType<T>() where T : class { return null; } } }
 namespace EtgMultiplayer {
+    using EtgMultiplayerPlugin = EtgMultiplayer.FoyerNavProbe;
+    using Room = EtgMultiplayer.FoyerNavProbe.TeamRoomPort;
+    using Peer = EtgMultiplayer.FoyerNavProbe.Peer;
+    struct PeerHandle {}
     /*FIXTURE_TYPES*/
     /*CORE*/
     public sealed class FoyerNavProbe {
         /*OWNER*/
         /*READS*/
         /*TOGGLE*/
+        /*TEAM_PORT*/
         /*TEAM*/
         void MenuLan() /*MENU*/
         void PanelLan() /*PANEL*/
@@ -190,7 +210,9 @@ namespace EtgMultiplayer {
         bool clientTeamEntryGranted { get { return sessionAdmission.ClientTeamEntryGranted; } }
         NetworkMenuView networkMenuView; LinkState link;
         bool hosting, IsClient, roomOpen, SteamHasLobby, admissions, browserCreatingRoom, pendingRuleEditMenu, foyerLanScanned;
-        int mySlot, scans, invites, entered; byte lobbyLocalCharacter; readonly uint[] lobbyAcknowledgedRequests = new uint[1];
+        static class Foyer { internal const bool DoMainMenu=true; }
+        bool sessionStarted { get { return !roomOpen; } } bool teamRoomJoined;
+        int scans, invites, entered; byte mySlot, lobbyLocalCharacter; readonly uint[] lobbyAcknowledgedRequests = new uint[1];
         Action onScan, onHide;
         bool TeamRoomOpen() { return roomOpen; }
         bool LobbyAdmissionsClear() { return admissions; }
@@ -208,7 +230,7 @@ namespace EtgMultiplayer {
         sealed class JoinView { internal void BindMainMenu(MainMenuFoyerController m) {} }
         readonly JoinView networkMenuJoinView = new JoinView();
         MainMenuFoyerController networkMainMenu = new MainMenuFoyerController();
-        struct PeerHandle {} sealed class Peer { internal byte assignedSlot; internal bool contentVerified; }
+        internal sealed class Peer { internal byte assignedSlot; internal bool contentVerified; }
         readonly Dictionary<PeerHandle,Peer> peers = new Dictionary<PeerHandle,Peer>();
         object BuildSlotAssignment(Peer p){ return null; } void SendTo(object packet,PeerHandle h) {}
         sealed class Roster { internal void AnnounceOnNextTick() {} } readonly Roster rosterAnnouncements=new Roster();

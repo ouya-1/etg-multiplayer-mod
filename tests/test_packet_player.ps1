@@ -58,6 +58,8 @@ function Project-Legacy {
 
 function Project-Player($index, [string]$space) {
     $legacy = $space -eq 'Before'
+    $validationMethods = 'CopyPacket','IsCompleteRunStatsPacket','IsCompleteSpectrePhasePacket',
+        'IsCompleteVitals0x34Packet','IsCompleteVitals0x35Packet','IsCompleteSuperhotPacket'
     'using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices;'
     if (!$legacy) {
         $packetInput = Get-PacketInputProjection $index
@@ -70,7 +72,16 @@ function Project-Player($index, [string]$space) {
     if (!$legacy) {
         $domain = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketPlayer'
         foreach ($using in $domain.Node.Parent.Usings) { $using.ToString() }
+        $dispatcher = Get-TestMember -Index $index -Id 'T:EtgMultiplayer.PacketValidationDispatcher'
+        foreach ($using in $dispatcher.Node.Parent.Usings) {
+            if ($using.Name.ToString() -ceq 'EtgMultiplayerPlugin.PacketValidationValues') { $using.ToString() }
+        }
         $domain.Source
+        'internal static class PacketValidationDispatcher {'
+        foreach ($method in $validationMethods) {
+            (Get-TestMember -Index $index -TypeName EtgMultiplayer.PacketValidationDispatcher -Kind Method -Name $method).Source
+        }
+        '}'
     }
     'public static class WireProtocol {'
     foreach ($field in 'Magic','Revision','DatagramBudget','EnvelopeSize','MaxInnerPayload','MsgPlayerPoseBatch','MsgWorldEnvelope') {
@@ -107,12 +118,12 @@ function Project-Player($index, [string]$space) {
         'StatsCardItemsSize','StatsMaxCardItems','StatsCardItemsTextBytes','StatsCardResourceBytes','StatsMaxRecordsPerPacket',
         'VitalsRecordSize','VitalsEquipBytes','PlayerViewportSize','PlayerNameMaxBytes','BossFlagRelayRetry','CharacterRelaySize',
         'NormalLichParadoxProgress','CoopPastCultistRewardProgress','sharedKillProgressStats','sharedBossFlags')
+    if (!$legacy) { $fields += 'BossRecordSize','RoomRecordSize' } # Declarations referenced by PacketValidationValues.
     $fields += @($opcodes | ForEach-Object { $cases.Whole[$_].Name } | Where-Object { $_ -cmatch '^Msg' })
     $ids = @($fields | ForEach-Object { "F:$owner.$_" })
     (New-TestProjection -Index $index -MemberIds $ids).Code
     (Get-TestMember -Index $index -Id "T:$owner.CompletePacketScratch").Source
-    $methods = @('CopyPacket','ValidatePlayerPoseBatchPacket','IsCompleteRunStatsPacket','IsCompleteSpectrePhasePacket',
-        'IsCompleteVitals0x34Packet','IsCompleteVitals0x35Packet','IsCompleteSuperhotPacket','IsFinite',
+    $methods = $validationMethods + @('ValidatePlayerPoseBatchPacket','IsFinite',
         'IsCompletePlayerViewportSlice','IsCompletePlayerNamePacketSlice','HuntProgressPacketValidSlice',
         'EnemyKillProgressPacketValidSlice','BossFlagProgressPacketValidSlice','UsesCurrentBossProgressCharacter')
     if ($legacy) {
@@ -134,7 +145,7 @@ function Project-Player($index, [string]$space) {
     }
     if ($legacy) { Project-Legacy }
     else {
-        foreach ($id in "T:$owner.PacketEntry",$packetInput.BridgeId,"T:$owner.PlayerPacketAccess") {
+        foreach ($id in "T:$owner.PacketEntry",$packetInput.BridgeId,"T:$owner.PlayerPacketAccess","T:$owner.PacketValidationValues") {
             (Get-TestMember -Index $index -Id $id).Source
         }
     }

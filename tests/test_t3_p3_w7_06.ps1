@@ -198,9 +198,17 @@ function Tokens([string]$s) {
 function Assert-Source([string]$name,[string]$source,[string]$historical) {
     if ((Tokens (Get-W706LegacyProjection $name $source)) -cne (Tokens $historical)) { throw "Historical behavior changed: $name" }
 }
+# Share N2's exact live flow/port reconstruction without running the N2 suite.
+. "$PSScriptRoot/test_t3_p3_w11_06.ps1"
+$n2Ast=[scriptblock]::Create([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'test_track_n2_state.ps1'))).Ast
+$helper=@($n2Ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Get-W1602N2Host' })
+if($helper.Count -ne 1){ throw 'W16 smoke projection missing or ambiguous' }
+. ([scriptblock]::Create($helper[0].Extent.Text))
+$eyes=[IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Enemies/EtgMultiplayerCannonbalrogEyes.cs'))
 if (!$SmokeFixtureOnly) {
     foreach($name in $files.Keys){
         $s=[IO.File]::ReadAllText((Join-Path $root $files[$name]))
+        if($name -ceq 'CannonbalrogSmokeHost'){$s=Get-W1602N2Host $s $eyes}
         $old=@(& git --no-optional-locks -C $root cat-file blob ("${base}:"+$files[$name]))
         if($LASTEXITCODE){throw "Missing fixed baseline $name"}
         $old=$old -join "`n"
@@ -235,7 +243,12 @@ function Import-SmokeNode($pattern){
 }
 $project=$root
 foreach($pattern in '^function Resolve-EtgmSrc','^\$paths =','^\$caseIndices =','^\$clockMsCanon =','^\$clockMsText =','^\$mutants ='){ . Import-SmokeNode $pattern }
-$sources=@(foreach($i in $caseIndices){[IO.File]::ReadAllText((Join-Path $root $paths[$i])).Replace($clockMsCanon,$clockMsText)})
+$native=W1106Type $eyes EtgMultiplayerPlugin
+$mark=$eyes.IndexOf('// W16-02: native smoke ports and per-instance storage.')
+if($mark -lt 0){throw 'Smoke port boundary'}
+$bindings=@($native.Members|Where-Object {$_.SpanStart -gt $mark}|ForEach-Object {$_.ToFullString()})
+$adapter='using System; using UnityEngine; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin '+$native.BaseList.ToString()+' { '+($bindings -join [Environment]::NewLine)+'} }'
+$sources=@(foreach($i in $caseIndices){[IO.File]::ReadAllText((Join-Path $root $paths[$i])).Replace($clockMsCanon,$clockMsText)}; $adapter.Replace($clockMsCanon,$clockMsText))
 function Run-SmokeCase([string[]]$case){
     $assembly=Import-N2Assembly (New-N2Compilation $case -Exe)
     $writer=[IO.StringWriter]::new()

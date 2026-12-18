@@ -519,6 +519,8 @@ if (!$BeforeR8A) {
     # Update only fixture setup and observations; the historical negative still gets its original fields.
     $fixture = $fixture.Replace('using System;', 'using System; using EtgMultiplayerGoopState = EtgMultiplayer.EtgMultiplayerPlugin;').
         Replace('struct GoopTransformTiming {','internal struct GoopTransformTiming {').
+        Replace('struct GoopTransformWrite {','internal struct GoopTransformWrite {').
+        Replace('hostFloorCounter=1,sessionEpoch=1;', 'hostFloorCounter=1; uint sessionEpoch=1;').
         Replace('q.applyingNetworkGoop=true;', 'q.Capture.EnterReplay();').
         Replace('c.goopApplyingCreation=c.applyingNetworkGoop=true;', 'c.Causality.Creating=true; c.Capture.EnterReplay();').
         Replace('p.goopRestoredBurnId=1;', 'p.Capture.RestoreBurns(1);').
@@ -532,11 +534,12 @@ if (!$BeforeR8A) {
 }
 # Compile only the real members reached by this replay fixture. The state projection
 # aliases goopState to this instance, so commands and observed properties share storage.
-function Add-R8Owner($part,$owner,$field) {
-    $nodes = @(Get-H2GoopUnitMembers $byLeaf "Goop$part" -NamespaceTypes | Where-Object { $_.Identifier.ValueText -ceq $owner })
+function Add-R8Owner($part,$owner,$field,[string]$uses = '',[switch]$Nested) {
+    $nodes = @(Get-H2GoopUnitMembers $byLeaf "Goop$part" -NamespaceTypes:(!$Nested) | Where-Object { $_.Identifier.ValueText -ceq $owner })
     if ($nodes.Count -ne 1) { throw "Missing or ambiguous owner $owner" }
-    $seed = $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine)
+    $seed = $fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + [Environment]::NewLine + $uses
     $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if ($Nested) { [void]$names.Add($owner) } # Keep the port constructor and its owner field.
     foreach ($m in [regex]::Matches($seed,('(?i:\b'+$field+')\.(\w+)'))) { [void]$names.Add($m.Groups[1].Value) }
     $kept = [Collections.Generic.HashSet[int]]::new()
     do {
@@ -554,6 +557,7 @@ function Add-R8Owner($part,$owner,$field) {
     if (!$kept.Count) { throw "Empty $owner projection" }
     $projection = $nodes[0].WithMembers([Microsoft.CodeAnalysis.CSharp.SyntaxFactory]::List[Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax](
         [Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]@($nodes[0].Members | Where-Object { $kept.Contains($_.SpanStart) })))
+    if ($Nested) { return $projection.ToString() }
     $imports = ($nodes[0].Parent.Parent.Usings | ForEach-Object ToString) -join [Environment]::NewLine
     "namespace EtgMultiplayer {`n$imports`n$($projection.ToString())`n}"
 }
@@ -568,9 +572,8 @@ $fields = [Collections.Generic.List[object]]::new()
 $found = @{}
 $parts = @('Goop','GoopBaseline','GoopFriendly','GoopNativeAdapter','GoopCausality')
 if (!$BeforeR8A) {
-    # W12: enumerate the five surviving Goop partials; the definition catalog
-    # below is an actual namespace type, not a sixth plugin fragment.
-    $parts += 'GoopCaptureHooks','GoopLiveJournal','GoopReplayApply','GoopRecovery'
+    # Only plugin fragments here; the catalog and recovery flow have their own namespace types.
+    $parts += 'GoopCaptureHooks','GoopLiveJournal','GoopReplayApply'
     $catalogNames = 'Fingerprint','IndexFor','ByIndex','BuildTable','AcceptTable','MixBits','ActiveCustomGoops','MixGoopString','MixGoopDefinition','MixGoopEffect','GoopFingerprintMixer','GoopFloatBits'
     $catalogType = @(Get-H2GoopUnitMembers $byLeaf GoopDefinitionsSync -NamespaceTypes | Where-Object { $_.Identifier.ValueText -ceq 'GoopDefinitionCatalog' })
     if ($catalogType.Count -ne 1) { throw 'Expected the current standalone GoopDefinitionCatalog' }
@@ -605,7 +608,16 @@ foreach ($part in $parts) {
         }
     }
 }
-if (!$BeforeR8A) { $selected.Add((Get-GoopCausalityProjection $src)) }
+$recovery = ''
+if (!$BeforeR8A) {
+    $selected.Add((Get-GoopCausalityProjection $src))
+    # W16: real host forwarders call the namespace-level flow through the nested per-instance port.
+    $recovery = Add-R8Owner Recovery GoopRecoveryFlow GoopRecoveryFlow
+    $selected.Add((Add-R8Owner ReplayApply GoopRecoveryPort Port $recovery -Nested))
+    $stateReads = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$stateReads.Add('goopPrimitiveBurnEvidence') # also accessed by the standalone capture core
+    foreach ($m in [regex]::Matches($recovery,'\bport\.State\.(\w+)')) { [void]$stateReads.Add($m.Groups[1].Value) }
+}
 foreach ($name in $members) { if (!$found[$name]) { throw "Missing product member: $name" } }
 $refs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($token in [regex]::Matches(($fixture + ($selected -join ' ')),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
@@ -617,23 +629,23 @@ if (!$BeforeR8A) {
     }
     $signature = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($byLeaf.get_Item('EtgMultiplayerRepairSignatureCore.cs')),$cs5)
     foreach ($node in $signature.GetRoot().Members[0].Members[0].Members) { $selected.Add($node.ToString()) }
-    $capture = Add-R8Owner CaptureReplayCore GoopCaptureReplayCore Capture
-    foreach ($token in [regex]::Matches((($selected -join ' ') + ' ' + $capture),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
+    $capture = Add-R8Owner CaptureReplayCore GoopCaptureReplayCore Capture $recovery
+    foreach ($token in [regex]::Matches((($selected -join ' ') + ' ' + $capture + ' ' + $recovery),'\b[A-Za-z_]\w*\b')) { [void]$refs.Add($token.Value) }
     [void]$refs.Remove('goopState')
 }
 foreach ($field in $fields) {
     foreach ($name in $field.Declaration.Variables.Identifier.ValueText) {
         if ($refs.Contains($name)) {
-            # The standalone capture core clears this real state member through its state argument.
+            # Keep production accessibility for state members consumed by a standalone owner.
             $decl = $field.ToString()
-            if ($BeforeR8A -or $name -cne 'goopPrimitiveBurnEvidence') { $decl = $decl -creplace '^internal ', 'private ' }
+            if ($BeforeR8A -or !$stateReads.Overlaps([string[]]$field.Declaration.Variables.Identifier.ValueText)) { $decl = $decl -creplace '^internal ', 'private ' }
             $selected.Add($decl)
             break
         }
     }
 }
 if (!$BeforeR8A) {
-    Invoke-H2Fixture R8A ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + " } }`n" + $capture) $units
+    Invoke-H2Fixture R8A ($fixture + [Environment]::NewLine + ($selected -join [Environment]::NewLine) + " } }`n" + $capture + [Environment]::NewLine + $recovery) $units
     return
 }
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('.r8a-' + [guid]::NewGuid().ToString('N'))

@@ -52,7 +52,7 @@ if (Compare-Object ($baseHooks -replace '\r','') (@(Parts $shell $hooks) -replac
 
 $wires = SourceParts 'src/Networking/EtgMultiplayerProtocol.cs' WireProtocol @('Revision','CompatibilityRevision','Magic')
 $word = SourceParts 'src/Networking/EtgMultiplayerProjectileWire.cs' ProjectileWire @('FloatBits','WriteUInt16','WriteUInt32','WriteSingle')
-$port = SourceParts 'src/Networking/EtgMultiplayerPacketValidation.cs' EconomyPacketAccess @(
+$port = SourceParts 'src/Networking/EtgMultiplayerActiveEffectProtocol.cs' EconomyPacketAccess @(
     'MsgSellControl','SellBeginAck','SellPitStage','SellPitAck','EnvironmentTriggered','EnvironmentSellPit','Finite')
 $members = @(
     Parts $shell @('MsgSellControl','SellBeginAck','EnvironmentSellPit','SellPickupPresentation','sellPickupRemovals',

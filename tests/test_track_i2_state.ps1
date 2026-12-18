@@ -10,7 +10,8 @@ $expected = [ordered]@{
 $paths = foreach ($name in $expected.Keys) { "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayer$name.cs" }
 $paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerPlayerShotLifecycleCountersCore.cs"
 $paths += "$PSScriptRoot/../src/Diagnostics/EtgMultiplayerProfiler.cs"
-$paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerDeathStream.cs"
+$paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerBossRevival.cs"
+$paths += "$PSScriptRoot/../src/Gameplay/Combat/EtgMultiplayerProjectileReflectionCallers.cs"
 $index = New-TestInputIndex -SourceFiles $paths
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 function Member($kind, $name) {
@@ -46,7 +47,7 @@ $parts = foreach ($name in $expected.Keys) {
         $count += $m.Declaration.Variables.Count
     }
     $visibility = if ($name -ceq 'EnemyHealth') { 'internal' } else { 'private' }
-    $file = if ($name -ceq 'EnemyHealth') { 'EtgMultiplayerDeathStream.cs' } else { "EtgMultiplayer$name.cs" }
+    $file = if ($name -ceq 'EnemyHealth') { 'EtgMultiplayerBossRevival.cs' } elseif ($name -ceq 'ProjectileReflectionReplicas') { 'EtgMultiplayerProjectileReflectionCallers.cs' } else { "EtgMultiplayer$name.cs" }
     if ($count -ne $expected[$name] -or $box.Source -cnotmatch "^$visibility sealed class $type\b" -or
         $holder.Source -cne "private readonly $type $field = new $type();" -or
         $box.Path -ne $holder.Path -or [IO.Path]::GetFileName($box.Path) -cne $file) {

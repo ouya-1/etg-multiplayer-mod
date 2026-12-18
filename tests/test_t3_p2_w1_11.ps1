@@ -99,6 +99,7 @@ public static class JournalAudit11
 [JournalAudit11]::Run($src)
 function Part($name) { [IO.File]::ReadAllText((Join-Path $world ("EtgMultiplayerNpcTrade" + $name + ".cs"))) }
 $storage = Part 'Storage'
+if ($storage.Contains('internal static class NpcTradeStorageFlow')) { $storage = Part 'Delivery' }
 $delivery = Part 'Delivery'
 $admission = Part 'Admission'
 $network = Part 'Network'

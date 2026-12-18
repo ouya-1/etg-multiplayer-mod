@@ -34,19 +34,30 @@ $map = @(Get-PacketDomainMap -Domain B01)
 $cases = @(Get-PacketOuterCases $index $validator)
 if ($cases.Count -ne 25 -or (Compare-Object $map.Opcode $cases.Opcode)) { throw 'B01 opcode ownership changed' }
 
-# Verify the unchanged dispatcher actually binds the extracted method, not a shadow type.
-$core = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryValidatePacketCore
-$call = @($core.Node.DescendantNodes() | Where-Object {
-    $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq 'PacketSession.TryValidate'
-})
-if ($call.Count -ne 1) { throw 'Missing session dispatch' }
-$sm = [Microsoft.CodeAnalysis.Compilation].GetMethod('GetSemanticModel', [type[]]@([Microsoft.CodeAnalysis.SyntaxTree],[bool]))
-$model = $sm.Invoke($index.Compilation, [object[]]@($core.Node.GetLocation().SourceTree,$false))
-$target = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model, $call[0], [Threading.CancellationToken]::None).Symbol
-$definition = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($validator.Id, $index.Compilation)
-if ($definition.Length -ne 1 -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($target,$definition[0])) {
-    throw 'Dispatcher resolved the wrong session validator'
+# Follow the actual production route. The W14 ticket-only overlay predates the W16 host forwarder.
+function Assert-DispatchTarget($caller, [string]$expression, $expected) {
+    $call = @($caller.Node.DescendantNodes() | Where-Object {
+        $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax] -and $_.Expression.ToString() -ceq $expression
+    })
+    if ($call.Count -ne 1) { throw "Expected one $expression call in $($caller.Id)" }
+    $sm = [Microsoft.CodeAnalysis.Compilation].GetMethod('GetSemanticModel', [type[]]@([Microsoft.CodeAnalysis.SyntaxTree],[bool]))
+    $model = $sm.Invoke($index.Compilation, [object[]]@($caller.Node.GetLocation().SourceTree,$false))
+    $target = [Microsoft.CodeAnalysis.CSharp.CSharpExtensions]::GetSymbolInfo($model, $call[0], [Threading.CancellationToken]::None).Symbol
+    $definition = [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId($expected.Id, $index.Compilation)
+    if ($definition.Length -ne 1 -or ![Microsoft.CodeAnalysis.SymbolEqualityComparer]::Default.Equals($target,$definition[0])) {
+        throw "$($caller.Id) resolved the wrong $expression target"
+    }
 }
+$core = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name TryValidatePacketCore
+if (!$TicketOnly) {
+    $dispatcher = 'EtgMultiplayer.PacketValidationDispatcher'
+    $leaf = Get-TestMember -Index $index -TypeName $dispatcher -Kind Method -Name TryValidatePacketCore
+    if ($core.Node.Body.Statements.Count -ne 1 -or $core.Node.Body.Statements[0].ToString() -cne
+        'return PacketValidationDispatcher.TryValidatePacketCore(data, offset, length, opcode, entry, out valid);') { throw 'Not a transparent host forwarder' }
+    Assert-DispatchTarget $core 'PacketValidationDispatcher.TryValidatePacketCore' $leaf
+    $core = $leaf
+}
+Assert-DispatchTarget $core 'PacketSession.TryValidate' $validator
 $handler = Get-TestMember -Index $index -TypeName $plugin -Kind Method -Name HandlePacketRange
 $statements = @($handler.Node.Body.Statements)
 $branch = @($statements | Where-Object { $_.Condition -and $_.Condition.ToString() -ceq 'type == MsgWorldEnvelope' })
@@ -102,6 +113,18 @@ $code = @(
     $prior.ToString()           # unchanged, nested in the fixture plugin only
     $inputNamespace
     'namespace EtgMultiplayer {'
+    if (!$TicketOnly) {
+        # The host now delegates identity validation and owned copies. Project the exact readers it calls.
+        $admission = 'EtgMultiplayer.IdentityAnnouncementAdmission'
+        $reader = Get-TestMember -Index $index -Id "M:$admission.IsCompletePacket(System.Byte[])"
+        ($reader.Node.GetLocation().SourceTree.GetRoot().Usings | Where-Object { $_.Alias.Name.Identifier.ValueText -ceq 'Access' }).ToString()
+        'internal static class IdentityAnnouncementAdmission {'
+        (Get-TestMember -Index $index -Id "F:$admission.Size").Source
+        $reader.Source
+        '} internal static class PacketValidationDispatcher {'
+        (Get-TestMember -Index $index -Id "M:$dispatcher.CopyPacket(System.Byte[],System.Int32,System.Int32)").Source
+        '}'
+    }
     'public static class WireProtocol {'
     (New-TestProjection -Index $index -MemberIds (@($wire | ForEach-Object { "F:EtgMultiplayer.WireProtocol.$_" }) +
         'M:EtgMultiplayer.WireProtocol.ScopeOf(System.Byte)')).Code
@@ -115,6 +138,13 @@ $code = @(
         (Get-TestMember -Index $index -Id "T:EtgMultiplayer.$name").Source
     }
     'public partial class EtgMultiplayerPlugin {'
+    if (!$TicketOnly) {
+        $access = "$plugin.IdentityAnnouncementAccess"
+        'internal struct IdentityAnnouncementAccess {'
+        (New-TestProjection -Index $index -MemberIds @("F:$access.PacketMagic","F:$access.IdentityMessage",
+            "F:$access.MaxCharacter","F:$access.Revision","M:$access.ReadId(System.Byte[],System.Int32)")).Code
+        '}'
+    }
     (New-TestProjection -Index $index -MemberIds $ids).Code
     'internal static bool Before(byte[] b,int o,int n,PacketEntry e,out bool v) { return PacketSession.TryValidate(b,o,n,b[o+4],e,out v); }'
     '} }'

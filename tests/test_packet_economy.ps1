@@ -135,7 +135,7 @@ $before = $cases = $legacy = $null
 # Index only this projection's current inputs, not other in-flight domain files.
 $parts = 'Mod','Identity','Protocol','Combat','Clover','Spice','Currency','Pickups','PickupState',
     'SellDelivery','SellPresentation','Environment','CurrencyClaims','ActiveEffects','NpcTradeNetwork',
-    'Magnificence','PacketInput','PacketEconomy','PacketValidation','PacketWorld'
+    'Magnificence','PacketInput','PacketEconomy','PacketValidation','PacketWorld','ActiveEffectProtocol'
 $inputs = $wireFiles + @('NpcTradeWire.cs','NpcTradeLedger.cs') + @($parts | ForEach-Object { "EtgMultiplayer$_.cs" })
 $paths = @{}
 foreach ($source in Get-EtgmSourceFile (Join-Path $root 'src')) {

@@ -4,16 +4,16 @@ namespace EtgMultiplayer
 {
     internal sealed class SteamBackendTransportSlotsCore
     {
-        private EtgMultiplayerPlugin.SteamP2PTransport steamTransport;
+        private SteamP2PTransport steamTransport;
         private SteamSocketsTransport steamSocketsTransport;
 
-        internal EtgMultiplayerPlugin.SteamP2PTransport Legacy { get { return steamTransport; } }
+        internal SteamP2PTransport Legacy { get { return steamTransport; } }
         internal SteamSocketsTransport Sockets { get { return steamSocketsTransport; } }
 
         internal void InstallLegacy()
         {
             if (steamTransport == null)
-                steamTransport = new EtgMultiplayerPlugin.SteamP2PTransport();
+                steamTransport = new SteamP2PTransport();
         }
 
         internal void InstallSockets(EgmNetExports exports, ulong contextToken, Func<double> clock)

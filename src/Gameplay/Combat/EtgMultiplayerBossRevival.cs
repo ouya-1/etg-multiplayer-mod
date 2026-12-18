@@ -364,5 +364,162 @@ namespace EtgMultiplayer
                 bossRevivalInvocation.ReleasePlayer();
             }
         }
+
+        // CacheCensus 按嵌套类型标识和其直接声明的集合发现真实状态盒。
+        internal sealed class DeathStreamState
+        {
+            // ---- 主机状态 ----
+            // 本层已分配的最后一个流序号（换层归 0；每发一包 ++；seq 0 保留不用）。
+            public uint deathStreamSeq;
+            // 每槽位已回报的 terminal 与该槽位下一次允许补发的时刻。
+            public readonly Dictionary<int, uint> deathAckBySlot = new Dictionary<int, uint>();
+            public readonly Dictionary<int, float> deathRedeliverNextAt = new Dictionary<int, float>();
+
+            // ---- 客户端状态 ----
+            // 下一个要按序消费的 seq；新流从 1 开始，重连窗口外的基线单独计时。
+            public ulong nextDeathConsume = 1UL;
+            // 空洞之后整包挂起的载荷（Receive 已按 GapWindow 挡超前，本表天然有界）。
+            public readonly Dictionary<ulong, byte[]> deathStreamHold = new Dictionary<ulong, byte[]>();
+            // 前缀空洞的起始时刻（-1 = 无洞）。
+            public float deathStreamGapSince = -1f;
+            public float deathStreamBaselineSince = -1f;
+            public ulong deathStreamMinObservedSeq;
+            public byte[] deathStreamBaselinePacket;
+            // terminal 是否变过 / 下一次允许发 ACK 的时刻 / 上次真正发出的时刻。
+            public bool deathAckDirty;
+            public float deathAckNextSendAt;
+            public float deathAckLastSent = -9999f;
+
+            // ---- 计数（全部有界：计数器进 diag 行，不产生变长日志）----
+            public long deathStreamAccepted, deathStreamDuplicates, deathStreamRefused;
+            public long deathStreamHeld, deathStreamConsumed, deathStreamAbandons;
+            public long deathStreamRedeliveries, deathStreamRedeliverPasses;
+            public long deathStreamAcksSent, deathStreamAcksReceived, deathStreamAckRegressions;
+
+            // 复用一个 StringBuilder（diag 每帧拼接，不新增每帧分配）。
+            public readonly System.Text.StringBuilder deathStreamDiagScratch = new System.Text.StringBuilder(96);
+        }
+
+        private readonly DeathStreamState deathStreamState = new DeathStreamState();
+
+        // 私有敌人/连接表不复制；值类型适配器只借用本局插件，热路径不创建委托。
+        internal struct DeathStreamPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal DeathStreamPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal DeathStreamState State { get { return owner.deathStreamState; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Started { get { return owner.sessionStarted; } }
+            internal bool HasManualPeer { get { return owner.HasManualPeer; } }
+            internal byte Slot { get { return owner.mySlot; } }
+            internal PeerHandle Host { get { return owner.manualPeer; } }
+            internal int Floor { get { return owner.IsClient ? owner.myFloor : owner.hostFloorCounter; } }
+            internal Guid Session { get { return owner.wireSessionId; } }
+            internal Guid CurrentBranchId() { return owner.CurrentBranchId(); }
+            internal ReliableStreamRegistry Streams { get { return owner.blankStreams; } }
+            internal Dictionary<PeerHandle, Peer>.ValueCollection Peers { get { return owner.peers.Values; } }
+            internal const float Timeout = PeerTimeout;
+            internal int RecentCount { get { return owner.recentDeathDescriptors.Count; } }
+            internal byte[] RecentAt(int index, out uint seq)
+            {
+                PendingDeathResend entry = owner.recentDeathDescriptors[index];
+                seq = entry.seq;
+                return entry.packet;
+            }
+            internal void Parse(byte[] packet) { owner.ParseDeathRecords(packet); }
+            internal void Send(byte[] packet, PeerHandle target) { owner.SendWorldPacket(packet, target); }
+            internal void CountRedelivery() { owner.deathDescriptorResendsSent++; }
+            internal void ClearRecent() { owner.recentDeathDescriptors.Clear(); }
+            internal void Log(string line) { owner.LogBoth(line); }
+        }
+
+        private uint NextDeathStreamSeq() { return DeathStreamReplication.NextDeathStreamSeq(deathStreamState); }
+        private void OfferDeathPacketToStream(byte[] data) { DeathStreamReplication.OfferDeathPacketToStream(new DeathStreamPort(this), data); }
+        private void TickDeathStreamGap(float dt) { DeathStreamReplication.TickDeathStreamGap(new DeathStreamPort(this)); }
+        private void SendDeathAckIfDue() { DeathStreamReplication.SendDeathAckIfDue(new DeathStreamPort(this)); }
+        private void HandleDeathAckPacket(byte[] data, Peer connection)
+        {
+            DeathStreamReplication.HandleDeathAckPacket(deathStreamState, data, connection, ProtocolRevision);
+        }
+        private void DrainDeathStreamRedelivery(float now) { DeathStreamReplication.DrainDeathStreamRedelivery(new DeathStreamPort(this), now); }
+        private void ForgetDeathAckForSlot(int slot) { DeathStreamReplication.ForgetDeathAckForSlot(deathStreamState, slot); }
+        private void ClearDeathStreamState() { DeathStreamReplication.ClearDeathStreamState(new DeathStreamPort(this)); }
+        private string DescribeDeathStream() { return DeathStreamReplication.DescribeDeathStream(deathStreamState); }
+
+        // CacheCensus uses this exact nested type and its declared collections.
+        internal sealed class EnemyHealthState
+        {
+            public readonly Dictionary<int, EnemyHealthReplication.EnemyHealthLast> enemyHealthSent =
+                new Dictionary<int, EnemyHealthReplication.EnemyHealthLast>();
+            public readonly EnemyHealthReplication.EnemyHealthBatch enemyHealthSpawnBatch = new EnemyHealthReplication.EnemyHealthBatch();
+            public readonly EnemyHealthReplication.EnemyHealthBatch enemyHealthDeltaBatch = new EnemyHealthReplication.EnemyHealthBatch();
+            public readonly EnemyHealthReplication.EnemyHealthBatch enemyHealthSnapshotBatch = new EnemyHealthReplication.EnemyHealthBatch();
+            // 接收端：这一具最后一次被主机读数覆盖到的值（Jam 重放改过上限之后按它写回去）。
+            public readonly Dictionary<int, EnemyHealthReplication.EnemyHealthLast> enemyHealthMirrored =
+                new Dictionary<int, EnemyHealthReplication.EnemyHealthLast>();
+            public readonly Dictionary<int, uint> enemyHealthSeqSeen = new Dictionary<int, uint>();
+            public readonly Dictionary<int, EnemyHealthReplication.PendingEnemyHealth> enemyHealthPending =
+                new Dictionary<int, EnemyHealthReplication.PendingEnemyHealth>();
+            public readonly List<int> enemyHealthScratchIds = new List<int>();
+            public readonly List<int> enemyHealthPendingScratch = new List<int>();
+            public readonly Dictionary<int, float> enemyHealthLogAt = new Dictionary<int, float>();
+            public readonly HashSet<int> enemyHealthLoggedOnce = new HashSet<int>();
+            public float enemyHealthTimer;
+            public float enemyHealthSnapshotTimer;
+            public float enemyHealthPendingTimer;
+            public long enemyHealthSentRecords, enemyHealthSpawnRecords, enemyHealthDeltaRecords,
+                enemyHealthSnapshotRecords;
+            public long enemyHealthReceived, enemyHealthApplied, enemyHealthStale, enemyHealthMissing,
+                enemyHealthFailed;
+            public long enemyHealthDeferred, enemyHealthDeferredApplied, enemyHealthDeferredExpired;
+            public long enemyHealthLogLines, enemyHealthHostLogs, enemyHealthReapplied;
+            public bool enemyHealthLogCapLogged;
+        }
+
+        private readonly EnemyHealthState enemyHealthState = new EnemyHealthState();
+
+        // The registry entry is private to the plugin. Project it without copying the
+        // dictionary, boxing its enumerator or capturing a delegate on each frame.
+        internal struct EnemyHealthPort
+        {
+            private readonly EtgMultiplayerPlugin owner;
+            internal EnemyHealthPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
+            internal const byte Revision = ProtocolRevision;
+            internal EnemyHealthState State { get { return owner.enemyHealthState; } }
+            internal bool IsClient { get { return owner.IsClient; } }
+            internal bool Verbose { get { return owner.verboseLogs; } }
+            internal int EnemyCount { get { return owner.enemyStates.Count; } }
+            internal bool ContainsEnemy(int id) { return owner.enemyStates.ContainsKey(id); }
+            internal bool Broadcast(byte[] packet) { return owner.BroadcastWorldPacket(packet); }
+            internal void Log(string line) { owner.LogBoth(line); }
+            internal static bool IsNewer(uint seq, uint previous) { return IsEnemySampleNewer(seq, previous); }
+
+            internal AIActor FindActor(int id)
+            {
+                EnemyState state;
+                return owner.enemyStates.TryGetValue(id, out state) && state != null ? state.actor : null;
+            }
+
+            internal void SampleEnemies(bool snapshot)
+            {
+                foreach (KeyValuePair<int, EnemyState> kv in owner.enemyStates)
+                {
+                    EnemyState state = kv.Value;
+                    if (state == null) continue;
+                    AIActor actor = state.actor;
+                    if (actor == null) continue;
+                    if (owner.sessionStarted && state.floor != owner.hostFloorCounter) continue;
+                    EnemyHealthReplication.SampleEnemy(owner.enemyHealthState, kv.Key, actor, snapshot);
+                }
+            }
+        }
+
+        private void TickEnemyHealth(float dt) { EnemyHealthReplication.Tick(new EnemyHealthPort(this), dt); }
+        private void HandleEnemyHealth(byte[] data) { EnemyHealthReplication.Receive(new EnemyHealthPort(this), data); }
+        private void ApplyPendingEnemyHealth(int id, AIActor actor) { EnemyHealthReplication.ApplyPending(new EnemyHealthPort(this), id, actor); }
+        private void TickPendingEnemyHealth(float dt) { EnemyHealthReplication.TickPending(new EnemyHealthPort(this), dt); }
+        private void ReapplyEnemyHealthMirror(int id, AIActor actor) { EnemyHealthReplication.Reapply(new EnemyHealthPort(this), id, actor); }
+        private void ResetEnemyHealthState() { EnemyHealthReplication.Reset(enemyHealthState); }
+        private string DescribeEnemyHealth() { return EnemyHealthReplication.Describe(enemyHealthState); }
     }
 }

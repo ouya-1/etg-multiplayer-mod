@@ -37,7 +37,8 @@ namespace EtgMultiplayer
     // F1: the trail memo is cleared by PerfP2ForgetTrailSprites from ForgetReusedPlayerMeshes
     // BEFORE its own early return, and ForgetLocalPlayerMesh counts PerfP2MeshForgets before its
     // TryGetValue return. Both counters are exported by PerfP2Receipt.
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : FloorTransitionTrace.IOutput,
+        TickSectionObserver.ITiming, TickSectionObserver.IHeapProbe, TickSectionObserver.IWindowOutput
     {
         internal const float PerfP2ScanInterval = 0.10f;
         internal static readonly bool PerfP2Requested = ReadPerfSwitch("ETGM_PERF_P2");
@@ -330,5 +331,232 @@ namespace EtgMultiplayer
                 if (pair.Value.projectile == projectile) pair.Value.trailSprite = null;
         }
 
+        // ---- slot 定义 -------------------------------------------------------
+        // slot id 的**数值顺序就是 Update 里的调用顺序**，也是输出顺序：两条链上
+        // 每个 tick 都占一行（即使 n=0 也打），这样主机与客机的日志可以逐行对齐 diff。
+        // 区间口径与 `EtgMultiplayerMod.cs` 的 `ProfileMark` 边界严格一致：
+        //   session = `ProfileMark("net")` 之后到 `ProfileMark("session")` 之前的全部 tick；
+        //   tail    = `ProfileMark("world")` 之后到 `ProfileMark("tail")` 之前的全部 tick。
+        // `tests/test_tick_sections.ps1` 会校验"区间内每个 tick 都被埋点、顺序与名字一致"。
+        private const int TickSlotNativeSessionExit = 0;
+        private const int TickSlotNativeSessionExitTeardown = 1;
+        private const int TickSlotPeerMaintenance = 2;
+        private const int TickSlotRecoveryBarrier = 3;
+        private const int TickSlotParticipantHello = 4;
+        private const int TickSlotClientRecovery = 5;
+        private const int TickSlotHostCheckpoints = 6;
+        private const int TickSlotNetworkEmulation = 7;
+        private const int TickSlotSend = 8;
+        private const int TickSlotSession = 9;
+        private const int TickSlotSteamBridge = 10;
+        private const int TickSlotGroundLootSweep = 11;
+        private const int TickSlotFoyerLobby = 12;
+        private const int TickSlotFoyerGate = 13;
+        private const int TickSlotPlayerName = 14;
+        private const int TickSlotPauseMenuLabel = 15;
+        private const int TickSlotReopenNetworkMenu = 16;
+        private const int TickSlotFoyerRestart = 17;
+        private const int TickSlotNativeKeyRebind = 18;
+        private const int TickSlotExitGate = 19;
+        private const int TickSlotMasteryAndHiddenFloor = 20;
+        private const int TickSlotSharedPickups = 21;
+        private const int TickSlotCurrency = 22;
+        private const int TickSlotGoop = 23;
+        private const int TickSlotGoopResend = 24;
+        private const int TickSlotGoopRequest = 25;
+        private const int TickSlotGoopRepair = 26;
+        private const int TickSlotGoopBaselineOutbox = 27;
+        private const int TickSlotServiceCatalogBroadcast = 28;
+        private const int TickSlotGoopBaselineInstall = 29;
+        private const int TickSlotPickupSharingInput = 30;
+        private const int TickSlotDropInfoText = 31;
+        private const int TickSlotPickupHighlight = 32;
+        private const int TickSlotSettlement = 33;
+        private const int TickSlotFlipMonitor = 34;
+        private const int TickSlotProcessTransportRecovery = 35;
+        // session 段是 [0, SessionCount)，tail 段是 [SessionCount, Count)。
+        private const int TickSlotSessionCount = TickSectionObserver.TickSlotSessionCount;
+        private const int TickSlotCount = TickSectionObserver.TickSlotCount;
+        private const int TickAllocSlotWindow = 36;
+        private const int TickAllocSlotKeyConflictNotice = 37;
+        private const int TickAllocSlotGodMode = 38;
+        private const int TickAllocSlotSteamSocketsFlow = 39;
+        private const int TickAllocSlotRecoveryBeforeReceive = 40;
+        private const int TickAllocSlotPumpReceive = 41;
+        private const int TickAllocSlotRecoveryAfterReceive = 42;
+        private const int TickSectionNonNestedSlotCount = TickSectionObserver.TickSectionNonNestedSlotCount;
+        private const int TickAllocSlotCheckpointLayoutHash = TickSectionObserver.TickAllocSlotCheckpointLayoutHash;
+        private const int TickSectionSlotCount = TickSectionObserver.TickSectionSlotCount;
+        private static readonly bool tickSectionAllocEnabled =
+            Environment.GetEnvironmentVariable("ETGM_TICK_ALLOC") == "1";
+        private const double TickSectionBucketMs = TickSectionObserver.TickSectionBucketMs;
+        private const int TickSectionBuckets = TickSectionObserver.TickSectionBuckets;
+        // 明细行的累计行数上限：400 行可容纳 10 个窗口 × 37 行。用完即只留汇总行。
+        // `ETGM_TICK_DETAIL_LINES` 只决定运行时用哪个上限，不设时逐位等于本常量（#272m / C1）。
+        private const int TickSectionDetailLineBudget = 400;
+        private static readonly int tickSectionDetailLineBudget = ResolveTickDetailLineBudget();
+        private static int ResolveTickDetailLineBudget()
+        {
+            string raw = Environment.GetEnvironmentVariable("ETGM_TICK_DETAIL_LINES");
+            int lines;
+            if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, out lines) && lines >= 0 && lines <= 4000)
+                return lines;
+            return TickSectionDetailLineBudget;
+        }
+
+        // ---- world 段（#272m / C2-c；默认关：ETGM_TICK_WORLD=1 才启用） --------------------
+        // session|tail 的 slot、名字表、明细预算与 `worst=` 语义独立：这里是
+        // 一套平行结构，输出独立的 `TICKSW …` 行。env 未设 ⇒ 不读时钟、不记账、不出行。
+        // 只覆盖 `ProfileMark("rooms")` -> `ProfileMark("world")` 之间的 tick。`TickNetworkRooms` /
+        // `TickRoomVisibilityDiagnostic` 落在上一段 `rooms` 相位，**不在此段**（否则 residualW 偏小）。
+        // 常量名以 `WorldTickSlot` 开头，名字表用 `worldSlotNames`：两者都不含 `TickSlot`/
+        // `tickSectionNames` 字样，避免被 `tests/test_tick_sections.ps1` 的形状检查误命中。
+        private static readonly bool worldTickSectionEnabled =
+            Environment.GetEnvironmentVariable("ETGM_TICK_WORLD") == "1";
+        private const int WorldTickSlotBossAssemblies = 0;
+        private const int WorldTickSlotRoomPresentation = 1;
+        private const int WorldTickSlotEnvironment = 2;
+        private const int WorldTickSlotShrines = 3;
+        private const int WorldTickSlotHeartStorage = 4;
+        private const int WorldTickSlotMineCart = 5;
+        private const int WorldTickSlotDoorLock = 6;
+        private const int WorldTickSlotChestCarry = 7;
+        private const int WorldTickSlotMapTeleport = 8;
+        private const int WorldTickSlotDeferredBlanks = 9;
+        private const int WorldTickSlotActiveItemRequests = 10;
+        private const int WorldTickSlotActiveItemShield = 11;
+        private const int WorldTickSlotDamageCredit = 12;
+        private const int WorldTickSlotPrune = 13;
+        private const int WorldTickSlotSummonedEntities = 14;
+        private const int WorldTickSlotFlushSlowHandler = 15;
+        private const int WorldTickSlotBlankRelay = 16;
+        private const int WorldTickSlotSpectrePhase = 17;
+        private const int WorldTickSlotCount = TickSectionObserver.WorldTickSlotCount;
+        private const int WorldTickSectionBuckets = TickSectionObserver.WorldTickSectionBuckets;
+        private const double WorldTickSectionBucketMs = TickSectionObserver.WorldTickSectionBucketMs;
+        private const int WorldTickDetailLineBudget = TickSectionObserver.WorldTickDetailLineBudget;   // 19 行/窗 ⇒ 21 窗；独立于既有预算
+
+        // Native diagnostic readers look these names up on the plugin itself.
+        private static readonly string[] preTickSectionNames = TickSectionObserver.preTickSectionNames;
+        private static readonly string[] tickSectionNames = TickSectionObserver.tickSectionNames;
+        private static readonly string[] worldSlotNames = TickSectionObserver.worldSlotNames;
+
+        // Keep the instance and reflected tickTail.<counter> paths, including the floor trace.
+        private sealed class TickSectionsTailState : TickSectionObserver.State
+        {
+            internal readonly FloorTransitionTrace.State floorTrace = new FloorTransitionTrace.State();
+        }
+        private readonly TickSectionsTailState tickTail = new TickSectionsTailState();
+
+        long TickSectionObserver.ITiming.ElapsedTicks { get { return profileClock.ElapsedTicks; } }
+        int TickSectionObserver.ITiming.Frame { get { return Time.frameCount; } }
+        float TickSectionObserver.ITiming.Realtime { get { return Time.realtimeSinceStartup; } }
+        double TickSectionObserver.ITiming.Milliseconds(long ticks) { return ProfileSeconds(ticks) * 1000.0; }
+        long TickSectionObserver.IHeapProbe.ReadUsedBytes() { return GC.GetTotalMemory(false); }
+        bool TickSectionObserver.IWindowOutput.IsClient { get { return IsClient; } }
+        int TickSectionObserver.IWindowOutput.Frames { get { return profileFrames; } }
+        void TickSectionObserver.IWindowOutput.WriteLine(string line) { LogBoth(line); }
+
+        // 既有 `ProfileMark` 聚合相位的窗口值（秒 -> ms）；未记录时为 0。
+        double TickSectionObserver.IWindowOutput.PhaseMilliseconds(string phase)
+        {
+            double seconds;
+            return profileTotals.TryGetValue(phase, out seconds) ? seconds * 1000.0 : 0.0;
+        }
+
+        // 关闭时连时钟都不读：env 与 `profileEnabled` 的判断在读取之前（同一表达式短路）。
+        private long WorldTickSectionBegin()
+        {
+            return TickSectionObserver.WorldBegin(worldTickSectionEnabled && profileEnabled, this);
+        }
+
+        private void WorldTickSectionEnd(int slot, long startTicks)
+        {
+            TickSectionObserver.WorldEnd(tickTail, slot, startTicks, worldTickSectionEnabled && profileEnabled, this);
+        }
+
+        private double WorldTickQuantile(int slot, double quantile)
+        {
+            return TickSectionObserver.WorldTickQuantile(tickTail, slot, quantile);
+        }
+
+        private void ReportWorldTickSection(double window)
+        {
+            TickSectionObserver.ReportWorld(tickTail, window, worldTickSectionEnabled && profileEnabled, this, this);
+        }
+
+        // Keep the nested overload calls: the native span probe patches the out/three-argument pair.
+        private long TickSectionBegin()
+        {
+            return TickSectionBegin(out tickTail.tickSectionHeapStart);
+        }
+
+        private long TickSectionBegin(out long heapStart)
+        {
+            return TickSectionObserver.Begin(tickTail, profileEnabled, tickSectionAllocEnabled, this, this, out heapStart);
+        }
+
+        private void TickSectionEnd(int slot, long startTicks)
+        {
+            TickSectionEnd(slot, startTicks, tickTail.tickSectionHeapStart);
+        }
+
+        private void TickSectionEnd(int slot, long startTicks, long heapStart)
+        {
+            TickSectionObserver.End(tickTail, slot, startTicks, heapStart, profileEnabled, tickSectionAllocEnabled, this, this);
+        }
+
+        private double TickSectionQuantile(int slot, double quantile)
+        {
+            return TickSectionObserver.TickSectionQuantile(tickTail, slot, quantile);
+        }
+
+        private void ReportTickSections(double window)
+        {
+            TickSectionObserver.Report(tickTail, window, profileEnabled, tickSectionAllocEnabled, tickSectionDetailLineBudget, this, this);
+        }
+
+        private void ResetTickSectionWindow()
+        {
+            TickSectionObserver.Reset(tickTail, worldTickSectionEnabled);
+        }
+
+        private void BeginFloorTransitionTrace(FloorDescriptor floor)
+        {
+            TraceFloorTransition("superseded", true);
+            if (!IsClient || !sessionStarted || floor == null) return;
+            FloorTransitionTrace.Begin(tickTail.floorTrace, floor.epoch, floor.generation, floor.scene, wireSessionId);
+            TraceFloorTransition("descriptor-accepted");
+        }
+
+        private void TraceFloorTransitionPacket(byte type, FloorPacketTraceGate gate)
+        {
+            FloorTransitionTrace.Packet(tickTail.floorTrace, type, gate);
+        }
+
+        private void TraceFloorTransition(string stage, bool terminal = false)
+        {
+            FloorTransitionTrace.Record(tickTail.floorTrace, stage, terminal, this);
+        }
+
+        void FloorTransitionTrace.IOutput.WriteFloorTransition(string line, int tracedFloor)
+        {
+            string details;
+            try
+            {
+                details = " snapshotFloor=" + clientGenAuthFloor + " snapshotEpoch=" + clientGenAuthEpoch
+                    + " chunks=" + clientGenAuthReceived + "/" + (clientGenAuthChunks == null ? 0 : clientGenAuthChunks.Length)
+                    + " snapshotComplete=" + clientGenAuthComplete
+                    + " snapshotReady=" + ClientGenAuthorityReadyForFloor(tracedFloor)
+                    + FloorTransitionTrace.MissingChunks(clientGenAuthChunks)
+                    + " followDelay=" + followLoadTimer.ToString("0.000", CultureInfo.InvariantCulture)
+                    + " nativeLoad=" + (clientLoadingFloor != null)
+                    + " lastFollowed=" + lastFollowedFloor + " pendingStart=" + pendingStartSeen
+                    + " " + NativeFloorReadyBreakdown(currentFloorDescriptor)
+                    + " nativeStages=[" + NativeGenerationTraceSummary() + "]";
+            }
+            catch (Exception error) { details = " detailError=" + error.GetType().Name; }
+            LogBoth(line + details);
+        }
     }
 }

@@ -137,6 +137,7 @@ try {
     $delivery = Write-Generated 'delivery.cs' (Read-Product 'EtgMultiplayerNpcRewardDelivery.cs')
     $ledger = Write-Generated 'ledger.cs' (Read-Product 'NpcTradeLedger.cs')
     $fixtureText = [IO.File]::ReadAllText($result.fixture)
+    $storage = if ((Read-Product 'EtgMultiplayerNpcTradeStorage.cs').Contains('internal static class NpcTradeStorageFlow')) { 'EtgMultiplayerNpcTradeDelivery.cs' } else { 'EtgMultiplayerNpcTradeStorage.cs' }
     $managedJournal = $files.ContainsKey('EtgMultiplayerNpcTradeJournalManager.cs')
     $journalFile = 'EtgMultiplayerNpcTradeJournalManager.cs'
     $topJournal = $managedJournal -and (Read-Product $journalFile).Contains('internal sealed class NpcTradeJournalManager')
@@ -147,7 +148,6 @@ try {
         })
     }
     if ($managedJournal) {
-        $storage = 'EtgMultiplayerNpcTradeStorage.cs'
         $fixtureText = Project-Fixture $fixtureText ([ordered]@{
             'private readonly List<NpcTrade> npcTrades = new List<NpcTrade>();' = (Member $storage 'private readonly NpcTradeJournalManager npcTradeJournal' -Field)
             'private object npcTradeResume;' = (Member $storage 'private int npcTradeGeneration {')
@@ -259,7 +259,7 @@ try {
     )) { $body.Add((Member 'EtgMultiplayerNpcTradeDelivery.cs' $signature)) }
     foreach ($signature in @('private static void ValidateNpcTradeEquipment(', 'private static byte[] EncodeNpcTradeEquipment(',
         'private static RecoveryEquipment DecodeNpcTradeEquipment(', 'private bool PersistLocalNpcTrades(')) {
-        $body.Add((Member 'EtgMultiplayerNpcTradeStorage.cs' $signature))
+        $body.Add((Member $storage $signature))
     }
     foreach ($signature in @('partial void CompleteNpcContributionReward(', 'private void PersistNpcRewardReceipt(',
         'private void FlushNpcRewardReceipt(')) {

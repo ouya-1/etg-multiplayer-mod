@@ -24,9 +24,13 @@ $namespace = (Read-Root $target).Members[0]
 $core = One $namespace.Members 'FloorTransitionTrace'
 if ($namespace.Name.ToString() -cne 'EtgMultiplayer' -or $core.Modifiers.ToString() -cne 'internal static' -or
     $namespace.Members.Identifier.ValueText -ccontains 'EtgMultiplayerPlugin') { throw 'FloorTransitionTrace must be standalone' }
-$plugin = One (Read-Root 'Diagnostics/EtgMultiplayerTickSections.cs').Members[0].Members 'EtgMultiplayerPlugin'
+$observer = One (Read-Root 'Diagnostics/EtgMultiplayerTickSections.cs').Members[0].Members 'TickSectionObserver'
+$plugin = One (Read-Root 'Diagnostics/EtgMultiplayerPerfSwitches.cs').Members[0].Members 'EtgMultiplayerPlugin'
+# Project only the floor trace port from the real host; its other ports serve the tick profiler.
+$outputPort = @($plugin.BaseList.Types | Where-Object { $_.Type.ToString() -ceq 'FloorTransitionTrace.IOutput' })
+if ($outputPort.Count -ne 1) { throw 'Expected one FloorTransitionTrace.IOutput on the adapter host' }
 $tail = One $plugin.Members 'TickSectionsTailState'
-$slot = One $tail.Members 'floorTrace'
+$null = One $tail.Members 'floorTrace'
 $holder = One $plugin.Members 'tickTail'
 $adapters = @('BeginFloorTransitionTrace','TraceFloorTransitionPacket','TraceFloorTransition','WriteFloorTransition') |
     ForEach-Object { (One $plugin.Members $_).ToString() }
@@ -50,9 +54,10 @@ namespace EtgMultiplayer
 {
     internal sealed class RunDifficultyRules {}
     __WIRE__
+    __OBSERVER__
     public partial class EtgMultiplayerPlugin __BASE__
     {
-        private sealed class TickSectionsTailState { __SLOT__ }
+        __TAIL__
         __HOLDER__
         __ADAPTERS__
         __DESCRIPTOR__
@@ -216,7 +221,8 @@ namespace EtgMultiplayer
     }
 }
 '@
-$fixture = $fixture.Replace('__BASE__',$plugin.BaseList.ToString()).Replace('__SLOT__',$slot.ToString()).Replace('__HOLDER__',$holder.ToString()).
+$fixture = $fixture.Replace('__OBSERVER__',$observer.ToString()).Replace('__BASE__',(': ' + $outputPort[0].ToString())).
+    Replace('__TAIL__',$tail.ToString()).Replace('__HOLDER__',$holder.ToString()).
     Replace('__ADAPTERS__',($adapters -join [Environment]::NewLine)).Replace('__DESCRIPTOR__',$descriptor.ToString()).
     Replace('__DISPATCH__',$dispatch.ToString()).Replace('__WIRE__',$key.ToString())
 Add-Type -TypeDefinition ((Read-Source $target) + [Environment]::NewLine + $fixture) -CompilerOptions '/langversion:5','/optimize+','/nowarn:0649'

@@ -75,7 +75,10 @@ $ownership = Source GunSoulResetOwnershipCore
 $owner = Nested $ownership GunSoulResetOwnershipCore
 $bonfire = Nested $reset GunSoulBonfireRecoveryCore
 $recovery = Source GunSoulWorldRecovery
+$identityHost = Source SessionAuthorityAccess
+$admission = Source IdentityAnnouncements IdentityAnnouncementAdmission
 $members = @(
+    Pick $mod MaxPeers
     Pick $reset @('GunSoulResetBytes','GunSoulRoomReward','localGunSoulWaiting','localGunSoulCursedMaximum','bonfireRecovery',
         'gunSoulSequence','gunSoulSendAt','gunSoulVisitedRooms','TryBeginGunSoulReset','TickGunSoulReset','HandleGunSoulReset','SendGunSoulAck','HandleGunSoulAck')
     Pick $ownership @('gunSoulResetOwnership','gunSoulReset','gunSoulCompletedSequence','GunSoulResetReadView','GunSoulResetFrameView')
@@ -115,8 +118,11 @@ $members = @(
     Pick (Source RecoveryState) clientRecoveryProgress
     Pick (Source GunSoulWorld) @('GunSoulActiveEnemies','GunSoulRoomShouldReset')
     Pick (Source GunSoulWorldRecovery) @('GunSoulLivePlayerReady','CopyGunSoulFrame')
-    Pick (Source IdentityAnnouncements) @('IdentityAnnouncementCursor','identityAnnouncements','retiredIdentityBindings',
-        'identityRosterCore','IdentityAnnouncementContextCurrent','IdentityAnnouncementCurrent','RemoteIdentityAdmitted')
+    Pick $identityHost @('identityAdmission','identityAnnouncements','retiredIdentityBindings','identityRosterCore','RemoteIdentityAdmitted')
+    'internal struct IdentityAnnouncementAccess {'
+    Pick (Nested $identityHost IdentityAnnouncementAccess) @('owner','IdentityAnnouncementAccess','State','Wire','Epoch',
+        'Client','Hosting','LocalSlot','LocalBinding','Host','Peers','Players','Announcements','RosterEpoch')
+    '}'
     Pick (Source Lifecycle) CoopSlotConnected
     Pick (Source Blanks) FindPeerBySlot
     Pick $drill @('drillRoomHistory','pendingDrillRoomEvents','drillRoomSentSequence','drillRoomAppliedSequence','drillRoomSequence',
@@ -134,6 +140,10 @@ $members = @(
     'TickNetworkRooms(dt); }'
 )
 $types = @(
+    (Source IdentityAnnouncements IdentityAnnouncementCursor).ToString()
+    'internal static class IdentityAnnouncementAdmission {'
+    Pick $admission @('State','IdentityAnnouncementSequenceCore','ContextCurrent','Current','Admitted')
+    '}'
     (Source GunSoulWorldReplayProgressCore GunSoulWorldReplayProgressCore).ToString()
     Get-B09Wire403
     (Source RosterAnnouncementLedgerCore RosterAnnouncementLedgerCore).ToString()
@@ -162,6 +172,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using UnityEngine;
+using Access = EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
 namespace UnityEngine {
     public static class Time { public static float unscaledTime, realtimeSinceStartup; }
     public class Coroutine {}
@@ -261,7 +273,7 @@ $stubs2 = @'
     public class Link {
         protected const byte ProtocolRevision=WireProtocol.Revision;
         protected const uint Magic=WireProtocol.Magic;
-        protected const int MaxPeers=3,PeerTimeout=20;
+        protected const int PeerTimeout=20;
         public bool hosting=true,sessionStarted=true,IsClient,coordinatedRestart,nextFloorRestartsRun;
         public uint sessionEpoch=51,localOriginBinding=7,currentEnvelopeBinding=7;
         public Guid wireSessionId=Guid.NewGuid();

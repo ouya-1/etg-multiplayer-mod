@@ -39,7 +39,7 @@ $result = [ordered]@{
     audioNegativeControl = 'not-requested'
     cleanup = 'not-run'
     executions = [Collections.Generic.List[object]]::new()
-    boundary = 'Exact product SteamP2PTransport / ProbeSendPolicy slices, policy table, Sockets flags and audio sender/inbox/ACK; fixed-link optional SDK buffering model; R13 managed contracts. No native Steam, networking, timing, Wwise execution, or full plugin build.'
+    boundary = 'Complete product SteamP2PTransport / exact ProbeSendPolicy slice, policy table, Sockets flags and audio sender/inbox/ACK; fixed-link optional SDK buffering model; R13 managed contracts. No native Steam, networking, timing, Wwise execution, or full plugin build.'
 }
 $failure = $null
 
@@ -81,23 +81,28 @@ function Invoke-LoggedProcess([string]$FilePath, [string[]]$Arguments, [string]$
 }
 
 try {
-    $transport = [IO.File]::ReadAllText((ProductPath 'EtgMultiplayerSteamTransport.cs'))
+    $transportPath = ProductPath 'EtgMultiplayerSteamTransport.cs'
+    Add-Type -AssemblyName Microsoft.CodeAnalysis.CSharp
+    $unit = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($transportPath)).GetRoot()
+    $class = @($unit.Members | Where-Object { $_.Name.ToString() -ceq 'EtgMultiplayer' } |
+        ForEach-Object { $_.Members } | Where-Object { $_.Identifier.ValueText -ceq 'SteamP2PTransport' })
     $bridge = [IO.File]::ReadAllText((ProductPath 'EtgMultiplayerSteamBridge.cs'))
-    $class = [regex]::Matches($transport, '(?ms)^        (?:internal|private) sealed class SteamP2PTransport : ITransport(?:, IReceiveBacklogProbe)?\r?\n        \{.*?^        \}')
     $probe = [regex]::Matches($bridge, '(?ms)^        private static TransportSendPolicy ProbeSendPolicy\(ChannelId channel\)\r?\n        \{.*?^        \}')
-    if ($class.Count -ne 1 -or $probe.Count -ne 1) { throw 'Product slice markers changed; no test implementation substituted.' }
+    if ($class.Count -ne 1 -or $class[0].Modifiers.ToString() -cne 'internal sealed' -or
+        $class[0].BaseList.ToString() -cne ': ITransport, IReceiveBacklogProbe' -or $probe.Count -ne 1) {
+        throw 'Expected the standalone product SteamP2PTransport and one plugin ProbeSendPolicy.'
+    }
     $slice = Join-Path $out 'SteamLegacyProductSlice.cs'
     $generated.Add($slice)
-    # Preserve the whole nested adapter and probe method verbatim, including accessibility.
-    # The test partial supplies access from the containing plugin, not a replacement TrySend.
-    [IO.File]::WriteAllText($slice, "using System; using System.Collections.Generic; using System.Globalization; using Steamworks; using UnityEngine;`r`nnamespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`r`n" +
-        $class[0].Value + "`r`n" + $probe[0].Value + "`r`n} }`r`n")
+    # Only the private probe needs a plugin partial. Compile the standalone adapter file unchanged.
+    [IO.File]::WriteAllText($slice, "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`r`n" +
+        $probe[0].Value + "`r`n} }`r`n")
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The .NET Framework C# compiler is required.' }
     $common = @((ProductPath 'EtgMultiplayerTransport.cs'), (ProductPath 'EtgMultiplayerSteamLobby.cs'),
         (ProductPath 'EtgMultiplayerProtocol.cs'), (ProductPath 'EtgMultiplayerReliableStream.cs'))
     $policyPath = ProductPath 'EtgMultiplayerTransportPolicy.cs'
-    $adapterSources = $common + @($policyPath, $slice,
+    $adapterSources = $common + @($policyPath, $transportPath, $slice,
         (ProductPath 'EtgMultiplayerAuthoredAudioDelivery.cs'),
         (Join-Path $PSScriptRoot 'SteamLegacyDeliveryTests.cs'))
     foreach ($suite in @('adapter', 'r13')) {

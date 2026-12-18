@@ -91,7 +91,7 @@ public static class W1110Audit {
         var plugin=Parse(s).DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c=>c.Identifier.ValueText=="EtgMultiplayerPlugin");
         return plugin.Members.Single(m=>{
             var f=m as FieldDeclarationSyntax; var p=m as PropertyDeclarationSyntax;
-            var c=m as ClassDeclarationSyntax; var fn=m as MethodDeclarationSyntax;
+            var c=m as TypeDeclarationSyntax; var fn=m as MethodDeclarationSyntax;
             return f!=null && f.Declaration.Variables.Any(x=>x.Identifier.ValueText==name) ||
                 p!=null && p.Identifier.ValueText==name || c!=null && c.Identifier.ValueText==name ||
                 fn!=null && fn.Identifier.ValueText==name;
@@ -99,8 +99,8 @@ public static class W1110Audit {
     }
 }
 '@
-# W13-11 keeps the journal DTO, adapter and generation holder in the storage partial.
-$journalPath = Join-Path $src 'World/EtgMultiplayerNpcTradeStorage.cs'
+# Native journal DTO, writer and clock live in Delivery; storage sequencing lives in the service.
+$journalPath = Join-Path $src 'World/EtgMultiplayerNpcTradeDelivery.cs'
 $contribPath = Join-Path $src 'World/EtgMultiplayerNpcContributions.cs'
 $recoveryPath = Join-Path $src 'Session/EtgMultiplayerRecoveryCommit.cs'
 $files = @(Get-ChildItem $src -File -Recurse -Filter '*.cs')
@@ -139,9 +139,22 @@ function Ordered([string]$body,[string[]]$steps) {
 Ordered ([W1110Audit]::Member($j,'PersistNpcContributionState')) @('if(IsClient)returnPersistClientRecovery();','npcJournalRetry.MarkDirty();','npcHostJournalClock.InvalidateSnapshot();','returnPersistNpcHostJournal();')
 Ordered ([W1110Audit]::Member($c,'InstallNpcContributionRecords')) @('npcContributions.Clear();','npcContributions.AddRange(restored);','npcContributionRoutines.Clear();','npcHostJournalClock.InvalidateSnapshot();')
 Ordered ([W1110Audit]::Member($c,'ResetNpcContributions')) @('ResetNpcTransactions();','npcContributions.Clear();','npcContributionRoutines.Clear();','npcJournalRetry.Reset();','npcHostJournalClock.InvalidateSnapshot();')
-Ordered ([W1110Audit]::Member($j,'PersistNpcHostJournal')) @('intgeneration=npcHostJournalGeneration;','CaptureCrestRecoveryInventory(','CaptureNpcContributions(','CaptureNpcHostTransactions(','EncodeNpcHostJournal(','if(!NpcHostJournalCurrent(','if(!NpcHostJournalPolicy.SameGeneration(generation,npcHostJournalGeneration))returnfalse;','NpcHostJournalPath(','ReadRecoveryFile(','WriteRecoveryFile(','npcJournalRetry.MarkSaved();','finally{npcHostJournalWriting=false;}')
+$flowSource=[IO.File]::ReadAllText((Join-Path $src 'World/EtgMultiplayerNpcTradeStorage.cs'))
+$flow=[W1110Audit]::Parse($flowSource).DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'NpcTradeStorageFlow' }
+$writer=[W1110Audit]::Member($j,'NpcHostJournalWrite')
+$flowBody=@($flow.Members | Where-Object { $_.Identifier.ValueText -cin 'IHostWriter','PersistHostJournal','RequireRecovery' } | ForEach-Object {$_.ToString()})
+if($flowBody.Count -ne 3){throw 'Incomplete product flow projection'}
+Ordered ($flowBody -join ' ') @('intgeneration=writer.Generation;','if(!writer.Current)returnfalse;','writer.CapturePayload();','if(!writer.Current||!NpcHostJournalPolicy.SameGeneration(generation,writer.Generation))returnfalse;','writer.ReadPrevious(outexists);','writer.Write(payload);')
+Ordered $writer @('returnowner.npcHostJournalGeneration;','returnowner.NpcHostJournalCurrent(','owner.CaptureCrestRecoveryInventory(','owner.CaptureNpcContributions(','owner.CaptureNpcHostTransactions(','EncodeNpcHostJournal(','owner.NpcHostJournalPath(','ReadRecoveryFile(','WriteRecoveryFile(')
+Ordered ([W1110Audit]::Member($j,'PersistNpcHostJournal')) @('if(!NpcTradeStorageFlow.PersistHostJournal(newNpcHostJournalWrite(this)))returnfalse;','npcJournalRetry.MarkSaved();','finally{npcHostJournalWriting=false;}')
+# Bridge the real static storage operations to this fixture's per-instance in-memory I/O.
+foreach($op in 'EncodeNpcHostJournal','ReadRecoveryFile','DecodeNpcHostJournal','ValidateNpcHostSuccessor','WriteRecoveryFile'){
+    $writer=$writer.Replace(($op+'('),('owner.'+$op+'('))
+}
+
 Ordered ([IO.File]::ReadAllText($recoveryPath)) @('npcGeneration=npcHostJournalGeneration,','npcHostJournalGeneration==restore.npcGeneration')
 $members = @(
+    $writer
     foreach ($n in @('NpcTradeStorageTailState','npcTradeStorageTail','HostNpcJournalGenerationCore','npcHostJournalClock','npcHostJournalGeneration','npcHostJournalWriting','npcJournalRetry','RecoveryKindNpcHost','NpcHostJournal','PersistNpcContributionState','PersistNpcHostJournal','SameNpcHostPayload')) { [W1110Audit]::Member($j,$n) }
     foreach ($n in @('InstallNpcContributionRecords','ResetNpcContributions')) { [W1110Audit]::Member($c,$n) }
 )
@@ -164,6 +177,9 @@ namespace EtgMultiplayer {
 $($policyTypes -join [Environment]::NewLine)
 }
 namespace W1110 {
+internal static class NpcTradeStorageFlow {
+$($flowBody -join [Environment]::NewLine)
+}
 public class EtgMultiplayerPlugin {
 $($members -join [Environment]::NewLine)
 "@ + @'
@@ -193,7 +209,7 @@ $($members -join [Environment]::NewLine)
     void CaptureNpcHostTransactions(NpcHostJournal j){}
     byte[] EncodeNpcHostJournal(NpcHostJournal j){if(encode!=null)encode();return new byte[]{42};}
     string NpcHostJournalPath(Guid h,Guid b,uint e){paths++;return "in-memory";}
-    static class File { public static bool Exists(string path){return false;} }
+    static bool NpcHostJournalExists(string path){return false;}
     byte[] ReadRecoveryFile(string path,byte k){reads++;return prior;}
     void WriteRecoveryFile(string path,byte k,byte[] data){writes++;prior=data;}
     NpcHostJournal DecodeNpcHostJournal(byte[] data){throw new Exception("unexpected Decode");}

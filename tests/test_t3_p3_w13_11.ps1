@@ -13,16 +13,35 @@ function TypeNode($unit,$name) {
     $found = @($unit.DescendantNodes() | Where-Object { $_.Identifier.ValueText -ceq $name -and $_.GetType().Name -in 'ClassDeclarationSyntax','EnumDeclarationSyntax' })
     if ($found.Count -ne 1) { throw "Missing or duplicate type $name" }; $found[0]
 }
-function Member($node,$name) {
+function MemberNode($node,$name) {
     $found = @($node.Members | Where-Object { $_.Identifier.ValueText -ceq $name -or $_.Declaration.Variables.Identifier.ValueText -ccontains $name })
-    if ($found.Count -ne 1) { throw "Missing or duplicate member $name" }; $found[0].ToString()
+    if ($found.Count -ne 1) { throw "Missing or duplicate member $name" }; $found[0]
 }
+function Member($node,$name) { (MemberNode $node $name).ToString() }
 $leaf = ReadLocal 'src/World/EtgMultiplayerNpcHostJournal.cs'
 $unit = Parse $leaf
 if ($leaf.Contains('partial class EtgMultiplayerPlugin') -or $leaf.Contains('File.Exists') -or $leaf.Contains('PlayerController')) { throw 'Journal policy is not independent' }
 $policy = (TypeNode $unit 'NpcHostJournalPolicy').ToString()
-$hostType = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeStorage.cs')) 'EtgMultiplayerPlugin'
+$flow = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeStorage.cs')) 'NpcTradeStorageFlow'
+$flowParts = 'IHostWriter','PersistHostJournal','RequireRecovery' | ForEach-Object { Member $flow $_ }
+$hostType = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcTradeDelivery.cs')) 'EtgMultiplayerPlugin'
 $parts = @('RecoveryKindNpcHost','NpcHostJournalFormat','npcHostJournalWriting','npcJournalRetry','npcHostJournalClock','npcHostJournalGeneration','HostNpcJournalGenerationCore','NpcHostJournal','NpcTradeStorageTailState','npcTradeStorageTail','PersistNpcContributionState','PersistNpcHostJournal','SameNpcHostPayload','TickNpcHostJournal','NpcHostJournalCurrent') | ForEach-Object { Member $hostType $_ }
+# Keep every writer statement intact. Its physical codec/store calls are static in the mod;
+# M5's memory endpoints keep counters per plugin, so bind those calls to this writer's owner.
+$endpoints = Parse @'
+class MemoryEndpoints {
+    byte[] EncodeNpcHostJournal(NpcHostJournal j) { return owner.EncodeNpcHostJournal(j); }
+    byte[] ReadRecoveryFile(string path, byte kind) { return owner.ReadRecoveryFile(path, kind); }
+    NpcHostJournal DecodeNpcHostJournal(byte[] bytes) { return owner.DecodeNpcHostJournal(bytes); }
+    void ValidateNpcHostSuccessor(NpcHostJournal a, NpcHostJournal b) { owner.ValidateNpcHostSuccessor(a, b); }
+    void WriteRecoveryFile(string path, byte kind, byte[] bytes) { owner.WriteRecoveryFile(path, kind, bytes); }
+}
+'@
+$writer = MemberNode $hostType 'NpcHostJournalWrite'
+$parts += $writer.AddMembers([Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax[]]$endpoints.Members[0].Members).ToString()
+$exists = Member $hostType 'NpcHostJournalExists'
+if (($exists -replace '\s','') -cne 'privatestaticboolNpcHostJournalExists(stringpath){returnSystem.IO.File.Exists(path);}') { throw 'Unexpected physical journal existence endpoint' }
+$parts += 'private static bool NpcHostJournalExists(string path) { return File.Exists(path); }' # M5 memory endpoint
 $contrib = TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcContributions.cs')) 'EtgMultiplayerPlugin'
 $parts += Member $contrib 'ResetNpcContributions'
 $retry = (TypeNode (Parse (ReadLocal 'src/World/EtgMultiplayerNpcJournalRetryCore.cs')) 'EtgMultiplayerNpcJournalRetryCore').ToString()
@@ -46,6 +65,9 @@ $frame
 $command
 $reward
 $retry
+internal static class NpcTradeStorageFlow {
+$($flowParts -join [Environment]::NewLine)
+}
 public class EtgMultiplayerPlugin {
 class NpcTrade {}
 public static int W13StaleAuthority() {

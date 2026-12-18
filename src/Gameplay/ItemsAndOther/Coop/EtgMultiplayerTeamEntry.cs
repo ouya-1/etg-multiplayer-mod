@@ -1,307 +1,202 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
+using Room = EtgMultiplayer.EtgMultiplayerPlugin.TeamRoomPort;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class TeamRoomEntryFlow
     {
-        // Signal state is owned by this session, never by the static routing policy.
-        private readonly CoopSignalState coopSignals = new CoopSignalState();
-
-        internal struct CoopSignalPort
+        internal static bool Open(Room room)
         {
-            private readonly EtgMultiplayerPlugin owner;
-            internal CoopSignalPort(EtgMultiplayerPlugin owner) { this.owner = owner; }
-            internal CoopSignalState State { get { return owner.coopSignals; } }
-            internal bool SessionActive { get { return owner.sessionStarted && !owner.localSessionLeftNatively; } }
-            internal bool IsClient { get { return owner.IsClient; } }
-            internal bool Connected { get { return owner.link == LinkState.Connected; } }
-            internal bool Hosting { get { return owner.hosting; } }
-            internal byte Slot { get { return owner.mySlot; } }
-            internal int ClientFloor { get { return owner.myFloor; } }
-            internal int HostFloor { get { return owner.hostFloorCounter; } }
-            internal uint Epoch { get { return owner.sessionEpoch; } }
-            internal Guid SessionId { get { return owner.wireSessionId; } }
-            internal uint LocalBinding { get { return owner.localOriginBinding; } }
-            internal uint Binding { get { return owner.currentEnvelopeBinding; } }
-            internal bool ClientReady { get { return !owner.ClientRecoveryBlocked && owner.ClientFloorEstablished(); } }
-            internal bool HostReady { get { return !owner.hostFloorLoading && FloorAlreadyStandsHere(owner.currentFloorDescriptor); } }
-            internal bool Loading { get { return owner.hostFloorLoading; } }
-            internal float Now { get { return Time.unscaledTime; } }
-            internal float Timeout { get { return PeerTimeout; } }
-            internal Dictionary<PeerHandle, Peer>.ValueCollection Recipients { get { return owner.peers.Values; } }
-            internal uint Origin() { return owner.LocalOriginBinding(); }
-            internal bool TryAdmit(int slot, uint binding, out Peer player)
+            return room.InMainMenu && !room.Started
+                && (room.HasSteamLobby || room.Hosting || (room.IsClient && (room.Slot > 0 || room.Joined)));
+        }
+
+        private static LobbyBoardEntry LanSeat(Room room, int slot, bool self)
+        {
+            string name = room.NameAt(slot);
+            if (string.IsNullOrEmpty(name)) name = Room.Text("LAN Player ", "局域网队员 ") + (slot + 1);
+            return new LobbyBoardEntry {
+                Present = true, Name = name, Self = self, Reconnecting = (room.Holds & (1 << slot)) != 0,
+                Origin = PeerTransportOrigin.Lan,
+            };
+        }
+
+        internal static LobbyBoardEntry[] Entries(Room room)
+        {
+            if (room.HasSteamLobby)
             {
-                return owner.remotePlayers.TryGetValue(slot, out player) && owner.RemoteIdentityAdmitted(slot, binding, player);
-            }
-            internal void SendUp(byte[] packet) { owner.SendWorldPacket(packet, owner.manualPeer); }
-            internal void Send(byte[] packet, Peer peer) { owner.SendTo(packet, peer.handle); }
-        }
-
-        internal void SendCoopPing(float x, float y) { CoopSignalRouting.Ping(new CoopSignalPort(this), x, y); }
-        internal void SendCoopPhrase(byte id) { CoopSignalRouting.Phrase(new CoopSignalPort(this), id); }
-        private int CoopSignalFloor { get { return CoopSignalRouting.Floor(new CoopSignalPort(this)); } }
-        internal bool TryGetCoopPing(int slot, out float x, out float y)
-        {
-            return coopSignals.TryGetPing(slot, CoopSignalFloor, Time.unscaledTime, out x, out y);
-        }
-        internal bool TryGetCoopPhrase(int slot, out byte id)
-        {
-            return coopSignals.TryGetPhrase(slot, CoopSignalFloor, Time.unscaledTime, out id);
-        }
-        private void HandleCoopSignal(byte[] packet) { CoopSignalRouting.Downlink(new CoopSignalPort(this), packet); }
-        private void HandleCoopSignalUplink(byte[] packet, Peer connection)
-        {
-            CoopSignalRouting.Uplink(new CoopSignalPort(this), packet, connection);
-        }
-
-        private readonly FoyerTeamEntryStateCore teamEntry = new FoyerTeamEntryStateCore();
-        private bool teamEntryCommitted { get { return teamEntry.Committed; } }
-        private float teamLeaveConfirmUntil { get { return teamEntry.LeaveConfirmUntil; } }
-        private bool teamRoomJoined { get { return teamEntry.RoomJoined; } }
-        private int teamOwnSlot { get { return teamEntry.OwnSlot; } }
-        private bool clientTeamEntryGranted { get { return sessionAdmission.ClientTeamEntryGranted; } }
-
-        private bool TeamRoomOpen()
-        {
-            return Foyer.DoMainMenu && !sessionStarted
-                && (SteamHasLobby || hosting || (IsClient && (mySlot > 0 || teamRoomJoined)));
-        }
-
-        private LobbyBoardEntry[] TeamRoomEntries()
-        {
-            if (SteamHasLobby)
-            {
-                LobbyBoardEntry[] entries = SteamLobbyBoardEntries();
-                // Hybrid dual-stack host & Steam clients: append any LAN/UDP teammates from peers/holds/MsgLobbyState.
-                if (entries != null)
+                LobbyBoardEntry[] entries = room.SteamBoard();
+                if (entries == null) return null;
+                // Keep Steam's existing rows; fill the tail with LAN seats in the original order.
+                int next = 0;
+                while (next < entries.Length && entries[next].Present) next++;
+                if (room.Hosting && !room.IsClient && room.UsesUdp)
                 {
-                    int nextFree = 0;
-                    while (nextFree < entries.Length && entries[nextFree].Present) nextFree++;
-                    if (hosting && !IsClient && UsesUdpTransport)
+                    int added = 0;
+                    foreach (KeyValuePair<PeerHandle, Peer> pair in room)
                     {
-                        int lanAddedMask = 0;
-                        foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
-                        {
-                            if (nextFree >= entries.Length) break;
-                            Peer p = pair.Value;
-                            if (p == null || p.assignedSlot <= 0 || p.assignedSlot > MaxPeers || IsSteamPeerHandle(pair.Key)) continue;
-                            lanAddedMask |= (1 << p.assignedSlot);
-                            string peerName;
-                            if (!lobbyNames.TryGetValue(p.assignedSlot, out peerName) || string.IsNullOrEmpty(peerName))
-                                peerName = MenuText("LAN Player ", "局域网队员 ") + (p.assignedSlot + 1);
-                            entries[nextFree++] = new LobbyBoardEntry {
-                                Present = true,
-                                Name = peerName,
-                                Host = false,
-                                Self = false,
-                                Reconnecting = (lobbyHoldMask & (1 << p.assignedSlot)) != 0,
-                                Origin = PeerTransportOrigin.Lan,
-                            };
-                        }
-                        byte steamOrigin = ConnectedLobbySteamOriginMask();
-                        for (int slot = 1; slot <= MaxPeers && nextFree < entries.Length; slot++)
-                        {
-                            int bit = 1 << slot;
-                            if ((lanAddedMask & bit) != 0 || (steamOrigin & bit) != 0) continue;
-                            if ((lobbyHoldMask & bit) == 0 && (lobbyMembers & bit) == 0) continue;
-                            string peerName;
-                            if (!lobbyNames.TryGetValue(slot, out peerName) || string.IsNullOrEmpty(peerName))
-                                peerName = MenuText("LAN Player ", "局域网队员 ") + (slot + 1);
-                            entries[nextFree++] = new LobbyBoardEntry {
-                                Present = true,
-                                Name = peerName,
-                                Host = false,
-                                Self = false,
-                                Reconnecting = (lobbyHoldMask & bit) != 0,
-                                Origin = PeerTransportOrigin.Lan,
-                            };
-                        }
+                        if (next >= entries.Length) break;
+                        Peer peer = pair.Value;
+                        if (peer == null || peer.assignedSlot <= 0 || peer.assignedSlot > Room.MaxGuestSlots
+                            || room.IsSteamPeer(pair.Key)) continue;
+                        added |= 1 << peer.assignedSlot;
+                        entries[next++] = LanSeat(room, peer.assignedSlot, false);
                     }
-                    else if (IsClient && lobbyMembers != 0)
+                    byte steam = room.ConnectedSteamMask();
+                    for (int slot = 1; slot <= Room.MaxGuestSlots && next < entries.Length; slot++)
                     {
-                        int ownSlot = mySlot > 0 ? mySlot : teamOwnSlot;
-                        for (int slot = 1; slot <= MaxPeers && nextFree < entries.Length; slot++)
-                        {
-                            int bit = 1 << slot;
-                            if ((lobbyMembers & bit) == 0 || (lobbySteamOriginMask & bit) != 0) continue;
-                            string peerName;
-                            if (!lobbyNames.TryGetValue(slot, out peerName) || string.IsNullOrEmpty(peerName))
-                                peerName = MenuText("LAN Player ", "局域网队员 ") + (slot + 1);
-                            entries[nextFree++] = new LobbyBoardEntry {
-                                Present = true,
-                                Name = peerName,
-                                Host = false,
-                                Self = slot == ownSlot,
-                                Reconnecting = (lobbyHoldMask & bit) != 0,
-                                Origin = PeerTransportOrigin.Lan,
-                            };
-                        }
+                        int bit = 1 << slot;
+                        if ((added & bit) != 0 || (steam & bit) != 0) continue;
+                        if ((room.Holds & bit) == 0 && (room.Members & bit) == 0) continue;
+                        entries[next++] = LanSeat(room, slot, false);
+                    }
+                }
+                else if (room.IsClient && room.Members != 0)
+                {
+                    int own = room.Slot > 0 ? room.Slot : room.OwnSlot;
+                    for (int slot = 1; slot <= Room.MaxGuestSlots && next < entries.Length; slot++)
+                    {
+                        int bit = 1 << slot;
+                        if ((room.Members & bit) == 0 || (room.SteamMask & bit) != 0) continue;
+                        entries[next++] = LanSeat(room, slot, slot == own);
                     }
                 }
                 return entries;
             }
-            LobbyBoardEntry[] lanEntries = new LobbyBoardEntry[4];
-            byte members = hosting && !IsClient ? ConnectedLobbyMembers() : lobbyMembers;
-            int own = IsClient ? (mySlot > 0 ? mySlot : teamOwnSlot) : 0;
-            for (int i = 0; i < 4; i++)
+            LobbyBoardEntry[] lan = new LobbyBoardEntry[4];
+            byte members = room.Hosting && !room.IsClient ? room.ConnectedMembers() : room.Members;
+            int ownSlot = room.IsClient ? (room.Slot > 0 ? room.Slot : room.OwnSlot) : 0;
+            for (int i = 0; i < lan.Length; i++)
             {
-                string name;
-                if (!lobbyNames.TryGetValue(i, out name) || string.IsNullOrEmpty(name))
-                    name = i == own ? localPlayerName : i == 0 ? MenuText("Host", "房主") : MenuText("Player ", "队员 ") + (i + 1);
-                lanEntries[i] = new LobbyBoardEntry {
-                    Present = (members & (1 << i)) != 0 || i == own, Name = name,
-                    Self = i == own, Host = i == 0, Reconnecting = (lobbyHoldMask & (1 << i)) != 0
-                        || (i == 0 && TeamHostDisconnected()),
-                    Origin = (lobbySteamOriginMask & (1 << i)) != 0 ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan,
+                string name = room.NameAt(i);
+                if (string.IsNullOrEmpty(name))
+                    name = i == ownSlot ? room.LocalName : i == 0 ? Room.Text("Host", "房主") : Room.Text("Player ", "队员 ") + (i + 1);
+                lan[i] = new LobbyBoardEntry {
+                    Present = (members & (1 << i)) != 0 || i == ownSlot, Name = name,
+                    Self = i == ownSlot, Host = i == 0, Reconnecting = (room.Holds & (1 << i)) != 0
+                        || (i == 0 && HostDisconnected(room)),
+                    Origin = (room.SteamMask & (1 << i)) != 0 ? PeerTransportOrigin.Steam : PeerTransportOrigin.Lan,
                 };
             }
-            return lanEntries;
+            return lan;
         }
 
-        private void TickTeamRoom()
+        internal static void Tick(Room room)
         {
-            if (!TeamRoomOpen()) return;
-            if (IsClient)
+            if (!Open(room)) return;
+            if (room.IsClient)
             {
-                teamEntry.ObserveClientSlot(mySlot);
-                if (TeamHostDisconnected())
+                room.ObserveSlot(room.Slot);
+                if (HostDisconnected(room))
                 {
-                    if (lobbyHostLostAt < 0f) lobbyMembership.BeginHostLoss(Time.unscaledTime);
-                    if (Time.unscaledTime - lobbyHostLostAt >= LobbyReconnectHoldSeconds)
+                    if (room.HostLostAt < 0f) room.BeginHostLoss(room.Now);
+                    if (room.Now - room.HostLostAt >= Room.ReconnectHold)
                     {
-                        CloseTeamRoom(MenuText("Host connection lost; left the team.",
+                        Close(room, Room.Text("Host connection lost; left the team.",
                             "房主连接中断，重连超时，已离开队伍。"), true);
                         return;
                     }
                 }
-                else lobbyMembership.ClearHostLoss();
+                else room.ClearHostLoss();
             }
-            if (hosting && !IsClient)
+            if (room.Hosting && !room.IsClient)
             {
-                UpdateLobbyHolds();
-                if (lobbyEpoch == 0)
+                room.UpdateHolds();
+                if (room.Epoch == 0) room.BeginHostEpoch();
+                byte members = room.ConnectedMembers();
+                bool holdChanged = room.PublishedHolds != room.Holds;
+                if (room.Members != members || holdChanged)
                 {
-                    lobbyMembership.BeginHostEpoch(unchecked((uint)Environment.TickCount), lobbyRetiredEpoch);
-                }
-                byte members = ConnectedLobbyMembers();
-                bool holdChanged = lastPublishedLobbyHoldMask != lobbyHoldMask;
-                if (lobbyMembers != members || holdChanged)
-                {
-                    if (lobbyMembers != members)
+                    if (room.Members != members)
                     {
-                        lobbyMembership.ReconcileMembers(members);
-                        ResetLobbyReadiness();
+                        room.ReconcileMembers(members);
+                        room.ResetReadiness();
                     }
-                    lobbyMembership.PublishHeldSeats(lobbyHoldMask);
-                    if (SteamHasLobby && SteamIsHostSide()) SetSteamRoomJoinable(true, "lobby");
+                    room.PublishHolds(room.Holds);
+                    if (room.HasSteamLobby && room.SteamHostSide()) room.OpenSteamSeats();
                 }
-                if (Time.unscaledTime >= lobbyBroadcastAt) SendLobbyState();
+                if (room.Now >= room.NextBroadcast) room.SendState();
             }
-            else if (Time.unscaledTime >= lobbyNameAt)
+            else if (room.Now >= room.NextName)
             {
-                SendOwnLobbyName();
-                lobbyMembership.TeamNameSent(Time.unscaledTime);
+                room.SendName();
+                room.MarkNameSent(room.Now);
             }
         }
 
-        private void ShowTeamRoom()
+        internal static void Show(Room room)
         {
-            if (networkMainMenu == null)
-                networkMenuJoinView.BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());
-            if (networkMainMenu == null) return;
-            teamEntry.JoinRoom(IsClient ? mySlot : 0);
-            if (networkMenu == null) CreateNativeNetworkMenu(networkMainMenu);
-            SetNativeMenuButtonsVisible(false);
-            networkMenu.IsVisible = true;
-            if (!dfGUIManager.ModalStackContainsControl(networkMenu)) dfGUIManager.PushModal(networkMenu);
-            SetNetworkMenuView(NetworkMenuView.Steam);
+            if (!room.EnsureMainMenu()) return;
+            room.Join(room.IsClient ? room.Slot : 0);
+            room.ShowPanel();
         }
 
-        private bool TeamHostDisconnected()
+        internal static bool HostDisconnected(Room room)
         {
-            return IsClient && (mySlot == 0 || link != LinkState.Connected
-                || (activeTransportKind == TransportKind.Steam && (steamLobby == null
-                    || !SteamHasLobby || steamLobby.Phase == SteamLobbyPhase.Suspended
-                    || steamLobby.Phase == SteamLobbyPhase.Reconnecting)));
+            return room.IsClient && (room.Slot == 0 || !room.Connected || room.SteamConnectionLost);
         }
 
-        private string TeamRoomNoticeText()
+        internal static string NoticeText(Room room)
         {
-            if (TeamHostDisconnected())
+            if (HostDisconnected(room))
             {
-                int remaining = Mathf.CeilToInt(Mathf.Max(0, LobbyReconnectHoldSeconds
-                    - (lobbyHostLostAt < 0 ? 0 : Time.unscaledTime - lobbyHostLostAt)));
-                return MenuText("Host connection lost. Reconnecting: ", "房主连接中断，正在重连：")
-                    + remaining + "s";
+                int remaining = Mathf.CeilToInt(Mathf.Max(0, Room.ReconnectHold
+                    - (room.HostLostAt < 0 ? 0 : room.Now - room.HostLostAt)));
+                return Room.Text("Host connection lost. Reconnecting: ", "房主连接中断，正在重连：") + remaining + "s";
             }
-            if (SteamHasLobby && !string.IsNullOrEmpty(steamError)) return steamError;
-            return Time.unscaledTime < steamNoticeCore.Until ? steamNoticeCore.Text : "";
+            if (room.HasSteamLobby && !string.IsNullOrEmpty(room.SteamError)) return room.SteamError;
+            return room.Now < room.NoticeUntil ? room.NoticeText : "";
         }
 
-        private bool StartTeamCharacterSelection()
+        internal static bool Start(Room room)
         {
-            if (!hosting || IsClient || !TeamRoomOpen() || teamEntryCommitted
-                || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel
-                || !LobbyAdmissionsClear()) return false;
-            if (networkMainMenu == null)
-                networkMenuJoinView.BindMainMenu(UnityEngine.Object.FindObjectOfType<MainMenuFoyerController>());
-            if (networkMainMenu == null) return false;
-            // The menu-to-character-select permission is independent of the later
-            // dungeon StartCommit. Repeated slot assignments repair a lost grant.
-            teamEntry.CommitEntry();
-            foyerLobbySelection.Collapse();
-            foreach (KeyValuePair<PeerHandle, Peer> pair in peers)
+            if (!room.Hosting || room.IsClient || !Open(room) || room.Committed
+                || !room.CanSelect || !room.AdmissionsClear() || !room.EnsureMainMenu()) return false;
+            // Commit before grants. Slot assignment carries this separate menu-to-selection permission.
+            room.Commit();
+            room.CollapseSelection();
+            foreach (KeyValuePair<PeerHandle, Peer> pair in room)
                 if (pair.Value.assignedSlot > 0 && pair.Value.contentVerified)
-                    SendTo(BuildSlotAssignment(pair.Value), pair.Key);
-            rosterAnnouncements.AnnounceOnNextTick();
-            EnterFoyerFromNetworkMenu();
+                    room.SendGrant(pair.Key, pair.Value);
+            room.AnnounceRoster();
+            room.EnterFoyer();
             return true;
         }
 
-        private void LeaveTeamRoom()
+        internal static void Leave(Room room)
         {
-            if (!TeamRoomOpen()) return;
-            if (Time.unscaledTime > teamLeaveConfirmUntil)
+            if (!Open(room)) return;
+            if (room.Now > room.LeaveConfirmUntil)
             {
-                teamEntry.BeginLeaveConfirmation(Time.unscaledTime);
+                room.BeginLeave(room.Now);
                 return;
             }
-            CloseTeamRoom("", true);
+            Close(room, "", true);
         }
 
-        private void ClearPendingSteamJoin()
+        // Notify the old binding before reset; Steam teardown must see the cleared local session.
+        internal static void LeaveSession(Room room, string reason, bool notifyPeers)
         {
-            networkMenuJoinView.ClearSteamJoin();
-        }
-
-        // Room leave, panel stop and replacement are immediate. Notify the old
-        // binding before reset; Steam teardown must see the cleared local session.
-        private void LeaveNetworkSession(string reason, bool notifyPeers)
-        {
-            byte[] leave = BuildPacket(MsgLeaveSession, 0, Vector3.zero);
-            if (notifyPeers && hosting && !IsClient)
+            byte[] leave = room.LeavePacket();
+            if (notifyPeers && room.Hosting && !room.IsClient)
             {
-                foreach (KeyValuePair<PeerHandle, Peer> peer in peers)
+                foreach (KeyValuePair<PeerHandle, Peer> peer in room)
                     if (peer.Value.assignedSlot > 0)
-                        for (int i = 0; i < NativeLeaveSendCount; i++) SendTo(leave, peer.Key);
+                        for (int i = 0; i < Room.LeaveCopies; i++) room.SendLeave(leave, peer.Key);
             }
-            else if (notifyPeers && HasManualPeer)
-                NotifyManualPeerOfLeave(leave);
-            ResetLocalSessionState();
-            SteamSessionTeardown(reason);
-            ClearPendingSteamJoin();
-            steamNoticeCore.Clear();
+            else if (notifyPeers && room.HasManualPeer) room.NotifyManual(leave);
+            room.ResetSession();
+            room.TeardownSteam(reason);
+            room.ClearSteamJoin();
+            room.ClearNotice();
         }
 
-        private void CloseTeamRoom(string message, bool notifyPeers)
+        internal static void Close(Room room, string message, bool notifyPeers)
         {
-            LeaveNetworkSession("team-leave", notifyPeers);
-            connectionState.SetLinkError(message);
-            SetNetworkMenuView(NetworkMenuView.Choose);
-            networkMenuStatus.Text = message;
+            LeaveSession(room, "team-leave", notifyPeers);
+            room.ShowClosed(message);
         }
     }
 }

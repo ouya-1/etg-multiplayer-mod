@@ -85,7 +85,7 @@ $units = @{}
 foreach ($file in $files) {
     $root = [WatermarkAudit]::Parse([IO.File]::ReadAllText($file.FullName))
     if ([WatermarkAudit]::Violations($root, $file.FullName -eq $owner)) { throw "Ownership violation: $file" }
-    if ($file.DirectoryName -eq $dir -and $file.BaseName -in 'EtgMultiplayerGoop','EtgMultiplayerGoopRecovery','EtgMultiplayerGoopState','EtgMultiplayerGoopRepairWatermarkCore') {
+    if ($file.DirectoryName -eq $dir -and $file.BaseName -in 'EtgMultiplayerGoop','EtgMultiplayerGoopRecovery','EtgMultiplayerGoopState','EtgMultiplayerGoopRepairWatermarkCore','EtgMultiplayerGoopReplayApply') {
         if ($root.ContainsDiagnostics) { throw "Invalid C#5: $file" }
         $units[$file.BaseName] = $root.Members[0].Members[0]
     }
@@ -115,16 +115,30 @@ $fields = foreach ($node in $state) {
 }
 $methods = $recovery.Where({ $_.Identifier.ValueText -in 'TickGoopWatermark','HandleGoopWatermark','NoteGoopDefinitionNeed','GoopDefinitionWant',
     'GoopBaselineWantAllowed','RequestGoopBaseline','NoteGoopUnresolved','MinGoopUnresolved','RequestGoopReplay','TickGoopRepair','GoopCut' })
+# Keep both actual boundaries: the plugin forwarding shells and the pure service with its production port.
+$names = @($methods | ForEach-Object { $_.Identifier.ValueText })
+$adapter = $units.EtgMultiplayerGoopReplayApply.Members
+$wrappers = @($adapter.Where({ $names -ccontains $_.Identifier.ValueText }))
+$portType = $adapter.Where({ $_.Identifier.ValueText -ceq 'GoopRecoveryPort' })[0]
+if ($methods.Count -ne 11 -or $wrappers.Count -ne 11 -or !$portType) { throw 'Recovery projection lost its production boundaries' }
+$portNeeds = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+foreach ($hit in [regex]::Matches(($methods -join ' '),'\b[Pp]ort\.(\w+)')) { [void]$portNeeds.Add($hit.Groups[1].Value) }
+$portMembers = $portType.Members.Where({
+    $ids = @($_.Identifier.ValueText) + @($_.Declaration.Variables.Identifier.ValueText)
+    @($ids.Where({ $_ -and ($_ -ceq 'p' -or $_ -ceq 'GoopRecoveryPort' -or $portNeeds.Contains($_)) })).Count -gt 0
+})
 $constants = $main.Where({ $_.ToString() -match '^private const (float|int) Goop(ReplayRequestSeconds|RepairAskPerIdCap|UnresolvedCapacity|BaselineRepeatSeconds|RepairStallLimit) =' })
 $publisher = $main.Where({ $_.Identifier.ValueText -cin 'CreateWatermarkPacket','PublishWatermark' })
 $send = [WatermarkAudit]::Parse([IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerTransport.cs'))).Members[0].Members.Where({ $_.Identifier.ValueText -ceq 'SendResult' })
 $wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerGoopWire.cs'))
 $code = @"
 using System.Reflection;
+using Port = EtgMultiplayer.EtgMultiplayerPlugin.GoopRecoveryPort;
 $wire
 $([IO.File]::ReadAllText((Join-Path $dir 'EtgMultiplayerRepairSignatureCore.cs')))
 $([IO.File]::ReadAllText((Join-Path $dir 'EtgMultiplayerGoopBaselineRequestCore.cs')))
 namespace EtgMultiplayer {
+internal static class GoopRecoveryFlow { $($methods -join [Environment]::NewLine) }
 $($units.EtgMultiplayerGoopRepairWatermarkCore)
 $($send -join " ")
 internal sealed partial class EtgMultiplayerGoopState {
@@ -134,7 +148,8 @@ internal sealed partial class EtgMultiplayerGoopState {
 public partial class EtgMultiplayerPlugin $($units.EtgMultiplayerGoop.BaseList) {
     $($publisher -join [Environment]::NewLine)
     $($constants -join [Environment]::NewLine)
-    $($methods -join [Environment]::NewLine)
+    internal struct GoopRecoveryPort { $($portMembers -join [Environment]::NewLine) }
+    $($wrappers -join [Environment]::NewLine)
     void Floor() { $($floor -join [Environment]::NewLine) }
     void ResetWire() { $($wireReset.Statements[-1]) }
 "@
@@ -143,7 +158,9 @@ $code += @'
     const int GoopBaselinePhaseIdle = 0, GoopBaselinePhaseInstalling = 3, GoopBaselinePhaseCommitting = 4;
     readonly EtgMultiplayerGoopState goopState = new EtgMultiplayerGoopState();
     bool sessionStarted = true, IsClient = true;
-    int hostFloorCounter = 3, myFloor = 3, sessionEpoch = 1, clientGoopBaselineId, clientGoopBaselinePhase;
+    int hostFloorCounter = 3, myFloor = 3;
+    uint sessionEpoch = 1, clientGoopBaselineId;
+    byte clientGoopBaselinePhase;
     long goopBaselineShapeRejects;
     object manualPeer;
     static class Time { internal static float unscaledTime; }

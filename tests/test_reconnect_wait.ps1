@@ -171,18 +171,38 @@ private static bool TryValidatePacketShape(byte[] data,int offset,int length,byt
         if (!$WholeOnly) { $pending.Enqueue($entry.Range) }
         if ($ControlSlice) { $pending.Enqueue($entry.Slice) }
         $seen = @{}
+        $dispatcher = 'EtgMultiplayer.PacketValidationDispatcher'
+        $dispatchMethods = @()
         while ($pending.Count) {
             $method = $pending.Dequeue()
             if ($seen[$method.Id]) { continue }
             $seen[$method.Id] = $true
-            $pieces += $method.Source
+            $inside = $method.Node.Parent.Identifier.ValueText -ceq 'PacketValidationDispatcher'
+            if ($inside) { $dispatchMethods += $method.Source } else { $pieces += $method.Source }
             foreach ($call in $method.Node.DescendantNodes()) {
                 if ($call -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax]) { continue }
-                if ($call.Expression -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
-                    $name = $call.Expression.Identifier.ValueText
-                    $pending.Enqueue((Get-TestMember -Index $Index -TypeName $type -Kind Method -Name $name))
-                }
+                $expr = $call.Expression
+                if ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.IdentifierNameSyntax]) {
+                    $owner = if ($inside) { $dispatcher } else { $type }
+                    $name = $expr.Identifier.ValueText
+                } elseif ($expr -is [Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax] -and $expr.Expression.ToString() -ceq 'PacketValidationDispatcher') {
+                    $owner = $dispatcher
+                    $name = $expr.Name.Identifier.ValueText
+                } else { continue }
+                $pending.Enqueue((Get-TestMember -Index $Index -TypeName $owner -Kind Method -Name $name))
             }
+        }
+        if ($dispatchMethods.Count) {
+            # Preserve both the plugin forwarding call and its actual dispatcher body.
+            $pieces += 'private static class PacketValidationDispatcher {'
+            $magic = (Get-TestMember -Index $Index -Id "F:$type.PacketValidationValues.Magic").Source
+            $pieces += "private static class Values { $magic }"
+            if (!$WholeOnly) {
+                $batch = (Get-TestMember -Index $Index -Id 'F:EtgMultiplayer.WireProtocol.MsgEnemyHitBatch').Source
+                $pieces += "private static class WireProtocol { $batch }"
+            }
+            $pieces += $dispatchMethods
+            $pieces += '}'
         }
         # Excluded domains have no selected labels in this narrowly scoped fixture.
         foreach ($id in 'B01','B02','B03','B04','B05','B06') {
@@ -276,7 +296,7 @@ $fields = @(
     'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked midRunHydrateLockedPlayer MidRunHydrateInput'
     'localRecoveryVitals ghostExploredRooms coopLives receivedCoopLifeRevision hasCoopLifeRevision'
     'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState runFloorDifficulty'
-    'sessionAdmission heartbeatIdentity identityAnnouncementSequenceCore midRunGhostWait midRunJoinWarpIntent terminalReplaySettlement settlementDisplay'
+    'sessionAdmission heartbeatIdentity identityAdmission midRunGhostWait midRunJoinWarpIntent terminalReplaySettlement settlementDisplay'
     'coopRecoveryInteraction heroSacrificeFlow cookieRevivalLease chestRevivalContext bossRevivalInvocation MsgPlayerState'
     'MsgCoopLife CoopLifeRecordSize RecoverySeconds'
     'LifePhaseAlive LifePhaseDowned LifePhaseReviving LifePhaseCancelled LifePhaseReviveCommitted LifePhaseRecovering'
@@ -303,7 +323,7 @@ $ids = @(
         "F:$type.$field"
     }
     foreach ($alias in 'rosterRevision','pendingStartSeen','followLoadTimer','localGhostSpeed','activeFloorDifficultyRules') { "P:$type.$alias" }
-    foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','IdentityAnnouncementSequenceCore','MidRunGhostWaitFlagCore',
+    foreach ($ownerType in 'HeartbeatIdentityAnnouncementCore','MidRunGhostWaitFlagCore',
         'SettlementDisplayStateCore','HeroSacrificeFlowCore',
         'FriendshipCookieRevivalLeaseCore','CoopChestRevivalContextCore','BossRevivalInvocationCore') { "T:$type.$ownerType" }
     foreach ($alias in 'localSessionLeftNatively','lastSentIdentity','localMidRunGhostWaiting') { "P:$type.$alias" }
@@ -329,7 +349,7 @@ $ids = @(
         "P:$type.localLifePhase"
         "P:$type.localRecoveryStart"
     }
-    "F:$type.identityRosterCore"
+    foreach ($view in 'identityAnnouncementWire','identityAnnouncements','retiredIdentityBindings','identityAnnouncementSequenceCore','identityRosterCore') { "P:$type.$view" }
     "T:$type.SessionWireBits"
     "T:$type.CoopLife"
     if (!$scalarLife -or [Microsoft.CodeAnalysis.DocumentationCommentId]::GetSymbolsForDeclarationId("T:$type.LifecycleWord",$index.Compilation).Length) {
@@ -348,7 +368,14 @@ $terminalPhase = New-TestProjection -Index $index -Prefix 'internal sealed class
     'P:EtgMultiplayer.TerminalVictoryCoordinator.Phase'
     'M:EtgMultiplayer.TerminalVictoryCoordinator.AcceptLifecyclePhase(System.Byte)'
 )
-$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix $terminalPhase.Code -MemberIds @(
+# The reconnect path calls EnsureNamespace through the real plugin adapter and shares its roster lease.
+$admission = New-TestProjection -Index $index -Prefix 'internal static class IdentityAnnouncementAdmission {' -Suffix '}' -MemberIds @(
+    'T:EtgMultiplayer.IdentityAnnouncementAdmission.State'
+    'T:EtgMultiplayer.IdentityAnnouncementAdmission.IdentityAnnouncementSequenceCore'
+    'M:EtgMultiplayer.IdentityAnnouncementAdmission.EnsureNamespace(EtgMultiplayer.IdentityAnnouncementAdmission.State,System.Guid,EtgMultiplayer.RosterAnnouncementLedgerCore)'
+)
+$shared = New-TestProjection -Index $index -Prefix 'using System.Globalization; using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer; using PlayerController = EtgMultiplayer.EtgMultiplayerPlugin.PlayerController;' -Suffix ($terminalPhase.Code + [Environment]::NewLine + $admission.Code) -MemberIds @(
+    'T:EtgMultiplayer.IdentityAnnouncementCursor'
     'T:EtgMultiplayer.ReconnectWait'
     'T:EtgMultiplayer.CoopRecoveryInteractionCore'
     'T:EtgMultiplayer.PendingRemoteLeave'
@@ -431,6 +458,9 @@ $fixture = $fixture -creplace '\bclass (Peer|PlayerController|GameManager)\b', '
 $fixture = $fixture.Replace('using System;', 'using System; using System.Collections;').
     Replace('rosterRevision++;','rosterAnnouncements.AdvanceMembershipRevision();').
     Replace('mySlot,lastSentIdentity=255,lobbyLoadMembers','mySlot,lobbyLoadMembers').
+    Replace('private class IdentityAnnouncementCursor {}','').
+    Replace('private readonly IdentityAnnouncementCursor[] identityAnnouncements=new IdentityAnnouncementCursor[4]; private readonly uint[] retiredIdentityBindings=new uint[4];','').
+    Replace('identityAnnouncementWire,wireSessionId','wireSessionId').
     Replace('identityAnnouncementSequence,sessionEpoch','sessionEpoch').
     Replace('clientHostResumeRequired,localSessionLeftNatively,pendingFoyerRestart','clientHostResumeRequired,pendingFoyerRestart').
     Replace('private float noticeClickBlockUntil,peerAnnounceTimer;', '').

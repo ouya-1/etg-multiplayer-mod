@@ -22,8 +22,9 @@ function Unit([string]$name) {
 function Part($name,$from,$until) {
     $text = [IO.File]::ReadAllText((Unit "EtgMultiplayer$name"))
     $start = $text.IndexOf($from,[StringComparison]::Ordinal)
-    $stop = $text.IndexOf($until,$start,[StringComparison]::Ordinal)
-    if ($start -lt 0 -or $stop -le $start) { throw "Missing $name $from" }
+    if ($start -lt 0) { throw "Missing $name $from" }
+    $stop = $text.IndexOf($until,$start+$from.Length,[StringComparison]::Ordinal)
+    if ($stop -lt 0) { throw "Missing $name $until" }
     $text.Substring($start,$stop-$start)
 }
 $units = 'EtgMultiplayerPlayerCheese','EtgMultiplayerPlayerCheeseWire','EtgMultiplayerProjectileWire','PoseBufferSlot',
@@ -36,6 +37,8 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Collections.Generic;
 using UnityEngine;
+using Access = EtgMultiplayer.EtgMultiplayerPlugin.IdentityAnnouncementAccess;
+using Peer = EtgMultiplayer.EtgMultiplayerPlugin.Peer;
 
 namespace HarmonyLib {
     public class Harmony { public void Patch(object target, HarmonyMethod transpiler) {} }
@@ -169,18 +172,23 @@ $cs += Get-B09Wire403
 $cs += Part Protocol 'public static class WireProtocol' '// Immutable identity of one host'
 $cs += Part Transport 'public struct PeerHandle : IEquatable<PeerHandle>' '// 计划 §5.4：**进程级**'
 $cs += 'internal sealed class EtgMultiplayerActiveEffectsState {' + (Part ActiveEffectsState 'internal readonly Dictionary<CheeseWheelItem, uint> activeItemLocalCheeses' 'internal readonly List<int> cheeseEatSlotScratch') + '}'
+# Keep the namespace-level admission state and the live identity gates from production.
+$cs += Part IdentityAnnouncements 'internal sealed class IdentityAnnouncementCursor' 'internal static bool EnsureNamespace'
+$cs += Part IdentityAnnouncements 'private static bool ContextCurrent' 'private static bool Newer'
+$cs += (Part IdentityAnnouncements 'private static bool Current' 'internal static void Retire') + '}'
 $cs += 'public partial class EtgMultiplayerPlugin {'
-$cs += Part IdentityAnnouncements 'private sealed class IdentityAnnouncementCursor' 'private void ResetIdentityAnnouncements('
-$cs += Part IdentityAnnouncements 'private bool IdentityAnnouncementContextCurrent' 'private bool IdentityAnnouncementNewer'
-$cs += Part IdentityAnnouncements 'private bool IdentityAnnouncementCurrent' 'private void RetireRemoteIdentity'
+$cs += Part SessionAuthorityAccess 'private readonly IdentityAnnouncementAdmission.State' 'private void ResetIdentityAnnouncements'
+$cs += Part SessionAuthorityAccess 'private bool RemoteIdentityAdmitted' 'private void RetireRemoteIdentity'
+$cs += Part SessionAuthorityAccess 'internal struct IdentityAnnouncementAccess' 'internal const uint PacketMagic'
+$cs += (Part SessionAuthorityAccess 'internal IdentityAnnouncementAdmission.State State' 'internal uint RosterRevision') + '}'
 $cs += Part PlayerShotLease 'private Peer PlayerShotPeer' 'private bool PlayerShotOwnerContextCurrent'
 $cs += Part Blanks 'private Peer FindPeerBySlot' '// F7: queued host-side blanks'
 $cs += @'
-    const int MaxPeers=3;
+    internal const int MaxPeers=3;
     const byte ProtocolRevision=WireProtocol.Revision;
     const float ProjectileSnapshotInterval=.05f;
     static EtgMultiplayerPlugin Instance;
-    class Peer {
+    internal sealed class Peer {
         public int assignedSlot;
         public PeerHandle handle;
         public Guid participantId;

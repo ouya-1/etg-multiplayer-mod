@@ -7,6 +7,7 @@ Add-Type -Path "$PSHOME/Microsoft.CodeAnalysis.CSharp.dll"
 $opts=[CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
 $src=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src'))
 $a='Session/EtgMultiplayerIdentityAnnouncements.cs'; $i='Session/EtgMultiplayerIdentity.cs'
+$b='Session/EtgMultiplayerSessionAuthorityAccess.cs'
 $legacy='identityAnnouncementSequence'; $raw='lastIdentityAnnouncementSequence'
 $owner='identityAnnouncementSequenceCore'; $type='IdentityAnnouncementSequenceCore'
 $watch=@($legacy,$raw,$owner,$type); $counts=[Collections.Hashtable]::new([StringComparer]::Ordinal); $plugins=@{}
@@ -20,31 +21,48 @@ function Member($node,$name){
 function Scan([string]$path,[string]$source){
     $tree=[CSharpSyntaxTree]::ParseText($source,$opts,$path)
     Need (@($tree.GetDiagnostics()|Where-Object Severity -eq Error).Count -eq 0) "C#5 syntax error: $path"
-    if($source -cnotmatch 'identityAnnouncementSequence|IdentityAnnouncementSequence|\\[uU]'){return}
+    if($path -cnotin @($a,$b) -and $source -cnotmatch 'identityAdmission|IdentityAnnouncementAdmission|identityAnnouncementSequence|IdentityAnnouncementSequence|\\[uU]'){return}
     $r=$tree.GetRoot()
     foreach($tr in $r.DescendantTrivia()){
         if($tr.RawKind -eq [int][SyntaxKind]::DisabledTextTrivia -and $tr.ToString() -cmatch 'identityAnnouncementSequence|IdentityAnnouncementSequence|\\[uU]'){throw "forbidden disabled access: $path"}
     }
-    if($path -cin @($i,$a)){
+    if($path -ceq $a){$plugins[$a]=@($r.DescendantNodes()|Where-Object {$_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'IdentityAnnouncementAdmission'})[0]}
+    if($path -cin @($i,$b)){
         $plugins[$path]=@($r.DescendantNodes()|Where-Object {$_ -is [ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'})[0]
     }
     foreach($t in $r.DescendantTokens()){
         $id=$t.ValueText
+        # The short field name is meaningful only on this admission state. Do not confuse it with unrelated wire Sequence fields.
+        if($id -cin @('identityAdmission','IdentityAnnouncementAdmission') -and $path -cnotin @($a,$b)){throw "forbidden admission state escape: $path"}
+        if($id -ceq 'Sequence' -and $path -cin @($a,$b)){
+            $parent=$t.Parent
+            $ok=$path -ceq $a -and $parent -is [VariableDeclaratorSyntax] -and (Tok $parent) -ceq "Sequence = new $type ( )"
+            if($path -ceq $a -and $parent.Parent.Parent -is [InvocationExpressionSyntax] -and (Tok $parent.Parent.Parent) -ceq 'Sequence . Reset ( )'){
+                $method=@($parent.Ancestors()|Where-Object {$_ -is [MethodDeclarationSyntax]}|Select-Object -First 1)[0]
+                $ok=$method.Identifier.ValueText -ceq 'Reset' -and $method.Parent.Identifier.ValueText -ceq 'State'
+            }
+            if($path -ceq $b -and $parent.Parent -is [MemberAccessExpressionSyntax] -and (Tok $parent.Parent) -ceq 'identityAdmission . Sequence'){
+                $prop=@($parent.Ancestors()|Where-Object {$_ -is [PropertyDeclarationSyntax]}|Select-Object -First 1)[0]
+                $ok=$prop.Identifier.ValueText -ceq $owner
+            }
+            if(!$ok){throw "forbidden admission sequence access: $path"}
+            $counts['admissionSequenceUses']=1+$counts['admissionSequenceUses']
+        }
         if($id -cnotin $watch){continue}
-        if($id -ceq $legacy -or $path -cnotin @($a,$i)){throw "forbidden external/legacy access: $path $id"}
+        if($id -ceq $legacy -or $path -cnotin @($a,$i,$b)){throw "forbidden external/legacy access: $path $id"}
         $p=$t.Parent
         $cl=@($p.AncestorsAndSelf()|Where-Object {$_ -is [ClassDeclarationSyntax]}|Select-Object -First 1)[0].Identifier.ValueText
         $m=@($p.AncestorsAndSelf()|Where-Object {$_ -is [MethodDeclarationSyntax]}|Select-Object -First 1)[0].Identifier.ValueText
         if($id -ceq $raw){
             if($path -cne $a -or $cl -cne $type){throw "forbidden raw access: $path $m"}
         }elseif($id -ceq $type){
-            if($path -cne $a -or $m){throw "forbidden type escape: $path $m"}
+            $prop=@($p.AncestorsAndSelf()|Where-Object {$_ -is [PropertyDeclarationSyntax]}|Select-Object -First 1)
+            if($m -or !(($path -ceq $a -and $cl -cin @('State',$type)) -or ($path -ceq $b -and $prop.Count -eq 1 -and $prop[0].Identifier.ValueText -ceq $owner))){throw "forbidden type escape: $path $m"}
         }else{
-            $allowed=$cl -ceq 'EtgMultiplayerPlugin' -and $path -ceq $a -and !$m -and $p -is [VariableDeclaratorSyntax]
+            $allowed=$cl -ceq 'EtgMultiplayerPlugin' -and $path -ceq $b -and !$m -and $p -is [PropertyDeclarationSyntax]
             if($cl -ceq 'EtgMultiplayerPlugin' -and $p.Parent -is [MemberAccessExpressionSyntax] -and $p.Parent.Parent -is [InvocationExpressionSyntax]){
                 $call=Tok $p.Parent.Parent
                 if($path -ceq $i -and $m -ceq 'BuildIdentityPacket' -and $call -ceq "$owner . AdvanceForPacket ( )"){$allowed=$true}
-                if($path -ceq $a -and $m -cin @('EnsureIdentityAnnouncementNamespace','ResetIdentityAnnouncements') -and $call -ceq "$owner . Reset ( )"){$allowed=$true}
             }
             if(!$allowed){throw "forbidden owner write/ref/out/escape: $path $m"}
         }
@@ -55,22 +73,51 @@ $entries=@(Get-ChildItem -LiteralPath $src -Recurse -Force)
 Need (@($entries|Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -eq 0) 'source link'
 $files=@($entries|Where-Object {!$_.PSIsContainer -and $_.Extension -ieq '.cs'})
 foreach($f in $files){Scan ([IO.Path]::GetRelativePath($src,$f.FullName).Replace('\','/')) ([IO.File]::ReadAllText($f.FullName))}
-Need ($counts[$raw] -eq 6 -and $counts[$owner] -eq 4 -and $counts[$type] -eq 3 -and !$counts[$legacy]) 'unexpected source identifier counts'
-$na=$plugins[$a]; $ni=$plugins[$i]
-$core=Member $na $type
-$decl=@($na.Members|Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq $type})
-Need ($decl.Count -eq 1 -and (Tok $decl[0]) -ceq "private readonly $type $owner = new $type ( ) ;") 'one readonly nonstatic owner'
-Need ((Tok $core) -ceq "private sealed class $type { private uint $raw ; internal uint AdvanceForPacket ( ) { unchecked { $raw ++ ; if ( $raw == 0u ) $raw ++ ; return $raw ; } } internal void Reset ( ) { $raw = 0u ; } }") 'only one private scalar, never a ref or collection'
+Need ($counts['admissionSequenceUses'] -eq 3 -and $counts[$raw] -eq 6 -and $counts[$owner] -eq 2 -and $counts[$type] -eq 4 -and !$counts[$legacy]) 'unexpected source identifier counts'
+$svc=$plugins[$a]; $na=$plugins[$b]; $ni=$plugins[$i]
+$state=Member $svc State
+$core=Member $svc $type
+$decl=@($state.Members|Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Type.ToString() -ceq $type})
+Need ($decl.Count -eq 1 -and (Tok $decl[0]) -ceq "internal readonly $type Sequence = new $type ( ) ;") 'one readonly nonstatic owner'
+Need ((Tok $core) -ceq "internal sealed class $type { private uint $raw ; internal uint AdvanceForPacket ( ) { unchecked { $raw ++ ; if ( $raw == 0u ) $raw ++ ; return $raw ; } } internal void Reset ( ) { $raw = 0u ; } }") 'only one private scalar, never a ref or collection'
 # Pin the pre-refactor token streams. Reverse just the allocation/reset calls in memory.
 $hashes=@{BuildIdentityPacket='DBA8B7C552BD54D3E617729A91231FC20390491AB9A2E00A8130B0C6C5732873'; ResetIdentityAnnouncements='E73A6BDFEA81E4F731512361F4AB5C289E4640A186D42B769E432FE0419CDD57'; EnsureIdentityAnnouncementNamespace='90C317491C27C1CDC1BC2890B8564C3C80F73339AA1816E8489B81B8D63E9301'; IsCompleteIdentityPacket='1AD8E8B7E6595B405D38995251221B4B821102819F65D342059CB4F412BD9C06'; HandleIdentityAnnouncement='5EF455637539BCF46D9C652A45973903C7884EE77C03085FB9151AE12649E184'}
+function Field($cls,$n){$v=@($cls.Members.Where({$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -ceq $n}));Need ($v.Count -eq 1) "field $n";$v[0]}
+Need ((Tok (Field $na identityAdmission)) -ceq 'private readonly IdentityAnnouncementAdmission . State identityAdmission = new IdentityAnnouncementAdmission . State ( ) ;') 'isolated admission owner'
+Need ((Tok (Member $na $owner)) -ceq "private IdentityAnnouncementAdmission . $type $owner { get { return identityAdmission . Sequence ; } }") 'getter-only sequence bridge'
+$access=Member $na IdentityAnnouncementAccess
+Need ((Tok (Field $access PacketMagic)) -ceq 'internal const uint PacketMagic = Magic ;' -and (Tok (Field $access IdentityMessage)) -ceq 'internal const byte IdentityMessage = MsgIdentity , MaxCharacter = MaxLobbyCharacterIdentity , Revision = ProtocolRevision ;' -and (Tok (Field $access Timeout)) -ceq 'internal const float Timeout = PeerTimeout ;') 'packet constant adapters'
+foreach($item in @(@('ReadId','return ReadParticipantId ( packet , offset ) ;'),@('Build','return owner . BuildIdentityPacket ( slot , character , participant ) ;'),@('Send','owner . SendTo ( packet , to ) ;'))){
+    Need ((Tok (Member $access $item[0]).Body) -ceq ('{ '+$item[1]+' }')) "access adapter $($item[0])"
+}
+foreach($item in @(@('Client','IsClient'),@('Peers','peers'))){
+    Need ((Tok (Member $access $item[0]).AccessorList) -ceq ('{ get { return owner . '+$item[1]+' ; } }')) "access property $($item[0])"
+}
+$body=Tok (Member $state Reset).Body
+$body=$body.Substring(2,$body.Length-4).Replace('Wire = wire','identityAnnouncementWire = WIRE').Replace('Cursors','identityAnnouncements').Replace('Retired','retiredIdentityBindings').Replace('Sequence . Reset',"$owner . Reset").Replace('Roster . Reset','identityRosterCore . Reset').Replace('announcements .','rosterAnnouncements .')
+$control=Tok (Member $svc EnsureNamespace).Body
+Need ($control -ceq '{ if ( wire == Guid . Empty ) return false ; if ( state . Wire != wire ) state . Reset ( wire , announcements ) ; return true ; }') 'namespace gate / consolidated reset'
 foreach($key in $hashes.Keys){
     $node=if($key -ceq 'BuildIdentityPacket'){Member $ni $key}else{Member $na $key}
     $flat=(Tok $node).Replace("IdentityWireBits . Write ( packet , 48 , $owner . AdvanceForPacket ( ) ) ;","$legacy ++ ; if ( $legacy == 0u ) $legacy ++ ; IdentityWireBits . Write ( packet , 48 , $legacy ) ;").Replace("$owner . Reset ( ) ;","$legacy = 0 ;")
+    if($key -ceq 'ResetIdentityAnnouncements'){
+        Need ($flat.Contains('identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ;')) 'explicit reset route'
+        $flat=$flat.Replace('identityAdmission . Reset ( System . Guid . Empty , rosterAnnouncements ) ;',$body.Replace('WIRE','Guid . Empty'))
+    }elseif($key -ceq 'EnsureIdentityAnnouncementNamespace'){
+        $flat=$flat.Replace('return IdentityAnnouncementAdmission . EnsureNamespace ( identityAdmission , wireSessionId , rosterAnnouncements ) ;',('if ( wireSessionId == Guid . Empty ) return false ; if ( identityAnnouncementWire == wireSessionId ) return true ; '+$body.Replace('WIRE','wireSessionId')+' return true ;'))
+    }elseif($key -ceq 'IsCompleteIdentityPacket'){
+        $impl=(Tok (Member $svc IsCompletePacket).Body).Replace(' Size',' IdentityAnnouncementSize').Replace('Access . PacketMagic','Magic').Replace('Access . IdentityMessage','MsgIdentity').Replace('EtgMultiplayerPlugin . MaxPeers','MaxPeers').Replace('Access . MaxCharacter','MaxLobbyCharacterIdentity').Replace('Access . Revision','ProtocolRevision').Replace('Access . ReadId','ReadParticipantId')
+        $flat=$flat.Replace('{ return IdentityAnnouncementAdmission . IsCompletePacket ( packet ) ; }',$impl)
+    }elseif($key -ceq 'HandleIdentityAnnouncement'){
+        $impl=(Tok (Member $svc Handle).Body).Replace('Accept ( live ,','AcceptIdentityAnnouncement (').Replace('live . Client','IsClient').Replace('live . Build','BuildIdentityPacket').Replace('Current ( live ,','IdentityAnnouncementCurrent (').Replace('live . Peers','peers').Replace('Access . Timeout','PeerTimeout').Replace('live . Send','SendTo')
+        $flat=$flat.Replace('{ IdentityAnnouncementAdmission . Handle ( new IdentityAnnouncementAccess ( this ) , packet , from ) ; }',$impl)
+    }
+    $flat=$flat.Replace("$owner . Reset ( ) ;","$legacy = 0 ;")
     $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($flat)))
     Need ($hash -ceq $hashes[$key]) "production guard/order/packet layout changed: $key"
 }
 $negative=0
-foreach($case in @(@('Other.cs',"$legacy = 1u;",'forbidden external/legacy access:'),@('Other.cs',"$raw++;",'forbidden external/legacy access:'),@($i,"F(ref $owner);",'forbidden owner write/ref/out/escape:'),@($a,"F(out $owner);",'forbidden owner write/ref/out/escape:'),@($a,"F($owner);",'forbidden owner write/ref/out/escape:'),@($i,"$raw = 1u;",'forbidden raw access:'))){
+foreach($case in @(@('Other.cs',"$legacy = 1u;",'forbidden external/legacy access:'),@('Other.cs',"$raw++;",'forbidden external/legacy access:'),@($i,"F(ref $owner);",'forbidden owner write/ref/out/escape:'),@($a,"F(out $owner);",'forbidden owner write/ref/out/escape:'),@($a,"F($owner);",'forbidden owner write/ref/out/escape:'),@($i,"$raw = 1u;",'forbidden raw access:'),@($b,'F(identityAdmission.Sequence);','forbidden admission sequence access:'),@($a,'F(live.State.Sequence);','forbidden admission sequence access:'),@('Other.cs','F(identityAdmission.Sequence);','forbidden admission state escape:'))){
     try{Scan $case[0] ('partial class EtgMultiplayerPlugin {void Bad(){'+$case[1]+'}}')}catch{if(!$_.Exception.Message.StartsWith($case[2])){throw};$negative++;continue}
     throw "negative control passed incorrectly: $($case[1])"
 }
@@ -84,11 +131,11 @@ public class EtgMultiplayerPlugin {
     const byte ProtocolRevision=18, MsgIdentity=10;
     class Vector3 { internal static Vector3 zero = new Vector3(); }
     class Peer { internal bool contentVerified; internal Guid participantId; internal uint originBinding; }
-    class Roster { public int calls; public void Reset(){calls++;} public void InvalidateReceivedRoster(){calls++;} }
-    readonly Roster identityRosterCore=new Roster(), rosterAnnouncements=new Roster();
-    readonly object[] identityAnnouncements=new object[4];
-    readonly uint[] retiredIdentityBindings=new uint[4];
-    Guid wireSessionId,identityAnnouncementWire,participantId=Guid.NewGuid();
+    internal class IdentityRosterCore { public int calls; public void Reset(){calls++;} }
+    internal class RosterAnnouncementLedgerCore { public int calls; public void InvalidateReceivedRoster(){calls++;} }
+    internal class IdentityAnnouncementCursor {}
+    readonly RosterAnnouncementLedgerCore rosterAnnouncements=new RosterAnnouncementLedgerCore();
+    Guid wireSessionId,participantId=Guid.NewGuid();
     bool IsClient, hosting=true,sessionStarted=true,throwBuild;
     byte mySlot; uint sessionEpoch=27, lastRosterRevision=30, rosterRevision=31, binding=42;
     Peer peer;
@@ -97,16 +144,19 @@ public class EtgMultiplayerPlugin {
     byte[] BuildPacket(byte tag,byte s,Vector3 v,byte ch){if(throwBuild)throw new InvalidOperationException("early");return new byte[]{0,0,0,0,tag,s,ch,0};}
 '@
 $size=@($na.Members|Where-Object {$_ -is [FieldDeclarationSyntax] -and $_.Declaration.Variables[0].Identifier.ValueText -ceq 'IdentityAnnouncementSize'})[0]
-foreach($n in @($size,$decl[0],$core,(Member $ni IdentityWireBits),(Member $ni BuildIdentityPacket),(Member $na ResetIdentityAnnouncements),(Member $na EnsureIdentityAnnouncementNamespace))){$cs+=[Environment]::NewLine+$n.ToString()}
+$cs += [Environment]::NewLine + 'internal static class IdentityAnnouncementAdmission {' + [Environment]::NewLine
+foreach($n in @((Field $svc Size),$state,$core,(Member $svc EnsureNamespace))){$cs += $n.ToString()+[Environment]::NewLine}
+$cs += '}'+[Environment]::NewLine
+foreach($n in @((Field $na identityAdmission),(Member $na identityAnnouncementWire),(Member $na identityAnnouncements),(Member $na retiredIdentityBindings),(Member $na $owner),(Member $na identityRosterCore),$size,(Member $ni IdentityWireBits),(Member $ni BuildIdentityPacket),(Member $na ResetIdentityAnnouncements),(Member $na EnsureIdentityAnnouncementNamespace))){$cs+=[Environment]::NewLine+$n.ToString()}
 $cs+=@'
 
-    static readonly FieldInfo seq=typeof(IdentityAnnouncementSequenceCore).GetField("lastIdentityAnnouncementSequence",BindingFlags.Instance|BindingFlags.NonPublic);
+    static readonly FieldInfo seq=typeof(IdentityAnnouncementAdmission.IdentityAnnouncementSequenceCore).GetField("lastIdentityAnnouncementSequence",BindingFlags.Instance|BindingFlags.NonPublic);
     uint Value(){return (uint)seq.GetValue(identityAnnouncementSequenceCore);}
     static int checks;
     static void Check(bool ok,string msg){if(!ok)throw new Exception(msg);checks++;}
     uint Build(int slot,Guid id){byte[] p=BuildIdentityPacket(slot,2,id);return p==null?0u:BitConverter.ToUInt32(p,48);}
     bool Dirty(){return identityAnnouncements[1]!=null && retiredIdentityBindings[1]!=0;}
-    void Mark(){identityAnnouncements[1]=new object(); retiredIdentityBindings[1]=99;}
+    void Mark(){identityAnnouncements[1]=new IdentityAnnouncementCursor(); retiredIdentityBindings[1]=99;}
     bool Clean(){return identityAnnouncements[1]==null && retiredIdentityBindings[1]==0;}
     public static int Verify(){
         var a=new EtgMultiplayerPlugin();var b=new EtgMultiplayerPlugin();

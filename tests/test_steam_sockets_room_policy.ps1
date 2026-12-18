@@ -39,7 +39,12 @@ function Get-PluginMembers([string]$file, [string[]]$names, [string]$type = 'Etg
 $hasDifficulty = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('private void PublishSteamDifficulty(')
 $hasDirectoryOwner = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('SteamRoomDirectoryVisibilityCore steamDirectoryVisibility')
 $hasRoomDisposition = (Get-ProductText 'EtgMultiplayerSteamBridge.cs').Contains('SteamRoomDispositionCore steamRoomDisposition')
-$hasTransportSlots = (Get-ProductText 'EtgMultiplayerSteamTransport.cs').Contains('SteamBackendTransportSlotsCore steamBackendTransportSlots')
+$transportRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'EtgMultiplayerSteamTransport.cs')).GetRoot()
+$legacy = @($transportRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'SteamP2PTransport' })
+if ($legacy.Count -ne 1) { throw "Expected one product SteamP2PTransport, found $($legacy.Count)" }
+$topLevelLegacy = $legacy[0].Parent -is [Microsoft.CodeAnalysis.CSharp.Syntax.NamespaceDeclarationSyntax]
+$transportHost = if ($topLevelLegacy) { 'HostContinuation' } else { 'SteamTransport' }
+$hasTransportSlots = (Get-ProductText "EtgMultiplayer$transportHost.cs").Contains('SteamBackendTransportSlotsCore steamBackendTransportSlots')
 $topLevelSlots = $hasTransportSlots -and (Get-ProductText 'EtgMultiplayerSteamBackendTransportSlotsCore.cs').Contains('internal sealed class SteamBackendTransportSlotsCore')
 $hasReadiness = $hasDifficulty -and (Get-ProductText 'EtgMultiplayerFoyerLobby.cs').Contains('LobbyReadinessCore lobbyReadiness')
 $late = Get-PluginMembers Mod 'LateUpdate'
@@ -48,7 +53,7 @@ $members = @(
     if ($hasRoomDisposition) { Get-PluginMembers SteamBridge 'steamRoomDisposition' }
     if ($hasReadiness) { Get-PluginMembers FoyerLobby 'lobbyReadiness' }
     if ($hasTransportSlots) {
-        Get-PluginMembers SteamTransport 'steamBackendTransportSlots'
+        Get-PluginMembers $transportHost 'steamBackendTransportSlots'
         # Only older revisions have the nested owner. Compile the full current unit below.
         if (!$topLevelSlots) {
             'private sealed class SteamBackendTransportSlotsCore {'
@@ -72,7 +77,7 @@ $members = @(
         'steamSocketsIncomingRefused','steamSocketsAttemptsStarted','steamSocketsRoomPolicy','steamError','steamLobbyId','steamLobby','BeginSteamHostLobby','HandleSteamLobbyCreated',
         'PublishSteamMetadata','WriteSteamMetadata','VerifySteamMetadataReadback','steamContentHash','steamHostId','steamOperation','steamOperationDeadline','steamPendingCreates',
         'steamMetadataPublished','steamCreateResults')
-    Get-PluginMembers SteamTransport @('steamSocketsTransport','steamTransport')
+    Get-PluginMembers $transportHost @('steamSocketsTransport','steamTransport')
     Get-PluginMembers SteamDirectory @('ValidateSteamRoomAuthority','ChangeSteamVisibility','SteamVisibilityChangeAvailable','SetSteamRoomJoinable','TrySetSteamRoomJoinable','PublishSteamDiscovery',
         'IsActualSteamMember','IsExpectedSteamMember','IsSteamControlPeer','steamRoomVisibility','steamRoomName','DiscoveryMod','steamRoomPublicationPending','steamRoomPublicationAt',
         'steamParticipantBindings','steamMembershipSnapshot','steamMembershipLobby','steamMembershipSession','steamMembershipOperation')
@@ -102,6 +107,15 @@ foreach ($name in 'ConnectionStateCore','SteamLobby','SteamRejoinRules','SteamPa
 }
 $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
 $roomFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamSocketsRoomPolicyTests.cs'))
+if ($topLevelLegacy) {
+    # Keep the unchanged, throwing legacy stand-in at the production type's namespace scope.
+    $fixtureRoot = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($roomFixture).GetRoot()
+    $stubs = @($fixtureRoot.DescendantNodes() | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and
+        $_.Identifier.ValueText -ceq 'SteamP2PTransport' -and $_.Parent.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' })
+    if ($stubs.Count -ne 1) { throw "Expected one nested legacy fixture, found $($stubs.Count)" }
+    $stub = $stubs[0]
+    $roomFixture = $roomFixture.Remove($stub.SpanStart, $stub.Span.Length).Insert($stub.Parent.SpanStart, $stub.ToString() + [Environment]::NewLine)
+}
 $ownerUnits = @(
     if ($topLevelSlots) { 'SteamBackendTransportSlotsCore' }
     if ($hasDirectoryOwner) { 'SteamRoomDirectoryVisibilityCore' }

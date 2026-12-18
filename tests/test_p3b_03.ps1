@@ -27,6 +27,9 @@ $caps = Slice $session '(?ms)^#if !ETGM_DIFFICULTY_OFFLINE_TEST\r?\n(?<body>.*?C
 $role = Slice $heartbeat '(?ms)^(?<body>        private bool IsClient\s*\{.*?^        \})'
 $link = Slice $heartbeat '(?m)^(?<body>        private LinkState link \{[^\r\n]*\})'
 $methods = @((Method $life 'RunCleanupStepIsolated'),(Method $life 'ClearClientLinkPresentation'),(Method $session 'ClearClientDisconnectExtras'),$role,$link) -join [Environment]::NewLine
+# Project only the authority owner and role aliases, not the unrelated identity admission adapter.
+$authorityAccess = Unit 'Session/EtgMultiplayerSessionAuthorityAccess.cs'
+$methods += [Environment]::NewLine + (Slice $authorityAccess '(?ms)^(?<body>        private readonly SessionAuthorityCore sessionAuthority = new SessionAuthorityCore\(\);.*?^        private uint sessionEpoch \{[^\r\n]*\})')
 $fixture = @'
 using System;
 using System.Collections.Generic;
@@ -142,7 +145,7 @@ namespace EtgMultiplayer
     }
 }
 '@
-$imports = @('Runtime/EtgPluginContext.cs','Runtime/EtgDomainRoutes.cs','Session/EtgMultiplayerConnectionStateCore.cs','Session/EtgMultiplayerSessionAuthorityCore.cs','Session/EtgMultiplayerSessionAuthorityAccess.cs') | ForEach-Object { Join-Path $src $_ }
+$imports = @('Runtime/EtgPluginContext.cs','Runtime/EtgDomainRoutes.cs','Session/EtgMultiplayerConnectionStateCore.cs','Session/EtgMultiplayerSessionAuthorityCore.cs') | ForEach-Object { Join-Path $src $_ }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('etgm-p3b03-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $dir

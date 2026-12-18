@@ -7,20 +7,23 @@ Add-Type -Path "$PSHOME/Microsoft.CodeAnalysis.CSharp.dll"
 $opt=[CSharpParseOptions]::Default.WithLanguageVersion([LanguageVersion]::CSharp5)
 $src=(Resolve-Path "$PSScriptRoot/../src").Path
 $coreFile='EtgMultiplayerSteamBackendTransportSlotsCore.cs'
-$transport='EtgMultiplayerSteamTransport.cs'
+$transport='EtgMultiplayerHostContinuation.cs'
+$legacyFile='EtgMultiplayerSteamTransport.cs'
+# The original continuation still has two external reads in the new host file.
+$transportMembers='steamTransport','steamSocketsTransport','InstallSteamTransport','SelectedSteamTransportInstance','SteamIdOfPeer','ForgetSteamPeerRecord'
 $bridge='EtgMultiplayerSteamBridge.cs'
 $slotNames='steamTransport','steamSocketsTransport'
 $nodes=@{}; $readers=@{}; $writes=@(); $script:raw=0
 function Scan([string]$code,[string]$path) {
     $tree=[CSharpSyntaxTree]::ParseText($code,$opt,$path)
-    if($code -cnotmatch 'steamTransport|steamSocketsTransport|SteamBackendTransportSlotsCore|steamBackendTransportSlots|\\[uU]'){return}
+    $file=[IO.Path]::GetFileName($path)
+    if($file -cne $legacyFile -and $code -cnotmatch 'steamTransport|steamSocketsTransport|SteamBackendTransportSlotsCore|steamBackendTransportSlots|\\[uU]'){return}
     $root=$tree.GetRoot()
     foreach($tr in $root.DescendantTrivia()){
         if($tr.RawKind -eq [int][SyntaxKind]::DisabledTextTrivia -and $tr.ToString() -cmatch 'steamTransport|steamSocketsTransport|steamBackendTransportSlots|\\[uU]'){throw "disabled slot code $path"}
     }
-    $file=[IO.Path]::GetFileName($path)
     $core=$null
-    if($file -cin @($coreFile,$transport,$bridge)){
+    if($file -cin @($coreFile,$transport,$bridge,$legacyFile)){
         $plugin=$root.Members[0].Members[0];$nodes[$file]=$plugin
         if($file -ceq $coreFile){
             if($root.Members.Count -ne 1 -or $root.Members[0] -isnot [NamespaceDeclarationSyntax] -or $root.Members[0].Name.ToString() -cne 'EtgMultiplayer' -or $root.Members[0].Members.Count -ne 1){throw 'expected sole namespace-level Core'}
@@ -28,26 +31,36 @@ function Scan([string]$code,[string]$path) {
         }
     }
     foreach($token in $root.DescendantTokens()){
+        if($token.ValueText -cnotin $slotNames -and $token.ValueText -cnotin 'steamBackendTransportSlots','SteamBackendTransportSlotsCore'){continue}
+        $inTransport=$false
+        if($file -ceq $transport){
+            foreach($member in $token.Parent.AncestorsAndSelf()){
+                if($member.Parent -isnot [ClassDeclarationSyntax] -or !$member.Parent.Span.Equals($plugin.Span)){continue}
+                $inTransport=if($member -is [FieldDeclarationSyntax]){
+                    $member.Declaration.Variables.Identifier.ValueText -ccontains 'steamBackendTransportSlots'
+                }else{$member.Identifier.ValueText -cin $transportMembers}
+                break
+            }
+        }
         if($token.ValueText -ceq 'SteamBackendTransportSlotsCore'){
             $n=$token.Parent
             if($n -is [ClassDeclarationSyntax] -and $null -ne $core -and $n.Span.Equals($core.Span)){continue}
             $field=@($n.Ancestors() | Where-Object {$_ -is [FieldDeclarationSyntax]})
-            if($file -cne $transport -or $field.Count -ne 1 -or $field[0].Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
+            if(!$inTransport -or $field.Count -ne 1 -or $field[0].Parent.Identifier.ValueText -cne 'EtgMultiplayerPlugin' -or
                 ($field[0].DescendantTokens().Text -join '') -cne 'privatereadonlySteamBackendTransportSlotsCoresteamBackendTransportSlots=newSteamBackendTransportSlotsCore();'){
                 throw "unexpected Core alias/construction: $path"
             }
             continue
         }
-        if($token.ValueText -cnotin $slotNames -and $token.ValueText -cne 'steamBackendTransportSlots'){continue}
-        if($token.ValueText -ceq 'steamBackendTransportSlots' -and $file -cnotin @($transport,$bridge)){throw "outside owner access: $path"}
+        if($token.ValueText -ceq 'steamBackendTransportSlots' -and !$inTransport -and $file -cne $bridge){throw "outside owner access: $path"}
         $n=$token.Parent
         $inCore=$null -ne $core -and $core.Span.Contains($token.Span)
         if($n -is [VariableDeclaratorSyntax]){
-            if(!$inCore -and !($file -ceq $transport -and $token.ValueText -ceq 'steamBackendTransportSlots')){throw "external slot declaration $path $n"}
+            if(!$inCore -and !($inTransport -and $token.ValueText -ceq 'steamBackendTransportSlots')){throw "external slot declaration $path $n"}
             continue
         }
         if($n -is [PropertyDeclarationSyntax]){
-            if($file -cne $transport -or $n.AccessorList.Accessors.Count -ne 1 -or $n.AccessorList.Accessors[0].Keyword.ValueText -cne 'get'){throw "writable facade $path"}
+            if(!$inTransport -or $n.AccessorList.Accessors.Count -ne 1 -or $n.AccessorList.Accessors[0].Keyword.ValueText -cne 'get'){throw "writable facade $path"}
             continue
         }
         if($n -isnot [IdentifierNameSyntax]){throw "unexpected slot use $path $n"}
@@ -61,7 +74,7 @@ function Scan([string]$code,[string]$path) {
         $ref=$p -is [ArgumentSyntax] -and $p.RefKindKeyword.ValueText -cin 'ref','out','in'
         if($ref -or ($write -and !$inCore)){throw "external write/ref: $path $p"}
         if($write){$script:raw++}
-        if($file -cnotin @($transport,$bridge,$coreFile)){$readers[$path]=1+$readers[$path]}
+        if(!$inTransport -and $file -cnotin @($bridge,$coreFile)){$readers[$path]=1+$readers[$path]}
     }
 }
 $files=@(Get-ChildItem $src -Recurse -File -Filter '*.cs')
@@ -76,7 +89,8 @@ $expectedReaders=@{'Gameplay/ItemsAndOther/Coop/EtgMultiplayerHostContinuation.c
 if($readers.Count -ne $expectedReaders.Count){throw 'outside reader set changed'}
 foreach($key in $readers.Keys){if($readers[$key] -ne $expectedReaders[$key.Replace('\','/')]){throw "outside reader count changed: $key"}}
 function M($node,$name){$m=@($node.Members | Where-Object {$_.Identifier.ValueText -ceq $name});if($m.Count -ne 1){throw "missing $name"};$m[0]}
-$core=$nodes[$coreFile];$plug=$nodes[$transport];$b=$nodes[$bridge]
+$core=$nodes[$coreFile];$plug=$nodes[$transport];$b=$nodes[$bridge];$legacy=$nodes[$legacyFile]
+if($legacy -isnot [ClassDeclarationSyntax] -or $legacy.Identifier.ValueText -cne 'SteamP2PTransport' -or $legacy.Modifiers.ToString() -cne 'internal sealed' -or $legacy.Parent -isnot [NamespaceDeclarationSyntax] -or $legacy.Parent.Name.ToString() -cne 'EtgMultiplayer'){throw 'legacy transport owner'}
 $fields=@($core.Members | Where-Object {$_ -is [FieldDeclarationSyntax]})
 if($core.Identifier.ValueText -cne 'SteamBackendTransportSlotsCore' -or $core.Modifiers.ToString() -cne 'internal sealed' -or $fields.Count -ne 2 -or $core.Members.Count -ne 8 -or $raw -ne 4){throw 'core shape/writes'}
 foreach($f in $fields){if($f.Modifiers.ToString() -cne 'private' -or $null -ne $f.Declaration.Variables[0].Initializer){throw 'not private, per-instance, null-default'}}
@@ -95,6 +109,7 @@ using System;
 namespace EtgMultiplayer {
     internal interface ITransport {}
     internal class EgmNetExports {}
+    internal sealed class SteamP2PTransport:ITransport {public static int made; public Action disposal; public SteamP2PTransport(){made++;} public void Dispose(){disposal();}}
     internal class SteamSocketsTransport:ITransport {public static int made; public Action disposal; public int MaxDatagramBytes=500; public SteamSocketsTransport(EgmNetExports e,ulong t,Func<double> c){if(e==null||t!=17||c()<0)throw new Exception("ctor");made++;}public void Dispose(){disposal();}}
     internal class SteamRoomDispositionCore {public string value="";public void Clear(){value+="clear;";}public void RecordError(string m){value+="error:"+m+";";}}
     public partial class EtgMultiplayerPlugin {
@@ -110,7 +125,6 @@ namespace EtgMultiplayer {
     private string TransportName(TransportKind k){return k.ToString();}
     private void LogBoth(string s){}
     private System.Diagnostics.Stopwatch profileClock=new System.Diagnostics.Stopwatch();
-    internal class SteamP2PTransport:ITransport {public static int made; public Action disposal; public SteamP2PTransport(){made++;} public void Dispose(){disposal();}}
     private class SteamSocketsNative {public EgmNetExports Exports=new EgmNetExports(); public Action close; public int CloseContext(ulong t){close();return 0;} public void Dispose(){} public static string DescribeResult(int i){return "";}}
     private SteamSocketsNative steamSocketsNative=new SteamSocketsNative(); private ulong steamSocketsContextToken=17;
     private class Bridge {public bool steamSocketsFaulted;public string steamSocketsProbeSummary;} private Bridge steamBridgeState=new Bridge();

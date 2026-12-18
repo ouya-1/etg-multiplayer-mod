@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : CannonbalrogSmokeTransport.IHost, CannonbalrogSmokeCaptureService.IHost, CannonbalrogSmokeHostFlow.IHost
     {
         private const string CannonbalrogEyeGuid = "5e0af7f7d9de4755a68d2fd3bbc15df4";
 
@@ -77,6 +77,152 @@ namespace EtgMultiplayer
                 if (owner != null) plugin.SampleBeholsterCharge(id, owner, true);
             }
             catch (Exception e) { plugin.ChargeObservationFailed(e); }
+        }
+
+        // W16-02: native smoke ports and per-instance storage.
+        // CacheCensus enumerates this exact nested holder and its real dictionary.
+        private sealed class CannonbalrogSmokeTransportState
+        {
+            internal readonly System.Collections.Generic.Dictionary<ushort, CannonbalrogSmokeTransport.CannonbalrogSmokeStream> cannonbalrogSmokeStreams =
+                new System.Collections.Generic.Dictionary<ushort, CannonbalrogSmokeTransport.CannonbalrogSmokeStream>();
+            internal readonly CannonbalrogSmokeTransport Receiver;
+            internal CannonbalrogSmokeTransportState()
+            {
+                Receiver = new CannonbalrogSmokeTransport(cannonbalrogSmokeStreams);
+            }
+        }
+
+        private readonly CannonbalrogSmokeTransportState cannonbalrogSmokeTransportState = new CannonbalrogSmokeTransportState();
+        private CannonbalrogSmokeTransport cannonbalrogSmokeTransport { get { return cannonbalrogSmokeTransportState.Receiver; } }
+
+        bool CannonbalrogSmokeTransport.IHost.IsClient { get { return IsClient; } }
+        bool CannonbalrogSmokeTransport.IHost.SessionStarted { get { return sessionStarted; } }
+        int CannonbalrogSmokeTransport.IHost.MyFloor { get { return myFloor; } }
+        bool CannonbalrogSmokeTransport.IHost.CanCreateEnemyDummies() { return CanCreateEnemyDummies(); }
+        bool CannonbalrogSmokeTransport.IHost.IsEnemyTombstoned(ushort id) { return IsEnemyTombstoned(id); }
+        AIActor CannonbalrogSmokeTransport.IHost.ResolveTemplate() { return ResolveEnemyResourcePrefab(CannonbalrogSmokeResources.Guid) as AIActor; }
+        void CannonbalrogSmokeTransport.IHost.LogBoth(string message) { LogBoth(message); }
+
+        bool CannonbalrogSmokeTransport.IHost.TryGetReplica(ushort id, out CannonbalrogSmokeTransport.Replica replica)
+        {
+            EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            replica = state == null ? new CannonbalrogSmokeTransport.Replica()
+                : new CannonbalrogSmokeTransport.Replica(state.actor, state.floor, state.net);
+            return found;
+        }
+
+        private void HandleCannonbalrogSmoke(byte[] data) { cannonbalrogSmokeTransport.HandleCannonbalrogSmoke(this, ProtocolRevision, data); }
+        private void TickCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.TickCannonbalrogSmokeStreams(this); }
+        private void ClearCannonbalrogSmokeStreams() { cannonbalrogSmokeTransport.ClearCannonbalrogSmokeStreams(); }
+
+        private bool CanCaptureCannonbalrogSmoke()
+        {
+            return !IsClient && hosting && sessionStarted && CanCreateEnemyDummies();
+        }
+
+        private CannonbalrogSmokeCaptureService SmokeCaptureService { get { return cannonbalrogSmokeHostState.Capture; } }
+        private void TickCannonbalrogSmokeCaptures() { SmokeCaptureService.TickCannonbalrogSmokeCaptures(this); }
+        private void ClearCannonbalrogSmokeCaptures() { SmokeCaptureService.ClearCannonbalrogSmokeCaptures(this); }
+
+        bool CannonbalrogSmokeCaptureService.IHost.CanCapture() { return CanCaptureCannonbalrogSmoke(); }
+        bool CannonbalrogSmokeCaptureService.IHost.HasLiveBosses { get { return HasLiveBosses; } }
+        int CannonbalrogSmokeCaptureService.IHost.Floor { get { return hostFloorCounter; } }
+        bool CannonbalrogSmokeCaptureService.IHost.IsTombstoned(int id) { return IsEnemyTombstoned(id); }
+        Coroutine CannonbalrogSmokeCaptureService.IHost.Start(System.Collections.IEnumerator routine) { return StartCoroutine(routine); }
+        void CannonbalrogSmokeCaptureService.IHost.Stop(Coroutine routine) { StopCoroutine(routine); }
+        void CannonbalrogSmokeCaptureService.IHost.Log(string message) { LogBoth(message); }
+        private static CannonbalrogSmokeCaptureService.Owner SmokeCaptureOwner(EnemyState state)
+        {
+            return state == null ? new CannonbalrogSmokeCaptureService.Owner()
+                : new CannonbalrogSmokeCaptureService.Owner(state.floor, state.actor);
+        }
+        bool CannonbalrogSmokeCaptureService.IHost.TryGetOwner(int id, out CannonbalrogSmokeCaptureService.Owner owner)
+        {
+            EnemyState state;
+            bool found = enemyStates.TryGetValue(id, out state);
+            owner = SmokeCaptureOwner(state);
+            return found;
+        }
+        void CannonbalrogSmokeCaptureService.IHost.SampleOwners(CannonbalrogSmokeCaptureService service)
+        {
+            foreach (var pair in enemyStates) service.SampleOwner(this, pair.Key, SmokeCaptureOwner(pair.Value));
+        }
+
+        internal sealed class CannonbalrogSmokeHostState
+        {
+            // Keep the live map visible to the one-level CacheCensus holder walk.
+            private readonly System.Collections.Generic.Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture> cannonbalrogSmokeCaptures =
+                new System.Collections.Generic.Dictionary<int, CannonbalrogSmokeCaptureService.CannonbalrogSmokeCapture>();
+            internal readonly CannonbalrogSmokeCaptureService Capture;
+            internal CannonbalrogSmokeHostState()
+            {
+                Capture = new CannonbalrogSmokeCaptureService(cannonbalrogSmokeCaptures);
+            }
+            public readonly CannonbalrogSmokeSender cannonbalrogSmokeSender = new CannonbalrogSmokeSender();
+            public readonly System.Collections.Generic.List<PeerHandle> cannonbalrogSmokePeers = new System.Collections.Generic.List<PeerHandle>();
+            public object cannonbalrogSmokeWorld;
+            public Guid cannonbalrogSmokeSession;
+            public uint cannonbalrogSmokeEpoch, cannonbalrogSmokePumpFrame;
+            public int cannonbalrogSmokeFloor, cannonbalrogSmokeHostErrors;
+            public bool cannonbalrogSmokeHostBound, cannonbalrogSmokePumped;
+            public float cannonbalrogSmokeHostClock;
+            public float cannonbalrogSmokeHostDiagAt;
+            public Func<PeerHandle, byte[], SendResult> cannonbalrogSmokeSend;
+        }
+
+        private readonly CannonbalrogSmokeHostState cannonbalrogSmokeHostState = new CannonbalrogSmokeHostState();
+
+        object CannonbalrogSmokeHostFlow.IHost.CaptureWorld()
+        {
+            var gm = GameManager.Instance;
+            return CanCaptureCannonbalrogSmoke() && gm != null && !gm.IsLoadingLevel && gm.Dungeon != null ? gm.Dungeon : null;
+        }
+        float CannonbalrogSmokeHostFlow.IHost.Now { get { return Time.unscaledTime; } }
+        uint CannonbalrogSmokeHostFlow.IHost.FrameId { get { return workGovernor.FrameId; } }
+        uint CannonbalrogSmokeHostFlow.IHost.Epoch { get { return sessionEpoch; } }
+        Guid CannonbalrogSmokeHostFlow.IHost.Session { get { return wireSessionId; } }
+        int CannonbalrogSmokeHostFlow.IHost.Floor { get { return hostFloorCounter; } }
+        byte CannonbalrogSmokeHostFlow.IHost.Revision { get { return ProtocolRevision; } }
+        void CannonbalrogSmokeHostFlow.IHost.ClearCaptures() { ClearCannonbalrogSmokeCaptures(); }
+        void CannonbalrogSmokeHostFlow.IHost.CollectPeers(System.Collections.Generic.List<PeerHandle> result)
+        {
+            foreach (var pair in peers)
+                if (pair.Value.assignedSlot > 0 && pair.Value.assignedSlot <= CannonbalrogSmokeSender.MaxPeers
+                    && pair.Value.lastRx < PeerTimeout)
+                    result.Add(pair.Key);
+        }
+        void CannonbalrogSmokeHostFlow.IHost.Enter() { workGovernor.Enter(FrameWorkGovernor.PhaseMesh, (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }
+        void CannonbalrogSmokeHostFlow.IHost.Exit() { workGovernor.Exit((System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }
+        bool CannonbalrogSmokeHostFlow.IHost.Reserve(out double estimate, out double start) { return ReserveCannonbalrogSmokeWork(out estimate, out start); }
+        void CannonbalrogSmokeHostFlow.IHost.Settle(double estimate, double start) { SettleCannonbalrogSmokeWork(estimate, start); }
+        SendResult CannonbalrogSmokeHostFlow.IHost.Send(PeerHandle peer, byte[] packet) { return SendCannonbalrogSmokePacket(peer, packet); }
+        void CannonbalrogSmokeHostFlow.IHost.Log(string text) { LogBoth(text); }
+
+        private void TickCannonbalrogSmokeSender() { CannonbalrogSmokeHostFlow.Tick(this, cannonbalrogSmokeHostState); }
+        private void ClearCannonbalrogSmokeSender() { CannonbalrogSmokeHostFlow.Clear(cannonbalrogSmokeHostState); }
+        private void LogCannonbalrogSmokeHost(float now) { CannonbalrogSmokeHostFlow.Log(this, cannonbalrogSmokeHostState, now); }
+        private bool ReserveCannonbalrogSmokeWork(out double estimate, out double start)
+        {
+            start = (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            estimate = workGovernor.WorkEstimateMs(FrameWorkGovernor.WorkClassBulk);
+            if (workGovernor.TryReserveWork(FrameWorkGovernor.WorkClassBulk, estimate, start)) return true;
+            workGovernor.NoteWorkDeferred(FrameWorkGovernor.WorkClassBulk);
+            return false;
+        }
+
+        private void SettleCannonbalrogSmokeWork(double estimate, double start)
+        {
+            workGovernor.SettleWork(FrameWorkGovernor.WorkClassBulk, estimate,
+                (System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency) - start);
+        }
+
+        private SendResult SendCannonbalrogSmokePacket(PeerHandle peer, byte[] packet)
+        {
+            double estimate, start;
+            if (!ReserveCannonbalrogSmokeWork(out estimate, out start)) return SendResult.WouldBlock;
+            try { return TrySendWorldPacketToPeer(packet, peer); }
+            finally { SettleCannonbalrogSmokeWork(estimate, start); }
         }
     }
 }

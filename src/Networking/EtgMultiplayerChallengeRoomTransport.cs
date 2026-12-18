@@ -23,6 +23,9 @@ namespace EtgMultiplayer
     }
 
     public partial class EtgMultiplayerPlugin
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
+        : SendCoalesceFlow.IPort
+#endif
     {
         private readonly ChallengeRoomEventSequenceCore challengeRoomEventSequence = new ChallengeRoomEventSequenceCore();
         private readonly Dictionary<int, uint> challengeWaveSequences = new Dictionary<int, uint>();
@@ -257,5 +260,115 @@ namespace EtgMultiplayer
         {
             return ChallengeGroupFor(__instance) == null;
         }
+
+#if !ETGM_DIFFICULTY_OFFLINE_TEST
+        private readonly SendCoalesceFlow.State sendFlow = new SendCoalesceFlow.State(MaxPeers);
+
+        // Existing diagnostics and session cleanup refer to these private names.
+        private long sendAttempts { get { return sendFlow.sendAttempts; } }
+        private long sendErrors { get { return sendFlow.sendErrors; } }
+        private long sendNotConnected { get { return sendFlow.sendNotConnected; } }
+        private long sendWouldBlock { get { return sendFlow.sendWouldBlock; } }
+        private long sendDropped { get { return sendFlow.sendDropped; } }
+        private long sendNotAttempted { get { return sendFlow.sendNotAttempted; } }
+        private long sendInvalidPackets { get { return sendFlow.sendInvalidPackets; } }
+        private long sendUnknownOpcodes { get { return sendFlow.sendUnknownOpcodes; } }
+        private long packetsOutDroppedNoTransport { get { return sendFlow.packetsOutDroppedNoTransport; } }
+        private long sendBulkPaused { get { return sendFlow.sendBulkPaused; } }
+        private long broadcastPeerSends { get { return sendFlow.broadcastPeerSends; } }
+        private long broadcastPeerSkips { get { return sendFlow.broadcastPeerSkips; } }
+        private long untoleratedDrops { get { return sendFlow.untoleratedDrops; } }
+        private long untoleratedDropEscalations { get { return sendFlow.untoleratedDropEscalations; } }
+        private StateFrameCoalescer stateCoalescer { get { return sendFlow.stateCoalescer; } }
+        private Dictionary<PeerHandle, Peer> pendingTransportRecovery { get { return sendFlow.pendingTransportRecovery; } }
+
+        SendCoalesceFlow.State SendCoalesceFlow.IPort.SendState { get { return sendFlow; } }
+        bool SendCoalesceFlow.IPort.LeftNatively { get { return localSessionLeftNatively; } }
+        bool SendCoalesceFlow.IPort.Ready { get { return TransportReady; } }
+        bool SendCoalesceFlow.IPort.HasTransport { get { return activeTransport != null; } }
+        bool SendCoalesceFlow.IPort.IsClient { get { return IsClient; } }
+        bool SendCoalesceFlow.IPort.HasManualPeer { get { return HasManualPeer; } }
+        PeerHandle SendCoalesceFlow.IPort.ManualPeer { get { return manualPeer; } }
+        int SendCoalesceFlow.IPort.PeerCount { get { return peers.Count; } }
+        float SendCoalesceFlow.IPort.PeerTimeout { get { return PeerTimeout; } }
+        Dictionary<PeerHandle, Peer>.Enumerator SendCoalesceFlow.IPort.GetPeers() { return peers.GetEnumerator(); }
+        bool SendCoalesceFlow.IPort.TryGetPeer(PeerHandle handle, out Peer peer) { return peers.TryGetValue(handle, out peer); }
+        bool SendCoalesceFlow.IPort.PeerSendable(PeerHandle handle) { return PeerSendable(handle); }
+        IReadySendBatch SendCoalesceFlow.IPort.Batch { get { return activeTransport as IReadySendBatch; } }
+        bool SendCoalesceFlow.IPort.IsCongested(PeerHandle handle)
+        {
+            IPeerCongestionProbe probe = activeTransport as IPeerCongestionProbe;
+            return probe != null && probe.IsPeerCongested(handle);
+        }
+        SendResult SendCoalesceFlow.IPort.Send(PeerHandle handle, TransportSendPolicy policy, byte[] buffer, int offset, int count)
+        { return activeTransport.TrySend(handle, policy, buffer, offset, count); }
+        void SendCoalesceFlow.IPort.StampOfferIfNeeded(byte[] packet)
+        { if (packet[4] == MsgHello || packet[4] == MsgSlotAssign) StampSessionOffer(packet); }
+        byte SendCoalesceFlow.IPort.InnerType(byte[] packet) { return InnerTypeOf(packet); }
+        bool SendCoalesceFlow.IPort.IsEnemySnapshot(byte opcode) { return opcode == MsgEnemySnap; }
+        ushort SendCoalesceFlow.IPort.Floor { get { return (ushort)(IsClient ? myFloor : hostFloorCounter); } }
+        uint SendCoalesceFlow.IPort.Epoch { get { return sessionEpoch; } }
+        Guid SendCoalesceFlow.IPort.SessionId { get { return wireSessionId; } }
+        uint SendCoalesceFlow.IPort.OriginBinding() { return LocalOriginBinding(); }
+        byte[] SendCoalesceFlow.IPort.WrapWorld(byte[] inner) { return WrapWorldPacket(inner); }
+        void SendCoalesceFlow.IPort.EnsureCallbacks() { EnsureCoalesceDelegates(); }
+        void SendCoalesceFlow.IPort.CountLeaveBlock() { nativeLeaveSendsBlocked++; }
+        void SendCoalesceFlow.IPort.CountPacketOut() { packetsOut++; }
+        void SendCoalesceFlow.IPort.TraceSend(Peer peer, byte opcode, byte channel)
+        { NotePeerTrace(peer, opcode, channel, true); }
+        void SendCoalesceFlow.IPort.ProfileSend(int count) { ProfileSend(count); }
+        void SendCoalesceFlow.IPort.RecordStateBackpressure() { enemyReplicaAdmission.RecordStateBackpressure(Time.unscaledTime); }
+        void SendCoalesceFlow.IPort.Log(string message) { LogBoth(message); }
+
+        void SendCoalesceFlow.IPort.RetireTransportPeer(PeerHandle handle)
+        {
+            RemovePeerAndRetire(handle);
+            DropDeferredPacketsFrom(handle);
+            if (activeTransport != null) activeTransport.Close(handle, DisconnectReason.ProtocolError);
+        }
+        void SendCoalesceFlow.IPort.RecoverClient(PeerHandle handle, Peer old)
+        {
+            DiscardConnectionWork(old);
+            if (activeTransportKind == TransportKind.Udp)
+                SetManualPeer(udpTransport.HandleFor(handle.endpoint));
+            if (steamLobby != null) steamLobby.NoteSessionFailure("reliable-overflow");
+            connectionState.SetSinceLastRx(PeerTimeout);
+            connectionState.SetLinkWithError(LinkState.Connecting, "");
+        }
+        void SendCoalesceFlow.IPort.HoldOrDropHostSeat(PeerHandle handle, Peer old)
+        { if (!TryHoldLobbySeat(handle, old)) DropConnection(handle, old, "reliable-overflow"); }
+
+        private SendResult SendTo(byte[] pkt, PeerHandle to) { return TrySendTo(pkt, to); }
+        private SendResult TrySendTo(byte[] pkt, PeerHandle to) { return SendCoalesceFlow.TrySendTo(this, pkt, to); }
+        private SendResult? RejectSendTo(byte[] pkt, PeerHandle to, out TransportSendPolicy policy)
+        { return SendCoalesceFlow.RejectSendTo(this, pkt, to, out policy); }
+        private SendResult CompleteSendTo(byte[] pkt, PeerHandle to, TransportSendPolicy policy, SendResult result)
+        { return SendCoalesceFlow.CompleteSendTo(this, pkt, to, policy, result); }
+        private TransportSendPolicy TransportPolicyFor(byte[] pkt) { return SendCoalesceFlow.TransportPolicyFor(this, pkt); }
+        private ChannelId ChannelIdOf(byte[] pkt) { return SendCoalesceFlow.ChannelIdOf(this, pkt); }
+        private void NoteUntoleratedDrop(Peer peer, byte opcode, string where)
+        { SendCoalesceFlow.NoteUntoleratedDrop(this, peer, opcode, where); }
+        private void ProcessTransportRecovery() { SendCoalesceFlow.ProcessTransportRecovery(this); }
+        private void BroadcastPacket(byte[] pkt) { SendCoalesceFlow.BroadcastPacket(this, pkt); }
+        private void SubmitReadySends(IReadySendBatch batch, SteamSocketSend[] sends, int count, bool continueSkipped)
+        { SendCoalesceFlow.SubmitReadySends(this, batch, sends, count, continueSkipped); }
+
+        private bool TryCoalesceWorldBroadcast(byte[] inner) { return SendCoalesceFlow.TryCoalesceWorldBroadcast(this, inner); }
+        private bool TryCoalesceWorldSend(byte[] inner, PeerHandle target) { return SendCoalesceFlow.TryCoalesceWorldSend(this, inner, target); }
+        private void FlushStateCoalescer() { SendCoalesceFlow.FlushStateCoalescer(this); }
+        private void EnsureCoalesceDelegates()
+        {
+            if (sendFlow.cachedCoalesceSingleSend == null)
+                sendFlow.cachedCoalesceSingleSend = SendCoalescedSliceTo;
+            if (sendFlow.cachedCoalesceBatchComplete == null)
+                sendFlow.cachedCoalesceBatchComplete = CompleteCoalescedBatchItem;
+        }
+        private SendResult SendCoalescedSliceTo(PeerHandle to, TransportSendPolicy policy, byte[] buffer, int offset, int count)
+        { return SendCoalesceFlow.SendCoalescedSliceTo(this, to, policy, buffer, offset, count); }
+        private void CompleteCoalescedBatchItem(PeerHandle to, TransportSendPolicy policy, byte[] buffer, int count, SendResult result)
+        { SendCoalesceFlow.CompleteCoalescedBatchItem(this, to, policy, buffer, count, result); }
+        private SendResult CompleteCoalescedSliceSend(byte[] pkt, int offset, int count, PeerHandle to, TransportSendPolicy policy, SendResult result)
+        { return SendCoalesceFlow.CompleteCoalescedSliceSend(this, pkt, offset, count, to, policy, result); }
+#endif
     }
 }
