@@ -128,7 +128,7 @@ function Gate($method, $names) {
 $code = @(
     'using System.Runtime.InteropServices; using System.Text; using System.Net;'
     $probe
-    foreach ($unit in 'ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire','SampleHistory','EnemyChildAnimWire','LobbyPanelInputSessionCore') {
+    foreach ($unit in 'ReplicaRootPlayback','EnemyChildPlayback','EnemySnapWire','EnemyGunPoseWire','ProjectileWire','SampleHistory','EnemyChildAnimWire','LobbyPanelInputSessionCore','MeduziMuzzle') {
         (Parse-Unit $unit).Members | ForEach-Object ToString
     }
     'namespace EtgMultiplayer {'

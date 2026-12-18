@@ -380,6 +380,50 @@ public static class Stage15FrameTrace
             string.Join(" ", Gameplay.Select(name => name + ":dt")));
     }
 
+    // Expand one precise adapter slot, never a same-name call somewhere else.
+    // Keep the direct historical form as a positive sample even after integration.
+    static BlockSyntax ProjectEnemySlot(BlockSyntax body, ClassDeclarationSyntax owner)
+    {
+        var calls = body.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(c =>
+            InvocationName(c) == "TickEnemy" || InvocationName(c) == "TickEnemySync").ToArray();
+        Require(calls.Length == 1, "Enemy bridge: expected one tick");
+        var statement = calls[0].Parent as ExpressionStatementSyntax;
+        int i = statement == null ? -1 : body.Statements.IndexOf(statement);
+        Require(i > 0 && i + 1 < body.Statements.Count &&
+            Tokens(body.Statements[i-1]) == "ghostMark=ProfileGhostBegin();" &&
+            Tokens(body.Statements[i+1]) == "ProfileGhostPart(GhostProfileEnemies,ghostMark);",
+            "Enemy bridge: expected one tick inside its profiler pair");
+        if (Tokens(statement) == "TickEnemySync(dt);") return body;
+        Require(Tokens(statement) == "domainRoutes.TickEnemy(dt);",
+            "Enemy bridge: expected exact receiver and dt");
+        var fields = owner.Members.OfType<FieldDeclarationSyntax>().Where(f =>
+            f.Declaration.Variables.Any(v => v.Identifier.ValueText == "domainRoutes")).ToArray();
+        Require(fields.Length == 1 && Tokens(fields[0]) == "privateEtgDomainRouteBindingdomainRoutes;" &&
+            !body.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v => v.Identifier.ValueText == "domainRoutes"),
+            "Enemy bridge: expected private per-instance route binding");
+        return body.ReplaceNode(statement,SyntaxFactory.ParseStatement("TickEnemySync(dt);"));
+    }
+
+    static void EnemyBridgeSamples()
+    {
+        var owner = (ClassDeclarationSyntax)SyntaxFactory.ParseCompilationUnit(
+            "class Sample { private EtgDomainRouteBinding domainRoutes; }").Members.Single();
+        var direct = (BlockSyntax)SyntaxFactory.ParseStatement(
+            "{ ghostMark = ProfileGhostBegin(); TickEnemySync(dt); ProfileGhostPart(GhostProfileEnemies, ghostMark); }");
+        var tick = direct.Statements[1];
+        var typed = direct.ReplaceNode(tick,SyntaxFactory.ParseStatement("domainRoutes.TickEnemy(dt);"));
+        Require(Tokens(ProjectEnemySlot(direct,owner)) == Tokens(ProjectEnemySlot(typed,owner)),
+            "Direct and typed samples have different traces");
+        Func<BlockSyntax,string> project = b => Tokens(ProjectEnemySlot(b,owner));
+        Swap(typed,"domainRoutes.TickEnemy","ProfileGhostPart","Enemy bridge",project);
+        Reject(typed.WithStatements(typed.Statements.Insert(2,typed.Statements[1])),
+            "Enemy bridge","double typed tick",project);
+        Reject(typed.ReplaceNode(typed.Statements[1],SyntaxFactory.ParseStatement("other.TickEnemy(dt);")),
+            "Enemy bridge","wrong receiver",project);
+        Reject(typed.ReplaceNode(typed.Statements[1],SyntaxFactory.ParseStatement("domainRoutes.TickEnemy(0f);")),
+            "Enemy bridge","wrong argument",project);
+    }
+
     public static string Run(string path, string udpPath)
     {
         var options = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.CSharp5);
@@ -400,7 +444,8 @@ public static class Stage15FrameTrace
         Awake(ExpandAwake(entries["Awake"], methods), methods.Single(x => x.Identifier.ValueText == "TryInstallStartupHook").Body);
         var owner = (ClassDeclarationSyntax)entries["Update"].Parent.Parent;
         var plan = owner.Members.OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == "FramePlan");
-        var update = ExpandUpdate(entries["Update"], methods, plan);
+        EnemyBridgeSamples();
+        var update = ProjectEnemySlot(ExpandUpdate(entries["Update"], methods, plan),owner);
         var late = Expand(entries["LateUpdate"], methods, "TickLateGameplay");
         FrameBudgets(update);
         Console.WriteLine(Update(update));
@@ -453,4 +498,4 @@ public class EtgMultiplayerPlugin
 }
 "@
 [EtgMultiplayerPlugin]::MeasureDispatch()
-'STAGE1.5 PASS Roslyn C#5 static entries=5 recovery=3/2/0 phase-catches=5 early-returns=2 negative=5/5'
+'STAGE1.5 PASS Roslyn C#5 static entries=5 recovery=3/2/0 phase-catches=5 early-returns=2 historical-negative=5/5 enemy-bridge-negative=4/4'
