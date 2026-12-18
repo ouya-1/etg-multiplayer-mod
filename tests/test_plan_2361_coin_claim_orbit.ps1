@@ -1,5 +1,6 @@
 # #2361. Offline only: extract production C# and stub the Unity world + transport.
 # No game assemblies, sockets, logs, journal, or deployment. Run with pwsh -File.
+param([switch]$InMemory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 function Read-Source([string]$name) {
@@ -20,7 +21,7 @@ function Block([string]$body, [string]$header) {
     if ($end -lt 0) { throw "Unterminated production block: $header" }
     $body.Substring($at, $end + 10 - $at)
 }
-$currency = & (Join-Path $root 'tools/extract_product_members.ps1') -Source (Join-Path $root src) -Domain Currency
+$currency = & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -CurrencyDomain
 $attract = Read-Source CoinAttract
 $protocol = Read-Source Protocol
 if ($protocol -notmatch '\bRevision\s*=\s*255\s*;' -or $protocol -notmatch '\bCompatibilityRevision\s*=\s*410\s*;') {
@@ -157,6 +158,7 @@ $members = @(
 )
 $parts = @(
     $source
+    & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -ProjectMethods @('SelectPose','Spawn','Claim','Grant')
     Block (Read-Source CoinNamespace) 'private sealed class CoinNamespaceInstallCore'
     foreach ($unit in 'CoinIncomeProgressCore','CoinAnnounceRingRules') {
         $raw = Read-Source $unit
@@ -464,6 +466,12 @@ $fixture = @'
 } }
 '@
 $income = Read-Source Income
+if ($InMemory) {
+    $incomeBody=$income.Substring($income.IndexOf('namespace EtgMultiplayer'))
+    $all=(($parts + $fixture + $incomeBody) -join [Environment]::NewLine)
+    Add-Type -TypeDefinition $all -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'
+    exit [EtgMultiplayer.EtgMultiplayerPlugin]::Main()
+}
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'Requires the .NET Framework 4.x C# 5 compiler' }
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('.offline-2361-' + [Guid]::NewGuid().ToString('N'))

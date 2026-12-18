@@ -88,7 +88,7 @@ try {
     $connectionEntry = Read-Member (Read-Plugin 'EtgMultiplayerMenu.cs') 'BeginClientConnection'
     if ($connectionEntry.ToString().Contains('LeaveNetworkSession(')) {
         $specifications['EtgMultiplayerTeamEntry.cs'] = @('LeaveNetworkSession', 'ClearPendingSteamJoin')
-        $specifications['EtgMultiplayerSessionLeave.cs'] = @('NotifyManualPeerOfLeave')
+        $specifications['EtgMultiplayerSession.cs'] += 'NotifyManualPeerOfLeave'
     }
     $declarations = [Collections.Generic.List[string]]::new()
     foreach ($file in $specifications.Keys) {

@@ -5,6 +5,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'src'
 $pluginName = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $coreName = 'EtgMultiplayer.EtgMultiplayerStatsEquipmentPageCore'
+$transferName = 'EtgMultiplayer.StatsEquipmentPageTransfer'
 $storage = 'statsEquipmentPages','settlementEquipmentPages','equipmentSettlement'
 
 # Whitelist every use of each field by symbol and method, not just simple assignments.
@@ -53,6 +54,11 @@ function Resolve-CurrentSource([string]$leaf) {
 }
 $core = Get-TestMember -Index $index -Id "T:$coreName"
 $owner = Get-TestMember -Index $index -Id "F:$pluginName.statsEquipmentPage"
+$transfer = Get-TestMember -Index $index -Id "T:$transferName"
+if ($transfer.Path -cne (Resolve-CurrentSource 'EtgMultiplayerStatsEquipment.cs') -or
+    $transfer.Node.Modifiers.ToString() -cne 'internal static' -or $transfer.Node.Parent.Members.Count -ne 1 -or
+    @($transfer.Node.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+        'const' -cnotin $_.Modifiers.Text }).Count) { throw 'Expected only the stateless standalone transfer at the old path' }
 if ($core.Path -cne (Resolve-CurrentSource 'EtgMultiplayerStatsEquipmentPageCore.cs') -or
     ($core.Node.Modifiers.Text -join ' ') -cne 'internal sealed' -or $core.Node.Members.Count -ne 6) { throw 'Expected standalone page core' }
 foreach ($name in $storage) {
@@ -65,8 +71,16 @@ $members = [Microsoft.CodeAnalysis.INamespaceOrTypeSymbol].GetMethod('GetMembers
 $fields = @($members | Where-Object { $_.Kind.ToString() -eq 'Field' -and !$_.IsImplicitlyDeclared })
 $owners = @($fields | Where-Object { $_.Type.ToString() -ceq $coreName })
 if ($owners.Count -ne 1 -or $owners[0].Name -cne 'statsEquipmentPage' -or ($owner.Node.Modifiers.Text -join ' ') -cne 'private readonly' -or
-    $owner.Path -cne (Resolve-CurrentSource 'EtgMultiplayerStatsEquipment.cs')) { throw 'Expected one private readonly page owner' }
-$local = @($fields | Where-Object { !$_.IsStatic -and $_.Locations[0].SourceTree.FilePath -ceq $owner.Path })
+    $owner.Path -cne (Resolve-CurrentSource 'EtgMultiplayerCombat.cs')) { throw 'Expected one private readonly page owner' }
+# Combat already hosted other instance fields. Exclude only the fields it owned before this move:
+# any new direct storage, not just fields with an equipment-looking name, must still be accounted for.
+$before = git --no-pager --no-optional-locks --no-lazy-fetch -C $root show --no-ext-diff --no-textconv '5b1805430ac6:src/Gameplay/Combat/EtgMultiplayerCombat.cs'
+if ($LASTEXITCODE) { throw 'Missing pre-W11 Combat owner' }
+$oldHost = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(($before -join [char]10)).GetRoot().Members.Members |
+    Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
+$priorFields = @($oldHost.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and
+    'static' -cnotin $_.Modifiers.Text -and 'const' -cnotin $_.Modifiers.Text } | ForEach-Object { $_.Declaration.Variables.Identifier.ValueText })
+$local = @($fields | Where-Object { !$_.IsStatic -and $_.Locations[0].SourceTree.FilePath -ceq $owner.Path -and $_.Name -cnotin $priorFields })
 if (($local.Name -join ',') -cne 'statsEquipmentPage,statsSendEquipment,nextStatsSendEquipment,statsEquipment,settlementEquipment') {
     throw "Unexpected equipment fields or order: $($local.Name)"
 }
@@ -135,8 +149,8 @@ if ($at -lt 1 -or ($steps[($at-1)..($at+3)] -join '') -cne
 }
 $fieldsToProject = 'Magic','ProtocolRevision','MsgRunStats','MaxPeers','StatsMaxHistoryRecords','StatsRecordSize',
     'StatsShareSize','StatsMaxShares','StatsSharesSize','StatsMaxCardItems','StatsCardItemsSize','StatsCardItemsTextBytes',
-    'StatsCardResourceBytes','StatsCardSize','StatsEquipmentFlag','StatsEquipmentOffset','StatsEquipmentCapacity',
-    'StatsEquipmentPagesPerSend','statsEquipmentPage','statsSendEquipment','nextStatsSendEquipment','statsEquipment',
+    'StatsCardResourceBytes','StatsCardSize','StatsEquipmentCapacity','runStats','participantHistory',
+    'statsEquipmentPage','statsSendEquipment','nextStatsSendEquipment','statsEquipment',
     'settlementEquipment','settlementStats','settlementId','settlementRevision','settlementDisplay'
 $declarations = foreach ($name in $fieldsToProject) { (Get-TestMember -Index $index -Id "F:$pluginName.$name").Source }
 $code = @"
@@ -144,30 +158,41 @@ using System;
 using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Globalization;
 namespace EtgMultiplayer {
     $($core.Source)
     $((Get-TestMember -Index $index -Id 'T:EtgMultiplayer.VitalsEquipmentWire').Source)
-    static class WireProtocol { $((Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source) }
+    $($transfer.Source)
+    static class WireProtocol {
+        $((Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Magic').Source)
+        $((Get-TestMember -Index $index -Id 'F:EtgMultiplayer.WireProtocol.Revision').Source)
+    }
+    static class EnvelopeCodec {
+        $((Get-TestMember -Index $index -TypeName EtgMultiplayer.EnvelopeCodec -Kind Method -Name ReadGuid).Source)
+    }
     // The pickup catalog is the only encoding boundary substituted here.
     sealed class CompatPickupWireMap {}
     static class CompatEquipmentRefs {
         internal static string MapText(CompatPickupWireMap map, string text, bool toWire) { return text == "unmapped" ? null : text; }
     }
     public sealed class EtgMultiplayerPlugin {
-        sealed class PlayerRunStats { public Guid participantId; public int slot; public string cardItemsText; }
+        sealed class PlayerRunStats {
+            public Guid participantId; public int slot; public string cardItemsText; public uint equipmentRevision;
+            public readonly List<int> cardItems = new List<int>();
+        }
         readonly CompatPickupWireMap pickupWireMap = new CompatPickupWireMap();
         $($declarations -join [Environment]::NewLine)
         $((Get-TestMember -Index $index -Id "T:$pluginName.SettlementDisplayStateCore").Source)
         $((Get-TestMember -Index $index -Id "P:$pluginName.finalSettlementPacket").Source)
-        $((Get-TestMember -Index $index -Id "T:$pluginName.StatsEquipmentNative").Source)
-        $((PluginMethod StatsEquipmentWrite32).Source)
         $((PluginMethod StatsWireEquipment).Source)
         $($sender.Source)
         $((PluginMethod SendSettlementWithEquipment).Source)
         void Reset() { $($reset[$at..($at+2)] -join [Environment]::NewLine) }
-#pragma warning disable 0649
-        $((Get-TestMember -Index $index -Id "T:$pluginName.StatsEquipmentTransfer").Source)
-#pragma warning restore 0649
+        $((PluginMethod HandleStatsEquipment).Source)
+        $((PluginMethod ApplyReceivedStatsEquipment).Source)
+        $((PluginMethod PreservePendingStatsEquipment).Source)
+        $((PluginMethod ApplySettlementEquipment).Source)
+        $((PluginMethod ApplyCardItemsText).Source)
 
         static int checks;
         static void Check(bool ok, string why) { if (!ok) throw new Exception(why); ++checks; }
@@ -192,7 +217,75 @@ namespace EtgMultiplayer {
             Check(sent.Count == pages.Length, "page count " + sent.Count + " expected " + pages.Length);
             for (int i = 0; i < pages.Length; ++i) Packet(sent[i], row, settlement, 73, pages[i]);
         }
+        static List<byte[]> Pages(EtgMultiplayerPlugin sender, PlayerRunStats row, Guid key, uint rev) {
+            List<byte[]> pages = new List<byte[]>();
+            sender.SendStatsEquipment(row, key, rev, pages.Add);
+            return pages;
+        }
+        static void CheckAssembly() {
+            EtgMultiplayerPlugin tx = new EtgMultiplayerPlugin(), rx = new EtgMultiplayerPlugin();
+            Guid id = Guid.NewGuid(), frozen = Guid.NewGuid(), next = Guid.NewGuid();
+            string two = new string('1', 111).Replace("1", "1,") + "2";
+            PlayerRunStats source = new PlayerRunStats { slot=1, participantId=id, cardItemsText=two };
+            PlayerRunStats row = new PlayerRunStats { slot=1, participantId=id, equipmentRevision=18, cardItemsText="9" };
+            PlayerRunStats history = new PlayerRunStats { participantId=id, equipmentRevision=18, cardItemsText="8" };
+            rx.runStats.Add(1, row); rx.participantHistory.Add(id, history);
+            List<byte[]> pages = Pages(tx, source, Guid.Empty, 18);
+            Check(pages.Count == 2, "two-page list");
+            rx.HandleStatsEquipment(pages[1]); rx.HandleStatsEquipment(pages[1]);
+            Check(row.cardItemsText == "9" && history.cardItemsText == "8" && rx.statsEquipment[id].text == null,
+                "duplicate tail cannot complete a missing prefix");
+            rx.HandleStatsEquipment(pages[0]);
+            Check(row.cardItemsText == two && history.cardItemsText == two && row.equipmentRevision == 18 &&
+                row.cardItems.Count == 2 && history.cardItems.Count == 2, "assembled live and history");
+            source.cardItemsText = "77";
+            rx.HandleStatsEquipment(Pages(tx, source, Guid.Empty, 17)[0]);
+            Check(rx.statsEquipment[id].revision == 18 && rx.statsEquipment[id].text == two &&
+                row.cardItemsText == two && history.cardItemsText == two, "stale live revision");
+            row.cardItems.Add(99);
+            rx.HandleStatsEquipment(pages[0]);
+            Check(row.cardItems.Contains(99), "duplicate nonempty does not reapply unchanged row");
+            for(int i=0; i<10000; i++) rx.ApplyReceivedStatsEquipment(id);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0; i<10000; i++) rx.ApplyReceivedStatsEquipment(id);
+            Check(GC.GetAllocatedBytesForCurrentThread() == before, "warmed repeated application allocated");
+            PlayerRunStats pending = new PlayerRunStats { slot=1, participantId=id, equipmentRevision=19 };
+            rx.PreservePendingStatsEquipment(pending);
+            Check(pending.cardItemsText == two && pending.equipmentRevision == 19, "pending revision retains matching live row");
+            source.cardItemsText = "";
+            rx.HandleStatsEquipment(Pages(tx, source, Guid.Empty, 19)[0]);
+            Check(row.cardItemsText == two, "new page cannot overwrite previous row revision");
+            rx.runStats[1] = pending; rx.ApplyReceivedStatsEquipment(id);
+            Check(pending.cardItemsText == "" && pending.cardItems.Count == 0 && pending.equipmentRevision == 19,
+                "authoritative empty clears pending row");
+            pending.cardItems.Add(8); rx.ApplyReceivedStatsEquipment(id);
+            Check(pending.cardItems.Count == 0, "empty must re-clear mutable items");
+
+            source.cardItemsText = two;
+            pages = Pages(tx, source, frozen, 20);
+            rx.HandleStatsEquipment(pages[1]);
+            Check(!rx.ApplySettlementEquipment(frozen,20,1,row), "partial settlement unavailable");
+            rx.HandleStatsEquipment(pages[0]);
+            Check(!rx.ApplySettlementEquipment(next,20,1,row) && !rx.ApplySettlementEquipment(frozen,19,1,row) &&
+                !rx.ApplySettlementEquipment(frozen,20,2,row) && rx.ApplySettlementEquipment(frozen,20,1,row),
+                "settlement key/revision/slot");
+            PlayerRunStats other = new PlayerRunStats { slot=1, participantId=Guid.NewGuid(), cardItemsText="4" };
+            rx.HandleStatsEquipment(Pages(tx, other, frozen, 21)[0]);
+            rx.HandleStatsEquipment(Pages(tx, other, next, 19)[0]);
+            Check(!rx.ApplySettlementEquipment(frozen,20,1,other) && !rx.ApplySettlementEquipment(next,19,1,other) &&
+                rx.ApplySettlementEquipment(frozen,20,1,row), "same-settlement identity mismatch and older replacement");
+            rx.HandleStatsEquipment(Pages(tx, other, next, 21)[0]);
+            Check(!rx.ApplySettlementEquipment(frozen,20,1,row) && rx.ApplySettlementEquipment(next,21,1,other) &&
+                other.cardItems.Count == 1 && other.cardItems[0] == 4, "new settlement replaces previous key");
+
+            // Cross both signed boundaries serially; a replay from just before wrap must still lose.
+            foreach (uint rev in new uint[]{0x7fffffff,0xfffffffe,1,0xffffffff})
+                rx.HandleStatsEquipment(Pages(tx, other, Guid.Empty, rev)[0]);
+            Check(rx.statsEquipment[other.participantId].revision == 1 && rx.statsEquipment[other.participantId].text == "4",
+                "wraparound stale revision");
+        }
         public static int Run() {
+            CheckAssembly();
             EtgMultiplayerPlugin p = new EtgMultiplayerPlugin(), other = new EtgMultiplayerPlugin();
             Guid live = Guid.Empty, first = Guid.NewGuid(), next = Guid.NewGuid();
             string five = new string('1', 440).Replace("1", "1,") + "2";
@@ -259,8 +352,8 @@ namespace EtgMultiplayer {
                 Packet(batch[index++], row, next, 93, 1);
             }
 
-            p.statsEquipment.Add(a.participantId, new StatsEquipmentTransfer());
-            p.settlementEquipment.Add(b.slot, new StatsEquipmentTransfer());
+            p.statsEquipment.Add(a.participantId, new StatsEquipmentPageTransfer.Transfer<PlayerRunStats>());
+            p.settlementEquipment.Add(b.slot, new StatsEquipmentPageTransfer.Transfer<PlayerRunStats>());
             p.Reset(); p.Reset();
             Check(p.statsEquipment.Count == 0 && p.settlementEquipment.Count == 0, "receive tables");
             // Commit does not select a partition: losing the key on reset would erase this cursor.

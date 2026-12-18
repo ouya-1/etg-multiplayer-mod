@@ -7,44 +7,25 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class MovingPathHazardEntry
     {
-        private static readonly FieldInfo PathMoverIndexField = AccessTools.Field(typeof(PathMover), "m_currentIndex");
-        private static readonly FieldInfo PathMoverDeltaField = AccessTools.Field(typeof(PathMover), "m_currentIndexDelta");
+        public int id;
+        public byte kind;
+        public RoomHandler room;
+        public PathMover mover;
+        public SpeculativeRigidbody body;
+    }
+
+    internal sealed class MovingSpinHazardEntry
+    {
+        public int id;
+        public RoomHandler room;
+        public SpinningTrapController spin;
+    }
+
+    internal static class MovingHazardReplication
+    {
         private static readonly FieldInfo SpinningTrapRotationField = AccessTools.Field(typeof(SpinningTrapController), "m_rotation");
-
-        private sealed class MovingPathHazardEntry
-        {
-            public int id;
-            public byte kind;
-            public RoomHandler room;
-            public PathMover mover;
-            public SpeculativeRigidbody body;
-        }
-
-        private sealed class MovingSpinHazardEntry
-        {
-            public int id;
-            public RoomHandler room;
-            public SpinningTrapController spin;
-        }
-
-        private sealed class MovingHazardsState
-        {
-            internal readonly List<MovingPathHazardEntry> movingPathHazards = new List<MovingPathHazardEntry>();
-            internal readonly Dictionary<int, MovingPathHazardEntry> movingPathById = new Dictionary<int, MovingPathHazardEntry>();
-            internal readonly List<MovingSpinHazardEntry> movingSpinHazards = new List<MovingSpinHazardEntry>();
-            internal readonly Dictionary<int, MovingSpinHazardEntry> movingSpinById = new Dictionary<int, MovingSpinHazardEntry>();
-            internal readonly List<MovingHazardWire.Record> movingHazardScratch = new List<MovingHazardWire.Record>();
-            internal int movingHazardCacheFloor = -1;
-            internal int movingHazardCacheRoomCount = -1;
-            internal float movingHazardSampleTimer;
-            internal float movingHazardRebuildAt = -10f;
-            internal uint movingHazardTxSeq;
-            internal uint movingHazardRxSeq;
-        }
-
-        private readonly MovingHazardsState movingHazardsState = new MovingHazardsState();
 
         internal static int ComputeMovingHazardCorrection(float localX, float localY, float hostX, float hostY,
             int localIndex, int hostIndex, out float outX, out float outY)
@@ -92,24 +73,37 @@ namespace EtgMultiplayer
             }
         }
 
-        private void EnsureMovingHazardCache(bool forceMissing)
+        internal static uint NextSequence(ref uint sequence)
         {
-            if (!GameManager.HasInstance || GameManager.Instance.Dungeon == null || GameManager.Instance.Dungeon.data == null)
-                return;
-            DungeonData data = GameManager.Instance.Dungeon.data;
-            int roomCount = data.rooms == null ? 0 : data.rooms.Count;
-            if (movingHazardsState.movingHazardCacheFloor == myFloor)
-            {
-                if (movingHazardsState.movingHazardCacheRoomCount == roomCount
-                    && (!forceMissing || Time.unscaledTime - movingHazardsState.movingHazardRebuildAt < 1f)) return;
-            }
-            movingHazardsState.movingHazardCacheFloor = myFloor;
-            movingHazardsState.movingHazardCacheRoomCount = roomCount;
-            movingHazardsState.movingHazardRebuildAt = Time.unscaledTime;
-            movingHazardsState.movingPathHazards.Clear();
-            movingHazardsState.movingPathById.Clear();
-            movingHazardsState.movingSpinHazards.Clear();
-            movingHazardsState.movingSpinById.Clear();
+            uint next = ++sequence;
+            if (next == 0) next = ++sequence;
+            return next;
+        }
+
+        internal static bool AcceptSequence(ref uint last, uint sequence)
+        {
+            if (last != 0 && unchecked((int)(sequence - last)) <= 0) return false;
+            last = sequence;
+            return true;
+        }
+
+        internal static void ApplySpinAngle(SpinningTrapController spin, float hostAngle)
+        {
+            float localAngle = SpinningTrapRotationField != null
+                ? (float)SpinningTrapRotationField.GetValue(spin)
+                : spin.spinningObject.transform.eulerAngles.z;
+            if (ShouldCorrectSpinningTrapAngle(localAngle, hostAngle) && SpinningTrapRotationField != null)
+                SpinningTrapRotationField.SetValue(spin, hostAngle);
+        }
+
+        internal static void RebuildMovingHazardCache(DungeonData data, int roomCount,
+            List<MovingPathHazardEntry> movingPathHazards, Dictionary<int, MovingPathHazardEntry> movingPathById,
+            List<MovingSpinHazardEntry> movingSpinHazards, Dictionary<int, MovingSpinHazardEntry> movingSpinById)
+        {
+            movingPathHazards.Clear();
+            movingPathById.Clear();
+            movingSpinHazards.Clear();
+            movingSpinById.Clear();
 
             for (int roomIndex = 0; roomIndex < roomCount; roomIndex++)
             {
@@ -139,8 +133,8 @@ namespace EtgMultiplayer
                     MovingPathHazardEntry entry = new MovingPathHazardEntry {
                         id = id, kind = kind, room = room, mover = mover, body = body,
                     };
-                    movingHazardsState.movingPathHazards.Add(entry);
-                    movingHazardsState.movingPathById[id] = entry;
+                    movingPathHazards.Add(entry);
+                    movingPathById[id] = entry;
                 }
 
                 foreach (SpinningTrapController spin in room.hierarchyParent.GetComponentsInChildren<SpinningTrapController>(true))
@@ -149,57 +143,33 @@ namespace EtgMultiplayer
                     int id = MovingHazardId(MovingHazardWire.KindSpinningTrap, room.area.basePosition,
                         (Vector2)spin.transform.position, 0, 0);
                     MovingSpinHazardEntry entry = new MovingSpinHazardEntry { id = id, room = room, spin = spin };
-                    movingHazardsState.movingSpinHazards.Add(entry);
-                    movingHazardsState.movingSpinById[id] = entry;
+                    movingSpinHazards.Add(entry);
+                    movingSpinById[id] = entry;
                 }
             }
         }
 
-        private static bool IsOccupiedMovingHazardRoom(RoomHandler room, RoomHandler localRoom,
-            DungeonData data, Dictionary<int, Peer> peers)
+        internal static void SampleMovingHazards(EtgMultiplayerPlugin owner, RoomHandler localRoom, DungeonData data,
+            List<MovingPathHazardEntry> movingPathHazards, List<MovingSpinHazardEntry> movingSpinHazards,
+            List<MovingHazardWire.Record> movingHazardScratch)
         {
-            if (room == null) return false;
-            if (ReferenceEquals(room, localRoom)) return true;
-            foreach (Peer p in peers.Values)
+            movingHazardScratch.Clear();
+            for (int i = 0; i < movingPathHazards.Count && movingHazardScratch.Count < MovingHazardWire.MaxRecords; i++)
             {
-                if (p == null || !p.hasPos) continue;
-                RoomHandler pr = data.GetAbsoluteRoomFromPosition(p.netPos.IntXY(VectorConversions.Floor));
-                if (ReferenceEquals(pr, room)) return true;
-            }
-            return false;
-        }
-
-        private void TickMovingHazards(float dt)
-        {
-            if (IsClient || !hosting || !sessionStarted || !CanCreateEnemyDummies()) return;
-            if (!GameManager.HasInstance || GameManager.Instance.IsLoadingLevel || GameManager.Instance.IsPaused) return;
-            movingHazardsState.movingHazardSampleTimer += dt;
-            if (movingHazardsState.movingHazardSampleTimer < MovingHazardWire.SampleInterval) return;
-            movingHazardsState.movingHazardSampleTimer = 0f;
-
-            EnsureMovingHazardCache(false);
-            if (movingHazardsState.movingPathHazards.Count == 0 && movingHazardsState.movingSpinHazards.Count == 0) return;
-
-            DungeonData data = GameManager.Instance.Dungeon != null ? GameManager.Instance.Dungeon.data : null;
-            if (data == null) return;
-            RoomHandler localRoom = GameManager.Instance.PrimaryPlayer != null ? GameManager.Instance.PrimaryPlayer.CurrentRoom : null;
-
-            movingHazardsState.movingHazardScratch.Clear();
-            for (int i = 0; i < movingHazardsState.movingPathHazards.Count && movingHazardsState.movingHazardScratch.Count < MovingHazardWire.MaxRecords; i++)
-            {
-                MovingPathHazardEntry entry = movingHazardsState.movingPathHazards[i];
+                MovingPathHazardEntry entry = movingPathHazards[i];
                 if (entry.mover == null || entry.body == null) continue;
-                if (!IsOccupiedMovingHazardRoom(entry.room, localRoom, data, remotePlayers)) continue;
+                if (!owner.IsOccupiedMovingHazardRoom(entry.room, localRoom, data)) continue;
                 int delta = entry.mover.m_currentIndexDelta;
-                MovingHazardNodeWait nodeWait = null;
+                float deadline = 0f;
+                uint waitSequence = 0;
                 bool nodeDelayed = !entry.body.PathMode && entry.mover.IsInvoking("PathToNextNode")
-                    && movingHazardNodeWaits.TryGetValue(entry.mover, out nodeWait);
+                    && owner.TryReadMovingHazardWait(entry.mover, out deadline, out waitSequence);
                 byte flags = (byte)((entry.mover.Paused ? MovingHazardWire.FlagPaused : 0)
                     | (delta < 0 ? MovingHazardWire.FlagDeltaNegative : 0)
                     | (entry.body.PathMode ? MovingHazardWire.FlagPathActive : 0)
                     | (nodeDelayed ? MovingHazardWire.FlagNodeDelay : 0));
                 Vector3 pos = entry.mover.transform.position;
-                movingHazardsState.movingHazardScratch.Add(new MovingHazardWire.Record {
+                movingHazardScratch.Add(new MovingHazardWire.Record {
                     Id = entry.id,
                     Kind = entry.kind,
                     Flags = flags,
@@ -207,19 +177,19 @@ namespace EtgMultiplayer
                     X = pos.x,
                     Y = pos.y,
                     Value = entry.mover.PathSpeed,
-                    WaitSeconds = nodeDelayed ? Mathf.Max(0f, nodeWait.deadline - Time.time) : 0f,
-                    WaitSequence = nodeDelayed ? nodeWait.sequence : 0u,
+                    WaitSeconds = nodeDelayed ? Mathf.Max(0f, deadline - Time.time) : 0f,
+                    WaitSequence = nodeDelayed ? waitSequence : 0u,
                 });
             }
 
-            for (int i = 0; i < movingHazardsState.movingSpinHazards.Count && movingHazardsState.movingHazardScratch.Count < MovingHazardWire.MaxRecords; i++)
+            for (int i = 0; i < movingSpinHazards.Count && movingHazardScratch.Count < MovingHazardWire.MaxRecords; i++)
             {
-                MovingSpinHazardEntry entry = movingHazardsState.movingSpinHazards[i];
+                MovingSpinHazardEntry entry = movingSpinHazards[i];
                 if (entry.spin == null || entry.spin.spinningObject == null) continue;
-                if (!IsOccupiedMovingHazardRoom(entry.room, localRoom, data, remotePlayers)) continue;
+                if (!owner.IsOccupiedMovingHazardRoom(entry.room, localRoom, data)) continue;
                 float rot = entry.spin.m_rotation;
                 Vector3 pos = entry.spin.transform.position;
-                movingHazardsState.movingHazardScratch.Add(new MovingHazardWire.Record {
+                movingHazardScratch.Add(new MovingHazardWire.Record {
                     Id = entry.id,
                     Kind = MovingHazardWire.KindSpinningTrap,
                     Flags = 0,
@@ -229,69 +199,6 @@ namespace EtgMultiplayer
                     Value = rot,
                 });
             }
-
-            if (movingHazardsState.movingHazardScratch.Count == 0) return;
-            uint seq = ++movingHazardsState.movingHazardTxSeq;
-            if (seq == 0) seq = ++movingHazardsState.movingHazardTxSeq;
-            byte[] packet = MovingHazardWire.Encode(seq, ProtocolRevision, movingHazardsState.movingHazardScratch);
-            if (packet != null) BroadcastWorldPacket(packet);
-        }
-
-        private void HandleMovingHazards(byte[] data)
-        {
-            if (!IsClient || !sessionStarted || !GameManager.HasInstance || GameManager.Instance.IsLoadingLevel) return;
-            uint seq;
-            MovingHazardWire.Record[] records;
-            if (!MovingHazardWire.TryRead(data, ProtocolRevision, out seq, out records)) return;
-            if (movingHazardsState.movingHazardRxSeq != 0 && unchecked((int)(seq - movingHazardsState.movingHazardRxSeq)) <= 0) return;
-            movingHazardsState.movingHazardRxSeq = seq;
-
-            EnsureMovingHazardCache(false);
-            for (int i = 0; i < records.Length; i++)
-            {
-                MovingHazardWire.Record rec = records[i];
-                if (rec.Kind == MovingHazardWire.KindSpinningTrap)
-                {
-                    MovingSpinHazardEntry spinEntry;
-                    if (!movingHazardsState.movingSpinById.TryGetValue(rec.Id, out spinEntry) || spinEntry.spin == null)
-                    {
-                        EnsureMovingHazardCache(true);
-                        if (!movingHazardsState.movingSpinById.TryGetValue(rec.Id, out spinEntry) || spinEntry.spin == null) continue;
-                    }
-                    float localAngle = SpinningTrapRotationField != null
-                        ? (float)SpinningTrapRotationField.GetValue(spinEntry.spin)
-                        : spinEntry.spin.spinningObject.transform.eulerAngles.z;
-                    if (ShouldCorrectSpinningTrapAngle(localAngle, rec.Value) && SpinningTrapRotationField != null)
-                        SpinningTrapRotationField.SetValue(spinEntry.spin, rec.Value);
-                    continue;
-                }
-
-                MovingPathHazardEntry pathEntry;
-                if (!movingHazardsState.movingPathById.TryGetValue(rec.Id, out pathEntry) || pathEntry.mover == null || pathEntry.body == null)
-                {
-                    EnsureMovingHazardCache(true);
-                    if (!movingHazardsState.movingPathById.TryGetValue(rec.Id, out pathEntry) || pathEntry.mover == null || pathEntry.body == null) continue;
-                }
-                PathMover mover = pathEntry.mover;
-                if (mover.Path == null || mover.Path.nodes == null || rec.CurrentIndex >= mover.Path.nodes.Count) continue;
-                QueueMovingHazardCorrection(pathEntry, rec);
-            }
-        }
-
-        private void ClearMovingHazards()
-        {
-            ClearMovingHazardCorrections();
-            movingHazardsState.movingPathHazards.Clear();
-            movingHazardsState.movingPathById.Clear();
-            movingHazardsState.movingSpinHazards.Clear();
-            movingHazardsState.movingSpinById.Clear();
-            movingHazardsState.movingHazardScratch.Clear();
-            movingHazardsState.movingHazardCacheFloor = -1;
-            movingHazardsState.movingHazardCacheRoomCount = -1;
-            movingHazardsState.movingHazardSampleTimer = 0f;
-            movingHazardsState.movingHazardRebuildAt = -10f;
-            movingHazardsState.movingHazardTxSeq = 0;
-            movingHazardsState.movingHazardRxSeq = 0;
         }
     }
 }

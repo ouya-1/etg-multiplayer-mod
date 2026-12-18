@@ -47,6 +47,7 @@ function Fields($type) {
     }
 }
 . "$PSScriptRoot/test_t3_p3_w7_06.ps1"
+. "$PSScriptRoot/test_t3_p3_w11_06.ps1"
 $members = @()
 foreach ($name in $plan.Keys) {
     $before, $count, $kind = $plan[$name]
@@ -56,7 +57,11 @@ foreach ($name in $plan.Keys) {
     if ($LASTEXITCODE) { throw "Missing baseline: $path" }
     $old = Plugin ($oldText -join [Environment]::NewLine)
     $currentPath = $byLeaf.get_Item("EtgMultiplayer$name.cs")
-    $new = Plugin (Get-W706LegacyProjection $name ([IO.File]::ReadAllText($currentPath)))
+    $live = [IO.File]::ReadAllText($currentPath)
+    if ($name -ceq 'DragunIntroCapture') {
+        $live = Get-W1106LegacyProjection $live ([IO.File]::ReadAllText($byLeaf['EtgMultiplayerDragunIntroTransport.cs']))
+    }
+    $new = Plugin (Get-W706LegacyProjection $name $live)
     $box = $new.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
     $direct = @(Fields $new)
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
@@ -91,6 +96,11 @@ foreach ($name in $plan.Keys) {
         }
     }
     $afterMembers = foreach ($m in $new.Members) { if ($m -ne $box) { $m.ToString().Replace("$id.",'') } }
+    if ($name -ceq 'DragunIntroCapture') {
+        # Members now span two files; compare every C# token, independently of the new indentation.
+        $beforeMembers = W1106Tokens ("class Legacy {" + ($beforeMembers -join [Environment]::NewLine) + "}")
+        $afterMembers = W1106Tokens ("class Legacy {" + ($afterMembers -join [Environment]::NewLine) + "}")
+    }
     if (($beforeMembers -join "\n") -cne ($afterMembers -join "\n")) { throw "Non-state diff: $name" }
     $members += $box.ToString(), $owner[0].ToString()
     if ($name -eq 'RatBossRooms') {

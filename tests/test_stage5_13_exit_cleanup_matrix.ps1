@@ -76,6 +76,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using EtgMultiplayer;
 using EtgMultiplayerPlugin = Stage513;
+using PeerHandle = Stage513.PeerHandle;
 using Coroutine = System.Collections.IEnumerator;
 using TransportKind = Stage513.TransportKind;
 
@@ -83,6 +84,7 @@ internal interface ITransport { }
 /* BINDING_PORT */
 /* HOST_SELECTOR */
 /* HELLO_CORE */
+/* PENDING_LEAVE */
 
 internal sealed class MainMenuFoyerController {}
 internal sealed class dfButton {}
@@ -150,7 +152,7 @@ public sealed class Stage513 : IHostTransportBinding
         typeof(HostTransportSelectionCore).GetField("activeTransportKind",
             System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(hostTransportSelection,kind);
     }
-    class Peer {
+    internal class Peer {
         public PeerHandle handle;
         public int assignedSlot;
         public bool recoveryRequired = true, hostResumeRequired = true;
@@ -399,7 +401,7 @@ public sealed class Stage513 : IHostTransportBinding
             p.SeedTransportKind(kind); p.SteamHasLobby = kind == TransportKind.Udp;
             p.LeaveMultiplayerToMainMenu(); p.LeaveMultiplayerToMainMenu(); p.HandleRemoteLeave();
             p.Expect("notify before deferred pump " + kind, Saved + "dump " + Sent + "pump pump");
-            Check(p.leavingSession && p.localSessionLeftNatively && !p.remoteLeavePending && p.scheduled == 1, "deferred reentry");
+            Check(p.leavingSession && p.localSessionLeftNatively && !p.pendingRemoteLeave.Pending && p.scheduled == 1, "deferred reentry");
             p.SeedSessionAuthority(started:false);
             Time.realtimeSinceStartup = .149f;
             Check(p.routine.MoveNext(), "wait before 150ms");
@@ -431,25 +433,25 @@ public sealed class Stage513 : IHostTransportBinding
         var c = new Stage513(false);
         c.write = ClientRecoverySaveResult.Failed;
         c.HandleRemoteLeave();
-        Check(!c.TickRemoteLeave() && c.remoteLeavePending && c.remoteLeaveRetryAt == 13f && c.sessionStarted, "defer remote leave");
+        Check(!c.TickRemoteLeave() && c.pendingRemoteLeave.Pending && c.pendingRemoteLeave.RetryAt == 13f && c.sessionStarted, "defer remote leave");
         c.write = ClientRecoverySaveResult.Durable;
         Time.unscaledTime = 12.99f;
         Check(!c.TickRemoteLeave(), "remote backoff");
         c.Expect("no early retry or side effects", Saved);
         Time.unscaledTime = 13f;
         Check(c.TickRemoteLeave() && !c.TickRemoteLeave() && c.reopenNetworkMenuAfterLeave &&
-            c.linkError == "Host left the multiplayer session." && c.remoteLeaveRetryAt == 0, "retry once");
+            c.linkError == "Host left the multiplayer session." && c.pendingRemoteLeave.RetryAt == 0, "retry once");
         c.Expect("remote host left: no reply", Saved + "dump release " + Reset + "delete steam:host-left unpause menu");
         for (int i = 0; i < 6; i++) {
             c = new Stage513(false);
-            c.HandleRemoteLeave(); c.remoteLeaveRetryAt = 20f;
+            c.HandleRemoteLeave(); c.pendingRemoteLeave.DeferUntil(20f);
             if (i == 0) c.wireAdmission.BeginHost(Guid.NewGuid());
             if (i == 1) c.SeedSessionAuthority(epoch:unchecked(c.sessionEpoch + 1));
             if (i == 2) c.SetManualPeer(new PeerHandle { id=8 });
             if (i == 3) c.peers[c.manualPeer] = new Peer { handle=c.manualPeer };
             if (i == 4) c.peers.Clear();
             if (i == 5) c.ClearManualPeer();
-            Check(!c.TickRemoteLeave() && !c.remoteLeavePending && c.remoteLeaveRetryAt == 0 &&
+            Check(!c.TickRemoteLeave() && !c.pendingRemoteLeave.Pending && c.pendingRemoteLeave.RetryAt == 0 &&
                 c.sessionStarted && c.events.Count == 0, "drop stale leave " + i);
         }
 
@@ -613,6 +615,7 @@ $projected = $cores + [Environment]::NewLine + $product.Code + [Environment]::Ne
 $projected = (Get-LifeRecoveryGate) + [Environment]::NewLine + $projected
 $code = $fixture.Replace('/* BINDING_PORT */', $bindingPort[0].ToString()).Replace('/* HOST_SELECTOR */', $hostSelector).Replace('/* HELLO_CORE */', $helloCore).
     Replace('/* BINDING_MEMBERS */', ($bindingMembers -join [Environment]::NewLine)).Replace('/* PRODUCT */', $projected) + [Environment]::NewLine + $authority.Core + [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath SteamNoticeCore))
+$code = $code.Replace('/* PENDING_LEAVE */', (CoreSlice SessionLeave PendingRemoteLeave))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath ConnectionStateCore))
 $code += [Environment]::NewLine + [IO.File]::ReadAllText((Get-LifePath NetworkMenuJoinViewCore))
 Add-Type -TypeDefinition $code -CompilerOptions ($product.CompilerOptions + '/nowarn:0649,0414,0169')

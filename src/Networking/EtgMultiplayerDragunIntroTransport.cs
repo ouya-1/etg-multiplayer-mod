@@ -4,8 +4,59 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    public partial class EtgMultiplayerPlugin : DragunIntroCaptureLoop.IHost
     {
+        private sealed class DragunIntroCaptureState
+        {
+            public object dragunIntroCaptureGeneration = new object();
+            public readonly Dictionary<int, DragunIntroCapture> dragunIntroCaptures =
+                new Dictionary<int, DragunIntroCapture>();
+            public int dragunIntroCaptureErrors;
+        }
+
+        private readonly DragunIntroCaptureState dragunIntroCaptureState = new DragunIntroCaptureState();
+
+        private void TickDragunIntroCaptures()
+        {
+            DragunIntroCaptureLoop.Tick(this, dragunIntroCaptureState.dragunIntroCaptures);
+        }
+
+        bool DragunIntroCaptureLoop.IHost.Running { get { return !IsClient && hosting && sessionStarted; } }
+        bool DragunIntroCaptureLoop.IHost.HasLiveBosses { get { return HasLiveBosses; } }
+        int DragunIntroCaptureLoop.IHost.Floor { get { return hostFloorCounter; } }
+        object DragunIntroCaptureLoop.IHost.Generation { get { return dragunIntroCaptureState.dragunIntroCaptureGeneration; } }
+        bool DragunIntroCaptureLoop.IHost.CanCreateEnemyDummies() { return CanCreateEnemyDummies(); }
+        bool DragunIntroCaptureLoop.IHost.IsEnemyTombstoned(int id) { return IsEnemyTombstoned(id); }
+        void DragunIntroCaptureLoop.IHost.Publish(byte[][] packets) { PublishDragunIntroFrame(packets); }
+
+        bool DragunIntroCaptureLoop.IHost.OwnerMatches(DragunIntroCapture capture)
+        {
+            EnemyState state;
+            return enemyStates.TryGetValue(capture.id, out state) && state.actor == capture.actor
+                && state.floor == capture.floor && capture.actor != null && !IsEnemyTombstoned(capture.id);
+        }
+
+        void DragunIntroCaptureLoop.IHost.ObserveCandidates(float now)
+        {
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
+                DragunIntroCaptureLoop.Observe(this, dragunIntroCaptureState.dragunIntroCaptures,
+                    pair.Key, pair.Value.actor, pair.Value.floor, now);
+        }
+
+        void DragunIntroCaptureLoop.IHost.Failed(Exception error)
+        {
+            if (++dragunIntroCaptureState.dragunIntroCaptureErrors <= 8)
+                try { LogBoth("Dragun intro observation failed: " + error); } catch { }
+        }
+
+        private void ClearDragunIntroCaptures()
+        {
+            ClearDragunIntroStreams();
+            dragunIntroCaptureState.dragunIntroCaptureGeneration = new object();
+            dragunIntroCaptureState.dragunIntroCaptures.Clear();
+            dragunIntroCaptureState.dragunIntroCaptureErrors = 0;
+        }
+
         // Freshness hides a stalled view but retains ordering. Only a newer complete
         // frame can resume it. Terminal/world/actor/room departure closes the owner
         // until reset; an arbitrary timer must not truncate a live boss's effects.

@@ -44,11 +44,10 @@ $specifications = [ordered]@{
         'ResetCurrentClientForReconnect', 'ReconnectCurrentClient', 'ClientRecoveryHandshake', 'RetireClientInventoryPreparation')
     EtgMultiplayerIdentity = @('BuildSlotAssignment', 'ProtocolRevision', 'IdentityWireBits', 'ParticipantForSlot')
     EtgMultiplayerSession = @('HandlePeerLeaveRequest', 'DropConnection', 'ReleaseDepartedSeat',
-        'ReleaseDrillRoomsOnDisconnect', 'RemovePeerAndRetire', 'ApplyAdmittedSlot', 'ClearClientDisconnectExtras')
-
-    EtgMultiplayerSessionLeave = @('HandleRemoteLeave', 'TickRemoteLeave', 'TryConsumeRemoteLeave',
+        'ReleaseDrillRoomsOnDisconnect', 'RemovePeerAndRetire', 'ApplyAdmittedSlot', 'ClearClientDisconnectExtras',
+        'HandleRemoteLeave', 'TickRemoteLeave', 'TryConsumeRemoteLeave',
         'ShouldClearRunMidGameSave', 'RetireSessionForMainMenu', 'NotifyManualPeerOfLeave',
-        'remoteLeavePending', 'remoteLeaveWire', 'remoteLeaveEpoch', 'remoteLeaveSource', 'remoteLeavePeer', 'remoteLeaveRetryAt')
+        'pendingRemoteLeave')
     EtgMultiplayerSteamBridge = @('steamNoticeCore','SteamSessionTeardown')
     EtgMultiplayerTeamEntry = @('TeamRoomOpen', 'LeaveNetworkSession', 'CloseTeamRoom', 'ClearPendingSteamJoin')
     EtgMultiplayerFoyerLobby = @('LocalFoyerReady', 'ConnectedLobbyMembers', 'LobbyAdmissionsClear', 'LobbyCharactersKnown',

@@ -33,8 +33,18 @@ foreach ($version in 'Before','After') {
             $pattern = 'Array\.Copy\(BitConverter\.GetBytes\([^;]+;'
         } else {
             $src = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc $path)
+            $visibility = 'private'
+            if ($i -eq 0) {
+                # Two header writes live in the codec; the revision still follows the real row writer.
+                $combat = Get-Content -Raw -LiteralPath (Resolve-EtgmSrc 'EtgMultiplayerCombat.cs')
+                $record = [regex]::Match($combat, '(?sm)^        private void WriteRunStatsNetworkRecord\(.*?^        \}')
+                if (!$record.Success -or [regex]::Matches($record.Value,'StatsEquipmentPageTransfer\.StatsEquipmentWrite32\(').Count -ne 1 -or
+                    [regex]::Matches($src,'StatsEquipmentWrite32\(packet,').Count -ne 2) { throw 'Equipment scalar write sites' }
+                $src += [char]10 + $record.Value
+                $visibility = 'internal'
+            }
             if ($src.Contains('BitConverter.GetBytes(')) { throw $path }
-            $helper = [regex]::Match($src, "(?s)\[StructLayout\(LayoutKind.Explicit\)\]\s+private struct $($name)Native.*?private static void $($name)Write32\(.*?\n        \}")
+            $helper = [regex]::Match($src, "(?s)\[StructLayout\(LayoutKind.Explicit\)\]\s+private struct $($name)Native.*?$visibility static void $($name)Write32\(.*?\n        \}")
             if (!$helper.Success) { throw $path }
             $code += $helper.Value
             if ($i -eq 1) {
@@ -51,7 +61,8 @@ foreach ($version in 'Before','After') {
     static void $version(int kind, byte[] packet, uint bits, int offset) {
         uint Magic = bits, lobbyEpoch = bits;
         WireProtocol.Magic = bits;
-        Fields stats = new Fields { slot = unchecked((int)bits), equipmentRevision = bits };
+        int slot = unchecked((int)bits);
+        Fields stats = new Fields { slot = slot, equipmentRevision = bits };
         Fields value = new Fields { Sequence = bits, PickupId = unchecked((ushort)bits) };
         switch(kind) { $body }
     }
@@ -84,6 +95,16 @@ $code += @'
                 Equal(a,b);
                 After(k,new byte[length],~v,3);
                 Equal(a,b);
+            }
+        }
+        if(k==0) {
+            if(Try(Before,k,null,7,3)!=typeof(ArgumentNullException) || Try(After,k,null,7,3)!=typeof(ArgumentNullException))
+                throw new Exception("null destination");
+            foreach(int offset in new int[]{-65,8,int.MaxValue}) {
+                byte[] a=new byte[length], b=new byte[length];
+                Type old=Try(Before,k,a,7,offset), now=Try(After,k,b,7,offset);
+                if(old==null || now!=old) throw new Exception("revision offset "+offset);
+                Equal(a,b); // any preceding successful writes must match as well
             }
         }
         byte[] packet=new byte[length];

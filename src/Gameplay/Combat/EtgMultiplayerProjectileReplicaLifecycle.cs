@@ -1499,5 +1499,91 @@ namespace EtgMultiplayer
             }
             return projectilesState.scratchReferencedResources;
         }
+
+        private const int RemoteProjectilePresentationPoolCap = 256;
+        private readonly Stack<ReplicaProjectileTrailPresentation.RemoteProjectilePresentation> remoteProjectilePresentationPool =
+            new Stack<ReplicaProjectileTrailPresentation.RemoteProjectilePresentation>();
+        private readonly List<Projectile> scratchRemotePresentationClear = new List<Projectile>();
+        private readonly Dictionary<Projectile, ReplicaProjectileTrailPresentation.RemoteProjectilePresentation> remoteProjectilePresentation =
+            new Dictionary<Projectile, ReplicaProjectileTrailPresentation.RemoteProjectilePresentation>();
+        private readonly Dictionary<Projectile, uint> remoteProjectilePresentationIds =
+            new Dictionary<Projectile, uint>();
+
+        private void StartRemoteProjectilePresentation(Projectile projectile)
+        {
+            if (!IsClient || projectile == null || remoteProjectilePresentation.ContainsKey(projectile)) return;
+            ReplicaProjectileTrailPresentation.RemoteProjectilePresentation view = remoteProjectilePresentationPool.Count > 0
+                ? remoteProjectilePresentationPool.Pop()
+                : new ReplicaProjectileTrailPresentation.RemoteProjectilePresentation();
+            view.Reset();
+            view.projectile = projectile;
+            ReplicaProjectileTrailPresentation.Collect(projectile, view);
+            remoteProjectilePresentation.Add(projectile, view);
+            uint id;
+            if (projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
+            ReplicaProjectileTrailPresentation.StartTrails(projectile, view);
+        }
+
+        private void TickRemoteProjectilePresentation(Projectile projectile, float delta)
+        {
+            ReplicaProjectileTrailPresentation.RemoteProjectilePresentation view;
+            if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
+            if (!IsClient || !sessionStarted || !object.ReferenceEquals(view.projectile, projectile))
+            {
+                StopRemoteProjectilePresentation(projectile, false, 0);
+                return;
+            }
+            ReplicaProjectileTrailPresentation.TickTrails(view);
+        }
+
+        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects,
+            bool nativeDestruction = false)
+        {
+            ReplicaProjectileTrailPresentation.RemoteProjectilePresentation view;
+            if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
+            // Replay needs the id and terminal geometry before their lifecycle entries retire.
+            if (terminal && IsClient) ReplayRemoteProjectileTerminal(projectile, effects);
+            remoteProjectilePresentation.Remove(projectile);
+            remoteProjectilePresentationIds.Remove(projectile);
+            ReplicaProjectileTrailPresentation.StopTrails(projectile, view, nativeDestruction);
+            view.Reset();
+            if (remoteProjectilePresentationPool.Count < RemoteProjectilePresentationPoolCap)
+                remoteProjectilePresentationPool.Push(view);
+        }
+
+        private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
+        {
+            if (projectile == null || projectile.specRigidbody == null) return;
+            NetworkProjectile state = null;
+            uint terminalId;
+            if (remoteProjectilePresentationIds.TryGetValue(projectile, out terminalId))
+            {
+                if (!projectilesState.remoteProjectiles.TryGetValue(terminalId, out state)
+                    && !projectilesState.preparedProjectiles.TryGetValue(terminalId, out state)) state = null;
+            }
+            ReplicaProjectileTrailPresentation.RenderTerminal(projectile, effects, state);
+        }
+
+        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte effects)
+        {
+            if (state == null || state.projectile == null || effects == 0 || !IsClient) return;
+            // A prepared replica never started its native trail lifecycle. Only the terminal
+            // resource is owed; the prepared state itself still takes the normal abandon path.
+            remoteProjectilePresentationIds[state.projectile] = id;
+            ReplayRemoteProjectileTerminal(state.projectile, effects);
+            remoteProjectilePresentationIds.Remove(state.projectile);
+        }
+
+        private void ClearRemoteProjectilePresentation()
+        {
+            scratchRemotePresentationClear.Clear();
+            foreach (Projectile projectile in remoteProjectilePresentation.Keys)
+                scratchRemotePresentationClear.Add(projectile);
+            for (int i = 0; i < scratchRemotePresentationClear.Count; i++)
+                StopRemoteProjectilePresentation(scratchRemotePresentationClear[i], false, 0);
+            scratchRemotePresentationClear.Clear();
+            remoteProjectilePresentation.Clear();
+            remoteProjectilePresentationIds.Clear();
+        }
     }
 }

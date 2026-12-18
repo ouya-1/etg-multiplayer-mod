@@ -62,6 +62,16 @@ foreach ($row in $cases) {
         "$name historical direct $old -> $left (moved $count)"
         continue
     }
+    if ($name -ceq 'MovingHazards') {
+        $core = @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'MovingHazardReplication' })
+        if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'internal static' -or
+            @($tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }).Count) {
+            throw 'Moving hazard standalone owner'
+        }
+        $physics = @($sourceFiles | Where-Object Name -ceq 'EtgMultiplayerMovingHazardPhysics.cs')
+        if ($physics.Count -ne 1) { throw 'Moving hazard physics adapter' }
+        $tree = (New-TestInputIndex -SourceFiles @($physics[0].FullName)).Compilation.SyntaxTrees[0]
+    }
     $plugin = $tree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.Text -ceq 'EtgMultiplayerPlugin' }
     $boxes = @($plugin.Members | Where-Object { $_.Identifier.Text -ceq $state })
     if ($boxes.Count -ne 1 -or $boxes[0].Modifiers.ToString() -cne 'private sealed') { throw "$state type" }
@@ -72,6 +82,15 @@ foreach ($row in $cases) {
     }
     $fields = @($plugin.Members | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] })
     $direct = @($fields | Where-Object { $_.Modifiers.Text -notcontains 'static' -and $_.Modifiers.Text -notcontains 'const' })
+    if ($name -ceq 'MovingHazards') {
+        # Four pre-existing physics fields share this file now. Verify them
+        # explicitly before counting the original I6 fields.
+        $prior = @('movingHazardCorrections','movingHazardNodeWaits','movingHazardRemoteWaits','movingHazardNodeWaitSequence')
+        if (@($direct | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cin $prior }).Count -ne 4) {
+            throw 'Moving hazard adjacent physics fields'
+        }
+        $direct = @($direct | Where-Object { $_.Declaration.Variables[0].Identifier.Text -cnotin $prior })
+    }
     $refs = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
     $n = @($box.Members.Declaration.Variables).Count
     $left = @($direct.Declaration.Variables).Count

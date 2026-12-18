@@ -54,12 +54,18 @@ try {
     # Historical input had the entire send path in Mod, including the pre-reuse baseline.
     $split = $sourceFiles.Name -ccontains $heartbeat
     $poseFile = if ($split) { $heartbeat } else { $mod }
+    $hollow = 'EtgMultiplayerHollowPresentation.cs'
+    $roots[$hollow] = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText(
+        (Read-Source $hollow), $parse, $hollow).GetRoot()
+    $sizeFile = if ('HollowPosePresentation' -cin $roots[$hollow].Members.Members.Identifier.ValueText) {
+        'EtgMultiplayerPlayerPresentation.cs'
+    } else { $hollow }
     $plugin = @(
         Read-Members $mod 'EtgMultiplayerPlugin' @('Magic', 'MsgPlayerState', 'PacketSize',
             'PlayerStatePacketSize', 'WritePacketHeader', 'BuildPacket', 'poseTx')
         Read-Members $poseFile 'EtgMultiplayerPlugin' @('BuildPlayerStatePacket', 'playerStateSendSeq', 'playerStateSourceTick')
         Read-Members 'EtgMultiplayerWeapons.cs' 'EtgMultiplayerPlugin' @('WeaponSecondaryBlockSize', 'WeaponFooterSize')
-        Read-Members 'EtgMultiplayerHollowPresentation.cs' 'EtgMultiplayerPlugin' @('DeathPresentationSize')
+        Read-Members $sizeFile 'EtgMultiplayerPlugin' @('DeathPresentationSize')
         # The original single-file sender used a BitConverter-based PayloadHash without SessionWireBits.
         Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('SessionWireBits') -Optional:(!$split)
         Read-Members 'EtgMultiplayerSession.cs' 'EtgMultiplayerPlugin' @('PayloadHash')

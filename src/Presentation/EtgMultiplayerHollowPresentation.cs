@@ -1,10 +1,11 @@
 using System;
 using UnityEngine;
 using System.Runtime.InteropServices;
+using Plugin = EtgMultiplayer.EtgMultiplayerPlugin;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class HollowPosePresentation
     {
         [StructLayout(LayoutKind.Explicit)]
         private struct HollowPresentationBits
@@ -25,21 +26,6 @@ namespace EtgMultiplayer
             }
         }
 
-        private const int DeathPresentationOffset = RoomFootprintWire.Offset + RoomFootprintWire.Size;
-        private const int DeathPresentationSize = 5;
-        private const byte DeathPresentationHollow = 1;
-        private const byte DeathPresentationArmorless = 2;
-        private const byte DeathPresentationShip = 4;
-        private const byte DeathPresentationDowned = 8;
-        private const byte DeathPresentationAltCostume = 16;
-        private const byte DeathPresentationOverrideMask = 0x60;
-        private const int DeathPresentationOverrideShift = 5;
-        private const byte OverrideAnimNone = 0;
-        private const byte OverrideAnimRat = 1;
-        private const byte OverrideAnimCormorant = 2;
-        private const byte OverrideAnimPaydayMask = 3;
-
-        private const float OverrideAnimRetrySeconds = 1f;
         private static float ratRetryAt, cormorantRetryAt, paydayMaskRetryAt;
         private static tk2dSpriteAnimation lastSourceAnimLibrary;
         private static byte lastSourceAnimKind;
@@ -52,16 +38,16 @@ namespace EtgMultiplayer
         private static void ResolveMissingAnimLibraries(byte kind)
         {
             float now = Time.unscaledTime;
-            bool ratDue = (kind == OverrideAnimNone || kind == OverrideAnimRat)
+            bool ratDue = (kind == Plugin.OverrideAnimNone || kind == Plugin.OverrideAnimRat)
                 && cachedRatAnimLibrary == null && now >= ratRetryAt;
-            bool knightDue = (kind == OverrideAnimNone || kind == OverrideAnimCormorant)
+            bool knightDue = (kind == Plugin.OverrideAnimNone || kind == Plugin.OverrideAnimCormorant)
                 && cachedCormorantAnimLibrary == null && now >= cormorantRetryAt;
-            bool maskDue = (kind == OverrideAnimNone || kind == OverrideAnimPaydayMask)
+            bool maskDue = (kind == Plugin.OverrideAnimNone || kind == Plugin.OverrideAnimPaydayMask)
                 && cachedPaydayMaskAnimLibrary == null && now >= paydayMaskRetryAt;
             if (!ratDue && !knightDue && !maskDue) return;
-            if (ratDue) ratRetryAt = now + OverrideAnimRetrySeconds;
-            if (knightDue) cormorantRetryAt = now + OverrideAnimRetrySeconds;
-            if (maskDue) paydayMaskRetryAt = now + OverrideAnimRetrySeconds;
+            if (ratDue) ratRetryAt = now + Plugin.OverrideAnimRetrySeconds;
+            if (knightDue) cormorantRetryAt = now + Plugin.OverrideAnimRetrySeconds;
+            if (maskDue) paydayMaskRetryAt = now + Plugin.OverrideAnimRetrySeconds;
             PickupObjectDatabase db = PickupObjectDatabase.Instance;
             if (db == null || db.Objects == null) return;
             for (int i = 0; i < db.Objects.Count; i++)
@@ -87,19 +73,19 @@ namespace EtgMultiplayer
             }
         }
 
-        private static tk2dSpriteAnimation ResolveOverrideAnimationLibrary(byte kind)
+        internal static tk2dSpriteAnimation ResolveOverrideAnimationLibrary(byte kind)
         {
-            if (kind == OverrideAnimRat)
+            if (kind == Plugin.OverrideAnimRat)
             {
                 if (cachedRatAnimLibrary == null) ResolveMissingAnimLibraries(kind);
                 return cachedRatAnimLibrary;
             }
-            if (kind == OverrideAnimCormorant)
+            if (kind == Plugin.OverrideAnimCormorant)
             {
                 if (cachedCormorantAnimLibrary == null) ResolveMissingAnimLibraries(kind);
                 return cachedCormorantAnimLibrary;
             }
-            if (kind == OverrideAnimPaydayMask)
+            if (kind == Plugin.OverrideAnimPaydayMask)
             {
                 if (cachedPaydayMaskAnimLibrary == null) ResolveMissingAnimLibraries(kind);
                 return cachedPaydayMaskAnimLibrary;
@@ -107,14 +93,14 @@ namespace EtgMultiplayer
             return null;
         }
 
-        private static bool PlayablePoseClip(tk2dSpriteAnimationClip clip)
+        internal static bool PlayablePoseClip(tk2dSpriteAnimationClip clip)
         {
             return clip != null && clip.frames != null && clip.frames.Length > 0
                 && (clip.wrapMode != tk2dSpriteAnimationClip.WrapMode.LoopSection
                     || (uint)clip.loopStart < (uint)clip.frames.Length);
         }
 
-        private static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name)
+        internal static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name)
         {
             if (string.IsNullOrEmpty(name)) return -1;
             for (int i = 0; i < clips.Length; i++)
@@ -124,113 +110,117 @@ namespace EtgMultiplayer
 
         // BankMaskItem changes the requested library before PlayerController.LateUpdate
         // swaps the animator. Classify the library that supplied the index, even on drop.
-        private static byte ClassifyOverrideAnimationLibrary(PlayerController player, tk2dSpriteAnimation lib)
+        internal static byte ClassifyOverrideAnimationLibrary(PlayerController player, tk2dSpriteAnimation lib)
         {
-            if (lib == null) return OverrideAnimNone;
+            if (lib == null) return Plugin.OverrideAnimNone;
             bool requested = lib == player.OverrideAnimationLibrary;
             bool sameSource = lib == lastSourceAnimLibrary;
             if (lib != cachedRatAnimLibrary && lib != cachedCormorantAnimLibrary
                 && lib != cachedPaydayMaskAnimLibrary && (requested || !sameSource))
-                ResolveMissingAnimLibraries(OverrideAnimNone);
-            if (lib == cachedRatAnimLibrary) return OverrideAnimRat;
-            if (lib == cachedCormorantAnimLibrary) return OverrideAnimCormorant;
-            if (lib == cachedPaydayMaskAnimLibrary) return OverrideAnimPaydayMask;
+                ResolveMissingAnimLibraries(Plugin.OverrideAnimNone);
+            if (lib == cachedRatAnimLibrary) return Plugin.OverrideAnimRat;
+            if (lib == cachedCormorantAnimLibrary) return Plugin.OverrideAnimCormorant;
+            if (lib == cachedPaydayMaskAnimLibrary) return Plugin.OverrideAnimPaydayMask;
             // Cache the fallback by the actual source, including the drop-before-LateUpdate
             // sample. Unity's Object.name getter need not run on every send during a miss.
             if (sameSource && (!requested || lastSourceRequested)) return lastSourceAnimKind;
             lastSourceAnimLibrary = lib;
             lastSourceRequested = requested;
-            lastSourceAnimKind = OverrideAnimNone;
-            if (!requested) return OverrideAnimNone;
+            lastSourceAnimKind = Plugin.OverrideAnimNone;
+            if (!requested) return Plugin.OverrideAnimNone;
             string libName = lib.name ?? "";
             if (player.PlayerIsRatTransformed || libName.IndexOf("rat", StringComparison.OrdinalIgnoreCase) >= 0)
-                lastSourceAnimKind = OverrideAnimRat;
+                lastSourceAnimKind = Plugin.OverrideAnimRat;
             else if (libName.IndexOf("knight", StringComparison.OrdinalIgnoreCase) >= 0
                 || libName.IndexOf("cormorant", StringComparison.OrdinalIgnoreCase) >= 0)
-                lastSourceAnimKind = OverrideAnimCormorant;
+                lastSourceAnimKind = Plugin.OverrideAnimCormorant;
             else if (libName.IndexOf("payday", StringComparison.OrdinalIgnoreCase) >= 0
                 || libName.IndexOf("bank", StringComparison.OrdinalIgnoreCase) >= 0
                 || libName.IndexOf("mask", StringComparison.OrdinalIgnoreCase) >= 0)
-                lastSourceAnimKind = OverrideAnimPaydayMask;
+                lastSourceAnimKind = Plugin.OverrideAnimPaydayMask;
             return lastSourceAnimKind;
         }
 
-        private void WriteDeathPresentation(byte[] packet, PlayerController player)
+        internal static void WriteDeathPresentation(byte[] packet, PlayerController player, bool localDowned,
+            byte localPoseOverrideKind, int deaths)
         {
             byte flags = 0;
             if (player != null)
             {
-                if (player.IsDarkSoulsHollow) flags |= DeathPresentationHollow;
-                if (player.UseArmorlessAnim) flags |= DeathPresentationArmorless;
-                if (player is PlayerSpaceshipController) flags |= DeathPresentationShip;
-                if (player.IsUsingAlternateCostume) flags |= DeathPresentationAltCostume;
-                if (localDowned) flags |= DeathPresentationDowned;
-                flags |= (byte)((localPoseOverrideKind << DeathPresentationOverrideShift) & DeathPresentationOverrideMask);
+                if (player.IsDarkSoulsHollow) flags |= Plugin.DeathPresentationHollow;
+                if (player.UseArmorlessAnim) flags |= Plugin.DeathPresentationArmorless;
+                if (player is PlayerSpaceshipController) flags |= Plugin.DeathPresentationShip;
+                if (player.IsUsingAlternateCostume) flags |= Plugin.DeathPresentationAltCostume;
+                if (localDowned) flags |= Plugin.DeathPresentationDowned;
+                flags |= (byte)((localPoseOverrideKind << Plugin.DeathPresentationOverrideShift)
+                    & Plugin.DeathPresentationOverrideMask);
             }
-            packet[DeathPresentationOffset] = flags;
-            new HollowPresentationBits { Deaths = localVitals.deaths }.Write(packet, DeathPresentationOffset + 1);
+            packet[Plugin.DeathPresentationOffset] = flags;
+            new HollowPresentationBits { Deaths = deaths }.Write(packet, Plugin.DeathPresentationOffset + 1);
         }
 
-        private static void IngestDeathPresentation(Peer peer, byte[] packet)
+        internal static void IngestDeathPresentation(Plugin.Peer peer, byte[] packet)
         {
-            if (packet == null || packet.Length != DeathPresentationOffset + DeathPresentationSize)
+            if (packet == null || packet.Length != Plugin.DeathPresentationOffset + Plugin.DeathPresentationSize)
             {
                 peer.remoteOverrideAnimKind = PlayoutFrame.UnknownOverrideAnimKind;
                 return;
             }
-            peer.remoteCorpseFlags = packet[DeathPresentationOffset];
-            peer.remoteHollow = (peer.remoteCorpseFlags & DeathPresentationHollow) != 0;
-            peer.remoteOverrideAnimKind = (byte)((peer.remoteCorpseFlags & DeathPresentationOverrideMask) >> DeathPresentationOverrideShift);
-            peer.remoteCorpseDeaths = BitConverter.ToInt32(packet, DeathPresentationOffset + 1);
+            peer.remoteCorpseFlags = packet[Plugin.DeathPresentationOffset];
+            peer.remoteHollow = (peer.remoteCorpseFlags & Plugin.DeathPresentationHollow) != 0;
+            peer.remoteOverrideAnimKind = (byte)((peer.remoteCorpseFlags & Plugin.DeathPresentationOverrideMask)
+                >> Plugin.DeathPresentationOverrideShift);
+            peer.remoteCorpseDeaths = BitConverter.ToInt32(packet, Plugin.DeathPresentationOffset + 1);
             peer.remoteCorpseFloor = BitConverter.ToUInt16(packet, 22);
         }
 
-        private static void ApplyRemoteHollowPresentation(RemotePresentation state, tk2dBaseSprite body,
-            bool hollow, bool visible)
+        internal static void ApplyRemoteHollowPresentation(ref Material hollowMaterial, ref float hollowShaderFlag,
+            ref PlayerShotAfterImage hollowTrail, tk2dBaseSprite body, bool hollow, bool visible)
         {
             Material material = body.renderer != null ? body.renderer.material : null;
-            if (state.hollowMaterial != null && (!hollow || state.hollowMaterial != material))
+            if (hollowMaterial != null && (!hollow || hollowMaterial != material))
             {
-                Vector4 previous = state.hollowMaterial.GetVector("_SpecialFlags");
-                previous.z = state.hollowShaderFlag;
-                state.hollowMaterial.SetVector("_SpecialFlags", previous);
-                state.hollowMaterial = null;
+                Vector4 previous = hollowMaterial.GetVector("_SpecialFlags");
+                previous.z = hollowShaderFlag;
+                hollowMaterial.SetVector("_SpecialFlags", previous);
+                hollowMaterial = null;
             }
             if (hollow && material != null && material.HasProperty("_SpecialFlags"))
             {
                 body.usesOverrideMaterial = true;
                 Vector4 flags = material.GetVector("_SpecialFlags");
-                if (state.hollowMaterial == null)
+                if (hollowMaterial == null)
                 {
-                    state.hollowMaterial = material;
-                    state.hollowShaderFlag = flags.z;
+                    hollowMaterial = material;
+                    hollowShaderFlag = flags.z;
                 }
                 flags.z = 1f;
                 material.SetVector("_SpecialFlags", flags);
             }
-            if (state.hollowTrail != null && state.hollowTrail.source != body)
+            if (hollowTrail != null && hollowTrail.source != body)
             {
-                UnityEngine.Object.Destroy(state.hollowTrail.gameObject);
-                state.hollowTrail = null;
+                UnityEngine.Object.Destroy(hollowTrail.gameObject);
+                hollowTrail = null;
             }
-            if (hollow && visible && state.hollowTrail == null)
+            if (hollow && visible && hollowTrail == null)
             {
-                state.hollowTrail = PlayerShotAfterImage.CreateHollow(body);
+                hollowTrail = PlayerShotAfterImage.CreateHollow(body);
             }
-            if (state.hollowTrail != null) state.hollowTrail.emitting = hollow && visible;
+            if (hollowTrail != null) hollowTrail.emitting = hollow && visible;
         }
 
-        private static void ReleaseRemoteHollowPresentation(RemotePresentation state)
+        internal static void ReleaseRemoteHollowPresentation(ref Material hollowMaterial, float hollowShaderFlag,
+            ref PlayerShotAfterImage hollowTrail)
         {
-            if (state.hollowMaterial != null)
+            if (hollowMaterial != null)
             {
-                Vector4 flags = state.hollowMaterial.GetVector("_SpecialFlags");
-                flags.z = state.hollowShaderFlag;
-                state.hollowMaterial.SetVector("_SpecialFlags", flags);
-                state.hollowMaterial = null;
+                Vector4 flags = hollowMaterial.GetVector("_SpecialFlags");
+                flags.z = hollowShaderFlag;
+                hollowMaterial.SetVector("_SpecialFlags", flags);
+                hollowMaterial = null;
             }
-            if (state.hollowTrail != null) UnityEngine.Object.Destroy(state.hollowTrail.gameObject);
-            state.hollowTrail = null;
+            if (hollowTrail != null) UnityEngine.Object.Destroy(hollowTrail.gameObject);
+            hollowTrail = null;
         }
     }
 }

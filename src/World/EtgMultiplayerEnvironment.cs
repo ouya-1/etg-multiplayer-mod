@@ -15,6 +15,60 @@ namespace EtgMultiplayer
         private readonly EtgMultiplayerEnvironmentState environmentState = new EtgMultiplayerEnvironmentState();
         private readonly EnvironmentTableReplayCore tableReplay = new EnvironmentTableReplayCore();
 
+        internal sealed class NpcTutorialBinding
+        {
+            internal int Id;
+            internal TalkDoerLite Npc;
+            internal PlayMakerFSM Machine;
+            internal uint AppliedSequence;
+        }
+
+        internal sealed class NpcTutorialTailState
+        {
+            internal readonly Dictionary<int, NpcTutorialBinding> npcTutorialBindings =
+                new Dictionary<int, NpcTutorialBinding>();
+            internal readonly Dictionary<int, NpcTutorialKill> npcTutorialPending =
+                new Dictionary<int, NpcTutorialKill>();
+            internal readonly HashSet<int> npcTutorialFinalized = new HashSet<int>();
+            internal uint npcTutorialSequence;
+            internal float npcTutorialScanAt;
+        }
+
+        private readonly NpcTutorialTailState npcTutorialTail = new NpcTutorialTailState();
+
+        internal static int TutorialRoomKey(IntVector2 origin) { return NetworkRoomKey(origin); }
+        internal bool TutorialIsClient { get { return IsClient; } }
+
+        private void CaptureNpcTutorialKill(HealthHaver health)
+        {
+            GameManager manager = GameManager.Instance;
+            if (manager == null || !manager.InTutorial || !sessionStarted || IsClient) return;
+            NpcTutorialKill kill;
+            if (TutorialKnightKillReplay.Capture(npcTutorialTail, health, out kill))
+                BroadcastWorldPacket(NpcTutorialWire.Write(kill, ProtocolRevision));
+        }
+
+        private void HandleNpcTutorialKill(byte[] packet)
+        {
+            if (!IsClient) return;
+            NpcTutorialKill value;
+            if (!NpcTutorialWire.TryRead(packet, ProtocolRevision, out value)) return;
+            int id = NetworkRoomKey(new IntVector2(value.RoomX, value.RoomY));
+            TutorialKnightKillReplay.Handle(npcTutorialTail, id, value);
+        }
+
+        private void TickNpcTutorial()
+        {
+            if (!sessionStarted || Time.unscaledTime < npcTutorialTail.npcTutorialScanAt) return;
+            npcTutorialTail.npcTutorialScanAt = Time.unscaledTime + 1f;
+            TutorialKnightKillReplay.Tick(this, npcTutorialTail);
+        }
+
+        private void ClearNpcTutorial()
+        {
+            TutorialKnightKillReplay.Clear(npcTutorialTail);
+        }
+
         private const byte MsgTableFlip = 0x7C;
         private const byte MsgEnvironmentState = 0x7D;
         private const int TableFlipPacketSize = 32;

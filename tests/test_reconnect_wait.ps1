@@ -234,7 +234,7 @@ $fields = @(
     'leavingSession sessionFloorFollow slotLabels Magic MaxPeers PacketSize MsgHeartbeat noticeClickBlockClock'
     'HeartbeatDatagramCountSize HeartbeatPingSize HeartbeatPingTableSize PingTableFlag PingUnknown PingReportInterval'
     'heartbeatPingTable heartbeatFallbackPacket GameplayHeartbeatInterval RttStaleMs reconnectWait'
-    'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt RecoveryPersistSeconds'
+    'pendingRemoteLeave RecoveryPersistSeconds'
     'FoyerLobbyInput coopPastDuelInputLocked seqPastInputLocked midRunHydrateLockedPlayer MidRunHydrateInput'
     'localRecoveryVitals ghostExploredRooms coopLives receivedCoopLifeRevision hasCoopLifeRevision'
     'coopLifeStaleSlots coopReviveRetries coopReviveCameraFeedback connectionState runFloorDifficulty'
@@ -307,6 +307,7 @@ $ids = @(
     }
 )
 $shared = New-TestProjection -Index $index -Prefix 'using System.Globalization;' -MemberIds @(
+    'T:EtgMultiplayer.PendingRemoteLeave'
     'T:EtgMultiplayer.IdentityRosterCore'
     'T:EtgMultiplayer.EtgMultiplayerLocalLifeState'
     'T:EtgMultiplayer.EtgMultiplayerConnectionStateCore'
@@ -342,7 +343,7 @@ private void RestoreCoopPlayer(bool heal, bool fieldRescue)
     if (!heal || !fieldRescue) throw new InvalidOperationException("Expected ordinary field rescue");
     RestoreCoopPlayer(heal);
 }
-private partial class Peer { public Guid incarnationId; }
+internal partial class Peer { public Guid incarnationId; }
 internal sealed class FloorDescriptor { public int generation,lobbyMembers; public bool restart,resume; }
 private void RetireCoinAnnounceWindow(Guid participant, Guid incarnation) {}
 private void FlushRelayedPlayerPoseBatches() {}
@@ -366,6 +367,8 @@ private static float ComputeLocalGhostSpeed(PlayerController p) { throw Unexpect
 private void ShowGhostRoom(RoomHandler room, PlayerController p, bool restoring) { throw UnexpectedMidRunJoin(); }
 '@
 $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReconnectWaitTests.cs'))
+$fixture = $fixture.Replace('private sealed class Peer ', 'internal sealed class Peer ').Replace('private struct PeerHandle ', 'internal struct PeerHandle ').
+    Replace('using System;', 'using System; using PeerHandle = EtgMultiplayer.EtgMultiplayerPlugin.PeerHandle;')
 $fixture = $fixture -creplace '\bclass (Peer|PlayerController|GameManager)\b', 'partial class $1'
 # Keep the original scenario and its negative native doubles. Read their state
 # through the same owners the extracted production methods now write.

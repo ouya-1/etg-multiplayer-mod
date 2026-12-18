@@ -2336,6 +2336,103 @@ namespace EtgMultiplayer
             ui.bossControllerSide.DisableBossHealth();
         }
 
+        // CacheCensus reflects this nested type and its declared collections.
+        private sealed class LichCosmicsState
+        {
+            public readonly Dictionary<int, LichCosmicMaterialReplay.Entry> lichCosmics =
+                new Dictionary<int, LichCosmicMaterialReplay.Entry>();
+            public readonly Dictionary<int, LichCosmicMaterialReplay.Entry> pendingLichCosmics =
+                new Dictionary<int, LichCosmicMaterialReplay.Entry>();
+            public readonly List<int> lichCosmicRetryKeys = new List<int>();
+            public int lichCosmicRetryCursor;
+            public long lichCosmicSent, lichCosmicReceived, lichCosmicApplied, lichCosmicRestored;
+        }
+
+        private readonly LichCosmicsState lichCosmicsState = new LichCosmicsState();
+
+        private void TickLichCosmic(float deltaTime)
+        {
+            if (!sessionStarted)
+            {
+                ClearLichCosmic();
+                return;
+            }
+            if (IsClient)
+            {
+                ApplyPendingLichCosmics();
+                return;
+            }
+            if (!HasLiveBosses && lichCosmicsState.lichCosmics.Count == 0) return;
+            foreach (KeyValuePair<int, EnemyState> pair in hostBossCandidates)
+            {
+                AIActor actor = pair.Value == null ? null : pair.Value.actor;
+                LichCosmicMaterialReplay.Entry state =
+                    LichCosmicMaterialReplay.Sample(lichCosmicsState.lichCosmics, pair.Key, actor);
+                if (state == null) continue;
+                byte[] packet = LichCosmicWire.Build((ushort)pair.Key, state.sequence, state.active,
+                    state.shader, state.texture, state.keywords, ProtocolRevision);
+                if (BroadcastWorldPacket(packet)) lichCosmicsState.lichCosmicSent++;
+            }
+        }
+
+        private void HandleLichCosmic(byte[] data)
+        {
+            if (!IsClient || !LichCosmicWire.Valid(data, ProtocolRevision)) return;
+            int id = LichCosmicWire.ReadId(data);
+            LichCosmicsState replay = lichCosmicsState;
+            LichCosmicMaterialReplay.Entry state = LichCosmicMaterialReplay.Receive(replay.lichCosmics,
+                replay.pendingLichCosmics, id, data, ref replay.lichCosmicReceived);
+            if (state != null) TryApplyPendingLichCosmic(id, state);
+        }
+
+        private void ApplyPendingLichCosmics()
+        {
+            LichCosmicsState replay = lichCosmicsState;
+            int budget = LichCosmicMaterialReplay.BeginRetries(replay.pendingLichCosmics,
+                replay.lichCosmicRetryKeys, ref replay.lichCosmicRetryCursor);
+            int keyCount = replay.lichCosmicRetryKeys.Count;
+            for (int i = 0; i < budget; i++)
+            {
+                int id = LichCosmicMaterialReplay.NextRetry(replay.lichCosmicRetryKeys, keyCount,
+                    ref replay.lichCosmicRetryCursor);
+                LichCosmicMaterialReplay.Entry state;
+                if (replay.pendingLichCosmics.TryGetValue(id, out state)) TryApplyPendingLichCosmic(id, state);
+            }
+        }
+
+        private void TryApplyPendingLichCosmic(int id, LichCosmicMaterialReplay.Entry state)
+        {
+            LichCosmicsState replay = lichCosmicsState;
+            if (LichCosmicMaterialReplay.Expire(replay.lichCosmics, replay.pendingLichCosmics, id, state)) return;
+            EnemyState enemy;
+            if (enemyStates.TryGetValue(id, out enemy) && enemy != null
+                && LichCosmicMaterialReplay.Apply(enemy.actor, state,
+                    ref replay.lichCosmicApplied, ref replay.lichCosmicRestored))
+            {
+                state.appliedSequence = state.sequence;
+                replay.pendingLichCosmics.Remove(id);
+            }
+        }
+
+        private void RestoreLichCosmic(int id)
+        {
+            LichCosmicMaterialReplay.Entry state;
+            if (lichCosmicsState.lichCosmics.TryGetValue(id, out state))
+                LichCosmicMaterialReplay.Restore(state, ref lichCosmicsState.lichCosmicRestored);
+            lichCosmicsState.lichCosmics.Remove(id);
+            lichCosmicsState.pendingLichCosmics.Remove(id);
+        }
+
+        private void ClearLichCosmic()
+        {
+            List<int> ids = new List<int>(lichCosmicsState.lichCosmics.Keys);
+            for (int i = 0; i < ids.Count; i++) RestoreLichCosmic(ids[i]);
+            lichCosmicsState.lichCosmics.Clear();
+            lichCosmicsState.pendingLichCosmics.Clear();
+            lichCosmicsState.lichCosmicRetryKeys.Clear();
+            lichCosmicsState.lichCosmicRetryCursor = 0;
+        }
+
         private void ClearBossState()
         {
             ClearDragunHeadFocus();

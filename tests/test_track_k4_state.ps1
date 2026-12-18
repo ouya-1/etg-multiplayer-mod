@@ -110,6 +110,41 @@ $parts = foreach ($name in $expected.Keys) {
         $holder[0].ToString()
         continue
     }
+    if ($name -cin 'StatueEye','StatueTrail') {
+        # Split the two original plugin projections on their exact region boundary.
+        $trailText = [IO.File]::ReadAllText((Resolve-CurrentSource 'EtgMultiplayerStatueTrail.cs')).Replace([string][char]13,'')
+        $tag = '        // Statue-eye intro bindings; keep diagnostic field owners and room/transport gates on the plugin.'
+        $idx = $trailText.IndexOf($tag,[StringComparison]::Ordinal)
+        if ($idx -lt 0 -or $idx -ne $trailText.LastIndexOf($tag,[StringComparison]::Ordinal)) { throw 'Unexpected W11-08 adapter boundary' }
+        if ($name -ceq 'StatueTrail') {
+            $text = $trailText.Substring(0,$idx) + "    }`n}`n"
+        } else {
+            $helper = Plugin $text 'StatueEyeVisualReplay'
+            if ($helper.Modifiers.ToString() -cne 'internal static' -or $helper.Members.Count -ne 3 -or
+                $helper.Parent -isnot [NamespaceDeclarationSyntax] -or $helper.Parent.Name.ToString() -cne 'EtgMultiplayer') { throw 'Statue eye helper shape' }
+            $adapter = $trailText.Substring($idx+$tag.Length+1)
+            $text = "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n" + $adapter
+            # Inline the real helper bodies back into their adapters so the original full
+            # method/field comparison below still checks every draw, sample and destroy.
+            $sample = $helper.Members[0]
+            $draw = $helper.Members[1]
+            $retire = $helper.Members[2]
+            if ($sample.Identifier.Text -cne 'Sample' -or $draw.Identifier.Text -cne 'Draw' -or $retire.Identifier.Text -cne 'Retire' -or
+                $sample.Body.Statements[-1].ToString() -cne 'return sprites;' -or
+                $retire.Body.Statements.Count -ne 1 -or $retire.Body.Statements[0].ToString() -cne 'foreach (tk2dSprite sprite in sprites.Values) destroySprite(sprite);') { throw 'Statue eye helpers' }
+            $body = $sample.Body.ToFullString().Trim().Split([char]10)
+            $sampling = ($body[1..($body.Length-3)] -join [char]10).Replace('EndReplayFor) return null;','EndReplayFor) return;')
+            $body = $draw.Body.ToFullString().Trim().Split([char]10)
+            $drawing = ($body[1..($body.Length-2)] -join [char]10)
+            foreach ($binding in @(@('!valid','!template.valid'),@('collections','template.collections'),@('source.','template.source.'),@('sprites.','view.sprites.'),@('sprites[','view.sprites['),@('meshes','view.meshes'),@('createsCollider(','ChargeCreatesCollider('),@('destroySprite(','DestroyChargeSprite('))) {
+                $drawing=$drawing.Replace($binding[0],$binding[1])
+            }
+            $text=$text.Replace('internal sealed class StatueEyeOwner','private sealed class StatueEyeOwner').Replace(
+                "            List<BeholsterChargeWire.Sprite> sprites = StatueEyeVisualReplay.Sample(owner, now);`n            if (sprites == null) return;",$sampling).Replace(
+                "            StatueEyeVisualReplay.Draw(id, frame, template.valid, template.source, template.collections,`n                view.sprites, view.meshes, ChargeCreatesCollider, DestroyChargeSprite);",$drawing).Replace(
+                'StatueEyeVisualReplay.Retire(view.sprites, DestroyChargeSprite);','foreach (tk2dSprite sprite in view.sprites.Values) DestroyChargeSprite(sprite);')
+        }
+    }
     $new = Plugin $text
     $type = $name + 'TailState'
     $field = $type.Substring(0,1).ToLowerInvariant() + $type.Substring(1)

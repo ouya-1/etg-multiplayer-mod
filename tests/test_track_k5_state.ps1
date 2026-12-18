@@ -77,6 +77,11 @@ function Get-BeforeMove([string]$rootDir, [string]$path, [string]$live, [string]
     }
     $lines -join "`n"
 }
+# Keep K5's historical full-member comparison without treating a moved domain as missing.
+function Restore-TutorialHunk($source, $liveHunk, $oldHunk) {
+    if ([regex]::Matches($source,[regex]::Escape($liveHunk)).Count -ne 1) { throw 'W11 tutorial adapter/operation drift' }
+    return $source.Replace($liveHunk, $oldHunk)
+}
 $units = @{}
 $projection = [Collections.Generic.List[string]]::new()
 $isolated = [Collections.Generic.List[string]]::new()
@@ -88,7 +93,221 @@ foreach ($unit in $plan.Keys) {
     if ($LASTEXITCODE -ne 0) { throw "missing K5 baseline: $path" }
     $prior = Parse-Plugin ($pinned -join [char]10)
     $text = [IO.File]::ReadAllText((Join-Path $repo $path))
-    $live = $units[$unit] = Parse-Plugin $text
+    if ($unit -ceq 'NpcTutorial') {
+        $envText = [IO.File]::ReadAllText((Join-Path $repo 'src/World/EtgMultiplayerEnvironment.cs')).Replace([string][char]13,'')
+        $first = $envText.IndexOf('        internal sealed class NpcTutorialBinding')
+        $last = $envText.IndexOf('        private const byte MsgTableFlip', $first)
+        if ($first -lt 0 -or $last -le $first) { throw 'W11 Environment tutorial adapter range' }
+        $bridge = $envText.Substring($first,$last-$first)
+        $tree = [CSharpSyntaxTree]::ParseText($text,$options)
+        foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
+        $tu = $tree.GetRoot().Members[0]
+        $tutorialCore = $tu.Members[0]
+        if ($tu.Name.ToString() -cne 'EtgMultiplayer' -or $tu.Members.Count -ne 1 -or $tutorialCore.Identifier.ValueText -cne 'TutorialKnightKillReplay' -or $tutorialCore.Modifiers.ToString() -cne 'internal static') { throw 'W11 tutorial owner' }
+        $text = $text.Replace([string][char]13,'')
+        $open = "    internal static class TutorialKnightKillReplay`n    {`n"
+        $innerStart = $text.IndexOf($open) + $open.Length
+        $members = $text.Substring($innerStart,$text.LastIndexOf("    }`n}")-$innerStart)
+        $text = "namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {`n$bridge$members    }`n}"
+        $live = $units[$unit] = Parse-Plugin $text
+        $text = Restore-TutorialHunk $text @'
+        }
+
+        internal static void Clear(NpcTutorialTailState npcTutorialTail)
+        {
+            npcTutorialTail.npcTutorialBindings.Clear();
+'@ @'
+        }
+
+        private void ClearNpcTutorial()
+        {
+            npcTutorialTail.npcTutorialBindings.Clear();
+'@
+        $text = Restore-TutorialHunk $text @'
+        }
+
+        internal static void Tick(EtgMultiplayerPlugin plugin, NpcTutorialTailState npcTutorialTail)
+        {
+            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs) BindNpcTutorial(plugin, npcTutorialTail, npc);
+            if (!plugin.TutorialIsClient) return;
+            List<int> completed = null;
+            foreach (KeyValuePair<int, NpcTutorialKill> pending in npcTutorialTail.npcTutorialPending)
+'@ @'
+        }
+
+        private void TickNpcTutorial()
+        {
+            if (!sessionStarted || Time.unscaledTime < npcTutorialTail.npcTutorialScanAt) return;
+            npcTutorialTail.npcTutorialScanAt = Time.unscaledTime + 1f;
+            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs) BindNpcTutorial(npc);
+            if (!IsClient) return;
+            List<int> completed = null;
+            foreach (KeyValuePair<int, NpcTutorialKill> pending in npcTutorialTail.npcTutorialPending)
+'@
+        $text = Restore-TutorialHunk $text @'
+            if (!NpcTutorialWire.TryRead(packet, ProtocolRevision, out value)) return;
+            int id = NetworkRoomKey(new IntVector2(value.RoomX, value.RoomY));
+            TutorialKnightKillReplay.Handle(npcTutorialTail, id, value);
+        }
+
+        private void TickNpcTutorial()
+        {
+            if (!sessionStarted || Time.unscaledTime < npcTutorialTail.npcTutorialScanAt) return;
+            npcTutorialTail.npcTutorialScanAt = Time.unscaledTime + 1f;
+            TutorialKnightKillReplay.Tick(this, npcTutorialTail);
+        }
+
+        private void ClearNpcTutorial()
+        {
+            TutorialKnightKillReplay.Clear(npcTutorialTail);
+        }
+
+        private static bool IsNpcTutorialKnight(TalkDoerLite npc)
+        {
+            return npc != null
+                && (npc.name == "NPC_Tutorial_Knight_007_boss" || npc.name == "NPC_Tutorial_Knight_007_boss(Clone)");
+        }
+
+        private static NpcTutorialBinding BindNpcTutorial(EtgMultiplayerPlugin plugin, NpcTutorialTailState npcTutorialTail, TalkDoerLite npc)
+        {
+            if (!IsNpcTutorialKnight(npc) || npc.ParentRoom == null) return null;
+            int id = EtgMultiplayerPlugin.TutorialRoomKey(npc.ParentRoom.area.basePosition);
+            NpcTutorialBinding binding;
+            if (npcTutorialTail.npcTutorialBindings.TryGetValue(id, out binding) && binding.Npc == npc) return binding;
+            PlayMakerFSM machine = Array.Find(npc.GetComponents<PlayMakerFSM>(),
+                candidate => candidate.FsmName == "Tutorial Knight 003 pits");
+            if (machine == null) return null;
+            binding = new NpcTutorialBinding { Id = id, Npc = npc, Machine = machine };
+            npcTutorialTail.npcTutorialBindings[id] = binding;
+            NpcTutorialKill pending;
+            if (plugin.TutorialIsClient && npcTutorialTail.npcTutorialPending.TryGetValue(id, out pending))
+            {
+                ApplyNpcTutorialKill(binding, pending);
+                if (binding.AppliedSequence == pending.Sequence) npcTutorialTail.npcTutorialPending.Remove(id);
+            }
+            return binding;
+        }
+
+        internal static bool Capture(NpcTutorialTailState npcTutorialTail, HealthHaver health, out NpcTutorialKill kill)
+        {
+            kill = default(NpcTutorialKill);
+            AIActor actor = null;
+            try { actor = health != null ? health.aiActor : null; } catch (Exception) { }
+            if (actor == null || actor.ParentRoom == null) return false;
+            int healthId = 0;
+            try { healthId = health.GetInstanceID(); } catch (Exception) { }
+            if (healthId == 0 || !npcTutorialTail.npcTutorialFinalized.Add(healthId)) return false;
+            RoomHandler room = actor.ParentRoom;
+            bool tutorialKnight = false;
+            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs)
+                if (IsNpcTutorialKnight(npc) && npc.ParentRoom == room
+                    && ReferenceEquals(npc.HostileObject, actor)) { tutorialKnight = true; break; }
+            if (!tutorialKnight) return false;
+            kill = new NpcTutorialKill {
+                Sequence = ++npcTutorialTail.npcTutorialSequence, RoomX = room.area.basePosition.x,
+                RoomY = room.area.basePosition.y };
+            return true;
+        }
+
+        internal static void Handle(NpcTutorialTailState npcTutorialTail, int id, NpcTutorialKill value)
+        {
+            NpcTutorialBinding binding;
+            if (!npcTutorialTail.npcTutorialBindings.TryGetValue(id, out binding)
+'@ @'
+            if (!NpcTutorialWire.TryRead(packet, ProtocolRevision, out value)) return;
+            int id = NetworkRoomKey(new IntVector2(value.RoomX, value.RoomY));
+            NpcTutorialBinding binding;
+            if (!npcTutorialTail.npcTutorialBindings.TryGetValue(id, out binding)
+'@
+        $text = Restore-TutorialHunk $text @'
+            GameManager manager = GameManager.Instance;
+            if (manager == null || !manager.InTutorial || !sessionStarted || IsClient) return;
+            NpcTutorialKill kill;
+            if (TutorialKnightKillReplay.Capture(npcTutorialTail, health, out kill))
+                BroadcastWorldPacket(NpcTutorialWire.Write(kill, ProtocolRevision));
+        }
+'@ @'
+            GameManager manager = GameManager.Instance;
+            if (manager == null || !manager.InTutorial || !sessionStarted || IsClient) return;
+            AIActor actor = null;
+            try { actor = health != null ? health.aiActor : null; } catch (Exception) { }
+            if (actor == null || actor.ParentRoom == null) return;
+            int healthId = 0;
+            try { healthId = health.GetInstanceID(); } catch (Exception) { }
+            if (healthId == 0 || !npcTutorialTail.npcTutorialFinalized.Add(healthId)) return;
+            RoomHandler room = actor.ParentRoom;
+            bool tutorialKnight = false;
+            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs)
+                if (IsNpcTutorialKnight(npc) && npc.ParentRoom == room
+                    && ReferenceEquals(npc.HostileObject, actor)) { tutorialKnight = true; break; }
+            if (!tutorialKnight) return;
+            BroadcastWorldPacket(NpcTutorialWire.Write(new NpcTutorialKill {
+                Sequence = ++npcTutorialTail.npcTutorialSequence, RoomX = room.area.basePosition.x,
+                RoomY = room.area.basePosition.y }, ProtocolRevision));
+        }
+'@
+        $text = Restore-TutorialHunk $text @'
+        private readonly NpcTutorialTailState npcTutorialTail = new NpcTutorialTailState();
+
+        internal static int TutorialRoomKey(IntVector2 origin) { return NetworkRoomKey(origin); }
+        internal bool TutorialIsClient { get { return IsClient; } }
+
+        private void CaptureNpcTutorialKill(HealthHaver health)
+'@ @'
+        private readonly NpcTutorialTailState npcTutorialTail = new NpcTutorialTailState();
+
+        private static bool IsNpcTutorialKnight(TalkDoerLite npc)
+        {
+            return npc != null
+                && (npc.name == "NPC_Tutorial_Knight_007_boss" || npc.name == "NPC_Tutorial_Knight_007_boss(Clone)");
+        }
+
+        private NpcTutorialBinding BindNpcTutorial(TalkDoerLite npc)
+        {
+            if (!IsNpcTutorialKnight(npc) || npc.ParentRoom == null) return null;
+            int id = NetworkRoomKey(npc.ParentRoom.area.basePosition);
+            NpcTutorialBinding binding;
+            if (npcTutorialTail.npcTutorialBindings.TryGetValue(id, out binding) && binding.Npc == npc) return binding;
+            PlayMakerFSM machine = Array.Find(npc.GetComponents<PlayMakerFSM>(),
+                candidate => candidate.FsmName == "Tutorial Knight 003 pits");
+            if (machine == null) return null;
+            binding = new NpcTutorialBinding { Id = id, Npc = npc, Machine = machine };
+            npcTutorialTail.npcTutorialBindings[id] = binding;
+            NpcTutorialKill pending;
+            if (IsClient && npcTutorialTail.npcTutorialPending.TryGetValue(id, out pending))
+            {
+                ApplyNpcTutorialKill(binding, pending);
+                if (binding.AppliedSequence == pending.Sequence) npcTutorialTail.npcTutorialPending.Remove(id);
+            }
+            return binding;
+        }
+
+        private void CaptureNpcTutorialKill(HealthHaver health)
+'@
+        $text = Restore-TutorialHunk $text @'
+        }
+
+        internal sealed class NpcTutorialTailState
+        {
+            internal readonly Dictionary<int, NpcTutorialBinding> npcTutorialBindings =
+'@ @'
+        }
+
+        private sealed class NpcTutorialTailState
+        {
+            internal readonly Dictionary<int, NpcTutorialBinding> npcTutorialBindings =
+'@
+        $text = Restore-TutorialHunk $text @'
+        internal sealed class NpcTutorialBinding
+        {
+            internal int Id;
+'@ @'
+        private sealed class NpcTutorialBinding
+        {
+            internal int Id;
+'@
+        $tutorialHistorical = Parse-Plugin $text
+    } else { $live = $units[$unit] = Parse-Plugin $text }
     if ($unit -ceq 'NpcOxSources') {
         # W9 adds only a two-operation view of the private slots and three effect adapters.
         # Match each live declaration in full before removing it from the historical view.
@@ -100,6 +319,13 @@ foreach ($unit in $plan.Keys) {
             ApplyNpcOxSnapshotProgress = 'internalvoidApplyNpcOxSnapshotProgress(bytestage,byteflags){ApplyNpcOxPersonalProgress(stage,flags);RetireNpcOxTakenSources();}'
             PersistNpcOxSnapshot = 'internalvoidPersistNpcOxSnapshot(){PersistClientRecovery();}'
             PublishNpcOxReport = 'internalboolPublishNpcOxReport(NpcOxProgressprogress){if(IsClient){SendWorldPacket(NpcOxSourceWire.Write(progress,NpcOxSourceWire.Report,ProtocolRevision),manualPeer);returnfalse;}AcceptNpcOxReport(participantId,connectionProcessId,progress);returntrue;}'
+            CaptureNpcOxProgress = 'privateNpcOxProgressCaptureNpcOxProgress(){RefreshNpcOxProgress();npcOxRecovery.ObserveSourceLoss(npcOxSourcesTail);returnnpcOxRecovery.Capture();}'
+            WriteNpcOxProgress = 'privatestaticvoidWriteNpcOxProgress(System.IO.BinaryWriterwriter,NpcOxProgressprogress){OxRecoveryJournalRules.Write(writer,progress);}'
+            ReadNpcOxProgress = 'privatestaticNpcOxProgressReadNpcOxProgress(System.IO.BinaryReaderreader){returnOxRecoveryJournalRules.Read(reader);}'
+            PrepareNpcOxRecovery = 'privatevoidPrepareNpcOxRecovery(ClientRecoveryJournaljournal){if(journal.ox==null)return;ApplyNpcOxPersonalProgress(journal.ox.Stage,journal.ox.Flags);if(journal.floor!=myFloor)return;npcOxRecovery.PrepareSameFloor(journal.ox);RefreshNpcOxProgress();}'
+            ApplyNpcOxPersonalProgress = 'privatestaticvoidApplyNpcOxPersonalProgress(bytestage,byteflags){OxRecoveryJournalRules.ApplyPersonalProgress(stage,flags);}'
+            RestoreNpcOxSources = 'privatevoidRestoreNpcOxSources(ClientJournalRestorerestore){if(restore.snapshot.ox!=null)PrepareNpcOxRecovery(restore.snapshot);elseRefreshNpcOxProgress();npcOxRecovery.RestoreHeldItems(NpcOxHeldItemRecovery.Capture(restore.player));RetireNpcOxTakenSources();npcOxRecovery.ScheduleReport();}'
+            RetireNpcOxTakenSources = 'privatevoidRetireNpcOxTakenSources(){FloorScenesscenes=RecoveryScenes.Current();OxRecoveryJournalRules.ConsumeCompletedItems(npcOxRecovery.Flags);OxRecoveryJournalRules.RetireTakenSources(scenes,npcOxRecovery.Taken,NpcGiverPicked,NpcGiverRoom);}'
         }
         foreach ($name in $bridgeTokens.Keys) {
             $owner = if ($name -cin 'IsDestroyed','Clear') { $tail[0] } else { $live }
@@ -125,7 +351,7 @@ foreach ($unit in $plan.Keys) {
     $physicalAfter += @(Instance-Fields $live).Count
     $current = if ($unit -cin 'MapTeleport','NpcOxSources','NpcTradeStorage','ShrineTransactions','WorldLoot') {
         Parse-Plugin (Get-BeforeMove $repo $path $text '380f8a1a' '57ca09e67')
-    } else { $live }
+    } elseif ($unit -ceq 'NpcTutorial') { $tutorialHistorical } else { $live }
     $count, $names = $plan[$unit]
     $names = $names.Split(' ')
     $holder = $unit + 'TailState'
@@ -172,7 +398,11 @@ foreach ($unit in $plan.Keys) {
     }
     $liveBox = @($live.Members.Where({$_.Identifier.ValueText -ceq $holder}))
     $liveRef = @((Instance-Fields $live) | Where-Object Name -ceq $refName)
-    $checkedBox = if ($unit -ceq 'NpcOxSources') { $withoutOxBridge.Members.Where({$_.Identifier.ValueText -ceq $holder})[0] } else { $liveBox[0] }
+    $checkedBox = if ($unit -ceq 'NpcTutorial') {
+        # Both types remain nested; internal grants access to the new namespace-level core only.
+        $box = $liveBox[0].ToString().Replace('internal sealed class NpcTutorialTailState','private sealed class NpcTutorialTailState')
+        (Parse-Plugin ("namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin { " + $box + ' } }')).Members[0]
+    } elseif ($unit -ceq 'NpcOxSources') { $withoutOxBridge.Members.Where({$_.Identifier.ValueText -ceq $holder})[0] } else { $liveBox[0] }
     if ($liveBox.Count -ne 1 -or $liveRef.Count -ne 1 -or
         ($checkedBox.DescendantTokens().Text -join ' ') -cne ($nested[0].DescendantTokens().Text -join ' ') -or
         $liveRef[0].Field.ToString() -cne $state[0].Field.ToString()) { throw "$unit live K5 holder or storage" }
@@ -265,7 +495,10 @@ Include-Members NpcInteraction 'NpcGiverReceipt HandleNpcEquipmentGiver NpcRecei
 Include-Members NpcOxSources 'npcOxRecovery ClearNpcOxSources'
 Include-Members NpcResponses 'NpcResponse CloseNpcResponse TickNpcResponses'
 Include-Members NpcTradeStorage 'npcTradeJournal npcTradeNativePayments npcTradeRecoveredClaims npcTradeGrantActive npcTradeGeneration npcTradePersistedGeneration CommitNpcHostTransactions ResetNpcTransactions'
-Include-Members NpcTutorial 'NpcTutorialBinding IsNpcTutorialKnight CaptureNpcTutorialKill HandleNpcTutorialKill ApplyNpcTutorialKill ClearNpcTutorial'
+Include-Members NpcTutorial 'NpcTutorialBinding TutorialRoomKey TutorialIsClient CaptureNpcTutorialKill HandleNpcTutorialKill TickNpcTutorial ClearNpcTutorial'
+# The K5 multi-domain fixture models its game dependencies as nested plugin types.
+# Compile the complete live replay core here; W11's own entry compiles it at namespace scope.
+$projection.Add($tutorialCore.ToString())
 Include-Members ShrineTransactions 'shrineLifetime shrineTickActive ShrineDeliverySendsPerTick ShrineDeliveryScanBudget acceptedShrineStates repeatedShrineStates shrineDeliveries shrineDeliveryOrder retiredShrineSettlements'
 Include-Members ShrineTransactions 'ShrineLease CaptureShrineLease ShrineNativeContextCurrent ShrineLeaseCurrent ShrineSettlementIdentityCurrent ShrineDeliveryTarget ShrineDelivery CaptureShrineAudience ShrineDeliveryTargetCurrent ShrineDeliveryCurrent FlushShrineDeliveries'
 Include-Members ShrineTransactions 'RetireShrineWork RefillShrineReplays QueueShrineReplay ShrineReplayDue'
@@ -309,7 +542,7 @@ $($isolated -join [char]10)
 $fixture += @'
         static class Time { public static float unscaledTime, unscaledDeltaTime = 1f; }
         class Dungeon : UnityEngine.Object {}
-        class RoomHandler {
+        internal class RoomHandler {
             public RoomHandler area { get { return this; } }
             public IntVector2 basePosition;
             public int deregistrations;
@@ -399,7 +632,7 @@ $fixture += @'
         }
         class NpcOxOwner {}
         class BalloonAttachmentDoer { public GameObject gameObject = new GameObject(); }
-        class AIActor { public RoomHandler ParentRoom; }
+        internal class AIActor { public RoomHandler ParentRoom; }
         void Visuals() {
             UnityEngine.Object.destroyed.Clear();
             NpcDoctorPresentationTailState doctor = npcDoctorPresentationTail;
@@ -434,8 +667,8 @@ $fixture += @'
         }
 
         class FsmStateAction {} class NpcGunPayment {} class FsmEvent {}
-        class FsmState { public string Name; }
-        class Fsm {
+        internal class FsmState { public string Name; }
+        internal class Fsm {
             public bool Started, Active;
             public FsmState ActiveState;
             public int kills;
@@ -610,14 +843,14 @@ $fixture += @'
                 npcTradeJournal.Count == 0 && !state.npcTradeWriting && state.npcTradeHostCandidate == null, "trade reset generation");
         }
 
-        struct IntVector2 {
+        internal struct IntVector2 {
             public int x, y;
             public IntVector2(int a, int b) { x = a; y = b; }
         }
-        class PlayMakerFSM { public Fsm Fsm = new Fsm(); }
-        class TalkDoerLite { public string name; public RoomHandler ParentRoom; public AIActor HostileObject; }
-        class HealthHaver { public AIActor aiActor; public int GetInstanceID() { return 42; } }
-        class NpcTutorialKill { public uint Sequence; public int RoomX, RoomY; }
+        internal class PlayMakerFSM { public string FsmName; internal Fsm Fsm = new Fsm(); }
+        internal class TalkDoerLite { public T[] GetComponents<T>() { return new T[0]; } public string name; public RoomHandler ParentRoom; public AIActor HostileObject; }
+        internal class HealthHaver { public AIActor aiActor; public int GetInstanceID() { return 42; } }
+        internal class NpcTutorialKill { public uint Sequence; public int RoomX, RoomY; }
         static class NpcTutorialWire {
             public static NpcTutorialKill value;
             public static byte[] Write(NpcTutorialKill v, int revision) { value = v; return new byte[1]; }
@@ -628,7 +861,7 @@ $fixture += @'
             public static List<DebrisObject> AllDebris = new List<DebrisObject>();
         }
         int ProtocolRevision, broadcasts;
-        int NetworkRoomKey(IntVector2 pos) { return pos.x; }
+        static int NetworkRoomKey(IntVector2 pos) { return pos.x; }
         void BroadcastWorldPacket(byte[] packet) { broadcasts++; }
         void Tutorial() {
             NpcTutorialTailState s = npcTutorialTail;

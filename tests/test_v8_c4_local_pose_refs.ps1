@@ -142,7 +142,9 @@ if ($phaseStart[1].Text.Replace('localPoseRefs.ClearRefs();',$clear.TrimEnd()) -
 $pose = Slice $heart 'tk2dSpriteAnimator pa = localPoseRefs.ResolveAnimator(ps);' '                        if (ps != null)'
 $fields = Slice $heart 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend('
 $hollow = Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Presentation/EtgMultiplayerHollowPresentation.cs')
-$lookup = Slice $hollow 'private static bool PlayablePoseClip(' '// BankMaskItem changes'
+$rules = Slice $hollow 'internal static bool PlayablePoseClip(' '// BankMaskItem changes'
+$present = Get-Content -Raw -LiteralPath (Join-Path $repo 'src/Presentation/EtgMultiplayerPlayerPresentation.cs')
+$lookup = Slice $present 'private static bool PlayablePoseClip(' 'private static byte ClassifyOverrideAnimationLibrary('
 $code = @"
 using System;
 using EtgMultiplayer;
@@ -175,6 +177,7 @@ $([IO.File]::ReadAllText($core.Path))
         public int[] frames=new int[1];
         public string name;
     }
+namespace EtgMultiplayer { internal static class HollowPosePresentation { $rules } }
 public class PoseTest {
     $fields
     $lookup

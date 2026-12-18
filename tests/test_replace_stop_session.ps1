@@ -320,6 +320,7 @@ try {
     # The shared fixture has two declarations for the same flag. Normalize the
     # generated copy only; the field itself and all user-visible checks remain.
     $nativeFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CancelJoinRecoveryNativeStubs.cs'))
+    $nativeFixture = Replace-Once $nativeFixture 'private sealed class Peer' 'internal sealed class Peer'
     # Use one production core. Adapt only the isolated legacy fixture declarations and staging calls.
     $nativeFixture = Replace-Once $nativeFixture 'private bool hosting, sessionStarted, HasManualPeer,' 'private bool HasManualPeer,'
     $nativeFixture = Replace-Once $nativeFixture 'private byte mySlot, lastSentIdentity' 'private byte lastSentIdentity'
@@ -347,7 +348,7 @@ try {
     $menuFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReplaceStopSessionNativeStubs.cs'))
     $menuFixture = Replace-Once $menuFixture 'private object networkMenu = new object();' 'private FixtureNetworkMenu networkMenu = new FixtureNetworkMenu();'
     [IO.File]::WriteAllText($menuFixturePath, $menuFixture, [Text.UTF8Encoding]::new($false))
-    $suiteSources = @($nativeFixturePath, $menuFixturePath, (Source-File 'EtgMultiplayerSteamNoticeCore.cs'))
+    $suiteSources = @($nativeFixturePath, $menuFixturePath, (Source-File 'EtgMultiplayerSessionLeave.cs'), (Source-File 'EtgMultiplayerSteamNoticeCore.cs'))
     if ($SteamPendingSuite) {
         $lobbySource = [IO.File]::ReadAllText((Source-File 'EtgMultiplayerSteamLobby.cs'))
         $lobbySource = Replace-Once $lobbySource 'Phase = SteamLobbyPhase.ValidatingMetadata;' `

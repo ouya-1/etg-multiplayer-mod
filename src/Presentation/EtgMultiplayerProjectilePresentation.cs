@@ -8,9 +8,9 @@ namespace EtgMultiplayer
     // replays only the prefab's local visual components. It never calls Projectile.Update,
     // DieInAir, ForceDestruction or Exploder.Explode on a replica: those are combat entry points,
     // not visual helpers, and would duplicate damage/spawns/map changes on the client.
-    public partial class EtgMultiplayerPlugin
+    internal static class ReplicaProjectileTrailPresentation
     {
-        private sealed class RemoteProjectilePresentation
+        internal sealed class RemoteProjectilePresentation
         {
             internal Projectile projectile;
             internal readonly List<ProjectileSpawnedTrailModifier> spawned = new List<ProjectileSpawnedTrailModifier>();
@@ -33,29 +33,15 @@ namespace EtgMultiplayer
                 trailControllerSafe = false;
             }
         }
-        private const int RemoteProjectilePresentationPoolCap = 256;
-        private readonly Stack<RemoteProjectilePresentation> remoteProjectilePresentationPool =
-            new Stack<RemoteProjectilePresentation>();
-        private readonly List<Projectile> scratchRemotePresentationClear = new List<Projectile>();
-        private readonly Dictionary<Projectile, RemoteProjectilePresentation> remoteProjectilePresentation =
-            new Dictionary<Projectile, RemoteProjectilePresentation>();
-        private readonly Dictionary<Projectile, uint> remoteProjectilePresentationIds =
-            new Dictionary<Projectile, uint>();
-
-        private void StartRemoteProjectilePresentation(Projectile projectile)
+        internal static void Collect(Projectile projectile, RemoteProjectilePresentation view)
         {
-            if (!IsClient || projectile == null || remoteProjectilePresentation.ContainsKey(projectile)) return;
-            RemoteProjectilePresentation view = remoteProjectilePresentationPool.Count > 0
-                ? remoteProjectilePresentationPool.Pop()
-                : new RemoteProjectilePresentation();
-            view.Reset();
-            view.projectile = projectile;
             projectile.GetComponentsInChildren<ProjectileSpawnedTrailModifier>(true, view.spawned);
             projectile.GetComponentsInChildren<ProjectileTrailRendererController>(true, view.trailControllers);
             projectile.GetComponentsInChildren<TrailController>(true, view.tiledTrails);
-            remoteProjectilePresentation.Add(projectile, view);
-            uint id;
-            if (projectilesState.remoteProjectileIds.TryGetValue(projectile, out id)) remoteProjectilePresentationIds[projectile] = id;
+        }
+
+        internal static void StartTrails(Projectile projectile, RemoteProjectilePresentation view)
+        {
             // ProjectileSpawnedTrailModifier.Update is the native visual-only spawn clock:
             // it reads the current transform/rigidbody and calls SpawnVFX. No combat component
             // is re-enabled. The native audio call is fenced separately below for #334.
@@ -78,15 +64,8 @@ namespace EtgMultiplayer
             if (projectile.CustomTrailRenderer != null) projectile.CustomTrailRenderer.enabled = true;
         }
 
-        private void TickRemoteProjectilePresentation(Projectile projectile, float delta)
+        internal static void TickTrails(RemoteProjectilePresentation view)
         {
-            RemoteProjectilePresentation view;
-            if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
-            if (!IsClient || !sessionStarted || !object.ReferenceEquals(view.projectile, projectile))
-            {
-                StopRemoteProjectilePresentation(projectile, false, 0);
-                return;
-            }
             // Unity invokes the native spawned-trail Update; never simulate a second clock here.
             // `delta` belongs to the authoritative motion tick and is intentionally not reused as
             // another particle clock. Audio, if the prefab names an event, remains #334 scope.
@@ -100,15 +79,8 @@ namespace EtgMultiplayer
                     view.tiledTrails[i].enabled = true;
         }
 
-        private void StopRemoteProjectilePresentation(Projectile projectile, bool terminal, byte effects,
-            bool nativeDestruction = false)
+        internal static void StopTrails(Projectile projectile, RemoteProjectilePresentation view, bool nativeDestruction)
         {
-            RemoteProjectilePresentation view;
-            if (projectile == null || !remoteProjectilePresentation.TryGetValue(projectile, out view)) return;
-            // Replay needs the id and terminal geometry before their lifecycle entries retire.
-            if (terminal && IsClient) ReplayRemoteProjectileTerminal(projectile, effects);
-            remoteProjectilePresentation.Remove(projectile);
-            remoteProjectilePresentationIds.Remove(projectile);
             for (int i = 0; i < view.spawned.Count; i++)
                 if (view.spawned[i] != null) view.spawned[i].enabled = false;
             for (int i = 0; i < view.trailControllers.Count; i++)
@@ -121,21 +93,10 @@ namespace EtgMultiplayer
             if (projectile.TrailRenderer != null) projectile.TrailRenderer.Clear();
             if (projectile.CustomTrailRenderer != null) projectile.CustomTrailRenderer.Clear();
             if (!nativeDestruction && projectile is ArcProjectile) projectile.OnDespawned();
-            view.Reset();
-            if (remoteProjectilePresentationPool.Count < RemoteProjectilePresentationPoolCap)
-                remoteProjectilePresentationPool.Push(view);
         }
 
-        private void ReplayRemoteProjectileTerminal(Projectile projectile, byte effects)
+        internal static void RenderTerminal(Projectile projectile, byte effects, EtgMultiplayerPlugin.NetworkProjectile state)
         {
-            if (projectile == null || projectile.specRigidbody == null) return;
-            NetworkProjectile state = null;
-            uint terminalId;
-            if (remoteProjectilePresentationIds.TryGetValue(projectile, out terminalId))
-            {
-                if (!projectilesState.remoteProjectiles.TryGetValue(terminalId, out state)
-                    && !projectilesState.preparedProjectiles.TryGetValue(terminalId, out state)) state = null;
-            }
             Vector3 center = projectile.specRigidbody.UnitCenter.ToVector3ZUp();
             if (state != null && state.terminalCollision != null)
             {
@@ -218,7 +179,7 @@ namespace EtgMultiplayer
             }
         }
 
-        private void ReplayRemoteProjectileMidair(Projectile projectile, bool killedEarly = false)
+        private static void ReplayRemoteProjectileMidair(Projectile projectile, bool killedEarly = false)
         {
             if (projectile.hitEffects == null) return;
             if (killedEarly && projectile.hitEffects.overrideEarlyDeathVfx != null)
@@ -252,26 +213,5 @@ namespace EtgMultiplayer
                 0f, 0f, Vector2.zero, projectile.specRigidbody.Velocity, false);
         }
 
-        private void ReplayPreparedRemoteProjectileTerminal(uint id, NetworkProjectile state, byte effects)
-        {
-            if (state == null || state.projectile == null || effects == 0 || !IsClient) return;
-            // A prepared replica never started its native trail lifecycle. Only the terminal
-            // resource is owed; the prepared state itself still takes the normal abandon path.
-            remoteProjectilePresentationIds[state.projectile] = id;
-            ReplayRemoteProjectileTerminal(state.projectile, effects);
-            remoteProjectilePresentationIds.Remove(state.projectile);
-        }
-
-        private void ClearRemoteProjectilePresentation()
-        {
-            scratchRemotePresentationClear.Clear();
-            foreach (Projectile projectile in remoteProjectilePresentation.Keys)
-                scratchRemotePresentationClear.Add(projectile);
-            for (int i = 0; i < scratchRemotePresentationClear.Count; i++)
-                StopRemoteProjectilePresentation(scratchRemotePresentationClear[i], false, 0);
-            scratchRemotePresentationClear.Clear();
-            remoteProjectilePresentation.Clear();
-            remoteProjectilePresentationIds.Clear();
-        }
     }
 }

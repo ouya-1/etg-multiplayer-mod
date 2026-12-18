@@ -1,142 +1,71 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal enum NpcRewardEvidence : byte { None = 0, Observed = 1, Returned = 2, Uncertain = 3 }
+
+    internal static class NpcRewardReceiptPolicy
     {
-        private enum NpcRewardEvidence : byte { None, Observed, Returned, Uncertain }
-
-        partial void CompleteNpcContributionReward(NpcRewardOrigin origin, DebrisObject result, Exception failure)
+        internal static void RequireReturnedDebris(DebrisObject observed, DebrisObject result,
+            PickupObject pickup, Exception failure)
         {
-            if (origin.operation == Guid.Empty) return;
-            List<NpcContribution> records = new List<NpcContribution>();
-            foreach (NpcContribution record in npcContributions)
-                if (record.operation == origin.operation) records.Add(record);
-            if (records.Count == 0) return;
-            try
-            {
-                if (failure != null || result == null || !ReferenceEquals(origin.debris, result)
-                    || origin.pickup == null || !(origin.pickup is Gun))
-                    throw new InvalidOperationException("NPC native reward did not return its observed gun debris.");
-                bool found = false;
-                foreach (PickupObject child in result.GetComponentsInChildren<PickupObject>(true))
-                    if (ReferenceEquals(child, origin.pickup)) found = true;
-                if (!found) throw new InvalidOperationException("NPC returned debris does not contain the observed reward.");
-                foreach (NpcContribution record in records)
-                    if (record.rewardEvidence != NpcRewardEvidence.Observed
-                        || !ReferenceEquals(record.reward, origin.pickup) || record.rewardId != origin.pickup.PickupObjectId)
-                        throw new InvalidOperationException("NPC native reward conflicts with its first observation.");
-                RecoveryEquipment equipment = CaptureRecoveryEquipment(origin.pickup);
-                // Validate and detach the snapshot before publishing it to any contribution.
-                using (MemoryStream stream = new MemoryStream())
-                {
-                    WriteRecoveryEquipment(new BinaryWriter(stream), new List<RecoveryEquipment> { equipment }, 1);
-                    stream.Position = 0;
-                    List<RecoveryEquipment> copy = new List<RecoveryEquipment>();
-                    ReadRecoveryEquipment(new BinaryReader(stream), copy, 1, 1);
-                    equipment = copy[0];
-                }
-                if (!NpcRewardOriginCurrent(origin))
-                    throw new InvalidOperationException("NPC reward context changed during result serialization.");
-                foreach (NpcContribution record in records)
-                {
-                    record.rewardEquipment = equipment;
-                    record.rewardEvidence = NpcRewardEvidence.Returned;
-                }
-                CaptureAuthorizedNpcResult(origin, equipment);
-            }
-            catch (Exception e)
-            {
-                // This is evidence, not an instruction to retry, refund, or grant the item.
-                foreach (NpcContribution record in records) record.rewardEvidence = NpcRewardEvidence.Uncertain;
-                ReportNpcInteractionError(e);
-            }
-            PersistNpcRewardReceipt();
-            QueueNpcRewardDelivery(origin);
+            if (failure != null || result == null || !ReferenceEquals(observed, result)
+                || pickup == null || !(pickup is Gun))
+                throw new InvalidOperationException("NPC native reward did not return its observed gun debris.");
+            bool found = false;
+            foreach (PickupObject child in result.GetComponentsInChildren<PickupObject>(true))
+                if (ReferenceEquals(child, pickup)) found = true;
+            if (!found) throw new InvalidOperationException("NPC returned debris does not contain the observed reward.");
         }
 
-        partial void CaptureAuthorizedNpcResult(NpcRewardOrigin origin, RecoveryEquipment equipment);
-        partial void QueueNpcRewardDelivery(NpcRewardOrigin origin);
-        partial void HandleAuthorizedNpcGrounded(PickupObject pickup, DebrisObject debris, ref bool handled);
-        partial void RouteAuthorizedNpcReward(NpcRewardDelivery delivery, ref bool handled);
-        partial void AuthorizedNpcRewardGate(PickupObject pickup, ref bool handled, ref bool blocked);
-
-        private void MarkNpcRewardUncertain(Guid operation)
+        internal static void RequireObservation(NpcRewardEvidence evidence, PickupObject observed,
+            PickupObject returned, int rewardId)
         {
-            foreach (NpcContribution record in npcContributions)
-                if (record.operation == operation) record.rewardEvidence = NpcRewardEvidence.Uncertain;
-            PersistNpcRewardReceipt();
+            if (evidence != NpcRewardEvidence.Observed || !ReferenceEquals(observed, returned)
+                || rewardId != returned.PickupObjectId)
+                throw new InvalidOperationException("NPC native reward conflicts with its first observation.");
         }
 
-        private void PersistNpcRewardReceipt()
+        internal enum Observation { Skip, Record, Conflict }
+
+        internal static Observation Observe(int previousId, PickupObject previous, PickupObject pickup, NpcRewardEvidence evidence)
         {
-            if (!PersistNpcContributionState())
-                ReportNpcInteractionError(new IOException("NPC result receipt write deferred; no delivery or refund authorized."));
+            if (previousId >= 0) return ReferenceEquals(previous, pickup) ? Observation.Skip : Observation.Conflict;
+            return evidence == NpcRewardEvidence.Uncertain ? Observation.Skip : Observation.Record;
         }
 
-        private void FlushNpcRewardReceipt(PickupObject pickup)
+        internal static NpcRewardEvidence Completion(bool confirmed)
         {
-            try
-            {
-                foreach (NpcContribution record in npcContributions)
-                    if (ReferenceEquals(record.reward, pickup))
-                    {
-                        // GroundedLocalDrop has removed its transient entry; other pending drops
-                        // may still defer the write to the existing periodic recovery capture.
-                        PersistNpcRewardReceipt();
-                        return;
-                    }
-            }
-            catch (Exception e) { ReportNpcInteractionError(e); }
+            return confirmed ? NpcRewardEvidence.Returned : NpcRewardEvidence.Uncertain;
         }
 
-        private static void WriteNpcRewardEvidence(BinaryWriter writer, NpcContribution record, RecoveryPickupRefs refs)
+        internal static string SerializationError(NpcRewardEvidence evidence, int rewardId, int requestedId,
+            Guid operation, bool hasEquipment, bool equipmentMatches)
         {
-            RequireRecovery((byte)record.rewardEvidence <= (byte)NpcRewardEvidence.Uncertain,
-                "Invalid NPC reward evidence.");
-            bool hasEquipment = record.rewardEquipment != null;
-            RequireRecovery(record.rewardEvidence != NpcRewardEvidence.None
-                || (record.rewardId == -1 && record.requestedId == -1 && !hasEquipment), "Unexpected NPC reward observation.");
-            RequireRecovery(record.rewardEvidence == NpcRewardEvidence.None || record.operation != Guid.Empty,
-                "NPC reward evidence has no operation.");
-            RequireRecovery(record.rewardEvidence != NpcRewardEvidence.Observed || (record.rewardId >= 0 && !hasEquipment),
-                "Invalid observed NPC reward.");
-            RequireRecovery(record.rewardEvidence != NpcRewardEvidence.Returned || (record.rewardId >= 0 && hasEquipment),
-                "Missing returned NPC reward equipment.");
-            RequireRecovery(!hasEquipment || (record.rewardEquipment.state != null
-                && record.rewardEquipment.state.pickupId == record.rewardId), "NPC reward equipment identity mismatch.");
-            writer.Write((byte)record.rewardEvidence);
-            WriteRecoveryEquipment(writer, hasEquipment ? new List<RecoveryEquipment> { record.rewardEquipment }
-                : new List<RecoveryEquipment>(), 1, refs);
+            if ((byte)evidence > (byte)NpcRewardEvidence.Uncertain) return "Invalid NPC reward evidence.";
+            if (evidence == NpcRewardEvidence.None && (rewardId != -1 || requestedId != -1 || hasEquipment))
+                return "Unexpected NPC reward observation.";
+            if (evidence != NpcRewardEvidence.None && operation == Guid.Empty) return "NPC reward evidence has no operation.";
+            if (evidence == NpcRewardEvidence.Observed && (rewardId < 0 || hasEquipment)) return "Invalid observed NPC reward.";
+            if (evidence == NpcRewardEvidence.Returned && (rewardId < 0 || !hasEquipment)) return "Missing returned NPC reward equipment.";
+            if (hasEquipment && !equipmentMatches) return "NPC reward equipment identity mismatch.";
+            return null;
         }
 
-        private static void ReadNpcRewardEvidence(BinaryReader reader, NpcContribution record, RecoveryPickupRefs refs)
+        internal struct Operation
         {
-            record.rewardEvidence = (NpcRewardEvidence)reader.ReadByte();
-            List<RecoveryEquipment> equipment = new List<RecoveryEquipment>();
-            ReadRecoveryEquipment(reader, equipment, 1, 1, refs);
-            record.rewardEquipment = equipment.Count == 0 ? null : equipment[0];
+            internal Guid participant;
+            internal byte service;
+            internal uint originEpoch;
+            internal int floor, requestedId, rewardId;
+            internal NpcRewardEvidence evidence;
         }
 
-        private static void ValidateNpcRewardGroups(List<NpcContribution> records)
+        internal static bool Consistent(Operation a, Operation b, bool firstHasEquipment, bool currentHasEquipment)
         {
-            Dictionary<Guid, NpcContribution> operations = new Dictionary<Guid, NpcContribution>();
-            foreach (NpcContribution record in records)
-            {
-                if (record.operation == Guid.Empty) continue;
-                NpcContribution first;
-                if (!operations.TryGetValue(record.operation, out first)) { operations.Add(record.operation, record); continue; }
-                RequireRecovery(first.participant == record.participant && first.service == record.service
-                    && first.originEpoch == record.originEpoch && first.floor == record.floor
-                    && first.requestedId == record.requestedId && first.rewardId == record.rewardId
-                    && first.rewardEvidence == record.rewardEvidence
-                    && ((first.rewardEquipment == null && record.rewardEquipment == null)
-                        || (first.rewardEquipment != null && record.rewardEquipment != null
-                            && SameNpcEquipment(first.rewardEquipment, record.rewardEquipment))),
-                    "NPC operation has inconsistent reward evidence.");
-            }
+            return a.participant == b.participant && a.service == b.service && a.originEpoch == b.originEpoch
+                && a.floor == b.floor && a.requestedId == b.requestedId && a.rewardId == b.rewardId
+                && a.evidence == b.evidence && firstHasEquipment == currentHasEquipment;
         }
     }
 }

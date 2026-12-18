@@ -78,6 +78,13 @@ $members = [ordered]@{
 
 # The builders moved out of Currency.cs. Use the selected revision throughout.
 $projectionUnits = @()
+if ($files.ContainsKey('EtgMultiplayerCurrencyPacketAdapters')) {
+    $selected = Read-Product EtgMultiplayerCurrencyPacketAdapters
+    if ($selected.Contains('internal static class CoinPacketBodyCodec')) {
+        $members.EtgMultiplayerCurrency += 'CoinNativeWords'
+        $projectionUnits += $selected
+    }
+}
 $defines = @()
 if ((Read-Product 'EtgMultiplayerCurrency').Contains('new StatsBytes') -or
     ($files.ContainsKey('EtgMultiplayerCurrencyBaseline') -and (Read-Product EtgMultiplayerCurrencyBaseline).Contains('new StatsBytes'))) {

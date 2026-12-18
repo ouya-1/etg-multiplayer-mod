@@ -109,7 +109,9 @@ public static class OxAudit12
     {
         var root = Parse(File.ReadAllText(path));
         if (root.ContainsDiagnostics) throw new Exception("C#5 syntax: " + path);
-        var members = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == type).Members;
+        var declaration = root.DescendantNodes().OfType<ClassDeclarationSyntax>().Single(c => c.Identifier.ValueText == type);
+        if (names == "*") return declaration.ToString();
+        var members = declaration.Members;
         return string.Join(Environment.NewLine, names.Split(' ').Select(name => members.Single(m =>
             (m is MethodDeclarationSyntax && ((MethodDeclarationSyntax)m).Identifier.ValueText == name)
             || (m is TypeDeclarationSyntax && ((TypeDeclarationSyntax)m).Identifier.ValueText == name)
@@ -127,8 +129,9 @@ $members = @(
     OxMembers Sources 'RefreshNpcOxProgress DistributeNpcOxSources NpcOxPickupPostfix NpcOxCombinedPostfix'
     OxMembers Sources 'ApplyNpcOxSnapshotProgress PersistNpcOxSnapshot PublishNpcOxReport'
     OxMembers Sources 'AcceptNpcOxReport NpcOxTileset HandleClientNpcOxSource ProcessReceivedNpcOxSource ShowNpcOxSources TickNpcOxSources ClearNpcOxSources'
-    OxMembers Journal 'CaptureNpcOxProgress WriteNpcOxProgress ReadNpcOxProgress PrepareNpcOxRecovery ApplyNpcOxPersonalProgress RestoreNpcOxSources RetireNpcOxTakenSources'
+    OxMembers Sources 'CaptureNpcOxProgress WriteNpcOxProgress ReadNpcOxProgress PrepareNpcOxRecovery ApplyNpcOxPersonalProgress RestoreNpcOxSources RetireNpcOxTakenSources'
 )
+$journalRules = [OxAudit12]::Select((Join-Path $src 'World/EtgMultiplayerNpcOxJournal.cs'), 'OxRecoveryJournalRules', '*')
 $held = [OxAudit12]::Select((Join-Path $src 'World/EtgMultiplayerNpcOxRecovery.cs'), 'NpcOxHeldItemRecovery', 'ArmHeld NpcOxArmPicked NpcOxBalloonsPicked NpcOxItemFlag Capture IsPickedUp Restore')
 $protocol = [OxAudit12]::Select((Join-Path $src 'Networking/EtgMultiplayerProtocol.cs'), 'WireProtocol', 'Magic Revision')
 $wire = [IO.File]::ReadAllText((Join-Path $src 'Networking/EtgMultiplayerNpcOxSourceWire.cs'))
@@ -167,6 +170,8 @@ namespace EtgMultiplayer
     using PickupObjectDatabase = EtgMultiplayerPlugin.PickupObjectDatabase;
     using SpriteOutlineManager = EtgMultiplayerPlugin.SpriteOutlineManager;
     using Resources = EtgMultiplayerPlugin.Resources;
+    using Mathf = EtgMultiplayerPlugin.Mathf;
+    $journalRules
     internal static class NpcOxHeldItemRecovery { $held }
     internal struct FloorScenes {
         internal static int builds;
@@ -214,10 +219,9 @@ namespace EtgMultiplayer
         private bool PersistClientRecovery() { persisted++; revisionAtPersist = Local.Revision; return true; }
         private void AssignNpcOxCarriers(NpcOxOwner owner) {}
         private static void ResolvePendingNpcOxDrops(NpcOxOwner owner) {}
-        private static void RequireRecovery(bool ok, string reason) { if (!ok) throw new Exception(reason); }
         private enum TrackedStats { TIMES_CLEARED_FORGE }
         private static float NpcOxPersonalStat(GameStatsManager stats, TrackedStats stat) { return 0f; }
-        private static class Mathf {
+        internal static class Mathf {
             public static int Clamp(int v, int min, int max) { return Math.Min(max, Math.Max(min, v)); }
             public static int Min(int x, int y) { return Math.Min(x, y); }
         }
@@ -229,10 +233,15 @@ namespace EtgMultiplayer
         }
         public class RoomHandler {
             public static List<object> unassignedInteractableObjects = new List<object>();
-            public void DeregisterInteractable(object o) {}
+            public object deregistered;
+            public void DeregisterInteractable(object o) { deregistered = o; }
         }
-        internal class BasicInteractItemGiver { public int pickupIdToGive; public bool enabled, destroyThisOnAcquisition; public object sprite; public GameObject gameObject; }
-        private static FieldInfo NpcGiverRoom, NpcGiverPicked;
+        internal class BasicInteractItemGiver {
+            public int pickupIdToGive; public bool enabled = true, destroyThisOnAcquisition, picked;
+            public object sprite; public GameObject gameObject = new GameObject(); public RoomHandler room = new RoomHandler();
+        }
+        private static readonly FieldInfo NpcGiverRoom = typeof(BasicInteractItemGiver).GetField("room");
+        private static readonly FieldInfo NpcGiverPicked = typeof(BasicInteractItemGiver).GetField("picked");
         internal class GameActor {}
         internal class AIActor : GameActor { public GameObject gameObject; public List<PickupObject> AdditionalSimpleItemDrops = new List<PickupObject>(); }
         private class EnemyState { public AIActor actor; }
@@ -288,6 +297,7 @@ namespace EtgMultiplayer
         internal static class Resources {
             internal static readonly List<BalloonAttachmentDoer> attachments = new List<BalloonAttachmentDoer>();
             internal static PlayerController[] holders = new PlayerController[0];
+            internal static BasicInteractItemGiver[] givers = new BasicInteractItemGiver[0];
             public static PickupObject[] drops = new PickupObject[0];
             public static T[] FindObjectsOfTypeAll<T>() {
                 if (typeof(T) == typeof(PlayerController)) {
@@ -295,6 +305,7 @@ namespace EtgMultiplayer
                     return (T[])(object)holders;
                 }
                 if (typeof(T) == typeof(BalloonAttachmentDoer)) return (T[])(object)attachments.ToArray();
+                if (typeof(T) == typeof(BasicInteractItemGiver)) return (T[])(object)givers;
                 return typeof(T) == typeof(PickupObject) ? (T[])(object)drops : new T[0]; }
         }
         internal static class GlobalItemIds { public const int RobotArm = 1, RobotBalloons = 2; }
@@ -322,6 +333,8 @@ namespace EtgMultiplayer
             GameStatsManager.Instance = new GameStatsManager();
             GameManager.Instance = new GameManager();
             Resources.drops = new PickupObject[0];
+            Resources.holders = new PlayerController[0];
+            Resources.givers = new BasicInteractItemGiver[0];
             return Instance = new EtgMultiplayerPlugin();
         }
         private static byte[] Snapshot(NpcOxProgress progress) {
@@ -435,24 +448,58 @@ namespace EtgMultiplayer
             a.ProcessReceivedNpcOxSource(Snapshot(snap));
             Check(a.Local.Revision == 21 && a.persisted == 1, "stale replay");
             using (var stream = new MemoryStream()) {
+                var reader = new BinaryReader(stream);
+                Check(ReadNpcOxProgress(reader) == null && stream.Position == 0, "legacy EOF is absent");
+                WriteNpcOxProgress(new BinaryWriter(stream), null);
+                stream.Position = 0;
+                Check(reader.ReadInt32() == 0x31584F && reader.ReadByte() == 0 && stream.Length == 5, "absent journal bytes");
+                stream.Position = 0;
+                Check(ReadNpcOxProgress(reader) == null && stream.Position == 5, "explicit absence");
+            }
+            using (var stream = new MemoryStream()) {
                 WriteNpcOxProgress(new BinaryWriter(stream), a.CaptureNpcOxProgress());
                 stream.Position = 0;
                 var recovered = ReadNpcOxProgress(new BinaryReader(stream));
                 Check(stream.Length == 37 && recovered.Revision == 21 && recovered.Arm.State == 4, "journal round trip");
+                foreach (int offset in new[] { 0, 4, 9 }) {
+                    byte[] bad = stream.ToArray(); bad[offset] = 255;
+                    string reason = null;
+                    try { using (var reader = new BinaryReader(new MemoryStream(bad))) ReadNpcOxProgress(reader); }
+                    catch (InvalidDataException ex) { reason = ex.Message; }
+                    Check(reason == (offset == 0 ? "Unexpected Ox journal segment." : offset == 4
+                        ? "Invalid Ox journal presence." : "Invalid Ox journal progress."), "rejected journal byte " + offset);
+                }
             }
 
             a = Fresh();
             a.TickNpcOxSources(0f);
             var arm = new RobotArmItem();
             var balloons = new RobotArmBalloonsItem();
-            Resources.drops = new PickupObject[] { arm, balloons };
+            var heldArm = new RobotArmItem();
+            var otherFloorArm = new RobotArmItem(); otherFloorArm.gameObject.inFloor = false;
+            Resources.drops = new PickupObject[] { arm, balloons, heldArm, otherFloorArm };
+            var armGiver = new BasicInteractItemGiver { pickupIdToGive = GlobalItemIds.RobotArm };
+            var otherGiver = new BasicInteractItemGiver { pickupIdToGive = GlobalItemIds.RobotBalloons };
+            var otherFloorGiver = new BasicInteractItemGiver { pickupIdToGive = GlobalItemIds.RobotArm };
+            otherFloorGiver.gameObject.inFloor = false;
+            Resources.givers = new[] { armGiver, otherGiver, otherFloorGiver };
+            RoomHandler.unassignedInteractableObjects.Add(armGiver);
             var restore = new ClientJournalRestore { player = GameManager.Instance.PrimaryPlayer,
                 snapshot = new ClientRecoveryJournal { floor = 7, ox = new NpcOxProgress { Stage = 4, Revision = 13 } } };
-            restore.player.additionalItems.Add(new RobotArmItem());
+            restore.player.additionalItems.Add(heldArm);
+            Resources.holders = new[] { restore.player };
             a.RestoreNpcOxSources(restore);
             Check(a.Local.Taken == 1 && a.Local.Revision == 14 && a.npcOxRecovery.AwaitingSnapshot, "arm held during restore");
             Check(arm.gameObject.destroyed && !balloons.gameObject.destroyed && a.revisionAtRetire == 14
                 && a.timerAtRetire == 0.35f && a.Timer == 0f, "retire actual taken source before send reset");
+            Check(heldArm.gameObject.active && !heldArm.gameObject.destroyed && otherFloorArm.gameObject.active
+                && !otherFloorArm.gameObject.destroyed, "held and out-of-floor sources not retired");
+            Check(armGiver.picked && !armGiver.enabled && !armGiver.gameObject.active && armGiver.gameObject.destroyed
+                && armGiver.room.deregistered == armGiver && !RoomHandler.unassignedInteractableObjects.Contains(armGiver),
+                "retired arm giver uses both native field handles");
+            Check(!otherGiver.picked && otherGiver.enabled && !otherGiver.gameObject.destroyed
+                && !otherFloorGiver.picked && otherFloorGiver.enabled && !otherFloorGiver.gameObject.destroyed,
+                "non-arm and out-of-floor givers not retired");
             a.TickNpcOxSources(0f);
             restore.snapshot = new ClientRecoveryJournal();
             a.RestoreNpcOxSources(restore);

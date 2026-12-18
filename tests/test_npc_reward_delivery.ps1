@@ -172,9 +172,23 @@ try {
             'new EtgMultiplayerPlugin { IsClient = client };' = 'new EtgMultiplayerPlugin { IsClient = client }; plugin.pickupGrantAndIdentity.ObserveTradePickup(99);'
         })
     }
+    $receiptSource = 'EtgMultiplayerNpcRewardReceipt.cs'
+    $extractedReceipt = (Read-Product $receiptSource).Contains('internal static class NpcRewardReceiptPolicy')
+    $receiptAdapter = if ($extractedReceipt) { 'EtgMultiplayerNpcContributions.cs' } else { $receiptSource }
+    if ($extractedReceipt) {
+        $fixtureText = Project-Fixture $fixtureText ([ordered]@{'private enum NpcRewardEvidence { None, Observed, Returned, Uncertain }' = ''})
+    } else {
+        # Historical oracle revisions predate the standalone policy.
+        $fixtureText = [regex]::Replace($fixtureText,'(?s)        // W11_POLICY_BEGIN.*?        // W11_POLICY_END','')
+        $fixtureText = $fixtureText.Replace('            Run("W11 receipt policy", ReceiptPolicyContracts);','')
+    }
     $fixture = Write-Generated 'fixture.cs' $fixtureText
     $body = [Collections.Generic.List[string]]::new()
     $body.Add('using System; using System.Collections.Generic; using System.IO; using System.Text; using UnityEngine; namespace EtgMultiplayer {')
+    if ($extractedReceipt) {
+        $body.Add((Member $receiptSource 'internal enum NpcRewardEvidence'))
+        $body.Add((Member $receiptSource 'internal static class NpcRewardReceiptPolicy'))
+    }
     $body.Add((Member 'NpcTradeWire.cs' 'internal enum NpcTradeCommand'))
     # Load only dependencies used by the selected revision, including pre-wire-map baselines.
     $mapReceipts = (Read-Product 'EtgMultiplayerNpcTradeDelivery.cs').Contains('TryMapNpcTradeEquipment(')
@@ -202,7 +216,7 @@ try {
             $body.Add((Member $tradeDelivery $signature -Field))
         }
         foreach ($signature in 'partial void HandleAuthorizedNpcGrounded(', 'partial void RouteAuthorizedNpcReward(', 'partial void AuthorizedNpcRewardGate(') {
-            $body.Add((Member 'EtgMultiplayerNpcRewardReceipt.cs' $signature -Field))
+            $body.Add((Member $receiptAdapter $signature -Field))
         }
     }
     if ($managedJournal -and !$topJournal) { $body.Add((Member $journalFile 'private sealed class NpcTradeJournalManager')) }
@@ -249,7 +263,13 @@ try {
     }
     foreach ($signature in @('partial void CompleteNpcContributionReward(', 'private void PersistNpcRewardReceipt(',
         'private void FlushNpcRewardReceipt(')) {
-        $body.Add((Member 'EtgMultiplayerNpcRewardReceipt.cs' $signature))
+        $body.Add((Member $receiptAdapter $signature))
+    }
+    if ($extractedReceipt) {
+        foreach ($signature in 'private static void ValidateNpcRewardGroups(', 'private static void WriteNpcRewardEvidence(',
+            'private static void ReadNpcRewardEvidence(', 'private static NpcRewardReceiptPolicy.Operation NpcReceiptOperation(') {
+            $body.Add((Member $receiptAdapter $signature))
+        }
     }
     $body.Add((Member 'EtgMultiplayerNpcContributions.cs' 'private static bool SameNpcEquipment('))
     $body.Add((Member 'EtgMultiplayerNpcRewardOrigin.cs' 'private bool NpcRewardOriginCurrent('))

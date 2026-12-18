@@ -26,12 +26,14 @@ $heart = Source ModNetworkHeartbeat
 $ui = Source ModPresentationUi
 $session = Source Session
 $hollow = Source HollowPresentation
+$present = Source PlayerPresentation
 $weapons = Source Weapons
 $child = Source EnemyChildPlayback
 $mod = Source Mod
 $code = @(
     'using System; using System.Collections.Generic; using System.Runtime.InteropServices; using EtgMultiplayer;'
     'using Clip=tk2dSpriteAnimationClip; using Lib=tk2dSpriteAnimation; using Mode=tk2dSpriteAnimationClip.WrapMode;'
+    $hollow
     foreach ($unit in 'SampleHistory','Playout','ProjectileWire','RoomFootprintWire','WeaponRefactorRules','LocalPoseRefsCore') {
         (Source $unit) -replace '(?m)^using [^;]+;', ''
     }
@@ -81,21 +83,31 @@ class Mathf {
     public static int Abs(int n){return Math.Abs(n);}
     public static int Clamp(int n,int lo,int hi){return Math.Min(hi,Math.Max(lo,n));}
 }
-class GameObject { public string name;public T GetComponentInChildren<T>(bool all){return default(T);} }
+class GameObject { public string name; public bool destroyed;public T GetComponentInChildren<T>(bool all){return default(T);} }
 class Transform { public Transform parent; public string name; public Vector3 localPosition, localScale; }
 struct Vector3 { public float x,y,z; public string ToString(string f){return "";} }
 class Texture {public string name;}
 class Shader {public string name;}
+struct Vector4 { public float x,y,z,w; }
 class Material {
-    public string name; public Shader shader;
+    public string name; public Shader shader; public bool hasFlags; public Vector4 flags;
+    public Vector4 GetVector(string s){if(s!="_SpecialFlags")throw new Exception(s);return flags;}
+    public void SetVector(string s,Vector4 value){if(s!="_SpecialFlags")throw new Exception(s);flags=value;}
     public Texture GetTexture(string s){return null;} public void SetTexture(string s,Texture t){}
-    public bool HasProperty(string s){return false;} public int GetInstanceID(){return 1;}
+    public bool HasProperty(string s){return hasFlags && s=="_SpecialFlags";} public int GetInstanceID(){return 1;}
 }
-class Renderer {public bool isVisible;public Material sharedMaterial;}
+class Renderer {public bool isVisible;public Material sharedMaterial,material;}
+namespace UnityEngine { internal static class Object {
+    internal static void Destroy(GameObject go){go.destroyed=true;}
+} }
+class PlayerShotAfterImage {
+    public tk2dBaseSprite source; public bool emitting; public GameObject gameObject=new GameObject();
+    public static PlayerShotAfterImage CreateHollow(tk2dBaseSprite body){return new PlayerShotAfterImage{source=body};}
+}
 class tk2dBaseSprite {
     public tk2dSpriteAnimator animator=new tk2dSpriteAnimator();
     public Transform transform=new Transform(); public GameObject gameObject;
-    public Renderer renderer; public int spriteId; public bool FlipX;
+    public Renderer renderer; public int spriteId; public bool FlipX,usesOverrideMaterial;
     public T GetComponent<T>() {return (T)(object)animator;}
 }
 class PlayerController {
@@ -116,10 +128,11 @@ class PickupObjectDatabase {
 }
 static class Time {public static float unscaledTime=10;}
 static class CompatShadowCharacter {public static bool IsCustomIdentity(int n){return n==99;}}
-public class MaskProbe {
-    class Peer {
+namespace EtgMultiplayer {
+public class EtgMultiplayerPlugin {
+    internal class Peer {
         public byte assignedSlot,charIdentity,presClip,presClipFlags,presFrame,presOverrideAnimKind,clipIndex,clipFlags,clipFrame;
-        public byte remoteCorpseFlags,remoteOverrideAnimKind;public int remoteCorpseDeaths; public ushort remoteCorpseFloor;
+        public byte remoteCorpseFlags,remoteOverrideAnimKind;public int remoteCorpseDeaths,remoteCorpseFloor;
         public bool remoteHollow,presFlip; public float ghostFrameNudgeAt,presSprX;
         public ushort remoteGunId,remoteGunAngle;public Vector3 remoteGunOffset;
         public PositionSampleHistory history=new PositionSampleHistory();
@@ -146,7 +159,7 @@ public class MaskProbe {
     const int PacketSize=24;
     const byte ProtocolRevision=255;
     const ushort NoRemoteGun=0xffff;
-    MaskProbe weaponsState { get { return this; } }
+    EtgMultiplayerPlugin weaponsState { get { return this; } }
     long remoteGunFooterMisses,secondaryFooterMisses;
     Dictionary<int,byte> remoteSecondarySamples=new Dictionary<int,byte>();
     ushort FromWireGunId(ushort id){return id;}
@@ -163,7 +176,9 @@ public class MaskProbe {
     '}'
     Slice $heart 'private readonly LocalPoseRefsCore localPoseRefs' 'private void TickSend('
     Method $heart BuildPlayerStatePacket
-    Slice $hollow '[StructLayout(' 'private static void ApplyRemoteHollowPresentation'
+    Slice $present 'internal const int DeathPresentationOffset' '        // Reason bits.'
+    [regex]::Match($present,'private const int PresReasonCount = [^;]+;').Value
+    Slice $present 'private sealed class RemotePresentation' 'private readonly Dictionary<int, RemotePresentation>'
     Method $session FeedPlayout
     Slice $ui 'private sealed class GhostCostume' 'private int PeerSlotForKey('
     Slice $ui 'private const float GhostFrameNudgeSeconds' '// R10.3 (protocol 46): put the two colours'
@@ -345,25 +360,67 @@ public class MaskProbe {
         int playsBefore=dst.plays;
         PickupObjectDatabase.Instance.Objects.RemoveAll(delegate(PickupObject item){return item is BankMaskItem;});
         Time.unscaledTime+=2;
-        cachedPaydayMaskAnimLibrary=null;p.presClip=2;DriveGhostAnimation(p,1,null);
+        var cache=typeof(HollowPosePresentation).GetField("cachedPaydayMaskAnimLibrary",
+            System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+        cache.SetValue(null,null);p.presClip=2;DriveGhostAnimation(p,1,null);
         Check(dst.plays==playsBefore && dst.CurrentClip==mask.clips[1],"missing library must not index old one");
-        cachedPaydayMaskAnimLibrary=mask;
+        cache.SetValue(null,mask);
         ghostShips.Add(1);p.presOverrideAnimKind=0;p.presClip=0;
         var ship=new Lib("ship",new Clip("fire",0),new Clip("idle_e"));
         ghostCostumes[1].baseLibrary=ship;Drive(p);Check(dst.CurrentClip==ship.clips[1],"ship fallback");
         ship.clips[1]=new Clip("idle_e",0);dst.CurrentClip=ship.clips[0];Time.unscaledTime+=6;Drive(p);
         Check(dst.CurrentClip==null && !dst.playing && tk2dSpriteAnimator.unsafeCalls==0,"no playable ship / log");
     }
+    void HollowFooterAndSurface(){
+        var packet=new byte[PlayerStatePacketSize];packet[22]=0xef;packet[23]=0xcd;
+        var pc=new PlayerSpaceshipController{IsDarkSoulsHollow=true,UseArmorlessAnim=true,IsUsingAlternateCostume=true};
+        localDowned=true;localPoseOverrideKind=3;localVitals.deaths=-123;
+        WriteDeathPresentation(packet,pc);
+        var p=new Peer();IngestDeathPresentation(p,packet);
+        Check(packet[91]==0x7f && p.remoteCorpseFlags==0x7f && p.remoteHollow && p.remoteOverrideAnimKind==3
+            && p.remoteCorpseDeaths==-123 && p.remoteCorpseFloor==0xcdef,"five-byte flags, deaths, floor");
+        foreach(var bad in new byte[][]{null,new byte[95],new byte[97]}){
+            p.remoteOverrideAnimKind=2;IngestDeathPresentation(p,bad);
+            Check(p.remoteOverrideAnimKind==PlayoutFrame.UnknownOverrideAnimKind && p.remoteHollow
+                && p.remoteCorpseFlags==0x7f && p.remoteCorpseDeaths==-123 && p.remoteCorpseFloor==0xcdef,
+                "bad length changes only override kind");
+        }
+        WriteDeathPresentation(packet,null);
+        Check(packet[91]==0 && BitConverter.ToInt32(packet,92)==-123,"absent player still writes deaths");
+
+        var state=new RemotePresentation();
+        var a=new Material{hasFlags=true,flags=new Vector4{x=2,z=.25f,w=4}};
+        var b=new Material{hasFlags=true,flags=new Vector4{x=6,z=-.5f,w=8}};
+        var sprite=new tk2dBaseSprite{renderer=new Renderer{material=a}};
+        ApplyRemoteHollowPresentation(state,sprite,true,true);
+        var trail=state.hollowTrail;
+        Check(sprite.usesOverrideMaterial && trail.source==sprite && trail.emitting && state.hollowMaterial==a
+            && state.hollowShaderFlag==.25f && a.flags.z==1,"apply and remember old material flag");
+        ApplyRemoteHollowPresentation(state,sprite,true,false);
+        Check(state.hollowTrail==trail && !trail.emitting && state.hollowShaderFlag==.25f,"hide without replacing trail");
+        sprite.renderer.material=b;ApplyRemoteHollowPresentation(state,sprite,true,true);
+        Check(a.flags.x==2 && a.flags.z==.25f && a.flags.w==4 && state.hollowShaderFlag==-.5f
+            && b.flags.z==1 && state.hollowTrail==trail && trail.emitting,"restore old material on swap");
+        ApplyRemoteHollowPresentation(state,sprite,false,true);
+        Check(b.flags.z==-.5f && state.hollowMaterial==null && !trail.emitting,"clear hollow without hiding body");
+        var other=new tk2dBaseSprite{renderer=new Renderer{material=b}};
+        ApplyRemoteHollowPresentation(state,other,true,true);
+        var next=state.hollowTrail;
+        Check(trail.gameObject.destroyed && next!=trail && next.source==other && next.emitting,"replace trail on body swap");
+        ReleaseRemoteHollowPresentation(state);
+        Check(b.flags.x==6 && b.flags.z==-.5f && b.flags.w==8 && state.hollowMaterial==null
+            && next.gameObject.destroyed && state.hollowTrail==null,"release restores original flag and destroys trail");
+    }
     public static string Verify(){
-        var t=new MaskProbe();
+        var t=new EtgMultiplayerPlugin();
         var db=PickupObjectDatabase.Instance.Objects;
         t.LibraryCache(db);
-        t.RoundTrip(0);t.RoundTrip(1);t.MissingTail();t.InvalidClips();
+        t.RoundTrip(0);t.RoundTrip(1);t.MissingTail();t.InvalidClips();t.HollowFooterAndSurface();
         return "CLOWN_MASK PASS checks="+t.checks+" failures=0 unsafeCalls="+tk2dSpriteAnimator.unsafeCalls+
             " C#5 in-memory, native=false";
     }
-}
+} }
 '@
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/warn:0'
-[MaskProbe]::Verify()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Verify()

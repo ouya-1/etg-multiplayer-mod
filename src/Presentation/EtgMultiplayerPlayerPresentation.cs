@@ -28,6 +28,66 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        internal const int DeathPresentationOffset = RoomFootprintWire.Offset + RoomFootprintWire.Size;
+        internal const int DeathPresentationSize = 5;
+        internal const byte DeathPresentationHollow = 1;
+        internal const byte DeathPresentationArmorless = 2;
+        internal const byte DeathPresentationShip = 4;
+        internal const byte DeathPresentationDowned = 8;
+        internal const byte DeathPresentationAltCostume = 16;
+        internal const byte DeathPresentationOverrideMask = 0x60;
+        internal const int DeathPresentationOverrideShift = 5;
+        internal const byte OverrideAnimNone = 0;
+        internal const byte OverrideAnimRat = 1;
+        internal const byte OverrideAnimCormorant = 2;
+        internal const byte OverrideAnimPaydayMask = 3;
+
+        internal const float OverrideAnimRetrySeconds = 1f;
+
+        private static tk2dSpriteAnimation ResolveOverrideAnimationLibrary(byte kind)
+        {
+            return HollowPosePresentation.ResolveOverrideAnimationLibrary(kind);
+        }
+
+        private static bool PlayablePoseClip(tk2dSpriteAnimationClip clip)
+        {
+            return HollowPosePresentation.PlayablePoseClip(clip);
+        }
+
+        private static int PoseClipIndexByName(tk2dSpriteAnimationClip[] clips, string name)
+        {
+            return HollowPosePresentation.PoseClipIndexByName(clips, name);
+        }
+
+        private static byte ClassifyOverrideAnimationLibrary(PlayerController player, tk2dSpriteAnimation lib)
+        {
+            return HollowPosePresentation.ClassifyOverrideAnimationLibrary(player, lib);
+        }
+
+        private void WriteDeathPresentation(byte[] packet, PlayerController player)
+        {
+            HollowPosePresentation.WriteDeathPresentation(packet, player, localDowned, localPoseOverrideKind,
+                localVitals.deaths);
+        }
+
+        private static void IngestDeathPresentation(Peer peer, byte[] packet)
+        {
+            HollowPosePresentation.IngestDeathPresentation(peer, packet);
+        }
+
+        private static void ApplyRemoteHollowPresentation(RemotePresentation state, tk2dBaseSprite body,
+            bool hollow, bool visible)
+        {
+            HollowPosePresentation.ApplyRemoteHollowPresentation(ref state.hollowMaterial, ref state.hollowShaderFlag,
+                ref state.hollowTrail, body, hollow, visible);
+        }
+
+        private static void ReleaseRemoteHollowPresentation(RemotePresentation state)
+        {
+            HollowPosePresentation.ReleaseRemoteHollowPresentation(ref state.hollowMaterial, state.hollowShaderFlag,
+                ref state.hollowTrail);
+        }
+
         // Reason bits.  Every one of them can only be set through SetPresentationReason, which
         // carries the revision of the channel it came from.
         private const int PresLink = 1 << 0;           // no live, current-floor sample for this peer

@@ -2600,6 +2600,118 @@ namespace EtgMultiplayer
             }
         }
 
+        private const int StatsEquipmentCapacity = 12 + StatsRecordSize - StatsEquipmentPageTransfer.Offset;
+        private readonly EtgMultiplayerStatsEquipmentPageCore statsEquipmentPage = new EtgMultiplayerStatsEquipmentPageCore();
+        // Current seats, the transmitted retired rows, and the frozen seats can coexist.
+        // Cache by list content, not row object: each received record and history clone is short-lived.
+        private readonly VitalsEquipmentWire.EncodedText[] statsSendEquipment =
+            new VitalsEquipmentWire.EncodedText[2 * (MaxPeers + 1) + StatsMaxHistoryRecords];
+        private int nextStatsSendEquipment;
+
+        private string StatsWireEquipment(string text)
+        {
+            return StatsEquipmentPageTransfer.WireText(statsSendEquipment, ref nextStatsSendEquipment, pickupWireMap, text);
+        }
+
+        private readonly Dictionary<Guid, StatsEquipmentPageTransfer.Transfer<PlayerRunStats>> statsEquipment =
+            new Dictionary<Guid, StatsEquipmentPageTransfer.Transfer<PlayerRunStats>>();
+        private readonly Dictionary<int, StatsEquipmentPageTransfer.Transfer<PlayerRunStats>> settlementEquipment =
+            new Dictionary<int, StatsEquipmentPageTransfer.Transfer<PlayerRunStats>>();
+
+        private void SendStatsEquipment(PlayerRunStats stats, Guid settlement, uint revision, Action<byte[]> send)
+        {
+            int page = statsEquipmentPage.BeginPage(stats.participantId, stats.slot, settlement);
+            string wireText = StatsWireEquipment(stats.cardItemsText);
+            if (wireText == null) return; // Unavailable is not an authoritative empty inventory.
+            int pages;
+            int count = StatsEquipmentPageTransfer.PagesToSend(wireText, StatsEquipmentCapacity, ref page, out pages);
+            for (int sent = 0; sent < count; sent++)
+                send(StatsEquipmentPageTransfer.NextPage(MsgRunStats, stats.participantId, stats.slot, settlement,
+                    revision, wireText, StatsEquipmentCapacity, pages, ref page));
+            statsEquipmentPage.CommitPage(stats.participantId, stats.slot, settlement, page);
+        }
+
+        private void WriteRunStatsNetworkRecord(byte[] packet, int offset, int slot, PlayerRunStats stats)
+        {
+            WriteRunStatsRecord(packet, offset, slot, stats, true);
+            StatsEquipmentPageTransfer.StatsEquipmentWrite32(packet, offset + StatsCardOffset + StatsCardItemsSize,
+                unchecked((uint)stats.equipmentRevision));
+        }
+
+        private static PlayerRunStats ReadRunStatsNetworkRecord(byte[] packet, int offset)
+        {
+            PlayerRunStats stats = ReadRunStatsRecord(packet, offset, true);
+            if (stats != null)
+                stats.equipmentRevision = BitConverter.ToUInt32(packet, offset + StatsCardOffset + StatsCardItemsSize);
+            return stats;
+        }
+
+        private void PreservePendingStatsEquipment(PlayerRunStats stats)
+        {
+            uint revision = stats.equipmentRevision;
+            StatsEquipmentPageTransfer.Transfer<PlayerRunStats> transfer;
+            PlayerRunStats previous;
+            if (statsEquipment.TryGetValue(stats.participantId, out transfer) && transfer.HasText(revision))
+                ApplyCardItemsText(stats, transfer.text);
+            else if (runStats.TryGetValue(stats.slot, out previous) && previous.participantId == stats.participantId)
+                ApplyCardItemsText(stats, previous.cardItemsText);
+            else if (participantHistory.TryGetValue(stats.participantId, out previous))
+                ApplyCardItemsText(stats, previous.cardItemsText);
+            else ApplyCardItemsText(stats, "");
+            stats.equipmentRevision = revision;
+        }
+
+        private void HandleStatsEquipment(byte[] packet)
+        {
+            Guid identity;
+            if (StatsEquipmentPageTransfer.Receive(packet, StatsEquipmentCapacity, MaxPeers, pickupWireMap,
+                statsEquipment, settlementEquipment, out identity)) ApplyReceivedStatsEquipment(identity);
+        }
+
+        private void ApplyReceivedStatsEquipment(Guid identity)
+        {
+            StatsEquipmentPageTransfer.Transfer<PlayerRunStats> transfer;
+            if (!statsEquipment.TryGetValue(identity, out transfer) || transfer.text == null) return;
+            bool nonEmpty = transfer.text.Length > 0;
+            foreach (PlayerRunStats stats in runStats.Values)
+                if (stats.participantId == identity && stats.equipmentRevision == transfer.revision)
+                {
+                    if (nonEmpty && object.ReferenceEquals(transfer.appliedLiveRow, stats)
+                        && string.Equals(stats.cardItemsText, transfer.text, StringComparison.Ordinal))
+                        continue;
+                    ApplyCardItemsText(stats, transfer.text);
+                    stats.equipmentRevision = transfer.revision;
+                    transfer.appliedLiveRow = nonEmpty ? stats : null;
+                }
+            PlayerRunStats history;
+            if (participantHistory.TryGetValue(identity, out history) && history.equipmentRevision == transfer.revision)
+            {
+                if (!nonEmpty || !object.ReferenceEquals(transfer.appliedHistoryRow, history)
+                    || !string.Equals(history.cardItemsText, transfer.text, StringComparison.Ordinal))
+                {
+                    ApplyCardItemsText(history, transfer.text);
+                    history.equipmentRevision = transfer.revision;
+                    transfer.appliedHistoryRow = nonEmpty ? history : null;
+                }
+            }
+        }
+
+        private bool ApplySettlementEquipment(Guid settlement, uint revision, int slot, PlayerRunStats stats)
+        {
+            StatsEquipmentPageTransfer.Transfer<PlayerRunStats> transfer =
+                StatsEquipmentPageTransfer.ForSettlement(settlementEquipment, slot, settlement);
+            if (transfer == null || transfer.identity != stats.participantId || !transfer.HasText(revision)) return false;
+            ApplyCardItemsText(stats, transfer.text);
+            return true;
+        }
+
+        private void SendSettlementWithEquipment(Action<byte[]> send)
+        {
+            foreach (PlayerRunStats stats in settlementStats.Values)
+                SendStatsEquipment(stats, settlementId, settlementRevision, send);
+            send(finalSettlementPacket);
+        }
+
         private void BroadcastRunStats()
         {
             if (!hosting || IsClient || !sessionStarted) return;
@@ -2708,7 +2820,7 @@ namespace EtgMultiplayer
 
         private void HandleRunStats(byte[] packet)
         {
-            if (packet[5] == StatsEquipmentFlag)
+            if (packet[5] == StatsEquipmentPageTransfer.Flag)
             {
                 HandleStatsEquipment(packet);
                 return;

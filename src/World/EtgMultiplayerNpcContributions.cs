@@ -9,6 +9,124 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
+        partial void CompleteNpcContributionReward(NpcRewardOrigin origin, DebrisObject result, Exception failure)
+        {
+            if (origin.operation == Guid.Empty) return;
+            List<NpcContribution> records = new List<NpcContribution>();
+            foreach (NpcContribution record in npcContributions)
+                if (record.operation == origin.operation) records.Add(record);
+            if (records.Count == 0) return;
+            try
+            {
+                NpcRewardReceiptPolicy.RequireReturnedDebris(origin.debris, result, origin.pickup, failure);
+                foreach (NpcContribution record in records)
+                    NpcRewardReceiptPolicy.RequireObservation(record.rewardEvidence, record.reward, origin.pickup, record.rewardId);
+                RecoveryEquipment equipment = CaptureRecoveryEquipment(origin.pickup);
+                // Validate and detach the snapshot before publishing it to any contribution.
+                using (MemoryStream stream = new MemoryStream())
+                {
+                    WriteRecoveryEquipment(new BinaryWriter(stream), new List<RecoveryEquipment> { equipment }, 1);
+                    stream.Position = 0;
+                    List<RecoveryEquipment> copy = new List<RecoveryEquipment>();
+                    ReadRecoveryEquipment(new BinaryReader(stream), copy, 1, 1);
+                    equipment = copy[0];
+                }
+                if (!NpcRewardOriginCurrent(origin))
+                    throw new InvalidOperationException("NPC reward context changed during result serialization.");
+                foreach (NpcContribution record in records)
+                {
+                    record.rewardEquipment = equipment;
+                    record.rewardEvidence = NpcRewardReceiptPolicy.Completion(true);
+                }
+                CaptureAuthorizedNpcResult(origin, equipment);
+            }
+            catch (Exception e)
+            {
+                // This is evidence, not an instruction to retry, refund, or grant the item.
+                foreach (NpcContribution record in records) record.rewardEvidence = NpcRewardReceiptPolicy.Completion(false);
+                ReportNpcInteractionError(e);
+            }
+            PersistNpcRewardReceipt();
+            QueueNpcRewardDelivery(origin);
+        }
+
+        partial void CaptureAuthorizedNpcResult(NpcRewardOrigin origin, RecoveryEquipment equipment);
+        partial void QueueNpcRewardDelivery(NpcRewardOrigin origin);
+        partial void HandleAuthorizedNpcGrounded(PickupObject pickup, DebrisObject debris, ref bool handled);
+        partial void RouteAuthorizedNpcReward(NpcRewardDelivery delivery, ref bool handled);
+        partial void AuthorizedNpcRewardGate(PickupObject pickup, ref bool handled, ref bool blocked);
+
+        private void MarkNpcRewardUncertain(Guid operation)
+        {
+            foreach (NpcContribution record in npcContributions)
+                if (record.operation == operation) record.rewardEvidence = NpcRewardReceiptPolicy.Completion(false);
+            PersistNpcRewardReceipt();
+        }
+
+        private void PersistNpcRewardReceipt()
+        {
+            if (!PersistNpcContributionState())
+                ReportNpcInteractionError(new IOException("NPC result receipt write deferred; no delivery or refund authorized."));
+        }
+
+        private void FlushNpcRewardReceipt(PickupObject pickup)
+        {
+            try
+            {
+                foreach (NpcContribution record in npcContributions)
+                    if (ReferenceEquals(record.reward, pickup))
+                    {
+                        // GroundedLocalDrop has removed its transient entry; other pending drops
+                        // may still defer the write to the existing periodic recovery capture.
+                        PersistNpcRewardReceipt();
+                        return;
+                    }
+            }
+            catch (Exception e) { ReportNpcInteractionError(e); }
+        }
+
+        private static void WriteNpcRewardEvidence(BinaryWriter writer, NpcContribution record, RecoveryPickupRefs refs)
+        {
+            bool hasEquipment = record.rewardEquipment != null;
+            string error = NpcRewardReceiptPolicy.SerializationError(record.rewardEvidence, record.rewardId, record.requestedId,
+                record.operation, hasEquipment, hasEquipment && record.rewardEquipment.state != null
+                    && record.rewardEquipment.state.pickupId == record.rewardId);
+            RequireRecovery(error == null, error);
+            writer.Write((byte)record.rewardEvidence);
+            WriteRecoveryEquipment(writer, hasEquipment ? new List<RecoveryEquipment> { record.rewardEquipment }
+                : new List<RecoveryEquipment>(), 1, refs);
+        }
+
+        private static void ReadNpcRewardEvidence(BinaryReader reader, NpcContribution record, RecoveryPickupRefs refs)
+        {
+            record.rewardEvidence = (NpcRewardEvidence)reader.ReadByte();
+            List<RecoveryEquipment> equipment = new List<RecoveryEquipment>();
+            ReadRecoveryEquipment(reader, equipment, 1, 1, refs);
+            record.rewardEquipment = equipment.Count == 0 ? null : equipment[0];
+        }
+
+        private static void ValidateNpcRewardGroups(List<NpcContribution> records)
+        {
+            Dictionary<Guid, NpcContribution> operations = new Dictionary<Guid, NpcContribution>();
+            foreach (NpcContribution record in records)
+            {
+                if (record.operation == Guid.Empty) continue;
+                NpcContribution first;
+                if (!operations.TryGetValue(record.operation, out first)) { operations.Add(record.operation, record); continue; }
+                RequireRecovery(NpcRewardReceiptPolicy.Consistent(NpcReceiptOperation(first), NpcReceiptOperation(record),
+                    first.rewardEquipment != null, record.rewardEquipment != null)
+                    && (first.rewardEquipment == null || SameNpcEquipment(first.rewardEquipment, record.rewardEquipment)),
+                    "NPC operation has inconsistent reward evidence.");
+            }
+        }
+
+        private static NpcRewardReceiptPolicy.Operation NpcReceiptOperation(NpcContribution record)
+        {
+            return new NpcRewardReceiptPolicy.Operation { participant = record.participant, service = record.service,
+                originEpoch = record.originEpoch, floor = record.floor, requestedId = record.requestedId,
+                rewardId = record.rewardId, evidence = record.rewardEvidence };
+        }
+
         private const int MaxNpcContributions = 256;
         private enum NpcDebitEvidence : byte { Prepared, Removed, Uncertain }
 
@@ -149,16 +267,14 @@ namespace EtgMultiplayer
             foreach (NpcContribution record in npcContributions)
                 if (record.operation == origin.operation)
                 {
-                    if (record.rewardId >= 0)
+                    NpcRewardReceiptPolicy.Observation decision = NpcRewardReceiptPolicy.Observe(
+                        record.rewardId, record.reward, origin.pickup, record.rewardEvidence);
+                    if (decision == NpcRewardReceiptPolicy.Observation.Conflict)
                     {
-                        if (!ReferenceEquals(record.reward, origin.pickup))
-                        {
-                            MarkNpcRewardUncertain(origin.operation);
-                            throw new InvalidOperationException("NPC operation produced another reward instance; first outcome retained.");
-                        }
-                        continue;
+                        MarkNpcRewardUncertain(origin.operation);
+                        throw new InvalidOperationException("NPC operation produced another reward instance; first outcome retained.");
                     }
-                    if (record.rewardEvidence == NpcRewardEvidence.Uncertain) continue;
+                    if (decision == NpcRewardReceiptPolicy.Observation.Skip) continue;
                     record.requestedId = origin.requestedId;
                     record.rewardId = origin.pickup.PickupObjectId;
                     record.reward = origin.pickup;

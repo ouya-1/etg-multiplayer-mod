@@ -980,6 +980,94 @@ namespace EtgMultiplayer
             }
         }
 
+        internal static class CoinNativeWords
+        {
+            internal static void U16(byte[] packet, int at, ushort value)
+            {
+                new StatsBytes { U16 = value }.Put16(packet, at);
+            }
+            internal static void U32(byte[] packet, int at, uint value)
+            {
+                new StatsBytes { U32 = value }.Put32(packet, at);
+            }
+            internal static void U64(byte[] packet, int at, ulong value)
+            {
+                new StatsBytes { U64 = value }.Put64(packet, at);
+            }
+            internal static void Single(byte[] packet, int at, float value)
+            {
+                new StatsBytes { Single = value }.Put32(packet, at);
+            }
+        }
+
+        private void HandleCoinLedger(byte[] packet)
+        {
+            if (!IsClient || !AcceptCoinPacket(ref packet)) return;
+            if (!IsClient || packet.Length != CoinLedgerPacketSize) return;
+            IncomeCommit body = CoinPacketBodyCodec.DecodeLedger(packet);
+            if (!body.BranchId.Equals(IncomeBranch()))
+            {
+                currencyState.coinIncomeProgress.RecordStaleBranch();
+                return;
+            }
+            if (body.CoinId == 0u)
+            {
+                // A pure watermark snapshot: no coin rides with it, so it may only
+                // advance the watermark through the same applicator.
+                if (!currencyState.incomeBaselineInstalled || body.CommitSeq == 0UL) return;
+                IncomeCommit snapshot = SyntheticCommit(body.BranchId, body.CommitSeq, body.CumulativeEarned, 0u, body.ContentHash);
+                ApplyIncomeCommit(snapshot, false);
+                return;
+            }
+            if (!currencyState.incomeBaselineInstalled)
+            {
+                RequestIncomeBaseline("snapshot-before-baseline");
+                return;
+            }
+            IncomeCommit commit = SyntheticCommit(body.BranchId, body.CommitSeq, body.CumulativeEarned, body.CoinId, body.ContentHash);
+            commit.CollectorSlot = body.CollectorSlot;
+            commit.SourceEventId = body.SourceEventId;
+            commit.Ordinal = body.Ordinal;
+            commit.TerminalRevision = body.TerminalRevision;
+            ApplyIncomeCommit(commit, false);
+        }
+
+        private Vector2 CoinWirePose(WorldCoin coin)
+        {
+            return CoinPacketBodyCodec.SelectPose(coin);
+        }
+
+        private byte[] BuildCoinLedger(IncomeCommit commit)
+        {
+            return StampCoinPacket(CoinPacketBodyCodec.Ledger(CoinLedgerPacketSize, Magic, MsgCoinLedger, ProtocolRevision, commit));
+        }
+
+        private byte[] BuildCoinSpawn(WorldCoin coin)
+        {
+            Vector2 pose = CoinWirePose(coin);
+            return StampCoinPacket(CoinPacketBodyCodec.Spawn(CoinSpawnPacketSize, Magic, MsgCoinSpawn, ProtocolRevision, coin, pose));
+        }
+
+        private byte[] BuildCoinClaim(uint coinId, uint claimId, Vector2 at)
+        {
+            return StampCoinPacket(CoinPacketBodyCodec.Claim(CoinClaimPacketSize, Magic, MsgCoinClaim, ProtocolRevision, coinId, claimId, at));
+        }
+
+        private byte[] BuildCoinGrant(IncomeCommit commit, int amount)
+        {
+            return StampCoinPacket(CoinPacketBodyCodec.Grant(CoinGrantPacketSize, Magic, MsgCoinGrant, ProtocolRevision, commit, amount));
+        }
+
+        private byte[] BuildCoinAdopt(uint token, uint coinId, uint revision)
+        {
+            return StampCoinPacket(CoinPacketBodyCodec.Adopt(CoinAdoptPacketSize, Magic, MsgCoinAdopt, ProtocolRevision, token, coinId, revision));
+        }
+
+        private byte[] BuildCoinRemove(uint coinId, uint revision, byte terminalState)
+        {
+            return StampCoinPacket(CoinPacketBodyCodec.Remove(CoinRemovePacketSize, Magic, MsgCoinRemove, ProtocolRevision, coinId, revision, terminalState));
+        }
+
         // ---- diagnostic summary ----
 
         private string DescribeIncomeState()

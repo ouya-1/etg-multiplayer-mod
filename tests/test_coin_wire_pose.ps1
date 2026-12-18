@@ -1,4 +1,4 @@
-param([switch]$Mutations)
+param([switch]$Mutations,[switch]$InMemory)
 function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
     $direct = Join-Path $srcRoot $fileName
     if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
@@ -12,8 +12,8 @@ $ErrorActionPreference = 'Stop'
 # #355: coin wire-pose contract. Slices the product's pure computation by brace matching; no Unity start.
 $project = Split-Path -Parent $PSScriptRoot
 $run = Join-Path $project ('build/coin-wire-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$null = New-Item -ItemType Directory -Path $run
-$body = & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
+if (!$InMemory) { $null = New-Item -ItemType Directory -Path $run }
+$body = & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -CurrencyDomain
 
 function Get-Block([string]$Text, [string]$Header) {
     $at = $Text.IndexOf($Header)
@@ -41,7 +41,7 @@ $pieces = [Collections.Generic.List[string]]::new()
 $pieces.Add('using System; using System.Collections.Generic; namespace EtgMultiplayer { public partial class EtgMultiplayerPlugin {')
 $pieces.Add('private readonly List<CoinFlight> coinFlights = new List<CoinFlight>();')
 $pieces.Add('private sealed class CoinFlight { public WorldCoin coin; }')
-$pieces.Add((Get-Block $body 'private sealed class WorldCoin'))
+$pieces.Add((Get-Block $body 'internal sealed class WorldCoin'))
 $combat = Get-Content -Raw (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerCombat.cs')
 $pieces.Add((Get-Block $combat '// Native byte order, like BitConverter'))
 foreach ($header in @('private Vector2 CoinWirePose(WorldCoin coin)', 'private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)', 'private byte[] BuildCoinSpawn(WorldCoin coin)')) {
@@ -53,8 +53,17 @@ foreach ($marker in @('CoinWirePoseDeadZone =', 'CoinWirePoseDeadZoneSq =', 'Coi
 $pieces.Add('private const int Magic = 123; private const byte ProtocolRevision = 91;')
 $pieces.Add('private byte[] StampCoinPacket(byte[] payload) { return payload; }')
 $pieces.Add('private static bool IsFinite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }')
+$pieces.Add((& (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -ProjectMethods @('SelectPose','Spawn')))
 $pieces.Add('} }')
 $text = $pieces -join ([string][char]13 + [string][char]10)
+$text = $text.Replace('currencyState.coinFlights','coinFlights')
+if ($InMemory) {
+    if ($Mutations) {throw 'Use evidence mode for the mutation sweep'}
+    $fixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CoinWirePoseTests.cs'))
+    $fixture = $fixture.Substring($fixture.IndexOf('namespace EtgMultiplayer'))
+    Add-Type -TypeDefinition ($text + [Environment]::NewLine + $fixture) -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'
+    exit [EtgMultiplayer.CoinWirePoseProgram]::Main()
+}
 $extracted = Join-Path $run 'CoinWirePoseProduct.cs'
 [IO.File]::WriteAllText($extracted, $text)
 Get-ChildItem -LiteralPath $run -Filter '*.cs' | Get-FileHash | ConvertTo-Json |

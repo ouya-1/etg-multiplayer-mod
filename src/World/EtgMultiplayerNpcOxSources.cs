@@ -438,6 +438,53 @@ namespace EtgMultiplayer
             npcOxSourcesTail.npcOxCarrierBalloon = null;
         }
 
+        private NpcOxProgress CaptureNpcOxProgress()
+        {
+            RefreshNpcOxProgress();
+            npcOxRecovery.ObserveSourceLoss(npcOxSourcesTail);
+            return npcOxRecovery.Capture();
+        }
+
+        private static void WriteNpcOxProgress(System.IO.BinaryWriter writer, NpcOxProgress progress)
+        {
+            OxRecoveryJournalRules.Write(writer, progress);
+        }
+
+        private static NpcOxProgress ReadNpcOxProgress(System.IO.BinaryReader reader)
+        {
+            return OxRecoveryJournalRules.Read(reader);
+        }
+
+        private void PrepareNpcOxRecovery(ClientRecoveryJournal journal)
+        {
+            if (journal.ox == null) return;
+            ApplyNpcOxPersonalProgress(journal.ox.Stage, journal.ox.Flags);
+            if (journal.floor != myFloor) return;
+            npcOxRecovery.PrepareSameFloor(journal.ox);
+            RefreshNpcOxProgress();
+        }
+
+        private static void ApplyNpcOxPersonalProgress(byte stage, byte flags)
+        {
+            OxRecoveryJournalRules.ApplyPersonalProgress(stage, flags);
+        }
+
+        private void RestoreNpcOxSources(ClientJournalRestore restore)
+        {
+            if (restore.snapshot.ox != null) PrepareNpcOxRecovery(restore.snapshot);
+            else RefreshNpcOxProgress();
+            npcOxRecovery.RestoreHeldItems(NpcOxHeldItemRecovery.Capture(restore.player));
+            RetireNpcOxTakenSources();
+            npcOxRecovery.ScheduleReport();
+        }
+
+        private void RetireNpcOxTakenSources()
+        {
+            FloorScenes scenes = RecoveryScenes.Current();
+            OxRecoveryJournalRules.ConsumeCompletedItems(npcOxRecovery.Flags);
+            OxRecoveryJournalRules.RetireTakenSources(scenes, npcOxRecovery.Taken, NpcGiverPicked, NpcGiverRoom);
+        }
+
         internal void ApplyNpcOxSnapshotProgress(byte stage, byte flags)
         {
             ApplyNpcOxPersonalProgress(stage, flags);

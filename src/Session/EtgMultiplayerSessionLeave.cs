@@ -1,116 +1,54 @@
 using System;
-using UnityEngine;
+using System.Collections.Generic;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    // One request per plugin. A repeated leave updates the identity without
+    // bypassing a recovery-write backoff already in progress.
+    internal sealed class PendingRemoteLeave
     {
-        private bool remoteLeavePending;
-        private Guid remoteLeaveWire;
-        private uint remoteLeaveEpoch;
-        private PeerHandle remoteLeaveSource;
-        private Peer remoteLeavePeer;
-        private float remoteLeaveRetryAt;
+        internal bool Pending { get; private set; }
+        internal float RetryAt { get; private set; }
+        private Guid wire;
+        private uint epoch;
+        private PeerHandle source;
+        private EtgMultiplayerPlugin.Peer peer;
 
-        // The host waits for the same reward receipts before either a disconnect or a
-        // connected return. The coroutine resumes the original path with the wait skipped.
-        private bool DeferExitForRewardAcks(bool toFoyer)
+        internal void Capture(Guid wireId, uint sessionEpoch, PeerHandle handle,
+            Dictionary<PeerHandle, EtgMultiplayerPlugin.Peer> peers)
         {
-            return coopPastRewardExitWait.DeferIfPending(this, toFoyer);
+            Pending = true;
+            wire = wireId;
+            epoch = sessionEpoch;
+            source = handle;
+            peers.TryGetValue(handle, out peer);
         }
 
-        private void NotifyManualPeerOfLeave(byte[] leave)
+        internal bool IsCurrent(bool isClient, Guid wireId, uint sessionEpoch, PeerHandle handle,
+            Dictionary<PeerHandle, EtgMultiplayerPlugin.Peer> peers)
         {
-            for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++)
-                SendTo(leave, manualPeer);
-        }
-
-        // Snapshot before resetting the run (and before any deferred Steam flush).
-        private bool ShouldClearRunMidGameSave()
-        {
-            return sessionStarted || settlementPending || settlementFinalized
-                || myFloor > 0 || hostFloorCounter > 0;
-        }
-
-        // Only the two in-game exits to the main menu own the native save. Room
-        // replacement, menu cancellation and a connected restart never come here.
-        private void RetireSessionForMainMenu(bool clearRunMidGameSave, bool hostInitiated)
-        {
-            ReleaseRecoveryProtection();
-            if (!hostInitiated) ResetSequentialPastQueue();
-            ResetLocalSessionState();
-            if (clearRunMidGameSave)
+            EtgMultiplayerPlugin.Peer current;
+            if (!isClient || wireId != wire || sessionEpoch != epoch || !handle.Equals(source)
+                || !peers.TryGetValue(source, out current) || !ReferenceEquals(current, peer))
             {
-                try
-                {
-                    SaveManager.DeleteCurrentSlotMidGameSave();
-                    LogBoth(hostInitiated ? "Deleted multiplayer mid-game save on host-initiated exit."
-                        : "Deleted multiplayer mid-game save on session exit.");
-                }
-                catch (Exception saveError)
-                {
-                    LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
-                }
-            }
-            SteamSessionTeardown(hostInitiated ? "host-left" : "leave-multiplayer");
-            connectionState.SetLinkError(hostInitiated ? "Host left the multiplayer session." : "");
-        }
-
-        private void HandleRemoteLeave()
-        {
-            if (!IsClient || leavingSession) return;
-            remoteLeavePending = true;
-            remoteLeaveWire = wireSessionId;
-            remoteLeaveEpoch = sessionEpoch;
-            remoteLeaveSource = manualPeer;
-            peers.TryGetValue(manualPeer, out remoteLeavePeer);
-        }
-
-        // A failed write keeps the request bound to this exact session and peer.
-        private bool TryConsumeRemoteLeave()
-        {
-            if (!remoteLeavePending || leavingSession) return false;
-            Peer peer;
-            if (!IsClient || wireSessionId != remoteLeaveWire || sessionEpoch != remoteLeaveEpoch
-                || !manualPeer.Equals(remoteLeaveSource) || !peers.TryGetValue(remoteLeaveSource, out peer)
-                || !ReferenceEquals(peer, remoteLeavePeer))
-            {
-                remoteLeavePending = false;
-                remoteLeaveRetryAt = 0f;
+                Clear();
                 return false;
             }
-            if (Time.unscaledTime < remoteLeaveRetryAt) return false;
-            if (!FlushRecoveryWrites(true, true))
-            {
-                remoteLeaveRetryAt = Time.unscaledTime + RecoveryPersistSeconds;
-                LogBoth("Host leave awaits recovery writes; session retained.");
-                return false;
-            }
-            remoteLeavePending = false;
-            remoteLeaveRetryAt = 0f;
             return true;
         }
 
-        private bool TickRemoteLeave()
+        internal void DeferUntil(float deadline) { RetryAt = deadline; }
+
+        internal void Clear()
         {
-            if (!TryConsumeRemoteLeave()) return false;
-            LogBoth("Host requested cooperative leave.");
-            if (Foyer.DoMainMenu && networkMenu != null)
-            {
-                CloseTeamRoom(MenuText("The host disbanded the team.", "房主已解散队伍。"), false);
-                return true;
-            }
-            bool clearRunMidGameSave = ShouldClearRunMidGameSave();
-            DumpFrameSeries();
-            RetireSessionForMainMenu(clearRunMidGameSave, hostInitiated: true);
-            if (GameManager.HasInstance && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
-            // Land on the multiplayer choose view like a self-initiated leave.
-            if (GameManager.HasInstance)
-            {
-                GameManager.Instance.LoadMainMenu();
-                sessionAdmission.RequestMenuReopenAfterLeave();
-            }
-            return true;
+            Pending = false;
+            RetryAt = 0f;
+        }
+
+        internal static bool ShouldClearRunMidGameSave(bool started, bool settlementPending,
+            bool settlementFinalized, int floor, int hostFloor)
+        {
+            return started || settlementPending || settlementFinalized || floor > 0 || hostFloor > 0;
         }
     }
 }

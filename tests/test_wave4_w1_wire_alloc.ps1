@@ -32,6 +32,7 @@ function Encoder($label) {
             Snip $src '\[StructLayout\(LayoutKind.Explicit\)\].*?\n        }'
         }
     }
+    $deathOffset = if ($label -eq 'Before') { 'DeathPresentationOffset' } else { 'Plugin\.DeathPresentationOffset' }
     # Stand-ins for the outer game state; extract actual encoding statements.
     @"
 public static class $label {
@@ -53,8 +54,9 @@ public static class $label {
     }
     public static void Hollow(byte[] packet, int n) {
         State localVitals = new State { deaths=n };
+        $(if ($label -eq 'After') { 'int deaths = localVitals.deaths;' })
         byte flags=15;
-        $(Snip $h 'packet\[DeathPresentationOffset\] = flags;[^\n]*\n[^\n]+;')
+        $(Snip $h "packet\[$deathOffset\] = flags;[^\n]*\n[^\n]+;")
     }
     public static byte[] Run(int path,int n,float x,float y) {
         if(path==0) {
@@ -76,6 +78,7 @@ public static class $label {
 $code = @"
 using System;
 using System.Runtime.InteropServices;
+using Plugin = After;
 $(Encoder Before)
 $(Encoder After)
 "@ + @'

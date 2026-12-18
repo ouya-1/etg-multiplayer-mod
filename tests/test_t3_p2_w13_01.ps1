@@ -14,7 +14,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 public static class W1301Audit {
     const string Field="coopPastExitWaitRoutine", Core="CoopPastRewardExitWaitCore", Plugin="EtgMultiplayerPlugin";
-    const string Boss="Gameplay/Combat/EtgMultiplayerBossFlagProgress.cs", Duel="Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopPastDuel.cs", Leave="Session/EtgMultiplayerSessionLeave.cs";
+    const string Boss="Gameplay/Combat/EtgMultiplayerBossFlagProgress.cs", Duel="Gameplay/ItemsAndOther/Coop/EtgMultiplayerCoopPastDuel.cs", Session="Session/EtgMultiplayerSession.cs";
     public static readonly List<string> Parts=new List<string>();
     public static int Fields,CoreWrites;
     static string Flat(SyntaxNode n) { return string.Concat(n.DescendantTokens().Select(t=>t.Text)); }
@@ -56,7 +56,7 @@ public static class W1301Audit {
             if(!plugin)continue;
             foreach(var m in t.Members.OfType<MethodDeclarationSyntax>()) {
                 var name=m.Identifier.ValueText;
-                if((path==Leave && name=="DeferExitForRewardAcks") || (path==Duel && name=="WaitCoopPastRewardsThenExitCR")) Parts.Add(m.ToString());
+                if((path==Session && name=="DeferExitForRewardAcks") || (path==Duel && name=="WaitCoopPastRewardsThenExitCR")) Parts.Add(m.ToString());
                 if(path==Duel && name=="ClearCoopPastDuel") {
                     var ss=m.Body.Statements;
                     Need(Flat(ss[0])=="coopPastRewardExitWait.StopForDuelReset(this);" && Flat(ss[3])=="coopPastDuelActive=false;","reset order changed");

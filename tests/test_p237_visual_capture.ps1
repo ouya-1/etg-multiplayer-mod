@@ -15,8 +15,9 @@ try {
     Add-Type -Path (Join-Path $GameDirectory 'BepInEx/core/Mono.Cecil.dll')
     $module = [Mono.Cecil.ModuleDefinition]::ReadModule((Resolve-Path -LiteralPath $Product).Path)
     try {
-        $type = $module.GetType('EtgMultiplayer.EtgMultiplayerPlugin')
-        foreach ($name in @('TickBossActorVisuals','TickRoomChallengePlaceables','TickMovingHazards','TickScarfMesh','ReadQuadPattern','ReadLocalPlayerMesh')) {
+        foreach ($name in @('TickBossActorVisuals','TickRoomChallengePlaceables','TickMovingHazards','SampleMovingHazards','TickScarfMesh','ReadQuadPattern','ReadLocalPlayerMesh')) {
+            $owner = if ($name -ceq 'SampleMovingHazards') { 'EtgMultiplayer.MovingHazardReplication' } else { 'EtgMultiplayer.EtgMultiplayerPlugin' }
+            $type = $module.GetType($owner)
             $method = @($type.Methods | Where-Object Name -CEQ $name)
             if ($method.Count -ne 1) { throw "Missing method $name" }
             $arrays = 0
@@ -25,6 +26,13 @@ try {
             $logArrays = 0
             $lazyStateNewObjs = 0
             $instructions = $method[0].Body.Instructions
+            if ($name -ceq 'TickMovingHazards' -and @($instructions | Where-Object {
+                $_.OpCode.Name -ceq 'call' -and $_.Operand.DeclaringType.FullName -ceq 'EtgMultiplayer.MovingHazardReplication' -and $_.Operand.Name -ceq 'SampleMovingHazards'
+            }).Count -ne 1) { throw 'Missing moving hazard capture dispatch' }
+            if ($name -ceq 'SampleMovingHazards' -and @($instructions | Where-Object {
+                $_.Operand -is [Mono.Cecil.MethodReference] -and $_.Operand.Name -ceq 'Add' -and
+                    $_.Operand.DeclaringType.FullName -ceq 'System.Collections.Generic.List`1<EtgMultiplayer.MovingHazardWire/Record>'
+            }).Count -ne 2) { throw 'Missing path/spin record capture' }
             for ($i = 0; $i -lt $instructions.Count; $i++) {
                 $instruction = $instructions[$i]
                 if ($name -eq 'TickBossActorVisuals' -and -not $inExistingLog -and

@@ -3,42 +3,23 @@ using System.Collections.Generic;
 using Dungeonator;
 using HutongGames.PlayMaker;
 using UnityEngine;
+using NpcTutorialBinding = EtgMultiplayer.EtgMultiplayerPlugin.NpcTutorialBinding;
+using NpcTutorialTailState = EtgMultiplayer.EtgMultiplayerPlugin.NpcTutorialTailState;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal static class TutorialKnightKillReplay
     {
-        private sealed class NpcTutorialBinding
-        {
-            internal int Id;
-            internal TalkDoerLite Npc;
-            internal PlayMakerFSM Machine;
-            internal uint AppliedSequence;
-        }
-
-        private sealed class NpcTutorialTailState
-        {
-            internal readonly Dictionary<int, NpcTutorialBinding> npcTutorialBindings =
-                new Dictionary<int, NpcTutorialBinding>();
-            internal readonly Dictionary<int, NpcTutorialKill> npcTutorialPending =
-                new Dictionary<int, NpcTutorialKill>();
-            internal readonly HashSet<int> npcTutorialFinalized = new HashSet<int>();
-            internal uint npcTutorialSequence;
-            internal float npcTutorialScanAt;
-        }
-
-        private readonly NpcTutorialTailState npcTutorialTail = new NpcTutorialTailState();
-
         private static bool IsNpcTutorialKnight(TalkDoerLite npc)
         {
             return npc != null
                 && (npc.name == "NPC_Tutorial_Knight_007_boss" || npc.name == "NPC_Tutorial_Knight_007_boss(Clone)");
         }
 
-        private NpcTutorialBinding BindNpcTutorial(TalkDoerLite npc)
+        private static NpcTutorialBinding BindNpcTutorial(EtgMultiplayerPlugin plugin, NpcTutorialTailState npcTutorialTail, TalkDoerLite npc)
         {
             if (!IsNpcTutorialKnight(npc) || npc.ParentRoom == null) return null;
-            int id = NetworkRoomKey(npc.ParentRoom.area.basePosition);
+            int id = EtgMultiplayerPlugin.TutorialRoomKey(npc.ParentRoom.area.basePosition);
             NpcTutorialBinding binding;
             if (npcTutorialTail.npcTutorialBindings.TryGetValue(id, out binding) && binding.Npc == npc) return binding;
             PlayMakerFSM machine = Array.Find(npc.GetComponents<PlayMakerFSM>(),
@@ -47,7 +28,7 @@ namespace EtgMultiplayer
             binding = new NpcTutorialBinding { Id = id, Npc = npc, Machine = machine };
             npcTutorialTail.npcTutorialBindings[id] = binding;
             NpcTutorialKill pending;
-            if (IsClient && npcTutorialTail.npcTutorialPending.TryGetValue(id, out pending))
+            if (plugin.TutorialIsClient && npcTutorialTail.npcTutorialPending.TryGetValue(id, out pending))
             {
                 ApplyNpcTutorialKill(binding, pending);
                 if (binding.AppliedSequence == pending.Sequence) npcTutorialTail.npcTutorialPending.Remove(id);
@@ -55,33 +36,29 @@ namespace EtgMultiplayer
             return binding;
         }
 
-        private void CaptureNpcTutorialKill(HealthHaver health)
+        internal static bool Capture(NpcTutorialTailState npcTutorialTail, HealthHaver health, out NpcTutorialKill kill)
         {
-            GameManager manager = GameManager.Instance;
-            if (manager == null || !manager.InTutorial || !sessionStarted || IsClient) return;
+            kill = default(NpcTutorialKill);
             AIActor actor = null;
             try { actor = health != null ? health.aiActor : null; } catch (Exception) { }
-            if (actor == null || actor.ParentRoom == null) return;
+            if (actor == null || actor.ParentRoom == null) return false;
             int healthId = 0;
             try { healthId = health.GetInstanceID(); } catch (Exception) { }
-            if (healthId == 0 || !npcTutorialTail.npcTutorialFinalized.Add(healthId)) return;
+            if (healthId == 0 || !npcTutorialTail.npcTutorialFinalized.Add(healthId)) return false;
             RoomHandler room = actor.ParentRoom;
             bool tutorialKnight = false;
             foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs)
                 if (IsNpcTutorialKnight(npc) && npc.ParentRoom == room
                     && ReferenceEquals(npc.HostileObject, actor)) { tutorialKnight = true; break; }
-            if (!tutorialKnight) return;
-            BroadcastWorldPacket(NpcTutorialWire.Write(new NpcTutorialKill {
+            if (!tutorialKnight) return false;
+            kill = new NpcTutorialKill {
                 Sequence = ++npcTutorialTail.npcTutorialSequence, RoomX = room.area.basePosition.x,
-                RoomY = room.area.basePosition.y }, ProtocolRevision));
+                RoomY = room.area.basePosition.y };
+            return true;
         }
 
-        private void HandleNpcTutorialKill(byte[] packet)
+        internal static void Handle(NpcTutorialTailState npcTutorialTail, int id, NpcTutorialKill value)
         {
-            if (!IsClient) return;
-            NpcTutorialKill value;
-            if (!NpcTutorialWire.TryRead(packet, ProtocolRevision, out value)) return;
-            int id = NetworkRoomKey(new IntVector2(value.RoomX, value.RoomY));
             NpcTutorialBinding binding;
             if (!npcTutorialTail.npcTutorialBindings.TryGetValue(id, out binding)
                 || binding.Npc == null || binding.Machine == null)
@@ -126,12 +103,10 @@ namespace EtgMultiplayer
             binding.Machine.Fsm.Event("enemyKilled");
         }
 
-        private void TickNpcTutorial()
+        internal static void Tick(EtgMultiplayerPlugin plugin, NpcTutorialTailState npcTutorialTail)
         {
-            if (!sessionStarted || Time.unscaledTime < npcTutorialTail.npcTutorialScanAt) return;
-            npcTutorialTail.npcTutorialScanAt = Time.unscaledTime + 1f;
-            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs) BindNpcTutorial(npc);
-            if (!IsClient) return;
+            foreach (TalkDoerLite npc in StaticReferenceManager.AllNpcs) BindNpcTutorial(plugin, npcTutorialTail, npc);
+            if (!plugin.TutorialIsClient) return;
             List<int> completed = null;
             foreach (KeyValuePair<int, NpcTutorialKill> pending in npcTutorialTail.npcTutorialPending)
             {
@@ -154,7 +129,7 @@ namespace EtgMultiplayer
                 foreach (int id in completed) npcTutorialTail.npcTutorialPending.Remove(id);
         }
 
-        private void ClearNpcTutorial()
+        internal static void Clear(NpcTutorialTailState npcTutorialTail)
         {
             npcTutorialTail.npcTutorialBindings.Clear();
             npcTutorialTail.npcTutorialPending.Clear();

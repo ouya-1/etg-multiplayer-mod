@@ -69,6 +69,96 @@ namespace EtgMultiplayer
         }
 #endif
 
+        private readonly PendingRemoteLeave pendingRemoteLeave = new PendingRemoteLeave();
+
+        // The host waits for the same reward receipts before either a disconnect or a
+        // connected return. The coroutine resumes the original path with the wait skipped.
+        private bool DeferExitForRewardAcks(bool toFoyer)
+        {
+            return coopPastRewardExitWait.DeferIfPending(this, toFoyer);
+        }
+
+        private void NotifyManualPeerOfLeave(byte[] leave)
+        {
+            for (int attempt = 0; attempt < NativeLeaveSendCount; attempt++)
+                SendTo(leave, manualPeer);
+        }
+
+        // Snapshot before resetting the run (and before any deferred Steam flush).
+        private bool ShouldClearRunMidGameSave()
+        {
+            return PendingRemoteLeave.ShouldClearRunMidGameSave(sessionStarted, settlementPending,
+                settlementFinalized, myFloor, hostFloorCounter);
+        }
+
+        // Only the two in-game exits to the main menu own the native save. Room
+        // replacement, menu cancellation and a connected restart never come here.
+        private void RetireSessionForMainMenu(bool clearRunMidGameSave, bool hostInitiated)
+        {
+            ReleaseRecoveryProtection();
+            if (!hostInitiated) ResetSequentialPastQueue();
+            ResetLocalSessionState();
+            if (clearRunMidGameSave)
+            {
+                try
+                {
+                    SaveManager.DeleteCurrentSlotMidGameSave();
+                    LogBoth(hostInitiated ? "Deleted multiplayer mid-game save on host-initiated exit."
+                        : "Deleted multiplayer mid-game save on session exit.");
+                }
+                catch (Exception saveError)
+                {
+                    LogBoth("Failed to delete multiplayer mid-game save: " + saveError.Message);
+                }
+            }
+            SteamSessionTeardown(hostInitiated ? "host-left" : "leave-multiplayer");
+            connectionState.SetLinkError(hostInitiated ? "Host left the multiplayer session." : "");
+        }
+
+        private void HandleRemoteLeave()
+        {
+            if (!IsClient || leavingSession) return;
+            pendingRemoteLeave.Capture(wireSessionId, sessionEpoch, manualPeer, peers);
+        }
+
+        // A failed write keeps the request bound to this exact session and peer.
+        private bool TryConsumeRemoteLeave()
+        {
+            if (!pendingRemoteLeave.Pending || leavingSession) return false;
+            if (!pendingRemoteLeave.IsCurrent(IsClient, wireSessionId, sessionEpoch, manualPeer, peers)) return false;
+            if (Time.unscaledTime < pendingRemoteLeave.RetryAt) return false;
+            if (!FlushRecoveryWrites(true, true))
+            {
+                pendingRemoteLeave.DeferUntil(Time.unscaledTime + RecoveryPersistSeconds);
+                LogBoth("Host leave awaits recovery writes; session retained.");
+                return false;
+            }
+            pendingRemoteLeave.Clear();
+            return true;
+        }
+
+        private bool TickRemoteLeave()
+        {
+            if (!TryConsumeRemoteLeave()) return false;
+            LogBoth("Host requested cooperative leave.");
+            if (Foyer.DoMainMenu && networkMenu != null)
+            {
+                CloseTeamRoom(MenuText("The host disbanded the team.", "房主已解散队伍。"), false);
+                return true;
+            }
+            bool clearRunMidGameSave = ShouldClearRunMidGameSave();
+            DumpFrameSeries();
+            RetireSessionForMainMenu(clearRunMidGameSave, hostInitiated: true);
+            if (GameManager.HasInstance && GameManager.Instance.IsPaused) GameManager.Instance.ForceUnpause();
+            // Land on the multiplayer choose view like a self-initiated leave.
+            if (GameManager.HasInstance)
+            {
+                GameManager.Instance.LoadMainMenu();
+                sessionAdmission.RequestMenuReopenAfterLeave();
+            }
+            return true;
+        }
+
         private const byte MsgRoster = 0x07;
         private const byte MsgReject = 0x08;
         // Reason byte [6]: 1 = session full, 2 = content manifest mismatch

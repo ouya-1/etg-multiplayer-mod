@@ -18,16 +18,33 @@ $plan = [ordered]@{
 }
 $paths = foreach ($name in $plan.Keys) { "$root/src/Gameplay/Combat/EtgMultiplayer$name.cs" }
 $index = New-TestInputIndex -SourceFiles $paths
+$bossTree = $index.Compilation.SyntaxTrees | Where-Object { [IO.Path]::GetFileName($_.FilePath) -ceq 'EtgMultiplayerBosses.cs' }
+$bossPlugin = $bossTree.GetRoot().Members[0].Members | Where-Object { $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin' }
 $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
     $name = [IO.Path]::GetFileNameWithoutExtension($tree.FilePath).Substring('EtgMultiplayer'.Length)
     $before, $moved, $kind = $plan[$name]
     $plugin = $tree.GetRoot().DescendantNodes() | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -and $_.Identifier.ValueText -ceq 'EtgMultiplayerPlugin'
     }
+    if ($name -ceq 'LichCosmic') {
+        $helper = @($tree.GetRoot().Members[0].Members)
+        if ($plugin -or $helper.Count -ne 1 -or $helper[0].Identifier.ValueText -cne 'LichCosmicMaterialReplay' -or
+            $helper[0].Modifiers.ToString() -cne 'internal static') { throw 'W11-07 standalone replay' }
+        $plugin = $bossPlugin
+    }
     $box = $plugin.Members | Where-Object { $_.Identifier.ValueText -ceq $kind }
     $direct = @($plugin.Members | Where-Object {
         $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax] -and $_.Modifiers.ToString() -notmatch '\b(static|const)\b'
     })
+    # W11-07 relocated one private owner intact. Count it for LichCosmic, not twice for Bosses.
+    if ($name -cin @('Bosses','LichCosmic')) {
+        $lich = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq 'LichCosmicsState' })
+        if ($lich.Count -ne 1 -or $lich[0].ToString() -cne 'private readonly LichCosmicsState lichCosmicsState = new LichCosmicsState();') {
+            throw 'W11-07 Lich owner'
+        }
+        if ($name -ceq 'LichCosmic') { $direct = $lich }
+        else { $direct = @($direct | Where-Object { $_ -ne $lich[0] }) }
+    }
     $owner = @($direct | Where-Object { $_.Declaration.Type.ToString() -ceq $kind })
     $projected = @($direct.Declaration.Variables).Count
     # Undo only identified later owner migrations for the historical I1 counts.
@@ -48,6 +65,12 @@ $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
             @($slots | Where-Object { $_.Modifiers.ToString() -cne 'private' }).Count) { throw "$type exact storage/ownership" }
         $projected += $slots.Count - $owned.Count
         if ($name -ceq 'ModEnemyLifecycle') { $actual[0].ToString(); $owned[0].ToString() }
+    }
+    if ($name -ceq 'ModEnemyLifecycle') {
+        # W5 moved this exact adapter to the lifecycle partial after I1.
+        $discard = @($direct | Where-Object { $_.ToString() -ceq 'private readonly ReplicaDiscardManager replicaDiscards = new ReplicaDiscardManager();' })
+        if ($discard.Count -ne 1) { throw 'W5 replica discard owner' }
+        $projected -= $discard.Count
     }
     if ($name -eq 'Bosses') {
         # V8 C3: exactly three direct fields became one intro lease.
@@ -85,6 +108,7 @@ $members = foreach ($tree in $index.Compilation.SyntaxTrees) {
     }
     $box.ToString()
     $owner[0].ToString()
+    if ($name -ceq 'LichCosmic') { continue } # Bosses contributed the cleanup methods.
     foreach ($member in $plugin.Members) {
         if ($member.Identifier.ValueText -cin @('GetBossStatePacket','ClearEnemyDummiesRoomCache','SetBossDeathViewLocked',
             'ClearBossDeathView','ClearBossDialogues','RestoreLichCosmic','ClearLichCosmic')) { $member.ToString() }
@@ -101,12 +125,14 @@ $($members -join [Environment]::NewLine)
     class EnemySample {} class MonoBehaviour {} class RoomHandler {} class GameObject {} struct IntVector2 {}
     class ResourcefulRatController {} class RatBossRoomFrame {} class BasicTrapController {}
     class ResourcefulRatBossRoomController {} class MetalGearRatRoomController {} struct PeerHandle {}
-    struct WireSessionKey {} enum PlayableCharacters {} class BossDialogueState {} class LichCosmicState {}
+    struct WireSessionKey {} enum PlayableCharacters {} class BossDialogueState {}
     static class TextBoxManager { public static bool TIME_INVARIANT; }
     const int BossRecordSize = 104;
     // Actual enemyReplicaAdmission frame cache is compiled above.
-    int restored;
-    void RestoreLichCosmicState(LichCosmicState entry) { restored++; }
+    static class LichCosmicMaterialReplay {
+        internal sealed class Entry { internal int restores; }
+        internal static void Restore(Entry entry, ref long restored) { entry.restores++; restored++; }
+    }
     const int ZoomLeaseBossDeath = 1;
     const string BossDeathViewReason = "test";
     class CameraController {
@@ -151,11 +177,13 @@ $($members -join [Environment]::NewLine)
         if (enemyReplicaAdmission.NeedsDummyRoomCheck(-1) || !enemyReplicaAdmission.NeedsDummyRoomCheck(33) || e.enemyDummiesRoom != null || e.enemyDummiesRooms != null)
             throw new Exception("room cache");
         var l = lichCosmicsState;
-        l.lichCosmics.Add(1, new LichCosmicState());
-        l.pendingLichCosmics.Add(2, new LichCosmicState());
+        var known = new LichCosmicMaterialReplay.Entry(); var pending = new LichCosmicMaterialReplay.Entry();
+        l.lichCosmics.Add(1, known);
+        l.pendingLichCosmics.Add(2, pending);
         l.lichCosmicRetryKeys.Add(2); l.lichCosmicRetryCursor = 1;
         ClearLichCosmic(); ClearLichCosmic();
-        if (restored != 1 || l.lichCosmics.Count + l.pendingLichCosmics.Count + l.lichCosmicRetryKeys.Count != 0 || l.lichCosmicRetryCursor != 0)
+        if (known.restores != 1 || pending.restores != 0 || l.lichCosmicRestored != 1 || other.lichCosmicsState.lichCosmicRestored != 0 ||
+            l.lichCosmics.Count + l.pendingLichCosmics.Count + l.lichCosmicRetryKeys.Count != 0 || l.lichCosmicRetryCursor != 0)
             throw new Exception("retirement");
         var d = bossDialoguesState;
         d.bossDialogueTimeInvariant = TextBoxManager.TIME_INVARIANT = true;

@@ -1,5 +1,5 @@
 param(
-    [switch]$Mutations,
+    [switch]$Mutations, [switch]$InMemory,
     # Product file to slice. Defaults to this checkout's src; a pre-fix copy is the fail-first control.
     [string]$CurrencySource = ''
 )
@@ -22,9 +22,9 @@ $CurrencySource = [IO.Path]::GetFullPath($CurrencySource)
 $income = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerIncome.cs'
 $metaRules = Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerMetaCoinRules.cs'
 $run = Join-Path $project ('build/coin-baseline-pose-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
-$null = New-Item -ItemType Directory -Path $run
+if (!$InMemory) { $null = New-Item -ItemType Directory -Path $run }
 $body = if ($current) {
-    & (Join-Path $PSScriptRoot '../tools/extract_product_members.ps1') -Source (Join-Path $PSScriptRoot '../src') -Domain Currency
+    & (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -CurrencyDomain
 } else { [IO.File]::ReadAllText($CurrencySource) }
 
 function Get-Block([string]$Text, [string]$Header) {
@@ -55,13 +55,21 @@ foreach ($header in @('private sealed class WorldCoin', 'private sealed class Co
         'private Vector2 CoinWirePose(WorldCoin coin)', 'private void FollowCoinWirePose(WorldCoin coin, Vector2 pose)',
         'private bool ApplyLiveCoinBaseline(',
         'private byte[] BuildCoinBaseline(CoinTerminalLedger replacement = null, ulong generation = 0)')) {
+    if ($current -and $header -in 'private sealed class WorldCoin','private sealed class CoinFlight') { $header = $header.Replace('private sealed','internal sealed') }
     $pieces.Add((Get-Block $body $header))
 }
 foreach ($marker in @('CoinWirePoseDeadZone =', 'CoinWirePoseDeadZoneSq =', 'CoinBaselineCoinSize =',
         'CoinBaselineTerminalSize =', 'CoinPhaseGrounded =', 'CoinPhaseCollected =', 'MsgCoinBaseline =',
         'private readonly Dictionary<uint, WorldCoin> worldCoins', 'private readonly IncomeLedger incomeLedger',
         'private readonly CoinTerminalLedger coinTerminals')) {
-    $pieces.Add((Get-Line $body $marker))
+    if ($current -and $marker.StartsWith('private readonly')) {
+        $state=[IO.File]::ReadAllText((Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerCurrencyState.cs'))
+        $field=$marker.Split(' ')[-1]
+        $tree=[Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($state)
+        $hits=@($tree.GetRoot().Members.Members.Members | Where-Object {$_.Declaration.Variables.Identifier.ValueText -ccontains $field})
+        if($hits.Count -ne 1){throw "Missing or ambiguous state field: $field"}
+        $pieces.Add($hits[0].ToString().Replace('EtgMultiplayerPlugin.',''))
+    } else { $pieces.Add((Get-Line $body $marker)) }
 }
 # Pose cases each install one known stock asset; old sources resolve it inside their factory.
 if ($body.Contains('int coinCount, CurrencyPickup[] templates)')) {
@@ -72,8 +80,21 @@ if ($pieces -match 'new StatsBytes') {
     $pieces.Add((Get-Block $combat '// Native byte order, like BitConverter'))
     $pieces.Add('private ulong coinNamespace = 1;')
 }
+if ($current) { $pieces.Add((& (Join-Path $PSScriptRoot 'test_coin_packet_alloc.ps1') -ProjectMethods @('SelectPose'))) }
 $pieces.Add('} }')
 $text = $pieces -join ([string][char]13 + [string][char]10)
+if($current) {
+    # The unchanged historical fixture stores these same values on the plugin.
+    $text=$text.Replace('currencyState.','').Replace('coinIncomeProgress.RecordCapacityHold();','coinTerminalCapacityHolds++;').Replace('coinNamespaceInstall.IsReplacing','replacingCoinNamespace').Replace('coinNamespaceInstall.Active','coinNamespace')
+}
+if($InMemory) {
+    if($Mutations){throw 'Use evidence mode for the mutation sweep'}
+    $f=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'CoinBaselinePoseTests.cs'))
+    $units=@($text,[IO.File]::ReadAllText($income),[IO.File]::ReadAllText($metaRules),$f)
+    $source='using System; using System.Collections.Generic;' + [Environment]::NewLine + (($units | ForEach-Object {$_.Substring($_.IndexOf('namespace EtgMultiplayer'))}) -join [Environment]::NewLine)
+    Add-Type -TypeDefinition $source -CompilerOptions '/langversion:5','/nowarn:0649,0169,0414'
+    exit [EtgMultiplayer.CoinBaselinePoseProgram]::Main()
+}
 $extracted = Join-Path $run 'CoinBaselinePoseProduct.cs'
 [IO.File]::WriteAllText($extracted, $text)
 $fixture = Join-Path $PSScriptRoot 'CoinBaselinePoseTests.cs'

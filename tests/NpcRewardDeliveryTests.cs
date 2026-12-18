@@ -121,7 +121,9 @@ namespace EtgMultiplayer
         {
             public Guid id, participant, operation;
             public uint epoch;
-            public int floor, rewardId;
+            public int floor, rewardId, requestedId = -1;
+            public uint originEpoch;
+            public byte service;
             public NpcDebitEvidence debit;
             public NpcRewardEvidence rewardEvidence;
             public RecoveryEquipment rewardEquipment;
@@ -312,6 +314,60 @@ namespace EtgMultiplayer
         partial void CaptureAuthorizedNpcResult(NpcRewardOrigin origin, RecoveryEquipment equipment);
         partial void FilterAuthorizedNpcPickup(PickupObject pickup, PlayerController player, ref bool handled);
 
+        // W11_POLICY_BEGIN
+        private static void ReceiptPolicyContracts()
+        {
+            Guid op = Guid.NewGuid();
+            Check((byte)NpcRewardEvidence.None == 0 && (byte)NpcRewardEvidence.Observed == 1 &&
+                (byte)NpcRewardEvidence.Returned == 2 && (byte)NpcRewardEvidence.Uncertain == 3, "receipt evidence bytes");
+            Check(NpcRewardReceiptPolicy.SerializationError(NpcRewardEvidence.None,-1,-1,Guid.Empty,false,false)==null,
+                "empty receipt has no equipment");
+            Check(NpcRewardReceiptPolicy.SerializationError(NpcRewardEvidence.Returned,3,3,op,false,false)!=null &&
+                NpcRewardReceiptPolicy.SerializationError(NpcRewardEvidence.Returned,3,3,op,true,false)!=null &&
+                NpcRewardReceiptPolicy.SerializationError(NpcRewardEvidence.Returned,3,3,op,true,true)==null, "returned equipment identity");
+            Check(NpcRewardReceiptPolicy.SerializationError((NpcRewardEvidence)4,-1,-1,Guid.Empty,false,false)!=null &&
+                NpcRewardReceiptPolicy.SerializationError(NpcRewardEvidence.Observed,3,3,Guid.Empty,false,false)!=null &&
+                NpcRewardReceiptPolicy.SerializationError(NpcRewardEvidence.Observed,3,3,op,true,true)!=null, "invalid observation");
+            var a = new NpcRewardReceiptPolicy.Operation {participant=op, service=2, originEpoch=1, floor=2, rewardId=3};
+            var b = a;
+            Check(NpcRewardReceiptPolicy.Consistent(a,b,true,true) && !NpcRewardReceiptPolicy.Consistent(a,b,true,false),"equipment presence");
+            b.originEpoch++;
+            Check(!NpcRewardReceiptPolicy.Consistent(a,b,true,true),"different origin epoch");
+            var gun = new Gun {PickupObjectId=3}; var copy = new Gun {PickupObjectId=3};
+            Check(NpcRewardReceiptPolicy.Observe(3,gun,copy,NpcRewardEvidence.Observed)==NpcRewardReceiptPolicy.Observation.Conflict &&
+                NpcRewardReceiptPolicy.Observe(3,gun,gun,NpcRewardEvidence.Returned)==NpcRewardReceiptPolicy.Observation.Skip &&
+                NpcRewardReceiptPolicy.Observe(-1,null,gun,NpcRewardEvidence.Uncertain)==NpcRewardReceiptPolicy.Observation.Skip &&
+                NpcRewardReceiptPolicy.Observe(-1,null,gun,NpcRewardEvidence.None)==NpcRewardReceiptPolicy.Observation.Record,"first observation is sticky");
+            var debris = new DebrisObject { pickup = copy };
+            bool rejected=false;
+            try { NpcRewardReceiptPolicy.RequireReturnedDebris(debris,debris,gun,null); } catch(InvalidOperationException) { rejected=true; }
+            Check(rejected,"equal pickup ID on a different child is not evidence");
+            Instance = new EtgMultiplayerPlugin();
+            var written = new NpcContribution {operation=op, participant=op, floor=2, originEpoch=3, rewardId=3,
+                service=2, rewardEquipment=Equipment(gun), rewardEvidence=NpcRewardEvidence.Returned};
+            var read = new NpcContribution {operation=op, participant=op, floor=2, originEpoch=3, rewardId=3, service=2};
+            using (var mem = new MemoryStream()) {
+                WriteNpcRewardEvidence(new BinaryWriter(mem),written,null);
+                Check(mem.ToArray()[0]==2,"wire evidence is one byte Returned");
+                mem.Position=0;ReadNpcRewardEvidence(new BinaryReader(mem),read,null);
+                Check(mem.Position==mem.Length && read.rewardEvidence==NpcRewardEvidence.Returned &&
+                    read.rewardEquipment.state.pickupId==3 && !ReferenceEquals(read.rewardEquipment,written.rewardEquipment),
+                    "detached equipment read back from the actual receipt adapter");
+            }
+            var pair = new List<NpcContribution> {written,read};
+            ValidateNpcRewardGroups(pair);
+            read.rewardEquipment.state.ammo++;
+            rejected=false;
+            try { ValidateNpcRewardGroups(pair); } catch(InvalidDataException) {rejected=true;}
+            Check(rejected,"different equipment bytes within one operation rejected");
+            read.rewardEquipment=null;
+            using (var mem = new MemoryStream()) {
+                rejected=false;
+                try { WriteNpcRewardEvidence(new BinaryWriter(mem),read,null); } catch(InvalidDataException) {rejected=true;}
+                Check(rejected && mem.Length==0,"invalid Returned fails before any bytes are written");
+            }
+        }
+        // W11_POLICY_END
         private static int checks, failures;
         private static void Check(bool value, string name)
         {
@@ -673,6 +729,7 @@ namespace EtgMultiplayer
 
         public static int Main()
         {
+            Run("W11 receipt policy", ReceiptPolicyContracts);
             Console.WriteLine("BOUNDARIES Unity/admission/payment context/inventory acquisition/equipment field codec/storage/host transport are simulated; product routing, receipt, retry and claim consumers execute.");
             foreach (bool client in new bool[] { false, true })
             {

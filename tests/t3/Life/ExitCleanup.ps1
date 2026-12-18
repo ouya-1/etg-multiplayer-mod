@@ -2,7 +2,7 @@ $authority = Get-LifeAuthority
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
 $index = New-TestInputIndex -ReferencePath ([Net.IPEndPoint].Assembly.Location) -VirtualSource @(
     @{ Path = 'VectorSignature.cs'; Text = 'namespace UnityEngine { public struct Vector3 {} }' }
-    foreach ($part in 'SessionLeave','TeamEntry','Menu','Restart','Reconnect','RecoveryState','CoopPastDuel',
+    foreach ($part in 'Session','SessionLeave','TeamEntry','Menu','Restart','Reconnect','RecoveryState','CoopPastDuel',
         'Transport','SteamBridge','Floors','FoyerLobby','ProjectileWire','Protocol','Mod') {
         $path = Get-LifePath $part
         @{ Path = $path; Text = [IO.File]::ReadAllText($path) }
@@ -25,7 +25,7 @@ $methods = @(
 $fields = @(
     'Magic PacketSize MsgLeaveSession NativeLeaveSendCount MsgRestartFoyer PluginVersion RecoveryPersistSeconds CoopPastDuelExitAckBudgetSeconds'
     'leavingSession reopenNetworkMenuAfterLeave localSessionLeftNatively nativeSessionExitTeardownPending'
-    'remoteLeavePending remoteLeaveWire remoteLeaveEpoch remoteLeaveSource remoteLeavePeer remoteLeaveRetryAt'
+    'pendingRemoteLeave'
     'coordinatedRestart pendingFoyerRestart enteringFoyerRestart foyerRestartSequence appliedFoyerRestartSequence'
     'foyerRestartPacket foyerRestartRemaining foyerRestartRetryAt recoveringIntoFoyer foyerRecoveryCharacter foyerRecoverySlot foyerRecoveryHost'
     'pendingStartSeen startLoadTimer followLoadTimer manualPeer HasManualPeer'

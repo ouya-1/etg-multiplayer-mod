@@ -1,12 +1,11 @@
 #requires -Version 7.0
 $ErrorActionPreference = 'Stop'
-$src = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.dll')
 Add-Type -Path (Join-Path $PSHOME 'Microsoft.CodeAnalysis.CSharp.dll')
 
 . (Join-Path $PSScriptRoot 'test_simple_packet_range.ps1') -ProjectionOnly
 function Get-Types([string]$name) {
-    $path = Join-Path $src "EtgMultiplayer$name.cs"
+    $path = Resolve-B08Source "EtgMultiplayer$name.cs"
     [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText([IO.File]::ReadAllText($path)).GetRoot().Members.Members
 }
 function Get-Plugin([string]$name) {
@@ -23,25 +22,32 @@ $packet = Get-Plugin PacketValidation
 $world = Get-Plugin World
 $coalesce = (Get-Types StateCoalesce | Where-Object { $_.Identifier.ValueText -ceq 'StateFrameCoalesceWire' }).Members
 $combat = Get-Plugin Combat
-$statsEquipment = Get-Plugin StatsEquipment
+$statsEquipment = (Get-Types StatsEquipment | Where-Object { $_.Identifier.ValueText -ceq 'StatsEquipmentPageTransfer' }).Members
 $equipment = (Get-Types VitalsEquipmentWire | Where-Object { $_.Identifier.ValueText -ceq 'VitalsEquipmentWire' }).Members
 $cases = @('MsgRunStats')
 $helpers = @('IsCompleteRunStatsPacket')
 $fields = $cases + @('Magic','MsgWorldEnvelope','MsgPlayerState','StatsRecordSize','StatsMaxRecordsPerPacket','StatsShareSize','StatsMaxShares',
     'StatsSharesSize','StatsMaxCardItems','StatsCardItemsSize','StatsCardItemsTextBytes','StatsCardResourceBytes',
-    'StatsCardSize','StatsEquipmentFlag','StatsEquipmentOffset','StatsEquipmentCapacity')
+    'StatsCardSize','StatsEquipmentCapacity')
 $whitelist = Get-Method $world IsWorldPayload
 $allowed = foreach ($case in $cases) {
     if ($whitelist -cnotmatch "\btype == $case\b") { throw "Missing world payload $case" }
     "type == $case"
 }
 $code = @(
-    'using System; using System.Text; using System.Collections.Generic; namespace EtgMultiplayer {'
+    'using System; using System.Text; using System.Collections.Generic; namespace EtgMultiplayer { using Port = EtgMultiplayerPlugin.PlayerPacketAccess;'
     Get-Types Protocol | Where-Object { $_.Identifier.ValueText -cin 'WireProtocol','WireEnvelope','ShotRecordLayout','EnvelopeCodec' } |
         ForEach-Object { $_.ToString() }
-    'public sealed class Stage32RunStats {'
-    @($mod; $world; $combat; $statsEquipment) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin $fields } | ForEach-Object { $_.ToString() }
-    New-B08Projection -Codes 0x22,0x0F -Predicates $helpers
+    'internal static class StatsEquipmentPageTransfer {'
+    $statsEquipment | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin 'Flag','Offset' } | ForEach-Object { $_.ToString() }
+    '}'
+    'public sealed class EtgMultiplayerPlugin {'
+    @($mod; $world; $combat) | Where-Object { $_.Declaration.Variables.Identifier.ValueText -cin $fields } | ForEach-Object { $_.ToString() }
+    'internal static class PlayerPacketAccess {'
+    ($packet | Where-Object { $_.Identifier.ValueText -ceq 'PlayerPacketAccess' }).Members |
+        Where-Object { $_.Declaration.Variables.Identifier.ValueText -ceq 'MsgRunStats' } | ForEach-Object { $_.ToString() }
+    '}'
+    New-B08Projection -Codes 0x22,0x0F -Predicates 'EtgMultiplayerPlugin.IsCompleteRunStatsPacket'
     foreach ($helper in $helpers) { Get-Method $packet $helper }
     Get-Method $world IsCompleteWorldEnvelope
     Get-Method $world IsCompleteWorldEnvelopeRange
@@ -129,10 +135,10 @@ private static void AddSamples(List<Sample> raw)
         raw.Add(new Sample(tag + " revision", wrong, false));
     }
     byte[] page = Packet(0x22, 280, 1);
-    page[5] = StatsEquipmentFlag;
+    page[5] = StatsEquipmentPageTransfer.Flag;
     Buffer.BlockCopy(WireProtocol.OriginKey(1).ToByteArray(), 0, page, 12, 16);
     page[44] = 1;
-    VitalsEquipmentWire.Write(page, StatsEquipmentOffset, "17,625", 1, 0, StatsEquipmentCapacity);
+    VitalsEquipmentWire.Write(page, StatsEquipmentPageTransfer.Offset, "17,625", 1, 0, StatsEquipmentCapacity);
     raw.Add(new Sample("equipment page", page, true));
     byte[] two = Packet(0x22, 548, 2);
     two[5] = 0x80; // Equipment count belongs to the handler, not the format gate.
@@ -202,4 +208,4 @@ public static void Run()
 '@
 ) -join [Environment]::NewLine
 Add-Type -TypeDefinition $code -CompilerOptions '/langversion:5','/optimize+'
-[EtgMultiplayer.Stage32RunStats]::Run()
+[EtgMultiplayer.EtgMultiplayerPlugin]::Run()
