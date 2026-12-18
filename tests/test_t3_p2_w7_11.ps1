@@ -15,13 +15,22 @@ public static class W711Audit
 {
     const string Target = "udpTransport", Owner = "SessionUdpTransportOwnerCore";
     static readonly CSharpParseOptions Options = new CSharpParseOptions(LanguageVersion.CSharp5);
-    public static int Storage, Facades;
+    public static int Storage, Facades, Adapters;
     static void ScanTree(SyntaxTree tree, bool coreFile, bool heartbeat, bool count)
     {
         var error = tree.GetDiagnostics().FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
         if (error != null) throw new Exception(error.ToString());
         foreach (var n in tree.GetRoot().DescendantNodes())
         {
+            var adapter = n as ClassDeclarationSyntax;
+            if (adapter != null && adapter.Identifier.ValueText == "UdpTransport")
+            {
+                var plugin = adapter.Parent as ClassDeclarationSyntax;
+                var ns = plugin == null ? null : plugin.Parent as NamespaceDeclarationSyntax;
+                if (ns == null || ns.Name.ToString() != "EtgMultiplayer" || plugin.Identifier.ValueText != "EtgMultiplayerPlugin" ||
+                    adapter.Modifiers.ToString() != "internal sealed") throw new Exception("changed concrete UDP adapter identity");
+                if (count) Adapters++;
+            }
             var field = n as FieldDeclarationSyntax;
             if (field != null && field.Declaration.Variables.Any(v => v.Identifier.ValueText == Target))
             {
@@ -108,7 +117,7 @@ foreach ($f in $files) {
     if ($rel -ceq $hbRel) { $start = [W711Audit]::StartProjection($s) }
     if ($rel -ceq 'Runtime/EtgMultiplayerMod.cs') { $stop = [W711Audit]::StopProjection($s) }
 }
-if ([W711Audit]::Storage -ne 1 -or [W711Audit]::Facades -ne 1 -or !$core -or !$start -or !$stop) { throw 'missing or duplicate storage, facade or wiring' }
+if ([W711Audit]::Storage -ne 1 -or [W711Audit]::Facades -ne 1 -or [W711Audit]::Adapters -ne 1 -or !$core -or !$start -or !$stop) { throw 'missing or duplicate storage, facade, adapter or wiring' }
 $neg = [ordered]@{
     'this.udpTransport = null;'='external write:'
     '(p.udpTransport) += 1;'='external write:'
@@ -137,7 +146,7 @@ public partial class EtgMultiplayerPlugin {
         public int Calls;
         public void SelectUdp(EtgMultiplayerPlugin p) { Calls++; p.selected = p.udpTransport; }
     }
-    sealed class UdpTransport {
+    internal sealed class UdpTransport {
         internal static Action<UdpTransport> Binding, Disposing;
         internal static int Occupied;
         internal int attempts, basePort, tries, disposals;
@@ -163,6 +172,7 @@ public partial class EtgMultiplayerPlugin {
     static void Check(bool ok,string name) { if (!ok) throw new Exception(name); checks++; }
     public static int RunW711() {
         var type=typeof(SessionUdpTransportOwnerCore);
+        Check(type.IsNotPublic && type.IsSealed && type.FullName=="EtgMultiplayer.SessionUdpTransportOwnerCore","namespace-level internal sealed owner");
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public|BindingFlags.DeclaredOnly;
         var current=type.GetProperty("Current",flags);
         Check(current!=null && current.PropertyType==typeof(UdpTransport) && !current.CanWrite,"getter-only adapter view");

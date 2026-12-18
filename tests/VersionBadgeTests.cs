@@ -18,12 +18,10 @@ namespace EtgMultiplayer
         internal static Color WithAlpha(Color color, float alpha) { color.a = alpha; return color; }
     }
 
-    // 产品里这两个是 dfGUI 的 dfPanel；离线下只用到 IsVisible。
-    public sealed class DfPanelStub { public bool IsVisible; }
     public partial class EtgMultiplayerPlugin
     {
         public const string PluginVersion = "9.78.4";
-        private static DfPanelStub networkMenu, foyerLobbyPanel;
+        private static dfPanel networkMenu, foyerLobbyPanel;
         private static bool panelOpen, settlementVisible;
         private static int checks, failures;
         private static void Check(bool ok, string label)
@@ -88,7 +86,7 @@ namespace EtgMultiplayer
             // 2026-10-28：前厅集结面板/联机面板/结算页显示时角标落到左下角（不压「返回」按钮），
             // 其余时候仍在右上角。只读已有界面页的状态，不新建控件。
             Screen.width = 960;
-            networkMenu = new DfPanelStub { IsVisible = true };
+            networkMenu = new dfPanel { IsVisible = true };
             mod.DrawVersionBadge();
             Check(GUI.bounds.x == 6 && GUI.bounds.y == 540 - 6 - 18, "left corner before the lobby lays out its slot");
             Check(GUI.style.alignment == TextAnchor.MiddleLeft, "left corner text aligns left");
@@ -107,7 +105,7 @@ namespace EtgMultiplayer
             mod.DrawVersionBadge();
             Check(GUI.bounds.x + GUI.bounds.width == 954 && GUI.bounds.y == 28, "right corner when nothing covers it");
             mod.lobbyBadgeSlot = new Rect(0, 0, 0, 0);
-            foyerLobbyPanel = new DfPanelStub { IsVisible = true };
+            foyerLobbyPanel = new dfPanel { IsVisible = true };
             mod.DrawVersionBadge();
             Check(GUI.bounds.x == 6, "left corner while the foyer assembly panel is up");
             foyerLobbyPanel = null;
@@ -170,14 +168,77 @@ namespace EtgMultiplayer
             Thread.Sleep(200);
             Check(versionBadgeDllTag == null, "missing file leaves identity unknown");
 
+            CheckHudCorner();
             Console.WriteLine("VERSION-BADGE checks=" + checks + " failures=" + failures);
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void CheckHudCorner()
+        {
+            Type geometry = typeof(HudCornerGeometry);
+            Check(geometry.DeclaringType == null && geometry.IsNotPublic && geometry.IsAbstract && geometry.IsSealed,
+                "namespace-level internal static HUD geometry");
+            Check(HudCornerGeometry.HudCornerCrowded(960, 833, 5, 835, 7), "one pixel overlaps the reserved band");
+            Check(!HudCornerGeometry.HudCornerCrowded(960, 832, 5, 834, 7), "touching the left edge is clear");
+            Check(!HudCornerGeometry.HudCornerCrowded(960, 960, 5, 962, 7), "touching the right edge is clear");
+            Check(!HudCornerGeometry.HudCornerCrowded(960, 840, 4, 842, 6), "touching the top edge is clear");
+            Check(!HudCornerGeometry.HudCornerCrowded(960, 840, 46, 842, 48), "touching the bottom edge is clear");
+            Check(HudCornerGeometry.HudCornerShiftFor(true, -2f) == 0f &&
+                HudCornerGeometry.HudCornerShiftFor(false, 88f) == 0f, "no negative or uncrowded shift");
+
+            // The container itself reaches 160; only the lowest *visible leaf* reaches 88.
+            dfPanel panel = new dfPanel { bounds = new Rect(832, 0, 128, 160), Controls = new dfList<dfControl> {
+                new dfControl { bounds = new Rect(840, 12, 56, 76) },
+                new dfControl { bounds = new Rect(900, 4, 54, 44) },
+                new dfControl { IsVisible = false, bounds = new Rect(840, 0, 50, 200) }
+            } };
+            GameUIRoot.Instance = new GameUIRoot { PauseMenuPanel = new dfPanel {
+                controller = new PauseMenuController { metaCurrencyPanel = panel }
+            } };
+            EtgMultiplayerPlugin first = new EtgMultiplayerPlugin(), second = new EtgMultiplayerPlugin();
+            first.TickHudCorner();
+            Check(first.hudCornerShift == 88f && second.hudCornerShift == 0f, "tick shifts only its own instance");
+            first.DrawVersionBadge();
+            Check(GUI.bounds.y == 116f, "badge follows the measured shift");
+            second.DrawVersionBadge();
+            Check(GUI.bounds.y == 28f, "second badge stays in its default cell");
+            second.TickHudCorner();
+            GameUIRoot.Instance.Manager.RenderCamera.enabled = false;
+            first.TickHudCorner();
+            Check(first.hudCornerShift == 0f && second.hudCornerShift == 88f, "camera off clears only the ticking instance");
+            GameUIRoot.Instance = null;
         }
     }
 }
 
+// Unity/dfGUI doubles: the real production tick, leaf walk and badge draw run on these inputs.
+internal sealed class GameUIRoot
+{
+    internal static GameUIRoot Instance;
+    internal static bool HasInstance { get { return Instance != null; } }
+    internal HudManagerStub Manager = new HudManagerStub();
+    internal dfPanel PauseMenuPanel;
+}
+internal sealed class HudManagerStub { internal Camera RenderCamera = new Camera(); }
+internal sealed class PauseMenuController { internal dfPanel metaCurrencyPanel; }
+internal sealed class dfList<T> : System.Collections.Generic.List<T> { }
+internal class dfControl
+{
+    internal bool IsVisible = true;
+    internal Rect bounds;
+    internal dfList<dfControl> Controls;
+    internal Rect GetScreenRect() { return bounds; }
+}
+internal sealed class dfPanel : dfControl
+{
+    internal PauseMenuController controller;
+    internal T GetComponent<T>() where T : class { return controller as T; }
+}
+
 namespace UnityEngine
 {
+    public sealed class Camera { public bool enabled = true; public GameObject gameObject = new GameObject(); }
+    public sealed class GameObject { public bool activeInHierarchy = true; }
     public enum EventType { Layout, Repaint }
     public class Event { public static Event current = new Event(); public EventType type; }
     public static class Screen { public static int width = 960, height = 540; }

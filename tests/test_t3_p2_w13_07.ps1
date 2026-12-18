@@ -44,13 +44,15 @@ public static class Settlement2779Audit
     public static string Project(string src)
     {
         var s = new StringBuilder();
-        s.AppendLine("using System; using System.Collections.Generic; public partial class EtgMultiplayerPlugin {");
-        int files = 0, negatives = 0, inputs = 0;
+        s.AppendLine("using System; using System.Globalization; using System.Collections.Generic; using EtgMultiplayer; public partial class EtgMultiplayerPlugin {");
+        string keyNamespace = null;
+        int files = 0, negatives = 0, inputs = 0, keyOwners = 0;
         foreach (string path in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
         {
             files++;
             string rel = Path.GetRelativePath(src, path).Replace('\\','/');
             var root = CSharpSyntaxTree.ParseText(File.ReadAllText(path), C5, path).GetRoot();
+            keyOwners += root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Count(v => v.Identifier.ValueText == "settlementViewKeys");
             ClassDeclarationSyntax core = null;
             if (rel == "Gameplay/ItemsAndOther/UI/EtgMultiplayerScoreboard.cs")
             {
@@ -67,6 +69,10 @@ public static class Settlement2779Audit
                 foreach (string type in new[]{"SettlementViewRow", "SettlementViewRoom", "SettlementViewModel", Owner})
                     s.AppendLine(Named<ClassDeclarationSyntax>(root,type).ToString());
                 s.AppendLine(cache.ToString());
+                var keyOwner = Field(root,"settlementViewKeys");
+                Need(Flat(keyOwner) == "privatereadonlySettlementViewKeyCachesettlementViewKeys=newSettlementViewKeyCache();", "one private instance key owner");
+                s.AppendLine(keyOwner.ToString());
+                s.AppendLine(Method(root,"SettlementViewInputs").ToString());
                 foreach (string name in new[]{"ResetSettlement","SettlementEnsureView","SettlementSelectSlot","PrepareSettlementItemIcons"})
                     s.AppendLine(Method(root,name).ToString());
                 var draw = Flat(Method(root,"DrawSettlement"));
@@ -81,16 +87,25 @@ public static class Settlement2779Audit
                 s.AppendLine(Field(root,"uiLanguageInitialized").ToString());
                 s.AppendLine(Method(root,"SyncUiLanguageState").ToString());
             }
+            else if (rel == "Gameplay/ItemsAndOther/UI/EtgMultiplayerKeyConflictNotice.cs")
+            {
+                inputs++;
+                s.AppendLine(Named<ClassDeclarationSyntax>(root,"KeyConflictRescanClockCore").ToString());
+                s.AppendLine(Field(root,"keyConflictRescanClock").ToString());
+            }
             else if (rel == "Session/EtgMultiplayerSettlementViewKey.cs")
             {
                 inputs++;
-                s.AppendLine("private sealed class SettlementViewKeyCache {");
-                s.AppendLine(Named<StructDeclarationSyntax>(root,"Key").ToString());
-                s.AppendLine("}");
+                var helper = Named<ClassDeclarationSyntax>(root,"SettlementViewKeyCache");
+                var ns = helper.Parent as NamespaceDeclarationSyntax;
+                Need(ns != null && ns.Name.ToString() == "EtgMultiplayer" && ns.Members.Count == 1 &&
+                    helper.Modifiers.ToString() == "internal sealed" && Named<StructDeclarationSyntax>(helper,"Key").Parent == helper &&
+                    !root.DescendantTokens().Any(t => t.ValueText == "EtgMultiplayerPlugin"), "standalone key helper, not a plugin partial");
+                keyNamespace = ns.ToString();
             }
             Audit(root,core,rel);
         }
-        Need(inputs == 3,"missing product sources");
+        Need(inputs == 4 && keyOwners == 1 && keyNamespace != null,"missing product sources or duplicate key owner");
         foreach (string bad in new[]{"p."+Raw+" = null;", "M(ref p."+Raw+");", "M(out p."+Raw+");", "p."+Raw+".rows.Clear();"})
         {
             var r = CSharpSyntaxTree.ParseText("class Bad { void F() {"+bad+"} }",C5).GetRoot();
@@ -99,7 +114,7 @@ public static class Settlement2779Audit
             throw new InvalidOperationException("missed: "+bad);
         }
         Console.WriteLine("Roslyn: {0} src files; 1 private instance field; external raw reads/writes=0/0, ref/out=0, mutable collection returns=0; negatives={1}/{1}",files,negatives);
-        return s.AppendLine("}").ToString();
+        return s.AppendLine("}").AppendLine(keyNamespace).ToString();
     }
 }
 '@
@@ -113,9 +128,63 @@ public partial class EtgMultiplayerPlugin
     static void Check(bool ok, string what) { if (!ok) throw new InvalidOperationException(what); ++checks; }
     static EtgMultiplayerPlugin Instance; static bool chinese;
     static bool UiLanguageIsChinese() { return chinese; }
-    public float keyConflictScanAt = 10f;
-    SettlementViewKeyCache.Key input;
-    SettlementViewKeyCache.Key SettlementViewInputs() { return input; }
+    float ScanAt() {
+        return (float)typeof(KeyConflictRescanClockCore).GetField("keyConflictScanAt",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(keyConflictRescanClock);
+    }
+    double worldUnknownDamage;
+    uint settlementChecksum;
+    bool settlementFinalized;
+    long roomLedgerEvents, bossesKilled, statsCardRefreshUpdates;
+    readonly List<int> participantHistory = new List<int>();
+    readonly string[] names = new string[4];
+    int width;
+    int SettlementWidthBucket() { return width; }
+    string DisplayName(int slot) { return names[slot]; }
+    // Change the input at its source, not the captured key. This catches dropped
+    // or swapped fields in both the private adapter and the typed comparison.
+    object ChangeInput(string name) {
+        switch (name) {
+            case "finalized": return settlementFinalized = true;
+            case "descending": return settlementSortDescending = true;
+            case "revision": return settlementRevision = 9;
+            case "checksum": return settlementChecksum = 21;
+            case "tab": return settlementTab = 3;
+            case "sort": return settlementSort = 2;
+            case "selectedSlot": return settlementSelectedSlot = 1;
+            case "widthBucket": return width = 1;
+            case "participants": participantHistory.Add(42); return participantHistory.Count;
+            case "integrity": return settlementIntegrity = 4;
+            case "backlog": return settlementIncompleteBacklog = 19;
+            case "roomEvents": return roomLedgerEvents = 27;
+            case "bosses": bossesKilled = 18; settlementBossesKilled = 23; return settlementFinalized ? 23L : 18L;
+            case "cardUpdates": return statsCardRefreshUpdates = 41;
+            case "damageF1": worldUnknownDamage = 9.125; return "9.1";
+            case "name0": return names[0] = "seat-0";
+            case "name1": return names[1] = "seat-1";
+            case "name2": return names[2] = "seat-2";
+            case "name3": return names[3] = "seat-3";
+            default: throw new InvalidOperationException("untested key input " + name);
+        }
+    }
+    static void CheckCapture() {
+        var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();
+        Check(a.settlementViewKeys != b.settlementViewKeys, "separate key caches");
+        a.worldUnknownDamage = 12.61; a.bossesKilled = 12; a.settlementBossesKilled = 57;
+        var k = a.SettlementViewInputs();
+        Check(k.damageF1 == "12.6" && k.bosses == 12 && b.SettlementViewInputs().damageF1 == "0.0", "F1 and live bosses");
+        a.worldUnknownDamage = 12.62;
+        var next = a.SettlementViewInputs();
+        Check(k.Equals(next) && Object.ReferenceEquals(next.damageF1, a.SettlementViewInputs().damageF1), "F1 equality and unchanged-bit cache hit");
+        a.settlementFinalized = true;
+        k = a.SettlementViewInputs();
+        Check(k.bosses == 57 && !k.Equals(next), "frozen boss count");
+        for (int i=0;i<2048;i++) if (!k.Equals(a.SettlementViewInputs())) throw new Exception("warmup");
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i=0;i<8192;i++) if (!k.Equals(a.SettlementViewInputs())) throw new Exception("unstable");
+        long bytes = GC.GetAllocatedBytesForCurrentThread()-start;
+        Check(bytes == 0,"8192 stable captures allocated "+bytes+" bytes");
+    }
     bool fail, empty, resetting;
     int attempts;
     readonly System.Text.StringBuilder trace = new System.Text.StringBuilder();
@@ -187,6 +256,7 @@ public partial class EtgMultiplayerPlugin
     }
     public static string Run2779()
     {
+        CheckCapture();
         var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();
         Check(a.Peek()==null && b.Peek()==null && a.settlementViewCache!=b.settlementViewCache, "initial null, instance isolation");
         a.PrepareSettlementItemIcons(); Check(a.iconIds.Count==0, "null icon traversal");
@@ -196,36 +266,38 @@ public partial class EtgMultiplayerPlugin
         Check(a.Peek()==first && a.attempts==1 && a.scoreboardState.settlementViewModelBuilds==1,"same key reuses reference");
         b.SettlementEnsureView(); Check(b.Peek()!=first && b.scoreboardState.settlementViewModelBuilds==1,"independent equal-key build");
         a.PrepareSettlementItemIcons(); Check(string.Join(",",a.iconIds)=="7,11,7","row-major icon ids");
-        a.SettlementSelectSlot(1); Check(a.selected==0,"forward selection"); a.SettlementSelectSlot(-1); Check(a.selected==2,"backward selection");
+        a.SettlementSelectSlot(1); Check(a.selected==0 && a.Peek()==first && a.attempts==1,"forward selection");
+        a.SettlementSelectSlot(-1); Check(a.selected==2 && a.Peek()!=first && a.Peek().inputs.selectedSlot==0 &&
+            a.attempts==2 && a.scoreboardState.settlementViewModelBuilds==2,"backward selection publishes the changed input once");
+        first=a.Peek();
         a.settlementViewCache.DrawDifficulty(a); Check(a.lastDraw==first,"native uses cached object");
         a.lastDraw=null; a.settlementViewCache.DrawTeam(a); Check(a.lastDraw==first,"team uses same cached object");
-        a.input.revision=1; a.fail=true;
+        a.settlementRevision=1; a.fail=true;
         try { a.SettlementEnsureView(); throw new InvalidOperationException("expected builder failure"); }
         catch(ApplicationException ex) { Check(ex.Message=="build interrupted","exception propagated"); }
-        Check(a.Peek()==first && a.attempts==2 && a.scoreboardState.settlementViewModelBuilds==1,"failed build never publishes/counts");
+        Check(a.Peek()==first && a.attempts==3 && a.scoreboardState.settlementViewModelBuilds==2,"failed build never publishes/counts");
         a.fail=false; a.SettlementEnsureView();
-        Check(a.Peek()!=first && a.Peek().inputs.revision==1 && a.attempts==3 && a.scoreboardState.settlementViewModelBuilds==2,"retry succeeds once");
+        Check(a.Peek()!=first && a.Peek().inputs.revision==1 && a.attempts==4 && a.scoreboardState.settlementViewModelBuilds==3,"retry succeeds once");
         foreach(var f in typeof(SettlementViewKeyCache.Key).GetFields()) {
-            object key=a.input; object value = f.FieldType==typeof(bool) ? (object)true :
-                f.FieldType==typeof(string) ? (object)("key-"+f.Name) : Convert.ChangeType(9,f.FieldType);
-            f.SetValue(key,value); a.input=(SettlementViewKeyCache.Key)key;
+            object expected = a.ChangeInput(f.Name);
+            Check(object.Equals(f.GetValue(a.SettlementViewInputs()),expected),"key source: "+f.Name);
             var prior=a.Peek(); long n=a.scoreboardState.settlementViewModelBuilds; int tries=a.attempts;
             a.SettlementEnsureView(); var current=a.Peek(); a.SettlementEnsureView();
             Check(prior!=current && current==a.Peek() && a.attempts==tries+1 && a.scoreboardState.settlementViewModelBuilds==n+1,"key field: "+f.Name);
         }
-        var beforeLang=a.Peek(); Instance=a; chinese=false; SyncUiLanguageState(); SyncUiLanguageState();
-        Check(a.Peek()==beforeLang && a.keyConflictScanAt==10f,"language initialization and repeats do not invalidate");
+        var beforeLang=a.Peek(); a.keyConflictRescanClock.ScanCompleted(9f); Instance=a; chinese=false; SyncUiLanguageState(); SyncUiLanguageState();
+        Check(a.Peek()==beforeLang && a.ScanAt()==10f,"language initialization and repeats do not invalidate");
         long builds=a.scoreboardState.settlementViewModelBuilds; var other=b.Peek();
-        chinese=true; SyncUiLanguageState(); Check(a.Peek()==null && a.keyConflictScanAt==0f && b.Peek()==other &&
+        chinese=true; SyncUiLanguageState(); Check(a.Peek()==null && a.ScanAt()==0f && b.Peek()==other &&
             a.scoreboardState.settlementViewModelBuilds==builds,"actual language change invalidates only current instance, no eager rebuild");
-        a.SettlementEnsureView(); var localized=a.Peek(); a.keyConflictScanAt=8; SyncUiLanguageState();
-        Check(a.Peek()==localized && a.keyConflictScanAt==8 && a.scoreboardState.settlementViewModelBuilds==builds+1,"unchanged language after rebuild");
+        a.SettlementEnsureView(); var localized=a.Peek(); a.keyConflictRescanClock.ScanCompleted(7f); SyncUiLanguageState();
+        Check(a.Peek()==localized && a.ScanAt()==8 && a.scoreboardState.settlementViewModelBuilds==builds+1,"unchanged language after rebuild");
         chinese=false; SyncUiLanguageState(); Check(a.Peek()==null,"opposite change also invalidates");
         a.SettlementEnsureView(); builds=a.scoreboardState.settlementViewModelBuilds; a.ResetAndObserve();
         Check(a.scoreboardState.settlementViewModelBuilds==builds && b.Peek()==other,"reset is local and not a build");
         a.empty=true; a.SettlementEnsureView(); a.SettlementSelectSlot(1);
         Check(a.Peek().rows.Count==0 && a.selected==-1 && a.scoreboardState.settlementViewModelBuilds==builds+1,"reset forces rebuild; empty selection is unchanged");
-        return "PASS T3-P2-W13-07: "+checks+" runtime checks; real C#5 cache/key/reset/menu; Unity/game/network NOT RUN";
+        return "PASS T3-P2-W13-07: "+checks+" runtime checks; real C#5 cache/key/input/reset/menu; 8192 stable captures=0B; Unity/game/network NOT RUN";
     }
 }
 '@

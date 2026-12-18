@@ -181,7 +181,8 @@ namespace EtgMultiplayer
                 && clientRecoveryInventoryPrepared == completion.prepared
                 && ReferenceEquals(recoveryProtectedPlayer, completion.recoveryOwner)
                 && recoverySavedPreventDamage == completion.recoveryDamage
-                && coopProtection.MatchesRecoverySnapshot(completion)
+                && coopProtection.MatchesRecoverySnapshot(completion.coopOwner, completion.coopOwnerId,
+                    completion.coopDamage, completion.coopCollisions, completion.coopColor)
                 && localDowned == completion.downed && localLifePhase == completion.phase
                 && localRecoveryStart.Equals(completion.recoveryStart) && vitalsSendTimer.Equals(completion.sendTimer)
                 && DebugModeEnabled == completion.debug && DebugGodModeSelected == completion.godMode
@@ -372,7 +373,8 @@ namespace EtgMultiplayer
                 coopLifeReplication.AnchorDownedPlayerAt(completion.lifeBefore.anchor);
                 localRecoveryVitals.RestoreGhostSpeed(completion.lifeBefore.ghostSpeed, completion.player);
                 midRunGhostWait.PublishDownedRecovery(completion.lifeBefore, completion.handshake.floor);
-                coopProtection.PublishDownedRecovery(completion);
+                coopProtection.PublishDownedRecovery(completion.player, completion.playerId,
+                    completion.nextCoopDamage, completion.nextCoopCollisions, completion.nextCoopColor);
                 SetLocalLifePhase(completion.lifeBefore.phase);
             }
             else

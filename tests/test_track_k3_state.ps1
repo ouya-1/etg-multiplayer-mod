@@ -99,12 +99,25 @@ foreach ($name in $spec.Keys) {
     $old = Plugin $oldText
     $live = Plugin $text
     $liveFields = @(Fields $live)
-    $physical = @(3,31,46,3,3,3,5,1,1,1,21)[$owners]
+    $physical = @(3,33,46,3,3,3,5,1,1,1,21)[$owners]
     if ($liveFields.Count -ne $physical) { throw "$name P2 physical field count" }
     $comparison = $text
+    if ($name -ceq 'Menu') {
+        # W3-09 moved exactly two per-plugin navigation holders beside the Menu join view
+        # and exposed the existing link builder to the extracted controller.
+        foreach ($field in 'networkLobbyNavigation','foyerLobbyNavigation') {
+            $declaration = "private readonly LobbyNavigation $field = new LobbyNavigation();"
+            $hits = @($liveFields.Where({ $_.Name -ceq $field }))
+            if ($hits.Count -ne 1 -or $hits[0].Field.ToString() -cne $declaration) { throw "W3-09 holder: $field" }
+            $comparison = $comparison.Replace(("        " + $declaration + [char]10),"")
+        }
+        $sig = 'internal static void SetMenuNavigation(List<dfControl> controls)'
+        if (!(Member $live 'SetMenuNavigation').StartsWith($sig,[StringComparison]::Ordinal)) { throw 'W3-09 link builder' }
+        $comparison = $comparison.Replace($sig,$sig.Replace('internal','private'))
+    }
     if ($name -cin 'KeyOptions','Menu','FoyerLobby','LayoutBarrier','GenerationAuthority') {
         $rel = [IO.Path]::GetRelativePath($root,(Resolve-CurrentSource "EtgMultiplayer$name.cs")).Replace('\','/')
-        $comparison = Get-PreP2View $root $rel $text
+        $comparison = Get-PreP2View $root $rel $comparison
     }
     $new = Plugin $comparison
     $actual = @(Fields $new)
@@ -214,7 +227,7 @@ foreach ($name in $spec.Keys) {
         }
     }
     $before += $a.Count; $after += $b.Count; $moved += $items.Count; $owners++
-    Write-Host "$name $($a.Count) -> $($b.Count) (P2 physical $($liveFields.Count))"
+    Write-Host "$name $($a.Count) -> $($b.Count) (live physical $($liveFields.Count))"
 }
 if ($before -ne 191 -or $after -ne 140 -or $moved -ne 62 -or $owners -ne 11) { throw 'K3 totals' }
 if ($current -ne 139) { throw 'K3 + C2 totals' }
@@ -318,4 +331,4 @@ public class EtgMultiplayerPlugin {
 $fixture = $fixture.Replace('// MEMBERS',($parts -join [char]10)).Replace('// OWNERS',($checks -join [char]10))
 Add-Type -TypeDefinition $fixture -CompilerOptions '/langversion:5','/nowarn:0649,0414'
 [EtgMultiplayerPlugin]::RunK3()
-Write-Host "K3 PASS 191 -> 140 ($current after C2; 118 physical after P2); 62 moved, 11 owners; C# 5 isolation, resets, iterator and wire anchors"
+Write-Host "K3 PASS 191 -> 140 ($current after C2; 120 physical after W3-09); 62 moved, 11 owners; C# 5 isolation, resets, iterator and wire anchors"

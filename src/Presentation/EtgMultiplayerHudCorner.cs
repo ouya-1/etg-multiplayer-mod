@@ -10,7 +10,7 @@ namespace EtgMultiplayer
     // x 1794..1914、y 6..26，版本角标在 y 28..46，正好压在上面。票面「如果是原生元素，
     // 时钟和角标不再盖住它」的落地方式就是：原生占着右上角时，把时钟与角标整体下移到它下方；
     // 原生不占（地牢、主菜单等）时保持用户接受的原位，一个像素都不动。
-    public partial class EtgMultiplayerPlugin
+    internal static class HudCornerGeometry
     {
         internal const float HudClockLeftInset = 126f;   // 时钟左边 = Screen.width - 126（既有位置）
         internal const float HudClockWidth = 120f;
@@ -19,9 +19,6 @@ namespace EtgMultiplayer
         internal const float HudBadgeGap = 2f;           // 时钟下沿到角标上沿（28 - 26）
         internal const float HudBadgeHeight = 18f;
         internal const float HudCornerGap = 6f;          // 下移后与原生元素之间留的空
-
-        // 每帧由 TickHudCorner() 写入：0 = 用户接受的原位；>0 = 整体下移的像素数。
-        internal float hudCornerShift;
 
         // 原生元素是否落进「时钟 + 角标」这条右上角保留带。四个边界都是屏幕像素、y 自上而下。
         internal static bool HudCornerCrowded(float screenWidth, float left, float top, float right, float bottom)

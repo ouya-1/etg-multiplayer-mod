@@ -5,7 +5,8 @@ using UnityEngine;
 
 namespace EtgMultiplayer
 {
-    // #242 / #23 卡顿：把**全堆回收**从战斗中挪到画面几乎不动的安全窗口。
+    // #242 / #23：以下是已停用的 GC 实验。2026-10-19 客机实测失败，不接入 Update。
+    // 原假设：把**全堆回收**从战斗中挪到画面几乎不动的安全窗口。
     //
     // 已实测的根因（不要重测）：
     //   * Unity 2017.4 的 Mono 是**非分代 Boehm**（`GC.MaxGeneration == 0`），
@@ -155,23 +156,6 @@ namespace EtgMultiplayer
                     + (Logs >= LogBudget ? " (log budget reached)" : ""));
             }
             return true;
-        }
-    }
-
-    public partial class EtgMultiplayerPlugin
-    {
-        // 每帧末尾调用。绝大多数帧只做一次 floats 比较（`NextProbeAt` 未到就返回），
-        // 不分配托管内存、不拼字符串；字符串只在真正收集时拼一次且受 `LogBudget` 约束。
-        private void TickGcPace()
-        {
-            if (!sessionStarted) return;
-            EtgMultiplayerGcPace.Tick(LogBoth);
-        }
-
-        // 换层/会话开始重置基线，避免跨层把上一层的堆积算进来。
-        private void ResetGcPace()
-        {
-            EtgMultiplayerGcPace.Reset();
         }
     }
 }

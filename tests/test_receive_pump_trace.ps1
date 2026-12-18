@@ -88,7 +88,6 @@ function Dependencies {
         'udpTransport hybridHostTransport UsesSteamTransport UsesUdpTransport IsSteamPeerHandle TransportReady')
     if ($ownedTransport) {
         Members ModNetworkHeartbeat 'sessionUdp hostTransportSelection'
-        Members SessionUdpTransportOwnerCore SessionUdpTransportOwnerCore
         Members HostTransportSelectionCore HostTransportSelectionCore
         Members SteamBridge 'steamRoomDisposition steamUnexpectedPeers'
         '}'
@@ -162,7 +161,7 @@ public partial class EtgMultiplayerPlugin {
         public int us, physical, staged;
         public Action after;
     }
-    class Adapter : ITransport, IReceiveBacklogProbe {
+    internal class Adapter : ITransport, IReceiveBacklogProbe {
         public TransportState State { get; set; }
         public int MaxDatagramBytes { get; set; }
         public bool HasPendingReceive { get { return current.reads.Count > 0; } }
@@ -185,7 +184,7 @@ public partial class EtgMultiplayerPlugin {
         public void Close(PeerHandle h, DisconnectReason why) { throw new NotSupportedException(); }
         public void Dispose() {}
     }
-    class UdpTransport : Adapter {
+    internal sealed class UdpTransport : Adapter {
         public int DeferredDrains, probes, pending;
 #if P2_TRANSPORT_OWNER
         // Bind the deterministic in-memory adapter, never a socket.
@@ -589,6 +588,8 @@ function Run-Projection($revision) {
         'Dependencies.cs' = (Dependencies) -join [Environment]::NewLine
         'Trace.cs' = $trace
     }
+    # Compile the complete owner unit so historical nesting and current namespace ownership are both real.
+    if ($ownedTransport) { $sources['UdpOwner.cs'] = Unit SessionUdpTransportOwnerCore }
     $paths = foreach ($key in $sources.Keys) {
         $file = Join-Path $scratch $key
         [IO.File]::WriteAllText($file, $sources[$key], [Text.Encoding]::UTF8)
@@ -616,7 +617,7 @@ try {
     "B07 PASS baseline=$Baseline $($after[-1]) failures=0 C#5 .NET Framework; in-memory transport, virtual time"
 } finally {
     $env:TEMP, $env:TMP = $oldTemp, $oldTmp
-    foreach ($name in 'Pump.cs','Transport.cs','Policy.cs','Dependencies.cs','Trace.cs','Trace.exe') {
+    foreach ($name in 'Pump.cs','Transport.cs','Policy.cs','Dependencies.cs','UdpOwner.cs','Trace.cs','Trace.exe') {
         [IO.File]::Delete((Join-Path $scratch $name))
     }
     [IO.Directory]::Delete($scratch)

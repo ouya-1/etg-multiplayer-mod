@@ -114,7 +114,8 @@ Ordered $disc @('NoteSessionFailure("sockets-bound-peer-closed");steamBoundPeerH
 Ordered $timeout @('SelectedSteamBackendKind()==SteamBackendKind.Sockets','steamBoundPeerHandle.Clear();if(activeTransport!=null)activeTransport.Close(manualPeer,DisconnectReason.Timeout);','NoteSessionFailure("peer-timeout")')
 $reset='steamSocketsAttemptHost=0UL;steamSocketsBoundHost=0UL;steamBoundPeerHandle.Clear();'
 Ordered $close @('steamSocketsOperation++;','pendingInboundHandshakeAt.Clear();',$reset,'steamSocketsTransport.CloseAll(','steamTransport.CloseAll(')
-Ordered $uninstall @('try{UninstallSteamSocketsBackend();}catch(Exceptionerror){steamRoomDisposition.RecordError(error.Message);}','steamBackendTransportSlots.RetireLegacy(this);','if(steamSocketsFlow!=null)steamSocketsFlow.Clear();',$reset)
+Ordered $uninstall @('try{UninstallSteamSocketsBackend();}catch(Exceptionerror){steamRoomDisposition.RecordError(error.Message);}','UninstallSteamLegacyBackend();','if(steamSocketsFlow!=null)steamSocketsFlow.Clear();',$reset)
+Ordered (Method $bridge 'UninstallSteamLegacyBackend') @('if(steamTransport==null)return;', 'if(ReferenceEquals(activeTransport,steamTransport))hostTransportSelection.UnbindSteam(this);', 'steamBackendTransportSlots.RetireLegacy(steamRoomDisposition);')
 # Emit actual AST statements for first binding, final disconnect guard, and each full-cleanup tail.
 function Slice($method,$startText,$count){
     $st=$method.Body.Statements

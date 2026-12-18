@@ -40,6 +40,7 @@ $hasDifficulty = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('p
 $hasDirectoryOwner = (Get-ProductText 'EtgMultiplayerSteamDirectory.cs').Contains('SteamRoomDirectoryVisibilityCore steamDirectoryVisibility')
 $hasRoomDisposition = (Get-ProductText 'EtgMultiplayerSteamBridge.cs').Contains('SteamRoomDispositionCore steamRoomDisposition')
 $hasTransportSlots = (Get-ProductText 'EtgMultiplayerSteamTransport.cs').Contains('SteamBackendTransportSlotsCore steamBackendTransportSlots')
+$topLevelSlots = $hasTransportSlots -and (Get-ProductText 'EtgMultiplayerSteamBackendTransportSlotsCore.cs').Contains('internal sealed class SteamBackendTransportSlotsCore')
 $hasReadiness = $hasDifficulty -and (Get-ProductText 'EtgMultiplayerFoyerLobby.cs').Contains('LobbyReadinessCore lobbyReadiness')
 $late = Get-PluginMembers Mod 'LateUpdate'
 $members = @(
@@ -48,10 +49,12 @@ $members = @(
     if ($hasReadiness) { Get-PluginMembers FoyerLobby 'lobbyReadiness' }
     if ($hasTransportSlots) {
         Get-PluginMembers SteamTransport 'steamBackendTransportSlots'
-        # Keep the production installer and readers, without native adapter teardown.
-        'private sealed class SteamBackendTransportSlotsCore {'
-        Get-PluginMembers SteamBackendTransportSlotsCore @('steamTransport','steamSocketsTransport','Legacy','Sockets','InstallSockets') SteamBackendTransportSlotsCore
-        '}'
+        # Only older revisions have the nested owner. Compile the full current unit below.
+        if (!$topLevelSlots) {
+            'private sealed class SteamBackendTransportSlotsCore {'
+            Get-PluginMembers SteamBackendTransportSlotsCore @('steamTransport','steamSocketsTransport','Legacy','Sockets','InstallSockets') SteamBackendTransportSlotsCore
+            '}'
+        }
     }
     if ($hasDifficulty) {
         Get-PluginMembers SteamDirectory @('PublishSteamDifficulty','steamPublishedDifficulty','steamDifficultyRetryAt')
@@ -100,6 +103,7 @@ foreach ($name in 'ConnectionStateCore','SteamLobby','SteamRejoinRules','SteamPa
 $trees.Add([Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText((Get-ProductText 'tests/steam-sockets/FakeBridgeExports.cs')))
 $roomFixture = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SteamSocketsRoomPolicyTests.cs'))
 $ownerUnits = @(
+    if ($topLevelSlots) { 'SteamBackendTransportSlotsCore' }
     if ($hasDirectoryOwner) { 'SteamRoomDirectoryVisibilityCore' }
     if ($hasRoomDisposition) { 'SteamRoomDispositionCore' }
     if ($hasReadiness) { 'LobbyReadinessCore' }

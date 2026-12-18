@@ -31,20 +31,23 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using Mathf = System.Math;
 
+using PlayerController = LocalLifecycle2419.PlayerController;
+using Color = LocalLifecycle2419.Color;
+/* PROTECTION */
 public sealed class LocalLifecycle2419
 {
     /* PRODUCT */
     /* STORAGE */
 
     // Observable native seams. The clock, HealthHaver and animator are independent inputs.
-    static class Time { public static float unscaledTime; }
-    class GameManager {
+    internal static class Time { public static float unscaledTime; }
+    internal class GameManager {
         public static GameManager Instance;
         public static bool HasInstance { get { return Instance != null; } }
         public PlayerController PrimaryPlayer = new PlayerController();
         public bool IsPaused, IsLoadingLevel, IsFoyer;
     }
-    class HealthHaver {
+    internal class HealthHaver {
         public bool IsDead = true, IsVulnerable = true, PreventAllDamage;
         public float hp, Armor, lastPeriod;
         public int periods;
@@ -52,13 +55,13 @@ public sealed class LocalLifecycle2419
         public void ForceSetCurrentHealth(float value) { hp = value; }
         public void TriggerInvulnerabilityPeriod(float seconds) { periods++; lastPeriod = seconds; IsVulnerable = false; }
     }
-    class Animator {
+    internal class Animator {
         public bool invulnerable;
         public bool QueryInvulnerabilityFrame() { return invulnerable; }
         public void Stop() {}
     }
-    class RoomHandler {}
-    struct Vector2 {
+    internal class RoomHandler {}
+    internal struct Vector2 {
         public float x, y;
         public Vector2(float a, float b) { x = a; y = b; }
         public static Vector2 zero;
@@ -70,15 +73,15 @@ public sealed class LocalLifecycle2419
         public override bool Equals(object o) { return o is Vector2 && this == (Vector2)o; }
         public override int GetHashCode() { return x.GetHashCode() ^ y.GetHashCode(); }
     }
-    struct Vector3 {
+    internal struct Vector3 {
         public float x, y;
         public static implicit operator Vector3(Vector2 v) { return new Vector3 { x=v.x, y=v.y }; }
         public static Vector3 operator +(Vector3 a, Vector3 b) { return new Vector3 { x=a.x+b.x, y=a.y+b.y }; }
     }
-    enum ColliderType { HitBox }
-    enum CollisionLayer { EnemyHitBox, EnemyCollider }
-    static class CollisionMask { public static int LayerToMask(CollisionLayer a, CollisionLayer b) { return 1; } }
-    class Body {
+    internal enum ColliderType { HitBox }
+    internal enum CollisionLayer { EnemyHitBox, EnemyCollider }
+    internal static class CollisionMask { public static int LayerToMask(CollisionLayer a, CollisionLayer b) { return 1; } }
+    internal class Body {
         public Vector3 position;
         public Vector2 Velocity;
         public bool CollideWithOthers, enabled, CollideWithTileMap;
@@ -89,19 +92,19 @@ public sealed class LocalLifecycle2419
         public void AddCollisionLayerIgnoreOverride(int mask) {}
         public void RemoveCollisionLayerIgnoreOverride(int mask) {}
     }
-    class PhysicsEngine {
+    internal class PhysicsEngine {
         public static PhysicsEngine Instance = new PhysicsEngine();
         public void RegisterOverlappingGhostCollisionExceptions(Body b) {}
     }
-    struct Color {
+    internal struct Color {
         public static Color white;
         public Color(float r, float g, float b, float a) {}
     }
-    class Material {
+    internal class Material {
         public Color GetColor(string name) { return Color.white; }
         public Vector2 GetVector(string name) { return Vector2.zero; }
     }
-    class Sprite {
+    internal class Sprite {
         public Sprite renderer { get { return this; } }
         public Sprite gameObject { get { return this; } }
         public bool enabled;
@@ -109,19 +112,19 @@ public sealed class LocalLifecycle2419
         public Material material = new Material();
         public void SetLayerRecursively(int layer) {}
     }
-    static class LayerMask { public static int NameToLayer(string key) { return 1; } }
-    static class SpriteOutlineManager {
+    internal static class LayerMask { public static int NameToLayer(string key) { return 1; } }
+    internal static class SpriteOutlineManager {
         public enum OutlineType { EEVEE, NORMAL }
         public static bool HasOutline(Sprite s) { return true; }
         public static void AddOutlineToSprite(Sprite s, Color c, float a, float b, OutlineType t) {}
         public static void ToggleOutlineRenderers(Sprite s, bool enabled) {}
     }
-    static class AccessTools { public static FieldInfo Field(Type t, string key) { return t.GetField(key); } }
-    enum PlayableCharacters { Pilot, Eevee, Robot }
-    enum PlayerInputState { NoInput, AllInput }
-    class Gun { public void CeaseAttack(bool b) {} }
-    class Knockback { public void SetImmobile(bool b, string key) {} }
-    class PlayerController {
+    internal static class AccessTools { public static FieldInfo Field(Type t, string key) { return t.GetField(key); } }
+    internal enum PlayableCharacters { Pilot, Eevee, Robot }
+    internal enum PlayerInputState { NoInput, AllInput }
+    internal class Gun { public void CeaseAttack(bool b) {} }
+    internal class Knockback { public void SetImmobile(bool b, string key) {} }
+    internal class PlayerController {
         public int id = 42, DeathsThisRun;
         public int GetInstanceID() { return id; }
         public HealthHaver healthHaver = new HealthHaver();
@@ -155,15 +158,15 @@ public sealed class LocalLifecycle2419
     }
 
     // Non-lifecycle collaborators. Use a non-default half-heart rescue to distinguish floor healing.
-    class VitalsEquipmentWire { public class Page {} }
-    class PlayerRunStats { public int revives, revision; }
-    class RunDifficultyRules { public int DuoRescueMs=3000, TeamRescueMs=3500, RescueHalfHearts=1, RescueArmor=1; }
+    internal class VitalsEquipmentWire { public class Page {} }
+    internal class PlayerRunStats { public int revives, revision; }
+    internal class RunDifficultyRules { public int DuoRescueMs=3000, TeamRescueMs=3500, RescueHalfHearts=1, RescueArmor=1; }
     static RunDifficultyRules GetActiveFloorDifficultyRules() { return new RunDifficultyRules(); }
     static int GetActiveFloorPlayerCount() { return 3; }
     static readonly Guid owner = new Guid("10000000-0000-0000-0000-000000000001");
     Guid participantId, seat = owner;
     Guid ParticipantForSlot(int slot) { return slot == 1 ? seat : slot == 0 ? participantId : Guid.Empty; }
-    struct Wait { public int Slot; }
+    internal struct Wait { public int Slot; }
     Wait reconnectWait;
     bool IsClient, hosting = true, sessionStarted = true;
     bool ClientEndingReplayRequired, personalPauseActive;
@@ -530,9 +533,9 @@ public sealed class LocalLifecycle2419
     }
 }
 '@
-$common = $fixture.Replace('/* PRODUCT */', $product.Replace('EtgMultiplayerPlugin', 'LocalLifecycle2419').Replace('SpeculativeRigidbody', 'Body'))
+$common = $fixture.Replace('/* PROTECTION */', $protection).Replace('/* PRODUCT */', $product.Replace('EtgMultiplayerPlugin', 'LocalLifecycle2419').Replace('SpeculativeRigidbody', 'Body'))
 $options = '/langversion:5','/nowarn:0649,0414'
-Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $prior).Replace('LocalLifecycle2419', 'PriorLifecycle2419')) -CompilerOptions $options
+Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $prior).Replace('LocalLifecycle2419', 'PriorLifecycle2419').Replace('CoopProtectionManager', 'PriorCoopProtectionManager')) -CompilerOptions $options
 Add-Type -TypeDefinition ($common.Replace('/* STORAGE */', $current) + [Environment]::NewLine + $state) -CompilerOptions $options
 
 $flags = [Reflection.BindingFlags]'NonPublic,Instance'

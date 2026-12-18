@@ -138,6 +138,14 @@ try {
     $ledger = Write-Generated 'ledger.cs' (Read-Product 'NpcTradeLedger.cs')
     $fixtureText = [IO.File]::ReadAllText($result.fixture)
     $managedJournal = $files.ContainsKey('EtgMultiplayerNpcTradeJournalManager.cs')
+    $journalFile = 'EtgMultiplayerNpcTradeJournalManager.cs'
+    $topJournal = $managedJournal -and (Read-Product $journalFile).Contains('internal sealed class NpcTradeJournalManager')
+    if ($topJournal) {
+        $fixtureText = Project-Fixture $fixtureText ([ordered]@{
+            'private sealed class NpcTradeAction' = 'private sealed class NpcTradeAction : INpcTradeResumeIdentity'
+            'public NpcGunAction action;' = ('public NpcGunAction action;', (Member 'EtgMultiplayerNpcTradeAdmission.cs' 'object INpcTradeResumeIdentity.ResumeIdentity') -join [char]10)
+        })
+    }
     if ($managedJournal) {
         $storage = 'EtgMultiplayerNpcTradeStorage.cs'
         $fixtureText = Project-Fixture $fixtureText ([ordered]@{
@@ -150,7 +158,6 @@ try {
             'NpcTradeCodec.Encode(plugin.npcTrades)' = 'plugin.npcTradeJournal.Encode()'
             'plugin.npcTrades.Clear();' = 'plugin.npcTradeJournal.ClearTransactions();'
             'plugin.npcTrades.AddRange(NpcTradeCodec.Decode(journal));' = 'plugin.npcTradeJournal.BeginRestore(NpcTradeCodec.Decode(journal));'
-            'class NpcTradeAction { public Guid operation, payment; }' = 'class NpcTradeAction { public Guid operation, payment; public NpcGunAction action; } private sealed class NpcGunAction { public object action; }'
         })
     }
     $managedIds = $files.ContainsKey('EtgMultiplayerPickupGrantAndIdentityCore.cs')
@@ -177,8 +184,12 @@ try {
         $body.Add((Member 'EtgMultiplayerCompatWireMap.cs' 'internal sealed partial class CompatPickupWireMap'))
     }
     if ($managedIds) { $body.Add((Member 'EtgMultiplayerPickupGrantAndIdentityCore.cs' 'internal sealed class PickupGrantAndIdentityCore')) }
+    if ($topJournal) {
+        $body.Add((Member $journalFile 'internal interface INpcTradeResumeIdentity'))
+        $body.Add((Member $journalFile 'internal sealed class NpcTradeJournalManager'))
+    }
     $body.Add('public partial class EtgMultiplayerPlugin {')
-    if ($managedJournal) { $body.Add((Member 'EtgMultiplayerNpcTradeJournalManager.cs' 'private sealed class NpcTradeJournalManager')) }
+    if ($managedJournal -and !$topJournal) { $body.Add((Member $journalFile 'private sealed class NpcTradeJournalManager')) }
     if ($mapReceipts) {
         $body.Add('private CompatPickupWireMap pickupWireMap = CompatPickupWireMap.Build(PickupObjectDatabase.RewardSlots(), new CompatPickupCatalog());')
         $body.Add((Member 'EtgMultiplayerWeapons.cs' 'internal const ushort NoRemoteGun' -Field))

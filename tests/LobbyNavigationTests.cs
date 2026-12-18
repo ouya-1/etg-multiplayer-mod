@@ -21,7 +21,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private static int rebuilds, checks;
-        private static void SetMenuNavigation(List<dfControl> controls)
+        internal static void SetMenuNavigation(List<dfControl> controls)
         {
             rebuilds++;
             for (int i = 0; i < controls.Count; i++)
@@ -93,6 +93,21 @@ namespace EtgMultiplayer
             nav.Reset(new List<dfControl>());
             nav.Refresh(panel);
             Check(true, "empty page is safe");
+
+            LobbyNavigation other = new LobbyNavigation();
+            dfControl anchor = new dfControl(), action = new dfControl(), only = new dfControl();
+            nav.BoardAnchor = anchor;
+            nav.BoardActions = new List<dfControl> { action };
+            nav.Reset(new List<dfControl> { anchor });
+            nav.Refresh(panel);
+            other.Reset(new List<dfControl> { only });
+            other.Refresh(panel);
+            Check(action.Keys.down == anchor && anchor.Keys.down == action && only.Keys.down == only,
+                "network and foyer chains stay independent, including inserted board actions");
+            other.Reset(new List<dfControl>());
+            other.Refresh(panel);
+            Check(only.TabIndex == -1 && anchor.Keys.down == action && action.TabIndex == 0,
+                "resetting one navigation does not clear the other");
             Console.WriteLine("LOBBY_NAVIGATION PASS checks=" + checks);
         }
     }

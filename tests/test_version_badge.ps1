@@ -40,6 +40,7 @@ $copyInputs = @(
     Resolve-EtgmSrc 'EtgMultiplayerMod.cs'
     Resolve-EtgmSrc 'EtgMultiplayerProtocol.cs'
     Resolve-EtgmSrc 'EtgMultiplayerHudCorner.cs'
+    Resolve-EtgmSrc 'EtgMultiplayerHudCornerAvoidance.cs'
     Join-Path $root 'tests/VersionBadgeTests.cs'
     Join-Path $root 'tests/test_version_badge.ps1'
 )
@@ -70,7 +71,8 @@ $result.status = 'failed'
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" -noconfig -nologo -langversion:5 -codepage:65001 -utf8output `
     -r:System.dll -r:System.Core.dll -main:EtgMultiplayer.EtgMultiplayerPlugin "-out:$exe" `
     (Join-Path $out 'EtgMultiplayerVersionBadge.cs') (Join-Path $out 'EtgMultiplayerHudCorner.cs') `
-    (Join-Path $out 'VersionBadgeTests.cs') 2>&1 | Tee-Object -FilePath (Join-Path $out 'compile.log')
+    (Join-Path $out 'EtgMultiplayerHudCornerAvoidance.cs') (Join-Path $out 'VersionBadgeTests.cs') 2>&1 |
+    Tee-Object -FilePath (Join-Path $out 'compile.log')
 $result.compileExitCode = $LASTEXITCODE
 if ($result.compileExitCode -ne 0) { throw 'Version badge test compile failed' }
 & $exe 2>&1 | Tee-Object -FilePath (Join-Path $out 'result.log')

@@ -5,15 +5,16 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'tools/test_input_index.ps1')
 $index = New-TestInputIndex -SourceDirectory (Join-Path $root 'src')
 $owner = 'EtgMultiplayer.EtgMultiplayerPlugin'
-$core = Get-TestMember -Index $index -Id "T:$owner.CoopProtectionManager"
+$manager = 'EtgMultiplayer.CoopProtectionManager'
+$core = Get-TestMember -Index $index -Id "T:$manager"
 $holder = Get-TestMember -Index $index -Id "F:$owner.coopProtection"
 $targets = 'coopProtectedPlayer','coopProtectedPlayerId','coopSavedPreventDamage','coopSavedCollisions','coopSavedColor'
-if ($core.Node.Modifiers.ToString() -cne 'private sealed' -or
+if ($core.Node.Modifiers.ToString() -cne 'internal sealed' -or
     $holder.Source -cne 'private readonly CoopProtectionManager coopProtection = new CoopProtectionManager();') {
     throw 'Expected one private per-instance protection owner'
 }
 $facades = foreach ($name in $targets) {
-    $field = Get-TestMember -Index $index -Id "F:$owner.CoopProtectionManager.$name"
+    $field = Get-TestMember -Index $index -Id "F:$manager.$name"
     $prop = Get-TestMember -Index $index -Id "P:$owner.$name"
     if ($field.Node.Modifiers.ToString() -cne 'private' -or $prop.Node.Modifiers.ToString() -cne 'private' -or
         $prop.Node.Type.ToString() -cne $field.Node.Declaration.Type.ToString() -or
@@ -99,6 +100,35 @@ $violations = @(Find-ProtectionViolations $index)
 if ($violations.Count) { throw "External protection access: $violations" }
 
 function Method($name) { (Get-TestMember -Index $index -TypeName $owner -Kind Method -Name $name).Node }
+# Include real command bodies and their transitive storage in the isolated caller fixture.
+function OwnerSlice($field, $names) {
+    $h = Get-TestMember -Index $index -Id "F:$owner.$field"
+    $type = $h.Node.Declaration.Type.ToString()
+    $symbol = $index.Compilation.GetTypeByMetadataName("$owner+$type")
+    if (!$symbol) { $symbol = $index.Compilation.GetTypeByMetadataName("EtgMultiplayer.$type") }
+    $members = $symbol.DeclaringSyntaxReferences[0].GetSyntax([Threading.CancellationToken]::None).Members
+    $lookup = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($m in $members) {
+        if ($m -is [Microsoft.CodeAnalysis.CSharp.Syntax.FieldDeclarationSyntax]) {
+            foreach ($v in $m.Declaration.Variables) { $lookup[$v.Identifier.ValueText] = $m }
+        } elseif ($m.Identifier.ValueText) { $lookup[$m.Identifier.ValueText] = $m }
+    }
+    $h.Source
+    "private sealed class $type {"
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $seen = [Collections.Generic.HashSet[int]]::new()
+    foreach ($name in $names.Split(' ')) {$pending.Enqueue($name)}
+    while ($pending.Count) {
+        $name = $pending.Dequeue()
+        $m = $lookup[$name]; if (!$m) {throw "Missing $type.$name"}
+        if (!$seen.Add($m.SpanStart)) {continue}
+        $m.ToString()
+        foreach ($token in $m.DescendantTokens()) {
+            if ($lookup.ContainsKey($token.ValueText)) {$pending.Enqueue($token.ValueText)}
+        }
+    }
+    '}'
+}
 # Native parameter types are unresolved without Unity. Select them from their exact partials.
 function NativeMethod($partial, $name) {
     $m = @($partial.Members | Where-Object { $_.Identifier.ValueText -ceq $name })
@@ -106,6 +136,9 @@ function NativeMethod($partial, $name) {
     $m[0].ToString()
 }
 $completion = Get-TestMember -Index $index -Id "T:$owner.ClientRecoveryCompletion"
+if ($completion.Node.Modifiers.ToString() -cne 'private sealed' -or ($core.Node.DescendantTokens().ValueText -ccontains 'ClientRecoveryCompletion')) {
+    throw 'Private completion record escaped its recovery owner'
+}
 # Run just the three consecutive Gun Soul handoff statements, not the world or transport.
 $gun = (Method TickGunSoulOnlineRecovery).DescendantNodes()
 $clear = @($gun | Where-Object { $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax] -and
@@ -119,6 +152,7 @@ $code = @(
 @'
 using System;
 using System.IO;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 namespace UnityEngine {
@@ -130,22 +164,6 @@ namespace UnityEngine {
     }
 }
 namespace EtgMultiplayer {
-public partial class EtgMultiplayerPlugin {
-'@
-    $core.Source
-    $holder.Source
-    $facades
-    $completion.Source
-    NativeMethod $holder.Node.Parent 'ProtectCoopPlayer'
-    NativeMethod $completion.Node.Parent 'RecoveryCompletionObjectCurrent'
-    foreach ($method in 'RequireRecovery','RequireClientRecoveryCompletion','PublishClientRecoveryCompletion',
-        'ProtectForRecovery','ReleaseRecoveryProtection','RestoreCoopPlayer','ResetCoopSession','TickGodMode') {
-        (Method $method).ToString()
-    }
-    'void GunSoulHandoff(PlayerController player) {'
-    foreach ($statement in $block[($i-1)..($i+1)]) { $statement.ToString() }
-    '}'
-@'
     // Native presentation, inventory and transport are inert seams, not game evidence.
     class HealthHaver {
         public bool PreventAllDamage, IsDead;
@@ -184,6 +202,40 @@ public partial class EtgMultiplayerPlugin {
         public PlayerController PrimaryPlayer;
         public PlayerController[] AllPlayers;
     }
+'@
+    $core.Source
+    'public partial class EtgMultiplayerPlugin {'
+    $holder.Source
+    $facades
+    $completion.Source
+    OwnerSlice clientRecoveryProgress 'Protect ProtectedPlayer SavedPreventDamage ReleaseProtection InheritCoopProtection ReleaseGodMode PublishCompletion CompletedEpoch'
+    OwnerSlice combatProgress 'RestorePublishedHitSequence HitSequence'
+    OwnerSlice pickupGrantAndIdentity 'RestoreDropId NextDropId'
+    OwnerSlice coopLifeReplication 'ResumeRescueSequence RescueSequence AnchorDownedPlayerAt WipeDeathAnimationSuppressed EndSettlementKneel ResetSessionRescueSequence ResetSessionLifeRevision'
+    OwnerSlice playerShotLifecycleCounters 'CurrentId ResumeRecoveredId'
+    OwnerSlice playerMeshIdCursor 'PublishRecoveredId CurrentId'
+    OwnerSlice teamCloneWaitSlot 'RestoreJournalWait ClearLocalWait ReleaseTeamSlot'
+    OwnerSlice localRecoveryVitals 'RestoreJournalWait RestoreGhostSpeed ClearGunSoulWait RequestImmediateReport ReportCountdown'
+    OwnerSlice midRunGhostWait 'PublishDownedRecovery EndWait'
+    OwnerSlice coopRecoveryInteraction 'ClearHostResumeRequirement'
+    OwnerSlice checkpointHandoff 'CompleteClientResume ClientHostResumeCompletedEpoch'
+    OwnerSlice ghostShotReceiveSequence 'ResetForNewRun'
+    OwnerSlice cloneFloorPreparation 'EndPending ResetRunSelection'
+    OwnerSlice victorySettlementGate 'ResetForNextSettlement'
+    OwnerSlice heroSacrificeFlow 'RevokeEligibility Routine'
+    foreach ($prop in 'recoveryProtectedPlayer','recoverySavedPreventDamage','clientRecoveryCompletedEpoch','clientHostResumeCompletedEpoch','nextHitSequence','nextDropId','localRescueSequence','nextPlayerMeshId','vitalsSendTimer','heroSacrificeRoutine') {
+        (Get-TestMember -Index $index -Id "P:$owner.$prop").Source
+    }
+    NativeMethod $holder.Node.Parent 'ProtectCoopPlayer'
+    NativeMethod $completion.Node.Parent 'RecoveryCompletionObjectCurrent'
+    foreach ($method in 'RequireRecovery','RequireClientRecoveryCompletion','PublishClientRecoveryCompletion',
+        'ProtectForRecovery','ReleaseRecoveryProtection','RestoreCoopPlayer','ResetCoopSession','TickGodMode') {
+        (Method $method).ToString()
+    }
+    'void GunSoulHandoff(PlayerController player) {'
+    foreach ($statement in $block[($i-1)..($i+1)]) { $statement.ToString() }
+    '}'
+@'
     class ClientRecoveryHandshake { public Guid nonce; public bool hostResume; public int floor; public object journal; }
     class ClientJournalRestore { public bool completed, failed; public object journal; }
     class ClientInventoryPreparation {}
@@ -208,24 +260,23 @@ public partial class EtgMultiplayerPlugin {
     Dictionary<int,uint> rescueSequences = new Dictionary<int,uint>();
     List<PlayerController> godModePlayers = new List<PlayerController>();
     ClientInventoryPreparation clientInventoryPreparation;
-    PlayerController recoveryProtectedPlayer;
+    class HostCheckpoint {}
     PlayerVitals localVitals = new PlayerVitals();
-    bool recoverySavedPreventDamage, localDowned, localHeroEligible, localGunSoulWaiting, localCloneWaiting, localMidRunGhostWaiting;
+    bool localDowned;
     bool IsClient, DebugModeEnabled, DebugGodModeSelected, settlementPending, settlementFinalized, suppressWipeDeathAnimation;
     bool clientRecoveryInventoryPrepared, clientHostResumeRequired, clonePreparationPending, hasCoopLifeRevision;
     bool gameOverRequested, victorySettlementRequested;
-    int nextDropId, preparedCloneFloor, teamCloneSlot, localCloneSlot;
-    uint nextHitSequence, localRescueSequence, nextPlayerShotId, nextPlayerMeshId, coopLifeRevision, receivedCoopLifeRevision;
-    uint sessionEpoch, clientRecoveryCompletedEpoch, clientHostResumeCompletedEpoch, receivedGhostShotSequence;
+
+    uint receivedCoopLifeRevision;
+    uint sessionEpoch;
     byte mySlot, localLifePhase;
-    float localRecoveryStart, vitalsSendTimer, godModeTimer, rescueSendTimer, localGhostSpeed;
+    float localRecoveryStart, godModeTimer, rescueSendTimer;
     Vector2 localDownAnchor;
     object clientHostCheckpoint;
-    System.Collections.IEnumerator heroSacrificeRoutine;
     bool ClientRecoveryHandshakeCurrent(ClientRecoveryHandshake h) { return h == clientRecoveryHandshake; }
     bool RecoveryLifeSame(CoopLife a, CoopLife b) { return a == b; }
     bool RecoveryVitalsSame(PlayerVitals a, PlayerVitals b) { return a == b; }
-    float ResolveValidGhostSpeed(float f, PlayerController p) { return f; }
+    static float ResolveValidGhostSpeed(float f, PlayerController p) { return f; }
     void ClearClientInventoryPreparation() {} void CompleteGunSoulWorldRecovery() {}
     void ClearBossRevival() {} void ClearChestRevival() {} void ClearCookieRevival() {}
     void ResetBossMetaRewardDedup() {} void CancelLocalClone() {} void ResetSequentialPastQueue() {}
@@ -251,6 +302,7 @@ public partial class EtgMultiplayerPlugin {
         coopLives[mySlot] = life;
         return new ClientRecoveryCompletion {
             handshake=clientRecoveryHandshake, nonce=clientRecoveryHandshake.nonce,
+            hit=nextHitSequence, drop=nextDropId, rescue=localRescueSequence, shot=playerShotLifecycleCounters.CurrentId, mesh=nextPlayerMeshId,
             player=next, playerId=next.id, health=next.healthHaver, body=next.specRigidbody, sprite=next.sprite,
             nativeDamage=next.healthHaver.PreventAllDamage, recoveryOwner=recoveryProtectedPlayer, recoveryDamage=recoverySavedPreventDamage,
             coopOwner=coopProtectedPlayer, coopOwnerId=coopProtectedPlayerId, coopDamage=coopSavedPreventDamage,
@@ -325,7 +377,7 @@ public partial class EtgMultiplayerPlugin {
         trace = "";
         GunSoulHandoff(a);
         Check(recoverySavedPreventDamage && trace == "0" && Saved(true,true,42), "Gun Soul transfer then identity-only clear");
-        recoverySavedPreventDamage = false;
+        clientRecoveryProgress.InheritCoopProtection(false);
         ProtectCoopPlayer(a);
         a.id++;
         trace = "";

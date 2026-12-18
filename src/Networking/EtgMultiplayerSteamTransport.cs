@@ -105,7 +105,7 @@ namespace EtgMultiplayer
             if (steamTransport != null) steamTransport.ForgetPeer(steamId);
         }
 
-        private sealed class SteamP2PTransport : ITransport, IReceiveBacklogProbe
+        internal sealed class SteamP2PTransport : ITransport, IReceiveBacklogProbe
         {
             // 探测缓冲：比业务上限大，用来把超限包**读掉**（读不掉就会永远排在 Steam 队列里）。
             public const int ProbeBufferBytes = 1024 * 1024;

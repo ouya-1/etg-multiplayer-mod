@@ -24,11 +24,8 @@ namespace EtgMultiplayer
             foreach (GameObject emitter in kick)
                 if (emitter != null) UnityEngine.Object.Destroy(emitter);
         }
-    }
 
-    public partial class EtgMultiplayerPlugin
-    {
-        partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value)
+        internal static void MarkRegistered(GameObject target, bool value)
         {
             if (target == null) return;
             OwnedAudioEmitter owned = target.GetComponent<OwnedAudioEmitter>();

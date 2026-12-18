@@ -34,6 +34,7 @@ function Take-CoreSlice($file, $owner, $names) {
 $current = (Take Lifecycle 'localLifeState localDowned localLifePhase localRecoveryStart
     SetLocalDowned SetLocalLifePhase SetLocalRecoveryStart') -join [Environment]::NewLine
 $state = Take LocalLifeState $null EtgMultiplayerLocalLifeState
+$protection = Take CoopProtectionManager $null CoopProtectionManager
 
 # Reconnection publishes the captured time, even if publication is delayed.
 $capture = Take RecoveryCompletion 'ApplyClientRecoveryCompletion'
@@ -61,7 +62,6 @@ $product = @(
     Take HeroSacrifice $null CoopRevivalKind
     Take Mod 'Magic MaxPeers'
     (Take CoopLifeReplicationCore $null CoopLifeReplicationCore).Replace('internal sealed class','private sealed class')
-    Take-CoreSlice CoopProtectionManager CoopProtectionManager 'coopProtectedPlayer coopProtectedPlayerId coopSavedPreventDamage coopSavedCollisions coopSavedColor Player PlayerId SavedPreventDamage SavedCollisions SavedColor Protect ClearIdentity'
     Take Vitals 'PlayerVitals LocalVitalsCheckpointCore localVitalsCheckpoint localVitals localRecoveryVitals vitalsSendTimer LocalVitalsReady'
     Take-CoreSlice Vitals LocalRecoveryVitalsCore 'vitalsSendTimer localGhostSpeed localGunSoulWaiting ReportCountdown GhostSpeed ClearGhostSpeed ClearGunSoulWait RequestImmediateReport'
     Take CoopRecoveryInteractionCore 'CoopRecoveryInteractionCore coopRecoveryInteraction'

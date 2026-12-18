@@ -89,10 +89,13 @@ namespace EtgMultiplayer
     // Stand-ins unrelated to network policy: UI labels, text sanitization, local content, Unity ticks.
     public enum SteamRoomVisibility { Unselected, Public, Friends }
     internal static class SteamRoomText { internal static string Clean(string text, int size) { return text; } }
-    internal sealed class SteamP2PTransport { internal bool Listen() { throw new Exception("unexpected legacy listen"); } }
-
     public partial class EtgMultiplayerPlugin : IDisposable
     {
+        internal sealed class SteamP2PTransport
+        {
+            internal bool Listen() { throw new Exception("unexpected legacy listen"); }
+            public void Dispose() { throw new Exception("unexpected legacy dispose"); }
+        }
         private const ulong Host = 76561198000000001UL, Guest = Host + 1, Inviter = Host + 2;
         private const EFriendRelationship Friend = EFriendRelationship.k_EFriendRelationshipFriend;
         private static string GuestId { get { return SteamIdText(Guest); } }

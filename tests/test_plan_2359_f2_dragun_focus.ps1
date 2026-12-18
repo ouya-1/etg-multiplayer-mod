@@ -29,7 +29,11 @@ $boss = (Read-Source 'EtgMultiplayerBosses.cs').Replace('bossesState.','') # Pro
 $child = Read-Source 'EtgMultiplayerBossChildren.cs'
 $wire = Read-Source 'EtgMultiplayerBossChildrenWire.cs'
 $lease = Read-Source 'EtgMultiplayerBossRoomViewLeaseCore.cs'
+$crawlType = [regex]::Matches((Read-Source 'EtgMultiplayerMeduziCrawl.cs'), '(?ms)^    internal static class MeduziCrawl\b.*?^    \}')
+if ($crawlType.Count -ne 1) { throw 'Missing or ambiguous MeduziCrawl helper' }
 $members = @(
+    # Nest the production helper beside the private fake Unity types; do not replace its method.
+    $crawlType[0].Value.Replace('internal static class MeduziCrawl', 'private static class MeduziCrawl')
     Get-Members $boss @('BossFrame', 'CanFocusDragunHead', 'UpdateDragunHeadFocus', 'ClearDragunHeadFocus',
         'TickBossCombatViewLease', 'ReleaseBossCombatViewLease', 'ClearBossCameraLeaseOnDisconnect')
     Get-Members $child @('BossChildView', 'BossChildren', 'BossChildrenFrame', 'BossChildrenRetirement',
@@ -161,9 +165,21 @@ public sealed class DragunFocusRegression {
     struct BossChildSample {}
     class Texture {}
     class Material {
+        public bool hasReflection, failSetFloat;
+        public float reflection;
+        public static int copies;
+        public Material() {}
+        public Material(Material source) {
+            hasReflection=source.hasReflection; reflection=source.reflection; failSetFloat=source.failSetFloat; copies++;
+        }
+        public void SetFloat(string key, float value) {
+            Check(HasProperty(key),"wrong material property");
+            if (failSetFloat) throw new InvalidOperationException("fixture SetFloat");
+            reflection=value;
+        }
         public void SetColor(string key, Color value) {}
         public Color GetColor(string key) { return new Color(); }
-        public bool HasProperty(string key) { return false; }
+        public bool HasProperty(string key) { return hasReflection && key=="_ReflectionYOffset"; }
         public Texture GetTexture(string key) { return null; }
     }
     class Renderer { public bool enabled; public Material material, sharedMaterial; }
@@ -173,6 +189,8 @@ public sealed class DragunFocusRegression {
     class Library { public tk2dSpriteAnimationClip[] clips; }
     class tk2dSpriteAnimator { public Library Library; }
     class tk2dBaseSprite {
+        public enum SpriteMaterialOverrideMode { NONE, OVERRIDE_MATERIAL_SIMPLE }
+        public SpriteMaterialOverrideMode OverrideMaterialMode;
         public string path;
         public GameObject gameObject=new GameObject("sprite");
         public Transform transform { get { return gameObject.transform; } }
@@ -206,7 +224,52 @@ public sealed class DragunFocusRegression {
     void ApplyBossChildMaterial(BossChildView v, Texture t, byte[] p, int at) {}
     void ApplyBossChildOverrideColor(BossChildView v, byte[] p, int at) {}
     void ApplyBossChildJammedMaterial(AIActor a, BossChildView v) {}
-    void ApplyMeduziCrawlMaterial(BossChildView v) {}
+    static void TestMeduziCrawl() {
+        const string path="$etgm-meduzi/crawl/";
+        tk2dBaseSprite source=new tk2dBaseSprite();
+        tk2dSprite sprite=new tk2dSprite();
+        Material owned=null, authored=new Material { hasReflection=true, reflection=2f };
+        int copies=Material.copies;
+        source.renderer.sharedMaterial=authored;
+        MeduziCrawl.ApplyMaterial("Head",sprite,source,ref owned);
+        MeduziCrawl.ApplyMaterial(path,null,source,ref owned);
+        MeduziCrawl.ApplyMaterial(path,sprite,null,ref owned);
+        source.renderer=null;
+        MeduziCrawl.ApplyMaterial(path,sprite,source,ref owned);
+        source.renderer=new Renderer();
+        MeduziCrawl.ApplyMaterial(path,sprite,source,ref owned);
+        source.renderer.sharedMaterial=new Material();
+        MeduziCrawl.ApplyMaterial(path,sprite,source,ref owned);
+        Check(owned==null && sprite.renderer.sharedMaterial==null && Material.copies==copies
+            && sprite.OverrideMaterialMode==tk2dBaseSprite.SpriteMaterialOverrideMode.NONE,"invalid crawl mutated view");
+        source.renderer.sharedMaterial=authored;
+        MeduziCrawl.ApplyMaterial(path,sprite,source,ref owned);
+        Check(owned!=null && owned!=authored && owned.reflection==1000f && authored.reflection==2f
+            && sprite.renderer.sharedMaterial==owned && Material.copies==copies+1
+            && sprite.OverrideMaterialMode==tk2dBaseSprite.SpriteMaterialOverrideMode.OVERRIDE_MATERIAL_SIMPLE,"crawl clone/bind");
+        Material first=owned;
+        sprite.renderer.sharedMaterial=null;
+        source.renderer.sharedMaterial=null;
+        MeduziCrawl.ApplyMaterial(path,sprite,source,ref owned);
+        Check(owned==first && sprite.renderer.sharedMaterial==first && Material.copies==copies+1,"crawl warm rebind");
+        long before=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<8192;i++) MeduziCrawl.ApplyMaterial(path,sprite,source,ref owned);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        Check(owned==first && Material.copies==copies+1 && bytes==0,"crawl warm allocation");
+
+        source.renderer.sharedMaterial=authored; authored.failSetFloat=true;
+        tk2dSprite other=new tk2dSprite();
+        Material otherOwned=null;
+        bool threw=false;
+        try { MeduziCrawl.ApplyMaterial(path,other,source,ref otherOwned); }
+        catch(InvalidOperationException e) { if (e.Message!="fixture SetFloat") throw; threw=true; }
+        Check(threw && otherOwned!=null && otherOwned!=first && otherOwned!=authored && Material.copies==copies+2
+            && otherOwned.reflection==2f && other.renderer.sharedMaterial==null
+            && other.OverrideMaterialMode==tk2dBaseSprite.SpriteMaterialOverrideMode.NONE,"lost ownership on SetFloat failure");
+        MeduziCrawl.ApplyMaterial(path,other,source,ref otherOwned);
+        Check(other.renderer.sharedMaterial==otherOwned && Material.copies==copies+2,"retry cloned or initialized twice");
+        Console.WriteLine("PASS MeduziCrawl: guards, isolated clones, exception order, warm rebind; 8192 calls, {0} B",bytes);
+    }
     void ApplyEnemyFlashToBossChild(int id, AIActor actor, BossChildView v) {}
     void LogBoth(string s) {}
 
@@ -305,7 +368,7 @@ public sealed class DragunFocusRegression {
         Tick(); Off(camera,label);
         Check(before.destroyed,label+": proxy leak");
     }
-    public static void Run() { new DragunFocusRegression().Test(); }
+    public static void Run() { TestMeduziCrawl(); new DragunFocusRegression().Test(); }
     void Test() {
         CameraController first=gm.MainCameraController;
         AIActor decoy=Spawn(8,true); decoy.controller.head=null;

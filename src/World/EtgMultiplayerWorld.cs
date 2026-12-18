@@ -2153,7 +2153,38 @@ namespace EtgMultiplayer
         }
         private void HandleTemplateCatalogChunk(byte[] packet)
         {
-            projectileCatalogAssembly.ReceiveChunk(this, packet);
+            ushort floor;
+            int part, parts, totalEntries;
+            uint fingerprint;
+            List<ProjectileDescriptorWire2> entries;
+            ProjectileDescriptorCatalog.CatalogError error;
+            if (!ProjectileDescriptorCatalog.ValidateCatalogChunk(packet, ProtocolRevision, out floor, out part,
+                out parts, out totalEntries, out fingerprint, out entries, out error))
+            {
+                catalogRejects++;
+                return;
+            }
+            if (floor != (ushort)myFloor || totalEntries > ProjectileDescriptorCatalog.MaxCatalogEntries)
+            {
+                catalogRejects++;
+                return;
+            }
+            catalogChunksReceived++;
+            switch (projectileCatalogAssembly.ReceiveChunk(floor, part, parts, totalEntries, fingerprint, entries, descriptorCatalog))
+            {
+                case ProjectileCatalogAssemblyCore.ChunkResult.MissingPart:
+                    catalogRejects++;
+                    break;
+                case ProjectileCatalogAssemblyCore.ChunkResult.FingerprintMismatch:
+                    catalogRejects++;
+                    projectileCatalogAssembly.ReleaseAssembly();
+                    RequestTemplateCatalog("fingerprint-mismatch");
+                    break;
+                case ProjectileCatalogAssemblyCore.ChunkResult.Installed:
+                    worldCache.catalogInstalls++;
+                    projectileCatalogAssembly.ReleaseAssembly();
+                    break;
+            }
         }
     }
 }

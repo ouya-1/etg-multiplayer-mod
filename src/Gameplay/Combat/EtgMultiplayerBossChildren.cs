@@ -938,7 +938,7 @@ namespace EtgMultiplayer
                     ApplyBossChildMaterial(part, crackTexture, packet, at);
                     sprite.SetSprite(children.collections[BitConverter.ToUInt32(packet, at + 4)],
                         BitConverter.ToUInt16(packet, at + 8));
-                    ApplyMeduziCrawlMaterial(part);
+                    MeduziCrawl.ApplyMaterial(part.path, part.sprite, part.source, ref part.material);
                     ApplyBossChildJammedMaterial(actor, part);
                     sprite.transform.position = position;
                     sprite.transform.rotation = Quaternion.Euler(0f, 0f, BitConverter.ToSingle(packet, at + 24));

@@ -38,6 +38,7 @@ foreach ($row in @(
     $remaining = @($fields.Declaration.Variables).Count
     # F6 originally retained 13 direct summary fields. M3 moved exactly five of those
     # to a separate core held in Registry; do not credit those five to F6.
+    $incoming = 0
     $later = 0
     if ($state -ceq 'ScoreboardState') {
         # Five display data fields now share one owner; the one-field view
@@ -47,6 +48,11 @@ foreach ($row in @(
         $displayFields=@($dc.Members|Where-Object {$_.Kind() -eq 'FieldDeclaration'})
         if ($dc.Count -ne 1 -or $vc.Count -ne 1 -or
             ($displayFields.Declaration.Variables.Identifier.Text -join ',') -cne 'pending,finalized,visible,nativePage,packet'){throw 'display state split'}
+        # W3-08 moved this existing holder here from the view-key partial. It
+        # is a transfer, not a change to the F6 reduction.
+        $keys=@($fields | Where-Object {$_.Declaration.Variables.Identifier.Text -ccontains 'settlementViewKeys'})
+        if ($keys.Count -ne 1 -or $keys[0].ToString() -cne 'private readonly SettlementViewKeyCache settlementViewKeys = new SettlementViewKeyCache();') {throw 'transferred key owner'}
+        $incoming = $keys.Count
         $later = 4
         $parts.Add($dc[0].ToString())
         $view=@($vc.Members|Where-Object {$_.Kind() -eq 'FieldDeclaration' -or $_.Identifier.Text -ceq 'Invalidate'})
@@ -61,7 +67,7 @@ foreach ($row in @(
         }
     }
     $owner = @($fields | Where-Object { $_.Declaration.Type.ToString() -ceq $state })
-    if ($n -ne $expected -or ($remaining + $later) -ne ($old - $expected + 1) -or $owner.Count -ne 1 -or
+    if ($n -ne $expected -or ($remaining - $incoming + $later) -ne ($old - $expected + 1) -or $owner.Count -ne 1 -or
         $owner[0].Modifiers.ToString() -cne 'private readonly' -or
         $owner[0].Declaration.Variables.Count -ne 1 -or
         $owner[0].Declaration.Variables[0].Initializer.Value.ToString() -cne "new $state()") { throw "$state shape" }
@@ -77,9 +83,9 @@ foreach ($row in @(
     }
     $parts.Add($fn.ToString())
     $before += $old
-    $after += $remaining + $later
+    $after += $remaining - $incoming + $later
     $moved += $n
-    "$state F6 direct $old -> $($remaining + $later) moved=$n; later reduction=$later current=$remaining"
+    "$state F6 direct $old -> $($remaining - $incoming + $later) moved=$n; later reduction=$later transferred in=$incoming current=$remaining"
 }
 if ($before - $after -ne 148 -or $moved -ne 152) { throw 'F6 reduction' }
 

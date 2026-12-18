@@ -17,7 +17,7 @@ namespace EtgMultiplayer
         //   * `PhysicalReceives` 只在 `Receive` 真的从 socket 读到时自增；
         //   * deferred drain（把上一帧存下的数据报再处理一遍）走 `DeferredDrains`，不计入物理收包。
         // 错误/截断/oversize 各有独立结果，**不返回"成功的空包"**。
-        private sealed class UdpTransport : ITransport, IPacketRecycler, IReceiveBacklogProbe
+        internal sealed class UdpTransport : ITransport, IPacketRecycler, IReceiveBacklogProbe
         {
             private UdpClient client;
             private TransportState state = TransportState.Closed;

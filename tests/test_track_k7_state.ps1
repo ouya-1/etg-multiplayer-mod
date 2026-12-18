@@ -129,7 +129,16 @@ function Audio-Owner($file, $core, $ref) {
     if ($type.Count -ne 1 -or $field.Count -ne 1) { throw "Expected one real $core and its holder" }
     $type[0].ToString(); $field[0].ToString()
 }
+$emitterText = [IO.File]::ReadAllText((Join-Path $root 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerOwnedAudioEmitter.cs'))
+$emitterTree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($emitterText, $parse)
+$emitterNamespace = $emitterTree.GetRoot().Members[0]
+if ($emitterTree.GetRoot().Members.Count -ne 1 -or $emitterNamespace.Name.ToString() -cne 'EtgMultiplayer' -or
+    $emitterNamespace.Members.Count -ne 1 -or $emitterNamespace.Members[0].Identifier.ValueText -cne 'OwnedAudioEmitter' -or
+    $emitterNamespace.Members[0].Modifiers.ToString() -cne 'internal sealed') { throw 'OwnedAudioEmitter namespace owner' }
+$plugins.AuthoredAudioPlayerImpactRuntime = Plugin ([IO.File]::ReadAllText((Join-Path $root 'src/Presentation/EtgMultiplayerAuthoredAudioPlayerImpactRuntime.cs')))
+$markerDeclaration = Methods AuthoredAudioPlayback MarkOwnedAudioEmitterRegistered
 $product = @(
+    Methods AuthoredAudioPlayerImpactRuntime MarkOwnedAudioEmitterRegistered
     Audio-Owner 'src/Networking/EtgMultiplayerAuthoredAudioTransport.cs' 'AuthoredAudioBaselineDebtCore' 'authoredAudioBaselineDebt'
     Audio-Owner 'src/Gameplay/ItemsAndOther/Runtime/EtgMultiplayerAllocAttribution.cs' 'AuthoredAudioHookSampleCore' 'authoredAudioHookSample'
     $plugins.TickSections.Members.ToString()
@@ -163,15 +172,25 @@ using EtgMultiplayer;
 
 namespace UnityEngine
 {
-    class Object { public static void Destroy(Object o) {} }
+    class Object
+    {
+        public static Action<Object> onDestroy;
+        public static void Destroy(Object o) { if (onDestroy != null) onDestroy(o); }
+    }
     class Component : Object { public GameObject gameObject = new GameObject(); }
+    class MonoBehaviour : Component {}
     class GameObject : Object
     {
         public string name;
         public Transform transform = new Transform();
         public Component source;
         public GameObject(string name = "") { this.name = name; }
+        public int componentsAdded;
         public T GetComponent<T>() where T : class { return source as T; }
+        public T AddComponent<T>() where T : Component, new()
+        {
+            T component=new T(); component.gameObject=this; source=component; componentsAdded++; return component;
+        }
     }
     struct Vector3
     {
@@ -180,6 +199,17 @@ namespace UnityEngine
     }
     class Transform { public Vector3 position; }
     static class Time { public static int frameCount; public static float unscaledTime, realtimeSinceStartup; }
+}
+__EMITTER_NAMESPACE__
+partial class K7AudioWithoutRuntime
+{
+    __MARKER_DECLARATION__
+    public bool ArgumentsElided()
+    {
+        bool evaluated=false;
+        MarkOwnedAudioEmitterRegistered(null, evaluated=true);
+        return !evaluated;
+    }
 }
 class Gun : Component { public PlayerController CurrentOwner; public int PickupObjectId; }
 class PlayerController : Component { public RoomHandler CurrentRoom; public Gun CurrentGun; }
@@ -239,6 +269,8 @@ class Inbox
 enum AKRESULT { AK_Success }
 static class AkSoundEngine
 {
+    public static bool initialized=true;
+    public static bool IsInitialized() { return initialized; }
     public static Action onPost, onStop;
     public static int posts, stops, unregisters;
     public static void PostEvent(string name, GameObject go) { posts++; if (onPost != null) onPost(); }
@@ -469,6 +501,48 @@ public partial class EtgMultiplayerPlugin
               authoredAudioPlaybackHoldRetries.Count==0 && AkSoundEngine.stops==1, "idempotent clear");
     }
 
+    void AudioMarker()
+    {
+        Check(new K7AudioWithoutRuntime().ArgumentsElided(), "omitted partial call elides arguments");
+        GameObject target=new GameObject(), second=new GameObject();
+        Check(second.AddComponent<OwnedAudioEmitter>().registered, "direct impact and kick emitters start registered");
+        MarkOwnedAudioEmitterRegistered(null,true);
+        MarkOwnedAudioEmitterRegistered(target,false);
+        Check(target.source==null && target.componentsAdded==0, "unmark does not create");
+        MarkOwnedAudioEmitterRegistered(target,true);
+        OwnedAudioEmitter owned=target.GetComponent<OwnedAudioEmitter>();
+        Check(owned!=null && owned.registered, "mark attaches registered component");
+        MarkOwnedAudioEmitterRegistered(target,false);
+        Check(!owned.registered, "unmark existing component");
+        Action destroy=(Action)Delegate.CreateDelegate(typeof(Action), owned,
+            typeof(OwnedAudioEmitter).GetMethod("OnDestroy",BindingFlags.NonPublic|BindingFlags.Instance));
+        int stops=AkSoundEngine.stops, unregisters=AkSoundEngine.unregisters;
+        destroy();
+        Check(AkSoundEngine.stops==stops && AkSoundEngine.unregisters==unregisters, "unmarked destroy is silent");
+        MarkOwnedAudioEmitterRegistered(target,true);
+        Check(owned.registered && target.source==owned && target.componentsAdded==1, "remark reuses component");
+        for (int i=0; i<1000; i++) { MarkOwnedAudioEmitterRegistered(target,false); MarkOwnedAudioEmitterRegistered(target,true); }
+        long allocated=GC.GetAllocatedBytesForCurrentThread();
+        for (int i=0; i<10000; i++) { MarkOwnedAudioEmitterRegistered(target,false); MarkOwnedAudioEmitterRegistered(target,true); }
+        Check(GC.GetAllocatedBytesForCurrentThread()==allocated && owned.registered && target.componentsAdded==1,
+              "warmed 10000 marker pairs: no allocation or duplicate component");
+        AkSoundEngine.initialized=false;
+        destroy();
+        AkSoundEngine.initialized=true;
+        Check(!owned.registered && AkSoundEngine.stops==stops && AkSoundEngine.unregisters==unregisters, "uninitialized destroy");
+        MarkOwnedAudioEmitterRegistered(target,true);
+        bool ordered=false;
+        AkSoundEngine.onStop=delegate { ordered=!owned.registered && AkSoundEngine.unregisters==unregisters; };
+        destroy(); destroy();
+        AkSoundEngine.onStop=null;
+        Check(ordered && AkSoundEngine.stops==stops+1 && AkSoundEngine.unregisters==unregisters+1, "clear then stop then unregister exactly once");
+        var order=new List<UnityEngine.Object>();
+        UnityEngine.Object.onDestroy=order.Add;
+        OwnedAudioEmitter.DestroyPools(new[] {target,null},new[] {null,second});
+        UnityEngine.Object.onDestroy=null;
+        Check(order.Count==2 && order[0]==target && order[1]==second, "impact pool destroyed before kick pool; skip null");
+    }
+
     void Impacts(EtgMultiplayerPlugin other)
     {
         Projectile first=new Projectile(), oldest=new Projectile();
@@ -531,6 +605,7 @@ public partial class EtgMultiplayerPlugin
         p.Playback(other);
         p.Impacts(other);
         p.Presentation(other);
+        p.AudioMarker();
         return checks;
     }
 }
@@ -540,9 +615,10 @@ $oldWorld,$oldAlloc,$oldDetail = $env:ETGM_TICK_WORLD,$env:ETGM_TICK_ALLOC,$env:
 try {
     $env:ETGM_TICK_WORLD = $env:ETGM_TICK_ALLOC = '1'
     $env:ETGM_TICK_DETAIL_LINES = '400'
+    $cs = $cs.Replace('__EMITTER_NAMESPACE__',$emitterNamespace.ToString()).Replace('__MARKER_DECLARATION__',$markerDeclaration)
     Add-Type -TypeDefinition ($cs.Replace('__PRODUCT__',$product) + [Environment]::NewLine + $counterSource) -CompilerOptions '/langversion:5','/optimize+','/warn:0'
     $checks = [EtgMultiplayerPlugin]::Run()
-    Write-Host "PASS K7: 7 holders; 50 moved; 108 -> 65 historical direct (-43); physical after P2=$physicalAfter; $checks runtime checks; warmed 10000 Tick+WorldTick pairs: 0 B"
+    Write-Host "PASS K7: 7 holders; 50 moved; 108 -> 65 historical direct (-43); physical after P2=$physicalAfter; $checks runtime checks; warmed 10000 Tick+WorldTick pairs: 0 B; warmed 10000 marker pairs: 0 B"
 } finally {
     $env:ETGM_TICK_WORLD,$env:ETGM_TICK_ALLOC,$env:ETGM_TICK_DETAIL_LINES = $oldWorld,$oldAlloc,$oldDetail
 }

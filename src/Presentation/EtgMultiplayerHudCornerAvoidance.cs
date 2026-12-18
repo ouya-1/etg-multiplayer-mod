@@ -20,7 +20,18 @@ namespace EtgMultiplayer
     // 决定把时钟与角标整体下移多少；不写原生控件、不动可见性、不改任何联机语义。
     public partial class EtgMultiplayerPlugin
     {
-        // 每帧算一次；结果写进 `hudCornerShift`（`EtgMultiplayerHudCorner.cs`）。
+        // 时钟和队伍 HUD 等调用方沿用这些编译期常量，几何值只在 HudCornerGeometry 定义。
+        internal const float HudClockLeftInset = HudCornerGeometry.HudClockLeftInset;
+        internal const float HudClockWidth = HudCornerGeometry.HudClockWidth;
+        internal const float HudClockHeight = HudCornerGeometry.HudClockHeight;
+        internal const float HudClockTop = HudCornerGeometry.HudClockTop;
+        internal const float HudBadgeGap = HudCornerGeometry.HudBadgeGap;
+        internal const float HudBadgeHeight = HudCornerGeometry.HudBadgeHeight;
+        internal const float HudCornerGap = HudCornerGeometry.HudCornerGap;
+
+        // 每个插件实例每帧只写一次；0 保持原位，正数为整体下移的屏幕像素数。
+        internal float hudCornerShift;
+
         internal void TickHudCorner()
         {
             float shift = 0f;
@@ -47,7 +58,7 @@ namespace EtgMultiplayer
             float bottom = 0f;
             bool crowded = false;
             CollectHudCornerCrowding(panel, ref crowded, ref bottom);
-            return HudCornerShiftFor(crowded, bottom);
+            return HudCornerGeometry.HudCornerShiftFor(crowded, bottom);
         }
 
         private static dfPanel PauseMenuMetaPanel(GameUIRoot ui)
@@ -80,7 +91,7 @@ namespace EtgMultiplayer
             if (hasVisibleChild) return;
             Rect rect = control.GetScreenRect();
             if (rect.width > 1f && rect.height > 1f
-                && HudCornerCrowded(Screen.width, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height))
+                && HudCornerGeometry.HudCornerCrowded(Screen.width, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height))
             {
                 crowded = true;
                 float lower = rect.y + rect.height;

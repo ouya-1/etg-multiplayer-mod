@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -396,6 +396,7 @@ namespace EtgMultiplayer
             internal void DrawTeam(EtgMultiplayerPlugin game) { game.DrawTeamSettlement(settlementView); }
         }
 
+        private readonly SettlementViewKeyCache settlementViewKeys = new SettlementViewKeyCache();
         private readonly SettlementViewCacheCore settlementViewCache = new SettlementViewCacheCore();
         private int settlementTab;
         private int settlementSort;
@@ -1471,7 +1472,18 @@ namespace EtgMultiplayer
 
         private SettlementViewKeyCache.Key SettlementViewInputs()
         {
-            return settlementViewKeys.Capture(this);
+            string damageText = settlementViewKeys.FormatDamage(worldUnknownDamage);
+            return new SettlementViewKeyCache.Key {
+                finalized = settlementFinalized, revision = settlementRevision, checksum = settlementChecksum,
+                tab = settlementTab, sort = settlementSort, descending = settlementSortDescending,
+                selectedSlot = settlementSelectedSlot, widthBucket = SettlementWidthBucket(),
+                integrity = settlementIntegrity, backlog = settlementIncompleteBacklog,
+                participants = participantHistory.Count, damageF1 = damageText, roomEvents = roomLedgerEvents,
+                bosses = settlementFinalized ? settlementBossesKilled : bossesKilled,
+                cardUpdates = statsCardRefreshUpdates,
+                name0 = DisplayName(0), name1 = DisplayName(1),
+                name2 = DisplayName(2), name3 = DisplayName(3)
+            };
         }
 
         // 窄窗口（计划 14.4）：宽度不够就改两行记录，不把字压小。

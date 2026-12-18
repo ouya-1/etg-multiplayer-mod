@@ -128,6 +128,12 @@ foreach ($unit in $plan.Keys) {
         $expectedCode = $expectedCode.Replace('spawningSharedPickup = true;', 'pickupsLocalState.spawn.Enter();').
             Replace('spawningSharedPickup = previousSpawning;', 'pickupsLocalState.spawn.Restore(previousSpawning);')
     }
+    if ($unit -cin 'NpcDoctorPresentation','NpcGunslingTaskRecovery') {
+        # W2 moved this one exact call in each file to the namespace-level scene owner.
+        $oldCall = 'FloorScenes scenes = CurrentRecoveryScenes();'
+        if ([regex]::Matches($expectedCode, [regex]::Escape($oldCall)).Count -ne 1) { throw "$unit W2 scene site" }
+        $expectedCode = $expectedCode.Replace($oldCall, 'FloorScenes scenes = RecoveryScenes.Current();')
+    }
     if ($expectedCode -cne ((Other-Code $current) -join [char]10)) {
         throw "non-field change beyond qualification (including static/const and hook sites): $unit"
     }
@@ -152,21 +158,32 @@ if ($before -ne 131 -or $after -ne 72 -or $moved -ne 71 -or $units.Count -ne 12)
 
 $projection.Add((& (Join-Path $PSScriptRoot 'test_v8_r1_shared_pickup_spawn_scope.ps1') -ProjectionOnly))
 # Select complete production members, including all declarators of mixed fields.
-function Include-Members($unit, $names) {
+function Include-Members($unit, $names, $destination = $projection) {
     foreach ($name in $names.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) {
         $found = @($units[$unit].Members | Where-Object {
             if ($_ -is [FieldDeclarationSyntax]) { $_.Declaration.Variables.Identifier.ValueText -ccontains $name }
             else { $_.Identifier.ValueText -ceq $name }
         })
         if ($found.Count -ne 1) { throw "expected one member: $unit.$name" }
-        $projection.Add($found[0].ToString())
+        $destination.Add($found[0].ToString())
     }
 }
+$namespaceProjection = [Collections.Generic.List[string]]::new()
 # Keep only complete live owner members needed by the standalone fixture.
 function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
-    $partial = Parse-Plugin ([IO.File]::ReadAllText((Join-Path $repo "src/World/EtgMultiplayer$file.cs")))
-    $core = @($partial.Members.Where({$_.Kind().ToString() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq $class}))
-    if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne 'private sealed') { throw "$file.$class owner" }
+    $code = [IO.File]::ReadAllText((Join-Path $repo "src/World/EtgMultiplayer$file.cs"))
+    if ($class -ceq 'NpcTradeJournalManager') {
+        $tree = [CSharpSyntaxTree]::ParseText($code, $options)
+        foreach ($d in $tree.GetDiagnostics()) { if ($d.Severity -eq 'Error') { throw "$d" } }
+        $parent = $tree.GetRoot().Members[0]
+        if ($parent.Kind().ToString() -cne 'NamespaceDeclaration' -or $parent.Name.ToString() -cne 'EtgMultiplayer') { throw "$file namespace" }
+        $access = 'internal sealed'; $destination = $namespaceProjection
+    } else {
+        $parent = Parse-Plugin $code
+        $access = 'private sealed'; $destination = $projection
+    }
+    $core = @($parent.Members.Where({$_.Kind().ToString() -eq 'ClassDeclaration' -and $_.Identifier.ValueText -ceq $class}))
+    if ($core.Count -ne 1 -or $core[0].Modifiers.ToString() -cne $access) { throw "$file.$class owner" }
     if ($class -ceq 'NpcOxSnapshotRecoveryCore') {
         # Three methods now access K5's arm/balloon slots outside NpcOxSources.
         # Compare the exact transferred work (including early-outs and revision).
@@ -188,8 +205,8 @@ function Include-CoreSlice([string]$file,[string]$class,[string]$members) {
             }
         }
     }
-    $projection.Add("private sealed class $class {")
-    $units[$class] = $core[0]; Include-Members $class $members; $projection.Add('}')
+    $destination.Add("$access class $class {")
+    $units[$class] = $core[0]; Include-Members $class $members $destination; $destination.Add('}')
     $units.Remove($class)
 }
 Include-CoreSlice NpcOxSnapshotRecoveryCore NpcOxSnapshotRecoveryCore 'npcOxLocal npcOxSendTimer npcOxAwaitingSnapshot AwaitingSnapshot Clear'
@@ -233,6 +250,9 @@ namespace UnityEngine {
     }
 }
 namespace TrackK5 {
+    class NpcTrade {}
+    static class NpcTradeCodec { public static void ValidateSuccessor(List<NpcTrade> old, List<NpcTrade> next) {} }
+$($namespaceProjection -join [char]10)
     public class GameObject {
         public bool activeInHierarchy;
         public int position;
@@ -511,8 +531,6 @@ $fixture += @'
             Check(state.npcResponses.Count == 0, "closed response retired once");
         }
 
-        class NpcTrade {}
-        static class NpcTradeCodec { public static void ValidateSuccessor(List<NpcTrade> old, List<NpcTrade> next) {} }
         Guid branch = Guid.NewGuid();
         Guid CurrentBranchId() { return branch; }
         bool EnsureNpcHostTransactions() { return true; }

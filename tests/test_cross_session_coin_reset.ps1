@@ -146,6 +146,10 @@ if ($phase2) {
     }) + 'CoinNamespaceInstallCore','coinNamespaceInstall'
     $members.EtgMultiplayerCoinBaselineTransfer = @($members.EtgMultiplayerCoinBaselineTransfer | Where-Object {
         $_ -cne 'coinBaselineSequence' }) + 'ApplyPendingCoinSnapshot'
+    # In older revisions the holder came with the nested core's full source.
+    if (!$SourceRevision -or (Coin-Members EtgMultiplayerCoinBaselineTransfer).Members.Declaration.Variables.Identifier.ValueText -ccontains 'coinBaselineSnapshots') {
+        $members.EtgMultiplayerCoinBaselineTransfer += 'coinBaselineSnapshots','MatchesCoinBaselineSnapshot'
+    }
     $members.EtgMultiplayerFloors += 'FloorWindowState','floorArrival'
     $members.EtgMultiplayerMod += 'sessionFloorFollow','hostSeed','sessionSeedCache','followLoadTimer','lastFollowedFloor','pendingStartSeen'
     $members.EtgMultiplayerDifficultyRun += 'runFloorDifficulty'

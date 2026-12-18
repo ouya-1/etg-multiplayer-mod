@@ -15,6 +15,7 @@ namespace EtgMultiplayer
             internal float nextAt;
         }
 
+        private readonly CoinBaselineSnapshotStateCore coinBaselineSnapshots = new CoinBaselineSnapshotStateCore();
         private readonly Dictionary<int, CoinBaselineDelivery> coinBaselineDeliveries =
             new Dictionary<int, CoinBaselineDelivery>();
         private CoinBaselineWire.Receiver coinBaselineReceiver = new CoinBaselineWire.Receiver();
@@ -138,6 +139,20 @@ namespace EtgMultiplayer
                 RequestIncomeBaseline("retry");
         }
 
+        internal bool MatchesCoinBaselineSnapshot(CoinBaselineWire.Receiver receiver, Guid wire, uint epoch,
+            uint binding, int floor, Guid branch)
+        {
+            return receiver == coinBaselineReceiver && wire == wireSessionId && epoch == sessionEpoch
+                && binding == localOriginBinding && floor == myFloor && branch == IncomeBranch();
+        }
+
+        private void BeginOrKeepCoinBaselineSnapshot(ulong sequence)
+        {
+            if (!coinBaselineSnapshots.IsCurrentSequence(this, sequence))
+                coinBaselineSnapshots.Begin(coinBaselineReceiver, wireSessionId, sessionEpoch, myFloor,
+                    localOriginBinding, IncomeBranch(), sequence);
+        }
+
         private void HandleCoinBaselineChunk(byte[] packet)
         {
             if (!IsClient || !sessionStarted) return;
@@ -152,7 +167,7 @@ namespace EtgMultiplayer
             if (result == CoinBaselineWire.Result.Pending || result == CoinBaselineWire.Result.Complete)
             {
                 ulong sequence = BitConverter.ToUInt64(packet, 8);
-                coinBaselineSnapshots.BeginOrKeep(this, sequence);
+                BeginOrKeepCoinBaselineSnapshot(sequence);
                 if (result == CoinBaselineWire.Result.Pending)
                 {
                     // Accept validates size and offset but also returns Pending
@@ -178,7 +193,7 @@ namespace EtgMultiplayer
             if (IncomeApplicationReady(true)) coinBaselineSnapshots.ApplyPending(this);
         }
 
-        private void ApplyPendingCoinSnapshot(byte[] payload)
+        internal void ApplyPendingCoinSnapshot(byte[] payload)
         {
             // Recheck namespace, branch, watermark and terminal evidence at
             // install time; the transfer frontier is not a coin generation.

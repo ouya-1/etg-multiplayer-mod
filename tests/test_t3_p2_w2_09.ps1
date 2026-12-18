@@ -123,13 +123,13 @@ $members += PluginMember CoinNamespace CoinNamespaceInstallCore
 $members += PluginMember CoinNamespace coinNamespaceInstall
 $members += PluginMember CoinAttract CoinAttractSnapshotFrameCore
 $members += PluginMember CoinAttract coinAttractSnapshot
-$members += PluginMember CoinBaselineSnapshotStateCore coinBaselineSnapshots
+$members += PluginMember CoinBaselineTransfer coinBaselineSnapshots
 # This floor-reset fixture never decodes a snapshot. Keep its payload opaque, but
 # use the production storage declaration and the production release operation.
-$snapshot = 'EtgMultiplayer.EtgMultiplayerPlugin.CoinBaselineSnapshotStateCore'
+$snapshot = 'EtgMultiplayer.CoinBaselineSnapshotStateCore'
 $pending = (Get-TestMember -Index $index -Id "F:$snapshot.pendingCoinSnapshot").Node
 $release = (Get-TestMember -Index $index -Id "M:$snapshot.ReleasePending").Node
-$members += "private sealed class CoinBaselineSnapshotStateCore { private sealed class PendingCoinSnapshot {} $pending $release }"
+$types += "internal sealed class CoinBaselineSnapshotStateCore { private sealed class PendingCoinSnapshot {} $pending $release }"
 
 $probe = @"
 using System;

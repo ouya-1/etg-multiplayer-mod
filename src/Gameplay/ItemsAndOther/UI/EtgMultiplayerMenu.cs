@@ -177,6 +177,8 @@ namespace EtgMultiplayer
     {
         private enum NetworkMenuView { Closed, Choose, Steam, SteamCreate, SteamBrowser, Join, Connecting }
         private readonly NetworkMenuJoinViewCore networkMenuJoinView = new NetworkMenuJoinViewCore();
+        private readonly LobbyNavigation networkLobbyNavigation = new LobbyNavigation();
+        private readonly LobbyNavigation foyerLobbyNavigation = new LobbyNavigation();
         private MainMenuFoyerController networkMainMenu { get { return networkMenuJoinView.MainMenu; } }
         private dfPanel networkMenu;
         private dfLabel networkMenuTitle, networkAddressLabel, networkMenuStatus;
@@ -498,7 +500,7 @@ namespace EtgMultiplayer
             SetMenuNavigation(order);
         }
 
-        private static void SetMenuNavigation(List<dfControl> controls)
+        internal static void SetMenuNavigation(List<dfControl> controls)
         {
             for (int i = 0; i < controls.Count; i++)
             {

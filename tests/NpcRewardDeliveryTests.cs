@@ -153,7 +153,12 @@ namespace EtgMultiplayer
         private long localDropsGrounded;
         private sealed class LocalDrop { public PickupObject pickup; public DebrisObject debris; public uint epoch, heartStorageTransaction; public int floor; }
         private sealed class PendingDrop { public PickupState state; public LocalDrop escrow; public byte[] packet; public bool durable; }
-        private sealed class NpcTradeAction { public Guid operation, payment; }
+        private sealed class NpcGunAction { public object action; }
+        private sealed class NpcTradeAction
+        {
+            public Guid operation, payment;
+            public NpcGunAction action;
+        }
         private sealed class PickupAcquisition
         {
             public bool completed, random, current = true;

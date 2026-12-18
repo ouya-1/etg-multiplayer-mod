@@ -10,6 +10,12 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use PowerShell 7 with -NoPro
 $project = Split-Path -Parent $PSScriptRoot
 if (-not $SourceDirectory) { $SourceDirectory = Join-Path $project 'src' }
 $src = (Resolve-Path -LiteralPath $SourceDirectory).Path
+# R13 used a flat tree; production units now live in domain directories.
+function ProductPath([string]$name) {
+    $hits = @(Get-ChildItem -LiteralPath $src -Recurse -File -Filter $name | Where-Object Name -ceq $name)
+    if ($hits.Count -ne 1) { throw "Expected one $name under $src, found $($hits.Count)." }
+    return $hits[0].FullName
+}
 $tempRoot = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName.TrimEnd('\')
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $tempRoot ('etgm-steam-legacy-delivery-' + [guid]::NewGuid().ToString('N'))
@@ -75,9 +81,9 @@ function Invoke-LoggedProcess([string]$FilePath, [string[]]$Arguments, [string]$
 }
 
 try {
-    $transport = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSteamTransport.cs'))
-    $bridge = [IO.File]::ReadAllText((Join-Path $src 'EtgMultiplayerSteamBridge.cs'))
-    $class = [regex]::Matches($transport, '(?ms)^        private sealed class SteamP2PTransport : ITransport\r?\n        \{.*?^        \}')
+    $transport = [IO.File]::ReadAllText((ProductPath 'EtgMultiplayerSteamTransport.cs'))
+    $bridge = [IO.File]::ReadAllText((ProductPath 'EtgMultiplayerSteamBridge.cs'))
+    $class = [regex]::Matches($transport, '(?ms)^        (?:internal|private) sealed class SteamP2PTransport : ITransport(?:, IReceiveBacklogProbe)?\r?\n        \{.*?^        \}')
     $probe = [regex]::Matches($bridge, '(?ms)^        private static TransportSendPolicy ProbeSendPolicy\(ChannelId channel\)\r?\n        \{.*?^        \}')
     if ($class.Count -ne 1 -or $probe.Count -ne 1) { throw 'Product slice markers changed; no test implementation substituted.' }
     $slice = Join-Path $out 'SteamLegacyProductSlice.cs'
@@ -88,11 +94,11 @@ try {
         $class[0].Value + "`r`n" + $probe[0].Value + "`r`n} }`r`n")
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'The .NET Framework C# compiler is required.' }
-    $common = @((Join-Path $src 'EtgMultiplayerTransport.cs'), (Join-Path $src 'EtgMultiplayerSteamLobby.cs'),
-        (Join-Path $src 'EtgMultiplayerProtocol.cs'), (Join-Path $src 'EtgMultiplayerReliableStream.cs'))
-    $policyPath = Join-Path $src 'EtgMultiplayerTransportPolicy.cs'
+    $common = @((ProductPath 'EtgMultiplayerTransport.cs'), (ProductPath 'EtgMultiplayerSteamLobby.cs'),
+        (ProductPath 'EtgMultiplayerProtocol.cs'), (ProductPath 'EtgMultiplayerReliableStream.cs'))
+    $policyPath = ProductPath 'EtgMultiplayerTransportPolicy.cs'
     $adapterSources = $common + @($policyPath, $slice,
-        (Join-Path $src 'EtgMultiplayerAuthoredAudioDelivery.cs'),
+        (ProductPath 'EtgMultiplayerAuthoredAudioDelivery.cs'),
         (Join-Path $PSScriptRoot 'SteamLegacyDeliveryTests.cs'))
     foreach ($suite in @('adapter', 'r13')) {
         $result[$suite] = 'blocked'
@@ -161,14 +167,18 @@ try {
                 throw "Reparse ancestor prevents cleanup: $($ancestor.FullName)"
             }
         }
-        $active = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            if ($_.ProcessId -eq $PID) { return $false }
-            if ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($out + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
-            foreach ($path in $generated) {
-                if ($_.CommandLine -and $_.CommandLine.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
-            }
-            return $false
-        })
+        # Match literal paths in the provider; never read unrelated process command lines.
+        function Escape-WqlLike([string]$value) {
+            return $value.Replace('\', '\\').Replace("'", "\'").Replace('[', '[[]').Replace('%', '[%]').Replace('_', '[_]')
+        }
+        $owned = Escape-WqlLike ($out + '\')
+        $conditions = @("ExecutablePath LIKE '$owned%'")
+        foreach ($path in $generated) {
+            $literal = Escape-WqlLike $path
+            $conditions += "CommandLine LIKE '%$literal%'"
+        }
+        $filter = "ProcessId <> $PID AND (" + ($conditions -join ' OR ') + ')'
+        $active = @(Get-CimInstance -ClassName Win32_Process -Filter $filter -Property ProcessId -ErrorAction Stop)
         if ($active.Count -ne 0) { throw 'A generated file still has a live process consumer.' }
         foreach ($path in $generated) {
             if (-not (Test-Path -LiteralPath $path)) { continue }

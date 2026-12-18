@@ -11,9 +11,10 @@ namespace EtgMultiplayer
 {
     public partial class EtgMultiplayerPlugin
     {
-        private sealed class NpcTradeAction
+        private sealed class NpcTradeAction : INpcTradeResumeIdentity
         {
             public NpcGunAction action;
+            object INpcTradeResumeIdentity.ResumeIdentity { get { return action.action; } }
             public Component service;
             public TalkDoerLite talk;
             public Gun gun;
@@ -183,7 +184,7 @@ namespace EtgMultiplayer
         partial void ResumeAuthorizedNpcAction(FsmStateAction action, ref bool resuming, ref bool allowed)
         {
             // Consume BEFORE any native property/callback. Reentrant OnEnter cannot borrow it.
-            NpcTradeAction pending = npcTradeJournal.ConsumeResume(action);
+            NpcTradeAction pending = (NpcTradeAction)npcTradeJournal.ConsumeResume(action);
             if (pending == null) return;
             resuming = true;
             allowed = NpcTradeActionCurrent(pending, !pending.rejected);

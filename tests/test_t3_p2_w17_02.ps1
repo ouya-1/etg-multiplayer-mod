@@ -120,12 +120,12 @@ public static class W1702Audit {
         Check(reset.ParameterList.Parameters.Single().Default.Value.ToString()=="false","reset default");
         Check(constants.Count==4,"production phase and reason constants");
         return string.Join("\n",constants.Select(f=>f.ToString()))+"\n"+core+"\n"+owner+"\n"+facade+"\nvoid Enter(CoopLife life){if("+enter.Condition+"){"+
-            Pick((BlockSyntax)enter.Statement,"localGhostSpeed=ComputeLocalGhostSpeed(","midRunGhostWait.BeginHostDirectedWait(","midRunJoinWarpIntent.RetirePending(")+"}}\n"+
+            Pick((BlockSyntax)enter.Statement,"localRecoveryVitals.SampleGhostSpeed(","midRunGhostWait.BeginHostDirectedWait(","midRunJoinWarpIntent.RetirePending(")+"}}\n"+
             "void Exit(CoopLife life){if("+leave.Condition+"){"+Pick((BlockSyntax)leave.Statement,"RestoreCoopPlayer(","if(!localDowned)")+"}}\n"+
             "void Floor(int? nextFloor){"+skipFloor+"\n"+floor+"}\n"+
             "void ResetSession(){"+Pick(methods["ResetCoopSession"].Body,"SetLocalDowned(","SetLocalAliveAndClearRecoveryStart(","midRunGhostWait.EndWait(")+"}\n"+
             "void ResetJoin"+reset.ParameterList+"{"+Pick(reset.Body,"midRunGhostWait.ResetJoinState(")+"}\n"+
-            "void Publish(Completion completion){if("+recovery.Condition+"){"+Pick((BlockSyntax)recovery.Statement,"localGhostSpeed=ResolveValidGhostSpeed(","midRunGhostWait.PublishDownedRecovery(","coopProtection.PublishDownedRecovery(")+"}else{"+
+            "void Publish(Completion completion){if("+recovery.Condition+"){"+Pick((BlockSyntax)recovery.Statement,"localRecoveryVitals.RestoreGhostSpeed(","midRunGhostWait.PublishDownedRecovery(","coopProtection.PublishDownedRecovery(")+"}else{"+
             Pick((BlockSyntax)recovery.Else.Statement,"midRunGhostWait.EndWait(","coopProtection.ClearIdentity(")+"}}\n";
     }
 }
@@ -148,19 +148,22 @@ $fixture=@'
 using System;
 public class W1702Spec {
     class CoopLife { public bool downed; public int reason,anchorFloor,reviveFloor,phase; public float ghostSpeed; }
-    class Completion { public bool nextDowned; public CoopLife lifeBefore; public Handshake handshake=new Handshake(); public object player; }
+    class Completion { public bool nextDowned; public CoopLife lifeBefore; public Handshake handshake=new Handshake(); public object player; public int playerId; public bool nextCoopDamage,nextCoopCollisions; public Color nextCoopColor; }
+    struct Color {}
     class Handshake { public int floor; }
     class Vitals { public int deaths; }
     readonly Vitals localVitals=new Vitals(); int mySlot=1, myFloor=3;
     bool localDowned, remainDown, throwRestore; float localGhostSpeed; object player;
-    string events=""; readonly Spy midRunJoinWarpIntent,coopProtection;
+    string events=""; readonly Spy midRunJoinWarpIntent,coopProtection,localRecoveryVitals;
     class Spy {
         readonly W1702Spec p; public Spy(W1702Spec p){this.p=p;}
         public void RetirePending(){p.Mark("warp");}
-        public void PublishDownedRecovery(Completion c){p.Mark("publish");}
+        public void PublishDownedRecovery(object player,int id,bool damage,bool collisions,Color color){p.Mark("publish");}
+        public void SampleGhostSpeed(object player){p.localGhostSpeed=p.ComputeLocalGhostSpeed(player);}
+        public void RestoreGhostSpeed(float old,object player){p.localGhostSpeed=p.ResolveValidGhostSpeed(old,player);}
         public void ClearIdentity(){p.Mark("identity");}
     }
-    W1702Spec(){midRunJoinWarpIntent=coopProtection=new Spy(this);}
+    W1702Spec(){midRunJoinWarpIntent=coopProtection=localRecoveryVitals=new Spy(this);}
     static int checks;
     static void Need(bool ok,string why){checks++; if(!ok)throw new Exception(why);}
     void Mark(string n){events+=n+(localMidRunGhostWaiting?"1":"0")+";";}

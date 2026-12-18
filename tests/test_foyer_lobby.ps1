@@ -1,4 +1,4 @@
-﻿function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
+function Resolve-EtgmSrc([string]$srcRoot, [string]$fileName) {
     $direct = Join-Path $srcRoot $fileName
     if (Test-Path -LiteralPath $direct -PathType Leaf) { return $direct }
     $found = @(Get-ChildItem -LiteralPath $srcRoot -File -Recurse -Filter $fileName -ErrorAction Stop |
@@ -9,8 +9,10 @@
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$null = New-Item -ItemType Directory -Force -Path (Join-Path $project 'build')
-$out = Join-Path $project 'build\FoyerLobbyRulesTests.exe'
+# Each invocation owns its compiler output; the shared product build directory is untouched.
+$run = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('etgm-foyer-' + [guid]::NewGuid().ToString('N')))).FullName
+try {
+$out = Join-Path $run 'FoyerLobbyRulesTests.exe'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$out" `
     (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerLobbyRules.cs') `
@@ -23,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Foyer lobby test compilation failed.' }
 & $out
 if ($LASTEXITCODE -ne 0) { throw 'Foyer lobby rules failed.' }
 
-$entryOut = Join-Path $project 'build\TeamEntryWireTests.exe'
+$entryOut = Join-Path $run 'TeamEntryWireTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$entryOut" `
     (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerTeamEntryWire.cs') `
     (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerProtocol.cs') `
@@ -33,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Team entry test compilation failed.' }
 & $entryOut
 if ($LASTEXITCODE -ne 0) { throw 'Team entry wire checks failed.' }
 
-$navigationOut = Join-Path $project 'build\LobbyNavigationTests.exe'
+$navigationOut = Join-Path $run 'LobbyNavigationTests.exe'
 & $csc -nologo -codepage:65001 -langversion:5 -target:exe "-out:$navigationOut" `
     (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerLobbyNavigation.cs') `
     (Join-Path $PSScriptRoot 'LobbyNavigationTests.cs')
@@ -51,12 +53,16 @@ $rules = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'E
 $floors = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerFloors.cs') -Raw
 $identity = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerIdentity.cs') -Raw
 $steam = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerSteamDirectory.cs') -Raw
+$floorBridge = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerModSessionFloorBridge.cs') -Raw
+$packetSession = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerPacketSession.cs') -Raw
+$networkHeartbeat = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerModNetworkHeartbeat.cs') -Raw
+$admission = Get-Content -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') 'EtgMultiplayerWireSessionAdmissionIdentityCore.cs') -Raw
 $build = Get-Content -LiteralPath (Join-Path $project 'build_and_run.ps1') -Raw
 foreach ($check in @(
-    @($mod, 'internal void OnSessionStartPressed\(\)\s*\{\s*RequestLobbyStart\(\)'),
+    @($floorBridge, 'internal void OnSessionStartPressed\(\)\s*\{\s*RequestLobbyStart\(\)'),
     @($mod, 'TickFoyerLobby\(dt\)'),
     @($mod, 'DrawLobbyLoadNotice\(\)'),
-    @($mod, 'FoyerLobbyRules\.ValidateShape\(data, ProtocolRevision\)'),
+    @($packetSession, 'FoyerLobbyRules\.ValidateShape\(PacketInput\.Exact\(data, offset, length\), ProtocolRevision\)'),
     @($session, 'type == MsgLobbyReady'),
     @($session, 'type == MsgLobbyState'),
     @($session, 'type == MsgLobbyAck'),
@@ -102,10 +108,11 @@ foreach ($check in @(
     @($lobby, 'NoteLobbyEvent\('),
     @($lobby, 'private void HideFoyerLobby\(\)\s*\{\s*ReleaseFoyerLobbyInput\(\);'),
     @($identity, 'ClearLobbyHoldAndResend\(peer\.assignedSlot\)'),
-    @($mod, '!LobbySeatHeld\(s\)'),
+    @($networkHeartbeat, '!LobbySeatHeld\(s\)'),
     @($session, 'MaxLobbyCharacterIdentity'),
     @($session, 'RejectReasonProtocol'),
-    @($identity, 'protocolMismatchRejects\+\+'),
+    @($identity, 'wireAdmission\.RejectProtocolMismatch\(\);\s*SendTo\(BuildPacket\(MsgReject'),
+    @($admission, 'void RejectProtocolMismatch\(\)\s*\{\s*protocolMismatchRejects\+\+;\s*\}'),
     @($steam, 'SteamVisibilityChangeAvailable\(\)'),
     @($steam, 'directoryRevision\+\+'),
     @($build, 'spriteResources')
@@ -125,4 +132,18 @@ if ($tick -match '(EnsureFoyerLobby|LayoutFoyerLobby|HoldFoyerLobbyInput|SelectN
     throw 'Native foyer tick still depends on the old floating panel or its commands.'
 }
 Write-Output 'FOYER_LOBBY_INTEGRATION PASS native assembly, default duplicates, no floating-panel dependency, pause-room exit'
-& (Join-Path $PSScriptRoot 'test_heartbeat_pose.ps1')
+# The legacy child chooses its build directory relative to the script. Stage its
+# unmodified entry point, fixture and exact production inputs under our private root.
+$childTests = (New-Item -ItemType Directory -Path (Join-Path $run 'tests')).FullName
+$childSrc = (New-Item -ItemType Directory -Path (Join-Path $run 'src')).FullName
+foreach ($leaf in 'test_heartbeat_pose.ps1','HeartbeatPoseTests.cs') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $leaf) -Destination $childTests
+}
+foreach ($leaf in 'Session','Mod','FoyerGate','Exits','Combat','LobbyRules','Transport') {
+    Copy-Item -LiteralPath (Resolve-EtgmSrc (Join-Path $project 'src') ("EtgMultiplayer" + $leaf + ".cs")) -Destination $childSrc
+}
+$null = New-Item -ItemType Directory -Path (Join-Path $run 'build')
+& (Join-Path $childTests 'test_heartbeat_pose.ps1')
+} finally {
+    Remove-Item -LiteralPath $run -Recurse -Force -ErrorAction Stop
+}

@@ -458,6 +458,11 @@ namespace EtgMultiplayer
             }
         }
 
+        partial void MarkOwnedAudioEmitterRegistered(GameObject target, bool value)
+        {
+            OwnedAudioEmitter.MarkRegistered(target, value);
+        }
+
         // 固定周期诊断行（T-6 analyze 按字段名读）。
         private void PlayerImpactTickDiagnostics()
         {

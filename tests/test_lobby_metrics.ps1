@@ -40,7 +40,8 @@ $generated = [Collections.Generic.List[string]]::new()
 $retired = [Collections.Generic.List[string]]::new()
 $inputPaths = @((Resolve-EtgmSrc $root 'EtgMultiplayerLobbyMetrics.cs'), (Join-Path $root 'tests/LobbyMetricsTests.cs'), (Join-Path $root 'tests/test_lobby_metrics.ps1'),
     (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPresentation.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerBrowserUi.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerLobbyPanel.cs'),
-    (Resolve-EtgmSrc $root 'EtgMultiplayerClock.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHudCorner.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerFoyerLobby.cs'))
+    (Resolve-EtgmSrc $root 'EtgMultiplayerClock.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerHudCorner.cs'),
+    (Resolve-EtgmSrc $root 'EtgMultiplayerHudCornerAvoidance.cs'), (Resolve-EtgmSrc $root 'EtgMultiplayerFoyerLobby.cs'))
 $result = [ordered]@{
     passed = $false; status = 'blocked'; error = $null; candidateCommit = $null
     sourceRoot = $root; output = $out; inputPaths = $inputPaths
@@ -77,6 +78,7 @@ try {
     $panel = Read-Source 'EtgMultiplayerLobbyPanel.cs'
     $clock = Read-Source 'EtgMultiplayerClock.cs'
     $corner = Read-Source 'EtgMultiplayerHudCorner.cs'
+    $avoidance = Read-Source 'EtgMultiplayerHudCornerAvoidance.cs'
     $wiring = @(
         @($presentation, 'label.TextScale = LobbyMetrics.LobbyTextScale(pixels, ', 'label metrics lift bitmap text to 1:1'),
         @($presentation, 'button.TextScale = LobbyMetrics.LobbyTextScale(18f, ', 'button metrics lift bitmap text to 1:1'),
@@ -95,6 +97,9 @@ try {
         @($corner, 'internal const float HudClockTop = 6f;', 'clock default top unchanged'),
         @($corner, 'if (!crowded) return 0f;', 'uncrowded corner keeps zero shift')
     )
+    foreach ($name in @('HudClockLeftInset', 'HudClockWidth', 'HudClockHeight', 'HudClockTop', 'HudBadgeGap', 'HudBadgeHeight', 'HudCornerGap')) {
+        $wiring += ,@($avoidance, ("internal const float {0} = HudCornerGeometry.{0};" -f $name), "$name forwards to the shared geometry")
+    }
     foreach ($item in $wiring) {
         if (-not $item[0].Contains($item[1])) { throw ('Lobby metrics wiring missing: ' + $item[2]) }
     }

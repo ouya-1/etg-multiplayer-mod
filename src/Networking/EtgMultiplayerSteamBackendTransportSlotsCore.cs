@@ -2,51 +2,43 @@ using System;
 
 namespace EtgMultiplayer
 {
-    public partial class EtgMultiplayerPlugin
+    internal sealed class SteamBackendTransportSlotsCore
     {
-        private sealed class SteamBackendTransportSlotsCore
+        private EtgMultiplayerPlugin.SteamP2PTransport steamTransport;
+        private SteamSocketsTransport steamSocketsTransport;
+
+        internal EtgMultiplayerPlugin.SteamP2PTransport Legacy { get { return steamTransport; } }
+        internal SteamSocketsTransport Sockets { get { return steamSocketsTransport; } }
+
+        internal void InstallLegacy()
         {
-            private SteamP2PTransport steamTransport;
-            private SteamSocketsTransport steamSocketsTransport;
+            if (steamTransport == null)
+                steamTransport = new EtgMultiplayerPlugin.SteamP2PTransport();
+        }
 
-            internal SteamP2PTransport Legacy { get { return steamTransport; } }
-            internal SteamSocketsTransport Sockets { get { return steamSocketsTransport; } }
+        internal void InstallSockets(EgmNetExports exports, ulong contextToken, Func<double> clock)
+        {
+            if (steamSocketsTransport == null)
+                steamSocketsTransport = new SteamSocketsTransport(exports, contextToken, clock);
+        }
 
-            internal void InstallLegacy()
+        internal void RetireSockets(SteamRoomDispositionCore disposition)
+        {
+            if (steamSocketsTransport != null)
             {
-                if (steamTransport == null)
-                    steamTransport = new SteamP2PTransport();
+                try { steamSocketsTransport.Dispose(); }
+                catch (Exception error) { disposition.RecordError(error.Message); }
+                steamSocketsTransport = null;
             }
+        }
 
-            internal void InstallSockets(EgmNetExports exports, ulong contextToken, Func<double> clock)
-            {
-                if (steamSocketsTransport == null)
-                    steamSocketsTransport = new SteamSocketsTransport(exports, contextToken, clock);
-            }
-
-            internal void RetireSockets(EtgMultiplayerPlugin owner)
-            {
-                owner.hostTransportSelection.DetachSockets(owner, steamSocketsTransport);
-                owner.stateCoalescer.Clear();
-                if (steamSocketsTransport != null)
-                {
-                    try { steamSocketsTransport.Dispose(); }
-                    catch (Exception error) { owner.steamRoomDisposition.RecordError(error.Message); }
-                    steamSocketsTransport = null;
-                }
-            }
-
-            internal void RetireLegacy(EtgMultiplayerPlugin owner)
-            {
-                if (steamTransport != null)
-                {
-                    if (ReferenceEquals(owner.activeTransport, steamTransport))
-                        owner.hostTransportSelection.UnbindSteam(owner);
-                    try { steamTransport.Dispose(); }
-                    catch (Exception error) { owner.steamRoomDisposition.RecordError(error.Message); }
-                    steamTransport = null;
-                }
-            }
+        // The caller unbinds an active slot before disposing its transport.
+        internal void RetireLegacy(SteamRoomDispositionCore disposition)
+        {
+            if (steamTransport == null) return;
+            try { steamTransport.Dispose(); }
+            catch (Exception error) { disposition.RecordError(error.Message); }
+            steamTransport = null;
         }
     }
 }

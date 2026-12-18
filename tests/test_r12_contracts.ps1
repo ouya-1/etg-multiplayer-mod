@@ -68,10 +68,12 @@ if ($CandidateManifest) {
 $sources = @(
     (Resolve-EtgmSrc $project 'EtgMultiplayerTransport.cs'),
     (Resolve-EtgmSrc $project 'EtgMultiplayerUdpTransport.cs'),
+    (Resolve-EtgmSrc $project 'EtgMultiplayerSessionUdpTransportOwnerCore.cs'),
     (Join-Path $PSScriptRoot 'R12ContractTests.cs'),
     (Join-Path $PSScriptRoot 'R12ContractMain.cs')
 )
-$inputs = @($sources) + @($PSCommandPath)
+$wireSource = Resolve-EtgmSrc $project 'EtgMultiplayerProtocol.cs'
+$inputs = @($sources) + @($wireSource, $PSCommandPath)
 if ($CandidateManifest) { $inputs += $CandidateManifest }
 $inputs | ForEach-Object { Get-FileHash -LiteralPath $_ -Algorithm SHA256 } |
     Export-Csv -LiteralPath (Join-Path $out 'inputs.csv') -NoTypeInformation -Encoding UTF8
@@ -96,38 +98,25 @@ $text = $text -replace 'client = new UdpClient\(port\);', 'client = new UdpClien
 if (-not $text.Contains('new UdpClient(new IPEndPoint(IPAddress.Loopback, port))')) {
     throw 'Offline staging did not rebind the adapter to loopback; the fixture would ask Windows Firewall for network access again.'
 }
-# Keep the brace: only drop `partial` (the offline harness compiles this file alone).
-$text = $text -replace 'public partial class EtgMultiplayerPlugin', 'public class EtgMultiplayerPlugin'
-$text = $text -replace 'private sealed class UdpTransport', 'public sealed class UdpTransport'
-# Flatten `EtgMultiplayerPlugin` (now a bare wrapper) so the adapter stands alone.
-# The adapter is one level deep inside the plugin partial and the wrapper body
-# starts with a comment block, so line surgery is more predictable than a regex.
-$lines = $text -split "`n"
-$kept = New-Object System.Collections.Generic.List[string]
-$skipping = $false
-foreach ($line in $lines) {
-    if ($line -match '^    public class EtgMultiplayerPlugin\s*$') { $skipping = $true; continue }
-    if ($skipping) {
-        if ($line -match '^    \{\s*$') { continue }
-        $line = $line -replace '^    ', ''
-        $skipping = $false
-    }
-    $kept.Add($line)
-}
-$text = ($kept -join "`n")
-# The wrapper's own closing brace is still the file's last line; drop it so the
-# adapter's brace closes the namespace directly.
-$text = $text -replace '
-    \}
-\}\s*$', "`n}`n"
+# The pool needs the actual wire budget, not a second fixture-specific value.
+$budget = [regex]::Matches([IO.File]::ReadAllText($wireSource), '(?m)^\s*(public const int DatagramBudget = [0-9]+;)\s*$')
+if ($budget.Count -ne 1) { throw 'Expected one production DatagramBudget constant' }
+$text += [Environment]::NewLine + 'namespace EtgMultiplayer { static class WireProtocol { ' + $budget[0].Groups[1].Value + ' } }'
 [IO.File]::WriteAllText($staged, $text, (New-Object Text.UTF8Encoding($false)))
+
+# Let the fixture name the assembly-internal nested type. Never flatten or widen the real adapter.
+$cases = Join-Path $out 'R12ContractTests.offline.cs'
+$alias = 'using UdpTransport = EtgMultiplayer.EtgMultiplayerPlugin.UdpTransport;'
+[IO.File]::WriteAllText($cases, $alias + [Environment]::NewLine + [IO.File]::ReadAllText((Join-Path $out 'R12ContractTests.cs')),
+    (New-Object Text.UTF8Encoding($false)))
 Remove-Item -LiteralPath $origin
 
 $dll = Join-Path $out 'R12Contracts.exe'
 $compiled = @(
     $staged,
     (Join-Path $out 'EtgMultiplayerTransport.cs'),
-    (Join-Path $out 'R12ContractTests.cs'),
+    (Join-Path $out 'EtgMultiplayerSessionUdpTransportOwnerCore.cs'),
+    $cases,
     (Join-Path $out 'R12ContractMain.cs')
 )
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"

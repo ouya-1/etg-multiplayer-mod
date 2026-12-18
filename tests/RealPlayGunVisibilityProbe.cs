@@ -116,7 +116,7 @@ public sealed partial class RealPlayProbe
     // 反射只解析一次：缺失即 BLOCKED/INVALID 落盘，不换私有绕法强改。
     private FieldInfo gunVisHideGunField, gunVisHideHandField, gunVisPostDodgeField, gunVisQueuedField;
     private FieldInfo gunVisPlayerVisibleField, gunVisOverridesField, gunVisOverrideKeyField;
-    private FieldInfo gunVisModDownedField, gunVisModLifePhaseField, gunVisModSettlementField;
+    private PropertyInfo gunVisModDownedProperty, gunVisModLifePhaseProperty, gunVisModSettlementProperty;
 
     // ── test-only driver（RF-2）──────────────────────────────────────────────
     private bool gunVisDriveRequested, gunVisDriveReady, gunVisDriveRoleMatch;
@@ -132,7 +132,7 @@ public sealed partial class RealPlayProbe
     private string gunVisDriveKeysAfterDown = "", gunVisDriveKeysAfterRevive = "";
     private string gunVisDrivePhaseAfterDown = "", gunVisDrivePhaseAfterRevive = "";
     private MethodInfo gunVisDriveDownMethod, gunVisDriveRestoreNativeMethod, gunVisDriveRestoreWrapperMethod;
-    private FieldInfo gunVisDriveSavedPreventDamageField, gunVisDriveSavedCollisionsField, gunVisDriveSavedColorField;
+    private PropertyInfo gunVisDriveSavedPreventDamageProperty, gunVisDriveSavedCollisionsProperty, gunVisDriveSavedColorProperty;
 
     private static readonly string[] GunVisDriveStateNames = {
         "idle","wait-arm","down-pending","downed-wait","observe","invalid","done","disabled"
@@ -157,9 +157,9 @@ public sealed partial class RealPlayProbe
             gunVisPlayerVisibleField = GunVisOptional(typeof(PlayerController), "m_isVisible");
             gunVisOverridesField = GunVisRequired(typeof(OverridableBool), "m_overrides");
             gunVisOverrideKeyField = GunVisRequired(GunVisOverrideEntryType(), "key");
-            gunVisModDownedField = GunVisOptional(typeof(EtgMultiplayerPlugin), "localDowned");
-            gunVisModLifePhaseField = GunVisOptional(typeof(EtgMultiplayerPlugin), "localLifePhase");
-            gunVisModSettlementField = GunVisOptional(typeof(EtgMultiplayerPlugin), "settlementPending");
+            gunVisModDownedProperty = AccessTools.Property(typeof(EtgMultiplayerPlugin), "localDowned");
+            gunVisModLifePhaseProperty = AccessTools.Property(typeof(EtgMultiplayerPlugin), "localLifePhase");
+            gunVisModSettlementProperty = AccessTools.Property(typeof(EtgMultiplayerPlugin), "settlementPending");
             string overrideDir = Environment.GetEnvironmentVariable("ETGM_GUN_VIS_DIR");
             bool sharedDir = !string.IsNullOrEmpty(overrideDir);
             gunVisDir = sharedDir ? overrideDir : output;
@@ -740,19 +740,19 @@ public sealed partial class RealPlayProbe
             gunVisDriveDownMethod = AccessTools.Method(typeof(EtgMultiplayerPlugin), "ApplyLocalDowning",
                 new Type[] { typeof(PlayerController), typeof(bool) });
             gunVisDriveRestoreNativeMethod = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RestoreCoopPlayerNative",
-                new Type[] { typeof(PlayerController), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(Color), typeof(Action) });
+                new Type[] { typeof(PlayerController), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(Color), typeof(Action), typeof(bool) });
             gunVisDriveRestoreWrapperMethod = AccessTools.Method(typeof(EtgMultiplayerPlugin), "RestoreCoopPlayer",
-                new Type[] { typeof(bool) });
-            gunVisDriveSavedPreventDamageField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "coopSavedPreventDamage");
-            gunVisDriveSavedCollisionsField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "coopSavedCollisions");
-            gunVisDriveSavedColorField = AccessTools.Field(typeof(EtgMultiplayerPlugin), "coopSavedColor");
+                new Type[] { typeof(bool), typeof(bool) });
+            gunVisDriveSavedPreventDamageProperty = AccessTools.Property(typeof(EtgMultiplayerPlugin), "coopSavedPreventDamage");
+            gunVisDriveSavedCollisionsProperty = AccessTools.Property(typeof(EtgMultiplayerPlugin), "coopSavedCollisions");
+            gunVisDriveSavedColorProperty = AccessTools.Property(typeof(EtgMultiplayerPlugin), "coopSavedColor");
             if (gunVisDriveDownMethod == null) throw new MissingMethodException("ApplyLocalDowning(PlayerController,bool)");
             if (gunVisDriveRestoreNativeMethod == null) throw new MissingMethodException("RestoreCoopPlayerNative(...)");
-            if (gunVisDriveRestoreWrapperMethod == null) throw new MissingMethodException("RestoreCoopPlayer(bool)");
-            if (gunVisDriveSavedPreventDamageField == null) throw new MissingFieldException("coopSavedPreventDamage");
-            if (gunVisDriveSavedCollisionsField == null) throw new MissingFieldException("coopSavedCollisions");
-            if (gunVisDriveSavedColorField == null) throw new MissingFieldException("coopSavedColor");
-            if (gunVisModDownedField == null) throw new MissingFieldException("localDowned");
+            if (gunVisDriveRestoreWrapperMethod == null) throw new MissingMethodException("RestoreCoopPlayer(bool,bool)");
+            if (gunVisDriveSavedPreventDamageProperty == null) throw new MissingMemberException("coopSavedPreventDamage");
+            if (gunVisDriveSavedCollisionsProperty == null) throw new MissingMemberException("coopSavedCollisions");
+            if (gunVisDriveSavedColorProperty == null) throw new MissingMemberException("coopSavedColor");
+            if (gunVisModDownedProperty == null) throw new MissingMemberException("localDowned");
             gunVisDriveReady = true;
             gunVisDriveState = 0;
         }
@@ -773,20 +773,20 @@ public sealed partial class RealPlayProbe
 
     private bool GunVisModDowned()
     {
-        if (gunVisModDownedField == null || mod == null) return false;
-        try { return (bool)gunVisModDownedField.GetValue(mod); } catch (Exception) { return false; }
+        if (gunVisModDownedProperty == null || mod == null) return false;
+        try { return (bool)gunVisModDownedProperty.GetValue(mod, null); } catch (Exception) { return false; }
     }
 
     private bool GunVisModSettlement()
     {
-        if (gunVisModSettlementField == null || mod == null) return false;
-        try { return (bool)gunVisModSettlementField.GetValue(mod); } catch (Exception) { return false; }
+        if (gunVisModSettlementProperty == null || mod == null) return false;
+        try { return (bool)gunVisModSettlementProperty.GetValue(mod, null); } catch (Exception) { return false; }
     }
 
     private byte GunVisModLifePhase()
     {
-        if (gunVisModLifePhaseField == null || mod == null) return 0;
-        try { return (byte)gunVisModLifePhaseField.GetValue(mod); } catch (Exception) { return 0; }
+        if (gunVisModLifePhaseProperty == null || mod == null) return 0;
+        try { return (byte)gunVisModLifePhaseProperty.GetValue(mod, null); } catch (Exception) { return 0; }
     }
 
     private void GunVisibilityDriveFrame(float now, PlayerController player, Gun currentGun, bool hasGun,
@@ -914,17 +914,17 @@ public sealed partial class RealPlayProbe
         try
         {
             if (gunVisDriveRestoreNativeMethod == null) { GunVisDriveInvalid("reflect-missing-restorenative", now, scenario, rendererEnabled, activeInHierarchy, gunOverrides, currGunId, isGhost, downed, settlement, health); return; }
-            bool savedPreventDamage = (bool)gunVisDriveSavedPreventDamageField.GetValue(mod);
-            bool savedCollisions = (bool)gunVisDriveSavedCollisionsField.GetValue(mod);
-            Color savedColor = (Color)gunVisDriveSavedColorField.GetValue(mod);
-            object[] nativeArgs = new object[] { player, true, false, savedPreventDamage, savedCollisions, savedColor, null };
+            bool savedPreventDamage = (bool)gunVisDriveSavedPreventDamageProperty.GetValue(mod, null);
+            bool savedCollisions = (bool)gunVisDriveSavedCollisionsProperty.GetValue(mod, null);
+            Color savedColor = (Color)gunVisDriveSavedColorProperty.GetValue(mod, null);
+            object[] nativeArgs = new object[] { player, true, false, savedPreventDamage, savedCollisions, savedColor, null, false };
             gunVisDriveRestoreNativeMethod.Invoke(mod, nativeArgs);
             gunVisDriveReviveApplied = true;
             string keysAfterNative = GunVisibilityOverrides(GunVisibilityHideGunOf(player));
             bool downedAfterNative = GunVisModDowned();
             if (gunVisDriveRestoreWrapperMethod != null)
             {
-                object[] wrapperArgs = new object[] { true };
+                object[] wrapperArgs = new object[] { true, false };
                 gunVisDriveRestoreWrapperMethod.Invoke(mod, wrapperArgs);
             }
             bool downedAfter = GunVisModDowned();

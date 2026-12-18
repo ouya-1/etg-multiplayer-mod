@@ -112,7 +112,7 @@ function Ordered($s, $steps) {
 }
 Ordered $storage @('partial void ResetNpcTransactions()', 'npcTradeJournal.ClearTransactions();','npcTradeHostCandidate = null;', 'npcTradeNativePayments.Clear();','npcTradeRecoveredClaims.Clear();','npcTradeLoadedBranch = Guid.Empty;', 'npcTradeLoadedEpoch = 0;', 'npcTradeHostInventoryMismatch = false;', 'npcTradeJournal.RecordChange();','ResetNpcTradeRuntime();')
 Ordered $delivery @('private void ResetNpcTradeRuntime()', 'npcTradeActions.Clear();','npcTradeJournal.ClearResume();','npcTradeRewards.Clear();','npcTradeInbox.Clear();','npcTradeJournal.ClearReceipts();','npcTradeGrantActive = false;')
-Ordered $admission @('npcTradeJournal.ArmResume(pending);','try { pending.action.action.OnEnter(); }', 'finally','npcTradeJournal.CancelResume(pending);','if (!pending.nativeDebitEntered) CancelNpcTradeAction(pending);')
+Ordered $admission @('private sealed class NpcTradeAction : INpcTradeResumeIdentity', '(NpcTradeAction)npcTradeJournal.ConsumeResume(action);', 'npcTradeJournal.ArmResume(pending);','try { pending.action.action.OnEnter(); }', 'finally','npcTradeJournal.CancelResume(pending);','if (!pending.nativeDebitEntered) CancelNpcTradeAction(pending);')
 Ordered $storage @('private bool CommitNpcHostTransactions','npcTradeJournal.ValidateSuccessor(candidate);','if (!PersistNpcContributionState())', 'generation != npcTradeGeneration', 'npcTradeJournal.TryPublish(generation, candidate)', 'npcTradePersistedGeneration = npcTradeGeneration;', 'finally { npcTradeStorageTail.npcTradeHostCandidate = null; npcTradeStorageTail.npcTradeWriting = false; }')
 Ordered $network @('MsgNpcTradeRequest = 0xB3', 'MsgNpcTradeReply = 0xB4', 'npcTradeJournal.Lookup(', 'npcTradeJournal.Remember(', 'target.Payment(payment) != null) return NpcTradeCodec.Copy(current);', 'expectedGeneration != npcTradeGeneration', 'CommitNpcHostTransactions(next)')
 $fixture = @'
@@ -126,7 +126,7 @@ namespace EtgMultiplayer
     public partial class EtgMultiplayerPlugin
     {
         private sealed class NpcGunAction { public object action = new object(); }
-        private sealed class NpcTradeAction { public NpcGunAction action = new NpcGunAction(); }
+        private sealed class NpcTradeAction : INpcTradeResumeIdentity { public NpcGunAction action = new NpcGunAction(); RESUME_IDENTITY }
         OWNER
         static void Check(bool value, string reason) { if (!value) throw new Exception(reason); }
         public static void Run()
@@ -170,6 +170,30 @@ namespace EtgMultiplayer
             a.ArmResume(pending);
             a.CancelResume(pending);
             Check(a.ConsumeResume(action) == null, "cancel");
+            a.ArmResume(pending);
+            pending.action.action = other.action.action;
+            a.CancelResume(other);
+            Check(a.ConsumeResume(action) == null && a.ConsumeResume(other.action.action) == pending, "live identity, not captured at arm; cancel requires pending reference");
+            pending.action.action = action;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int cycles = pass == 0 ? 8192 : 100000;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < cycles; i++)
+                {
+                    a.ArmResume(pending);
+                    if (a.ConsumeResume(other.action.action) != null || a.ConsumeResume(action) != pending)
+                        throw new Exception("resume identity during allocation probe");
+                    a.ArmResume(pending);
+                    a.CancelResume(pending);
+                }
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                if (pass == 1)
+                {
+                    Check(bytes == 0, "resume allocated");
+                    Console.WriteLine("resume cycles={0} allocated={1} B", cycles, bytes);
+                }
+            }
             var m = new CompatPickupWireMap();
             var n = new CompatPickupWireMap();
             byte[] local = {1}, wire = {2};
@@ -190,7 +214,9 @@ namespace EtgMultiplayer
 }
 '@
 $owner = [regex]::Match($storage, 'private readonly NpcTradeJournalManager [^\r\n]+\s+private int npcTradeGeneration [^\r\n]+').Value
-$fixture = $fixture.Replace('OWNER',$owner)
+$identity = [regex]::Matches($admission, '(?m)^\s*(object INpcTradeResumeIdentity\.ResumeIdentity\s*\{[^\r\n]+\})[ \t]*$')
+if ($identity.Count -ne 1) { throw 'live private resume identity getter' }
+$fixture = $fixture.Replace('OWNER',$owner).Replace('RESUME_IDENTITY',$identity[0].Groups[1].Value)
 $ledger = [IO.File]::ReadAllText((Join-Path $world 'NpcTradeLedger.cs'))
 $unit = $ledger + [Environment]::NewLine + ((Part 'JournalManager') -replace '(?m)^using [^\r\n]+','') + [Environment]::NewLine + ($fixture -replace '(?m)^using [^\r\n]+','')
 Add-Type -TypeDefinition $unit -CompilerOptions '/langversion:5'

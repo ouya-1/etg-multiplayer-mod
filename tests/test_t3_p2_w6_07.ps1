@@ -80,17 +80,22 @@ public static class CatalogAudit2696
                 }
             }
         }
-        Need(core != null && core.Modifiers.Any(SyntaxKind.PrivateKeyword) && core.Modifiers.Any(SyntaxKind.SealedKeyword) && holders == 1 && facades == 1, "private core / one holder / one legacy getter");
+        var ns = core == null ? null : core.Parent as NamespaceDeclarationSyntax;
+        Need(ns != null && ns.Name.ToString() == "EtgMultiplayer" && ns.Members.Single() == core
+            && core.Modifiers.ToString() == "internal sealed" && holders == 1 && facades == 1,
+            "standalone internal sealed core / one holder / one legacy getter");
         var fields = core.Members.OfType<FieldDeclarationSyntax>().Select(Flat).OrderBy(x => x);
         Need(fields.SequenceEqual(new[] { "privateCatalogAssemblycatalogAssembly;", "privateuintdescriptorCatalogFingerprint;" }.OrderBy(x => x)), "core fields must be exactly the two private instance fields");
         var pending = core.Members.OfType<ClassDeclarationSyntax>().Single();
         Need(pending.Identifier.ValueText == "CatalogAssembly" && pending.Modifiers.Any(SyntaxKind.PrivateKeyword) && pending.Modifiers.Any(SyntaxKind.SealedKeyword), "private assembly type");
         foreach (var m in core.Members)
         {
-            if (m is FieldDeclarationSyntax || m == pending) continue;
+            if (m is FieldDeclarationSyntax || m == pending || m is EnumDeclarationSyntax &&
+                Flat(m) == "internalenumChunkResult{Pending,MissingPart,FingerprintMismatch,Installed}") continue;
             var p = m as PropertyDeclarationSyntax; var fn = m as MethodDeclarationSyntax;
             Need(p != null && Flat(p) == "internaluintFingerprint{get{return" + Fp + ";}}"
-                || fn != null && Flat(fn.ReturnType) == "void" && !fn.Modifiers.Any(SyntaxKind.StaticKeyword)
+                || fn != null && (Flat(fn.ReturnType) == "void" || fn.Identifier.ValueText == "ReceiveChunk" && Flat(fn.ReturnType) == "ChunkResult")
+                    && !fn.Modifiers.Any(SyntaxKind.StaticKeyword)
                     && fn.ParameterList.Parameters.All(a => !a.Modifiers.Any(SyntaxKind.RefKeyword) && !a.Modifiers.Any(SyntaxKind.OutKeyword)), "mutable/ref escape via core API: " + m);
         }
         var receive = Method(core, "ReceiveChunk");
@@ -117,8 +122,11 @@ public static class CatalogAudit2696
             Need(ok, "assembly or chunk map escapes at " + id.GetLocation().GetLineSpan());
         }
         var last = receive.Body.Statements.Select(Flat).Reverse().Take(6).Reverse();
-        Need(last.SequenceEqual(new[] { "owner.descriptorCatalog.Clear();", "owner.descriptorCatalog.AddRange(assembled);",
-            "ProjectileDescriptorCatalog.Sort(owner.descriptorCatalog);", Fp + "=fingerprint;", "owner.worldCache.catalogInstalls++;", Assembly + "=null;" }), "install -> publish -> count -> release order");
+        Need(last.SequenceEqual(new[] {
+            "if(assembled.Count!=totalEntries||ProjectileDescriptorCatalog.Fingerprint(assembled)!=fingerprint)returnChunkResult.FingerprintMismatch;",
+            "installed.Clear();", "installed.AddRange(assembled);", "ProjectileDescriptorCatalog.Sort(installed);",
+            Fp + "=fingerprint;", "returnChunkResult.Installed;" }), "verify -> install -> publish -> installed result order");
+        Need(Flat(Method(core, "ReleaseAssembly").Body) == "{" + Assembly + "=null;}", "release only the pending assembly");
         Need(Flat(Method(core, "ResetFloor").Body) == "{" + Fp + "=0u;" + Assembly + "=null;}", "floor reset must zero fingerprint then release assembly");
 
         string[] negatives = { "p.descriptorCatalogFingerprint = 3;", "++p.descriptorCatalogFingerprint;", "p.descriptorCatalogFingerprint += 1;",
@@ -129,6 +137,17 @@ public static class CatalogAudit2696
             Need(!n.ContainsDiagnostics && n.DescendantTokens().Where(Target).Any(t => Violation(t, null)), "missed negative: " + s);
         }
         var world = One<ClassDeclarationSyntax>(Read(Path.Combine(src,"World/EtgMultiplayerWorld.cs")), "EtgMultiplayerPlugin");
+        var handle = Method(world, "HandleTemplateCatalogChunk").Body.Statements;
+        var dispatch = (SwitchStatementSyntax)handle.Last();
+        string tag = "case" + Core + ".ChunkResult.";
+        Need(Flat(handle[handle.Count-2]) == "catalogChunksReceived++;" && Flat(dispatch.Expression) ==
+            Holder + ".ReceiveChunk(floor,part,parts,totalEntries,fingerprint,entries,descriptorCatalog)",
+            "count validated chunk then apply to the same installed catalog");
+        Need(dispatch.Sections.Select(Flat).SequenceEqual(new[] {
+            tag + "MissingPart:catalogRejects++;break;",
+            tag + "FingerprintMismatch:catalogRejects++;" + Holder + ".ReleaseAssembly();RequestTemplateCatalog(\"fingerprint-mismatch\");break;",
+            tag + "Installed:worldCache.catalogInstalls++;" + Holder + ".ReleaseAssembly();break;" }),
+            "count -> release -> request order; pending and missing parts retain assembly");
         var projectiles = One<ClassDeclarationSyntax>(Read(Path.Combine(src,"Gameplay/Combat/EtgMultiplayerProjectiles.cs")), "EtgMultiplayerPlugin");
         var reset = Method(projectiles, "ClearProjectileState").Body.Statements;
         string[] ordering = { "descriptorCatalog.Clear();", "ClearCatalogSendCursors();", Holder + ".ResetFloor();" };
@@ -137,7 +156,7 @@ public static class CatalogAudit2696
         Need(slice.Select(Flat).SequenceEqual(ordering) && reset.Count(s => Flat(s) == ordering[2]) == 1, "projectile reset order / unique command");
         string[] keepFields = { "descriptorCatalog", Holder, "catalogRejects", "worldCache", "catalogSendCursor" };
         string[] keepMethods = { "PublishDescriptorCatalog","CatalogIdFor","ClearCatalogSendCursors","BuildCatalogChunk","HandleTemplateCatalogChunk","RequestTemplateCatalog","TickCatalogRequests" };
-        List<string> members = new List<string> { core.ToString(), One<ClassDeclarationSyntax>(world,"WorldCacheState").ToString(),
+        List<string> members = new List<string> { One<ClassDeclarationSyntax>(world,"WorldCacheState").ToString(),
             world.Members.OfType<PropertyDeclarationSyntax>().Single(IsFacade).ToString() };
         members.AddRange(world.Members.OfType<FieldDeclarationSyntax>().Where(f => f.Declaration.Variables.Any(v => keepFields.Contains(v.Identifier.ValueText))).Select(f => f.ToString()));
         members.AddRange(keepMethods.Select(s => Method(world,s).ToString()));
@@ -146,7 +165,7 @@ public static class CatalogAudit2696
         members.Add("void RunResetSlice(Action<int> observe) {\n" + string.Join("\n",slice.Select((s,i) => s.ToString() + " observe(" + (i+1) + ");")) + "\n}");
         var desc = Read(Path.Combine(src,"Gameplay/Combat/EtgMultiplayerProjectileDescriptor.cs"));
         var wire = One<ClassDeclarationSyntax>(Read(Path.Combine(src,"Networking/EtgMultiplayerProtocol.cs")), "WireProtocol");
-        support = string.Join("\n", new SyntaxNode[] { One<StructDeclarationSyntax>(desc,"ProjectileResourceKey"), One<StructDeclarationSyntax>(desc,"ProjectileDescriptorWire2"), One<ClassDeclarationSyntax>(desc,"ProjectileDescriptorCatalog") }.Select(n => n.ToString()))
+        support = string.Join("\n", new SyntaxNode[] { core, One<StructDeclarationSyntax>(desc,"ProjectileResourceKey"), One<StructDeclarationSyntax>(desc,"ProjectileDescriptorWire2"), One<ClassDeclarationSyntax>(desc,"ProjectileDescriptorCatalog") }.Select(n => n.ToString()))
             + "\nstatic class WireProtocol {\n" + string.Join("\n",wire.Members.OfType<FieldDeclarationSyntax>()
                 .Where(f => f.Declaration.Variables.Any(v => v.Identifier.ValueText == "Revision" || v.Identifier.ValueText == "Magic" || v.Identifier.ValueText == "CompatibilityRevision")).Select(f => f.ToString())) + "\n}";
         report = "src=" + files.Length + " privateFields=2 holder=1 externalWrites=0 ref/out=0 mutableEscapes=0 readonlyFacades=" + facades + " scalarReads=" + scalarReads + " negativeControls=" + negatives.Length;
@@ -214,6 +233,9 @@ namespace CatalogProjection2696
         }
         public static int Run()
         {
+            Check(WireProtocol.Revision == 255 && WireProtocol.CompatibilityRevision == 410, "unchanged catalog wire revision");
+            Check(typeof(ProjectileCatalogAssemblyCore).DeclaringType == null && typeof(ProjectileCatalogAssemblyCore).IsSealed &&
+                typeof(ProjectileCatalogAssemblyCore).IsNotPublic, "projected namespace-level internal sealed core");
             var a = new EtgMultiplayerPlugin(); var b = new EtgMultiplayerPlugin();
             var low = Row("amber",1); var high = Row("violet",8); var spare = Row("green",3);
             uint pair = Finger(high,low), prior = Finger(spare);
